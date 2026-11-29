@@ -27,9 +27,9 @@ The installable package is one tarball, `shipfr-<version>.tgz`, attached to each
 
 This app wires `@shipfr/core` to the filesystem adapters in `@shipfr/store` and the command line in `@shipfr/cli`. It holds no logic of its own.
 
-- `src/bin.ts` is the only file of the app that reads `process` (argv, cwd, env, streams).
-- `src/compose.ts` builds the in-process `ShipfrApi`: the data folder from `SHIPFR_HOME` or the platform default, the file registry, the content store, the project locks, the system clock and UUIDv7 IDs. Tests can also pass failing `fileOps` to simulate a full disk.
-- `scripts/` holds the release tooling, which reads `process` as tools do: `pack.ts` bundles and packs the tarball, `smoke.ts` installs a tarball offline and runs the Read journey, field edits and a clear included, and `release-tag.ts` checks a tag against the version. [Releasing](../../docs/releasing.md) says how they are used.
+- `src/bin.ts` is the only file of the app that reads `process` (argv, cwd, env, standard input and output).
+- `src/compose.ts` builds the in-process `ShipfrApi`: the data folder from `SHIPFR_HOME` or the platform default, the file registry, the content store, the project locks, the system clock and UUIDv7 IDs. It gives the CLI standard input (read only for `--body-file -`) and file reads relative to the current folder (`--body-file PATH`). Tests can also pass failing `fileOps` to simulate a full disk, and their own standard input.
+- `scripts/` holds the release tooling, which reads `process` as tools do: `pack.ts` bundles and packs the tarball, `smoke.ts` installs a tarball offline and runs the Read journey, field edits, a clear, labels, an estimate and a body edit included, and `release-tag.ts` checks a tag against the version. [Releasing](../../docs/releasing.md) says how they are used.
 
 Run it from a checkout:
 
