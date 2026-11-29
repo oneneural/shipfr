@@ -7,6 +7,7 @@ export const ENVELOPE_VERSION = 1;
 /** The command that produced an envelope, as `<noun>.<verb>`. */
 export type CommandName =
 	| "project.add"
+	| "project.relocate"
 	| "project.list"
 	| "project.show"
 	| "issue.list"

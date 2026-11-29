@@ -27,11 +27,12 @@ ShipFR keeps machine-local state in one user data folder. Project files never ho
 - Only machine-local facts: the project's UID, its root as a real path, and when it was added. Key and name always come from the project's descriptor.
 - A missing file is an empty registry. A file that isn't valid JSON, has no valid `schema_version`, a newer one, or a malformed entry is `store.registry_invalid` and is never overwritten.
 - Keys this version doesn't know, at the top level or in an entry, are kept when ShipFR writes the file, so preferences can join later.
+- **Moving an entry** (`project relocate`): only that entry's `path` changes, to the project's new real path; its `uid`, `added_at`, unknown keys and position in the list stay. Core holds the project's lock (below) and then the registry lock while it decides, so a relocation waits for an edit in flight; edits never take the registry lock and `project add` never takes a project lock, so the two can't deadlock.
 
 ## Writing safely
 
 - **The lock:** `config.lock` beside the registry, created with O_EXCL and holding the owner's pid, host, start time and a random token. A lock whose process on this host no longer runs is removed; a live one is waited for (about 2 seconds), then `store.locked`, which is retryable. Only the token's owner removes the lock. Two processes that find the same stale lock at the same moment can race; one-shot CLI runs make that rare, and the service (SHIP-10) becomes the single writer.
-- **Under the lock** the registry is read again, core decides, and a change is written to a temporary file beside it, fsynced, renamed over `config.json`, and the folder fsynced. A crash leaves the old file or the new one.
+- **Under the lock** the registry is read again, core decides (add, move, keep or refuse), and a change is written to a temporary file beside it, fsynced, renamed over `config.json`, and the folder fsynced. A crash leaves the old file or the new one.
 - **A new descriptor** (`project add --init`) is written to a temporary file in `.shipfr/`, fsynced, then hard-linked to `project.md`. The link fails if a file appeared in the meantime, so an existing descriptor is never overwritten. The temporary file is always removed.
 
 ## Project locks

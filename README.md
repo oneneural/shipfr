@@ -2,7 +2,7 @@
 
 ShipFR is a local-first work-management tool for developers and coding agents. The first milestone brings two projects, Markdown issues and linked documentation into one offline workflow across the CLI, MCP and web UI.
 
-Product domain: shipfr.sh. Maintainer: OneNeural. This checkout is early: the `shipfr` command registers projects, lists and shows them and their issues, and changes an issue's title, status, priority, assignee, labels, estimate, due date and body, rewriting only those values in the file. Issues are written by hand for now (file format v1, [ADR 0001](docs/adr/0001-file-format-v1.md)); creating them from ShipFR comes next.
+Product domain: shipfr.sh. Maintainer: OneNeural. This checkout is early: the `shipfr` command registers projects, keeps them when their folders move, lists and shows them and their issues, and changes an issue's title, status, priority, assignee, labels, estimate, due date and body, rewriting only those values in the file. Issues are written by hand for now (file format v1, [ADR 0001](docs/adr/0001-file-format-v1.md)); creating them from ShipFR comes next.
 
 **License:** not chosen yet. The repo has no LICENSE file until the founder decides; the decision is tracked in the workspace (doc-2).
 
@@ -53,6 +53,10 @@ shipfr issue edit MYP-1 --clear assignee,due    # writes null in place of each v
 shipfr issue edit MYP-1 --add-label ux --remove-label backend --estimate "2 days"
 shipfr issue edit MYP-1 --body-file notes.md    # or --body-file - < notes.md; the frontmatter stays as it is
 shipfr workspace                      # where ShipFR keeps its registry
+
+mv ~/dev/my-project ~/work/my-project
+cd ~/work/my-project
+shipfr project relocate               # point the registration here; the project's files are not touched
 ```
 
 `shipfr --help` lists every command. Set `SHIPFR_HOME` to keep the registry somewhere other than the platform's user data folder, for example a temporary folder while trying it.

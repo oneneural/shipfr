@@ -8,6 +8,7 @@ import {
 	type RegistrySnapshot,
 } from "@shipfr/core";
 import { replaceFile } from "./atomic.ts";
+import { type FileOps, nodeFileOps } from "./file-ops.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
 import { type LockOptions, withLock } from "./lock.ts";
 
@@ -27,7 +28,16 @@ interface RegistryFile {
  * The project registry, `config.json` in the data folder. Reads never create the folder or the file; the first
  * write does. An unreadable or newer registry is reported and never overwritten.
  */
-export function createFileRegistry(dataFolder: string, lockOptions: LockOptions = {}): Registry {
+export interface RegistryOptions {
+	readonly lock?: LockOptions;
+	/** The calls a registry write makes; tests pass failing ones. */
+	readonly fileOps?: FileOps;
+}
+
+export function createFileRegistry(
+	dataFolder: string,
+	{ lock: lockOptions = {}, fileOps = nodeFileOps }: RegistryOptions = {},
+): Registry {
 	const registryPath = join(dataFolder, "config.json");
 	const lockPath = join(dataFolder, "config.lock");
 
@@ -60,16 +70,17 @@ export function createFileRegistry(dataFolder: string, lockOptions: LockOptions 
 				async () => {
 					const current = await load();
 					const decision = decide({ exists: current.exists, entries: current.entries });
-					if (decision.kind !== "add") return decision;
-					const next = {
-						...current.raw,
-						schema_version: REGISTRY_VERSION,
-						projects: [...current.rawProjects, decision.entry],
-					};
+					if (decision.kind !== "add" && decision.kind !== "move") return decision;
+					const projects =
+						decision.kind === "add"
+							? [...current.rawProjects, decision.entry]
+							: moveEntry(current, decision.entry);
+					const next = { ...current.raw, schema_version: REGISTRY_VERSION, projects };
 					try {
 						await replaceFile(
 							registryPath,
 							new TextEncoder().encode(`${JSON.stringify(next, null, 2)}\n`),
+							{ ops: fileOps },
 						);
 					} catch (error) {
 						throw ioFailure("write the registry", registryPath, error);
@@ -80,6 +91,18 @@ export function createFileRegistry(dataFolder: string, lockOptions: LockOptions 
 			);
 		},
 	};
+}
+
+/**
+ * The raw entries with the one whose UID is `entry.uid` pointed at `entry.path`. Everything else in that entry, its
+ * position and the other entries stay exactly as read, so keys this version doesn't know survive.
+ */
+function moveEntry(current: RegistryFile, entry: RegistryEntry): unknown[] {
+	const index = current.entries.findIndex((e) => e.uid === entry.uid);
+	if (index === -1) throw new Error(`no registry entry for uid ${entry.uid} to move`);
+	return current.rawProjects.map((raw, i) =>
+		i === index ? { ...(raw as Record<string, unknown>), path: entry.path } : raw,
+	);
 }
 
 function parseRegistry(path: string, text: string): RegistryFile {

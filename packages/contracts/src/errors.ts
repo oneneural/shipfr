@@ -11,8 +11,10 @@ export type ErrorCode =
 	| "identity.ambiguous_id"
 	| "project.not_initialized"
 	| "project.already_initialized"
+	| "project.not_registered"
 	| "conflict.project_moved"
 	| "conflict.path_registered"
+	| "conflict.project_present"
 	| "conflict.stale_revision"
 	| "validation.failed"
 	| "edit.refused"
@@ -44,8 +46,10 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"identity.ambiguous_id": "ambiguous_issue",
 	"project.not_initialized": "not_found",
 	"project.already_initialized": "invalid_argument",
+	"project.not_registered": "not_found",
 	"conflict.project_moved": "recovery_required",
 	"conflict.path_registered": "recovery_required",
+	"conflict.project_present": "recovery_required",
 	"conflict.stale_revision": "conflict",
 	"validation.failed": "validation_failed",
 	"edit.refused": "validation_failed",

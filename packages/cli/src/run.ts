@@ -53,6 +53,7 @@ Start here:
   shipfr project add --init --key ATL   start a new project in this folder
   shipfr project list                   every registered project
   shipfr project show                   the project you are in
+  shipfr project relocate               after moving or renaming the project's folder
   shipfr issue list                     the project's issues, by number
   shipfr issue list --status in_progress,review
   shipfr issue show ATL-42              one issue: fields, body and problems
@@ -188,6 +189,24 @@ export async function runCli(io: CliIo): Promise<number> {
 				...(init === undefined ? {} : { init }),
 			});
 			report("project.add", outcome, (value) => human.addResult(value, ctx));
+		});
+
+	project
+		.command("relocate [path]")
+		.description(
+			"after moving or renaming a project's folder: point its registration at the folder (default: here)",
+		)
+		.action(async (path: string | undefined, _options: unknown, command: Command) => {
+			ran = "project.relocate";
+			const { project: flag } = command.optsWithGlobals<{ project?: string }>();
+			if (flag !== undefined) {
+				return usage("project relocate takes a path, not --project.");
+			}
+			const outcome = await io.api.relocateProject({
+				cwd: io.cwd,
+				...(path === undefined ? {} : { path }),
+			});
+			report("project.relocate", outcome, (value) => human.relocateResult(value, ctx));
 		});
 
 	project
@@ -542,6 +561,7 @@ function commandOf(argv: readonly string[]): CommandName {
 	if (words[0] === "workspace") return "workspace";
 	if (words[0] === "project") {
 		if (words[1] === "add") return "project.add";
+		if (words[1] === "relocate") return "project.relocate";
 		if (words[1] === "list") return "project.list";
 		if (words[1] === "show") return "project.show";
 	}

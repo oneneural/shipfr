@@ -57,3 +57,27 @@ export interface AddProjectResult {
 	readonly outcome: AddProjectOutcome;
 	readonly project: ProjectDetail;
 }
+
+/**
+ * What `project relocate` found at the registered (old) path, so a person sees what it checked:
+ * - `missing`: no `.shipfr/project.md` there (the folder was moved, deleted or is not mounted).
+ * - `other_project`: the descriptor there belongs to another project.
+ * - `same_folder`: the old path now leads to the new folder (a symbolic link, or a case-only rename).
+ */
+export type PreviousPathState = "missing" | "other_project" | "same_folder";
+
+/**
+ * - `relocated`: the registered path now points to the new folder.
+ * - `already_registered`: the project is already registered at this folder; nothing changed.
+ */
+export type RelocateOutcome = "relocated" | "already_registered";
+
+export interface RelocateProjectResult {
+	readonly outcome: RelocateOutcome;
+	/** The path the project was registered at before; the same as `project.path` when nothing changed. */
+	readonly previous_path: string;
+	/** What the old path held; null when nothing changed. */
+	readonly previous_state: PreviousPathState | null;
+	/** The project at its new path. */
+	readonly project: ProjectDetail;
+}

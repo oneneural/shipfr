@@ -15,6 +15,7 @@ import {
 	type ProjectRef,
 	type ProjectState,
 	type ProjectSummary,
+	type RelocateProjectResult,
 	type ShipfrError,
 	STATUS_LABEL,
 	type TextField,
@@ -116,6 +117,32 @@ export function addResult({ outcome, project }: AddProjectResult, ctx: HumanCont
 		case "already_registered":
 			return `${name} is already registered at ${path}. Nothing changed.\n`;
 	}
+}
+
+export function relocateResult(result: RelocateProjectResult, ctx: HumanContext): string {
+	const { style } = ctx;
+	const { project } = result;
+	const path = tilde(project.path, ctx.home);
+	const name = style.bold(title(project));
+	if (result.outcome === "already_registered") {
+		return `${name} is already registered at ${path}. Nothing changed.\n`;
+	}
+	const previous = tilde(result.previous_path, ctx.home);
+	const checked =
+		result.previous_state === "same_folder"
+			? `The old path ${previous} now leads to this folder.`
+			: `The old folder ${previous} no longer holds this project.`;
+	return `${style.ok("Relocated")} ${name}\n${labelled(
+		[
+			["From", previous],
+			["To", path],
+			["UID", project.uid],
+			...(project.state === "read_only"
+				? [["State", "read-only: a newer schema, never written by this ShipFR"] as const]
+				: []),
+		],
+		style,
+	).join("\n")}\n${checked}\n`;
 }
 
 export function workspace(info: WorkspaceInfo, ctx: HumanContext): string {

@@ -1,4 +1,4 @@
-import { rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { machine, snapshot } from "./harness.ts";
@@ -39,6 +39,14 @@ describe("read commands never write", () => {
 		const plain = m.project("plain");
 		const gone = m.project("atlas", "gone");
 		const messy = m.project("messy");
+		// A copy of a registered project, and a project registered at the gone path that now lives elsewhere.
+		const copy = m.project("atlas", "atlas-copy");
+		const moved = m.project("atlas", "moved");
+		const movedDescriptor = join(moved, ".shipfr", "project.md");
+		writeFileSync(
+			movedDescriptor,
+			readFileSync(movedDescriptor, "utf8").replace("000000000001", "000000000009"),
+		);
 		symlinkSync(
 			join(atlas, "src", "trips.txt"),
 			join(messy, ".shipfr", "issues", "MSY-50-link.md"),
@@ -73,7 +81,17 @@ describe("read commands never write", () => {
 		const before = snapshot(m.home);
 
 		const codes: number[] = [];
-		for (const cwd of [atlas, join(atlas, "src"), messy, invalid, newer, plain, m.home]) {
+		for (const cwd of [
+			atlas,
+			join(atlas, "src"),
+			messy,
+			invalid,
+			newer,
+			plain,
+			copy,
+			moved,
+			m.home,
+		]) {
 			for (const args of READS) {
 				codes.push((await m.run(args, cwd)).code, (await m.run([...args, "--json"], cwd)).code);
 			}

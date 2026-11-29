@@ -10,10 +10,10 @@ How to cut a `shipfr` pre-release. While the repo is private, a release is a Git
 
 ```bash
 pnpm release:pack     # builds, bundles and packs apps/shipfr/release/shipfr-<version>.tgz (+ .sha256)
-pnpm release:smoke    # installs it offline in a temporary prefix and runs the Read journey and every kind of edit
+pnpm release:smoke    # installs it offline in a temporary prefix and runs the Read journey, every kind of edit and a move
 ```
 
-`release:pack` prints the tarball's files, sizes and the bundled libraries with their licenses. It fails if the bundle loads anything but Node's own modules or bundles a license outside the allowlist. `release:smoke` takes an optional path, so it also checks a downloaded tarball: `node apps/shipfr/scripts/smoke.ts ~/Downloads/shipfr-0.1.0-pre.1.tgz` (it needs only Node and npm, and the `atlas` fixture from this repo). It uses a temporary HOME, npm prefix, npm cache and `SHIPFR_HOME`, a dead registry address and npm's offline mode, and removes them when it passes. The edits it runs: status, several fields at once, clears, labels added and removed, an estimate, a body from standard input, and the refusals (exit 2, 4 and 5) with the file untouched. CI runs both on every pull request.
+`release:pack` prints the tarball's files, sizes and the bundled libraries with their licenses. It fails if the bundle loads anything but Node's own modules or bundles a license outside the allowlist. `release:smoke` takes an optional path, so it also checks a downloaded tarball: `node apps/shipfr/scripts/smoke.ts ~/Downloads/shipfr-0.1.0-pre.1.tgz` (it needs only Node and npm, and the `atlas` fixture from this repo). It uses a temporary HOME, npm prefix, npm cache and `SHIPFR_HOME`, a dead registry address and npm's offline mode, and removes them when it passes. The edits it runs: status, several fields at once, clears, labels added and removed, an estimate, a body from standard input, and the refusals (exit 2, 4 and 5) with the file untouched; then it moves Atlas to another folder, checks that commands there point at `project relocate`, relocates it and checks that no project file changed. CI runs both on every pull request.
 
 ## Cut a pre-release
 

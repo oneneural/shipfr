@@ -5,6 +5,9 @@ import { validateDescriptor } from "./validate-descriptor.ts";
 
 export const DESCRIPTOR_FILE = ".shipfr/project.md";
 
+/** Ends every message about a registration whose folder no longer holds its project. */
+const RELOCATE_LINE = "If it moved, run `shipfr project relocate` in its new folder.";
+
 /** A registered project as it is on disk now: its registry entry joined with its descriptor and issue count. */
 export async function viewProject(
 	content: ContentReader,
@@ -43,7 +46,7 @@ async function readProject(
 				{
 					code: "registry.project_missing",
 					severity: "error",
-					message: `There is no ${DESCRIPTOR_FILE} at ${entry.path}. The folder was moved, deleted or is not mounted.`,
+					message: `There is no ${DESCRIPTOR_FILE} at ${entry.path}. The folder was moved, deleted or is not mounted. ${RELOCATE_LINE}`,
 				},
 			],
 			descriptor: descriptor(null),
@@ -83,7 +86,7 @@ async function readProject(
 				{
 					code: "registry.uid_mismatch",
 					severity: "error",
-					message: `${DESCRIPTOR_FILE} at ${entry.path} now belongs to another project (uid ${JSON.stringify(data.uid)}), not the registered ${entry.uid}.`,
+					message: `${DESCRIPTOR_FILE} at ${entry.path} now belongs to another project (uid ${JSON.stringify(data.uid)}), not the registered ${entry.uid}. ${RELOCATE_LINE}`,
 					key: "uid",
 					...lineOf(source.keyLines, "uid"),
 				},

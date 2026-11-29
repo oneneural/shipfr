@@ -21,7 +21,11 @@ const encoder = new TextEncoder();
 /** Folders and descriptors in memory, keyed by absolute POSIX path. */
 export class MemoryContent implements ContentStore {
 	readonly folders = new Set<string>(["/"]);
+	/** Symbolic links to folders (or other spellings of one, as on a case-insensitive disk): path to real path. */
+	readonly links = new Map<string, string>();
 	readonly descriptors = new Map<string, Uint8Array>();
+	/** Roots whose descriptor can't be read, with the reason. */
+	readonly unreadableDescriptors = new Map<string, string>();
 	/** Issue files by project root, then file name; a string is the reason the entry can't be read. */
 	readonly issues = new Map<string, Map<string, Uint8Array | string>>();
 	/** Roots whose `.shipfr/issues/` can't be listed, with the reason. */
@@ -64,8 +68,24 @@ export class MemoryContent implements ContentStore {
 		return this;
 	}
 
+	/** Adds a link at `path` to the folder `target`, followed by every read as the filesystem would. */
+	link(path: string, target: string): this {
+		this.folder(posix.dirname(path));
+		this.links.set(path, target);
+		return this;
+	}
+
+	/** The real path of `path`, following a link at it or at any folder above it. */
+	private real(path: string): string {
+		for (const [link, target] of this.links) {
+			if (path === link || path.startsWith(`${link}/`))
+				return this.real(target + path.slice(link.length));
+		}
+		return path;
+	}
+
 	async resolveDirectory(base: string, path: string): Promise<string | null> {
-		const resolved = posix.resolve(base, path);
+		const resolved = this.real(posix.resolve(base, path));
 		return this.folders.has(resolved) ? resolved : null;
 	}
 
@@ -128,7 +148,9 @@ export class MemoryContent implements ContentStore {
 	}
 
 	async readDescriptor(root: string): Promise<SourceRead> {
-		const bytes = this.descriptors.get(root);
+		const unreadable = this.unreadableDescriptors.get(root);
+		if (unreadable !== undefined) return { kind: "unreadable", message: unreadable };
+		const bytes = this.descriptors.get(this.real(root));
 		return bytes === undefined ? { kind: "missing" } : { kind: "read", source: parseSource(bytes) };
 	}
 
@@ -148,6 +170,9 @@ export class MemoryRegistry implements Registry {
 	entries: RegistryEntry[] = [];
 	exists = false;
 	writes = 0;
+	/** For each move, whether a project lock was held. */
+	readonly movedWhileLocked: boolean[] = [];
+	locks: MemoryLocks | undefined;
 
 	with(...entries: RegistryEntry[]): this {
 		this.entries.push(...entries);
@@ -165,6 +190,11 @@ export class MemoryRegistry implements Registry {
 			this.entries.push(decision.entry);
 			this.exists = true;
 			this.writes += 1;
+		}
+		if (decision.kind === "move") {
+			this.entries = this.entries.map((e) => (e.uid === decision.entry.uid ? decision.entry : e));
+			this.writes += 1;
+			this.movedWhileLocked.push((this.locks?.held.size ?? 0) > 0);
 		}
 		return decision;
 	}
@@ -200,6 +230,7 @@ export function memoryPorts(
 	locks: MemoryLocks;
 } {
 	content.locks = locks;
+	registry.locks = locks;
 	return {
 		content,
 		registry,

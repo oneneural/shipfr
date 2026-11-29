@@ -8,7 +8,14 @@ import {
 } from "@shipfr/contracts";
 import { failure, success } from "./outcome.ts";
 import { baseName } from "./paths.ts";
-import type { DescriptorField, Ports, RegistryDecision, RegistryEntry } from "./ports.ts";
+import { checkOldPath, folderProject, movedError } from "./placement.ts";
+import type {
+	ContentReader,
+	DescriptorField,
+	Ports,
+	RegistryDecision,
+	RegistryEntry,
+} from "./ports.ts";
 import { DESCRIPTOR_FILE, markDuplicateKeys, viewProject } from "./project-view.ts";
 import { validateDescriptor } from "./validate-descriptor.ts";
 import { isProjectKey, isSingleLine } from "./values.ts";
@@ -95,6 +102,53 @@ async function register(
 	outcome: "registered" | "initialized",
 ): Promise<Outcome<AddProjectResult>> {
 	const { content, registry, clock } = ports;
+	const checked = await registrableDescriptor(content, root, "registered");
+	if (!checked.ok) return checked;
+	const uid = checked.value;
+
+	// The same project registered at another path: say whether it moved here (relocate) or this is a copy.
+	const elsewhere = (await registry.read()).entries.find((e) => e.uid === uid && e.path !== root);
+	if (elsewhere !== undefined) {
+		const project = (await folderProject(content, root)) ?? { uid, key: null };
+		const old = await checkOldPath(content, elsewhere, root);
+		return { ok: false, error: movedError(project, elsewhere, root, old) };
+	}
+
+	const entry: RegistryEntry = { uid, path: root, added_at: wholeSeconds(clock.now()) };
+	const decision = await registry.update((current): RegistryDecision => {
+		const same = current.entries.find((e) => e.uid === uid);
+		if (same !== undefined && same.path === root) return { kind: "keep", entry: same };
+		// Registered elsewhere since the check above, by another process: the same refusal, without the old-path check.
+		if (same !== undefined) {
+			return {
+				kind: "refuse",
+				error: movedError({ uid, key: null }, same, root, { kind: "moved", state: "missing" }),
+			};
+		}
+		const holder = current.entries.find((e) => e.path === root);
+		if (holder !== undefined) return { kind: "refuse", error: pathRegistered(root, holder).error };
+		return { kind: "add", entry };
+	});
+	if (decision.kind === "refuse") return { ok: false, error: decision.error };
+
+	const { project, warnings } = await viewRegistered(ports, decision.entry);
+	return success(
+		{ outcome: decision.kind === "keep" ? "already_registered" : outcome, project },
+		warnings,
+	);
+}
+
+/**
+ * Reads the descriptor at `root` for registering it (or relocating to it) and returns its UID: it must be valid by
+ * v1 rules. A newer schema passes, read-only, with its schema.unsupported warning shown later: only the registry is
+ * written, and the project is shown as far as v1 allows and never written (ADR 0001). Errors in the keys v1 can read
+ * refuse it.
+ */
+export async function registrableDescriptor(
+	content: ContentReader,
+	root: string,
+	done: "registered" | "relocated",
+): Promise<Outcome<string>> {
 	const read = await content.readDescriptor(root);
 	if (read.kind !== "read") {
 		return failure("io.failure", `${DESCRIPTOR_FILE} at ${root} can't be read.`, {
@@ -104,53 +158,33 @@ async function register(
 	const { source } = read;
 	const validation = source.ok ? validateDescriptor(source) : null;
 	const diagnostics = validation?.diagnostics ?? (source.ok ? [] : source.diagnostics);
-	// A newer schema is registered read-only, with its schema.unsupported warning: registering writes only the
-	// registry, and the project is shown as far as v1 allows and never written (ADR 0001). Errors in the keys v1
-	// can read still refuse it.
 	if (!source.ok || diagnostics.some((d) => d.severity === "error")) {
+		const again = done === "registered" ? "shipfr project add" : "shipfr project relocate";
 		return failure(
 			"validation.failed",
-			`${DESCRIPTOR_FILE} at ${root} is not a valid v1 descriptor, so it was not registered. Nothing was changed.`,
+			`${DESCRIPTOR_FILE} at ${root} is not a valid v1 descriptor, so it was not ${done}. Nothing was changed.`,
 			{
-				hint: "Fix the problems listed, then run `shipfr project add` again.",
+				hint: `Fix the problems listed, then run \`${again}\` again.`,
 				details: { path: root, diagnostics },
 			},
 		);
 	}
+	return success(source.data.uid as string);
+}
 
-	const uid = source.data.uid as string;
-	const entry: RegistryEntry = { uid, path: root, added_at: wholeSeconds(clock.now()) };
-	const decision = await registry.update((current): RegistryDecision => {
-		const same = current.entries.find((e) => e.uid === uid);
-		if (same !== undefined && same.path === root) return { kind: "keep", entry: same };
-		if (same !== undefined) {
-			return {
-				kind: "refuse",
-				error: {
-					code: "conflict.project_moved",
-					message: `This project (uid ${uid}) is already registered at ${same.path}.`,
-					hint: "A copy or a moved checkout of a registered project can't be registered twice yet; relocation comes later (SHIP-19).",
-					details: { uid, registered_path: same.path, path: root },
-				},
-			};
-		}
-		const holder = current.entries.find((e) => e.path === root);
-		if (holder !== undefined) return { kind: "refuse", error: pathRegistered(root, holder).error };
-		return { kind: "add", entry };
-	});
-	if (decision.kind === "refuse") return { ok: false, error: decision.error };
-
+/** A registered project as shown after a registry write, with the duplicate-key and other warnings it carries. */
+export async function viewRegistered(
+	ports: Pick<Ports, "content" | "registry">,
+	entry: RegistryEntry,
+): Promise<{ project: ProjectDetail; warnings: Diagnostic[] }> {
+	const { content, registry } = ports;
 	const { entries } = await registry.read();
 	const others = await Promise.all(
-		entries.filter((e) => e.uid !== uid).map((e) => viewProject(content, e)),
+		entries.filter((e) => e.uid !== entry.uid).map((e) => viewProject(content, e)),
 	);
-	const project = await viewProject(content, decision.entry);
+	const project = await viewProject(content, entry);
 	const [marked] = markDuplicateKeys([project, ...others]) as [ProjectDetail];
-	const warnings: Diagnostic[] = marked.diagnostics.filter((d) => d.severity === "warning");
-	return success(
-		{ outcome: decision.kind === "keep" ? "already_registered" : outcome, project: marked },
-		warnings,
-	);
+	return { project: marked, warnings: marked.diagnostics.filter((d) => d.severity === "warning") };
 }
 
 function alreadyInitialized<T>(folder: string): Outcome<T> {
@@ -160,7 +194,7 @@ function alreadyInitialized<T>(folder: string): Outcome<T> {
 	});
 }
 
-function pathRegistered(
+export function pathRegistered(
 	folder: string,
 	holder: RegistryEntry,
 ): Extract<Outcome<never>, { ok: false }> {

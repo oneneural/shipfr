@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { RegistryEntry } from "@shipfr/core";
 import { describe, expect, it } from "vitest";
 import { createFileRegistry } from "../src/index.ts";
+import { failing, type Step } from "./failing-ops.ts";
 import { snapshot, tempFolder } from "./temp.ts";
 
 const entry = (n: number): RegistryEntry => ({
@@ -151,7 +152,7 @@ describe("updating the registry", () => {
 			token: "theirs",
 		});
 		writeFileSync(lock, text);
-		const registry = createFileRegistry(data, { timeoutMs: 100, retryMs: 10 });
+		const registry = createFileRegistry(data, { lock: { timeoutMs: 100, retryMs: 10 } });
 		await expect(registry.update(add(entry(1)))).rejects.toMatchObject({
 			error: { code: "store.locked" },
 		});
@@ -176,4 +177,58 @@ describe("updating the registry", () => {
 		await createFileRegistry(data).update(add(entry(2)));
 		expect(Object.keys(snapshot(data)).sort()).toStrictEqual([".", "./config.json"]);
 	});
+});
+
+describe("moving a registry entry", () => {
+	const move = (e: RegistryEntry) => () => ({ kind: "move", entry: e }) as const;
+
+	it("rewrites only that entry's path, keeping its other keys, its position and every other entry", async () => {
+		const data = tempFolder();
+		writeFileSync(
+			join(data, "config.json"),
+			JSON.stringify({
+				schema_version: 1,
+				preferences: { theme: "dark" },
+				projects: [entry(1), { ...entry(2), note: "x" }, entry(3)],
+			}),
+		);
+		const moved = { ...entry(2), path: "/work/p2" };
+		expect(await createFileRegistry(data).update(move(moved))).toStrictEqual({
+			kind: "move",
+			entry: moved,
+		});
+		expect(JSON.parse(readFileSync(join(data, "config.json"), "utf8"))).toStrictEqual({
+			schema_version: 1,
+			preferences: { theme: "dark" },
+			projects: [entry(1), { ...entry(2), note: "x", path: "/work/p2" }, entry(3)],
+		});
+		expect(Object.keys(snapshot(data)).sort()).toStrictEqual([".", "./config.json"]);
+	});
+
+	it("keeps an add and a move that race", async () => {
+		const data = tempFolder();
+		await createFileRegistry(data).update(add(entry(1)));
+		await Promise.all([
+			createFileRegistry(data).update(add(entry(2))),
+			createFileRegistry(data).update(move({ ...entry(1), path: "/work/p1" })),
+		]);
+		const { entries } = await createFileRegistry(data).read();
+		expect(entries).toContainEqual({ ...entry(1), path: "/work/p1" });
+		expect(entries).toContainEqual(entry(2));
+	});
+
+	it.each<Step>(["open", "writeFile", "sync", "close", "rename"])(
+		"leaves the old registry and no temporary file when %s fails",
+		async (step) => {
+			const data = tempFolder();
+			await createFileRegistry(data).update(add(entry(1)));
+			const before = readFileSync(join(data, "config.json"));
+			const registry = createFileRegistry(data, { fileOps: failing(step) });
+			await expect(registry.update(move({ ...entry(1), path: "/work/p1" }))).rejects.toMatchObject({
+				error: { code: "io.failure" },
+			});
+			expect(readFileSync(join(data, "config.json")).equals(before)).toBe(true);
+			expect(Object.keys(snapshot(data)).sort()).toStrictEqual([".", "./config.json"]);
+		},
+	);
 });

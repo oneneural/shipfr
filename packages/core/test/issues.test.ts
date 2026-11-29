@@ -199,7 +199,7 @@ describe("listIssues", () => {
 			error: {
 				code: "not_found.project",
 				message:
-					"There is no .shipfr/project.md at /dev/atlas. The folder was moved, deleted or is not mounted.",
+					"There is no .shipfr/project.md at /dev/atlas. The folder was moved, deleted or is not mounted. If it moved, run `shipfr project relocate` in its new folder.",
 				details: { uid: ATLAS_UID, path: ROOT },
 			},
 		});
