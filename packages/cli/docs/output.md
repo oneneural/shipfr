@@ -41,7 +41,7 @@ Failure:
 
 - `command` is `project.add`, `project.list`, `project.show`, `workspace`, or `shipfr` for a usage error before a command is known.
 - `data` is the record from `@shipfr/contracts`: `AddProjectResult`, `ProjectList`, `ProjectDetail` or `WorkspaceInfo`. Field names are snake_case.
-- `meta.warnings` holds diagnostics with severity `warning` that didn't stop the command, such as `registry.duplicate_key`.
+- `meta.warnings` holds diagnostics with severity `warning` that didn't stop the command, such as `registry.duplicate_key`, or `schema.unsupported` when `project add` registers a newer-schema project read-only.
 - `hint` is null when there is no obvious next step. `details` is always an object; `validation.failed` puts the file's `diagnostics` there, `scope.ambiguous` its `candidates`.
 - A version 1 reader can rely on these fields; new fields may be added without a new version.
 
@@ -62,7 +62,7 @@ The exit code comes from the error's category, so scripts can branch without par
 | 4 | `recovery_required` | `conflict.project_moved` | The project is already registered at another path (relocation is SHIP-19) |
 | 4 | `recovery_required` | `conflict.path_registered` | The folder is registered to another project |
 | 5 | `validation_failed` | `validation.failed` | The descriptor breaks file format v1; `details.diagnostics` lists every problem |
-| 5 | `schema_unsupported` | `schema.unsupported` | The descriptor has a newer schema than this ShipFR |
+| 5 | `schema_unsupported` | `schema.unsupported` | A write to a file with a newer schema (from the edit commands on). Reads and `project add` show such a project read-only with a `schema.unsupported` warning instead |
 | 6 | `store_unavailable` | `store.registry_invalid` | `config.json` can't be read; it is never overwritten |
 | 6 | `store_unavailable` | `store.locked` | Another ShipFR process holds the registry lock; retryable |
 | 6 | `io_failure` | `io.failure` | A filesystem operation failed |

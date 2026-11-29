@@ -123,14 +123,32 @@ describe("addProject without init", () => {
 		});
 	});
 
-	it("refuses a newer schema", async () => {
+	it("registers a newer schema read-only, with the schema.unsupported warning", async () => {
 		const text = descriptorText(ATLAS_UID, "ATL", "Atlas").replace(
 			"schema_version: 1",
 			"schema_version: 2",
 		);
 		const ports = memoryPorts(new MemoryContent().descriptor("/dev/atlas", text));
 		const result = await createShipfr(ports).addProject({ cwd: "/dev/atlas" });
-		expect(result).toMatchObject({ ok: false, error: { code: "schema.unsupported" } });
+		expect(result).toMatchObject({
+			ok: true,
+			value: { outcome: "registered", project: { uid: ATLAS_UID, key: "ATL", state: "read_only" } },
+			warnings: [
+				{ code: "schema.unsupported", severity: "warning", key: "schema_version", line: 2 },
+			],
+		});
+		expect(ports.registry.entries.map((e) => e.uid)).toStrictEqual([ATLAS_UID]);
+		expect(ports.content.writes).toBe(0);
+	});
+
+	it("still refuses a newer schema whose v1 keys break v1", async () => {
+		const text = descriptorText(ATLAS_UID, "atl", "Atlas").replace(
+			"schema_version: 1",
+			"schema_version: 2",
+		);
+		const ports = memoryPorts(new MemoryContent().descriptor("/dev/atlas", text));
+		const result = await createShipfr(ports).addProject({ cwd: "/dev/atlas" });
+		expect(result).toMatchObject({ ok: false, error: { code: "validation.failed" } });
 		expect(ports.registry.writes).toBe(0);
 	});
 

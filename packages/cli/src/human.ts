@@ -91,6 +91,9 @@ export function addResult({ outcome, project }: AddProjectResult, ctx: HumanCont
 				[
 					["Path", path],
 					["UID", project.uid],
+					...(project.state === "read_only"
+						? [["State", "read-only: a newer schema, never written by this ShipFR"] as const]
+						: []),
 				],
 				style,
 			).join("\n")}\n`;

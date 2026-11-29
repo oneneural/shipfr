@@ -104,13 +104,9 @@ async function register(
 	const { source } = read;
 	const validation = source.ok ? validateDescriptor(source) : null;
 	const diagnostics = validation?.diagnostics ?? (source.ok ? [] : source.diagnostics);
-	if (validation?.newerSchema === true) {
-		return failure(
-			"schema.unsupported",
-			`${DESCRIPTOR_FILE} at ${root} uses a newer schema than this ShipFR supports, so it was not registered.`,
-			{ hint: "Upgrade ShipFR to work with this project.", details: { path: root, diagnostics } },
-		);
-	}
+	// A newer schema is registered read-only, with its schema.unsupported warning: registering writes only the
+	// registry, and the project is shown as far as v1 allows and never written (ADR 0001). Errors in the keys v1
+	// can read still refuse it.
 	if (!source.ok || diagnostics.some((d) => d.severity === "error")) {
 		return failure(
 			"validation.failed",

@@ -18,7 +18,7 @@ How core checks `.shipfr/project.md` against [file format v1](../../../docs/adr/
 - **Any YAML string style** is accepted (plain, single- or double-quoted). A value of the wrong type, such as `name: 2026`, is `validation.wrong_type`.
 - **Reserved keys** (`workflow`, `path_base`, `repositories`, `documentation`, `aliases`) are kept and not reported.
 - **Unknown keys** are a note, `metadata.unknown_key`, so a typo stays visible; the file stays valid.
-- **A newer `schema_version`** is a warning, `schema.unsupported`: the project is shown read-only (`state: read_only`) and never written, and `project add` refuses to register it. The v1 checks still run on the keys it shares with v1; unknown-key notes are skipped, since a newer schema is expected to add keys.
+- **A newer `schema_version`** is a warning, `schema.unsupported`: the project is shown read-only (`state: read_only`) and never written. `project add` registers it read-only, with the warning (registering writes only the registry), unless the keys v1 can read break v1. The v1 checks still run on the keys it shares with v1; unknown-key notes are skipped, since a newer schema is expected to add keys.
 - **Files that don't parse** keep the markdown package's `malformed.*` or `refused.no_frontmatter` diagnostic and are `invalid`.
 
 ## Severity and order

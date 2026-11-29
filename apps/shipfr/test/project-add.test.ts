@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { AddProjectResult } from "@shipfr/contracts";
+import type { AddProjectResult, ProjectDetail } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { failed, fixtureBytes, machine, snapshot, success } from "./harness.ts";
 
@@ -112,17 +112,58 @@ describe("shipfr project add", () => {
 		});
 	});
 
-	it("refuses a newer-schema descriptor", async () => {
+	it("registers a newer-schema descriptor read-only, with a warning, and writes nothing in it", async () => {
 		const m = machine();
 		const newer = m.project("newer");
 		const before = snapshot(newer);
-		const run = await m.run(["project", "add", "--json"], newer);
-		expect(run.code).toBe(5);
-		expect(failed(run).error).toMatchObject({
-			code: "schema.unsupported",
-			category: "schema_unsupported",
+
+		const run = await m.run(["project", "add"], newer);
+		expect(run).toStrictEqual({
+			code: 0,
+			stdout: [
+				"Registered NEW  Newer",
+				"Path   ~/dev/newer",
+				"UID    019b3fa1-2ce8-7000-8000-000000000004",
+				"State  read-only: a newer schema, never written by this ShipFR",
+				"",
+			].join("\n"),
+			stderr:
+				"warning: The descriptor uses schema_version 2; this ShipFR supports 1. It is shown read-only and never written. (schema.unsupported)\n",
 		});
 		expect(snapshot(newer)).toStrictEqual(before);
+		expect(m.registry()).toStrictEqual({
+			schema_version: 1,
+			projects: [
+				{
+					uid: "019b3fa1-2ce8-7000-8000-000000000004",
+					path: newer,
+					added_at: "2026-11-29T12:00:00Z",
+				},
+			],
+		});
+
+		const json = success<AddProjectResult>(await m.run(["project", "add", "--json"], newer));
+		expect(json.data).toMatchObject({
+			outcome: "already_registered",
+			project: { state: "read_only" },
+		});
+		expect(json.meta.warnings).toMatchObject([{ code: "schema.unsupported", severity: "warning" }]);
+
+		const list = await m.run(["project", "list"]);
+		expect(list.stdout.split("\n")[1]).toBe("NEW  Newer  ~/dev/newer  read-only");
+		const show = success<ProjectDetail>(await m.run(["project", "show", "--json"], newer));
+		expect(show.data).toMatchObject({ key: "NEW", name: "Newer", state: "read_only" });
+		expect(snapshot(newer)).toStrictEqual(before);
+	});
+
+	it("still refuses a newer-schema descriptor whose v1 keys break v1", async () => {
+		const m = machine();
+		const newer = m.project("newer");
+		const descriptor = join(newer, ".shipfr", "project.md");
+		writeFileSync(descriptor, readFileSync(descriptor, "utf8").replace('key: "NEW"', 'key: "new"'));
+		const run = await m.run(["project", "add", "--json"], newer);
+		expect(run.code).toBe(5);
+		expect(failed(run).error).toMatchObject({ code: "validation.failed" });
 		expect(m.registry()).toBeNull();
 	});
 
