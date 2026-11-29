@@ -3,6 +3,7 @@ export type {
 	EditIssueInput,
 	ListIssuesInput,
 	Outcome,
+	RelocateProjectInput,
 	Scope,
 	ShipfrApi,
 	ShowIssueInput,
@@ -57,10 +58,13 @@ export {
 export type {
 	AddProjectOutcome,
 	AddProjectResult,
+	PreviousPathState,
 	ProjectDetail,
 	ProjectList,
 	ProjectState,
 	ProjectSummary,
+	RelocateOutcome,
+	RelocateProjectResult,
 	WorkspaceInfo,
 } from "./records.ts";
 export type { ParsedSource } from "./source.ts";

@@ -1,7 +1,13 @@
 import type { Diagnostic } from "./diagnostic.ts";
 import type { ShipfrError } from "./errors.ts";
 import type { IssueEdit, IssueList, IssueShow } from "./issue.ts";
-import type { AddProjectResult, ProjectDetail, ProjectList, WorkspaceInfo } from "./records.ts";
+import type {
+	AddProjectResult,
+	ProjectDetail,
+	ProjectList,
+	RelocateProjectResult,
+	WorkspaceInfo,
+} from "./records.ts";
 
 /** The result of every operation: a value with any warnings, or one typed error. */
 export type Outcome<T> =
@@ -24,6 +30,16 @@ export interface AddProjectInput {
 		/** Defaults to the folder name. */
 		readonly name?: string;
 	};
+}
+
+/**
+ * Points a registered project's registration at the folder it now lives in. The project is the one whose
+ * `.shipfr/project.md` is at or above `path`; its UID picks the registry entry. Writes only the registry.
+ */
+export interface RelocateProjectInput {
+	readonly cwd: string;
+	/** A folder in the moved project, relative to `cwd`. Defaults to `cwd`. */
+	readonly path?: string;
 }
 
 export interface ListIssuesInput {
@@ -89,6 +105,7 @@ export interface EditIssueInput {
  */
 export interface ShipfrApi {
 	addProject(input: AddProjectInput): Promise<Outcome<AddProjectResult>>;
+	relocateProject(input: RelocateProjectInput): Promise<Outcome<RelocateProjectResult>>;
 	listProjects(): Promise<Outcome<ProjectList>>;
 	showProject(scope: Scope): Promise<Outcome<ProjectDetail>>;
 	workspace(): Promise<Outcome<WorkspaceInfo>>;
