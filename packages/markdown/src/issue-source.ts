@@ -91,7 +91,7 @@ function keyAt(text: string, index: number): string | null {
 	return /^\s*["']?([^"':#]+?)["']?\s*:/.exec(line)?.[1] ?? null;
 }
 
-/** The top-level `status` entry, if the frontmatter has one. A `status` key nested deeper is not the status. */
-export function findStatusPair(root: YAMLMap | null): Pair | undefined {
-	return root?.items.find((pair) => isScalar(pair.key) && pair.key.value === "status");
+/** The top-level entry for `key`, if the frontmatter has one. The same key nested deeper is not it. */
+export function findPair(root: YAMLMap | null, key: string): Pair | undefined {
+	return root?.items.find((pair) => isScalar(pair.key) && pair.key.value === key);
 }

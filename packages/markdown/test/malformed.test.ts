@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { parseIssue, revisionOf, setStatus } from "../src/index.ts";
-import { fixture, malformedCases, type RejectCase, refusedCases } from "./cases.ts";
+import { parseIssue, revisionOf } from "../src/index.ts";
+import { fixture, malformedCases, type RejectCase, refusedCases, setStatus } from "./cases.ts";
 
 function expectNoEdit({ name, code, line }: RejectCase, errorCode: "malformed" | "refused"): void {
 	const original = fixture(name);

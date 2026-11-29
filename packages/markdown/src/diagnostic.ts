@@ -12,10 +12,16 @@ export function sourceError(
 	message: string,
 	line: number,
 	column?: number,
+	key?: string,
 ): SourceDiagnostic {
-	return column === undefined
-		? { code, severity: "error", message, line }
-		: { code, severity: "error", message, line, column };
+	return {
+		code,
+		severity: "error",
+		message,
+		...(key === undefined ? {} : { key }),
+		line,
+		...(column === undefined ? {} : { column }),
+	};
 }
 
 export function isMalformed(diagnostic: Diagnostic): boolean {

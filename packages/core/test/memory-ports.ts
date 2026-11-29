@@ -1,8 +1,10 @@
 import { posix } from "node:path";
-import { formatNewFile, parseSource, setStatus } from "@shipfr/markdown";
+import { formatNewFile, parseSource, setFields } from "@shipfr/markdown";
 import type {
 	ContentStore,
 	DescriptorField,
+	FieldEdit,
+	FieldsEdit,
 	IssueFolderRead,
 	IssueWrite,
 	Ports,
@@ -12,7 +14,6 @@ import type {
 	RegistryEntry,
 	RegistrySnapshot,
 	SourceRead,
-	StatusEdit,
 } from "../src/index.ts";
 
 const encoder = new TextEncoder();
@@ -26,10 +27,15 @@ export class MemoryContent implements ContentStore {
 	/** Roots whose `.shipfr/issues/` can't be listed, with the reason. */
 	readonly unlistable = new Map<string, string>();
 	writes = 0;
-	/** Every status write, with whether the project lock was held. */
-	readonly statusWrites: { root: string; name: string; status: string; locked: boolean }[] = [];
-	/** Runs just before a status write reads the file, as if another program changed it in between. */
-	beforeStatusWrite: ((root: string, name: string) => void) | undefined;
+	/** Every issue write, with the fields asked for and whether the project lock was held. */
+	readonly issueWrites: {
+		root: string;
+		name: string;
+		fields: readonly FieldEdit[];
+		locked: boolean;
+	}[] = [];
+	/** Runs just before an issue write reads the file, as if another program changed it in between. */
+	beforeIssueWrite: ((root: string, name: string) => void) | undefined;
 	locks: MemoryLocks | undefined;
 
 	folder(path: string): this {
@@ -91,12 +97,12 @@ export class MemoryContent implements ContentStore {
 		return entry;
 	}
 
-	async setIssueStatus(root: string, name: string, edit: StatusEdit): Promise<IssueWrite> {
-		this.beforeStatusWrite?.(root, name);
+	async editIssueFields(root: string, name: string, edit: FieldsEdit): Promise<IssueWrite> {
+		this.beforeIssueWrite?.(root, name);
 		const entry = this.issues.get(root)?.get(name);
 		if (entry === undefined) return { kind: "missing" };
 		if (typeof entry === "string") throw new Error(`unreadable entry ${name} reached the writer`);
-		const result = setStatus(entry, edit);
+		const result = setFields(entry, edit);
 		if (!result.ok) {
 			const { error } = result;
 			if (error.code === "conflict.stale_revision") {
@@ -106,10 +112,10 @@ export class MemoryContent implements ContentStore {
 			return { kind: "refused", diagnostics: error.diagnostics };
 		}
 		if (result.change === "unchanged") return { kind: "unchanged" };
-		this.statusWrites.push({
+		this.issueWrites.push({
 			root,
 			name,
-			status: edit.status,
+			fields: edit.fields,
 			locked: (this.locks?.held.size ?? 0) > 0,
 		});
 		this.issues.get(root)?.set(name, result.bytes);

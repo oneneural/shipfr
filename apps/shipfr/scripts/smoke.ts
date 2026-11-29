@@ -268,6 +268,73 @@ try {
 	const edited = json(["issue", "edit", "ATL-42", "--status", "review"], atlas, "issue.edit", true);
 	check(edited.data?.change === "replaced", "issue edit --json reports the change");
 
+	// One edit of several fields: only those values change (missing keys get one line each), the name stays.
+	const file41 = join(atlas, ".shipfr", "issues", "ATL-41-plan-the-trip-page.md");
+	const before41 = fileState(file41);
+	const fields = shipfr(
+		[
+			"issue",
+			"edit",
+			"ATL-41",
+			"--title",
+			"Plan the trip page: dates #2",
+			"--priority",
+			"urgent",
+			"--assignee",
+			"dana",
+			"--due",
+			"2026-12-31",
+		],
+		atlas,
+	);
+	check(
+		fields.code === 0 &&
+			fields.stdout.includes("Priority  Medium -> Urgent") &&
+			fields.stdout.includes("Due       (none) -> 2026-12-31"),
+		"issue edit sets the title, priority, assignee and due in one edit",
+		fields,
+	);
+	const after41 = fileState(file41);
+	check(
+		after41.bytes ===
+			before41.bytes
+				.replace('title: "Plan the trip page"', 'title: "Plan the trip page: dates #2"')
+				.replace("priority: medium", "priority: urgent")
+				.replace("  unit: days\n---", '  unit: days\nassignee: dana\ndue: "2026-12-31"\n---') &&
+			after41.mode === before41.mode,
+		"only those values changed, two lines were inserted, and the mode is kept",
+	);
+	check(
+		readdirSync(dirname(file41)).includes("ATL-41-plan-the-trip-page.md"),
+		"the file keeps its name after a title change",
+	);
+
+	// Clearing writes null in place of each value: no line is removed.
+	const cleared = json(
+		["issue", "edit", "ATL-41", "--clear", "assignee,due"],
+		atlas,
+		"issue.edit",
+		true,
+	);
+	const changes = JSON.stringify(cleared.data?.changes);
+	check(
+		changes ===
+			'[{"field":"assignee","previous":"dana","value":null},{"field":"due","previous":"2026-12-31","value":null}]',
+		"issue edit --clear --json reports both fields cleared",
+	);
+	const clearedFile = fileState(file41);
+	check(
+		clearedFile.bytes ===
+			after41.bytes
+				.replace("assignee: dana", "assignee: null")
+				.replace('due: "2026-12-31"', "due: null") &&
+			clearedFile.bytes.split("\n").length === after41.bytes.split("\n").length,
+		"the clear wrote null in place of each value and kept every line",
+	);
+	const clearTitle = shipfr(["issue", "edit", "ATL-41", "--clear", "title"], atlas);
+	check(clearTitle.code === 2, "clearing the title is a usage error, exit 2", clearTitle);
+	check(fileState(file41).bytes === clearedFile.bytes, "the refused clear left the file untouched");
+
 	// A stale --expected-revision: exit 4, the file untouched.
 	const file43 = join(atlas, ".shipfr", "issues", "ATL-43-show-trip-dates-in-the-header.md");
 	const shown = json(["issue", "show", "ATL-43"], atlas, "issue.show", true);

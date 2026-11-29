@@ -34,8 +34,11 @@ export {
 } from "./errors.ts";
 export {
 	type Blocker,
+	EDITABLE_FIELDS,
+	type EditableField,
 	ESTIMATE_UNITS,
 	type EstimateUnit,
+	type FieldChange,
 	ISSUE_STATUSES,
 	type IssueDetail,
 	type IssueEdit,

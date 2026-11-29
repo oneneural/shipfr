@@ -11,11 +11,11 @@ export type MalformedCode =
 export type RefusedCode =
 	| "refused.no_frontmatter"
 	| "refused.flow_mapping"
-	| "refused.status_alias"
-	| "refused.status_anchor"
-	| "refused.status_tag"
-	| "refused.status_not_scalar"
-	| "refused.status_multiline"
+	| "refused.value_alias"
+	| "refused.value_anchor"
+	| "refused.value_tag"
+	| "refused.value_not_scalar"
+	| "refused.value_multiline"
 	| "refused.unsafe_edit";
 
 /** A file reads, but a value breaks file format v1 (ADR 0001). */

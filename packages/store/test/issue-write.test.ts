@@ -50,7 +50,7 @@ function project(text = ISSUE): { root: string; file: string; original: Buffer }
 }
 
 const edit = (original: Uint8Array, status: "done" | "review" = "done") => ({
-	status,
+	fields: [{ key: "status" as const, value: status }],
 	expectedRevision: revisionOf(original),
 });
 
@@ -72,25 +72,48 @@ async function ioFailureOf(run: Promise<unknown>): Promise<PortFailure> {
 describe("setting an issue's status on disk", () => {
 	it("replaces only the status value, keeping the BOM, CRLF and comment", async () => {
 		const { root, file, original } = project();
-		const result = await createFileContentStore().setIssueStatus(root, NAME, edit(original));
+		const result = await createFileContentStore().editIssueFields(root, NAME, edit(original));
 		const expected = Buffer.from(ISSUE.replace("status: todo #", "status: done #"));
 		expect(readFileSync(file).equals(expected)).toBe(true);
 		expect(result).toStrictEqual({ kind: "written", revision: revisionOf(expected) });
 		expect(entries(root)).toStrictEqual([NAME]);
 	});
 
+	it("writes several fields in one replace, inserting missing keys with the file's newline", async () => {
+		const { root, file, original } = project();
+		chmodSync(file, 0o640);
+		const result = await createFileContentStore().editIssueFields(root, NAME, {
+			fields: [
+				{ key: "title", value: "Add passkey sign-in" },
+				{ key: "priority", value: "high" },
+				{ key: "due", value: "2026-12-31", quote: true },
+			],
+			expectedRevision: revisionOf(original),
+		});
+		const expected = Buffer.from(
+			ISSUE.replace('"Add email sign-in"', '"Add passkey sign-in"').replace(
+				'Z"\r\n---',
+				'Z"\r\npriority: high\r\ndue: "2026-12-31"\r\n---',
+			),
+		);
+		expect(readFileSync(file).equals(expected)).toBe(true);
+		expect(result).toStrictEqual({ kind: "written", revision: revisionOf(expected) });
+		expect(statSync(file).mode & 0o7777).toBe(0o640);
+		expect(entries(root)).toStrictEqual([NAME]);
+	});
+
 	it.each([0o600, 0o640, 0o644, 0o755])("keeps the file's mode %s", async (mode) => {
 		const { root, file, original } = project();
 		chmodSync(file, mode);
-		await createFileContentStore().setIssueStatus(root, NAME, edit(original));
+		await createFileContentStore().editIssueFields(root, NAME, edit(original));
 		expect(statSync(file).mode & 0o7777).toBe(mode);
 	});
 
 	it("writes nothing when the bytes already hold the status", async () => {
 		const { root, file, original } = project();
 		const before = snapshot(root);
-		const result = await createFileContentStore().setIssueStatus(root, NAME, {
-			status: "todo",
+		const result = await createFileContentStore().editIssueFields(root, NAME, {
+			fields: [{ key: "status", value: "todo" }],
 			expectedRevision: revisionOf(original),
 		});
 		expect(result).toStrictEqual({ kind: "unchanged" });
@@ -101,8 +124,8 @@ describe("setting an issue's status on disk", () => {
 	it("is stale, writing nothing, when the bytes no longer have the expected revision", async () => {
 		const { root, original } = project();
 		const before = snapshot(root);
-		const result = await createFileContentStore().setIssueStatus(root, NAME, {
-			status: "done",
+		const result = await createFileContentStore().editIssueFields(root, NAME, {
+			fields: [{ key: "status", value: "done" }],
 			expectedRevision: revisionOf(Buffer.from("something else")),
 		});
 		expect(result).toStrictEqual({ kind: "stale", currentRevision: revisionOf(original) });
@@ -132,7 +155,7 @@ describe("setting an issue's status on disk", () => {
 				};
 			},
 		};
-		const result = await createFileContentStore({ fileOps: opsThatRace }).setIssueStatus(
+		const result = await createFileContentStore({ fileOps: opsThatRace }).editIssueFields(
 			root,
 			NAME,
 			edit(original),
@@ -146,7 +169,7 @@ describe("setting an issue's status on disk", () => {
 	it("returns missing for a file that is gone", async () => {
 		const { root, original } = project();
 		expect(
-			await createFileContentStore().setIssueStatus(root, "ATL-1-gone.md", edit(original)),
+			await createFileContentStore().editIssueFields(root, "ATL-1-gone.md", edit(original)),
 		).toStrictEqual({
 			kind: "missing",
 		});
@@ -156,10 +179,10 @@ describe("setting an issue's status on disk", () => {
 		const text = ISSUE.replace("status: todo # set by hand", "status: !!str todo");
 		const { root, original } = project(text);
 		const before = snapshot(root);
-		const result = await createFileContentStore().setIssueStatus(root, NAME, edit(original));
+		const result = await createFileContentStore().editIssueFields(root, NAME, edit(original));
 		expect(result).toMatchObject({
 			kind: "refused",
-			diagnostics: [{ code: "refused.status_tag", severity: "error", line: 7 }],
+			diagnostics: [{ code: "refused.value_tag", severity: "error", line: 7 }],
 		});
 		expect(snapshot(root)).toStrictEqual(before);
 	});
@@ -172,7 +195,7 @@ describe("setting an issue's status on disk", () => {
 			symlinkSync(elsewhere, join(root, ".shipfr", "issues", "ATL-7-link.md"));
 			const before = snapshot(root);
 			const failure = await ioFailureOf(
-				createFileContentStore().setIssueStatus(root, "ATL-7-link.md", edit(original)),
+				createFileContentStore().editIssueFields(root, "ATL-7-link.md", edit(original)),
 			);
 			expect(failure.error).toMatchObject({ code: "io.failure" });
 			expect(failure.error.message).toContain("is a symbolic link");
@@ -184,7 +207,7 @@ describe("setting an issue's status on disk", () => {
 			linkSync(file, join(root, "other-name.md"));
 			const before = snapshot(root);
 			const failure = await ioFailureOf(
-				createFileContentStore().setIssueStatus(root, NAME, edit(original)),
+				createFileContentStore().editIssueFields(root, NAME, edit(original)),
 			);
 			expect(failure.error.message).toContain("has 2 hard links");
 			expect(snapshot(root)).toStrictEqual(before);
@@ -195,7 +218,7 @@ describe("setting an issue's status on disk", () => {
 			chmodSync(file, 0o444);
 			const before = snapshot(root);
 			const failure = await ioFailureOf(
-				createFileContentStore().setIssueStatus(root, NAME, edit(original)),
+				createFileContentStore().editIssueFields(root, NAME, edit(original)),
 			);
 			expect(failure.error.message).toContain("is read-only for this user");
 			expect(snapshot(root)).toStrictEqual(before);
@@ -204,7 +227,7 @@ describe("setting an issue's status on disk", () => {
 		it("a name that is not an issue file name", async () => {
 			const { root, original } = project();
 			const failure = await ioFailureOf(
-				createFileContentStore().setIssueStatus(root, "../project.md", edit(original)),
+				createFileContentStore().editIssueFields(root, "../project.md", edit(original)),
 			);
 			expect(failure.error.code).toBe("io.failure");
 		});
@@ -218,7 +241,7 @@ describe("setting an issue's status on disk", () => {
 			chmodSync(folder, 0o555);
 			try {
 				const failure = await ioFailureOf(
-					createFileContentStore().setIssueStatus(root, NAME, edit(original)),
+					createFileContentStore().editIssueFields(root, NAME, edit(original)),
 				);
 				expect(failure.error).toMatchObject({ code: "io.failure", details: { path: file } });
 				expect(failure.error.message).toMatch(/^Could not write .*EACCES/);
@@ -241,7 +264,7 @@ describe("setting an issue's status on disk", () => {
 		"leaves the old file complete and no temporary file when %s fails",
 		async (_what, step) => {
 			const { root, file, original } = project();
-			const result = createFileContentStore({ fileOps: failing(step) }).setIssueStatus(
+			const result = createFileContentStore({ fileOps: failing(step) }).editIssueFields(
 				root,
 				NAME,
 				edit(original),
@@ -259,7 +282,7 @@ describe("setting an issue's status on disk", () => {
 	it("still reports the write when only the folder flush fails, as on Windows", async () => {
 		const { root, file, original } = project();
 		const ops = failing("folder-sync");
-		const result = await createFileContentStore({ fileOps: ops }).setIssueStatus(
+		const result = await createFileContentStore({ fileOps: ops }).editIssueFields(
 			root,
 			NAME,
 			edit(original),

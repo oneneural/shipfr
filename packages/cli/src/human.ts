@@ -1,6 +1,7 @@
 import {
 	type AddProjectResult,
 	type Diagnostic,
+	type EditableField,
 	type IssueDetail,
 	type IssueEdit,
 	type IssueList,
@@ -287,12 +288,15 @@ export function issueEdit(result: IssueEdit, ctx: HumanContext): string {
 	if (result.change === "unchanged") {
 		return `${header}
 
-${name} is already ${statusLabel(issue.status)}; nothing written.
+${name} already has these values; nothing written.
 ${labelled([["Revision", shortRevision(result.revision)]], style).join("\n")}
 `;
 	}
 	const fields: [string, string][] = [
-		["Status", `${STATUS_LABEL[result.previous_status]} -> ${style.ok(statusLabel(issue.status))}`],
+		...result.changes.map(({ field, previous, value }): [string, string] => [
+			FIELD_LABEL[field],
+			`${fieldValue(field, previous)} -> ${style.ok(fieldValue(field, value))}`,
+		]),
 		[
 			"Revision",
 			`${shortRevision(result.revision)} ${style.dim(`(was ${shortRevision(result.previous_revision)})`)}`,
@@ -304,6 +308,29 @@ ${labelled([["Revision", shortRevision(result.revision)]], style).join("\n")}
 ${style.bold(`${name}  ${shown(issue.title, "(no title)")}`)}
 ${labelled(fields, style).join("\n")}
 `;
+}
+
+const FIELD_LABEL: Readonly<Record<EditableField, string>> = {
+	title: "Title",
+	status: "Status",
+	priority: "Priority",
+	assignee: "Assignee",
+	due: "Due",
+};
+
+/** A field's value as `issue edit` shows it: the status label, a capitalised priority, a quoted title. */
+function fieldValue(field: EditableField, value: string | null): string {
+	if (value === null) return "(none)";
+	switch (field) {
+		case "title":
+			return JSON.stringify(value);
+		case "status":
+			return STATUS_LABEL[value as IssueStatus] ?? value;
+		case "priority":
+			return value.charAt(0).toUpperCase() + value.slice(1);
+		default:
+			return value;
+	}
 }
 
 /** One line per diagnostic: severity, line, message and code, indented under its file or project. */

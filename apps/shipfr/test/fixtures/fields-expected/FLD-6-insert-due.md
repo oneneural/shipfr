@@ -1,0 +1,12 @@
+---
+schema_version: 1
+uid: "019b3fa1-2ce8-7000-8000-000000001006"
+id: "FLD-6"
+project_uid: "019b3fa1-2ce8-7000-8000-0000000000f0"
+title: "Only the required keys"
+status: todo
+created_at: "2026-11-30T10:00:00Z"
+due: "2027-01-31"
+---
+
+Body.
