@@ -39,23 +39,35 @@ export interface DescriptorField {
 	readonly quote: boolean;
 }
 
-/** One value core decided to write: a field's new string, or null to clear it. */
+/**
+ * One value core decided to write: a text field's new string, the labels (at least one), the estimate as its value
+ * and unit, or null to clear it.
+ */
 export interface FieldEdit {
-	readonly key: EditableField;
-	readonly value: string | null;
+	readonly key: Exclude<EditableField, "body">;
+	readonly value: string | readonly string[] | Readonly<Record<string, string | number>> | null;
 	/** Double-quote the value where the key is inserted or replaces a null (dates, ADR 0001). */
 	readonly quote?: boolean;
 }
 
-/** A field edit core decided on: the new values, and the exact revision the file must still have. */
+/** An edit core decided on: the new values and body, and the exact revision the file must still have. */
 export interface FieldsEdit {
 	readonly fields: readonly FieldEdit[];
+	/** The new body, written with the file's newline; left alone when omitted. */
+	readonly body?: string;
 	readonly expectedRevision: string;
 }
 
 /** What happened to an issue file the writer was asked to edit. Nothing is written unless it is `written`. */
 export type IssueWrite =
-	| { readonly kind: "written"; readonly revision: string }
+	| {
+			readonly kind: "written";
+			readonly revision: string;
+			/** The keys whose bytes changed. */
+			readonly edited: readonly string[];
+			/** The body as written, when it changed; null otherwise. */
+			readonly body: string | null;
+	  }
 	| { readonly kind: "unchanged" }
 	| { readonly kind: "stale"; readonly currentRevision: string }
 	| { readonly kind: "refused"; readonly diagnostics: readonly Diagnostic[] }
@@ -65,9 +77,9 @@ export interface ContentWriter {
 	/** Writes `.shipfr/project.md` atomically, never over an existing file: `exists` if one is already there. */
 	createDescriptor(root: string, fields: readonly DescriptorField[]): Promise<"created" | "exists">;
 	/**
-	 * Replaces only the given values of one entry of `.shipfr/issues/` (inserting a line for a missing key), in one
-	 * atomic write, and only if its bytes still have `expectedRevision`: checked against the bytes it reads, and
-	 * again just before the file is replaced. A file the splice can't edit is `refused`; a failure to write throws
+	 * Replaces only the given values (and the body, if given) of one entry of `.shipfr/issues/`, inserting a line for
+	 * a missing key, in one atomic write, and only if its bytes still have `expectedRevision`: checked against the
+	 * bytes it reads, and again just before the file is replaced. A file the splice can't edit is `refused`; a failure to write throws
 	 * `PortFailure` (`io.failure`) and leaves the file as it was.
 	 */
 	editIssueFields(root: string, name: string, edit: FieldsEdit): Promise<IssueWrite>;

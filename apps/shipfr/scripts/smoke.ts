@@ -126,8 +126,13 @@ function npm(args: readonly string[]): Run {
 	};
 }
 
-function shipfr(args: readonly string[], cwd: string): Run {
-	const result = spawnSync(bin, args, { cwd, env: shipfrEnv, encoding: "utf8" });
+function shipfr(args: readonly string[], cwd: string, input?: string): Run {
+	const result = spawnSync(bin, args, {
+		cwd,
+		env: shipfrEnv,
+		encoding: "utf8",
+		...(input === undefined ? {} : { input }),
+	});
 	return {
 		label: `shipfr ${args.join(" ")}`,
 		code: result.status,
@@ -335,8 +340,61 @@ try {
 	check(clearTitle.code === 2, "clearing the title is a usage error, exit 2", clearTitle);
 	check(fileState(file41).bytes === clearedFile.bytes, "the refused clear left the file untouched");
 
-	// A stale --expected-revision: exit 4, the file untouched.
+	// Labels on a block list: a removed item's line goes, a new one is one line after the last item.
+	const beforeLabels = fileState(file42);
+	const labels = shipfr(
+		["issue", "edit", "ATL-42", "--add-label", "ux", "--remove-label", "backend"],
+		atlas,
+	);
+	check(
+		labels.code === 0 && labels.stdout.includes("Labels    backend, security -> security, ux"),
+		"issue edit adds and removes labels",
+		labels,
+	);
+	check(
+		fileState(file42).bytes ===
+			beforeLabels.bytes
+				.replace("  - backend\n", "")
+				.replace("  - security\n", "  - security\n  - ux\n"),
+		"only the two item lines changed",
+	);
+
+	// The estimate: only the nested value and unit change, the block form stays.
+	const beforeEstimate = fileState(file41);
+	const estimate = shipfr(["issue", "edit", "ATL-41", "--estimate", "2 hours"], atlas);
+	check(
+		estimate.code === 0 && estimate.stdout.includes("Estimate  1.5 days -> 2 hours"),
+		"issue edit sets the estimate",
+		estimate,
+	);
+	check(
+		fileState(file41).bytes ===
+			beforeEstimate.bytes.replace("  value: 1.5\n  unit: days\n", "  value: 2\n  unit: hours\n"),
+		"only the estimate's value and unit changed",
+	);
+	const estimated = fileState(file41);
+	const zero = shipfr(["issue", "edit", "ATL-41", "--estimate", "0 points"], atlas);
+	check(zero.code === 2, "an estimate of 0 is refused, exit 2", zero);
+	check(
+		fileState(file41).bytes === estimated.bytes,
+		"the refused estimate left the file untouched",
+	);
+
+	// The body from standard input: every frontmatter byte stays.
 	const file43 = join(atlas, ".shipfr", "issues", "ATL-43-show-trip-dates-in-the-header.md");
+	const beforeBody = fileState(file43);
+	const newBody = "## Notes\n\nShow the start and end dates.\n";
+	const body = shipfr(["issue", "edit", "ATL-43", "--body-file", "-", "--json"], atlas, newBody);
+	const bodyEnvelope = JSON.parse(body.stdout || "{}") as Envelope;
+	check(
+		body.code === 0 &&
+			JSON.stringify(bodyEnvelope.data?.changes).includes('"field":"body"') &&
+			fileState(file43).bytes === `${beforeBody.bytes}${newBody}`,
+		"issue edit --body-file - replaces the body and keeps the frontmatter bytes",
+		body,
+	);
+
+	// A stale --expected-revision: exit 4, the file untouched.
 	const shown = json(["issue", "show", "ATL-43"], atlas, "issue.show", true);
 	const revision = (shown.data?.issue as { revision?: unknown } | undefined)?.revision;
 	check(

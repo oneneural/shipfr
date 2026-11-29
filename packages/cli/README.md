@@ -4,7 +4,7 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
 
 ## Interface
 
-- `runCli({ argv, cwd, env, stdout, stderr, api, version })`: runs one command and returns the exit code. It reads nothing from `process`; `apps/shipfr` passes the real values and tests pass their own. On a TTY, `stdout.columns` sets the width long issue titles are cut to.
+- `runCli({ argv, cwd, env, stdin, readFile, stdout, stderr, api, version })`: runs one command and returns the exit code. It reads nothing from `process` or the filesystem; `apps/shipfr` passes the real values and tests pass their own. `stdin` (`{ isTTY, readAll() }`) and `readFile(path)` are read only for `--body-file`. On a TTY, `stdout.columns` sets the width long issue titles are cut to.
 
 ## Commands
 
@@ -16,8 +16,10 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
 | `shipfr project show [ref]` | One project: the one you are in, or a key, UID or path |
 | `shipfr issue list [--status S]...` | The project's issues by readable number: ID, status, priority, title and markers (blocked, invalid, read-only), then every file's problems. `--status` takes slugs or labels, repeated or comma-separated |
 | `shipfr issue show <ref>` | One issue by readable ID (`ATL-42`, any case) or UID: its fields, blockers, revision, problems and body |
-| `shipfr issue edit <ref> [--title T] [--status S] [--priority P] [--assignee A] [--due YYYY-MM-DD] [--clear F[,F]] [--expected-revision R]` | Changes any of these fields in one write, changing only their values' bytes (a missing key gets one line before the closing `---`). Status takes a slug or label and priority any case; the file gets the slug and the lowercase priority. `--clear` takes `priority`, `assignee` or `due`, repeated or comma-separated, and writes `null` in place of the value; the title and status can't be cleared, and setting and clearing one field is a usage error. With `--expected-revision` (as `issue show` prints it, or the full one from `--json`), only if the file still has it. Prints each changed field's old and new value and the new revision; when nothing differs, writes nothing |
+| `shipfr issue edit <ref> [--title T] [--status S] [--priority P] [--assignee A] [--add-label L[,L]] [--remove-label L[,L]] [--labels L[,L]] [--estimate "N UNIT"] [--due YYYY-MM-DD] [--body-file PATH] [--clear F[,F]] [--expected-revision R]` | Changes any of these in one write, changing only their values' bytes (a missing key gets one line before the closing `---`; see [the editing profile](../markdown/docs/editing-profile.md)). Status takes a slug or label and priority any case; the file gets the slug and the lowercase priority. Labels: `--add-label` appends, `--remove-label` removes (both repeated or comma-separated), `--labels` replaces the whole list; names match exactly. `--estimate` takes a number above 0 and `points`, `hours` or `days` in any case, singular or plural (`3 points`, `3points`, `2.5 hours`, `1 day`; abbreviations such as `2.5h` are refused); the file gets the plural. `--body-file` replaces the body with a file's UTF-8 text, or standard input's with `-` (refused when standard input is a terminal); its line breaks become the file's newline. `--clear` takes `priority`, `assignee`, `labels`, `estimate` or `due`, repeated or comma-separated, and writes `null` in place of the value; the title, status and body can't be cleared, and setting and clearing one field is a usage error. With `--expected-revision` (as `issue show` prints it, or the full one from `--json`), only if the file still has it. Prints each changed field's old and new value (the body as line counts) and the new revision; when nothing differs, writes nothing |
 | `shipfr workspace` | The data folder, the registry path and the project count |
+
+Label names are split at commas and trimmed, so a label containing a comma can't be named from the CLI; a client of `ShipfrApi` (MCP, later) passes real lists.
 
 Global options: `--json`, `--project <ref>` (a key, a UID or a path), `--version`, `--help`. The envelope, every error code and the exit codes are in [docs/output.md](docs/output.md).
 

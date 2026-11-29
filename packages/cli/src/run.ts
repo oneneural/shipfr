@@ -1,7 +1,7 @@
 import {
 	type CommandName,
-	EDITABLE_FIELDS,
 	type EditableField,
+	type EditIssueInput,
 	ENVELOPE_VERSION,
 	ERROR_CATEGORY,
 	type FailureEnvelope,
@@ -23,12 +23,23 @@ export interface OutputStream {
 	readonly columns?: number;
 }
 
+/** Standard input, read only when a command asks for it (`--body-file -`). */
+export interface InputStream {
+	/** True when it is a terminal: the CLI then refuses to wait for typed input. */
+	readonly isTTY?: boolean;
+	/** Everything until the end of the stream. */
+	readAll(): Promise<Uint8Array>;
+}
+
 /** Everything the CLI uses from its process, passed in, so it runs the same in tests and reads nothing global. */
 export interface CliIo {
 	/** The arguments after the program name. */
 	readonly argv: readonly string[];
 	readonly cwd: string;
 	readonly env: Readonly<Record<string, string | undefined>>;
+	readonly stdin: InputStream;
+	/** The bytes of a file a command names, such as `--body-file notes.md`, relative to `cwd`. */
+	readFile(path: string): Promise<Uint8Array>;
 	readonly stdout: OutputStream;
 	readonly stderr: OutputStream;
 	readonly api: ShipfrApi;
@@ -48,6 +59,8 @@ Start here:
   shipfr issue edit ATL-42 --status in_progress
   shipfr issue edit ATL-42 --priority high --assignee dana --due 2026-12-15
   shipfr issue edit ATL-42 --clear assignee,due
+  shipfr issue edit ATL-42 --add-label ux --remove-label backend --estimate "2 days"
+  shipfr issue edit ATL-42 --body-file notes.md      or --body-file - < notes.md
 
 In scripts, every command takes --json and prints one envelope on stdout:
   shipfr project show --project ATL --json | jq -r .data.path
@@ -237,6 +250,7 @@ export async function runCli(io: CliIo): Promise<number> {
 			report("issue.show", outcome, (value) => human.issueShow(value, ctx));
 		});
 
+	const collect = (value: string, previous: string[]): string[] => [...previous, value];
 	issue
 		.command("edit <ref>")
 		.description(
@@ -246,11 +260,32 @@ export async function runCli(io: CliIo): Promise<number> {
 		.option("--status <status>", "the new status: todo, in_progress, review, done (or a label)")
 		.option("--priority <priority>", "the new priority: urgent, high, medium or low")
 		.option("--assignee <name>", "the person or agent the issue is assigned to")
+		.option(
+			"--add-label <labels>",
+			"add labels at the end; repeat or separate with commas",
+			collect,
+			[] as string[],
+		)
+		.option(
+			"--remove-label <labels>",
+			"remove labels; repeat or separate with commas",
+			collect,
+			[] as string[],
+		)
+		.option("--labels <labels>", "replace the whole list of labels, separated with commas")
+		.option(
+			"--estimate <estimate>",
+			'a number and a unit: points, hours or days, such as "3 points"',
+		)
 		.option("--due <date>", "the due date, YYYY-MM-DD")
 		.option(
+			"--body-file <path>",
+			"replace the body with this file's text, or standard input with -",
+		)
+		.option(
 			"--clear <fields>",
-			"clear priority, assignee or due (the file gets null); repeat or separate with commas",
-			(value: string, previous: string[]) => [...previous, value],
+			"clear priority, assignee, labels, estimate or due (the file gets null); repeat or separate with commas",
+			collect,
 			[] as string[],
 		)
 		.option(
@@ -259,37 +294,25 @@ export async function runCli(io: CliIo): Promise<number> {
 		)
 		.action(async (ref: string, _options: unknown, command: Command) => {
 			ran = "issue.edit";
-			const options = command.optsWithGlobals<{
-				project?: string;
-				title?: string;
-				status?: string;
-				priority?: string;
-				assignee?: string;
-				due?: string;
-				clear: string[];
-				expectedRevision?: string;
-			}>();
-			const cleared = parseClear(options.clear);
-			if (typeof cleared === "string") return usage(cleared);
-			const set: Partial<Record<EditableField, string>> = {};
-			for (const field of EDITABLE_FIELDS) {
-				const value = options[field];
-				if (value !== undefined) set[field] = value;
+			const options = command.optsWithGlobals<EditOptions>();
+			const fields = editFields(options);
+			if (typeof fields === "string") return usage(fields);
+			let body: string | undefined;
+			if (options.bodyFile !== undefined) {
+				const read = await readBody(io, ref, options.bodyFile);
+				if (!read.ok) return fail("issue.edit", read.error);
+				body = read.body;
 			}
-			const both = cleared.find((field) => set[field] !== undefined);
-			if (both !== undefined) return usage(`Set --${both} or clear it, not both.`);
-			const clears: Partial<Record<Clearable, null>> = {};
-			for (const field of cleared) clears[field] = null;
-			const fields = { ...set, ...clears };
-			if (Object.keys(fields).length === 0) {
+			if (Object.keys(fields).length === 0 && body === undefined) {
 				return usage(
-					"issue edit needs a change: --title, --status, --priority, --assignee, --due or --clear, such as --status in_progress.",
+					"issue edit needs a change: --title, --status, --priority, --assignee, --add-label, --remove-label, --labels, --estimate, --due, --body-file or --clear, such as --status in_progress.",
 				);
 			}
 			const outcome = await io.api.editIssue({
 				scope: scopeOf(io.cwd, options.project),
 				ref,
 				...fields,
+				...(body === undefined ? {} : { body }),
 				...(options.expectedRevision === undefined
 					? {}
 					: { expected_revision: options.expectedRevision }),
@@ -319,9 +342,104 @@ export async function runCli(io: CliIo): Promise<number> {
 	return exitCode;
 }
 
+interface EditOptions {
+	readonly project?: string;
+	readonly title?: string;
+	readonly status?: string;
+	readonly priority?: string;
+	readonly assignee?: string;
+	readonly addLabel: string[];
+	readonly removeLabel: string[];
+	readonly labels?: string;
+	readonly estimate?: string;
+	readonly due?: string;
+	readonly bodyFile?: string;
+	readonly clear: string[];
+	readonly expectedRevision?: string;
+}
+
+type EditFields = Omit<EditIssueInput, "scope" | "ref" | "expected_revision" | "body">;
+
 /** The fields `--clear` may name. The title and status are required, so they can only be changed. */
-type Clearable = Exclude<EditableField, "title" | "status">;
-const CLEARABLE: readonly Clearable[] = ["priority", "assignee", "due"];
+type Clearable = Exclude<EditableField, "title" | "status" | "body">;
+const CLEARABLE: readonly Clearable[] = ["priority", "assignee", "labels", "estimate", "due"];
+
+/** The options that set each clearable field, for the set-and-clear usage error. */
+const SETS: Readonly<Record<Clearable, (options: EditOptions) => boolean>> = {
+	priority: (o) => o.priority !== undefined,
+	assignee: (o) => o.assignee !== undefined,
+	labels: (o) => o.labels !== undefined || o.addLabel.length > 0 || o.removeLabel.length > 0,
+	estimate: (o) => o.estimate !== undefined,
+	due: (o) => o.due !== undefined,
+};
+
+/**
+ * The edit's fields from the options, or a usage message. Only the command line's own syntax is checked here; the
+ * values' rules (a label given twice, one both added and removed, a unit) are core's.
+ */
+function editFields(options: EditOptions): EditFields | string {
+	const cleared = parseClear(options.clear);
+	if (typeof cleared === "string") return cleared;
+	const both = cleared.find((field) => SETS[field](options));
+	if (both !== undefined) {
+		return both === "labels"
+			? "Set the labels or clear them, not both."
+			: `Set --${both} or clear it, not both.`;
+	}
+	const add = labelList(options.addLabel, "--add-label");
+	if (typeof add === "string") return add;
+	const remove = labelList(options.removeLabel, "--remove-label");
+	if (typeof remove === "string") return remove;
+	let labels: string[] | undefined;
+	if (options.labels !== undefined) {
+		if (options.labels.trim() === "") {
+			return "Give at least one label with --labels, or clear them with --clear labels.";
+		}
+		const list = labelList([options.labels], "--labels");
+		if (typeof list === "string") return list;
+		labels = list;
+	}
+	let estimate: { value: number; unit: string } | undefined;
+	if (options.estimate !== undefined) {
+		const parsed = parseEstimate(options.estimate);
+		if (typeof parsed === "string") return parsed;
+		estimate = parsed;
+	}
+	const fields: { -readonly [K in keyof EditFields]: EditFields[K] } = {};
+	if (options.title !== undefined) fields.title = options.title;
+	if (options.status !== undefined) fields.status = options.status;
+	if (options.priority !== undefined) fields.priority = options.priority;
+	if (options.assignee !== undefined) fields.assignee = options.assignee;
+	if (labels !== undefined) fields.labels = labels;
+	if (add.length > 0) fields.add_labels = add;
+	if (remove.length > 0) fields.remove_labels = remove;
+	if (estimate !== undefined) fields.estimate = estimate;
+	if (options.due !== undefined) fields.due = options.due;
+	for (const field of cleared) fields[field] = null;
+	return fields;
+}
+
+/** The labels named by each option, comma-separated or repeated, with spaces around each name trimmed. */
+function labelList(values: readonly string[], option: string): string[] | string {
+	const labels: string[] = [];
+	for (const name of values.flatMap((value) => value.split(",")).map((word) => word.trim())) {
+		if (name === "")
+			return `${option} needs label names, separated with commas, none of them empty.`;
+		labels.push(name);
+	}
+	return labels;
+}
+
+const ESTIMATE = /^(\d+(?:\.\d+)?)\s*([A-Za-z]+)$/;
+
+/** `3 points`, `3points`, `2.5 hours`, `1 day`: a decimal number and a word. The unit and the number's range are core's. */
+function parseEstimate(text: string): { value: number; unit: string } | string {
+	const match = ESTIMATE.exec(text.trim());
+	if (match === null) {
+		return `"${text}" is not an estimate: give a number and a unit, such as "3 points", "2.5 hours" or "1 day".`;
+	}
+	return { value: Number(match[1]), unit: match[2] ?? "" };
+}
 
 /** The fields named by each `--clear`, comma-separated or repeated, or a usage message. */
 function parseClear(values: readonly string[]): Clearable[] | string {
@@ -331,6 +449,9 @@ function parseClear(values: readonly string[]): Clearable[] | string {
 		if (name === "title" || name === "status") {
 			return `An issue's ${name} can't be cleared; give a new one with --${name}.`;
 		}
+		if (name === "body") {
+			return "The body can't be cleared with --clear; give an empty file with --body-file.";
+		}
 		const field = CLEARABLE.find((f) => f === name);
 		if (field === undefined) {
 			return `"${word.trim()}" can't be cleared: use ${CLEARABLE.join(", ")}.`;
@@ -338,6 +459,54 @@ function parseClear(values: readonly string[]): Clearable[] | string {
 		if (!fields.includes(field)) fields.push(field);
 	}
 	return fields;
+}
+
+/** The most a body can be: issue files are read up to 1 MiB. */
+const MAX_BODY_BYTES = 1024 * 1024;
+
+/**
+ * The text of `--body-file`: a file, or standard input for `-` (refused when it is a terminal, so the CLI never
+ * waits for typed input). It must be UTF-8; a leading byte order mark is dropped.
+ */
+async function readBody(
+	io: CliIo,
+	ref: string,
+	path: string,
+): Promise<{ ok: true; body: string } | { ok: false; error: ShipfrError }> {
+	const bad = (message: string, hint?: string): { ok: false; error: ShipfrError } => ({
+		ok: false,
+		error: {
+			code: "invalid_input",
+			message,
+			...(hint === undefined ? {} : { hint }),
+			details: { field: "body", path },
+		},
+	});
+	const from = path === "-" ? "standard input" : path;
+	if (path === "-" && io.stdin.isTTY === true) {
+		return bad(
+			"--body-file - reads the body from standard input, which is a terminal here.",
+			`Pipe or redirect the body: shipfr issue edit ${ref} --body-file - < notes.md`,
+		);
+	}
+	let bytes: Uint8Array;
+	try {
+		bytes = path === "-" ? await io.stdin.readAll() : await io.readFile(path);
+	} catch (error) {
+		return bad(
+			`Can't read the body from ${from}: ${error instanceof Error ? error.message : String(error)}`,
+		);
+	}
+	if (bytes.length > MAX_BODY_BYTES) {
+		return bad(
+			`The body in ${from} is larger than ${MAX_BODY_BYTES} bytes, the most an issue file can hold.`,
+		);
+	}
+	try {
+		return { ok: true, body: new TextDecoder("utf-8", { fatal: true }).decode(bytes) };
+	} catch {
+		return bad(`The body in ${from} is not valid UTF-8 text.`);
+	}
 }
 
 function scopeOf(cwd: string, project: string | undefined): { cwd: string; project?: string } {
@@ -361,6 +530,11 @@ function commandOf(argv: readonly string[]): CommandName {
 		"--priority",
 		"--assignee",
 		"--due",
+		"--add-label",
+		"--remove-label",
+		"--labels",
+		"--estimate",
+		"--body-file",
 		"--clear",
 		"--expected-revision",
 	]);

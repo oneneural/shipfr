@@ -6,7 +6,7 @@ The filesystem adapters core runs on: the user data folder, the project registry
 
 - `resolveDataFolder({ env, platform, home })`: `SHIPFR_HOME`, or the platform's user data folder.
 - `createFileRegistry(dataFolder)`: core's `Registry` over `config.json`, with a lock file and atomic writes.
-- `createFileContentStore({ fileOps? })`: core's `ContentStore` over project folders: the descriptor, the issue files in `.shipfr/issues/`, and the field edit (`editIssueFields`), which splices with `@shipfr/markdown` and replaces the file atomically. `fileOps` (the open, rename and unlink calls a write makes) is for tests that fail a step.
+- `createFileContentStore({ fileOps? })`: core's `ContentStore` over project folders: the descriptor, the issue files in `.shipfr/issues/`, and the issue edit (`editIssueFields`: fields and the body), which splices with `@shipfr/markdown` and replaces the file atomically. `fileOps` (the open, rename and unlink calls a write makes) is for tests that fail a step.
 - `createFileProjectLocks(dataFolder)`: core's `ProjectLocks`, one lock file per project in the data folder's `locks/`.
 
 Paths, the registry format, locking, how an issue file is replaced and how writes stay atomic are in [docs/data-folder.md](docs/data-folder.md).

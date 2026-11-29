@@ -16,6 +16,8 @@ export type RefusedCode =
 	| "refused.value_tag"
 	| "refused.value_not_scalar"
 	| "refused.value_multiline"
+	| "refused.value_comment"
+	| "refused.value_shape"
 	| "refused.unsafe_edit";
 
 /** A file reads, but a value breaks file format v1 (ADR 0001). */

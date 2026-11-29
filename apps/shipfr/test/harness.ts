@@ -73,9 +73,14 @@ export function machine() {
 
 		/**
 		 * Runs `shipfr <args>` in-process from `cwd`, without colour, with a fixed clock and sequential UUIDs, and
-		 * optionally filesystem calls that fail.
+		 * optionally filesystem calls that fail and text on standard input (none reads as empty, not a terminal).
 		 */
-		async run(args: readonly string[], cwd = home, fileOps?: FileOps): Promise<Run> {
+		async run(
+			args: readonly string[],
+			cwd = home,
+			fileOps?: FileOps,
+			stdin?: string | Uint8Array,
+		): Promise<Run> {
 			let stdout = "";
 			let stderr = "";
 			const code = await main({
@@ -84,6 +89,12 @@ export function machine() {
 				env: { HOME: home, SHIPFR_HOME: data, NO_COLOR: "1" },
 				platform: process.platform,
 				home,
+				stdin: {
+					isTTY: false,
+					async *[Symbol.asyncIterator]() {
+						yield stdin ?? "";
+					},
+				},
 				stdout: { write: (text: string) => (stdout += text), isTTY: false },
 				stderr: { write: (text: string) => (stderr += text), isTTY: false },
 				clock: { now: () => NOW },

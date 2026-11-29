@@ -80,7 +80,10 @@ An invalid or newer-schema issue is shown with exit 0 and `valid: false`: reads 
   "change": "replaced",
   "changes": [
     { "field": "status", "previous": "todo", "value": "in_progress" },
-    { "field": "assignee", "previous": "dana", "value": null }
+    { "field": "assignee", "previous": "dana", "value": null },
+    { "field": "labels", "previous": ["backend", "security"], "value": ["security", "ux"] },
+    { "field": "estimate", "previous": { "value": 3, "unit": "points" }, "value": { "value": 2.5, "unit": "days" } },
+    { "field": "body", "previous": "\n## Goal\n...", "value": "## Goal\n\nPasskeys.\n" }
   ],
   "previous_status": "todo",
   "previous_revision": "sha256:3f1b...",
@@ -88,9 +91,9 @@ An invalid or newer-schema issue is shown with exit 0 and `valid: false`: reads 
 }
 ```
 
-- `changes` lists only the fields whose value changed, in the order title, status, priority, assignee, due; `null` means no value (a cleared field, or one the issue didn't have). A field asked for that already had the value is not listed.
+- `changes` lists only the fields whose value changed, in the order title, status, priority, assignee, labels, estimate, due, body. For a text field and the estimate, `null` means no value (a cleared field, or one the issue didn't have); labels are a list, `[]` for none; the body is its full text, `value` as written (its line breaks in the file's newline). A field asked for that already had the value is not listed, and neither is a body that differed only in its line breaks.
 - `change` is `unchanged` when the issue already had every value asked for: `changes` is empty, nothing was written and `revision` equals `previous_revision`. Clearing a field that has no value is unchanged too.
-- `previous_status` is the status before the edit, whether or not the status was edited. `issue` is the summary after the edit (it has no `due`; `changes` carries it).
+- `previous_status` is the status before the edit, whether or not the status was edited. `issue` is the summary after the edit, with its `labels` (it has no `estimate`, `due` or body; `changes` carries them).
 - To edit only what you read, pass `--expected-revision` with `.data.issue.revision` from `issue show --json` (or the short form `issue show` prints, `sha256:` and 12 hex digits). A file that changed since fails with `conflict.stale_revision` (exit 4) and is left as it is; read it again and retry.
 - Without `--expected-revision`, ShipFR edits the bytes it reads under the project lock, and still never overwrites a change made after that read.
 - A version 1 reader can rely on these fields; new fields may be added without a new version.
@@ -103,7 +106,7 @@ The exit code comes from the error's category, so scripts can branch without par
 | --- | --- | --- | --- |
 | 0 | | | Success. Lists that contain broken projects or issues still succeed and show them; so does `issue show` of an invalid or newer-schema file |
 | 1 | `internal` | `internal` | A bug in ShipFR |
-| 2 | `invalid_argument` | `invalid_input` | A bad argument, option or value (such as an unknown `--status` or `--priority`, a `--due` that is not a real `YYYY-MM-DD` date, an empty title or assignee, one with a line break or leading or trailing spaces, clearing the title or status, or an issue ref that is neither an ID nor a UID), an unknown command, or no such folder |
+| 2 | `invalid_argument` | `invalid_input` | A bad argument, option or value (such as an unknown `--status` or `--priority`, a `--due` that is not a real `YYYY-MM-DD` date, an empty title, assignee or label, one with a line break or leading or trailing spaces, a label given twice in `--labels` or both added and removed, an estimate that is not a number above 0 with `points`, `hours` or `days`, a `--body-file` that can't be read, isn't UTF-8, holds a NUL or is over 1 MiB, `--body-file -` with standard input on a terminal, clearing the title, status or body, or an issue ref that is neither an ID nor a UID), an unknown command, or no such folder |
 | 2 | `invalid_argument` | `project.already_initialized` | `--init` where `.shipfr/project.md` already exists |
 | 3 | `not_found` | `scope.no_project` | The current directory is in no registered project |
 | 3 | `not_found` | `not_found.project` | `--project` matches no registered project, or an issue command's project is missing on disk |
@@ -115,12 +118,12 @@ The exit code comes from the error's category, so scripts can branch without par
 | 4 | `recovery_required` | `conflict.path_registered` | The folder is registered to another project |
 | 4 | `conflict` | `conflict.stale_revision` | `issue edit`: the file no longer has the expected revision, or changed while ShipFR was writing; nothing was written. `details.current_revision` is the revision now |
 | 5 | `validation_failed` | `validation.failed` | The descriptor breaks file format v1 (`project add`, or any write to the project), or `issue edit` was asked to write an issue with errors; `details.diagnostics` lists every problem |
-| 5 | `validation_failed` | `edit.refused` | `issue edit`: a field is written so that ShipFR can't change it by replacing one value (an alias, anchor, tag or a value over several lines); `details.diagnostics` has the `refused.*` diagnostic, with the field in `key` |
+| 5 | `validation_failed` | `edit.refused` | `issue edit`: a field is written so that ShipFR can't change it without touching other bytes (an alias, anchor, tag, a value over several lines, or a comment inside a list or estimate, `refused.value_comment`); `details.diagnostics` has the `refused.*` diagnostic, with the field in `key` |
 | 5 | `schema_unsupported` | `schema.unsupported` | `issue edit` on an issue, or in a project, with a newer schema. Reads and `project add` show such a project read-only with a `schema.unsupported` warning instead |
 | 6 | `store_unavailable` | `store.registry_invalid` | `config.json` can't be read; it is never overwritten |
 | 6 | `store_unavailable` | `store.locked` | Another ShipFR process holds the registry lock or the project's lock; retryable |
-| 6 | `io_failure` | `io.failure` | A filesystem operation failed, such as listing `.shipfr/issues/` or writing an issue (a read-only folder, a full disk; the old file is left complete), or `issue edit` refused a symbolic link, a hard-linked or a read-only file |
+| 6 | `io_failure` | `io.failure` | A filesystem operation failed, such as listing `.shipfr/issues/` or writing an issue (a read-only folder, a full disk; the old file is left complete), or `issue edit` refused a symbolic link, a hard-linked or a read-only file, or an edit that would make the file larger than 1 MiB |
 
-**Changed after v0.1.0-pre.1:** the refusals that named the status (`refused.status_alias`, `_anchor`, `_tag`, `_not_scalar`, `_multiline`) are now `refused.value_alias`, `refused.value_anchor`, `refused.value_tag`, `refused.value_not_scalar` and `refused.value_multiline`, for every field `issue edit` changes, with the field in the diagnostic's `key`.
+**Changed after v0.1.0-pre.1:** the refusals that named the status (`refused.status_alias`, `_anchor`, `_tag`, `_not_scalar`, `_multiline`) are now `refused.value_alias`, `refused.value_anchor`, `refused.value_tag`, `refused.value_not_scalar` and `refused.value_multiline`, for every field `issue edit` changes, with the field in the diagnostic's `key`. `refused.value_comment` and `refused.value_shape` are new, for labels and the estimate. `IssueEdit.changes[]` entries for `labels`, `estimate` and `body` carry a list, an object and text in `previous` and `value`.
 
 Diagnostic codes (`validation.*`, `identity.*`, `link.*`, `malformed.*`, `file.unreadable`, `registry.*` and the rest) are listed in [core's validation reference](../../core/docs/validation.md) and the [editing profile](../../markdown/docs/editing-profile.md).

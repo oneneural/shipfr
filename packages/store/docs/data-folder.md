@@ -42,10 +42,10 @@ ShipFR keeps machine-local state in one user data folder. Project files never ho
 
 ## Replacing an issue file
 
-`editIssueFields(root, name, { fields, expectedRevision })`, called by core under the project lock with the values that differ (one write for every field):
+`editIssueFields(root, name, { fields, body?, expectedRevision })`, called by core under the project lock with the values that differ and the body, if asked (one write for everything):
 
 1. **Check the entry** with lstat: it must be a regular file, not a symbolic link, with one hard link (a rename would split others from it), and writable by this user (a person's read-only file is respected). Otherwise `io.failure` naming why, and nothing is touched.
-2. **Read** it with `O_NOFOLLOW` and `O_NONBLOCK`, at most 1 MiB, and call `@shipfr/markdown`'s `setFields` with the expected revision: a revision mismatch is `stale`, a file the splice can't edit `refused`, the same values `unchanged`. Nothing is written in those cases.
+2. **Read** it with `O_NOFOLLOW` and `O_NONBLOCK`, at most 1 MiB, and call `@shipfr/markdown`'s `editSource` with the expected revision: a revision mismatch is `stale`, a file the splice can't edit `refused`, the same values `unchanged`. An edit that would make the file larger than 1 MiB (the most ShipFR reads) is `io.failure`. Nothing is written in those cases. `written` carries the keys whose bytes changed and the body as written.
 3. **Write the new bytes** to `.<name>.<pid>.<random>.tmp` beside the file (O_EXCL, so never over anything), set the old file's mode explicitly (so the umask can't change it), fsync and close.
 4. **Look once more:** read the file again; if its revision is no longer the expected one (an editor saved meanwhile), remove the temporary file and report `stale`.
 5. **Rename** the temporary file over the issue file, then fsync the folder.

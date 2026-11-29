@@ -1,6 +1,6 @@
 # Editing profile
 
-What `@shipfr/markdown` preserves, edits and refuses when it sets or clears top-level frontmatter values, such as an issue's title, status, priority, assignee and due date. This is the proof behind ShipFR's promise that it changes only the fields it was asked to change and leaves every other byte of a person's file alone (SHIP-1, SHIP-9.6). The issue format itself is [file format v1](../../../docs/adr/0001-file-format-v1.md) (ADR 0001, accepted), which stays within this profile.
+What `@shipfr/markdown` preserves, edits and refuses when it sets or clears top-level frontmatter values (an issue's title, status, priority, assignee and due date; its labels, a list; its estimate, a mapping) and when it replaces the body. This is the proof behind ShipFR's promise that it changes only the fields it was asked to change and leaves every other byte of a person's file alone (SHIP-1, SHIP-9.6, SHIP-9.7). The issue format itself is [file format v1](../../../docs/adr/0001-file-format-v1.md) (ADR 0001, accepted), which stays within this profile.
 
 ## Libraries
 
@@ -9,24 +9,24 @@ What `@shipfr/markdown` preserves, edits and refuses when it sets or clears top-
 | [`yaml`](https://eemeli.org/yaml/) | 2.9.1, pinned exactly | Its document model gives each node's exact source range, keeps comments, anchors and scalar styles, and reports duplicate keys with positions. Pinned because edits rely on its ranges; a version change is reviewed against the golden tests. |
 | Node `node:crypto` | Node 26.13.1 | SHA-256 for revisions. |
 
-No Markdown body parser yet. Field edits never touch the body, so the body is opaque bytes. The unified/remark parser (doc-3) arrives with the first task that needs body positions, such as links or headings.
+No Markdown body parser yet. Field edits never touch the body, and a body edit replaces it whole, so the body is opaque text. The unified/remark parser (doc-3) arrives with the first task that needs body positions, such as links or headings.
 
 ## How an edit works
 
-`setFields(bytes, { fields: [{ key, value, quote? }], expectedRevision })` edits several keys in one call: all of them or none.
+`editSource(bytes, { fields: [{ key, value, quote? }], body?, expectedRevision })` edits several keys and the body in one call: all of them or none.
 
-1. Check the input: distinct keys of letters, digits, `_` and `-`; each value `null` (clear) or a non-empty single line, without control characters, line separators or surrounding spaces. Otherwise `invalid_input`.
+1. Check the input: distinct keys of letters, digits, `_` and `-`; each value `null` (clear), a string (a non-empty single line, without control characters, line separators or surrounding spaces), a finite number, a list of at least one such string, or a mapping of such keys to strings or finite numbers; a body without NUL. Otherwise `invalid_input`.
 2. Compare the file's revision with the expected revision. A mismatch returns `conflict.stale_revision` with both revisions, before the file is even parsed.
 3. Decode and parse (below). A problem returns `malformed` or `refused` with diagnostics.
-4. Plan each key (below). One refusal refuses the whole edit. A key that already holds the value is left alone; when every key does, the result is `unchanged` with the original bytes.
-5. Splice: copy the original bytes between the changes and encode only the new text. Each change is one value's range or the one place before the closing `---`, so they never overlap.
-6. Read the result back. It must parse, hold each new value (`null` for a clear), and keep every other key's data equal; otherwise `refused.unsafe_edit` and nothing is returned to write.
+4. Plan each key and the body (below). One refusal refuses the whole edit. A key that already holds the value is left alone; when every key and the body do, the result is `unchanged` with the original bytes.
+5. Splice: copy the original bytes between the changes and encode only the new text. Each change lies inside one key's value, its item lines, the one place before the closing `---`, or the body, so they never overlap.
+6. Read the result back. It must parse, hold each new value (`null` for a clear), keep every other key's data equal, and hold the new body (or the old one, when none was asked); otherwise `refused.unsafe_edit` and nothing is returned to write.
 
 The functions are pure: they take bytes and return bytes. The caller writes, and only when the result is `ok`: in ShipFR, `@shipfr/store` under the project lock, after core has checked the file against file format v1 ([data folder](../../store/docs/data-folder.md#replacing-an-issue-file)).
 
 ## Revisions
 
-A revision is `sha256:` followed by the hex SHA-256 of the file's exact bytes. Any byte change, including whitespace or line endings, is a new revision. An edit that changes nothing (each key already has its value, however it is written) returns `change: "unchanged"` and the same revision. Otherwise `change` is `edited` and `edited` lists each changed key and whether it was `replaced` or `inserted`.
+A revision is `sha256:` followed by the hex SHA-256 of the file's exact bytes. Any byte change, including whitespace or line endings, is a new revision. An edit that changes nothing (each key already has its value, however it is written) returns `change: "unchanged"` and the same revision. Otherwise `change` is `edited`, `edited` lists each changed key and whether it was `replaced` or `inserted`, and `body` is the body as written when it changed (null otherwise).
 
 ## Reading a file
 
@@ -37,7 +37,7 @@ A revision is `sha256:` followed by the hex SHA-256 of the file's exact bytes. A
 
 ## What is preserved
 
-Every byte outside the edited values (and outside the inserted lines). The golden tests check this on every editable fixture, both against a checked-in expected file and against an independent byte replacement of the edited lines: the status goldens here, and one golden per field, quote style and newline variant through the CLI (`apps/shipfr/test/fixtures/fields-expected/`). That covers:
+Every byte outside the edited values (and outside the inserted lines). The golden tests check this on every editable fixture, both against a checked-in expected file and against an independent byte replacement of the edited lines: the status goldens here, one golden per field, quote style and newline variant through the CLI (`apps/shipfr/test/fixtures/fields-expected/`), and one per list, estimate and body form (`apps/shipfr/test/fixtures/lists-expected/`). That covers:
 
 - LF, CRLF and mixed line endings; a BOM; emoji, CJK, right-to-left text and combining marks; a missing final newline; a closing delimiter at the end of the file; an empty body.
 - YAML comments (head, inline after the status, between keys, before the closing delimiter), key order, unknown keys, quoted and unquoted scalars, block and flow lists, literal and folded block scalars, multi-line plain and quoted scalars, explicit keys, anchors and aliases on other keys.
@@ -58,19 +58,35 @@ For any key (`status` in the examples):
 
 **Clearing** (a `null` value) writes plain `null` in place of the value, whatever its quotes were (a quoted `"null"` would be a string), and keeps a trailing comment. A key that already reads as null (`null`, `~`, no value) or is missing is left as it is: omitted and null mean the same (ADR 0001), so a clear never adds or removes a line.
 
+## Lists, mappings and the body
+
+| The file has | ShipFR writes |
+| --- | --- |
+| A block list (`labels:` then `  - a` lines, indented or not) | Item lines only: a kept item's line stays byte for byte, a removed item's line is deleted, a new item is one line after the last item, with the first item's indent and dash and the newline of the last item's line. A new item reuses the text of an old item with the same value, else it is plain when it reads back as the same string after `- `, otherwise double-quoted. A reorder moves an item by deleting its line and adding it after the last item, in its old text |
+| A flow list (`labels: [a, b]`, on one line) | Only the `[...]` text: kept items in their own text, new ones at the end, with the list's first separator (`, ` when it had none) and its inner padding; a new item is plain when it reads back inside a flow list (no `,`, brackets, `#` and the like), otherwise double-quoted. A comment after `]` stays |
+| No list (missing, `null`, `~`, no value, `[]`) | One flow line, `labels: [a, b]`, inserted before the closing `---` or in place of the null |
+| A mapping (`estimate:` with `  value:` and `  unit:` lines, or `{value: 3, unit: points}`) with exactly the asked keys | Each entry's value spliced as a single value, keeping its style, so the form stays. Other keys, or keys missing, are `refused.value_shape` |
+| No mapping (missing, `null`, no value) | One flow line, `estimate: { value: 3, unit: points }`, inserted or in place of the null |
+| A clear of a list or mapping | `null` in place of the whole value: for a block value that means in place of its entry lines, which are the value; the key's line stays and nothing else moves. An empty or missing one is left as it is. Callers clear rather than write an empty list |
+| A body | The text after the closing `---` line is replaced; every frontmatter byte stays. The new body's line breaks (LF or CRLF) become the newline that ends the closing line, so a CRLF file stays CRLF; a lone CR is left as it is. Nothing is added: no final newline the caller didn't give. When the closing `---` ends the file with no newline, a non-empty body goes after one newline (the file's), the only byte outside the body this adds. A body that differs from the file's only in its line breaks is unchanged. A heading in the body is never the title (ADR 0001) |
+
+Numbers are written as the shortest decimal that reads back as the same number (`3`, `2.5`).
+
 ## What is refused
 
-These files are well-formed but are not edited, because the change can't be made by replacing one value. Each returns `refused` with a diagnostic naming the line and, for a key, the key (`key`).
+These files are well-formed but are not edited, because the change can't be made without touching bytes that are not the value. Each returns `refused` with a diagnostic naming the line and, for a key, the key (`key`).
 
 | Code | When |
 | --- | --- |
 | `refused.no_frontmatter` | The file has no frontmatter |
 | `refused.flow_mapping` | The frontmatter is one flow mapping, `{ ... }` |
-| `refused.value_alias` | `priority: *name`: changing it would change what it points to |
-| `refused.value_anchor` | `priority: &name value`: other keys may share it |
-| `refused.value_tag` | `due: !!str 2026-12-15` or another explicit tag |
-| `refused.value_multiline` | A block scalar (`\|`, `>`) or a value over several lines |
-| `refused.value_not_scalar` | A list or a mapping |
+| `refused.value_alias` | `priority: *name`, `labels: *name` or an alias item: changing it would change what it points to |
+| `refused.value_anchor` | `priority: &name value`, `labels: &name [a]` or an anchored item: other keys may share it |
+| `refused.value_tag` | `due: !!str 2026-12-15`, `labels: !!seq [a]`, a tagged item or another explicit tag |
+| `refused.value_multiline` | A block scalar (`\|`, `>`) or a value over several lines, as a value or an item; a flow list or mapping over several lines |
+| `refused.value_comment` | A comment anywhere inside a list or mapping value: after `labels:` on the key's line, on an item, or between items or entries. ShipFR would have to drop or move it. A comment after the last item belongs to the next key and stays |
+| `refused.value_not_scalar` | A list or a mapping where a single value is asked |
+| `refused.value_shape` | A list asked where the file has a single value or a mapping (or the other way round), a mapping without exactly the asked keys, or a nested list or mapping as an item |
 | `refused.unsafe_edit` | The edited file would not read back with only the asked values changed (a safety net; no fixture reaches it) |
 
 Until v0.1.0-pre.1 these codes named the status (`refused.status_alias` and the rest); they cover every key now.
@@ -78,7 +94,7 @@ Until v0.1.0-pre.1 these codes named the status (`refused.status_alias` and the 
 ## Not covered yet
 
 - Lines ending in a lone CR (classic Mac) are not recognised as line breaks.
-- Only single values are edited. Lists (labels), mappings (estimate) and the body need their own edits when their tasks need them.
+- Lists of strings and mappings of single values are edited; nested lists and mappings are not.
 - The diagnostic codes are types in `@shipfr/contracts`, where each client maps them once (doc-3). Every diagnostic this package reports has severity `error`.
 
 ## Writing a new file

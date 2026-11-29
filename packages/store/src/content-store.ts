@@ -10,7 +10,7 @@ import {
 	PortFailure,
 	type SourceRead,
 } from "@shipfr/core";
-import { formatNewFile, parseSource, revisionOf, setFields } from "@shipfr/markdown";
+import { editSource, formatNewFile, parseSource, revisionOf } from "@shipfr/markdown";
 import { createFile, replaceFile } from "./atomic.ts";
 import { type FileOps, nodeFileOps } from "./file-ops.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
@@ -98,7 +98,7 @@ export function createFileContentStore({
 			const current = await readForWrite(path);
 			if (current === null) return { kind: "missing" };
 
-			const result = setFields(current.bytes, edit);
+			const result = editSource(current.bytes, edit);
 			if (!result.ok) {
 				const { error } = result;
 				if (error.code === "conflict.stale_revision") {
@@ -109,6 +109,9 @@ export function createFileContentStore({
 				return { kind: "refused", diagnostics: error.diagnostics };
 			}
 			if (result.change === "unchanged") return { kind: "unchanged" };
+			if (result.bytes.length > MAX_FILE_BYTES) {
+				throw refusal(path, `would be larger than ${MAX_FILE_BYTES} bytes, the most ShipFR reads`);
+			}
 
 			let latest = edit.expectedRevision;
 			let replaced: boolean;
@@ -127,7 +130,12 @@ export function createFileContentStore({
 				throw ioFailure("write", path, error);
 			}
 			return replaced
-				? { kind: "written", revision: result.revision }
+				? {
+						kind: "written",
+						revision: result.revision,
+						edited: result.edited.map(({ key }) => key),
+						body: result.body,
+					}
 				: { kind: "stale", currentRevision: latest };
 		},
 

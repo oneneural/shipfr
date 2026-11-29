@@ -1,5 +1,5 @@
 import { posix } from "node:path";
-import { formatNewFile, parseSource, setFields } from "@shipfr/markdown";
+import { editSource, formatNewFile, parseSource } from "@shipfr/markdown";
 import type {
 	ContentStore,
 	DescriptorField,
@@ -102,7 +102,7 @@ export class MemoryContent implements ContentStore {
 		const entry = this.issues.get(root)?.get(name);
 		if (entry === undefined) return { kind: "missing" };
 		if (typeof entry === "string") throw new Error(`unreadable entry ${name} reached the writer`);
-		const result = setFields(entry, edit);
+		const result = editSource(entry, edit);
 		if (!result.ok) {
 			const { error } = result;
 			if (error.code === "conflict.stale_revision") {
@@ -119,7 +119,12 @@ export class MemoryContent implements ContentStore {
 			locked: (this.locks?.held.size ?? 0) > 0,
 		});
 		this.issues.get(root)?.set(name, result.bytes);
-		return { kind: "written", revision: result.revision };
+		return {
+			kind: "written",
+			revision: result.revision,
+			edited: result.edited.map(({ key }) => key),
+			body: result.body,
+		};
 	}
 
 	async readDescriptor(root: string): Promise<SourceRead> {

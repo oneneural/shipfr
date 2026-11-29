@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type FieldValue, parseSource, revisionOf, setFields } from "../src/index.ts";
+import { editSource, type FieldValue, parseSource, revisionOf } from "../src/index.ts";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -7,14 +7,14 @@ const decoder = new TextDecoder();
 /** Edits `text` at its own revision and returns the new text; throws on any error. */
 function edit(text: string, fields: readonly FieldValue[]): string {
 	const bytes = encoder.encode(text);
-	const result = setFields(bytes, { fields, expectedRevision: revisionOf(bytes) });
+	const result = editSource(bytes, { fields, expectedRevision: revisionOf(bytes) });
 	if (!result.ok) throw new Error(JSON.stringify(result.error));
 	return decoder.decode(result.bytes);
 }
 
 function attempt(text: string, fields: readonly FieldValue[]) {
 	const bytes = encoder.encode(text);
-	return setFields(bytes, { fields, expectedRevision: revisionOf(bytes) });
+	return editSource(bytes, { fields, expectedRevision: revisionOf(bytes) });
 }
 
 function dataOf(text: string): Readonly<Record<string, unknown>> {
@@ -25,7 +25,7 @@ function dataOf(text: string): Readonly<Record<string, unknown>> {
 
 const file = (...lines: string[]): string => ["---", ...lines, "---", "", "Body.", ""].join("\n");
 
-describe("setFields replaces each value in its own style", () => {
+describe("editSource replaces each value in its own style", () => {
 	it.each([
 		["plain", "title: Old", "title: New words"],
 		["double-quoted", 'title: "Old"', 'title: "New words"'],
@@ -60,7 +60,7 @@ describe("setFields replaces each value in its own style", () => {
 	});
 });
 
-describe("setFields clears with null", () => {
+describe("editSource clears with null", () => {
 	it.each([
 		["plain", "assignee: dana"],
 		["double-quoted", 'assignee: "dana"'],
@@ -91,7 +91,7 @@ describe("setFields clears with null", () => {
 	});
 });
 
-describe("setFields edits several keys in one splice", () => {
+describe("editSource edits several keys in one splice", () => {
 	it("replaces and inserts together, inserting missing keys in the given order", () => {
 		const original = file("title: Old", "status: todo", "# a comment", "assignee: dana");
 		const edited = edit(original, [
@@ -115,7 +115,7 @@ describe("setFields edits several keys in one splice", () => {
 	it("keeps CRLF, a byte order mark and a closing delimiter at the end of the file", () => {
 		const original = `${String.fromCharCode(0xfeff)}---\r\ntitle: Old\r\nstatus: todo\r\n---`;
 		const bytes = encoder.encode(original);
-		const result = setFields(bytes, {
+		const result = editSource(bytes, {
 			fields: [
 				{ key: "title", value: "Ünïcödé 👀" },
 				{ key: "priority", value: "low" },
@@ -158,7 +158,7 @@ describe("setFields edits several keys in one splice", () => {
 	});
 });
 
-describe("setFields refuses, naming the key", () => {
+describe("editSource refuses, naming the key", () => {
 	it.each([
 		["refused.value_alias", ["x: &p high", "priority: *p"], 3],
 		["refused.value_anchor", ["priority: &p high", "y: *p"], 2],
@@ -186,7 +186,7 @@ describe("setFields refuses, naming the key", () => {
 	});
 });
 
-describe("setFields checks its input and the revision first", () => {
+describe("editSource checks its input and the revision first", () => {
 	const lineSeparator = String.fromCharCode(0x2028);
 	it.each([
 		["no keys", []],
@@ -209,7 +209,7 @@ describe("setFields checks its input and the revision first", () => {
 	});
 
 	it("fails stale before parsing", () => {
-		const result = setFields(encoder.encode("---\n[\n---\n"), {
+		const result = editSource(encoder.encode("---\n[\n---\n"), {
 			fields: [{ key: "a", value: "1" }],
 			expectedRevision: "sha256:old",
 		});

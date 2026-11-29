@@ -10,6 +10,7 @@ process.exitCode = await main({
 	env: process.env,
 	platform: process.platform,
 	home: homedir(),
+	stdin: process.stdin,
 	stdout: process.stdout,
 	stderr: process.stderr,
 });

@@ -23,6 +23,12 @@ export type EstimateUnit = "points" | "hours" | "days";
 
 export const ESTIMATE_UNITS: readonly EstimateUnit[] = ["points", "hours", "days"];
 
+/** How much work an issue is: a positive number of points, hours or days (ADR 0001). */
+export interface Estimate {
+	readonly value: number;
+	readonly unit: EstimateUnit;
+}
+
 /**
  * - `ok`: the file is valid v1.
  * - `read_only`: the file has a newer schema; it is shown as far as v1 allows and never written.
@@ -56,7 +62,7 @@ export interface IssueDetail extends IssueSummary {
 	readonly project_uid: string | null;
 	readonly created_at: string | null;
 	readonly blocked_reason: string | null;
-	readonly estimate: { readonly value: number; readonly unit: EstimateUnit } | null;
+	readonly estimate: Estimate | null;
 	/** A `YYYY-MM-DD` date. */
 	readonly due: string | null;
 	/** Issue UIDs, as stored. */
@@ -97,22 +103,47 @@ export interface IssueShow {
 }
 
 /** The fields `issue edit` changes, in the order they are shown and inserted. */
-export type EditableField = "title" | "status" | "priority" | "assignee" | "due";
+export type EditableField =
+	| "title"
+	| "status"
+	| "priority"
+	| "assignee"
+	| "labels"
+	| "estimate"
+	| "due"
+	| "body";
 
 export const EDITABLE_FIELDS: readonly EditableField[] = [
 	"title",
 	"status",
 	"priority",
 	"assignee",
+	"labels",
+	"estimate",
 	"due",
+	"body",
 ];
 
-/** One field `issue edit` changed: its value before and after, null for no value. */
-export interface FieldChange {
-	readonly field: EditableField;
-	readonly previous: string | null;
-	readonly value: string | null;
-}
+/** The fields that hold one string. */
+export type TextField = "title" | "status" | "priority" | "assignee" | "due";
+
+/**
+ * One field `issue edit` changed: its value before and after. A text field or the estimate is null for no value;
+ * labels are `[]` for none; the body is its full text.
+ */
+export type FieldChange =
+	| { readonly field: TextField; readonly previous: string | null; readonly value: string | null }
+	| {
+			readonly field: "labels";
+			readonly previous: readonly string[];
+			readonly value: readonly string[];
+	  }
+	| {
+			readonly field: "estimate";
+			readonly previous: Estimate | null;
+			readonly value: Estimate | null;
+	  }
+	| { readonly field: "body"; readonly previous: string; readonly value: string };
 
 /** The result of `issue edit`: the issue after the edit, and what changed. */
 export interface IssueEdit {

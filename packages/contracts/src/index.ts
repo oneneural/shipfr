@@ -37,6 +37,7 @@ export {
 	EDITABLE_FIELDS,
 	type EditableField,
 	ESTIMATE_UNITS,
+	type Estimate,
 	type EstimateUnit,
 	type FieldChange,
 	ISSUE_STATUSES,
@@ -51,6 +52,7 @@ export {
 	type Priority,
 	type ProjectRef,
 	STATUS_LABEL,
+	type TextField,
 } from "./issue.ts";
 export type {
 	AddProjectOutcome,

@@ -2,6 +2,8 @@ import {
 	type AddProjectResult,
 	type Diagnostic,
 	type EditableField,
+	type Estimate,
+	type FieldChange,
 	type IssueDetail,
 	type IssueEdit,
 	type IssueList,
@@ -15,6 +17,7 @@ import {
 	type ProjectSummary,
 	type ShipfrError,
 	STATUS_LABEL,
+	type TextField,
 	type WorkspaceInfo,
 } from "@shipfr/contracts";
 import type { Style } from "./style.ts";
@@ -293,10 +296,10 @@ ${labelled([["Revision", shortRevision(result.revision)]], style).join("\n")}
 `;
 	}
 	const fields: [string, string][] = [
-		...result.changes.map(({ field, previous, value }): [string, string] => [
-			FIELD_LABEL[field],
-			`${fieldValue(field, previous)} -> ${style.ok(fieldValue(field, value))}`,
-		]),
+		...result.changes.map((change): [string, string] => {
+			const [previous, value] = changeValues(change);
+			return [FIELD_LABEL[change.field], `${previous} -> ${style.ok(value)}`];
+		}),
 		[
 			"Revision",
 			`${shortRevision(result.revision)} ${style.dim(`(was ${shortRevision(result.previous_revision)})`)}`,
@@ -315,11 +318,28 @@ const FIELD_LABEL: Readonly<Record<EditableField, string>> = {
 	status: "Status",
 	priority: "Priority",
 	assignee: "Assignee",
+	labels: "Labels",
+	estimate: "Estimate",
 	due: "Due",
+	body: "Body",
 };
 
-/** A field's value as `issue edit` shows it: the status label, a capitalised priority, a quoted title. */
-function fieldValue(field: EditableField, value: string | null): string {
+/** A change's old and new value as `issue edit` shows them; the body by its number of lines. */
+function changeValues(change: FieldChange): [string, string] {
+	switch (change.field) {
+		case "labels":
+			return [labelsText(change.previous), labelsText(change.value)];
+		case "estimate":
+			return [estimateValue(change.previous), estimateValue(change.value)];
+		case "body":
+			return [lineCount(change.previous), lineCount(change.value)];
+		default:
+			return [fieldValue(change.field, change.previous), fieldValue(change.field, change.value)];
+	}
+}
+
+/** A text field's value: the status label, a capitalised priority, a quoted title. */
+function fieldValue(field: TextField, value: string | null): string {
 	if (value === null) return "(none)";
 	switch (field) {
 		case "title":
@@ -331,6 +351,21 @@ function fieldValue(field: EditableField, value: string | null): string {
 		default:
 			return value;
 	}
+}
+
+function labelsText(labels: readonly string[]): string {
+	return labels.length === 0 ? "(none)" : labels.join(", ");
+}
+
+function estimateValue(estimate: Estimate | null): string {
+	return estimate === null ? "(none)" : `${estimate.value} ${estimate.unit}`;
+}
+
+/** `12 lines`, `1 line` or `empty`: a final line break ends the last line rather than starting another. */
+function lineCount(text: string): string {
+	if (text === "") return "empty";
+	const lines = text.split(/\r?\n/).length - (/\n$/.test(text) ? 1 : 0);
+	return lines === 1 ? "1 line" : `${lines} lines`;
 }
 
 /** One line per diagnostic: severity, line, message and code, indented under its file or project. */
@@ -373,7 +408,7 @@ function issueCount(n: number | null): string {
 }
 
 function estimateText({ estimate }: IssueDetail): string | null {
-	return estimate === null ? null : `${estimate.value} ${estimate.unit}`;
+	return estimate === null ? null : estimateValue(estimate);
 }
 
 function optional(label: string, value: string | null): [string, string][] {
