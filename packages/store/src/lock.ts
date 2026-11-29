@@ -5,7 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { PortFailure } from "@shipfr/core";
 import { errorCode, ioFailure } from "./io-failure.ts";
 
-interface LockHolder {
+export interface LockHolder {
 	readonly pid: number;
 	readonly host: string;
 	readonly created_at: string;
@@ -97,7 +97,7 @@ function isHolder(value: unknown): value is LockHolder {
 }
 
 /** A lock is stale only when its holder ran on this host and that process is gone. */
-function isStale(holder: LockHolder): boolean {
+export function isStale(holder: LockHolder): boolean {
 	if (holder.host !== hostname()) return false;
 	try {
 		process.kill(holder.pid, 0);

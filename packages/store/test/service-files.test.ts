@@ -1,0 +1,275 @@
+import { spawnSync } from "node:child_process";
+import {
+	chmodSync,
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	statSync,
+	symlinkSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
+import { hostname } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import {
+	createServiceFiles,
+	type ServiceLock,
+	type ServiceRecord,
+	serviceLockFor,
+	staleFiles,
+} from "../src/index.ts";
+import { failing, type Step } from "./failing-ops.ts";
+import { tempFolder } from "./temp.ts";
+
+const mode = (path: string): number => statSync(path).mode & 0o777;
+
+function deadPid(): number {
+	return Number(
+		spawnSync(process.execPath, [
+			"-e",
+			"process.stdout.write(String(process.pid))",
+		]).stdout.toString(),
+	);
+}
+
+const lockOf = (session: string, pid = process.pid): ServiceLock => ({
+	session,
+	pid,
+	host: hostname(),
+	started_at: "2026-11-30T10:00:00.000Z",
+});
+
+const recordOf = (lock: ServiceLock, port = 4301): ServiceRecord => ({
+	...lock,
+	schema_version: 1,
+	address: `http://127.0.0.1:${port}`,
+	port,
+	token: "t0ken",
+	version: "0.2.0-pre.1",
+});
+
+describe("the service files", () => {
+	it("read as nothing, and create nothing, when the data folder doesn't exist", async () => {
+		const data = join(tempFolder(), "data");
+		const files = createServiceFiles(data);
+		expect(await files.read()).toStrictEqual({
+			record: null,
+			lock: null,
+			lockDead: false,
+			lockBroken: false,
+		});
+		expect(existsSync(data)).toBe(false);
+		expect(files.recordPath).toBe(join(data, "service", "service.json"));
+		expect(files.lockPath).toBe(join(data, "service", "service.lock"));
+		expect(files.logPath).toBe(join(data, "service", "service.log"));
+	});
+
+	it("claim the lock in a 0700 folder with a 0600 file, even with umask 0, and write a 0600 record", async () => {
+		const data = join(tempFolder(), "data");
+		const files = createServiceFiles(data);
+		const before = process.umask(0);
+		try {
+			expect(await files.claim(lockOf("s1"))).toStrictEqual({ claimed: true });
+			await files.writeRecord(recordOf(lockOf("s1")));
+			await (await files.openLog()).close();
+		} finally {
+			process.umask(before);
+		}
+		expect(mode(data)).toBe(0o700);
+		expect(mode(files.folder)).toBe(0o700);
+		expect(mode(files.lockPath)).toBe(0o600);
+		expect(mode(files.recordPath)).toBe(0o600);
+		expect(mode(files.logPath)).toBe(0o600);
+		const state = await files.read();
+		expect(state.lock).toStrictEqual(lockOf("s1"));
+		expect(state.record).toStrictEqual(recordOf(lockOf("s1")));
+		expect(state.lockDead).toBe(false);
+		expect(readdirSync(files.folder).sort()).toStrictEqual([
+			"service.json",
+			"service.lock",
+			"service.log",
+		]);
+	});
+
+	it("make a looser service folder private again, leaving the data folder's own mode alone", async () => {
+		const data = join(tempFolder(), "data");
+		mkdirSync(join(data, "service"), { recursive: true });
+		chmodSync(data, 0o755);
+		chmodSync(join(data, "service"), 0o755);
+		const files = createServiceFiles(data);
+		await files.claim(lockOf("s1"));
+		expect(mode(files.folder)).toBe(0o700);
+		expect(mode(data)).toBe(0o755);
+	});
+
+	it("refuse a service folder that is a link, or a file", async () => {
+		const root = tempFolder();
+		const data = join(root, "data");
+		mkdirSync(join(root, "elsewhere"));
+		mkdirSync(data);
+		symlinkSync(join(root, "elsewhere"), join(data, "service"));
+		await expect(createServiceFiles(data).claim(lockOf("s1"))).rejects.toMatchObject({
+			error: { code: "io.failure" },
+		});
+		expect(readdirSync(join(root, "elsewhere"))).toStrictEqual([]);
+
+		const data2 = join(root, "data2");
+		mkdirSync(data2);
+		writeFileSync(join(data2, "service"), "");
+		await expect(createServiceFiles(data2).claim(lockOf("s1"))).rejects.toMatchObject({
+			error: { code: "io.failure" },
+		});
+	});
+
+	it("refuse a second claim while a live holder has the lock", async () => {
+		const files = createServiceFiles(join(tempFolder(), "data"));
+		await files.claim(lockOf("s1"));
+		expect(await files.claim(lockOf("s2"))).toStrictEqual({
+			claimed: false,
+			holder: lockOf("s1"),
+		});
+	});
+
+	it("break a lock whose holder on this host is gone", async () => {
+		const files = createServiceFiles(join(tempFolder(), "data"));
+		await files.claim(lockOf("s1", deadPid()));
+		expect((await files.read()).lockDead).toBe(true);
+		expect(await files.claim(lockOf("s2"))).toStrictEqual({ claimed: true });
+		expect((await files.read()).lock?.session).toBe("s2");
+	});
+
+	it("keep a lock held on another host, which can't be checked", async () => {
+		const files = createServiceFiles(join(tempFolder(), "data"));
+		await files.claim({ ...lockOf("s1", deadPid()), host: "another-host" });
+		expect((await files.read()).lockDead).toBe(false);
+		expect((await files.claim(lockOf("s2"))).claimed).toBe(false);
+	});
+
+	it("break an unreadable lock only once it is a few seconds old", async () => {
+		const files = createServiceFiles(join(tempFolder(), "data"));
+		await files.claim(lockOf("s1"));
+		writeFileSync(files.lockPath, "");
+		expect((await files.read()).lockBroken).toBe(false);
+		expect((await files.claim(lockOf("s2"))).claimed).toBe(false);
+		const old = new Date(Date.now() - 60_000);
+		utimesSync(files.lockPath, old, old);
+		expect((await files.read()).lockBroken).toBe(true);
+		expect(await files.claim(lockOf("s2"))).toStrictEqual({ claimed: true });
+	});
+
+	it("remove the record and the lock only for their own session", async () => {
+		const files = createServiceFiles(join(tempFolder(), "data"));
+		await files.claim(lockOf("s1"));
+		await files.writeRecord(recordOf(lockOf("s1")));
+		await files.removeRecord("other");
+		await files.releaseLock("other");
+		expect(existsSync(files.recordPath) && existsSync(files.lockPath)).toBe(true);
+		await files.removeRecord("s1");
+		expect(existsSync(files.recordPath)).toBe(false);
+		await files.releaseLock("s1");
+		expect(existsSync(files.lockPath)).toBe(false);
+	});
+
+	it.each<Step>(["open", "writeFile", "chmod", "sync", "close", "rename"])(
+		"leave no record and no temporary file when %s fails",
+		async (step) => {
+			const data = join(tempFolder(), "data");
+			const files = createServiceFiles(data, { fileOps: failing(step) });
+			await files.claim(lockOf("s1"));
+			await expect(files.writeRecord(recordOf(lockOf("s1")))).rejects.toMatchObject({
+				error: { code: "io.failure" },
+			});
+			expect(readdirSync(files.folder)).toStrictEqual(["service.lock"]);
+		},
+	);
+
+	it("give the log's last lines", async () => {
+		const files = createServiceFiles(join(tempFolder(), "data"));
+		expect(await files.readLogTail(3)).toBe("");
+		const log = await files.openLog();
+		await log.writeFile("one\ntwo\nthree\nfour\n");
+		await log.close();
+		expect(await files.readLogTail(2)).toBe("three\nfour");
+	});
+
+	it("name the lock this process takes", () => {
+		const at = new Date("2026-11-30T10:00:00Z");
+		expect(serviceLockFor("s1", 42, at)).toStrictEqual({
+			session: "s1",
+			pid: 42,
+			host: hostname(),
+			started_at: "2026-11-30T10:00:00.000Z",
+		});
+	});
+});
+
+describe("stale service files", () => {
+	const state = (over: Partial<Parameters<typeof staleFiles>[0]>) => ({
+		record: null,
+		lock: null,
+		lockDead: false,
+		lockBroken: false,
+		...over,
+	});
+	const live = lockOf("s1");
+
+	it("are none for a live service, reachable or starting", () => {
+		expect(
+			staleFiles(state({ lock: live, record: recordOf(live) }), { unreachable: false }),
+		).toStrictEqual({
+			lock: false,
+			record: false,
+		});
+		expect(staleFiles(state({ lock: live }), { unreachable: true })).toStrictEqual({
+			lock: false,
+			record: false,
+		});
+	});
+
+	it("are both files when the holder is gone", () => {
+		expect(
+			staleFiles(state({ lock: live, lockDead: true, record: recordOf(live) }), {
+				unreachable: false,
+			}),
+		).toStrictEqual({ lock: true, record: true });
+	});
+
+	it("are both files when nothing answers at the record's address (a reused pid)", () => {
+		expect(
+			staleFiles(state({ lock: live, record: recordOf(live) }), { unreachable: true }),
+		).toStrictEqual({
+			lock: true,
+			record: true,
+		});
+	});
+
+	it("are a record with no lock, or another session's", () => {
+		expect(staleFiles(state({ record: recordOf(live) }), { unreachable: false })).toStrictEqual({
+			lock: false,
+			record: true,
+		});
+		expect(
+			staleFiles(state({ lock: lockOf("s2"), record: recordOf(live) }), { unreachable: false }),
+		).toStrictEqual({ lock: false, record: true });
+	});
+
+	it("are removed by removeStale, which leaves a live service's files", async () => {
+		const files = createServiceFiles(join(tempFolder(), "data"));
+		await files.claim(lockOf("s1"));
+		await files.writeRecord(recordOf(lockOf("s1")));
+		expect(await files.removeStale({ unreachable: false })).toBe(false);
+		expect(existsSync(files.lockPath) && existsSync(files.recordPath)).toBe(true);
+		expect(await files.removeStale({ unreachable: true })).toBe(true);
+		expect(readdirSync(files.folder)).toStrictEqual([]);
+	});
+
+	it("are removed when their holder died", async () => {
+		const files = createServiceFiles(join(tempFolder(), "data"));
+		const dead = lockOf("s1", deadPid());
+		await files.claim(dead);
+		await files.writeRecord(recordOf(dead));
+		expect(await files.removeStale({ unreachable: false })).toBe(true);
+		expect(readdirSync(files.folder)).toStrictEqual([]);
+	});
+});

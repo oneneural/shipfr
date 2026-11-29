@@ -19,7 +19,8 @@ async function writeTemp(
 	mode: number | undefined,
 ): Promise<string> {
 	const temp = tempPath(path);
-	const handle = await ops.open(temp, "wx", 0o644);
+	// Created with the final mode when one is given, so a private file is never readable by others, even briefly.
+	const handle = await ops.open(temp, "wx", mode ?? 0o644);
 	try {
 		await handle.writeFile(bytes);
 		// Set explicitly, so the umask can't change a mode being kept.

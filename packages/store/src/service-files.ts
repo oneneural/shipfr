@@ -1,0 +1,346 @@
+import {
+	chmod,
+	type FileHandle,
+	lstat,
+	mkdir,
+	open,
+	readFile,
+	stat,
+	unlink,
+} from "node:fs/promises";
+import { hostname } from "node:os";
+import { join } from "node:path";
+import { replaceFile } from "./atomic.ts";
+import type { FileOps } from "./file-ops.ts";
+import { errorCode, ioFailure } from "./io-failure.ts";
+import { isStale } from "./lock.ts";
+
+/** Who holds the service lock: one running service, for its whole life. */
+export interface ServiceLock {
+	/** A random id for this run of the service, also in its record, so a record and a lock can be matched. */
+	readonly session: string;
+	readonly pid: number;
+	readonly host: string;
+	readonly started_at: string;
+}
+
+/** `service/service.json`: how a client finds and reaches the running service. Mode 0600: it holds the token. */
+export interface ServiceRecord extends ServiceLock {
+	readonly schema_version: 1;
+	/** `http://127.0.0.1:<port>`. */
+	readonly address: string;
+	readonly port: number;
+	/** The per-session bearer token every request must carry. */
+	readonly token: string;
+	/** The shipfr version the service runs. */
+	readonly version: string;
+}
+
+export interface ServiceFilesState {
+	readonly record: ServiceRecord | null;
+	readonly lock: ServiceLock | null;
+	/** The lock's holder ran on this host and is gone. */
+	readonly lockDead: boolean;
+	/** A lock file that can't be read as one and is older than a few seconds: a crash while it was written. */
+	readonly lockBroken: boolean;
+}
+
+/** Which files are left by a service that no longer runs. */
+export interface StaleFiles {
+	readonly lock: boolean;
+	readonly record: boolean;
+}
+
+export type ServiceClaim =
+	| { readonly claimed: true }
+	| { readonly claimed: false; readonly holder: ServiceLock | null };
+
+/** The service's files in the data folder: its lock, its record and its log, all in `service/` (mode 0700). */
+export interface ServiceFiles {
+	readonly dataFolder: string;
+	readonly folder: string;
+	readonly recordPath: string;
+	readonly lockPath: string;
+	readonly logPath: string;
+	/** What is there now. Never creates anything, not even the data folder. */
+	read(): Promise<ServiceFilesState>;
+	/** Takes the lock for `lock.session` (O_EXCL), breaking one left by a dead process on this host. */
+	claim(lock: ServiceLock): Promise<ServiceClaim>;
+	/** Writes the record atomically, mode 0600. */
+	writeRecord(record: ServiceRecord): Promise<void>;
+	/** Removes the record, only if it is this session's. */
+	removeRecord(session: string): Promise<void>;
+	/** Removes the lock, only if it is this session's. */
+	releaseLock(session: string): Promise<void>;
+	/**
+	 * Removes files left by a service that no longer runs. `unreachable` says a client found nothing answering at the
+	 * record's address, which proves a live-looking lock stale (its pid was reused). Returns whether anything went.
+	 */
+	removeStale(options: { readonly unreachable: boolean }): Promise<boolean>;
+	/** Opens the log for a new service, replacing the last one's, mode 0600. */
+	openLog(): Promise<FileHandle>;
+	/** The log's last lines, or "" when there is none. */
+	readLogTail(lines: number): Promise<string>;
+}
+
+/** How long an unreadable lock file may exist before it counts as left by a crash. */
+const BROKEN_LOCK_MS = 5000;
+
+/**
+ * The service's files under `<data folder>/service/`. The folder is created 0700 and checked on every claim (a
+ * folder, not a link, owned by this user); the files are 0600, whatever the data folder's own mode.
+ */
+export function createServiceFiles(
+	dataFolder: string,
+	{ fileOps }: { readonly fileOps?: FileOps } = {},
+): ServiceFiles {
+	const folder = join(dataFolder, "service");
+	const recordPath = join(folder, "service.json");
+	const lockPath = join(folder, "service.lock");
+	const logPath = join(folder, "service.log");
+
+	const read = async (): Promise<ServiceFilesState> => {
+		const record = parseRecord(await readText(recordPath));
+		const lockText = await readText(lockPath);
+		const lock = parseLock(lockText);
+		const lockBroken = lockText !== null && lock === null && (await olderThan(lockPath));
+		return {
+			record,
+			lock,
+			lockDead: lock !== null && isStale({ ...lock, token: "", created_at: lock.started_at }),
+			lockBroken,
+		};
+	};
+
+	const unlinkIf = async (path: string, session: string, parse: typeof parseLock) => {
+		const current = parse(await readText(path));
+		if (current?.session !== session) return false;
+		await unlink(path).catch(() => undefined);
+		return true;
+	};
+
+	return {
+		dataFolder,
+		folder,
+		recordPath,
+		lockPath,
+		logPath,
+		read,
+
+		async claim(lock) {
+			await ensureFolder(dataFolder, folder);
+			for (let attempt = 0; attempt < 5; attempt += 1) {
+				if (await tryCreate(lockPath, lock)) return { claimed: true };
+				const state = await read();
+				if (state.lock !== null && state.lockDead) {
+					await unlinkIf(lockPath, state.lock.session, parseLock);
+					continue;
+				}
+				if (state.lock === null && state.lockBroken) {
+					await unlink(lockPath).catch(() => undefined);
+					continue;
+				}
+				return { claimed: false, holder: state.lock };
+			}
+			return { claimed: false, holder: (await read()).lock };
+		},
+
+		async writeRecord(record) {
+			try {
+				await replaceFile(recordPath, new TextEncoder().encode(`${JSON.stringify(record)}\n`), {
+					mode: 0o600,
+					...(fileOps === undefined ? {} : { ops: fileOps }),
+				});
+			} catch (error) {
+				throw ioFailure("write the service record", recordPath, error);
+			}
+		},
+
+		async removeRecord(session) {
+			await unlinkIf(recordPath, session, parseRecord);
+		},
+
+		async releaseLock(session) {
+			await unlinkIf(lockPath, session, parseLock);
+		},
+
+		async removeStale({ unreachable }) {
+			const state = await read();
+			const stale = staleFiles(state, { unreachable });
+			let removed = false;
+			if (stale.lock) {
+				if (state.lock !== null)
+					removed = (await unlinkIf(lockPath, state.lock.session, parseLock)) || removed;
+				else {
+					await unlink(lockPath).catch(() => undefined);
+					removed = true;
+				}
+			}
+			if (stale.record && state.record !== null) {
+				removed = (await unlinkIf(recordPath, state.record.session, parseRecord)) || removed;
+			}
+			return removed;
+		},
+
+		async openLog() {
+			await ensureFolder(dataFolder, folder);
+			try {
+				const handle = await open(logPath, "w", 0o600);
+				// "w" keeps the mode of a log that is already there.
+				await handle.chmod(0o600);
+				return handle;
+			} catch (error) {
+				throw ioFailure("open the service log", logPath, error);
+			}
+		},
+
+		async readLogTail(lines) {
+			const text = (await readText(logPath)) ?? "";
+			return text.trimEnd().split("\n").slice(-lines).join("\n");
+		},
+	};
+}
+
+/**
+ * Which files a service that no longer runs left behind. A lock is stale when its holder is gone, when it can't be
+ * read (a crash while writing it), or when its record's address answers nothing (the pid was reused). A record is
+ * stale when no lock of its session remains: the service writes its lock before its record and removes its record
+ * before its lock.
+ */
+export function staleFiles(
+	state: ServiceFilesState,
+	{ unreachable }: { readonly unreachable: boolean },
+): StaleFiles {
+	const { lock, record } = state;
+	const lockStale =
+		(lock !== null && state.lockDead) ||
+		(lock === null && state.lockBroken) ||
+		(lock !== null && unreachable && record?.session === lock.session);
+	const lockRemains = lock !== null && !lockStale;
+	const recordStale = record !== null && !(lockRemains && lock?.session === record.session);
+	return { lock: lockStale, record: recordStale };
+}
+
+async function ensureFolder(dataFolder: string, folder: string): Promise<void> {
+	try {
+		await mkdir(dataFolder, { recursive: true, mode: 0o700 });
+		await mkdir(folder, { mode: 0o700 }).catch((error: unknown) => {
+			if (errorCode(error) !== "EEXIST") throw error;
+		});
+	} catch (error) {
+		throw ioFailure("create the service folder", folder, error);
+	}
+	let info: Awaited<ReturnType<typeof lstat>>;
+	try {
+		info = await lstat(folder);
+	} catch (error) {
+		throw ioFailure("check the service folder", folder, error);
+	}
+	const uid = process.getuid?.();
+	if (!info.isDirectory() || (uid !== undefined && info.uid !== uid)) {
+		throw ioFailure(
+			"use the service folder",
+			folder,
+			new Error(
+				info.isDirectory()
+					? "it belongs to another user"
+					: "it is not a folder (a link or a file is never followed)",
+			),
+		);
+	}
+	if ((info.mode & 0o077) !== 0) {
+		try {
+			await chmod(folder, 0o700);
+		} catch (error) {
+			throw ioFailure("make the service folder private", folder, error);
+		}
+	}
+}
+
+async function tryCreate(path: string, lock: ServiceLock): Promise<boolean> {
+	let handle: FileHandle;
+	try {
+		handle = await open(path, "wx", 0o600);
+	} catch (error) {
+		if (errorCode(error) === "EEXIST") return false;
+		throw ioFailure("create the service lock", path, error);
+	}
+	try {
+		await handle.writeFile(`${JSON.stringify(lock)}\n`);
+		await handle.sync();
+	} finally {
+		await handle.close();
+	}
+	return true;
+}
+
+async function readText(path: string): Promise<string | null> {
+	try {
+		return await readFile(path, "utf8");
+	} catch {
+		return null;
+	}
+}
+
+async function olderThan(path: string): Promise<boolean> {
+	try {
+		return Date.now() - (await stat(path)).mtimeMs > BROKEN_LOCK_MS;
+	} catch {
+		return false;
+	}
+}
+
+function parseJson(text: string | null): Record<string, unknown> | null {
+	if (text === null) return null;
+	try {
+		const value: unknown = JSON.parse(text);
+		return typeof value === "object" && value !== null && !Array.isArray(value)
+			? (value as Record<string, unknown>)
+			: null;
+	} catch {
+		return null;
+	}
+}
+
+function parseLock(text: string | null): ServiceLock | null {
+	const v = parseJson(text);
+	if (
+		v === null ||
+		typeof v.session !== "string" ||
+		typeof v.pid !== "number" ||
+		typeof v.host !== "string" ||
+		typeof v.started_at !== "string"
+	) {
+		return null;
+	}
+	return { session: v.session, pid: v.pid, host: v.host, started_at: v.started_at };
+}
+
+function parseRecord(text: string | null): ServiceRecord | null {
+	const v = parseJson(text);
+	const lock = parseLock(text);
+	if (
+		v === null ||
+		lock === null ||
+		v.schema_version !== 1 ||
+		typeof v.address !== "string" ||
+		typeof v.port !== "number" ||
+		typeof v.token !== "string" ||
+		typeof v.version !== "string"
+	) {
+		return null;
+	}
+	return {
+		...lock,
+		schema_version: 1,
+		address: v.address,
+		port: v.port,
+		token: v.token,
+		version: v.version,
+	};
+}
+
+/** The lock a service on this host, in this process, takes. */
+export function serviceLockFor(session: string, pid: number, startedAt: Date): ServiceLock {
+	return { session, pid, host: hostname(), started_at: startedAt.toISOString() };
+}
