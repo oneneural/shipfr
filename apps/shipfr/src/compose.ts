@@ -13,6 +13,11 @@ import {
 	resolveDataFolder,
 } from "@shipfr/store";
 
+/** An output stream: what the CLI writes to, and the error event a real stream reports, such as a closed pipe. */
+interface AppOutput extends OutputStream {
+	on?(event: "error", listener: (error: Error) => void): unknown;
+}
+
 /** What the app takes from its process. `bin.ts` passes the real values; tests pass temporary ones. */
 export interface AppIo {
 	readonly argv: readonly string[];
@@ -20,8 +25,8 @@ export interface AppIo {
 	readonly env: Readonly<Record<string, string | undefined>>;
 	readonly platform: NodeJS.Platform;
 	readonly home: string;
-	readonly stdout: OutputStream;
-	readonly stderr: OutputStream;
+	readonly stdout: AppOutput;
+	readonly stderr: AppOutput;
 	/** Standard input, read only for `--body-file -`. None reads as empty. */
 	readonly stdin?: AsyncIterable<Uint8Array | string> & { readonly isTTY?: boolean };
 	readonly clock?: Clock;
@@ -48,11 +53,33 @@ function createApi(
 export function main(io: AppIo): Promise<number> {
 	return runCli({
 		...io,
+		stdout: dropOnceClosed(io.stdout),
+		stderr: dropOnceClosed(io.stderr),
 		stdin: inputOf(io.stdin),
 		readFile: async (path) => new Uint8Array(await readFile(resolve(io.cwd, path))),
 		api: createApi(io),
 		version: VERSION,
 	});
+}
+
+/**
+ * Output whose reader may stop early, as in `shipfr issue list | head -1`. Node reports the closed pipe as an
+ * `EPIPE` error on the stream (and `ERR_STREAM_DESTROYED` for writes after it); without a listener that is an
+ * uncaught exception and a stack trace. From then on the output is dropped, and the command finishes and exits
+ * with its own code. Any other stream error surfaces as before.
+ */
+function dropOnceClosed(stream: AppOutput): OutputStream {
+	let closed = false;
+	stream.on?.("error", (error) => {
+		const code = (error as NodeJS.ErrnoException).code;
+		if (code !== "EPIPE" && code !== "ERR_STREAM_DESTROYED") throw error;
+		closed = true;
+	});
+	return {
+		write: (text) => (closed ? false : stream.write(text)),
+		...(stream.isTTY === undefined ? {} : { isTTY: stream.isTTY }),
+		...(stream.columns === undefined ? {} : { columns: stream.columns }),
+	};
 }
 
 /** Standard input as the CLI reads it: all of it, only when asked. */

@@ -49,8 +49,18 @@ const PROBE: Readonly<Record<ScalarContext, (value: string) => string>> = {
 	flow: (value) => `[${value}]\n`,
 };
 
-/** True when `value` written unquoted in `context` parses back as exactly that string (not a number, null, comment...). */
+/**
+ * The words YAML 1.1 reads as a boolean, in any case. ShipFR reads YAML 1.2, where most of them are strings, but
+ * a person's other tools may read `assignee: no` as false, so ShipFR never writes one plain.
+ */
+const YAML11_BOOLEAN = /^(?:y|yes|n|no|on|off|true|false)$/i;
+
+/**
+ * True when `value` written unquoted in `context` parses back as exactly that string (not a number, null,
+ * comment...) and is not a word YAML 1.1 reads as a boolean.
+ */
 export function isSafePlain(value: string, context: ScalarContext = "map"): boolean {
+	if (YAML11_BOOLEAN.test(value)) return false;
 	const document = parseDocument(PROBE[context](value), YAML_OPTIONS);
 	if (document.errors.length > 0 || document.warnings.length > 0) return false;
 	const contents = document.contents;
