@@ -75,7 +75,52 @@ describe("setting an issue's status on disk", () => {
 		const result = await createFileContentStore().editIssueFields(root, NAME, edit(original));
 		const expected = Buffer.from(ISSUE.replace("status: todo #", "status: done #"));
 		expect(readFileSync(file).equals(expected)).toBe(true);
-		expect(result).toStrictEqual({ kind: "written", revision: revisionOf(expected) });
+		expect(result).toStrictEqual({
+			kind: "written",
+			revision: revisionOf(expected),
+			edited: ["status"],
+			body: null,
+		});
+		expect(entries(root)).toStrictEqual([NAME]);
+	});
+
+	it("writes labels and the body in one atomic write, keeping the mode", async () => {
+		const { root, file, original } = project();
+		chmodSync(file, 0o640);
+		const result = await createFileContentStore().editIssueFields(root, NAME, {
+			fields: [{ key: "labels", value: ["a", "b"] }],
+			body: "New\n",
+			expectedRevision: revisionOf(original),
+		});
+		const expected = Buffer.from(
+			ISSUE.replace(
+				'created_at: "2026-11-29T10:05:00Z"\r\n',
+				'created_at: "2026-11-29T10:05:00Z"\r\nlabels: [a, b]\r\n',
+			).replace("---\r\n\r\nBody.\r\n", "---\r\nNew\r\n"),
+		);
+		expect(readFileSync(file).equals(expected)).toBe(true);
+		expect(result).toStrictEqual({
+			kind: "written",
+			revision: revisionOf(expected),
+			edited: ["labels"],
+			body: "New\r\n",
+		});
+		expect(statSync(file).mode & 0o777).toBe(0o640);
+		expect(entries(root)).toStrictEqual([NAME]);
+	});
+
+	it("refuses, untouched, an edit that would make the file larger than it reads", async () => {
+		const { root, file, original } = project();
+		const failure = await ioFailureOf(
+			createFileContentStore().editIssueFields(root, NAME, {
+				fields: [],
+				body: "x".repeat(1024 * 1024),
+				expectedRevision: revisionOf(original),
+			}),
+		);
+		expect(failure.error.code).toBe("io.failure");
+		expect(failure.message).toContain("would be larger than 1048576 bytes");
+		expect(readFileSync(file).equals(original)).toBe(true);
 		expect(entries(root)).toStrictEqual([NAME]);
 	});
 
@@ -97,7 +142,12 @@ describe("setting an issue's status on disk", () => {
 			),
 		);
 		expect(readFileSync(file).equals(expected)).toBe(true);
-		expect(result).toStrictEqual({ kind: "written", revision: revisionOf(expected) });
+		expect(result).toStrictEqual({
+			kind: "written",
+			revision: revisionOf(expected),
+			edited: ["title", "priority", "due"],
+			body: null,
+		});
 		expect(statSync(file).mode & 0o7777).toBe(0o640);
 		expect(entries(root)).toStrictEqual([NAME]);
 	});
