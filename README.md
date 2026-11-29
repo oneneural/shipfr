@@ -26,7 +26,8 @@ pnpm format    # fix formatting and import order
 
 ```text
 shipfr/
-├── packages/      one folder per package, each with its own README
+├── packages/
+│   └── markdown/  source-preserving frontmatter parsing and status edits
 ├── .github/       CI
 └── AGENTS.md      rules for agents and people working in this repo
 ```
