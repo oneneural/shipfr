@@ -20,8 +20,10 @@
 	},
 	"dependencies": {
 		"@shipfr/cli": "workspace:*",
+		"@shipfr/client": "workspace:*",
 		"@shipfr/contracts": "workspace:*",
 		"@shipfr/core": "workspace:*",
+		"@shipfr/service": "workspace:*",
 		"@shipfr/store": "workspace:*"
 	},
 	"devDependencies": {

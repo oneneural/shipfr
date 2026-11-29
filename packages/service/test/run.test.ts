@@ -1,0 +1,222 @@
+import { mkdtempSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
+import { createServer } from "node:net";
+import { networkInterfaces, tmpdir } from "node:os";
+import { join } from "node:path";
+import { API_ROUTES, type ShipfrApi } from "@shipfr/contracts";
+import { createServiceFiles, type ServiceFiles } from "@shipfr/store";
+import { afterEach, describe, expect, it } from "vitest";
+import { type RunServiceResult, runService } from "../src/index.ts";
+
+const made: string[] = [];
+const running: Extract<RunServiceResult, { kind: "started" }>[] = [];
+
+afterEach(async () => {
+	for (const service of running.splice(0)) {
+		service.stop("test over");
+		await service.stopped;
+	}
+	for (const folder of made.splice(0)) rmSync(folder, { recursive: true, force: true });
+});
+
+function files(): ServiceFiles {
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "shipfr-service-")));
+	made.push(root);
+	return createServiceFiles(join(root, "data"));
+}
+
+const api = Object.fromEntries(
+	Object.keys(API_ROUTES).map((name) => [
+		name,
+		async () => ({ ok: true, value: name, warnings: [] }),
+	]),
+) as unknown as ShipfrApi;
+
+// ShipFR's test listeners stay in 4300 to 4398 (4399 is the smoke test's dead registry).
+let nextPort = 4300 + (Number(process.env.VITEST_POOL_ID ?? "0") % 8) * 10;
+async function freePort(): Promise<number> {
+	for (let tries = 0; tries < 99; tries += 1) {
+		const port = nextPort;
+		nextPort = nextPort >= 4398 ? 4300 : nextPort + 1;
+		const free = await new Promise<boolean>((resolve) => {
+			const probe = createServer();
+			probe.once("error", () => resolve(false));
+			probe.listen(port, "127.0.0.1", () => probe.close(() => resolve(true)));
+		});
+		if (free) return port;
+	}
+	throw new Error("no free port in 4300 to 4398");
+}
+
+async function start(
+	f: ServiceFiles,
+	idleMs = 60_000,
+	log: string[] = [],
+): Promise<Extract<RunServiceResult, { kind: "started" }>> {
+	for (let tries = 0; tries < 5; tries += 1) {
+		const result = await runService({
+			api,
+			files: f,
+			port: await freePort(),
+			idleMs,
+			version: "0.2.0-pre.1",
+			pid: process.pid,
+			log: (line) => log.push(line),
+		});
+		if (result.kind === "started") {
+			running.push(result);
+			return result;
+		}
+		if (result.kind === "held") throw new Error("held");
+	}
+	throw new Error("could not start");
+}
+
+const post = (address: string, token: string, path: string, headers: Record<string, string> = {}) =>
+	fetch(`${address}${path}`, {
+		method: "POST",
+		headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...headers },
+		body: "{}",
+	});
+
+describe("running the service", () => {
+	it("listens on 127.0.0.1, writes its record and lock, and answers with the token", async () => {
+		const f = files();
+		const log: string[] = [];
+		const service = await start(f, 60_000, log);
+		const { record, lock } = await f.read();
+		expect(record?.address).toBe(service.status.address);
+		expect(record?.address).toMatch(/^http:\/\/127\.0\.0\.1:43\d\d$/);
+		expect(lock?.session).toBe(record?.session);
+		expect(statSync(f.recordPath).mode & 0o777).toBe(0o600);
+		expect(statSync(f.lockPath).mode & 0o777).toBe(0o600);
+		const response = await post(
+			service.status.address ?? "",
+			record?.token ?? "",
+			API_ROUTES.workspace,
+		);
+		expect(await response.json()).toStrictEqual({ ok: true, value: "workspace", warnings: [] });
+		expect(log[0]).toMatch(
+			/ started at http:\/\/127\.0\.0\.1:43\d\d \(pid \d+, shipfr 0\.2\.0-pre\.1\)$/,
+		);
+		expect(log.join("\n")).not.toContain(record?.token ?? "?");
+	});
+
+	it("can't be reached on any other interface", async () => {
+		const service = await start(files());
+		const port = Number(new URL(service.status.address ?? "").port);
+		const others = Object.values(networkInterfaces())
+			.flat()
+			.filter((i) => i !== undefined && !i.internal && i.family === "IPv4")
+			.map((i) => i?.address ?? "");
+		for (const address of others) {
+			await expect(fetch(`http://${address}:${port}/v1/service`)).rejects.toThrow();
+		}
+	});
+
+	it("reports the lock's holder instead of starting a second one", async () => {
+		const f = files();
+		await start(f);
+		const second = await runService({
+			api,
+			files: f,
+			port: 0,
+			idleMs: 60_000,
+			version: "x",
+			pid: process.pid,
+		});
+		expect(second.kind).toBe("held");
+	});
+
+	it("fails to start on a taken port, releasing its lock", async () => {
+		const f = files();
+		const taken = await start(files());
+		const port = Number(new URL(taken.status.address ?? "").port);
+		const result = await runService({ api, files: f, port, idleMs: 60_000, version: "x", pid: 1 });
+		expect(result).toMatchObject({ kind: "failed", error: { code: "service.start_failed" } });
+		expect(readdirSync(f.folder)).toStrictEqual([]);
+	});
+
+	it("stops on request: removes its record, finishes, closes and releases its lock", async () => {
+		const f = files();
+		const log: string[] = [];
+		const service = await start(f, 60_000, log);
+		running.splice(0);
+		const { record } = await f.read();
+		const response = await post(
+			service.status.address ?? "",
+			record?.token ?? "",
+			"/v1/service/stop",
+		);
+		expect(response.status).toBe(200);
+		await service.stopped;
+		expect(readdirSync(f.folder)).toStrictEqual([]);
+		await expect(fetch(`${service.status.address}/v1/service`)).rejects.toThrow();
+		expect(log.at(-1)).toMatch(/stopped: asked to stop$/);
+	});
+
+	it("stops by itself after the idle time, which each request restarts", async () => {
+		const f = files();
+		const log: string[] = [];
+		const service = await start(f, 400, log);
+		running.splice(0);
+		const { record } = await f.read();
+		await new Promise((resolve) => setTimeout(resolve, 250));
+		await post(service.status.address ?? "", record?.token ?? "", API_ROUTES.workspace);
+		await new Promise((resolve) => setTimeout(resolve, 250));
+		expect(readdirSync(f.folder).sort()).toStrictEqual(["service.json", "service.lock"]);
+		await service.stopped;
+		expect(readdirSync(f.folder)).toStrictEqual([]);
+		expect(log.at(-1)).toMatch(/stopped: idle$/);
+	});
+
+	it("doesn't stop for idleness while a request is in flight", async () => {
+		const f = files();
+		let release = (): void => undefined;
+		const slow = {
+			...api,
+			workspace: () =>
+				new Promise((resolve) => {
+					release = () => resolve({ ok: true, value: "late", warnings: [] });
+				}),
+		} as unknown as ShipfrApi;
+		const port = await freePort();
+		const result = await runService({
+			api: slow,
+			files: f,
+			port,
+			idleMs: 150,
+			version: "x",
+			pid: 1,
+		});
+		if (result.kind !== "started") throw new Error(result.kind);
+		const { record } = await f.read();
+		const pending = post(result.status.address ?? "", record?.token ?? "", API_ROUTES.workspace);
+		await new Promise((resolve) => setTimeout(resolve, 400));
+		expect(readdirSync(f.folder).sort()).toStrictEqual(["service.json", "service.lock"]);
+		release();
+		expect(await (await pending).json()).toMatchObject({ value: "late" });
+		await result.stopped;
+		expect(readdirSync(f.folder)).toStrictEqual([]);
+	});
+
+	it("stops on the shutdown signal it registered", async () => {
+		const f = files();
+		let signal = (): void => undefined;
+		const port = await freePort();
+		const result = await runService({
+			api,
+			files: f,
+			port,
+			idleMs: 60_000,
+			version: "x",
+			pid: 1,
+			onShutdownSignal: (stop) => {
+				signal = stop;
+			},
+		});
+		if (result.kind !== "started") throw new Error(result.kind);
+		signal();
+		await result.stopped;
+		expect(readdirSync(f.folder)).toStrictEqual([]);
+	});
+});

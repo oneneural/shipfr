@@ -1,0 +1,28 @@
+{
+	"name": "@shipfr/service",
+	"version": "0.0.0",
+	"private": true,
+	"type": "module",
+	"description": "The local ShipFR service: the HTTP API over one ShipfrApi, its checks and its lifecycle",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"default": "./dist/index.js"
+		}
+	},
+	"files": [
+		"dist"
+	],
+	"scripts": {
+		"build": "tsc -b tsconfig.build.json",
+		"typecheck": "tsc -p tsconfig.json --noEmit",
+		"test": "vitest run --project service --root ../.."
+	},
+	"dependencies": {
+		"@hono/node-server": "2.1.11",
+		"@shipfr/contracts": "workspace:*",
+		"@shipfr/store": "workspace:*",
+		"hono": "4.13.23",
+		"zod": "4.6.7"
+	}
+}

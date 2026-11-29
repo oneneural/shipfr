@@ -2,6 +2,7 @@ import { readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { machine, snapshot } from "./harness.ts";
+import { serviceFiles, shipfr, startService } from "./service-harness.ts";
 
 // SHIP-45: read commands never change a byte or an mtime, in a project or in the data folder, even when they fail.
 // Issue commands run against Atlas (valid issues) and Messy (every problem v1 reports) from every folder.
@@ -112,5 +113,41 @@ describe("read commands never write", () => {
 		}
 		expect(snapshot(m.home)).toStrictEqual(before);
 		expect(snapshot(m.data)).toStrictEqual({});
+	});
+
+	it("leave everything as it was when they go through a running service, or meet a stale one", async () => {
+		const m = machine();
+		const atlas = m.project("atlas");
+		const messy = m.project("messy");
+		await m.run(["project", "add"], atlas);
+		await m.run(["project", "add"], messy);
+		const service = await startService(m);
+		const reads = [...READS, ["service", "status"]];
+
+		let before = snapshot(m.home);
+		for (const cwd of [atlas, messy, m.home]) {
+			for (const args of reads) {
+				await m.run(args, cwd);
+				await m.run([...args, "--json"], cwd);
+			}
+		}
+		expect(snapshot(m.home)).toStrictEqual(before);
+		const status = JSON.parse(shipfr(["service", "status", "--json"], atlas, m).stdout).data;
+		expect(status.requests).toBeGreaterThan(reads.length * 6 - 10);
+
+		// Killed: its record and lock stay behind, and reads (service status too) leave them alone.
+		process.kill(service.pid, "SIGKILL");
+		while (shipfr(["service", "status", "--json"], atlas, m).stdout.includes('"running": true')) {
+			await new Promise((resolve) => setTimeout(resolve, 25));
+		}
+		const files = serviceFiles(m);
+		before = snapshot(m.home);
+		expect(Object.keys(before)).toContain(`./shipfr-data/service/service.json`);
+		for (const args of reads) {
+			await m.run(args, atlas);
+			await m.run([...args, "--json"], atlas);
+		}
+		expect(snapshot(m.home)).toStrictEqual(before);
+		expect(files.read()?.pid).toBe(service.pid);
 	});
 });

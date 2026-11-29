@@ -24,6 +24,8 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 
 const DEAD_REGISTRY = "http://127.0.0.1:4399/";
+// The service's port in the smoke test: inside ShipFR's test range (4300 to 4398), away from the unit tests' start.
+const SERVICE_PORT = "4390";
 const app = fileURLToPath(new URL("..", import.meta.url));
 const fixture = join(app, "test", "fixtures", "atlas");
 
@@ -43,8 +45,11 @@ interface Envelope {
 
 let passed = 0;
 let kept = "";
+/** The service this script started, stopped if a check fails. */
+let servicePid: number | undefined;
 
 function fail(message: string, run?: Run): never {
+	if (servicePid !== undefined) stopService(servicePid);
 	const detail =
 		run === undefined
 			? ""
@@ -157,6 +162,26 @@ function json(args: readonly string[], cwd: string, command: string, ok: boolean
 		run,
 	);
 	return envelope;
+}
+
+/** Stops the service this script started: asks it, then kills that pid if it is still there. */
+function stopService(pid: number): void {
+	spawnSync(bin, ["service", "stop"], { cwd: home, env: shipfrEnv, encoding: "utf8" });
+	try {
+		process.kill(pid, 0);
+		process.kill(pid, "SIGKILL");
+	} catch {
+		// Already gone.
+	}
+}
+
+function isAlive(pid: number): boolean {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch {
+		return false;
+	}
 }
 
 /** Every file under `folder` with its bytes and mtime, sorted by path. */
@@ -607,6 +632,77 @@ try {
 		badCreate.code === 2 && JSON.stringify(treeState(work)) === JSON.stringify(beforeBad),
 		"issue create with an invalid --due exits 2 and creates nothing",
 		badCreate,
+	);
+
+	// The local service: started from the installed binary, a read and an edit through it, then stopped.
+	const serviceFolder = join(data, "service");
+	const notYet = json(["service", "status"], work, "service.status", true);
+	check(notYet.data?.running === false, "service status: not running before a start");
+	const started = json(["service", "start", "--port", SERVICE_PORT], work, "service.start", true);
+	const startedStatus = started.data?.status as Record<string, unknown> | undefined;
+	servicePid = typeof startedStatus?.pid === "number" ? startedStatus.pid : undefined;
+	check(
+		started.data?.outcome === "started" &&
+			startedStatus?.address === `http://127.0.0.1:${SERVICE_PORT}` &&
+			servicePid !== undefined &&
+			isAlive(servicePid),
+		`service start runs one background service at http://127.0.0.1:${SERVICE_PORT}`,
+	);
+	const again = json(["service", "start"], work, "service.start", true);
+	check(
+		again.data?.outcome === "already_running" &&
+			(again.data?.status as Record<string, unknown> | undefined)?.pid === servicePid,
+		"a second service start reports the running one",
+	);
+	const running = json(["service", "status"], work, "service.status", true);
+	check(
+		running.data?.running === true &&
+			running.data?.version === version &&
+			running.data?.pid === servicePid &&
+			typeof running.data?.uptime_seconds === "number",
+		"service status: running, with its pid, version and uptime",
+	);
+	check(
+		(statSync(serviceFolder).mode & 0o777) === 0o700 &&
+			(statSync(join(serviceFolder, "service.json")).mode & 0o777) === 0o600 &&
+			(statSync(join(serviceFolder, "service.lock")).mode & 0o777) === 0o600,
+		"the service's folder is 0700 and its record and lock are 0600",
+	);
+	const requestsBefore = running.data?.requests as number;
+	const throughService = json(["issue", "list"], work, "issue.list", true);
+	check(
+		((throughService.data?.issues as unknown[] | undefined) ?? []).length > 0,
+		"issue list works through the service",
+	);
+	const file44 = join(work, ".shipfr", "issues", "ATL-44-pack-the-bags.md");
+	json(["issue", "edit", "ATL-44", "--status", "in_progress"], work, "issue.edit", true);
+	check(
+		readFileSync(file44, "utf8").includes("\nstatus: in_progress\n"),
+		"issue edit works through the service and writes the file",
+	);
+	const counted = json(["service", "status"], work, "service.status", true);
+	check(
+		(counted.data?.requests as number) - requestsBefore === 3,
+		"the service answered the list and the edit (and the status call before them)",
+	);
+	const stopped = json(["service", "stop"], work, "service.stop", true);
+	check(
+		stopped.data?.outcome === "stopped" && servicePid !== undefined && !isAlive(servicePid),
+		"service stop stops it",
+	);
+	servicePid = undefined;
+	const afterStop = json(["service", "status"], work, "service.status", true);
+	check(
+		afterStop.data?.running === false &&
+			!existsSync(join(serviceFolder, "service.json")) &&
+			!existsSync(join(serviceFolder, "service.lock")),
+		"after the stop: not running, and no record or lock left",
+	);
+	const inProcess = shipfr(["issue", "show", "ATL-44"], work);
+	check(
+		inProcess.code === 0 && inProcess.stdout.includes("In Progress"),
+		"commands run in-process again once it has stopped",
+		inProcess,
 	);
 } finally {
 	rmSync(root, { recursive: true, force: true });

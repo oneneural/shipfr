@@ -6,6 +6,8 @@ import {
 	type IssueSummary,
 	type Outcome,
 	type ProjectDetail,
+	type ServiceControl,
+	type ServiceStatus,
 	type ShipfrApi,
 } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
@@ -52,6 +54,7 @@ async function run(
 		stdin = new Uint8Array(),
 		stdinTTY = false,
 		files = {},
+		service = fakeService(),
 	}: {
 		tty?: boolean;
 		env?: object;
@@ -59,6 +62,7 @@ async function run(
 		stdin?: Uint8Array;
 		stdinTTY?: boolean;
 		files?: Record<string, Uint8Array>;
+		service?: ServiceControl;
 	} = {},
 ) {
 	let stdout = "";
@@ -80,9 +84,29 @@ async function run(
 		},
 		stderr: { write: (t: string) => (stderr += t), isTTY: tty },
 		api,
+		service,
 		version: "1.2.3",
 	});
 	return { code, stdout, stderr };
+}
+
+function fakeService(
+	answers: Partial<Record<keyof ServiceControl, Outcome<unknown>>> = {},
+	seen: [string, unknown][] = [],
+): ServiceControl {
+	const answer = (name: keyof ServiceControl) => async (input?: unknown) => {
+		seen.push([name, input]);
+		return (answers[name] ?? {
+			ok: false,
+			error: { code: "internal", message: "unused" },
+		}) as never;
+	};
+	return {
+		start: answer("start"),
+		serve: answer("serve"),
+		status: answer("status"),
+		stop: answer("stop"),
+	};
 }
 
 describe("exit codes follow the error's category", () => {
@@ -110,7 +134,7 @@ describe("exit codes follow the error's category", () => {
 			category: ERROR_CATEGORY[code],
 			message: "m",
 			hint: null,
-			retryable: code === "store.locked",
+			retryable: code === "store.locked" || code === "service.unavailable",
 			details: {},
 		});
 	});
@@ -944,5 +968,192 @@ describe("issue create", () => {
 			command: "issue.create",
 			error: { code: "conflict.issue_exists", category: "conflict" },
 		});
+	});
+});
+
+describe("service commands", () => {
+	const running: ServiceStatus = {
+		running: true,
+		stale: false,
+		data_folder: "/home/dana/Library/Application Support/shipfr",
+		pid: 4242,
+		address: "http://127.0.0.1:4310",
+		version: "1.2.3",
+		started_at: "2026-11-30T10:00:00Z",
+		uptime_seconds: 3725,
+		requests: 12,
+	};
+	const stopped: ServiceStatus = {
+		...running,
+		running: false,
+		pid: null,
+		address: null,
+		version: null,
+		started_at: null,
+		uptime_seconds: null,
+		requests: null,
+	};
+	const ok = <T>(value: T): Outcome<T> => ({ ok: true, value, warnings: [] });
+
+	it("start runs the service in the background with the port given", async () => {
+		const seen: [string, unknown][] = [];
+		const service = fakeService({ start: ok({ outcome: "started", status: running }) }, seen);
+		const result = await run(["service", "start", "--port", "4310"], fakeApi(ok(null)), {
+			service,
+		});
+		expect(result).toStrictEqual({
+			code: 0,
+			stdout:
+				"Started the ShipFR service at http://127.0.0.1:4310 (pid 4242).\nCommands now go through it; `shipfr service stop` stops it.\n",
+			stderr: "",
+		});
+		expect(seen).toStrictEqual([["start", { port: 4310 }]]);
+	});
+
+	it("start reports the service already running", async () => {
+		const service = fakeService({ start: ok({ outcome: "already_running", status: running }) });
+		const result = await run(["service", "start"], fakeApi(ok(null)), { service });
+		expect(result.stdout).toBe(
+			"The ShipFR service is already running at http://127.0.0.1:4310 (pid 4242). Nothing changed.\n",
+		);
+	});
+
+	it("start --foreground serves in this process", async () => {
+		const seen: [string, unknown][] = [];
+		const service = fakeService({ serve: ok({ outcome: "started", status: running }) }, seen);
+		const result = await run(["service", "start", "--foreground", "--json"], fakeApi(ok(null)), {
+			service,
+		});
+		expect(result.code).toBe(0);
+		expect(JSON.parse(result.stdout)).toStrictEqual({
+			schema_version: 1,
+			ok: true,
+			command: "service.start",
+			data: { outcome: "started", status: running },
+			meta: { warnings: [] },
+		});
+		expect(seen).toStrictEqual([["serve", {}]]);
+	});
+
+	it.each(["0", "65536", "43a", "-1", "4310.5", ""])("start refuses --port %j", async (port) => {
+		const seen: [string, unknown][] = [];
+		const result = await run(["service", "start", "--port", port, "--json"], fakeApi(ok(null)), {
+			service: fakeService({}, seen),
+		});
+		expect(result.code).toBe(2);
+		expect(JSON.parse(result.stdout)).toMatchObject({
+			ok: false,
+			command: "service.start",
+			error: { code: "invalid_input" },
+		});
+		expect(seen).toStrictEqual([]);
+	});
+
+	it.each(["start", "status", "stop"])("%s refuses --project", async (name) => {
+		const service = fakeService({});
+		const result = await run(["service", name, "--project", "ATL"], fakeApi(ok(null)), { service });
+		expect(result.code).toBe(2);
+		expect(result.stderr).toContain(`service ${name} takes no --project.`);
+	});
+
+	it("status shows a running service", async () => {
+		const service = fakeService({ status: ok(running) });
+		const result = await run(["service", "status"], fakeApi(ok(null)), { service });
+		expect(result).toStrictEqual({
+			code: 0,
+			stdout: [
+				"Status       running",
+				"Address      http://127.0.0.1:4310",
+				"PID          4242",
+				"Version      1.2.3",
+				"Started      2026-11-30T10:00:00Z (up 1h 2m)",
+				"Requests     12",
+				"Data folder  ~/Library/Application Support/shipfr",
+				"",
+			].join("\n"),
+			stderr: "",
+		});
+	});
+
+	it("status says when it isn't running, exit 0, and mentions files left behind", async () => {
+		const plain = await run(["service", "status"], fakeApi(ok(null)), {
+			service: fakeService({ status: ok(stopped) }),
+		});
+		expect(plain).toStrictEqual({
+			code: 0,
+			stdout: "The ShipFR service is not running. Commands run in-process.\n",
+			stderr: "",
+		});
+		const stale = await run(["service", "status", "--json"], fakeApi(ok(null)), {
+			service: fakeService({ status: ok({ ...stopped, stale: true }) }),
+		});
+		expect(JSON.parse(stale.stdout)).toMatchObject({
+			ok: true,
+			command: "service.status",
+			data: { running: false, stale: true },
+		});
+		const text = await run(["service", "status"], fakeApi(ok(null)), {
+			service: fakeService({ status: ok({ ...stopped, stale: true }) }),
+		});
+		expect(text.stdout).toContain("the next `shipfr service start` or `stop` removes them.");
+	});
+
+	it.each([
+		[0, "0s"],
+		[59, "59s"],
+		[61, "1m 1s"],
+		[3600, "1h 0m"],
+		[90061, "1d 1h"],
+	])("status shows an uptime of %i seconds as %s", async (seconds, shown) => {
+		const result = await run(["service", "status"], fakeApi(ok(null)), {
+			service: fakeService({ status: ok({ ...running, uptime_seconds: seconds }) }),
+		});
+		expect(result.stdout).toContain(`(up ${shown})`);
+	});
+
+	it("stop stops it, or says nothing was running", async () => {
+		const stoppedNow = await run(["service", "stop"], fakeApi(ok(null)), {
+			service: fakeService({
+				stop: ok({ outcome: "stopped", pid: 4242, address: running.address, removed_stale: false }),
+			}),
+		});
+		expect(stoppedNow.stdout).toBe("Stopped the ShipFR service (pid 4242).\n");
+		const none = await run(["service", "stop"], fakeApi(ok(null)), {
+			service: fakeService({
+				stop: ok({ outcome: "not_running", pid: null, address: null, removed_stale: true }),
+			}),
+		});
+		expect(none).toStrictEqual({
+			code: 0,
+			stdout:
+				"The ShipFR service is not running. Nothing to stop.\nRemoved the files a stopped service left behind.\n",
+			stderr: "",
+		});
+	});
+
+	it("exits 6 when the service can't be reached, as text and JSON", async () => {
+		const service = fakeService({
+			stop: {
+				ok: false,
+				error: { code: "service.unavailable", message: "Gone.", details: { sent: true } },
+			},
+		});
+		const text = await run(["service", "stop"], fakeApi(ok(null)), { service });
+		expect(text).toStrictEqual({
+			code: 6,
+			stdout: "",
+			stderr: "error: Gone. (service.unavailable)\n",
+		});
+		const json = await run(["service", "stop", "--json"], fakeApi(ok(null)), { service });
+		expect(JSON.parse(json.stdout)).toMatchObject({
+			command: "service.stop",
+			error: { code: "service.unavailable", category: "store_unavailable", retryable: true },
+		});
+	});
+
+	it("names the service command in a usage error's envelope", async () => {
+		const result = await run(["service", "status", "--bogus", "--json"], fakeApi(ok(null)));
+		expect(result.code).toBe(2);
+		expect(JSON.parse(result.stdout).command).toBe("service.status");
 	});
 });

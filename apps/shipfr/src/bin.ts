@@ -13,4 +13,11 @@ process.exitCode = await main({
 	stdin: process.stdin,
 	stdout: process.stdout,
 	stderr: process.stderr,
+	execPath: process.execPath,
+	entry: process.argv[1] ?? "",
+	pid: process.pid,
+	onShutdownSignal: (stop) => {
+		process.once("SIGTERM", stop);
+		process.once("SIGINT", stop);
+	},
 });

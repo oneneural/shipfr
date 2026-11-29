@@ -2,7 +2,7 @@
 
 ShipFR is a local-first work-management tool for developers and coding agents. The first milestone brings two projects, Markdown issues and linked documentation into one offline workflow across the CLI, MCP and web UI.
 
-Product domain: shipfr.sh. Maintainer: OneNeural. This checkout is early: the `shipfr` command registers projects, keeps them when their folders move, lists and shows them and their issues, creates issues with the next readable ID, and changes an issue's title, status, priority, assignee, labels, estimate, due date and body, rewriting only those values in the file. Issues are Markdown files in file format v1 ([ADR 0001](docs/adr/0001-file-format-v1.md)), so they can also be written by hand.
+Product domain: shipfr.sh. Maintainer: OneNeural. This checkout is early: the `shipfr` command registers projects, keeps them when their folders move, lists and shows them and their issues, creates issues with the next readable ID, and changes an issue's title, status, priority, assignee, labels, estimate, due date and body, rewriting only those values in the file. `shipfr service start` runs one local service that every command then goes through, the base for MCP and the web UI. Issues are Markdown files in file format v1 ([ADR 0001](docs/adr/0001-file-format-v1.md)), so they can also be written by hand.
 
 **License:** not chosen yet. The repo has no LICENSE file until the founder decides; the decision is tracked in the workspace (doc-2).
 
@@ -61,6 +61,17 @@ cd ~/work/my-project
 shipfr project relocate               # point the registration here; the project's files are not touched
 ```
 
+## Run the service
+
+```bash
+shipfr service start     # one background service for you, on 127.0.0.1; prints its address and pid
+shipfr service status    # running or not, pid, address, version, uptime, requests answered
+shipfr issue list        # now goes through the service: same output, exit code and file bytes
+shipfr service stop
+```
+
+While the service runs, every command goes through it; when it doesn't, commands run in-process as before, under the same lock files, so the two never write at once. It listens on 127.0.0.1 only, needs a per-session token kept in a file only you can read, and stops by itself after 30 minutes with no request. A service killed or crashed leaves nothing that blocks the next start. How it works: [ADR 0003](docs/adr/0003-one-local-service-per-user.md) and [the HTTP API](packages/service/docs/http-api.md).
+
 `shipfr --help` lists every command. Set `SHIPFR_HOME` to keep the registry somewhere other than the platform's user data folder, for example a temporary folder while trying it.
 
 ## Layout
@@ -68,15 +79,17 @@ shipfr project relocate               # point the registration here; the project
 ```text
 shipfr/
 ├── apps/
-│   └── shipfr/     the `shipfr` binary: wires the packages together
+│   └── shipfr/     the `shipfr` binary: wires the packages together and routes commands to the service
 ├── packages/
 │   ├── contracts/  shared types: records, diagnostic and error codes, the API, the JSON envelope
 │   ├── markdown/   source-preserving frontmatter parsing, field edits and new files
 │   ├── core/       every rule: validation, project scope, issue queries, creating issues, field edits
-│   ├── store/      the data folder, the registry, project locks and project files on disk
+│   ├── store/      the data folder, the registry, project locks, the service's files and project files on disk
+│   ├── service/    the local service: the HTTP API over ShipfrApi, its checks and its lifecycle
+│   ├── client/     the typed client for the service
 │   └── cli/        commands, human output, --json and exit codes
 ├── docs/
-│   ├── adr/        architecture decision records: file format v1, the bundled package
+│   ├── adr/        architecture decision records: file format v1, the bundled package, the local service
 │   └── releasing.md  how to cut a pre-release
 ├── .github/        CI and the release workflow
 └── AGENTS.md       rules for agents and people working in this repo

@@ -1,0 +1,165 @@
+import {
+	API_ROUTES,
+	type Outcome,
+	SERVICE_STATUS_ROUTE,
+	SERVICE_STOP_ROUTE,
+	type ServiceStatus,
+	type ServiceStop,
+	type ShipfrApi,
+	type ShipfrError,
+} from "@shipfr/contracts";
+
+export interface ServiceClientOptions {
+	/** `http://127.0.0.1:<port>`, from the service's record. */
+	readonly address: string;
+	/** The per-session token, from the service's record. */
+	readonly token: string;
+	/** Defaults to the global `fetch`. */
+	readonly fetch?: typeof fetch;
+	/** How long to wait for an answer before giving up with `service.unavailable`. Default 30 s. */
+	readonly timeoutMs?: number;
+}
+
+/** `ShipfrApi` through the local service, plus the service's own status and stop. */
+export interface ServiceClient extends ShipfrApi {
+	status(): Promise<Outcome<ServiceStatus>>;
+	stop(): Promise<Outcome<ServiceStop>>;
+}
+
+/**
+ * True when the request never reached a service (nothing listens at the address), so nothing can have happened and
+ * the caller may run the same call another way. Any other failure may have been applied.
+ */
+export function neverSent(outcome: Outcome<unknown>): boolean {
+	return (
+		!outcome.ok &&
+		outcome.error.code === "service.unavailable" &&
+		outcome.error.details?.sent === false
+	);
+}
+
+const DEFAULT_TIMEOUT_MS = 30_000;
+
+/**
+ * A client for the local service. Each method sends its input to the method's route and returns the service's
+ * `Outcome` unchanged. Transport failures become outcomes too: `service.unavailable` (with `details.sent` saying
+ * whether the request left), or `service.refused` when the service turned it away (401, 403).
+ */
+export function createServiceClient(options: ServiceClientOptions): ServiceClient {
+	const send = options.fetch ?? fetch;
+	const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+
+	const request = async <T>(
+		method: "GET" | "POST",
+		path: string,
+		body?: unknown,
+	): Promise<Outcome<T>> => {
+		let response: Response;
+		try {
+			response = await send(`${options.address}${path}`, {
+				method,
+				headers: {
+					authorization: `Bearer ${options.token}`,
+					...(body === undefined ? {} : { "content-type": "application/json" }),
+				},
+				...(body === undefined ? {} : { body: JSON.stringify(body) }),
+				signal: AbortSignal.timeout(timeoutMs),
+			});
+		} catch (error) {
+			return transportFailure(options.address, error, timeoutMs);
+		}
+		let parsed: unknown;
+		try {
+			parsed = await response.json();
+		} catch (error) {
+			return isTimeout(error)
+				? transportFailure(options.address, error, timeoutMs)
+				: unavailable(
+						`The service at ${options.address} answered HTTP ${response.status} without a ShipFR outcome.`,
+						true,
+					);
+		}
+		if (!isOutcome(parsed)) {
+			return unavailable(
+				`The service at ${options.address} answered HTTP ${response.status} without a ShipFR outcome.`,
+				true,
+			);
+		}
+		return parsed as Outcome<T>;
+	};
+
+	const call =
+		<K extends keyof ShipfrApi>(method: K) =>
+		(input?: unknown) =>
+			request<never>("POST", API_ROUTES[method], input ?? {});
+
+	return {
+		addProject: call("addProject"),
+		relocateProject: call("relocateProject"),
+		listProjects: () => call("listProjects")(),
+		showProject: call("showProject"),
+		workspace: () => call("workspace")(),
+		listIssues: call("listIssues"),
+		showIssue: call("showIssue"),
+		editIssue: call("editIssue"),
+		createIssue: call("createIssue"),
+		status: () => request("GET", SERVICE_STATUS_ROUTE),
+		stop: () => request("POST", SERVICE_STOP_ROUTE, {}),
+	};
+}
+
+function transportFailure(address: string, error: unknown, timeoutMs: number): Outcome<never> {
+	if (isTimeout(error)) {
+		return unavailable(
+			`The service at ${address} gave no answer within ${timeoutMs / 1000} s.`,
+			true,
+		);
+	}
+	const code = causeCode(error);
+	if (code === "ECONNREFUSED") {
+		return unavailable(`Nothing is listening at ${address}.`, false);
+	}
+	const reason = code ?? (error instanceof Error ? error.message : String(error));
+	return unavailable(`The connection to the service at ${address} failed (${reason}).`, true);
+}
+
+function unavailable(message: string, sent: boolean): Outcome<never> {
+	const error: ShipfrError = {
+		code: "service.unavailable",
+		message: sent ? `${message} The request may have been applied.` : message,
+		hint: sent
+			? "Check the result (for example with `shipfr issue show`) before trying again; `shipfr service status` shows the service."
+			: "Run `shipfr service status`, or `shipfr service start`.",
+		details: { sent },
+	};
+	return { ok: false, error };
+}
+
+function isTimeout(error: unknown): boolean {
+	return error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
+}
+
+/** The system error code under a failed `fetch` (`fetch failed` wraps it as its cause). */
+function causeCode(error: unknown): string | undefined {
+	for (
+		let e: unknown = error;
+		typeof e === "object" && e !== null;
+		e = (e as { cause?: unknown }).cause
+	) {
+		const code = (e as { code?: unknown }).code;
+		if (typeof code === "string") return code;
+		if (e === (e as { cause?: unknown }).cause) break;
+	}
+	return undefined;
+}
+
+function isOutcome(value: unknown): boolean {
+	if (typeof value !== "object" || value === null) return false;
+	const v = value as Record<string, unknown>;
+	if (v.ok === true) return "value" in v && Array.isArray(v.warnings);
+	if (v.ok === false) {
+		const error = v.error as Record<string, unknown> | undefined;
+		return typeof error?.code === "string" && typeof error.message === "string";
+	}
+	return false;
+}

@@ -14,6 +14,9 @@ export type CommandName =
 	| "issue.show"
 	| "issue.edit"
 	| "issue.create"
+	| "service.start"
+	| "service.status"
+	| "service.stop"
 	| "workspace"
 	| "shipfr";
 

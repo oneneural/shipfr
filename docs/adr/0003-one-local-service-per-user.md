@@ -1,0 +1,44 @@
+# ADR 0003: One local service per user
+
+- **Status:** proposed (the coordinator approved the plan in SHIP-10.2's review, 2026-11-30)
+- **Date:** 2026-11-30
+- **Task:** SHIP-10.2, the Agents slice (SHIP-10)
+- **Deciders:** drafted by the executor, reviewed by the coordinator
+
+## Summary
+
+One ShipFR service per user and data folder runs `ShipfrApi` behind HTTP on 127.0.0.1, with a per-session token in a file only the user can read. While it runs, the CLI sends every command through it; when it doesn't, the CLI runs the same engine in-process under the same lock files. MCP (next task) and the web UI (SHIP-11) reach ShipFR only through it.
+
+## Context
+
+Doc-3 makes the service the single writer while it runs, with one service per user found through files in the user data folder, `shipfr service start | status | stop`, an exit after 30 minutes idle, HTTP on 127.0.0.1 only with a per-session token and origin checks, and the CLI in-process when no service runs. The features are SHIP-33 (single local coordinator), SHIP-34 (lifecycle controls), SHIP-56 (loopback only) and SHIP-61 (only the owning user can reach the service). The CLI already talks only to `ShipfrApi`, whose results are plain JSON `Outcome`s.
+
+## Decision
+
+- **The API is `ShipfrApi` over HTTP.** One `POST /v1/<method>` per method, the input as the body and the `Outcome` as the answer, plus `GET /v1/service` and `POST /v1/service/stop` ([the HTTP API](../../packages/service/docs/http-api.md)). Results are the in-process contract by construction. Hono runs it on `node:http`; Zod schemas in `@shipfr/service`, typed against the contracts inputs, check request bodies (contracts keeps no runtime dependencies).
+- **Discovery files** in `<data folder>/service/` (0700, checked to be a folder owned by the user, not a link): `service.lock` (O_EXCL, held for the service's life), `service.json` (address, port, token, pid, version, session) and `service.log`, each 0600. The record is written after the port is bound and removed before the socket closes.
+- **The boundary is the user.** The service listens on 127.0.0.1 only. Every request needs the token; a foreign `Host` (DNS rebinding) or browser `Origin` is refused; no CORS headers. SHIP-61 is met by the 0600 token file in a 0700 folder: only processes running as the user can read the token, so only they can use the service. There is no Unix socket, so CLI, MCP and the browser share one transport.
+- **The port** is picked by the OS at each start unless `--port` or `SHIPFR_SERVICE_PORT` sets it.
+- **Routing.** Each command reads the record (a read; it never creates or cleans anything). No record, a dead holder, nothing listening (connection refused) or another version (with a `service.version_mismatch` warning): the command runs in-process. Once a request has been sent, a lost answer is `service.unavailable` (exit 6) and a write is never retried, since there are no idempotency keys yet (SHIP-12).
+- **One write authority.** The service runs the same core over the same store adapters as the CLI, so both take the same project and registry lock files. No separate in-memory lock is needed.
+- **Lifecycle.** `service start` spawns `shipfr service start --foreground` detached, with standard input ignored, output to the log and its own session, so closing the terminal doesn't stop it. It exits on `service stop`, SIGTERM, SIGINT, or after 30 minutes with no request (`SHIPFR_SERVICE_IDLE_MS`). Files a killed service leaves are found stale (a dead pid on this host, or a record whose address answers nothing, which catches a reused pid) and removed by the next `start` or `stop`; reads only report them.
+- **Builder's refinement of doc-3's arrows.** Doc-3 draws `contracts <- client <- cli`. Here `apps/shipfr` chooses between the client and in-process per command and passes the result to the CLI as `ShipfrApi`, and the lifecycle as `ServiceControl` (typed in contracts). So the arrow is `client <- apps/shipfr`, and `cli` still depends only on `contracts`, keeping it off `process` and the store (the repo's AGENTS.md).
+
+## Alternatives considered
+
+| Option | Trade-off | Outcome |
+| --- | --- | --- |
+| **Loopback HTTP with a token file** | One transport for every client, the browser included | **Chosen** |
+| Also a Unix socket for CLI and MCP | Socket permissions as the boundary, but two transports to keep equal | Rejected |
+| Resource routes (`GET /v1/projects/:ref/issues`) | REST-shaped, but a second mapping of scopes and inputs to keep equal to `ShipfrApi` | Rejected for now; an OpenAPI description can come from the route table |
+| A fixed default port | A known address, but start fails when another program holds it | Rejected |
+| Fall back to in-process after a lost answer | Fewer failures, but a create could run twice | Rejected until idempotency keys (SHIP-12) |
+| Any command removes stale files | Tidier, but read commands would write | Rejected (reads never write, SHIP-45) |
+
+## Consequences
+
+- A one-shot CLI command never needs the service; output, exit codes and file bytes are the same either way (tested command by command).
+- Any process running as the user can read the token and use the service, as it can the files themselves.
+- A service dying mid-request costs that command an exit 6; the next one runs in-process.
+- An upgrade while the old service runs is safe: commands run in-process with a warning until the service is restarted.
+- MCP, the web UI and claims build on this service; on-demand start from MCP is the next task. macOS and Linux only; Windows is untested.

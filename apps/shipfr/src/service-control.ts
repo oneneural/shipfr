@@ -1,0 +1,326 @@
+import { spawn } from "node:child_process";
+import { setTimeout as sleep } from "node:timers/promises";
+import { createServiceClient, neverSent } from "@shipfr/client";
+import type {
+	Outcome,
+	ServiceControl,
+	ServiceStart,
+	ServiceStartInput,
+	ServiceStatus,
+	ShipfrApi,
+	ShipfrError,
+} from "@shipfr/contracts";
+import { DEFAULT_IDLE_MS, runService } from "@shipfr/service";
+import {
+	type ServiceFiles,
+	type ServiceFilesState,
+	type ServiceRecord,
+	staleFiles,
+} from "@shipfr/store";
+
+export interface ServiceControlDeps {
+	readonly files: ServiceFiles;
+	readonly version: string;
+	readonly env: Readonly<Record<string, string | undefined>>;
+	/** The Node binary and the shipfr script, to start the service as a new process. */
+	readonly execPath?: string;
+	readonly entry?: string;
+	readonly pid: number;
+	/** ShipFR in-process, which the service serves. */
+	readonly api: () => ShipfrApi;
+	readonly onShutdownSignal?: (stop: () => void) => void;
+	/** Where the foreground service writes its log lines (the log file, when started in the background). */
+	readonly log: (line: string) => void;
+}
+
+/** How long `start` waits for a new service to answer, and `stop` for one to go. */
+const WAIT_MS = 10_000;
+const POLL_MS = 50;
+/** How long a status check waits for the service to answer. */
+const PROBE_TIMEOUT_MS = 2_000;
+
+/** What is there now: a service that answers, files and nothing answering, or a live lock that doesn't answer. */
+type Probe =
+	| { readonly kind: "running"; readonly record: ServiceRecord; readonly status: ServiceStatus }
+	| { readonly kind: "stopped"; readonly state: ServiceFilesState; readonly unreachable: boolean }
+	| { readonly kind: "busy"; readonly state: ServiceFilesState; readonly reason: string };
+
+/** `shipfr service start`, `status` and `stop`, and the service itself with `start --foreground`. */
+export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
+	const { files } = deps;
+
+	const probe = async (): Promise<Probe> => {
+		const state = await files.read();
+		const { record, lock } = state;
+		if (lock !== null && !state.lockDead && record?.session !== lock.session) {
+			return {
+				kind: "busy",
+				state,
+				reason: "holds the service lock but has written no record yet",
+			};
+		}
+		if (record === null || lock === null || state.lockDead) {
+			return { kind: "stopped", state, unreachable: false };
+		}
+		const client = createServiceClient({
+			address: record.address,
+			token: record.token,
+			timeoutMs: PROBE_TIMEOUT_MS,
+		});
+		const outcome = await client.status();
+		if (outcome.ok) return { kind: "running", record, status: outcome.value };
+		if (neverSent(outcome)) return { kind: "stopped", state, unreachable: true };
+		return {
+			kind: "busy",
+			state,
+			reason: `doesn't answer as a ShipFR service (${outcome.error.message})`,
+		};
+	};
+
+	/** Waits for a service that is starting or stopping to settle. */
+	const settle = async (): Promise<Probe> => {
+		const deadline = Date.now() + WAIT_MS;
+		for (;;) {
+			const now = await probe();
+			if (now.kind !== "busy" || Date.now() >= deadline) return now;
+			await sleep(POLL_MS);
+		}
+	};
+
+	const notRunning = (state: ServiceFilesState, unreachable: boolean): ServiceStatus => {
+		const stale = staleFiles(state, { unreachable });
+		return {
+			running: false,
+			stale: stale.lock || stale.record,
+			data_folder: files.dataFolder,
+			pid: null,
+			address: null,
+			version: null,
+			started_at: null,
+			uptime_seconds: null,
+			requests: null,
+		};
+	};
+
+	const already = (status: ServiceStatus): Outcome<ServiceStart> =>
+		success({ outcome: "already_running", status });
+
+	return {
+		async status() {
+			return guard(async () => {
+				const now = await settle();
+				if (now.kind === "running") return success(now.status);
+				if (now.kind === "busy") return unresponsive(now, files);
+				return success(notRunning(now.state, now.unreachable));
+			});
+		},
+
+		async start(input) {
+			return guard(async () => {
+				const port = portOf(input, deps.env);
+				if (!port.ok) return port;
+				const before = await settle();
+				if (before.kind === "running") return already(before.status);
+				if (before.kind === "busy") return unresponsive(before, files);
+				if (deps.execPath === undefined || deps.entry === undefined) {
+					return failure("internal", "This shipfr can't start a background service.");
+				}
+				await files.removeStale({ unreachable: before.unreachable });
+				const log = await files.openLog();
+				let exited: number | null | undefined;
+				let child: ReturnType<typeof spawn>;
+				try {
+					child = spawn(
+						deps.execPath,
+						[
+							deps.entry,
+							"service",
+							"start",
+							"--foreground",
+							...(port.value === 0 ? [] : ["--port", String(port.value)]),
+						],
+						{
+							// Its own session, no terminal and no stdin: closing the terminal that ran
+							// `service start` doesn't stop it.
+							detached: true,
+							stdio: ["ignore", log.fd, log.fd],
+							cwd: files.dataFolder,
+							env: { ...deps.env },
+						},
+					);
+				} finally {
+					await log.close();
+				}
+				child.once("exit", (code) => {
+					exited = code;
+				});
+				child.once("error", () => {
+					exited = null;
+				});
+				child.unref();
+				const deadline = Date.now() + WAIT_MS;
+				while (Date.now() < deadline) {
+					await sleep(POLL_MS);
+					const now = await probe();
+					if (now.kind === "running") {
+						return success({
+							outcome: now.status.pid === child.pid ? "started" : "already_running",
+							status: now.status,
+						} satisfies ServiceStart);
+					}
+					if (exited !== undefined) break;
+				}
+				const tail = await files.readLogTail(5);
+				return failure(
+					"service.start_failed",
+					exited === undefined
+						? `The service did not answer within ${WAIT_MS / 1000} s.`
+						: `The service exited before it answered${exited === null ? "" : ` (exit ${exited})`}.`,
+					{
+						hint: `Its log is ${files.logPath}.`,
+						details: { log: files.logPath, ...(tail === "" ? {} : { log_tail: tail }) },
+					},
+				);
+			});
+		},
+
+		async serve(input) {
+			return guard(async () => {
+				const port = portOf(input, deps.env);
+				if (!port.ok) return port;
+				const idle = idleOf(deps.env);
+				if (!idle.ok) return idle;
+				const before = await settle();
+				if (before.kind === "running") return already(before.status);
+				if (before.kind === "busy") return unresponsive(before, files);
+				await files.removeStale({ unreachable: before.unreachable });
+				const result = await runService({
+					api: deps.api(),
+					files,
+					port: port.value,
+					idleMs: idle.value,
+					version: deps.version,
+					pid: deps.pid,
+					log: deps.log,
+					...(deps.onShutdownSignal === undefined
+						? {}
+						: { onShutdownSignal: deps.onShutdownSignal }),
+				});
+				if (result.kind === "failed") return { ok: false, error: result.error };
+				if (result.kind === "held") {
+					// Another start won the lock a moment ago.
+					const now = await settle();
+					if (now.kind === "running") return already(now.status);
+					return now.kind === "busy"
+						? unresponsive(now, files)
+						: failure("service.start_failed", "Another service took the lock and then went away.");
+				}
+				return success({ outcome: "started", status: result.status } satisfies ServiceStart);
+			});
+		},
+
+		async stop() {
+			return guard(async () => {
+				const before = await settle();
+				if (before.kind === "busy") return unresponsive(before, files);
+				if (before.kind === "stopped") {
+					const removed = await files.removeStale({ unreachable: before.unreachable });
+					return success({
+						outcome: "not_running",
+						pid: null,
+						address: null,
+						removed_stale: removed,
+					} as const);
+				}
+				const client = createServiceClient({
+					address: before.record.address,
+					token: before.record.token,
+					timeoutMs: WAIT_MS,
+				});
+				const asked = await client.stop();
+				if (!asked.ok) return asked;
+				const deadline = Date.now() + WAIT_MS;
+				while (Date.now() < deadline) {
+					const { lock } = await files.read();
+					if (lock?.session !== before.record.session) return asked;
+					await sleep(POLL_MS);
+				}
+				return failure(
+					"service.unavailable",
+					`The service (pid ${before.record.pid}) was asked to stop but is still running after ${WAIT_MS / 1000} s.`,
+					{ hint: "Run `shipfr service status` in a moment." },
+				);
+			});
+		},
+	};
+}
+
+function unresponsive(
+	probe: Extract<Probe, { kind: "busy" }>,
+	files: ServiceFiles,
+): Outcome<never> {
+	const pid = probe.state.lock?.pid;
+	return failure("service.unavailable", `Process ${pid ?? "?"} ${probe.reason}.`, {
+		hint: `If no ShipFR service is running, remove ${files.lockPath} and ${files.recordPath}.`,
+		details: { pid: pid ?? null, lock: files.lockPath },
+	});
+}
+
+/** The port: `--port`, else `SHIPFR_SERVICE_PORT`, else 0 (the OS picks). */
+function portOf(
+	input: ServiceStartInput,
+	env: Readonly<Record<string, string | undefined>>,
+): Outcome<number> {
+	if (input.port !== undefined) return success(input.port);
+	const text = env.SHIPFR_SERVICE_PORT ?? "";
+	if (text === "") return success(0);
+	const port = /^\d{1,5}$/.test(text) ? Number(text) : Number.NaN;
+	return port >= 1 && port <= 65535
+		? success(port)
+		: failure(
+				"invalid_input",
+				`SHIPFR_SERVICE_PORT is ${JSON.stringify(text)}, not a port from 1 to 65535.`,
+			);
+}
+
+/** The idle timeout: `SHIPFR_SERVICE_IDLE_MS`, else 30 minutes. */
+function idleOf(env: Readonly<Record<string, string | undefined>>): Outcome<number> {
+	const text = env.SHIPFR_SERVICE_IDLE_MS ?? "";
+	if (text === "") return success(DEFAULT_IDLE_MS);
+	const ms = /^\d{1,10}$/.test(text) ? Number(text) : 0;
+	return ms > 0
+		? success(ms)
+		: failure(
+				"invalid_input",
+				`SHIPFR_SERVICE_IDLE_MS is ${JSON.stringify(text)}, not a number of milliseconds above 0.`,
+			);
+}
+
+function success<T>(value: T): Outcome<T> {
+	return { ok: true, value, warnings: [] };
+}
+
+function failure(
+	code: ShipfrError["code"],
+	message: string,
+	extra: { hint?: string; details?: Readonly<Record<string, unknown>> } = {},
+): Outcome<never> {
+	return { ok: false, error: { code, message, ...extra } };
+}
+
+/** A port's expected failure (`PortFailure` carries a `ShipfrError`) as its outcome, anything else as `internal`. */
+async function guard<T>(run: () => Promise<Outcome<T>>): Promise<Outcome<T>> {
+	try {
+		return await run();
+	} catch (error) {
+		const known = (error as { error?: ShipfrError }).error;
+		if (known !== undefined && typeof known.code === "string") return { ok: false, error: known };
+		return failure(
+			"internal",
+			`Unexpected error: ${error instanceof Error ? error.message : String(error)}`,
+			{
+				hint: "This is a bug in ShipFR. Please report it with the command you ran.",
+			},
+		);
+	}
+}

@@ -1,0 +1,97 @@
+import type { Outcome, ShipfrApi } from "./api.ts";
+import type { ErrorCategory } from "./errors.ts";
+
+/**
+ * The local service as `shipfr service status` reports it. While it runs, every field is set; when it doesn't,
+ * only `running`, `stale` and `data_folder` carry information and the rest are null.
+ */
+export interface ServiceStatus {
+	readonly running: boolean;
+	/** Not running, but files left by a service that was killed or crashed are still there (the next start or stop removes them). */
+	readonly stale: boolean;
+	/** The data folder the service serves, and whose `service/` folder holds its files. */
+	readonly data_folder: string;
+	readonly pid: number | null;
+	/** `http://127.0.0.1:<port>`. */
+	readonly address: string | null;
+	/** The shipfr version the service runs. */
+	readonly version: string | null;
+	/** When it started, ISO 8601 in UTC. */
+	readonly started_at: string | null;
+	readonly uptime_seconds: number | null;
+	/** Requests answered since it started, this one excluded. */
+	readonly requests: number | null;
+}
+
+export type ServiceStartOutcome = "started" | "already_running";
+
+export interface ServiceStart {
+	readonly outcome: ServiceStartOutcome;
+	readonly status: ServiceStatus;
+}
+
+export type ServiceStopOutcome = "stopped" | "not_running";
+
+export interface ServiceStop {
+	readonly outcome: ServiceStopOutcome;
+	/** The stopped service's pid and address; null when none was running. */
+	readonly pid: number | null;
+	readonly address: string | null;
+	/** Files left by a killed service were removed. */
+	readonly removed_stale: boolean;
+}
+
+export interface ServiceStartInput {
+	/** The loopback port to listen on; the OS picks a free one when left out. */
+	readonly port?: number;
+}
+
+/** Starting, inspecting and stopping the one local service. The `shipfr` app implements it; the CLI calls it. */
+export interface ServiceControl {
+	/** Starts the service in the background and waits until it answers, or reports the one that runs. */
+	start(input: ServiceStartInput): Promise<Outcome<ServiceStart>>;
+	/**
+	 * Runs the service in this process. Resolves once it answers (or with the one already running); the process
+	 * then keeps serving until the service stops.
+	 */
+	serve(input: ServiceStartInput): Promise<Outcome<ServiceStart>>;
+	status(): Promise<Outcome<ServiceStatus>>;
+	stop(): Promise<Outcome<ServiceStop>>;
+}
+
+/**
+ * The service's routes: one `POST` per `ShipfrApi` method, with the method's input as the JSON body (`{}` for none)
+ * and its `Outcome` as the JSON answer.
+ */
+export const API_ROUTES: Readonly<Record<keyof ShipfrApi, string>> = {
+	addProject: "/v1/addProject",
+	relocateProject: "/v1/relocateProject",
+	listProjects: "/v1/listProjects",
+	showProject: "/v1/showProject",
+	workspace: "/v1/workspace",
+	listIssues: "/v1/listIssues",
+	showIssue: "/v1/showIssue",
+	editIssue: "/v1/editIssue",
+	createIssue: "/v1/createIssue",
+};
+
+/** `GET`: the service's `Outcome<ServiceStatus>`. */
+export const SERVICE_STATUS_ROUTE = "/v1/service";
+
+/** `POST`: answers `Outcome<ServiceStop>`, then stops the service once requests in flight have finished. */
+export const SERVICE_STOP_ROUTE = "/v1/service/stop";
+
+/** The HTTP status of a failed outcome, by its error category. A success is 200. */
+export const HTTP_STATUS: Readonly<Record<ErrorCategory, number>> = {
+	invalid_argument: 400,
+	not_found: 404,
+	ambiguous_project: 409,
+	ambiguous_issue: 409,
+	recovery_required: 409,
+	conflict: 409,
+	validation_failed: 422,
+	schema_unsupported: 422,
+	store_unavailable: 503,
+	io_failure: 500,
+	internal: 500,
+};

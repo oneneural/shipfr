@@ -3,3 +3,14 @@ export { type DataFolderInput, resolveDataFolder } from "./data-folder.ts";
 export type { FileOps, WriteHandle } from "./file-ops.ts";
 export { createFileProjectLocks } from "./project-locks.ts";
 export { createFileRegistry, type RegistryOptions } from "./registry.ts";
+export {
+	createServiceFiles,
+	type ServiceClaim,
+	type ServiceFiles,
+	type ServiceFilesState,
+	type ServiceLock,
+	type ServiceRecord,
+	type StaleFiles,
+	serviceLockFor,
+	staleFiles,
+} from "./service-files.ts";

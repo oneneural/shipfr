@@ -67,6 +67,22 @@ A failure at any step removes the temporary file and reports `io.failure` with t
 
 A failure at any step is `io.failure` with the reason; no new file and no temporary file are left, and an `issues/` folder this call made is removed again. The same create-by-link writes the descriptor (`project add --init`).
 
+## The service's files
+
+The local service ([ADR 0003](../../../docs/adr/0003-one-local-service-per-user.md)) keeps three files in `service/` in the data folder:
+
+| File | Holds | Written |
+| --- | --- | --- |
+| `service.lock` | The session, pid, host and start time | O_EXCL when the service starts, removed last when it stops |
+| `service.json` | The record clients use: `schema_version` 1, the session, pid, host, `address` (`http://127.0.0.1:<port>`), `port`, the bearer `token` and the `version` | Atomically (temp, fsync, rename) once the port is bound; removed first when it stops |
+| `service.log` | The start line, the stop line and errors; never a request or the token | Replaced at each start |
+
+- **Private whatever the data folder's mode:** `service/` is created 0700, and on every start it must be a folder (not a link) owned by this user, or the start fails; a looser mode is set back to 0700. The three files are 0600. The data folder itself is still created 0700 when missing.
+- **Reads never write:** every command reads `service.json` to find the service; neither it nor `service status` creates the folder or cleans anything.
+- **Stale files:** a lock whose pid is dead on this host, one that can't be parsed and is over 5 s old, or a lock and record whose address nothing answers (the pid was reused) are left by a stopped service. `service start` and `service stop` remove them, only after re-reading that they are still the same session's; a record without its session's lock goes too.
+- **One service per data folder:** a second start finds the lock held by a live service and reports that service.
+- The service writes project files through the same project locks (above) as an in-process CLI, so the two never write at once.
+
 ## Reading project files
 
 - The project root is the nearest folder at or above a path holding a regular file `.shipfr/project.md`. Paths are resolved to real paths, so a symlinked checkout registers once.

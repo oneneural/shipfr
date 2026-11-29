@@ -1,0 +1,314 @@
+import {
+	API_ROUTES,
+	type Outcome,
+	SERVICE_STATUS_ROUTE,
+	SERVICE_STOP_ROUTE,
+	type ServiceStatus,
+	type ShipfrApi,
+} from "@shipfr/contracts";
+import { describe, expect, it, vi } from "vitest";
+import { createServiceApp, MAX_REQUEST_BYTES } from "../src/index.ts";
+
+const TOKEN = "s3cret-token";
+const PORT = 4321;
+const BASE = `http://127.0.0.1:${PORT}`;
+
+const status = (requests: number): ServiceStatus => ({
+	running: true,
+	stale: false,
+	data_folder: "/data",
+	pid: 42,
+	address: BASE,
+	version: "0.2.0-pre.1",
+	started_at: "2026-11-30T10:00:00Z",
+	uptime_seconds: 5,
+	requests,
+});
+
+const ok = <T>(value: T): Outcome<T> => ({ ok: true, value, warnings: [] });
+
+function recordingApi(answer: Outcome<unknown> = ok("done")) {
+	const calls: [string, unknown[]][] = [];
+	const method =
+		(name: string) =>
+		async (...args: unknown[]) => {
+			calls.push([name, args]);
+			return answer as never;
+		};
+	const api = Object.fromEntries(
+		Object.keys(API_ROUTES).map((name) => [name, method(name)]),
+	) as unknown as ShipfrApi;
+	return { api, calls };
+}
+
+function setup(api: ShipfrApi = recordingApi().api) {
+	const onStop = vi.fn();
+	const activity = { begin: vi.fn(), end: vi.fn() };
+	const app = createServiceApp({ api, token: TOKEN, port: () => PORT, status, onStop, activity });
+	const send = (
+		path: string,
+		{
+			body,
+			method = "POST",
+			headers = {},
+			url = BASE,
+		}: { body?: unknown; method?: string; headers?: Record<string, string>; url?: string } = {},
+	) =>
+		app.request(`${url}${path}`, {
+			method,
+			headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json", ...headers },
+			...(body === undefined
+				? {}
+				: { body: typeof body === "string" ? body : JSON.stringify(body) }),
+		});
+	return { app, send, onStop, activity };
+}
+
+const scope = { cwd: "/home/dana/dev/atlas" };
+
+const validInputs: Record<keyof ShipfrApi, unknown> = {
+	addProject: { cwd: "/a", path: "b", init: { key: "ATL", name: "Atlas" } },
+	relocateProject: { cwd: "/a" },
+	listProjects: {},
+	showProject: { cwd: "/a", project: "ATL" },
+	workspace: {},
+	listIssues: { scope, status: ["todo", "review"] },
+	showIssue: { scope, ref: "ATL-42" },
+	editIssue: {
+		scope,
+		ref: "ATL-42",
+		title: "T",
+		priority: null,
+		labels: ["a"],
+		estimate: { value: 2, unit: "days" },
+		body: "x\n",
+		expected_revision: "sha256:abc",
+	},
+	createIssue: { scope: { cwd: "/a", project: "ATL" }, title: "T", labels: [], due: "2026-12-01" },
+};
+
+describe("the service's API routes", () => {
+	it.each(Object.keys(API_ROUTES) as (keyof ShipfrApi)[])(
+		"POST /v1/%s calls the method with its input and answers its outcome",
+		async (method) => {
+			const { api, calls } = recordingApi(ok({ method }));
+			const { send } = setup(api);
+			const response = await send(API_ROUTES[method], { body: validInputs[method] });
+			expect(response.status).toBe(200);
+			expect(await response.json()).toStrictEqual(ok({ method }));
+			const noInput = method === "listProjects" || method === "workspace";
+			expect(calls).toStrictEqual([[method, noInput ? [] : [validInputs[method]]]]);
+		},
+	);
+
+	it.each([
+		["invalid_input", 400],
+		["not_found.issue", 404],
+		["scope.ambiguous", 409],
+		["conflict.stale_revision", 409],
+		["conflict.project_moved", 409],
+		["validation.failed", 422],
+		["schema.unsupported", 422],
+		["store.locked", 503],
+		["io.failure", 500],
+		["internal", 500],
+	])("answers a %s failure with HTTP %i and the outcome as it is", async (code, httpStatus) => {
+		const failure = { ok: false, error: { code, message: "m", hint: "h", details: { a: 1 } } };
+		const { send } = setup(recordingApi(failure as Outcome<unknown>).api);
+		const response = await send(API_ROUTES.showIssue, { body: validInputs.showIssue });
+		expect(response.status).toBe(httpStatus);
+		expect(await response.json()).toStrictEqual(failure);
+	});
+
+	it("passes warnings through", async () => {
+		const outcome: Outcome<unknown> = {
+			ok: true,
+			value: 1,
+			warnings: [{ code: "registry.duplicate_key", severity: "warning", message: "w" }],
+		};
+		const { send } = setup(recordingApi(outcome).api);
+		expect(await (await send(API_ROUTES.listProjects, { body: {} })).json()).toStrictEqual(outcome);
+	});
+
+	it.each([
+		["not JSON", "{", "The request body is not JSON."],
+		["a list", [], "The request body doesn't fit editIssue."],
+		["a missing ref", { scope }, "The request body doesn't fit editIssue."],
+		[
+			"an unknown key",
+			{ scope, ref: "A-1", colour: "red" },
+			"The request body doesn't fit editIssue.",
+		],
+		[
+			"a wrong type",
+			{ scope, ref: "A-1", labels: "a,b" },
+			"The request body doesn't fit editIssue.",
+		],
+		["a scope without cwd", { scope: {}, ref: "A-1" }, "The request body doesn't fit editIssue."],
+		[
+			"an undefined title spelled null",
+			{ scope, ref: "A-1", title: null },
+			"The request body doesn't fit editIssue.",
+		],
+	])("refuses %s as invalid_input without calling the api", async (_name, body, message) => {
+		const { api, calls } = recordingApi();
+		const { send } = setup(api);
+		const response = await send(API_ROUTES.editIssue, { body });
+		expect(response.status).toBe(400);
+		const answer = (await response.json()) as {
+			ok: false;
+			error: { code: string; message: string };
+		};
+		expect(answer.ok).toBe(false);
+		expect(answer.error).toMatchObject({ code: "invalid_input", message });
+		expect(calls).toStrictEqual([]);
+	});
+
+	it("names the fields a body gets wrong", async () => {
+		const { send } = setup();
+		const answer = (await (
+			await send(API_ROUTES.editIssue, { body: { scope, ref: 7 } })
+		).json()) as { error: { details: { issues: { path: string }[] } } };
+		expect(answer.error.details.issues.map((i) => i.path)).toStrictEqual(["ref"]);
+	});
+
+	it("refuses a body over the limit with 413", async () => {
+		const { send, app } = setup();
+		void app;
+		const response = await send(API_ROUTES.editIssue, {
+			body: JSON.stringify({ scope, ref: "A-1", body: "x".repeat(MAX_REQUEST_BYTES) }),
+		});
+		expect(response.status).toBe(413);
+		expect(await response.json()).toMatchObject({ ok: false, error: { code: "invalid_input" } });
+	});
+
+	it("answers a method that throws as internal, 500", async () => {
+		const api = recordingApi().api;
+		const throwing = {
+			...api,
+			listIssues: async () => {
+				throw new Error("boom");
+			},
+		};
+		const response = await setup(throwing).send(API_ROUTES.listIssues, {
+			body: validInputs.listIssues,
+		});
+		expect(response.status).toBe(500);
+		expect(await response.json()).toMatchObject({
+			ok: false,
+			error: { code: "internal", message: "Unexpected error: boom" },
+		});
+	});
+
+	it("answers an unknown route or method with 404", async () => {
+		const { send } = setup();
+		expect((await send("/v1/deleteEverything", { body: {} })).status).toBe(404);
+		expect((await send(API_ROUTES.listIssues, { method: "GET" })).status).toBe(404);
+	});
+});
+
+describe("the service's checks", () => {
+	it.each([
+		["no token", {}],
+		["a wrong token", { authorization: "Bearer nope" }],
+		["a token in another scheme", { authorization: `Basic ${TOKEN}` }],
+	])("refuse %s with 401 service.refused", async (_name, headers) => {
+		const { api, calls } = recordingApi();
+		const { app } = setup(api);
+		const response = await app.request(`${BASE}${API_ROUTES.listProjects}`, {
+			method: "POST",
+			headers: { "content-type": "application/json", ...headers },
+			body: "{}",
+		});
+		expect(response.status).toBe(401);
+		expect(await response.json()).toMatchObject({
+			ok: false,
+			error: { code: "service.refused", message: "The request has no valid service token." },
+		});
+		expect(calls).toStrictEqual([]);
+	});
+
+	it.each([
+		"https://evil.example",
+		"http://127.0.0.1:4322",
+		"http://localhost",
+		"null",
+		`https://127.0.0.1:${PORT}`,
+	])("refuse the browser Origin %s with 403, even with the token", async (origin) => {
+		const { api, calls } = recordingApi();
+		const response = await setup(api).send(API_ROUTES.listProjects, {
+			body: {},
+			headers: { origin },
+		});
+		expect(response.status).toBe(403);
+		expect(await response.json()).toMatchObject({ error: { code: "service.refused" } });
+		expect(calls).toStrictEqual([]);
+	});
+
+	it.each([`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`])(
+		"accept the service's own Origin %s",
+		async (origin) => {
+			const response = await setup().send(API_ROUTES.listProjects, {
+				body: {},
+				headers: { origin },
+			});
+			expect(response.status).toBe(200);
+			expect(response.headers.get("access-control-allow-origin")).toBeNull();
+		},
+	);
+
+	it.each([
+		"http://evil.example",
+		`http://evil.example:${PORT}`,
+		"http://127.0.0.1:4322",
+		`http://0.0.0.0:${PORT}`,
+	])("refuse a request for the host of %s with 403 (DNS rebinding)", async (url) => {
+		const response = await setup().send(API_ROUTES.listProjects, { body: {}, url });
+		expect(response.status).toBe(403);
+	});
+
+	it("accept localhost on the service's port", async () => {
+		const response = await setup().send(API_ROUTES.listProjects, {
+			body: {},
+			url: `http://localhost:${PORT}`,
+		});
+		expect(response.status).toBe(200);
+	});
+});
+
+describe("the service's own routes", () => {
+	it("answer the status with the requests answered before this one", async () => {
+		const { send } = setup();
+		await send(API_ROUTES.listProjects, { body: {} });
+		await send(API_ROUTES.workspace, { body: {} });
+		await send(API_ROUTES.workspace, { body: { bad: 1 } });
+		await send(API_ROUTES.workspace, { body: {}, headers: { authorization: "Bearer no" } });
+		const response = await send(SERVICE_STATUS_ROUTE, { method: "GET" });
+		expect(response.status).toBe(200);
+		expect(await response.json()).toStrictEqual(ok(status(3)));
+	});
+
+	it("stop on request, answering what stopped", async () => {
+		const { send, onStop } = setup();
+		const response = await send(SERVICE_STOP_ROUTE, { body: {} });
+		expect(await response.json()).toStrictEqual(
+			ok({ outcome: "stopped", pid: 42, address: BASE, removed_stale: false }),
+		);
+		expect(onStop).toHaveBeenCalledOnce();
+	});
+
+	it("refuse to stop without the token", async () => {
+		const { app, onStop } = setup();
+		const response = await app.request(`${BASE}${SERVICE_STOP_ROUTE}`, { method: "POST" });
+		expect(response.status).toBe(401);
+		expect(onStop).not.toHaveBeenCalled();
+	});
+
+	it("tell the idle timer when each request starts and ends, refused ones too", async () => {
+		const { send, activity } = setup();
+		await send(API_ROUTES.listProjects, { body: {} });
+		await send(API_ROUTES.listProjects, { body: {}, headers: { authorization: "x" } });
+		expect(activity.begin).toHaveBeenCalledTimes(2);
+		expect(activity.end).toHaveBeenCalledTimes(2);
+	});
+});
