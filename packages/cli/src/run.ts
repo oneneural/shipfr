@@ -7,6 +7,7 @@ import {
 	type FailureEnvelope,
 	isRetryable,
 	type Outcome,
+	type ServiceControl,
 	type ShipfrApi,
 	type ShipfrError,
 	type SuccessEnvelope,
@@ -43,6 +44,8 @@ export interface CliIo {
 	readonly stdout: OutputStream;
 	readonly stderr: OutputStream;
 	readonly api: ShipfrApi;
+	/** Starts, inspects and stops the local service. */
+	readonly service: ServiceControl;
 	readonly version: string;
 }
 
@@ -63,6 +66,9 @@ Start here:
   shipfr issue edit ATL-42 --clear assignee,due
   shipfr issue edit ATL-42 --add-label ux --remove-label backend --estimate "2 days"
   shipfr issue edit ATL-42 --body-file notes.md      or --body-file - < notes.md
+  shipfr service start                  run the local service; commands then go through it
+  shipfr service status                 whether it runs, where, and since when
+  shipfr service stop
 
 In scripts, every command takes --json and prints one envelope on stdout:
   shipfr project show --project ATL --json | jq -r .data.path
@@ -406,6 +412,63 @@ export async function runCli(io: CliIo): Promise<number> {
 			report("workspace", await io.api.workspace(), (value) => human.workspace(value, ctx));
 		});
 
+	const service = program
+		.command("service")
+		.description("run the local ShipFR service that commands, agents and the browser share");
+
+	service
+		.command("start")
+		.description(
+			"start the service in the background (one per user and data folder), or report the one running",
+		)
+		.option("--port <port>", "the loopback port to listen on (default: a free one the OS picks)")
+		.option("--foreground", "run the service in this terminal until it stops")
+		.action(async (_options: unknown, command: Command) => {
+			ran = "service.start";
+			const options = command.optsWithGlobals<{
+				port?: string;
+				foreground?: true;
+				project?: string;
+			}>();
+			if (options.project !== undefined) return usage("service start takes no --project.");
+			let port: number | undefined;
+			if (options.port !== undefined) {
+				port = parsePort(options.port);
+				if (port === undefined) {
+					return usage("--port needs a whole number from 1 to 65535, such as --port 4310.");
+				}
+			}
+			const input = port === undefined ? {} : { port };
+			const outcome = await (options.foreground === true
+				? io.service.serve(input)
+				: io.service.start(input));
+			report("service.start", outcome, (value) => human.serviceStart(value, ctx));
+		});
+
+	service
+		.command("status")
+		.description("whether the service runs, its pid, address, version and uptime")
+		.action(async (_options: unknown, command: Command) => {
+			ran = "service.status";
+			if (command.optsWithGlobals<{ project?: string }>().project !== undefined) {
+				return usage("service status takes no --project.");
+			}
+			report("service.status", await io.service.status(), (value) =>
+				human.serviceStatus(value, ctx),
+			);
+		});
+
+	service
+		.command("stop")
+		.description("stop the service; commands then run in-process again")
+		.action(async (_options: unknown, command: Command) => {
+			ran = "service.stop";
+			if (command.optsWithGlobals<{ project?: string }>().project !== undefined) {
+				return usage("service stop takes no --project.");
+			}
+			report("service.stop", await io.service.stop(), (value) => human.serviceStop(value, ctx));
+		});
+
 	try {
 		await program.parseAsync([...io.argv], { from: "user" });
 	} catch (error) {
@@ -601,6 +664,13 @@ async function readBody(
 	}
 }
 
+/** A TCP port from 1 to 65535, written as plain digits. */
+function parsePort(text: string): number | undefined {
+	if (!/^\d{1,5}$/.test(text)) return undefined;
+	const port = Number(text);
+	return port >= 1 && port <= 65535 ? port : undefined;
+}
+
 function scopeOf(cwd: string, project: string | undefined): { cwd: string; project?: string } {
 	return project === undefined ? { cwd } : { cwd, project };
 }
@@ -629,6 +699,7 @@ function commandOf(argv: readonly string[]): CommandName {
 		"--body-file",
 		"--clear",
 		"--expected-revision",
+		"--port",
 	]);
 	const words = argv.filter((arg, i) => !arg.startsWith("-") && !takesValue.has(argv[i - 1] ?? ""));
 	if (words[0] === "workspace") return "workspace";
@@ -637,6 +708,11 @@ function commandOf(argv: readonly string[]): CommandName {
 		if (words[1] === "relocate") return "project.relocate";
 		if (words[1] === "list") return "project.list";
 		if (words[1] === "show") return "project.show";
+	}
+	if (words[0] === "service") {
+		if (words[1] === "start") return "service.start";
+		if (words[1] === "status") return "service.status";
+		if (words[1] === "stop") return "service.stop";
 	}
 	if (words[0] === "issue") {
 		if (words[1] === "list") return "issue.list";
