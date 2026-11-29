@@ -28,6 +28,8 @@ pnpm format    # fix formatting and import order
 shipfr/
 ├── packages/
 │   └── markdown/  source-preserving frontmatter parsing and status edits
+├── docs/
+│   └── adr/       architecture decision records, starting with file format v1
 ├── .github/       CI
 └── AGENTS.md      rules for agents and people working in this repo
 ```

@@ -1,0 +1,15 @@
+# Architecture decision records
+
+Lasting product and architecture choices for ShipFR, one record each (decision-6 in the workspace tracker). The tracker keeps the founder's decisions and links to these records.
+
+## Writing one
+
+- **Name:** `NNNN-short-title.md`, numbered in order, lowercase kebab-case.
+- **Sections:** status, date and task; context; decision; alternatives considered; consequences.
+- **Status:** `proposed` while under review, `accepted` once the founder approves it, `superseded by NNNN` when a later record replaces it. An accepted record is not rewritten: a change is a new record.
+
+## Index
+
+| Record | Status |
+| --- | --- |
+| [0001: File format v1 for projects and issues](0001-file-format-v1.md) | accepted |

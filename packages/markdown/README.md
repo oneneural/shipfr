@@ -18,3 +18,5 @@ What is preserved, edited and refused, and the diagnostic codes, are in [docs/ed
 ## Test
 
 `pnpm exec vitest run --project markdown` from the repo root. Fixtures in `test/fixtures/` are byte-exact; each editable one has a hand-checked `.expected.md`. To add one, add the fixture and its case in `test/cases.ts`, run once with `SHIPFR_UPDATE_GOLDEN=1` to write the missing golden file, and read its diff against the fixture before committing.
+
+`test/fixtures/format-v1/` holds the complete examples of [file format v1](../../docs/adr/0001-file-format-v1.md). `test/format-v1.test.ts` keeps them byte-equal to the examples shown in the ADR, so change both together.
