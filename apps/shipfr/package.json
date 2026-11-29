@@ -1,6 +1,6 @@
 {
 	"name": "shipfr",
-	"version": "0.1.0-pre.2",
+	"version": "0.2.0-pre.1",
 	"private": true,
 	"type": "module",
 	"description": "The shipfr command: local-first work management for developers and their coding agents",
