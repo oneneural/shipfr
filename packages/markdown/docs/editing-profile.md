@@ -1,6 +1,6 @@
 # Editing profile
 
-What `@shipfr/markdown` preserves, edits and refuses when it sets an issue's status. This is the proof behind ShipFR's promise that it changes one field of a person's file and leaves every other byte alone (SHIP-1). The issue format itself is not locked yet: the file format v1 ADR follows in the Read slice.
+What `@shipfr/markdown` preserves, edits and refuses when it sets an issue's status. This is the proof behind ShipFR's promise that it changes one field of a person's file and leaves every other byte alone (SHIP-1). The issue format itself is [file format v1](../../../docs/adr/0001-file-format-v1.md) (ADR 0001, proposed), which stays within this profile.
 
 ## Libraries
 

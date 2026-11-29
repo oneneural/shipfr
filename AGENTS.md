@@ -10,7 +10,8 @@ The ShipFR product: one engine, three clients (CLI, MCP server, web UI) over Mar
 
 - **Three levels, checked on every task:** the repo root (`README.md`, `AGENTS.md`, `docs/`), each app (`README.md`, `docs/`) and each package (`README.md`, `docs/`).
 - **A README is the short entry** at its level: what it is, how to run and test it, links. How it works goes in that level's `docs/`. Minimal, and current with the code.
-- **Architecture decisions** are ADRs in `docs/adr/` (decision-6), added with the first one.
+- **Architecture decisions** are ADRs in `docs/adr/` (decision-6); how to write one and the index are in [docs/adr/README.md](docs/adr/README.md).
+- **File format:** project and issue files follow [ADR 0001](docs/adr/0001-file-format-v1.md).
 
 ## Stack
 
