@@ -19,6 +19,14 @@ export type Priority = "urgent" | "high" | "medium" | "low";
 /** Most urgent first. */
 export const PRIORITIES: readonly Priority[] = ["urgent", "high", "medium", "low"];
 
+/** How text output shows each priority; files and `--json` keep the slug. */
+export const PRIORITY_LABEL: Readonly<Record<Priority, string>> = {
+	urgent: "Urgent",
+	high: "High",
+	medium: "Medium",
+	low: "Low",
+};
+
 export type EstimateUnit = "points" | "hours" | "days";
 
 export const ESTIMATE_UNITS: readonly EstimateUnit[] = ["points", "hours", "days"];

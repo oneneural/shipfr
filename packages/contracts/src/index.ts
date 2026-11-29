@@ -52,6 +52,7 @@ export {
 	type IssueStatus,
 	type IssueSummary,
 	PRIORITIES,
+	PRIORITY_LABEL,
 	type Priority,
 	type ProjectRef,
 	STATUS_LABEL,

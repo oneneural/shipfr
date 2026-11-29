@@ -336,22 +336,40 @@ describe("a service that went away", () => {
 });
 
 describe("the idle exit", () => {
+	// Long enough that a CLI run inside the window has room on a loaded machine (SHIP-10.4). The checks are placed
+	// from this test's own clock, so a slow CLI either still proves both facts or fails saying why.
+	const idleMs = 4000;
+	const sleep = (ms: number): Promise<void> =>
+		new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
+
 	it("stops by itself after the idle time with no request, removing its files; a request restarts the time", async () => {
 		const m = machine();
 		const atlas = m.project("atlas");
 		shipfr(["project", "add"], atlas, m);
-		const service = await startService(m, { SHIPFR_SERVICE_IDLE_MS: "1500" });
+		const service = await startService(m, { SHIPFR_SERVICE_IDLE_MS: String(idleMs) });
+		// The service armed its idle timer before it answered the start: with no request it stops by started + idleMs.
+		const started = Date.now();
 		const files = serviceFiles(m);
-		await new Promise((resolve) => setTimeout(resolve, 900));
+
+		await sleep(started + idleMs / 2 - Date.now());
+		const asked = Date.now();
 		expect(shipfr(["issue", "list"], atlas, m).code).toBe(0);
-		await new Promise((resolve) => setTimeout(resolve, 900));
-		// 1.8 s after the start, 0.9 s after the last request: still running.
+
+		// Past the first idle time: alive only because the request reached it and restarted the time.
+		await sleep(started + idleMs + 250 - Date.now());
+		const checked = Date.now();
 		expect(alive(service.pid)).toBe(true);
 		expect(existsSync(files.record)).toBe(true);
-		await until(() => !alive(service.pid), 5000);
+		// The request came after `asked`, so the restarted timer can't fire before `asked + idleMs`.
+		expect(
+			checked,
+			`the CLI took ${checked - asked} ms; the check came too late to prove the restart`,
+		).toBeLessThan(asked + idleMs);
+
+		await until(() => !alive(service.pid), idleMs + 10_000);
 		expect(readdirSync(files.folder)).toStrictEqual(["service.log"]);
 		expect(readFileSync(files.log, "utf8")).toMatch(/stopped: idle\n$/);
-	});
+	}, 30_000);
 });
 
 describe("the background service", () => {
