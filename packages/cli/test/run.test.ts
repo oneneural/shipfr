@@ -42,7 +42,21 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 async function run(
 	argv: string[],
 	api: ShipfrApi,
-	{ tty = false, env = {}, columns }: { tty?: boolean; env?: object; columns?: number } = {},
+	{
+		tty = false,
+		env = {},
+		columns,
+		stdin = new Uint8Array(),
+		stdinTTY = false,
+		files = {},
+	}: {
+		tty?: boolean;
+		env?: object;
+		columns?: number;
+		stdin?: Uint8Array;
+		stdinTTY?: boolean;
+		files?: Record<string, Uint8Array>;
+	} = {},
 ) {
 	let stdout = "";
 	let stderr = "";
@@ -50,6 +64,12 @@ async function run(
 		argv,
 		cwd: "/home/dana/dev/atlas",
 		env: { HOME: "/home/dana", ...env },
+		stdin: { isTTY: stdinTTY, readAll: async () => stdin },
+		readFile: async (path: string) => {
+			const bytes = files[path];
+			if (bytes === undefined) throw new Error(`ENOENT: no such file or directory, open '${path}'`);
+			return bytes;
+		},
 		stdout: {
 			write: (t: string) => (stdout += t),
 			isTTY: tty,
@@ -264,7 +284,7 @@ describe("issue commands", () => {
 			error: {
 				code: "invalid_input",
 				message:
-					"issue edit needs a change: --title, --status, --priority, --assignee, --due or --clear, such as --status in_progress.",
+					"issue edit needs a change: --title, --status, --priority, --assignee, --add-label, --remove-label, --labels, --estimate, --due, --body-file or --clear, such as --status in_progress.",
 			},
 		});
 		const unknown = await run(
@@ -357,8 +377,44 @@ describe("issue commands", () => {
 	it.each([
 		[["--clear", "title"], "An issue's title can't be cleared; give a new one with --title."],
 		[["--clear", "status"], "An issue's status can't be cleared; give a new one with --status."],
-		[["--clear", "labels"], '"labels" can\'t be cleared: use priority, assignee, due.'],
+		[
+			["--clear", "body"],
+			"The body can't be cleared with --clear; give an empty file with --body-file.",
+		],
+		[
+			["--clear", "blocked"],
+			'"blocked" can\'t be cleared: use priority, assignee, labels, estimate, due.',
+		],
 		[["--clear", "due", "--due", "2026-12-15"], "Set --due or clear it, not both."],
+		[["--clear", "estimate", "--estimate", "3 points"], "Set --estimate or clear it, not both."],
+		[["--clear", "labels", "--add-label", "a"], "Set the labels or clear them, not both."],
+		[["--clear", "labels", "--labels", "a"], "Set the labels or clear them, not both."],
+		[["--labels", ""], "Give at least one label with --labels, or clear them with --clear labels."],
+		[["--labels", " , "], "--labels needs label names, separated with commas, none of them empty."],
+		[
+			["--add-label", "a,,b"],
+			"--add-label needs label names, separated with commas, none of them empty.",
+		],
+		[
+			["--estimate", "abc"],
+			'"abc" is not an estimate: give a number and a unit, such as "3 points", "2.5 hours" or "1 day".',
+		],
+		[
+			["--estimate", "-1 points"],
+			'"-1 points" is not an estimate: give a number and a unit, such as "3 points", "2.5 hours" or "1 day".',
+		],
+		[
+			["--estimate", "1e3 points"],
+			'"1e3 points" is not an estimate: give a number and a unit, such as "3 points", "2.5 hours" or "1 day".',
+		],
+		[
+			["--estimate", "3"],
+			'"3" is not an estimate: give a number and a unit, such as "3 points", "2.5 hours" or "1 day".',
+		],
+		[
+			["--body-file", "missing.md"],
+			"Can't read the body from missing.md: ENOENT: no such file or directory, open 'missing.md'",
+		],
 	])("refuses issue edit %j as a usage error without calling the API", async (args, message) => {
 		let called = false;
 		const api = fakeApi({ ok: true, value: null, warnings: [] });
@@ -373,6 +429,123 @@ describe("issue commands", () => {
 			error: { code: "invalid_input", message },
 		});
 		expect(called).toBe(false);
+	});
+
+	it("passes labels, the estimate and the body to the API", async () => {
+		let seen: unknown;
+		const api = fakeApi({ ok: false, error: { code: "internal", message: "stop" } });
+		api.editIssue = async (input) => {
+			seen = input;
+			return { ok: false, error: { code: "internal", message: "stop" } };
+		};
+		const encoder = new TextEncoder();
+		await run(
+			[
+				"issue",
+				"edit",
+				"ATL-42",
+				"--add-label",
+				"ux, needs: review",
+				"--add-label",
+				"docs",
+				"--remove-label",
+				"backend",
+				"--estimate",
+				" 2.5Hours ",
+				"--body-file",
+				"notes.md",
+			],
+			api,
+			{ files: { "notes.md": encoder.encode("\uFEFF# Notes\n") } },
+		);
+		expect(seen).toStrictEqual({
+			scope: { cwd: "/home/dana/dev/atlas" },
+			ref: "ATL-42",
+			add_labels: ["ux", "needs: review", "docs"],
+			remove_labels: ["backend"],
+			estimate: { value: 2.5, unit: "Hours" },
+			body: "# Notes\n",
+		});
+		await run(["issue", "edit", "ATL-42", "--labels", "a,b", "--body-file", "-"], api, {
+			stdin: encoder.encode("From stdin\n"),
+		});
+		expect(seen).toMatchObject({ labels: ["a", "b"], body: "From stdin\n" });
+		await run(["issue", "edit", "ATL-42", "--clear", "labels,estimate"], api);
+		expect(seen).toMatchObject({ labels: null, estimate: null });
+		await run(["issue", "edit", "ATL-42", "--body-file", "-"], api);
+		expect(seen).toMatchObject({ body: "" });
+	});
+
+	it.each([
+		[
+			"standard input is a terminal",
+			{ stdinTTY: true },
+			"--body-file - reads the body from standard input, which is a terminal here.",
+			"Pipe or redirect the body",
+		],
+		[
+			"the input is not UTF-8",
+			{ stdin: new Uint8Array([0x61, 0xff, 0x62]) },
+			"The body in standard input is not valid UTF-8 text.",
+			undefined,
+		],
+		[
+			"the input is too large",
+			{ stdin: new Uint8Array(1024 * 1024 + 1) },
+			"The body in standard input is larger than 1048576 bytes",
+			undefined,
+		],
+	])(
+		"refuses --body-file - when %s, exit 2, without calling the API",
+		async (_what, options, message, hint) => {
+			let called = false;
+			const api = fakeApi({ ok: true, value: null, warnings: [] });
+			api.editIssue = async () => {
+				called = true;
+				return { ok: false, error: { code: "internal", message: "no" } };
+			};
+			const result = await run(
+				["issue", "edit", "ATL-42", "--body-file", "-", "--json"],
+				api,
+				options,
+			);
+			expect(result.code).toBe(2);
+			const envelope = JSON.parse(result.stdout) as {
+				error: { code: string; message: string; hint: string | null };
+			};
+			expect(envelope.error.code).toBe("invalid_input");
+			expect(envelope.error.message).toContain(message);
+			if (hint !== undefined) expect(envelope.error.hint).toContain(hint);
+			expect(called).toBe(false);
+		},
+	);
+
+	it("prints labels, the estimate and the body's line counts", async () => {
+		const api = fakeApi({
+			ok: true,
+			value: {
+				project: list.project,
+				issue: { ...issue, labels: ["security", "ux"] },
+				change: "replaced",
+				changes: [
+					{ field: "labels", previous: ["backend", "security"], value: ["security", "ux"] },
+					{ field: "estimate", previous: null, value: { value: 2.5, unit: "days" } },
+					{ field: "body", previous: "One\nTwo\n", value: "Only" },
+				],
+				previous_status: "in_progress",
+				previous_revision: `sha256:${"a".repeat(64)}`,
+				revision: `sha256:${"b".repeat(64)}`,
+			},
+			warnings: [],
+		});
+		const plain = await run(["issue", "edit", "ATL-42", "--add-label", "ux"], api);
+		expect(plain.stdout).toContain(
+			[
+				"Labels    backend, security -> security, ux",
+				"Estimate  (none) -> 2.5 days",
+				"Body      2 lines -> 1 line",
+			].join("\n"),
+		);
 	});
 
 	it("prints each changed field's old and new value", async () => {

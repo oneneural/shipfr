@@ -1,1 +1,1 @@
-export { type CliIo, type OutputStream, runCli } from "./run.ts";
+export { type CliIo, type InputStream, type OutputStream, runCli } from "./run.ts";
