@@ -2,7 +2,7 @@
 
 ShipFR is a local-first work-management tool for developers and coding agents. The first milestone brings two projects, Markdown issues and linked documentation into one offline workflow across the CLI, MCP and web UI.
 
-Product domain: shipfr.sh. Maintainer: OneNeural. This checkout is early: the `shipfr` command registers projects, lists and shows them and their issues, and changes an issue's title, status, priority, assignee and due date, rewriting only those values in the file. Issues are written by hand for now (file format v1, [ADR 0001](docs/adr/0001-file-format-v1.md)); creating them, and editing labels, estimates and the body from ShipFR, come next.
+Product domain: shipfr.sh. Maintainer: OneNeural. This checkout is early: the `shipfr` command registers projects, lists and shows them and their issues, and changes an issue's title, status, priority, assignee, labels, estimate, due date and body, rewriting only those values in the file. Issues are written by hand for now (file format v1, [ADR 0001](docs/adr/0001-file-format-v1.md)); creating them from ShipFR comes next.
 
 **License:** not chosen yet. The repo has no LICENSE file until the founder decides; the decision is tracked in the workspace (doc-2).
 
@@ -50,6 +50,8 @@ shipfr issue show MYP-1               # one issue: fields, body, revision and pr
 shipfr issue edit MYP-1 --status in_progress   # changes only the status value in the file
 shipfr issue edit MYP-1 --title "Sign in with a passkey" --priority high --assignee dana --due 2026-12-15
 shipfr issue edit MYP-1 --clear assignee,due    # writes null in place of each value
+shipfr issue edit MYP-1 --add-label ux --remove-label backend --estimate "2 days"
+shipfr issue edit MYP-1 --body-file notes.md    # or --body-file - < notes.md; the frontmatter stays as it is
 shipfr workspace                      # where ShipFR keeps its registry
 ```
 
