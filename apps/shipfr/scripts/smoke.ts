@@ -1,0 +1,352 @@
+// Installs a shipfr tarball the way a person would and runs the Read journey on it:
+// `pnpm release:smoke [path/to/shipfr-<version>.tgz]` (default: the one `pnpm release:pack` wrote).
+// Needs only Node and npm, so it also checks a tarball downloaded from a release. Everything happens in a new
+// temporary folder: npm prefix, npm cache, HOME and SHIPFR_HOME. The registry is a dead local address and npm runs
+// offline, so the install fails if it needs anything beyond the tarball.
+import { spawnSync } from "node:child_process";
+import {
+	appendFileSync,
+	cpSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+import process from "node:process";
+import { fileURLToPath } from "node:url";
+
+const DEAD_REGISTRY = "http://127.0.0.1:4399/";
+const app = fileURLToPath(new URL("..", import.meta.url));
+const fixture = join(app, "test", "fixtures", "atlas");
+
+interface Run {
+	readonly label: string;
+	readonly code: number | null;
+	readonly stdout: string;
+	readonly stderr: string;
+}
+
+interface Envelope {
+	readonly ok: boolean;
+	readonly command: string;
+	readonly data?: Record<string, unknown>;
+	readonly error?: { readonly code: string; readonly details?: Record<string, unknown> };
+}
+
+let passed = 0;
+let kept = "";
+
+function fail(message: string, run?: Run): never {
+	const detail =
+		run === undefined
+			? ""
+			: `\n  $ ${run.label}\n  exit ${run.code}\n  stdout:\n${indent(run.stdout)}\n  stderr:\n${indent(run.stderr)}`;
+	const where = kept === "" ? "" : `\n  temporary files kept in ${kept}`;
+	process.stderr.write(`smoke: FAILED: ${message}${detail}${where}\n`);
+	process.exit(1);
+}
+
+function indent(text: string): string {
+	return text
+		.split("\n")
+		.map((line) => `    ${line}`)
+		.join("\n");
+}
+
+function check(condition: boolean, message: string, run?: Run): void {
+	if (!condition) fail(message, run);
+	passed += 1;
+	process.stdout.write(`  ok  ${message}\n`);
+}
+
+function findTarball(): string {
+	const given = process.argv[2];
+	if (given !== undefined) return resolve(given);
+	const folder = join(app, "release");
+	const found = existsSync(folder)
+		? readdirSync(folder).filter((f) => /^shipfr-.+\.tgz$/.test(f))
+		: [];
+	if (found.length !== 1)
+		fail(`expected one shipfr-*.tgz in ${folder}; run \`pnpm release:pack\` or pass a path`);
+	return join(folder, found[0] ?? "");
+}
+
+const tarball = findTarball();
+if (!existsSync(tarball)) fail(`no tarball at ${tarball}`);
+const version = /^shipfr-(.+)\.tgz$/.exec(basename(tarball))?.[1];
+if (version === undefined) fail(`${basename(tarball)} is not named shipfr-<version>.tgz`);
+
+const root = realpathSync(mkdtempSync(join(tmpdir(), "shipfr-smoke-")));
+kept = root;
+const home = join(root, "home");
+const prefix = join(root, "prefix");
+const data = join(root, "shipfr-data");
+mkdirSync(home);
+mkdirSync(prefix);
+
+// Only what npm and shipfr need, so nothing comes from the caller's npm config, pnpm's script variables or HOME.
+const path = `${dirname(process.execPath)}:${process.env.PATH ?? ""}`;
+const npmEnv: Record<string, string> = {
+	PATH: path,
+	HOME: home,
+	npm_config_cache: join(root, "npm-cache"),
+	npm_config_prefix: prefix,
+	npm_config_userconfig: join(home, ".npmrc"),
+	npm_config_globalconfig: join(root, "npmrc-global"),
+	npm_config_registry: DEAD_REGISTRY,
+	npm_config_offline: "true",
+	npm_config_audit: "false",
+	npm_config_fund: "false",
+	npm_config_update_notifier: "false",
+	npm_config_fetch_retries: "0",
+	npm_config_fetch_timeout: "2000",
+};
+const shipfrEnv: Record<string, string> = {
+	PATH: path,
+	HOME: home,
+	SHIPFR_HOME: data,
+	NO_COLOR: "1",
+};
+const bin = join(prefix, "bin", "shipfr");
+
+function npm(args: readonly string[]): Run {
+	const result = spawnSync("npm", args, { cwd: root, env: npmEnv, encoding: "utf8" });
+	return {
+		label: `npm ${args.join(" ")}`,
+		code: result.status,
+		stdout: result.stdout,
+		stderr: result.stderr,
+	};
+}
+
+function shipfr(args: readonly string[], cwd: string): Run {
+	const result = spawnSync(bin, args, { cwd, env: shipfrEnv, encoding: "utf8" });
+	return {
+		label: `shipfr ${args.join(" ")}`,
+		code: result.status,
+		stdout: result.stdout,
+		stderr: result.stderr,
+	};
+}
+
+/** Runs a command with `--json` and checks the envelope's shape before returning it. */
+function json(args: readonly string[], cwd: string, command: string, ok: boolean): Envelope {
+	const run = shipfr([...args, "--json"], cwd);
+	let envelope: Envelope;
+	try {
+		envelope = JSON.parse(run.stdout) as Envelope;
+	} catch {
+		fail(`${run.label} printed JSON`, run);
+	}
+	check(
+		envelope.command === command && envelope.ok === ok && run.stderr === "",
+		`${run.label}: ${command} envelope, ok ${ok}, nothing on stderr`,
+		run,
+	);
+	return envelope;
+}
+
+function fileState(file: string): { bytes: string; mtime: number; mode: number } {
+	const stat = statSync(file);
+	return { bytes: readFileSync(file, "latin1"), mtime: stat.mtimeMs, mode: stat.mode & 0o7777 };
+}
+
+process.stdout.write(`Smoke test of ${tarball}\n  in ${root}\n`);
+
+try {
+	// Install: from the tarball alone, offline, into the temporary prefix.
+	const install = npm(["install", "--global", tarball]);
+	check(
+		install.code === 0,
+		"npm install --global <tarball> works offline with no registry",
+		install,
+	);
+	const installed = readdirSync(join(prefix, "lib", "node_modules"));
+	check(
+		installed.length === 1 && installed[0] === "shipfr",
+		`the global prefix holds only shipfr (${installed.join(", ")})`,
+	);
+	const pkg = join(prefix, "lib", "node_modules", "shipfr");
+	check(!existsSync(join(pkg, "node_modules")), "shipfr installed with no dependencies");
+
+	// npm must refuse to publish it, even to a registry that would accept the token.
+	writeFileSync(
+		join(home, ".npmrc"),
+		`${DEAD_REGISTRY.replace(/^http:/, "")}:_authToken=smoke-test-token\n`,
+	);
+	const publish = npm(["publish", tarball, "--tag", "pre"]);
+	check(
+		publish.code !== 0 && publish.stderr.includes("EPRIVATE"),
+		"npm publish refuses the package (EPRIVATE)",
+		publish,
+	);
+	rmSync(join(home, ".npmrc"));
+
+	// --version
+	const versionRun = shipfr(["--version"], home);
+	check(
+		versionRun.code === 0 && versionRun.stdout === `${version}\n`,
+		`shipfr --version prints ${version}`,
+		versionRun,
+	);
+
+	// project add: an existing project, and a new one with --init.
+	const atlas = join(home, "dev", "atlas");
+	cpSync(fixture, atlas, { recursive: true });
+	const add = shipfr(["project", "add"], atlas);
+	check(
+		add.code === 0 && add.stdout.startsWith("Registered ATL  Atlas"),
+		"project add registers Atlas",
+		add,
+	);
+	json(["project", "add"], atlas, "project.add", true);
+
+	const broken = join(home, "dev", "broken");
+	mkdirSync(broken, { recursive: true });
+	const init = shipfr(["project", "add", "--init", "--key", "BRK"], broken);
+	check(
+		init.code === 0 && init.stdout.includes("registered BRK"),
+		"project add --init creates and registers BRK",
+		init,
+	);
+
+	// project list and show
+	const list = shipfr(["project", "list"], home);
+	check(
+		list.code === 0 && list.stdout.includes("ATL") && list.stdout.includes("BRK"),
+		"project list shows both",
+		list,
+	);
+	const listed = json(["project", "list"], home, "project.list", true);
+	check(JSON.stringify(listed.data).includes('"key":"BRK"'), "project list --json includes BRK");
+	const show = shipfr(["project", "show"], atlas);
+	check(
+		show.code === 0 && /Issues\s+5\b/.test(show.stdout),
+		"project show counts Atlas's 5 issues",
+		show,
+	);
+	json(["project", "show"], atlas, "project.show", true);
+
+	// issue list and show
+	const issues = shipfr(["issue", "list"], atlas);
+	check(
+		issues.code === 0 && issues.stdout.includes("5 issues"),
+		"issue list lists 5 issues",
+		issues,
+	);
+	json(["issue", "list"], atlas, "issue.list", true);
+	const issue = shipfr(["issue", "show", "ATL-42"], atlas);
+	check(
+		issue.code === 0 && issue.stdout.startsWith("ATL-42  Add email sign-in"),
+		"issue show ATL-42",
+		issue,
+	);
+	json(["issue", "show", "ATL-42"], atlas, "issue.show", true);
+
+	// issue edit --status: only the status value changes, and the mode stays.
+	const file42 = join(atlas, ".shipfr", "issues", "ATL-42-add-email-sign-in.md");
+	const before = fileState(file42);
+	const edit = shipfr(["issue", "edit", "ATL-42", "--status", "in_progress"], atlas);
+	check(
+		edit.code === 0 && edit.stdout.includes("To Do -> In Progress"),
+		"issue edit sets In Progress",
+		edit,
+	);
+	const after = fileState(file42);
+	check(
+		after.bytes === before.bytes.replace("status: todo", "status: in_progress") &&
+			after.mode === before.mode,
+		"only the status value changed; the mode is kept",
+	);
+	const edited = json(["issue", "edit", "ATL-42", "--status", "review"], atlas, "issue.edit", true);
+	check(edited.data?.change === "replaced", "issue edit --json reports the change");
+
+	// A stale --expected-revision: exit 4, the file untouched.
+	const file43 = join(atlas, ".shipfr", "issues", "ATL-43-show-trip-dates-in-the-header.md");
+	const shown = json(["issue", "show", "ATL-43"], atlas, "issue.show", true);
+	const revision = (shown.data?.issue as { revision?: unknown } | undefined)?.revision;
+	check(
+		typeof revision === "string" && revision.startsWith("sha256:"),
+		"issue show --json gives the revision",
+	);
+	appendFileSync(file43, "\nEdited in another editor.\n");
+	const changed = fileState(file43);
+	const stale = shipfr(
+		["issue", "edit", "ATL-43", "--status", "done", "--expected-revision", String(revision)],
+		atlas,
+	);
+	check(
+		stale.code === 4 && stale.stderr.includes("sha256:"),
+		"a stale --expected-revision exits 4",
+		stale,
+	);
+	const staleJson = shipfr(
+		[
+			"issue",
+			"edit",
+			"ATL-43",
+			"--status",
+			"done",
+			"--expected-revision",
+			String(revision),
+			"--json",
+		],
+		atlas,
+	);
+	const staleEnvelope = JSON.parse(staleJson.stdout) as Envelope;
+	check(
+		staleJson.code === 4 && staleEnvelope.error?.code === "conflict.stale_revision",
+		"--json reports conflict.stale_revision, exit 4",
+		staleJson,
+	);
+	const unchanged = fileState(file43);
+	check(
+		unchanged.bytes === changed.bytes && unchanged.mtime === changed.mtime,
+		"the stale edit left the file untouched",
+	);
+
+	// A malformed file: shown with its diagnostic, never written.
+	const file1 = join(broken, ".shipfr", "issues", "BRK-1-broken.md");
+	mkdirSync(dirname(file1), { recursive: true });
+	writeFileSync(
+		file1,
+		'---\nschema_version: 1\nuid: "019b3fa1-2ce8-7000-8000-00000000b001"\nid: BRK-1\ntitle: "Unclosed\nstatus: todo\n---\n',
+	);
+	const malformed = fileState(file1);
+	const showBroken = shipfr(["issue", "show", "BRK-1"], broken);
+	check(
+		showBroken.code === 0 && showBroken.stdout.includes("(malformed.yaml)"),
+		"issue show reports the malformed file's diagnostic",
+		showBroken,
+	);
+	const shownBroken = json(["issue", "show", "BRK-1"], broken, "issue.show", true);
+	check(
+		JSON.stringify(shownBroken.data).includes('"malformed.yaml"'),
+		"issue show --json includes malformed.yaml",
+	);
+	const editBroken = shipfr(["issue", "edit", "BRK-1", "--status", "done"], broken);
+	check(editBroken.code === 5, "issue edit refuses the malformed file, exit 5", editBroken);
+	const editBrokenJson = shipfr(["issue", "edit", "BRK-1", "--status", "done", "--json"], broken);
+	const brokenEnvelope = JSON.parse(editBrokenJson.stdout) as Envelope;
+	check(
+		editBrokenJson.code === 5 && brokenEnvelope.error?.code === "validation.failed",
+		"--json reports validation.failed, exit 5",
+		editBrokenJson,
+	);
+	const untouched = fileState(file1);
+	check(
+		untouched.bytes === malformed.bytes && untouched.mtime === malformed.mtime,
+		"the malformed file is untouched",
+	);
+} finally {
+	rmSync(root, { recursive: true, force: true });
+}
+
+process.stdout.write(`Smoke test passed: ${passed} checks on shipfr ${version}\n`);

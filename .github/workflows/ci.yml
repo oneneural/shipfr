@@ -1,4 +1,4 @@
-# The same checks as `pnpm check`, each as its own step. Ubuntu only while the repo is private
+# The same checks as `pnpm check`, each as its own step, then the installable tarball is packed and smoke-tested. Ubuntu only while the repo is private
 # (macOS minutes bill at about 10x); macOS is checked locally.
 # Third-party actions are pinned to commit SHAs (the version is in the comment).
 name: CI
@@ -36,3 +36,7 @@ jobs:
         run: pnpm lint
       - name: Test
         run: pnpm test
+      - name: Pack the tarball
+        run: node apps/shipfr/scripts/pack.ts
+      - name: Smoke-test the installed tarball
+        run: pnpm release:smoke

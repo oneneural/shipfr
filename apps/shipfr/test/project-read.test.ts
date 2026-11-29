@@ -2,7 +2,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ProjectDetail, ProjectList, WorkspaceInfo } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
-import { failed, machine, success } from "./harness.ts";
+import { failed, machine, success, VERSION } from "./harness.ts";
 
 const ATLAS_UID = "019b3fa1-2ce8-7000-8000-000000000001";
 
@@ -305,7 +305,11 @@ describe("usage errors", () => {
 		expect(help.code).toBe(0);
 		expect(help.stdout).toContain("shipfr project add --init --key ATL");
 		expect(help.stdout).toContain("--json | jq -r .data.path");
-		expect(await m.run(["--version"])).toStrictEqual({ code: 0, stdout: "0.0.0\n", stderr: "" });
+		expect(await m.run(["--version"])).toStrictEqual({
+			code: 0,
+			stdout: `${VERSION}\n`,
+			stderr: "",
+		});
 	});
 
 	it("suggests the command a typo meant, in one sentence", async () => {
