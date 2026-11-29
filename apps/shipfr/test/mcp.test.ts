@@ -1,0 +1,637 @@
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import type {
+	Envelope,
+	IssueCreate,
+	IssueEdit,
+	IssueList,
+	IssueShow,
+	ProjectDetail,
+	ProjectList,
+	SuccessEnvelope,
+} from "@shipfr/contracts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { machine, snapshot, VERSION } from "./harness.ts";
+import {
+	alive,
+	bin,
+	freePort,
+	type Machine,
+	serviceFiles,
+	shipfr,
+	startService,
+	track,
+	until,
+} from "./service-harness.ts";
+
+// SHIP-10.3: `shipfr mcp start` from the built binary, driven by the SDK's own client over stdio, as an agent's MCP
+// client runs it. Every service an MCP server starts is stopped after the test (service-harness's afterEach).
+
+type M = ReturnType<typeof machine>;
+
+// Each test spawns the binary several times and starts a service: room for a loaded machine or CI.
+vi.setConfig({ testTimeout: 30_000 });
+
+interface Agent {
+	readonly client: Client;
+	readonly transport: StdioClientTransport;
+	stderr: string;
+}
+
+const agents: Agent[] = [];
+const children: ChildProcess[] = [];
+/** Every machine an MCP server ran on: the service it may have started is stopped even if the test failed first. */
+const machines = new Set<M>();
+
+afterEach(async () => {
+	for (const agent of agents.splice(0)) await agent.client.close().catch(() => undefined);
+	// Only processes this file spawned, and only if they are still running.
+	for (const child of children.splice(0)) {
+		if (child.exitCode === null && child.pid !== undefined && alive(child.pid))
+			child.kill("SIGKILL");
+	}
+	for (const m of machines) {
+		const files = serviceFiles(m);
+		// A start still under way has its lock and soon its record.
+		if (existsSync(files.lock))
+			await until(() => files.read() !== null, 5_000).catch(() => undefined);
+		const record = files.read();
+		if (record === null || !alive(record.pid)) continue;
+		shipfr(["service", "stop"], m.home, m);
+		// Only the pid this machine's record names, and only if asking it to stop didn't work.
+		if (alive(record.pid)) process.kill(record.pid, "SIGKILL");
+	}
+	machines.clear();
+});
+
+/** The port each machine's service listens on, so it stays in ShipFR's test range. */
+const ports = new Map<string, number>();
+
+async function env(m: M, extra: Record<string, string> = {}): Promise<Record<string, string>> {
+	machines.add(m);
+	let port = ports.get(m.data);
+	if (port === undefined) {
+		port = await freePort();
+		ports.set(m.data, port);
+	}
+	return {
+		PATH: process.env.PATH ?? "",
+		HOME: m.home,
+		SHIPFR_HOME: m.data,
+		NO_COLOR: "1",
+		SHIPFR_SERVICE_PORT: String(port),
+		...extra,
+	};
+}
+
+/** Starts `shipfr mcp start` in `cwd` and connects the SDK's client to it. */
+async function connect(m: M, cwd: string, extra: Record<string, string> = {}): Promise<Agent> {
+	const transport = new StdioClientTransport({
+		command: process.execPath,
+		args: [bin, "mcp", "start"],
+		cwd,
+		env: await env(m, extra),
+		stderr: "pipe",
+	});
+	const client = new Client({ name: "shipfr-test", version: "0" });
+	const agent: Agent = { client, transport, stderr: "" };
+	transport.stderr?.on("data", (chunk: Buffer) => {
+		agent.stderr += chunk.toString("utf8");
+	});
+	await client.connect(transport);
+	agents.push(agent);
+	return agent;
+}
+
+/** Calls a tool and returns its envelope; the text block always holds the same JSON. */
+async function call<T = unknown>(
+	agent: Agent,
+	name: string,
+	args: Record<string, unknown> = {},
+): Promise<Envelope<T>> {
+	const result = await agent.client.callTool({ name, arguments: args });
+	const text = (result.content as { type: string; text: string }[])[0]?.text ?? "";
+	expect(JSON.parse(text)).toStrictEqual(result.structuredContent);
+	const envelope = result.structuredContent as unknown as Envelope<T>;
+	expect(result.isError === true).toBe(!envelope.ok);
+	return envelope;
+}
+
+function data<T>(envelope: Envelope<T>): T {
+	if (!envelope.ok) throw new Error(JSON.stringify(envelope.error));
+	return envelope.data;
+}
+
+/**
+ * The pid of the machine's running service, once its record is written (`mcp start` starts it in the background),
+ * tracked so it is stopped after the test.
+ */
+async function servicePid(m: Machine): Promise<number> {
+	await until(() => serviceFiles(m).read() !== null);
+	const record = serviceFiles(m).read();
+	if (record === null) throw new Error("no service record");
+	track(record.pid, m);
+	return record.pid;
+}
+
+function cli<T>(args: readonly string[], cwd: string, m: Machine): SuccessEnvelope<T> {
+	const run = shipfr([...args, "--json"], cwd, m);
+	const envelope = JSON.parse(run.stdout) as Envelope<T>;
+	if (!envelope.ok) throw new Error(run.stdout);
+	return envelope;
+}
+
+/**
+ * A registered project whose service the test started itself, through the harness's retry on a taken port; the
+ * MCP servers then find it running. Tests of the on-demand start use `registered` and a port of their own.
+ */
+async function running(fixture = "atlas"): Promise<{ m: M; project: string }> {
+	const made = registered(fixture);
+	ports.set(made.m.data, (await startService(made.m)).port);
+	return made;
+}
+
+function registered(fixture = "atlas"): { m: M; project: string } {
+	const m = machine();
+	const project = m.project(fixture);
+	expect(shipfr(["project", "add"], project, m).code).toBe(0);
+	return { m, project };
+}
+
+describe("shipfr mcp start (AC1)", () => {
+	it("initializes, lists the six tools and answers a call, starting the service", async () => {
+		const { m, project } = registered();
+		const agent = await connect(m, project);
+		expect(agent.client.getServerVersion()).toMatchObject({ name: "shipfr", version: VERSION });
+		const { tools } = await agent.client.listTools();
+		expect(tools.map((t) => t.name).sort()).toStrictEqual([
+			"issue_create",
+			"issue_edit",
+			"issue_list",
+			"issue_show",
+			"project_list",
+			"project_show",
+		]);
+		const listed = data(await call<IssueList>(agent, "issue_list"));
+		expect(listed.issues.map((i) => i.id)).toStrictEqual([
+			"ATL-9",
+			"ATL-31",
+			"ATL-41",
+			"ATL-42",
+			"ATL-43",
+		]);
+		const pid = await servicePid(m);
+		const status = cli<{ running: boolean; pid: number; version: string }>(
+			["service", "status"],
+			m.home,
+			m,
+		).data;
+		expect(status).toMatchObject({ running: true, pid, version: VERSION });
+		expect(agent.stderr).toContain(`started the ShipFR service at http://127.0.0.1:`);
+	});
+
+	it("writes only JSON-RPC messages to stdout, logs to stderr, and exits 0 when stdin closes, leaving the service running", async () => {
+		const { m, project } = registered();
+		const child = spawn(process.execPath, [bin, "mcp", "start"], {
+			cwd: project,
+			env: await env(m),
+			stdio: ["pipe", "pipe", "pipe"],
+		});
+		children.push(child);
+		let stdout = "";
+		let stderr = "";
+		child.stdout.on("data", (chunk: Buffer) => {
+			stdout += chunk.toString("utf8");
+		});
+		child.stderr.on("data", (chunk: Buffer) => {
+			stderr += chunk.toString("utf8");
+		});
+		const exited = new Promise<number | null>((resolve) => child.once("exit", resolve));
+		const send = (message: object): void => {
+			child.stdin.write(`${JSON.stringify(message)}\n`);
+		};
+		const answered = (id: number): Promise<void> =>
+			until(() => stdout.split("\n").some((line) => line.includes(`"id":${id}`)));
+		send({
+			jsonrpc: "2.0",
+			id: 1,
+			method: "initialize",
+			params: {
+				protocolVersion: "2025-11-25",
+				capabilities: {},
+				clientInfo: { name: "raw", version: "0" },
+			},
+		});
+		await answered(1);
+		send({ jsonrpc: "2.0", method: "notifications/initialized" });
+		send({ jsonrpc: "2.0", id: 2, method: "tools/list" });
+		send({
+			jsonrpc: "2.0",
+			id: 3,
+			method: "tools/call",
+			params: { name: "issue_list", arguments: {} },
+		});
+		await answered(3);
+		const lines = stdout.split("\n").filter((line) => line !== "");
+		expect(lines.length).toBe(3);
+		for (const line of lines) expect(JSON.parse(line)).toMatchObject({ jsonrpc: "2.0" });
+		const init = JSON.parse(lines[0] ?? "") as { result: { protocolVersion: string } };
+		expect(init.result.protocolVersion).toBe("2025-11-25");
+		const listed = JSON.parse(lines[2] ?? "") as {
+			result: { structuredContent: { ok: boolean; command: string } };
+		};
+		expect(listed.result.structuredContent).toMatchObject({ ok: true, command: "issue.list" });
+		const pid = await servicePid(m);
+
+		const closing = Date.now();
+		child.stdin.end();
+		expect(await exited).toBe(0);
+		expect(Date.now() - closing).toBeLessThan(2_000);
+		expect(stdout.split("\n").filter((line) => line !== "")).toHaveLength(3);
+		expect(stderr).toContain("started the ShipFR service");
+		// The service is the only process left, and it is no longer the MCP server's child.
+		expect(alive(pid)).toBe(true);
+		expect(
+			execFileSync("ps", ["-o", "ppid=", "-p", String(pid)], { encoding: "utf8" }).trim(),
+		).toBe("1");
+		expect(cli<{ running: boolean }>(["service", "status"], m.home, m).data.running).toBe(true);
+	});
+
+	it("exits 0 promptly when its client closes the connection", async () => {
+		const { m, project } = await running();
+		const agent = await connect(m, project);
+		data(await call(agent, "project_show"));
+		const pid = agent.transport.pid;
+		if (pid === null) throw new Error("no pid");
+		await servicePid(m);
+		const closing = Date.now();
+		await agent.client.close();
+		await until(() => !alive(pid), 2_000);
+		expect(Date.now() - closing).toBeLessThan(2_000);
+		expect(cli<{ running: boolean }>(["service", "status"], m.home, m).data.running).toBe(true);
+	});
+
+	it("speaks only MCP on stdout for its usage errors too", () => {
+		const { m, project } = registered();
+		const run = shipfr(["mcp", "start", "--json"], project, m);
+		expect(run).toMatchObject({ code: 2, stdout: "" });
+		expect(run.stderr).toContain("takes no --json");
+	});
+});
+
+describe("the same data as the CLI (AC2)", () => {
+	it("answers every read tool with the data of the matching --json command, pages joined", async () => {
+		const { m, project } = await running();
+		const agent = await connect(m, project);
+		await servicePid(m);
+
+		const projects: unknown[] = [];
+		let cursor: string | undefined;
+		do {
+			const page = data(
+				await call<ProjectList & { next_cursor: string | null; total: number }>(
+					agent,
+					"project_list",
+					{ limit: 1, ...(cursor === undefined ? {} : { cursor }) },
+				),
+			);
+			projects.push(...page.projects);
+			cursor = page.next_cursor ?? undefined;
+		} while (cursor !== undefined);
+		expect(projects).toStrictEqual(cli<ProjectList>(["project", "list"], project, m).data.projects);
+
+		expect(data(await call<ProjectDetail>(agent, "project_show"))).toStrictEqual(
+			cli<ProjectDetail>(["project", "show"], project, m).data,
+		);
+
+		const rows: unknown[] = [];
+		cursor = undefined;
+		let page: IssueList & { next_cursor: string | null };
+		do {
+			page = data(
+				await call<IssueList & { next_cursor: string | null }>(agent, "issue_list", {
+					limit: 2,
+					...(cursor === undefined ? {} : { cursor }),
+				}),
+			);
+			rows.push(...page.issues);
+			cursor = page.next_cursor ?? undefined;
+		} while (cursor !== undefined);
+		const listed = cli<IssueList>(["issue", "list"], project, m).data;
+		expect(rows).toStrictEqual(listed.issues);
+		expect(page.total).toBe(listed.total);
+		for (const row of listed.issues) expect(row.revision).toMatch(/^sha256:[0-9a-f]{64}$/);
+
+		const filtered = data(
+			await call<IssueList>(agent, "issue_list", { status: ["In Progress", "review"] }),
+		);
+		const { next_cursor: _n, ...withoutCursor } = filtered as IssueList & { next_cursor: null };
+		expect(withoutCursor).toStrictEqual(
+			cli<IssueList>(["issue", "list", "--status", "in_progress,review"], project, m).data,
+		);
+
+		expect(data(await call<IssueShow>(agent, "issue_show", { ref: "atl-42" }))).toStrictEqual(
+			cli<IssueShow>(["issue", "show", "ATL-42"], project, m).data,
+		);
+	});
+
+	it("creates an issue with every field, which the CLI then shows as given", async () => {
+		const { m, project } = await running();
+		const agent = await connect(m, project);
+		await servicePid(m);
+		const created = data(
+			await call<IssueCreate>(agent, "issue_create", {
+				title: "Plan the offsite",
+				status: "review",
+				priority: "high",
+				assignee: "dana",
+				labels: ["ops", "no"],
+				estimate: { value: 2, unit: "day" },
+				due: "2026-12-15",
+				body: "## Goal\n\nShip it.\n",
+			}),
+		);
+		expect(created.issue).toMatchObject({
+			id: "ATL-44",
+			title: "Plan the offsite",
+			status: "review",
+			priority: "high",
+			assignee: "dana",
+			labels: ["ops", "no"],
+			estimate: { value: 2, unit: "days" },
+			due: "2026-12-15",
+			body: "## Goal\n\nShip it.\n",
+			valid: true,
+		});
+		expect(created.issue.revision).toMatch(/^sha256:/);
+		expect(cli<IssueShow>(["issue", "show", "ATL-44"], project, m).data.issue).toStrictEqual(
+			created.issue,
+		);
+	});
+});
+
+describe("reads and writes the CLI's issues (AC3)", () => {
+	it("reads and edits an issue the CLI created, and the CLI sees the change, byte for byte as its own edit", async () => {
+		const { m, project } = await running();
+		const createdByCli = cli<IssueCreate>(
+			["issue", "create", "--title", "Add a packing list", "--labels", "trip"],
+			project,
+			m,
+		).data.issue;
+		// A copy of the project as it is now, edited by the CLI alone, to compare bytes with.
+		const twin = machine();
+		const copy = join(twin.home, "dev", "atlas");
+		cpSync(project, copy, { recursive: true });
+		expect(shipfr(["project", "add"], copy, twin).code).toBe(0);
+
+		const agent = await connect(m, project);
+		await servicePid(m);
+		const shown = data(await call<IssueShow>(agent, "issue_show", { ref: createdByCli.id }));
+		expect(shown.issue).toStrictEqual(createdByCli);
+		const edited = data(
+			await call<IssueEdit>(agent, "issue_edit", {
+				ref: "ATL-44",
+				expected_revision: shown.issue.revision,
+				status: "in_progress",
+				assignee: "lee",
+				add_labels: ["ux"],
+				estimate: { value: 3, unit: "points" },
+			}),
+		);
+		expect(edited).toMatchObject({ change: "replaced", previous_revision: shown.issue.revision });
+		expect(edited.issue.revision).toBe(edited.revision);
+
+		const seen = cli<IssueShow>(["issue", "show", "ATL-44"], project, m).data.issue;
+		expect(seen).toMatchObject({
+			status: "in_progress",
+			assignee: "lee",
+			labels: ["trip", "ux"],
+			estimate: { value: 3, unit: "points" },
+			revision: edited.revision,
+		});
+		const twinRun = shipfr(
+			[
+				"issue",
+				"edit",
+				"ATL-44",
+				"--status",
+				"in_progress",
+				"--assignee",
+				"lee",
+				"--add-label",
+				"ux",
+				"--estimate",
+				"3 points",
+			],
+			copy,
+			twin,
+		);
+		expect(twinRun.code).toBe(0);
+		expect(readFileSync(join(project, createdByCli.file))).toStrictEqual(
+			readFileSync(join(copy, createdByCli.file)),
+		);
+	});
+
+	it("refuses a stale expected revision with conflict.stale_revision and the current revision", async () => {
+		const { m, project } = await running();
+		const agent = await connect(m, project);
+		await servicePid(m);
+		const old = data(await call<IssueShow>(agent, "issue_show", { ref: "ATL-42" })).issue.revision;
+		expect(shipfr(["issue", "edit", "ATL-42", "--priority", "low"], project, m).code).toBe(0);
+		const current = cli<IssueShow>(["issue", "show", "ATL-42"], project, m).data.issue.revision;
+		const before = snapshot(project);
+		const stale = await call(agent, "issue_edit", {
+			ref: "ATL-42",
+			expected_revision: old,
+			status: "done",
+		});
+		expect(stale.ok).toBe(false);
+		if (stale.ok) return;
+		expect(stale.error).toMatchObject({
+			code: "conflict.stale_revision",
+			category: "conflict",
+			retryable: false,
+			details: { current_revision: current },
+		});
+		expect(snapshot(project)).toStrictEqual(before);
+	});
+
+	it.each([
+		[{ priority: "p1" }, "invalid_input"],
+		[{ due: "2026-02-30" }, "invalid_input"],
+		[{ title: "two\nlines" }, "invalid_input"],
+		[{ labels: ["a"], add_labels: ["b"] }, "invalid_input"],
+		[{ status: 3 }, "invalid_input"],
+		[{}, "invalid_input"],
+	])("refuses %j as %s, writing nothing", async (fields, code) => {
+		const { m, project } = await running();
+		const agent = await connect(m, project);
+		await servicePid(m);
+		const revision = data(await call<IssueShow>(agent, "issue_show", { ref: "ATL-42" })).issue
+			.revision;
+		const before = snapshot(project);
+		const refused = await call(agent, "issue_edit", {
+			ref: "ATL-42",
+			expected_revision: revision,
+			...fields,
+		});
+		expect(refused.ok ? null : refused.error.code).toBe(code);
+		expect(snapshot(project)).toStrictEqual(before);
+	});
+
+	it.each([
+		["messy", "MSY-2", "validation.failed"],
+		["messy", "MSY-11", "schema.unsupported"],
+		["messy", "MSY-4", "identity.ambiguous_id"],
+		["edits", "EDT-15", "edit.refused"],
+	])("refuses a %s file %s with %s, writing nothing", async (fixture, ref, code) => {
+		const { m, project } = await running(fixture);
+		const agent = await connect(m, project);
+		await servicePid(m);
+		// The file's own revision where it has one, so the refusal is about the file and not a stale revision.
+		const shown = await call<IssueShow>(agent, "issue_show", { ref });
+		const revision = (shown.ok ? shown.data.issue.revision : null) ?? `sha256:${"0".repeat(64)}`;
+		const before = snapshot(project);
+		const refused = await call(agent, "issue_edit", {
+			ref,
+			expected_revision: revision,
+			status: "done",
+		});
+		expect(refused.ok ? null : refused.error.code).toBe(code);
+		expect(snapshot(project)).toStrictEqual(before);
+	});
+
+	it("names another project by key, and answers scope errors with their codes", async () => {
+		const { m, project } = await running();
+		const elsewhere = m.folder("elsewhere");
+		const agent = await connect(m, elsewhere);
+		await servicePid(m);
+		const none = await call(agent, "issue_list");
+		expect(none.ok ? null : none.error.code).toBe("scope.no_project");
+		const listed = data(await call<IssueList>(agent, "issue_list", { project: "ATL" }));
+		expect(listed.project.path).toBe(project);
+		const missing = await call(agent, "issue_show", { project: "NOPE", ref: "ATL-1" });
+		expect(missing.ok ? null : missing.error.code).toBe("not_found.project");
+	});
+});
+
+describe("one service for every agent (AC4)", () => {
+	it("uses a service that already runs", async () => {
+		const { m, project } = await running();
+		const pid = await servicePid(m);
+		const before = cli<{ requests: number }>(["service", "status"], m.home, m).data.requests;
+		const agent = await connect(m, project);
+		data(await call(agent, "project_show"));
+		expect(await servicePid(m)).toBe(pid);
+		expect(
+			cli<{ requests: number }>(["service", "status"], m.home, m).data.requests,
+		).toBeGreaterThan(before + 1);
+		expect(agent.stderr).not.toContain("started the ShipFR service");
+	});
+
+	it("shares one service between two agents, whose racing edits give one success and one conflict", async () => {
+		const { m, project } = registered();
+		const [a, b] = await Promise.all([connect(m, project), connect(m, project)]);
+		if (a === undefined || b === undefined) throw new Error("no agents");
+		await Promise.all([call(a, "project_show"), call(b, "project_show")]);
+		const pid = await servicePid(m);
+		const pids = execFileSync("pgrep", ["-f", `${bin} service start --foreground`], {
+			encoding: "utf8",
+		})
+			.trim()
+			.split("\n")
+			.map(Number)
+			.filter((p) => serviceFiles(m).read()?.pid === p);
+		expect(pids).toStrictEqual([pid]);
+
+		for (let round = 0; round < 10; round += 1) {
+			const revision = data(await call<IssueShow>(a, "issue_show", { ref: "ATL-42" })).issue
+				.revision;
+			const [ra, rb] = await Promise.all([
+				call<IssueEdit>(a, "issue_edit", {
+					ref: "ATL-42",
+					expected_revision: revision,
+					title: `A ${round}`,
+				}),
+				call<IssueEdit>(b, "issue_edit", {
+					ref: "ATL-42",
+					expected_revision: revision,
+					title: `B ${round}`,
+				}),
+			]);
+			const outcomes = [ra, rb].map((r) => (r.ok ? "ok" : r.error.code)).sort();
+			expect(outcomes).toStrictEqual(["conflict.stale_revision", "ok"]);
+			const winner = (ra.ok ? ra : rb) as SuccessEnvelope<IssueEdit>;
+			const now = cli<IssueShow>(["issue", "show", "ATL-42"], project, m).data.issue;
+			expect(now.title).toBe(winner.data.issue.title);
+			expect(now.revision).toBe(winner.data.revision);
+		}
+		expect(await servicePid(m)).toBe(pid);
+	});
+
+	it("starts a new service when the one it used was killed", async () => {
+		const { m, project } = registered();
+		const agent = await connect(m, project);
+		data(await call(agent, "project_show"));
+		const first = await servicePid(m);
+		process.kill(first, "SIGKILL");
+		await until(() => !alive(first));
+		data(await call(agent, "issue_list"));
+		const second = await servicePid(m);
+		expect(second).not.toBe(first);
+	});
+
+	it("starts the service again after it stopped for being idle", async () => {
+		const { m, project } = registered();
+		const agent = await connect(m, project, { SHIPFR_SERVICE_IDLE_MS: "1000" });
+		data(await call(agent, "project_show"));
+		const first = await servicePid(m);
+		await until(() => !alive(first) && serviceFiles(m).read() === null, 10_000);
+		data(await call(agent, "project_show"));
+		expect(await servicePid(m)).not.toBe(first);
+	});
+
+	it("refuses to use a service of another version, writing nothing", async () => {
+		const { m, project } = await running();
+		const agent = await connect(m, project);
+		data(await call(agent, "project_show"));
+		await servicePid(m);
+		const files = serviceFiles(m);
+		const original = readFileSync(files.record, "utf8");
+		writeFileSync(files.record, original.replace(`"version":"${VERSION}"`, '"version":"0.0.1"'));
+		expect(readFileSync(files.record, "utf8")).toContain('"version":"0.0.1"');
+		const before = snapshot(project);
+		const refused = await call(agent, "issue_edit", {
+			ref: "ATL-42",
+			expected_revision: `sha256:${"0".repeat(64)}`,
+			status: "done",
+		});
+		expect(refused.ok ? null : refused.error).toMatchObject({
+			code: "service.version_mismatch",
+			category: "store_unavailable",
+			retryable: false,
+		});
+		expect(snapshot(project)).toStrictEqual(before);
+		writeFileSync(files.record, original);
+	});
+});
+
+describe("reads never write", () => {
+	it("leaves projects and the registry as they were, whatever the read tools are asked", async () => {
+		const { m, project } = await running();
+		const agent = await connect(m, project);
+		data(await call(agent, "project_show"));
+		await servicePid(m);
+		const before = { project: snapshot(project), registry: readFileSync(m.registryPath) };
+		await call(agent, "project_list");
+		await call(agent, "project_show", { project: "NOPE" });
+		await call(agent, "issue_list", { status: ["todo"] });
+		await call(agent, "issue_show", { ref: "ATL-42" });
+		await call(agent, "issue_show", { ref: "ATL-999" });
+		expect(snapshot(project)).toStrictEqual(before.project);
+		expect(readFileSync(m.registryPath)).toStrictEqual(before.registry);
+	});
+});

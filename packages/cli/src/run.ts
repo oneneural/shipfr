@@ -6,6 +6,7 @@ import {
 	ERROR_CATEGORY,
 	type FailureEnvelope,
 	isRetryable,
+	type McpControl,
 	type Outcome,
 	type ServiceControl,
 	type ShipfrApi,
@@ -46,6 +47,8 @@ export interface CliIo {
 	readonly api: ShipfrApi;
 	/** Starts, inspects and stops the local service. */
 	readonly service: ServiceControl;
+	/** Serves MCP on standard input and output (`shipfr mcp start`). */
+	readonly mcp: McpControl;
 	readonly version: string;
 }
 
@@ -69,6 +72,7 @@ Start here:
   shipfr service start                  run the local service; commands then go through it
   shipfr service status                 whether it runs, where, and since when
   shipfr service stop
+  shipfr mcp start                      serve MCP on stdio for a coding agent (in its MCP config)
 
 In scripts, every command takes --json and prints one envelope on stdout:
   shipfr project show --project ATL --json | jq -r .data.path
@@ -80,7 +84,9 @@ Exit codes: 0 ok, 1 internal, 2 usage, 3 not found, 4 ambiguous or conflict,
 
 /** Runs one `shipfr` command and returns its exit code. */
 export async function runCli(io: CliIo): Promise<number> {
-	const json = wantsJson(io.argv);
+	// `mcp start` owns stdout for the protocol, so even its usage errors go to stderr as text.
+	const mcp = isMcp(io.argv);
+	const json = wantsJson(io.argv) && !mcp;
 	const colour = !json && io.stdout.isTTY === true && (io.env.NO_COLOR ?? "") === "";
 	const width = !json && io.stdout.isTTY === true ? io.stdout.columns : undefined;
 	const ctx: human.HumanContext = {
@@ -469,6 +475,27 @@ export async function runCli(io: CliIo): Promise<number> {
 			report("service.stop", await io.service.stop(), (value) => human.serviceStop(value, ctx));
 		});
 
+	program
+		.command("mcp")
+		.description("serve ShipFR to coding agents over the Model Context Protocol")
+		.command("start")
+		.description(
+			"serve MCP on standard input and output, through the local service (started when none runs)",
+		)
+		.action(async (_options: unknown, command: Command) => {
+			if (wantsJson(io.argv)) {
+				return usage("mcp start speaks MCP on stdout and takes no --json.");
+			}
+			if (command.optsWithGlobals<{ project?: string }>().project !== undefined) {
+				return usage(
+					"mcp start takes no --project: it serves the folder it runs in, and each tool takes a project.",
+				);
+			}
+			const outcome = await io.mcp.serve();
+			if (!outcome.ok) return fail(ran, outcome.error);
+			exitCode = EXIT_OK;
+		});
+
 	try {
 		await program.parseAsync([...io.argv], { from: "user" });
 	} catch (error) {
@@ -673,6 +700,14 @@ function parsePort(text: string): number | undefined {
 
 function scopeOf(cwd: string, project: string | undefined): { cwd: string; project?: string } {
 	return project === undefined ? { cwd } : { cwd, project };
+}
+
+/** `shipfr mcp ...`: the first word that isn't an option is `mcp`. */
+function isMcp(argv: readonly string[]): boolean {
+	const end = argv.indexOf("--");
+	const args = end === -1 ? argv : argv.slice(0, end);
+	const words = args.filter((arg, i) => !arg.startsWith("-") && args[i - 1] !== "--project");
+	return words[0] === "mcp";
 }
 
 /** `--json` anywhere before a `--` separator. */

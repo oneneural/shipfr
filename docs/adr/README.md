@@ -15,3 +15,4 @@ Lasting product and architecture choices for ShipFR, one record each (decision-6
 | [0001: File format v1 for projects and issues](0001-file-format-v1.md) | accepted |
 | [0002: Ship shipfr as one bundled file](0002-ship-shipfr-as-one-bundled-file.md) | proposed |
 | [0003: One local service per user](0003-one-local-service-per-user.md) | proposed |
+| [0004: MCP through the local service](0004-mcp-through-the-local-service.md) | proposed |

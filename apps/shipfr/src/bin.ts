@@ -13,6 +13,7 @@ process.exitCode = await main({
 	stdin: process.stdin,
 	stdout: process.stdout,
 	stderr: process.stderr,
+	stdio: { input: process.stdin, output: process.stdout },
 	execPath: process.execPath,
 	entry: process.argv[1] ?? "",
 	pid: process.pid,

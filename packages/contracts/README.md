@@ -1,16 +1,17 @@
 # @shipfr/contracts
 
-The types and constants every ShipFR package shares, so the CLI, and later the MCP server and the web UI, see the same records, codes and results.
+The types and constants every ShipFR package shares, so the CLI, the MCP server and later the web UI see the same records, codes and results.
 
 ## Interface
 
-- **Records:** `ProjectSummary` (with `issue_count`), `ProjectDetail` (with `state`: `ok`, `read_only`, `invalid` or `missing`), `ProjectList`, `WorkspaceInfo`, `AddProjectResult`, `RelocateProjectResult` (with `PreviousPathState`); `IssueSummary`, `IssueDetail` (with `state`: `ok`, `read_only` or `invalid`, and `valid`), `IssueList`, `IssueShow`, `IssueCreate` (the new issue as `IssueShow` reads it), `IssueEdit` (with its `changes`, each a `FieldChange`: a text field's strings, labels as lists, the estimate as an `Estimate`, the body as text), `Blocker`, `ProjectRef`.
+- **Records:** `ProjectSummary` (with `issue_count`), `ProjectDetail` (with `state`: `ok`, `read_only`, `invalid` or `missing`), `ProjectList`, `WorkspaceInfo`, `AddProjectResult`, `RelocateProjectResult` (with `PreviousPathState`); `IssueSummary` (with the file's `revision`), `IssueDetail` (with `state`: `ok`, `read_only` or `invalid`, and `valid`), `IssueList`, `IssueShow`, `IssueCreate` (the new issue as `IssueShow` reads it), `IssueEdit` (with its `changes`, each a `FieldChange`: a text field's strings, labels as lists, the estimate as an `Estimate`, the body as text), `Blocker`, `ProjectRef`.
 - **Issue constants:** `ISSUE_STATUSES` with `STATUS_LABEL` (To Do, In Progress, Review, Done), `PRIORITIES`, `ESTIMATE_UNITS` with `Estimate`, and `EDITABLE_FIELDS` (`EditableField`: title, status, priority, assignee, labels, estimate, due, body; `TextField` for the five single strings), the fields `issue edit` changes.
 - **The API:** `ShipfrApi` (`addProject`, `relocateProject`, `listProjects`, `showProject`, `workspace`, `listIssues`, `showIssue`, `editIssue`, `createIssue` with `CreateIssueInput`), each returning an `Outcome<T>`: a value with warnings, or one `ShipfrError`.
 - **Diagnostics:** `Diagnostic` (`code`, `severity`, `message`, `key`, `line`, `column`) and its codes: `malformed.*` and `refused.*` from the editing profile; ADR 0001's `validation.*`, `identity.*`, `link.*`, `schema.unsupported` and `metadata.unknown_key`; `file.unreadable` for an issue entry that can't be read; and `registry.*` for registrations that no longer match the disk.
 - **Errors:** `ErrorCode`, each with one `ErrorCategory` from the product brief's taxonomy (`ERROR_CATEGORY`), and `isRetryable`.
 - **Parsed files:** `ParsedSource`, what `@shipfr/markdown` returns for a file and the content store hands to core.
 - **The service:** `ServiceStatus`, `ServiceStart`, `ServiceStop`, `ServiceStartInput` and `ServiceControl` (what the `service` commands call); the route table `API_ROUTES` with `SERVICE_STATUS_ROUTE` and `SERVICE_STOP_ROUTE`; `HTTP_STATUS`, the HTTP status for each error category ([the HTTP API](../service/docs/http-api.md)).
+- **MCP:** `McpControl` (what `shipfr mcp start` calls), `ProjectPage` and `IssuePage` (a list page with `next_cursor`; `ProjectPage` adds `total`).
 - **The `--json` envelope:** `Envelope`, `ENVELOPE_VERSION`; documented in [the CLI's output reference](../cli/docs/output.md).
 - `FORMAT_VERSION`: the file format version, 1 ([ADR 0001](../../docs/adr/0001-file-format-v1.md)).
 

@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
+import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Envelope, ServiceStart, ServiceStatus } from "@shipfr/contracts";
@@ -30,15 +31,21 @@ export function shipfr(
 	return { code: result.status, stdout: result.stdout, stderr: result.stderr };
 }
 
-// ShipFR's test listeners stay in 4300 to 4398 (4399 is the smoke test's dead registry). Each test worker starts
-// at its own place in the range, and a port found taken is skipped.
-let next = 4300 + ((Number(process.env.VITEST_POOL_ID ?? "1") * 13) % 99);
+// ShipFR's test listeners stay in 4300 to 4398 (4399 is the smoke test's dead registry). Each test worker has its
+// own block of the range, so two workers never pick the same port between its probe and the service's bind; a test
+// worker runs one test at a time, and a port found taken is skipped.
+const FIRST_PORT = 4300;
+const PORTS = 99;
+const workers = Math.max(1, availableParallelism());
+const block = Math.max(1, Math.floor(PORTS / workers));
+const start = FIRST_PORT + ((Number(process.env.VITEST_POOL_ID ?? "1") - 1) % workers) * block;
+let next = 0;
 
-/** A port in 4300 to 4398 that was free a moment ago. */
+/** A port in this worker's block of 4300 to 4398 that was free a moment ago. */
 export async function freePort(): Promise<number> {
-	for (let tries = 0; tries < 99; tries += 1) {
-		const port = next;
-		next = next >= 4398 ? 4300 : next + 1;
+	for (let tries = 0; tries < block; tries += 1) {
+		const port = start + next;
+		next = (next + 1) % block;
 		const free = await new Promise<boolean>((resolve) => {
 			const probe = createServer();
 			probe.once("error", () => resolve(false));
@@ -46,7 +53,7 @@ export async function freePort(): Promise<number> {
 		});
 		if (free) return port;
 	}
-	throw new Error("no free port in 4300 to 4398");
+	throw new Error(`no free port in ${start} to ${start + block - 1}`);
 }
 
 /** The pids of services the tests started, stopped after each test. */

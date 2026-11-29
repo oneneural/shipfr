@@ -1,0 +1,45 @@
+import type { Readable, Writable } from "node:stream";
+import type { McpControl } from "@shipfr/contracts";
+import { runMcpServer, stdioTransport } from "@shipfr/mcp";
+import type { McpApi } from "./mcp-api.ts";
+
+export interface McpControlDeps {
+	/** The process's standard input and output: the protocol, and nothing else, goes over them. */
+	readonly stdio?: { readonly input: Readable; readonly output: Writable };
+	readonly cwd: string;
+	readonly version: string;
+	readonly api: () => McpApi;
+	readonly log: (line: string) => void;
+	readonly onShutdownSignal?: (stop: () => void) => void;
+}
+
+/** `shipfr mcp start`: MCP on stdio until the client closes it or a signal stops it. */
+export function createMcpControl(deps: McpControlDeps): McpControl {
+	return {
+		async serve() {
+			if (deps.stdio === undefined) {
+				return {
+					ok: false,
+					error: { code: "internal", message: "This shipfr can't serve MCP: it has no stdio." },
+				};
+			}
+			const { api, ensure } = deps.api();
+			const server = runMcpServer({
+				api,
+				cwd: deps.cwd,
+				version: deps.version,
+				transport: stdioTransport(deps.stdio.input, deps.stdio.output),
+				onError: (error) => deps.log(`shipfr mcp: ${error.message}`),
+			});
+			deps.onShutdownSignal?.(() => {
+				void server.close();
+			});
+			// Start the service now, so it runs as soon as an agent connects; calls start it again if it goes.
+			void ensure().then((outcome) => {
+				if (!outcome.ok) deps.log(`shipfr mcp: ${outcome.error.message} (${outcome.error.code})`);
+			});
+			await server.closed;
+			return { ok: true, value: null, warnings: [] };
+		},
+	};
+}

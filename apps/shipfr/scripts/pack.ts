@@ -18,6 +18,7 @@ import { join, relative, sep } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { rolldown } from "rolldown";
+import { VENDORED } from "./vendored.ts";
 
 const app = fileURLToPath(new URL("..", import.meta.url));
 const entry = join(app, "dist", "bin.js");
@@ -47,6 +48,8 @@ interface ThirdParty {
 	readonly version: string;
 	readonly license: string;
 	readonly text: string;
+	/** The bundled package whose own files carry this one's code. */
+	readonly inside?: string;
 }
 
 interface PackedFile {
@@ -76,7 +79,56 @@ function packageRoot(moduleId: string): string | undefined {
 function licenseText(root: string, name: string): string {
 	const file = readdirSync(root).find((entry) => /^(licen[cs]e|copying)(\.|$)/i.test(entry));
 	if (file === undefined) fail(`${name} has no license file to ship with the bundle`);
-	return readFileSync(join(root, file), "utf8").trim();
+	const text = readFileSync(join(root, file), "utf8").trim();
+	// An Apache-2.0 package's NOTICE file must ship with it too (section 4d).
+	const notice = readdirSync(root).find((entry) => /^notice(\.|$)/i.test(entry));
+	return notice === undefined
+		? text
+		: `${text}\n\n${notice}:\n\n${readFileSync(join(root, notice), "utf8").trim()}`;
+}
+
+/** `ajv@8.18.0` from a pnpm folder name such as `ajv-formats@3.0.1_ajv@8.18.0` or `@cfworker+json-schema@4.1.1`. */
+function fromPnpmFolder(folder: string): { name: string; version: string } | undefined {
+	const match = /^((?:@[^+/]+\+)?[^@/]+)@([^_/]+)/.exec(folder);
+	if (match?.[1] === undefined || match[2] === undefined) return undefined;
+	return { name: match[1].replace("+", "/"), version: match[2] };
+}
+
+/**
+ * Code a bundled package ships pre-bundled inside its own files (the MCP SDK carries ajv, for one), found by the
+ * \`node_modules/.pnpm/<name>@<version>\` region markers its build left in them. Each must be in \`VENDORED\`, at that
+ * version, with a license from the allowlist and its text in \`licenses/\`.
+ */
+function vendored(moduleIds: readonly string[], packages: ReadonlySet<string>): ThirdParty[] {
+	const found = new Map<string, string>();
+	for (const id of moduleIds) {
+		if (id.startsWith("\0") || packageRoot(id) === undefined) continue;
+		const code = readFileSync(id, "utf8");
+		for (const [, folder] of code.matchAll(/node_modules\/\.pnpm\/([^/"'\s]+)\//g)) {
+			const at = folder === undefined ? undefined : fromPnpmFolder(folder);
+			if (at === undefined || packages.has(at.name)) continue;
+			const seen = found.get(at.name);
+			if (seen !== undefined && seen !== at.version)
+				fail(`the bundle vendors ${at.name} at both ${seen} and ${at.version}`);
+			found.set(at.name, at.version);
+		}
+	}
+	return [...found].map(([name, version]) => {
+		const known = VENDORED.find((entry) => entry.name === name);
+		if (known === undefined) {
+			fail(
+				`the bundle vendors ${name}@${version}, which is not in scripts/vendored.ts; add it with its license`,
+			);
+		}
+		if (known.version !== version) {
+			fail(`the bundle vendors ${name}@${version}, but scripts/vendored.ts has ${known.version}`);
+		}
+		if (!ALLOWED_LICENSES.has(known.license)) {
+			fail(`${name}@${version} is ${known.license}, which is not in the license allowlist`);
+		}
+		const text = readFileSync(join(app, "licenses", known.file), "utf8").trim();
+		return { name, version, license: known.license, text, inside: known.inside };
+	});
 }
 
 /** Every third-party package inside the bundle, each with its license, refusing any outside the allowlist. */
@@ -89,29 +141,30 @@ function thirdParty(moduleIds: readonly string[]): ThirdParty[] {
 		else if (!id.startsWith(join(app, "..", "..")))
 			fail(`unexpected module outside the repo: ${id}`);
 	}
-	return [...roots]
-		.map((root) => {
-			const manifest = readManifest(root);
-			const license = manifest.license ?? "UNKNOWN";
-			if (!ALLOWED_LICENSES.has(license)) {
-				fail(
-					`${manifest.name}@${manifest.version} is ${license}, which is not in the license allowlist`,
-				);
-			}
-			return {
-				name: manifest.name,
-				version: manifest.version,
-				license,
-				text: licenseText(root, manifest.name),
-			};
-		})
-		.sort((a, b) => a.name.localeCompare(b.name));
+	const own = [...roots].map((root) => {
+		const manifest = readManifest(root);
+		const license = manifest.license ?? "UNKNOWN";
+		if (!ALLOWED_LICENSES.has(license)) {
+			fail(
+				`${manifest.name}@${manifest.version} is ${license}, which is not in the license allowlist`,
+			);
+		}
+		return {
+			name: manifest.name,
+			version: manifest.version,
+			license,
+			text: licenseText(root, manifest.name),
+		};
+	});
+	const inside = vendored(moduleIds, new Set(own.map((p) => p.name)));
+	return [...own, ...inside].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 function notices(packages: readonly ThirdParty[]): string {
-	const sections = packages.map(
-		(p) => `## ${p.name} ${p.version}\n\nLicense: ${p.license}\n\n\`\`\`text\n${p.text}\n\`\`\`\n`,
-	);
+	const sections = packages.map((p) => {
+		const inside = p.inside === undefined ? "" : ` (inside ${p.inside})`;
+		return `## ${p.name} ${p.version}\n\nLicense: ${p.license}${inside}\n\n\`\`\`text\n${p.text}\n\`\`\`\n`;
+	});
 	return `# Third-party notices\n\nshipfr's \`dist/bin.js\` bundles the following packages. Their licenses follow.\n\n${sections.join("\n")}`;
 }
 

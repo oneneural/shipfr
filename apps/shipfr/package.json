@@ -23,10 +23,12 @@
 		"@shipfr/client": "workspace:*",
 		"@shipfr/contracts": "workspace:*",
 		"@shipfr/core": "workspace:*",
+		"@shipfr/mcp": "workspace:*",
 		"@shipfr/service": "workspace:*",
 		"@shipfr/store": "workspace:*"
 	},
 	"devDependencies": {
+		"@modelcontextprotocol/client": "2.4.0",
 		"rolldown": "1.3.4"
 	}
 }

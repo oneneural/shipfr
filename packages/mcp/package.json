@@ -1,0 +1,29 @@
+{
+	"name": "@shipfr/mcp",
+	"version": "0.0.0",
+	"private": true,
+	"type": "module",
+	"description": "ShipFR's MCP server: projects and issues as tools for coding agents, over one ShipfrApi",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"default": "./dist/index.js"
+		}
+	},
+	"files": [
+		"dist"
+	],
+	"scripts": {
+		"build": "tsc -b tsconfig.build.json",
+		"typecheck": "tsc -p tsconfig.json --noEmit",
+		"test": "vitest run --project mcp --root ../.."
+	},
+	"dependencies": {
+		"@modelcontextprotocol/server": "2.4.0",
+		"@shipfr/contracts": "workspace:*",
+		"zod": "catalog:"
+	},
+	"devDependencies": {
+		"@modelcontextprotocol/client": "2.4.0"
+	}
+}

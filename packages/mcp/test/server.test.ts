@@ -1,0 +1,452 @@
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import type {
+	IssueList,
+	IssueSummary,
+	Outcome,
+	ProjectList,
+	ProjectSummary,
+	ShipfrApi,
+} from "@shipfr/contracts";
+import { afterEach, describe, expect, it } from "vitest";
+import { MCP_PROTOCOL_VERSIONS, runMcpServer, TOOLS } from "../src/index.ts";
+
+const CWD = "/home/dana/dev/atlas";
+type Calls = [string, unknown][];
+
+const ok = <T>(value: T): Outcome<T> => ({ ok: true, value, warnings: [] });
+
+function fakeApi(
+	answers: Partial<Record<keyof ShipfrApi, Outcome<unknown> | (() => never)>> = {},
+	calls: Calls = [],
+): ShipfrApi {
+	const answer =
+		(name: keyof ShipfrApi) =>
+		async (input?: unknown): Promise<never> => {
+			calls.push([name, input]);
+			const a = answers[name];
+			if (typeof a === "function") return a();
+			return (a ?? ok({ called: name })) as never;
+		};
+	return {
+		addProject: answer("addProject"),
+		relocateProject: answer("relocateProject"),
+		listProjects: answer("listProjects"),
+		showProject: answer("showProject"),
+		workspace: answer("workspace"),
+		listIssues: answer("listIssues"),
+		showIssue: answer("showIssue"),
+		editIssue: answer("editIssue"),
+		createIssue: answer("createIssue"),
+	};
+}
+
+const open: { close(): Promise<void> }[] = [];
+afterEach(async () => {
+	for (const item of open.splice(0)) await item.close();
+});
+
+async function connect(
+	api: ShipfrApi,
+	clientOptions: ConstructorParameters<typeof Client>[1] = {},
+): Promise<Client> {
+	const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+	const server = runMcpServer({ api, cwd: CWD, version: "1.2.3", transport: serverSide });
+	open.push(server);
+	const client = new Client({ name: "test", version: "0" }, clientOptions);
+	await client.connect(clientSide);
+	open.push(client);
+	return client;
+}
+
+/** Calls a tool and returns its envelope, checking the text block holds the same JSON. */
+async function call(client: Client, name: string, args: Record<string, unknown> = {}) {
+	const result = await client.callTool({ name, arguments: args });
+	const content = result.content as { type: string; text: string }[];
+	expect(content).toHaveLength(1);
+	expect(content[0]?.type).toBe("text");
+	expect(JSON.parse(content[0]?.text ?? "")).toStrictEqual(result.structuredContent);
+	return { envelope: result.structuredContent as Record<string, unknown>, isError: result.isError };
+}
+
+describe("tools/list", () => {
+	it("lists the six tools with titles, annotations and object input schemas", async () => {
+		const client = await connect(fakeApi());
+		const { tools } = await client.listTools();
+		expect(tools.map((t) => t.name)).toStrictEqual([
+			"project_list",
+			"project_show",
+			"issue_list",
+			"issue_show",
+			"issue_create",
+			"issue_edit",
+		]);
+		for (const t of tools) {
+			expect(t.title).toBeTruthy();
+			expect(t.description).toBeTruthy();
+			expect(t.inputSchema.type).toBe("object");
+			expect(t.annotations?.openWorldHint).toBe(false);
+		}
+		const byName = Object.fromEntries(tools.map((t) => [t.name, t]));
+		expect(byName.issue_list?.annotations?.readOnlyHint).toBe(true);
+		expect(byName.issue_edit?.annotations).toMatchObject({
+			readOnlyHint: false,
+			destructiveHint: false,
+		});
+		expect(byName.issue_edit?.inputSchema.required).toStrictEqual(["ref", "expected_revision"]);
+		expect(byName.issue_create?.inputSchema.required).toStrictEqual(["title"]);
+		expect(byName.issue_show?.inputSchema.required).toStrictEqual(["ref"]);
+		expect(Object.keys(byName.issue_edit?.inputSchema.properties ?? {})).toStrictEqual([
+			"project",
+			"ref",
+			"expected_revision",
+			"title",
+			"status",
+			"priority",
+			"assignee",
+			"due",
+			"labels",
+			"add_labels",
+			"remove_labels",
+			"estimate",
+			"body",
+		]);
+		expect(byName.issue_list?.inputSchema.additionalProperties).toBe(false);
+	});
+
+	it("gives instructions that point agents at revisions and codes", async () => {
+		const client = await connect(fakeApi());
+		expect(client.getInstructions()).toContain("expected_revision");
+		expect(client.getInstructions()).toContain("conflict.stale_revision");
+		expect(client.getServerVersion()).toMatchObject({ name: "shipfr", version: "1.2.3" });
+	});
+});
+
+describe("each tool calls ShipfrApi with the scope and its fields", () => {
+	it.each([
+		["project_list", {}, "listProjects", undefined],
+		["project_show", {}, "showProject", { cwd: CWD }],
+		["project_show", { project: "ATL" }, "showProject", { cwd: CWD, project: "ATL" }],
+		["issue_show", { ref: "atl-1" }, "showIssue", { scope: { cwd: CWD }, ref: "atl-1" }],
+		[
+			"issue_list",
+			{ project: "/x", status: ["todo", "In Progress"] },
+			"listIssues",
+			{ scope: { cwd: CWD, project: "/x" }, status: ["todo", "In Progress"] },
+		],
+		[
+			"issue_create",
+			{
+				title: "T",
+				status: "review",
+				priority: "high",
+				assignee: "dana",
+				labels: ["a", "b"],
+				estimate: { value: 2, unit: "days" },
+				due: "2026-12-15",
+				body: "Hi\n",
+			},
+			"createIssue",
+			{
+				scope: { cwd: CWD },
+				title: "T",
+				status: "review",
+				priority: "high",
+				assignee: "dana",
+				labels: ["a", "b"],
+				estimate: { value: 2, unit: "days" },
+				due: "2026-12-15",
+				body: "Hi\n",
+			},
+		],
+		[
+			"issue_edit",
+			{
+				ref: "ATL-1",
+				expected_revision: "sha256:abcdefabcdef",
+				priority: null,
+				assignee: null,
+				due: null,
+				labels: null,
+				estimate: null,
+				add_labels: [],
+				title: "New",
+			},
+			"editIssue",
+			{
+				scope: { cwd: CWD },
+				ref: "ATL-1",
+				expected_revision: "sha256:abcdefabcdef",
+				priority: null,
+				assignee: null,
+				due: null,
+				labels: null,
+				estimate: null,
+				add_labels: [],
+				title: "New",
+			},
+		],
+	])("%s %j", async (name, args, method, input) => {
+		const calls: Calls = [];
+		const lists = { listProjects: ok({ projects: [] }), listIssues: ok(issues(0)) };
+		const client = await connect(fakeApi(lists, calls), {});
+		const { envelope, isError } = await call(client, name, args);
+		expect(isError).toBeUndefined();
+		if (name === "project_list" || name === "issue_list") {
+			expect(calls[0]?.[0]).toBe(method);
+		} else {
+			expect(envelope).toStrictEqual({
+				schema_version: 1,
+				ok: true,
+				command: TOOLS.find((t) => t.name === name)?.command,
+				data: { called: method },
+				meta: { warnings: [] },
+			});
+		}
+		expect(calls).toStrictEqual([[method, input]]);
+	});
+});
+
+describe("results are the --json envelopes", () => {
+	it("carries warnings in meta", async () => {
+		const warning = { code: "service.version_mismatch", severity: "warning", message: "W" };
+		const client = await connect(
+			fakeApi({
+				showIssue: { ok: true, value: { x: 1 }, warnings: [warning] } as unknown as Outcome<never>,
+			}),
+		);
+		const { envelope } = await call(client, "issue_show", { ref: "ATL-1" });
+		expect(envelope.meta).toStrictEqual({ warnings: [warning] });
+	});
+
+	it("answers a failed outcome with its code, category, hint, retryable and details, as an error", async () => {
+		const client = await connect(
+			fakeApi({
+				editIssue: {
+					ok: false,
+					error: {
+						code: "conflict.stale_revision",
+						message: "Changed.",
+						details: { current_revision: "sha256:b" },
+					},
+				},
+				showIssue: { ok: false, error: { code: "store.locked", message: "Held.", hint: "Wait." } },
+			}),
+		);
+		const stale = await call(client, "issue_edit", {
+			ref: "ATL-1",
+			expected_revision: "sha256:aaaaaaaaaaaa",
+			status: "done",
+		});
+		expect(stale.isError).toBe(true);
+		expect(stale.envelope).toStrictEqual({
+			schema_version: 1,
+			ok: false,
+			command: "issue.edit",
+			error: {
+				code: "conflict.stale_revision",
+				category: "conflict",
+				message: "Changed.",
+				hint: null,
+				retryable: false,
+				details: { current_revision: "sha256:b" },
+			},
+		});
+		const locked = await call(client, "issue_show", { ref: "ATL-1" });
+		expect(locked.envelope.error).toMatchObject({
+			code: "store.locked",
+			category: "store_unavailable",
+			hint: "Wait.",
+			retryable: true,
+			details: {},
+		});
+	});
+
+	it("answers an API that throws as internal", async () => {
+		const client = await connect(
+			fakeApi({
+				showProject: () => {
+					throw new Error("boom");
+				},
+			}),
+		);
+		const { envelope, isError } = await call(client, "project_show");
+		expect(isError).toBe(true);
+		expect(envelope.error).toMatchObject({ code: "internal", message: "Unexpected error: boom" });
+	});
+});
+
+describe("a wrong shape is invalid_input with its paths, and the API isn't called", () => {
+	it.each([
+		["issue_show", {}, "ref"],
+		["issue_show", { ref: 42 }, "ref"],
+		["issue_create", { title: 1 }, "title"],
+		["issue_create", { title: "T", colour: "red" }, ""],
+		["issue_edit", { ref: "ATL-1", status: "done" }, "expected_revision"],
+		[
+			"issue_edit",
+			{ ref: "ATL-1", expected_revision: "x", estimate: { value: "3" } },
+			"estimate.value",
+		],
+		["issue_edit", { ref: "ATL-1", expected_revision: "x", title: null }, "title"],
+		["issue_list", { limit: 0 }, "limit"],
+		["issue_list", { limit: 201 }, "limit"],
+		["issue_list", { limit: 2.5 }, "limit"],
+		["project_list", { project: "ATL" }, ""],
+	])("%s %j", async (name, args, path) => {
+		const calls: Calls = [];
+		const client = await connect(fakeApi({}, calls));
+		const { envelope, isError } = await call(client, name, args);
+		expect(isError).toBe(true);
+		const error = envelope.error as { code: string; details: { issues: { path: string }[] } };
+		expect(error.code).toBe("invalid_input");
+		expect(error.details.issues.map((i) => i.path)).toContain(path);
+		expect(calls).toStrictEqual([]);
+	});
+});
+
+function issue(n: number): IssueSummary {
+	return {
+		uid: `uid-${n}`,
+		id: `ATL-${n}`,
+		title: `Issue ${n}`,
+		status: "todo",
+		priority: null,
+		blocked: false,
+		assignee: null,
+		labels: [],
+		file: `.shipfr/issues/ATL-${n}.md`,
+		state: "ok",
+		valid: true,
+		diagnostics: [],
+		revision: `sha256:${String(n).padStart(64, "0")}`,
+	};
+}
+
+function issues(count: number): IssueList {
+	return {
+		project: { uid: "p", key: "ATL", name: "Atlas", path: CWD, state: "ok" },
+		status_filter: null,
+		issues: Array.from({ length: count }, (_, i) => issue(i + 1)),
+		total: count + 2,
+	};
+}
+
+describe("pagination", () => {
+	it("pages issue_list with next_cursor until the last page, keeping total", async () => {
+		const client = await connect(fakeApi({ listIssues: ok(issues(5)) }));
+		const seen: string[] = [];
+		let cursor: string | undefined;
+		let pages = 0;
+		do {
+			const { envelope } = await call(client, "issue_list", {
+				limit: 2,
+				...(cursor === undefined ? {} : { cursor }),
+			});
+			const data = envelope.data as IssueList & { next_cursor: string | null };
+			expect(data.total).toBe(7);
+			expect(data.status_filter).toBeNull();
+			seen.push(...data.issues.map((i) => i.id ?? ""));
+			for (const row of data.issues) expect(row.revision).toMatch(/^sha256:/);
+			cursor = data.next_cursor ?? undefined;
+			pages += 1;
+		} while (cursor !== undefined);
+		expect(pages).toBe(3);
+		expect(seen).toStrictEqual(["ATL-1", "ATL-2", "ATL-3", "ATL-4", "ATL-5"]);
+	});
+
+	it("gives 50 rows by default and null next_cursor on a short list", async () => {
+		const client = await connect(fakeApi({ listIssues: ok(issues(60)) }));
+		const first = (await call(client, "issue_list")).envelope.data as {
+			issues: unknown[];
+			next_cursor: string;
+		};
+		expect(first.issues).toHaveLength(50);
+		const second = (await call(client, "issue_list", { cursor: first.next_cursor })).envelope
+			.data as { issues: unknown[]; next_cursor: string | null };
+		expect(second.issues).toHaveLength(10);
+		expect(second.next_cursor).toBeNull();
+	});
+
+	it("refuses a broken cursor, one from another filter or list, and one past the end", async () => {
+		const client = await connect(
+			fakeApi({
+				listIssues: ok(issues(5)),
+				listProjects: ok({ projects: [] } satisfies ProjectList),
+			}),
+		);
+		const first = (await call(client, "issue_list", { limit: 2 })).envelope.data as {
+			next_cursor: string;
+		};
+		const bad = async (name: string, args: Record<string, unknown>) => {
+			const { envelope, isError } = await call(client, name, args);
+			expect(isError).toBe(true);
+			expect((envelope.error as { code: string }).code).toBe("invalid_input");
+		};
+		await bad("issue_list", { cursor: "not a cursor" });
+		await bad("issue_list", { cursor: first.next_cursor, status: ["todo"] });
+		await bad("issue_list", { cursor: first.next_cursor, project: "OTHER" });
+		await bad("project_list", { cursor: first.next_cursor });
+		const far = Buffer.from(JSON.stringify({ o: 9, l: '["issue_list",null,null]' })).toString(
+			"base64url",
+		);
+		await bad("issue_list", { cursor: far });
+	});
+
+	it("pages project_list with its own total", async () => {
+		const project = (n: number): ProjectSummary => ({
+			uid: `p${n}`,
+			key: `P${n}`,
+			name: null,
+			path: `/p${n}`,
+			added_at: "2026-11-30T00:00:00Z",
+			state: "ok",
+			diagnostics: [],
+			issue_count: 0,
+		});
+		const client = await connect(
+			fakeApi({ listProjects: ok({ projects: [project(1), project(2), project(3)] }) }),
+		);
+		const page = (await call(client, "project_list", { limit: 2 })).envelope.data as {
+			projects: ProjectSummary[];
+			total: number;
+			next_cursor: string;
+		};
+		expect(page.projects.map((p) => p.key)).toStrictEqual(["P1", "P2"]);
+		expect(page.total).toBe(3);
+		const rest = (await call(client, "project_list", { cursor: page.next_cursor })).envelope.data;
+		expect(rest).toStrictEqual({ projects: [project(3)], total: 3, next_cursor: null });
+	});
+
+	it("passes a failed list through", async () => {
+		const client = await connect(
+			fakeApi({ listIssues: { ok: false, error: { code: "scope.no_project", message: "None." } } }),
+		);
+		const { envelope } = await call(client, "issue_list", { limit: 1 });
+		expect((envelope.error as { code: string }).code).toBe("scope.no_project");
+	});
+});
+
+describe("protocol versions", () => {
+	it("are pinned", () => {
+		expect(MCP_PROTOCOL_VERSIONS).toStrictEqual(["2026-07-28", "2025-11-25", "2025-06-18"]);
+	});
+
+	it.each(["2025-11-25", "2025-06-18"])("negotiates %s through initialize", async (version) => {
+		const client = await connect(fakeApi(), { supportedProtocolVersions: [version] });
+		expect(client.getNegotiatedProtocolVersion()).toBe(version);
+		expect((await call(client, "project_show")).isError).toBeUndefined();
+	});
+
+	it("negotiates 2026-07-28 through server/discover", async () => {
+		const client = await connect(fakeApi(), {
+			versionNegotiation: { mode: { pin: "2026-07-28" } },
+		});
+		expect(client.getNegotiatedProtocolVersion()).toBe("2026-07-28");
+		expect((await call(client, "project_show")).isError).toBeUndefined();
+	});
+
+	it("counter-offers 2025-11-25 to a client that offers only 2024-11-05", async () => {
+		const attempt = connect(fakeApi(), { supportedProtocolVersions: ["2024-11-05"] });
+		await expect(attempt).rejects.toThrow(/2025-11-25|protocol version/i);
+	});
+});

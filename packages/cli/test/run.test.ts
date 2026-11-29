@@ -4,6 +4,7 @@ import {
 	type IssueCreate,
 	type IssueList,
 	type IssueSummary,
+	type McpControl,
 	type Outcome,
 	type ProjectDetail,
 	type ServiceControl,
@@ -55,6 +56,7 @@ async function run(
 		stdinTTY = false,
 		files = {},
 		service = fakeService(),
+		mcp = { serve: async () => ({ ok: false, error: { code: "internal", message: "unused" } }) },
 	}: {
 		tty?: boolean;
 		env?: object;
@@ -63,6 +65,7 @@ async function run(
 		stdinTTY?: boolean;
 		files?: Record<string, Uint8Array>;
 		service?: ServiceControl;
+		mcp?: McpControl;
 	} = {},
 ) {
 	let stdout = "";
@@ -85,6 +88,7 @@ async function run(
 		stderr: { write: (t: string) => (stderr += t), isTTY: tty },
 		api,
 		service,
+		mcp,
 		version: "1.2.3",
 	});
 	return { code, stdout, stderr };
@@ -211,6 +215,7 @@ describe("issue commands", () => {
 		state: "ok",
 		valid: true,
 		diagnostics: [],
+		revision: `sha256:${"a".repeat(64)}`,
 	};
 	const list: IssueList = {
 		project: { uid: detail.uid, key: "ATL", name: "Atlas", path: detail.path, state: "ok" },
@@ -1155,5 +1160,55 @@ describe("service commands", () => {
 		const result = await run(["service", "status", "--bogus", "--json"], fakeApi(ok(null)));
 		expect(result.code).toBe(2);
 		expect(JSON.parse(result.stdout).command).toBe("service.status");
+	});
+});
+
+describe("mcp start", () => {
+	const ok = <T>(value: T): Outcome<T> => ({ ok: true, value, warnings: [] });
+	const serving = (outcome: Outcome<null>, calls: { n: number }): McpControl => ({
+		serve: async () => {
+			calls.n += 1;
+			return outcome;
+		},
+	});
+
+	it("serves MCP and writes nothing itself", async () => {
+		const calls = { n: 0 };
+		const result = await run(["mcp", "start"], fakeApi(ok(null)), {
+			mcp: serving(ok(null), calls),
+		});
+		expect(result).toStrictEqual({ code: 0, stdout: "", stderr: "" });
+		expect(calls.n).toBe(1);
+	});
+
+	it("reports a failure to serve on stderr only, with its exit code", async () => {
+		const calls = { n: 0 };
+		const result = await run(["mcp", "start"], fakeApi(ok(null)), {
+			mcp: serving(
+				{ ok: false, error: { code: "service.start_failed", message: "No service." } },
+				calls,
+			),
+		});
+		expect(result).toStrictEqual({
+			code: 6,
+			stdout: "",
+			stderr: "error: No service. (service.start_failed)\n",
+		});
+	});
+
+	it.each([
+		[["mcp", "start", "--json"], "takes no --json"],
+		[["--json", "mcp", "start"], "takes no --json"],
+		[["mcp", "start", "--project", "ATL"], "takes no --project"],
+		[["--project", "ATL", "mcp", "start", "--json"], "takes no --json"],
+		[["mcp", "start", "--bogus"], "Unknown option"],
+		[["mcp", "start", "--bogus", "--json"], "Unknown option"],
+	])("refuses %j as a usage error on stderr, never on stdout", async (argv, message) => {
+		const calls = { n: 0 };
+		const result = await run(argv, fakeApi(ok(null)), { mcp: serving(ok(null), calls) });
+		expect(result.code).toBe(2);
+		expect(result.stdout).toBe("");
+		expect(result.stderr).toContain(message);
+		expect(calls.n).toBe(0);
 	});
 });

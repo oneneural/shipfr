@@ -11,6 +11,7 @@
 		{ "path": "packages/store/tsconfig.build.json" },
 		{ "path": "packages/service/tsconfig.build.json" },
 		{ "path": "packages/client/tsconfig.build.json" },
+		{ "path": "packages/mcp/tsconfig.build.json" },
 		{ "path": "packages/cli/tsconfig.build.json" },
 		{ "path": "apps/shipfr/tsconfig.build.json" }
 	]

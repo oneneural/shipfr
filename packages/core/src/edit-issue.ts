@@ -89,7 +89,7 @@ export async function editIssue(
 		const changes = changesOf(asked.value, detail);
 		const result = (changed: readonly FieldChange[], now: string): IssueEdit => ({
 			project: refOf(current),
-			issue: applied(summarizeIssue(detail), changed),
+			issue: { ...applied(summarizeIssue(detail), changed), revision: now },
 			change: changed.length === 0 ? "unchanged" : "replaced",
 			changes: changed,
 			previous_status: previousStatus,

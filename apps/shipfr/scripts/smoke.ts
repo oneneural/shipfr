@@ -1,9 +1,9 @@
-// Installs a shipfr tarball the way a person would and runs the Read journey on it:
+// Installs a shipfr tarball the way a person would and runs the Read journey, the service and MCP on it:
 // `pnpm release:smoke [path/to/shipfr-<version>.tgz]` (default: the one `pnpm release:pack` wrote).
 // Needs only Node and npm, so it also checks a tarball downloaded from a release. Everything happens in a new
 // temporary folder: npm prefix, npm cache, HOME and SHIPFR_HOME. The registry is a dead local address and npm runs
 // offline, so the install fails if it needs anything beyond the tarball.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
 	appendFileSync,
 	cpSync,
@@ -704,6 +704,156 @@ try {
 		"commands run in-process again once it has stopped",
 		inProcess,
 	);
+
+	// MCP: `shipfr mcp start` from the installed binary, driven by hand-written JSON-RPC lines as an agent's client
+	// sends them. It starts the service, answers over stdio only, and exits 0 when its stdin closes.
+	const mcp = spawn(bin, ["mcp", "start"], {
+		cwd: work,
+		env: { ...shipfrEnv, SHIPFR_SERVICE_PORT: SERVICE_PORT },
+		stdio: ["pipe", "pipe", "pipe"],
+	});
+	let mcpOut = "";
+	let mcpErr = "";
+	mcp.stdout.on("data", (chunk: Buffer) => {
+		mcpOut += chunk.toString("utf8");
+	});
+	mcp.stderr.on("data", (chunk: Buffer) => {
+		mcpErr += chunk.toString("utf8");
+	});
+	const mcpExit = new Promise<number | null>((done) => mcp.once("exit", (code) => done(code)));
+	const mcpFail = (message: string): never => {
+		mcp.kill("SIGKILL");
+		return fail(`${message}\n  mcp stdout:\n${indent(mcpOut)}\n  mcp stderr:\n${indent(mcpErr)}`);
+	};
+	const lines = (): Record<string, unknown>[] =>
+		mcpOut
+			.split("\n")
+			.filter((line) => line !== "")
+			.map((line) => {
+				try {
+					return JSON.parse(line) as Record<string, unknown>;
+				} catch {
+					return mcpFail(`mcp start wrote a line that is not JSON: ${line}`);
+				}
+			});
+	let nextId = 0;
+	const rpc = async (method: string, params: unknown): Promise<Record<string, unknown>> => {
+		nextId += 1;
+		const id = nextId;
+		mcp.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+		const deadline = Date.now() + 20_000;
+		for (;;) {
+			const answer = lines().find((message) => message.id === id);
+			if (answer !== undefined) {
+				const result = answer.result as Record<string, unknown> | undefined;
+				if (result === undefined) mcpFail(`${method} answered an error: ${JSON.stringify(answer)}`);
+				return result as Record<string, unknown>;
+			}
+			if (Date.now() > deadline) mcpFail(`no answer to ${method} in 20 s`);
+			await new Promise((done) => setTimeout(done, 25));
+		}
+	};
+	const tool = async (name: string, args: Record<string, unknown>): Promise<Envelope> => {
+		const result = await rpc("tools/call", { name, arguments: args });
+		const envelope = result.structuredContent as Envelope;
+		const text = (result.content as { text?: string }[] | undefined)?.[0]?.text ?? "";
+		if (JSON.stringify(JSON.parse(text)) !== JSON.stringify(envelope))
+			mcpFail(`${name}: the text block is not the envelope`);
+		return envelope;
+	};
+
+	const handshake = await rpc("initialize", {
+		protocolVersion: "2025-11-25",
+		capabilities: {},
+		clientInfo: { name: "smoke", version: "0" },
+	});
+	const serverInfo = handshake.serverInfo as Record<string, unknown> | undefined;
+	check(
+		handshake.protocolVersion === "2025-11-25" &&
+			serverInfo?.name === "shipfr" &&
+			serverInfo.version === version,
+		`mcp start: initialize negotiates 2025-11-25 with shipfr ${version}`,
+	);
+	mcp.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
+	const toolList = await rpc("tools/list", {});
+	const toolNames = ((toolList.tools as { name: string }[] | undefined) ?? []).map((t) => t.name);
+	check(
+		JSON.stringify(toolNames.sort()) ===
+			JSON.stringify([
+				"issue_create",
+				"issue_edit",
+				"issue_list",
+				"issue_show",
+				"project_list",
+				"project_show",
+			]),
+		`tools/list gives the six tools (${toolNames.join(", ")})`,
+	);
+	const mcpList = await tool("issue_list", {});
+	const mcpRows = (mcpList.data?.issues as { id: string; revision: string }[] | undefined) ?? [];
+	check(
+		mcpList.ok &&
+			mcpList.command === "issue.list" &&
+			mcpRows.some((row) => row.id === "ATL-44" && row.revision.startsWith("sha256:")),
+		"issue_list over MCP lists ATL-44 with its revision",
+	);
+	const mcpShown = await tool("issue_show", { ref: "ATL-44" });
+	const read = (mcpShown.data?.issue as { revision?: string } | undefined)?.revision;
+	const mcpEdit = await tool("issue_edit", {
+		ref: "ATL-44",
+		expected_revision: read,
+		status: "review",
+	});
+	check(
+		mcpEdit.ok &&
+			mcpEdit.command === "issue.edit" &&
+			readFileSync(file44, "utf8").includes("\nstatus: review\n"),
+		"issue_edit over MCP with the revision it read writes the file",
+	);
+	const staleEdit = await tool("issue_edit", {
+		ref: "ATL-44",
+		expected_revision: read,
+		status: "done",
+	});
+	check(
+		!staleEdit.ok &&
+			staleEdit.error?.code === "conflict.stale_revision" &&
+			staleEdit.error.details?.current_revision === mcpEdit.data?.revision &&
+			readFileSync(file44, "utf8").includes("\nstatus: review\n"),
+		"an edit with the old revision is conflict.stale_revision with the current one, and writes nothing",
+	);
+	check(
+		lines().every((message) => message.jsonrpc === "2.0") && lines().length === nextId,
+		`stdout carried only the ${nextId} JSON-RPC answers`,
+	);
+	const viaMcp = json(["service", "status"], work, "service.status", true);
+	servicePid = typeof viaMcp.data?.pid === "number" ? viaMcp.data.pid : undefined;
+	check(
+		viaMcp.data?.running === true &&
+			viaMcp.data?.address === `http://127.0.0.1:${SERVICE_PORT}` &&
+			mcpErr.includes("started the ShipFR service"),
+		"mcp start started the service, and said so on stderr",
+	);
+	mcp.stdin.end();
+	const exitCode = await Promise.race([
+		mcpExit,
+		new Promise<"timeout">((done) => setTimeout(() => done("timeout"), 5_000)),
+	]);
+	check(
+		exitCode === 0 && servicePid !== undefined && isAlive(servicePid),
+		`mcp start exits 0 when its stdin closes (${exitCode}), and the service keeps running`,
+	);
+	if (exitCode === "timeout") mcp.kill("SIGKILL");
+	const mcpStopped = json(["service", "stop"], work, "service.stop", true);
+	check(
+		mcpStopped.data?.outcome === "stopped" &&
+			servicePid !== undefined &&
+			!isAlive(servicePid) &&
+			!existsSync(join(serviceFolder, "service.json")) &&
+			!existsSync(join(serviceFolder, "service.lock")),
+		"service stop stops the service mcp start started, leaving no record or lock",
+	);
+	servicePid = undefined;
 } finally {
 	rmSync(root, { recursive: true, force: true });
 }

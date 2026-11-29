@@ -63,6 +63,7 @@ describe("editIssue", () => {
 				file: `.shipfr/issues/${ONE}`,
 				state: "ok",
 				valid: true,
+				revision: revisionOfText(edited),
 			}),
 			change: "replaced",
 			changes: [{ field: "status", previous: "todo", value: "in_progress" }],

@@ -3,7 +3,8 @@ packages:
   - packages/*
 
 # Versions that must move together across packages.
-catalog: {}
+catalog:
+  zod: 4.6.7
 
 # A release must be a day old before it installs.
 minimumReleaseAge: 1440

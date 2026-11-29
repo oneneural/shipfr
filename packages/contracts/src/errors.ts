@@ -26,6 +26,7 @@ export type ErrorCode =
 	| "service.unavailable"
 	| "service.refused"
 	| "service.start_failed"
+	| "service.version_mismatch"
 	| "internal";
 
 export type ErrorCategory =
@@ -65,6 +66,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"service.unavailable": "store_unavailable",
 	"service.refused": "store_unavailable",
 	"service.start_failed": "io_failure",
+	"service.version_mismatch": "store_unavailable",
 	internal: "internal",
 };
 

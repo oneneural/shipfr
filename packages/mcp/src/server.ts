@@ -1,0 +1,183 @@
+import type { Readable, Writable } from "node:stream";
+import {
+	McpServer,
+	type StandardSchemaWithJSON,
+	type Transport,
+} from "@modelcontextprotocol/server";
+import { StdioServerTransport, serveStdio } from "@modelcontextprotocol/server/stdio";
+import type { Outcome, ShipfrApi, ShipfrError } from "@shipfr/contracts";
+import type { z } from "zod";
+import { type ToolResult, toolResult } from "./envelope.ts";
+import { TOOLS, type Tool } from "./tools.ts";
+import { MCP_PROTOCOL_VERSIONS } from "./versions.ts";
+
+export interface McpServerOptions {
+	/** ShipFR as the tools call it: in the app, always through the local service. */
+	readonly api: ShipfrApi;
+	/** The server's working folder: the scope of a call that names no project. */
+	readonly cwd: string;
+	readonly version: string;
+}
+
+const INSTRUCTIONS = `ShipFR keeps a developer's projects and issues as Markdown files. Every result is the JSON envelope \`shipfr --json\` prints: ok, data and meta.warnings, or error with a stable code to branch on.
+- Read before you write: issue_show (or issue_list) gives each issue's revision; pass it to issue_edit as expected_revision.
+- On conflict.stale_revision someone changed the issue since you read it: show it again, then decide whether to retry.
+- Calls without project use the project the server's folder is in; name one by key, UID or path.`;
+
+/** ShipFR's MCP server with its six tools, not yet connected. */
+export function createMcpServer(options: McpServerOptions): McpServer {
+	const server = new McpServer(
+		{ name: "shipfr", version: options.version },
+		{
+			capabilities: { tools: {} },
+			instructions: INSTRUCTIONS,
+			supportedProtocolVersions: [...MCP_PROTOCOL_VERSIONS],
+		},
+	);
+	for (const tool of TOOLS) {
+		server.registerTool(
+			tool.name,
+			{
+				title: tool.title,
+				description: tool.description,
+				inputSchema: listedOnly(tool.schema),
+				annotations: tool.readOnly
+					? { readOnlyHint: true, openWorldHint: false }
+					: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+			},
+			(args: unknown) => runTool(tool, options, args),
+		);
+	}
+	return server;
+}
+
+/**
+ * Serves MCP on a stdio transport until the client closes it, then resolves. Both protocol eras are served: the
+ * opening message picks one, and one server instance is pinned for the connection.
+ */
+export function runMcpServer(
+	options: McpServerOptions & {
+		readonly transport: Transport;
+		readonly onError?: (error: Error) => void;
+	},
+): { readonly closed: Promise<void>; close(): Promise<void> } {
+	const watched = new WatchedTransport(options.transport);
+	const handle = serveStdio(() => createMcpServer(options), {
+		transport: watched,
+		...(options.onError === undefined ? {} : { onerror: options.onError }),
+	});
+	return { closed: watched.closed, close: () => handle.close() };
+}
+
+/** The stdio transport over the given streams: newline-delimited JSON-RPC, and nothing else, on `output`. */
+export function stdioTransport(input: Readable, output: Writable): Transport {
+	return new StdioServerTransport(input, output);
+}
+
+/** Checks the arguments with the tool's schema, so a wrong shape is `invalid_input` with its paths, then calls it. */
+async function runTool(tool: Tool, options: McpServerOptions, args: unknown): Promise<ToolResult> {
+	const parsed = tool.schema.safeParse(args ?? {});
+	if (!parsed.success) {
+		return toolResult(
+			tool.command,
+			failure("invalid_input", `The arguments don't fit ${tool.name}.`, {
+				issues: parsed.error.issues.map((issue) => ({
+					path: issue.path.map(String).join("."),
+					message: issue.message,
+				})),
+			}),
+		);
+	}
+	let outcome: Outcome<unknown>;
+	try {
+		outcome = await tool.call(options.api, parsed.data, options.cwd);
+	} catch (error) {
+		outcome = failure(
+			"internal",
+			`Unexpected error: ${error instanceof Error ? error.message : String(error)}`,
+			{},
+			"This is a bug in ShipFR. Please report it with the tool call you made.",
+		);
+	}
+	return toolResult(tool.command, outcome);
+}
+
+/**
+ * The tool's JSON Schema for `tools/list`, with a check that lets every argument through: the SDK's own check
+ * would answer a wrong shape with bare text and no error code, so `runTool` checks it instead.
+ */
+function listedOnly(schema: z.ZodType): StandardSchemaWithJSON {
+	const standard = (schema as unknown as StandardSchemaWithJSON)["~standard"];
+	return {
+		"~standard": {
+			version: 1,
+			vendor: "shipfr",
+			validate: (value: unknown) => ({ value }),
+			jsonSchema: standard.jsonSchema,
+		},
+	};
+}
+
+/** A transport that reports, through `closed`, when it has closed: the client went away or the server closed it. */
+class WatchedTransport implements Transport {
+	onclose?: () => void;
+	onerror?: (error: Error) => void;
+	onmessage?: Transport["onmessage"];
+	readonly closed: Promise<void>;
+	readonly #inner: Transport;
+	#markClosed = (): void => undefined;
+
+	constructor(inner: Transport) {
+		this.#inner = inner;
+		this.closed = new Promise<void>((resolve) => {
+			this.#markClosed = resolve;
+		});
+	}
+
+	get sessionId(): string | undefined {
+		return this.#inner.sessionId;
+	}
+
+	start(): Promise<void> {
+		this.#inner.onmessage = (message, extra) => this.onmessage?.(message, extra);
+		this.#inner.onerror = (error) => this.onerror?.(error);
+		this.#inner.onclose = () => {
+			this.onclose?.();
+			this.#markClosed();
+		};
+		return this.#inner.start();
+	}
+
+	send(...args: Parameters<Transport["send"]>): Promise<void> {
+		return this.#inner.send(...args);
+	}
+
+	close(): Promise<void> {
+		return this.#inner.close();
+	}
+
+	setProtocolVersion(version: string): void {
+		this.#inner.setProtocolVersion?.(version);
+	}
+
+	setSupportedProtocolVersions(versions: string[]): void {
+		this.#inner.setSupportedProtocolVersions?.(versions);
+	}
+}
+
+function failure(
+	code: ShipfrError["code"],
+	message: string,
+	details: Readonly<Record<string, unknown>>,
+	hint?: string,
+): Outcome<never> {
+	return {
+		ok: false,
+		error: {
+			code,
+			message,
+			...(hint === undefined ? {} : { hint }),
+			...(Object.keys(details).length === 0 ? {} : { details }),
+		},
+	};
+}
