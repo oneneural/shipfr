@@ -3,6 +3,7 @@ import {
 	type ErrorCode,
 	type IssueCreate,
 	type IssueList,
+	type IssueShow,
 	type IssueSummary,
 	type McpControl,
 	type Outcome,
@@ -277,9 +278,46 @@ describe("issue commands", () => {
 			env: { NO_COLOR: "1" },
 		});
 		const row = narrow.stdout.split("\n").find((line) => line.startsWith("ATL-42"));
-		expect(row).toBe("ATL-42  In Progress  high      Add email sign-in w\u2026  blocked");
+		expect(row).toBe("ATL-42  In Progress  High      Add email sign-in w\u2026  blocked");
 		expect(row?.length).toBe(60);
 	});
+
+	it.each([
+		["urgent", "Urgent"],
+		["high", "High"],
+		["medium", "Medium"],
+		["low", "Low"],
+	] as const)(
+		"prints the priority %s as %s in issue list and issue show, and --json as stored",
+		async (priority, label) => {
+			const summary = { ...issue, title: "Add email sign-in", priority };
+			const listApi = fakeApi({ ok: true, value: { ...list, issues: [summary] }, warnings: [] });
+			const listed = await run(["issue", "list"], listApi);
+			expect(listed.stdout).toContain(`ATL-42  In Progress  ${label.padEnd(8)}  Add email sign-in`);
+			const listJson = await run(["issue", "list", "--json"], listApi);
+			expect(JSON.parse(listJson.stdout).data.issues[0].priority).toBe(priority);
+
+			const showValue: IssueShow = {
+				project: list.project,
+				issue: {
+					...summary,
+					project_uid: null,
+					created_at: null,
+					blocked_reason: null,
+					estimate: null,
+					due: null,
+					blocked_by: [],
+					body: null,
+				},
+				blockers: [],
+			};
+			const showApi = fakeApi({ ok: true, value: showValue, warnings: [] });
+			const shown = await run(["issue", "show", "ATL-42"], showApi);
+			expect(shown.stdout).toContain(`\nPriority  ${label}\n`);
+			const showJson = await run(["issue", "show", "ATL-42", "--json"], showApi);
+			expect(JSON.parse(showJson.stdout).data.issue.priority).toBe(priority);
+		},
+	);
 
 	it("passes the ref, the status and the expected revision of issue edit to the API", async () => {
 		let seen: unknown;
@@ -609,6 +647,28 @@ describe("issue commands", () => {
 		expect(JSON.parse(json.stdout).data.changes).toStrictEqual([
 			{ field: "estimate", previous: estimate, value: estimate },
 		]);
+	});
+
+	it.each([
+		["p1", "p1"],
+		["HIGH", "HIGH"],
+		["constructor", "constructor"],
+	])("prints a priority that is not one of the four (%s) as written", async (previous, text) => {
+		const api = fakeApi({
+			ok: true,
+			value: {
+				project: list.project,
+				issue,
+				change: "replaced",
+				changes: [{ field: "priority", previous, value: "high" }],
+				previous_status: "in_progress",
+				previous_revision: `sha256:${"a".repeat(64)}`,
+				revision: `sha256:${"b".repeat(64)}`,
+			},
+			warnings: [],
+		});
+		const plain = await run(["issue", "edit", "ATL-42", "--priority", "high"], api);
+		expect(plain.stdout).toContain(`Priority  ${text} -> High\n`);
 	});
 
 	it("prints each changed field's old and new value", async () => {

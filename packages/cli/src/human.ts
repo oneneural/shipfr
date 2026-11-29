@@ -11,6 +11,8 @@ import {
 	type IssueShow,
 	type IssueStatus,
 	type IssueSummary,
+	PRIORITY_LABEL,
+	type Priority,
 	type ProjectDetail,
 	type ProjectList,
 	type ProjectRef,
@@ -228,7 +230,7 @@ No issues match${filterText}; the project has ${count(total, "issue")}.
 	const cells = issues.map((issue, i) => [
 		shown(issue.id, "-"),
 		statusLabel(issue.status),
-		shown(issue.priority, "-"),
+		issue.priority === null ? "-" : priorityLabel(issue.priority),
 		issue.title ?? fileName(issue.file),
 		markers[i] ?? "",
 	]);
@@ -267,7 +269,7 @@ export function issueShow({ project, issue, blockers }: IssueShow, ctx: HumanCon
 	const { style } = ctx;
 	const fields: [string, string][] = [
 		["Status", statusLabel(issue.status)],
-		...optional("Priority", issue.priority),
+		...optional("Priority", issue.priority === null ? null : priorityLabel(issue.priority)),
 		...(issue.blocked
 			? [
 					["Blocked", issue.blocked_reason === null ? "yes" : `yes: ${issue.blocked_reason}`] as [
@@ -399,7 +401,7 @@ function changeValues(change: FieldChange): [string, string] {
 	}
 }
 
-/** A text field's value: the status label, a capitalised priority, a quoted title. */
+/** A text field's value: the status or priority label, a quoted title. */
 function fieldValue(field: TextField, value: string | null): string {
 	if (value === null) return "(none)";
 	switch (field) {
@@ -408,7 +410,7 @@ function fieldValue(field: TextField, value: string | null): string {
 		case "status":
 			return STATUS_LABEL[value as IssueStatus] ?? value;
 		case "priority":
-			return value.charAt(0).toUpperCase() + value.slice(1);
+			return priorityLabel(value);
 		default:
 			return value;
 	}
@@ -472,6 +474,11 @@ function issueMarkers(issue: IssueSummary): string[] {
 
 function statusLabel(status: IssueStatus | null): string {
 	return status === null ? "-" : STATUS_LABEL[status];
+}
+
+/** A priority's label; any other text (only from a broken file) as written. */
+function priorityLabel(priority: string): string {
+	return Object.hasOwn(PRIORITY_LABEL, priority) ? PRIORITY_LABEL[priority as Priority] : priority;
 }
 
 function issueCount(n: number | null): string {
