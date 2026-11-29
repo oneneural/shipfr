@@ -1,0 +1,24 @@
+# @shipfr/contracts
+
+The types and constants every ShipFR package shares, so the CLI, and later the MCP server and the web UI, see the same records, codes and results.
+
+## Interface
+
+- **Records:** `ProjectSummary`, `ProjectDetail` (with `state`: `ok`, `read_only`, `invalid` or `missing`), `ProjectList`, `WorkspaceInfo`, `AddProjectResult`.
+- **The API:** `ShipfrApi` (`addProject`, `listProjects`, `showProject`, `workspace`), each returning an `Outcome<T>`: a value with warnings, or one `ShipfrError`.
+- **Diagnostics:** `Diagnostic` (`code`, `severity`, `message`, `key`, `line`, `column`) and its codes: `malformed.*` and `refused.*` from the editing profile, ADR 0001's `validation.*`, `schema.unsupported` and `metadata.unknown_key`, and `registry.*` for registrations that no longer match the disk.
+- **Errors:** `ErrorCode`, each with one `ErrorCategory` from the product brief's taxonomy (`ERROR_CATEGORY`), and `isRetryable`.
+- **Parsed files:** `ParsedSource`, what `@shipfr/markdown` returns for a file and the content store hands to core.
+- **The `--json` envelope:** `Envelope`, `ENVELOPE_VERSION`; documented in [the CLI's output reference](../cli/docs/output.md).
+- `FORMAT_VERSION`: the file format version, 1 ([ADR 0001](../../docs/adr/0001-file-format-v1.md)).
+
+Codes are added when a task first uses them: issue records and codes arrive with issue list and show (SHIP-9.3).
+
+## Owns, and never
+
+- **Owns:** the shapes and names other packages agree on.
+- **Never:** depends on another package or holds logic beyond constant tables. Runtime schemas (Zod) arrive with the service (SHIP-10).
+
+## Test
+
+`pnpm exec vitest run --project contracts` from the repo root.

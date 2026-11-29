@@ -52,6 +52,16 @@
 					}
 				}
 			}
+		},
+		{
+			"includes": ["apps/shipfr/src/bin.ts"],
+			"linter": {
+				"rules": {
+					"style": {
+						"noProcessEnv": "off"
+					}
+				}
+			}
 		}
 	]
 }

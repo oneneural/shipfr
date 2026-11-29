@@ -1,23 +1,52 @@
-import type { Diagnostic } from "./diagnostic.ts";
-import { readIssueSource } from "./issue-source.ts";
+import type { ParsedSource } from "@shipfr/contracts";
+import { isScalar } from "yaml";
+import { type IssueSource, readIssueSource } from "./issue-source.ts";
+import { positionAt } from "./lines.ts";
 import { revisionOf } from "./revision.ts";
 
 export type ParseIssueResult =
-	| {
-			readonly ok: true;
-			readonly revision: string;
-			/** The frontmatter as plain data. */
-			readonly data: Readonly<Record<string, unknown>>;
+	| (Extract<ParsedSource, { ok: true }> & {
 			/** The top-level `status` value, or undefined when the key is missing. */
 			readonly status: unknown;
-	  }
-	| { readonly ok: false; readonly revision: string; readonly diagnostics: readonly Diagnostic[] };
+	  })
+	| Extract<ParsedSource, { ok: false }>;
 
-/** Reads an issue file (YAML frontmatter and a Markdown body) without changing it. */
-export function parseIssue(bytes: Uint8Array): ParseIssueResult {
+/**
+ * Reads a file of YAML frontmatter and a Markdown body (a project descriptor or an issue) without changing it:
+ * the frontmatter as data, the line of each top-level key, and the body after the closing `---` line.
+ */
+export function parseSource(bytes: Uint8Array): ParsedSource {
 	const revision = revisionOf(bytes);
 	const read = readIssueSource(bytes);
 	if (!read.ok) return { ok: false, revision, diagnostics: read.diagnostics };
-	const { data } = read.source;
-	return { ok: true, revision, data, status: data.status };
+	const { source } = read;
+	return {
+		ok: true,
+		revision,
+		data: source.data,
+		keyLines: keyLines(source),
+		body: bodyOf(source),
+	};
+}
+
+/** Reads an issue file without changing it; the same as `parseSource`, plus the top-level `status`. */
+export function parseIssue(bytes: Uint8Array): ParseIssueResult {
+	const parsed = parseSource(bytes);
+	return parsed.ok ? { ...parsed, status: parsed.data.status } : parsed;
+}
+
+function keyLines({ text, block, root }: IssueSource): ReadonlyMap<string, number> {
+	const lines = new Map<string, number>();
+	for (const pair of root?.items ?? []) {
+		const key = pair.key;
+		if (!isScalar(key) || typeof key.value !== "string" || key.range == null) continue;
+		lines.set(key.value, positionAt(text, block.start + key.range[0]).line);
+	}
+	return lines;
+}
+
+/** The text after the closing delimiter line (and its newline, if it has one). */
+function bodyOf({ text, block }: IssueSource): string {
+	const newline = text.indexOf("\n", block.end);
+	return newline === -1 ? "" : text.slice(newline + 1);
 }

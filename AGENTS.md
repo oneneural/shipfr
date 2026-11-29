@@ -25,7 +25,14 @@ The ShipFR product: one engine, three clients (CLI, MCP server, web UI) over Mar
 
 | Package | Owns | Never |
 | --- | --- | --- |
-| `markdown` | Finding and parsing frontmatter, revisions, splicing a change into the original bytes ([editing profile](packages/markdown/docs/editing-profile.md)) | Reads or writes files; re-serialises YAML or Markdown; rewrites the body |
+| `contracts` | Types and constants every package shares: records, diagnostic and error codes, the API, the `--json` envelope | Has runtime dependencies or logic beyond constant tables |
+| `markdown` | Finding and parsing frontmatter, revisions, splicing a change into the original bytes, writing new files ([editing profile](packages/markdown/docs/editing-profile.md)) | Reads or writes files; re-serialises YAML or Markdown; rewrites the body |
+| `core` | Every rule: validation, scope resolution, commands and queries over ports ([validation](packages/core/docs/validation.md)) | Imports `node:*`, the filesystem, the clock or an adapter; formats output |
+| `store` | The filesystem adapters: the data folder, the registry, project files, locks and atomic writes ([data folder](packages/store/docs/data-folder.md)) | Decides a rule; writes during a read |
+| `cli` | Commands, human output, `--json` envelopes and exit codes ([output](packages/cli/docs/output.md)) | Reads `process`; calls core or the store directly (only `ShipfrApi`) |
+| `apps/shipfr` | The `shipfr` binary: wires core, the store and the CLI | Holds logic; `src/bin.ts` is the only file that reads `process` |
+
+Dependencies point one way: `contracts` ← `markdown`, `core` ← `store`; `contracts` ← `cli`; everything ← `apps/shipfr`.
 
 - **Shared packages publish built ESM** (`dist/`) through `exports` with types. Never import another package's files by path.
 

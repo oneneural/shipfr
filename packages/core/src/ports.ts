@@ -1,0 +1,102 @@
+import type { ParsedSource, ShipfrError } from "@shipfr/contracts";
+
+/**
+ * The interfaces core needs from the outside world. Adapters implement them (the store for files, the app for the
+ * clock and IDs); tests use in-memory versions. A port signals an expected failure by throwing `PortFailure`.
+ */
+
+/** What a project folder holds at `.shipfr/project.md`. */
+export type DescriptorRead =
+	| { readonly kind: "missing" }
+	| { readonly kind: "unreadable"; readonly message: string }
+	| { readonly kind: "read"; readonly source: ParsedSource };
+
+/** Reading project files. Read operations get only this, so they can't write (SHIP-45). */
+export interface ContentReader {
+	/** The real path of the folder at `path` resolved against `base`, or null when there is no such folder. */
+	resolveDirectory(base: string, path: string): Promise<string | null>;
+	/** The nearest folder at or above `start` (a real path) that holds `.shipfr/project.md`, or null. */
+	findProjectRoot(start: string): Promise<string | null>;
+	readDescriptor(root: string): Promise<DescriptorRead>;
+}
+
+/** One frontmatter key of a new descriptor, in the order core chose. */
+export interface DescriptorField {
+	readonly key: string;
+	readonly value: string | number;
+	readonly quote: boolean;
+}
+
+export interface ContentWriter {
+	/** Writes `.shipfr/project.md` atomically, never over an existing file: `exists` if one is already there. */
+	createDescriptor(root: string, fields: readonly DescriptorField[]): Promise<"created" | "exists">;
+}
+
+export type ContentStore = ContentReader & ContentWriter;
+
+/** One registered project: only facts local to this machine. Key and name live in the descriptor. */
+export interface RegistryEntry {
+	readonly uid: string;
+	readonly path: string;
+	readonly added_at: string;
+}
+
+export interface RegistrySnapshot {
+	/** False when the registry file doesn't exist yet (an empty registry). */
+	readonly exists: boolean;
+	readonly entries: readonly RegistryEntry[];
+}
+
+export interface RegistryLocation {
+	readonly dataFolder: string;
+	readonly registryPath: string;
+}
+
+export interface RegistryReader {
+	readonly location: RegistryLocation;
+	/** Never creates the data folder or the registry. */
+	read(): Promise<RegistrySnapshot>;
+}
+
+/** What core decided to do with the registry, given its current entries. */
+export type RegistryDecision =
+	| { readonly kind: "add"; readonly entry: RegistryEntry }
+	| { readonly kind: "keep"; readonly entry: RegistryEntry }
+	| { readonly kind: "refuse"; readonly error: ShipfrError };
+
+export interface RegistryWriter {
+	/**
+	 * Takes the registry lock, reads the current entries, asks `decide`, and on `add` writes the new registry
+	 * atomically. Returns the decision. The rule is core's; the adapter only provides the transaction.
+	 */
+	update(decide: (current: RegistrySnapshot) => RegistryDecision): Promise<RegistryDecision>;
+}
+
+export type Registry = RegistryReader & RegistryWriter;
+
+export interface Clock {
+	now(): Date;
+}
+
+export interface IdGenerator {
+	/** A new UUIDv7 in lowercase canonical form. */
+	uuid(): string;
+}
+
+export interface Ports {
+	readonly content: ContentStore;
+	readonly registry: Registry;
+	readonly clock: Clock;
+	readonly ids: IdGenerator;
+}
+
+/** An expected failure inside a port, such as an unreadable registry or a held lock. */
+export class PortFailure extends Error {
+	readonly error: ShipfrError;
+
+	constructor(error: ShipfrError) {
+		super(error.message);
+		this.name = "PortFailure";
+		this.error = error;
+	}
+}

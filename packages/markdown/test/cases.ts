@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import type { DiagnosticCode } from "../src/index.ts";
+import type { DiagnosticCode } from "@shipfr/contracts";
 
 const fixtures = fileURLToPath(new URL("./fixtures/", import.meta.url));
 

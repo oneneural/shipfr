@@ -1,0 +1,54 @@
+/** Why a file can't be read at all: the file itself is broken. */
+export type MalformedCode =
+	| "malformed.binary"
+	| "malformed.encoding"
+	| "malformed.unterminated_frontmatter"
+	| "malformed.yaml"
+	| "malformed.duplicate_key"
+	| "malformed.not_a_mapping";
+
+/** Why ShipFR won't edit a well-formed file: the edit can't be made without touching other bytes. */
+export type RefusedCode =
+	| "refused.no_frontmatter"
+	| "refused.flow_mapping"
+	| "refused.status_alias"
+	| "refused.status_anchor"
+	| "refused.status_tag"
+	| "refused.status_not_scalar"
+	| "refused.status_multiline"
+	| "refused.unsafe_edit";
+
+/** A file reads, but a value breaks file format v1 (ADR 0001). */
+export type ValidationCode =
+	| "validation.missing_key"
+	| "validation.wrong_type"
+	| "validation.bad_value";
+
+/** A registered project doesn't match what is on disk, or clashes with another registration. */
+export type RegistryCode =
+	| "registry.project_missing"
+	| "registry.project_unreadable"
+	| "registry.uid_mismatch"
+	| "registry.duplicate_key";
+
+export type DiagnosticCode =
+	| MalformedCode
+	| RefusedCode
+	| ValidationCode
+	| RegistryCode
+	| "schema.unsupported"
+	| "metadata.unknown_key";
+
+/** Errors make a file invalid; warnings and notes are shown and block nothing (ADR 0001). */
+export type Severity = "error" | "warning" | "note";
+
+/** A problem with a file, located by its 1-based line (and column) when known. */
+export interface Diagnostic {
+	readonly code: DiagnosticCode;
+	readonly severity: Severity;
+	readonly message: string;
+	/** The top-level frontmatter key the problem is about. */
+	readonly key?: string;
+	readonly line?: number;
+	readonly column?: number;
+}

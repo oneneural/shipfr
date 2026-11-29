@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
+import type { RefusedCode } from "@shipfr/contracts";
 import { isAlias, isScalar, Scalar } from "yaml";
-import { type Diagnostic, isMalformed, type RefusedCode } from "./diagnostic.ts";
+import { isMalformed, type SourceDiagnostic, sourceError } from "./diagnostic.ts";
 import { findStatusPair, type IssueSource, readIssueSource } from "./issue-source.ts";
 import { positionAt } from "./lines.ts";
 import { revisionOf } from "./revision.ts";
@@ -22,8 +23,8 @@ export interface StaleRevisionConflict {
 
 export type SetStatusError =
 	| StaleRevisionConflict
-	| { readonly code: "malformed"; readonly diagnostics: readonly Diagnostic[] }
-	| { readonly code: "refused"; readonly diagnostics: readonly Diagnostic[] }
+	| { readonly code: "malformed"; readonly diagnostics: readonly SourceDiagnostic[] }
+	| { readonly code: "refused"; readonly diagnostics: readonly SourceDiagnostic[] }
 	| { readonly code: "invalid_input"; readonly message: string };
 
 export type SetStatusResult =
@@ -100,7 +101,7 @@ export function setStatus(bytes: Uint8Array, input: SetStatusInput): SetStatusRe
 function planSplice(
 	source: IssueSource,
 	status: string,
-): { readonly splice: Splice | null } | { readonly diagnostic: Diagnostic } {
+): { readonly splice: Splice | null } | { readonly diagnostic: SourceDiagnostic } {
 	const { text, block, root } = source;
 	const at = (offset: number): number => block.start + offset;
 
@@ -192,7 +193,7 @@ function spliceBytes(bytes: Uint8Array, text: string, splice: Splice): Uint8Arra
 }
 
 /** Re-reads the edited file: it must parse, hold the new status, and keep every other key's data equal. */
-function verify(source: IssueSource, next: Uint8Array, status: string): Diagnostic | null {
+function verify(source: IssueSource, next: Uint8Array, status: string): SourceDiagnostic | null {
 	const reread = readIssueSource(next);
 	const before = withoutStatus(source.data);
 	const ok =
@@ -202,7 +203,7 @@ function verify(source: IssueSource, next: Uint8Array, status: string): Diagnost
 	if (ok) return null;
 	const message =
 		"The edited file would not read back with only its status changed, so it was not edited.";
-	return { code: "refused.unsafe_edit", message, line: 1 };
+	return sourceError("refused.unsafe_edit", message, 1);
 }
 
 function withoutStatus(data: Readonly<Record<string, unknown>>): Record<string, unknown> {
@@ -215,11 +216,11 @@ function refuse(
 	index: number,
 	code: RefusedCode,
 	message: string,
-): { readonly diagnostic: Diagnostic } {
-	return { diagnostic: { code, message, line: positionAt(text, index).line } };
+): { readonly diagnostic: SourceDiagnostic } {
+	return { diagnostic: sourceError(code, message, positionAt(text, index).line) };
 }
 
-function diagnosticsError(diagnostics: readonly Diagnostic[]): SetStatusError {
+function diagnosticsError(diagnostics: readonly SourceDiagnostic[]): SetStatusError {
 	return diagnostics.some(isMalformed)
 		? { code: "malformed", diagnostics }
 		: { code: "refused", diagnostics };

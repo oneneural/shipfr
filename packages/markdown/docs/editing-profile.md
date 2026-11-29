@@ -71,4 +71,8 @@ These files are well-formed but are not edited, because the change can't be made
 
 - Lines ending in a lone CR (classic Mac) are not recognised as line breaks.
 - Only status is edited. Other fields reuse the same splice when their tasks need them.
-- The error codes live here until `packages/contracts` exists; then they move there and each client maps them once (doc-3).
+- The diagnostic codes are types in `@shipfr/contracts`, where each client maps them once (doc-3). Every diagnostic this package reports has severity `error`.
+
+## Writing a new file
+
+`formatNewFile` writes a file nobody has edited yet, such as the descriptor `project add --init` creates: `---`, one `key: value` line per entry in the given order, `---`, then the body, as UTF-8 without a byte order mark, with LF newlines and a final newline. Strings are plain when they read back as the same string and double-quoted otherwise (JSON escaping); an entry can ask for quotes, as ShipFR does for UIDs, keys, names and timestamps. The function parses its own output and throws if it doesn't read back as the entries. It is never used on an existing file: edits splice.

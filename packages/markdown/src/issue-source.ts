@@ -1,6 +1,6 @@
 import { type Document, isMap, isScalar, type Pair, parseDocument, type YAMLMap } from "yaml";
 import { decodeUtf8 } from "./decode.ts";
-import type { Diagnostic } from "./diagnostic.ts";
+import { type SourceDiagnostic, sourceError } from "./diagnostic.ts";
 import { type FrontmatterBlock, findFrontmatter } from "./frontmatter.ts";
 import { positionAt } from "./lines.ts";
 
@@ -16,7 +16,7 @@ export interface IssueSource {
 
 export type ReadResult =
 	| { readonly ok: true; readonly source: IssueSource }
-	| { readonly ok: false; readonly diagnostics: readonly Diagnostic[] };
+	| { readonly ok: false; readonly diagnostics: readonly SourceDiagnostic[] };
 
 /** YAML 1.2 core schema, duplicate keys rejected, no custom tags, so nothing but plain data is ever built. */
 export const YAML_OPTIONS = {
@@ -38,33 +38,28 @@ export function readIssueSource(bytes: Uint8Array): ReadResult {
 	if (found.kind === "absent") {
 		const message =
 			"The file has no YAML frontmatter (a first line of `---`), so it is not an issue file.";
-		return { ok: false, diagnostics: [{ code: "refused.no_frontmatter", message, line: 1 }] };
+		return { ok: false, diagnostics: [sourceError("refused.no_frontmatter", message, 1)] };
 	}
 	if (found.kind === "unterminated") {
 		const message = "The frontmatter opened on line 1 has no closing `---` line.";
 		return {
 			ok: false,
-			diagnostics: [{ code: "malformed.unterminated_frontmatter", message, line: 1 }],
+			diagnostics: [sourceError("malformed.unterminated_frontmatter", message, 1)],
 		};
 	}
 	const { block } = found;
 
 	const document = parseDocument(text.slice(block.start, block.end), YAML_OPTIONS);
 	if (document.errors.length > 0) {
-		const diagnostics = document.errors.map((error): Diagnostic => {
+		const diagnostics = document.errors.map((error): SourceDiagnostic => {
 			const index = block.start + error.pos[0];
 			const { line, column } = positionAt(text, index);
 			if (error.code === "DUPLICATE_KEY") {
 				const key = keyAt(text, index);
 				const message = `Frontmatter YAML: the key ${key === null ? "" : `"${key}" `}appears more than once.`;
-				return { code: "malformed.duplicate_key", message, line, column };
+				return sourceError("malformed.duplicate_key", message, line, column);
 			}
-			return {
-				code: "malformed.yaml",
-				message: `Frontmatter YAML: ${error.message}`,
-				line,
-				column,
-			};
+			return sourceError("malformed.yaml", `Frontmatter YAML: ${error.message}`, line, column);
 		});
 		return { ok: false, diagnostics };
 	}
@@ -73,7 +68,7 @@ export function readIssueSource(bytes: Uint8Array): ReadResult {
 	if (contents !== null && !isMap(contents)) {
 		const { line } = positionAt(text, block.start + (contents.range?.[0] ?? 0));
 		const message = "The frontmatter must be a mapping of keys to values.";
-		return { ok: false, diagnostics: [{ code: "malformed.not_a_mapping", message, line }] };
+		return { ok: false, diagnostics: [sourceError("malformed.not_a_mapping", message, line)] };
 	}
 
 	let data: Record<string, unknown>;
@@ -82,7 +77,7 @@ export function readIssueSource(bytes: Uint8Array): ReadResult {
 	} catch (error) {
 		const message = `Frontmatter YAML: ${error instanceof Error ? error.message : String(error)}`;
 		const { line } = positionAt(text, block.start);
-		return { ok: false, diagnostics: [{ code: "malformed.yaml", message, line }] };
+		return { ok: false, diagnostics: [sourceError("malformed.yaml", message, line)] };
 	}
 
 	return { ok: true, source: { text, block, document, root: contents, data } };

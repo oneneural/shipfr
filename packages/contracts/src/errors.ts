@@ -1,0 +1,64 @@
+/**
+ * Why an operation failed. Codes are dotted lowercase and stable: clients branch on them. Each belongs to one
+ * category of the product brief's error taxonomy (section 16.8), and each client maps categories once (doc-3).
+ */
+export type ErrorCode =
+	| "invalid_input"
+	| "not_found.project"
+	| "scope.no_project"
+	| "scope.ambiguous"
+	| "project.not_initialized"
+	| "project.already_initialized"
+	| "conflict.project_moved"
+	| "conflict.path_registered"
+	| "validation.failed"
+	| "schema.unsupported"
+	| "store.registry_invalid"
+	| "store.locked"
+	| "io.failure"
+	| "internal";
+
+export type ErrorCategory =
+	| "invalid_argument"
+	| "not_found"
+	| "ambiguous_project"
+	| "recovery_required"
+	| "validation_failed"
+	| "schema_unsupported"
+	| "store_unavailable"
+	| "io_failure"
+	| "internal";
+
+export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
+	invalid_input: "invalid_argument",
+	"not_found.project": "not_found",
+	"scope.no_project": "not_found",
+	"scope.ambiguous": "ambiguous_project",
+	"project.not_initialized": "not_found",
+	"project.already_initialized": "invalid_argument",
+	"conflict.project_moved": "recovery_required",
+	"conflict.path_registered": "recovery_required",
+	"validation.failed": "validation_failed",
+	"schema.unsupported": "schema_unsupported",
+	"store.registry_invalid": "store_unavailable",
+	"store.locked": "store_unavailable",
+	"io.failure": "io_failure",
+	internal: "internal",
+};
+
+/** Codes where trying the same call again later can succeed without changing anything. */
+const RETRYABLE: ReadonlySet<ErrorCode> = new Set<ErrorCode>(["store.locked"]);
+
+export function isRetryable(code: ErrorCode): boolean {
+	return RETRYABLE.has(code);
+}
+
+export interface ShipfrError {
+	readonly code: ErrorCode;
+	/** One or two sentences for a person: what went wrong, where. */
+	readonly message: string;
+	/** What to do next, when there is an obvious step. */
+	readonly hint?: string;
+	/** Machine-readable facts, such as the candidates of an ambiguous match. */
+	readonly details?: Readonly<Record<string, unknown>>;
+}

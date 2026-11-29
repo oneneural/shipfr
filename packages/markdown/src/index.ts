@@ -1,5 +1,5 @@
-export type { Diagnostic, DiagnosticCode, MalformedCode, RefusedCode } from "./diagnostic.ts";
-export { type ParseIssueResult, parseIssue } from "./parse-issue.ts";
+export { type FileEntry, formatNewFile } from "./format-new-file.ts";
+export { type ParseIssueResult, parseIssue, parseSource } from "./parse-issue.ts";
 export { revisionOf } from "./revision.ts";
 export {
 	type SetStatusError,

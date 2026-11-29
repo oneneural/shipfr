@@ -1,0 +1,25 @@
+{
+	"name": "@shipfr/cli",
+	"version": "0.0.0",
+	"private": true,
+	"type": "module",
+	"description": "The shipfr command line: commands, human output and --json envelopes",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"default": "./dist/index.js"
+		}
+	},
+	"files": [
+		"dist"
+	],
+	"scripts": {
+		"build": "tsc -b tsconfig.build.json",
+		"typecheck": "tsc -p tsconfig.json --noEmit",
+		"test": "vitest run --project cli --root ../.."
+	},
+	"dependencies": {
+		"@shipfr/contracts": "workspace:*",
+		"commander": "15.1.0"
+	}
+}

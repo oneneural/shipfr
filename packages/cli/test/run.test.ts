@@ -1,0 +1,143 @@
+import {
+	ERROR_CATEGORY,
+	type ErrorCode,
+	type Outcome,
+	type ProjectDetail,
+	type ShipfrApi,
+} from "@shipfr/contracts";
+import { describe, expect, it } from "vitest";
+import { tilde } from "../src/human.ts";
+import { runCli } from "../src/index.ts";
+
+const detail: ProjectDetail = {
+	uid: "019b3fa1-2ce8-7000-8000-000000000001",
+	key: "ATL",
+	name: "Atlas",
+	path: "/home/dana/dev/atlas",
+	added_at: "2026-11-29T10:00:00Z",
+	state: "ok",
+	diagnostics: [],
+	description: null,
+	created_at: null,
+	overview: null,
+	descriptor: { file: ".shipfr/project.md", revision: null },
+};
+
+function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
+	const answer = async () => outcome as never;
+	return { addProject: answer, listProjects: answer, showProject: answer, workspace: answer };
+}
+
+async function run(argv: string[], api: ShipfrApi, { tty = false, env = {} } = {}) {
+	let stdout = "";
+	let stderr = "";
+	const code = await runCli({
+		argv,
+		cwd: "/home/dana/dev/atlas",
+		env: { HOME: "/home/dana", ...env },
+		stdout: { write: (t: string) => (stdout += t), isTTY: tty },
+		stderr: { write: (t: string) => (stderr += t), isTTY: tty },
+		api,
+		version: "1.2.3",
+	});
+	return { code, stdout, stderr };
+}
+
+describe("exit codes follow the error's category", () => {
+	const expected: Record<string, number> = {
+		internal: 1,
+		invalid_argument: 2,
+		not_found: 3,
+		ambiguous_project: 4,
+		recovery_required: 4,
+		validation_failed: 5,
+		schema_unsupported: 5,
+		store_unavailable: 6,
+		io_failure: 6,
+	};
+	it.each(Object.keys(ERROR_CATEGORY) as ErrorCode[])("%s", async (code) => {
+		const result = await run(
+			["project", "list", "--json"],
+			fakeApi({ ok: false, error: { code, message: "m" } }),
+		);
+		expect(result.code).toBe(expected[ERROR_CATEGORY[code]]);
+		expect(JSON.parse(result.stdout).error).toStrictEqual({
+			code,
+			category: ERROR_CATEGORY[code],
+			message: "m",
+			hint: null,
+			retryable: code === "store.locked",
+			details: {},
+		});
+	});
+});
+
+describe("output", () => {
+	it("uses colour only on a TTY without NO_COLOR and without --json", async () => {
+		const api = fakeApi({ ok: true, value: { projects: [detail] }, warnings: [] });
+		expect((await run(["project", "list"], api, { tty: true })).stdout).toContain("\u001b[");
+		expect(
+			(await run(["project", "list"], api, { tty: true, env: { NO_COLOR: "1" } })).stdout,
+		).not.toContain("\u001b[");
+		expect((await run(["project", "list"], api)).stdout).not.toContain("\u001b[");
+		expect((await run(["project", "list", "--json"], api, { tty: true })).stdout).not.toContain(
+			"\u001b[",
+		);
+	});
+
+	it("sends warnings to stderr as text and into meta.warnings as JSON", async () => {
+		const warning = {
+			code: "registry.duplicate_key",
+			severity: "warning",
+			message: "Shared key.",
+		} as const;
+		const api = fakeApi({
+			ok: true,
+			value: { outcome: "registered", project: detail },
+			warnings: [warning],
+		});
+		const text = await run(["project", "add"], api);
+		expect(text.stderr).toBe("warning: Shared key. (registry.duplicate_key)\n");
+		const json = await run(["project", "add", "--json"], api);
+		expect(json.stderr).toBe("");
+		expect(JSON.parse(json.stdout).meta.warnings).toStrictEqual([warning]);
+	});
+
+	it("passes --project and the cwd to the API", async () => {
+		let seen: unknown;
+		const api = fakeApi({ ok: true, value: detail, warnings: [] });
+		api.showProject = async (scope) => {
+			seen = scope;
+			return { ok: true, value: detail, warnings: [] };
+		};
+		await run(["--project", "ATL", "project", "show"], api);
+		expect(seen).toStrictEqual({ cwd: "/home/dana/dev/atlas", project: "ATL" });
+		await run(["project", "show"], api);
+		expect(seen).toStrictEqual({ cwd: "/home/dana/dev/atlas" });
+	});
+
+	it("ignores a --json after --", async () => {
+		const api = fakeApi({ ok: true, value: detail, warnings: [] });
+		const result = await run(["project", "show", "--", "--json"], api);
+		expect(result.stdout.startsWith("ATL  Atlas")).toBe(true);
+	});
+
+	it("prints its version", async () => {
+		expect((await run(["-V"], fakeApi({ ok: true, value: null, warnings: [] }))).stdout).toBe(
+			"1.2.3\n",
+		);
+	});
+});
+
+describe("tilde", () => {
+	it.each([
+		["/home/dana/dev/atlas", "/home/dana", "~/dev/atlas"],
+		["/home/dana", "/home/dana", "~"],
+		["/home/danaX/atlas", "/home/dana", "/home/danaX/atlas"],
+		["/srv/atlas", "/home/dana", "/srv/atlas"],
+		["/home/dana/x", undefined, "/home/dana/x"],
+		["/x", "/", "/x"],
+	])("%s with home %s is %s", (path, home, expected) => {
+		expect(tilde(path, home)).toBe(expected);
+	});
+});

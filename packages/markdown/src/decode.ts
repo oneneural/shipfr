@@ -1,9 +1,10 @@
-import type { Diagnostic } from "./diagnostic.ts";
+import type { MalformedCode } from "@shipfr/contracts";
+import { type SourceDiagnostic, sourceError } from "./diagnostic.ts";
 import { lineOfByte } from "./lines.ts";
 
 export type DecodeResult =
 	| { readonly ok: true; readonly text: string; readonly bomLength: number }
-	| { readonly ok: false; readonly diagnostic: Diagnostic };
+	| { readonly ok: false; readonly diagnostic: SourceDiagnostic };
 
 const BOM = "﻿";
 const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
@@ -31,13 +32,13 @@ export function decodeUtf8(bytes: Uint8Array): DecodeResult {
 }
 
 function failure(
-	code: Diagnostic["code"],
+	code: MalformedCode,
 	what: string,
 	bytes: Uint8Array,
 	offset: number,
 ): DecodeResult {
 	const line = lineOfByte(bytes, offset);
-	return { ok: false, diagnostic: { code, message: `The file ${what} (byte ${offset}).`, line } };
+	return { ok: false, diagnostic: sourceError(code, `The file ${what} (byte ${offset}).`, line) };
 }
 
 /** The offset of the first byte that is not part of a well-formed UTF-8 sequence, or -1. */
