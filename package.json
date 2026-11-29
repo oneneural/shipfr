@@ -12,7 +12,9 @@
 		"lint": "biome ci . && sherif && knip",
 		"format": "biome check --write .",
 		"test": "vitest run",
-		"check": "pnpm build && pnpm typecheck && pnpm lint && pnpm test"
+		"check": "pnpm build && pnpm typecheck && pnpm lint && pnpm test",
+		"release:pack": "pnpm build && node apps/shipfr/scripts/pack.ts",
+		"release:smoke": "node apps/shipfr/scripts/smoke.ts"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^2.6.9",

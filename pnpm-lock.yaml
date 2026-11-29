@@ -218,6 +218,10 @@ importers:
       '@shipfr/store':
         specifier: workspace:*
         version: link:../../packages/store
+    devDependencies:
+      rolldown:
+        specifier: 1.3.4
+        version: 1.3.4
 
   packages/cli:
     dependencies:

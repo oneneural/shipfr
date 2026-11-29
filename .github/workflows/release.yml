@@ -1,0 +1,60 @@
+# Pushing a tag v<version> that matches apps/shipfr's version runs every check, packs the tarball, smoke-tests it and
+# creates a GitHub pre-release with the tarball and its SHA-256. Nothing is published to npm (ADR 0002).
+# How to cut one: docs/releasing.md. Third-party actions are pinned to commit SHAs (the version is in the comment).
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The token stays out of .git/config while install, build, tests and the smoke test run.
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      # Before anything is installed: a tag that doesn't name the package's version fails here, with no release.
+      - name: Check the tag matches the version
+        run: node apps/shipfr/scripts/release-tag.ts "$GITHUB_REF_NAME"
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: Build
+        run: pnpm build
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Lint
+        run: pnpm lint
+      - name: Test
+        run: pnpm test
+      - name: Pack the tarball
+        run: node apps/shipfr/scripts/pack.ts
+      - name: Smoke-test the installed tarball
+        run: pnpm release:smoke
+      - name: Create the pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          gh release create "$GITHUB_REF_NAME" \
+            --verify-tag \
+            --prerelease \
+            --title "shipfr $version" \
+            --generate-notes \
+            "apps/shipfr/release/shipfr-$version.tgz" \
+            "apps/shipfr/release/shipfr-$version.tgz.sha256"

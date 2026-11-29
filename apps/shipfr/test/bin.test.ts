@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { machine } from "./harness.ts";
+import { machine, VERSION } from "./harness.ts";
 
 // The built `shipfr` binary, run as a person or a script would. `pnpm check` builds before it tests.
 const bin = fileURLToPath(new URL("../dist/bin.js", import.meta.url));
@@ -134,7 +134,7 @@ describe("the shipfr binary", () => {
 		const m = machine();
 		expect(shipfr(["--version"], m.home, m.home, m.data)).toStrictEqual({
 			code: 0,
-			stdout: "0.0.0\n",
+			stdout: `${VERSION}\n`,
 			stderr: "",
 		});
 	});

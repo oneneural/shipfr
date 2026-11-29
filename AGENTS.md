@@ -44,4 +44,4 @@ Dependencies point one way: `contracts` ← `markdown`, `core` ← `store`; `con
 
 ## Checks
 
-`pnpm check` runs, in order: `tsc -b` (build), each package's `tsc --noEmit` over its source and tests, `biome ci` (lint, format, import order), `sherif` (package.json consistency), `knip` (unused files, exports and dependencies), then Vitest. It must pass before a pull request. CI runs on Ubuntu only while the repo is private; check macOS locally.
+`pnpm check` runs, in order: `tsc -b` (build), each package's `tsc --noEmit` over its source and tests, `biome ci` (lint, format, import order), `sherif` (package.json consistency), `knip` (unused files, exports and dependencies), then Vitest. It must pass before a pull request. CI then packs the installable tarball and smoke-tests it (`pnpm release:pack`, `pnpm release:smoke`; [releasing](docs/releasing.md)). CI runs on Ubuntu only while the repo is private; check macOS locally.

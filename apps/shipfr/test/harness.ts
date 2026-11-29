@@ -19,6 +19,13 @@ import { afterEach } from "vitest";
 import { main } from "../src/compose.ts";
 
 const fixtures = fileURLToPath(new URL("./fixtures/", import.meta.url));
+
+/** The app's version, as `shipfr --version` prints it. */
+export const VERSION: string = (
+	JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
+		version: string;
+	}
+).version;
 const made: string[] = [];
 
 afterEach(() => {

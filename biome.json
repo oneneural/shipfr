@@ -54,7 +54,7 @@
 			}
 		},
 		{
-			"includes": ["apps/shipfr/src/bin.ts"],
+			"includes": ["apps/shipfr/src/bin.ts", "apps/shipfr/scripts/**"],
 			"linter": {
 				"rules": {
 					"style": {
