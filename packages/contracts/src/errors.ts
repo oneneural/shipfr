@@ -23,6 +23,9 @@ export type ErrorCode =
 	| "store.registry_invalid"
 	| "store.locked"
 	| "io.failure"
+	| "service.unavailable"
+	| "service.refused"
+	| "service.start_failed"
 	| "internal";
 
 export type ErrorCategory =
@@ -59,11 +62,17 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"store.registry_invalid": "store_unavailable",
 	"store.locked": "store_unavailable",
 	"io.failure": "io_failure",
+	"service.unavailable": "store_unavailable",
+	"service.refused": "store_unavailable",
+	"service.start_failed": "io_failure",
 	internal: "internal",
 };
 
 /** Codes where trying the same call again later can succeed without changing anything. */
-const RETRYABLE: ReadonlySet<ErrorCode> = new Set<ErrorCode>(["store.locked"]);
+const RETRYABLE: ReadonlySet<ErrorCode> = new Set<ErrorCode>([
+	"store.locked",
+	"service.unavailable",
+]);
 
 export function isRetryable(code: ErrorCode): boolean {
 	return RETRYABLE.has(code);

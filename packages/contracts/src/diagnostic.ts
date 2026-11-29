@@ -51,7 +51,8 @@ export type DiagnosticCode =
 	| LinkCode
 	| "file.unreadable"
 	| "schema.unsupported"
-	| "metadata.unknown_key";
+	| "metadata.unknown_key"
+	| "service.version_mismatch";
 
 /** Errors make a file invalid; warnings and notes are shown and block nothing (ADR 0001). */
 export type Severity = "error" | "warning" | "note";

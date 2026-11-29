@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+	API_ROUTES,
 	ERROR_CATEGORY,
 	type ErrorCode,
+	HTTP_STATUS,
 	ISSUE_STATUSES,
 	isRetryable,
+	SERVICE_STATUS_ROUTE,
+	SERVICE_STOP_ROUTE,
 	STATUS_LABEL,
 } from "../src/index.ts";
 
@@ -15,9 +19,24 @@ describe("error codes", () => {
 		}
 	});
 
-	it("marks only a held lock as retryable", () => {
+	it("marks only a held lock and an unreachable service as retryable", () => {
 		const codes = Object.keys(ERROR_CATEGORY) as ErrorCode[];
-		expect(codes.filter(isRetryable)).toStrictEqual(["store.locked"]);
+		expect(codes.filter(isRetryable)).toStrictEqual(["store.locked", "service.unavailable"]);
+	});
+});
+
+describe("service routes", () => {
+	it("give every API method its own POST path under /v1", () => {
+		const paths = Object.values(API_ROUTES);
+		expect(new Set(paths).size).toBe(paths.length);
+		for (const [method, path] of Object.entries(API_ROUTES)) expect(path).toBe(`/v1/${method}`);
+		expect(paths).not.toContain(SERVICE_STATUS_ROUTE);
+		expect(paths).not.toContain(SERVICE_STOP_ROUTE);
+	});
+
+	it("map every error category to an HTTP error status", () => {
+		const categories = new Set(Object.values(ERROR_CATEGORY));
+		for (const category of categories) expect(HTTP_STATUS[category]).toBeGreaterThanOrEqual(400);
 	});
 });
 

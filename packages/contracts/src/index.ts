@@ -69,6 +69,19 @@ export type {
 	RelocateProjectResult,
 	WorkspaceInfo,
 } from "./records.ts";
+export {
+	API_ROUTES,
+	HTTP_STATUS,
+	SERVICE_STATUS_ROUTE,
+	SERVICE_STOP_ROUTE,
+	type ServiceControl,
+	type ServiceStart,
+	type ServiceStartInput,
+	type ServiceStartOutcome,
+	type ServiceStatus,
+	type ServiceStop,
+	type ServiceStopOutcome,
+} from "./service.ts";
 export type { ParsedSource } from "./source.ts";
 
 /** The file format version this ShipFR reads and writes (ADR 0001). */
