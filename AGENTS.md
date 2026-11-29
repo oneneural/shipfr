@@ -22,7 +22,9 @@ The ShipFR product: one engine, three clients (CLI, MCP server, web UI) over Mar
 
 ## Packages and boundaries
 
-No packages yet. Each package adds its row here: what it owns and what it must never do.
+| Package | Owns | Never |
+| --- | --- | --- |
+| `markdown` | Finding and parsing frontmatter, revisions, splicing a change into the original bytes ([editing profile](packages/markdown/docs/editing-profile.md)) | Reads or writes files; re-serialises YAML or Markdown; rewrites the body |
 
 - **Shared packages publish built ESM** (`dist/`) through `exports` with types. Never import another package's files by path.
 

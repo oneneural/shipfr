@@ -4,5 +4,5 @@
 		"noEmit": true
 	},
 	"include": ["vitest.config.ts"],
-	"references": []
+	"references": [{ "path": "packages/markdown/tsconfig.build.json" }]
 }
