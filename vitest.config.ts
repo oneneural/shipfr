@@ -11,6 +11,7 @@ const projects = {
 	store: "packages/store",
 	service: "packages/service",
 	client: "packages/client",
+	mcp: "packages/mcp",
 	cli: "packages/cli",
 	shipfr: "apps/shipfr",
 };

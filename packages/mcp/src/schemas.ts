@@ -1,0 +1,156 @@
+import type { CreateIssueInput, EditIssueInput, ListIssuesInput } from "@shipfr/contracts";
+import { z } from "zod";
+
+/** A and B are assignable both ways. */
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+
+type Keys<T> = T extends readonly unknown[] ? never : T extends object ? keyof T : never;
+
+/** A and B are the same type, with the same keys at every level, so an optional field can't be missed either. */
+type Exact<A, B> =
+	Same<A, B> extends true
+		? Same<Keys<A>, Keys<B>> extends true
+			? A extends readonly unknown[]
+				? true
+				: A extends object
+					? {
+							[K in keyof A & keyof B]-?: Exact<NonNullable<A[K]>, NonNullable<B[K]>>;
+						}[keyof A & keyof B] extends true
+						? true
+						: false
+					: true
+			: false
+		: false;
+
+/**
+ * Returns the schema unchanged, and fails to compile unless its output is exactly `T`: a field added to a contracts
+ * input and missed here fails `tsc` (the same check as `@shipfr/service`'s request schemas).
+ */
+function exact<T>() {
+	return <S extends z.ZodType>(
+		schema: S,
+		..._check: Exact<z.output<S>, T> extends true ? [] : [never]
+	): S => schema;
+}
+
+/** The project a tool works on: what `--project` takes. Every tool has it. */
+interface Project {
+	readonly project?: string;
+}
+
+/** Paging for the list tools. */
+interface Paging {
+	readonly limit?: number;
+	readonly cursor?: string;
+}
+
+export type ProjectListArgs = Paging;
+export type ProjectShowArgs = Project;
+export type IssueListArgs = Project & Omit<ListIssuesInput, "scope"> & Paging;
+export type IssueShowArgs = Project & { readonly ref: string };
+export type IssueCreateArgs = Project & Omit<CreateIssueInput, "scope">;
+/** As `EditIssueInput`, but the revision the agent read is required. */
+export type IssueEditArgs = Project &
+	Omit<EditIssueInput, "scope" | "expected_revision"> & { readonly expected_revision: string };
+
+const MAX_PAGE = 200;
+export const DEFAULT_PAGE = 50;
+
+// Only shapes are checked here; core checks every value, exactly as for the CLI.
+const text = z.string();
+const list = z.array(text).readonly();
+const project = text
+	.describe(
+		"The project: its key (ATL), UID or folder path. Default: the project the server's working folder is in.",
+	)
+	.exactOptional();
+const ref = text.describe("The issue: its readable ID (ATL-42, any case) or its UID.");
+const limit = z
+	.number()
+	.int()
+	.min(1)
+	.max(MAX_PAGE)
+	.describe(`How many rows to return, 1 to ${MAX_PAGE}; default ${DEFAULT_PAGE}.`)
+	.exactOptional();
+const cursor = text
+	.describe(
+		"`next_cursor` from the previous page of the same list; leave it out for the first page.",
+	)
+	.exactOptional();
+const status = text.describe(
+	"todo, in_progress, review or done (or the labels To Do, In Progress, Review, Done), any case.",
+);
+const priority = text.describe("urgent, high, medium or low, any case.");
+const labels = list.describe("Label names, each once: non-empty single lines.");
+const due = text.describe("A calendar date, YYYY-MM-DD.");
+const title = text.describe(
+	"A non-empty single line without control characters or surrounding spaces.",
+);
+const assignee = text.describe("One person or agent, as a single line.");
+const body = text.describe("The Markdown after the frontmatter, at most 1 MiB.");
+const estimate = z
+	.strictObject({
+		value: z.number().describe("A positive number."),
+		unit: text.describe("points, hours or days, singular or plural."),
+	})
+	.readonly()
+	.describe("How much work it is, such as { value: 3, unit: points }.");
+
+export const projectListSchema = exact<ProjectListArgs>()(z.strictObject({ limit, cursor }));
+
+export const projectShowSchema = exact<ProjectShowArgs>()(z.strictObject({ project }));
+
+export const issueListSchema = exact<IssueListArgs>()(
+	z.strictObject({
+		project,
+		status: z
+			.array(status)
+			.readonly()
+			.describe("Keep only these statuses; leave it out for every issue.")
+			.exactOptional(),
+		limit,
+		cursor,
+	}),
+);
+
+export const issueShowSchema = exact<IssueShowArgs>()(z.strictObject({ project, ref }));
+
+export const issueCreateSchema = exact<IssueCreateArgs>()(
+	z.strictObject({
+		project,
+		title,
+		status: status.describe("The status; todo when left out.").exactOptional(),
+		priority: priority.exactOptional(),
+		assignee: assignee.exactOptional(),
+		labels: labels.exactOptional(),
+		estimate: estimate.exactOptional(),
+		due: due.exactOptional(),
+		body: body.exactOptional(),
+	}),
+);
+
+export const issueEditSchema = exact<IssueEditArgs>()(
+	z.strictObject({
+		project,
+		ref,
+		expected_revision: text.describe(
+			"The revision you read (from issue_show or issue_list): sha256: and the hex digest, or at least its first 12 digits. The edit applies only if the file still has it.",
+		),
+		title: title.exactOptional(),
+		status: status.exactOptional(),
+		priority: priority
+			.nullable()
+			.describe("urgent, high, medium or low; null clears it.")
+			.exactOptional(),
+		assignee: assignee.nullable().describe("One person or agent; null clears it.").exactOptional(),
+		due: due.nullable().describe("YYYY-MM-DD; null clears it.").exactOptional(),
+		labels: labels
+			.nullable()
+			.describe("The whole new list; [] or null clears it. Not with add_labels or remove_labels.")
+			.exactOptional(),
+		add_labels: list.describe("Labels to add at the end, in this order.").exactOptional(),
+		remove_labels: list.describe("Labels to remove.").exactOptional(),
+		estimate: estimate.nullable().describe("{ value, unit }; null clears it.").exactOptional(),
+		body: body.describe("The whole new body.").exactOptional(),
+	}),
+);

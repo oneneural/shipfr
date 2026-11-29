@@ -1,0 +1,52 @@
+# MCP tools
+
+`shipfr mcp start` serves these six tools. Every result is the `--json` envelope of the matching CLI command ([output](../../cli/docs/output.md)), so an agent branches on `error.code` exactly as a script does.
+
+## The tools
+
+Every tool takes an optional `project`: a key (`ATL`), a UID or a folder path, as `--project`. Without it, the scope is the project the server's working folder is in (MCP clients start the server in their own folder).
+
+| Tool | As | Arguments beyond `project` | `data` |
+| --- | --- | --- | --- |
+| `project_list` | `shipfr project list` | `limit?`, `cursor?` (no `project`) | `projects` (this page), `total`, `next_cursor` |
+| `project_show` | `shipfr project show` | none | `ProjectDetail`, with the descriptor's `revision` |
+| `issue_list` | `shipfr issue list` | `status?` (a list of slugs or labels), `limit?`, `cursor?` | `IssueList` with this page's `issues` (each with its `revision`), `total` (every issue file), `next_cursor` |
+| `issue_show` | `shipfr issue show` | `ref` (ID in any case, or UID) | `IssueShow`: every field, the body, blockers, problems and `revision` |
+| `issue_create` | `shipfr issue create` | `title`, `status?`, `priority?`, `assignee?`, `labels?`, `estimate?` (`{ "value": 2, "unit": "days" }`), `due?` (`YYYY-MM-DD`), `body?` | `IssueCreate`: the new issue with its `revision` |
+| `issue_edit` | `shipfr issue edit` | `ref`, `expected_revision`, then any of `title`, `status`, `priority`, `assignee`, `due`, `labels`, `add_labels`, `remove_labels`, `estimate`, `body` | `IssueEdit`: `changes`, `previous_revision` and the new `revision` |
+
+- **Values** follow the CLI's rules, checked by the same core: statuses, priorities, dates, estimate units, single-line text, labels. A bad value is `invalid_input` and nothing is written.
+- **Clearing:** on `issue_edit`, `null` clears `priority`, `assignee`, `due`, `labels` or `estimate` (as `--clear`); `labels: []` clears the labels too. The title, status and body can't be cleared. A field left out is not touched.
+- **Labels** are real lists, so a label may contain a comma (the CLI can't name one).
+- **Annotations:** the four reads are `readOnlyHint: true`; `issue_create` and `issue_edit` are `readOnlyHint: false, destructiveHint: false`; every tool is `openWorldHint: false`.
+
+## Writes need the revision you read
+
+`issue_edit` requires `expected_revision`: the `revision` from `issue_show` or an `issue_list` row (`sha256:` and the digest, or at least its first 12 hex digits). The edit applies only if the file still has it. Otherwise the result is `conflict.stale_revision` with `details.current_revision` and nothing is written: show the issue again, then decide whether to edit.
+
+## Results
+
+- `structuredContent` is the envelope: `schema_version`, `ok`, `command` (`project.list`, `issue.edit` and so on, as the CLI), then `data` and `meta.warnings`, or `error` with `code`, `category`, `message`, `hint`, `retryable` and `details`.
+- The one `text` content block holds the same JSON, for clients that read only text.
+- A failed call sets `isError: true`.
+- There is no `outputSchema` yet; the records are described in [output](../../cli/docs/output.md).
+
+## Checking arguments
+
+The tools' JSON Schemas (with `additionalProperties: false`) are listed in `tools/list`, but the SDK's own check is not used, since it answers a wrong shape with bare text and no code. Each tool checks its arguments itself: a missing or unknown key, or a value of the wrong type, is `invalid_input` with `details.issues` (each a dotted `path` and a `message`), and nothing is called.
+
+## Pagination
+
+`limit` is 1 to 200 (default 50). When more rows follow, `next_cursor` is a string to pass back as `cursor` for the next page; on the last page it is null. A cursor is opaque: it holds the offset and the list it was made for (the tool, `project` and `status`), so one from another list, a broken one, or one past the end is `invalid_input` with `details.field: "cursor"`; leave it out to start again. The list is read whole on each call: an issue created between pages appears on a later page (it has the highest number), and one deleted can shift the rest by one.
+
+## The service
+
+Every call goes through the one local service, never in-process, so any number of agents share one write authority (doc-3). `mcp start` starts the service when none runs, at once in the background and again on any call that finds none (after `service stop`, a crash or the idle exit). A call that never reached the service is sent once more after the start; one that was sent and lost its answer is `service.unavailable` and never sent again. A running service of another version is `service.version_mismatch` and nothing is written; `shipfr service stop` fixes it.
+
+## Protocol versions
+
+Pinned in `MCP_PROTOCOL_VERSIONS`: `2026-07-28` (`server/discover`), `2025-11-25` and `2025-06-18` (`initialize`). A client offering only an older version gets `2025-11-25` back and can't connect. Each is tested with the SDK's client.
+
+## The process
+
+Stdout carries only newline-delimited JSON-RPC; every log line (such as the service it started) goes to stderr. When the client closes stdin or exits, `mcp start` exits 0; the service keeps running for other clients until its own idle exit (30 minutes without a request).
