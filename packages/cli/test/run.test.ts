@@ -481,7 +481,7 @@ describe("issue commands", () => {
 			"standard input is a terminal",
 			{ stdinTTY: true },
 			"--body-file - reads the body from standard input, which is a terminal here.",
-			"Pipe or redirect the body",
+			"Pipe or redirect the body: shipfr issue edit atl-7 --body-file - < notes.md",
 		],
 		[
 			"the input is not UTF-8",
@@ -505,7 +505,7 @@ describe("issue commands", () => {
 				return { ok: false, error: { code: "internal", message: "no" } };
 			};
 			const result = await run(
-				["issue", "edit", "ATL-42", "--body-file", "-", "--json"],
+				["issue", "edit", "atl-7", "--body-file", "-", "--json"],
 				api,
 				options,
 			);
@@ -515,7 +515,7 @@ describe("issue commands", () => {
 			};
 			expect(envelope.error.code).toBe("invalid_input");
 			expect(envelope.error.message).toContain(message);
-			if (hint !== undefined) expect(envelope.error.hint).toContain(hint);
+			if (hint !== undefined) expect(envelope.error.hint).toBe(hint);
 			expect(called).toBe(false);
 		},
 	);

@@ -299,7 +299,7 @@ export async function runCli(io: CliIo): Promise<number> {
 			if (typeof fields === "string") return usage(fields);
 			let body: string | undefined;
 			if (options.bodyFile !== undefined) {
-				const read = await readBody(io, options.bodyFile);
+				const read = await readBody(io, ref, options.bodyFile);
 				if (!read.ok) return fail("issue.edit", read.error);
 				body = read.body;
 			}
@@ -470,6 +470,7 @@ const MAX_BODY_BYTES = 1024 * 1024;
  */
 async function readBody(
 	io: CliIo,
+	ref: string,
 	path: string,
 ): Promise<{ ok: true; body: string } | { ok: false; error: ShipfrError }> {
 	const bad = (message: string, hint?: string): { ok: false; error: ShipfrError } => ({
@@ -485,7 +486,7 @@ async function readBody(
 	if (path === "-" && io.stdin.isTTY === true) {
 		return bad(
 			"--body-file - reads the body from standard input, which is a terminal here.",
-			"Pipe or redirect the body: shipfr issue edit ATL-42 --body-file - < notes.md",
+			`Pipe or redirect the body: shipfr issue edit ${ref} --body-file - < notes.md`,
 		);
 	}
 	let bytes: Uint8Array;
