@@ -6,23 +6,35 @@ Product domain: shipfr.sh. Maintainer: OneNeural. This checkout is early: the `s
 
 **License:** not chosen yet. The repo has no LICENSE file until the founder decides; the decision is tracked in the workspace (doc-2).
 
-## Requirements
+## Install
 
-- Node 26.13.1 (`.node-version`)
-- pnpm 12.23.0 (`packageManager`; pnpm switches itself to it)
+Pre-releases are tarballs on [GitHub releases](https://github.com/oneneural/shipfr/releases); nothing is on npm yet. You need Node 26.13.1 or later, npm and the GitHub CLI with access to this repo.
 
-## Install, check and test
+```bash
+cd "$(mktemp -d)"
+gh release download v0.1.0-pre.1 --repo oneneural/shipfr --pattern 'shipfr-*'
+shasum -a 256 -c shipfr-0.1.0-pre.1.tgz.sha256
+npm install -g ./shipfr-0.1.0-pre.1.tgz
+shipfr --version
+```
+
+The tarball has no dependencies, so the install needs no network. Upgrade by installing a newer tarball the same way; remove it with `npm uninstall -g shipfr`. Cutting a release: [docs/releasing.md](docs/releasing.md).
+
+## Develop, check and test
+
+From a checkout you need Node 26.13.1 (`.node-version`) and pnpm 12.23.0 (`packageManager`; pnpm switches itself to it).
 
 ```bash
 pnpm install
 pnpm check     # build, types, Biome, sherif, knip, then every test
 pnpm test      # every test
 pnpm format    # fix formatting and import order
+pnpm release:pack && pnpm release:smoke   # pack the installable tarball and smoke-test it
 ```
 
-`pnpm check` must pass before a pull request. CI runs the same steps on every pull request and on `main`.
+`pnpm check` must pass before a pull request. CI runs the same steps, then packs and smoke-tests the tarball, on every pull request and on `main`.
 
-## Try it
+## Try it from a checkout
 
 ```bash
 pnpm install && pnpm build
@@ -54,7 +66,8 @@ shipfr/
 │   ├── store/      the data folder, the registry, project locks and project files on disk
 │   └── cli/        commands, human output, --json and exit codes
 ├── docs/
-│   └── adr/        architecture decision records, starting with file format v1
-├── .github/        CI
+│   ├── adr/        architecture decision records: file format v1, the bundled package
+│   └── releasing.md  how to cut a pre-release
+├── .github/        CI and the release workflow
 └── AGENTS.md       rules for agents and people working in this repo
 ```

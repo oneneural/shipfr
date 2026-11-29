@@ -1,0 +1,44 @@
+# Releasing a pre-release
+
+How to cut a `shipfr` pre-release. While the repo is private, a release is a GitHub pre-release with one tarball and its SHA-256; nothing goes to npm ([ADR 0002](adr/0002-ship-shipfr-as-one-bundled-file.md)). The coordinator tags releases; executors never do.
+
+## Versions
+
+`0.<slice>.0-pre.<n>`: the Read slice's first pre-release is `0.1.0-pre.1`, its next `0.1.0-pre.2`, and the Agents slice starts at `0.2.0-pre.1`. The version lives only in `apps/shipfr/package.json`. A version without a pre-release part (`1.0.0`) needs the founder before it is tagged.
+
+## Try the package locally
+
+```bash
+pnpm release:pack     # builds, bundles and packs apps/shipfr/release/shipfr-<version>.tgz (+ .sha256)
+pnpm release:smoke    # installs it offline in a temporary prefix and runs the Read journey
+```
+
+`release:pack` prints the tarball's files, sizes and the bundled libraries with their licenses. It fails if the bundle loads anything but Node's own modules or bundles a license outside the allowlist. `release:smoke` takes an optional path, so it also checks a downloaded tarball: `node apps/shipfr/scripts/smoke.ts ~/Downloads/shipfr-0.1.0-pre.1.tgz` (it needs only Node and npm, and the `atlas` fixture from this repo). It uses a temporary HOME, npm prefix, npm cache and `SHIPFR_HOME`, a dead registry address and npm's offline mode, and removes them when it passes. CI runs both on every pull request.
+
+## Cut a pre-release
+
+1. In a pull request, set `version` in `apps/shipfr/package.json` (for example `0.1.0-pre.2`) and run `pnpm install` so the lockfile agrees. Merge it once CI passes.
+2. Tag the merge commit on `main` and push the tag:
+
+   ```bash
+   git switch main && git pull --ff-only
+   node apps/shipfr/scripts/release-tag.ts v0.1.0-pre.2   # checks the tag against the version
+   git tag v0.1.0-pre.2
+   git push origin v0.1.0-pre.2
+   ```
+
+3. The Release workflow (`.github/workflows/release.yml`) runs on the tag: it checks the tag is exactly `v` plus the version, then installs, builds, typechecks, lints, tests, packs, smoke-tests the installed tarball, and creates the pre-release `v0.1.0-pre.2` with `shipfr-0.1.0-pre.2.tgz` and `shipfr-0.1.0-pre.2.tgz.sha256`, with notes from the merged pull requests.
+4. Check it from the release, on macOS:
+
+   ```bash
+   cd "$(mktemp -d)"
+   gh release download v0.1.0-pre.2 --repo oneneural/shipfr --pattern 'shipfr-*'
+   shasum -a 256 -c shipfr-0.1.0-pre.2.tgz.sha256
+   node <checkout>/apps/shipfr/scripts/smoke.ts shipfr-0.1.0-pre.2.tgz
+   ```
+
+## When it fails
+
+- **The tag doesn't match the version:** the first step fails and no release is made. Delete the tag (`git push origin :refs/tags/<tag>` and `git tag -d <tag>`), fix the version or the tag, and push again.
+- **A check or the smoke test fails:** no release is made. Fix it in a pull request, then move the tag to the new commit (delete and push it again), or tag the next `-pre.<n>`.
+- **A release needs pulling:** `gh release delete <tag> --repo oneneural/shipfr` removes the release; the tag stays until you delete it.

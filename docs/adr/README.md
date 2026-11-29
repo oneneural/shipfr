@@ -13,3 +13,4 @@ Lasting product and architecture choices for ShipFR, one record each (decision-6
 | Record | Status |
 | --- | --- |
 | [0001: File format v1 for projects and issues](0001-file-format-v1.md) | accepted |
+| [0002: Ship shipfr as one bundled file](0002-ship-shipfr-as-one-bundled-file.md) | proposed |
