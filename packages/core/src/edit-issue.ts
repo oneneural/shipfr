@@ -1,6 +1,6 @@
 import type {
-	EditableField,
 	EditIssueInput,
+	Estimate,
 	FieldChange,
 	IssueDetail,
 	IssueEdit,
@@ -8,12 +8,13 @@ import type {
 	IssueSummary,
 	Outcome,
 	ProjectDetail,
+	TextField,
 } from "@shipfr/contracts";
-import { parseAskedValues } from "./edit-values.ts";
+import { type AskedValues, nextLabels, parseAskedValues } from "./edit-values.ts";
 import { fileNameId, summarizeIssue } from "./issue-view.ts";
 import { findIssue, loadIssues, parseIssueRef, refOf } from "./issues.ts";
 import { failure, success } from "./outcome.ts";
-import type { ContentStore, ProjectLocks } from "./ports.ts";
+import type { ContentStore, FieldEdit, ProjectLocks } from "./ports.ts";
 import { DESCRIPTOR_FILE, viewProject } from "./project-view.ts";
 
 /** A full revision, or `sha256:` and at least the first 12 hex digits of one, as `issue show` prints it. */
@@ -26,7 +27,7 @@ interface EditPorts {
 }
 
 /**
- * Changes an issue's title, status, priority, assignee and due date in one write (SHIP-25's single-value fields,
+ * Changes an issue's title, status, priority, assignee, labels, estimate, due date and body in one write (SHIP-25,
  * SHIP-35, SHIP-64). Every value is checked first. Under the project lock, core reads the project and every issue
  * file again, refuses a file ShipFR must not write, checks the expected revision, and asks the writer to splice only
  * the values that differ into bytes that still have the revision core read, so no change made after that read is
@@ -84,11 +85,7 @@ export async function editIssue(
 		if (expected.value !== null && !revision.startsWith(expected.value)) {
 			return stale(shown, detail.file, expected.value, revision);
 		}
-		const before = currentValues(detail);
-		const changes: FieldChange[] = [];
-		for (const [field, value] of asked.value) {
-			if (before[field] !== value) changes.push({ field, previous: before[field], value });
-		}
+		const changes = changesOf(asked.value, detail);
 		const result = (changed: readonly FieldChange[], now: string): IssueEdit => ({
 			project: refOf(current),
 			issue: applied(summarizeIssue(detail), changed),
@@ -100,15 +97,15 @@ export async function editIssue(
 		});
 		if (changes.length === 0) return success(result([], revision));
 
+		const body = changes.find((change) => change.field === "body");
 		const write = await ports.content.editIssueFields(current.path, name, {
-			fields: changes.map(({ field, value }) =>
-				field === "due" ? { key: field, value, quote: true } : { key: field, value },
-			),
+			fields: changes.flatMap(fieldEdit),
+			...(body === undefined ? {} : { body: body.value }),
 			expectedRevision: revision,
 		});
 		switch (write.kind) {
 			case "written":
-				return success(result(changes, write.revision));
+				return success(result(writtenChanges(changes, write.edited, write.body), write.revision));
 			case "unchanged":
 				return success(result([], revision));
 			case "stale":
@@ -121,11 +118,8 @@ export async function editIssue(
 					{ details: { ref: input.ref, file: detail.file } },
 				);
 			case "refused": {
-				const key = write.diagnostics.find((d) => d.key !== undefined)?.key;
-				const hint =
-					key === undefined
-						? "The problem below says what stops ShipFR."
-						: `Write \`${key}\` as one plain value in an editor; the problem below says what stops ShipFR.`;
+				const problem = write.diagnostics.find((d) => d.key !== undefined);
+				const hint = refusedHint(problem?.key, problem?.code);
 				return failure(
 					"edit.refused",
 					`${shown} (${detail.file}) is written in a way ShipFR can't change by replacing one value, so it was not edited.`,
@@ -136,25 +130,128 @@ export async function editIssue(
 	});
 }
 
-/** The values of the editable fields as core read them from the file. */
-function currentValues(detail: IssueDetail): Readonly<Record<EditableField, string | null>> {
-	return {
-		title: detail.title,
-		status: detail.status,
-		priority: detail.priority,
-		assignee: detail.assignee,
-		due: detail.due,
+/**
+ * The fields whose value would change, in `EDITABLE_FIELDS` order, compared with what core read under the lock:
+ * text as strings, labels as ordered lists, the estimate by value and unit, the body as text.
+ */
+function changesOf(asked: AskedValues, detail: IssueDetail): FieldChange[] {
+	const changes: FieldChange[] = [];
+	const text = (field: TextField): void => {
+		const value = asked.text.get(field);
+		const previous = textValue(detail, field);
+		if (value !== undefined && value !== previous) changes.push({ field, previous, value });
 	};
+	text("title");
+	text("status");
+	text("priority");
+	text("assignee");
+	if (asked.labels !== undefined) {
+		const value = nextLabels(detail.labels, asked.labels);
+		const same =
+			value.length === detail.labels.length &&
+			value.every((label, i) => label === detail.labels[i]);
+		if (!same) changes.push({ field: "labels", previous: detail.labels, value });
+	}
+	if (asked.estimate !== undefined && !sameEstimate(asked.estimate, detail.estimate)) {
+		changes.push({ field: "estimate", previous: detail.estimate, value: asked.estimate });
+	}
+	text("due");
+	if (asked.body !== undefined && asked.body !== detail.body) {
+		changes.push({ field: "body", previous: detail.body ?? "", value: asked.body });
+	}
+	return changes;
+}
+
+function textValue(detail: IssueDetail, field: TextField): string | null {
+	switch (field) {
+		case "title":
+			return detail.title;
+		case "status":
+			return detail.status;
+		case "priority":
+			return detail.priority;
+		case "assignee":
+			return detail.assignee;
+		case "due":
+			return detail.due;
+	}
+}
+
+function sameEstimate(a: Estimate | null, b: Estimate | null): boolean {
+	return a === null || b === null ? a === b : a.value === b.value && a.unit === b.unit;
+}
+
+/** What the writer is asked to write for one change; the body goes separately. Dates are quoted where written new. */
+function fieldEdit(change: FieldChange): FieldEdit[] {
+	switch (change.field) {
+		case "body":
+			return [];
+		case "labels":
+			return [{ key: "labels", value: change.value.length === 0 ? null : change.value }];
+		case "estimate":
+			return [
+				{
+					key: "estimate",
+					value:
+						change.value === null ? null : { value: change.value.value, unit: change.value.unit },
+				},
+			];
+		case "due":
+			return [{ key: "due", value: change.value, quote: true }];
+		default:
+			return [{ key: change.field, value: change.value }];
+	}
+}
+
+/**
+ * The changes whose bytes the writer changed: a body that differs only in its line breaks is not one. The body's
+ * new value is the text as written.
+ */
+function writtenChanges(
+	changes: readonly FieldChange[],
+	edited: readonly string[],
+	body: string | null,
+): FieldChange[] {
+	return changes.flatMap((change): FieldChange[] => {
+		if (change.field === "body") return body === null ? [] : [{ ...change, value: body }];
+		return edited.includes(change.field) ? [change] : [];
+	});
 }
 
 /** The summary with the changed values in place. */
 function applied(summary: IssueSummary, changes: readonly FieldChange[]): IssueSummary {
 	let next = summary;
-	for (const { field, value } of changes) {
-		if (field === "due") continue;
-		next = { ...next, [field]: value };
+	for (const change of changes) {
+		switch (change.field) {
+			case "title":
+				next = { ...next, title: change.value };
+				break;
+			case "status":
+				next = { ...next, status: change.value as IssueStatus };
+				break;
+			case "priority":
+				next = { ...next, priority: change.value as IssueSummary["priority"] };
+				break;
+			case "assignee":
+				next = { ...next, assignee: change.value };
+				break;
+			case "labels":
+				next = { ...next, labels: change.value };
+				break;
+			default:
+				break;
+		}
 	}
 	return next;
+}
+
+/** What to do about a file the splice refused, by the refused key and why. */
+function refusedHint(key: string | undefined, code: string | undefined): string {
+	const below = "the problem below says what stops ShipFR.";
+	if (key === undefined) return "The problem below says what stops ShipFR.";
+	return code === "refused.value_comment"
+		? `Move the comment out of \`${key}\` in an editor, or make the change there; ${below}`
+		: `Write \`${key}\` as one plain value in an editor; ${below}`;
 }
 
 /** Writes need a project whose descriptor is valid v1: not missing, not newer, not invalid (ADR 0001). */

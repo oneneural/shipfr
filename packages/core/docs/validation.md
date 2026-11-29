@@ -107,6 +107,8 @@ These compare a registry entry with the disk, in `src/project-view.ts`:
 | A project `missing` on disk | `not_found.project` | 3 |
 | An issue with any error, from its own checks or the cross-file ones (`malformed.*`, `refused.no_frontmatter`, `validation.*`, `identity.duplicate_uid`, `file.unreadable`) | `validation.failed`, the file's diagnostics | 5 |
 | An issue with a newer `schema_version` | `schema.unsupported` | 5 |
-| A valid issue with a field to change that the splice can't change (an alias, anchor, tag or folded value: the editing profile's `refused.value_*`, naming the key) | `edit.refused`, that diagnostic | 5 |
+| A valid issue with a field to change that the splice can't change (an alias, anchor, tag or folded value, or a comment inside a list or estimate: the editing profile's `refused.value_*`, naming the key) | `edit.refused`, that diagnostic | 5 |
+
+Before the lock, every asked value is checked (`invalid_input`, exit 2): labels are non-empty single lines without control characters or leading or trailing spaces, a whole new list names each label once, and a label is never both added and removed; the estimate is a finite number above 0 and a unit, `points`, `hours` or `days` (any case, singular or plural; written as the plural); the body has no NUL character and is at most 1 MiB in UTF-8, the most an issue file is read up to.
 
 Warnings and notes never block a write: a duplicate readable ID (edit by UID; by ID it is `identity.ambiguous_id`), a file name that doesn't match, an unresolved or cyclic `blocked_by`, an unknown key.

@@ -552,3 +552,201 @@ describe("editIssue: title, priority, assignee and due", () => {
 		expect(text(ONE)).toBe(changed);
 	});
 });
+
+describe("editIssue: labels, estimate and body", () => {
+	const LISTS = issueText(1, {}, [
+		"labels:",
+		"  - backend",
+		"  - security",
+		"# about reviewer",
+		"reviewer: lee",
+	]);
+
+	it("adds and removes labels in one write, deleting and inserting only item lines", async () => {
+		const { edit, text, content } = atlas({ [ONE]: LISTS });
+		const result = value(
+			await edit({
+				ref: "ATL-1",
+				add_labels: ["ux", "ux"],
+				remove_labels: ["backend"],
+				priority: "high",
+			}),
+		);
+		expect(text(ONE)).toBe(
+			LISTS.replace("  - backend\n", "")
+				.replace("  - security\n", "  - security\n  - ux\n")
+				.replace("reviewer: lee\n", "reviewer: lee\npriority: high\n"),
+		);
+		expect(result.changes).toStrictEqual([
+			{ field: "priority", previous: null, value: "high" },
+			{ field: "labels", previous: ["backend", "security"], value: ["security", "ux"] },
+		]);
+		expect(result.issue.labels).toStrictEqual(["security", "ux"]);
+		expect(content.issueWrites).toHaveLength(1);
+	});
+
+	it("replaces the whole list, and writes a new one as one flow line", async () => {
+		const { edit, text } = atlas({ [ONE]: LISTS, "ATL-2-two.md": issueText(2) });
+		value(await edit({ ref: "ATL-1", labels: ["security", "docs"] }));
+		expect(text(ONE)).toBe(
+			LISTS.replace("  - backend\n  - security\n", "  - security\n  - docs\n"),
+		);
+		value(await edit({ ref: "ATL-2", labels: ["a", "b c"] }));
+		expect(text("ATL-2-two.md")).toBe(issueText(2, { labels: "[a, b c]" }));
+	});
+
+	it.each([
+		["a clear", { labels: null }],
+		["an empty list", { labels: [] }],
+		["removing every label", { remove_labels: ["backend", "security"] }],
+	])("writes null in place of the list for %s", async (_what, fields) => {
+		const { edit, text } = atlas({ [ONE]: LISTS });
+		const result = value(await edit({ ref: "ATL-1", ...fields }));
+		expect(text(ONE)).toBe(LISTS.replace("labels:\n  - backend\n  - security\n", "labels: null\n"));
+		expect(result.changes).toStrictEqual([
+			{ field: "labels", previous: ["backend", "security"], value: [] },
+		]);
+	});
+
+	it.each([
+		["adding a label already there", { add_labels: ["backend"] }],
+		["removing a label that isn't there", { remove_labels: ["nope"] }],
+		["the same list", { labels: ["backend", "security"] }],
+	])("writes nothing for %s", async (_what, fields) => {
+		const { edit, text, content } = atlas({ [ONE]: LISTS });
+		expect(value(await edit({ ref: "ATL-1", ...fields })).change).toBe("unchanged");
+		expect(text(ONE)).toBe(LISTS);
+		expect(content.issueWrites).toStrictEqual([]);
+	});
+
+	it("sets, changes and clears the estimate, keeping its form", async () => {
+		const block = issueText(1, {}, ["estimate:", "  value: 3", "  unit: points"]);
+		const { edit, text } = atlas({ [ONE]: block, "ATL-2-two.md": issueText(2) });
+		const result = value(await edit({ ref: "ATL-1", estimate: { value: 2.5, unit: "Day" } }));
+		expect(text(ONE)).toBe(
+			block.replace("value: 3", "value: 2.5").replace("unit: points", "unit: days"),
+		);
+		expect(result.changes).toStrictEqual([
+			{
+				field: "estimate",
+				previous: { value: 3, unit: "points" },
+				value: { value: 2.5, unit: "days" },
+			},
+		]);
+		value(await edit({ ref: "ATL-1", estimate: null }));
+		expect(text(ONE)).toBe(issueText(1, {}, ["estimate: null"]));
+		value(await edit({ ref: "ATL-2", estimate: { value: 1, unit: "hour" } }));
+		expect(text("ATL-2-two.md")).toBe(issueText(2, { estimate: "{ value: 1, unit: hours }" }));
+		expect(value(await edit({ ref: "ATL-2", estimate: { value: 1, unit: "hours" } })).change).toBe(
+			"unchanged",
+		);
+	});
+
+	it("replaces the body, keeping every frontmatter byte, and reports the text as written", async () => {
+		const crlf = issueText(1).replaceAll("\n", "\r\n");
+		const { edit, content } = atlas({ [ONE]: crlf });
+		const result = value(await edit({ ref: "ATL-1", body: "# New\n\nText.\n" }));
+		const bytes = decoder.decode(content.issueBytes(ROOT, ONE));
+		expect(bytes).toBe(`${crlf.slice(0, crlf.indexOf("---\r\n", 5) + 5)}# New\r\n\r\nText.\r\n`);
+		expect(result.changes).toStrictEqual([
+			{ field: "body", previous: "\r\nBody of 1.\r\n", value: "# New\r\n\r\nText.\r\n" },
+		]);
+		expect(result.issue.title).toBe("Issue 1");
+	});
+
+	it("treats a body that differs only in its newlines as unchanged, and lists only what was written", async () => {
+		const crlf = issueText(1).replaceAll("\n", "\r\n");
+		const { edit, text } = atlas({ [ONE]: crlf });
+		const alone = value(await edit({ ref: "ATL-1", body: "\nBody of 1.\n" }));
+		expect(alone).toMatchObject({ change: "unchanged", changes: [] });
+		const withTitle = value(await edit({ ref: "ATL-1", body: "\nBody of 1.\n", title: "T" }));
+		expect(withTitle.changes).toStrictEqual([{ field: "title", previous: "Issue 1", value: "T" }]);
+		expect(text(ONE)).toBe(crlf.replace('title: "Issue 1"', 'title: "T"'));
+	});
+
+	it("checks the revision before deciding a label or body edit changes nothing", async () => {
+		const { edit } = atlas({ [ONE]: LISTS });
+		const stale = `sha256:${"0".repeat(64)}`;
+		for (const fields of [{ add_labels: ["backend"] }, { body: "\nBody of 1.\n" }]) {
+			expect(error(await edit({ ref: "ATL-1", ...fields, expected_revision: stale })).code).toBe(
+				"conflict.stale_revision",
+			);
+		}
+	});
+
+	it.each([
+		[{ labels: ["a", "a"] }, 'The label "a" is given more than once.'],
+		[{ labels: ["a"], add_labels: ["b"] }, "not both"],
+		[{ add_labels: ["a"], remove_labels: ["a"] }, 'The label "a" is both added and removed.'],
+		[{ add_labels: [""] }, "is not a valid label"],
+		[{ add_labels: [" a"] }, "is not a valid label"],
+		[{ remove_labels: ["a\nb"] }, "is not a valid label"],
+		[{ estimate: { value: 0, unit: "points" } }, "is not an estimate value"],
+		[{ estimate: { value: -1, unit: "points" } }, "is not an estimate value"],
+		[{ estimate: { value: Number.NaN, unit: "points" } }, "is not an estimate value"],
+		[{ estimate: { value: Number.POSITIVE_INFINITY, unit: "days" } }, "is not an estimate value"],
+		[{ estimate: { value: "3", unit: "points" } }, "is not an estimate value"],
+		[{ estimate: { value: 3, unit: "weeks" } }, '"weeks" is not an estimate unit'],
+		[{ body: "a\0b" }, "without NUL characters"],
+		[{ body: "x".repeat(1024 * 1024 + 1) }, "larger than 1048576 bytes"],
+		[{ add_labels: [], remove_labels: [] }, "Nothing to change"],
+	])("rejects %o before taking the lock", async (fields, message) => {
+		const { edit, ports, text } = atlas({ [ONE]: LISTS });
+		const input = { ref: "ATL-1", ...fields } as unknown as Omit<EditIssueInput, "scope">;
+		const failed = error(await edit(input));
+		expect(failed.code).toBe("invalid_input");
+		expect(failed.message).toContain(message);
+		expect(ports.locks.taken).toStrictEqual([]);
+		expect(text(ONE)).toBe(LISTS);
+	});
+
+	it.each([
+		[
+			"a comment inside",
+			["labels:", "  - a # why"],
+			"refused.value_comment",
+			"Move the comment out of `labels`",
+		],
+		["an anchor", ["labels: &l [a]"], "refused.value_anchor", "Write `labels` as one plain value"],
+		["a tag", ["labels: !!seq [a]"], "refused.value_tag", "Write `labels` as one plain value"],
+	])("refuses labels written with %s, untouched", async (_what, lines, code, hint) => {
+		const original = issueText(1, {}, lines);
+		const { edit, text } = atlas({ [ONE]: original });
+		const failed = error(await edit({ ref: "ATL-1", add_labels: ["b"], title: "New" }));
+		expect(failed).toMatchObject({
+			code: "edit.refused",
+			details: { diagnostics: [expect.objectContaining({ code, key: "labels" })] },
+		});
+		expect(failed.hint).toContain(hint);
+		expect(text(ONE)).toBe(original);
+	});
+
+	it.each([
+		["an invalid file", issueText(1, { labels: "[a, 2]" }), "validation.failed"],
+		["a newer schema", issueText(1, { schema_version: "2" }), "schema.unsupported"],
+		["malformed YAML", "---\ntitle: [x\n---\n", "validation.failed"],
+		["a duplicate uid", issueText(1), "validation.failed"],
+	])("refuses a label, estimate or body edit of %s untouched", async (what, original, code) => {
+		const files: Record<string, string> = { [ONE]: original };
+		if (what === "a duplicate uid") files["ATL-2-copy.md"] = issueText(1, { id: '"ATL-2"' });
+		const { edit, text } = atlas(files);
+		for (const fields of [
+			{ add_labels: ["x"] },
+			{ estimate: { value: 1, unit: "days" } },
+			{ body: "x" },
+		]) {
+			expect(error(await edit({ ref: "ATL-1", ...fields })).code).toBe(code);
+		}
+		expect(text(ONE)).toBe(original);
+	});
+
+	it("never overwrites a change made after core read the file, for a body edit", async () => {
+		const changed = LISTS.replace("reviewer: lee", "reviewer: kim");
+		const { edit, content, text } = atlas({ [ONE]: LISTS });
+		content.beforeIssueWrite = (root, name) => {
+			content.issue(root, name, changed);
+		};
+		expect(error(await edit({ ref: "ATL-1", body: "New\n" })).code).toBe("conflict.stale_revision");
+		expect(text(ONE)).toBe(changed);
+	});
+});
