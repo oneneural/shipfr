@@ -107,6 +107,6 @@ These compare a registry entry with the disk, in `src/project-view.ts`:
 | A project `missing` on disk | `not_found.project` | 3 |
 | An issue with any error, from its own checks or the cross-file ones (`malformed.*`, `refused.no_frontmatter`, `validation.*`, `identity.duplicate_uid`, `file.unreadable`) | `validation.failed`, the file's diagnostics | 5 |
 | An issue with a newer `schema_version` | `schema.unsupported` | 5 |
-| A valid issue whose status the splice can't change (an alias, anchor or tag: the editing profile's `refused.status_*`) | `edit.refused`, that diagnostic | 5 |
+| A valid issue with a field to change that the splice can't change (an alias, anchor, tag or folded value: the editing profile's `refused.value_*`, naming the key) | `edit.refused`, that diagnostic | 5 |
 
 Warnings and notes never block a write: a duplicate readable ID (edit by UID; by ID it is `identity.ambiguous_id`), a file name that doesn't match, an unresolved or cyclic `blocked_by`, an unknown key.
