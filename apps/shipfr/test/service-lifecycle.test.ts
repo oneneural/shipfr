@@ -2,11 +2,13 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { networkInterfaces } from "node:os";
 import { describe, expect, it } from "vitest";
+import { bindTestPort, DEAD_PORT, PORT_FLAG_PORTS } from "../../../test/ports.ts";
 import { machine, VERSION } from "./harness.ts";
 import {
 	alive,
 	bin,
-	freePort,
+	logLength,
+	portTaken,
 	serviceFiles,
 	shipfr,
 	startService,
@@ -30,7 +32,6 @@ describe("shipfr service start, status and stop", () => {
 		const m = machine();
 		const atlas = m.project("atlas");
 		expect(shipfr(["project", "add"], atlas, m).code).toBe(0);
-		const port = await freePort();
 
 		const before = shipfr(["service", "status"], atlas, m);
 		expect(before).toStrictEqual({
@@ -39,7 +40,13 @@ describe("shipfr service start, status and stop", () => {
 			stderr: "",
 		});
 
-		const start = shipfr(["service", "start", "--port", String(port)], atlas, m);
+		// A test of --port itself, on ports no other test uses; the next one when another suite's run of this test
+		// holds it.
+		const { port, start } = await bindTestPort(async (candidate) => {
+			const from = logLength(m);
+			const run = shipfr(["service", "start", "--port", String(candidate)], atlas, m);
+			return run.code === 6 && portTaken(m, from) ? undefined : { port: candidate, start: run };
+		}, PORT_FLAG_PORTS);
 		expect(start.code).toBe(0);
 		expect(start.stderr).toBe("");
 		const pid = Number(/\(pid (\d+)\)/.exec(start.stdout)?.[1]);
@@ -87,7 +94,8 @@ describe("shipfr service start, status and stop", () => {
 			stdout: `Stopped the ShipFR service (pid ${pid}).\n`,
 			stderr: "",
 		});
-		expect(alive(pid)).toBe(false);
+		// `service stop` answers once the service released its lock; the process exits a moment later.
+		await until(() => !alive(pid), 5_000);
 		expect(readdirSync(serviceFiles(m).folder)).toStrictEqual(["service.log"]);
 		expect(shipfr(["service", "status"], atlas, m).stdout).toBe(
 			"The ShipFR service is not running. Commands run in-process.\n",
@@ -267,7 +275,7 @@ describe("a service that went away", () => {
 		const lock = readFileSync(files.lock, "utf8");
 		shipfr(["service", "stop"], atlas, m);
 		// What a killed service leaves when its pid is reused by a live process: this test's own.
-		const port = await freePort();
+		const port = DEAD_PORT;
 		const reused = (text: string) =>
 			text
 				.replace(`"pid":${service.pid}`, `"pid":${process.pid}`)
@@ -303,8 +311,8 @@ describe("a service that went away", () => {
 				...lock,
 				host,
 				schema_version: 1,
-				address: "http://127.0.0.1:4399",
-				port: 4399,
+				address: `http://127.0.0.1:${DEAD_PORT}`,
+				port: DEAD_PORT,
 				token: "t",
 				version: VERSION,
 			}),

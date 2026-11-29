@@ -24,7 +24,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 
 const DEAD_REGISTRY = "http://127.0.0.1:4399/";
-// The service's port in the smoke test: inside ShipFR's test range (4300 to 4398), away from the unit tests' start.
+// The service's port in the smoke test, kept for it in the workspace's test/ports.ts (no other test binds it).
 const SERVICE_PORT = "4390";
 const app = fileURLToPath(new URL("..", import.meta.url));
 const fixture = join(app, "test", "fixtures", "atlas");
