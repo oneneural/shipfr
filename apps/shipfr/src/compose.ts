@@ -2,6 +2,7 @@ import { randomUUIDv7 } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import type { Readable, Writable } from "node:stream";
 import { type InputStream, type OutputStream, runCli } from "@shipfr/cli";
 import type { ShipfrApi } from "@shipfr/contracts";
 import { type Clock, createShipfr, type IdGenerator } from "@shipfr/core";
@@ -13,6 +14,8 @@ import {
 	type FileOps,
 	resolveDataFolder,
 } from "@shipfr/store";
+import { mcpApi } from "./mcp-api.ts";
+import { createMcpControl } from "./mcp-control.ts";
 import { routedApi } from "./routed-api.ts";
 import { createServiceControl } from "./service-control.ts";
 
@@ -43,6 +46,8 @@ export interface AppIo {
 	readonly pid?: number;
 	/** Registers what a running service does on SIGTERM or SIGINT. */
 	readonly onShutdownSignal?: (stop: () => void) => void;
+	/** The process's own standard input and output, for `shipfr mcp start` to speak MCP over. */
+	readonly stdio?: { readonly input: Readable; readonly output: Writable };
 	/** Tests only: run in-process even while a service runs, to race the two. */
 	readonly service?: "off";
 }
@@ -71,6 +76,18 @@ export function main(io: AppIo): Promise<number> {
 	const stderr = dropOnceClosed(io.stderr);
 	const files = createServiceFiles(resolveDataFolder(io));
 	const inProcess = createApi(io);
+	const log = (line: string): unknown => stderr.write(`${line}\n`);
+	const service = createServiceControl({
+		files,
+		version: VERSION,
+		env: io.env,
+		pid: io.pid ?? 0,
+		api: () => inProcess,
+		log,
+		...(io.execPath === undefined ? {} : { execPath: io.execPath }),
+		...(io.entry === undefined ? {} : { entry: io.entry }),
+		...(io.onShutdownSignal === undefined ? {} : { onShutdownSignal: io.onShutdownSignal }),
+	});
 	return runCli({
 		...io,
 		stdout,
@@ -78,15 +95,13 @@ export function main(io: AppIo): Promise<number> {
 		stdin: inputOf(io.stdin),
 		readFile: async (path) => new Uint8Array(await readFile(resolve(io.cwd, path))),
 		api: io.service === "off" ? inProcess : routedApi(inProcess, files, VERSION),
-		service: createServiceControl({
-			files,
+		service,
+		mcp: createMcpControl({
+			cwd: io.cwd,
 			version: VERSION,
-			env: io.env,
-			pid: io.pid ?? 0,
-			api: () => inProcess,
-			log: (line) => stderr.write(`${line}\n`),
-			...(io.execPath === undefined ? {} : { execPath: io.execPath }),
-			...(io.entry === undefined ? {} : { entry: io.entry }),
+			api: () => mcpApi({ files, version: VERSION, control: service, log }),
+			log,
+			...(io.stdio === undefined ? {} : { stdio: io.stdio }),
 			...(io.onShutdownSignal === undefined ? {} : { onShutdownSignal: io.onShutdownSignal }),
 		}),
 		version: VERSION,
