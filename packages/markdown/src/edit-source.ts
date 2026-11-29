@@ -1,0 +1,353 @@
+import { isDeepStrictEqual } from "node:util";
+import { isAlias, isMap, isScalar, isSeq, Scalar } from "yaml";
+import { isMalformed, type SourceDiagnostic, sourceError } from "./diagnostic.ts";
+import { findPair, type IssueSource, readIssueSource } from "./issue-source.ts";
+import { inPlaceOfNull, keyPlan, type Planned, refusal, type Splice } from "./plan.ts";
+import { bodyOf, planBody } from "./plan-body.ts";
+import {
+	collectionProblem,
+	isCollection,
+	planClearCollection,
+	planList,
+	planMapping,
+} from "./plan-collection.ts";
+import { planScalar } from "./plan-scalar.ts";
+import { revisionOf } from "./revision.ts";
+import { renderFlowList, renderFlowMapping, renderNumber, renderScalar } from "./scalar.ts";
+
+/** A value to write: a string, a number, a list of strings (at least one), or a mapping of scalars. */
+export type FieldData =
+	| string
+	| number
+	| readonly string[]
+	| Readonly<Record<string, string | number>>;
+
+/** One top-level key to set, or to clear with `null`. */
+export interface FieldValue {
+	readonly key: string;
+	/**
+	 * The new value. Strings are non-empty single lines without control characters or surrounding spaces; numbers are
+	 * finite; null clears.
+	 */
+	readonly value: FieldData | null;
+	/**
+	 * Write a string double-quoted when the key is inserted or its old value reads as null, as ShipFR does for
+	 * dates. An existing string keeps its style either way.
+	 */
+	readonly quote?: boolean;
+}
+
+export interface EditSourceInput {
+	/** Distinct top-level keys, in the order missing ones are inserted. May be empty when `body` is given. */
+	readonly fields: readonly FieldValue[];
+	/** The new body: everything after the closing `---` line. Left alone when omitted. */
+	readonly body?: string;
+	/** The revision the caller read. The edit applies only if the file still has exactly this content. */
+	readonly expectedRevision: string;
+}
+
+/** The file changed since the caller read it. Nothing was edited. */
+export interface StaleRevisionConflict {
+	readonly code: "conflict.stale_revision";
+	readonly expectedRevision: string;
+	readonly currentRevision: string;
+}
+
+export type EditSourceError =
+	| StaleRevisionConflict
+	| { readonly code: "malformed"; readonly diagnostics: readonly SourceDiagnostic[] }
+	| { readonly code: "refused"; readonly diagnostics: readonly SourceDiagnostic[] }
+	| { readonly code: "invalid_input"; readonly message: string };
+
+/** How one key was edited: its value's bytes replaced in place, or one line inserted before the closing `---`. */
+export interface EditedKey {
+	readonly key: string;
+	readonly how: "replaced" | "inserted";
+}
+
+export type EditSourceResult =
+	| {
+			readonly ok: true;
+			/** The new file content: the original bytes with only the edited values and body replaced or lines inserted. */
+			readonly bytes: Uint8Array;
+			readonly revision: string;
+			readonly previousRevision: string;
+			/** `unchanged` when every key and the body already had their values: the bytes are the original ones. */
+			readonly change: "edited" | "unchanged";
+			/** The keys whose bytes changed, in the order given. */
+			readonly edited: readonly EditedKey[];
+			/** The body as written, when the edit replaced it; null when the body was not changed. */
+			readonly body: string | null;
+	  }
+	| { readonly ok: false; readonly error: EditSourceError };
+
+const encoder = new TextEncoder();
+// Control characters and the Unicode line and paragraph separators.
+const UNSAFE_VALUE = /[\p{Cc}\u2028\u2029]/u;
+// A key ShipFR may insert as `key: value` without quoting the key.
+const SIMPLE_KEY = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+
+/**
+ * Sets or clears top-level frontmatter keys and replaces the body by splicing only their bytes (or inserting one
+ * `key: value` line per missing key before the closing `---`), guarded by the expected revision. Pure: returns new
+ * bytes and never writes. Every byte outside the splices is the original byte. Everything is edited or nothing is.
+ */
+export function editSource(bytes: Uint8Array, input: EditSourceInput): EditSourceResult {
+	const { fields, body, expectedRevision } = input;
+	const invalid = checkInput(fields, body);
+	if (invalid !== null) return fail({ code: "invalid_input", message: invalid });
+
+	const currentRevision = revisionOf(bytes);
+	if (currentRevision !== expectedRevision) {
+		return fail({ code: "conflict.stale_revision", expectedRevision, currentRevision });
+	}
+
+	const read = readIssueSource(bytes);
+	if (!read.ok) return fail(diagnosticsError(read.diagnostics));
+	const { source } = read;
+
+	if (source.root?.flow === true && fields.length > 0) {
+		const diagnostic = refusal(
+			source.text,
+			source.block.start + (source.root.range?.[0] ?? 0),
+			"refused.flow_mapping",
+			"The frontmatter is a flow mapping ({...}); ShipFR edits only block mappings.",
+		);
+		return fail({ code: "refused", diagnostics: [diagnostic] });
+	}
+
+	const splices: Splice[] = [];
+	const inserted: string[] = [];
+	const edited: EditedKey[] = [];
+	for (const field of fields) {
+		const planned = plan(source, field);
+		switch (planned.kind) {
+			case "refuse":
+				return fail({ code: "refused", diagnostics: [planned.diagnostic] });
+			case "unchanged":
+				break;
+			case "replace":
+				splices.push(...planned.splices);
+				edited.push({ key: field.key, how: "replaced" });
+				break;
+			case "insert":
+				inserted.push(planned.line);
+				edited.push({ key: field.key, how: "inserted" });
+				break;
+		}
+	}
+	const plannedBody = body === undefined ? null : planBody(source, body);
+	const newBody = plannedBody?.kind === "replace" ? plannedBody.body : null;
+	if (plannedBody?.kind === "replace") splices.push(plannedBody.splice);
+
+	if (edited.length === 0 && newBody === null) {
+		return {
+			ok: true,
+			bytes,
+			revision: currentRevision,
+			previousRevision: currentRevision,
+			change: "unchanged",
+			edited,
+			body: null,
+		};
+	}
+
+	const { block } = source;
+	if (inserted.length > 0) {
+		const insert = inserted.map((line) => `${line}${block.newlineBeforeEnd}`).join("");
+		splices.push({ start: block.end, end: block.end, insert });
+	}
+	const next = spliceBytes(bytes, source.text, splices);
+	const unsafe = verify(source, next, fields, edited, newBody);
+	if (unsafe !== null) return fail({ code: "refused", diagnostics: [unsafe] });
+
+	return {
+		ok: true,
+		bytes: next,
+		revision: revisionOf(next),
+		previousRevision: currentRevision,
+		change: "edited",
+		edited,
+		body: newBody,
+	};
+}
+
+function checkInput(fields: readonly FieldValue[], body: string | undefined): string | null {
+	if (fields.length === 0 && body === undefined) return "Name at least one key to set, or a body.";
+	if (body?.includes("\0")) return "The body must not contain a NUL character.";
+	const seen = new Set<string>();
+	for (const { key, value } of fields) {
+		if (!SIMPLE_KEY.test(key)) return `"${key}" is not a key ShipFR edits.`;
+		if (seen.has(key)) return `The key "${key}" is given more than once.`;
+		seen.add(key);
+		const problem = checkValue(value);
+		if (problem !== null) return `The value of "${key}" ${problem}.`;
+	}
+	return null;
+}
+
+function checkValue(value: FieldData | null): string | null {
+	if (value === null) return null;
+	if (typeof value === "string") {
+		return isSafeString(value)
+			? null
+			: "must be a non-empty single line without control characters or surrounding spaces";
+	}
+	if (typeof value === "number") return Number.isFinite(value) ? null : "must be a finite number";
+	if (isList(value)) {
+		if (value.length === 0) return "must list at least one item (null clears it)";
+		return value.every((item) => typeof item === "string" && isSafeString(item))
+			? null
+			: "must list non-empty single lines without control characters or surrounding spaces";
+	}
+	const entries = Object.entries(value);
+	if (entries.length === 0) return "must have at least one entry (null clears it)";
+	for (const [name, entry] of entries) {
+		if (!SIMPLE_KEY.test(name)) return `has a key "${name}" ShipFR doesn't write`;
+		if (typeof entry === "number" ? !Number.isFinite(entry) : !isSafeString(entry)) {
+			return `has an entry "${name}" that is not a finite number or a single line`;
+		}
+	}
+	return null;
+}
+
+function isSafeString(value: string): boolean {
+	return value !== "" && value === value.trim() && !UNSAFE_VALUE.test(value);
+}
+
+function isList(value: FieldData): value is readonly string[] {
+	return Array.isArray(value);
+}
+
+function plan(source: IssueSource, field: FieldValue): Planned {
+	const { key, value: next } = field;
+	const quote = field.quote === true;
+	const pair = findPair(source.root, key);
+	if (pair === undefined) {
+		// Omitted means no value (ADR 0001), so clearing a missing key changes nothing and adds no line.
+		if (next === null) return { kind: "unchanged" };
+		return { kind: "insert", line: `${key}: ${renderNew(next, quote)}` };
+	}
+
+	const keyed = keyPlan(source, key, pair);
+	const value = pair.value;
+	if (isAlias(value)) {
+		return keyed.refuse(
+			"refused.value_alias",
+			`\`${key}\` is an alias (*name); changing it would change what it points to.`,
+		);
+	}
+	if (isCollection(value)) {
+		if (next !== null && typeof next !== "object") {
+			return keyed.refuse(
+				"refused.value_not_scalar",
+				`\`${key}\` is not a single value (it is a list or a mapping).`,
+			);
+		}
+		const problem = collectionProblem(keyed, value);
+		if (problem !== null) return problem;
+		if (next === null) return planClearCollection(keyed, value);
+		if (isList(next) && isSeq(value)) return planList(keyed, value, next);
+		if (!isList(next) && isMap(value)) return planMapping(keyed, value, next);
+		return keyed.refuse(
+			"refused.value_shape",
+			`\`${key}\` is a ${isSeq(value) ? "list" : "mapping"}, not the ${isList(next) ? "list" : "mapping"} asked for.`,
+		);
+	}
+	if (!isScalar(value) || value.range === undefined || value.range === null) {
+		return keyed.refuse(
+			"refused.value_not_scalar",
+			`\`${key}\` is not a single value (it is a list, a mapping or missing).`,
+		);
+	}
+	if (next === null || typeof next !== "object") {
+		return planScalar(keyed, value, next, quote, `\`${key}\``);
+	}
+	// A list or mapping where the file has a scalar: only in place of a value that reads as null.
+	if (value.value !== null) {
+		return keyed.refuse(
+			"refused.value_shape",
+			`\`${key}\` holds a single value, not the ${isList(next) ? "list" : "mapping"} asked for.`,
+		);
+	}
+	const [start, end] = value.range;
+	return {
+		kind: "replace",
+		splices: [inPlaceOfNull(source.text, keyed.at(start), keyed.at(end), renderNew(next, quote))],
+	};
+}
+
+/** A value for a key that has none yet, on one line: lists and mappings in flow form. */
+function renderNew(value: FieldData, quote: boolean): string {
+	if (typeof value === "string")
+		return renderScalar(value, quote ? Scalar.QUOTE_DOUBLE : Scalar.PLAIN);
+	if (typeof value === "number") return renderNumber(value);
+	return isList(value) ? renderFlowList(value) : renderFlowMapping(value);
+}
+
+/**
+ * Copies the original bytes between the splices untouched; only the inserted text is encoded. The splices are
+ * ranges of distinct keys and the body, so they never overlap.
+ */
+function spliceBytes(bytes: Uint8Array, text: string, splices: readonly Splice[]): Uint8Array {
+	const ordered = [...splices].sort((a, b) => a.start - b.start || a.end - b.end);
+	const parts: Uint8Array[] = [];
+	let from = 0;
+	for (const splice of ordered) {
+		const start = encoder.encode(text.slice(0, splice.start)).length;
+		const end = encoder.encode(text.slice(0, splice.end)).length;
+		parts.push(bytes.subarray(from, start), encoder.encode(splice.insert));
+		from = end;
+	}
+	parts.push(bytes.subarray(from));
+	const next = new Uint8Array(parts.reduce((length, part) => length + part.length, 0));
+	let offset = 0;
+	for (const part of parts) {
+		next.set(part, offset);
+		offset += part.length;
+	}
+	return next;
+}
+
+/**
+ * Re-reads the edited file: it must parse, hold each new value and body, and keep every other key's data and, when
+ * the body was not asked for, the body equal.
+ */
+function verify(
+	source: IssueSource,
+	next: Uint8Array,
+	fields: readonly FieldValue[],
+	edited: readonly EditedKey[],
+	newBody: string | null,
+): SourceDiagnostic | null {
+	const reread = readIssueSource(next);
+	const keys = new Set(edited.map(({ key }) => key));
+	const ok =
+		reread.ok &&
+		fields.every(
+			({ key, value }) => !keys.has(key) || isDeepStrictEqual(reread.source.data[key], value),
+		) &&
+		isDeepStrictEqual(without(reread.source.data, keys), without(source.data, keys)) &&
+		bodyOf(reread.source) === (newBody ?? bodyOf(source));
+	if (ok) return null;
+	const message =
+		"The edited file would not read back with only the asked values changed, so it was not edited.";
+	return sourceError("refused.unsafe_edit", message, 1);
+}
+
+function without(
+	data: Readonly<Record<string, unknown>>,
+	keys: ReadonlySet<string>,
+): Record<string, unknown> {
+	return Object.fromEntries(Object.entries(data).filter(([key]) => !keys.has(key)));
+}
+
+function diagnosticsError(diagnostics: readonly SourceDiagnostic[]): EditSourceError {
+	return diagnostics.some(isMalformed)
+		? { code: "malformed", diagnostics }
+		: { code: "refused", diagnostics };
+}
+
+function fail(error: EditSourceError): EditSourceResult {
+	return { ok: false, error };
+}

@@ -2,6 +2,7 @@ import type { ParsedSource } from "@shipfr/contracts";
 import { isScalar } from "yaml";
 import { type IssueSource, readIssueSource } from "./issue-source.ts";
 import { positionAt } from "./lines.ts";
+import { bodyOf } from "./plan-body.ts";
 import { revisionOf } from "./revision.ts";
 
 export type ParseIssueResult =
@@ -43,10 +44,4 @@ function keyLines({ text, block, root }: IssueSource): ReadonlyMap<string, numbe
 		lines.set(key.value, positionAt(text, block.start + key.range[0]).line);
 	}
 	return lines;
-}
-
-/** The text after the closing delimiter line (and its newline, if it has one). */
-function bodyOf({ text, block }: IssueSource): string {
-	const newline = text.indexOf("\n", block.end);
-	return newline === -1 ? "" : text.slice(newline + 1);
 }

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { DiagnosticCode } from "@shipfr/contracts";
-import { type SetFieldsResult, setFields } from "../src/index.ts";
+import { type EditSourceResult, editSource } from "../src/index.ts";
 
 const fixtures = fileURLToPath(new URL("./fixtures/", import.meta.url));
 
@@ -9,12 +9,12 @@ export function fixture(name: string): Uint8Array {
 	return new Uint8Array(readFileSync(`${fixtures}${name}.md`));
 }
 
-/** A status edit: `setFields` with the one key the status goldens were written for. */
+/** A status edit: `editSource` with the one key the status goldens were written for. */
 export function setStatus(
 	bytes: Uint8Array,
 	{ status, expectedRevision }: { status: string; expectedRevision: string },
-): SetFieldsResult {
-	return setFields(bytes, { fields: [{ key: "status", value: status }], expectedRevision });
+): EditSourceResult {
+	return editSource(bytes, { fields: [{ key: "status", value: status }], expectedRevision });
 }
 
 export function expectedPath(name: string): string {

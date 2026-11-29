@@ -2,11 +2,11 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { parseIssue, revisionOf, type SetFieldsResult } from "../src/index.ts";
+import { type EditSourceResult, parseIssue, revisionOf } from "../src/index.ts";
 import { fixture, setStatus } from "./cases.ts";
 
 /** The write path a store will follow: read the bytes, edit, and write only when the edit applies. */
-function setStatusInFile(path: string, status: string, expectedRevision: string): SetFieldsResult {
+function setStatusInFile(path: string, status: string, expectedRevision: string): EditSourceResult {
 	const result = setStatus(new Uint8Array(readFileSync(path)), { status, expectedRevision });
 	if (result.ok) writeFileSync(path, result.bytes);
 	return result;
