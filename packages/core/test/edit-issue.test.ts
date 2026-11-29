@@ -65,12 +65,13 @@ describe("editIssue", () => {
 				valid: true,
 			}),
 			change: "replaced",
+			changes: [{ field: "status", previous: "todo", value: "in_progress" }],
 			previous_status: "todo",
 			previous_revision: revisionOfText(original),
 			revision: revisionOfText(edited),
 		});
-		expect(content.statusWrites).toStrictEqual([
-			{ root: ROOT, name: ONE, status: "in_progress", locked: true },
+		expect(content.issueWrites).toStrictEqual([
+			{ root: ROOT, name: ONE, fields: [{ key: "status", value: "in_progress" }], locked: true },
 		]);
 		expect(ports.locks.taken).toStrictEqual([ATLAS_UID]);
 	});
@@ -105,7 +106,7 @@ describe("editIssue", () => {
 			previous_revision: revisionOfText(original),
 			revision: revisionOfText(original),
 		});
-		expect(content.statusWrites).toStrictEqual([]);
+		expect(content.issueWrites).toStrictEqual([]);
 	});
 
 	it("accepts the full expected revision, or its first 12 digits in any case", async () => {
@@ -135,7 +136,7 @@ describe("editIssue", () => {
 				current_revision: revisionOfText(original),
 			},
 		});
-		expect(content.statusWrites).toStrictEqual([]);
+		expect(content.issueWrites).toStrictEqual([]);
 	});
 
 	it("checks the revision before the same-status shortcut", async () => {
@@ -150,7 +151,7 @@ describe("editIssue", () => {
 		const original = issueText(1);
 		const changed = issueText(1, { title: '"Changed in an editor"' });
 		const { edit, content, text } = atlas({ [ONE]: original });
-		content.beforeStatusWrite = (root, name) => {
+		content.beforeIssueWrite = (root, name) => {
 			content.issue(root, name, changed);
 		};
 		const failed = error(await edit({ ref: "ATL-1", status: "done" }));
@@ -160,7 +161,7 @@ describe("editIssue", () => {
 			current_revision: revisionOfText(changed),
 		});
 		expect(text(ONE)).toBe(changed);
-		expect(content.statusWrites).toStrictEqual([]);
+		expect(content.issueWrites).toStrictEqual([]);
 	});
 
 	it.each([
@@ -199,7 +200,7 @@ describe("editIssue", () => {
 			});
 			const diagnostics = failed.details?.diagnostics as { code: string }[];
 			expect(diagnostics.map((d) => d.code)).toContain(code);
-			expect(content.statusWrites).toStrictEqual([]);
+			expect(content.issueWrites).toStrictEqual([]);
 		},
 	);
 
@@ -217,7 +218,7 @@ describe("editIssue", () => {
 			code: "schema.unsupported",
 			details: { file: `.shipfr/issues/${ONE}` },
 		});
-		expect(content.statusWrites).toStrictEqual([]);
+		expect(content.issueWrites).toStrictEqual([]);
 	});
 
 	it("writes despite warnings and notes", async () => {
@@ -254,9 +255,9 @@ describe("editIssue", () => {
 	});
 
 	it.each([
-		["an alias", ["s: &s todo"], "status: *s", "refused.status_alias"],
-		["an anchor", [], "status: &s todo", "refused.status_anchor"],
-		["a tag", [], "status: !!str todo", "refused.status_tag"],
+		["an alias", ["s: &s todo"], "status: *s", "refused.value_alias"],
+		["an anchor", [], "status: &s todo", "refused.value_anchor"],
+		["a tag", [], "status: !!str todo", "refused.value_tag"],
 	])("refuses a status written as %s with edit.refused", async (_what, before, line, code) => {
 		const original = issueText(1, { status: null }, [...before, line]);
 		const { edit, text } = atlas({ [ONE]: original });
@@ -276,7 +277,7 @@ describe("editIssue", () => {
 		const { edit, content } = atlas({ [ONE]: issueText(1) }, descriptor);
 		const failed = error(await edit({ ref: "ATL-1", status: "done" }));
 		expect(failed).toMatchObject({ code, details: { file: ".shipfr/project.md" } });
-		expect(content.statusWrites).toStrictEqual([]);
+		expect(content.issueWrites).toStrictEqual([]);
 	});
 
 	it("fails with not_found.issue for an unknown issue", async () => {
@@ -329,5 +330,225 @@ describe("editIssue", () => {
 		expect(error(await api.editIssue({ scope, ref: "ATL-1", status: "done" })).code).toBe(
 			"store.locked",
 		);
+	});
+});
+
+describe("editIssue: title, priority, assignee and due", () => {
+	const RICH = issueText(1, {}, [
+		"priority: high",
+		"assignee: 'dana' # owner",
+		'due: "2026-12-15"',
+		"reviewer: lee",
+	]);
+
+	it("sets several fields in one write, splicing only their values", async () => {
+		const { edit, text, content } = atlas({ [ONE]: RICH });
+		const result = value(
+			await edit({
+				ref: "ATL-1",
+				title: "A new title",
+				status: "review",
+				priority: "Urgent",
+				assignee: "ship-cl",
+				due: "2027-01-31",
+			}),
+		);
+		const edited = RICH.replace('title: "Issue 1"', 'title: "A new title"')
+			.replace("status: todo", "status: review")
+			.replace("priority: high", "priority: urgent")
+			.replace("assignee: 'dana'", "assignee: 'ship-cl'")
+			.replace('due: "2026-12-15"', 'due: "2027-01-31"');
+		expect(text(ONE)).toBe(edited);
+		expect(result).toMatchObject({
+			change: "replaced",
+			changes: [
+				{ field: "title", previous: "Issue 1", value: "A new title" },
+				{ field: "status", previous: "todo", value: "review" },
+				{ field: "priority", previous: "high", value: "urgent" },
+				{ field: "assignee", previous: "dana", value: "ship-cl" },
+				{ field: "due", previous: "2026-12-15", value: "2027-01-31" },
+			],
+			issue: { title: "A new title", status: "review", priority: "urgent", assignee: "ship-cl" },
+			previous_status: "todo",
+			previous_revision: revisionOfText(RICH),
+			revision: revisionOfText(edited),
+		});
+		expect(content.issueWrites).toHaveLength(1);
+	});
+
+	it("clears optional fields with null in place of the value", async () => {
+		const { edit, text } = atlas({ [ONE]: RICH });
+		const result = value(await edit({ ref: "ATL-1", priority: null, assignee: null, due: null }));
+		expect(text(ONE)).toBe(
+			RICH.replace("priority: high", "priority: null")
+				.replace("assignee: 'dana'", "assignee: null")
+				.replace('due: "2026-12-15"', "due: null"),
+		);
+		expect(result.changes).toStrictEqual([
+			{ field: "priority", previous: "high", value: null },
+			{ field: "assignee", previous: "dana", value: null },
+			{ field: "due", previous: "2026-12-15", value: null },
+		]);
+		expect(result.issue).toMatchObject({ priority: null, assignee: null });
+	});
+
+	it("inserts missing keys before the closing delimiter, quoting a new date", async () => {
+		const original = issueText(1);
+		const { edit, text } = atlas({ [ONE]: original });
+		value(await edit({ ref: "ATL-1", due: "2026-12-31", priority: "low", assignee: "dana" }));
+		expect(text(ONE)).toBe(
+			original.replace(
+				"---\n\nBody",
+				'priority: low\nassignee: dana\ndue: "2026-12-31"\n---\n\nBody',
+			),
+		);
+	});
+
+	it("sends only the fields that differ, and writes nothing when none do", async () => {
+		const { edit, content } = atlas({ [ONE]: RICH });
+		const partly = value(await edit({ ref: "ATL-1", title: "Issue 1", priority: "medium" }));
+		expect(partly.changes).toStrictEqual([
+			{ field: "priority", previous: "high", value: "medium" },
+		]);
+		expect(content.issueWrites[0]?.fields).toStrictEqual([{ key: "priority", value: "medium" }]);
+
+		const { edit: again, content: untouched } = atlas({ [ONE]: RICH });
+		const none = value(
+			await again({ ref: "ATL-1", title: "Issue 1", assignee: "dana", due: "2026-12-15" }),
+		);
+		expect(none).toMatchObject({
+			change: "unchanged",
+			changes: [],
+			revision: revisionOfText(RICH),
+		});
+		expect(untouched.issueWrites).toStrictEqual([]);
+	});
+
+	it("treats clearing a value that is already empty as no change", async () => {
+		const { edit, content } = atlas({ [ONE]: issueText(1, {}, ["assignee: ~"]) });
+		const result = value(await edit({ ref: "ATL-1", assignee: null, due: null }));
+		expect(result.change).toBe("unchanged");
+		expect(content.issueWrites).toStrictEqual([]);
+	});
+
+	it("checks the revision before deciding nothing changes", async () => {
+		const { edit } = atlas({ [ONE]: RICH });
+		const stale = `sha256:${"0".repeat(64)}`;
+		const failed = error(
+			await edit({ ref: "ATL-1", title: "Issue 1", priority: "high", expected_revision: stale }),
+		);
+		expect(failed.code).toBe("conflict.stale_revision");
+	});
+
+	it.each([
+		"2026",
+		"3.5",
+		"true",
+		"no",
+		"null",
+		"~",
+		"- a list?",
+		"# not a comment",
+		"*star",
+		"&amp",
+		"!bang",
+		'"quoted"',
+		"'single'",
+		"key: value",
+		"hash # inside",
+		"Ünïcödé 👀 タイトル",
+	])("writes the title %j so that it reads back as the same string", async (title) => {
+		const { edit, ports } = atlas({ [ONE]: issueText(1, { title: "Plain" }) });
+		value(await edit({ ref: "ATL-1", title, assignee: title }));
+		const shown = value(await createShipfr(ports).showIssue({ scope, ref: "ATL-1" }));
+		expect(shown.issue).toMatchObject({ title, assignee: title, valid: true, diagnostics: [] });
+	});
+
+	it.each([
+		[{ title: "" }, "title can't be cleared or empty"],
+		[{ title: "   " }, "title can't be cleared or empty"],
+		[{ title: null }, "title can't be cleared or empty"],
+		[{ status: null }, "status can't be cleared"],
+		[{ title: " padded" }, "is not a valid title"],
+		[{ title: "two\nlines" }, "is not a valid title"],
+		[{ title: "tab\there" }, "is not a valid title"],
+		[{ assignee: "" }, "is not a valid assignee"],
+		[{ assignee: "dana " }, "is not a valid assignee"],
+		[{ assignee: `a${String.fromCharCode(0x2028)}b` }, "is not a valid assignee"],
+		[{ priority: "p0" }, '"p0" is not a priority. Use one of urgent, high, medium, low.'],
+		[{ due: "2026-02-30" }, "is not a date"],
+		[{ due: "2026-1-5" }, "is not a date"],
+		[{ due: "tomorrow" }, "is not a date"],
+		[{}, "Nothing to change"],
+	])("rejects %o before taking the lock", async (fields, message) => {
+		const { edit, ports, text } = atlas({ [ONE]: RICH });
+		// A JSON client can send null for any field; core refuses it for the title and status.
+		const input = { ref: "ATL-1", ...fields } as unknown as Omit<EditIssueInput, "scope">;
+		const failed = error(await edit(input));
+		expect(failed.code).toBe("invalid_input");
+		expect(failed.message).toContain(message);
+		expect(ports.locks.taken).toStrictEqual([]);
+		expect(text(ONE)).toBe(RICH);
+	});
+
+	it.each([
+		[
+			"an alias",
+			["p: &p high", "priority: *p"],
+			{ priority: "low" },
+			"refused.value_alias",
+			"priority",
+		],
+		["an anchor", ["assignee: &a dana"], { assignee: "lee" }, "refused.value_anchor", "assignee"],
+		["a tag", ["due: !!str 2026-12-15"], { due: "2026-12-31" }, "refused.value_tag", "due"],
+		[
+			"a block",
+			["assignee: >-", "  dana"],
+			{ assignee: null },
+			"refused.value_multiline",
+			"assignee",
+		],
+	])("refuses a field written as %s, naming the key", async (_what, lines, fields, code, key) => {
+		const original = issueText(1, {}, lines);
+		const { edit, text } = atlas({ [ONE]: original });
+		const failed = error(await edit({ ref: "ATL-1", title: "New", ...fields }));
+		expect(failed).toMatchObject({
+			code: "edit.refused",
+			hint: `Write \`${key}\` as one plain value in an editor; the problem below says what stops ShipFR.`,
+			details: { diagnostics: [expect.objectContaining({ code, key })] },
+		});
+		expect(text(ONE)).toBe(original);
+	});
+
+	it("refuses a multi-line title, which is already invalid", async () => {
+		const original = issueText(1, { title: "|" }, []).replace(
+			"title: |\n",
+			"title: |\n  two\n  lines\n",
+		);
+		const { edit, text } = atlas({ [ONE]: original });
+		expect(error(await edit({ ref: "ATL-1", title: "One line" })).code).toBe("validation.failed");
+		expect(text(ONE)).toBe(original);
+	});
+
+	it.each([
+		["an invalid file", issueText(1, { priority: "soon" }), "validation.failed"],
+		["a newer schema", issueText(1, { schema_version: "2" }), "schema.unsupported"],
+		["malformed YAML", "---\ntitle: [x\n---\n", "validation.failed"],
+	])("refuses a field edit of %s untouched", async (_what, original, code) => {
+		const { edit, text } = atlas({ [ONE]: original });
+		expect(error(await edit({ ref: "ATL-1", priority: "high" })).code).toBe(code);
+		expect(text(ONE)).toBe(original);
+	});
+
+	it("never overwrites a change made after core read the file, for any field", async () => {
+		const changed = RICH.replace("reviewer: lee", "reviewer: kim");
+		const { edit, content, text } = atlas({ [ONE]: RICH });
+		content.beforeIssueWrite = (root, name) => {
+			content.issue(root, name, changed);
+		};
+		expect(error(await edit({ ref: "ATL-1", due: "2027-01-01" })).code).toBe(
+			"conflict.stale_revision",
+		);
+		expect(text(ONE)).toBe(changed);
 	});
 });

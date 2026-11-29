@@ -4,8 +4,8 @@ The types and constants every ShipFR package shares, so the CLI, and later the M
 
 ## Interface
 
-- **Records:** `ProjectSummary` (with `issue_count`), `ProjectDetail` (with `state`: `ok`, `read_only`, `invalid` or `missing`), `ProjectList`, `WorkspaceInfo`, `AddProjectResult`; `IssueSummary`, `IssueDetail` (with `state`: `ok`, `read_only` or `invalid`, and `valid`), `IssueList`, `IssueShow`, `IssueEdit`, `Blocker`, `ProjectRef`.
-- **Issue constants:** `ISSUE_STATUSES` with `STATUS_LABEL` (To Do, In Progress, Review, Done), `PRIORITIES`, `ESTIMATE_UNITS`.
+- **Records:** `ProjectSummary` (with `issue_count`), `ProjectDetail` (with `state`: `ok`, `read_only`, `invalid` or `missing`), `ProjectList`, `WorkspaceInfo`, `AddProjectResult`; `IssueSummary`, `IssueDetail` (with `state`: `ok`, `read_only` or `invalid`, and `valid`), `IssueList`, `IssueShow`, `IssueEdit` (with its `changes`, each a `FieldChange`), `Blocker`, `ProjectRef`.
+- **Issue constants:** `ISSUE_STATUSES` with `STATUS_LABEL` (To Do, In Progress, Review, Done), `PRIORITIES`, `ESTIMATE_UNITS`, and `EDITABLE_FIELDS` (`EditableField`: title, status, priority, assignee, due), the fields `issue edit` changes.
 - **The API:** `ShipfrApi` (`addProject`, `listProjects`, `showProject`, `workspace`, `listIssues`, `showIssue`, `editIssue`), each returning an `Outcome<T>`: a value with warnings, or one `ShipfrError`.
 - **Diagnostics:** `Diagnostic` (`code`, `severity`, `message`, `key`, `line`, `column`) and its codes: `malformed.*` and `refused.*` from the editing profile; ADR 0001's `validation.*`, `identity.*`, `link.*`, `schema.unsupported` and `metadata.unknown_key`; `file.unreadable` for an issue entry that can't be read; and `registry.*` for registrations that no longer match the disk.
 - **Errors:** `ErrorCode`, each with one `ErrorCategory` from the product brief's taxonomy (`ERROR_CATEGORY`), and `isRetryable`.

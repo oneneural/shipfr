@@ -263,11 +263,12 @@ describe("issue commands", () => {
 			command: "issue.edit",
 			error: {
 				code: "invalid_input",
-				message: "issue edit needs a change: --status STATUS, such as --status in_progress.",
+				message:
+					"issue edit needs a change: --title, --status, --priority, --assignee, --due or --clear, such as --status in_progress.",
 			},
 		});
 		const unknown = await run(
-			["issue", "edit", "ATL-42", "--expected-revision", "x", "--title", "y", "--json"],
+			["issue", "edit", "ATL-42", "--expected-revision", "x", "--colour", "y", "--json"],
 			api,
 		);
 		expect(JSON.parse(unknown.stdout)).toMatchObject({
@@ -283,6 +284,7 @@ describe("issue commands", () => {
 				project: list.project,
 				issue: { ...issue, status: "done" },
 				change: "replaced",
+				changes: [{ field: "status", previous: "in_progress", value: "done" }],
 				previous_status: "in_progress",
 				previous_revision: `sha256:${"a".repeat(64)}`,
 				revision: `sha256:${"b".repeat(64)}`,
@@ -303,6 +305,110 @@ describe("issue commands", () => {
 		);
 		const coloured = await run(["issue", "edit", "ATL-42", "--status", "done"], api, { tty: true });
 		expect(coloured.stdout).toContain("\u001b[");
+	});
+
+	it("passes every field and each --clear of issue edit to the API", async () => {
+		let seen: unknown;
+		const api = fakeApi({ ok: true, value: null, warnings: [] });
+		api.editIssue = async (input) => {
+			seen = input;
+			return { ok: false, error: { code: "invalid_input", message: "Stop." } };
+		};
+		await run(
+			[
+				"issue",
+				"edit",
+				"ATL-42",
+				"--title",
+				"New: title",
+				"--priority",
+				"High",
+				"--assignee",
+				"dana",
+				"--due",
+				"2026-12-15",
+				"--status",
+				"done",
+			],
+			api,
+		);
+		expect(seen).toStrictEqual({
+			scope: { cwd: "/home/dana/dev/atlas" },
+			ref: "ATL-42",
+			title: "New: title",
+			status: "done",
+			priority: "High",
+			assignee: "dana",
+			due: "2026-12-15",
+		});
+		await run(["issue", "edit", "ATL-42", "--clear", "Assignee, due", "--clear", "priority"], api);
+		expect(seen).toStrictEqual({
+			scope: { cwd: "/home/dana/dev/atlas" },
+			ref: "ATL-42",
+			priority: null,
+			assignee: null,
+			due: null,
+		});
+		// An empty title reaches core, which refuses it; the CLI doesn't turn it into a clear.
+		await run(["issue", "edit", "ATL-42", "--title", ""], api);
+		expect(seen).toMatchObject({ title: "" });
+	});
+
+	it.each([
+		[["--clear", "title"], "An issue's title can't be cleared; give a new one with --title."],
+		[["--clear", "status"], "An issue's status can't be cleared; give a new one with --status."],
+		[["--clear", "labels"], '"labels" can\'t be cleared: use priority, assignee, due.'],
+		[["--clear", "due", "--due", "2026-12-15"], "Set --due or clear it, not both."],
+	])("refuses issue edit %j as a usage error without calling the API", async (args, message) => {
+		let called = false;
+		const api = fakeApi({ ok: true, value: null, warnings: [] });
+		api.editIssue = async () => {
+			called = true;
+			return { ok: false, error: { code: "internal", message: "no" } };
+		};
+		const result = await run(["issue", "edit", "ATL-42", ...args, "--json"], api);
+		expect(result.code).toBe(2);
+		expect(JSON.parse(result.stdout)).toMatchObject({
+			command: "issue.edit",
+			error: { code: "invalid_input", message },
+		});
+		expect(called).toBe(false);
+	});
+
+	it("prints each changed field's old and new value", async () => {
+		const api = fakeApi({
+			ok: true,
+			value: {
+				project: list.project,
+				issue: { ...issue, title: "Add passkey sign-in", priority: "urgent", assignee: null },
+				change: "replaced",
+				changes: [
+					{ field: "title", previous: "Add email sign-in", value: "Add passkey sign-in" },
+					{ field: "priority", previous: "high", value: "urgent" },
+					{ field: "assignee", previous: "dana", value: null },
+					{ field: "due", previous: null, value: "2026-12-31" },
+				],
+				previous_status: "in_progress",
+				previous_revision: `sha256:${"a".repeat(64)}`,
+				revision: `sha256:${"b".repeat(64)}`,
+			},
+			warnings: [],
+		});
+		const plain = await run(["issue", "edit", "ATL-42", "--priority", "urgent"], api);
+		expect(plain.stdout).toBe(
+			[
+				"ATL  Atlas  ~/dev/atlas",
+				"",
+				"ATL-42  Add passkey sign-in",
+				'Title     "Add email sign-in" -> "Add passkey sign-in"',
+				"Priority  High -> Urgent",
+				"Assignee  dana -> (none)",
+				"Due       (none) -> 2026-12-31",
+				`Revision  sha256:${"b".repeat(12)} (was sha256:${"a".repeat(12)})`,
+				"File      .shipfr/issues/ATL-42-add-email-sign-in.md",
+				"",
+			].join("\n"),
+		);
 	});
 
 	it("lists the files sharing an ID when a lookup is ambiguous", async () => {

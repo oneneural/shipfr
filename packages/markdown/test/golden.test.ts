@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { parseIssue, revisionOf, setStatus } from "../src/index.ts";
-import { expectedPath, fixture, insertCases, replaceCases } from "./cases.ts";
+import { parseIssue, revisionOf } from "../src/index.ts";
+import { expectedPath, fixture, insertCases, replaceCases, setStatus } from "./cases.ts";
 
 // Set SHIPFR_UPDATE_GOLDEN=1 to write missing golden files; review every new one by hand before committing.
 const update = process.env.SHIPFR_UPDATE_GOLDEN === "1";
@@ -88,7 +88,7 @@ describe("edit results", () => {
 		const original = fixture("lf");
 		const result = setStatus(original, { status: "done", expectedRevision: revisionOf(original) });
 		if (!result.ok) throw new Error("edit failed");
-		expect(result.change).toBe("replaced");
+		expect(result.change).toBe("edited");
 		expect(result.previousRevision).toBe(revisionOf(original));
 		expect(result.revision).toBe(revisionOf(result.bytes));
 		expect(result.revision).not.toBe(result.previousRevision);
@@ -106,7 +106,7 @@ describe("edit results", () => {
 	it("marks an insert", () => {
 		const original = fixture("missing-status");
 		const result = setStatus(original, { status: "ready", expectedRevision: revisionOf(original) });
-		expect(result.ok && result.change).toBe("inserted");
+		expect(result.ok && result.edited).toStrictEqual([{ key: "status", how: "inserted" }]);
 	});
 
 	it.each(["", " done", "done ", "two\nlines", "tab\there", "nul\u0000", "sep\u2028"])(

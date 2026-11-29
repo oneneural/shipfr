@@ -38,12 +38,24 @@ export interface ShowIssueInput {
 	readonly ref: string;
 }
 
+/**
+ * Changes one issue's fields in one write. Give at least one field; a field left out is not touched, and null clears
+ * an optional one (the file gets `null` in place of the value).
+ */
 export interface EditIssueInput {
 	readonly scope: Scope;
 	/** A readable ID (`ATL-42`, any case) or a UID. */
 	readonly ref: string;
+	/** The new title: a non-empty single line without control characters or surrounding spaces. Never cleared. */
+	readonly title?: string;
 	/** The new status: a slug (`in_progress`) or a label (`In Progress`), any case. The file gets the slug. */
-	readonly status: string;
+	readonly status?: string;
+	/** `urgent`, `high`, `medium` or `low`, any case; null clears it. The file gets the lowercase value. */
+	readonly priority?: string | null;
+	/** One person or agent: a non-empty single line, as for the title; null clears it. */
+	readonly assignee?: string | null;
+	/** A real calendar date, `YYYY-MM-DD`; null clears it. */
+	readonly due?: string | null;
 	/**
 	 * The revision the caller read: `sha256:` and the full hex digest, or at least its first 12 digits (as
 	 * `issue show` prints it). The edit applies only to a file that still has it. Without it, the edit applies to

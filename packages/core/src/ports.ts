@@ -1,4 +1,4 @@
-import type { Diagnostic, IssueStatus, ParsedSource, ShipfrError } from "@shipfr/contracts";
+import type { Diagnostic, EditableField, ParsedSource, ShipfrError } from "@shipfr/contracts";
 
 /**
  * The interfaces core needs from the outside world. Adapters implement them (the store for files, the app for the
@@ -39,9 +39,17 @@ export interface DescriptorField {
 	readonly quote: boolean;
 }
 
-/** A status edit core decided on: the new value, and the exact revision the file must still have. */
-export interface StatusEdit {
-	readonly status: IssueStatus;
+/** One value core decided to write: a field's new string, or null to clear it. */
+export interface FieldEdit {
+	readonly key: EditableField;
+	readonly value: string | null;
+	/** Double-quote the value where the key is inserted or replaces a null (dates, ADR 0001). */
+	readonly quote?: boolean;
+}
+
+/** A field edit core decided on: the new values, and the exact revision the file must still have. */
+export interface FieldsEdit {
+	readonly fields: readonly FieldEdit[];
 	readonly expectedRevision: string;
 }
 
@@ -57,12 +65,12 @@ export interface ContentWriter {
 	/** Writes `.shipfr/project.md` atomically, never over an existing file: `exists` if one is already there. */
 	createDescriptor(root: string, fields: readonly DescriptorField[]): Promise<"created" | "exists">;
 	/**
-	 * Replaces only the status value of one entry of `.shipfr/issues/`, atomically, and only if its bytes still have
-	 * `expectedRevision`: checked against the bytes it reads, and again just before the file is replaced. A file the
-	 * splice can't edit is `refused`; a failure to write throws `PortFailure` (`io.failure`) and leaves the file as
-	 * it was.
+	 * Replaces only the given values of one entry of `.shipfr/issues/` (inserting a line for a missing key), in one
+	 * atomic write, and only if its bytes still have `expectedRevision`: checked against the bytes it reads, and
+	 * again just before the file is replaced. A file the splice can't edit is `refused`; a failure to write throws
+	 * `PortFailure` (`io.failure`) and leaves the file as it was.
 	 */
-	setIssueStatus(root: string, name: string, edit: StatusEdit): Promise<IssueWrite>;
+	editIssueFields(root: string, name: string, edit: FieldsEdit): Promise<IssueWrite>;
 }
 
 export type ContentStore = ContentReader & ContentWriter;

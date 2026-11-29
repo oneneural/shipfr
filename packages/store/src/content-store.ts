@@ -4,13 +4,13 @@ import { basename, dirname, join, resolve } from "node:path";
 import {
 	type ContentStore,
 	type DescriptorField,
+	type FieldsEdit,
 	type IssueFolderRead,
 	type IssueWrite,
 	PortFailure,
 	type SourceRead,
-	type StatusEdit,
 } from "@shipfr/core";
-import { formatNewFile, parseSource, revisionOf, setStatus } from "@shipfr/markdown";
+import { formatNewFile, parseSource, revisionOf, setFields } from "@shipfr/markdown";
 import { createFile, replaceFile } from "./atomic.ts";
 import { type FileOps, nodeFileOps } from "./file-ops.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
@@ -90,7 +90,7 @@ export function createFileContentStore({
 			return readSource(path, constants.O_RDONLY | NO_FOLLOW | NON_BLOCK);
 		},
 
-		async setIssueStatus(root, name, edit: StatusEdit): Promise<IssueWrite> {
+		async editIssueFields(root, name, edit: FieldsEdit): Promise<IssueWrite> {
 			if (basename(name) !== name || name.startsWith(".")) {
 				throw refusal(join(issuesPath(root), name), "is not an issue file name");
 			}
@@ -98,7 +98,7 @@ export function createFileContentStore({
 			const current = await readForWrite(path);
 			if (current === null) return { kind: "missing" };
 
-			const result = setStatus(current.bytes, edit);
+			const result = setFields(current.bytes, edit);
 			if (!result.ok) {
 				const { error } = result;
 				if (error.code === "conflict.stale_revision") {

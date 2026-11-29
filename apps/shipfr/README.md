@@ -8,6 +8,8 @@ shipfr project add --init --key MYP   # start a project here (writes .shipfr/pro
 shipfr issue list
 shipfr issue show MYP-1
 shipfr issue edit MYP-1 --status in_progress
+shipfr issue edit MYP-1 --priority high --assignee dana --due 2026-12-15
+shipfr issue edit MYP-1 --clear assignee
 shipfr --help
 ```
 
@@ -27,7 +29,7 @@ This app wires `@shipfr/core` to the filesystem adapters in `@shipfr/store` and 
 
 - `src/bin.ts` is the only file of the app that reads `process` (argv, cwd, env, streams).
 - `src/compose.ts` builds the in-process `ShipfrApi`: the data folder from `SHIPFR_HOME` or the platform default, the file registry, the content store, the project locks, the system clock and UUIDv7 IDs. Tests can also pass failing `fileOps` to simulate a full disk.
-- `scripts/` holds the release tooling, which reads `process` as tools do: `pack.ts` bundles and packs the tarball, `smoke.ts` installs a tarball offline and runs the Read journey, and `release-tag.ts` checks a tag against the version. [Releasing](../../docs/releasing.md) says how they are used.
+- `scripts/` holds the release tooling, which reads `process` as tools do: `pack.ts` bundles and packs the tarball, `smoke.ts` installs a tarball offline and runs the Read journey, field edits and a clear included, and `release-tag.ts` checks a tag against the version. [Releasing](../../docs/releasing.md) says how they are used.
 
 Run it from a checkout:
 
@@ -39,4 +41,4 @@ pnpm release:pack && pnpm release:smoke   # the installable tarball, packed and 
 
 ## Test
 
-`pnpm exec vitest run --project shipfr` from the repo root, after `pnpm build` (one suite runs the built binary). The end-to-end tests copy the byte-exact projects in `test/fixtures/` (`atlas` with valid issues, `messy` with every problem file format v1 reports, `edits` with one issue per way of writing a file and its golden result in `edits-expected/`, and broken descriptors) into a new temporary folder with its own `HOME` and `SHIPFR_HOME`, run every command in-process, and check text, JSON, exit codes, that read commands change nothing, and that `issue edit` changes only the status value, refuses files it must not write, fails safely and never loses a racing change. `test/release-tag.test.ts` covers the tag check. The packed tarball is tested by `pnpm release:smoke`, in CI on every pull request.
+`pnpm exec vitest run --project shipfr` from the repo root, after `pnpm build` (one suite runs the built binary). The end-to-end tests copy the byte-exact projects in `test/fixtures/` (`atlas` with valid issues, `messy` with every problem file format v1 reports, `edits` with one issue per way of writing a file and its status-edit golden result in `edits-expected/`, `fields` with one issue per way of writing the title, priority, assignee and due date and the golden results of each field edit in `fields-expected/`, and broken descriptors) into a new temporary folder with its own `HOME` and `SHIPFR_HOME`, run every command in-process, and check text, JSON, exit codes, that read commands change nothing, and that `issue edit` changes only the values asked for, refuses files and values it must not write, fails safely and never loses a racing change. `test/release-tag.test.ts` covers the tag check. The packed tarball is tested by `pnpm release:smoke`, in CI on every pull request.

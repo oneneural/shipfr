@@ -2,7 +2,7 @@
 
 ShipFR is a local-first work-management tool for developers and coding agents. The first milestone brings two projects, Markdown issues and linked documentation into one offline workflow across the CLI, MCP and web UI.
 
-Product domain: shipfr.sh. Maintainer: OneNeural. This checkout is early: the `shipfr` command registers projects, lists and shows them and their issues, and changes an issue's status, rewriting only that value in the file. Issues are written by hand for now (file format v1, [ADR 0001](docs/adr/0001-file-format-v1.md)); creating them and editing other fields from ShipFR comes next.
+Product domain: shipfr.sh. Maintainer: OneNeural. This checkout is early: the `shipfr` command registers projects, lists and shows them and their issues, and changes an issue's title, status, priority, assignee and due date, rewriting only those values in the file. Issues are written by hand for now (file format v1, [ADR 0001](docs/adr/0001-file-format-v1.md)); creating them, and editing labels, estimates and the body from ShipFR, come next.
 
 **License:** not chosen yet. The repo has no LICENSE file until the founder decides; the decision is tracked in the workspace (doc-2).
 
@@ -48,6 +48,8 @@ shipfr issue list                     # the project's issues, by number
 shipfr issue list --status in_progress,review
 shipfr issue show MYP-1               # one issue: fields, body, revision and problems
 shipfr issue edit MYP-1 --status in_progress   # changes only the status value in the file
+shipfr issue edit MYP-1 --title "Sign in with a passkey" --priority high --assignee dana --due 2026-12-15
+shipfr issue edit MYP-1 --clear assignee,due    # writes null in place of each value
 shipfr workspace                      # where ShipFR keeps its registry
 ```
 
@@ -61,8 +63,8 @@ shipfr/
 │   └── shipfr/     the `shipfr` binary: wires the packages together
 ├── packages/
 │   ├── contracts/  shared types: records, diagnostic and error codes, the API, the JSON envelope
-│   ├── markdown/   source-preserving frontmatter parsing, status edits and new files
-│   ├── core/       every rule: validation, project scope, issue queries, the status edit
+│   ├── markdown/   source-preserving frontmatter parsing, field edits and new files
+│   ├── core/       every rule: validation, project scope, issue queries, field edits
 │   ├── store/      the data folder, the registry, project locks and project files on disk
 │   └── cli/        commands, human output, --json and exit codes
 ├── docs/

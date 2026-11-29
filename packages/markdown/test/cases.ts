@@ -1,11 +1,20 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { DiagnosticCode } from "@shipfr/contracts";
+import { type SetFieldsResult, setFields } from "../src/index.ts";
 
 const fixtures = fileURLToPath(new URL("./fixtures/", import.meta.url));
 
 export function fixture(name: string): Uint8Array {
 	return new Uint8Array(readFileSync(`${fixtures}${name}.md`));
+}
+
+/** A status edit: `setFields` with the one key the status goldens were written for. */
+export function setStatus(
+	bytes: Uint8Array,
+	{ status, expectedRevision }: { status: string; expectedRevision: string },
+): SetFieldsResult {
+	return setFields(bytes, { fields: [{ key: "status", value: status }], expectedRevision });
 }
 
 export function expectedPath(name: string): string {
@@ -89,12 +98,12 @@ export const insertCases: readonly InsertCase[] = [
 ];
 
 export const refusedCases: readonly RejectCase[] = [
-	{ name: "status-alias", code: "refused.status_alias", line: 3 },
-	{ name: "status-anchor", code: "refused.status_anchor", line: 2 },
-	{ name: "status-tag", code: "refused.status_tag", line: 2 },
-	{ name: "status-block", code: "refused.status_multiline", line: 2 },
-	{ name: "status-list", code: "refused.status_not_scalar", line: 3 },
-	{ name: "status-multiline", code: "refused.status_multiline", line: 3 },
+	{ name: "status-alias", code: "refused.value_alias", line: 3 },
+	{ name: "status-anchor", code: "refused.value_anchor", line: 2 },
+	{ name: "status-tag", code: "refused.value_tag", line: 2 },
+	{ name: "status-block", code: "refused.value_multiline", line: 2 },
+	{ name: "status-list", code: "refused.value_not_scalar", line: 3 },
+	{ name: "status-multiline", code: "refused.value_multiline", line: 3 },
 	{ name: "flow-mapping", code: "refused.flow_mapping", line: 2 },
 	{ name: "no-frontmatter", code: "refused.no_frontmatter", line: 1 },
 ];

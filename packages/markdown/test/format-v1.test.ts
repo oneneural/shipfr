@@ -1,8 +1,8 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { parseIssue, revisionOf, setStatus } from "../src/index.ts";
-import { expectedPath, fixture } from "./cases.ts";
+import { parseIssue, revisionOf } from "../src/index.ts";
+import { expectedPath, fixture, setStatus } from "./cases.ts";
 
 // The complete examples of file format v1 (docs/adr/0001-file-format-v1.md).
 const project = "format-v1/project";

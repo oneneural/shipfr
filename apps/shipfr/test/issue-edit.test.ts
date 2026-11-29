@@ -123,7 +123,7 @@ describe("shipfr issue edit --status", () => {
 			stdout: [
 				"ATL  Atlas  ~/dev/atlas",
 				"",
-				"ATL-31 is already In Progress; nothing written.",
+				"ATL-31 already has these values; nothing written.",
 				`Revision  ${short(revision(readFileSync(file)))}`,
 				"",
 			].join("\n"),
@@ -245,9 +245,9 @@ describe("shipfr issue edit --status", () => {
 	});
 
 	it.each([
-		["EDT-15", "refused.status_alias"],
-		["EDT-16", "refused.status_anchor"],
-		["EDT-17", "refused.status_tag"],
+		["EDT-15", "refused.value_alias"],
+		["EDT-16", "refused.value_anchor"],
+		["EDT-17", "refused.value_tag"],
 	])(
 		"refuses %s, which the splice can't edit, with edit.refused (exit 5)",
 		async (ref, diagnostic) => {
@@ -281,7 +281,7 @@ describe("shipfr issue edit --status", () => {
 	it.each([
 		[
 			["issue", "edit", "ATL-43"],
-			"issue edit needs a change: --status STATUS, such as --status in_progress.",
+			"issue edit needs a change: --title, --status, --priority, --assignee, --due or --clear, such as --status in_progress.",
 		],
 		[["issue", "edit", "ATL-43", "--status", "doing"], '"doing" is not a status.'],
 		[

@@ -96,13 +96,34 @@ export interface IssueShow {
 	readonly blockers: readonly Blocker[];
 }
 
+/** The fields `issue edit` changes, in the order they are shown and inserted. */
+export type EditableField = "title" | "status" | "priority" | "assignee" | "due";
+
+export const EDITABLE_FIELDS: readonly EditableField[] = [
+	"title",
+	"status",
+	"priority",
+	"assignee",
+	"due",
+];
+
+/** One field `issue edit` changed: its value before and after, null for no value. */
+export interface FieldChange {
+	readonly field: EditableField;
+	readonly previous: string | null;
+	readonly value: string | null;
+}
+
 /** The result of `issue edit`: the issue after the edit, and what changed. */
 export interface IssueEdit {
 	readonly project: ProjectRef;
 	/** The issue as it is now. */
 	readonly issue: IssueSummary;
-	/** `unchanged` when the issue already had the value: nothing was written. */
+	/** `unchanged` when the issue already had every value asked for: nothing was written. */
 	readonly change: "replaced" | "unchanged";
+	/** The fields whose value changed, in `EDITABLE_FIELDS` order; empty when unchanged. */
+	readonly changes: readonly FieldChange[];
+	/** The status before the edit, whether or not it was edited. */
 	readonly previous_status: IssueStatus;
 	readonly previous_revision: string;
 	/** The revision of the file's bytes now (the same as `previous_revision` when unchanged). */

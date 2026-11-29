@@ -10,7 +10,7 @@ How to cut a `shipfr` pre-release. While the repo is private, a release is a Git
 
 ```bash
 pnpm release:pack     # builds, bundles and packs apps/shipfr/release/shipfr-<version>.tgz (+ .sha256)
-pnpm release:smoke    # installs it offline in a temporary prefix and runs the Read journey
+pnpm release:smoke    # installs it offline in a temporary prefix and runs the Read journey and field edits
 ```
 
 `release:pack` prints the tarball's files, sizes and the bundled libraries with their licenses. It fails if the bundle loads anything but Node's own modules or bundles a license outside the allowlist. `release:smoke` takes an optional path, so it also checks a downloaded tarball: `node apps/shipfr/scripts/smoke.ts ~/Downloads/shipfr-0.1.0-pre.1.tgz` (it needs only Node and npm, and the `atlas` fixture from this repo). It uses a temporary HOME, npm prefix, npm cache and `SHIPFR_HOME`, a dead registry address and npm's offline mode, and removes them when it passes. CI runs both on every pull request.

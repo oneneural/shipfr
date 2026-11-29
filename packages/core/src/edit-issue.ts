@@ -1,6 +1,17 @@
-import type { EditIssueInput, IssueEdit, Outcome, ProjectDetail } from "@shipfr/contracts";
+import type {
+	EditableField,
+	EditIssueInput,
+	FieldChange,
+	IssueDetail,
+	IssueEdit,
+	IssueStatus,
+	IssueSummary,
+	Outcome,
+	ProjectDetail,
+} from "@shipfr/contracts";
+import { parseAskedValues } from "./edit-values.ts";
 import { fileNameId, summarizeIssue } from "./issue-view.ts";
-import { findIssue, loadIssues, parseIssueRef, parseStatus, refOf } from "./issues.ts";
+import { findIssue, loadIssues, parseIssueRef, refOf } from "./issues.ts";
 import { failure, success } from "./outcome.ts";
 import type { ContentStore, ProjectLocks } from "./ports.ts";
 import { DESCRIPTOR_FILE, viewProject } from "./project-view.ts";
@@ -15,18 +26,19 @@ interface EditPorts {
 }
 
 /**
- * Sets an issue's status (SHIP-25's status part, SHIP-35, SHIP-64). Under the project lock, core reads the project
- * and every issue file again, refuses a file ShipFR must not write, checks the expected revision, and asks the
- * writer to splice the one value into bytes that still have the revision core read, so no change made after that
- * read is ever overwritten.
+ * Changes an issue's title, status, priority, assignee and due date in one write (SHIP-25's single-value fields,
+ * SHIP-35, SHIP-64). Every value is checked first. Under the project lock, core reads the project and every issue
+ * file again, refuses a file ShipFR must not write, checks the expected revision, and asks the writer to splice only
+ * the values that differ into bytes that still have the revision core read, so no change made after that read is
+ * ever overwritten.
  */
 export async function editIssue(
 	ports: EditPorts,
 	project: ProjectDetail,
-	input: Pick<EditIssueInput, "ref" | "status" | "expected_revision">,
+	input: Omit<EditIssueInput, "scope">,
 ): Promise<Outcome<IssueEdit>> {
-	const status = parseStatus(input.status);
-	if (!status.ok) return status;
+	const asked = parseAskedValues(input);
+	if (!asked.ok) return asked;
 	const ref = parseIssueRef(input.ref);
 	if (!ref.ok) return ref;
 	const expected = parseExpectedRevision(input.expected_revision);
@@ -66,43 +78,39 @@ export async function editIssue(
 			);
 		}
 
+		// The revision is checked before deciding whether anything changes, so a stale caller always hears of it.
 		const revision = detail.revision;
+		const previousStatus: IssueStatus = detail.status;
 		if (expected.value !== null && !revision.startsWith(expected.value)) {
 			return stale(shown, detail.file, expected.value, revision);
 		}
-		const summary = summarizeIssue(detail);
-		const previous = { previous_status: detail.status, previous_revision: revision };
-		if (detail.status === status.value) {
-			return success({
-				project: refOf(current),
-				issue: summary,
-				change: "unchanged",
-				...previous,
-				revision,
-			});
+		const before = currentValues(detail);
+		const changes: FieldChange[] = [];
+		for (const [field, value] of asked.value) {
+			if (before[field] !== value) changes.push({ field, previous: before[field], value });
 		}
+		const result = (changed: readonly FieldChange[], now: string): IssueEdit => ({
+			project: refOf(current),
+			issue: applied(summarizeIssue(detail), changed),
+			change: changed.length === 0 ? "unchanged" : "replaced",
+			changes: changed,
+			previous_status: previousStatus,
+			previous_revision: revision,
+			revision: now,
+		});
+		if (changes.length === 0) return success(result([], revision));
 
-		const write = await ports.content.setIssueStatus(current.path, name, {
-			status: status.value,
+		const write = await ports.content.editIssueFields(current.path, name, {
+			fields: changes.map(({ field, value }) =>
+				field === "due" ? { key: field, value, quote: true } : { key: field, value },
+			),
 			expectedRevision: revision,
 		});
 		switch (write.kind) {
 			case "written":
-				return success({
-					project: refOf(current),
-					issue: { ...summary, status: status.value },
-					change: "replaced",
-					...previous,
-					revision: write.revision,
-				});
+				return success(result(changes, write.revision));
 			case "unchanged":
-				return success({
-					project: refOf(current),
-					issue: { ...summary, status: status.value },
-					change: "unchanged",
-					...previous,
-					revision,
-				});
+				return success(result([], revision));
 			case "stale":
 				// Changed by another program between core's read and the write.
 				return stale(shown, detail.file, expected.value ?? revision, write.currentRevision);
@@ -112,17 +120,41 @@ export async function editIssue(
 					`${detail.file} was removed while ShipFR was editing it.`,
 					{ details: { ref: input.ref, file: detail.file } },
 				);
-			case "refused":
+			case "refused": {
+				const key = write.diagnostics.find((d) => d.key !== undefined)?.key;
+				const hint =
+					key === undefined
+						? "The problem below says what stops ShipFR."
+						: `Write \`${key}\` as one plain value in an editor; the problem below says what stops ShipFR.`;
 				return failure(
 					"edit.refused",
 					`${shown} (${detail.file}) is written in a way ShipFR can't change by replacing one value, so it was not edited.`,
-					{
-						hint: `Write \`status: ${status.value}\` as a plain value in an editor; the problem below says what stops ShipFR.`,
-						details: { file: detail.file, diagnostics: write.diagnostics },
-					},
+					{ hint, details: { file: detail.file, diagnostics: write.diagnostics } },
 				);
+			}
 		}
 	});
+}
+
+/** The values of the editable fields as core read them from the file. */
+function currentValues(detail: IssueDetail): Readonly<Record<EditableField, string | null>> {
+	return {
+		title: detail.title,
+		status: detail.status,
+		priority: detail.priority,
+		assignee: detail.assignee,
+		due: detail.due,
+	};
+}
+
+/** The summary with the changed values in place. */
+function applied(summary: IssueSummary, changes: readonly FieldChange[]): IssueSummary {
+	let next = summary;
+	for (const { field, value } of changes) {
+		if (field === "due") continue;
+		next = { ...next, [field]: value };
+	}
+	return next;
 }
 
 /** Writes need a project whose descriptor is valid v1: not missing, not newer, not invalid (ADR 0001). */

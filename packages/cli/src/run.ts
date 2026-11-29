@@ -1,5 +1,7 @@
 import {
 	type CommandName,
+	EDITABLE_FIELDS,
+	type EditableField,
 	ENVELOPE_VERSION,
 	ERROR_CATEGORY,
 	type FailureEnvelope,
@@ -44,6 +46,8 @@ Start here:
   shipfr issue list --status in_progress,review
   shipfr issue show ATL-42              one issue: fields, body and problems
   shipfr issue edit ATL-42 --status in_progress
+  shipfr issue edit ATL-42 --priority high --assignee dana --due 2026-12-15
+  shipfr issue edit ATL-42 --clear assignee,due
 
 In scripts, every command takes --json and prints one envelope on stdout:
   shipfr project show --project ATL --json | jq -r .data.path
@@ -236,9 +240,19 @@ export async function runCli(io: CliIo): Promise<number> {
 	issue
 		.command("edit <ref>")
 		.description(
-			"change an issue by readable ID or UID; only the changed value's bytes are written",
+			"change an issue by readable ID or UID, several fields in one write; only the changed values' bytes are written",
 		)
+		.option("--title <title>", "the new title")
 		.option("--status <status>", "the new status: todo, in_progress, review, done (or a label)")
+		.option("--priority <priority>", "the new priority: urgent, high, medium or low")
+		.option("--assignee <name>", "the person or agent the issue is assigned to")
+		.option("--due <date>", "the due date, YYYY-MM-DD")
+		.option(
+			"--clear <fields>",
+			"clear priority, assignee or due (the file gets null); repeat or separate with commas",
+			(value: string, previous: string[]) => [...previous, value],
+			[] as string[],
+		)
 		.option(
 			"--expected-revision <revision>",
 			"edit only if the file still has this revision (as issue show prints it)",
@@ -247,16 +261,35 @@ export async function runCli(io: CliIo): Promise<number> {
 			ran = "issue.edit";
 			const options = command.optsWithGlobals<{
 				project?: string;
+				title?: string;
 				status?: string;
+				priority?: string;
+				assignee?: string;
+				due?: string;
+				clear: string[];
 				expectedRevision?: string;
 			}>();
-			if (options.status === undefined) {
-				return usage("issue edit needs a change: --status STATUS, such as --status in_progress.");
+			const cleared = parseClear(options.clear);
+			if (typeof cleared === "string") return usage(cleared);
+			const set: Partial<Record<EditableField, string>> = {};
+			for (const field of EDITABLE_FIELDS) {
+				const value = options[field];
+				if (value !== undefined) set[field] = value;
+			}
+			const both = cleared.find((field) => set[field] !== undefined);
+			if (both !== undefined) return usage(`Set --${both} or clear it, not both.`);
+			const clears: Partial<Record<Clearable, null>> = {};
+			for (const field of cleared) clears[field] = null;
+			const fields = { ...set, ...clears };
+			if (Object.keys(fields).length === 0) {
+				return usage(
+					"issue edit needs a change: --title, --status, --priority, --assignee, --due or --clear, such as --status in_progress.",
+				);
 			}
 			const outcome = await io.api.editIssue({
 				scope: scopeOf(io.cwd, options.project),
 				ref,
-				status: options.status,
+				...fields,
 				...(options.expectedRevision === undefined
 					? {}
 					: { expected_revision: options.expectedRevision }),
@@ -286,6 +319,27 @@ export async function runCli(io: CliIo): Promise<number> {
 	return exitCode;
 }
 
+/** The fields `--clear` may name. The title and status are required, so they can only be changed. */
+type Clearable = Exclude<EditableField, "title" | "status">;
+const CLEARABLE: readonly Clearable[] = ["priority", "assignee", "due"];
+
+/** The fields named by each `--clear`, comma-separated or repeated, or a usage message. */
+function parseClear(values: readonly string[]): Clearable[] | string {
+	const fields: Clearable[] = [];
+	for (const word of values.flatMap((value) => value.split(","))) {
+		const name = word.trim().toLowerCase();
+		if (name === "title" || name === "status") {
+			return `An issue's ${name} can't be cleared; give a new one with --${name}.`;
+		}
+		const field = CLEARABLE.find((f) => f === name);
+		if (field === undefined) {
+			return `"${word.trim()}" can't be cleared: use ${CLEARABLE.join(", ")}.`;
+		}
+		if (!fields.includes(field)) fields.push(field);
+	}
+	return fields;
+}
+
 function scopeOf(cwd: string, project: string | undefined): { cwd: string; project?: string } {
 	return project === undefined ? { cwd } : { cwd, project };
 }
@@ -298,7 +352,18 @@ function wantsJson(argv: readonly string[]): boolean {
 
 /** The command a failed parse was for, as far as the arguments name one. */
 function commandOf(argv: readonly string[]): CommandName {
-	const takesValue = new Set(["--project", "--key", "--name", "--status", "--expected-revision"]);
+	const takesValue = new Set([
+		"--project",
+		"--key",
+		"--name",
+		"--title",
+		"--status",
+		"--priority",
+		"--assignee",
+		"--due",
+		"--clear",
+		"--expected-revision",
+	]);
 	const words = argv.filter((arg, i) => !arg.startsWith("-") && !takesValue.has(argv[i - 1] ?? ""));
 	if (words[0] === "workspace") return "workspace";
 	if (words[0] === "project") {
