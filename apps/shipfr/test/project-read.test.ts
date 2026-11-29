@@ -306,6 +306,12 @@ describe("usage errors", () => {
 		expect(await m.run(["--version"])).toStrictEqual({ code: 0, stdout: "0.0.0\n", stderr: "" });
 	});
 
+	it("suggests the command a typo meant, in one sentence", async () => {
+		const run = await machine().run(["project", "lst", "--json"]);
+		expect(run.code).toBe(2);
+		expect(failed(run).error.message).toBe("Unknown command 'lst'. Did you mean list?");
+	});
+
 	it("treats a bare group as a usage error", async () => {
 		expect((await machine().run(["project"])).code).toBe(2);
 	});

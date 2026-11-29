@@ -201,7 +201,7 @@ export async function runCli(io: CliIo): Promise<number> {
 		// A group without its subcommand (`shipfr`, `shipfr project`) prints help as a usage error.
 		if (error.code === "commander.help") return EXIT_USAGE;
 		ran = commandOf(io.argv);
-		usage(sentence(error.message.replace(/^error: /, "")));
+		usage(usageMessage(error.message));
 	}
 	return exitCode;
 }
@@ -223,6 +223,16 @@ function commandOf(argv: readonly string[]): CommandName {
 		if (words[1] === "show") return "project.show";
 	}
 	return "shipfr";
+}
+
+/** Commander's message as one sentence: `Unknown command 'lst'. Did you mean list?` */
+function usageMessage(message: string): string {
+	return sentence(
+		message
+			.replace(/^error: /, "")
+			.replace(/\s*\(Did you mean (.+?)\?\)\s*$/s, ". Did you mean $1?")
+			.replace(/\s*\n\s*/g, " "),
+	);
 }
 
 function sentence(text: string): string {
