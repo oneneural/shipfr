@@ -4,7 +4,7 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
 
 ## Interface
 
-- `runCli({ argv, cwd, env, stdin, readFile, stdout, stderr, api, version })`: runs one command and returns the exit code. It reads nothing from `process` or the filesystem; `apps/shipfr` passes the real values and tests pass their own. `stdin` (`{ isTTY, readAll() }`) and `readFile(path)` are read only for `--body-file` (`issue create` and `issue edit`). On a TTY, `stdout.columns` sets the width long issue titles are cut to.
+- `runCli({ argv, cwd, env, stdin, readFile, stdout, stderr, api, service, version })`: runs one command and returns the exit code. `api` is in-process or the service client (`apps/shipfr` decides per command); `service` is the `ServiceControl` the `service` commands call. It reads nothing from `process` or the filesystem; `apps/shipfr` passes the real values and tests pass their own. `stdin` (`{ isTTY, readAll() }`) and `readFile(path)` are read only for `--body-file` (`issue create` and `issue edit`). On a TTY, `stdout.columns` sets the width long issue titles are cut to.
 
 ## Commands
 
@@ -20,6 +20,11 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
 | `shipfr issue show <ref>` | One issue by readable ID (`ATL-42`, any case) or UID: its fields, blockers, revision, problems and body |
 | `shipfr issue edit <ref> [--title T] [--status S] [--priority P] [--assignee A] [--add-label L[,L]] [--remove-label L[,L]] [--labels L[,L]] [--estimate "N UNIT"] [--due YYYY-MM-DD] [--body-file PATH] [--clear F[,F]] [--expected-revision R]` | Changes any of these in one write, changing only their values' bytes (a missing key gets one line before the closing `---`; see [the editing profile](../markdown/docs/editing-profile.md)). Status takes a slug or label and priority any case; the file gets the slug and the lowercase priority. Labels: `--add-label` appends, `--remove-label` removes (both repeated or comma-separated), `--labels` replaces the whole list; names match exactly. `--estimate` takes a number above 0 and `points`, `hours` or `days` in any case, singular or plural (`3 points`, `3points`, `2.5 hours`, `1 day`; abbreviations such as `2.5h` are refused); the file gets the plural. `--body-file` replaces the body with a file's UTF-8 text, or standard input's with `-` (refused when standard input is a terminal); its line breaks become the file's newline. `--clear` takes `priority`, `assignee`, `labels`, `estimate` or `due`, repeated or comma-separated, and writes `null` in place of the value; the title, status and body can't be cleared, and setting and clearing one field is a usage error. With `--expected-revision` (as `issue show` prints it, or the full one from `--json`), only if the file still has it. Prints each changed field's old and new value (the body as line counts) and the new revision; when nothing differs, writes nothing |
 | `shipfr workspace` | The data folder, the registry path and the project count |
+| `shipfr service start [--port N] [--foreground]` | Starts one background service for the user on 127.0.0.1 and prints its address and pid; when one runs, reports it and changes nothing. The OS picks the port unless `--port` or `SHIPFR_SERVICE_PORT` sets it. `--foreground` runs the service in this process until it stops (what the background start runs). The three `service` commands take no `--project` |
+| `shipfr service status` | Whether the service runs: status, address, pid, version, start time and uptime, requests answered and the data folder; not running exits 0 and says whether a stopped service left files behind |
+| `shipfr service stop` | Asks the service to stop and waits until it has; not running is exit 0, and files a stopped service left are removed |
+
+While a service runs, every other command goes through it and prints exactly what it prints in-process; when it can't be reached before a request is sent, the command runs in-process. A service of another version is not used: the command runs in-process with a `service.version_mismatch` warning. `SHIPFR_SERVICE_IDLE_MS` sets the service's idle exit (default 30 minutes).
 
 Label names are split at commas and trimmed, so a label containing a comma can't be named from the CLI; a client of `ShipfrApi` (MCP, later) passes real lists.
 
@@ -28,7 +33,7 @@ Global options: `--json`, `--project <ref>` (a key, a UID or a path), `--version
 ## Owns, and never
 
 - **Owns:** argument parsing, human output (decision-2: the project first, the important facts in aligned columns, problems grouped by project or file, colour and title cutting only on a TTY, colour only without `NO_COLOR`), the envelope and exit codes.
-- **Never:** reads `process`, decides a rule, or calls core or the store directly; it only knows `ShipfrApi`, so the service client (SHIP-10) can replace the in-process engine.
+- **Never:** reads `process`, decides a rule, or calls core or the store directly; it only knows `ShipfrApi`, so the service client replaces the in-process engine without the CLI knowing.
 
 ## Test
 

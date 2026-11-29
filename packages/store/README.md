@@ -8,8 +8,9 @@ The filesystem adapters core runs on: the user data folder, the project registry
 - `createFileRegistry(dataFolder, { lock?, fileOps? })`: core's `Registry` over `config.json`, with a lock file and atomic writes: adding an entry, or moving one (`project relocate`: only its `path` changes). `fileOps` is for tests that fail a step of the write.
 - `createFileContentStore({ fileOps? })`: core's `ContentStore` over project folders: the descriptor, the issue files in `.shipfr/issues/`, the issue edit (`editIssueFields`: fields and the body), which splices with `@shipfr/markdown` and replaces the file atomically, and a new issue file (`createIssueFile`), written with `formatNewFile` and linked into place, never over an existing file. `fileOps` (the open, rename, link and unlink calls a write makes) is for tests that fail a step.
 - `createFileProjectLocks(dataFolder)`: core's `ProjectLocks`, one lock file per project in the data folder's `locks/`.
+- `createServiceFiles(dataFolder, { fileOps? })`: the local service's lock, record and log in `service/`: `read` (never creates anything), `claim`, `writeRecord`, `removeRecord` and `releaseLock` (only the owner's session), `removeStale`, `openLog` and `readLogTail`. `staleFiles(state, { unreachable })` says which files a stopped service left.
 
-Paths, the registry format, locking, how an issue file is replaced and how writes stay atomic are in [docs/data-folder.md](docs/data-folder.md).
+Paths, the registry format, locking, the service's files, how an issue file is replaced and how writes stay atomic are in [docs/data-folder.md](docs/data-folder.md).
 
 ## Owns, and never
 

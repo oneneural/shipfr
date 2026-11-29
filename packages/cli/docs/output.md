@@ -41,11 +41,11 @@ Failure:
 }
 ```
 
-- `command` is `project.add`, `project.relocate`, `project.list`, `project.show`, `issue.list`, `issue.show`, `issue.create`, `issue.edit`, `workspace`, or `shipfr` for a usage error before a command is known.
-- `data` is the record from `@shipfr/contracts`: `AddProjectResult`, `RelocateProjectResult`, `ProjectList`, `ProjectDetail`, `IssueList`, `IssueShow`, `IssueCreate`, `IssueEdit` or `WorkspaceInfo`. Field names are snake_case.
+- `command` is `project.add`, `project.relocate`, `project.list`, `project.show`, `issue.list`, `issue.show`, `issue.create`, `issue.edit`, `workspace`, `service.start`, `service.status`, `service.stop`, or `shipfr` for a usage error before a command is known.
+- `data` is the record from `@shipfr/contracts`: `AddProjectResult`, `RelocateProjectResult`, `ProjectList`, `ProjectDetail`, `IssueList`, `IssueShow`, `IssueCreate`, `IssueEdit`, `WorkspaceInfo`, `ServiceStart`, `ServiceStatus` or `ServiceStop`. Field names are snake_case.
 - `issue_count` on a project counts its issue files, valid or not (the rows `issue list` shows without a filter); null when the project or its `.shipfr/issues/` can't be read. Text output shows it as the ISSUES column and the Issues line, `-` for null.
 - `RelocateProjectResult` (`project relocate`): `outcome` (`relocated`, or `already_registered` when the project is already registered at the folder and nothing changed), `previous_path`, `previous_state` (what the old path holds now: `missing`, `other_project`, or `same_folder` when it is a symbolic link to the folder or another spelling of it; null when nothing changed) and `project`, the project at its new path.
-- `meta.warnings` holds diagnostics with severity `warning` that didn't stop the command, such as `registry.duplicate_key`, or `schema.unsupported` when `project add` or `project relocate` takes a newer-schema project read-only.
+- `meta.warnings` holds diagnostics with severity `warning` that didn't stop the command, such as `registry.duplicate_key`, `schema.unsupported` when `project add` or `project relocate` takes a newer-schema project read-only, or `service.version_mismatch` when a running service is another version, so the command ran in-process (in text, one `warning:` line on stderr).
 - `hint` is null when there is no obvious next step. `details` is always an object; `validation.failed`, `schema.unsupported` (from a write) and `edit.refused` put the `file` and its `diagnostics` there, `conflict.stale_revision` the `file`, `expected_revision` and `current_revision`, `conflict.issue_exists` the `file`, `scope.ambiguous` and `identity.ambiguous_id` their `candidates`, `conflict.project_moved` the `uid`, `key`, `registered_path` and `path`, `conflict.project_present` the `uid`, `registered_path`, `path` and, for an unreadable old descriptor, the `reason`.
 
 ## Issue records
@@ -119,6 +119,25 @@ An invalid or newer-schema issue is shown with exit 0 and `valid: false`: reads 
 - Without `--expected-revision`, ShipFR edits the bytes it reads under the project lock, and still never overwrites a change made after that read.
 - A version 1 reader can rely on these fields; new fields may be added without a new version.
 
+## Through the service
+
+While `shipfr service start` has a service running, every command goes through it and prints the same text, envelope and exit code, and writes the same bytes, as in-process (the tests compare each command both ways). Only these differ:
+
+- **Nothing listening** at the service's address before a request is sent: the command runs in-process, with no warning.
+- **A lost answer** after a request was sent (a reset, a 30 s timeout, an answer that isn't ShipFR's): `service.unavailable` (exit 6). The request may have been applied, so it isn't sent again; check with `issue show`.
+
+## Service records
+
+`service status` (`ServiceStatus`):
+
+```json
+{ "running": true, "stale": false, "data_folder": "/Users/dana/Library/Application Support/shipfr", "pid": 4242, "address": "http://127.0.0.1:52811", "version": "0.2.0-pre.1", "started_at": "2026-11-30T10:00:00Z", "uptime_seconds": 754, "requests": 31 }
+```
+
+- Not running: `running: false` (exit 0), with `pid`, `address`, `version`, `started_at`, `uptime_seconds` and `requests` null, and `stale: true` when a stopped service left its files (the next `start` or `stop` removes them). `requests` counts the requests the service answered before this one.
+- `service start` (`ServiceStart`): `outcome` (`started`, or `already_running` when one runs; nothing changed) and `status`.
+- `service stop` (`ServiceStop`): `outcome` (`stopped` or `not_running`), the `pid` and `address` it stopped (null when none), and `removed_stale` (files a stopped service left were removed).
+
 ## Error codes and exit codes
 
 The exit code comes from the error's category, so scripts can branch without parsing.
@@ -146,9 +165,12 @@ The exit code comes from the error's category, so scripts can branch without par
 | 5 | `schema_unsupported` | `schema.unsupported` | `issue edit` on an issue, or `issue create` or `issue edit` in a project, with a newer schema. Reads and `project add` show such a project read-only with a `schema.unsupported` warning instead |
 | 6 | `store_unavailable` | `store.registry_invalid` | `config.json` can't be read; it is never overwritten |
 | 6 | `store_unavailable` | `store.locked` | Another ShipFR process holds the registry lock or the project's lock, or (`project relocate`) the registration changed while relocating; retryable |
+| 6 | `store_unavailable` | `service.unavailable` | A request to the running service got no answer (a reset, a 30 s timeout, or an answer that isn't ShipFR's), so it may have been applied; or a `service` command found a live process holding the service lock that doesn't answer (ShipFR never kills it). Retryable once checked; `details.sent` says whether the request left |
+| 6 | `store_unavailable` | `service.refused` | The service refused the request: no or a wrong token, or a foreign Host or Origin. The CLI reads the token from the service's own record, so this means another program's request or a record replaced by hand |
+| 6 | `io_failure` | `service.start_failed` | `service start`: the service couldn't start (the `--port` is taken, the data folder can't be written); `details.log_tail` has the log's last lines. Nothing is left running, and no lock or record |
 | 6 | `io_failure` | `io.failure` | A filesystem operation failed, such as listing `.shipfr/issues/` or writing or creating an issue (a read-only folder, a full disk, `.shipfr/issues` that is a file; the old file is left complete, and a failed create leaves no file), or `issue edit` refused a symbolic link, a hard-linked or a read-only file, or an edit that would make the file larger than 1 MiB |
 
-**New after v0.1.0-pre.2:** `issue create` (`issue.create`, `IssueCreate`) and the error code `conflict.issue_exists`.
+**New after v0.1.0-pre.2:** `issue create` (`issue.create`, `IssueCreate`) and the error code `conflict.issue_exists`; `service start`, `service status` and `service stop` (`service.*`, `ServiceStart`, `ServiceStatus`, `ServiceStop`), the error codes `service.unavailable`, `service.refused` and `service.start_failed`, the warning `service.version_mismatch`, and `service.unavailable` is retryable.
 
 **Changed after v0.1.0-pre.1:** a command run in a moved or copied project's folder fails with `conflict.project_moved` (exit 4) instead of `scope.no_project` (exit 3), and a project folder nested inside another registered project's folder is no longer taken for the outer project. The refusals that named the status (`refused.status_alias`, `_anchor`, `_tag`, `_not_scalar`, `_multiline`) are now `refused.value_alias`, `refused.value_anchor`, `refused.value_tag`, `refused.value_not_scalar` and `refused.value_multiline`, for every field `issue edit` changes, with the field in the diagnostic's `key`. `refused.value_comment` and `refused.value_shape` are new, for labels and the estimate. `IssueEdit.changes[]` entries for `labels`, `estimate` and `body` carry a list, an object and text in `previous` and `value`. New values that YAML 1.1 reads as booleans (`yes`, `no`, `on`, `off`, `y`, `n`, `true`, `false`, any case) are written double-quoted ([editing profile](../../markdown/docs/editing-profile.md)); text output says `1 point`, `1 hour` and `1 day`; a closed stdout no longer crashes a command.
 
