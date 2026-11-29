@@ -5,11 +5,16 @@ import type { ParsedSource, ShipfrError } from "@shipfr/contracts";
  * clock and IDs); tests use in-memory versions. A port signals an expected failure by throwing `PortFailure`.
  */
 
-/** What a project folder holds at `.shipfr/project.md`. */
-export type DescriptorRead =
+/** What a project file holds: nothing, bytes that can't be read (with the reason), or the parse result. */
+export type SourceRead =
 	| { readonly kind: "missing" }
 	| { readonly kind: "unreadable"; readonly message: string }
 	| { readonly kind: "read"; readonly source: ParsedSource };
+
+/** The entries of `.shipfr/issues/` that v1 reads, or why the folder can't be listed. A missing folder is empty. */
+export type IssueFolderRead =
+	| { readonly kind: "read"; readonly names: readonly string[] }
+	| { readonly kind: "unreadable"; readonly message: string };
 
 /** Reading project files. Read operations get only this, so they can't write (SHIP-45). */
 export interface ContentReader {
@@ -17,7 +22,14 @@ export interface ContentReader {
 	resolveDirectory(base: string, path: string): Promise<string | null>;
 	/** The nearest folder at or above `start` (a real path) that holds `.shipfr/project.md`, or null. */
 	findProjectRoot(start: string): Promise<string | null>;
-	readDescriptor(root: string): Promise<DescriptorRead>;
+	readDescriptor(root: string): Promise<SourceRead>;
+	/**
+	 * The names of the `*.md` entries directly in `.shipfr/issues/`, except names starting with `.`. An entry that is
+	 * not a regular file is listed, and reads as `unreadable`.
+	 */
+	listIssueFiles(root: string): Promise<IssueFolderRead>;
+	/** One entry of `.shipfr/issues/`, by name; symbolic links are not followed. */
+	readIssueFile(root: string, name: string): Promise<SourceRead>;
 }
 
 /** One frontmatter key of a new descriptor, in the order core chose. */

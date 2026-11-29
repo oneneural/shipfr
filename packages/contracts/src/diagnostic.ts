@@ -22,7 +22,8 @@ export type RefusedCode =
 export type ValidationCode =
 	| "validation.missing_key"
 	| "validation.wrong_type"
-	| "validation.bad_value";
+	| "validation.bad_value"
+	| "validation.project_mismatch";
 
 /** A registered project doesn't match what is on disk, or clashes with another registration. */
 export type RegistryCode =
@@ -31,11 +32,22 @@ export type RegistryCode =
 	| "registry.uid_mismatch"
 	| "registry.duplicate_key";
 
+/** Issue files that clash with each other (ADR 0001, Identity and Dependencies). */
+export type IdentityCode =
+	| "identity.duplicate_uid"
+	| "identity.duplicate_id"
+	| "identity.file_name_mismatch";
+
+export type LinkCode = "link.unresolved" | "link.cycle";
+
 export type DiagnosticCode =
 	| MalformedCode
 	| RefusedCode
 	| ValidationCode
 	| RegistryCode
+	| IdentityCode
+	| LinkCode
+	| "file.unreadable"
 	| "schema.unsupported"
 	| "metadata.unknown_key";
 

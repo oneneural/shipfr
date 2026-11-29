@@ -37,9 +37,9 @@ describe("shipfr project list", () => {
 		expect(run).toStrictEqual({
 			code: 0,
 			stdout: [
-				"KEY  NAME      PATH",
-				"ATL  Atlas     ~/dev/atlas",
-				"RES  Research  ~/dev/research",
+				"KEY  NAME      ISSUES  PATH",
+				"ATL  Atlas     5       ~/dev/atlas",
+				"RES  Research  0       ~/dev/research",
 				"",
 				"2 projects",
 				"",
@@ -65,6 +65,7 @@ describe("shipfr project list", () => {
 			added_at: "2026-11-29T12:00:00Z",
 			state: "ok",
 			diagnostics: [],
+			issue_count: 5,
 		});
 	});
 
@@ -84,12 +85,12 @@ describe("shipfr project list", () => {
 		expect(run.code).toBe(0);
 		expect(run.stdout).toBe(
 			[
-				"KEY  NAME      PATH",
-				"ATL  Atlas     ~/dev/atlas",
-				"inv  -         ~/dev/invalid   invalid",
-				"NEW  Newer     ~/dev/newer     read-only",
-				"RES  Research  ~/dev/research",
-				"-    -         ~/dev/gone      missing",
+				"KEY  NAME      ISSUES  PATH",
+				"ATL  Atlas     5       ~/dev/atlas",
+				"inv  -         0       ~/dev/invalid   invalid",
+				"NEW  Newer     0       ~/dev/newer     read-only",
+				"RES  Research  0       ~/dev/research",
+				"-    -         -       ~/dev/gone      missing",
 				"",
 				"5 projects, 3 with problems",
 				"",
@@ -142,6 +143,7 @@ describe("shipfr project show", () => {
 				"Path         ~/dev/atlas",
 				`UID          ${ATLAS_UID}`,
 				"State        ok",
+				"Issues       5",
 				"Added        2026-11-29T12:00:00Z",
 				"Created      2026-11-29T10:00:00Z",
 				"Description  A trip planner, used as the ShipFR example project.",

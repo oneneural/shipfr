@@ -38,4 +38,5 @@ ShipFR keeps machine-local state in one user data folder. Project files never ho
 
 - The project root is the nearest folder at or above a path holding a regular file `.shipfr/project.md`. Paths are resolved to real paths, so a symlinked checkout registers once.
 - A descriptor over 1 MiB, or one that is not a regular file, is reported as unreadable rather than read.
+- **Issue files:** the `*.md` entries directly in `.shipfr/issues/`, sorted by name. Names starting with `.` (editor lock files), subfolders and other extensions are skipped. A listed entry is checked with lstat first: a symbolic link is not followed, and it, or anything that is not a regular file, or a file over 1 MiB, is reported as unreadable. Files are then opened with `O_NOFOLLOW` and `O_NONBLOCK` where the platform has them, so a link or a pipe swapped in after the check is not followed or waited on. A missing `issues/` folder lists as empty.
 - Reading opens files read-only and never changes a byte, an mtime or a folder entry; the tests check every path before and after.

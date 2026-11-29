@@ -1,14 +1,26 @@
 import type { Diagnostic, ProjectDetail, ProjectState, ProjectSummary } from "@shipfr/contracts";
+import { sortDiagnostics } from "./frontmatter-rules.ts";
 import type { ContentReader, RegistryEntry } from "./ports.ts";
-import { sortDiagnostics, validateDescriptor } from "./validate-descriptor.ts";
+import { validateDescriptor } from "./validate-descriptor.ts";
 
 export const DESCRIPTOR_FILE = ".shipfr/project.md";
 
-/** A registered project as it is on disk now: its registry entry joined with its descriptor. */
+/** A registered project as it is on disk now: its registry entry joined with its descriptor and issue count. */
 export async function viewProject(
 	content: ContentReader,
 	entry: RegistryEntry,
 ): Promise<ProjectDetail> {
+	const project = await readProject(content, entry);
+	if (project.state === "missing") return { ...project, issue_count: null };
+	// Counted from the folder listing, without reading the files: every issue file, valid or not.
+	const folder = await content.listIssueFiles(entry.path);
+	return { ...project, issue_count: folder.kind === "read" ? folder.names.length : null };
+}
+
+async function readProject(
+	content: ContentReader,
+	entry: RegistryEntry,
+): Promise<Omit<ProjectDetail, "issue_count">> {
 	const read = await content.readDescriptor(entry.path);
 	// Key order is the JSON order: identity first, then where, then the rest.
 	const base = {
@@ -124,8 +136,8 @@ export function markDuplicateKeys<T extends ProjectSummary>(projects: readonly T
 
 /** The summary fields of a detail, for lists. */
 export function summarize(detail: ProjectDetail): ProjectSummary {
-	const { uid, key, name, path, added_at, state, diagnostics } = detail;
-	return { uid, key, name, path, added_at, state, diagnostics };
+	const { uid, key, name, path, added_at, state, diagnostics, issue_count } = detail;
+	return { uid, key, name, path, added_at, state, diagnostics, issue_count };
 }
 
 function text(value: unknown): string | null {

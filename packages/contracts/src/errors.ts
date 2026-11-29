@@ -5,8 +5,10 @@
 export type ErrorCode =
 	| "invalid_input"
 	| "not_found.project"
+	| "not_found.issue"
 	| "scope.no_project"
 	| "scope.ambiguous"
+	| "identity.ambiguous_id"
 	| "project.not_initialized"
 	| "project.already_initialized"
 	| "conflict.project_moved"
@@ -22,6 +24,7 @@ export type ErrorCategory =
 	| "invalid_argument"
 	| "not_found"
 	| "ambiguous_project"
+	| "ambiguous_issue"
 	| "recovery_required"
 	| "validation_failed"
 	| "schema_unsupported"
@@ -32,8 +35,10 @@ export type ErrorCategory =
 export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	invalid_input: "invalid_argument",
 	"not_found.project": "not_found",
+	"not_found.issue": "not_found",
 	"scope.no_project": "not_found",
 	"scope.ambiguous": "ambiguous_project",
+	"identity.ambiguous_id": "ambiguous_issue",
 	"project.not_initialized": "not_found",
 	"project.already_initialized": "invalid_argument",
 	"conflict.project_moved": "recovery_required",

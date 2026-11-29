@@ -39,10 +39,37 @@ Failure:
 }
 ```
 
-- `command` is `project.add`, `project.list`, `project.show`, `workspace`, or `shipfr` for a usage error before a command is known.
-- `data` is the record from `@shipfr/contracts`: `AddProjectResult`, `ProjectList`, `ProjectDetail` or `WorkspaceInfo`. Field names are snake_case.
+- `command` is `project.add`, `project.list`, `project.show`, `issue.list`, `issue.show`, `workspace`, or `shipfr` for a usage error before a command is known.
+- `data` is the record from `@shipfr/contracts`: `AddProjectResult`, `ProjectList`, `ProjectDetail`, `IssueList`, `IssueShow` or `WorkspaceInfo`. Field names are snake_case.
+- `issue_count` on a project counts its issue files, valid or not (the rows `issue list` shows without a filter); null when the project or its `.shipfr/issues/` can't be read. Text output shows it as the ISSUES column and the Issues line, `-` for null.
 - `meta.warnings` holds diagnostics with severity `warning` that didn't stop the command, such as `registry.duplicate_key`, or `schema.unsupported` when `project add` registers a newer-schema project read-only.
-- `hint` is null when there is no obvious next step. `details` is always an object; `validation.failed` puts the file's `diagnostics` there, `scope.ambiguous` its `candidates`.
+- `hint` is null when there is no obvious next step. `details` is always an object; `validation.failed` puts the file's `diagnostics` there, `scope.ambiguous` and `identity.ambiguous_id` their `candidates`.
+
+## Issue records
+
+`issue list` (`IssueList`):
+
+```json
+{
+  "project": { "uid": "019b...", "key": "ATL", "name": "Atlas", "path": "/Users/dana/dev/atlas", "state": "ok" },
+  "status_filter": ["in_progress", "review"],
+  "issues": [
+    {
+      "uid": "019b...", "id": "ATL-31", "title": "Design the session flow", "status": "in_progress",
+      "priority": "urgent", "blocked": false, "assignee": "dana", "labels": [],
+      "file": ".shipfr/issues/ATL-31-design-the-session-flow.md", "state": "ok", "valid": true, "diagnostics": []
+    }
+  ],
+  "total": 5
+}
+```
+
+- `issues` are sorted by readable number. `status_filter` is null without `--status`; a file whose status can't be read is kept by every filter, so problems stay in view. `total` counts every issue file before the filter.
+- Every file in `.shipfr/issues/` that v1 reads is listed, even one that can't be parsed: its values are null and `diagnostics` say why. `state` is `ok`, `read_only` (a newer schema) or `invalid`; `valid` is true only for `ok`.
+
+`issue show` (`IssueShow`) has `project`, `issue` and `blockers`. `issue` adds to the summary fields `project_uid`, `created_at`, `blocked_reason`, `estimate` (`{ "value": 3, "unit": "points" }` or null), `due`, `blocked_by` (UIDs as stored), `body` (as written, null when the file can't be parsed) and `revision` (`sha256:...` of the exact bytes, null when they can't be read). `blockers` has one entry per `blocked_by` UID: `{ "uid", "resolved", "id", "title", "status" }`, with nulls and `resolved: false` when no issue has that UID.
+
+An invalid or newer-schema issue is shown with exit 0 and `valid: false`: reads report problems, only writes refuse.
 - A version 1 reader can rely on these fields; new fields may be added without a new version.
 
 ## Error codes and exit codes
@@ -51,20 +78,22 @@ The exit code comes from the error's category, so scripts can branch without par
 
 | Exit | Category | Codes | Means |
 | --- | --- | --- | --- |
-| 0 | | | Success. Lists that contain broken projects still succeed and show them |
+| 0 | | | Success. Lists that contain broken projects or issues still succeed and show them; so does `issue show` of an invalid or newer-schema file |
 | 1 | `internal` | `internal` | A bug in ShipFR |
-| 2 | `invalid_argument` | `invalid_input` | A bad argument, option or value, an unknown command, or no such folder |
+| 2 | `invalid_argument` | `invalid_input` | A bad argument, option or value (such as an unknown `--status` or an issue ref that is neither an ID nor a UID), an unknown command, or no such folder |
 | 2 | `invalid_argument` | `project.already_initialized` | `--init` where `.shipfr/project.md` already exists |
 | 3 | `not_found` | `scope.no_project` | The current directory is in no registered project |
-| 3 | `not_found` | `not_found.project` | `--project` matches no registered project |
+| 3 | `not_found` | `not_found.project` | `--project` matches no registered project, or an issue command's project is missing on disk |
+| 3 | `not_found` | `not_found.issue` | `issue show` found no issue with that ID or UID |
 | 3 | `not_found` | `project.not_initialized` | `project add` found no `.shipfr/project.md` at or above the folder |
 | 4 | `ambiguous_project` | `scope.ambiguous` | Several registered projects match `--project` |
+| 4 | `ambiguous_issue` | `identity.ambiguous_id` | Several issue files have the ID or UID `issue show` was given; `details.candidates` lists each UID, ID, title and file |
 | 4 | `recovery_required` | `conflict.project_moved` | The project is already registered at another path (relocation is SHIP-19) |
 | 4 | `recovery_required` | `conflict.path_registered` | The folder is registered to another project |
 | 5 | `validation_failed` | `validation.failed` | The descriptor breaks file format v1; `details.diagnostics` lists every problem |
 | 5 | `schema_unsupported` | `schema.unsupported` | A write to a file with a newer schema (from the edit commands on). Reads and `project add` show such a project read-only with a `schema.unsupported` warning instead |
 | 6 | `store_unavailable` | `store.registry_invalid` | `config.json` can't be read; it is never overwritten |
 | 6 | `store_unavailable` | `store.locked` | Another ShipFR process holds the registry lock; retryable |
-| 6 | `io_failure` | `io.failure` | A filesystem operation failed |
+| 6 | `io_failure` | `io.failure` | A filesystem operation failed, such as listing `.shipfr/issues/` |
 
-Diagnostic codes (`validation.*`, `malformed.*`, `registry.*` and the rest) are listed in [core's validation reference](../../core/docs/validation.md) and the [editing profile](../../markdown/docs/editing-profile.md).
+Diagnostic codes (`validation.*`, `identity.*`, `link.*`, `malformed.*`, `file.unreadable`, `registry.*` and the rest) are listed in [core's validation reference](../../core/docs/validation.md) and the [editing profile](../../markdown/docs/editing-profile.md).

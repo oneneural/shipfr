@@ -30,7 +30,7 @@ describe("the shipfr binary", () => {
 		});
 		const list = shipfr(["project", "list"], atlas, m.home, m.data);
 		expect(list).toMatchObject({ code: 0, stderr: "" });
-		expect(list.stdout).toContain("ATL  Atlas  ~/dev/atlas");
+		expect(list.stdout).toContain("ATL  Atlas  5       ~/dev/atlas");
 	});
 
 	it("prints only the envelope on stdout with --json, and nothing on stderr", () => {
@@ -51,6 +51,24 @@ describe("the shipfr binary", () => {
 			ok: false,
 			error: { code: "scope.no_project" },
 		});
+	});
+
+	it("lists and shows issues, with the exit-code group for an ambiguous ID", () => {
+		const m = machine();
+		const messy = m.project("messy");
+		shipfr(["project", "add"], messy, m.home, m.data);
+		const list = shipfr(["issue", "list", "--json"], messy, m.home, m.data);
+		expect(list.code).toBe(0);
+		expect(list.stderr).toBe("");
+		expect(JSON.parse(list.stdout)).toMatchObject({
+			ok: true,
+			command: "issue.list",
+			data: { total: 17 },
+		});
+		const ambiguous = shipfr(["issue", "show", "MSY-4"], messy, m.home, m.data);
+		expect(ambiguous.code).toBe(4);
+		expect(ambiguous.stdout).toBe("");
+		expect(ambiguous.stderr).toContain("(identity.ambiguous_id)");
 	});
 
 	it("prints errors on stderr only, with the exit-code group", () => {

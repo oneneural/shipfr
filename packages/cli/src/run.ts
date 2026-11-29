@@ -17,6 +17,8 @@ import { createStyle } from "./style.ts";
 export interface OutputStream {
 	write(text: string): unknown;
 	readonly isTTY?: boolean;
+	/** The terminal width, when it is one. */
+	readonly columns?: number;
 }
 
 /** Everything the CLI uses from its process, passed in, so it runs the same in tests and reads nothing global. */
@@ -38,6 +40,9 @@ Start here:
   shipfr project add --init --key ATL   start a new project in this folder
   shipfr project list                   every registered project
   shipfr project show                   the project you are in
+  shipfr issue list                     the project's issues, by number
+  shipfr issue list --status in_progress,review
+  shipfr issue show ATL-42              one issue: fields, body and problems
 
 In scripts, every command takes --json and prints one envelope on stdout:
   shipfr project show --project ATL --json | jq -r .data.path
@@ -49,7 +54,12 @@ Exit codes: 0 ok, 1 internal, 2 usage, 3 not found, 4 ambiguous or conflict,
 export async function runCli(io: CliIo): Promise<number> {
 	const json = wantsJson(io.argv);
 	const colour = !json && io.stdout.isTTY === true && (io.env.NO_COLOR ?? "") === "";
-	const ctx: human.HumanContext = { style: createStyle(colour), home: io.env.HOME };
+	const width = !json && io.stdout.isTTY === true ? io.stdout.columns : undefined;
+	const ctx: human.HumanContext = {
+		style: createStyle(colour),
+		home: io.env.HOME,
+		...(width === undefined ? {} : { width }),
+	};
 	let exitCode = EXIT_OK;
 	let ran: CommandName = "shipfr";
 
@@ -184,6 +194,42 @@ export async function runCli(io: CliIo): Promise<number> {
 			report("project.show", outcome, (value) => human.projectDetail(value, ctx));
 		});
 
+	const issue = program.command("issue").description("list and read a project's issues");
+
+	issue
+		.command("list")
+		.description("the project's issues by readable number, with their problems")
+		.option(
+			"--status <status>",
+			"keep these statuses: todo, in_progress, review, done (or their labels); repeat or separate with commas",
+			(value: string, previous: string[]) => [...previous, value],
+			[] as string[],
+		)
+		.action(async (_options: unknown, command: Command) => {
+			ran = "issue.list";
+			const { project: chosen, status } = command.optsWithGlobals<{
+				project?: string;
+				status: string[];
+			}>();
+			const outcome = await io.api.listIssues({
+				scope: scopeOf(io.cwd, chosen),
+				...(status.length === 0 ? {} : { status }),
+			});
+			report("issue.list", outcome, (value) => human.issueList(value, ctx));
+		});
+
+	issue
+		.command("show <ref>")
+		.description(
+			"one issue by readable ID (ATL-42) or UID: its fields, body, revision and problems",
+		)
+		.action(async (ref: string, _options: unknown, command: Command) => {
+			ran = "issue.show";
+			const { project: chosen } = command.optsWithGlobals<{ project?: string }>();
+			const outcome = await io.api.showIssue({ scope: scopeOf(io.cwd, chosen), ref });
+			report("issue.show", outcome, (value) => human.issueShow(value, ctx));
+		});
+
 	program
 		.command("workspace")
 		.description("the data folder, the registry and how many projects it holds")
@@ -206,6 +252,10 @@ export async function runCli(io: CliIo): Promise<number> {
 	return exitCode;
 }
 
+function scopeOf(cwd: string, project: string | undefined): { cwd: string; project?: string } {
+	return project === undefined ? { cwd } : { cwd, project };
+}
+
 /** `--json` anywhere before a `--` separator. */
 function wantsJson(argv: readonly string[]): boolean {
 	const end = argv.indexOf("--");
@@ -214,13 +264,17 @@ function wantsJson(argv: readonly string[]): boolean {
 
 /** The command a failed parse was for, as far as the arguments name one. */
 function commandOf(argv: readonly string[]): CommandName {
-	const takesValue = new Set(["--project", "--key", "--name"]);
+	const takesValue = new Set(["--project", "--key", "--name", "--status"]);
 	const words = argv.filter((arg, i) => !arg.startsWith("-") && !takesValue.has(argv[i - 1] ?? ""));
 	if (words[0] === "workspace") return "workspace";
 	if (words[0] === "project") {
 		if (words[1] === "add") return "project.add";
 		if (words[1] === "list") return "project.list";
 		if (words[1] === "show") return "project.show";
+	}
+	if (words[0] === "issue") {
+		if (words[1] === "list") return "issue.list";
+		if (words[1] === "show") return "issue.show";
 	}
 	return "shipfr";
 }

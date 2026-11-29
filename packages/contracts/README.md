@@ -4,15 +4,16 @@ The types and constants every ShipFR package shares, so the CLI, and later the M
 
 ## Interface
 
-- **Records:** `ProjectSummary`, `ProjectDetail` (with `state`: `ok`, `read_only`, `invalid` or `missing`), `ProjectList`, `WorkspaceInfo`, `AddProjectResult`.
-- **The API:** `ShipfrApi` (`addProject`, `listProjects`, `showProject`, `workspace`), each returning an `Outcome<T>`: a value with warnings, or one `ShipfrError`.
-- **Diagnostics:** `Diagnostic` (`code`, `severity`, `message`, `key`, `line`, `column`) and its codes: `malformed.*` and `refused.*` from the editing profile, ADR 0001's `validation.*`, `schema.unsupported` and `metadata.unknown_key`, and `registry.*` for registrations that no longer match the disk.
+- **Records:** `ProjectSummary` (with `issue_count`), `ProjectDetail` (with `state`: `ok`, `read_only`, `invalid` or `missing`), `ProjectList`, `WorkspaceInfo`, `AddProjectResult`; `IssueSummary`, `IssueDetail` (with `state`: `ok`, `read_only` or `invalid`, and `valid`), `IssueList`, `IssueShow`, `Blocker`, `ProjectRef`.
+- **Issue constants:** `ISSUE_STATUSES` with `STATUS_LABEL` (To Do, In Progress, Review, Done), `PRIORITIES`, `ESTIMATE_UNITS`.
+- **The API:** `ShipfrApi` (`addProject`, `listProjects`, `showProject`, `workspace`, `listIssues`, `showIssue`), each returning an `Outcome<T>`: a value with warnings, or one `ShipfrError`.
+- **Diagnostics:** `Diagnostic` (`code`, `severity`, `message`, `key`, `line`, `column`) and its codes: `malformed.*` and `refused.*` from the editing profile; ADR 0001's `validation.*`, `identity.*`, `link.*`, `schema.unsupported` and `metadata.unknown_key`; `file.unreadable` for an issue entry that can't be read; and `registry.*` for registrations that no longer match the disk.
 - **Errors:** `ErrorCode`, each with one `ErrorCategory` from the product brief's taxonomy (`ERROR_CATEGORY`), and `isRetryable`.
 - **Parsed files:** `ParsedSource`, what `@shipfr/markdown` returns for a file and the content store hands to core.
 - **The `--json` envelope:** `Envelope`, `ENVELOPE_VERSION`; documented in [the CLI's output reference](../cli/docs/output.md).
 - `FORMAT_VERSION`: the file format version, 1 ([ADR 0001](../../docs/adr/0001-file-format-v1.md)).
 
-Codes are added when a task first uses them: issue records and codes arrive with issue list and show (SHIP-9.3).
+Codes are added when a task first uses them.
 
 ## Owns, and never
 

@@ -1,6 +1,8 @@
 import {
 	ERROR_CATEGORY,
 	type ErrorCode,
+	type IssueList,
+	type IssueSummary,
 	type Outcome,
 	type ProjectDetail,
 	type ShipfrApi,
@@ -21,21 +23,37 @@ const detail: ProjectDetail = {
 	created_at: null,
 	overview: null,
 	descriptor: { file: ".shipfr/project.md", revision: null },
+	issue_count: 2,
 };
 
 function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 	const answer = async () => outcome as never;
-	return { addProject: answer, listProjects: answer, showProject: answer, workspace: answer };
+	return {
+		addProject: answer,
+		listProjects: answer,
+		showProject: answer,
+		workspace: answer,
+		listIssues: answer,
+		showIssue: answer,
+	};
 }
 
-async function run(argv: string[], api: ShipfrApi, { tty = false, env = {} } = {}) {
+async function run(
+	argv: string[],
+	api: ShipfrApi,
+	{ tty = false, env = {}, columns }: { tty?: boolean; env?: object; columns?: number } = {},
+) {
 	let stdout = "";
 	let stderr = "";
 	const code = await runCli({
 		argv,
 		cwd: "/home/dana/dev/atlas",
 		env: { HOME: "/home/dana", ...env },
-		stdout: { write: (t: string) => (stdout += t), isTTY: tty },
+		stdout: {
+			write: (t: string) => (stdout += t),
+			isTTY: tty,
+			...(columns === undefined ? {} : { columns }),
+		},
 		stderr: { write: (t: string) => (stderr += t), isTTY: tty },
 		api,
 		version: "1.2.3",
@@ -49,6 +67,7 @@ describe("exit codes follow the error's category", () => {
 		invalid_argument: 2,
 		not_found: 3,
 		ambiguous_project: 4,
+		ambiguous_issue: 4,
 		recovery_required: 4,
 		validation_failed: 5,
 		schema_unsupported: 5,
@@ -126,6 +145,113 @@ describe("output", () => {
 		expect((await run(["-V"], fakeApi({ ok: true, value: null, warnings: [] }))).stdout).toBe(
 			"1.2.3\n",
 		);
+	});
+});
+
+describe("issue commands", () => {
+	const issue: IssueSummary = {
+		uid: "019b3fa1-2ce8-7000-8000-000000000042",
+		id: "ATL-42",
+		title: "Add email sign-in with a one-time code sent to the address",
+		status: "in_progress",
+		priority: "high",
+		blocked: true,
+		assignee: null,
+		labels: [],
+		file: ".shipfr/issues/ATL-42-add-email-sign-in.md",
+		state: "ok",
+		valid: true,
+		diagnostics: [],
+	};
+	const list: IssueList = {
+		project: { uid: detail.uid, key: "ATL", name: "Atlas", path: detail.path, state: "ok" },
+		status_filter: null,
+		issues: [issue],
+		total: 1,
+	};
+
+	it("passes the scope and every --status to the API", async () => {
+		let seen: unknown;
+		const api = fakeApi({ ok: true, value: list, warnings: [] });
+		api.listIssues = async (input) => {
+			seen = input;
+			return { ok: true, value: list, warnings: [] };
+		};
+		await run(["issue", "list", "--status", "todo,review", "--status", "In Progress"], api);
+		expect(seen).toStrictEqual({
+			scope: { cwd: "/home/dana/dev/atlas" },
+			status: ["todo,review", "In Progress"],
+		});
+		await run(["--project", "ATL", "issue", "list"], api);
+		expect(seen).toStrictEqual({ scope: { cwd: "/home/dana/dev/atlas", project: "ATL" } });
+	});
+
+	it("passes the ref to the API", async () => {
+		let seen: unknown;
+		const api = fakeApi({ ok: true, value: null, warnings: [] });
+		api.showIssue = async (input) => {
+			seen = input;
+			return { ok: false, error: { code: "not_found.issue", message: "No." } };
+		};
+		const result = await run(["issue", "show", "atl-42", "--project", "/x"], api);
+		expect(seen).toStrictEqual({
+			scope: { cwd: "/home/dana/dev/atlas", project: "/x" },
+			ref: "atl-42",
+		});
+		expect(result.code).toBe(3);
+	});
+
+	it("names the issue command in a usage error", async () => {
+		const api = fakeApi({ ok: true, value: null, warnings: [] });
+		const missing = await run(["issue", "show", "--json"], api);
+		expect(missing.code).toBe(2);
+		expect(JSON.parse(missing.stdout)).toMatchObject({
+			command: "issue.show",
+			error: { code: "invalid_input" },
+		});
+		const unknown = await run(["issue", "list", "--status", "x", "--sort", "id", "--json"], api);
+		expect(JSON.parse(unknown.stdout)).toMatchObject({ command: "issue.list" });
+	});
+
+	it("cuts long titles to the terminal width only on a TTY", async () => {
+		const api = fakeApi({ ok: true, value: list, warnings: [] });
+		const wide = await run(["issue", "list"], api, { columns: 60 });
+		expect(wide.stdout).toContain(issue.title);
+		const narrow = await run(["issue", "list"], api, {
+			tty: true,
+			columns: 60,
+			env: { NO_COLOR: "1" },
+		});
+		const row = narrow.stdout.split("\n").find((line) => line.startsWith("ATL-42"));
+		expect(row).toBe("ATL-42  In Progress  high      Add email sign-in w\u2026  blocked");
+		expect(row?.length).toBe(60);
+	});
+
+	it("lists the files sharing an ID when a lookup is ambiguous", async () => {
+		const api = fakeApi({
+			ok: false,
+			error: {
+				code: "identity.ambiguous_id",
+				message: "2 files have the id ATL-3.",
+				details: {
+					candidates: [
+						{ uid: "u1", id: "ATL-3", title: "A", file: ".shipfr/issues/ATL-3-a.md" },
+						{ uid: "u2", id: "ATL-3", title: "B", file: ".shipfr/issues/ATL-3-b.md" },
+					],
+				},
+			},
+		});
+		const result = await run(["issue", "show", "ATL-3"], api);
+		expect(result).toStrictEqual({
+			code: 4,
+			stdout: "",
+			stderr: [
+				"error: 2 files have the id ATL-3. (identity.ambiguous_id)",
+				"  ATL-3  .shipfr/issues/ATL-3-a.md  u1",
+				"  ATL-3  .shipfr/issues/ATL-3-b.md  u2",
+				"",
+			].join("\n"),
+		});
 	});
 });
 

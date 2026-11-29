@@ -5,7 +5,14 @@ import type { ErrorCategory, ErrorCode } from "./errors.ts";
 export const ENVELOPE_VERSION = 1;
 
 /** The command that produced an envelope, as `<noun>.<verb>`. */
-export type CommandName = "project.add" | "project.list" | "project.show" | "workspace" | "shipfr";
+export type CommandName =
+	| "project.add"
+	| "project.list"
+	| "project.show"
+	| "issue.list"
+	| "issue.show"
+	| "workspace"
+	| "shipfr";
 
 export interface SuccessEnvelope<T> {
 	readonly schema_version: typeof ENVELOPE_VERSION;

@@ -1,5 +1,6 @@
 import type { Outcome, ProjectDetail, ShipfrApi } from "@shipfr/contracts";
 import { addProject } from "./add-project.ts";
+import { listIssues, showIssue } from "./issues.ts";
 import { failure, success } from "./outcome.ts";
 import { type ContentReader, PortFailure, type Ports, type RegistryReader } from "./ports.ts";
 import { markDuplicateKeys, summarize, viewProject } from "./project-view.ts";
@@ -28,6 +29,16 @@ export function createShipfr(ports: Ports): ShipfrApi {
 					registry_exists: snapshot.exists,
 					project_count: snapshot.entries.length,
 				});
+			}),
+		listIssues: ({ scope, status }) =>
+			guard(async () => {
+				const project = await resolveProject(scope, await loadProjects(reader), reader.content);
+				return project.ok ? listIssues(reader.content, project.value, status) : project;
+			}),
+		showIssue: ({ scope, ref }) =>
+			guard(async () => {
+				const project = await resolveProject(scope, await loadProjects(reader), reader.content);
+				return project.ok ? showIssue(reader.content, project.value, ref) : project;
 			}),
 	};
 }

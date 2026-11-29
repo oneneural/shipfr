@@ -6,6 +6,7 @@ export const EXIT_CODE: Readonly<Record<ErrorCategory, number>> = {
 	invalid_argument: 2,
 	not_found: 3,
 	ambiguous_project: 4,
+	ambiguous_issue: 4,
 	recovery_required: 4,
 	validation_failed: 5,
 	schema_unsupported: 5,
