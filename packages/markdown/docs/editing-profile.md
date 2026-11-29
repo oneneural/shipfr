@@ -1,6 +1,6 @@
 # Editing profile
 
-What `@shipfr/markdown` preserves, edits and refuses when it sets or clears top-level frontmatter values (an issue's title, status, priority, assignee and due date; its labels, a list; its estimate, a mapping) and when it replaces the body. This is the proof behind ShipFR's promise that it changes only the fields it was asked to change and leaves every other byte of a person's file alone (SHIP-1, SHIP-9.6, SHIP-9.7). The issue format itself is [file format v1](../../../docs/adr/0001-file-format-v1.md) (ADR 0001, accepted), which stays within this profile.
+What `@shipfr/markdown` preserves, edits and refuses when it sets or clears top-level frontmatter values (an issue's title, status, priority, assignee and due date; its labels, a list; its estimate, a mapping) and when it replaces the body. This is the proof behind ShipFR's promise that it changes only the fields it was asked to change and leaves every other byte of a person's file alone (SHIP-1, SHIP-9.6, SHIP-9.7, SHIP-9.9). The issue format itself is [file format v1](../../../docs/adr/0001-file-format-v1.md) (ADR 0001, accepted), which stays within this profile.
 
 ## Libraries
 
@@ -49,12 +49,14 @@ For any key (`status` in the examples):
 
 | The file has | ShipFR writes |
 | --- | --- |
-| `status: ready` (plain) | `status: done`, plain when the new value reads back as the same string; otherwise double-quoted, for example `status: "true"` or `title: "Fix: the #1 bug"` (the only style change) |
+| `status: ready` (plain) | `status: done`, plain when the new value reads back as the same string and is not a YAML 1.1 boolean (below); otherwise double-quoted, for example `status: "true"`, `assignee: "no"` or `title: "Fix: the #1 bug"` (the only style change) |
 | `status: "ready"` | `status: "In Progress"`, still double-quoted (JSON escaping) |
 | `status: 'ready'` | `status: 'won''t fix'`, still single-quoted |
-| `status: null`, `status: ~` or `status:` (no value) | the value, plain when it reads back the same, or double-quoted when the caller asks (`quote`, as ShipFR does for dates); `status:   # note` becomes `status:   ready # note` |
+| `status: null`, `status: ~` or `status:` (no value) | the value, plain when it reads back the same and is not a YAML 1.1 boolean, or double-quoted when the caller asks (`quote`, as ShipFR does for dates); `status:   # note` becomes `status:   ready # note` |
 | `status: ready # note` (a trailing comment) | the value only; the comment stays |
 | no top-level `status` | one line, `status: <value>` with the file's newline, just before the closing `---`, double-quoted when the caller asks; several missing keys give one line each, in the order asked |
+
+**YAML 1.1 booleans.** `y`, `yes`, `n`, `no`, `on`, `off`, `true` and `false`, in any case, are written double-quoted wherever ShipFR writes a new plain string: a replaced or inserted value, a value in place of a null, a new list item (block or flow), a new `labels: [...]` or `estimate: {...}` line, and a new file. YAML 1.2, which ShipFR reads, takes most of them as strings, but YAML 1.1 tools read them as true or false; ShipFR quotes the dates it writes for the same reason (ADR 0001). A value already in the file keeps its style: a plain `assignee: yes` stays plain when another key changes, setting it to `yes` again changes nothing, and a kept or reordered list item keeps its own text. A single- or double-quoted value keeps its quotes.
 
 **Clearing** (a `null` value) writes plain `null` in place of the value, whatever its quotes were (a quoted `"null"` would be a string), and keeps a trailing comment. A key that already reads as null (`null`, `~`, no value) or is missing is left as it is: omitted and null mean the same (ADR 0001), so a clear never adds or removes a line.
 
@@ -62,8 +64,8 @@ For any key (`status` in the examples):
 
 | The file has | ShipFR writes |
 | --- | --- |
-| A block list (`labels:` then `  - a` lines, indented or not) | Item lines only: a kept item's line stays byte for byte, a removed item's line is deleted, a new item is one line after the last item, with the first item's indent and dash and the newline of the last item's line. A new item reuses the text of an old item with the same value, else it is plain when it reads back as the same string after `- `, otherwise double-quoted. A reorder moves an item by deleting its line and adding it after the last item, in its old text |
-| A flow list (`labels: [a, b]`, on one line) | Only the `[...]` text: kept items in their own text, new ones at the end, with the list's first separator (`, ` when it had none) and its inner padding; a new item is plain when it reads back inside a flow list (no `,`, brackets, `#` and the like), otherwise double-quoted. A comment after `]` stays |
+| A block list (`labels:` then `  - a` lines, indented or not) | Item lines only: a kept item's line stays byte for byte, a removed item's line is deleted, a new item is one line after the last item, with the first item's indent and dash and the newline of the last item's line. A new item reuses the text of an old item with the same value, else it is plain when it reads back as the same string after `- ` and is not a YAML 1.1 boolean, otherwise double-quoted. A reorder moves an item by deleting its line and adding it after the last item, in its old text |
+| A flow list (`labels: [a, b]`, on one line) | Only the `[...]` text: kept items in their own text, new ones at the end, with the list's first separator (`, ` when it had none) and its inner padding; a new item is plain when it reads back inside a flow list (no `,`, brackets, `#` and the like) and is not a YAML 1.1 boolean, otherwise double-quoted. A comment after `]` stays |
 | No list (missing, `null`, `~`, no value, `[]`) | One flow line, `labels: [a, b]`, inserted before the closing `---` or in place of the null |
 | A mapping (`estimate:` with `  value:` and `  unit:` lines, or `{value: 3, unit: points}`) with exactly the asked keys | Each entry's value spliced as a single value, keeping its style, so the form stays. Other keys, or keys missing, are `refused.value_shape` |
 | No mapping (missing, `null`, no value) | One flow line, `estimate: { value: 3, unit: points }`, inserted or in place of the null |
@@ -95,8 +97,9 @@ Until v0.1.0-pre.1 these codes named the status (`refused.status_alias` and the 
 
 - Lines ending in a lone CR (classic Mac) are not recognised as line breaks.
 - Lists of strings and mappings of single values are edited; nested lists and mappings are not.
+- YAML 1.1's other readings of plain text, such as `1:30` (a base-60 number) or `1_000` (a number), are written plain when YAML 1.2 reads them as the same string. Only the YAML 1.1 booleans are quoted.
 - The diagnostic codes are types in `@shipfr/contracts`, where each client maps them once (doc-3). Every diagnostic this package reports has severity `error`.
 
 ## Writing a new file
 
-`formatNewFile` writes a file nobody has edited yet, such as the descriptor `project add --init` creates: `---`, one `key: value` line per entry in the given order, `---`, then the body, as UTF-8 without a byte order mark, with LF newlines and a final newline. Strings are plain when they read back as the same string and double-quoted otherwise (JSON escaping); an entry can ask for quotes, as ShipFR does for UIDs, keys, names and timestamps. The function parses its own output and throws if it doesn't read back as the entries. It is never used on an existing file: edits splice.
+`formatNewFile` writes a file nobody has edited yet, such as the descriptor `project add --init` creates: `---`, one `key: value` line per entry in the given order, `---`, then the body, as UTF-8 without a byte order mark, with LF newlines and a final newline. Strings are plain when they read back as the same string and are not a YAML 1.1 boolean, and double-quoted otherwise (JSON escaping); an entry can ask for quotes, as ShipFR does for UIDs, keys, names and timestamps. The function parses its own output and throws if it doesn't read back as the entries. It is never used on an existing file: edits splice.
