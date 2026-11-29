@@ -1,0 +1,391 @@
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { networkInterfaces } from "node:os";
+import { describe, expect, it } from "vitest";
+import { machine, VERSION } from "./harness.ts";
+import {
+	alive,
+	bin,
+	freePort,
+	serviceFiles,
+	shipfr,
+	startService,
+	track,
+	until,
+} from "./service-harness.ts";
+
+const mode = (path: string): number => statSync(path).mode & 0o777;
+
+function deadPid(): number {
+	return Number(
+		spawnSync(process.execPath, [
+			"-e",
+			"process.stdout.write(String(process.pid))",
+		]).stdout.toString(),
+	);
+}
+
+describe("shipfr service start, status and stop", () => {
+	it("start one service, report it on a second start, show its status, and stop it", async () => {
+		const m = machine();
+		const atlas = m.project("atlas");
+		expect(shipfr(["project", "add"], atlas, m).code).toBe(0);
+		const port = await freePort();
+
+		const before = shipfr(["service", "status"], atlas, m);
+		expect(before).toStrictEqual({
+			code: 0,
+			stdout: "The ShipFR service is not running. Commands run in-process.\n",
+			stderr: "",
+		});
+
+		const start = shipfr(["service", "start", "--port", String(port)], atlas, m);
+		expect(start.code).toBe(0);
+		expect(start.stderr).toBe("");
+		const pid = Number(/\(pid (\d+)\)/.exec(start.stdout)?.[1]);
+		track(pid, m);
+		expect(start.stdout).toBe(
+			`Started the ShipFR service at http://127.0.0.1:${port} (pid ${pid}).\nCommands now go through it; \`shipfr service stop\` stops it.\n`,
+		);
+
+		const second = shipfr(["service", "start", "--json"], atlas, m);
+		expect(JSON.parse(second.stdout)).toMatchObject({
+			ok: true,
+			command: "service.start",
+			data: { outcome: "already_running", status: { pid, address: `http://127.0.0.1:${port}` } },
+		});
+		const secondText = shipfr(["service", "start"], atlas, m);
+		expect(secondText.stdout).toBe(
+			`The ShipFR service is already running at http://127.0.0.1:${port} (pid ${pid}). Nothing changed.\n`,
+		);
+
+		const status = JSON.parse(shipfr(["service", "status", "--json"], atlas, m).stdout);
+		expect(status).toMatchObject({
+			ok: true,
+			command: "service.status",
+			data: {
+				running: true,
+				stale: false,
+				data_folder: m.data,
+				pid,
+				address: `http://127.0.0.1:${port}`,
+				version: VERSION,
+			},
+		});
+		expect(status.data.started_at).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+		expect(status.data.uptime_seconds).toBeGreaterThanOrEqual(0);
+		const statusText = shipfr(["service", "status"], atlas, m).stdout;
+		expect(statusText).toMatch(
+			new RegExp(
+				`^Status       running\nAddress      http://127\\.0\\.0\\.1:${port}\nPID          ${pid}\nVersion      ${VERSION.replaceAll(".", "\\.")}\nStarted      \\S+ \\(up \\d+s\\)\nRequests     \\d+\nData folder  ~/shipfr-data\n$`,
+			),
+		);
+
+		const stop = shipfr(["service", "stop"], atlas, m);
+		expect(stop).toStrictEqual({
+			code: 0,
+			stdout: `Stopped the ShipFR service (pid ${pid}).\n`,
+			stderr: "",
+		});
+		expect(alive(pid)).toBe(false);
+		expect(readdirSync(serviceFiles(m).folder)).toStrictEqual(["service.log"]);
+		expect(shipfr(["service", "status"], atlas, m).stdout).toBe(
+			"The ShipFR service is not running. Commands run in-process.\n",
+		);
+		expect(JSON.parse(shipfr(["service", "stop", "--json"], atlas, m).stdout)).toMatchObject({
+			ok: true,
+			command: "service.stop",
+			data: { outcome: "not_running", pid: null, address: null, removed_stale: false },
+		});
+	});
+
+	it("let the OS pick the port when none is given", async () => {
+		const m = machine();
+		const start = shipfr(["service", "start", "--json"], m.home, m);
+		const data = JSON.parse(start.stdout).data;
+		track(data.status.pid, m);
+		expect(data.outcome).toBe("started");
+		expect(data.status.address).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+		expect(JSON.parse(shipfr(["service", "stop", "--json"], m.home, m).stdout).data.outcome).toBe(
+			"stopped",
+		);
+	});
+
+	it("refuse a port that is taken, starting nothing and leaving no lock or record", async () => {
+		const other = machine();
+		const taken = await startService(other);
+		const m = machine();
+		const start = shipfr(["service", "start", "--port", String(taken.port), "--json"], m.home, m);
+		expect(start.code).toBe(6);
+		const envelope = JSON.parse(start.stdout);
+		expect(envelope).toMatchObject({
+			ok: false,
+			command: "service.start",
+			error: { code: "service.start_failed", category: "io_failure" },
+		});
+		expect(envelope.error.details.log_tail).toContain("EADDRINUSE");
+		expect(readdirSync(serviceFiles(m).folder)).toStrictEqual(["service.log"]);
+	});
+
+	it("refuse a bad SHIPFR_SERVICE_PORT or SHIPFR_SERVICE_IDLE_MS", () => {
+		const m = machine();
+		const port = shipfr(["service", "start", "--json"], m.home, m, { SHIPFR_SERVICE_PORT: "http" });
+		expect(port.code).toBe(2);
+		expect(JSON.parse(port.stdout).error.code).toBe("invalid_input");
+		const idle = shipfr(["service", "start", "--foreground", "--json"], m.home, m, {
+			SHIPFR_SERVICE_IDLE_MS: "soon",
+		});
+		expect(idle.code).toBe(2);
+		expect(JSON.parse(idle.stdout).error.message).toContain("SHIPFR_SERVICE_IDLE_MS");
+	});
+
+	it("keep the files private: service/ 0700, the record, lock and log 0600", async () => {
+		const m = machine();
+		await startService(m);
+		const files = serviceFiles(m);
+		expect(mode(files.folder)).toBe(0o700);
+		expect(mode(m.data)).toBe(0o700);
+		expect(mode(files.record)).toBe(0o600);
+		expect(mode(files.lock)).toBe(0o600);
+		expect(mode(files.log)).toBe(0o600);
+		expect(readFileSync(files.log, "utf8")).not.toContain(files.read()?.token ?? "?");
+	});
+});
+
+describe("the service's network boundary", () => {
+	it("listens on 127.0.0.1 only and refuses requests without the token or from another origin", async () => {
+		const m = machine();
+		const service = await startService(m);
+		const token = serviceFiles(m).read()?.token ?? "";
+		const url = `${service.address}/v1/workspace`;
+		const post = (headers: Record<string, string>) =>
+			fetch(url, {
+				method: "POST",
+				headers: { "content-type": "application/json", ...headers },
+				body: "{}",
+			});
+
+		expect((await post({ authorization: `Bearer ${token}` })).status).toBe(200);
+		const none = await post({});
+		expect(none.status).toBe(401);
+		expect(await none.json()).toMatchObject({ ok: false, error: { code: "service.refused" } });
+		expect((await post({ authorization: "Bearer wrong" })).status).toBe(401);
+		expect(
+			(await post({ authorization: `Bearer ${token}`, origin: "https://evil.example" })).status,
+		).toBe(403);
+		expect(
+			(await post({ authorization: `Bearer ${token}`, origin: `http://localhost:${service.port}` }))
+				.status,
+		).toBe(200);
+
+		// A rebound DNS name: the right socket, a foreign Host header.
+		const rebound = await new Promise<number>((resolve, reject) => {
+			const curl = spawn("curl", [
+				"-s",
+				"-o",
+				"/dev/null",
+				"-w",
+				"%{http_code}",
+				"-X",
+				"POST",
+				"-H",
+				`Authorization: Bearer ${token}`,
+				"-H",
+				"Host: evil.example",
+				"--data",
+				"{}",
+				url,
+			]);
+			let out = "";
+			curl.stdout.on("data", (chunk: Buffer) => {
+				out += chunk.toString();
+			});
+			curl.on("error", reject);
+			curl.on("close", () => resolve(Number(out)));
+		});
+		expect(rebound).toBe(403);
+
+		const others = Object.values(networkInterfaces())
+			.flat()
+			.filter((i) => i !== undefined && !i.internal && i.family === "IPv4")
+			.map((i) => i?.address ?? "");
+		for (const address of others) {
+			await expect(fetch(`http://${address}:${service.port}/v1/service`)).rejects.toThrow();
+		}
+	});
+});
+
+describe("a service that went away", () => {
+	it("after kill -9: commands run in-process and change nothing in the data folder; the next start cleans up", async () => {
+		const m = machine();
+		const atlas = m.project("atlas");
+		shipfr(["project", "add"], atlas, m);
+		const service = await startService(m);
+		const inProcess = shipfr(["issue", "list"], atlas, m);
+		process.kill(service.pid, "SIGKILL");
+		await until(() => !alive(service.pid));
+		const files = serviceFiles(m);
+		expect(existsSync(files.record) && existsSync(files.lock)).toBe(true);
+		const before = readdirSync(files.folder).map((f) => [
+			f,
+			statSync(`${files.folder}/${f}`).mtimeMs,
+		]);
+
+		expect(shipfr(["issue", "list"], atlas, m)).toStrictEqual(inProcess);
+		const status = JSON.parse(shipfr(["service", "status", "--json"], atlas, m).stdout);
+		expect(status.data).toMatchObject({ running: false, stale: true });
+		expect(shipfr(["service", "status"], atlas, m).stdout).toContain("left files behind");
+		expect(
+			readdirSync(files.folder).map((f) => [f, statSync(`${files.folder}/${f}`).mtimeMs]),
+		).toStrictEqual(before);
+
+		const again = await startService(m);
+		expect(again.pid).not.toBe(service.pid);
+		expect(serviceFiles(m).read()?.pid).toBe(again.pid);
+	});
+
+	it("after kill -9: stop removes what it left", async () => {
+		const m = machine();
+		const service = await startService(m);
+		process.kill(service.pid, "SIGKILL");
+		await until(() => !alive(service.pid));
+		const stop = shipfr(["service", "stop"], m.home, m);
+		expect(stop.stdout).toBe(
+			"The ShipFR service is not running. Nothing to stop.\nRemoved the files a stopped service left behind.\n",
+		);
+		expect(readdirSync(serviceFiles(m).folder)).toStrictEqual(["service.log"]);
+	});
+
+	it("a record pointing at a port nothing listens on, from a live pid (a reused pid), runs in-process", async () => {
+		const m = machine();
+		const atlas = m.project("atlas");
+		shipfr(["project", "add"], atlas, m);
+		const expected = shipfr(["issue", "list", "--json"], atlas, m);
+		const service = await startService(m);
+		const files = serviceFiles(m);
+		const record = readFileSync(files.record, "utf8");
+		const lock = readFileSync(files.lock, "utf8");
+		shipfr(["service", "stop"], atlas, m);
+		// What a killed service leaves when its pid is reused by a live process: this test's own.
+		const port = await freePort();
+		const reused = (text: string) =>
+			text
+				.replace(`"pid":${service.pid}`, `"pid":${process.pid}`)
+				.replaceAll(`:${service.port}`, `:${port}`);
+		writeFileSync(files.record, reused(record), { mode: 0o600 });
+		writeFileSync(files.lock, reused(lock), { mode: 0o600 });
+
+		expect(shipfr(["issue", "list", "--json"], atlas, m)).toStrictEqual(expected);
+		expect(JSON.parse(shipfr(["service", "status", "--json"], atlas, m).stdout).data).toMatchObject(
+			{
+				running: false,
+				stale: true,
+			},
+		);
+		const again = await startService(m);
+		expect(serviceFiles(m).read()?.pid).toBe(again.pid);
+	});
+
+	it("a record left with a dead pid runs in-process without trying to connect", () => {
+		const m = machine();
+		const atlas = m.project("atlas");
+		shipfr(["project", "add"], atlas, m);
+		const expected = shipfr(["issue", "list"], atlas, m);
+		const files = serviceFiles(m);
+		const pid = deadPid();
+		const lock = { session: "s", pid, host: "", started_at: "2026-11-30T10:00:00.000Z" };
+		spawnSync("mkdir", ["-m", "700", files.folder]);
+		const host = spawnSync("hostname").stdout.toString().trim();
+		writeFileSync(files.lock, JSON.stringify({ ...lock, host }), { mode: 0o600 });
+		writeFileSync(
+			files.record,
+			JSON.stringify({
+				...lock,
+				host,
+				schema_version: 1,
+				address: "http://127.0.0.1:4399",
+				port: 4399,
+				token: "t",
+				version: VERSION,
+			}),
+			{ mode: 0o600 },
+		);
+		expect(shipfr(["issue", "list"], atlas, m)).toStrictEqual(expected);
+	});
+
+	it("a service from another version: commands run in-process with a warning", async () => {
+		const m = machine();
+		const atlas = m.project("atlas");
+		shipfr(["project", "add"], atlas, m);
+		await startService(m);
+		const files = serviceFiles(m);
+		writeFileSync(
+			files.record,
+			readFileSync(files.record, "utf8").replace(`"version":"${VERSION}"`, '"version":"0.0.1-old"'),
+		);
+		const text = shipfr(["issue", "list"], atlas, m);
+		expect(text.code).toBe(0);
+		expect(text.stderr).toBe(
+			`warning: The running ShipFR service is version 0.0.1-old and this shipfr is ${VERSION}, so this command ran in-process. Restart the service with \`shipfr service stop\` and \`shipfr service start\`. (service.version_mismatch)\n`,
+		);
+		const json = JSON.parse(shipfr(["issue", "list", "--json"], atlas, m).stdout);
+		expect(json.meta.warnings).toStrictEqual([
+			expect.objectContaining({ code: "service.version_mismatch", severity: "warning" }),
+		]);
+	});
+});
+
+describe("the idle exit", () => {
+	it("stops by itself after the idle time with no request, removing its files; a request restarts the time", async () => {
+		const m = machine();
+		const atlas = m.project("atlas");
+		shipfr(["project", "add"], atlas, m);
+		const service = await startService(m, { SHIPFR_SERVICE_IDLE_MS: "1500" });
+		const files = serviceFiles(m);
+		await new Promise((resolve) => setTimeout(resolve, 900));
+		expect(shipfr(["issue", "list"], atlas, m).code).toBe(0);
+		await new Promise((resolve) => setTimeout(resolve, 900));
+		// 1.8 s after the start, 0.9 s after the last request: still running.
+		expect(alive(service.pid)).toBe(true);
+		expect(existsSync(files.record)).toBe(true);
+		await until(() => !alive(service.pid), 5000);
+		expect(readdirSync(files.folder)).toStrictEqual(["service.log"]);
+		expect(readFileSync(files.log, "utf8")).toMatch(/stopped: idle\n$/);
+	});
+});
+
+describe("the background service", () => {
+	it("has no stdin and its own session, so it outlives the shell that started it", async () => {
+		const m = machine();
+		// A shell that starts the service and exits at once, as a terminal closing would.
+		const shell = spawnSync(
+			"/bin/sh",
+			["-c", `"${process.execPath}" "${bin}" service start --json; exit 0`],
+			{
+				cwd: m.home,
+				env: { PATH: process.env.PATH, HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1" },
+				encoding: "utf8",
+			},
+		);
+		const pid = JSON.parse(shell.stdout).data.status.pid as number;
+		track(pid, m);
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		expect(alive(pid)).toBe(true);
+		const ps = spawnSync("ps", ["-o", "pid=,pgid=,tty=", "-p", String(pid)], {
+			encoding: "utf8",
+		}).stdout.trim();
+		const [, pgid, tty] = ps.split(/\s+/);
+		// Detached: its own process group and no controlling terminal, so a terminal's hangup never reaches it.
+		expect(pgid).toBe(String(pid));
+		expect(tty).toMatch(/^\?\??$/);
+		// Standard input is /dev/null: it holds nothing of the terminal.
+		const stdin =
+			process.platform === "linux"
+				? spawnSync("readlink", [`/proc/${pid}/fd/0`], { encoding: "utf8" }).stdout
+				: spawnSync("lsof", ["-p", String(pid), "-a", "-d", "0"], { encoding: "utf8" }).stdout;
+		expect(stdin).toMatch(/\/dev\/null/);
+		expect(JSON.parse(shipfr(["service", "status", "--json"], m.home, m).stdout).data.pid).toBe(
+			pid,
+		);
+	});
+});

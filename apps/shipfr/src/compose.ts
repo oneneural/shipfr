@@ -9,9 +9,12 @@ import {
 	createFileContentStore,
 	createFileProjectLocks,
 	createFileRegistry,
+	createServiceFiles,
 	type FileOps,
 	resolveDataFolder,
 } from "@shipfr/store";
+import { routedApi } from "./routed-api.ts";
+import { createServiceControl } from "./service-control.ts";
 
 /** An output stream: what the CLI writes to, and the error event a real stream reports, such as a closed pipe. */
 interface AppOutput extends OutputStream {
@@ -33,6 +36,15 @@ export interface AppIo {
 	readonly ids?: IdGenerator;
 	/** Tests only: the filesystem calls an issue write makes, to simulate a full disk. */
 	readonly fileOps?: FileOps;
+	/** The Node binary and this script, so `shipfr service start` can run the service as a new process. */
+	readonly execPath?: string;
+	readonly entry?: string;
+	/** This process's id, recorded by the service it runs. */
+	readonly pid?: number;
+	/** Registers what a running service does on SIGTERM or SIGINT. */
+	readonly onShutdownSignal?: (stop: () => void) => void;
+	/** Tests only: run in-process even while a service runs, to race the two. */
+	readonly service?: "off";
 }
 
 /** ShipFR in-process over the real filesystem: core with the store's adapters. */
@@ -49,15 +61,34 @@ function createApi(
 	});
 }
 
-/** Runs one `shipfr` command and returns its exit code. */
+/**
+ * Runs one `shipfr` command and returns its exit code. Commands go through the local service when it runs, and run
+ * in-process otherwise. `shipfr service start --foreground` returns once the service answers; the process then
+ * keeps serving until the service stops.
+ */
 export function main(io: AppIo): Promise<number> {
+	const stdout = dropOnceClosed(io.stdout);
+	const stderr = dropOnceClosed(io.stderr);
+	const files = createServiceFiles(resolveDataFolder(io));
+	const inProcess = createApi(io);
 	return runCli({
 		...io,
-		stdout: dropOnceClosed(io.stdout),
-		stderr: dropOnceClosed(io.stderr),
+		stdout,
+		stderr,
 		stdin: inputOf(io.stdin),
 		readFile: async (path) => new Uint8Array(await readFile(resolve(io.cwd, path))),
-		api: createApi(io),
+		api: io.service === "off" ? inProcess : routedApi(inProcess, files, VERSION),
+		service: createServiceControl({
+			files,
+			version: VERSION,
+			env: io.env,
+			pid: io.pid ?? 0,
+			api: () => inProcess,
+			log: (line) => stderr.write(`${line}\n`),
+			...(io.execPath === undefined ? {} : { execPath: io.execPath }),
+			...(io.entry === undefined ? {} : { entry: io.entry }),
+			...(io.onShutdownSignal === undefined ? {} : { onShutdownSignal: io.onShutdownSignal }),
+		}),
 		version: VERSION,
 	});
 }
