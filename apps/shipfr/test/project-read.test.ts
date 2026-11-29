@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ProjectDetail, ProjectList, WorkspaceInfo } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
@@ -103,7 +103,7 @@ describe("shipfr project list", () => {
 				"NEW  ~/dev/newer",
 				"  warning line 2   The descriptor uses schema_version 2; this ShipFR supports 1. It is shown read-only and never written. (schema.unsupported)",
 				"~/dev/gone",
-				`  error            There is no .shipfr/project.md at ${gone}. The folder was moved, deleted or is not mounted. (registry.project_missing)`,
+				`  error            There is no .shipfr/project.md at ${gone}. The folder was moved, deleted or is not mounted. If it moved, run \`shipfr project relocate\` in its new folder. (registry.project_missing)`,
 				"",
 			].join("\n"),
 		);
@@ -180,6 +180,12 @@ describe("shipfr project show", () => {
 	it("points at an unregistered project", async () => {
 		const { m } = await registered();
 		const plain = m.project("atlas", "unregistered");
+		// Its own UID: a copy of a registered project is reported as a copy (project-relocate.test.ts).
+		const descriptor = join(plain, ".shipfr", "project.md");
+		writeFileSync(
+			descriptor,
+			readFileSync(descriptor, "utf8").replace("000000000001", "0000000000c1"),
+		);
 		const run = await m.run(["project", "show", "--json"], plain);
 		expect(run.code).toBe(3);
 		expect(failed(run).error.hint).toBe(

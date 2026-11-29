@@ -13,6 +13,7 @@ import {
 	readdirSync,
 	readFileSync,
 	realpathSync,
+	renameSync,
 	rmSync,
 	statSync,
 	writeFileSync,
@@ -156,6 +157,14 @@ function json(args: readonly string[], cwd: string, command: string, ok: boolean
 		run,
 	);
 	return envelope;
+}
+
+/** Every file under `folder` with its bytes and mtime, sorted by path. */
+function treeState(folder: string): [string, { bytes: string; mtime: number; mode: number }][] {
+	return (readdirSync(folder, { recursive: true }) as string[])
+		.sort()
+		.filter((name) => statSync(join(folder, name)).isFile())
+		.map((name) => [name, fileState(join(folder, name))]);
 }
 
 function fileState(file: string): { bytes: string; mtime: number; mode: number } {
@@ -469,6 +478,37 @@ try {
 	check(
 		untouched.bytes === malformed.bytes && untouched.mtime === malformed.mtime,
 		"the malformed file is untouched",
+	);
+
+	// A moved project: commands in the new folder point at relocate, which writes only the registry.
+	const work = join(home, "work", "atlas");
+	mkdirSync(dirname(work), { recursive: true });
+	renameSync(atlas, work);
+	const beforeRelocate = treeState(work);
+	const movedList = shipfr(["issue", "list", "--json"], work);
+	const movedEnvelope = JSON.parse(movedList.stdout) as Envelope;
+	check(
+		movedList.code === 4 &&
+			movedEnvelope.error?.code === "conflict.project_moved" &&
+			movedList.stdout.includes("shipfr project relocate"),
+		"issue list in the moved folder: conflict.project_moved naming project relocate, exit 4",
+		movedList,
+	);
+	const relocated = json(["project", "relocate"], work, "project.relocate", true);
+	check(
+		relocated.data?.previous_path === atlas &&
+			(relocated.data?.project as { path?: string } | undefined)?.path === work,
+		"project relocate --json reports the old and the new path",
+	);
+	const relocatedList = shipfr(["issue", "list"], work);
+	check(
+		relocatedList.code === 0 && relocatedList.stdout.includes("5 issues"),
+		"issue list works in the moved folder after relocating",
+		relocatedList,
+	);
+	check(
+		JSON.stringify(treeState(work)) === JSON.stringify(beforeRelocate),
+		"relocating changed no byte or mtime in the project",
 	);
 } finally {
 	rmSync(root, { recursive: true, force: true });
