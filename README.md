@@ -2,7 +2,7 @@
 
 ShipFR is a local-first work-management tool for developers and coding agents. The first milestone brings two projects, Markdown issues and linked documentation into one offline workflow across the CLI, MCP and web UI.
 
-Product domain: shipfr.sh. Maintainer: OneNeural. This checkout is early: the `shipfr` command registers projects, keeps them when their folders move, lists and shows them and their issues, creates issues with the next readable ID, and changes an issue's title, status, priority, assignee, labels, estimate, due date and body, rewriting only those values in the file. `shipfr service start` runs one local service that every command then goes through, the base for MCP and the web UI. Issues are Markdown files in file format v1 ([ADR 0001](docs/adr/0001-file-format-v1.md)), so they can also be written by hand.
+Product domain: shipfr.sh. Maintainer: OneNeural. This checkout is early: the `shipfr` command registers projects, keeps them when their folders move, lists and shows them and their issues, creates issues with the next readable ID, and changes an issue's title, status, priority, assignee, labels, estimate, due date and body, rewriting only those values in the file. `shipfr service start` runs one local service that every command then goes through, and `shipfr mcp start` gives coding agents the same projects and issues over MCP, through that service. Issues are Markdown files in file format v1 ([ADR 0001](docs/adr/0001-file-format-v1.md)), so they can also be written by hand.
 
 **License:** not chosen yet. The repo has no LICENSE file until the founder decides; the decision is tracked in the workspace (doc-2).
 
@@ -72,6 +72,27 @@ shipfr service stop
 
 While the service runs, every command goes through it; when it doesn't, commands run in-process as before, under the same lock files, so the two never write at once. It listens on 127.0.0.1 only, needs a per-session token kept in a file only you can read, and stops by itself after 30 minutes with no request. A service killed or crashed leaves nothing that blocks the next start. How it works: [ADR 0003](docs/adr/0003-one-local-service-per-user.md) and [the HTTP API](packages/service/docs/http-api.md).
 
+## Use ShipFR from a coding agent
+
+`shipfr mcp start` is an MCP server on stdio. Add it to your agent's MCP configuration; the agent starts it in its own folder, so calls use the project that folder is in unless they name another.
+
+```bash
+claude mcp add shipfr -- shipfr mcp start   # Claude Code
+```
+
+```toml
+# Codex: ~/.codex/config.toml
+[mcp_servers.shipfr]
+command = "shipfr"
+args = ["mcp", "start"]
+```
+
+```json
+{ "mcpServers": { "shipfr": { "command": "shipfr", "args": ["mcp", "start"] } } }
+```
+
+The last form fits most other clients. The agent gets six tools: `project_list`, `project_show`, `issue_list`, `issue_show`, `issue_create` and `issue_edit`. Each answers with the envelope `shipfr --json` prints, so it can branch on `error.code`. An edit needs the `revision` the agent read, so it never overwrites a change it hasn't seen. Every call goes through the local service, which `mcp start` starts when none runs, so several agents share one writer. The tools: [packages/mcp/docs/tools.md](packages/mcp/docs/tools.md); why: [ADR 0004](docs/adr/0004-mcp-through-the-local-service.md).
+
 `shipfr --help` lists every command. Set `SHIPFR_HOME` to keep the registry somewhere other than the platform's user data folder, for example a temporary folder while trying it.
 
 ## Layout
@@ -87,9 +108,10 @@ shipfr/
 │   ├── store/      the data folder, the registry, project locks, the service's files and project files on disk
 │   ├── service/    the local service: the HTTP API over ShipfrApi, its checks and its lifecycle
 │   ├── client/     the typed client for the service
+│   ├── mcp/        the MCP server: six tools for coding agents over ShipfrApi
 │   └── cli/        commands, human output, --json and exit codes
 ├── docs/
-│   ├── adr/        architecture decision records: file format v1, the bundled package, the local service
+│   ├── adr/        architecture decision records: file format v1, the bundled package, the local service, MCP
 │   └── releasing.md  how to cut a pre-release
 ├── .github/        CI and the release workflow
 └── AGENTS.md       rules for agents and people working in this repo

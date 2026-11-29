@@ -60,7 +60,8 @@ Failure:
     {
       "uid": "019b...", "id": "ATL-31", "title": "Design the session flow", "status": "in_progress",
       "priority": "urgent", "blocked": false, "assignee": "dana", "labels": [],
-      "file": ".shipfr/issues/ATL-31-design-the-session-flow.md", "state": "ok", "valid": true, "diagnostics": []
+      "file": ".shipfr/issues/ATL-31-design-the-session-flow.md", "state": "ok", "valid": true, "diagnostics": [],
+      "revision": "sha256:3f1b..."
     }
   ],
   "total": 5
@@ -69,6 +70,7 @@ Failure:
 
 - `issues` are sorted by readable number. `status_filter` is null without `--status`; a file whose status can't be read is kept by every filter, so problems stay in view. `total` counts every issue file before the filter.
 - Every file in `.shipfr/issues/` that v1 reads is listed, even one that can't be parsed: its values are null and `diagnostics` say why. `state` is `ok`, `read_only` (a newer schema) or `invalid`; `valid` is true only for `ok`.
+- Each row has its file's `revision`, as `issue show` gives it (null when the bytes can't be read), so a client can edit straight from a list with `--expected-revision`.
 
 `issue show` (`IssueShow`) has `project`, `issue` and `blockers`. `issue` adds to the summary fields `project_uid`, `created_at`, `blocked_reason`, `estimate` (`{ "value": 3, "unit": "points" }` or null), `due`, `blocked_by` (UIDs as stored), `body` (as written, null when the file can't be parsed) and `revision` (`sha256:...` of the exact bytes, null when they can't be read). `blockers` has one entry per `blocked_by` UID: `{ "uid", "resolved", "id", "title", "status" }`, with nulls and `resolved: false` when no issue has that UID.
 
@@ -126,6 +128,16 @@ While `shipfr service start` has a service running, every command goes through i
 - **Nothing listening** at the service's address before a request is sent: the command runs in-process, with no warning.
 - **A lost answer** after a request was sent (a reset, a 30 s timeout, an answer that isn't ShipFR's): `service.unavailable` (exit 6). The request may have been applied, so it isn't sent again; check with `issue show`.
 
+## Over MCP
+
+`shipfr mcp start` serves the same calls to coding agents over MCP ([the tools](../../mcp/docs/tools.md)). Each tool's result is the envelope of the matching command, with the same `command` (`issue_edit` answers `issue.edit`), data and error codes, so an agent branches on `error.code` as a script does. Only these differ:
+
+- `project_list` and `issue_list` are paged: `data` adds `next_cursor` (null on the last page), and `project_list` adds `total`.
+- `issue_edit` requires `expected_revision`.
+- MCP never runs in-process: a running service of another version is the error `service.version_mismatch`, not a warning, and nothing is written.
+
+`mcp start` itself prints nothing to stdout but protocol messages, and takes no `--json` or `--project` (exit 2).
+
 ## Service records
 
 `service status` (`ServiceStatus`):
@@ -167,10 +179,11 @@ The exit code comes from the error's category, so scripts can branch without par
 | 6 | `store_unavailable` | `store.locked` | Another ShipFR process holds the registry lock or the project's lock, or (`project relocate`) the registration changed while relocating; retryable |
 | 6 | `store_unavailable` | `service.unavailable` | A request to the running service got no answer (a reset, a 30 s timeout, or an answer that isn't ShipFR's), so it may have been applied; or a `service` command found a live process holding the service lock that doesn't answer (ShipFR never kills it). Retryable once checked; `details.sent` says whether the request left |
 | 6 | `store_unavailable` | `service.refused` | The service refused the request: no or a wrong token, or a foreign Host or Origin. The CLI reads the token from the service's own record, so this means another program's request or a record replaced by hand |
+| 6 | `store_unavailable` | `service.version_mismatch` | MCP only: the running service is another version of ShipFR, so the call was not sent and nothing was written. Run `shipfr service stop`; the next call starts this version. (For CLI commands it is a warning and the command runs in-process) |
 | 6 | `io_failure` | `service.start_failed` | `service start`: the service couldn't start (the `--port` is taken, the data folder can't be written); `details.log_tail` has the log's last lines. Nothing is left running, and no lock or record |
 | 6 | `io_failure` | `io.failure` | A filesystem operation failed, such as listing `.shipfr/issues/` or writing or creating an issue (a read-only folder, a full disk, `.shipfr/issues` that is a file; the old file is left complete, and a failed create leaves no file), or `issue edit` refused a symbolic link, a hard-linked or a read-only file, or an edit that would make the file larger than 1 MiB |
 
-**New after v0.1.0-pre.2:** `issue create` (`issue.create`, `IssueCreate`) and the error code `conflict.issue_exists`; `service start`, `service status` and `service stop` (`service.*`, `ServiceStart`, `ServiceStatus`, `ServiceStop`), the error codes `service.unavailable`, `service.refused` and `service.start_failed`, the warning `service.version_mismatch`, and `service.unavailable` is retryable.
+**New after v0.1.0-pre.2:** `issue create` (`issue.create`, `IssueCreate`) and the error code `conflict.issue_exists`; `service start`, `service status` and `service stop` (`service.*`, `ServiceStart`, `ServiceStatus`, `ServiceStop`), the error codes `service.unavailable`, `service.refused` and `service.start_failed`, the warning `service.version_mismatch`, and `service.unavailable` is retryable. `shipfr mcp start` and its six tools, with the error code `service.version_mismatch` for MCP. `issue list` rows (and `issue edit`'s `issue`) carry the file's `revision`.
 
 **Changed after v0.1.0-pre.1:** a command run in a moved or copied project's folder fails with `conflict.project_moved` (exit 4) instead of `scope.no_project` (exit 3), and a project folder nested inside another registered project's folder is no longer taken for the outer project. The refusals that named the status (`refused.status_alias`, `_anchor`, `_tag`, `_not_scalar`, `_multiline`) are now `refused.value_alias`, `refused.value_anchor`, `refused.value_tag`, `refused.value_not_scalar` and `refused.value_multiline`, for every field `issue edit` changes, with the field in the diagnostic's `key`. `refused.value_comment` and `refused.value_shape` are new, for labels and the estimate. `IssueEdit.changes[]` entries for `labels`, `estimate` and `body` carry a list, an object and text in `previous` and `value`. New values that YAML 1.1 reads as booleans (`yes`, `no`, `on`, `off`, `y`, `n`, `true`, `false`, any case) are written double-quoted ([editing profile](../../markdown/docs/editing-profile.md)); text output says `1 point`, `1 hour` and `1 day`; a closed stdout no longer crashes a command.
 

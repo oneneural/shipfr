@@ -31,10 +31,11 @@ The ShipFR product: one engine, three clients (CLI, MCP server, web UI) over Mar
 | `store` | The filesystem adapters: the data folder, the registry, project files, locks, the service's files and atomic writes ([data folder](packages/store/docs/data-folder.md)) | Decides a rule; writes during a read |
 | `service` | The local service: the HTTP API over one `ShipfrApi`, its token, Host and Origin checks, request schemas and lifecycle ([HTTP API](packages/service/docs/http-api.md)) | Decides a rule; listens beyond 127.0.0.1; logs a body or the token |
 | `client` | `ShipfrApi` over `fetch` to the service, transport failures as outcomes | Imports `node:*`; retries a request |
+| `mcp` | The MCP server: six tools over one `ShipfrApi`, their input schemas, the envelope as each result, pagination, pinned protocol versions ([tools](packages/mcp/docs/tools.md)) | Finds or starts the service; reads `process` or files; decides a rule |
 | `cli` | Commands, human output, `--json` envelopes and exit codes ([output](packages/cli/docs/output.md)) | Reads `process`; calls core or the store directly (only `ShipfrApi`) |
-| `apps/shipfr` | The `shipfr` binary: wires core, the store, the service, the client and the CLI; picks the service or in-process per command | Holds logic; `src/bin.ts` is the only file that reads `process` |
+| `apps/shipfr` | The `shipfr` binary: wires core, the store, the service, the client, MCP and the CLI; picks the service or in-process per command, and always the service for MCP | Holds logic; `src/bin.ts` is the only file that reads `process` |
 
-Dependencies point one way: `contracts` ← `markdown`, `core` ← `store` ← `service`; `contracts` ← `client`; `contracts` ← `cli`; everything ← `apps/shipfr` ([ADR 0003](docs/adr/0003-one-local-service-per-user.md): the CLI gets the client through the app, not as a dependency).
+Dependencies point one way: `contracts` ← `markdown`, `core` ← `store` ← `service`; `contracts` ← `client`; `contracts` ← `mcp`; `contracts` ← `cli`; everything ← `apps/shipfr` ([ADR 0003](docs/adr/0003-one-local-service-per-user.md) and [ADR 0004](docs/adr/0004-mcp-through-the-local-service.md): the CLI and MCP get the client through the app, not as a dependency).
 
 - **Shared packages publish built ESM** (`dist/`) through `exports` with types. Never import another package's files by path.
 

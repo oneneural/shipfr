@@ -4,7 +4,7 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
 
 ## Interface
 
-- `runCli({ argv, cwd, env, stdin, readFile, stdout, stderr, api, service, version })`: runs one command and returns the exit code. `api` is in-process or the service client (`apps/shipfr` decides per command); `service` is the `ServiceControl` the `service` commands call. It reads nothing from `process` or the filesystem; `apps/shipfr` passes the real values and tests pass their own. `stdin` (`{ isTTY, readAll() }`) and `readFile(path)` are read only for `--body-file` (`issue create` and `issue edit`). On a TTY, `stdout.columns` sets the width long issue titles are cut to.
+- `runCli({ argv, cwd, env, stdin, readFile, stdout, stderr, api, service, mcp, version })`: runs one command and returns the exit code. `api` is in-process or the service client (`apps/shipfr` decides per command); `service` is the `ServiceControl` the `service` commands call; `mcp` is the `McpControl` whose `serve()` `mcp start` runs. It reads nothing from `process` or the filesystem; `apps/shipfr` passes the real values and tests pass their own. `stdin` (`{ isTTY, readAll() }`) and `readFile(path)` are read only for `--body-file` (`issue create` and `issue edit`). On a TTY, `stdout.columns` sets the width long issue titles are cut to.
 
 ## Commands
 
@@ -23,10 +23,11 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
 | `shipfr service start [--port N] [--foreground]` | Starts one background service for the user on 127.0.0.1 and prints its address and pid; when one runs, reports it and changes nothing. The OS picks the port unless `--port` or `SHIPFR_SERVICE_PORT` sets it. `--foreground` runs the service in this process until it stops (what the background start runs). The three `service` commands take no `--project` |
 | `shipfr service status` | Whether the service runs: status, address, pid, version, start time and uptime, requests answered and the data folder; not running exits 0 and says whether a stopped service left files behind |
 | `shipfr service stop` | Asks the service to stop and waits until it has; not running is exit 0, and files a stopped service left are removed |
+| `shipfr mcp start` | Serves MCP on stdio for a coding agent, which runs it from its MCP configuration, until the agent closes the connection (exit 0). Stdout carries only protocol messages; logs go to stderr. Takes no `--json` or `--project` (exit 2). The tools: [the MCP tools](../mcp/docs/tools.md) |
 
 While a service runs, every other command goes through it and prints exactly what it prints in-process; when it can't be reached before a request is sent, the command runs in-process. A service of another version is not used: the command runs in-process with a `service.version_mismatch` warning. `SHIPFR_SERVICE_IDLE_MS` sets the service's idle exit (default 30 minutes).
 
-Label names are split at commas and trimmed, so a label containing a comma can't be named from the CLI; a client of `ShipfrApi` (MCP, later) passes real lists.
+Label names are split at commas and trimmed, so a label containing a comma can't be named from the CLI; a client of `ShipfrApi` (such as MCP) passes real lists.
 
 Global options: `--json`, `--project <ref>` (a key, a UID or a path), `--version`, `--help`. The envelope, every error code and the exit codes are in [docs/output.md](docs/output.md).
 
