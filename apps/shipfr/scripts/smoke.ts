@@ -510,6 +510,38 @@ try {
 		JSON.stringify(treeState(work)) === JSON.stringify(beforeRelocate),
 		"relocating changed no byte or mtime in the project",
 	);
+
+	// A reader that stops at once (`| :`): no stack trace, and the command's own exit code.
+	const piped = spawnSync(
+		"sh",
+		[
+			"-c",
+			'{ "$0" issue list 2>"$1"; echo $? >"$2"; } | :',
+			bin,
+			join(root, "pipe.err"),
+			join(root, "pipe.code"),
+		],
+		{ cwd: work, env: shipfrEnv, encoding: "utf8" },
+	);
+	const pipeErr = readFileSync(join(root, "pipe.err"), "utf8");
+	const pipeCode = readFileSync(join(root, "pipe.code"), "utf8").trim();
+	check(
+		piped.status === 0 && pipeCode === "0" && pipeErr === "",
+		`issue list into a closed pipe exits 0 with nothing on stderr (exit ${pipeCode}${pipeErr === "" ? "" : `, stderr: ${pipeErr}`})`,
+	);
+
+	// A value YAML 1.1 reads as a boolean is written double-quoted.
+	const file43moved = join(work, ".shipfr", "issues", basename(file43));
+	const beforeNo = fileState(file43moved);
+	const no = shipfr(["issue", "edit", "ATL-43", "--assignee", "no"], work);
+	check(
+		no.code === 0 &&
+			fileState(file43moved).bytes ===
+				// The first "\n---\n" is the closing delimiter: the opening one starts the file.
+				beforeNo.bytes.replace("\n---\n", '\nassignee: "no"\n---\n'),
+		'issue edit --assignee no writes assignee: "no" as one inserted line',
+		no,
+	);
 } finally {
 	rmSync(root, { recursive: true, force: true });
 }
