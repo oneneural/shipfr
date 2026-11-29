@@ -1,0 +1,114 @@
+import type {
+	AddProjectInput,
+	CreateIssueInput,
+	EditIssueInput,
+	ListIssuesInput,
+	RelocateProjectInput,
+	Scope,
+	ShipfrApi,
+	ShowIssueInput,
+} from "@shipfr/contracts";
+import { z } from "zod";
+
+/** A and B are assignable both ways. */
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+
+type Keys<T> = T extends readonly unknown[] ? never : T extends object ? keyof T : never;
+
+/** A and B are the same type, with the same keys at every level, so an optional field can't be missed either. */
+type Exact<A, B> =
+	Same<A, B> extends true
+		? Same<Keys<A>, Keys<B>> extends true
+			? A extends readonly unknown[]
+				? true
+				: A extends object
+					? {
+							[K in keyof A & keyof B]-?: Exact<NonNullable<A[K]>, NonNullable<B[K]>>;
+						}[keyof A & keyof B] extends true
+						? true
+						: false
+					: true
+			: false
+		: false;
+
+/** Returns the schema unchanged, and fails to compile unless its output is exactly `T`: a field added to a contracts input and missed here fails `tsc`. */
+function exact<T>() {
+	return <S extends z.ZodType>(
+		schema: S,
+		..._check: Exact<z.output<S>, T> extends true ? [] : [never]
+	): S => schema;
+}
+
+// Only shapes are checked here; core checks every value, exactly as for the CLI.
+const text = z.string();
+const list = z.array(text).readonly();
+
+const scope = exact<Scope>()(z.strictObject({ cwd: text, project: text.exactOptional() }));
+
+const addProject = exact<AddProjectInput>()(
+	z.strictObject({
+		cwd: text,
+		path: text.exactOptional(),
+		init: z.strictObject({ key: text, name: text.exactOptional() }).readonly().exactOptional(),
+	}),
+);
+
+const relocateProject = exact<RelocateProjectInput>()(
+	z.strictObject({ cwd: text, path: text.exactOptional() }),
+);
+
+const listIssues = exact<ListIssuesInput>()(
+	z.strictObject({ scope: scope.readonly(), status: list.exactOptional() }),
+);
+
+const showIssue = exact<ShowIssueInput>()(z.strictObject({ scope: scope.readonly(), ref: text }));
+
+const estimate = z.strictObject({ value: z.number(), unit: text }).readonly();
+
+const editIssue = exact<EditIssueInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		ref: text,
+		title: text.exactOptional(),
+		status: text.exactOptional(),
+		priority: text.nullable().exactOptional(),
+		assignee: text.nullable().exactOptional(),
+		due: text.nullable().exactOptional(),
+		labels: list.nullable().exactOptional(),
+		add_labels: list.exactOptional(),
+		remove_labels: list.exactOptional(),
+		estimate: estimate.nullable().exactOptional(),
+		body: text.exactOptional(),
+		expected_revision: text.exactOptional(),
+	}),
+);
+
+const createIssue = exact<CreateIssueInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		title: text,
+		status: text.exactOptional(),
+		priority: text.exactOptional(),
+		assignee: text.exactOptional(),
+		labels: list.exactOptional(),
+		estimate: estimate.exactOptional(),
+		due: text.exactOptional(),
+		body: text.exactOptional(),
+	}),
+);
+
+/** Methods that take no input get `{}` as their body. */
+const none = z.strictObject({});
+
+/** The body each route accepts, by `ShipfrApi` method. */
+export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
+	addProject,
+	relocateProject,
+	listProjects: none,
+	showProject: scope,
+	workspace: none,
+	listIssues,
+	showIssue,
+	editIssue,
+	createIssue,
+};

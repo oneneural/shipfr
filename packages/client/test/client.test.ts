@@ -1,0 +1,192 @@
+import { API_ROUTES, type Outcome, type ShipfrApi } from "@shipfr/contracts";
+import { describe, expect, it } from "vitest";
+import { createServiceClient, neverSent } from "../src/index.ts";
+
+const ADDRESS = "http://127.0.0.1:4321";
+
+interface Sent {
+	readonly url: string;
+	readonly method: string;
+	readonly headers: Record<string, string>;
+	readonly body: unknown;
+}
+
+function fakeFetch(respond: (sent: Sent) => Response | Promise<Response>) {
+	const sent: Sent[] = [];
+	const fetch = (async (url: string, init: RequestInit) => {
+		const request: Sent = {
+			url,
+			method: init.method ?? "GET",
+			headers: init.headers as Record<string, string>,
+			body: init.body === undefined ? undefined : JSON.parse(String(init.body)),
+		};
+		sent.push(request);
+		return respond(request);
+	}) as unknown as typeof globalThis.fetch;
+	return { fetch, sent };
+}
+
+const json = (value: unknown, status = 200): Response =>
+	new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
+
+const ok: Outcome<string> = { ok: true, value: "v", warnings: [] };
+
+const inputs: { [K in keyof ShipfrApi]: Parameters<ShipfrApi[K]> } = {
+	addProject: [{ cwd: "/a", init: { key: "ATL" } }],
+	relocateProject: [{ cwd: "/a" }],
+	listProjects: [],
+	showProject: [{ cwd: "/a" }],
+	workspace: [],
+	listIssues: [{ scope: { cwd: "/a" } }],
+	showIssue: [{ scope: { cwd: "/a" }, ref: "ATL-1" }],
+	editIssue: [{ scope: { cwd: "/a" }, ref: "ATL-1", priority: null }],
+	createIssue: [{ scope: { cwd: "/a" }, title: "T" }],
+};
+
+describe("the service client", () => {
+	it.each(Object.keys(inputs) as (keyof ShipfrApi)[])(
+		"sends %s to its route with the token and its input, and returns the outcome",
+		async (method) => {
+			const { fetch, sent } = fakeFetch(() => json(ok));
+			const client = createServiceClient({ address: ADDRESS, token: "tk", fetch });
+			const call = client[method] as (...args: unknown[]) => Promise<Outcome<unknown>>;
+			expect(await call(...inputs[method])).toStrictEqual(ok);
+			expect(sent).toStrictEqual([
+				{
+					url: `${ADDRESS}${API_ROUTES[method]}`,
+					method: "POST",
+					headers: { authorization: "Bearer tk", "content-type": "application/json" },
+					body: inputs[method][0] ?? {},
+				},
+			]);
+		},
+	);
+
+	it("returns a failed outcome unchanged, whatever its HTTP status", async () => {
+		const failure = {
+			ok: false,
+			error: { code: "conflict.stale_revision", message: "m", details: { x: 1 } },
+		};
+		const { fetch } = fakeFetch(() => json(failure, 409));
+		const client = createServiceClient({ address: ADDRESS, token: "tk", fetch });
+		expect(await client.showIssue({ scope: { cwd: "/a" }, ref: "A-1" })).toStrictEqual(failure);
+	});
+
+	it("asks for the status with GET and stops with POST", async () => {
+		const { fetch, sent } = fakeFetch(() => json(ok));
+		const client = createServiceClient({ address: ADDRESS, token: "tk", fetch });
+		await client.status();
+		await client.stop();
+		expect(sent.map((s) => [s.method, s.url, s.body])).toStrictEqual([
+			["GET", `${ADDRESS}/v1/service`, undefined],
+			["POST", `${ADDRESS}/v1/service/stop`, {}],
+		]);
+	});
+
+	it("reports nothing listening as unavailable and never sent", async () => {
+		const refused = Object.assign(new TypeError("fetch failed"), {
+			cause: Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:4321"), {
+				code: "ECONNREFUSED",
+			}),
+		});
+		const { fetch } = fakeFetch(() => Promise.reject(refused));
+		const outcome = await createServiceClient({
+			address: ADDRESS,
+			token: "tk",
+			fetch,
+		}).listProjects();
+		expect(outcome).toMatchObject({
+			ok: false,
+			error: {
+				code: "service.unavailable",
+				message: `Nothing is listening at ${ADDRESS}.`,
+				details: { sent: false },
+			},
+		});
+		expect(neverSent(outcome)).toBe(true);
+	});
+
+	it("reports a reset connection as unavailable and possibly applied", async () => {
+		const reset = Object.assign(new TypeError("fetch failed"), {
+			cause: Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }),
+		});
+		const { fetch } = fakeFetch(() => Promise.reject(reset));
+		const outcome = await createServiceClient({ address: ADDRESS, token: "tk", fetch }).editIssue({
+			scope: { cwd: "/a" },
+			ref: "A-1",
+			title: "x",
+		});
+		expect(outcome).toMatchObject({
+			ok: false,
+			error: {
+				code: "service.unavailable",
+				message: `The connection to the service at ${ADDRESS} failed (ECONNRESET). The request may have been applied.`,
+				details: { sent: true },
+			},
+		});
+		expect(neverSent(outcome)).toBe(false);
+	});
+
+	it("gives up after the timeout, as possibly applied", async () => {
+		const { fetch } = fakeFetch(
+			(_sent) =>
+				new Promise<Response>((_resolve, reject) => {
+					setTimeout(() => reject(new DOMException("timed out", "TimeoutError")), 5);
+				}),
+		);
+		const outcome = await createServiceClient({
+			address: ADDRESS,
+			token: "tk",
+			fetch,
+			timeoutMs: 1,
+		}).workspace();
+		expect(outcome).toMatchObject({
+			error: { code: "service.unavailable", details: { sent: true } },
+		});
+		expect(neverSent(outcome)).toBe(false);
+	});
+
+	it.each([
+		["not JSON", new Response("<html>", { status: 502 })],
+		["JSON that isn't an outcome", json({ hello: 1 })],
+		["an outcome without warnings", json({ ok: true, value: 1 })],
+	])("reports an answer that is %s as unavailable", async (_name, response) => {
+		const { fetch } = fakeFetch(() => response);
+		const outcome = await createServiceClient({ address: ADDRESS, token: "tk", fetch }).workspace();
+		expect(outcome).toMatchObject({
+			ok: false,
+			error: { code: "service.unavailable", details: { sent: true } },
+		});
+	});
+
+	it("returns the service's refusal as it is", async () => {
+		const refusal = {
+			ok: false,
+			error: { code: "service.refused", message: "The request has no valid service token." },
+		};
+		const { fetch } = fakeFetch(() => json(refusal, 401));
+		expect(
+			await createServiceClient({ address: ADDRESS, token: "bad", fetch }).workspace(),
+		).toStrictEqual(refusal);
+	});
+});
+
+describe("the service client over a real socket", () => {
+	it("reports a port nothing listens on as never sent", async () => {
+		const { createServer } = await import("node:net");
+		// A port in ShipFR's test range (4300 to 4398) that was free a moment ago.
+		let port = 0;
+		for (let candidate = 4398; candidate >= 4300 && port === 0; candidate -= 1) {
+			port = await new Promise<number>((resolve) => {
+				const probe = createServer();
+				probe.once("error", () => resolve(0));
+				probe.listen(candidate, "127.0.0.1", () => probe.close(() => resolve(candidate)));
+			});
+		}
+		const outcome = await createServiceClient({
+			address: `http://127.0.0.1:${port}`,
+			token: "x",
+		}).workspace();
+		expect(neverSent(outcome)).toBe(true);
+	});
+});

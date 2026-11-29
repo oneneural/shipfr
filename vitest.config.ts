@@ -9,6 +9,8 @@ const projects = {
 	markdown: "packages/markdown",
 	core: "packages/core",
 	store: "packages/store",
+	service: "packages/service",
+	client: "packages/client",
 	cli: "packages/cli",
 	shipfr: "apps/shipfr",
 };

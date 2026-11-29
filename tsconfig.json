@@ -9,6 +9,8 @@
 		{ "path": "packages/markdown/tsconfig.build.json" },
 		{ "path": "packages/core/tsconfig.build.json" },
 		{ "path": "packages/store/tsconfig.build.json" },
+		{ "path": "packages/service/tsconfig.build.json" },
+		{ "path": "packages/client/tsconfig.build.json" },
 		{ "path": "packages/cli/tsconfig.build.json" },
 		{ "path": "apps/shipfr/tsconfig.build.json" }
 	]
