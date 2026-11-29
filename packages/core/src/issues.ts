@@ -49,18 +49,32 @@ export async function showIssue(
 	project: ProjectDetail,
 	ref: string,
 ): Promise<Outcome<IssueShow>> {
-	const wanted = parseRef(ref);
-	if (wanted === null) {
-		return failure(
-			"invalid_input",
-			`"${ref}" is not an issue reference: use a readable ID such as ATL-42, or a UID.`,
-			{ details: { ref } },
-		);
-	}
+	const wanted = parseIssueRef(ref);
+	if (!wanted.ok) return wanted;
 	const loaded = await loadIssues(content, project);
 	if (!loaded.ok) return loaded;
 	const files = loaded.value;
+	const found = findIssue(files, wanted.value, project);
+	if (!found.ok) return found;
+	const match = found.value;
 
+	const blockers = match.detail.blocked_by.map((uid): Blocker => {
+		const blocker = files.find(({ detail }) => detail.uid === uid)?.detail;
+		return blocker === undefined
+			? { uid, resolved: false, id: null, title: null, status: null }
+			: { uid, resolved: true, id: blocker.id, title: blocker.title, status: blocker.status };
+	});
+	return success({ project: refOf(project), issue: match.detail, blockers });
+}
+
+/** The one file a reference names: two matches are `identity.ambiguous_id`, none `not_found.issue`. */
+export function findIssue(
+	files: readonly IssueFile[],
+	wanted: IssueRef,
+	project: ProjectDetail,
+	/** What the caller does with the issue, for the hint: `Show` or `Edit`. */
+	verb = "Show",
+): Outcome<IssueFile> {
 	let matches: IssueFile[];
 	if (wanted.kind === "uid") {
 		matches = files.filter(({ detail }) => detail.uid === wanted.uid);
@@ -82,7 +96,7 @@ export async function showIssue(
 			`No issue in ${project.key ?? project.path} has the ${wanted.kind} ${shown}.`,
 			{
 				hint: "Run `shipfr issue list` to see the project's issues.",
-				details: { ref },
+				details: { ref: wanted.ref },
 			},
 		);
 	}
@@ -93,10 +107,10 @@ export async function showIssue(
 			{
 				hint:
 					wanted.kind === "id"
-						? "Show one by its UID. To resolve it, give one of them a new id."
+						? `${verb} one by its UID. To resolve it, give one of them a new id.`
 						: "To resolve it, give the copied file a new uid.",
 				details: {
-					ref,
+					ref: wanted.ref,
 					candidates: matches.map(({ detail: { uid, id, title, file } }) => ({
 						uid,
 						id,
@@ -107,18 +121,11 @@ export async function showIssue(
 			},
 		);
 	}
-
-	const blockers = match.detail.blocked_by.map((uid): Blocker => {
-		const blocker = files.find(({ detail }) => detail.uid === uid)?.detail;
-		return blocker === undefined
-			? { uid, resolved: false, id: null, title: null, status: null }
-			: { uid, resolved: true, id: blocker.id, title: blocker.title, status: blocker.status };
-	});
-	return success({ project: refOf(project), issue: match.detail, blockers });
+	return success(match);
 }
 
 /** Every issue file of the project, each checked on its own and against the others, in readable-number order. */
-async function loadIssues(
+export async function loadIssues(
 	content: ContentReader,
 	project: ProjectDetail,
 ): Promise<Outcome<IssueFile[]>> {
@@ -189,17 +196,23 @@ function compare(a: string | null, b: string | null): number {
 const UID_ANY_CASE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ID_ANY_CASE = /^([A-Za-z][A-Za-z0-9]{1,9})-0*([1-9][0-9]*)$/;
 
-type IssueRef =
-	| { readonly kind: "uid"; readonly uid: string }
-	| { readonly kind: "id"; readonly id: string };
+export type IssueRef =
+	| { readonly kind: "uid"; readonly uid: string; readonly ref: string }
+	| { readonly kind: "id"; readonly id: string; readonly ref: string };
 
 /** A UID in any case, or a readable ID in any case (`atl-42`, and `ATL-042` for `ATL-42`). */
-function parseRef(ref: string): IssueRef | null {
+export function parseIssueRef(ref: string): Outcome<IssueRef> {
 	const text = ref.trim();
-	if (UID_ANY_CASE.test(text)) return { kind: "uid", uid: text.toLowerCase() };
+	if (UID_ANY_CASE.test(text)) return success({ kind: "uid", uid: text.toLowerCase(), ref });
 	const match = ID_ANY_CASE.exec(text);
-	if (match === null) return null;
-	return { kind: "id", id: `${(match[1] ?? "").toUpperCase()}-${match[2] ?? ""}` };
+	if (match === null) {
+		return failure(
+			"invalid_input",
+			`"${ref}" is not an issue reference: use a readable ID such as ATL-42, or a UID.`,
+			{ details: { ref } },
+		);
+	}
+	return success({ kind: "id", id: `${(match[1] ?? "").toUpperCase()}-${match[2] ?? ""}`, ref });
 }
 
 const normalize = (word: string): string =>
@@ -216,26 +229,31 @@ const STATUS_WORDS: ReadonlyMap<string, IssueStatus> = new Map(
 	]),
 );
 
+/** One status by its slug or label, in any case, with spaces or hyphens for underscores. */
+export function parseStatus(word: string): Outcome<IssueStatus> {
+	const status = STATUS_WORDS.get(normalize(word));
+	if (status !== undefined) return success(status);
+	const slugs = ISSUE_STATUSES.join(", ");
+	const labels = ISSUE_STATUSES.map((s) => STATUS_LABEL[s]).join(", ");
+	return failure(
+		"invalid_input",
+		`"${word.trim()}" is not a status. Use one of ${slugs} (or ${labels}).`,
+		{ details: { status: word.trim(), allowed: ISSUE_STATUSES } },
+	);
+}
+
 /** The statuses asked for, in workflow order, or null for all. Each value may hold several, comma-separated. */
 function parseStatusFilter(values: readonly string[] | undefined): Outcome<IssueStatus[] | null> {
 	if (values === undefined || values.length === 0) return success(null);
 	const wanted = new Set<IssueStatus>();
 	for (const word of values.flatMap((value) => value.split(","))) {
-		const status = STATUS_WORDS.get(normalize(word));
-		if (status === undefined) {
-			const slugs = ISSUE_STATUSES.join(", ");
-			const labels = ISSUE_STATUSES.map((s) => STATUS_LABEL[s]).join(", ");
-			return failure(
-				"invalid_input",
-				`"${word.trim()}" is not a status. Use one of ${slugs} (or ${labels}).`,
-				{ details: { status: word.trim(), allowed: ISSUE_STATUSES } },
-			);
-		}
-		wanted.add(status);
+		const status = parseStatus(word);
+		if (!status.ok) return status;
+		wanted.add(status.value);
 	}
 	return success(ISSUE_STATUSES.filter((status) => wanted.has(status)));
 }
 
-function refOf({ uid, key, name, path, state }: ProjectDetail): ProjectRef {
+export function refOf({ uid, key, name, path, state }: ProjectDetail): ProjectRef {
 	return { uid, key, name, path, state };
 }

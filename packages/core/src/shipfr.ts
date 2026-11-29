@@ -1,5 +1,6 @@
 import type { Outcome, ProjectDetail, ShipfrApi } from "@shipfr/contracts";
 import { addProject } from "./add-project.ts";
+import { editIssue } from "./edit-issue.ts";
 import { listIssues, showIssue } from "./issues.ts";
 import { failure, success } from "./outcome.ts";
 import { type ContentReader, PortFailure, type Ports, type RegistryReader } from "./ports.ts";
@@ -39,6 +40,12 @@ export function createShipfr(ports: Ports): ShipfrApi {
 			guard(async () => {
 				const project = await resolveProject(scope, await loadProjects(reader), reader.content);
 				return project.ok ? showIssue(reader.content, project.value, ref) : project;
+			}),
+		// The one write to issue files: it gets the writer and the project locks.
+		editIssue: ({ scope, ...edit }) =>
+			guard(async () => {
+				const project = await resolveProject(scope, await loadProjects(reader), reader.content);
+				return project.ok ? editIssue(ports, project.value, edit) : project;
 			}),
 	};
 }

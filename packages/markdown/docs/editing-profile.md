@@ -19,7 +19,7 @@ No Markdown body parser yet. The status edit never touches the body, so the body
 4. Splice: copy the original bytes before and after the change and encode only the new text.
 5. Read the result back. It must parse, hold the new status, and keep every other key's data equal; otherwise `refused.unsafe_edit` and nothing is returned to write.
 
-The functions are pure: they take bytes and return bytes. The caller writes, and only when the result is `ok`.
+The functions are pure: they take bytes and return bytes. The caller writes, and only when the result is `ok`: in ShipFR, `@shipfr/store` under the project lock, after core has checked the file against file format v1 ([data folder](../../store/docs/data-folder.md#replacing-an-issue-file)).
 
 ## Revisions
 

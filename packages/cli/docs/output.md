@@ -39,11 +39,11 @@ Failure:
 }
 ```
 
-- `command` is `project.add`, `project.list`, `project.show`, `issue.list`, `issue.show`, `workspace`, or `shipfr` for a usage error before a command is known.
-- `data` is the record from `@shipfr/contracts`: `AddProjectResult`, `ProjectList`, `ProjectDetail`, `IssueList`, `IssueShow` or `WorkspaceInfo`. Field names are snake_case.
+- `command` is `project.add`, `project.list`, `project.show`, `issue.list`, `issue.show`, `issue.edit`, `workspace`, or `shipfr` for a usage error before a command is known.
+- `data` is the record from `@shipfr/contracts`: `AddProjectResult`, `ProjectList`, `ProjectDetail`, `IssueList`, `IssueShow`, `IssueEdit` or `WorkspaceInfo`. Field names are snake_case.
 - `issue_count` on a project counts its issue files, valid or not (the rows `issue list` shows without a filter); null when the project or its `.shipfr/issues/` can't be read. Text output shows it as the ISSUES column and the Issues line, `-` for null.
 - `meta.warnings` holds diagnostics with severity `warning` that didn't stop the command, such as `registry.duplicate_key`, or `schema.unsupported` when `project add` registers a newer-schema project read-only.
-- `hint` is null when there is no obvious next step. `details` is always an object; `validation.failed` puts the file's `diagnostics` there, `scope.ambiguous` and `identity.ambiguous_id` their `candidates`.
+- `hint` is null when there is no obvious next step. `details` is always an object; `validation.failed`, `schema.unsupported` (from a write) and `edit.refused` put the `file` and its `diagnostics` there, `conflict.stale_revision` the `file`, `expected_revision` and `current_revision`, `scope.ambiguous` and `identity.ambiguous_id` their `candidates`.
 
 ## Issue records
 
@@ -70,6 +70,23 @@ Failure:
 `issue show` (`IssueShow`) has `project`, `issue` and `blockers`. `issue` adds to the summary fields `project_uid`, `created_at`, `blocked_reason`, `estimate` (`{ "value": 3, "unit": "points" }` or null), `due`, `blocked_by` (UIDs as stored), `body` (as written, null when the file can't be parsed) and `revision` (`sha256:...` of the exact bytes, null when they can't be read). `blockers` has one entry per `blocked_by` UID: `{ "uid", "resolved", "id", "title", "status" }`, with nulls and `resolved: false` when no issue has that UID.
 
 An invalid or newer-schema issue is shown with exit 0 and `valid: false`: reads report problems, only writes refuse.
+
+`issue edit` (`IssueEdit`):
+
+```json
+{
+  "project": { "uid": "019b...", "key": "ATL", "name": "Atlas", "path": "/Users/dana/dev/atlas", "state": "ok" },
+  "issue": { "uid": "019b...", "id": "ATL-42", "status": "in_progress", "...": "the IssueSummary after the edit" },
+  "change": "replaced",
+  "previous_status": "todo",
+  "previous_revision": "sha256:3f1b...",
+  "revision": "sha256:5e96..."
+}
+```
+
+- `change` is `unchanged` when the issue already had the status: nothing was written and `revision` equals `previous_revision`.
+- To edit only what you read, pass `--expected-revision` with `.data.issue.revision` from `issue show --json` (or the short form `issue show` prints, `sha256:` and 12 hex digits). A file that changed since fails with `conflict.stale_revision` (exit 4) and is left as it is; read it again and retry.
+- Without `--expected-revision`, ShipFR edits the bytes it reads under the project lock, and still never overwrites a change made after that read.
 - A version 1 reader can rely on these fields; new fields may be added without a new version.
 
 ## Error codes and exit codes
@@ -90,10 +107,12 @@ The exit code comes from the error's category, so scripts can branch without par
 | 4 | `ambiguous_issue` | `identity.ambiguous_id` | Several issue files have the ID or UID `issue show` was given; `details.candidates` lists each UID, ID, title and file |
 | 4 | `recovery_required` | `conflict.project_moved` | The project is already registered at another path (relocation is SHIP-19) |
 | 4 | `recovery_required` | `conflict.path_registered` | The folder is registered to another project |
-| 5 | `validation_failed` | `validation.failed` | The descriptor breaks file format v1; `details.diagnostics` lists every problem |
-| 5 | `schema_unsupported` | `schema.unsupported` | A write to a file with a newer schema (from the edit commands on). Reads and `project add` show such a project read-only with a `schema.unsupported` warning instead |
+| 4 | `conflict` | `conflict.stale_revision` | `issue edit`: the file no longer has the expected revision, or changed while ShipFR was writing; nothing was written. `details.current_revision` is the revision now |
+| 5 | `validation_failed` | `validation.failed` | The descriptor breaks file format v1 (`project add`, or any write to the project), or `issue edit` was asked to write an issue with errors; `details.diagnostics` lists every problem |
+| 5 | `validation_failed` | `edit.refused` | `issue edit`: the status is written so that ShipFR can't change it by replacing one value (an alias, anchor or tag); `details.diagnostics` has the `refused.*` diagnostic |
+| 5 | `schema_unsupported` | `schema.unsupported` | `issue edit` on an issue, or in a project, with a newer schema. Reads and `project add` show such a project read-only with a `schema.unsupported` warning instead |
 | 6 | `store_unavailable` | `store.registry_invalid` | `config.json` can't be read; it is never overwritten |
-| 6 | `store_unavailable` | `store.locked` | Another ShipFR process holds the registry lock; retryable |
-| 6 | `io_failure` | `io.failure` | A filesystem operation failed, such as listing `.shipfr/issues/` |
+| 6 | `store_unavailable` | `store.locked` | Another ShipFR process holds the registry lock or the project's lock; retryable |
+| 6 | `io_failure` | `io.failure` | A filesystem operation failed, such as listing `.shipfr/issues/` or writing an issue (a read-only folder, a full disk; the old file is left complete), or `issue edit` refused a symbolic link, a hard-linked or a read-only file |
 
 Diagnostic codes (`validation.*`, `identity.*`, `link.*`, `malformed.*`, `file.unreadable`, `registry.*` and the rest) are listed in [core's validation reference](../../core/docs/validation.md) and the [editing profile](../../markdown/docs/editing-profile.md).

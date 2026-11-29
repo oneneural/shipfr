@@ -35,6 +35,7 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 		workspace: answer,
 		listIssues: answer,
 		showIssue: answer,
+		editIssue: answer,
 	};
 }
 
@@ -69,6 +70,7 @@ describe("exit codes follow the error's category", () => {
 		ambiguous_project: 4,
 		ambiguous_issue: 4,
 		recovery_required: 4,
+		conflict: 4,
 		validation_failed: 5,
 		schema_unsupported: 5,
 		store_unavailable: 6,
@@ -225,6 +227,82 @@ describe("issue commands", () => {
 		const row = narrow.stdout.split("\n").find((line) => line.startsWith("ATL-42"));
 		expect(row).toBe("ATL-42  In Progress  high      Add email sign-in w\u2026  blocked");
 		expect(row?.length).toBe(60);
+	});
+
+	it("passes the ref, the status and the expected revision of issue edit to the API", async () => {
+		let seen: unknown;
+		const api = fakeApi({ ok: true, value: null, warnings: [] });
+		api.editIssue = async (input) => {
+			seen = input;
+			return { ok: false, error: { code: "conflict.stale_revision", message: "Changed." } };
+		};
+		const result = await run(
+			["issue", "edit", "ATL-42", "--status", "In Progress", "--expected-revision", "sha256:abc"],
+			api,
+		);
+		expect(seen).toStrictEqual({
+			scope: { cwd: "/home/dana/dev/atlas" },
+			ref: "ATL-42",
+			status: "In Progress",
+			expected_revision: "sha256:abc",
+		});
+		expect(result.code).toBe(4);
+		await run(["issue", "edit", "ATL-42", "--status", "done", "--project", "ATL"], api);
+		expect(seen).toStrictEqual({
+			scope: { cwd: "/home/dana/dev/atlas", project: "ATL" },
+			ref: "ATL-42",
+			status: "done",
+		});
+	});
+
+	it("needs a change for issue edit, and names the command in usage errors", async () => {
+		const api = fakeApi({ ok: true, value: null, warnings: [] });
+		const none = await run(["issue", "edit", "ATL-42", "--json"], api);
+		expect(none.code).toBe(2);
+		expect(JSON.parse(none.stdout)).toMatchObject({
+			command: "issue.edit",
+			error: {
+				code: "invalid_input",
+				message: "issue edit needs a change: --status STATUS, such as --status in_progress.",
+			},
+		});
+		const unknown = await run(
+			["issue", "edit", "ATL-42", "--expected-revision", "x", "--title", "y", "--json"],
+			api,
+		);
+		expect(JSON.parse(unknown.stdout)).toMatchObject({
+			command: "issue.edit",
+			error: { code: "invalid_input" },
+		});
+	});
+
+	it("prints the status change in colour on a TTY", async () => {
+		const api = fakeApi({
+			ok: true,
+			value: {
+				project: list.project,
+				issue: { ...issue, status: "done" },
+				change: "replaced",
+				previous_status: "in_progress",
+				previous_revision: `sha256:${"a".repeat(64)}`,
+				revision: `sha256:${"b".repeat(64)}`,
+			},
+			warnings: [],
+		});
+		const plain = await run(["issue", "edit", "ATL-42", "--status", "done"], api);
+		expect(plain.stdout).toBe(
+			[
+				"ATL  Atlas  ~/dev/atlas",
+				"",
+				"ATL-42  Add email sign-in with a one-time code sent to the address",
+				"Status    In Progress -> Done",
+				`Revision  sha256:${"b".repeat(12)} (was sha256:${"a".repeat(12)})`,
+				"File      .shipfr/issues/ATL-42-add-email-sign-in.md",
+				"",
+			].join("\n"),
+		);
+		const coloured = await run(["issue", "edit", "ATL-42", "--status", "done"], api, { tty: true });
+		expect(coloured.stdout).toContain("\u001b[");
 	});
 
 	it("lists the files sharing an ID when a lookup is ambiguous", async () => {

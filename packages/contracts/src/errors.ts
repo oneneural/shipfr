@@ -13,7 +13,9 @@ export type ErrorCode =
 	| "project.already_initialized"
 	| "conflict.project_moved"
 	| "conflict.path_registered"
+	| "conflict.stale_revision"
 	| "validation.failed"
+	| "edit.refused"
 	| "schema.unsupported"
 	| "store.registry_invalid"
 	| "store.locked"
@@ -26,6 +28,7 @@ export type ErrorCategory =
 	| "ambiguous_project"
 	| "ambiguous_issue"
 	| "recovery_required"
+	| "conflict"
 	| "validation_failed"
 	| "schema_unsupported"
 	| "store_unavailable"
@@ -43,7 +46,9 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"project.already_initialized": "invalid_argument",
 	"conflict.project_moved": "recovery_required",
 	"conflict.path_registered": "recovery_required",
+	"conflict.stale_revision": "conflict",
 	"validation.failed": "validation_failed",
+	"edit.refused": "validation_failed",
 	"schema.unsupported": "schema_unsupported",
 	"store.registry_invalid": "store_unavailable",
 	"store.locked": "store_unavailable",

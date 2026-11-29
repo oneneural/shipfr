@@ -1,6 +1,6 @@
 # Validation
 
-How core checks project files against [file format v1](../../../docs/adr/0001-file-format-v1.md) (ADR 0001): the descriptor `.shipfr/project.md`, each issue in `.shipfr/issues/`, and the rules that compare issue files. Reads report every problem and never refuse or change a file; writes (from the edit tasks on) refuse invalid and newer files.
+How core checks project files against [file format v1](../../../docs/adr/0001-file-format-v1.md) (ADR 0001): the descriptor `.shipfr/project.md`, each issue in `.shipfr/issues/`, and the rules that compare issue files. Reads report every problem and never refuse or change a file; writes refuse invalid and newer files ([what blocks a write](#what-blocks-a-write)).
 
 The shared checks (`schema_version`, required keys, value rules, unknown keys) are in `src/frontmatter-rules.ts`; the key tables in `src/validate-descriptor.ts` and `src/validate-issue.ts`; the value checks in `src/values.ts`; the cross-file rules in `src/issue-set.ts`.
 
@@ -95,3 +95,18 @@ These compare a registry entry with the disk, in `src/project-view.ts`:
 | `registry.project_unreadable` | error | The descriptor can't be read (permissions, a folder, over 1 MiB) | `missing` |
 | `registry.uid_mismatch` | error | The descriptor at the path has another `uid` | `missing` |
 | `registry.duplicate_key` | warning | Another registered project uses the same key | unchanged |
+
+## What blocks a write
+
+`issue edit` checks, under the project lock, the project and every issue file again, then refuses to write:
+
+| The file or project | Error | Exit |
+| --- | --- | --- |
+| A descriptor that is `invalid` (any error) | `validation.failed`, the descriptor's diagnostics | 5 |
+| A descriptor with a newer `schema_version` (the project is read-only) | `schema.unsupported` | 5 |
+| A project `missing` on disk | `not_found.project` | 3 |
+| An issue with any error, from its own checks or the cross-file ones (`malformed.*`, `refused.no_frontmatter`, `validation.*`, `identity.duplicate_uid`, `file.unreadable`) | `validation.failed`, the file's diagnostics | 5 |
+| An issue with a newer `schema_version` | `schema.unsupported` | 5 |
+| A valid issue whose status the splice can't change (an alias, anchor or tag: the editing profile's `refused.status_*`) | `edit.refused`, that diagnostic | 5 |
+
+Warnings and notes never block a write: a duplicate readable ID (edit by UID; by ID it is `identity.ambiguous_id`), a file name that doesn't match, an unresolved or cyclic `blocked_by`, an unknown key.

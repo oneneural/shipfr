@@ -11,7 +11,7 @@ ShipFR keeps machine-local state in one user data folder. Project files never ho
 | Linux and other Unix | `$XDG_DATA_HOME/shipfr` when it is absolute, otherwise `~/.local/share/shipfr` |
 | Windows (later target) | `%LOCALAPPDATA%\shipfr` |
 
-`shipfr workspace` prints it. Read commands never create it; the first `shipfr project add` does, with mode 0700.
+`shipfr workspace` prints it. Read commands never create it; the first write (`shipfr project add`, or `issue edit` with a custom `SHIPFR_HOME`) does, with mode 0700.
 
 ## The registry, `config.json`
 
@@ -33,6 +33,26 @@ ShipFR keeps machine-local state in one user data folder. Project files never ho
 - **The lock:** `config.lock` beside the registry, created with O_EXCL and holding the owner's pid, host, start time and a random token. A lock whose process on this host no longer runs is removed; a live one is waited for (about 2 seconds), then `store.locked`, which is retryable. Only the token's owner removes the lock. Two processes that find the same stale lock at the same moment can race; one-shot CLI runs make that rare, and the service (SHIP-10) becomes the single writer.
 - **Under the lock** the registry is read again, core decides, and a change is written to a temporary file beside it, fsynced, renamed over `config.json`, and the folder fsynced. A crash leaves the old file or the new one.
 - **A new descriptor** (`project add --init`) is written to a temporary file in `.shipfr/`, fsynced, then hard-linked to `project.md`. The link fails if a file appeared in the meantime, so an existing descriptor is never overwritten. The temporary file is always removed.
+
+## Project locks
+
+- **`locks/<project-uid>.lock`** in the data folder, one per project, so nothing appears in the project or in `git status` (ADR 0001). `locks/` is created, mode 0700, by the first write; reads never create it.
+- Each write to a project's files holds its lock while core reads the files, decides and the store writes. The lock file works like `config.lock`: O_EXCL, the owner's pid, host and token, a dead holder on this host broken, a live one waited for about 2 seconds, then `store.locked` (retryable, exit 6).
+- The lock keeps ShipFR processes that share a data folder from interleaving. It can't stop an editor or another program; the revision checks below cover them.
+
+## Replacing an issue file
+
+`setIssueStatus(root, name, { status, expectedRevision })`, called by core under the project lock:
+
+1. **Check the entry** with lstat: it must be a regular file, not a symbolic link, with one hard link (a rename would split others from it), and writable by this user (a person's read-only file is respected). Otherwise `io.failure` naming why, and nothing is touched.
+2. **Read** it with `O_NOFOLLOW` and `O_NONBLOCK`, at most 1 MiB, and call `@shipfr/markdown`'s `setStatus` with the expected revision: a revision mismatch is `stale`, a file the splice can't edit `refused`, the same value `unchanged`. Nothing is written in those cases.
+3. **Write the new bytes** to `.<name>.<pid>.<random>.tmp` beside the file (O_EXCL, so never over anything), set the old file's mode explicitly (so the umask can't change it), fsync and close.
+4. **Look once more:** read the file again; if its revision is no longer the expected one (an editor saved meanwhile), remove the temporary file and report `stale`.
+5. **Rename** the temporary file over the issue file, then fsync the folder.
+
+A failure at any step removes the temporary file and reports `io.failure` with the reason (for example `EACCES` for a read-only folder, `ENOSPC` for a full disk); the old file is complete, since it is only ever replaced by a rename. A folder fsync that the platform can't do (Windows) is ignored, as the rename has happened.
+
+**Limits:** the rename gives the file a new inode, so its owner (when another user owns it), ACLs and extended attributes are not carried over; only the mode is. The gap between step 4 and step 5 is microseconds but not zero: an editor saving in exactly that gap loses its change. A crash between steps 3 and 5 leaves the old file complete and a `.…tmp` file, which listings skip; removing it waits for the write journal (Coordinate slice).
 
 ## Reading project files
 

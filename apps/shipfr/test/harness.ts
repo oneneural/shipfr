@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Envelope, FailureEnvelope, SuccessEnvelope } from "@shipfr/contracts";
+import type { FileOps } from "@shipfr/store";
 import { afterEach } from "vitest";
 import { main } from "../src/compose.ts";
 
@@ -63,8 +64,11 @@ export function machine() {
 			return path;
 		},
 
-		/** Runs `shipfr <args>` in-process from `cwd`, without colour, with a fixed clock and sequential UUIDs. */
-		async run(args: readonly string[], cwd = home): Promise<Run> {
+		/**
+		 * Runs `shipfr <args>` in-process from `cwd`, without colour, with a fixed clock and sequential UUIDs, and
+		 * optionally filesystem calls that fail.
+		 */
+		async run(args: readonly string[], cwd = home, fileOps?: FileOps): Promise<Run> {
 			let stdout = "";
 			let stderr = "";
 			const code = await main({
@@ -76,6 +80,7 @@ export function machine() {
 				stdout: { write: (text: string) => (stdout += text), isTTY: false },
 				stderr: { write: (text: string) => (stderr += text), isTTY: false },
 				clock: { now: () => NOW },
+				...(fileOps === undefined ? {} : { fileOps }),
 				ids: {
 					uuid: () => {
 						ids += 1;

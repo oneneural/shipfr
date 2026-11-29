@@ -3,7 +3,13 @@ import { readFileSync } from "node:fs";
 import { type OutputStream, runCli } from "@shipfr/cli";
 import type { ShipfrApi } from "@shipfr/contracts";
 import { type Clock, createShipfr, type IdGenerator } from "@shipfr/core";
-import { createFileContentStore, createFileRegistry, resolveDataFolder } from "@shipfr/store";
+import {
+	createFileContentStore,
+	createFileProjectLocks,
+	createFileRegistry,
+	type FileOps,
+	resolveDataFolder,
+} from "@shipfr/store";
 
 /** What the app takes from its process. `bin.ts` passes the real values; tests pass temporary ones. */
 export interface AppIo {
@@ -16,14 +22,19 @@ export interface AppIo {
 	readonly stderr: OutputStream;
 	readonly clock?: Clock;
 	readonly ids?: IdGenerator;
+	/** Tests only: the filesystem calls an issue write makes, to simulate a full disk. */
+	readonly fileOps?: FileOps;
 }
 
 /** ShipFR in-process over the real filesystem: core with the store's adapters. */
-function createApi(io: Pick<AppIo, "env" | "platform" | "home" | "clock" | "ids">): ShipfrApi {
+function createApi(
+	io: Pick<AppIo, "env" | "platform" | "home" | "clock" | "ids" | "fileOps">,
+): ShipfrApi {
 	const dataFolder = resolveDataFolder(io);
 	return createShipfr({
-		content: createFileContentStore(),
+		content: createFileContentStore(io.fileOps === undefined ? {} : { fileOps: io.fileOps }),
 		registry: createFileRegistry(dataFolder),
+		locks: createFileProjectLocks(dataFolder),
 		clock: io.clock ?? { now: () => new Date() },
 		ids: io.ids ?? { uuid: () => randomUUIDv7() },
 	});
