@@ -1,29 +1,89 @@
-# Descriptor validation
+# Validation
 
-How core checks `.shipfr/project.md` against [file format v1](../../../docs/adr/0001-file-format-v1.md) (ADR 0001). The table is `DESCRIPTOR_KEYS` in `src/validate-descriptor.ts`; the value checks are in `src/values.ts`, ready for the issue keys (SHIP-9.3).
+How core checks project files against [file format v1](../../../docs/adr/0001-file-format-v1.md) (ADR 0001): the descriptor `.shipfr/project.md`, each issue in `.shipfr/issues/`, and the rules that compare issue files. Reads report every problem and never refuse or change a file; writes (from the edit tasks on) refuse invalid and newer files.
 
-## Rules
+The shared checks (`schema_version`, required keys, value rules, unknown keys) are in `src/frontmatter-rules.ts`; the key tables in `src/validate-descriptor.ts` and `src/validate-issue.ts`; the value checks in `src/values.ts`; the cross-file rules in `src/issue-set.ts`.
 
-| Key | Required | Rule | Code when broken |
-| --- | --- | --- | --- |
-| `schema_version` | yes | The integer 1 | `validation.missing_key`, `validation.wrong_type` (not an integer), `validation.bad_value` (below 1) |
-| `uid` | yes | A UUID in lowercase canonical form; any version | `validation.wrong_type`, `validation.bad_value` |
-| `key` | yes | 2 to 10 characters: an uppercase letter, then uppercase letters or digits | `validation.wrong_type`, `validation.bad_value` |
-| `name` | yes | A non-empty string without line breaks (CR, LF, NEL, U+2028, U+2029) | `validation.wrong_type`, `validation.bad_value` |
-| `description` | no | A string | `validation.wrong_type` |
-| `created_at` | no | RFC 3339 in UTC ending in `Z`, a real calendar date and time; fractional seconds allowed | `validation.wrong_type`, `validation.bad_value` |
-| `extensions` | no | A mapping of namespaces: lowercase letters, digits, hyphens and dots, starting with a letter; `shipfr` reserved. Values inside a namespace are never checked | `validation.wrong_type`, `validation.bad_value` |
+## Every file
 
-- **Omitted and null** mean the same: a required key that is either is `validation.missing_key`; an optional one is fine.
-- **Any YAML string style** is accepted (plain, single- or double-quoted). A value of the wrong type, such as `name: 2026`, is `validation.wrong_type`.
-- **Reserved keys** (`workflow`, `path_base`, `repositories`, `documentation`, `aliases`) are kept and not reported.
-- **Unknown keys** are a note, `metadata.unknown_key`, so a typo stays visible; the file stays valid.
-- **A newer `schema_version`** is a warning, `schema.unsupported`: the project is shown read-only (`state: read_only`) and never written. `project add` registers it read-only, with the warning (registering writes only the registry), unless the keys v1 can read break v1. The v1 checks still run on the keys it shares with v1; unknown-key notes are skipped, since a newer schema is expected to add keys.
+- **`schema_version`** is required: the integer 1. Missing or null is `validation.missing_key`, not an integer `validation.wrong_type`, below 1 `validation.bad_value`.
+- **A newer `schema_version`** is a warning, `schema.unsupported`: the file is shown read-only (`state: read_only`) as far as v1 can read it, and never written. The v1 checks still run on the keys it shares with v1; unknown-key notes are skipped, since a newer schema is expected to add keys.
+- **Omitted and null** mean the same: a required key that is either is `validation.missing_key`; an optional one is fine. An empty list is the same as an omitted one.
+- **Any YAML string style** is accepted (plain, single- or double-quoted). A value of the wrong type, such as `title: 2026`, is `validation.wrong_type`; a value of the right type outside its allowed values or form is `validation.bad_value`.
+- **Reserved keys** are kept and not reported. **Unknown keys** are a note, `metadata.unknown_key`, so a typo like `stauts` stays visible; the file stays valid.
 - **Files that don't parse** keep the markdown package's `malformed.*` or `refused.no_frontmatter` diagnostic and are `invalid`.
+- **Single line** below means a non-empty string without line breaks (CR, LF, NEL, U+2028, U+2029). **Timestamps** are RFC 3339 in UTC ending in `Z`, a real calendar date and time, fractional seconds allowed. **UIDs** are UUIDs in lowercase canonical form, any version.
+
+## Descriptor keys
+
+| Key | Required | Rule |
+| --- | --- | --- |
+| `uid` | yes | A UID |
+| `key` | yes | 2 to 10 characters: an uppercase letter, then uppercase letters or digits |
+| `name` | yes | Single line |
+| `description` | no | A string |
+| `created_at` | no | A timestamp |
+| `extensions` | no | A mapping of namespaces: lowercase letters, digits, hyphens and dots, starting with a letter; `shipfr` reserved. Values inside a namespace are never checked |
+
+Reserved: `workflow`, `path_base`, `repositories`, `documentation`, `aliases`.
+
+## Issue keys
+
+| Key | Required | Rule |
+| --- | --- | --- |
+| `uid` | yes | A UID |
+| `id` | yes | A readable ID: a project key, `-`, then a positive integer without leading zeros (`ATL-42`) |
+| `project_uid` | yes | A UID (compared with the descriptor below) |
+| `title` | yes | Single line |
+| `status` | yes | `todo`, `in_progress`, `review` or `done` |
+| `created_at` | yes | A timestamp |
+| `blocked` | no | `true` or `false` |
+| `blocked_reason` | no | A string |
+| `priority` | no | `urgent`, `high`, `medium` or `low` |
+| `assignee` | no | Single line |
+| `labels` | no | A list of single-line strings |
+| `estimate` | no | A mapping of exactly `value`, a positive number, and `unit`, one of `points`, `hours`, `days` |
+| `due` | no | A `YYYY-MM-DD` string that is a real calendar date |
+| `blocked_by` | no | A list of UIDs |
+| `extensions` | no | As for the descriptor |
+
+Reserved: `type`, `parent_uid`, `milestone_uid`, `cycle_uid`, `release_uid`, `documents`, `updated_at`, `aliases`.
+
+A value that breaks its rule is shown as missing (null, an empty list or `false`) in the issue's record, and its diagnostic names the value found.
+
+## Across issue files
+
+Checked over every file in `.shipfr/issues/` each time issues are read. A value that broke its own rule is not compared again.
+
+| Code | Severity | When |
+| --- | --- | --- |
+| `validation.project_mismatch` | error | `project_uid` differs from the descriptor's `uid`, or the key in `id` differs from the descriptor's `key` (skipped when that key is itself invalid). Usually a file copied from another project |
+| `identity.duplicate_uid` | error | Another file has the same `uid`; on every file that shares it |
+| `identity.duplicate_id` | warning | Another file has the same `id`; on each. Lookups by that ID fail with `identity.ambiguous_id` |
+| `identity.file_name_mismatch` | warning | The file name doesn't start with `id` (`ATL-7-x.md` for `ATL-70`, or `untitled.md`). The name is only a hint |
+| `validation.bad_value` | error | `blocked_by` lists the issue itself |
+| `link.unresolved` | warning | A `blocked_by` entry matches no file's `uid` (invalid files count) |
+| `link.cycle` | warning | `blocked_by` entries lead back to the issue; on every issue in the cycle |
+
+## Reading issue files
+
+- The store lists the `*.md` entries directly in `.shipfr/issues/`. Names starting with `.` (editor lock files), subfolders and other extensions are skipped silently, as the ADR reserves them.
+- A listed entry that is a symbolic link (not followed until path boundaries, SHIP-60), not a regular file, or over 1 MiB is an error, `file.unreadable`, and the issue is `invalid`.
+- A missing `issues/` folder is an empty project. One that can't be listed fails the issue commands with `io.failure`, and the project's `issue_count` is null.
+
+## States
+
+| State | Means | `valid` |
+| --- | --- | --- |
+| `ok` | No error diagnostics | true |
+| `read_only` | A newer schema; shown as far as v1 reads it, never written | false |
+| `invalid` | At least one error; shown, never written until a person fixes it | false |
+
+Projects have the same states, plus `missing` for a registration whose folder no longer holds the project.
 
 ## Severity and order
 
-Errors make the descriptor invalid; warnings and notes are shown and block nothing. Diagnostics come errors first, then warnings, then notes, each in file order. Each names its `key` and, when the key is in the file, its 1-based `line`.
+Errors make a file invalid; warnings and notes are shown and block nothing. Diagnostics come errors first, then warnings, then notes, each in file order. Each names its `key` and, when the key is in the file, its 1-based `line`.
 
 ## Registration checks
 

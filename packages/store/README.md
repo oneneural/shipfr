@@ -6,7 +6,7 @@ The filesystem adapters core runs on: the user data folder, the project registry
 
 - `resolveDataFolder({ env, platform, home })`: `SHIPFR_HOME`, or the platform's user data folder.
 - `createFileRegistry(dataFolder)`: core's `Registry` over `config.json`, with a lock file and atomic writes.
-- `createFileContentStore()`: core's `ContentStore` over project folders.
+- `createFileContentStore()`: core's `ContentStore` over project folders: the descriptor, and the issue files in `.shipfr/issues/`.
 
 Paths, the registry format, locking and how writes stay atomic are in [docs/data-folder.md](docs/data-folder.md).
 
