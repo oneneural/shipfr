@@ -1,5 +1,7 @@
-import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { machine } from "./harness.ts";
@@ -14,6 +16,27 @@ function shipfr(args: readonly string[], cwd: string, home: string, data: string
 		encoding: "utf8",
 	});
 	return { code: result.status, stdout: result.stdout, stderr: result.stderr };
+}
+
+/** Runs the binary without waiting, so two can race. */
+function shipfrAsync(
+	args: readonly string[],
+	cwd: string,
+	home: string,
+	data: string,
+): Promise<{ code: number | null; stdout: string }> {
+	return new Promise((resolve, reject) => {
+		const child = spawn(process.execPath, [bin, ...args], {
+			cwd,
+			env: { PATH: process.env.PATH, HOME: home, SHIPFR_HOME: data, NO_COLOR: "1" },
+		});
+		let stdout = "";
+		child.stdout.on("data", (chunk: Buffer) => {
+			stdout += chunk.toString("utf8");
+		});
+		child.on("error", reject);
+		child.on("close", (code) => resolve({ code, stdout }));
+	});
 }
 
 describe("the shipfr binary", () => {
@@ -79,6 +102,33 @@ describe("the shipfr binary", () => {
 		expect(fail.stderr).toContain("(validation.failed)");
 		expect(shipfr(["nope"], m.home, m.home, m.data).code).toBe(2);
 	});
+
+	it("lets one of two processes racing with the same revision win, and fails the other as stale", async () => {
+		for (let round = 0; round < 10; round += 1) {
+			const m = machine();
+			const atlas = m.project("atlas");
+			shipfr(["project", "add"], atlas, m.home, m.data);
+			const file = join(atlas, ".shipfr", "issues", "ATL-43-show-trip-dates-in-the-header.md");
+			const rev = `sha256:${createHash("sha256").update(readFileSync(file)).digest("hex")}`;
+			const edit = (status: string) =>
+				shipfrAsync(
+					["issue", "edit", "ATL-43", "--status", status, "--expected-revision", rev, "--json"],
+					atlas,
+					m.home,
+					m.data,
+				);
+			const [a, b] = await Promise.all([edit("review"), edit("done")]);
+			expect([a.code, b.code].sort()).toStrictEqual([0, 4]);
+			const loser = a.code === 4 ? a : b;
+			expect(JSON.parse(loser.stdout)).toMatchObject({
+				ok: false,
+				error: { code: "conflict.stale_revision" },
+			});
+			expect(readFileSync(file, "utf8")).toContain(
+				`\nstatus: ${a.code === 0 ? "review" : "done"}\n`,
+			);
+		}
+	}, 30000);
 
 	it("prints its version", () => {
 		const m = machine();

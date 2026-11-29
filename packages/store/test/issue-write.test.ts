@@ -1,0 +1,370 @@
+import {
+	chmodSync,
+	existsSync,
+	linkSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	statSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
+import { open, rename, unlink } from "node:fs/promises";
+import { hostname } from "node:os";
+import { join } from "node:path";
+import { PortFailure } from "@shipfr/core";
+import { revisionOf } from "@shipfr/markdown";
+import { describe, expect, it } from "vitest";
+import {
+	createFileContentStore,
+	createFileProjectLocks,
+	type FileOps,
+	type WriteHandle,
+} from "../src/index.ts";
+import { snapshot, tempFolder } from "./temp.ts";
+
+const ISSUE = [
+	"﻿---",
+	"schema_version: 1",
+	'uid: "019b3fa1-2ce8-7000-8000-000000000042"',
+	'id: "ATL-42"',
+	'project_uid: "019b3fa1-2ce8-7000-8000-000000000001"',
+	'title: "Add email sign-in"',
+	"status: todo # set by hand",
+	'created_at: "2026-11-29T10:05:00Z"',
+	"---",
+	"",
+	"Body.",
+	"",
+].join("\r\n");
+const NAME = "ATL-42-add-email-sign-in.md";
+const PROJECT_UID = "019b3fa1-2ce8-7000-8000-000000000001";
+const isRoot = process.getuid?.() === 0;
+
+function project(text = ISSUE): { root: string; file: string; original: Buffer } {
+	const root = tempFolder();
+	mkdirSync(join(root, ".shipfr", "issues"), { recursive: true });
+	const file = join(root, ".shipfr", "issues", NAME);
+	writeFileSync(file, text);
+	return { root, file, original: readFileSync(file) };
+}
+
+const edit = (original: Uint8Array, status: "done" | "review" = "done") => ({
+	status,
+	expectedRevision: revisionOf(original),
+});
+
+/** The names in `.shipfr/issues/`, to show no temporary file is left. */
+function entries(root: string): string[] {
+	return readdirSync(join(root, ".shipfr", "issues")).sort();
+}
+
+async function ioFailureOf(run: Promise<unknown>): Promise<PortFailure> {
+	try {
+		await run;
+	} catch (error) {
+		if (error instanceof PortFailure) return error;
+		throw error;
+	}
+	throw new Error("expected a PortFailure");
+}
+
+describe("setting an issue's status on disk", () => {
+	it("replaces only the status value, keeping the BOM, CRLF and comment", async () => {
+		const { root, file, original } = project();
+		const result = await createFileContentStore().setIssueStatus(root, NAME, edit(original));
+		const expected = Buffer.from(ISSUE.replace("status: todo #", "status: done #"));
+		expect(readFileSync(file).equals(expected)).toBe(true);
+		expect(result).toStrictEqual({ kind: "written", revision: revisionOf(expected) });
+		expect(entries(root)).toStrictEqual([NAME]);
+	});
+
+	it.each([0o600, 0o640, 0o644, 0o755])("keeps the file's mode %s", async (mode) => {
+		const { root, file, original } = project();
+		chmodSync(file, mode);
+		await createFileContentStore().setIssueStatus(root, NAME, edit(original));
+		expect(statSync(file).mode & 0o7777).toBe(mode);
+	});
+
+	it("writes nothing when the bytes already hold the status", async () => {
+		const { root, file, original } = project();
+		const before = snapshot(root);
+		const result = await createFileContentStore().setIssueStatus(root, NAME, {
+			status: "todo",
+			expectedRevision: revisionOf(original),
+		});
+		expect(result).toStrictEqual({ kind: "unchanged" });
+		expect(snapshot(root)).toStrictEqual(before);
+		expect(readFileSync(file).equals(original)).toBe(true);
+	});
+
+	it("is stale, writing nothing, when the bytes no longer have the expected revision", async () => {
+		const { root, original } = project();
+		const before = snapshot(root);
+		const result = await createFileContentStore().setIssueStatus(root, NAME, {
+			status: "done",
+			expectedRevision: revisionOf(Buffer.from("something else")),
+		});
+		expect(result).toStrictEqual({ kind: "stale", currentRevision: revisionOf(original) });
+		expect(snapshot(root)).toStrictEqual(before);
+	});
+
+	it("is stale, leaving the other program's bytes and no temporary file, when the file changes just before the rename", async () => {
+		const { root, file, original } = project();
+		const changed = Buffer.from(ISSUE.replace("Body.", "Edited in an editor."));
+		let renames = 0;
+		// The editor saves after ShipFR read the file and wrote its temporary copy.
+		const opsThatRace: FileOps = {
+			rename: async (from, to) => {
+				renames += 1;
+				await rename(from, to);
+			},
+			unlink,
+			open: async (path, flags, mode) => {
+				const handle = await open(path, flags, mode);
+				if (!path.endsWith(".tmp")) return handle;
+				return {
+					...bind(handle),
+					close: async () => {
+						await handle.close();
+						writeFileSync(file, changed);
+					},
+				};
+			},
+		};
+		const result = await createFileContentStore({ fileOps: opsThatRace }).setIssueStatus(
+			root,
+			NAME,
+			edit(original),
+		);
+		expect(result).toStrictEqual({ kind: "stale", currentRevision: revisionOf(changed) });
+		expect(renames).toBe(0);
+		expect(readFileSync(file).equals(changed)).toBe(true);
+		expect(entries(root)).toStrictEqual([NAME]);
+	});
+
+	it("returns missing for a file that is gone", async () => {
+		const { root, original } = project();
+		expect(
+			await createFileContentStore().setIssueStatus(root, "ATL-1-gone.md", edit(original)),
+		).toStrictEqual({
+			kind: "missing",
+		});
+	});
+
+	it("refuses a status the splice can't change, writing nothing", async () => {
+		const text = ISSUE.replace("status: todo # set by hand", "status: !!str todo");
+		const { root, original } = project(text);
+		const before = snapshot(root);
+		const result = await createFileContentStore().setIssueStatus(root, NAME, edit(original));
+		expect(result).toMatchObject({
+			kind: "refused",
+			diagnostics: [{ code: "refused.status_tag", severity: "error", line: 7 }],
+		});
+		expect(snapshot(root)).toStrictEqual(before);
+	});
+
+	describe("refuses, untouched, a file a rename would damage or a person protected", () => {
+		it("a symbolic link", async () => {
+			const { root, original } = project();
+			const elsewhere = join(root, "elsewhere.md");
+			writeFileSync(elsewhere, ISSUE);
+			symlinkSync(elsewhere, join(root, ".shipfr", "issues", "ATL-7-link.md"));
+			const before = snapshot(root);
+			const failure = await ioFailureOf(
+				createFileContentStore().setIssueStatus(root, "ATL-7-link.md", edit(original)),
+			);
+			expect(failure.error).toMatchObject({ code: "io.failure" });
+			expect(failure.error.message).toContain("is a symbolic link");
+			expect(snapshot(root)).toStrictEqual(before);
+		});
+
+		it("a file with another hard link", async () => {
+			const { root, file, original } = project();
+			linkSync(file, join(root, "other-name.md"));
+			const before = snapshot(root);
+			const failure = await ioFailureOf(
+				createFileContentStore().setIssueStatus(root, NAME, edit(original)),
+			);
+			expect(failure.error.message).toContain("has 2 hard links");
+			expect(snapshot(root)).toStrictEqual(before);
+		});
+
+		it.skipIf(isRoot)("a file this user can't write", async () => {
+			const { root, file, original } = project();
+			chmodSync(file, 0o444);
+			const before = snapshot(root);
+			const failure = await ioFailureOf(
+				createFileContentStore().setIssueStatus(root, NAME, edit(original)),
+			);
+			expect(failure.error.message).toContain("is read-only for this user");
+			expect(snapshot(root)).toStrictEqual(before);
+		});
+
+		it("a name that is not an issue file name", async () => {
+			const { root, original } = project();
+			const failure = await ioFailureOf(
+				createFileContentStore().setIssueStatus(root, "../project.md", edit(original)),
+			);
+			expect(failure.error.code).toBe("io.failure");
+		});
+	});
+
+	it.skipIf(isRoot)(
+		"reports io.failure for a read-only folder, with the old file and no temporary file",
+		async () => {
+			const { root, file, original } = project();
+			const folder = join(root, ".shipfr", "issues");
+			chmodSync(folder, 0o555);
+			try {
+				const failure = await ioFailureOf(
+					createFileContentStore().setIssueStatus(root, NAME, edit(original)),
+				);
+				expect(failure.error).toMatchObject({ code: "io.failure", details: { path: file } });
+				expect(failure.error.message).toMatch(/^Could not write .*EACCES/);
+				expect(readFileSync(file).equals(original)).toBe(true);
+				expect(entries(root)).toStrictEqual([NAME]);
+			} finally {
+				chmodSync(folder, 0o755);
+			}
+		},
+	);
+
+	it.each([
+		["opening the temporary file", "open"],
+		["writing it (a full disk)", "writeFile"],
+		["setting its mode", "chmod"],
+		["flushing it", "sync"],
+		["closing it", "close"],
+		["renaming it over the file", "rename"],
+	] as const)(
+		"leaves the old file complete and no temporary file when %s fails",
+		async (_what, step) => {
+			const { root, file, original } = project();
+			const result = createFileContentStore({ fileOps: failing(step) }).setIssueStatus(
+				root,
+				NAME,
+				edit(original),
+			);
+			const failure = await ioFailureOf(result);
+			expect(failure.error).toMatchObject({
+				code: "io.failure",
+				details: { path: file, errno: "ENOSPC" },
+			});
+			expect(readFileSync(file).equals(original)).toBe(true);
+			expect(entries(root)).toStrictEqual([NAME]);
+		},
+	);
+
+	it("still reports the write when only the folder flush fails, as on Windows", async () => {
+		const { root, file, original } = project();
+		const ops = failing("folder-sync");
+		const result = await createFileContentStore({ fileOps: ops }).setIssueStatus(
+			root,
+			NAME,
+			edit(original),
+		);
+		expect(result.kind).toBe("written");
+		expect(readFileSync(file).toString()).toContain("status: done #");
+		expect(entries(root)).toStrictEqual([NAME]);
+	});
+});
+
+describe("project locks", () => {
+	const UID = PROJECT_UID;
+
+	it("creates locks/ with mode 0700 on first use and removes the lock file after", async () => {
+		const data = join(tempFolder(), "data");
+		const locks = createFileProjectLocks(data);
+		let during = false;
+		await locks.withProjectLock(UID, async () => {
+			during = existsSync(join(data, "locks", `${UID}.lock`));
+		});
+		expect(during).toBe(true);
+		expect(statSync(join(data, "locks")).mode & 0o777).toBe(0o700);
+		expect(readdirSync(join(data, "locks"))).toStrictEqual([]);
+	});
+
+	it("serialises two writers on one project", async () => {
+		const locks = createFileProjectLocks(join(tempFolder(), "data"));
+		const order: string[] = [];
+		const work = (name: string) => async () => {
+			order.push(`${name} in`);
+			await new Promise((resolve) => setTimeout(resolve, 30));
+			order.push(`${name} out`);
+		};
+		await Promise.all([
+			locks.withProjectLock(UID, work("a")),
+			locks.withProjectLock(UID, work("b")),
+		]);
+		// Either may go first, but never both at once.
+		const first = order[0]?.slice(0, 1) === "a" ? "a" : "b";
+		const second = first === "a" ? "b" : "a";
+		expect(order).toStrictEqual([`${first} in`, `${first} out`, `${second} in`, `${second} out`]);
+	});
+
+	it("fails with store.locked while another live process holds the lock", async () => {
+		const data = join(tempFolder(), "data");
+		mkdirSync(join(data, "locks"), { recursive: true });
+		writeFileSync(
+			join(data, "locks", `${UID}.lock`),
+			JSON.stringify({
+				pid: process.ppid,
+				host: hostname(),
+				created_at: "2026-11-29T12:00:00Z",
+				token: "x",
+			}),
+		);
+		const locks = createFileProjectLocks(data, { timeoutMs: 50, retryMs: 10 });
+		const failure = await ioFailureOf(locks.withProjectLock(UID, async () => "never"));
+		expect(failure.error.code).toBe("store.locked");
+	});
+
+	it("refuses a lock name that is not a UID", async () => {
+		const locks = createFileProjectLocks(join(tempFolder(), "data"));
+		await expect(locks.withProjectLock("../escape", async () => 1)).rejects.toThrow(
+			"not a project UID",
+		);
+	});
+});
+
+type Step = "open" | "writeFile" | "chmod" | "sync" | "close" | "rename" | "folder-sync";
+
+/** The real calls, except that `step` fails with ENOSPC (only for the temporary file, or the folder for `folder-sync`). */
+function failing(step: Step): FileOps {
+	const enospc = (): Error =>
+		Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+	return {
+		async open(path, flags, mode) {
+			const isTemp = path.endsWith(".tmp");
+			if (step === "open" && isTemp) throw enospc();
+			const handle = await open(path, flags, mode);
+			const bound = bind(handle);
+			if (step === "folder-sync" && !isTemp) {
+				return { ...bound, sync: async () => Promise.reject(enospc()) };
+			}
+			if (!isTemp || step === "open" || step === "rename" || step === "folder-sync") return bound;
+			return {
+				...bound,
+				[step]: async () => {
+					if (step === "close") await handle.close();
+					throw enospc();
+				},
+			};
+		},
+		async rename(from, to) {
+			if (step === "rename") throw enospc();
+			await rename(from, to);
+		},
+		unlink,
+	};
+}
+
+function bind(handle: WriteHandle): WriteHandle {
+	return {
+		writeFile: (data) => handle.writeFile(data),
+		chmod: (mode) => handle.chmod(mode),
+		sync: () => handle.sync(),
+		close: () => handle.close(),
+	};
+}

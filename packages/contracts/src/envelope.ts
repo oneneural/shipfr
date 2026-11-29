@@ -11,6 +11,7 @@ export type CommandName =
 	| "project.show"
 	| "issue.list"
 	| "issue.show"
+	| "issue.edit"
 	| "workspace"
 	| "shipfr";
 

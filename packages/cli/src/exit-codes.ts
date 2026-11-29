@@ -8,6 +8,7 @@ export const EXIT_CODE: Readonly<Record<ErrorCategory, number>> = {
 	ambiguous_project: 4,
 	ambiguous_issue: 4,
 	recovery_required: 4,
+	conflict: 4,
 	validation_failed: 5,
 	schema_unsupported: 5,
 	store_unavailable: 6,

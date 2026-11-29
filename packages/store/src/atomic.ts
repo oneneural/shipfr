@@ -1,9 +1,10 @@
 import { randomBytes } from "node:crypto";
-import { link, open, rename, unlink } from "node:fs/promises";
+import { link } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { type FileOps, nodeFileOps, type WriteHandle } from "./file-ops.ts";
 import { errorCode } from "./io-failure.ts";
 
-/** A temporary file beside `path`, so a rename or link stays on one filesystem. */
+/** A temporary file beside `path`, so a rename or link stays on one filesystem. Names starting with `.` are never read as issues. */
 function tempPath(path: string): string {
 	return join(
 		dirname(path),
@@ -11,41 +12,82 @@ function tempPath(path: string): string {
 	);
 }
 
-async function writeTemp(path: string, bytes: Uint8Array): Promise<string> {
+/** Writes `bytes` to a new temporary file beside `path` and flushes it. On any failure the temporary file is removed. */
+async function writeTemp(
+	path: string,
+	bytes: Uint8Array,
+	ops: FileOps,
+	mode: number | undefined,
+): Promise<string> {
 	const temp = tempPath(path);
-	const handle = await open(temp, "wx", 0o644);
+	const handle = await ops.open(temp, "wx", 0o644);
 	try {
 		await handle.writeFile(bytes);
+		// Set explicitly, so the umask can't change a mode being kept.
+		if (mode !== undefined) await handle.chmod(mode);
 		await handle.sync();
-	} finally {
+	} catch (error) {
+		await closeQuietly(handle);
+		await ops.unlink(temp).catch(() => undefined);
+		throw error;
+	}
+	try {
 		await handle.close();
+	} catch (error) {
+		await ops.unlink(temp).catch(() => undefined);
+		throw error;
 	}
 	return temp;
 }
 
+async function closeQuietly(handle: WriteHandle): Promise<void> {
+	await handle.close().catch(() => undefined);
+}
+
 /** Flushes a folder's entries, so a rename or link survives a crash. Some platforms can't; that is not an error. */
-async function syncFolder(folder: string): Promise<void> {
-	let handle: Awaited<ReturnType<typeof open>> | undefined;
+async function syncFolder(folder: string, ops: FileOps): Promise<void> {
+	let handle: WriteHandle | undefined;
 	try {
-		handle = await open(folder, "r");
+		handle = await ops.open(folder, "r");
 		await handle.sync();
 	} catch {
-		// Windows can't open a folder for syncing.
+		// Windows can't open a folder for syncing. By now the rename is done, so the new file is in place.
 	} finally {
-		await handle?.close();
+		if (handle !== undefined) await closeQuietly(handle);
 	}
 }
 
-/** Replaces `path` with `bytes` so a crash leaves either the old file or the new one: temp, fsync, rename. */
-export async function replaceFile(path: string, bytes: Uint8Array): Promise<void> {
-	const temp = await writeTemp(path, bytes);
+export interface ReplaceOptions {
+	/** The mode the new file gets (`0o644` less the umask when omitted). */
+	readonly mode?: number;
+	/** Runs after the new bytes are flushed and before the rename; returning false cancels the replace. */
+	readonly beforeRename?: () => Promise<boolean>;
+	readonly ops?: FileOps;
+}
+
+/**
+ * Replaces `path` with `bytes` so a crash leaves either the old file or the new one: temp, fsync, rename, folder
+ * fsync. Returns false, with nothing replaced, when `beforeRename` cancels. On any failure the old file is left as
+ * it was and the temporary file is removed.
+ */
+export async function replaceFile(
+	path: string,
+	bytes: Uint8Array,
+	{ mode, beforeRename, ops = nodeFileOps }: ReplaceOptions = {},
+): Promise<boolean> {
+	const temp = await writeTemp(path, bytes, ops, mode);
 	try {
-		await rename(temp, path);
+		if (beforeRename !== undefined && !(await beforeRename())) {
+			await ops.unlink(temp).catch(() => undefined);
+			return false;
+		}
+		await ops.rename(temp, path);
 	} catch (error) {
-		await unlink(temp).catch(() => undefined);
+		await ops.unlink(temp).catch(() => undefined);
 		throw error;
 	}
-	await syncFolder(dirname(path));
+	await syncFolder(dirname(path), ops);
+	return true;
 }
 
 /**
@@ -53,15 +95,15 @@ export async function replaceFile(path: string, bytes: Uint8Array): Promise<void
  * if a file appeared in the meantime. Returns false when `path` already exists.
  */
 export async function createFile(path: string, bytes: Uint8Array): Promise<boolean> {
-	const temp = await writeTemp(path, bytes);
+	const temp = await writeTemp(path, bytes, nodeFileOps, undefined);
 	try {
 		await link(temp, path);
 	} catch (error) {
 		if (errorCode(error) === "EEXIST") return false;
 		throw error;
 	} finally {
-		await unlink(temp).catch(() => undefined);
+		await nodeFileOps.unlink(temp).catch(() => undefined);
 	}
-	await syncFolder(dirname(path));
+	await syncFolder(dirname(path), nodeFileOps);
 	return true;
 }

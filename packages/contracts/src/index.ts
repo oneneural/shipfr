@@ -1,5 +1,6 @@
 export type {
 	AddProjectInput,
+	EditIssueInput,
 	ListIssuesInput,
 	Outcome,
 	Scope,
@@ -37,6 +38,7 @@ export {
 	type EstimateUnit,
 	ISSUE_STATUSES,
 	type IssueDetail,
+	type IssueEdit,
 	type IssueList,
 	type IssueShow,
 	type IssueState,

@@ -43,9 +43,12 @@ Start here:
   shipfr issue list                     the project's issues, by number
   shipfr issue list --status in_progress,review
   shipfr issue show ATL-42              one issue: fields, body and problems
+  shipfr issue edit ATL-42 --status in_progress
 
 In scripts, every command takes --json and prints one envelope on stdout:
   shipfr project show --project ATL --json | jq -r .data.path
+  rev=$(shipfr issue show ATL-42 --json | jq -r .data.issue.revision)
+  shipfr issue edit ATL-42 --status done --expected-revision "$rev"
 
 Exit codes: 0 ok, 1 internal, 2 usage, 3 not found, 4 ambiguous or conflict,
 5 validation or newer schema, 6 store or I/O.`;
@@ -194,7 +197,7 @@ export async function runCli(io: CliIo): Promise<number> {
 			report("project.show", outcome, (value) => human.projectDetail(value, ctx));
 		});
 
-	const issue = program.command("issue").description("list and read a project's issues");
+	const issue = program.command("issue").description("list, read and edit a project's issues");
 
 	issue
 		.command("list")
@@ -228,6 +231,37 @@ export async function runCli(io: CliIo): Promise<number> {
 			const { project: chosen } = command.optsWithGlobals<{ project?: string }>();
 			const outcome = await io.api.showIssue({ scope: scopeOf(io.cwd, chosen), ref });
 			report("issue.show", outcome, (value) => human.issueShow(value, ctx));
+		});
+
+	issue
+		.command("edit <ref>")
+		.description(
+			"change an issue by readable ID or UID; only the changed value's bytes are written",
+		)
+		.option("--status <status>", "the new status: todo, in_progress, review, done (or a label)")
+		.option(
+			"--expected-revision <revision>",
+			"edit only if the file still has this revision (as issue show prints it)",
+		)
+		.action(async (ref: string, _options: unknown, command: Command) => {
+			ran = "issue.edit";
+			const options = command.optsWithGlobals<{
+				project?: string;
+				status?: string;
+				expectedRevision?: string;
+			}>();
+			if (options.status === undefined) {
+				return usage("issue edit needs a change: --status STATUS, such as --status in_progress.");
+			}
+			const outcome = await io.api.editIssue({
+				scope: scopeOf(io.cwd, options.project),
+				ref,
+				status: options.status,
+				...(options.expectedRevision === undefined
+					? {}
+					: { expected_revision: options.expectedRevision }),
+			});
+			report("issue.edit", outcome, (value) => human.issueEdit(value, ctx));
 		});
 
 	program
@@ -264,7 +298,7 @@ function wantsJson(argv: readonly string[]): boolean {
 
 /** The command a failed parse was for, as far as the arguments name one. */
 function commandOf(argv: readonly string[]): CommandName {
-	const takesValue = new Set(["--project", "--key", "--name", "--status"]);
+	const takesValue = new Set(["--project", "--key", "--name", "--status", "--expected-revision"]);
 	const words = argv.filter((arg, i) => !arg.startsWith("-") && !takesValue.has(argv[i - 1] ?? ""));
 	if (words[0] === "workspace") return "workspace";
 	if (words[0] === "project") {
@@ -275,6 +309,7 @@ function commandOf(argv: readonly string[]): CommandName {
 	if (words[0] === "issue") {
 		if (words[1] === "list") return "issue.list";
 		if (words[1] === "show") return "issue.show";
+		if (words[1] === "edit") return "issue.edit";
 	}
 	return "shipfr";
 }

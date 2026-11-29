@@ -1,17 +1,33 @@
 import { constants } from "node:fs";
-import { lstat, mkdir, open, readdir, realpath, rmdir, stat } from "node:fs/promises";
+import { access, lstat, mkdir, open, readdir, realpath, rmdir, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import type { ContentStore, DescriptorField, IssueFolderRead, SourceRead } from "@shipfr/core";
-import { formatNewFile, parseSource } from "@shipfr/markdown";
-import { createFile } from "./atomic.ts";
+import {
+	type ContentStore,
+	type DescriptorField,
+	type IssueFolderRead,
+	type IssueWrite,
+	PortFailure,
+	type SourceRead,
+	type StatusEdit,
+} from "@shipfr/core";
+import { formatNewFile, parseSource, revisionOf, setStatus } from "@shipfr/markdown";
+import { createFile, replaceFile } from "./atomic.ts";
+import { type FileOps, nodeFileOps } from "./file-ops.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
 
 /** A file larger than this is not read: it is not a hand-written project file. */
 const MAX_FILE_BYTES = 1024 * 1024;
 const NOT_THERE = new Set(["ENOENT", "ENOTDIR"]);
 
+export interface ContentStoreOptions {
+	/** The calls an issue write makes; tests pass failing ones. */
+	readonly fileOps?: FileOps;
+}
+
 /** Project files on disk. Reading never writes, creates or touches anything (SHIP-45). */
-export function createFileContentStore(): ContentStore {
+export function createFileContentStore({
+	fileOps = nodeFileOps,
+}: ContentStoreOptions = {}): ContentStore {
 	return {
 		async resolveDirectory(base, path) {
 			const absolute = resolve(base, path);
@@ -74,6 +90,47 @@ export function createFileContentStore(): ContentStore {
 			return readSource(path, constants.O_RDONLY | NO_FOLLOW | NON_BLOCK);
 		},
 
+		async setIssueStatus(root, name, edit: StatusEdit): Promise<IssueWrite> {
+			if (basename(name) !== name || name.startsWith(".")) {
+				throw refusal(join(issuesPath(root), name), "is not an issue file name");
+			}
+			const path = join(issuesPath(root), name);
+			const current = await readForWrite(path);
+			if (current === null) return { kind: "missing" };
+
+			const result = setStatus(current.bytes, edit);
+			if (!result.ok) {
+				const { error } = result;
+				if (error.code === "conflict.stale_revision") {
+					return { kind: "stale", currentRevision: error.currentRevision };
+				}
+				// Core checked the value; reaching this is a bug, reported as `internal`.
+				if (error.code === "invalid_input") throw new Error(error.message);
+				return { kind: "refused", diagnostics: error.diagnostics };
+			}
+			if (result.change === "unchanged") return { kind: "unchanged" };
+
+			let latest = edit.expectedRevision;
+			let replaced: boolean;
+			try {
+				replaced = await replaceFile(path, result.bytes, {
+					mode: current.mode,
+					ops: fileOps,
+					// The lock keeps ShipFR writers out, but not an editor: look once more just before the rename.
+					beforeRename: async () => {
+						latest = await revisionNow(path);
+						return latest === edit.expectedRevision;
+					},
+				});
+			} catch (error) {
+				if (error instanceof PortFailure) throw error;
+				throw ioFailure("write", path, error);
+			}
+			return replaced
+				? { kind: "written", revision: result.revision }
+				: { kind: "stale", currentRevision: latest };
+		},
+
 		async createDescriptor(root, fields: readonly DescriptorField[]) {
 			const folder = join(root, ".shipfr");
 			const bytes = formatNewFile(fields);
@@ -125,6 +182,81 @@ async function readSource(path: string, flags: number): Promise<SourceRead> {
 	} finally {
 		await handle.close();
 	}
+}
+
+/**
+ * The bytes and mode of an issue file about to be replaced, or null when it is gone. Refuses, untouched, what a
+ * rename would damage or a person protected: a symbolic link, a file with other hard links, a file this user can't
+ * write, and anything that is not a regular file.
+ */
+async function readForWrite(path: string): Promise<{ bytes: Uint8Array; mode: number } | null> {
+	let info: Awaited<ReturnType<typeof lstat>>;
+	try {
+		info = await lstat(path);
+	} catch (error) {
+		if (NOT_THERE.has(errorCode(error) ?? "")) return null;
+		throw ioFailure("read", path, error);
+	}
+	if (info.isSymbolicLink()) {
+		throw refusal(path, "is a symbolic link; ShipFR doesn't write through links");
+	}
+	if (!info.isFile()) throw refusal(path, "is not a regular file");
+	if (info.nlink > 1) {
+		throw refusal(
+			path,
+			`has ${info.nlink} hard links; replacing it would split them, so ShipFR leaves it as it is`,
+		);
+	}
+	try {
+		await access(path, constants.W_OK);
+	} catch {
+		throw refusal(path, "is read-only for this user; ShipFR leaves it as it is");
+	}
+	let handle: Awaited<ReturnType<typeof open>>;
+	try {
+		handle = await open(path, constants.O_RDONLY | NO_FOLLOW | NON_BLOCK);
+	} catch (error) {
+		if (NOT_THERE.has(errorCode(error) ?? "")) return null;
+		throw ioFailure("read", path, error);
+	}
+	try {
+		const opened = await handle.stat();
+		if (!opened.isFile()) throw refusal(path, "is not a regular file");
+		if (opened.size > MAX_FILE_BYTES) throw refusal(path, `is larger than ${MAX_FILE_BYTES} bytes`);
+		return { bytes: new Uint8Array(await handle.readFile()), mode: opened.mode & 0o7777 };
+	} catch (error) {
+		if (error instanceof PortFailure) throw error;
+		throw ioFailure("read", path, error);
+	} finally {
+		await handle.close();
+	}
+}
+
+/** The revision of the bytes at `path` now, or an empty string when there is no regular file there. */
+async function revisionNow(path: string): Promise<string> {
+	let handle: Awaited<ReturnType<typeof open>>;
+	try {
+		handle = await open(path, constants.O_RDONLY | NO_FOLLOW | NON_BLOCK);
+	} catch (error) {
+		if (NOT_THERE.has(errorCode(error) ?? "") || errorCode(error) === "ELOOP") return "";
+		throw error;
+	}
+	try {
+		return (await handle.stat()).isFile()
+			? revisionOf(new Uint8Array(await handle.readFile()))
+			: "";
+	} finally {
+		await handle.close();
+	}
+}
+
+/** A file ShipFR won't write, reported as `io.failure` with the reason, and left untouched. */
+function refusal(path: string, why: string): PortFailure {
+	return new PortFailure({
+		code: "io.failure",
+		message: `${path} ${why}.`,
+		details: { path },
+	});
 }
 
 function descriptorPath(root: string): string {

@@ -95,3 +95,16 @@ export interface IssueShow {
 	/** One per `blocked_by` entry, in file order. */
 	readonly blockers: readonly Blocker[];
 }
+
+/** The result of `issue edit`: the issue after the edit, and what changed. */
+export interface IssueEdit {
+	readonly project: ProjectRef;
+	/** The issue as it is now. */
+	readonly issue: IssueSummary;
+	/** `unchanged` when the issue already had the value: nothing was written. */
+	readonly change: "replaced" | "unchanged";
+	readonly previous_status: IssueStatus;
+	readonly previous_revision: string;
+	/** The revision of the file's bytes now (the same as `previous_revision` when unchanged). */
+	readonly revision: string;
+}

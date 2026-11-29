@@ -4,37 +4,15 @@ import { createShipfr } from "../src/index.ts";
 import {
 	ATLAS_UID,
 	descriptorText,
+	issueText,
 	MemoryContent,
 	MemoryRegistry,
 	memoryPorts,
+	uid,
 } from "./memory-ports.ts";
 
 const ROOT = "/dev/atlas";
 const scope = { cwd: ROOT };
-const uid = (n: number): string => `019b3fa1-2ce8-7000-8000-${String(n).padStart(12, "0")}`;
-
-/** An issue file: the seven required keys from `n`, with `changes` applied (null removes a key) and `extra` lines. */
-function issueText(
-	n: number,
-	changes: Record<string, string | null> = {},
-	extra: readonly string[] = [],
-): string {
-	const keys: Record<string, string | null> = {
-		schema_version: "1",
-		uid: `"${uid(n)}"`,
-		id: `"ATL-${n}"`,
-		project_uid: `"${ATLAS_UID}"`,
-		title: `"Issue ${n}"`,
-		status: "todo",
-		created_at: '"2026-11-29T10:00:00Z"',
-		...changes,
-	};
-	const lines = Object.entries(keys)
-		.filter((entry): entry is [string, string] => entry[1] !== null)
-		.map(([key, value]) => `${key}: ${value}`);
-	return ["---", ...lines, ...extra, "---", "", `Body of ${n}.`, ""].join("\n");
-}
-
 function atlas(files: Record<string, string | Uint8Array | { unreadable: string }> = {}) {
 	const content = new MemoryContent().descriptor(ROOT, descriptorText(ATLAS_UID, "ATL", "Atlas"));
 	for (const [name, text] of Object.entries(files)) content.issue(ROOT, name, text);

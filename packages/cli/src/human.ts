@@ -2,6 +2,7 @@ import {
 	type AddProjectResult,
 	type Diagnostic,
 	type IssueDetail,
+	type IssueEdit,
 	type IssueList,
 	type IssueShow,
 	type IssueStatus,
@@ -276,6 +277,33 @@ export function issueShow({ project, issue, blockers }: IssueShow, ctx: HumanCon
 	const body = issue.body?.trim() ?? "";
 	if (body !== "") lines.push("", indent(body));
 	return `${lines.join("\n")}\n`;
+}
+
+export function issueEdit(result: IssueEdit, ctx: HumanContext): string {
+	const { style } = ctx;
+	const { issue } = result;
+	const name = shown(issue.id, issue.uid ?? fileName(issue.file));
+	const header = style.bold(projectLine(result.project, ctx));
+	if (result.change === "unchanged") {
+		return `${header}
+
+${name} is already ${statusLabel(issue.status)}; nothing written.
+${labelled([["Revision", shortRevision(result.revision)]], style).join("\n")}
+`;
+	}
+	const fields: [string, string][] = [
+		["Status", `${STATUS_LABEL[result.previous_status]} -> ${style.ok(statusLabel(issue.status))}`],
+		[
+			"Revision",
+			`${shortRevision(result.revision)} ${style.dim(`(was ${shortRevision(result.previous_revision)})`)}`,
+		],
+		["File", issue.file],
+	];
+	return `${header}
+
+${style.bold(`${name}  ${shown(issue.title, "(no title)")}`)}
+${labelled(fields, style).join("\n")}
+`;
 }
 
 /** One line per diagnostic: severity, line, message and code, indented under its file or project. */

@@ -1,15 +1,18 @@
 import { posix } from "node:path";
-import { formatNewFile, parseSource } from "@shipfr/markdown";
+import { formatNewFile, parseSource, setStatus } from "@shipfr/markdown";
 import type {
 	ContentStore,
 	DescriptorField,
 	IssueFolderRead,
+	IssueWrite,
 	Ports,
+	ProjectLocks,
 	Registry,
 	RegistryDecision,
 	RegistryEntry,
 	RegistrySnapshot,
 	SourceRead,
+	StatusEdit,
 } from "../src/index.ts";
 
 const encoder = new TextEncoder();
@@ -23,6 +26,11 @@ export class MemoryContent implements ContentStore {
 	/** Roots whose `.shipfr/issues/` can't be listed, with the reason. */
 	readonly unlistable = new Map<string, string>();
 	writes = 0;
+	/** Every status write, with whether the project lock was held. */
+	readonly statusWrites: { root: string; name: string; status: string; locked: boolean }[] = [];
+	/** Runs just before a status write reads the file, as if another program changed it in between. */
+	beforeStatusWrite: ((root: string, name: string) => void) | undefined;
+	locks: MemoryLocks | undefined;
 
 	folder(path: string): this {
 		for (let dir = path; dir !== "/"; dir = posix.dirname(dir)) this.folders.add(dir);
@@ -76,6 +84,38 @@ export class MemoryContent implements ContentStore {
 			: { kind: "read", source: parseSource(entry) };
 	}
 
+	/** The bytes of an issue file, as written now. */
+	issueBytes(root: string, name: string): Uint8Array {
+		const entry = this.issues.get(root)?.get(name);
+		if (!(entry instanceof Uint8Array)) throw new Error(`no issue file ${name}`);
+		return entry;
+	}
+
+	async setIssueStatus(root: string, name: string, edit: StatusEdit): Promise<IssueWrite> {
+		this.beforeStatusWrite?.(root, name);
+		const entry = this.issues.get(root)?.get(name);
+		if (entry === undefined) return { kind: "missing" };
+		if (typeof entry === "string") throw new Error(`unreadable entry ${name} reached the writer`);
+		const result = setStatus(entry, edit);
+		if (!result.ok) {
+			const { error } = result;
+			if (error.code === "conflict.stale_revision") {
+				return { kind: "stale", currentRevision: error.currentRevision };
+			}
+			if (error.code === "invalid_input") throw new Error(error.message);
+			return { kind: "refused", diagnostics: error.diagnostics };
+		}
+		if (result.change === "unchanged") return { kind: "unchanged" };
+		this.statusWrites.push({
+			root,
+			name,
+			status: edit.status,
+			locked: (this.locks?.held.size ?? 0) > 0,
+		});
+		this.issues.get(root)?.set(name, result.bytes);
+		return { kind: "written", revision: result.revision };
+	}
+
 	async readDescriptor(root: string): Promise<SourceRead> {
 		const bytes = this.descriptors.get(root);
 		return bytes === undefined ? { kind: "missing" } : { kind: "read", source: parseSource(bytes) };
@@ -119,19 +159,40 @@ export class MemoryRegistry implements Registry {
 	}
 }
 
+/** Project locks in memory: records which projects are held and every lock taken. */
+export class MemoryLocks implements ProjectLocks {
+	readonly held = new Set<string>();
+	readonly taken: string[] = [];
+
+	async withProjectLock<T>(projectUid: string, work: () => Promise<T>): Promise<T> {
+		if (this.held.has(projectUid)) throw new Error(`lock ${projectUid} taken twice`);
+		this.held.add(projectUid);
+		this.taken.push(projectUid);
+		try {
+			return await work();
+		} finally {
+			this.held.delete(projectUid);
+		}
+	}
+}
+
 const NOW = new Date("2026-11-29T12:34:56.789Z");
 export const NEW_UID = "019b3fa1-2ce8-7000-8000-0000000000aa";
 
 export function memoryPorts(
 	content = new MemoryContent(),
 	registry = new MemoryRegistry(),
+	locks = new MemoryLocks(),
 ): Ports & {
 	content: MemoryContent;
 	registry: MemoryRegistry;
+	locks: MemoryLocks;
 } {
+	content.locks = locks;
 	return {
 		content,
 		registry,
+		locks,
 		clock: { now: () => NOW },
 		ids: { uuid: () => NEW_UID },
 	};
@@ -160,3 +221,27 @@ export function descriptorText(
 
 export const ATLAS_UID = "019b3fa1-2ce8-7000-8000-000000000001";
 export const RESEARCH_UID = "019b3fa1-2ce8-7000-8000-000000000002";
+
+export const uid = (n: number): string => `019b3fa1-2ce8-7000-8000-${String(n).padStart(12, "0")}`;
+
+/** An issue file: the seven required keys from `n`, with `changes` applied (null removes a key) and `extra` lines. */
+export function issueText(
+	n: number,
+	changes: Record<string, string | null> = {},
+	extra: readonly string[] = [],
+): string {
+	const keys: Record<string, string | null> = {
+		schema_version: "1",
+		uid: `"${uid(n)}"`,
+		id: `"ATL-${n}"`,
+		project_uid: `"${ATLAS_UID}"`,
+		title: `"Issue ${n}"`,
+		status: "todo",
+		created_at: '"2026-11-29T10:00:00Z"',
+		...changes,
+	};
+	const lines = Object.entries(keys)
+		.filter((entry): entry is [string, string] => entry[1] !== null)
+		.map(([key, value]) => `${key}: ${value}`);
+	return ["---", ...lines, ...extra, "---", "", `Body of ${n}.`, ""].join("\n");
+}

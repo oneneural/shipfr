@@ -1,4 +1,4 @@
-import type { ParsedSource, ShipfrError } from "@shipfr/contracts";
+import type { Diagnostic, IssueStatus, ParsedSource, ShipfrError } from "@shipfr/contracts";
 
 /**
  * The interfaces core needs from the outside world. Adapters implement them (the store for files, the app for the
@@ -39,9 +39,30 @@ export interface DescriptorField {
 	readonly quote: boolean;
 }
 
+/** A status edit core decided on: the new value, and the exact revision the file must still have. */
+export interface StatusEdit {
+	readonly status: IssueStatus;
+	readonly expectedRevision: string;
+}
+
+/** What happened to an issue file the writer was asked to edit. Nothing is written unless it is `written`. */
+export type IssueWrite =
+	| { readonly kind: "written"; readonly revision: string }
+	| { readonly kind: "unchanged" }
+	| { readonly kind: "stale"; readonly currentRevision: string }
+	| { readonly kind: "refused"; readonly diagnostics: readonly Diagnostic[] }
+	| { readonly kind: "missing" };
+
 export interface ContentWriter {
 	/** Writes `.shipfr/project.md` atomically, never over an existing file: `exists` if one is already there. */
 	createDescriptor(root: string, fields: readonly DescriptorField[]): Promise<"created" | "exists">;
+	/**
+	 * Replaces only the status value of one entry of `.shipfr/issues/`, atomically, and only if its bytes still have
+	 * `expectedRevision`: checked against the bytes it reads, and again just before the file is replaced. A file the
+	 * splice can't edit is `refused`; a failure to write throws `PortFailure` (`io.failure`) and leaves the file as
+	 * it was.
+	 */
+	setIssueStatus(root: string, name: string, edit: StatusEdit): Promise<IssueWrite>;
 }
 
 export type ContentStore = ContentReader & ContentWriter;
@@ -86,6 +107,12 @@ export interface RegistryWriter {
 
 export type Registry = RegistryReader & RegistryWriter;
 
+/** One lock per project, held while a write reads, decides and writes, so ShipFR writers never interleave. */
+export interface ProjectLocks {
+	/** Runs `work` holding the project's lock; a lock another process holds too long is `store.locked`. */
+	withProjectLock<T>(projectUid: string, work: () => Promise<T>): Promise<T>;
+}
+
 export interface Clock {
 	now(): Date;
 }
@@ -98,6 +125,7 @@ export interface IdGenerator {
 export interface Ports {
 	readonly content: ContentStore;
 	readonly registry: Registry;
+	readonly locks: ProjectLocks;
 	readonly clock: Clock;
 	readonly ids: IdGenerator;
 }
