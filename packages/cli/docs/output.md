@@ -39,11 +39,12 @@ Failure:
 }
 ```
 
-- `command` is `project.add`, `project.list`, `project.show`, `issue.list`, `issue.show`, `issue.edit`, `workspace`, or `shipfr` for a usage error before a command is known.
-- `data` is the record from `@shipfr/contracts`: `AddProjectResult`, `ProjectList`, `ProjectDetail`, `IssueList`, `IssueShow`, `IssueEdit` or `WorkspaceInfo`. Field names are snake_case.
+- `command` is `project.add`, `project.relocate`, `project.list`, `project.show`, `issue.list`, `issue.show`, `issue.edit`, `workspace`, or `shipfr` for a usage error before a command is known.
+- `data` is the record from `@shipfr/contracts`: `AddProjectResult`, `RelocateProjectResult`, `ProjectList`, `ProjectDetail`, `IssueList`, `IssueShow`, `IssueEdit` or `WorkspaceInfo`. Field names are snake_case.
 - `issue_count` on a project counts its issue files, valid or not (the rows `issue list` shows without a filter); null when the project or its `.shipfr/issues/` can't be read. Text output shows it as the ISSUES column and the Issues line, `-` for null.
-- `meta.warnings` holds diagnostics with severity `warning` that didn't stop the command, such as `registry.duplicate_key`, or `schema.unsupported` when `project add` registers a newer-schema project read-only.
-- `hint` is null when there is no obvious next step. `details` is always an object; `validation.failed`, `schema.unsupported` (from a write) and `edit.refused` put the `file` and its `diagnostics` there, `conflict.stale_revision` the `file`, `expected_revision` and `current_revision`, `scope.ambiguous` and `identity.ambiguous_id` their `candidates`.
+- `RelocateProjectResult` (`project relocate`): `outcome` (`relocated`, or `already_registered` when the project is already registered at the folder and nothing changed), `previous_path`, `previous_state` (what the old path holds now: `missing`, `other_project`, or `same_folder` when it is a symbolic link to the folder or another spelling of it; null when nothing changed) and `project`, the project at its new path.
+- `meta.warnings` holds diagnostics with severity `warning` that didn't stop the command, such as `registry.duplicate_key`, or `schema.unsupported` when `project add` or `project relocate` takes a newer-schema project read-only.
+- `hint` is null when there is no obvious next step. `details` is always an object; `validation.failed`, `schema.unsupported` (from a write) and `edit.refused` put the `file` and its `diagnostics` there, `conflict.stale_revision` the `file`, `expected_revision` and `current_revision`, `scope.ambiguous` and `identity.ambiguous_id` their `candidates`, `conflict.project_moved` the `uid`, `key`, `registered_path` and `path`, `conflict.project_present` the `uid`, `registered_path`, `path` and, for an unreadable old descriptor, the `reason`.
 
 ## Issue records
 
@@ -108,22 +109,24 @@ The exit code comes from the error's category, so scripts can branch without par
 | 1 | `internal` | `internal` | A bug in ShipFR |
 | 2 | `invalid_argument` | `invalid_input` | A bad argument, option or value (such as an unknown `--status` or `--priority`, a `--due` that is not a real `YYYY-MM-DD` date, an empty title, assignee or label, one with a line break or leading or trailing spaces, a label given twice in `--labels` or both added and removed, an estimate that is not a number above 0 with `points`, `hours` or `days`, a `--body-file` that can't be read, isn't UTF-8, holds a NUL or is over 1 MiB, `--body-file -` with standard input on a terminal, clearing the title, status or body, or an issue ref that is neither an ID nor a UID), an unknown command, or no such folder |
 | 2 | `invalid_argument` | `project.already_initialized` | `--init` where `.shipfr/project.md` already exists |
-| 3 | `not_found` | `scope.no_project` | The current directory is in no registered project |
+| 3 | `not_found` | `scope.no_project` | The current directory is in no registered project, or its nearest project folder (the nearest `.shipfr/project.md`, even inside another registered project's folder) is not registered |
 | 3 | `not_found` | `not_found.project` | `--project` matches no registered project, or an issue command's project is missing on disk |
 | 3 | `not_found` | `not_found.issue` | `issue show` found no issue with that ID or UID |
-| 3 | `not_found` | `project.not_initialized` | `project add` found no `.shipfr/project.md` at or above the folder |
+| 3 | `not_found` | `project.not_initialized` | `project add` or `project relocate` found no `.shipfr/project.md` at or above the folder |
+| 3 | `not_found` | `project.not_registered` | `project relocate`: the folder's project (its UID) is not registered; run `project add` |
 | 4 | `ambiguous_project` | `scope.ambiguous` | Several registered projects match `--project` |
 | 4 | `ambiguous_issue` | `identity.ambiguous_id` | Several issue files have the ID or UID `issue show` was given; `details.candidates` lists each UID, ID, title and file |
-| 4 | `recovery_required` | `conflict.project_moved` | The project is already registered at another path (relocation is SHIP-19) |
+| 4 | `recovery_required` | `conflict.project_moved` | A command (or `project add`) ran in a project folder whose UID is registered at another path. The hint says `shipfr project relocate` when the old path no longer holds it, that this folder is a copy when it does, or to fix the old descriptor when it can't be read |
 | 4 | `recovery_required` | `conflict.path_registered` | The folder is registered to another project |
+| 4 | `recovery_required` | `conflict.project_present` | `project relocate`: the registered path still holds the project (this folder is a copy, not a move), or its descriptor can't be read or parsed, so a move can't be told from a copy; nothing was written |
 | 4 | `conflict` | `conflict.stale_revision` | `issue edit`: the file no longer has the expected revision, or changed while ShipFR was writing; nothing was written. `details.current_revision` is the revision now |
-| 5 | `validation_failed` | `validation.failed` | The descriptor breaks file format v1 (`project add`, or any write to the project), or `issue edit` was asked to write an issue with errors; `details.diagnostics` lists every problem |
+| 5 | `validation_failed` | `validation.failed` | The descriptor breaks file format v1 (`project add`, `project relocate`, or any write to the project), or `issue edit` was asked to write an issue with errors; `details.diagnostics` lists every problem |
 | 5 | `validation_failed` | `edit.refused` | `issue edit`: a field is written so that ShipFR can't change it without touching other bytes (an alias, anchor, tag, a value over several lines, or a comment inside a list or estimate, `refused.value_comment`); `details.diagnostics` has the `refused.*` diagnostic, with the field in `key` |
 | 5 | `schema_unsupported` | `schema.unsupported` | `issue edit` on an issue, or in a project, with a newer schema. Reads and `project add` show such a project read-only with a `schema.unsupported` warning instead |
 | 6 | `store_unavailable` | `store.registry_invalid` | `config.json` can't be read; it is never overwritten |
-| 6 | `store_unavailable` | `store.locked` | Another ShipFR process holds the registry lock or the project's lock; retryable |
+| 6 | `store_unavailable` | `store.locked` | Another ShipFR process holds the registry lock or the project's lock, or (`project relocate`) the registration changed while relocating; retryable |
 | 6 | `io_failure` | `io.failure` | A filesystem operation failed, such as listing `.shipfr/issues/` or writing an issue (a read-only folder, a full disk; the old file is left complete), or `issue edit` refused a symbolic link, a hard-linked or a read-only file, or an edit that would make the file larger than 1 MiB |
 
-**Changed after v0.1.0-pre.1:** the refusals that named the status (`refused.status_alias`, `_anchor`, `_tag`, `_not_scalar`, `_multiline`) are now `refused.value_alias`, `refused.value_anchor`, `refused.value_tag`, `refused.value_not_scalar` and `refused.value_multiline`, for every field `issue edit` changes, with the field in the diagnostic's `key`. `refused.value_comment` and `refused.value_shape` are new, for labels and the estimate. `IssueEdit.changes[]` entries for `labels`, `estimate` and `body` carry a list, an object and text in `previous` and `value`.
+**Changed after v0.1.0-pre.1:** a command run in a moved or copied project's folder fails with `conflict.project_moved` (exit 4) instead of `scope.no_project` (exit 3), and a project folder nested inside another registered project's folder is no longer taken for the outer project. the refusals that named the status (`refused.status_alias`, `_anchor`, `_tag`, `_not_scalar`, `_multiline`) are now `refused.value_alias`, `refused.value_anchor`, `refused.value_tag`, `refused.value_not_scalar` and `refused.value_multiline`, for every field `issue edit` changes, with the field in the diagnostic's `key`. `refused.value_comment` and `refused.value_shape` are new, for labels and the estimate. `IssueEdit.changes[]` entries for `labels`, `estimate` and `body` carry a list, an object and text in `previous` and `value`.
 
 Diagnostic codes (`validation.*`, `identity.*`, `link.*`, `malformed.*`, `file.unreadable`, `registry.*` and the rest) are listed in [core's validation reference](../../core/docs/validation.md) and the [editing profile](../../markdown/docs/editing-profile.md).

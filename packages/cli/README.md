@@ -12,6 +12,7 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
 | --- | --- |
 | `shipfr project add [path]` | Registers the project at or above the folder (default: here). Writes only the registry |
 | `shipfr project add --init --key KEY [--name NAME]` | Writes a new `.shipfr/project.md` at exactly the folder, only where none exists, then registers it |
+| `shipfr project relocate [path]` | After moving or renaming a project's folder: points its registration at the folder (default: here), found upward like `add`. Prints the old and new path and what the old path holds now. Writes only the registry; refused when the old path still holds the project (a copy) or its descriptor can't be read |
 | `shipfr project list` | Every registered project: key, name, issue count, path, and any problems |
 | `shipfr project show [ref]` | One project: the one you are in, or a key, UID or path |
 | `shipfr issue list [--status S]...` | The project's issues by readable number: ID, status, priority, title and markers (blocked, invalid, read-only), then every file's problems. `--status` takes slugs or labels, repeated or comma-separated |

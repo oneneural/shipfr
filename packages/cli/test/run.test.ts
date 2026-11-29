@@ -30,6 +30,7 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 	const answer = async () => outcome as never;
 	return {
 		addProject: answer,
+		relocateProject: answer,
 		listProjects: answer,
 		showProject: answer,
 		workspace: answer,
@@ -622,5 +623,117 @@ describe("tilde", () => {
 		["/x", "/", "/x"],
 	])("%s with home %s is %s", (path, home, expected) => {
 		expect(tilde(path, home)).toBe(expected);
+	});
+});
+
+describe("project relocate", () => {
+	const moved = { ...detail, path: "/home/dana/work/atlas" };
+	const relocated = {
+		outcome: "relocated",
+		previous_path: "/home/dana/dev/atlas",
+		previous_state: "missing",
+		project: moved,
+	} as const;
+
+	it("prints the old and new path and what it found at the old one", async () => {
+		const result = await run(
+			["project", "relocate"],
+			fakeApi({ ok: true, value: relocated, warnings: [] }),
+		);
+		expect(result).toStrictEqual({
+			code: 0,
+			stdout: [
+				"Relocated ATL  Atlas",
+				"From  ~/dev/atlas",
+				"To    ~/work/atlas",
+				`UID   ${detail.uid}`,
+				"The old folder ~/dev/atlas no longer holds this project.",
+				"",
+			].join("\n"),
+			stderr: "",
+		});
+	});
+
+	it("says when the old path now leads to the folder", async () => {
+		const result = await run(
+			["project", "relocate"],
+			fakeApi({ ok: true, value: { ...relocated, previous_state: "same_folder" }, warnings: [] }),
+		);
+		expect(result.stdout).toContain("The old path ~/dev/atlas now leads to this folder.\n");
+	});
+
+	it("prints the no-op", async () => {
+		const result = await run(
+			["project", "relocate"],
+			fakeApi({
+				ok: true,
+				value: {
+					outcome: "already_registered",
+					previous_path: moved.path,
+					previous_state: null,
+					project: moved,
+				},
+				warnings: [],
+			}),
+		);
+		expect(result.stdout).toBe(
+			"ATL  Atlas is already registered at ~/work/atlas. Nothing changed.\n",
+		);
+	});
+
+	it("prints one envelope with --json", async () => {
+		const result = await run(
+			["project", "relocate", "--json"],
+			fakeApi({ ok: true, value: relocated, warnings: [] }),
+		);
+		expect(result.code).toBe(0);
+		expect(JSON.parse(result.stdout)).toStrictEqual({
+			schema_version: 1,
+			ok: true,
+			command: "project.relocate",
+			data: relocated,
+			meta: { warnings: [] },
+		});
+	});
+
+	it("passes the cwd and a path to the API", async () => {
+		let seen: unknown;
+		const api = fakeApi({ ok: true, value: relocated, warnings: [] });
+		api.relocateProject = async (input) => {
+			seen = input;
+			return { ok: true, value: relocated, warnings: [] };
+		};
+		await run(["project", "relocate", "../work/atlas"], api);
+		expect(seen).toStrictEqual({ cwd: "/home/dana/dev/atlas", path: "../work/atlas" });
+		await run(["project", "relocate"], api);
+		expect(seen).toStrictEqual({ cwd: "/home/dana/dev/atlas" });
+	});
+
+	it("refuses --project as a usage error", async () => {
+		const result = await run(
+			["project", "relocate", "--project", "ATL", "--json"],
+			fakeApi({ ok: true, value: relocated, warnings: [] }),
+		);
+		expect(result.code).toBe(2);
+		expect(JSON.parse(result.stdout)).toMatchObject({
+			ok: false,
+			command: "project.relocate",
+			error: { code: "invalid_input", message: "project relocate takes a path, not --project." },
+		});
+	});
+
+	it("names the command in an error envelope from the API", async () => {
+		const result = await run(
+			["project", "relocate", "--json"],
+			fakeApi({
+				ok: false,
+				error: { code: "conflict.project_present", message: "A copy." },
+			}),
+		);
+		expect(result.code).toBe(4);
+		expect(JSON.parse(result.stdout)).toMatchObject({
+			command: "project.relocate",
+			error: { code: "conflict.project_present", category: "recovery_required" },
+		});
 	});
 });
