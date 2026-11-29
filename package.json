@@ -1,0 +1,25 @@
+{
+	"name": "shipfr-monorepo",
+	"private": true,
+	"type": "module",
+	"packageManager": "pnpm@12.23.0",
+	"engines": {
+		"node": ">=26.13.1"
+	},
+	"scripts": {
+		"build": "tsc -b",
+		"typecheck": "pnpm -r --workspace-concurrency=1 run typecheck",
+		"lint": "biome ci . && sherif && knip",
+		"format": "biome check --write .",
+		"test": "vitest run",
+		"check": "pnpm build && pnpm typecheck && pnpm lint && pnpm test"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "^2.6.9",
+		"@types/node": "^26.6.11",
+		"knip": "^6.49.0",
+		"sherif": "^1.13.0",
+		"typescript": "^7.0.2",
+		"vitest": "^5.1.2"
+	}
+}

@@ -1,0 +1,37 @@
+# Working on shipfr
+
+Rules for every agent and person building this repo. How we work, money, keys, Git and writing are in the workspace's AGENTS.md (`~/Projects/shipfr/AGENTS.md`) and are not repeated here. Keep this file short; add a rule only when a real problem needs it.
+
+## What this repo is
+
+The ShipFR product: one engine, three clients (CLI, MCP server, web UI) over Markdown files that stay the user's. The architecture is doc-3 in the workspace tracker; the milestones are doc-1. Read [README.md](README.md) first.
+
+## Docs
+
+- **Three levels, checked on every task:** the repo root (`README.md`, `AGENTS.md`, `docs/`), each app (`README.md`, `docs/`) and each package (`README.md`, `docs/`).
+- **A README is the short entry** at its level: what it is, how to run and test it, links. How it works goes in that level's `docs/`. Minimal, and current with the code.
+- **Architecture decisions** are ADRs in `docs/adr/` (decision-6), added with the first one.
+
+## Stack
+
+- **Node 26 and pnpm 12, pinned** (`.node-version`, `packageManager`). TypeScript strict, ES modules only.
+- **Erasable syntax only:** no enums, namespaces or parameter properties, so Node runs `.ts` by type stripping. Use `import type` and write `.ts` on relative imports; `tsc` rewrites them in `dist`.
+- **No default exports, no `any` outside tests, explicit return types on public functions.** Each package has one public entry, `src/index.ts`.
+- **Add a library with `pnpm add` in the package that uses it.** Versions several packages share go in the catalog (`pnpm-workspace.yaml`, used as `catalog:`). Internal packages are `workspace:*`. The one-day release-age gate stays on.
+- **Add a package only when a task needs it.**
+
+## Packages and boundaries
+
+No packages yet. Each package adds its row here: what it owns and what it must never do.
+
+- **Shared packages publish built ESM** (`dist/`) through `exports` with types. Never import another package's files by path.
+
+## Tests
+
+- **Test first.** Tests live in each package's `test/` folder and run as one Vitest project per package.
+- **No real HOME, no network.** A test that needs files uses a new temporary folder, never the user's home.
+- **Fixtures are byte-exact** (`.gitattributes` marks `test/fixtures/` as `-text`; Biome and `.editorconfig` skip them). Never let an editor or formatter touch them.
+
+## Checks
+
+`pnpm check` runs, in order: `tsc -b` (build), each package's `tsc --noEmit` over its source and tests, `biome ci` (lint, format, import order), `sherif` (package.json consistency), `knip` (unused files, exports and dependencies), then Vitest. It must pass before a pull request. CI runs on Ubuntu only while the repo is private; check macOS locally.

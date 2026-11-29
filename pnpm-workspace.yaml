@@ -1,0 +1,8 @@
+packages:
+  - packages/*
+
+# Versions that must move together across packages.
+catalog: {}
+
+# A release must be a day old before it installs.
+minimumReleaseAge: 1440
