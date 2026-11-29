@@ -1,6 +1,6 @@
 # ADR 0001: File format v1 for projects and issues
 
-- **Status:** proposed
+- **Status:** accepted (founder, 2026-11-29, decision-10)
 - **Date:** 2026-11-29
 - **Task:** SHIP-9.1, in the Read slice (SHIP-9)
 - **Deciders:** the founder approves; drafted by the executor, reviewed by the coordinator
@@ -17,9 +17,9 @@ ShipFR v1 stores a project as plain Markdown files under `<project>/.shipfr/`: o
 - **Machine paths** stay in the local registry. Project files hold nothing specific to one machine.
 - **Later slices** decide docs mounts, workflows, milestones, the store across worktrees and the rest; v1 reserves their keys.
 
-### Choices to confirm
+### Choices confirmed
 
-The coordinator made these calls inside the format (2026-11-29). Each is explained below; the founder confirms or changes them by approving this ADR.
+The coordinator made these calls inside the format (2026-11-29). Each is explained below. The founder confirmed all six by approving this ADR ("1-A", 2026-11-29).
 
 1. Stored status values are snake_case slugs (`in_progress`), shown as "In Progress". See [Status](#status-and-blocked).
 2. Issue files are named `<id>-<slug>.md`, the slug fixed at creation. See [File names](#file-names).
