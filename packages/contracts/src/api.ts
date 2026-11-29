@@ -57,6 +57,25 @@ export interface EditIssueInput {
 	/** A real calendar date, `YYYY-MM-DD`; null clears it. */
 	readonly due?: string | null;
 	/**
+	 * The whole new list of labels, each a non-empty single line without control characters or surrounding spaces,
+	 * each once; `[]` or null clears it. Not with `add_labels` or `remove_labels`.
+	 */
+	readonly labels?: readonly string[] | null;
+	/** Labels to add at the end of the list, in this order; one already there is left where it is. */
+	readonly add_labels?: readonly string[];
+	/** Labels to remove (every copy, matched exactly); one that isn't there is ignored. Never also in `add_labels`. */
+	readonly remove_labels?: readonly string[];
+	/**
+	 * A positive, finite number and a unit: `points`, `hours` or `days`, any case, singular or plural (the file gets
+	 * the plural). Null clears it.
+	 */
+	readonly estimate?: { readonly value: number; readonly unit: string } | null;
+	/**
+	 * The new body: everything after the closing `---` line, as Markdown text without NUL characters, at most 1 MiB
+	 * in UTF-8. Its line breaks are written as the file's newline (the one ending the closing `---` line).
+	 */
+	readonly body?: string;
+	/**
 	 * The revision the caller read: `sha256:` and the full hex digest, or at least its first 12 digits (as
 	 * `issue show` prints it). The edit applies only to a file that still has it. Without it, the edit applies to
 	 * the bytes ShipFR reads under the project lock.
