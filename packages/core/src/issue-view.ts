@@ -138,6 +138,7 @@ export function summarizeIssue(detail: IssueDetail): IssueSummary {
 		state,
 		valid,
 		diagnostics,
+		revision,
 	} = detail;
 	return {
 		uid,
@@ -152,6 +153,7 @@ export function summarizeIssue(detail: IssueDetail): IssueSummary {
 		state,
 		valid,
 		diagnostics,
+		revision,
 	};
 }
 

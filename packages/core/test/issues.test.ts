@@ -1,4 +1,5 @@
 import type { IssueList, IssueShow, Outcome } from "@shipfr/contracts";
+import { revisionOf } from "@shipfr/markdown";
 import { describe, expect, it } from "vitest";
 import { createShipfr } from "../src/index.ts";
 import {
@@ -43,10 +44,11 @@ async function codesByFile(files: Parameters<typeof atlas>[0]): Promise<Record<s
 }
 
 describe("listIssues", () => {
-	it("lists every issue with its summary fields, sorted by readable number", async () => {
+	it("lists every issue with its summary fields and revision, sorted by readable number", async () => {
+		const nine = issueText(9, { status: "in_progress", blocked: "true", assignee: "dana" });
 		const result = await list({
 			"ATL-10-ten.md": issueText(10, { priority: "high", labels: "[a]" }),
-			"ATL-9-nine.md": issueText(9, { status: "in_progress", blocked: "true", assignee: "dana" }),
+			"ATL-9-nine.md": nine,
 			"ATL-100-hundred.md": issueText(100),
 		});
 		expect(result.project).toStrictEqual({
@@ -72,6 +74,7 @@ describe("listIssues", () => {
 			state: "ok",
 			valid: true,
 			diagnostics: [],
+			revision: revisionOf(new TextEncoder().encode(nine)),
 		});
 		expect(result.issues[1]).toMatchObject({ priority: "high", labels: ["a"], blocked: false });
 	});

@@ -56,6 +56,8 @@ export interface IssueSummary {
 	/** True only when `state` is `ok`: ShipFR would write this file. */
 	readonly valid: boolean;
 	readonly diagnostics: readonly Diagnostic[];
+	/** The revision of the file's exact bytes (`sha256:` and the hex digest); null when it can't be read. */
+	readonly revision: string | null;
 }
 
 export interface IssueDetail extends IssueSummary {
@@ -69,8 +71,6 @@ export interface IssueDetail extends IssueSummary {
 	readonly blocked_by: readonly string[];
 	/** The text after the closing `---` line, as written; null when the file can't be parsed. */
 	readonly body: string | null;
-	/** The revision of the file's exact bytes; null when it can't be read. */
-	readonly revision: string | null;
 }
 
 /** The project an issue command worked on. */
