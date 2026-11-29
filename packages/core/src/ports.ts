@@ -115,12 +115,14 @@ export interface RegistryReader {
 export type RegistryDecision =
 	| { readonly kind: "add"; readonly entry: RegistryEntry }
 	| { readonly kind: "keep"; readonly entry: RegistryEntry }
+	/** Point the entry with this UID at `entry.path`; its other facts stay as they are in the file. */
+	| { readonly kind: "move"; readonly entry: RegistryEntry }
 	| { readonly kind: "refuse"; readonly error: ShipfrError };
 
 export interface RegistryWriter {
 	/**
-	 * Takes the registry lock, reads the current entries, asks `decide`, and on `add` writes the new registry
-	 * atomically. Returns the decision. The rule is core's; the adapter only provides the transaction.
+	 * Takes the registry lock, reads the current entries, asks `decide`, and on `add` or `move` writes the new
+	 * registry atomically. Returns the decision. The rule is core's; the adapter only provides the transaction.
 	 */
 	update(decide: (current: RegistrySnapshot) => RegistryDecision): Promise<RegistryDecision>;
 }

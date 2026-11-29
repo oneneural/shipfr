@@ -5,6 +5,7 @@ import { listIssues, showIssue } from "./issues.ts";
 import { failure, success } from "./outcome.ts";
 import { type ContentReader, PortFailure, type Ports, type RegistryReader } from "./ports.ts";
 import { markDuplicateKeys, summarize, viewProject } from "./project-view.ts";
+import { relocateProject } from "./relocate-project.ts";
 import { resolveProject } from "./scope.ts";
 
 /** ShipFR in-process: every operation over the given ports, with the same results a remote client will return. */
@@ -13,6 +14,8 @@ export function createShipfr(ports: Ports): ShipfrApi {
 	const reader: Readers = { content: ports.content, registry: ports.registry };
 	return {
 		addProject: (input) => guard(() => addProject(ports, input)),
+		// Writes only the registry, under the project's lock and then the registry's.
+		relocateProject: (input) => guard(() => relocateProject(ports, input)),
 		listProjects: () =>
 			guard(async () => {
 				const projects = await loadProjects(reader);
