@@ -549,6 +549,37 @@ describe("issue commands", () => {
 		);
 	});
 
+	it.each([
+		[1, "points", "1 point"],
+		[1, "hours", "1 hour"],
+		[1, "days", "1 day"],
+		[0.5, "days", "0.5 days"],
+		[1.5, "hours", "1.5 hours"],
+		[2, "points", "2 points"],
+		[1, "weeks", "1 weeks"],
+	])("prints an estimate of %s %s as %s, and --json as stored", async (value, unit, text) => {
+		const estimate = { value, unit };
+		const api = fakeApi({
+			ok: true,
+			value: {
+				project: list.project,
+				issue,
+				change: "replaced",
+				changes: [{ field: "estimate", previous: estimate, value: estimate }],
+				previous_status: "in_progress",
+				previous_revision: `sha256:${"a".repeat(64)}`,
+				revision: `sha256:${"b".repeat(64)}`,
+			},
+			warnings: [],
+		});
+		const plain = await run(["issue", "edit", "ATL-42", "--estimate", "1 day"], api);
+		expect(plain.stdout).toContain(`Estimate  ${text} -> ${text}\n`);
+		const json = await run(["issue", "edit", "ATL-42", "--estimate", "1 day", "--json"], api);
+		expect(JSON.parse(json.stdout).data.changes).toStrictEqual([
+			{ field: "estimate", previous: estimate, value: estimate },
+		]);
+	});
+
 	it("prints each changed field's old and new value", async () => {
 		const api = fakeApi({
 			ok: true,

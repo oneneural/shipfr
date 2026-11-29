@@ -384,8 +384,18 @@ function labelsText(labels: readonly string[]): string {
 	return labels.length === 0 ? "(none)" : labels.join(", ");
 }
 
+/** The singular of each stored unit, for a value of exactly 1. The files and `--json` keep the plural slug. */
+const UNIT_OF_ONE: ReadonlyMap<string, string> = new Map([
+	["points", "point"],
+	["hours", "hour"],
+	["days", "day"],
+]);
+
 function estimateValue(estimate: Estimate | null): string {
-	return estimate === null ? "(none)" : `${estimate.value} ${estimate.unit}`;
+	if (estimate === null) return "(none)";
+	const unit =
+		estimate.value === 1 ? (UNIT_OF_ONE.get(estimate.unit) ?? estimate.unit) : estimate.unit;
+	return `${estimate.value} ${unit}`;
 }
 
 /** `12 lines`, `1 line` or `empty`: a final line break ends the last line rather than starting another. */
