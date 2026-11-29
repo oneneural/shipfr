@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createFileContentStore } from "../src/index.ts";
@@ -68,6 +68,120 @@ describe("reading", () => {
 		await store.findProjectRoot(join(root, "src", "deep"));
 		await store.readDescriptor(root);
 		await store.readDescriptor(join(root, "src"));
+		expect(snapshot(root)).toStrictEqual(before);
+	});
+});
+
+describe("reading issue files", () => {
+	const ISSUE = '---\nschema_version: 1\nid: "ATL-1"\n---\n\nBody.\n';
+
+	function withIssues(): string {
+		const root = project();
+		const issues = join(root, ".shipfr", "issues");
+		mkdirSync(join(issues, "archive"), { recursive: true });
+		writeFileSync(join(issues, "ATL-2-two.md"), ISSUE);
+		writeFileSync(join(issues, "ATL-1-one.md"), ISSUE);
+		writeFileSync(join(issues, "notes.txt"), "not an issue");
+		writeFileSync(join(issues, "README.MD"), "not lowercase .md");
+		writeFileSync(join(issues, ".ATL-1-one.md"), "an editor's lock file");
+		writeFileSync(join(issues, "archive", "ATL-9.md"), ISSUE);
+		symlinkSync(join(root, "src"), join(issues, "ATL-3-link.md"));
+		mkdirSync(join(issues, "ATL-4-folder.md"));
+		return root;
+	}
+
+	it("lists the .md entries directly in .shipfr/issues, sorted, without dot files, subfolders or other files", async () => {
+		expect(await store.listIssueFiles(withIssues())).toStrictEqual({
+			kind: "read",
+			names: ["ATL-1-one.md", "ATL-2-two.md", "ATL-3-link.md", "ATL-4-folder.md"],
+		});
+	});
+
+	it("lists nothing without an issues folder", async () => {
+		expect(await store.listIssueFiles(project())).toStrictEqual({ kind: "read", names: [] });
+	});
+
+	it("reports an issues path that isn't a folder", async () => {
+		const root = project();
+		writeFileSync(join(root, ".shipfr", "issues"), "a file");
+		expect(await store.listIssueFiles(root)).toStrictEqual({
+			kind: "unreadable",
+			message: "it is not a folder",
+		});
+	});
+
+	it("reads an issue file's parse result", async () => {
+		expect(await store.readIssueFile(withIssues(), "ATL-1-one.md")).toMatchObject({
+			kind: "read",
+			source: { ok: true, data: { id: "ATL-1" }, body: "\nBody.\n" },
+		});
+	});
+
+	it("doesn't follow symbolic links, and reports entries that aren't regular files", async () => {
+		const root = withIssues();
+		const file = join(root, "src", "real.md");
+		writeFileSync(file, ISSUE);
+		symlinkSync(file, join(root, ".shipfr", "issues", "ATL-5-file-link.md"));
+		const link = {
+			kind: "unreadable",
+			message: "it is a symbolic link, which ShipFR doesn't follow here",
+		};
+		expect(await store.readIssueFile(root, "ATL-3-link.md")).toStrictEqual(link);
+		expect(await store.readIssueFile(root, "ATL-5-file-link.md")).toStrictEqual(link);
+		expect(await store.readIssueFile(root, "ATL-4-folder.md")).toStrictEqual({
+			kind: "unreadable",
+			message: "it is not a regular file",
+		});
+	});
+
+	it("reports a file over 1 MiB, or one it may not read, as unreadable", async () => {
+		const root = withIssues();
+		const issues = join(root, ".shipfr", "issues");
+		writeFileSync(join(issues, "ATL-6-big.md"), `${ISSUE}${"x".repeat(1024 * 1024)}`);
+		expect(await store.readIssueFile(root, "ATL-6-big.md")).toStrictEqual({
+			kind: "unreadable",
+			message: "it is larger than 1048576 bytes",
+		});
+		writeFileSync(join(issues, "ATL-7-locked.md"), ISSUE);
+		chmodSync(join(issues, "ATL-7-locked.md"), 0o000);
+		try {
+			const read = await store.readIssueFile(root, "ATL-7-locked.md");
+			// Root reads anything, so the refusal shows only for other users.
+			if (process.getuid?.() !== 0) {
+				expect(read).toMatchObject({
+					kind: "unreadable",
+					message: expect.stringContaining("EACCES"),
+				});
+			}
+		} finally {
+			chmodSync(join(issues, "ATL-7-locked.md"), 0o644);
+		}
+	});
+
+	it("reports a file removed since the listing as missing", async () => {
+		expect(await store.readIssueFile(withIssues(), "ATL-8-gone.md")).toStrictEqual({
+			kind: "missing",
+		});
+	});
+
+	it.each(["../project.md", "archive/ATL-9.md", ".ATL-1-one.md", ".."])(
+		"refuses the name %s",
+		async (name) => {
+			expect(await store.readIssueFile(withIssues(), name)).toStrictEqual({
+				kind: "unreadable",
+				message: "it is not an issue file name",
+			});
+		},
+	);
+
+	it("never changes a byte, mtime or entry", async () => {
+		const root = withIssues();
+		const before = snapshot(root);
+		const listed = await store.listIssueFiles(root);
+		for (const name of listed.kind === "read" ? listed.names : []) {
+			await store.readIssueFile(root, name);
+		}
+		await store.listIssueFiles(join(root, "src"));
 		expect(snapshot(root)).toStrictEqual(before);
 	});
 });

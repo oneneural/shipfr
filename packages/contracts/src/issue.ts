@@ -1,0 +1,97 @@
+import type { Diagnostic } from "./diagnostic.ts";
+import type { ProjectSummary } from "./records.ts";
+
+/** The fixed M1 workflow (ADR 0001): stored as these slugs, shown with `STATUS_LABEL`. */
+export type IssueStatus = "todo" | "in_progress" | "review" | "done";
+
+/** In workflow order. */
+export const ISSUE_STATUSES: readonly IssueStatus[] = ["todo", "in_progress", "review", "done"];
+
+export const STATUS_LABEL: Readonly<Record<IssueStatus, string>> = {
+	todo: "To Do",
+	in_progress: "In Progress",
+	review: "Review",
+	done: "Done",
+};
+
+export type Priority = "urgent" | "high" | "medium" | "low";
+
+/** Most urgent first. */
+export const PRIORITIES: readonly Priority[] = ["urgent", "high", "medium", "low"];
+
+export type EstimateUnit = "points" | "hours" | "days";
+
+export const ESTIMATE_UNITS: readonly EstimateUnit[] = ["points", "hours", "days"];
+
+/**
+ * - `ok`: the file is valid v1.
+ * - `read_only`: the file has a newer schema; it is shown as far as v1 allows and never written.
+ * - `invalid`: the file breaks v1 or can't be read; it is shown with its diagnostics and never written.
+ */
+export type IssueState = "ok" | "read_only" | "invalid";
+
+/**
+ * One file in `.shipfr/issues/`. A value is null (or empty, or false) when the file doesn't have it or it breaks
+ * its rule; the diagnostics say which.
+ */
+export interface IssueSummary {
+	readonly uid: string | null;
+	/** The readable ID, such as `ATL-42`. */
+	readonly id: string | null;
+	readonly title: string | null;
+	readonly status: IssueStatus | null;
+	readonly priority: Priority | null;
+	readonly blocked: boolean;
+	readonly assignee: string | null;
+	readonly labels: readonly string[];
+	/** Relative to the project root, with `/` separators. */
+	readonly file: string;
+	readonly state: IssueState;
+	/** True only when `state` is `ok`: ShipFR would write this file. */
+	readonly valid: boolean;
+	readonly diagnostics: readonly Diagnostic[];
+}
+
+export interface IssueDetail extends IssueSummary {
+	readonly project_uid: string | null;
+	readonly created_at: string | null;
+	readonly blocked_reason: string | null;
+	readonly estimate: { readonly value: number; readonly unit: EstimateUnit } | null;
+	/** A `YYYY-MM-DD` date. */
+	readonly due: string | null;
+	/** Issue UIDs, as stored. */
+	readonly blocked_by: readonly string[];
+	/** The text after the closing `---` line, as written; null when the file can't be parsed. */
+	readonly body: string | null;
+	/** The revision of the file's exact bytes; null when it can't be read. */
+	readonly revision: string | null;
+}
+
+/** The project an issue command worked on. */
+export type ProjectRef = Pick<ProjectSummary, "uid" | "key" | "name" | "path" | "state">;
+
+export interface IssueList {
+	readonly project: ProjectRef;
+	/** The statuses asked for, in workflow order, or null for every issue. */
+	readonly status_filter: readonly IssueStatus[] | null;
+	/** Sorted by readable number. A file whose status can't be read is kept by any filter. */
+	readonly issues: readonly IssueSummary[];
+	/** Every issue file in the project, before the filter. */
+	readonly total: number;
+}
+
+/** A `blocked_by` entry, with the issue it names when there is one. */
+export interface Blocker {
+	readonly uid: string;
+	readonly resolved: boolean;
+	readonly id: string | null;
+	readonly title: string | null;
+	readonly status: IssueStatus | null;
+}
+
+export interface IssueShow {
+	readonly project: ProjectRef;
+	readonly issue: IssueDetail;
+	/** One per `blocked_by` entry, in file order. */
+	readonly blockers: readonly Blocker[];
+}

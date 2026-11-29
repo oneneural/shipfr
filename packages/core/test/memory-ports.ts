@@ -3,12 +3,13 @@ import { formatNewFile, parseSource } from "@shipfr/markdown";
 import type {
 	ContentStore,
 	DescriptorField,
-	DescriptorRead,
+	IssueFolderRead,
 	Ports,
 	Registry,
 	RegistryDecision,
 	RegistryEntry,
 	RegistrySnapshot,
+	SourceRead,
 } from "../src/index.ts";
 
 const encoder = new TextEncoder();
@@ -17,6 +18,10 @@ const encoder = new TextEncoder();
 export class MemoryContent implements ContentStore {
 	readonly folders = new Set<string>(["/"]);
 	readonly descriptors = new Map<string, Uint8Array>();
+	/** Issue files by project root, then file name; a string is the reason the entry can't be read. */
+	readonly issues = new Map<string, Map<string, Uint8Array | string>>();
+	/** Roots whose `.shipfr/issues/` can't be listed, with the reason. */
+	readonly unlistable = new Map<string, string>();
 	writes = 0;
 
 	folder(path: string): this {
@@ -27,6 +32,21 @@ export class MemoryContent implements ContentStore {
 	descriptor(root: string, text: string): this {
 		this.folder(root);
 		this.descriptors.set(root, encoder.encode(text));
+		return this;
+	}
+
+	/** Adds an issue file; `text` may be bytes, or `{ unreadable }` for an entry that can't be read. */
+	issue(root: string, name: string, text: string | Uint8Array | { unreadable: string }): this {
+		const files = this.issues.get(root) ?? new Map<string, Uint8Array | string>();
+		files.set(
+			name,
+			typeof text === "string"
+				? encoder.encode(text)
+				: text instanceof Uint8Array
+					? text
+					: text.unreadable,
+		);
+		this.issues.set(root, files);
 		return this;
 	}
 
@@ -42,7 +62,21 @@ export class MemoryContent implements ContentStore {
 		}
 	}
 
-	async readDescriptor(root: string): Promise<DescriptorRead> {
+	async listIssueFiles(root: string): Promise<IssueFolderRead> {
+		const reason = this.unlistable.get(root);
+		if (reason !== undefined) return { kind: "unreadable", message: reason };
+		return { kind: "read", names: [...(this.issues.get(root)?.keys() ?? [])].sort() };
+	}
+
+	async readIssueFile(root: string, name: string): Promise<SourceRead> {
+		const entry = this.issues.get(root)?.get(name);
+		if (entry === undefined) return { kind: "missing" };
+		return typeof entry === "string"
+			? { kind: "unreadable", message: entry }
+			: { kind: "read", source: parseSource(entry) };
+	}
+
+	async readDescriptor(root: string): Promise<SourceRead> {
 		const bytes = this.descriptors.get(root);
 		return bytes === undefined ? { kind: "missing" } : { kind: "read", source: parseSource(bytes) };
 	}

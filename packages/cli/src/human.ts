@@ -1,19 +1,28 @@
-import type {
-	AddProjectResult,
-	Diagnostic,
-	ProjectDetail,
-	ProjectList,
-	ProjectState,
-	ProjectSummary,
-	ShipfrError,
-	WorkspaceInfo,
+import {
+	type AddProjectResult,
+	type Diagnostic,
+	type IssueDetail,
+	type IssueList,
+	type IssueShow,
+	type IssueStatus,
+	type IssueSummary,
+	type ProjectDetail,
+	type ProjectList,
+	type ProjectRef,
+	type ProjectState,
+	type ProjectSummary,
+	type ShipfrError,
+	STATUS_LABEL,
+	type WorkspaceInfo,
 } from "@shipfr/contracts";
 import type { Style } from "./style.ts";
 
-/** How human output is rendered: styling, and the home folder shown as `~`. */
+/** How human output is rendered: styling, the home folder shown as `~`, and the terminal width on a TTY. */
 export interface HumanContext {
 	readonly style: Style;
 	readonly home: string | undefined;
+	/** Set only on a TTY: long titles are cut to fit. */
+	readonly width?: number;
 }
 
 const STATE_LABEL: Readonly<Record<ProjectState, string>> = {
@@ -31,10 +40,11 @@ export function projectList({ projects }: ProjectList, ctx: HumanContext): strin
 	const rows = projects.map((p) => [
 		shown(p.key, "-"),
 		shown(p.name, "-"),
+		issueCount(p.issue_count),
 		tilde(p.path, ctx.home),
 		STATE_LABEL[p.state],
 	]);
-	const table = columns([["KEY", "NAME", "PATH", ""], ...rows]).map((line, index) => {
+	const table = columns([["KEY", "NAME", "ISSUES", "PATH", ""], ...rows]).map((line, index) => {
 		if (index === 0) return style.dim(line);
 		const project = projects[index - 1];
 		return project !== undefined && project.state !== "ok" ? style.warning(line) : line;
@@ -60,6 +70,7 @@ export function projectDetail(project: ProjectDetail, ctx: HumanContext): string
 		["Path", tilde(project.path, ctx.home)],
 		["UID", project.uid],
 		["State", project.state === "ok" ? "ok" : STATE_LABEL[project.state]],
+		["Issues", issueCount(project.issue_count)],
 		["Added", project.added_at],
 		...(project.created_at === null ? [] : [["Created", project.created_at] as [string, string]]),
 		...(project.description === null
@@ -127,7 +138,17 @@ export function failure(error: ShipfrError, ctx: HumanContext): string {
 		lines.push(diagnosticLines(diagnostics as Diagnostic[], ctx));
 	}
 	const candidates = error.details?.candidates;
-	if (Array.isArray(candidates)) {
+	if (Array.isArray(candidates) && error.code === "identity.ambiguous_id") {
+		lines.push(
+			...columns(
+				(candidates as Pick<IssueSummary, "uid" | "id" | "file">[]).map((c) => [
+					shown(c.id, "-"),
+					c.file,
+					shown(c.uid, "-"),
+				]),
+			).map((line) => `  ${line}`),
+		);
+	} else if (Array.isArray(candidates)) {
 		lines.push(
 			...columns(
 				(candidates as Pick<ProjectSummary, "key" | "name" | "path" | "uid">[]).map((c) => [
@@ -149,6 +170,114 @@ export function warnings(list: readonly Diagnostic[], ctx: HumanContext): string
 		.join("");
 }
 
+export function issueList(list: IssueList, ctx: HumanContext): string {
+	const { style } = ctx;
+	const { issues, total, status_filter: filter } = list;
+	const header = style.bold(projectLine(list.project, ctx));
+	const filterText = filter === null ? "" : ` (${filter.map((s) => STATUS_LABEL[s]).join(", ")})`;
+	if (total === 0) {
+		return `${header}
+
+No issues yet: each issue is a Markdown file in .shipfr/issues/ (file format v1).
+`;
+	}
+	if (issues.length === 0) {
+		return `${header}
+
+No issues match${filterText}; the project has ${count(total, "issue")}.
+`;
+	}
+
+	const markers = issues.map((issue) => issueMarkers(issue).join(", "));
+	const cells = issues.map((issue, i) => [
+		shown(issue.id, "-"),
+		statusLabel(issue.status),
+		shown(issue.priority, "-"),
+		issue.title ?? fileName(issue.file),
+		markers[i] ?? "",
+	]);
+	const head = ["ID", "STATUS", "PRIORITY", "TITLE", ""];
+	fitTitles(head, cells, ctx.width);
+	const table = columns([head, ...cells]).map((line, index) => {
+		if (index === 0) return style.dim(line);
+		const issue = issues[index - 1];
+		return issue !== undefined && issue.state !== "ok" ? style.warning(line) : line;
+	});
+
+	const troubled = issues.filter((issue) => issue.diagnostics.some((d) => d.severity !== "note"));
+	const counted =
+		filter === null
+			? count(total, "issue")
+			: `${issues.length} of ${count(total, "issue")}${filterText}`;
+	const summary = `${counted}${troubled.length > 0 ? `, ${troubled.length} with problems` : ""}`;
+	const problems = issues
+		.filter((issue) => issue.diagnostics.length > 0)
+		.map(
+			(issue) =>
+				`${style.bold(`${issue.id === null ? "" : `${issue.id}  `}${issue.file}`)}\n${diagnosticLines(issue.diagnostics, ctx)}`,
+		);
+	return [
+		header,
+		"",
+		table.join("\n"),
+		"",
+		style.dim(summary),
+		...(problems.length > 0 ? ["", ...problems] : []),
+		"",
+	].join("\n");
+}
+
+export function issueShow({ project, issue, blockers }: IssueShow, ctx: HumanContext): string {
+	const { style } = ctx;
+	const fields: [string, string][] = [
+		["Status", statusLabel(issue.status)],
+		...optional("Priority", issue.priority),
+		...(issue.blocked
+			? [
+					["Blocked", issue.blocked_reason === null ? "yes" : `yes: ${issue.blocked_reason}`] as [
+						string,
+						string,
+					],
+				]
+			: optional("Blocked", issue.blocked_reason === null ? null : `no (${issue.blocked_reason})`)),
+		...optional("Assignee", issue.assignee),
+		...optional("Labels", issue.labels.length === 0 ? null : issue.labels.join(", ")),
+		...optional("Estimate", estimateText(issue)),
+		...optional("Due", issue.due),
+		...blockers.map((b, i): [string, string] => [
+			i === 0 ? "Blocked by" : "",
+			b.resolved
+				? `${shown(b.id, b.uid)}  ${shown(b.title, "(no title)")}  ${style.dim(`(${statusLabel(b.status)})`)}`
+				: `${b.uid}  ${style.dim("(no such issue in this project)")}`,
+		]),
+		...optional("Created", issue.created_at),
+		...optional("UID", issue.uid),
+		["Project", projectLine(project, ctx)],
+		["File", `${issue.file}${issue.revision === null ? "" : `  ${shortRevision(issue.revision)}`}`],
+		...(issue.state === "ok"
+			? []
+			: [
+					[
+						"State",
+						issue.state === "read_only"
+							? "read-only: a newer schema, never written by this ShipFR"
+							: "invalid: shown as far as it reads, never written until fixed",
+					] as [string, string],
+				]),
+	];
+	const heading =
+		issue.id === null && issue.title === null
+			? fileName(issue.file)
+			: `${shown(issue.id, "-")}  ${shown(issue.title, "(no title)")}`;
+	const lines = [style.bold(heading), ...labelled(fields, style)];
+	if (issue.diagnostics.length > 0) {
+		lines.push("", style.bold("Problems"), diagnosticLines(issue.diagnostics, ctx));
+	}
+	const body = issue.body?.trim() ?? "";
+	if (body !== "") lines.push("", indent(body));
+	return `${lines.join("\n")}\n`;
+}
+
 /** One line per diagnostic: severity, line, message and code, indented under its file or project. */
 function diagnosticLines(diagnostics: readonly Diagnostic[], ctx: HumanContext): string {
 	const { style } = ctx;
@@ -165,6 +294,53 @@ function diagnosticLines(diagnostics: readonly Diagnostic[], ctx: HumanContext):
 			return `  ${painted} ${where} ${d.message} ${style.dim(`(${d.code})`)}`;
 		})
 		.join("\n");
+}
+
+function projectLine(project: ProjectRef, ctx: HumanContext): string {
+	const state = project.state === "ok" ? "" : `  ${STATE_LABEL[project.state]}`;
+	return `${title(project)}  ${tilde(project.path, ctx.home)}${state}`;
+}
+
+function issueMarkers(issue: IssueSummary): string[] {
+	return [
+		...(issue.blocked ? ["blocked"] : []),
+		...(issue.state === "invalid" ? ["invalid"] : []),
+		...(issue.state === "read_only" ? ["read-only"] : []),
+	];
+}
+
+function statusLabel(status: IssueStatus | null): string {
+	return status === null ? "-" : STATUS_LABEL[status];
+}
+
+function issueCount(n: number | null): string {
+	return n === null ? "-" : String(n);
+}
+
+function estimateText({ estimate }: IssueDetail): string | null {
+	return estimate === null ? null : `${estimate.value} ${estimate.unit}`;
+}
+
+function optional(label: string, value: string | null): [string, string][] {
+	return value === null ? [] : [[label, value]];
+}
+
+function fileName(file: string): string {
+	return file.slice(file.lastIndexOf("/") + 1);
+}
+
+/** Cuts the title column (index 3) so each row fits `width`, keeping at least 16 characters of it. */
+function fitTitles(head: readonly string[], rows: string[][], width: number | undefined): void {
+	if (width === undefined) return;
+	const widthOf = (i: number): number =>
+		Math.max(head[i]?.length ?? 0, ...rows.map((row) => row[i]?.length ?? 0));
+	const before = widthOf(0) + widthOf(1) + widthOf(2) + 6;
+	for (const row of rows) {
+		const marker = row[4] ?? "";
+		const room = Math.max(16, width - before - (marker === "" ? 0 : marker.length + 2));
+		const text = row[3] ?? "";
+		if (text.length > room) row[3] = `${text.slice(0, room - 1)}\u2026`;
+	}
 }
 
 function title(project: Pick<ProjectSummary, "key" | "name">): string {

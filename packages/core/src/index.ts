@@ -4,8 +4,8 @@ export type {
 	ContentStore,
 	ContentWriter,
 	DescriptorField,
-	DescriptorRead,
 	IdGenerator,
+	IssueFolderRead,
 	Ports,
 	Registry,
 	RegistryDecision,
@@ -14,6 +14,7 @@ export type {
 	RegistryReader,
 	RegistrySnapshot,
 	RegistryWriter,
+	SourceRead,
 } from "./ports.ts";
 export { PortFailure } from "./ports.ts";
 export { createShipfr } from "./shipfr.ts";

@@ -18,6 +18,8 @@ export interface ProjectSummary {
 	readonly added_at: string;
 	readonly state: ProjectState;
 	readonly diagnostics: readonly Diagnostic[];
+	/** The issue files in `.shipfr/issues/`, valid or not; null when the project or the folder can't be read. */
+	readonly issue_count: number | null;
 }
 
 export interface ProjectDetail extends ProjectSummary {

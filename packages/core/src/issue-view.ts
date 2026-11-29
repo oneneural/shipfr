@@ -1,0 +1,202 @@
+import type {
+	Diagnostic,
+	EstimateUnit,
+	IssueDetail,
+	IssueState,
+	IssueStatus,
+	IssueSummary,
+	Priority,
+} from "@shipfr/contracts";
+import { hasError, sortDiagnostics } from "./frontmatter-rules.ts";
+import type { SourceRead } from "./ports.ts";
+import { validateIssue } from "./validate-issue.ts";
+
+export const ISSUES_FOLDER = ".shipfr/issues";
+
+/** One issue file as read and checked on its own, with what the cross-file checks need. */
+export interface IssueFile {
+	/** The file name inside `.shipfr/issues/`. */
+	readonly name: string;
+	readonly detail: IssueDetail;
+	readonly keyLines: ReadonlyMap<string, number>;
+	readonly newerSchema: boolean;
+}
+
+const FILE_NAME_ID = /^([A-Z][A-Z0-9]{1,9}-[1-9][0-9]*)(?:-.*)?\.md$/;
+
+/** The readable ID a file name starts with (`ATL-42` for `ATL-42-add-email-sign-in.md`), or null. */
+export function fileNameId(name: string): string | null {
+	return FILE_NAME_ID.exec(name)?.[1] ?? null;
+}
+
+/** An issue file as it is on disk: its values where they follow their rule, and every problem on its own. */
+export function viewIssue(name: string, read: Exclude<SourceRead, { kind: "missing" }>): IssueFile {
+	const file = `${ISSUES_FOLDER}/${name}`;
+	const empty = {
+		uid: null,
+		id: null,
+		title: null,
+		status: null,
+		priority: null,
+		blocked: false,
+		assignee: null,
+		labels: [],
+		file,
+		project_uid: null,
+		created_at: null,
+		blocked_reason: null,
+		estimate: null,
+		due: null,
+		blocked_by: [],
+	};
+	const none = { name, keyLines: new Map<string, number>(), newerSchema: false };
+
+	if (read.kind === "unreadable") {
+		const diagnostics: Diagnostic[] = [
+			{
+				code: "file.unreadable",
+				severity: "error",
+				message: `${file} can't be read: ${read.message}.`,
+			},
+		];
+		return {
+			...none,
+			detail: complete({ ...empty, body: null, revision: null }, diagnostics, false),
+		};
+	}
+
+	const { source } = read;
+	if (!source.ok) {
+		return {
+			...none,
+			detail: complete(
+				{ ...empty, body: null, revision: source.revision },
+				source.diagnostics,
+				false,
+			),
+		};
+	}
+
+	const validation = validateIssue(source);
+	const value = (key: string): unknown =>
+		validation.brokenKeys.has(key) ? null : (source.data[key] ?? null);
+	const detail = {
+		uid: value("uid") as string | null,
+		id: value("id") as string | null,
+		title: value("title") as string | null,
+		status: value("status") as IssueStatus | null,
+		priority: value("priority") as Priority | null,
+		blocked: value("blocked") === true,
+		assignee: value("assignee") as string | null,
+		labels: (value("labels") as string[] | null) ?? [],
+		file,
+		project_uid: value("project_uid") as string | null,
+		created_at: value("created_at") as string | null,
+		blocked_reason: value("blocked_reason") as string | null,
+		estimate: value("estimate") as { value: number; unit: EstimateUnit } | null,
+		due: value("due") as string | null,
+		blocked_by: (value("blocked_by") as string[] | null) ?? [],
+		body: source.body,
+		revision: source.revision,
+	};
+	return {
+		name,
+		keyLines: source.keyLines,
+		newerSchema: validation.newerSchema,
+		detail: complete(detail, validation.diagnostics, validation.newerSchema),
+	};
+}
+
+/** The file with more diagnostics, such as those the cross-file checks found, and its state recomputed. */
+export function withDiagnostics(file: IssueFile, extra: readonly Diagnostic[]): IssueFile {
+	if (extra.length === 0) return file;
+	return {
+		...file,
+		detail: complete(file.detail, [...file.detail.diagnostics, ...extra], file.newerSchema),
+	};
+}
+
+/** The summary fields of a detail, for lists, in their JSON order. */
+export function summarizeIssue(detail: IssueDetail): IssueSummary {
+	const {
+		uid,
+		id,
+		title,
+		status,
+		priority,
+		blocked,
+		assignee,
+		labels,
+		file,
+		state,
+		valid,
+		diagnostics,
+	} = detail;
+	return {
+		uid,
+		id,
+		title,
+		status,
+		priority,
+		blocked,
+		assignee,
+		labels,
+		file,
+		state,
+		valid,
+		diagnostics,
+	};
+}
+
+type Fields = Omit<IssueDetail, "state" | "valid" | "diagnostics">;
+
+function complete(
+	fields: Fields,
+	diagnostics: readonly Diagnostic[],
+	newerSchema: boolean,
+): IssueDetail {
+	const sorted = sortDiagnostics(diagnostics);
+	const state: IssueState = newerSchema ? "read_only" : hasError(sorted) ? "invalid" : "ok";
+	const {
+		uid,
+		id,
+		title,
+		status,
+		priority,
+		blocked,
+		assignee,
+		labels,
+		file,
+		project_uid,
+		created_at,
+		blocked_reason,
+		estimate,
+		due,
+		blocked_by,
+		body,
+		revision,
+	} = fields;
+	// Key order is the JSON order: the summary fields first, then the rest of the file.
+	return {
+		uid,
+		id,
+		title,
+		status,
+		priority,
+		blocked,
+		assignee,
+		labels,
+		file,
+		state,
+		valid: state === "ok",
+		diagnostics: sorted,
+		project_uid,
+		created_at,
+		blocked_reason,
+		estimate,
+		due,
+		blocked_by,
+		body,
+		revision,
+	};
+}

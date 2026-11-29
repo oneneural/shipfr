@@ -1,5 +1,6 @@
 import type { Diagnostic } from "./diagnostic.ts";
 import type { ShipfrError } from "./errors.ts";
+import type { IssueList, IssueShow } from "./issue.ts";
 import type { AddProjectResult, ProjectDetail, ProjectList, WorkspaceInfo } from "./records.ts";
 
 /** The result of every operation: a value with any warnings, or one typed error. */
@@ -25,6 +26,18 @@ export interface AddProjectInput {
 	};
 }
 
+export interface ListIssuesInput {
+	readonly scope: Scope;
+	/** Statuses to keep: slugs (`in_progress`) or labels (`In Progress`), any case; each may hold several, comma-separated. */
+	readonly status?: readonly string[];
+}
+
+export interface ShowIssueInput {
+	readonly scope: Scope;
+	/** A readable ID (`ATL-42`, any case) or a UID. */
+	readonly ref: string;
+}
+
 /**
  * Everything a client can ask of ShipFR. Core implements it in-process; the service client implements the same
  * interface later (SHIP-10), so the CLI does not change.
@@ -34,4 +47,6 @@ export interface ShipfrApi {
 	listProjects(): Promise<Outcome<ProjectList>>;
 	showProject(scope: Scope): Promise<Outcome<ProjectDetail>>;
 	workspace(): Promise<Outcome<WorkspaceInfo>>;
+	listIssues(input: ListIssuesInput): Promise<Outcome<IssueList>>;
+	showIssue(input: ShowIssueInput): Promise<Outcome<IssueShow>>;
 }

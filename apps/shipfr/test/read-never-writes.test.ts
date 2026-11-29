@@ -1,9 +1,10 @@
-import { rmSync, writeFileSync } from "node:fs";
+import { rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { machine, snapshot } from "./harness.ts";
 
 // SHIP-45: read commands never change a byte or an mtime, in a project or in the data folder, even when they fail.
+// Issue commands run against Atlas (valid issues) and Messy (every problem v1 reports) from every folder.
 const READS: readonly (readonly string[])[] = [
 	["project", "list"],
 	["project", "show"],
@@ -14,6 +15,19 @@ const READS: readonly (readonly string[])[] = [
 	["project", "show", "dev/newer"],
 	["project", "show", "dev/plain"],
 	["workspace"],
+	["issue", "list"],
+	["issue", "list", "--status", "in_progress,review"],
+	["issue", "list", "--status", "nope"],
+	["issue", "list", "--project", "MSY"],
+	["issue", "show", "ATL-42"],
+	["issue", "show", "019b3fa1-2ce8-7000-8000-000000000031"],
+	["issue", "show", "MSY-2", "--project", "MSY"],
+	["issue", "show", "MSY-4", "--project", "MSY"],
+	["issue", "show", "MSY-9", "--project", "MSY"],
+	["issue", "show", "MSY-11", "--project", "MSY"],
+	["issue", "show", "MSY-50", "--project", "MSY"],
+	["issue", "show", "ATL-404"],
+	["issue", "show", "nope"],
 ];
 
 describe("read commands never write", () => {
@@ -24,7 +38,13 @@ describe("read commands never write", () => {
 		const newer = m.project("newer");
 		const plain = m.project("plain");
 		const gone = m.project("atlas", "gone");
+		const messy = m.project("messy");
+		symlinkSync(
+			join(atlas, "src", "trips.txt"),
+			join(messy, ".shipfr", "issues", "MSY-50-link.md"),
+		);
 		await m.run(["project", "add"], atlas);
+		await m.run(["project", "add"], messy);
 		writeFileSync(
 			m.registryPath,
 			JSON.stringify({
@@ -53,15 +73,15 @@ describe("read commands never write", () => {
 		const before = snapshot(m.home);
 
 		const codes: number[] = [];
-		for (const cwd of [atlas, join(atlas, "src"), invalid, newer, plain, m.home]) {
+		for (const cwd of [atlas, join(atlas, "src"), messy, invalid, newer, plain, m.home]) {
 			for (const args of READS) {
 				codes.push((await m.run(args, cwd)).code, (await m.run([...args, "--json"], cwd)).code);
 			}
 		}
 
 		expect(snapshot(m.home)).toStrictEqual(before);
-		// The runs include successes and failures (not found, no project), so both paths are covered.
-		expect(new Set(codes)).toStrictEqual(new Set([0, 3]));
+		// The runs include successes and failures (bad input, not found, ambiguous), so every path is covered.
+		expect(new Set(codes)).toStrictEqual(new Set([0, 2, 3, 4]));
 	});
 
 	it("never create the data folder, the registry or a lock", async () => {

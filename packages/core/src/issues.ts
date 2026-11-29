@@ -1,0 +1,241 @@
+import {
+	type Blocker,
+	ISSUE_STATUSES,
+	type IssueList,
+	type IssueShow,
+	type IssueStatus,
+	type Outcome,
+	type ProjectDetail,
+	type ProjectRef,
+	STATUS_LABEL,
+} from "@shipfr/contracts";
+import { checkIssueSet } from "./issue-set.ts";
+import {
+	fileNameId,
+	ISSUES_FOLDER,
+	type IssueFile,
+	summarizeIssue,
+	viewIssue,
+} from "./issue-view.ts";
+import { failure, success } from "./outcome.ts";
+import type { ContentReader, SourceRead } from "./ports.ts";
+
+/** A project's issues, sorted by readable number, optionally kept to some statuses (SHIP-26). */
+export async function listIssues(
+	content: ContentReader,
+	project: ProjectDetail,
+	status: readonly string[] | undefined,
+): Promise<Outcome<IssueList>> {
+	const filter = parseStatusFilter(status);
+	if (!filter.ok) return filter;
+	const loaded = await loadIssues(content, project);
+	if (!loaded.ok) return loaded;
+	const wanted = filter.value;
+	// A file whose status can't be read is kept by every filter, so a problem never hides behind one.
+	const kept = loaded.value.filter(
+		({ detail }) => wanted === null || detail.status === null || wanted.includes(detail.status),
+	);
+	return success({
+		project: refOf(project),
+		status_filter: wanted,
+		issues: kept.map(({ detail }) => summarizeIssue(detail)),
+		total: loaded.value.length,
+	});
+}
+
+/** One issue by readable ID or UID, with its blockers (SHIP-24, SHIP-27). Invalid files are shown, not refused. */
+export async function showIssue(
+	content: ContentReader,
+	project: ProjectDetail,
+	ref: string,
+): Promise<Outcome<IssueShow>> {
+	const wanted = parseRef(ref);
+	if (wanted === null) {
+		return failure(
+			"invalid_input",
+			`"${ref}" is not an issue reference: use a readable ID such as ATL-42, or a UID.`,
+			{ details: { ref } },
+		);
+	}
+	const loaded = await loadIssues(content, project);
+	if (!loaded.ok) return loaded;
+	const files = loaded.value;
+
+	let matches: IssueFile[];
+	if (wanted.kind === "uid") {
+		matches = files.filter(({ detail }) => detail.uid === wanted.uid);
+	} else {
+		matches = files.filter(({ detail }) => detail.id === wanted.id);
+		// A file whose frontmatter has no readable id is still found by the ID its name starts with.
+		if (matches.length === 0) {
+			matches = files.filter(
+				({ name, detail }) => detail.id === null && fileNameId(name) === wanted.id,
+			);
+		}
+	}
+
+	const shown = wanted.kind === "uid" ? wanted.uid : wanted.id;
+	const [match] = matches;
+	if (match === undefined) {
+		return failure(
+			"not_found.issue",
+			`No issue in ${project.key ?? project.path} has the ${wanted.kind} ${shown}.`,
+			{
+				hint: "Run `shipfr issue list` to see the project's issues.",
+				details: { ref },
+			},
+		);
+	}
+	if (matches.length > 1) {
+		return failure(
+			"identity.ambiguous_id",
+			`${matches.length} files have the ${wanted.kind} ${shown}: ${matches.map((m) => m.detail.file).join(", ")}.`,
+			{
+				hint:
+					wanted.kind === "id"
+						? "Show one by its UID. To resolve it, give one of them a new id."
+						: "To resolve it, give the copied file a new uid.",
+				details: {
+					ref,
+					candidates: matches.map(({ detail: { uid, id, title, file } }) => ({
+						uid,
+						id,
+						title,
+						file,
+					})),
+				},
+			},
+		);
+	}
+
+	const blockers = match.detail.blocked_by.map((uid): Blocker => {
+		const blocker = files.find(({ detail }) => detail.uid === uid)?.detail;
+		return blocker === undefined
+			? { uid, resolved: false, id: null, title: null, status: null }
+			: { uid, resolved: true, id: blocker.id, title: blocker.title, status: blocker.status };
+	});
+	return success({ project: refOf(project), issue: match.detail, blockers });
+}
+
+/** Every issue file of the project, each checked on its own and against the others, in readable-number order. */
+async function loadIssues(
+	content: ContentReader,
+	project: ProjectDetail,
+): Promise<Outcome<IssueFile[]>> {
+	if (project.state === "missing") {
+		return failure(
+			"not_found.project",
+			project.diagnostics[0]?.message ?? `The project at ${project.path} can't be read.`,
+			{
+				hint: "Run `shipfr project list` to see the registered projects.",
+				details: { uid: project.uid, path: project.path },
+			},
+		);
+	}
+	const folder = await content.listIssueFiles(project.path);
+	if (folder.kind === "unreadable") {
+		return failure(
+			"io.failure",
+			`${ISSUES_FOLDER} at ${project.path} can't be read: ${folder.message}.`,
+			{
+				details: { path: project.path },
+			},
+		);
+	}
+	const reads = await Promise.all(
+		folder.names.map(
+			async (name): Promise<[string, SourceRead]> => [
+				name,
+				await content.readIssueFile(project.path, name),
+			],
+		),
+	);
+	const files: IssueFile[] = [];
+	// A file removed between listing and reading is gone, not a problem.
+	for (const [name, read] of reads) if (read.kind !== "missing") files.push(viewIssue(name, read));
+	return success(checkIssueSet(project, files).sort(byNumber));
+}
+
+/** By readable number (from `id`, else from the file name; neither last), then ID, UID and file. */
+function byNumber(a: IssueFile, b: IssueFile): number {
+	const na = numberOf(a);
+	const nb = numberOf(b);
+	if (na !== nb) {
+		if (na === null) return 1;
+		if (nb === null) return -1;
+		// Digit strings without leading zeros: a longer one is larger, so no number is too big to compare.
+		if (na.length !== nb.length) return na.length - nb.length;
+		return na < nb ? -1 : 1;
+	}
+	return (
+		compare(a.detail.id, b.detail.id) ||
+		compare(a.detail.uid, b.detail.uid) ||
+		compare(a.detail.file, b.detail.file)
+	);
+}
+
+function numberOf({ name, detail }: IssueFile): string | null {
+	const id = detail.id ?? fileNameId(name);
+	return id === null ? null : id.slice(id.lastIndexOf("-") + 1);
+}
+
+function compare(a: string | null, b: string | null): number {
+	if (a === b) return 0;
+	if (a === null) return 1;
+	if (b === null) return -1;
+	return a < b ? -1 : 1;
+}
+
+const UID_ANY_CASE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ID_ANY_CASE = /^([A-Za-z][A-Za-z0-9]{1,9})-0*([1-9][0-9]*)$/;
+
+type IssueRef =
+	| { readonly kind: "uid"; readonly uid: string }
+	| { readonly kind: "id"; readonly id: string };
+
+/** A UID in any case, or a readable ID in any case (`atl-42`, and `ATL-042` for `ATL-42`). */
+function parseRef(ref: string): IssueRef | null {
+	const text = ref.trim();
+	if (UID_ANY_CASE.test(text)) return { kind: "uid", uid: text.toLowerCase() };
+	const match = ID_ANY_CASE.exec(text);
+	if (match === null) return null;
+	return { kind: "id", id: `${(match[1] ?? "").toUpperCase()}-${match[2] ?? ""}` };
+}
+
+const normalize = (word: string): string =>
+	word
+		.trim()
+		.toLowerCase()
+		.replace(/[\s-]+/g, "_");
+
+/** Each status by its slug and by its label, normalised: `todo`, `to_do`, `in_progress`... */
+const STATUS_WORDS: ReadonlyMap<string, IssueStatus> = new Map(
+	ISSUE_STATUSES.flatMap((status) => [
+		[status, status],
+		[normalize(STATUS_LABEL[status]), status],
+	]),
+);
+
+/** The statuses asked for, in workflow order, or null for all. Each value may hold several, comma-separated. */
+function parseStatusFilter(values: readonly string[] | undefined): Outcome<IssueStatus[] | null> {
+	if (values === undefined || values.length === 0) return success(null);
+	const wanted = new Set<IssueStatus>();
+	for (const word of values.flatMap((value) => value.split(","))) {
+		const status = STATUS_WORDS.get(normalize(word));
+		if (status === undefined) {
+			const slugs = ISSUE_STATUSES.join(", ");
+			const labels = ISSUE_STATUSES.map((s) => STATUS_LABEL[s]).join(", ");
+			return failure(
+				"invalid_input",
+				`"${word.trim()}" is not a status. Use one of ${slugs} (or ${labels}).`,
+				{ details: { status: word.trim(), allowed: ISSUE_STATUSES } },
+			);
+		}
+		wanted.add(status);
+	}
+	return success(ISSUE_STATUSES.filter((status) => wanted.has(status)));
+}
+
+function refOf({ uid, key, name, path, state }: ProjectDetail): ProjectRef {
+	return { uid, key, name, path, state };
+}

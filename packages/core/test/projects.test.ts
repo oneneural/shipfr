@@ -281,6 +281,7 @@ describe("listProjects", () => {
 						added_at: ADDED,
 						state: "ok",
 						diagnostics: [],
+						issue_count: 0,
 					},
 					{
 						uid: RESEARCH_UID,
@@ -290,6 +291,7 @@ describe("listProjects", () => {
 						added_at: ADDED,
 						state: "ok",
 						diagnostics: [],
+						issue_count: 0,
 					},
 				],
 			},

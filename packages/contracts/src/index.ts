@@ -1,7 +1,16 @@
-export type { AddProjectInput, Outcome, Scope, ShipfrApi } from "./api.ts";
+export type {
+	AddProjectInput,
+	ListIssuesInput,
+	Outcome,
+	Scope,
+	ShipfrApi,
+	ShowIssueInput,
+} from "./api.ts";
 export type {
 	Diagnostic,
 	DiagnosticCode,
+	IdentityCode,
+	LinkCode,
 	MalformedCode,
 	RefusedCode,
 	RegistryCode,
@@ -22,6 +31,22 @@ export {
 	isRetryable,
 	type ShipfrError,
 } from "./errors.ts";
+export {
+	type Blocker,
+	ESTIMATE_UNITS,
+	type EstimateUnit,
+	ISSUE_STATUSES,
+	type IssueDetail,
+	type IssueList,
+	type IssueShow,
+	type IssueState,
+	type IssueStatus,
+	type IssueSummary,
+	PRIORITIES,
+	type Priority,
+	type ProjectRef,
+	STATUS_LABEL,
+} from "./issue.ts";
 export type {
 	AddProjectOutcome,
 	AddProjectResult,

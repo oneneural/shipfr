@@ -28,7 +28,12 @@ const codes = (result: ReturnType<typeof validate>) =>
 
 describe("a valid descriptor", () => {
 	it("has no diagnostics", () => {
-		expect(validate()).toStrictEqual({ diagnostics: [], newerSchema: false, valid: true });
+		expect(validate()).toStrictEqual({
+			brokenKeys: new Set(),
+			diagnostics: [],
+			newerSchema: false,
+			valid: true,
+		});
 	});
 
 	it("accepts every optional key", () => {
