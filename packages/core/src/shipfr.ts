@@ -1,0 +1,62 @@
+import type { Outcome, ProjectDetail, ShipfrApi } from "@shipfr/contracts";
+import { addProject } from "./add-project.ts";
+import { failure, success } from "./outcome.ts";
+import { type ContentReader, PortFailure, type Ports, type RegistryReader } from "./ports.ts";
+import { markDuplicateKeys, summarize, viewProject } from "./project-view.ts";
+import { resolveProject } from "./scope.ts";
+
+/** ShipFR in-process: every operation over the given ports, with the same results a remote client will return. */
+export function createShipfr(ports: Ports): ShipfrApi {
+	// Read operations get only the reading half of each port, so they can't write (SHIP-45).
+	const reader: Readers = { content: ports.content, registry: ports.registry };
+	return {
+		addProject: (input) => guard(() => addProject(ports, input)),
+		listProjects: () =>
+			guard(async () => {
+				const projects = await loadProjects(reader);
+				return success({ projects: projects.map(summarize) });
+			}),
+		showProject: (scope) =>
+			guard(async () => resolveProject(scope, await loadProjects(reader), reader.content)),
+		workspace: () =>
+			guard(async () => {
+				const { dataFolder, registryPath } = reader.registry.location;
+				const snapshot = await reader.registry.read();
+				return success({
+					data_folder: dataFolder,
+					registry_path: registryPath,
+					registry_exists: snapshot.exists,
+					project_count: snapshot.entries.length,
+				});
+			}),
+	};
+}
+
+interface Readers {
+	readonly content: ContentReader;
+	readonly registry: RegistryReader;
+}
+
+/** Every registered project as it is on disk now, sorted by key, then path. */
+async function loadProjects({ content, registry }: Readers): Promise<ProjectDetail[]> {
+	const { entries } = await registry.read();
+	const projects = await Promise.all(entries.map((entry) => viewProject(content, entry)));
+	return markDuplicateKeys(projects).sort(
+		(a, b) =>
+			(a.key ?? "\u{10FFFF}").localeCompare(b.key ?? "\u{10FFFF}", "en") ||
+			a.path.localeCompare(b.path, "en"),
+	);
+}
+
+/** Turns a port's expected failure into its error, and anything else into `internal`. */
+async function guard<T>(run: () => Promise<Outcome<T>>): Promise<Outcome<T>> {
+	try {
+		return await run();
+	} catch (error) {
+		if (error instanceof PortFailure) return { ok: false, error: error.error };
+		const message = error instanceof Error ? error.message : String(error);
+		return failure("internal", `Unexpected error: ${message}`, {
+			hint: "This is a bug in ShipFR. Please report it with the command you ran.",
+		});
+	}
+}

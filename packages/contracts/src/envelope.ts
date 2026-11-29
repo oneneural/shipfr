@@ -1,0 +1,32 @@
+import type { Diagnostic } from "./diagnostic.ts";
+import type { ErrorCategory, ErrorCode } from "./errors.ts";
+
+/** The version of the `--json` envelope. It changes only when a client parsing version 1 would misread it. */
+export const ENVELOPE_VERSION = 1;
+
+/** The command that produced an envelope, as `<noun>.<verb>`. */
+export type CommandName = "project.add" | "project.list" | "project.show" | "workspace" | "shipfr";
+
+export interface SuccessEnvelope<T> {
+	readonly schema_version: typeof ENVELOPE_VERSION;
+	readonly ok: true;
+	readonly command: CommandName;
+	readonly data: T;
+	readonly meta: { readonly warnings: readonly Diagnostic[] };
+}
+
+export interface FailureEnvelope {
+	readonly schema_version: typeof ENVELOPE_VERSION;
+	readonly ok: false;
+	readonly command: CommandName;
+	readonly error: {
+		readonly code: ErrorCode;
+		readonly category: ErrorCategory;
+		readonly message: string;
+		readonly hint: string | null;
+		readonly retryable: boolean;
+		readonly details: Readonly<Record<string, unknown>>;
+	};
+}
+
+export type Envelope<T> = SuccessEnvelope<T> | FailureEnvelope;

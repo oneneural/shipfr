@@ -1,0 +1,17 @@
+import type { ErrorCategory } from "@shipfr/contracts";
+
+/** Exit-code groups (decision-11): scripts can branch on the group without parsing output. */
+export const EXIT_CODE: Readonly<Record<ErrorCategory, number>> = {
+	internal: 1,
+	invalid_argument: 2,
+	not_found: 3,
+	ambiguous_project: 4,
+	recovery_required: 4,
+	validation_failed: 5,
+	schema_unsupported: 5,
+	store_unavailable: 6,
+	io_failure: 6,
+};
+
+export const EXIT_OK = 0;
+export const EXIT_USAGE = EXIT_CODE.invalid_argument;

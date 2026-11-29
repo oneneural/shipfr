@@ -1,0 +1,87 @@
+import type { ValidationCode } from "@shipfr/contracts";
+
+/** A value that breaks its key's rule: `wrong_type` or `bad_value`, and what the value must be. */
+interface ValueProblem {
+	readonly code: Exclude<ValidationCode, "validation.missing_key">;
+	readonly expected: string;
+}
+
+export type ValueCheck = (value: unknown) => ValueProblem | null;
+
+const LINE_BREAK = /[\n\r\u0085\u2028\u2029]/;
+const UID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const PROJECT_KEY = /^[A-Z][A-Z0-9]{1,9}$/;
+const TIMESTAMP = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d+)?Z$/;
+const NAMESPACE = /^[a-z][a-z0-9.-]*$/;
+
+const wrongType = (expected: string): ValueProblem => ({ code: "validation.wrong_type", expected });
+const badValue = (expected: string): ValueProblem => ({ code: "validation.bad_value", expected });
+
+const isUid = (value: string): boolean => UID.test(value);
+export const isProjectKey = (value: string): boolean => PROJECT_KEY.test(value);
+
+export function isSingleLine(value: string): boolean {
+	return value.trim() !== "" && !LINE_BREAK.test(value);
+}
+
+export const string: ValueCheck = (value) =>
+	typeof value === "string" ? null : wrongType("a string");
+
+export const singleLine: ValueCheck = (value) => {
+	if (typeof value !== "string") return wrongType("a string");
+	return isSingleLine(value) ? null : badValue("a non-empty string without line breaks");
+};
+
+export const uid: ValueCheck = (value) => {
+	if (typeof value !== "string") return wrongType("a UUID string");
+	return isUid(value)
+		? null
+		: badValue("a UUID in lowercase canonical form (8-4-4-4-12 hexadecimal digits)");
+};
+
+export const projectKey: ValueCheck = (value) => {
+	if (typeof value !== "string") return wrongType("a string such as ATL");
+	return isProjectKey(value)
+		? null
+		: badValue("2 to 10 characters: an uppercase letter, then uppercase letters or digits (ATL)");
+};
+
+/** RFC 3339 in UTC ending in `Z`, with a real calendar date and time; fractional seconds are allowed. */
+export const timestamp: ValueCheck = (value) => {
+	const expected = 'an RFC 3339 UTC timestamp such as "2026-11-29T10:05:00Z"';
+	if (typeof value !== "string") return wrongType(expected);
+	const match = TIMESTAMP.exec(value);
+	if (match === null) return badValue(expected);
+	const [year, month, day, hour, minute, second] = match.slice(1, 7).map(Number) as [
+		number,
+		number,
+		number,
+		number,
+		number,
+		number,
+	];
+	const ok = isCalendarDate(year, month, day) && hour <= 23 && minute <= 59 && second <= 59;
+	return ok ? null : badValue(expected);
+};
+
+/** A mapping of namespaces (lowercase letters, digits, hyphens and dots, starting with a letter); `shipfr` is reserved. */
+export const extensions: ValueCheck = (value) => {
+	const expected = "a mapping of namespaces such as acme or com.example.sync";
+	if (!isPlainMapping(value)) return wrongType(expected);
+	for (const name of Object.keys(value)) {
+		if (!NAMESPACE.test(name)) return badValue(`${expected}; "${name}" is not a namespace`);
+		if (name === "shipfr") return badValue(`${expected}; the shipfr namespace is reserved`);
+	}
+	return null;
+};
+
+function isPlainMapping(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isCalendarDate(year: number, month: number, day: number): boolean {
+	if (month < 1 || month > 12 || day < 1) return false;
+	const date = new Date(0);
+	date.setUTCFullYear(year, month - 1, day);
+	return date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}

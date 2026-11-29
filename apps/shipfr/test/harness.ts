@@ -1,0 +1,129 @@
+import { createHash } from "node:crypto";
+import {
+	cpSync,
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { Envelope, FailureEnvelope, SuccessEnvelope } from "@shipfr/contracts";
+import { afterEach } from "vitest";
+import { main } from "../src/compose.ts";
+
+const fixtures = fileURLToPath(new URL("./fixtures/", import.meta.url));
+const made: string[] = [];
+
+afterEach(() => {
+	for (const folder of made.splice(0)) rmSync(folder, { recursive: true, force: true });
+});
+
+export interface Run {
+	readonly code: number;
+	readonly stdout: string;
+	readonly stderr: string;
+}
+
+const NOW = new Date("2026-11-29T12:00:00.500Z");
+
+/**
+ * A throwaway machine: a temporary HOME, a data folder (SHIPFR_HOME) inside it that doesn't exist yet, and project
+ * folders copied byte for byte from the fixtures. Nothing touches the real home.
+ */
+export function machine() {
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "shipfr-e2e-")));
+	made.push(root);
+	const home = join(root, "home");
+	const data = join(home, "shipfr-data");
+	mkdirSync(home);
+	let ids = 0;
+
+	return {
+		root,
+		home,
+		data,
+		registryPath: join(data, "config.json"),
+
+		/** Copies a fixture project to `~/dev/<as>` and returns its path. */
+		project(fixture: string, as = fixture): string {
+			const path = join(home, "dev", as);
+			cpSync(join(fixtures, fixture), path, { recursive: true });
+			return path;
+		},
+
+		folder(relative: string): string {
+			const path = join(home, relative);
+			mkdirSync(path, { recursive: true });
+			return path;
+		},
+
+		/** Runs `shipfr <args>` in-process from `cwd`, without colour, with a fixed clock and sequential UUIDs. */
+		async run(args: readonly string[], cwd = home): Promise<Run> {
+			let stdout = "";
+			let stderr = "";
+			const code = await main({
+				argv: args,
+				cwd,
+				env: { HOME: home, SHIPFR_HOME: data, NO_COLOR: "1" },
+				platform: process.platform,
+				home,
+				stdout: { write: (text: string) => (stdout += text), isTTY: false },
+				stderr: { write: (text: string) => (stderr += text), isTTY: false },
+				clock: { now: () => NOW },
+				ids: {
+					uuid: () => {
+						ids += 1;
+						return `019b3fa1-2ce8-7000-8000-${String(ids).padStart(12, "a")}`;
+					},
+				},
+			});
+			return { code, stdout, stderr };
+		},
+
+		registry(): unknown {
+			return existsSync(join(data, "config.json"))
+				? JSON.parse(readFileSync(join(data, "config.json"), "utf8"))
+				: null;
+		},
+	};
+}
+
+/** Parses the one JSON envelope a successful `--json` run prints. */
+export function success<T>(run: Run): SuccessEnvelope<T> {
+	const parsed = JSON.parse(run.stdout) as Envelope<T>;
+	if (!parsed.ok) throw new Error(`expected success, got ${run.stdout}`);
+	return parsed;
+}
+
+/** Parses the one JSON envelope a failed `--json` run prints. */
+export function failed(run: Run): FailureEnvelope {
+	const parsed = JSON.parse(run.stdout) as Envelope<unknown>;
+	if (parsed.ok) throw new Error(`expected failure, got ${run.stdout}`);
+	return parsed;
+}
+
+/** Every path under `root` with its type, mode, size, mtime and content hash. */
+export function snapshot(root: string): Record<string, string> {
+	const result: Record<string, string> = {};
+	if (!existsSync(root)) return result;
+	const walk = (path: string, rel: string): void => {
+		const info = lstatSync(path, { bigint: true });
+		const hash = info.isFile() ? createHash("sha256").update(readFileSync(path)).digest("hex") : "";
+		result[rel] = `${info.mode} ${info.size} ${info.mtimeNs} ${hash}`;
+		if (info.isDirectory()) {
+			for (const name of readdirSync(path).sort()) walk(join(path, name), `${rel}/${name}`);
+		}
+	};
+	walk(root, ".");
+	return result;
+}
+
+export function fixtureBytes(relative: string): Buffer {
+	return readFileSync(join(fixtures, relative));
+}

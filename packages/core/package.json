@@ -1,0 +1,27 @@
+{
+	"name": "@shipfr/core",
+	"version": "0.0.0",
+	"private": true,
+	"type": "module",
+	"description": "The ShipFR engine: every rule, as pure commands and queries over ports",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"default": "./dist/index.js"
+		}
+	},
+	"files": [
+		"dist"
+	],
+	"scripts": {
+		"build": "tsc -b tsconfig.build.json",
+		"typecheck": "tsc -p tsconfig.json --noEmit",
+		"test": "vitest run --project core --root ../.."
+	},
+	"dependencies": {
+		"@shipfr/contracts": "workspace:*"
+	},
+	"devDependencies": {
+		"@shipfr/markdown": "workspace:*"
+	}
+}

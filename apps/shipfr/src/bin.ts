@@ -1,0 +1,15 @@
+#!/usr/bin/env node
+import { homedir } from "node:os";
+import process from "node:process";
+import { main } from "./compose.ts";
+
+// The one file that reads the process; everything else gets these values passed in.
+process.exitCode = await main({
+	argv: process.argv.slice(2),
+	cwd: process.cwd(),
+	env: process.env,
+	platform: process.platform,
+	home: homedir(),
+	stdout: process.stdout,
+	stderr: process.stderr,
+});

@@ -1,0 +1,24 @@
+{
+	"name": "shipfr",
+	"version": "0.0.0",
+	"private": true,
+	"type": "module",
+	"description": "The shipfr command: local-first work management for developers and their coding agents",
+	"bin": {
+		"shipfr": "./dist/bin.js"
+	},
+	"files": [
+		"dist"
+	],
+	"scripts": {
+		"build": "tsc -b tsconfig.build.json",
+		"typecheck": "tsc -p tsconfig.json --noEmit",
+		"test": "vitest run --project shipfr --root ../.."
+	},
+	"dependencies": {
+		"@shipfr/cli": "workspace:*",
+		"@shipfr/contracts": "workspace:*",
+		"@shipfr/core": "workspace:*",
+		"@shipfr/store": "workspace:*"
+	}
+}

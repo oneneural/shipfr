@@ -3,12 +3,21 @@ import { defineConfig } from "vitest/config";
 
 const here = (path: string): string => fileURLToPath(new URL(path, import.meta.url));
 
-// One test run across the workspace, each package a named project.
+// One test run across the workspace, each package (and app) a named project.
+const projects = {
+	contracts: "packages/contracts",
+	markdown: "packages/markdown",
+	core: "packages/core",
+	store: "packages/store",
+	cli: "packages/cli",
+	shipfr: "apps/shipfr",
+};
+
 export default defineConfig({
 	test: {
-		projects: ["markdown"].map((name) => ({
+		projects: Object.entries(projects).map(([name, root]) => ({
 			extends: true,
-			test: { name, root: here(`packages/${name}`), include: ["test/**/*.test.ts"] },
+			test: { name, root: here(root), include: ["test/**/*.test.ts"] },
 		})),
 	},
 });
