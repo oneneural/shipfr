@@ -2,7 +2,7 @@
 
 ShipFR is a local-first work-management tool for developers and coding agents. The first milestone brings two projects, Markdown issues and linked documentation into one offline workflow across the CLI, MCP and web UI.
 
-Product domain: shipfr.sh. Maintainer: OneNeural. This checkout is early: the `shipfr` command registers projects, keeps them when their folders move, lists and shows them and their issues, and changes an issue's title, status, priority, assignee, labels, estimate, due date and body, rewriting only those values in the file. Issues are written by hand for now (file format v1, [ADR 0001](docs/adr/0001-file-format-v1.md)); creating them from ShipFR comes next.
+Product domain: shipfr.sh. Maintainer: OneNeural. This checkout is early: the `shipfr` command registers projects, keeps them when their folders move, lists and shows them and their issues, creates issues with the next readable ID, and changes an issue's title, status, priority, assignee, labels, estimate, due date and body, rewriting only those values in the file. Issues are Markdown files in file format v1 ([ADR 0001](docs/adr/0001-file-format-v1.md)), so they can also be written by hand.
 
 **License:** not chosen yet. The repo has no LICENSE file until the founder decides; the decision is tracked in the workspace (doc-2).
 
@@ -44,6 +44,8 @@ cd ~/dev/my-project
 shipfr project add --init --key MYP   # start a project here (writes .shipfr/project.md)
 shipfr project list
 shipfr project show --json
+shipfr issue create --title "Add email sign-in"   # writes .shipfr/issues/MYP-1-add-email-sign-in.md
+shipfr issue create --title "Plan the launch" --priority high --labels ops,launch --due 2026-12-15 --body-file notes.md
 shipfr issue list                     # the project's issues, by number
 shipfr issue list --status in_progress,review
 shipfr issue show MYP-1               # one issue: fields, body, revision and problems
@@ -70,7 +72,7 @@ shipfr/
 ├── packages/
 │   ├── contracts/  shared types: records, diagnostic and error codes, the API, the JSON envelope
 │   ├── markdown/   source-preserving frontmatter parsing, field edits and new files
-│   ├── core/       every rule: validation, project scope, issue queries, field edits
+│   ├── core/       every rule: validation, project scope, issue queries, creating issues, field edits
 │   ├── store/      the data folder, the registry, project locks and project files on disk
 │   └── cli/        commands, human output, --json and exit codes
 ├── docs/

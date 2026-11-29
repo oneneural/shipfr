@@ -16,6 +16,7 @@ export type ErrorCode =
 	| "conflict.path_registered"
 	| "conflict.project_present"
 	| "conflict.stale_revision"
+	| "conflict.issue_exists"
 	| "validation.failed"
 	| "edit.refused"
 	| "schema.unsupported"
@@ -51,6 +52,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"conflict.path_registered": "recovery_required",
 	"conflict.project_present": "recovery_required",
 	"conflict.stale_revision": "conflict",
+	"conflict.issue_exists": "conflict",
 	"validation.failed": "validation_failed",
 	"edit.refused": "validation_failed",
 	"schema.unsupported": "schema_unsupported",

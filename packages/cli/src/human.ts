@@ -4,6 +4,7 @@ import {
 	type EditableField,
 	type Estimate,
 	type FieldChange,
+	type IssueCreate,
 	type IssueDetail,
 	type IssueEdit,
 	type IssueList,
@@ -338,6 +339,36 @@ ${labelled([["Revision", shortRevision(result.revision)]], style).join("\n")}
 ${style.bold(`${name}  ${shown(issue.title, "(no title)")}`)}
 ${labelled(fields, style).join("\n")}
 `;
+}
+
+export function issueCreate({ project, issue }: IssueCreate, ctx: HumanContext): string {
+	const { style } = ctx;
+	const fields: [string, string][] = [
+		["Status", statusLabel(issue.status)],
+		...optional(
+			"Priority",
+			issue.priority === null ? null : fieldValue("priority", issue.priority),
+		),
+		...optional("Assignee", issue.assignee),
+		...optional("Labels", issue.labels.length === 0 ? null : issue.labels.join(", ")),
+		...optional("Estimate", issue.estimate === null ? null : estimateValue(issue.estimate)),
+		...optional("Due", issue.due),
+		...optional("Body", issue.body === null || issue.body === "" ? null : lineCount(issue.body)),
+		...optional("Revision", issue.revision === null ? null : shortRevision(issue.revision)),
+		["File", issue.file],
+	];
+	const lines = [
+		style.bold(projectLine(project, ctx)),
+		"",
+		style.bold(
+			`Created ${shown(issue.id, issue.uid ?? fileName(issue.file))}  ${shown(issue.title, "(no title)")}`,
+		),
+		...labelled(fields, style),
+	];
+	if (issue.diagnostics.length > 0) {
+		lines.push("", style.bold("Problems"), diagnosticLines(issue.diagnostics, ctx));
+	}
+	return `${lines.join("\n")}\n`;
 }
 
 const FIELD_LABEL: Readonly<Record<EditableField, string>> = {

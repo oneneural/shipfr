@@ -1,5 +1,6 @@
 import type { Outcome, ProjectDetail, ShipfrApi } from "@shipfr/contracts";
 import { addProject } from "./add-project.ts";
+import { createIssue } from "./create-issue.ts";
 import { editIssue } from "./edit-issue.ts";
 import { listIssues, showIssue } from "./issues.ts";
 import { failure, success } from "./outcome.ts";
@@ -49,6 +50,12 @@ export function createShipfr(ports: Ports): ShipfrApi {
 			guard(async () => {
 				const project = await resolveProject(scope, await loadProjects(reader), reader.content);
 				return project.ok ? editIssue(ports, project.value, edit) : project;
+			}),
+		// The one write that adds an issue file: the writer, the project locks, the clock and new UIDs.
+		createIssue: ({ scope, ...input }) =>
+			guard(async () => {
+				const project = await resolveProject(scope, await loadProjects(reader), reader.content);
+				return project.ok ? createIssue(ports, project.value, input) : project;
 			}),
 	};
 }

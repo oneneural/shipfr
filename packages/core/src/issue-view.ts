@@ -20,6 +20,11 @@ export interface IssueFile {
 	readonly detail: IssueDetail;
 	readonly keyLines: ReadonlyMap<string, number>;
 	readonly newerSchema: boolean;
+	/**
+	 * The frontmatter `id` as written, a string or a number, even when it breaks its rule; null when there is none
+	 * or the file can't be parsed. Numbering new issues counts it (ADR 0001).
+	 */
+	readonly rawId: string | number | null;
 }
 
 const FILE_NAME_ID = /^([A-Z][A-Z0-9]{1,9}-[1-9][0-9]*)(?:-.*)?\.md$/;
@@ -49,7 +54,7 @@ export function viewIssue(name: string, read: Exclude<SourceRead, { kind: "missi
 		due: null,
 		blocked_by: [],
 	};
-	const none = { name, keyLines: new Map<string, number>(), newerSchema: false };
+	const none = { name, keyLines: new Map<string, number>(), newerSchema: false, rawId: null };
 
 	if (read.kind === "unreadable") {
 		const diagnostics: Diagnostic[] = [
@@ -99,10 +104,12 @@ export function viewIssue(name: string, read: Exclude<SourceRead, { kind: "missi
 		body: source.body,
 		revision: source.revision,
 	};
+	const rawId = source.data.id;
 	return {
 		name,
 		keyLines: source.keyLines,
 		newerSchema: validation.newerSchema,
+		rawId: typeof rawId === "string" || typeof rawId === "number" ? rawId : null,
 		detail: complete(detail, validation.diagnostics, validation.newerSchema),
 	};
 }

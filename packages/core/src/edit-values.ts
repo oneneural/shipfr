@@ -1,9 +1,11 @@
 import {
+	type CreateIssueInput,
 	EDITABLE_FIELDS,
 	type EditIssueInput,
 	ESTIMATE_UNITS,
 	type Estimate,
 	type EstimateUnit,
+	type IssueStatus,
 	type Outcome,
 	PRIORITIES,
 	type Priority,
@@ -83,6 +85,63 @@ export function parseAskedValues(input: FieldInput): Outcome<AskedValues> {
 	});
 }
 
+/** The values of a new issue, as the file will hold them. Optional ones are left out when not given. */
+export interface NewIssueValues {
+	readonly title: string;
+	readonly status: IssueStatus;
+	readonly priority?: Priority;
+	readonly assignee?: string;
+	/** At least one label, each once; left out when none was given. */
+	readonly labels?: readonly string[];
+	readonly estimate?: Estimate;
+	readonly due?: string;
+	readonly body: string;
+}
+
+/**
+ * Checks every value of a new issue with the same rules as an edit, before anything is read for writing: a title is
+ * required, the status defaults to `todo`, an empty list of labels is no labels, the body defaults to empty.
+ */
+export function parseNewIssueValues(
+	input: Omit<CreateIssueInput, "scope">,
+): Outcome<NewIssueValues> {
+	if (typeof input.title !== "string" || input.title.trim() === "") {
+		return failure("invalid_input", "An issue needs a title: a non-empty single line.", {
+			hint: 'Give a title, such as "Add email sign-in".',
+			details: { field: "title" },
+		});
+	}
+	const title = text("title", input.title);
+	if (!title.ok) return title;
+	const status =
+		input.status === undefined ? success<IssueStatus>("todo") : parseStatus(input.status);
+	if (!status.ok) return status;
+	const priority = input.priority === undefined ? undefined : parsePriority(input.priority);
+	if (priority !== undefined && !priority.ok) return priority;
+	const assignee = input.assignee === undefined ? undefined : text("assignee", input.assignee);
+	if (assignee !== undefined && !assignee.ok) return assignee;
+	const labels = parseLabels(input.labels === undefined ? {} : { labels: input.labels });
+	if (!labels.ok) return labels;
+	const estimate = input.estimate === undefined ? undefined : parseEstimate(input.estimate);
+	if (estimate !== undefined && !estimate.ok) return estimate;
+	const due = input.due === undefined ? undefined : parseDue(input.due);
+	if (due !== undefined && !due.ok) return due;
+	const body = parseBody(input.body ?? "");
+	if (!body.ok) return body;
+
+	const list = labels.value?.kind === "set" ? labels.value.labels : [];
+	return success({
+		title: title.value,
+		status: status.value,
+		...(priority === undefined ? {} : { priority: priority.value }),
+		...(assignee === undefined ? {} : { assignee: assignee.value }),
+		...(list.length === 0 ? {} : { labels: list }),
+		...(estimate === undefined || estimate.value === null ? {} : { estimate: estimate.value }),
+		...(due === undefined ? {} : { due: due.value }),
+		body: body.value,
+	});
+}
+
 /** The labels after an edit, from the file's current list. */
 export function nextLabels(current: readonly string[], edit: LabelEdit): readonly string[] {
 	if (edit.kind === "set") return edit.labels;
@@ -132,7 +191,9 @@ function isSafeText(value: string): boolean {
 	return isSingleLine(value) && value === value.trim() && !UNSAFE_TEXT.test(value);
 }
 
-function parseLabels(input: FieldInput): Outcome<LabelEdit | null> {
+function parseLabels(
+	input: Pick<FieldInput, "labels" | "add_labels" | "remove_labels">,
+): Outcome<LabelEdit | null> {
 	const { labels, add_labels: add = [], remove_labels: remove = [] } = input;
 	for (const label of [...(labels ?? []), ...add, ...remove]) {
 		const checked = text("label", label);

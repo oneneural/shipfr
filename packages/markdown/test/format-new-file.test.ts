@@ -92,4 +92,104 @@ describe("formatNewFile", () => {
 	it("refuses numbers that YAML can't hold", () => {
 		expect(() => formatNewFile([{ key: "a", value: Number.NaN }])).toThrow(/finite/);
 	});
+
+	it("writes a list as a block list, each item plain when it reads back, else double-quoted", () => {
+		const labels = ["backend", "no", "a, b", "#x", "- dash", "Café", "true"];
+		const bytes = formatNewFile([{ key: "labels", value: labels }]);
+		expect(decode(bytes)).toBe(
+			[
+				"---",
+				"labels:",
+				"  - backend",
+				'  - "no"',
+				"  - a, b",
+				'  - "#x"',
+				'  - "- dash"',
+				"  - Café",
+				'  - "true"',
+				"---",
+				"",
+			].join("\n"),
+		);
+		const result = parseSource(bytes);
+		expect(result.ok && result.data.labels).toStrictEqual(labels);
+	});
+
+	it("writes a mapping as a block mapping, in the given key order", () => {
+		const bytes = formatNewFile([{ key: "estimate", value: { value: 2.5, unit: "days" } }]);
+		expect(decode(bytes)).toBe("---\nestimate:\n  value: 2.5\n  unit: days\n---\n");
+		const result = parseSource(bytes);
+		expect(result.ok && result.data.estimate).toStrictEqual({ value: 2.5, unit: "days" });
+	});
+
+	it("refuses an empty list or mapping and mapping keys that are not plain", () => {
+		expect(() => formatNewFile([{ key: "labels", value: [] }])).toThrow(/empty/);
+		expect(() => formatNewFile([{ key: "estimate", value: {} }])).toThrow(/empty/);
+		expect(() => formatNewFile([{ key: "estimate", value: { "a b": 1 } }])).toThrow(
+			/not a plain key/,
+		);
+	});
+
+	it("writes the body's line breaks as LF and reads it back as given", () => {
+		const body = "## Goal\r\n\r\nPasskeys.\r\n";
+		const bytes = formatNewFile([{ key: "a", value: 1 }], body);
+		expect(decode(bytes)).toBe("---\na: 1\n---\n## Goal\n\nPasskeys.\n");
+		const result = parseSource(bytes);
+		expect(result.ok && result.body).toBe("## Goal\n\nPasskeys.\n");
+	});
+
+	it("keeps a body holding delimiter lines, fences and frontmatter-like text as the body", () => {
+		const body = "\n---\nstatus: done\n---\n\n```yaml\n---\n```\n";
+		const result = parseSource(formatNewFile([{ key: "status", value: "todo" }], body));
+		expect(result.ok && result.body).toBe(body);
+		expect(result.ok && result.data.status).toBe("todo");
+	});
+
+	it("writes an empty body as nothing after the closing line", () => {
+		expect(decode(formatNewFile([{ key: "a", value: 1 }], ""))).toBe("---\na: 1\n---\n");
+	});
+
+	it("writes a new v1 issue with every M1 field, as ADR 0001's example does", () => {
+		const bytes = formatNewFile(
+			[
+				{ key: "schema_version", value: 1 },
+				{ key: "uid", value: "019b3fa1-2ce8-7000-8000-000000000042", quote: true },
+				{ key: "id", value: "ATL-42", quote: true },
+				{ key: "project_uid", value: "019b3fa1-2ce8-7000-8000-000000000001", quote: true },
+				{ key: "title", value: "Add email sign-in", quote: true },
+				{ key: "status", value: "todo" },
+				{ key: "created_at", value: "2026-11-29T10:05:00Z", quote: true },
+				{ key: "priority", value: "high" },
+				{ key: "assignee", value: "ship-cl", quote: true },
+				{ key: "labels", value: ["backend", "security"] },
+				{ key: "estimate", value: { value: 3, unit: "points" } },
+				{ key: "due", value: "2026-12-15", quote: true },
+			],
+			"## Goal\n",
+		);
+		expect(decode(bytes)).toBe(
+			[
+				"---",
+				"schema_version: 1",
+				'uid: "019b3fa1-2ce8-7000-8000-000000000042"',
+				'id: "ATL-42"',
+				'project_uid: "019b3fa1-2ce8-7000-8000-000000000001"',
+				'title: "Add email sign-in"',
+				"status: todo",
+				'created_at: "2026-11-29T10:05:00Z"',
+				"priority: high",
+				'assignee: "ship-cl"',
+				"labels:",
+				"  - backend",
+				"  - security",
+				"estimate:",
+				"  value: 3",
+				"  unit: points",
+				'due: "2026-12-15"',
+				"---",
+				"## Goal",
+				"",
+			].join("\n"),
+		);
+	});
 });

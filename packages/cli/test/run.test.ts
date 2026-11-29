@@ -1,6 +1,7 @@
 import {
 	ERROR_CATEGORY,
 	type ErrorCode,
+	type IssueCreate,
 	type IssueList,
 	type IssueSummary,
 	type Outcome,
@@ -37,6 +38,7 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 		listIssues: answer,
 		showIssue: answer,
 		editIssue: answer,
+		createIssue: answer,
 	};
 }
 
@@ -765,6 +767,182 @@ describe("project relocate", () => {
 		expect(JSON.parse(result.stdout)).toMatchObject({
 			command: "project.relocate",
 			error: { code: "conflict.project_present", category: "recovery_required" },
+		});
+	});
+});
+
+describe("issue create", () => {
+	const created: IssueCreate = {
+		project: { uid: detail.uid, key: "ATL", name: "Atlas", path: detail.path, state: "ok" },
+		issue: {
+			uid: "019b3fa1-2ce8-7000-8000-000000000043",
+			id: "ATL-43",
+			title: "Add email sign-in",
+			status: "todo",
+			priority: "high",
+			blocked: false,
+			assignee: "dana",
+			labels: ["backend", "ux"],
+			file: ".shipfr/issues/ATL-43-add-email-sign-in.md",
+			state: "ok",
+			valid: true,
+			diagnostics: [],
+			project_uid: detail.uid,
+			created_at: "2026-11-30T09:00:00Z",
+			blocked_reason: null,
+			estimate: { value: 1, unit: "days" },
+			due: "2026-12-15",
+			blocked_by: [],
+			body: "## Goal\n\nPasskeys.\n",
+			revision: `sha256:${"c".repeat(64)}`,
+		},
+	};
+
+	function recording(): { api: ShipfrApi; seen: () => unknown } {
+		let seen: unknown;
+		const api = fakeApi({ ok: true, value: created, warnings: [] });
+		api.createIssue = async (input) => {
+			seen = input;
+			return { ok: true, value: created, warnings: [] };
+		};
+		return { api, seen: () => seen };
+	}
+
+	it("passes the title alone, with the scope", async () => {
+		const { api, seen } = recording();
+		const result = await run(["issue", "create", "--title", "Add email sign-in"], api);
+		expect(result.code).toBe(0);
+		expect(seen()).toStrictEqual({
+			scope: { cwd: "/home/dana/dev/atlas" },
+			title: "Add email sign-in",
+		});
+		await run(["issue", "create", "--title", "T", "--project", "ATL"], api);
+		expect(seen()).toStrictEqual({
+			scope: { cwd: "/home/dana/dev/atlas", project: "ATL" },
+			title: "T",
+		});
+	});
+
+	it("passes every field, and the body from a file or standard input", async () => {
+		const { api, seen } = recording();
+		const args = [
+			"issue",
+			"create",
+			"--title",
+			"Add email sign-in",
+			"--status",
+			"In Progress",
+			"--priority",
+			"High",
+			"--assignee",
+			"dana",
+			"--labels",
+			"backend, ux",
+			"--estimate",
+			"2.5 days",
+			"--due",
+			"2026-12-15",
+		];
+		const fromFile = await run([...args, "--body-file", "notes.md"], api, {
+			files: { "notes.md": new TextEncoder().encode("## Goal\n") },
+		});
+		expect(fromFile.code).toBe(0);
+		expect(seen()).toStrictEqual({
+			scope: { cwd: "/home/dana/dev/atlas" },
+			title: "Add email sign-in",
+			status: "In Progress",
+			priority: "High",
+			assignee: "dana",
+			labels: ["backend", "ux"],
+			estimate: { value: 2.5, unit: "days" },
+			due: "2026-12-15",
+			body: "## Goal\n",
+		});
+		await run(["issue", "create", "--title", "T", "--body-file", "-"], api, {
+			stdin: new TextEncoder().encode("From a pipe.\n"),
+		});
+		expect(seen()).toMatchObject({ body: "From a pipe.\n" });
+	});
+
+	it.each([
+		[["issue", "create"], "issue create needs --title"],
+		[["issue", "create", "--title", "T", "--labels", " "], "at least one label"],
+		[["issue", "create", "--title", "T", "--labels", "a,,b"], "none of them empty"],
+		[["issue", "create", "--title", "T", "--estimate", "soon"], "is not an estimate"],
+		[["issue", "create", "--title", "T", "--clear", "due"], "Unknown option '--clear'"],
+		[["issue", "create", "--title", "T", "--expected-revision", "x"], "Unknown option"],
+		[["issue", "create", "--title", "T", "--body-file", "missing.md"], "Can't read the body"],
+	])("refuses %j as a usage error, exit 2, without calling the API", async (argv, message) => {
+		let called = false;
+		const api = fakeApi({ ok: true, value: created, warnings: [] });
+		api.createIssue = async () => {
+			called = true;
+			return { ok: true, value: created, warnings: [] };
+		};
+		const result = await run([...argv, "--json"], api);
+		expect(result.code).toBe(2);
+		expect(JSON.parse(result.stdout)).toMatchObject({
+			command: "issue.create",
+			error: { code: "invalid_input" },
+		});
+		expect(JSON.parse(result.stdout).error.message).toContain(message);
+		expect(called).toBe(false);
+	});
+
+	it("refuses --body-file - from a terminal", async () => {
+		const { api } = recording();
+		const result = await run(["issue", "create", "--title", "T", "--body-file", "-"], api, {
+			stdinTTY: true,
+		});
+		expect(result.code).toBe(2);
+		expect(result.stderr).toContain("shipfr issue create --title T --body-file - < notes.md");
+	});
+
+	it("prints the ID, title, fields, revision and file", async () => {
+		const { api } = recording();
+		const result = await run(["issue", "create", "--title", "Add email sign-in"], api);
+		expect(result.stdout).toBe(
+			[
+				"ATL  Atlas  ~/dev/atlas",
+				"",
+				"Created ATL-43  Add email sign-in",
+				"Status    To Do",
+				"Priority  High",
+				"Assignee  dana",
+				"Labels    backend, ux",
+				"Estimate  1 day",
+				"Due       2026-12-15",
+				"Body      3 lines",
+				"Revision  sha256:cccccccccccc",
+				"File      .shipfr/issues/ATL-43-add-email-sign-in.md",
+				"",
+			].join("\n"),
+		);
+		expect(result.stderr).toBe("");
+	});
+
+	it("prints the IssueCreate envelope with --json", async () => {
+		const { api } = recording();
+		const result = await run(["issue", "create", "--title", "Add email sign-in", "--json"], api);
+		expect(JSON.parse(result.stdout)).toStrictEqual({
+			schema_version: 1,
+			ok: true,
+			command: "issue.create",
+			data: created,
+			meta: { warnings: [] },
+		});
+	});
+
+	it("maps a refusal from the API to its exit code", async () => {
+		const api = fakeApi({
+			ok: false,
+			error: { code: "conflict.issue_exists", message: "It appeared." },
+		});
+		const result = await run(["issue", "create", "--title", "T", "--json"], api);
+		expect(result.code).toBe(4);
+		expect(JSON.parse(result.stdout)).toMatchObject({
+			command: "issue.create",
+			error: { code: "conflict.issue_exists", category: "conflict" },
 		});
 	});
 });

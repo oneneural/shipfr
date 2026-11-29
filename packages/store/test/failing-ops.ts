@@ -1,7 +1,15 @@
-import { open, rename, unlink } from "node:fs/promises";
+import { link, open, rename, unlink } from "node:fs/promises";
 import type { FileOps, WriteHandle } from "../src/index.ts";
 
-export type Step = "open" | "writeFile" | "chmod" | "sync" | "close" | "rename" | "folder-sync";
+export type Step =
+	| "open"
+	| "writeFile"
+	| "chmod"
+	| "sync"
+	| "close"
+	| "rename"
+	| "link"
+	| "folder-sync";
 
 /** The real calls, except that `step` fails with ENOSPC (only for the temporary file, or the folder for `folder-sync`). */
 export function failing(step: Step): FileOps {
@@ -16,7 +24,7 @@ export function failing(step: Step): FileOps {
 			if (step === "folder-sync" && !isTemp) {
 				return { ...bound, sync: async () => Promise.reject(enospc()) };
 			}
-			if (!isTemp || step === "open" || step === "rename" || step === "folder-sync") return bound;
+			if (!isTemp || ["open", "rename", "link", "folder-sync"].includes(step)) return bound;
 			return {
 				...bound,
 				[step]: async () => {
@@ -28,6 +36,10 @@ export function failing(step: Step): FileOps {
 		async rename(from, to) {
 			if (step === "rename") throw enospc();
 			await rename(from, to);
+		},
+		async link(from, to) {
+			if (step === "link") throw enospc();
+			await link(from, to);
 		},
 		unlink,
 	};

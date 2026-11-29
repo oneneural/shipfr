@@ -1,12 +1,14 @@
 import { posix } from "node:path";
-import { editSource, formatNewFile, parseSource } from "@shipfr/markdown";
+import { editSource, formatNewFile, parseSource, revisionOf } from "@shipfr/markdown";
 import type {
 	ContentStore,
 	DescriptorField,
 	FieldEdit,
 	FieldsEdit,
+	IssueCreateWrite,
 	IssueFolderRead,
 	IssueWrite,
+	NewIssueFile,
 	Ports,
 	ProjectLocks,
 	Registry,
@@ -38,6 +40,10 @@ export class MemoryContent implements ContentStore {
 		fields: readonly FieldEdit[];
 		locked: boolean;
 	}[] = [];
+	/** Every new issue file, with whether the project lock was held. */
+	readonly issueCreates: { root: string; name: string; file: NewIssueFile; locked: boolean }[] = [];
+	/** Runs just before a new issue file is created, as if another program wrote one in between. */
+	beforeIssueCreate: ((root: string, name: string) => void) | undefined;
 	/** Runs just before an issue write reads the file, as if another program changed it in between. */
 	beforeIssueWrite: ((root: string, name: string) => void) | undefined;
 	locks: MemoryLocks | undefined;
@@ -145,6 +151,15 @@ export class MemoryContent implements ContentStore {
 			edited: result.edited.map(({ key }) => key),
 			body: result.body,
 		};
+	}
+
+	async createIssueFile(root: string, name: string, file: NewIssueFile): Promise<IssueCreateWrite> {
+		this.beforeIssueCreate?.(root, name);
+		if (this.issues.get(root)?.has(name) === true) return { kind: "exists" };
+		const bytes = formatNewFile(file.fields, file.body);
+		this.issueCreates.push({ root, name, file, locked: (this.locks?.held.size ?? 0) > 0 });
+		this.issue(root, name, bytes);
+		return { kind: "created", revision: revisionOf(bytes) };
 	}
 
 	async readDescriptor(root: string): Promise<SourceRead> {

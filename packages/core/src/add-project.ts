@@ -17,6 +17,7 @@ import type {
 	RegistryEntry,
 } from "./ports.ts";
 import { DESCRIPTOR_FILE, markDuplicateKeys, viewProject } from "./project-view.ts";
+import { wholeSeconds } from "./time.ts";
 import { validateDescriptor } from "./validate-descriptor.ts";
 import { isProjectKey, isSingleLine } from "./values.ts";
 
@@ -207,9 +208,4 @@ export function pathRegistered(
 			details: { path: folder, registered_uid: holder.uid },
 		},
 	};
-}
-
-/** ShipFR writes timestamps in whole seconds (ADR 0001). */
-function wholeSeconds(date: Date): string {
-	return `${date.toISOString().slice(0, 19)}Z`;
 }

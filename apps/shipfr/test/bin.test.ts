@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -127,6 +127,25 @@ describe("the shipfr binary", () => {
 			expect(readFileSync(file, "utf8")).toContain(
 				`\nstatus: ${a.code === 0 ? "review" : "done"}\n`,
 			);
+		}
+	}, 30000);
+
+	it("gives two processes creating issues at once different IDs, and keeps both files", async () => {
+		for (let round = 0; round < 5; round += 1) {
+			const m = machine();
+			const atlas = m.project("atlas");
+			shipfr(["project", "add"], atlas, m.home, m.data);
+			const create = (title: string) =>
+				shipfrAsync(["issue", "create", "--title", title, "--json"], atlas, m.home, m.data);
+			const runs = await Promise.all([create("Left"), create("Right"), create("Middle")]);
+			expect(runs.map((run) => run.code)).toStrictEqual([0, 0, 0]);
+			const ids = runs.map((run) => JSON.parse(run.stdout).data.issue.id as string);
+			expect([...ids].sort()).toStrictEqual(["ATL-44", "ATL-45", "ATL-46"]);
+			const issues = join(atlas, ".shipfr", "issues");
+			for (const [i, title] of ["left", "right", "middle"].entries()) {
+				expect(existsSync(join(issues, `${ids[i]}-${title}.md`))).toBe(true);
+			}
+			expect(readdirSync(issues).filter((name) => name.startsWith("."))).toStrictEqual([]);
 		}
 	}, 30000);
 

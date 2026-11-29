@@ -13,6 +13,7 @@ export type CommandName =
 	| "issue.list"
 	| "issue.show"
 	| "issue.edit"
+	| "issue.create"
 	| "workspace"
 	| "shipfr";
 

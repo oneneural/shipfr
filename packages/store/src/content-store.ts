@@ -5,8 +5,10 @@ import {
 	type ContentStore,
 	type DescriptorField,
 	type FieldsEdit,
+	type IssueCreateWrite,
 	type IssueFolderRead,
 	type IssueWrite,
+	type NewIssueFile,
 	PortFailure,
 	type SourceRead,
 } from "@shipfr/core";
@@ -139,6 +141,32 @@ export function createFileContentStore({
 				: { kind: "stale", currentRevision: latest };
 		},
 
+		async createIssueFile(root, name, file: NewIssueFile): Promise<IssueCreateWrite> {
+			const folder = issuesPath(root);
+			const path = join(folder, name);
+			if (basename(name) !== name || name.startsWith(".") || !name.endsWith(".md")) {
+				throw refusal(path, "is not an issue file name");
+			}
+			const bytes = formatNewFile(file.fields, file.body);
+			if (bytes.length > MAX_FILE_BYTES) {
+				throw refusal(path, `would be larger than ${MAX_FILE_BYTES} bytes, the most ShipFR reads`);
+			}
+			let madeFolder = false;
+			try {
+				madeFolder = (await mkdir(folder)) === undefined;
+			} catch (error) {
+				if (errorCode(error) !== "EEXIST") throw ioFailure("create", folder, error);
+			}
+			try {
+				return (await createFile(path, bytes, fileOps))
+					? { kind: "created", revision: revisionOf(bytes) }
+					: { kind: "exists" };
+			} catch (error) {
+				if (madeFolder) await rmdir(folder).catch(() => undefined);
+				throw ioFailure("write", path, error);
+			}
+		},
+
 		async createDescriptor(root, fields: readonly DescriptorField[]) {
 			const folder = join(root, ".shipfr");
 			const bytes = formatNewFile(fields);
@@ -149,7 +177,7 @@ export function createFileContentStore({
 				if (errorCode(error) !== "EEXIST") throw ioFailure("create", folder, error);
 			}
 			try {
-				return (await createFile(descriptorPath(root), bytes)) ? "created" : "exists";
+				return (await createFile(descriptorPath(root), bytes, fileOps)) ? "created" : "exists";
 			} catch (error) {
 				if (madeFolder) await rmdir(folder).catch(() => undefined);
 				throw ioFailure("write", descriptorPath(root), error);

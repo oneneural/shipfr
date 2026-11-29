@@ -9,7 +9,7 @@ import {
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
-import { open, rename, unlink } from "node:fs/promises";
+import { link, open, rename, unlink } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { PortFailure } from "@shipfr/core";
@@ -188,6 +188,7 @@ describe("setting an issue's status on disk", () => {
 				renames += 1;
 				await rename(from, to);
 			},
+			link,
 			unlink,
 			open: async (path, flags, mode) => {
 				const handle = await open(path, flags, mode);
