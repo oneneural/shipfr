@@ -33,7 +33,7 @@ ShipFR keeps machine-local state in one user data folder. Project files never ho
 
 - **The lock:** `config.lock` beside the registry, created with O_EXCL and holding the owner's pid, host, start time and a random token. A lock whose process on this host no longer runs is removed; a live one is waited for (about 2 seconds), then `store.locked`, which is retryable. Only the token's owner removes the lock. Two processes that find the same stale lock at the same moment can race; one-shot CLI runs make that rare, and the service (SHIP-10) becomes the single writer.
 - **Under the lock** the registry is read again, core decides (add, move, keep or refuse), and a change is written to a temporary file beside it, fsynced, renamed over `config.json`, and the folder fsynced. A crash leaves the old file or the new one.
-- **A new descriptor** (`project add --init`) is written to a temporary file in `.shipfr/`, fsynced, then hard-linked to `project.md`. The link fails if a file appeared in the meantime, so an existing descriptor is never overwritten. The temporary file is always removed.
+- **A new descriptor** (`project add --init`) is written to a temporary file in `.shipfr/`, fsynced, then hard-linked to `project.md`. The link fails if a file appeared in the meantime, so an existing descriptor is never overwritten. The temporary file is always removed. `project add --init` doesn't make `.shipfr/issues/` (Git would drop the empty folder anyway); the first `issue create` does ([below](#creating-an-issue-file)).
 
 ## Project locks
 
@@ -54,6 +54,18 @@ ShipFR keeps machine-local state in one user data folder. Project files never ho
 A failure at any step removes the temporary file and reports `io.failure` with the reason (for example `EACCES` for a read-only folder, `ENOSPC` for a full disk); the old file is complete, since it is only ever replaced by a rename. A folder fsync that the platform can't do (Windows) is ignored, as the rename has happened.
 
 **Limits:** the rename gives the file a new inode, so its owner (when another user owns it), ACLs and extended attributes are not carried over; only the mode is. The gap between step 4 and step 5 is microseconds but not zero: an editor saving in exactly that gap loses its change. A crash between steps 3 and 5 leaves the old file complete and a `.…tmp` file, which listings skip; removing it waits for the write journal (Coordinate slice).
+
+## Creating an issue file
+
+`createIssueFile(root, name, { fields, body })`, called by core under the project lock with the name and keys it chose:
+
+1. **Check the name:** a plain `*.md` name not starting with `.`; otherwise `io.failure`.
+2. **Build the bytes** with `@shipfr/markdown`'s `formatNewFile` (UTF-8, no BOM, LF, the body's CRLF written as LF). A file over 1 MiB is `io.failure`.
+3. **Make `.shipfr/issues/`** when it is missing (`.shipfr/` must exist: it holds the descriptor). An `issues` that is a file fails with `io.failure`.
+4. **Write a temporary file** `.<name>.<pid>.<random>.tmp` in `issues/` (O_EXCL, mode 0644 less the umask), fsync, close.
+5. **Hard-link it to the name.** The link fails if a file has the name, so nothing is ever overwritten: the result is `exists` and core numbers again. The temporary file is removed in every case, then the folder is fsynced.
+
+A failure at any step is `io.failure` with the reason; no new file and no temporary file are left, and an `issues/` folder this call made is removed again. The same create-by-link writes the descriptor (`project add --init`).
 
 ## Reading project files
 

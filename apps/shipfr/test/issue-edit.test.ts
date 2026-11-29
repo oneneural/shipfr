@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { open, rename, unlink } from "node:fs/promises";
+import { link, open, rename, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import type { IssueEdit, IssueShow } from "@shipfr/contracts";
 import type { FileOps } from "@shipfr/store";
@@ -410,6 +410,7 @@ function fullDisk(): FileOps {
 			};
 		},
 		rename,
+		link,
 		unlink,
 	};
 }

@@ -6,7 +6,7 @@ The filesystem adapters core runs on: the user data folder, the project registry
 
 - `resolveDataFolder({ env, platform, home })`: `SHIPFR_HOME`, or the platform's user data folder.
 - `createFileRegistry(dataFolder, { lock?, fileOps? })`: core's `Registry` over `config.json`, with a lock file and atomic writes: adding an entry, or moving one (`project relocate`: only its `path` changes). `fileOps` is for tests that fail a step of the write.
-- `createFileContentStore({ fileOps? })`: core's `ContentStore` over project folders: the descriptor, the issue files in `.shipfr/issues/`, and the issue edit (`editIssueFields`: fields and the body), which splices with `@shipfr/markdown` and replaces the file atomically. `fileOps` (the open, rename and unlink calls a write makes) is for tests that fail a step.
+- `createFileContentStore({ fileOps? })`: core's `ContentStore` over project folders: the descriptor, the issue files in `.shipfr/issues/`, the issue edit (`editIssueFields`: fields and the body), which splices with `@shipfr/markdown` and replaces the file atomically, and a new issue file (`createIssueFile`), written with `formatNewFile` and linked into place, never over an existing file. `fileOps` (the open, rename, link and unlink calls a write makes) is for tests that fail a step.
 - `createFileProjectLocks(dataFolder)`: core's `ProjectLocks`, one lock file per project in the data folder's `locks/`.
 
 Paths, the registry format, locking, how an issue file is replaced and how writes stay atomic are in [docs/data-folder.md](docs/data-folder.md).
@@ -18,4 +18,4 @@ Paths, the registry format, locking, how an issue file is replaced and how write
 
 ## Test
 
-`pnpm exec vitest run --project store` from the repo root. Tests work in new temporary folders and compare every path's bytes, mode and mtime before and after reads; the write tests fail each step of a replace and check the old file and that no temporary file is left.
+`pnpm exec vitest run --project store` from the repo root. Tests work in new temporary folders and compare every path's bytes, mode and mtime before and after reads; the write tests fail each step of a replace or a create and check the old file, that no new file appears and that no temporary file is left.

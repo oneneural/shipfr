@@ -15,7 +15,8 @@ import { fileNameId, summarizeIssue } from "./issue-view.ts";
 import { findIssue, loadIssues, parseIssueRef, refOf } from "./issues.ts";
 import { failure, success } from "./outcome.ts";
 import type { ContentStore, FieldEdit, ProjectLocks } from "./ports.ts";
-import { DESCRIPTOR_FILE, viewProject } from "./project-view.ts";
+import { viewProject } from "./project-view.ts";
+import { checkProjectWritable } from "./writable.ts";
 
 /** A full revision, or `sha256:` and at least the first 12 hex digits of one, as `issue show` prints it. */
 const REVISION = /^sha256:[0-9a-f]{12,64}$/i;
@@ -252,42 +253,6 @@ function refusedHint(key: string | undefined, code: string | undefined): string 
 	return code === "refused.value_comment"
 		? `Move the comment out of \`${key}\` in an editor, or make the change there; ${below}`
 		: `Write \`${key}\` as one plain value in an editor; ${below}`;
-}
-
-/** Writes need a project whose descriptor is valid v1: not missing, not newer, not invalid (ADR 0001). */
-function checkProjectWritable(project: ProjectDetail): Outcome<null> {
-	const shown = project.key ?? project.path;
-	switch (project.state) {
-		case "ok":
-			return success(null);
-		case "missing":
-			return failure(
-				"not_found.project",
-				project.diagnostics[0]?.message ?? `The project at ${project.path} can't be read.`,
-				{
-					hint: "Run `shipfr project list` to see the registered projects.",
-					details: { uid: project.uid, path: project.path },
-				},
-			);
-		case "read_only":
-			return failure(
-				"schema.unsupported",
-				`${shown} uses a newer file format than this ShipFR supports, so its files are never written.`,
-				{
-					hint: "Update ShipFR to edit it.",
-					details: { file: DESCRIPTOR_FILE, diagnostics: project.diagnostics },
-				},
-			);
-		case "invalid":
-			return failure(
-				"validation.failed",
-				`${DESCRIPTOR_FILE} of ${shown} has problems, so ShipFR won't write the project's files until they are fixed.`,
-				{
-					hint: "Run `shipfr project show` to see them.",
-					details: { file: DESCRIPTOR_FILE, diagnostics: project.diagnostics },
-				},
-			);
-	}
 }
 
 function stale(shown: string, file: string, expected: string, current: string): Outcome<IssueEdit> {

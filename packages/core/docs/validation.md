@@ -100,7 +100,7 @@ The `registry.project_missing` and `registry.uid_mismatch` messages end with "If
 
 ## What blocks a write
 
-`issue edit` checks, under the project lock, the project and every issue file again, then refuses to write:
+`issue edit` checks, under the project lock, the project and every issue file again, then refuses to write (`issue create` refuses on the same project rows, and never on the other issue files, whose numbers it counts):
 
 | The file or project | Error | Exit |
 | --- | --- | --- |

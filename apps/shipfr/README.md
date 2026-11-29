@@ -1,10 +1,11 @@
 # shipfr
 
-The `shipfr` command: local-first work management for developers and their coding agents. It keeps a project's issues as Markdown files in the project (`.shipfr/`) and changes only the value you ask it to change. It needs Node 26.13.1 or later and works offline.
+The `shipfr` command: local-first work management for developers and their coding agents. It keeps a project's issues as Markdown files in the project (`.shipfr/`), creates new ones and changes only the value you ask it to change. It needs Node 26.13.1 or later and works offline.
 
 ```bash
 cd ~/dev/my-project
 shipfr project add --init --key MYP   # start a project here (writes .shipfr/project.md)
+shipfr issue create --title "Add email sign-in" --priority high
 shipfr issue list
 shipfr issue show MYP-1
 shipfr issue edit MYP-1 --status in_progress
@@ -29,7 +30,7 @@ This app wires `@shipfr/core` to the filesystem adapters in `@shipfr/store` and 
 
 - `src/bin.ts` is the only file of the app that reads `process` (argv, cwd, env, standard input and output).
 - `src/compose.ts` builds the in-process `ShipfrApi`: the data folder from `SHIPFR_HOME` or the platform default, the file registry, the content store, the project locks, the system clock and UUIDv7 IDs. It gives the CLI standard input (read only for `--body-file -`) and file reads relative to the current folder (`--body-file PATH`), and stdout and stderr that drop output once their reader has gone (`shipfr issue list | head -1`), so a closed pipe ends in the command's own exit code rather than a stack trace. Tests can also pass failing `fileOps` to simulate a full disk, and their own standard input.
-- `scripts/` holds the release tooling, which reads `process` as tools do: `pack.ts` bundles and packs the tarball, `smoke.ts` installs a tarball offline and runs the Read journey, field edits, a clear, labels, an estimate, a body edit, a move with `project relocate`, a closed pipe and a quoted `no` included, and `release-tag.ts` checks a tag against the version. [Releasing](../../docs/releasing.md) says how they are used.
+- `scripts/` holds the release tooling, which reads `process` as tools do: `pack.ts` bundles and packs the tarball, `smoke.ts` installs a tarball offline and runs the Read journey, field edits, a clear, labels, an estimate, a body edit, a move with `project relocate`, a closed pipe, a quoted `no` and issue creation included, and `release-tag.ts` checks a tag against the version. [Releasing](../../docs/releasing.md) says how they are used.
 
 Run it from a checkout:
 
@@ -41,4 +42,4 @@ pnpm release:pack && pnpm release:smoke   # the installable tarball, packed and 
 
 ## Test
 
-`pnpm exec vitest run --project shipfr` from the repo root, after `pnpm build` (one suite runs the built binary). The end-to-end tests copy the byte-exact projects in `test/fixtures/` (`atlas` with valid issues, `messy` with every problem file format v1 reports, `edits` with one issue per way of writing a file and its status-edit golden result in `edits-expected/`, `fields` with one issue per way of writing the title, priority, assignee and due date and the golden results of each field edit in `fields-expected/`, and broken descriptors) into a new temporary folder with its own `HOME` and `SHIPFR_HOME`, run every command in-process, and check text, JSON, exit codes, that read commands change nothing, and that `issue edit` changes only the values asked for, refuses files and values it must not write, fails safely and never loses a racing change, and that `project relocate` follows a renamed, moved or symlinked folder and refuses a copy. `test/release-tag.test.ts` covers the tag check. The packed tarball is tested by `pnpm release:smoke`, in CI on every pull request.
+`pnpm exec vitest run --project shipfr` from the repo root, after `pnpm build` (one suite runs the built binary). The end-to-end tests copy the byte-exact projects in `test/fixtures/` (`atlas` with valid issues, `messy` with every problem file format v1 reports, `edits` with one issue per way of writing a file and its status-edit golden result in `edits-expected/`, `fields` with one issue per way of writing the title, priority, assignee and due date and the golden results of each field edit in `fields-expected/`, the files `issue create` writes in `create-expected/`, and broken descriptors) into a new temporary folder with its own `HOME` and `SHIPFR_HOME`, run every command in-process, and check text, JSON, exit codes, that read commands change nothing, that `issue create` numbers new issues as ADR 0001 says, never overwrites a file and leaves nothing behind when a write fails, that `issue edit` changes only the values asked for, refuses files and values it must not write, fails safely and never loses a racing change, and that `project relocate` follows a renamed, moved or symlinked folder and refuses a copy. `test/release-tag.test.ts` covers the tag check. The packed tarball is tested by `pnpm release:smoke`, in CI on every pull request.

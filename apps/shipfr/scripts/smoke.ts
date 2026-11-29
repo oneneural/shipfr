@@ -542,6 +542,72 @@ try {
 		'issue edit --assignee no writes assignee: "no" as one inserted line',
 		no,
 	);
+
+	// issue create: the next ID beside the malformed BRK-1, every field, the body from standard input.
+	const createJson = shipfr(
+		[
+			"issue",
+			"create",
+			"--title",
+			"Ship the first build",
+			"--status",
+			"review",
+			"--priority",
+			"high",
+			"--assignee",
+			"dana",
+			"--labels",
+			"release,no",
+			"--estimate",
+			"2 days",
+			"--due",
+			"2026-12-15",
+			"--body-file",
+			"-",
+			"--json",
+		],
+		broken,
+		"## Goal\n\nShip it.\n",
+	);
+	const createEnvelope = JSON.parse(createJson.stdout) as Envelope;
+	const createdIssue = createEnvelope.data?.issue as Record<string, unknown> | undefined;
+	const newFile = join(broken, ".shipfr", "issues", "BRK-2-ship-the-first-build.md");
+	check(
+		createJson.code === 0 &&
+			createEnvelope.command === "issue.create" &&
+			createdIssue?.id === "BRK-2" &&
+			existsSync(newFile),
+		"issue create --json writes BRK-2-ship-the-first-build.md, counting the malformed BRK-1",
+		createJson,
+	);
+	check(
+		readFileSync(newFile, "utf8").includes('labels:\n  - release\n  - "no"\n') &&
+			!readFileSync(newFile, "utf8").includes("\r"),
+		"the new file has LF newlines and a block list with a YAML 1.1 boolean quoted",
+	);
+	const shownNew = json(["issue", "show", "BRK-2"], broken, "issue.show", true);
+	check(
+		JSON.stringify(shownNew.data?.issue) === JSON.stringify(createdIssue) &&
+			createdIssue?.status === "review" &&
+			createdIssue?.body === "## Goal\n\nShip it.\n" &&
+			createdIssue?.valid === true,
+		"issue show reads the new issue back exactly as issue create reported it",
+	);
+	const plainCreate = shipfr(["issue", "create", "--title", "Pack the bags"], work);
+	check(
+		plainCreate.code === 0 &&
+			plainCreate.stdout.includes("Created ATL-44  Pack the bags") &&
+			plainCreate.stdout.includes("Revision  sha256:"),
+		"issue create prints the new ID, title and revision",
+		plainCreate,
+	);
+	const beforeBad = treeState(work);
+	const badCreate = shipfr(["issue", "create", "--title", "Bad", "--due", "2026-02-30"], work);
+	check(
+		badCreate.code === 2 && JSON.stringify(treeState(work)) === JSON.stringify(beforeBad),
+		"issue create with an invalid --due exits 2 and creates nothing",
+		badCreate,
+	);
 } finally {
 	rmSync(root, { recursive: true, force: true });
 }

@@ -1,0 +1,177 @@
+import {
+	type CreateIssueInput,
+	FORMAT_VERSION,
+	type IssueCreate,
+	type Outcome,
+	type ProjectDetail,
+} from "@shipfr/contracts";
+import { type NewIssueValues, parseNewIssueValues } from "./edit-values.ts";
+import { ISSUES_FOLDER, type IssueFile } from "./issue-view.ts";
+import { loadIssues, refOf } from "./issues.ts";
+import { failure, success } from "./outcome.ts";
+import type { Clock, ContentStore, IdGenerator, NewIssueField, ProjectLocks } from "./ports.ts";
+import { viewProject } from "./project-view.ts";
+import { wholeSeconds } from "./time.ts";
+import { checkProjectWritable } from "./writable.ts";
+
+interface CreatePorts {
+	readonly content: ContentStore;
+	readonly locks: ProjectLocks;
+	readonly clock: Clock;
+	readonly ids: IdGenerator;
+}
+
+/** How often a name that appeared after the scan is numbered again before giving up. */
+const ATTEMPTS = 3;
+const MAX_SLUG = 50;
+
+/**
+ * Creates an issue (SHIP-23): every value is checked first. Under the project lock, core reads the project and every
+ * issue file again, takes the next readable number (ADR 0001 Identity), names the file `<id>-<slug>.md` and asks the
+ * writer to create it, never over an existing file. The new issue is read back as `issue show` reads it.
+ */
+export async function createIssue(
+	ports: CreatePorts,
+	project: ProjectDetail,
+	input: Omit<CreateIssueInput, "scope">,
+): Promise<Outcome<IssueCreate>> {
+	const values = parseNewIssueValues(input);
+	if (!values.ok) return values;
+
+	return ports.locks.withProjectLock(project.uid, async () => {
+		// Read again under the lock: another writer may have changed the project since it was resolved.
+		const current = await viewProject(ports.content, project);
+		const writable = checkProjectWritable(current);
+		if (!writable.ok) return writable;
+		const key = current.key ?? "";
+		const uid = ports.ids.uuid();
+		const createdAt = wholeSeconds(ports.clock.now());
+
+		let name = "";
+		for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
+			const loaded = await loadIssues(ports.content, current);
+			if (!loaded.ok) return loaded;
+			const id = `${key}-${nextNumber(loaded.value, key)}`;
+			name = fileName(id, values.value.title);
+			const fields = newIssueFields(values.value, { uid, id, projectUid: current.uid, createdAt });
+			const write = await ports.content.createIssueFile(current.path, name, {
+				fields,
+				body: values.value.body,
+			});
+			if (write.kind === "exists") continue;
+
+			const after = await loadIssues(ports.content, current);
+			if (!after.ok) return after;
+			const created = after.value.find((file) => file.name === name);
+			if (created === undefined) {
+				return failure(
+					"not_found.issue",
+					`${ISSUES_FOLDER}/${name} was removed just after ShipFR created it.`,
+					{ details: { file: `${ISSUES_FOLDER}/${name}` } },
+				);
+			}
+			return success({ project: refOf(current), issue: created.detail });
+		}
+		return failure(
+			"conflict.issue_exists",
+			`${ISSUES_FOLDER}/${name} appeared while ShipFR was creating it, ${ATTEMPTS} times; nothing was written.`,
+			{
+				hint: "Another program is writing issue files here. Try again when it has finished.",
+				details: { file: `${ISSUES_FOLDER}/${name}` },
+			},
+		);
+	});
+}
+
+/**
+ * One more than the highest number held by any issue file: its frontmatter `id` as written, whatever its key or
+ * case and even when it breaks its rule, and its name's ID prefix. Counting more can only skip a number, never
+ * reuse one.
+ */
+function nextNumber(files: readonly IssueFile[], projectKey: string): bigint {
+	let highest = 0n;
+	for (const file of files) {
+		for (const held of [idNumber(file.rawId), nameNumber(file.name, projectKey)]) {
+			if (held !== null && held > highest) highest = held;
+		}
+	}
+	return highest + 1n;
+}
+
+const ID_NUMBER = /^\s*[A-Za-z][A-Za-z0-9]{1,9}-(\d+)\s*$/;
+const NAME_NUMBER = /^([A-Za-z][A-Za-z0-9]{1,9})-(\d+)(?=[-.])/;
+
+function idNumber(id: string | number | null): bigint | null {
+	if (typeof id === "number") return Number.isSafeInteger(id) && id > 0 ? BigInt(id) : null;
+	if (id === null) return null;
+	const digits = ID_NUMBER.exec(id)?.[1];
+	return digits === undefined ? null : BigInt(digits);
+}
+
+/**
+ * The number a file name's ID prefix holds: `ATL-42-...` or `ATL-042.md`. A lowercase prefix (`release-2026-plan.md`)
+ * is not an ID unless it is the project's own key in another case (`atl-7-x.md`).
+ */
+function nameNumber(name: string, projectKey: string): bigint | null {
+	const match = NAME_NUMBER.exec(name);
+	if (match === null) return null;
+	const [, key = "", digits = ""] = match;
+	const isKey = key === key.toUpperCase() || key.toUpperCase() === projectKey;
+	return isKey ? BigInt(digits) : null;
+}
+
+/** `<id>-<slug>.md`, or `<id>.md` when the title has no letters or digits ShipFR can use (ADR 0001 File names). */
+function fileName(id: string, title: string): string {
+	const slug = slugOf(title);
+	return slug === "" ? `${id}.md` : `${id}-${slug}.md`;
+}
+
+/**
+ * Lowercase ASCII letters, digits and single hyphens, at most 50 characters, cut at a word boundary. Accents are
+ * dropped (`Café` gives `cafe`); a single word longer than 50 characters is cut at 50.
+ */
+export function slugOf(title: string): string {
+	const words = title
+		.normalize("NFKD")
+		.replace(/\p{M}/gu, "")
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, "-")
+		.replace(/^-+|-+$/g, "");
+	if (words.length <= MAX_SLUG) return words;
+	const head = words.slice(0, MAX_SLUG);
+	if (words[MAX_SLUG] === "-") return head;
+	const boundary = head.lastIndexOf("-");
+	return boundary > 0 ? head.slice(0, boundary) : head;
+}
+
+/** The keys of a new issue in ADR 0001's order, quoted as in its example; optional keys only when given. */
+function newIssueFields(
+	values: NewIssueValues,
+	identity: {
+		readonly uid: string;
+		readonly id: string;
+		readonly projectUid: string;
+		readonly createdAt: string;
+	},
+): NewIssueField[] {
+	const fields: NewIssueField[] = [
+		{ key: "schema_version", value: FORMAT_VERSION },
+		{ key: "uid", value: identity.uid, quote: true },
+		{ key: "id", value: identity.id, quote: true },
+		{ key: "project_uid", value: identity.projectUid, quote: true },
+		{ key: "title", value: values.title, quote: true },
+		{ key: "status", value: values.status },
+		{ key: "created_at", value: identity.createdAt, quote: true },
+	];
+	if (values.priority !== undefined) fields.push({ key: "priority", value: values.priority });
+	if (values.assignee !== undefined) {
+		fields.push({ key: "assignee", value: values.assignee, quote: true });
+	}
+	if (values.labels !== undefined) fields.push({ key: "labels", value: values.labels });
+	if (values.estimate !== undefined) {
+		const { value, unit } = values.estimate;
+		fields.push({ key: "estimate", value: { value, unit } });
+	}
+	if (values.due !== undefined) fields.push({ key: "due", value: values.due, quote: true });
+	return fields;
+}

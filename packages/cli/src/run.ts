@@ -54,6 +54,7 @@ Start here:
   shipfr project list                   every registered project
   shipfr project show                   the project you are in
   shipfr project relocate               after moving or renaming the project's folder
+  shipfr issue create --title "Add email sign-in" --priority high --labels backend
   shipfr issue list                     the project's issues, by number
   shipfr issue list --status in_progress,review
   shipfr issue show ATL-42              one issue: fields, body and problems
@@ -233,7 +234,9 @@ export async function runCli(io: CliIo): Promise<number> {
 			report("project.show", outcome, (value) => human.projectDetail(value, ctx));
 		});
 
-	const issue = program.command("issue").description("list, read and edit a project's issues");
+	const issue = program
+		.command("issue")
+		.description("create, list, read and edit a project's issues");
 
 	issue
 		.command("list")
@@ -270,6 +273,63 @@ export async function runCli(io: CliIo): Promise<number> {
 		});
 
 	const collect = (value: string, previous: string[]): string[] => [...previous, value];
+	issue
+		.command("create")
+		.description(
+			"create an issue with the next readable ID: .shipfr/issues/<id>-<slug>.md, status todo unless given",
+		)
+		.option("--title <title>", "the title (required)")
+		.option("--status <status>", "todo (default), in_progress, review or done (or a label)")
+		.option("--priority <priority>", "urgent, high, medium or low")
+		.option("--assignee <name>", "the person or agent the issue is assigned to")
+		.option("--labels <labels>", "labels, separated with commas")
+		.option(
+			"--estimate <estimate>",
+			'a number and a unit: points, hours or days, such as "3 points"',
+		)
+		.option("--due <date>", "the due date, YYYY-MM-DD")
+		.option("--body-file <path>", "the body: this file's text, or standard input with -")
+		.action(async (_options: unknown, command: Command) => {
+			ran = "issue.create";
+			const options = command.optsWithGlobals<CreateOptions>();
+			if (options.title === undefined) {
+				return usage('issue create needs --title, such as --title "Add email sign-in".');
+			}
+			let labels: string[] | undefined;
+			if (options.labels !== undefined) {
+				if (options.labels.trim() === "") {
+					return usage("Give at least one label with --labels, or leave it out.");
+				}
+				const list = labelList([options.labels], "--labels");
+				if (typeof list === "string") return usage(list);
+				labels = list;
+			}
+			let estimate: { value: number; unit: string } | undefined;
+			if (options.estimate !== undefined) {
+				const parsed = parseEstimate(options.estimate);
+				if (typeof parsed === "string") return usage(parsed);
+				estimate = parsed;
+			}
+			let body: string | undefined;
+			if (options.bodyFile !== undefined) {
+				const read = await readBody(io, "issue create --title T", options.bodyFile);
+				if (!read.ok) return fail("issue.create", read.error);
+				body = read.body;
+			}
+			const outcome = await io.api.createIssue({
+				scope: scopeOf(io.cwd, options.project),
+				title: options.title,
+				...(options.status === undefined ? {} : { status: options.status }),
+				...(options.priority === undefined ? {} : { priority: options.priority }),
+				...(options.assignee === undefined ? {} : { assignee: options.assignee }),
+				...(labels === undefined ? {} : { labels }),
+				...(estimate === undefined ? {} : { estimate }),
+				...(options.due === undefined ? {} : { due: options.due }),
+				...(body === undefined ? {} : { body }),
+			});
+			report("issue.create", outcome, (value) => human.issueCreate(value, ctx));
+		});
+
 	issue
 		.command("edit <ref>")
 		.description(
@@ -318,7 +378,7 @@ export async function runCli(io: CliIo): Promise<number> {
 			if (typeof fields === "string") return usage(fields);
 			let body: string | undefined;
 			if (options.bodyFile !== undefined) {
-				const read = await readBody(io, ref, options.bodyFile);
+				const read = await readBody(io, `issue edit ${ref}`, options.bodyFile);
 				if (!read.ok) return fail("issue.edit", read.error);
 				body = read.body;
 			}
@@ -359,6 +419,18 @@ export async function runCli(io: CliIo): Promise<number> {
 		usage(usageMessage(error.message));
 	}
 	return exitCode;
+}
+
+interface CreateOptions {
+	readonly project?: string;
+	readonly title?: string;
+	readonly status?: string;
+	readonly priority?: string;
+	readonly assignee?: string;
+	readonly labels?: string;
+	readonly estimate?: string;
+	readonly due?: string;
+	readonly bodyFile?: string;
 }
 
 interface EditOptions {
@@ -489,7 +561,8 @@ const MAX_BODY_BYTES = 1024 * 1024;
  */
 async function readBody(
 	io: CliIo,
-	ref: string,
+	/** The command as the hint shows it, such as `issue edit ATL-42`. */
+	shown: string,
 	path: string,
 ): Promise<{ ok: true; body: string } | { ok: false; error: ShipfrError }> {
 	const bad = (message: string, hint?: string): { ok: false; error: ShipfrError } => ({
@@ -505,7 +578,7 @@ async function readBody(
 	if (path === "-" && io.stdin.isTTY === true) {
 		return bad(
 			"--body-file - reads the body from standard input, which is a terminal here.",
-			`Pipe or redirect the body: shipfr issue edit ${ref} --body-file - < notes.md`,
+			`Pipe or redirect the body: shipfr ${shown} --body-file - < notes.md`,
 		);
 	}
 	let bytes: Uint8Array;
@@ -569,6 +642,7 @@ function commandOf(argv: readonly string[]): CommandName {
 		if (words[1] === "list") return "issue.list";
 		if (words[1] === "show") return "issue.show";
 		if (words[1] === "edit") return "issue.edit";
+		if (words[1] === "create") return "issue.create";
 	}
 	return "shipfr";
 }

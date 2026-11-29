@@ -160,3 +160,9 @@ export interface IssueEdit {
 	/** The revision of the file's bytes now (the same as `previous_revision` when unchanged). */
 	readonly revision: string;
 }
+
+/** The result of `issue create`: the new issue as `issue show` reads it back, with its revision. */
+export interface IssueCreate {
+	readonly project: ProjectRef;
+	readonly issue: IssueDetail;
+}

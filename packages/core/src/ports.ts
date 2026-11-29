@@ -73,6 +73,26 @@ export type IssueWrite =
 	| { readonly kind: "refused"; readonly diagnostics: readonly Diagnostic[] }
 	| { readonly kind: "missing" };
 
+/** One frontmatter key of a new issue file, in the order core chose. */
+export interface NewIssueField {
+	readonly key: string;
+	/** A scalar, the labels (at least one), or the estimate as its value and unit. */
+	readonly value: string | number | readonly string[] | Readonly<Record<string, string | number>>;
+	/** Double-quote a string value (UIDs, IDs, text, timestamps and dates, as in ADR 0001's example). */
+	readonly quote?: boolean;
+}
+
+/** A new issue file core decided on: its keys in order and its body. */
+export interface NewIssueFile {
+	readonly fields: readonly NewIssueField[];
+	readonly body: string;
+}
+
+/** What happened to a new issue file: created, with the revision of its bytes, or a file already had the name. */
+export type IssueCreateWrite =
+	| { readonly kind: "created"; readonly revision: string }
+	| { readonly kind: "exists" };
+
 export interface ContentWriter {
 	/** Writes `.shipfr/project.md` atomically, never over an existing file: `exists` if one is already there. */
 	createDescriptor(root: string, fields: readonly DescriptorField[]): Promise<"created" | "exists">;
@@ -83,6 +103,12 @@ export interface ContentWriter {
 	 * `PortFailure` (`io.failure`) and leaves the file as it was.
 	 */
 	editIssueFields(root: string, name: string, edit: FieldsEdit): Promise<IssueWrite>;
+	/**
+	 * Writes a new entry of `.shipfr/issues/` (creating the folder when it is missing) atomically, never over an
+	 * existing file: `exists` if one already has the name. A failure to write throws `PortFailure` (`io.failure`)
+	 * and leaves neither the file nor a temporary file behind.
+	 */
+	createIssueFile(root: string, name: string, file: NewIssueFile): Promise<IssueCreateWrite>;
 }
 
 export type ContentStore = ContentReader & ContentWriter;

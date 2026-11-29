@@ -1,6 +1,6 @@
 import type { Diagnostic } from "./diagnostic.ts";
 import type { ShipfrError } from "./errors.ts";
-import type { IssueEdit, IssueList, IssueShow } from "./issue.ts";
+import type { IssueCreate, IssueEdit, IssueList, IssueShow } from "./issue.ts";
 import type {
 	AddProjectResult,
 	ProjectDetail,
@@ -100,6 +100,31 @@ export interface EditIssueInput {
 }
 
 /**
+ * Creates one issue in the project the scope names, with the next readable ID, a new UID, `created_at` now, and the
+ * values given; the same value rules as `EditIssueInput`. A field left out is not written (status defaults to
+ * `todo`); there is nothing to clear.
+ */
+export interface CreateIssueInput {
+	readonly scope: Scope;
+	/** A non-empty single line without control characters or surrounding spaces. */
+	readonly title: string;
+	/** A slug (`in_progress`) or a label (`In Progress`), any case; `todo` when left out. */
+	readonly status?: string;
+	/** `urgent`, `high`, `medium` or `low`, any case. */
+	readonly priority?: string;
+	/** One person or agent, as for the title. */
+	readonly assignee?: string;
+	/** Each a non-empty single line as for the title, each once; `[]` is the same as none. */
+	readonly labels?: readonly string[];
+	/** A positive, finite number and `points`, `hours` or `days`, any case, singular or plural. */
+	readonly estimate?: { readonly value: number; readonly unit: string };
+	/** A real calendar date, `YYYY-MM-DD`. */
+	readonly due?: string;
+	/** Markdown text without NUL, at most 1 MiB in UTF-8, written after the closing `---` line with LF newlines. */
+	readonly body?: string;
+}
+
+/**
  * Everything a client can ask of ShipFR. Core implements it in-process; the service client implements the same
  * interface later (SHIP-10), so the CLI does not change.
  */
@@ -112,4 +137,5 @@ export interface ShipfrApi {
 	listIssues(input: ListIssuesInput): Promise<Outcome<IssueList>>;
 	showIssue(input: ShowIssueInput): Promise<Outcome<IssueShow>>;
 	editIssue(input: EditIssueInput): Promise<Outcome<IssueEdit>>;
+	createIssue(input: CreateIssueInput): Promise<Outcome<IssueCreate>>;
 }

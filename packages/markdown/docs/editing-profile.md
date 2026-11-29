@@ -102,4 +102,11 @@ Until v0.1.0-pre.1 these codes named the status (`refused.status_alias` and the 
 
 ## Writing a new file
 
-`formatNewFile` writes a file nobody has edited yet, such as the descriptor `project add --init` creates: `---`, one `key: value` line per entry in the given order, `---`, then the body, as UTF-8 without a byte order mark, with LF newlines and a final newline. Strings are plain when they read back as the same string and are not a YAML 1.1 boolean, and double-quoted otherwise (JSON escaping); an entry can ask for quotes, as ShipFR does for UIDs, keys, names and timestamps. The function parses its own output and throws if it doesn't read back as the entries. It is never used on an existing file: edits splice.
+`formatNewFile` writes a file nobody has edited yet, such as the descriptor `project add --init` creates and the issue `issue create` creates: `---`, the entries in the given order, `---`, then the body, as UTF-8 without a byte order mark, with LF newlines and a final newline.
+
+- **Scalars** are one `key: value` line. Strings are plain when they read back as the same string and are not a YAML 1.1 boolean, and double-quoted otherwise (JSON escaping); an entry can ask for quotes, as ShipFR does for UIDs, IDs, keys, names, titles, assignees, timestamps and dates (ADR 0001's example).
+- **A list** (labels) is a block list: `labels:`, then one `  - item` line per item, each plain when it reads back after `- ` and is not a YAML 1.1 boolean, otherwise double-quoted (`  - "no"`, `  - "#x"`). An empty list is not written; callers leave the key out.
+- **A mapping** (the estimate) is a block mapping: `estimate:`, then `  value: 3` and `  unit: points`, in the given key order.
+- **The body** follows the closing `---` line exactly as given, with CRLF line breaks written as LF, and a final newline added when a non-empty body lacks one. Nothing else is added: no blank line, no H1.
+
+The function parses its own output and throws if it doesn't read back as the entries and the body. It is never used on an existing file: edits splice.

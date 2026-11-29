@@ -1,5 +1,4 @@
 import { randomBytes } from "node:crypto";
-import { link } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { type FileOps, nodeFileOps, type WriteHandle } from "./file-ops.ts";
 import { errorCode } from "./io-failure.ts";
@@ -94,16 +93,20 @@ export async function replaceFile(
  * Creates `path` with `bytes` only if nothing is there, all or nothing: temp, fsync, then a hard link, which fails
  * if a file appeared in the meantime. Returns false when `path` already exists.
  */
-export async function createFile(path: string, bytes: Uint8Array): Promise<boolean> {
-	const temp = await writeTemp(path, bytes, nodeFileOps, undefined);
+export async function createFile(
+	path: string,
+	bytes: Uint8Array,
+	ops: FileOps = nodeFileOps,
+): Promise<boolean> {
+	const temp = await writeTemp(path, bytes, ops, undefined);
 	try {
-		await link(temp, path);
+		await ops.link(temp, path);
 	} catch (error) {
 		if (errorCode(error) === "EEXIST") return false;
 		throw error;
 	} finally {
-		await nodeFileOps.unlink(temp).catch(() => undefined);
+		await ops.unlink(temp).catch(() => undefined);
 	}
-	await syncFolder(dirname(path), nodeFileOps);
+	await syncFolder(dirname(path), ops);
 	return true;
 }
