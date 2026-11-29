@@ -7,7 +7,6 @@ import { machine, VERSION } from "./harness.ts";
 import {
 	alive,
 	bin,
-	logLength,
 	portTaken,
 	serviceFiles,
 	shipfr,
@@ -43,9 +42,8 @@ describe("shipfr service start, status and stop", () => {
 		// A test of --port itself, on ports no other test uses; the next one when another suite's run of this test
 		// holds it.
 		const { port, start } = await bindTestPort(async (candidate) => {
-			const from = logLength(m);
 			const run = shipfr(["service", "start", "--port", String(candidate)], atlas, m);
-			return run.code === 6 && portTaken(m, from) ? undefined : { port: candidate, start: run };
+			return run.code === 6 && portTaken(m) ? undefined : { port: candidate, start: run };
 		}, PORT_FLAG_PORTS);
 		expect(start.code).toBe(0);
 		expect(start.stderr).toBe("");

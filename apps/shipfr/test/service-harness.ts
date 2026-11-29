@@ -76,16 +76,10 @@ export async function startService(
 	});
 }
 
-/** The length of the machine's service log now, so a later `portTaken` reads only what came after. */
-export function logLength(m: Machine): number {
+/** Whether the machine's last service start found its port taken (each start writes its log afresh). */
+export function portTaken(m: Machine): boolean {
 	const { log } = serviceFiles(m);
-	return existsSync(log) ? readFileSync(log, "utf8").length : 0;
-}
-
-/** Whether the machine's service log says, after its first `from` characters, that its port was taken. */
-export function portTaken(m: Machine, from = 0): boolean {
-	const { log } = serviceFiles(m);
-	return existsSync(log) && taken(readFileSync(log, "utf8").slice(from));
+	return existsSync(log) && taken(readFileSync(log, "utf8"));
 }
 
 function taken(log: unknown): boolean {
