@@ -57,6 +57,7 @@ export {
 	STATUS_LABEL,
 	type TextField,
 } from "./issue.ts";
+export type { IssuePage, McpControl, ProjectPage } from "./mcp.ts";
 export type {
 	AddProjectOutcome,
 	AddProjectResult,
