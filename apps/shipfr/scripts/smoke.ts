@@ -998,6 +998,52 @@ try {
 		listedWeb.ok && (listedWeb.value?.projects ?? []).some((p) => p.key === "ATL"),
 		"the app's API call with the cookie lists the projects",
 	);
+	// The project's issues, as the issue list and its open detail read them (SHIP-11.5), and a link to one issue.
+	const fromApp = async (path: string, body: unknown): Promise<Record<string, unknown>> =>
+		(await (
+			await fetch(`${address}${path}`, {
+				method: "POST",
+				headers: {
+					...fresh,
+					"content-type": "application/json",
+					origin: address,
+					"sec-fetch-site": "same-origin",
+					cookie,
+				},
+				body: JSON.stringify(body),
+			})
+		).json()) as Record<string, unknown>;
+	const scope = { cwd: "/", project: "ATL" };
+	const issuesWeb = (await fromApp("/v1/listIssues", { scope })) as {
+		ok: boolean;
+		value?: { issues?: { id: string | null; updated_at?: unknown }[] };
+	};
+	const firstIssue = issuesWeb.value?.issues?.find((issue) => issue.id !== null);
+	check(
+		issuesWeb.ok &&
+			firstIssue?.id != null &&
+			typeof firstIssue.updated_at === "string" &&
+			!Number.isNaN(Date.parse(firstIssue.updated_at)),
+		"the app's call with the cookie lists the project's issues, each with when its file last changed",
+	);
+	const issueId = firstIssue?.id ?? "";
+	const shownWeb = (await fromApp("/v1/showIssue", { scope, ref: issueId })) as {
+		ok: boolean;
+		value?: { issue?: { id?: string; body?: unknown } };
+	};
+	check(
+		shownWeb.ok &&
+			shownWeb.value?.issue?.id === issueId &&
+			typeof shownWeb.value.issue.body === "string",
+		`the app's call with the cookie shows ${issueId} with its body`,
+	);
+	const issuePage = await fetch(`${address}/projects/ATL/issues/${issueId}`, {
+		headers: { ...fresh, cookie },
+	});
+	check(
+		issuePage.status === 200 && (await issuePage.text()) === html,
+		`a link to /projects/ATL/issues/${issueId} loads the app's page`,
+	);
 	const replay = await fetch(signIn, { redirect: "manual", headers: fresh });
 	await replay.body?.cancel();
 	const withoutCookie = await fromPage(false);
