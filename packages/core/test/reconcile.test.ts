@@ -1,0 +1,339 @@
+import type { Change } from "@shipfr/contracts";
+import { revisionOf } from "@shipfr/markdown";
+import { describe, expect, it } from "vitest";
+import { createReconciler, createShipfr, PortFailure, type ProjectLocks } from "../src/index.ts";
+import {
+	ATLAS_UID,
+	descriptorText,
+	issueText,
+	MemoryContent,
+	MemoryRegistry,
+	memoryPorts,
+	NEW_UID,
+	uid,
+} from "./memory-ports.ts";
+
+// SHIP-11.3: the reconciler finds changes made to a project's files outside ShipFR, and never reports the service's
+// own writes a second time.
+
+const ROOT = "/dev/atlas";
+const MOVED = "/dev/atlas-moved";
+const ENTRY = { uid: ATLAS_UID, path: ROOT, added_at: "2026-11-01T09:00:00Z" };
+const ATLAS = descriptorText(ATLAS_UID, "ATL", "Atlas");
+const encoder = new TextEncoder();
+const rev = (text: string): string => revisionOf(encoder.encode(text));
+const project = { uid: ATLAS_UID, key: "ATL", path: ROOT };
+
+function setup(files: Record<string, string> = { "ATL-1-one.md": issueText(1) }) {
+	const content = new MemoryContent().descriptor(ROOT, ATLAS);
+	for (const [name, text] of Object.entries(files)) content.issue(ROOT, name, text);
+	const ports = memoryPorts(content, new MemoryRegistry().with(ENTRY));
+	const reconciler = createReconciler(ports);
+	const api = createShipfr({ ...ports, events: reconciler.sink });
+	const changes = ports.events.changes;
+	const external = (): Change[] => changes.filter((c) => c.origin === "external");
+	return { content, ports, reconciler, api, changes, external };
+}
+
+const issue = (
+	kind: Change["kind"],
+	file: string,
+	n: number | null,
+	revision: string | null,
+	previous: string | null = null,
+): Change => ({
+	kind,
+	origin: "external",
+	project,
+	issue: {
+		uid: n === null ? null : uid(n),
+		id: n === null ? null : `ATL-${n}`,
+		file,
+		previous_file: previous,
+	},
+	revision,
+	fields: null,
+});
+
+describe("the reconciler", () => {
+	it("publishes nothing for the baseline, and nothing again while the files stay as they are", async () => {
+		const { reconciler, changes } = setup();
+		expect(await reconciler.reconcile(ENTRY, "all")).toStrictEqual({
+			kind: "reconciled",
+			published: 0,
+		});
+		expect(await reconciler.reconcile(ENTRY, "all")).toStrictEqual({
+			kind: "reconciled",
+			published: 0,
+		});
+		expect(await reconciler.reconcile(ENTRY, ["ATL-1-one.md"])).toMatchObject({ published: 0 });
+		expect(changes).toStrictEqual([]);
+	});
+
+	it("publishes one external change for an added, an edited and a deleted file, in file-name order", async () => {
+		const { content, reconciler, external } = setup({
+			"ATL-1-one.md": issueText(1),
+			"ATL-2-two.md": issueText(2),
+		});
+		await reconciler.reconcile(ENTRY, "all");
+		const edited = issueText(1, { title: '"Edited in an editor"' });
+		content.issue(ROOT, "ATL-1-one.md", edited);
+		content.issue(ROOT, "ATL-3-three.md", issueText(3));
+		content.issues.get(ROOT)?.delete("ATL-2-two.md");
+		expect(await reconciler.reconcile(ENTRY, ["ATL-1-one.md"])).toMatchObject({ published: 3 });
+		expect(external()).toStrictEqual([
+			issue("issue.edited", "ATL-1-one.md", 1, rev(edited)),
+			issue("issue.deleted", "ATL-2-two.md", 2, null),
+			issue("issue.created", "ATL-3-three.md", 3, rev(issueText(3))),
+		]);
+	});
+
+	it("reports a rename of a file with the same uid as one issue.renamed", async () => {
+		const { content, reconciler, external } = setup();
+		await reconciler.reconcile(ENTRY, "all");
+		content.issues.get(ROOT)?.delete("ATL-1-one.md");
+		content.issue(ROOT, "ATL-1-renamed.md", issueText(1));
+		await reconciler.reconcile(ENTRY, ["ATL-1-one.md", "ATL-1-renamed.md"]);
+		expect(external()).toStrictEqual([
+			issue("issue.renamed", "ATL-1-renamed.md", 1, rev(issueText(1)), "ATL-1-one.md"),
+		]);
+		await reconciler.reconcile(ENTRY, "all");
+		expect(external()).toHaveLength(1);
+	});
+
+	it("reports a rename of a file without a uid as a delete and a create", async () => {
+		const noUid = issueText(1, { uid: null, id: null });
+		const { content, reconciler, external } = setup({ "notes.md": noUid });
+		await reconciler.reconcile(ENTRY, "all");
+		content.issues.get(ROOT)?.delete("notes.md");
+		content.issue(ROOT, "notes-2.md", noUid);
+		await reconciler.reconcile(ENTRY, "all");
+		expect(external()).toStrictEqual([
+			issue("issue.created", "notes-2.md", null, rev(noUid)),
+			issue("issue.deleted", "notes.md", null, null),
+		]);
+	});
+
+	it("finds changes no hint named when asked for everything, and only reads the hinted names otherwise", async () => {
+		const { content, reconciler, external } = setup({
+			"ATL-1-one.md": issueText(1),
+			"ATL-2-two.md": issueText(2),
+		});
+		await reconciler.reconcile(ENTRY, "all");
+		const edited = issueText(2, { status: "done" });
+		content.issue(ROOT, "ATL-2-two.md", edited);
+		await reconciler.reconcile(ENTRY, ["ATL-1-one.md"]);
+		expect(external()).toStrictEqual([]);
+		await reconciler.reconcile(ENTRY, "all");
+		expect(external()).toStrictEqual([issue("issue.edited", "ATL-2-two.md", 2, rev(edited))]);
+	});
+
+	it("publishes nothing for a hinted file whose bytes are unchanged", async () => {
+		const { content, reconciler, changes } = setup();
+		await reconciler.reconcile(ENTRY, "all");
+		content.issue(ROOT, "ATL-1-one.md", issueText(1));
+		await reconciler.reconcile(ENTRY, ["ATL-1-one.md", "ATL-9-never.md"]);
+		expect(changes).toStrictEqual([]);
+	});
+
+	it("reports an edited descriptor as project.edited, before the issue changes", async () => {
+		const { content, reconciler, external } = setup();
+		await reconciler.reconcile(ENTRY, "all");
+		const renamed = descriptorText(ATLAS_UID, "ATL", "Atlas, renamed");
+		content.descriptor(ROOT, renamed);
+		content.issue(ROOT, "ATL-0-zero.md", issueText(2));
+		await reconciler.reconcile(ENTRY, []);
+		expect(external()).toStrictEqual([
+			{
+				kind: "project.edited",
+				origin: "external",
+				project,
+				issue: null,
+				revision: rev(renamed),
+				fields: null,
+			},
+			issue("issue.created", "ATL-0-zero.md", 2, rev(issueText(2))),
+		]);
+	});
+
+	it("reports a gone descriptor once, holds the issues back, and compares them when the project is back", async () => {
+		const { content, reconciler, external } = setup({
+			"ATL-1-one.md": issueText(1),
+			"ATL-2-two.md": issueText(2),
+		});
+		await reconciler.reconcile(ENTRY, "all");
+		const issues = content.issues.get(ROOT);
+		content.descriptors.delete(ROOT);
+		content.issues.delete(ROOT);
+		await reconciler.reconcile(ENTRY, "all");
+		await reconciler.reconcile(ENTRY, "all");
+		const gone: Change = {
+			kind: "project.edited",
+			origin: "external",
+			project,
+			issue: null,
+			revision: null,
+			fields: null,
+		};
+		expect(external()).toStrictEqual([gone]);
+
+		content.descriptor(ROOT, ATLAS);
+		if (issues !== undefined) content.issues.set(ROOT, issues);
+		content.issues.get(ROOT)?.delete("ATL-2-two.md");
+		await reconciler.reconcile(ENTRY, []);
+		expect(external()).toStrictEqual([
+			gone,
+			{ ...gone, revision: rev(ATLAS) },
+			issue("issue.deleted", "ATL-2-two.md", 2, null),
+		]);
+	});
+
+	it("compares a relocated project's files at the new path with what it saw at the old one", async () => {
+		const { content, reconciler, external } = setup({
+			"ATL-1-one.md": issueText(1),
+			"ATL-2-two.md": issueText(2),
+		});
+		await reconciler.reconcile(ENTRY, "all");
+		content.descriptor(MOVED, ATLAS);
+		content.issue(MOVED, "ATL-1-one.md", issueText(1));
+		content.issue(MOVED, "ATL-2-two.md", issueText(2));
+		const moved = { ...ENTRY, path: MOVED };
+		await reconciler.reconcile(moved, "all");
+		expect(external()).toStrictEqual([]);
+		const edited = issueText(2, { status: "review" });
+		content.issue(MOVED, "ATL-2-two.md", edited);
+		await reconciler.reconcile(moved, "all");
+		expect(external()).toStrictEqual([
+			{
+				...issue("issue.edited", "ATL-2-two.md", 2, rev(edited)),
+				project: { ...project, path: MOVED },
+			},
+		]);
+	});
+
+	it("a project missing at its baseline gives project.edited when it appears, and its files become the baseline", async () => {
+		const content = new MemoryContent();
+		const ports = memoryPorts(content, new MemoryRegistry().with(ENTRY));
+		const reconciler = createReconciler(ports);
+		await reconciler.reconcile(ENTRY, "all");
+		content.descriptor(ROOT, ATLAS).issue(ROOT, "ATL-1-one.md", issueText(1));
+		await reconciler.reconcile(ENTRY, ["ATL-1-one.md"]);
+		expect(ports.events.changes.map((c) => [c.kind, c.revision])).toStrictEqual([
+			["project.edited", rev(ATLAS)],
+		]);
+		await reconciler.reconcile(ENTRY, "all");
+		expect(ports.events.changes).toHaveLength(1);
+	});
+
+	it("never reports the service's own creates and edits again", async () => {
+		const { api, reconciler, changes, external } = setup();
+		await reconciler.reconcile(ENTRY, "all");
+		const created = await api.createIssue({ scope: { cwd: ROOT }, title: "Pack the bags" });
+		const edited = await api.editIssue({ scope: { cwd: ROOT }, ref: "ATL-1", status: "done" });
+		expect(created.ok && edited.ok).toBe(true);
+		await reconciler.reconcile(ENTRY, ["ATL-1-one.md", "ATL-2-pack-the-bags.md"]);
+		await reconciler.reconcile(ENTRY, "all");
+		expect(external()).toStrictEqual([]);
+		expect(changes.map((c) => [c.kind, c.origin, c.issue?.file])).toStrictEqual([
+			["issue.created", "shipfr", "ATL-2-pack-the-bags.md"],
+			["issue.edited", "shipfr", "ATL-1-one.md"],
+		]);
+		expect(changes[0]?.issue?.uid).toBe(NEW_UID);
+	});
+
+	it("keeps a write the service makes while the baseline is read", async () => {
+		const { api, content, reconciler, external } = setup();
+		// The edit lands while the baseline lists the folder, before it reads the file.
+		const list = content.listIssueFiles.bind(content);
+		content.listIssueFiles = async (root) => {
+			const listed = await list(root);
+			content.listIssueFiles = list;
+			const edited = await api.editIssue({ scope: { cwd: ROOT }, ref: "ATL-1", status: "done" });
+			expect(edited.ok).toBe(true);
+			return listed;
+		};
+		await reconciler.reconcile(ENTRY, "all");
+		await reconciler.reconcile(ENTRY, "all");
+		expect(external()).toStrictEqual([]);
+	});
+
+	it("compares again under the project lock, so a write landing between the two reads is not reported", async () => {
+		const { api, content, ports, reconciler, external } = setup();
+		await reconciler.reconcile(ENTRY, "all");
+		content.issue(ROOT, "ATL-1-one.md", issueText(1, { status: "review" }));
+		// After the first read found the file changed, the service edits it before the lock is taken.
+		const take = ports.locks.withProjectLock.bind(ports.locks);
+		let first = true;
+		const order: string[] = [];
+		ports.locks.withProjectLock = async (projectUid, work) => {
+			if (first) {
+				first = false;
+				const edited = await api.editIssue({ scope: { cwd: ROOT }, ref: "ATL-1", status: "done" });
+				expect(edited.ok).toBe(true);
+			}
+			return take(projectUid, async () => {
+				order.push(`locked ${ports.locks.held.size}`);
+				return work();
+			});
+		};
+		await reconciler.reconcile(ENTRY, ["ATL-1-one.md"]);
+		await reconciler.reconcile(ENTRY, "all");
+		expect(external()).toStrictEqual([]);
+		expect(order).toContain("locked 1");
+	});
+
+	it("publishes the changes it finds while it holds the project lock", async () => {
+		const { content, ports, reconciler, external } = setup();
+		await reconciler.reconcile(ENTRY, "all");
+		ports.locks.taken.length = 0;
+		content.issue(ROOT, "ATL-2-two.md", issueText(2));
+		await reconciler.reconcile(ENTRY, ["ATL-2-two.md"]);
+		expect(external()).toHaveLength(1);
+		expect(ports.events.publishedWhileLocked.at(-1)).toBe(true);
+		expect(ports.locks.taken).toStrictEqual([ATLAS_UID]);
+	});
+
+	it("takes no lock when nothing changed", async () => {
+		const { ports, reconciler } = setup();
+		await reconciler.reconcile(ENTRY, "all");
+		await reconciler.reconcile(ENTRY, "all");
+		expect(ports.locks.taken).toStrictEqual([]);
+	});
+
+	it("reports a held lock as locked, publishes nothing, and finds the change on the next try", async () => {
+		const { content, ports, reconciler, external } = setup();
+		await reconciler.reconcile(ENTRY, "all");
+		content.issue(ROOT, "ATL-2-two.md", issueText(2));
+		const take = ports.locks.withProjectLock.bind(ports.locks);
+		const held: ProjectLocks["withProjectLock"] = async () => {
+			throw new PortFailure({ code: "store.locked", message: "held" });
+		};
+		ports.locks.withProjectLock = held;
+		expect(await reconciler.reconcile(ENTRY, ["ATL-2-two.md"])).toStrictEqual({ kind: "locked" });
+		expect(external()).toStrictEqual([]);
+		ports.locks.withProjectLock = take;
+		await reconciler.reconcile(ENTRY, ["ATL-2-two.md"]);
+		expect(external()).toHaveLength(1);
+	});
+
+	it("tells its listeners after a project is added or relocated through the service", async () => {
+		const { api, content, reconciler } = setup();
+		let told = 0;
+		reconciler.onProjectsChanged(() => {
+			told += 1;
+		});
+		content.folder("/dev/new");
+		expect((await api.addProject({ cwd: "/dev/new", init: { key: "NEW" } })).ok).toBe(true);
+		expect(told).toBe(1);
+		expect(await reconciler.projects()).toHaveLength(2);
+	});
+
+	it("forgets a project, so its next reconcile is a baseline again", async () => {
+		const { content, reconciler, external } = setup();
+		await reconciler.reconcile(ENTRY, "all");
+		reconciler.forget(ATLAS_UID);
+		content.issue(ROOT, "ATL-2-two.md", issueText(2));
+		await reconciler.reconcile(ENTRY, "all");
+		expect(external()).toStrictEqual([]);
+	});
+});
