@@ -175,6 +175,30 @@ function stopService(pid: number): void {
 	}
 }
 
+/** The events of an SSE body in order (comments and `retry:` skipped), null once it ends. */
+function sseEvents(response: Response): { next(): Promise<Record<string, unknown> | null> } {
+	const reader = response.body?.getReader();
+	const decoder = new TextDecoder();
+	let buffer = "";
+	return {
+		async next() {
+			for (;;) {
+				const at = buffer.indexOf("\n\n");
+				if (at >= 0) {
+					const frame = buffer.slice(0, at);
+					buffer = buffer.slice(at + 2);
+					const data = frame.split("\n").find((line) => line.startsWith("data: "));
+					if (data !== undefined) return JSON.parse(data.slice(6)) as Record<string, unknown>;
+					continue;
+				}
+				const chunk = await reader?.read();
+				if (chunk === undefined || chunk.done) return null;
+				buffer += decoder.decode(chunk.value, { stream: true });
+			}
+		},
+	};
+}
+
 function isAlive(pid: number): boolean {
 	try {
 		process.kill(pid, 0);
@@ -685,10 +709,43 @@ try {
 		(counted.data?.requests as number) - requestsBefore === 3,
 		"the service answered the list and the edit (and the status call before them)",
 	);
+	// The event stream: an edit through the service arrives as one event, and the stop ends the stream.
+	const evRecord = JSON.parse(readFileSync(join(serviceFolder, "service.json"), "utf8")) as {
+		address: string;
+		token: string;
+	};
+	const evStream = await fetch(`${evRecord.address}/v1/events`, {
+		headers: { authorization: `Bearer ${evRecord.token}` },
+	});
+	check(
+		evStream.status === 200 &&
+			(evStream.headers.get("content-type") ?? "").startsWith("text/event-stream"),
+		"GET /v1/events with the token opens an event stream",
+	);
+	const evRefused = await fetch(`${evRecord.address}/v1/events`);
+	check(evRefused.status === 401, "the event stream without the token is refused (401)");
+	const evEvents = sseEvents(evStream);
+	const evReady = await evEvents.next();
+	check(evReady?.type === "ready", "the stream starts with ready");
+	json(["issue", "edit", "ATL-44", "--priority", "high"], work, "issue.edit", true);
+	const evChanged = await evEvents.next();
+	check(
+		evChanged?.type === "change" &&
+			evChanged.kind === "issue.edited" &&
+			(evChanged.issue as Record<string, unknown> | undefined)?.id === "ATL-44" &&
+			JSON.stringify(evChanged.fields) === '["priority"]',
+		"an issue edit through the service arrives as one issue.edited event",
+	);
 	const stopped = json(["service", "stop"], work, "service.stop", true);
 	check(
 		stopped.data?.outcome === "stopped" && servicePid !== undefined && !isAlive(servicePid),
-		"service stop stops it",
+		"service stop stops it, and its process has exited when the command returns",
+	);
+	const evLast = await evEvents.next();
+	const evEnd = await evEvents.next();
+	check(
+		evLast?.type === "stopped" && evLast.reason === "asked" && evEnd === null,
+		"the stop ends the open stream with stopped",
 	);
 	servicePid = undefined;
 	const afterStop = json(["service", "status"], work, "service.status", true);
