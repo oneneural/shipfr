@@ -11,12 +11,12 @@ Every write the local service makes publishes one change event. Clients holding 
 
 ## Context
 
-Doc-3's write path ends with "publish the event that refreshes every connected client", over Server-Sent Events, on 127.0.0.1 with the session token. The web UI (SHIP-11) needs it to update live, and the file watcher (SHIP-66) will publish to the same stream later. The service ([ADR 0003](0003-one-local-service-per-user.md)) is the single writer while it runs, and MCP writes go through it ([ADR 0004](0004-mcp-through-the-local-service.md)). This is not the audit log (SHIP-55).
+Doc-3's write path ends with "publish the event that refreshes every connected client", over Server-Sent Events, on 127.0.0.1 with the session token. The web UI (SHIP-11) needs it to update live, and the file watcher (SHIP-66, [ADR 0006](0006-watching-project-files.md)) publishes to the same stream. The service ([ADR 0003](0003-one-local-service-per-user.md)) is the single writer while it runs, and MCP writes go through it ([ADR 0004](0004-mcp-through-the-local-service.md)). This is not the audit log (SHIP-55).
 
 ## Decision
 
 - **Core publishes changes through an `EventSink` port** (doc-3's port list). Each write command calls it once, after its write has landed and before it releases the project lock, so one project's changes come out in write order. It publishes for an issue create or edit and a project add or relocate. A failed or refused write, or one that changes nothing (an unchanged edit, `already_registered`), publishes nothing. Which writes count is a rule, so it stays in core. A sink that throws is ignored, so publishing never fails a write. In-process, the CLI passes no sink, since there is no client to tell.
-- **A change names what changed and carries no values:** `kind` (`issue.created`, `issue.edited`, `project.added`, `project.relocated`), the project's `uid`, `key` and `path`, the issue's `uid` and `id`, the file's new `revision` (none for a relocate, which writes only the registry), and the changed `fields` for an edit. Clients read the record again through the API, which applies the rules.
+- **A change names what changed and carries no values:** `kind` (`issue.created`, `issue.edited`, `project.added`, `project.relocated`; ADR 0006 adds `issue.renamed`, `issue.deleted` and `project.edited`), its `origin` (`shipfr`, or `external` for ADR 0006's), the project's `uid`, `key` and `path`, the issue's `uid`, `id` and `file` (and `previous_file` for a rename), the file's new `revision` (none for a relocate, which writes only the registry), and the changed `fields` for an edit. Clients read the record again through the API, which applies the rules.
 - **The log** (`createEventLog` in `@shipfr/service`) gives each change a cursor `<run>.<seq>`, where run is a new random id at each start and seq counts from 1, plus a time. It keeps the last 1000 changes.
 - **The stream** is `GET /v1/events`, behind the same token, Host and Origin checks as the API, with no CORS headers. Its frames carry the cursor as `id`, the type as `event`, and the event as one line of JSON in `data`.
   - With no `Last-Event-ID`, the stream sends `ready`.
@@ -44,6 +44,6 @@ Doc-3's write path ends with "publish the event that refreshes every connected c
 ## Consequences
 
 - A client sees each change made through the service within one round trip and refetches only what it shows.
-- Events are lost when the service stops, and a reconnecting client resyncs. Writes made in-process while no service runs, or outside ShipFR (until SHIP-66), produce no event. Clients start from a full read, so that is safe.
+- Events are lost when the service stops, and a reconnecting client resyncs. Writes made in-process while no service runs produce no event; changes made outside ShipFR while it runs do since SHIP-11.3 ([ADR 0006](0006-watching-project-files.md)), with `origin: "external"`. Clients start from a full read, so that is safe.
 - A forgotten browser tab keeps the service running, as doc-3 intends for connected clients. An idle MCP session still does not.
 - The bundle grew by about 16 kB unminified, with no new dependency. macOS and Linux only; Windows is untested.

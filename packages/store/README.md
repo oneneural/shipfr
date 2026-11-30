@@ -9,15 +9,16 @@ The filesystem adapters core runs on: the user data folder, the project registry
 - `createFileContentStore({ fileOps? })`: core's `ContentStore` over project folders: the descriptor, the issue files in `.shipfr/issues/`, the issue edit (`editIssueFields`: fields and the body), which splices with `@shipfr/markdown` and replaces the file atomically, and a new issue file (`createIssueFile`), written with `formatNewFile` and linked into place, never over an existing file. `fileOps` (the open, rename, link and unlink calls a write makes) is for tests that fail a step.
 - `createFileProjectLocks(dataFolder)`: core's `ProjectLocks`, one lock file per project in the data folder's `locks/`.
 - `createServiceFiles(dataFolder, { fileOps? })`: the local service's lock, record and log in `service/`: `read` (never creates anything), `claim`, `writeRecord`, `removeRecord` and `releaseLock` (only the owner's session), `removeStale`, `openLog` and `readLogTail`. `staleFiles(state, { unreachable })` says which files a stopped service left.
+- `watchProjectFolders(root, onHint)`: `node:fs.watch` on `<root>/.shipfr/` and `<root>/.shipfr/issues/`, not recursively, while the service runs. It hints the names that may have changed (never dot-files or names not ending in `.md`), `all` when the system gives no name or `issues/` appears, goes or is replaced, and `failed` on a watcher error. `current()` says whether the folders are still the ones watched (device and inode), since a watcher can go quiet without an error after its folder moves. It reads and writes no file.
 - `isProcessAlive(pid)`: whether a process with that pid runs on this host, the same check the locks use for a dead holder; `shipfr service stop` uses it to answer only once the service has exited.
 
 Paths, the registry format, locking, the service's files, how an issue file is replaced and how writes stay atomic are in [docs/data-folder.md](docs/data-folder.md).
 
 ## Owns, and never
 
-- **Owns:** every read and write of a file, and making writes safe (locks, temp files, fsync, rename or link, the file's mode, a last revision check before a rename).
+- **Owns:** every read and write of a file, watching project folders, and making writes safe (locks, temp files, fsync, rename or link, the file's mode, a last revision check before a rename).
 - **Never:** decides a rule (core does), writes during a read, creates the data folder before the first write, overwrites a registry or descriptor it can't read, or writes through a symbolic link, over a hard-linked or read-only issue file.
 
 ## Test
 
-`pnpm exec vitest run --project store` from the repo root. Tests work in new temporary folders and compare every path's bytes, mode and mtime before and after reads; the write tests fail each step of a replace or a create and check the old file, that no new file appears and that no temporary file is left.
+`pnpm exec vitest run --project store` from the repo root. Tests work in new temporary folders and compare every path's bytes, mode and mtime before and after reads; the write tests fail each step of a replace or a create and check the old file, that no new file appears and that no temporary file is left. The watch tests use real folders and `fs.watch`.
