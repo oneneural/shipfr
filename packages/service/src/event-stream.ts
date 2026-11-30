@@ -92,6 +92,6 @@ export function eventStream(options: EventStreamOptions): ReadableStream<Uint8Ar
 }
 
 /** One SSE frame: the event's cursor as its id, its type as the event name, and the event as one line of JSON. */
-export function frameOf(event: ServiceEvent): string {
+function frameOf(event: ServiceEvent): string {
 	return `id: ${event.cursor}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
 }
