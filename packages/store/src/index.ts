@@ -15,3 +15,4 @@ export {
 	serviceLockFor,
 	staleFiles,
 } from "./service-files.ts";
+export { type FolderHint, type FolderWatch, watchProjectFolders } from "./watch.ts";
