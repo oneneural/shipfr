@@ -193,4 +193,78 @@ describe("running the service", () => {
 		await result.stopped;
 		expect(readdirSync(f.folder)).toStrictEqual([]);
 	});
+
+	it("writes its record only once watching has started, and closes watching first when it stops", async () => {
+		const f = files();
+		const order: string[] = [];
+		let open = (): void => undefined;
+		const started = new Promise<void>((resolve) => {
+			open = resolve;
+		});
+		const watching = {
+			start: async () => {
+				order.push("start");
+				await started;
+			},
+			settled: async () => undefined,
+			close: async () => {
+				order.push(`close, record ${(await f.read()).record === null ? "gone" : "there"}`);
+			},
+		};
+		const running = onTestPort({
+			api,
+			files: f,
+			idleMs: 60_000,
+			version: "0.2.0-pre.1",
+			pid: process.pid,
+			watching,
+		});
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		expect(order).toStrictEqual(["start"]);
+		expect((await f.read()).record).toBeNull();
+		open();
+		const result = await running;
+		if (result.kind !== "started") throw new Error(result.kind);
+		expect((await f.read()).record?.address).toBe(result.status.address);
+		result.stop("asked");
+		await result.stopped;
+		expect(order).toStrictEqual(["start", "close, record there"]);
+	});
+
+	it("answers a project add or relocate only once watching has followed it", async () => {
+		const f = files();
+		let settledAt = 0;
+		const watching = {
+			start: async () => undefined,
+			settled: async () => {
+				await new Promise((resolve) => setTimeout(resolve, 150));
+				settledAt = Date.now();
+			},
+			close: async () => undefined,
+		};
+		const result = await onTestPort({
+			api,
+			files: f,
+			idleMs: 60_000,
+			version: "0.2.0-pre.1",
+			pid: process.pid,
+			watching,
+		});
+		if (result.kind !== "started") throw new Error(result.kind);
+		running.push(result);
+		const { token } = (await f.read()).record ?? { token: "" };
+		for (const route of ["/v1/addProject", "/v1/relocateProject"]) {
+			settledAt = 0;
+			const response = await fetch(`${result.status.address}${route}`, {
+				method: "POST",
+				headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+				body: JSON.stringify({ cwd: "/" }),
+			});
+			expect(response.status).toBe(200);
+			expect(settledAt).toBeGreaterThan(0);
+		}
+		settledAt = 0;
+		expect((await post(result.status.address ?? "", token, "/v1/listProjects")).status).toBe(200);
+		expect(settledAt).toBe(0);
+	});
 });

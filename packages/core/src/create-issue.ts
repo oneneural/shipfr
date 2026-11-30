@@ -81,8 +81,9 @@ export async function createIssue(
 			}
 			publish(ports.events, {
 				kind: "issue.created",
+				origin: "shipfr",
 				project: { uid: current.uid, key: current.key, path: current.path },
-				issue: { uid: created.detail.uid, id: created.detail.id },
+				issue: { uid: created.detail.uid, id: created.detail.id, file: name, previous_file: null },
 				revision: created.detail.revision,
 				fields: null,
 			});

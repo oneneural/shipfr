@@ -10,8 +10,13 @@ import type {
 	ShipfrApi,
 	ShipfrError,
 } from "@shipfr/contracts";
-import type { EventSink } from "@shipfr/core";
-import { createEventLog, DEFAULT_IDLE_MS, runService } from "@shipfr/service";
+import {
+	createEventLog,
+	DEFAULT_IDLE_MS,
+	type EventLog,
+	type ProjectWatching,
+	runService,
+} from "@shipfr/service";
 import {
 	isProcessAlive,
 	type ServiceFiles,
@@ -28,8 +33,14 @@ export interface ServiceControlDeps {
 	readonly execPath?: string;
 	readonly entry?: string;
 	readonly pid: number;
-	/** ShipFR in-process, which the service serves, publishing each change to `events`. */
-	readonly api: (events: EventSink) => ShipfrApi;
+	/**
+	 * What the service runs: ShipFR in-process, publishing each change to `events`, and the watching of the projects'
+	 * files that publishes the changes made outside ShipFR to the same log.
+	 */
+	readonly serving: (events: EventLog) => {
+		readonly api: ShipfrApi;
+		readonly watching?: ProjectWatching;
+	};
 	readonly onShutdownSignal?: (stop: () => void) => void;
 	/** Where the foreground service writes its log lines (the log file, when started in the background). */
 	readonly log: (line: string) => void;
@@ -200,9 +211,11 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 				if (before.kind === "busy") return unresponsive(before, files);
 				await files.removeStale({ unreachable: before.unreachable });
 				const events = createEventLog();
+				const { api, watching } = deps.serving(events);
 				const result = await runService({
-					api: deps.api(events),
+					api,
 					events,
+					...(watching === undefined ? {} : { watching }),
 					files,
 					port: port.value,
 					idleMs: idle.value,

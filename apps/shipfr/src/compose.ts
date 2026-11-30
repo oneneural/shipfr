@@ -5,7 +5,15 @@ import { resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { type InputStream, type OutputStream, runCli } from "@shipfr/cli";
 import type { ShipfrApi } from "@shipfr/contracts";
-import { type Clock, createShipfr, type EventSink, type IdGenerator } from "@shipfr/core";
+import {
+	type Clock,
+	createReconciler,
+	createShipfr,
+	type EventSink,
+	type IdGenerator,
+	type Ports,
+} from "@shipfr/core";
+import { createProjectWatching, type ProjectWatching, type WatchFolders } from "@shipfr/service";
 import {
 	createFileContentStore,
 	createFileProjectLocks,
@@ -13,6 +21,7 @@ import {
 	createServiceFiles,
 	type FileOps,
 	resolveDataFolder,
+	watchProjectFolders,
 } from "@shipfr/store";
 import { mcpApi } from "./mcp-api.ts";
 import { createMcpControl } from "./mcp-control.ts";
@@ -50,25 +59,56 @@ export interface AppIo {
 	readonly stdio?: { readonly input: Readable; readonly output: Writable };
 	/** Tests only: run in-process even while a service runs, to race the two. */
 	readonly service?: "off";
+	/**
+	 * Tests only: how the service watches the projects' files. `folders` replaces the store's watcher (to make it
+	 * fail), `hold` runs inside each reconcile's project lock (to make it slow), and `sweepMs` sets the sweep.
+	 */
+	readonly watch?: {
+		readonly folders?: WatchFolders;
+		readonly hold?: () => Promise<void>;
+		readonly sweepMs?: number;
+	};
 }
 
-/**
- * ShipFR in-process over the real filesystem: core with the store's adapters. The service passes its event log as
- * `events`, so each write it makes reaches its event stream; the CLI in-process has no one to tell.
- */
-function createApi(
-	io: Pick<AppIo, "env" | "platform" | "home" | "clock" | "ids" | "fileOps">,
-	events?: EventSink,
-): ShipfrApi {
+type ApiIo = Pick<AppIo, "env" | "platform" | "home" | "clock" | "ids" | "fileOps">;
+
+/** The real adapters: files, the registry and the project locks in the data folder, the clock and new UIDs. */
+function realPorts(io: ApiIo): Ports {
 	const dataFolder = resolveDataFolder(io);
-	return createShipfr({
+	return {
 		content: createFileContentStore(io.fileOps === undefined ? {} : { fileOps: io.fileOps }),
 		registry: createFileRegistry(dataFolder),
 		locks: createFileProjectLocks(dataFolder),
 		clock: io.clock ?? { now: () => new Date() },
 		ids: io.ids ?? { uuid: () => randomUUIDv7() },
-		...(events === undefined ? {} : { events }),
-	});
+	};
+}
+
+/**
+ * What the service runs: ShipFR over the real adapters, its writes published through the reconciler's sink to the
+ * event log, and the watching of every registered project's files, which publishes outside changes to the same log.
+ * The CLI in-process runs `createShipfr(realPorts(io))` alone: no one to tell, nothing to watch.
+ */
+export function createServing(
+	io: ApiIo & Pick<AppIo, "watch">,
+	log: (line: string) => unknown,
+): (events: EventSink) => { api: ShipfrApi; watching: ProjectWatching } {
+	return (events) => {
+		const ports = realPorts(io);
+		const reconciler = createReconciler(
+			{ ...ports, events },
+			io.watch?.hold === undefined ? {} : { hold: io.watch.hold },
+		);
+		return {
+			api: createShipfr({ ...ports, events: reconciler.sink }),
+			watching: createProjectWatching({
+				reconciler,
+				watchFolders: io.watch?.folders ?? watchProjectFolders,
+				log: (line) => void log(`${new Date().toISOString()} ${line}`),
+				...(io.watch?.sweepMs === undefined ? {} : { sweepMs: io.watch.sweepMs }),
+			}),
+		};
+	};
 }
 
 /**
@@ -80,14 +120,14 @@ export function main(io: AppIo): Promise<number> {
 	const stdout = dropOnceClosed(io.stdout);
 	const stderr = dropOnceClosed(io.stderr);
 	const files = createServiceFiles(resolveDataFolder(io));
-	const inProcess = createApi(io);
+	const inProcess = createShipfr(realPorts(io));
 	const log = (line: string): unknown => stderr.write(`${line}\n`);
 	const service = createServiceControl({
 		files,
 		version: VERSION,
 		env: io.env,
 		pid: io.pid ?? 0,
-		api: (events) => createApi(io, events),
+		serving: createServing(io, log),
 		log,
 		...(io.execPath === undefined ? {} : { execPath: io.execPath }),
 		...(io.entry === undefined ? {} : { entry: io.entry }),

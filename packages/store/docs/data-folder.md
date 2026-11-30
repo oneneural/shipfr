@@ -40,6 +40,7 @@ ShipFR keeps machine-local state in one user data folder. Project files never ho
 - **`locks/<project-uid>.lock`** in the data folder, one per project, so nothing appears in the project or in `git status` (ADR 0001). `locks/` is created, mode 0700, by the first write; reads never create it.
 - Each write to a project's files holds its lock while core reads the files, decides and the store writes. The lock file works like `config.lock`: O_EXCL, the owner's pid, host and token, a dead holder on this host broken, a live one waited for about 2 seconds, then `store.locked` (retryable, exit 6).
 - The lock keeps ShipFR processes that share a data folder from interleaving. It can't stop an editor or another program; the revision checks below cover them.
+- While the service runs, its reconcile of outside changes (ADR 0006) takes the same lock, only when it found a file that differs, while it reads those files again; a write waits for it. Watching itself (`watchProjectFolders`) writes nothing, in the project or the data folder.
 
 ## Replacing an issue file
 

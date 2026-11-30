@@ -14,3 +14,16 @@ export {
 	type RunServiceResult,
 	runService,
 } from "./run.ts";
+export {
+	createProjectWatching,
+	DEFAULT_SWEEP_MS,
+	type FolderWatcher,
+	type ProjectWatching,
+	type ProjectWatchingOptions,
+	type WatchedProject,
+	type WatchFolders,
+	type WatchHint,
+	type WatchReconciler,
+	type WatchResult,
+	type WatchScope,
+} from "./watch.ts";

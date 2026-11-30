@@ -77,8 +77,9 @@ const change = (n: number): ServiceEvent => ({
 	cursor: `${RUN}.${n}`,
 	at: "2026-11-30T10:00:00Z",
 	kind: "issue.edited",
+	origin: "shipfr",
 	project: { uid: "p", key: "ATL", path: "/a" },
-	issue: { uid: `u${n}`, id: `ATL-${n}` },
+	issue: { uid: `u${n}`, id: `ATL-${n}`, file: `ATL-${n}.md`, previous_file: null },
 	revision: `sha256:${n}`,
 	fields: ["status"],
 });

@@ -36,7 +36,9 @@ export {
 } from "./errors.ts";
 export {
 	type Change,
+	type ChangedIssue,
 	type ChangeKind,
+	type ChangeOrigin,
 	EVENTS_ROUTE,
 	type ResyncReason,
 	SERVICE_EVENT_TYPES,

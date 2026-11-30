@@ -733,8 +733,24 @@ try {
 		evChanged?.type === "change" &&
 			evChanged.kind === "issue.edited" &&
 			(evChanged.issue as Record<string, unknown> | undefined)?.id === "ATL-44" &&
-			JSON.stringify(evChanged.fields) === '["priority"]',
-		"an issue edit through the service arrives as one issue.edited event",
+			JSON.stringify(evChanged.fields) === '["priority"]' &&
+			evChanged.origin === "shipfr",
+		"an issue edit through the service arrives as one issue.edited event, from shipfr",
+	);
+	// An edit made outside ShipFR (a plain append, as an editor saves) arrives as one external event.
+	appendFileSync(file44, "\nA line written outside ShipFR.\n");
+	const evOutside = await Promise.race([
+		evEvents.next(),
+		new Promise<null>((done) => setTimeout(() => done(null), 5000)),
+	]);
+	check(
+		evOutside?.type === "change" &&
+			evOutside.kind === "issue.edited" &&
+			evOutside.origin === "external" &&
+			(evOutside.issue as Record<string, unknown> | undefined)?.file ===
+				"ATL-44-pack-the-bags.md" &&
+			evOutside.fields === null,
+		"an edit made outside ShipFR arrives as one external issue.edited event",
 	);
 	const stopped = json(["service", "stop"], work, "service.stop", true);
 	check(

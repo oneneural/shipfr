@@ -25,4 +25,12 @@ export type {
 	SourceRead,
 } from "./ports.ts";
 export { PortFailure } from "./ports.ts";
+export {
+	createReconciler,
+	type ReconcileResult,
+	type Reconciler,
+	type ReconcilerOptions,
+	type ReconcilerPorts,
+	type ReconcileScope,
+} from "./reconcile.ts";
 export { createShipfr } from "./shipfr.ts";

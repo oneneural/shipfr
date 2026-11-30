@@ -5,6 +5,7 @@ import type { ServiceStatus, ShipfrApi, ShipfrError, StoppedReason } from "@ship
 import { type ServiceFiles, type ServiceLock, serviceLockFor } from "@shipfr/store";
 import { createServiceApp } from "./app.ts";
 import { createEventLog, type EventLog } from "./event-log.ts";
+import type { ProjectWatching } from "./watch.ts";
 
 /** The address the service listens on; nothing listens on any other interface. */
 export const LOOPBACK = "127.0.0.1";
@@ -27,6 +28,11 @@ export interface RunServiceOptions {
 	readonly api: ShipfrApi;
 	/** The changes the event stream sends; give the same log to the api as its sink. A new one by default. */
 	readonly events?: EventLog;
+	/**
+	 * Watching the projects' files for changes made outside ShipFR, which publishes to `events`: started before the
+	 * record is written, so a running service is already watching, and closed first on stop. None: no watching.
+	 */
+	readonly watching?: ProjectWatching;
 	/** How often an idle event stream sends a comment line (default 15 s). */
 	readonly heartbeatMs?: number;
 	readonly files: ServiceFiles;
@@ -98,8 +104,9 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 			inFlight === 0 && !stopping ? setTimeout(() => stop("idle"), options.idleMs) : undefined;
 	};
 
+	const { watching } = options;
 	const app = createServiceApp({
-		api: options.api,
+		api: watching === undefined ? options.api : followProjects(options.api, watching),
 		token,
 		port: () => port,
 		status,
@@ -124,6 +131,7 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 		stopping = true;
 		if (timer !== undefined) clearTimeout(timer);
 		void (async () => {
+			await watching?.close().catch(() => undefined);
 			await files.removeRecord(session).catch(() => undefined);
 			// Every open event stream gets `stopped` and ends; a client that doesn't read it is cut off after the grace.
 			events.stop(reason);
@@ -176,6 +184,9 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 		};
 	}
 	port = (server.address() as AddressInfo).port;
+	await watching?.start().catch((error: unknown) => {
+		log(`${now().toISOString()} could not watch the projects: ${String(error)}`);
+	});
 
 	try {
 		await files.writeRecord({
@@ -187,6 +198,7 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 			version,
 		});
 	} catch (error) {
+		await watching?.close().catch(() => undefined);
 		await new Promise<void>((resolve) => server.close(() => resolve()));
 		await files.releaseLock(session).catch(() => undefined);
 		const shipfr = (error as { error?: ShipfrError }).error;
@@ -203,6 +215,26 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 	armIdle();
 	log(`${now().toISOString()} started at ${address()} (pid ${pid}, shipfr ${version})`);
 	return { kind: "started", status: status(0), stopped, stop };
+}
+
+/**
+ * The api, with a project add or relocate answering only once the watching follows it, so a client that changes a
+ * file right after can count on the event.
+ */
+function followProjects(api: ShipfrApi, watching: ProjectWatching): ShipfrApi {
+	return {
+		...api,
+		addProject: async (input) => {
+			const result = await api.addProject(input);
+			await watching.settled();
+			return result;
+		},
+		relocateProject: async (input) => {
+			const result = await api.relocateProject(input);
+			await watching.settled();
+			return result;
+		},
+	};
 }
 
 /** Waits for `done`, or for the stop grace, whichever comes first. */

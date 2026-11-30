@@ -87,6 +87,7 @@ describe("the service's event stream", () => {
 			{
 				type: "change",
 				kind: "project.added",
+				origin: "shipfr",
 				project: { uid: ATLAS_UID, key: "ATL", path: atlas },
 				issue: null,
 				revision: revisionOf(added, ["project", "descriptor", "revision"]),
@@ -95,22 +96,35 @@ describe("the service's event stream", () => {
 			{
 				type: "change",
 				kind: "issue.created",
+				origin: "shipfr",
 				project: { uid: ATLAS_UID, key: "ATL", path: atlas },
-				issue: { uid: revisionOf(created, ["issue", "uid"]), id: "ATL-44" },
+				issue: {
+					uid: revisionOf(created, ["issue", "uid"]),
+					id: "ATL-44",
+					file: "ATL-44-pack-the-bags.md",
+					previous_file: null,
+				},
 				revision: revisionOf(created, ["issue", "revision"]),
 				fields: null,
 			},
 			{
 				type: "change",
 				kind: "issue.edited",
+				origin: "shipfr",
 				project: { uid: ATLAS_UID, key: "ATL", path: atlas },
-				issue: { uid: revisionOf(created, ["issue", "uid"]), id: "ATL-44" },
+				issue: {
+					uid: revisionOf(created, ["issue", "uid"]),
+					id: "ATL-44",
+					file: "ATL-44-pack-the-bags.md",
+					previous_file: null,
+				},
 				revision: revisionOf(edited, ["revision"]),
 				fields: ["status", "assignee"],
 			},
 			{
 				type: "change",
 				kind: "project.added",
+				origin: "shipfr",
 				project: { uid: freshUid, key: "FRS", path: fresh },
 				issue: null,
 				revision: revisionOf(initialized, ["project", "descriptor", "revision"]),
@@ -119,6 +133,7 @@ describe("the service's event stream", () => {
 			{
 				type: "change",
 				kind: "project.relocated",
+				origin: "shipfr",
 				project: { uid: ATLAS_UID, key: "ATL", path: moved },
 				issue: null,
 				revision: null,

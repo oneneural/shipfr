@@ -82,6 +82,7 @@ export async function relocateProject(
 		const { project, warnings } = await viewRegistered(ports, decision.entry);
 		publish(ports.events, {
 			kind: "project.relocated",
+			origin: "shipfr",
 			project: { uid: project.uid, key: project.key, path: project.path },
 			issue: null,
 			revision: null,
