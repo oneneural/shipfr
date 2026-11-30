@@ -1,0 +1,262 @@
+import type { ServiceEvent } from "@shipfr/contracts";
+import { describe, expect, it } from "vitest";
+import { DEAD_PORT } from "../../../test/ports.ts";
+import { createServiceClient } from "../src/index.ts";
+import { createSseParser } from "../src/sse.ts";
+
+const ADDRESS = "http://127.0.0.1:4321";
+const RUN = "0123456789abcdef";
+
+describe("the SSE parser", () => {
+	it("dispatches on a blank line, joins data lines, and skips comments, across any chunking and line ends", () => {
+		const text =
+			'retry: 1500\r\n\r\n: ping\r\n\r\nid: a.1\r\nevent: change\r\ndata: one\r\ndata:two\r\n\r\nid: a.2\rdata: {"x":1}\r\r' +
+			"data: last\n\n";
+		for (const size of [1, 2, 3, 7, text.length]) {
+			const messages: unknown[] = [];
+			const retries: number[] = [];
+			const parser = createSseParser({
+				onMessage: (m) => messages.push(m),
+				onRetry: (ms) => retries.push(ms),
+			});
+			for (let at = 0; at < text.length; at += size) parser.feed(text.slice(at, at + size));
+			expect(retries).toStrictEqual([1500]);
+			expect(messages).toStrictEqual([
+				{ event: "change", data: "one\ntwo", id: "a.1" },
+				{ event: "message", data: '{"x":1}', id: "a.2" },
+				{ event: "message", data: "last", id: undefined },
+			]);
+		}
+	});
+
+	it("keeps a message without its blank line until one comes", () => {
+		const messages: unknown[] = [];
+		const parser = createSseParser({ onMessage: (m) => messages.push(m) });
+		parser.feed("data: half\n");
+		expect(messages).toStrictEqual([]);
+		parser.feed("\n");
+		expect(messages).toHaveLength(1);
+	});
+});
+
+/** A scripted event stream: the test pushes frames and ends or breaks it. */
+function scriptedStream() {
+	const encoder = new TextEncoder();
+	let controller!: ReadableStreamDefaultController<Uint8Array>;
+	let cancelled = false;
+	const body = new ReadableStream<Uint8Array>({
+		start: (c) => {
+			controller = c;
+		},
+		cancel: () => {
+			cancelled = true;
+		},
+	});
+	return {
+		body,
+		send: (event: ServiceEvent) =>
+			controller.enqueue(
+				encoder.encode(
+					`id: ${event.cursor}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`,
+				),
+			),
+		raw: (text: string) => controller.enqueue(encoder.encode(text)),
+		end: () => controller.close(),
+		fail: () => controller.error(new TypeError("terminated")),
+		get cancelled() {
+			return cancelled;
+		},
+	};
+}
+
+const sse = (body: ReadableStream<Uint8Array>): Response =>
+	new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+
+const change = (n: number): ServiceEvent => ({
+	type: "change",
+	cursor: `${RUN}.${n}`,
+	at: "2026-11-30T10:00:00Z",
+	kind: "issue.edited",
+	project: { uid: "p", key: "ATL", path: "/a" },
+	issue: { uid: `u${n}`, id: `ATL-${n}` },
+	revision: `sha256:${n}`,
+	fields: ["status"],
+});
+const ready = (n: number): ServiceEvent => ({ type: "ready", cursor: `${RUN}.${n}` });
+const stopped = (n: number): ServiceEvent => ({
+	type: "stopped",
+	cursor: `${RUN}.${n}`,
+	reason: "asked",
+});
+
+/** A fetch that answers each connection with the next responder, recording the headers each was sent with. */
+function connections(
+	...responders: ((headers: Record<string, string>) => Response | Promise<Response>)[]
+) {
+	const sent: Record<string, string>[] = [];
+	const fetch = (async (url: string, init: RequestInit) => {
+		expect(url).toBe(`${ADDRESS}/v1/events`);
+		const headers = init.headers as Record<string, string>;
+		sent.push(headers);
+		const next = responders.shift();
+		if (next === undefined) throw new Error("no more connections expected");
+		return next(headers);
+	}) as unknown as typeof globalThis.fetch;
+	return { fetch, sent };
+}
+
+const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 5));
+
+describe("subscribe", () => {
+	it("passes events on, reconnects with Last-Event-ID after a drop, and ends on stopped", async () => {
+		const first = scriptedStream();
+		const second = scriptedStream();
+		const { fetch, sent } = connections(
+			() => sse(first.body),
+			() => sse(second.body),
+		);
+		const client = createServiceClient({ address: ADDRESS, token: "tk", fetch });
+		const seen: string[] = [];
+		const done = client.subscribe({
+			onEvent: (e) => seen.push(`${e.type}:${e.cursor.slice(-1)}`),
+			retryMs: 1,
+		});
+		await tick();
+		first.raw("retry: 1\n\n: ping\n\n");
+		first.send(ready(0));
+		first.send(change(1));
+		await tick();
+		first.fail();
+		await tick();
+		second.send(change(2));
+		second.send(ready(2));
+		second.send(stopped(2));
+		const end = await done;
+		expect(seen).toStrictEqual(["ready:0", "change:1", "change:2", "ready:2", "stopped:2"]);
+		expect(sent.map((h) => h["last-event-id"])).toStrictEqual([undefined, `${RUN}.1`]);
+		expect(sent[0]).toMatchObject({ authorization: "Bearer tk", accept: "text/event-stream" });
+		expect(end).toStrictEqual({ reason: "stopped", cursor: `${RUN}.2`, event: stopped(2) });
+	});
+
+	it("starts from the cursor it is given, and reconnects when the body simply ends", async () => {
+		const first = scriptedStream();
+		const second = scriptedStream();
+		const { fetch, sent } = connections(
+			() => sse(first.body),
+			() => sse(second.body),
+		);
+		const client = createServiceClient({ address: ADDRESS, token: "tk", fetch });
+		const done = client.subscribe({ cursor: `${RUN}.7`, onEvent: () => undefined, retryMs: 1 });
+		await tick();
+		first.end();
+		await tick();
+		second.send(stopped(7));
+		await done;
+		expect(sent.map((h) => h["last-event-id"])).toStrictEqual([`${RUN}.7`, `${RUN}.7`]);
+	});
+
+	it("reconnects after silence longer than silenceMs", async () => {
+		const quiet = scriptedStream();
+		const next = scriptedStream();
+		const { fetch, sent } = connections(
+			() => sse(quiet.body),
+			() => sse(next.body),
+		);
+		const client = createServiceClient({ address: ADDRESS, token: "tk", fetch });
+		const started = Date.now();
+		const done = client.subscribe({ onEvent: () => undefined, retryMs: 1, silenceMs: 30 });
+		while (sent.length < 2) await tick();
+		expect(Date.now() - started).toBeGreaterThanOrEqual(25);
+		expect(quiet.cancelled).toBe(true);
+		next.send(stopped(0));
+		expect((await done).reason).toBe("stopped");
+	});
+
+	it("retries a connection that fails, waiting longer each time", async () => {
+		const stream = scriptedStream();
+		const times: number[] = [];
+		const reset = (): never => {
+			times.push(Date.now());
+			throw new TypeError("fetch failed", { cause: { code: "ECONNRESET" } });
+		};
+		const { fetch } = connections(reset, reset, reset, () => {
+			times.push(Date.now());
+			return sse(stream.body);
+		});
+		const client = createServiceClient({ address: ADDRESS, token: "tk", fetch });
+		const done = client.subscribe({ onEvent: () => undefined, retryMs: 20, maxRetryMs: 40 });
+		await new Promise((resolve) => setTimeout(resolve, 150));
+		stream.send(stopped(0));
+		await done;
+		const gaps = times.slice(1).map((t, i) => t - (times[i] ?? t));
+		expect(gaps[0]).toBeGreaterThanOrEqual(15);
+		expect(gaps[1]).toBeGreaterThanOrEqual(35);
+		expect(gaps[2]).toBeGreaterThanOrEqual(35);
+		expect(gaps[2]).toBeLessThan(100);
+	});
+
+	it.each([401, 403])("ends as refused on %s, with the service's error", async (status) => {
+		const error = { code: "service.refused", message: "no" };
+		const { fetch } = connections(
+			() => new Response(JSON.stringify({ ok: false, error }), { status }),
+		);
+		const client = createServiceClient({ address: ADDRESS, token: "tk", fetch });
+		expect(await client.subscribe({ onEvent: () => undefined })).toStrictEqual({
+			reason: "refused",
+			cursor: undefined,
+			error,
+		});
+	});
+
+	it("ends as unavailable on an answer that isn't an event stream", async () => {
+		const { fetch } = connections(() => new Response("{}", { status: 404 }));
+		const client = createServiceClient({ address: ADDRESS, token: "tk", fetch });
+		const end = await client.subscribe({ onEvent: () => undefined });
+		expect(end.reason).toBe("unavailable");
+		expect(end.reason === "unavailable" && end.error.message).toContain("HTTP 404");
+	});
+
+	it("ends as unavailable when nothing listens at the address", async () => {
+		const client = createServiceClient({ address: `http://127.0.0.1:${DEAD_PORT}`, token: "tk" });
+		const end = await client.subscribe({ cursor: `${RUN}.3`, onEvent: () => undefined });
+		expect(end).toMatchObject({
+			reason: "unavailable",
+			cursor: `${RUN}.3`,
+			error: { code: "service.unavailable", details: { sent: false } },
+		});
+	});
+
+	it("ends as aborted when the signal aborts, closing the connection", async () => {
+		const stream = scriptedStream();
+		const { fetch } = connections(() => sse(stream.body));
+		const client = createServiceClient({ address: ADDRESS, token: "tk", fetch });
+		const controller = new AbortController();
+		const done = client.subscribe({ onEvent: () => undefined, signal: controller.signal });
+		await tick();
+		stream.send(ready(4));
+		await tick();
+		controller.abort();
+		expect(await done).toStrictEqual({ reason: "aborted", cursor: `${RUN}.4` });
+		expect(stream.cancelled).toBe(true);
+	});
+
+	it("ignores data that isn't a ShipFR event, and rejects when onEvent throws", async () => {
+		const stream = scriptedStream();
+		const { fetch } = connections(() => sse(stream.body));
+		const client = createServiceClient({ address: ADDRESS, token: "tk", fetch });
+		const seen: string[] = [];
+		const done = client.subscribe({
+			onEvent: (e) => {
+				seen.push(e.type);
+				if (e.type === "change") throw new Error("the handler broke");
+			},
+		});
+		await tick();
+		stream.raw('data: not json\n\ndata: {"type":"other","cursor":"x"}\n\n');
+		stream.send(ready(0));
+		stream.send(change(1));
+		await expect(done).rejects.toThrow("the handler broke");
+		expect(seen).toStrictEqual(["ready", "change"]);
+		expect(stream.cancelled).toBe(true);
+	});
+});
