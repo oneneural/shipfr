@@ -3,6 +3,7 @@ import {
 	API_ROUTES,
 	ERROR_CATEGORY,
 	type ErrorCode,
+	EVENTS_ROUTE,
 	HTTP_STATUS,
 	type Outcome,
 	SERVICE_STATUS_ROUTE,
@@ -15,6 +16,8 @@ import {
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
+import { createEventLog, type EventLog } from "./event-log.ts";
+import { DEFAULT_HEARTBEAT_MS, eventStream } from "./event-stream.ts";
 import { INPUT_SCHEMAS } from "./schemas.ts";
 
 /** The largest request body: an issue body is at most 1 MiB, and JSON escaping can grow it. */
@@ -30,8 +33,12 @@ export interface ServiceAppOptions {
 	readonly status: (requests: number) => ServiceStatus;
 	/** Asked to stop by `POST /v1/service/stop`; called before that request's answer is sent. */
 	readonly onStop: () => void;
-	/** Told when each request starts and ends, for the idle timer. */
+	/** Told when each request starts and ends, and each event stream opens and closes, for the idle timer. */
 	readonly activity?: { begin(): void; end(): void };
+	/** The changes `GET /v1/events` streams; the api's writes publish to it. A new, empty log by default. */
+	readonly events?: EventLog;
+	/** How often an idle event stream sends a comment line. Default 15 s. */
+	readonly heartbeatMs?: number;
 }
 
 type Method = keyof ShipfrApi;
@@ -43,6 +50,8 @@ type Method = keyof ShipfrApi;
  */
 export function createServiceApp(options: ServiceAppOptions): Hono {
 	const { api, activity } = options;
+	const events = options.events ?? createEventLog();
+	const heartbeatMs = options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
 	const expected = digest(options.token);
 	let requests = 0;
 	const app = new Hono();
@@ -114,6 +123,21 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 			return answer(c, await call(api, method, parsed.data));
 		});
 	}
+
+	app.get(EVENTS_ROUTE, (c) => {
+		const body = eventStream({
+			log: events,
+			lastEventId: c.req.header("last-event-id"),
+			heartbeatMs,
+			...(activity === undefined ? {} : { activity }),
+		});
+		return new Response(body, {
+			headers: {
+				"content-type": "text/event-stream; charset=utf-8",
+				"cache-control": "no-store",
+			},
+		});
+	});
 
 	app.get(SERVICE_STATUS_ROUTE, (c) =>
 		answer(c, { ok: true, value: options.status(requests), warnings: [] }),

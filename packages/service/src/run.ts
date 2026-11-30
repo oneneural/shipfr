@@ -1,9 +1,10 @@
 import { randomBytes } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { createAdaptorServer } from "@hono/node-server";
-import type { ServiceStatus, ShipfrApi, ShipfrError } from "@shipfr/contracts";
+import type { ServiceStatus, ShipfrApi, ShipfrError, StoppedReason } from "@shipfr/contracts";
 import { type ServiceFiles, type ServiceLock, serviceLockFor } from "@shipfr/store";
 import { createServiceApp } from "./app.ts";
+import { createEventLog, type EventLog } from "./event-log.ts";
 
 /** The address the service listens on; nothing listens on any other interface. */
 export const LOOPBACK = "127.0.0.1";
@@ -11,9 +12,23 @@ export const LOOPBACK = "127.0.0.1";
 /** The idle timeout when none is set: 30 minutes with no request. */
 export const DEFAULT_IDLE_MS = 30 * 60 * 1000;
 
+/** How long a stop waits for event streams to send `stopped` and end, and then for connections to close. */
+const STOP_GRACE_MS = 2000;
+
+/** What the log and the `stopped` event say for each way of stopping. */
+const STOP_REASON: Readonly<Record<StoppedReason, string>> = {
+	asked: "asked to stop",
+	idle: "idle",
+	signal: "signal",
+};
+
 export interface RunServiceOptions {
-	/** ShipFR in-process over the real adapters, as the CLI runs it. */
+	/** ShipFR in-process over the real adapters, as the CLI runs it, publishing its changes to `events`. */
 	readonly api: ShipfrApi;
+	/** The changes the event stream sends; give the same log to the api as its sink. A new one by default. */
+	readonly events?: EventLog;
+	/** How often an idle event stream sends a comment line (default 15 s). */
+	readonly heartbeatMs?: number;
 	readonly files: ServiceFiles;
 	/** 0 lets the OS pick a free port. */
 	readonly port: number;
@@ -33,7 +48,7 @@ export type RunServiceResult =
 			readonly status: ServiceStatus;
 			/** Resolves once the service has stopped and removed its files. */
 			readonly stopped: Promise<void>;
-			readonly stop: (why: string) => void;
+			readonly stop: (reason: StoppedReason) => void;
 	  }
 	/** Another service holds the lock (null: its lock file can't be read yet). */
 	| { readonly kind: "held"; readonly holder: ServiceLock | null }
@@ -48,6 +63,7 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 	const { files, version, pid } = options;
 	const now = options.now ?? (() => new Date());
 	const log = options.log ?? (() => undefined);
+	const events = options.events ?? createEventLog({ now });
 	const session = randomBytes(16).toString("hex");
 	const token = randomBytes(32).toString("base64url");
 	const startedAt = now();
@@ -87,7 +103,9 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 		token,
 		port: () => port,
 		status,
-		onStop: () => stop("asked to stop"),
+		onStop: () => stop("asked"),
+		events,
+		...(options.heartbeatMs === undefined ? {} : { heartbeatMs: options.heartbeatMs }),
 		activity: {
 			begin: () => {
 				inFlight += 1;
@@ -101,18 +119,33 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 	});
 	const server = createAdaptorServer({ fetch: app.fetch });
 
-	function stop(why: string): void {
+	function stop(reason: StoppedReason): void {
 		if (stopping) return;
 		stopping = true;
 		if (timer !== undefined) clearTimeout(timer);
 		void (async () => {
 			await files.removeRecord(session).catch(() => undefined);
+			// Every open event stream gets `stopped` and ends; a client that doesn't read it is cut off after the grace.
+			events.stop(reason);
+			await withGrace(events.drained());
 			await new Promise<void>((resolve) => {
 				server.close(() => resolve());
-				if ("closeIdleConnections" in server) server.closeIdleConnections();
+				// A stream that just ended still finishes its response; its connection is closed once it is idle.
+				const closeIdle = (): void => {
+					if ("closeIdleConnections" in server) server.closeIdleConnections();
+				};
+				closeIdle();
+				const sweep = setInterval(closeIdle, 20);
+				const cut = setTimeout(() => {
+					if ("closeAllConnections" in server) server.closeAllConnections();
+				}, STOP_GRACE_MS);
+				server.once("close", () => {
+					clearInterval(sweep);
+					clearTimeout(cut);
+				});
 			});
 			await files.releaseLock(session).catch(() => undefined);
-			log(`${now().toISOString()} stopped: ${why}`);
+			log(`${now().toISOString()} stopped: ${STOP_REASON[reason]}`);
 			markStopped();
 		})();
 	}
@@ -170,4 +203,16 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 	armIdle();
 	log(`${now().toISOString()} started at ${address()} (pid ${pid}, shipfr ${version})`);
 	return { kind: "started", status: status(0), stopped, stop };
+}
+
+/** Waits for `done`, or for the stop grace, whichever comes first. */
+async function withGrace(done: Promise<void>): Promise<void> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	await Promise.race([
+		done,
+		new Promise<void>((resolve) => {
+			timer = setTimeout(resolve, STOP_GRACE_MS);
+		}),
+	]);
+	if (timer !== undefined) clearTimeout(timer);
 }
