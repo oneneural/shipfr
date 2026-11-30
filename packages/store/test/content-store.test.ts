@@ -1,4 +1,11 @@
-import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	mkdirSync,
+	readFileSync,
+	symlinkSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createFileContentStore } from "../src/index.ts";
@@ -114,6 +121,20 @@ describe("reading issue files", () => {
 		expect(await store.readIssueFile(withIssues(), "ATL-1-one.md")).toMatchObject({
 			kind: "read",
 			source: { ok: true, data: { id: "ATL-1" }, body: "\nBody.\n" },
+		});
+	});
+
+	it("reads an issue file's modification time with its bytes, never changing it", async () => {
+		const root = withIssues();
+		const file = join(root, ".shipfr", "issues", "ATL-1-one.md");
+		const at = new Date("2026-11-28T10:20:30.456Z");
+		utimesSync(file, at, at);
+		expect(await store.readIssueFile(root, "ATL-1-one.md")).toMatchObject({
+			kind: "read",
+			modifiedAt: "2026-11-28T10:20:30.456Z",
+		});
+		expect(await store.readIssueFile(root, "ATL-1-one.md")).toMatchObject({
+			modifiedAt: "2026-11-28T10:20:30.456Z",
 		});
 	});
 

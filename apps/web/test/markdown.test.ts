@@ -1,0 +1,147 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { Markdown, safeHref } from "../src/components/markdown.tsx";
+
+const render = (text: string): string => renderToStaticMarkup(createElement(Markdown, { text }));
+
+/** Every `href` and `src` value in rendered HTML. */
+function urls(html: string): string[] {
+	return [...html.matchAll(/\s(?:href|src|srcset|action|formaction|poster|data)="([^"]*)"/g)].map(
+		(m) => m[1] ?? "",
+	);
+}
+
+describe("Markdown", () => {
+	it("renders headings, emphasis, lists, code, tables and task lists", () => {
+		const html = render(
+			[
+				"## Objective",
+				"",
+				"Resume an **interrupted** import with `--resume`.",
+				"",
+				"- [x] Record the last batch.",
+				"- [ ] Resume without duplicates.",
+				"",
+				"| a | b |",
+				"| - | - |",
+				"| 1 | 2 |",
+				"",
+				"```ts",
+				"const x = 1;",
+				"```",
+				"",
+				"~~old~~",
+			].join("\n"),
+		);
+		expect(html).toContain(">Objective</h2>");
+		expect(html).toContain("<strong");
+		expect(html).toContain(">--resume</code>");
+		expect(html).toMatch(/<input[^>]*type="checkbox"[^>]*disabled=""[^>]*checked=""/);
+		expect(html).toMatch(/<input[^>]*type="checkbox"[^>]*disabled=""/);
+		expect(html).toContain("<table");
+		expect(html).toContain("const x = 1;");
+		expect(html).toContain("<del");
+	});
+
+	it("shows raw HTML as text, never as elements", () => {
+		const html = render(
+			[
+				"<script>window.ran = true</script>",
+				"",
+				'<img src="https://evil.example/x.png" onerror="window.ran = true">',
+				"",
+				'<iframe src="https://evil.example/"></iframe>',
+				"",
+				'Inline <b onclick="window.ran = true">bold</b> and <style>body{display:none}</style>.',
+			].join("\n"),
+		);
+		expect(html).not.toMatch(/<(script|img|iframe|b|style)[\s>]/);
+		expect(html).toContain("&lt;script&gt;window.ran = true&lt;/script&gt;");
+		expect(html).toContain("&lt;iframe");
+		// Shown as text, so the words are there, escaped; never as an attribute.
+		expect(html).toContain("onerror=&quot;");
+		expect(html).not.toMatch(/\son(error|click)="/);
+		expect(urls(html)).toStrictEqual([]);
+	});
+
+	it("never loads an image: it shows the alt text and the address as text", () => {
+		const html = render(
+			[
+				"![Diagram](https://example.com/d.png)",
+				"",
+				"![Local](./images/a.png)",
+				"",
+				"![Inline](data:image/png;base64,AAAA)",
+				"",
+				"![Ref][pic]",
+				"",
+				"[pic]: https://example.com/ref.png",
+			].join("\n"),
+		);
+		expect(html).not.toMatch(/<img[\s>]/);
+		expect(urls(html)).toStrictEqual([]);
+		expect(html).toContain("Diagram");
+		expect(html).toContain("https://example.com/d.png");
+		expect(html).toContain("./images/a.png");
+	});
+
+	it("keeps http, https and mailto links, opening a new tab with no opener or referrer", () => {
+		const html = render(
+			"[docs](https://shipfr.sh/docs), [plain](http://example.com), [mail](mailto:a@example.com)",
+		);
+		expect(urls(html)).toStrictEqual([
+			"https://shipfr.sh/docs",
+			"http://example.com/",
+			"mailto:a@example.com",
+		]);
+		for (const link of html.match(/<a [^>]*>/g) ?? []) {
+			expect(link).toContain('target="_blank"');
+			expect(link).toContain('rel="noopener noreferrer"');
+		}
+	});
+
+	it("links a bare URL the way GFM does, with the same rules", () => {
+		const html = render("See https://shipfr.sh/start and www.example.com for more.");
+		expect(urls(html)).toStrictEqual(["https://shipfr.sh/start", "http://www.example.com/"]);
+		expect(html).toContain('rel="noopener noreferrer"');
+	});
+
+	it("turns every other link into plain text: script, encoded script, data, file, relative", () => {
+		const html = render(
+			[
+				"[a](javascript:alert(1))",
+				"[b](JaVaScRiPt:alert(1))",
+				"[c](javascript&#58;alert(1))",
+				"[d](&#106;avascript:alert(1))",
+				"[e](java%0Ascript:alert(1))",
+				"[f](%6Aavascript:alert(1))",
+				"[g](<java\tscript:alert(1)>)",
+				"[h](data:text/html;base64,PHNjcmlwdD4=)",
+				"[i](vbscript:msgbox)",
+				"[j](file:///etc/passwd)",
+				"[k](../ATL-12.md)",
+				"[l](//evil.example/x)",
+				"<javascript:alert(1)>",
+			].join("\n\n"),
+		);
+		expect(urls(html)).toStrictEqual([]);
+		expect(html).not.toMatch(/<a[\s>]/);
+		for (const label of ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"]) {
+			expect(html).toContain(`>${label}</span>`);
+		}
+	});
+});
+
+describe("safeHref", () => {
+	it("allows only absolute http, https and mailto addresses", () => {
+		expect(safeHref("https://shipfr.sh")).toBe("https://shipfr.sh/");
+		expect(safeHref("mailto:a@example.com")).toBe("mailto:a@example.com");
+		expect(safeHref("  javascript:alert(1)")).toBeNull();
+		expect(safeHref("java\nscript:alert(1)")).toBeNull();
+		expect(safeHref("\u0000javascript:alert(1)")).toBeNull();
+		expect(safeHref("/projects/ATL")).toBeNull();
+		expect(safeHref("")).toBeNull();
+		expect(safeHref(undefined)).toBeNull();
+	});
+});

@@ -1,6 +1,6 @@
 # @shipfr/web
 
-The ShipFR web app: every registered project in a sidebar, a page per project, and the first-run screen when there are none, updated live from the local service. The service serves it and `shipfr open` opens it, signed in ([ADR 0007](../../docs/adr/0007-the-web-app-packaging-and-sign-in.md)). It follows the [design guide](../../docs/design/README.md) and wireframes 01 and 08 (in the workspace's `docs/design/wireframes/`).
+The ShipFR web app: every registered project in a sidebar, each project's issues grouped by status with the open issue beside them (its body rendered as Markdown, safely), and the first-run screen when there are none, all updated live from the local service. The service serves it and `shipfr open` opens it, signed in ([ADR 0007](../../docs/adr/0007-the-web-app-packaging-and-sign-in.md)). It follows the [design guide](../../docs/design/README.md) and wireframes 01 and 08 (in the workspace's `docs/design/wireframes/`).
 
 Private: it is never published on its own. `vite build` writes the app into `apps/shipfr/web/`, which the `shipfr` package ships and the service serves from beside its code.
 
@@ -21,11 +21,13 @@ A service restart signs the browser out: run `shipfr open` again. Use a temporar
 
 ## Test
 
-`pnpm exec vitest run --project web` from the repo root covers the pure parts (`src/state.ts`). `pnpm typecheck` checks the app with its own `tsconfig.json`. Screens are checked in a real browser, with screenshots in both themes, in each UI task; end-to-end browser tests come with the issue list.
+`pnpm exec vitest run --project web` from the repo root covers the pure parts (`src/state.ts`, `src/issues.ts`) and the Markdown rendering's safety (`src/components/markdown.tsx`). `pnpm typecheck` checks the app with its own `tsconfig.json`.
+
+The browser tests are in `apps/shipfr/test/web-issues.test.ts`: playwright-core drives the installed Google Chrome against the built binary and this app's build, so run `pnpm build && pnpm build:web` first (`pnpm check` does). Without Chrome they are skipped with the reason, except in CI, where they fail; `SHIPFR_TEST_CHROME` names another Chrome. Screens are also checked by hand, with screenshots in both themes, in each UI task.
 
 ## Owns, and never
 
 - **Owns:** screens, routes, the query cache, live updates from the event stream, the design tokens (`src/styles.css`) and the shadcn components (`src/components/ui/`).
 - **Never:** imports core, the store, the service or `node:*`; sees the service token; talks to the service other than through `@shipfr/client`.
 
-How it is built: [docs/structure.md](docs/structure.md).
+How it is built: [docs/structure.md](docs/structure.md). How issue bodies are rendered: [docs/markdown.md](docs/markdown.md).

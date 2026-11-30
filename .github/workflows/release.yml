@@ -40,10 +40,11 @@ jobs:
         run: pnpm typecheck
       - name: Lint
         run: pnpm lint
-      - name: Test
-        run: pnpm test
+      # Before the tests, which drive the built web app in Chrome (as in CI).
       - name: Build the web app
         run: pnpm build:web
+      - name: Test
+        run: pnpm test
       - name: Pack the tarball
         run: node apps/shipfr/scripts/pack.ts
       - name: Smoke-test the installed tarball

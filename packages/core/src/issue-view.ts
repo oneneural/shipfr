@@ -66,7 +66,11 @@ export function viewIssue(name: string, read: Exclude<SourceRead, { kind: "missi
 		];
 		return {
 			...none,
-			detail: complete({ ...empty, body: null, revision: null }, diagnostics, false),
+			detail: complete(
+				{ ...empty, body: null, revision: null, updated_at: null },
+				diagnostics,
+				false,
+			),
 		};
 	}
 
@@ -75,7 +79,7 @@ export function viewIssue(name: string, read: Exclude<SourceRead, { kind: "missi
 		return {
 			...none,
 			detail: complete(
-				{ ...empty, body: null, revision: source.revision },
+				{ ...empty, body: null, revision: source.revision, updated_at: read.modifiedAt },
 				source.diagnostics,
 				false,
 			),
@@ -103,6 +107,7 @@ export function viewIssue(name: string, read: Exclude<SourceRead, { kind: "missi
 		blocked_by: (value("blocked_by") as string[] | null) ?? [],
 		body: source.body,
 		revision: source.revision,
+		updated_at: read.modifiedAt,
 	};
 	const rawId = source.data.id;
 	return {
@@ -139,6 +144,7 @@ export function summarizeIssue(detail: IssueDetail): IssueSummary {
 		valid,
 		diagnostics,
 		revision,
+		updated_at,
 	} = detail;
 	return {
 		uid,
@@ -154,6 +160,7 @@ export function summarizeIssue(detail: IssueDetail): IssueSummary {
 		valid,
 		diagnostics,
 		revision,
+		updated_at,
 	};
 }
 
@@ -184,6 +191,7 @@ function complete(
 		blocked_by,
 		body,
 		revision,
+		updated_at,
 	} = fields;
 	// Key order is the JSON order: the summary fields first, then the rest of the file.
 	return {
@@ -207,5 +215,6 @@ function complete(
 		blocked_by,
 		body,
 		revision,
+		updated_at,
 	};
 }

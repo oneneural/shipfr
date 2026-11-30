@@ -89,9 +89,13 @@ export async function editIssue(
 			return stale(shown, detail.file, expected.value, revision);
 		}
 		const changes = changesOf(asked.value, detail);
-		const result = (changed: readonly FieldChange[], now: string): IssueEdit => ({
+		const result = (
+			changed: readonly FieldChange[],
+			now: string,
+			updatedAt: string | null = detail.updated_at,
+		): IssueEdit => ({
 			project: refOf(current),
-			issue: { ...applied(summarizeIssue(detail), changed), revision: now },
+			issue: { ...applied(summarizeIssue(detail), changed), revision: now, updated_at: updatedAt },
 			change: changed.length === 0 ? "unchanged" : "replaced",
 			changes: changed,
 			previous_status: previousStatus,
@@ -108,7 +112,11 @@ export async function editIssue(
 		});
 		switch (write.kind) {
 			case "written": {
-				const edited = result(writtenChanges(changes, write.edited, write.body), write.revision);
+				const edited = result(
+					writtenChanges(changes, write.edited, write.body),
+					write.revision,
+					write.modifiedAt,
+				);
 				publish(ports.events, {
 					kind: "issue.edited",
 					origin: "shipfr",

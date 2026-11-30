@@ -45,8 +45,9 @@ Dependencies point one way: `contracts` ← `markdown`, `core` ← `store` ← `
 - **Test first.** Tests live in each package's `test/` folder and run as one Vitest project per package.
 - **Test ports come from `test/ports.ts`** (4300 to 4399). A listener binds its port itself and moves to the next when it is taken; never probe a port and bind it later.
 - **No real HOME, no network.** A test that needs files uses a new temporary folder, never the user's home.
+- **Browser tests** (`apps/shipfr/test/*web*`) use playwright-core with the installed Google Chrome, never a downloaded browser, against the built web app (`pnpm build:web`). Without Chrome they skip locally and fail in CI.
 - **Fixtures are byte-exact** (`.gitattributes` marks `test/fixtures/` as `-text`; Biome and `.editorconfig` skip them). Never let an editor or formatter touch them.
 
 ## Checks
 
-`pnpm check` runs, in order: `tsc -b` (build), each package's `tsc --noEmit` over its source and tests, `biome ci` (lint, format, import order), `sherif` (package.json consistency), `knip` (unused files, exports and dependencies), then Vitest. It must pass before a pull request. CI then packs the installable tarball and smoke-tests it (`pnpm release:pack`, `pnpm release:smoke`; [releasing](docs/releasing.md)). CI runs on Ubuntu only while the repo is private; check macOS locally.
+`pnpm check` runs, in order: `tsc -b` (build), `pnpm build:web` (the web app, which the browser tests drive), each package's `tsc --noEmit` over its source and tests, `biome ci` (lint, format, import order), `sherif` (package.json consistency), `knip` (unused files, exports and dependencies), then Vitest. It must pass before a pull request. CI then packs the installable tarball and smoke-tests it (`pnpm release:pack`, `pnpm release:smoke`; [releasing](docs/releasing.md)). CI runs on Ubuntu only while the repo is private; check macOS locally.

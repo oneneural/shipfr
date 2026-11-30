@@ -1,0 +1,302 @@
+import type { ProjectSummary } from "@shipfr/contracts";
+import { useQuery } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
+import {
+	type ReactElement,
+	type KeyboardEvent as ReactKeyboardEvent,
+	type PointerEvent as ReactPointerEvent,
+	useCallback,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
+import { issuesQuery } from "../api.ts";
+import { CopyCommand } from "../components/copy-command.tsx";
+import { IssueList, IssueListSkeleton } from "../components/issue-list.tsx";
+import { Problems } from "../components/problems.tsx";
+import { Kbd } from "../components/ui/kbd.tsx";
+import { ViewHeader } from "../components/view-header.tsx";
+import {
+	findIssue,
+	groupIssues,
+	issueRef,
+	MIN_LIST_WIDTH,
+	MIN_PANEL_WIDTH,
+	moveSelection,
+	panelLayout,
+} from "../issues.ts";
+import { cn } from "../lib/cn.ts";
+import { useDelayed, useNow, useWidth } from "../lib/hooks.ts";
+import { issueCountLabel, projectName, projectRef, STATE_LABEL } from "../state.ts";
+import { IssueDetailPanel } from "./issue-detail.tsx";
+
+/** Where a dragged panel width is kept, per browser. */
+const WIDTH_KEY = "shipfr.detail-width";
+/** How far ← and → move the panel's edge. */
+const KEY_STEP = 16;
+
+function storedWidth(): number | null {
+	const value = Number(globalThis.localStorage?.getItem(WIDTH_KEY));
+	return Number.isFinite(value) && value > 0 ? value : null;
+}
+
+/** Keys the list handles never fire while typing, inside a menu or dialog, or on the panel's edge. */
+function ignored(event: KeyboardEvent): boolean {
+	if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return true;
+	const target = event.target instanceof HTMLElement ? event.target : null;
+	if (target === null) return false;
+	if (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return true;
+	// The panel's edge moves with ← and →; ↑ ↓, Enter and Esc still work there.
+	if (target.closest('[role="separator"]') !== null) return event.key.startsWith("Arrow");
+	return target.closest('[role="menu"], [role="dialog"]') !== null;
+}
+
+/**
+ * A project's page, wireframe 01: its issues grouped by status, and the issue the URL names open beside them.
+ * ↑ ↓ (or J K) move the selection, Enter opens it, Esc closes it; with the detail open, the detail follows the
+ * selection.
+ */
+export function ProjectIssues({
+	project,
+	openRef,
+}: {
+	project: ProjectSummary;
+	/** The issue the URL names, if any. */
+	openRef: string | undefined;
+}): ReactElement {
+	const ref = projectRef(project);
+	const name = projectName(project);
+	const navigate = useNavigate();
+	const list = useQuery(issuesQuery(project.uid));
+	const issues = list.data?.issues;
+	const groups = useMemo(() => groupIssues(issues ?? []), [issues]);
+	const flat = useMemo(() => groups.flatMap((group) => group.issues.map(issueRef)), [groups]);
+	const openIssue =
+		openRef === undefined || issues === undefined ? undefined : findIssue(issues, openRef);
+	const open = openIssue === undefined ? (openRef ?? null) : issueRef(openIssue);
+	const [selected, setSelected] = useState<string | null>(open);
+	const now = useNow(30_000);
+	const slow = useDelayed(list.isPending, 150);
+
+	// A link followed, a reload or Back: the selection goes where the URL is.
+	useEffect(() => {
+		if (open !== null) setSelected(open);
+	}, [open]);
+
+	const rows = useRef(new Map<string, HTMLAnchorElement>());
+	const rowRef = useCallback((key: string, element: HTMLAnchorElement | null) => {
+		if (element === null) rows.current.delete(key);
+		else rows.current.set(key, element);
+	}, []);
+	const focusRow = useCallback((key: string | null) => {
+		if (key === null) return;
+		const row = rows.current.get(key);
+		row?.focus({ preventScroll: true });
+		row?.scrollIntoView({ block: "nearest" });
+	}, []);
+
+	const openIssueAt = useCallback(
+		(key: string, replace: boolean) =>
+			navigate({ to: "/projects/$ref/issues/$issue", params: { ref, issue: key }, replace }),
+		[navigate, ref],
+	);
+	const close = useCallback(() => {
+		const back = open;
+		void navigate({ to: "/projects/$ref", params: { ref } }).then(() => focusRow(back));
+	}, [navigate, ref, open, focusRow]);
+
+	useEffect(() => {
+		const onKey = (event: KeyboardEvent): void => {
+			if (ignored(event)) return;
+			if (event.key === "Escape") {
+				if (open === null) return;
+				event.preventDefault();
+				close();
+				return;
+			}
+			if (event.key === "Enter") {
+				// A focused row is a link: the browser follows it. Otherwise open the selection.
+				const onRow = event.target instanceof HTMLElement && event.target.closest("[data-issue]");
+				if (onRow || selected === null || open !== null) return;
+				event.preventDefault();
+				void openIssueAt(selected, false);
+				return;
+			}
+			const next = moveSelection(
+				event.key,
+				selected === null ? -1 : flat.indexOf(selected),
+				flat.length,
+			);
+			if (next === null) return;
+			event.preventDefault();
+			const key = flat[next];
+			if (key === undefined) return;
+			setSelected(key);
+			focusRow(key);
+			if (open !== null && key !== open) void openIssueAt(key, true);
+		};
+		window.addEventListener("keydown", onKey);
+		return () => window.removeEventListener("keydown", onKey);
+	}, [flat, selected, open, close, focusRow, openIssueAt]);
+
+	// The panel: beside the list, resizable, or a sheet over it when both don't fit.
+	const area = useRef<HTMLDivElement>(null);
+	const areaWidth = useWidth(area);
+	const [wanted, setWanted] = useState<number | null>(storedWidth);
+	const layout = panelLayout(areaWidth, wanted);
+	useEffect(() => {
+		if (wanted !== null) globalThis.localStorage?.setItem(WIDTH_KEY, String(wanted));
+	}, [wanted]);
+	// From the width as it stands, so keys repeated faster than a render each count.
+	const resize = (to: (current: number) => number): void =>
+		setWanted((prev) => panelLayout(areaWidth, to(panelLayout(areaWidth, prev).width)).width);
+	const onDrag = (event: ReactPointerEvent<HTMLDivElement>): void => {
+		const right = area.current?.getBoundingClientRect().right ?? 0;
+		event.currentTarget.setPointerCapture(event.pointerId);
+		const move = (e: PointerEvent): void => resize(() => right - e.clientX);
+		const up = (): void => {
+			window.removeEventListener("pointermove", move);
+			window.removeEventListener("pointerup", up);
+		};
+		window.addEventListener("pointermove", move);
+		window.addEventListener("pointerup", up);
+	};
+	const onSeparatorKey = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+		if (event.key === "ArrowLeft") resize((width) => width + KEY_STEP);
+		else if (event.key === "ArrowRight") resize((width) => width - KEY_STEP);
+		else return;
+		event.preventDefault();
+	};
+
+	const state = STATE_LABEL[project.state];
+	const total = list.data?.total;
+	return (
+		<>
+			<ViewHeader
+				trail={[name, "Issues"]}
+				title={
+					<span className="flex items-baseline gap-2" title={project.path}>
+						Issues
+						{total === undefined ? null : (
+							<span className="font-normal text-muted-foreground text-sm tabular-nums">
+								{issueCountLabel(total)}
+							</span>
+						)}
+					</span>
+				}
+			/>
+			{state === null && project.diagnostics.length === 0 ? null : (
+				<Problems
+					diagnostics={project.diagnostics}
+					title={state === null ? `${name} has problems` : `${name} is ${state.toLowerCase()}`}
+					className="mx-6 mt-3"
+				/>
+			)}
+			<div ref={area} className="relative flex min-h-0 flex-1">
+				<section aria-label={`${name} issues`} className="@container flex min-w-0 flex-1 flex-col">
+					{list.isError ? (
+						<div role="alert" className="px-6 py-6">
+							<p className="font-medium">ShipFR couldn't read {name}'s issues.</p>
+							<p className="text-muted-foreground">{list.error.message}</p>
+						</div>
+					) : list.data === undefined ? (
+						slow ? (
+							<IssueListSkeleton />
+						) : null
+					) : list.data.total === 0 ? (
+						<NoIssues />
+					) : (
+						<>
+							<IssueList
+								groups={groups}
+								project={ref}
+								selected={selected}
+								open={open}
+								now={now}
+								rowRef={rowRef}
+								onFocusRow={setSelected}
+							/>
+							<KeyHints />
+						</>
+					)}
+				</section>
+				{openRef === undefined || areaWidth === 0 ? null : (
+					<>
+						{layout.mode === "beside" ? (
+							// biome-ignore lint/a11y/useSemanticElements: an <hr> can't be focused and dragged; a focusable separator is the ARIA pattern for a splitter.
+							<div
+								role="separator"
+								aria-orientation="vertical"
+								aria-label="Resize the issue panel"
+								aria-valuenow={layout.width}
+								aria-valuemin={MIN_PANEL_WIDTH}
+								aria-valuemax={Math.max(MIN_PANEL_WIDTH, areaWidth - MIN_LIST_WIDTH)}
+								tabIndex={0}
+								onPointerDown={onDrag}
+								onKeyDown={onSeparatorKey}
+								className="group relative z-10 -mx-1 w-2 shrink-0 cursor-col-resize outline-none"
+							>
+								<span className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-border transition-colors duration-100 group-hover:bg-ring group-focus-visible:w-0.5 group-focus-visible:bg-ring" />
+							</div>
+						) : null}
+						<aside
+							aria-label="Issue"
+							style={{ width: layout.width }}
+							className={cn(
+								"min-h-0 shrink-0 bg-background animate-in fade-in slide-in-from-right-2 duration-200 ease-out-expo",
+								layout.mode === "sheet" &&
+									"absolute inset-y-0 right-0 z-20 border-l shadow-popover",
+							)}
+						>
+							<IssueDetailPanel
+								key={openRef}
+								projectUid={project.uid}
+								project={ref}
+								projectName={name}
+								issueRef={openRef}
+								row={openIssue}
+								listLoaded={issues !== undefined}
+								onClose={close}
+							/>
+						</aside>
+					</>
+				)}
+			</div>
+		</>
+	);
+}
+
+/** Wireframe 01's footer hints, for the keys that work here. */
+function KeyHints(): ReactElement {
+	return (
+		<div className="flex h-10 shrink-0 items-center gap-6 border-t px-4 text-muted-foreground text-xs max-md:hidden">
+			<span className="flex items-center gap-2">
+				<Kbd>↑ ↓</Kbd>Move
+			</span>
+			<span className="flex items-center gap-2">
+				<Kbd>Enter</Kbd>Open issue
+			</span>
+			<span className="flex items-center gap-2">
+				<Kbd>Esc</Kbd>Close
+			</span>
+		</div>
+	);
+}
+
+function NoIssues(): ReactElement {
+	return (
+		<div className="min-h-0 flex-1 overflow-y-auto px-6">
+			<div className="mx-auto mt-[12vh] flex max-w-[520px] flex-col gap-4 animate-in fade-in duration-200">
+				<h2 className="font-semibold text-xl">No issues yet</h2>
+				<p className="text-muted-foreground">
+					Each issue is a Markdown file in{" "}
+					<code className="font-mono text-[13px]">.shipfr/issues/</code>. Create one from this
+					project's folder:
+				</p>
+				<CopyCommand command='shipfr issue create --title "First issue"' />
+				<p className="text-muted-foreground text-xs">It appears here as soon as it's written.</p>
+			</div>
+		</div>
+	);
+}

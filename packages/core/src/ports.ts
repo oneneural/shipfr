@@ -15,7 +15,12 @@ import type {
 export type SourceRead =
 	| { readonly kind: "missing" }
 	| { readonly kind: "unreadable"; readonly message: string }
-	| { readonly kind: "read"; readonly source: ParsedSource };
+	| {
+			readonly kind: "read";
+			readonly source: ParsedSource;
+			/** The file's modification time when it was read, ISO 8601 in UTC; null when the adapter can't tell. */
+			readonly modifiedAt: string | null;
+	  };
 
 /** The entries of `.shipfr/issues/` that v1 reads, or why the folder can't be listed. A missing folder is empty. */
 export type IssueFolderRead =
@@ -73,6 +78,8 @@ export type IssueWrite =
 			readonly edited: readonly string[];
 			/** The body as written, when it changed; null otherwise. */
 			readonly body: string | null;
+			/** The new file's modification time, ISO 8601 in UTC; null when the adapter can't tell. */
+			readonly modifiedAt: string | null;
 	  }
 	| { readonly kind: "unchanged" }
 	| { readonly kind: "stale"; readonly currentRevision: string }

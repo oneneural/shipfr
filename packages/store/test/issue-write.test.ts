@@ -76,6 +76,7 @@ describe("setting an issue's status on disk", () => {
 			revision: revisionOf(expected),
 			edited: ["status"],
 			body: null,
+			modifiedAt: statSync(file).mtime.toISOString(),
 		});
 		expect(entries(root)).toStrictEqual([NAME]);
 	});
@@ -100,6 +101,7 @@ describe("setting an issue's status on disk", () => {
 			revision: revisionOf(expected),
 			edited: ["labels"],
 			body: "New\r\n",
+			modifiedAt: statSync(file).mtime.toISOString(),
 		});
 		expect(statSync(file).mode & 0o777).toBe(0o640);
 		expect(entries(root)).toStrictEqual([NAME]);
@@ -143,6 +145,7 @@ describe("setting an issue's status on disk", () => {
 			revision: revisionOf(expected),
 			edited: ["title", "priority", "due"],
 			body: null,
+			modifiedAt: statSync(file).mtime.toISOString(),
 		});
 		expect(statSync(file).mode & 0o7777).toBe(0o640);
 		expect(entries(root)).toStrictEqual([NAME]);

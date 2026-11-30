@@ -319,6 +319,7 @@ function issue(n: number): IssueSummary {
 		valid: true,
 		diagnostics: [],
 		revision: `sha256:${String(n).padStart(64, "0")}`,
+		updated_at: "2026-11-30T08:00:00.000Z",
 	};
 }
 

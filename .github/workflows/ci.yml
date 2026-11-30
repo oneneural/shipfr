@@ -1,5 +1,6 @@
-# The same checks as `pnpm check`, each as its own step, then the installable tarball is packed and smoke-tested. Ubuntu only while the repo is private
-# (macOS minutes bill at about 10x); macOS is checked locally.
+# The same checks as `pnpm check`, each as its own step (the web app built before the tests), then the installable
+# tarball is packed and smoke-tested. Ubuntu only while the repo is private (macOS minutes bill at about 10x); macOS is
+# checked locally.
 # Third-party actions are pinned to commit SHAs (the version is in the comment).
 name: CI
 
@@ -37,10 +38,12 @@ jobs:
         run: pnpm typecheck
       - name: Lint
         run: pnpm lint
-      - name: Test
-        run: pnpm test
+      # Before the tests: the browser tests (apps/shipfr/test/web-issues.test.ts) drive the built web app in the
+      # runner's Google Chrome, and fail rather than skip here (CI is set).
       - name: Build the web app
         run: pnpm build:web
+      - name: Test
+        run: pnpm test
       - name: Pack the tarball
         run: node apps/shipfr/scripts/pack.ts
       - name: Smoke-test the installed tarball
