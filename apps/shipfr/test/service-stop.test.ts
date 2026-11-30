@@ -31,7 +31,7 @@ describe("service stop", () => {
 			version: "0.0.0-test",
 			env: {},
 			pid: process.pid,
-			api: () => api,
+			serving: () => ({ api }),
 			log: () => undefined,
 			alive: () => {
 				checks += 1;
