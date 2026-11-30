@@ -98,12 +98,19 @@ function isHolder(value: unknown): value is LockHolder {
 
 /** A lock is stale only when its holder ran on this host and that process is gone. */
 export function isStale(holder: LockHolder): boolean {
-	if (holder.host !== hostname()) return false;
+	return holder.host === hostname() && !isProcessAlive(holder.pid);
+}
+
+/**
+ * True while a process with this pid exists on this host (signal 0 checks without sending anything). A process that
+ * exists but belongs to another user counts as alive.
+ */
+export function isProcessAlive(pid: number): boolean {
 	try {
-		process.kill(holder.pid, 0);
-		return false;
+		process.kill(pid, 0);
+		return true;
 	} catch (error) {
-		return errorCode(error) === "ESRCH";
+		return errorCode(error) !== "ESRCH";
 	}
 }
 

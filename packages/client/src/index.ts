@@ -4,3 +4,4 @@ export {
 	type ServiceClient,
 	type ServiceClientOptions,
 } from "./client.ts";
+export type { SubscribeOptions, SubscriptionEnd } from "./subscribe.ts";

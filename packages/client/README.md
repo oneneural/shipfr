@@ -5,6 +5,7 @@ The typed client for the local ShipFR service: `ShipfrApi` over `fetch`, so a ca
 ## Interface
 
 - `createServiceClient({ address, token, fetch?, timeoutMs? })`: a `ServiceClient`, every `ShipfrApi` method plus `status()` and `stop()`. Each sends its input to its route ([the HTTP API](../service/docs/http-api.md)) and returns the service's `Outcome` unchanged. The timeout defaults to 30 s.
+- `client.subscribe({ cursor?, onEvent, signal?, retryMs?, maxRetryMs?, silenceMs? })`: follows the service's event stream (`GET /v1/events`, [the events](../service/docs/http-api.md#events)), calling `onEvent` with each `ServiceEvent` in order. It reads the stream through `fetch` with the token in the `Authorization` header, so it works in a browser too, where `EventSource` can't send it. After a drop, a reset or `silenceMs` (45 s) with nothing heard, it opens the stream again with `Last-Event-ID` set to the last cursor, waiting `retryMs` (0.5 s, or the service's `retry:`) and doubling up to `maxRetryMs` (5 s). The stream only reads, so opening it again is always safe. It resolves with a `SubscriptionEnd` and the last cursor: `stopped` (the service stopped), `refused` (401 or 403), `unavailable` (nothing listens at the address, or no event stream came back) or `aborted`. It rejects only when `onEvent` throws. A new service has a new address and token: the caller finds it and passes its old cursor, which gets `resync`.
 - `neverSent(outcome)`: true when nothing was listening at the address (connection refused), so nothing happened and the caller may run the call another way. `apps/shipfr` falls back to in-process only then.
 
 Transport failures are outcomes, never throws:
@@ -17,9 +18,9 @@ Transport failures are outcomes, never throws:
 
 ## Owns, and never
 
-- **Owns:** the request for each method and the mapping of transport failures.
-- **Never:** reads the service's record (the app does, through the store), retries, or imports `node:*`.
+- **Owns:** the request for each method, the mapping of transport failures, and the event subscription with its SSE parser.
+- **Never:** reads the service's record (the app does, through the store), retries a request (only the read-only event stream reconnects), or imports `node:*`.
 
 ## Test
 
-`pnpm exec vitest run --project client` from the repo root, with a fake `fetch`, and one real port nothing listens on (4399, which no test binds) for "never sent".
+`pnpm exec vitest run --project client` from the repo root, with a fake `fetch` (a scripted event stream for `subscribe`), and one real port nothing listens on (4399, which no test binds) for "never sent".

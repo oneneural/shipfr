@@ -92,8 +92,8 @@ describe("shipfr service start, status and stop", () => {
 			stdout: `Stopped the ShipFR service (pid ${pid}).\n`,
 			stderr: "",
 		});
-		// `service stop` answers once the service released its lock; the process exits a moment later.
-		await until(() => !alive(pid), 5_000);
+		// Stopped means the process has exited (SHIP-11.2): no wait here.
+		expect(alive(pid)).toBe(false);
 		expect(readdirSync(serviceFiles(m).folder)).toStrictEqual(["service.log"]);
 		expect(shipfr(["service", "status"], atlas, m).stdout).toBe(
 			"The ShipFR service is not running. Commands run in-process.\n",
@@ -219,6 +219,22 @@ describe("the service's network boundary", () => {
 			await expect(fetch(`http://${address}:${service.port}/v1/service`)).rejects.toThrow();
 		}
 	});
+});
+
+describe("service stop", () => {
+	it("returns only once the service's process has exited, readable and --json, ten times in a row", async () => {
+		const m = machine();
+		for (let round = 0; round < 10; round += 1) {
+			const { pid } = await startService(m);
+			const json = round % 2 === 1;
+			const stop = shipfr(["service", "stop", ...(json ? ["--json"] : [])], m.home, m);
+			expect(stop.code).toBe(0);
+			expect(alive(pid)).toBe(false);
+			if (json) expect(JSON.parse(stop.stdout).data).toMatchObject({ outcome: "stopped", pid });
+			else expect(stop.stdout).toBe(`Stopped the ShipFR service (pid ${pid}).\n`);
+		}
+		// Twenty runs of the binary: room for a loaded machine or CI.
+	}, 60_000);
 });
 
 describe("a service that went away", () => {

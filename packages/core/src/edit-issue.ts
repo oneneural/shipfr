@@ -11,10 +11,11 @@ import type {
 	TextField,
 } from "@shipfr/contracts";
 import { type AskedValues, nextLabels, parseAskedValues } from "./edit-values.ts";
+import { publish } from "./events.ts";
 import { fileNameId, summarizeIssue } from "./issue-view.ts";
 import { findIssue, loadIssues, parseIssueRef, refOf } from "./issues.ts";
 import { failure, success } from "./outcome.ts";
-import type { ContentStore, FieldEdit, ProjectLocks } from "./ports.ts";
+import type { ContentStore, EventSink, FieldEdit, ProjectLocks } from "./ports.ts";
 import { viewProject } from "./project-view.ts";
 import { checkProjectWritable } from "./writable.ts";
 
@@ -25,6 +26,7 @@ const FULL_REVISION_LENGTH = "sha256:".length + 64;
 interface EditPorts {
 	readonly content: ContentStore;
 	readonly locks: ProjectLocks;
+	readonly events?: EventSink;
 }
 
 /**
@@ -105,8 +107,17 @@ export async function editIssue(
 			expectedRevision: revision,
 		});
 		switch (write.kind) {
-			case "written":
-				return success(result(writtenChanges(changes, write.edited, write.body), write.revision));
+			case "written": {
+				const edited = result(writtenChanges(changes, write.edited, write.body), write.revision);
+				publish(ports.events, {
+					kind: "issue.edited",
+					project: { uid: current.uid, key: current.key, path: current.path },
+					issue: { uid: edited.issue.uid, id: edited.issue.id },
+					revision: edited.revision,
+					fields: edited.changes.map((change) => change.field),
+				});
+				return success(edited);
+			}
 			case "unchanged":
 				return success(result([], revision));
 			case "stale":

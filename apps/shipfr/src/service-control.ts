@@ -10,8 +10,10 @@ import type {
 	ShipfrApi,
 	ShipfrError,
 } from "@shipfr/contracts";
-import { DEFAULT_IDLE_MS, runService } from "@shipfr/service";
+import type { EventSink } from "@shipfr/core";
+import { createEventLog, DEFAULT_IDLE_MS, runService } from "@shipfr/service";
 import {
+	isProcessAlive,
 	type ServiceFiles,
 	type ServiceFilesState,
 	type ServiceRecord,
@@ -26,11 +28,13 @@ export interface ServiceControlDeps {
 	readonly execPath?: string;
 	readonly entry?: string;
 	readonly pid: number;
-	/** ShipFR in-process, which the service serves. */
-	readonly api: () => ShipfrApi;
+	/** ShipFR in-process, which the service serves, publishing each change to `events`. */
+	readonly api: (events: EventSink) => ShipfrApi;
 	readonly onShutdownSignal?: (stop: () => void) => void;
 	/** Where the foreground service writes its log lines (the log file, when started in the background). */
 	readonly log: (line: string) => void;
+	/** Whether a pid still runs; the store's check by default (tests slow it down). */
+	readonly alive?: (pid: number) => boolean;
 }
 
 /** How long `start` waits for a new service to answer, and `stop` for one to go. */
@@ -48,6 +52,7 @@ type Probe =
 /** `shipfr service start`, `status` and `stop`, and the service itself with `start --foreground`. */
 export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 	const { files } = deps;
+	const alive = deps.alive ?? isProcessAlive;
 
 	const probe = async (): Promise<Probe> => {
 		const state = await files.read();
@@ -194,8 +199,10 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 				if (before.kind === "running") return already(before.status);
 				if (before.kind === "busy") return unresponsive(before, files);
 				await files.removeStale({ unreachable: before.unreachable });
+				const events = createEventLog();
 				const result = await runService({
-					api: deps.api(),
+					api: deps.api(events),
+					events,
 					files,
 					port: port.value,
 					idleMs: idle.value,
@@ -239,10 +246,12 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 				});
 				const asked = await client.stop();
 				if (!asked.ok) return asked;
+				// Stopped means the process has exited: its lock released first, then the pid gone.
+				const { pid, session } = before.record;
 				const deadline = Date.now() + WAIT_MS;
 				while (Date.now() < deadline) {
 					const { lock } = await files.read();
-					if (lock?.session !== before.record.session) return asked;
+					if (lock?.session !== session && !alive(pid)) return asked;
 					await sleep(POLL_MS);
 				}
 				return failure(

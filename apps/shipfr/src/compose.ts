@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { type InputStream, type OutputStream, runCli } from "@shipfr/cli";
 import type { ShipfrApi } from "@shipfr/contracts";
-import { type Clock, createShipfr, type IdGenerator } from "@shipfr/core";
+import { type Clock, createShipfr, type EventSink, type IdGenerator } from "@shipfr/core";
 import {
 	createFileContentStore,
 	createFileProjectLocks,
@@ -52,9 +52,13 @@ export interface AppIo {
 	readonly service?: "off";
 }
 
-/** ShipFR in-process over the real filesystem: core with the store's adapters. */
+/**
+ * ShipFR in-process over the real filesystem: core with the store's adapters. The service passes its event log as
+ * `events`, so each write it makes reaches its event stream; the CLI in-process has no one to tell.
+ */
 function createApi(
 	io: Pick<AppIo, "env" | "platform" | "home" | "clock" | "ids" | "fileOps">,
+	events?: EventSink,
 ): ShipfrApi {
 	const dataFolder = resolveDataFolder(io);
 	return createShipfr({
@@ -63,6 +67,7 @@ function createApi(
 		locks: createFileProjectLocks(dataFolder),
 		clock: io.clock ?? { now: () => new Date() },
 		ids: io.ids ?? { uuid: () => randomUUIDv7() },
+		...(events === undefined ? {} : { events }),
 	});
 }
 
@@ -82,7 +87,7 @@ export function main(io: AppIo): Promise<number> {
 		version: VERSION,
 		env: io.env,
 		pid: io.pid ?? 0,
-		api: () => inProcess,
+		api: (events) => createApi(io, events),
 		log,
 		...(io.execPath === undefined ? {} : { execPath: io.execPath }),
 		...(io.entry === undefined ? {} : { entry: io.entry }),

@@ -6,6 +6,7 @@ import {
 	type Outcome,
 	type ProjectDetail,
 } from "@shipfr/contracts";
+import { publish } from "./events.ts";
 import { failure, success } from "./outcome.ts";
 import { baseName } from "./paths.ts";
 import { checkOldPath, folderProject, movedError } from "./placement.ts";
@@ -133,6 +134,15 @@ async function register(
 	if (decision.kind === "refuse") return { ok: false, error: decision.error };
 
 	const { project, warnings } = await viewRegistered(ports, decision.entry);
+	if (decision.kind !== "keep") {
+		publish(ports.events, {
+			kind: "project.added",
+			project: { uid: project.uid, key: project.key, path: project.path },
+			issue: null,
+			revision: project.descriptor.revision,
+			fields: null,
+		});
+	}
 	return success(
 		{ outcome: decision.kind === "keep" ? "already_registered" : outcome, project },
 		warnings,

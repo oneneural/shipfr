@@ -4,6 +4,7 @@ export type {
 	ContentStore,
 	ContentWriter,
 	DescriptorField,
+	EventSink,
 	FieldEdit,
 	FieldsEdit,
 	IdGenerator,

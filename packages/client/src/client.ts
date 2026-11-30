@@ -8,6 +8,12 @@ import {
 	type ShipfrApi,
 	type ShipfrError,
 } from "@shipfr/contracts";
+import {
+	causeCode,
+	type SubscribeOptions,
+	type SubscriptionEnd,
+	subscribeEvents,
+} from "./subscribe.ts";
 
 export interface ServiceClientOptions {
 	/** `http://127.0.0.1:<port>`, from the service's record. */
@@ -20,10 +26,15 @@ export interface ServiceClientOptions {
 	readonly timeoutMs?: number;
 }
 
-/** `ShipfrApi` through the local service, plus the service's own status and stop. */
+/** `ShipfrApi` through the local service, plus the service's own status and stop, and its event stream. */
 export interface ServiceClient extends ShipfrApi {
 	status(): Promise<Outcome<ServiceStatus>>;
 	stop(): Promise<Outcome<ServiceStop>>;
+	/**
+	 * Follows the service's changes until it stops, refuses, goes away or the signal aborts, reconnecting from the
+	 * last cursor when the connection drops (the stream only reads, so opening it again is always safe).
+	 */
+	subscribe(options: SubscribeOptions): Promise<SubscriptionEnd>;
 }
 
 /**
@@ -105,6 +116,11 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
 		createIssue: call("createIssue"),
 		status: () => request("GET", SERVICE_STATUS_ROUTE),
 		stop: () => request("POST", SERVICE_STOP_ROUTE, {}),
+		subscribe: (subscription) =>
+			subscribeEvents(
+				{ address: options.address, token: options.token, fetch: send },
+				subscription,
+			),
 	};
 }
 
@@ -137,20 +153,6 @@ function unavailable(message: string, sent: boolean): Outcome<never> {
 
 function isTimeout(error: unknown): boolean {
 	return error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
-}
-
-/** The system error code under a failed `fetch` (`fetch failed` wraps it as its cause). */
-function causeCode(error: unknown): string | undefined {
-	for (
-		let e: unknown = error;
-		typeof e === "object" && e !== null;
-		e = (e as { cause?: unknown }).cause
-	) {
-		const code = (e as { code?: unknown }).code;
-		if (typeof code === "string") return code;
-		if (e === (e as { cause?: unknown }).cause) break;
-	}
-	return undefined;
 }
 
 function isOutcome(value: unknown): boolean {
