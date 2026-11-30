@@ -137,6 +137,7 @@ async function register(
 	if (decision.kind !== "keep") {
 		publish(ports.events, {
 			kind: "project.added",
+			origin: "shipfr",
 			project: { uid: project.uid, key: project.key, path: project.path },
 			issue: null,
 			revision: project.descriptor.revision,

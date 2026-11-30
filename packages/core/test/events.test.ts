@@ -43,8 +43,9 @@ describe("change events", () => {
 		expect(events.changes).toStrictEqual([
 			{
 				kind: "issue.edited",
+				origin: "shipfr",
 				project,
-				issue: { uid: uid(1), id: "ATL-1" },
+				issue: { uid: uid(1), id: "ATL-1", file: ONE, previous_file: null },
 				revision: result.value.revision,
 				fields: ["status", "assignee"],
 			},
@@ -60,8 +61,9 @@ describe("change events", () => {
 		expect(events.changes).toStrictEqual([
 			{
 				kind: "issue.created",
+				origin: "shipfr",
 				project,
-				issue: { uid: NEW_UID, id: "ATL-2" },
+				issue: { uid: NEW_UID, id: "ATL-2", file: "ATL-2-plan-the-trip.md", previous_file: null },
 				revision: revisionOf(bytes),
 				fields: null,
 			},
@@ -79,6 +81,7 @@ describe("change events", () => {
 		expect(ports.events.changes).toStrictEqual([
 			{
 				kind: "project.added",
+				origin: "shipfr",
 				project,
 				issue: null,
 				revision: revisionOf(encoder.encode(ATLAS)),
@@ -86,6 +89,7 @@ describe("change events", () => {
 			},
 			{
 				kind: "project.added",
+				origin: "shipfr",
 				project: { uid: NEW_UID, key: "NEW", path: "/dev/new" },
 				issue: null,
 				revision: revisionOf(created),
@@ -103,6 +107,7 @@ describe("change events", () => {
 		expect(ports.events.changes).toStrictEqual([
 			{
 				kind: "project.relocated",
+				origin: "shipfr",
 				project: { uid: ATLAS_UID, key: "ATL", path: "/work/atlas" },
 				issue: null,
 				revision: null,

@@ -1,7 +1,34 @@
 import type { EditableField } from "./issue.ts";
 
-/** What a write changed. One per successful write that wrote something; none for a failed or unchanged one. */
-export type ChangeKind = "issue.created" | "issue.edited" | "project.added" | "project.relocated";
+/**
+ * What changed. The service's own writes give one per successful write that wrote something (none for a failed or
+ * unchanged one): `issue.created`, `issue.edited`, `project.added` and `project.relocated`. Files changed outside
+ * ShipFR while the service runs give `issue.created`, `issue.edited`, `issue.renamed`, `issue.deleted` and
+ * `project.edited`.
+ */
+export type ChangeKind =
+	| "issue.created"
+	| "issue.edited"
+	| "issue.renamed"
+	| "issue.deleted"
+	| "project.added"
+	| "project.edited"
+	| "project.relocated";
+
+/** Who made a change: the service itself (through the CLI, MCP or the API), or something else (an editor, git). */
+export type ChangeOrigin = "shipfr" | "external";
+
+/** The issue a change is about, as far as its file says. */
+export interface ChangedIssue {
+	/** Null when the file has no readable `uid` (or, for `issue.deleted`, had none when last seen). */
+	readonly uid: string | null;
+	/** Null when the file has no readable `id`. */
+	readonly id: string | null;
+	/** The file's name in `.shipfr/issues/` (the new one for `issue.renamed`). */
+	readonly file: string;
+	/** The name it had before, for `issue.renamed`; null otherwise. */
+	readonly previous_file: string | null;
+}
 
 /**
  * What one write did, as core reports it to its `EventSink`. It names what changed and carries no values: a client
@@ -9,20 +36,25 @@ export type ChangeKind = "issue.created" | "issue.edited" | "project.added" | "p
  */
 export interface Change {
 	readonly kind: ChangeKind;
+	readonly origin: ChangeOrigin;
 	readonly project: {
 		readonly uid: string;
 		readonly key: string | null;
 		/** The project root, an absolute path on this machine (the new one for `project.relocated`). */
 		readonly path: string;
 	};
-	/** The issue the write changed; null for a project change. */
-	readonly issue: { readonly uid: string | null; readonly id: string | null } | null;
+	/** The issue the change is about; null for a project change. */
+	readonly issue: ChangedIssue | null;
 	/**
-	 * The revision of the file now: the issue file's, or the descriptor's for `project.added`. Null for
-	 * `project.relocated`, which writes only the registry.
+	 * The revision of the file now: the issue file's, or the descriptor's for `project.added` and `project.edited`.
+	 * Null for `project.relocated`, which writes only the registry, for `issue.deleted`, for an issue file that can't
+	 * be read, and for a `project.edited` whose descriptor is gone (the folder was moved or deleted).
 	 */
 	readonly revision: string | null;
-	/** The fields whose value changed, in `EDITABLE_FIELDS` order, for `issue.edited`; null otherwise. */
+	/**
+	 * The fields whose value changed, in `EDITABLE_FIELDS` order, for an `issue.edited` the service made; null
+	 * otherwise (an outside edit says only that the file changed).
+	 */
 	readonly fields: readonly EditableField[] | null;
 }
 

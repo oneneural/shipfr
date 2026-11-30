@@ -7,8 +7,9 @@ const AT = new Date("2026-11-30T10:00:00.123Z");
 
 const change = (n: number): Change => ({
 	kind: "issue.edited",
+	origin: "shipfr",
 	project: { uid: "p", key: "ATL", path: "/dev/atlas" },
-	issue: { uid: `u${n}`, id: `ATL-${n}` },
+	issue: { uid: `u${n}`, id: `ATL-${n}`, file: `ATL-${n}.md`, previous_file: null },
 	revision: `sha256:${n}`,
 	fields: ["status"],
 });

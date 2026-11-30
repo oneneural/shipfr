@@ -111,8 +111,9 @@ export async function editIssue(
 				const edited = result(writtenChanges(changes, write.edited, write.body), write.revision);
 				publish(ports.events, {
 					kind: "issue.edited",
+					origin: "shipfr",
 					project: { uid: current.uid, key: current.key, path: current.path },
-					issue: { uid: edited.issue.uid, id: edited.issue.id },
+					issue: { uid: edited.issue.uid, id: edited.issue.id, file: name, previous_file: null },
 					revision: edited.revision,
 					fields: edited.changes.map((change) => change.field),
 				});
