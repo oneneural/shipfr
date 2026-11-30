@@ -6,6 +6,7 @@ import {
 	ATLAS_UID,
 	descriptorText,
 	issueText,
+	MEMORY_MTIME,
 	MemoryContent,
 	MemoryRegistry,
 	memoryPorts,
@@ -75,8 +76,26 @@ describe("listIssues", () => {
 			valid: true,
 			diagnostics: [],
 			revision: revisionOf(new TextEncoder().encode(nine)),
+			updated_at: MEMORY_MTIME,
 		});
 		expect(result.issues[1]).toMatchObject({ priority: "high", labels: ["a"], blocked: false });
+	});
+
+	it("gives each issue its file's modification time as updated_at, and null for a file it can't read", async () => {
+		const { ports, api } = atlas({
+			"ATL-1-one.md": issueText(1),
+			"ATL-2-two.md": issueText(2),
+			"ATL-3-locked.md": { unreadable: "EACCES" },
+		});
+		ports.content.modified(ROOT, "ATL-2-two.md", "2026-11-28T08:00:00.000Z");
+		const { issues } = value(await api.listIssues({ scope }));
+		expect(issues.map((i) => i.updated_at)).toStrictEqual([
+			MEMORY_MTIME,
+			"2026-11-28T08:00:00.000Z",
+			null,
+		]);
+		const shown = value(await api.showIssue({ scope, ref: "ATL-2" }));
+		expect(shown.issue.updated_at).toBe("2026-11-28T08:00:00.000Z");
 	});
 
 	it("is empty without an issues folder", async () => {

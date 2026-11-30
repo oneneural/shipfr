@@ -66,6 +66,13 @@ export interface IssueSummary {
 	readonly diagnostics: readonly Diagnostic[];
 	/** The revision of the file's exact bytes (`sha256:` and the hex digest); null when it can't be read. */
 	readonly revision: string | null;
+	/**
+	 * When the file last changed on this machine: its modification time, ISO 8601 in UTC; null when it can't be read.
+	 * Derived on each read and never written to the file (ADR 0001 reserves `updated_at` for derivation). Anything
+	 * that rewrites the file sets it, an editor or a `git checkout` as much as ShipFR, so it says when the file changed
+	 * here, not when its content was last decided.
+	 */
+	readonly updated_at: string | null;
 }
 
 export interface IssueDetail extends IssueSummary {

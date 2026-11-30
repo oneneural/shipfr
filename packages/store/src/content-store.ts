@@ -137,6 +137,7 @@ export function createFileContentStore({
 						revision: result.revision,
 						edited: result.edited.map(({ key }) => key),
 						body: result.body,
+						modifiedAt: await modifiedAt(path),
 					}
 				: { kind: "stale", currentRevision: latest };
 		},
@@ -212,11 +213,24 @@ async function readSource(path: string, flags: number): Promise<SourceRead> {
 		if (info.size > MAX_FILE_BYTES) {
 			return { kind: "unreadable", message: `it is larger than ${MAX_FILE_BYTES} bytes` };
 		}
-		return { kind: "read", source: parseSource(new Uint8Array(await handle.readFile())) };
+		return {
+			kind: "read",
+			source: parseSource(new Uint8Array(await handle.readFile())),
+			modifiedAt: info.mtime.toISOString(),
+		};
 	} catch (error) {
 		return { kind: "unreadable", message: reason(error) };
 	} finally {
 		await handle.close();
+	}
+}
+
+/** A file's modification time now, ISO 8601 in UTC; null when it can't be stat'ed (it changed again meanwhile). */
+async function modifiedAt(path: string): Promise<string | null> {
+	try {
+		return (await lstat(path)).mtime.toISOString();
+	} catch {
+		return null;
 	}
 }
 

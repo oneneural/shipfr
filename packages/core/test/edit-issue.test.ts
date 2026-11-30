@@ -6,6 +6,8 @@ import {
 	ATLAS_UID,
 	descriptorText,
 	issueText,
+	MEMORY_MTIME,
+	MEMORY_WRITTEN_MTIME,
 	MemoryContent,
 	MemoryRegistry,
 	memoryPorts,
@@ -64,6 +66,7 @@ describe("editIssue", () => {
 				state: "ok",
 				valid: true,
 				revision: revisionOfText(edited),
+				updated_at: MEMORY_WRITTEN_MTIME,
 			}),
 			change: "replaced",
 			changes: [{ field: "status", previous: "todo", value: "in_progress" }],
@@ -106,6 +109,7 @@ describe("editIssue", () => {
 			previous_status: "review",
 			previous_revision: revisionOfText(original),
 			revision: revisionOfText(original),
+			issue: { updated_at: MEMORY_MTIME },
 		});
 		expect(content.issueWrites).toStrictEqual([]);
 	});

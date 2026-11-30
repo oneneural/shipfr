@@ -22,6 +22,11 @@ import type {
 
 const encoder = new TextEncoder();
 
+/** The modification time every file in memory reads with until it is written or set. */
+export const MEMORY_MTIME = "2026-11-29T12:00:00.000Z";
+/** The modification time a write in memory gives a file. */
+export const MEMORY_WRITTEN_MTIME = "2026-11-30T12:00:00.000Z";
+
 /** Folders and descriptors in memory, keyed by absolute POSIX path. */
 export class MemoryContent implements ContentStore {
 	readonly folders = new Set<string>(["/"]);
@@ -49,6 +54,18 @@ export class MemoryContent implements ContentStore {
 	/** Runs just before an issue write reads the file, as if another program changed it in between. */
 	beforeIssueWrite: ((root: string, name: string) => void) | undefined;
 	locks: MemoryLocks | undefined;
+	/** Modification times by `root` and file name, for files whose time isn't `MEMORY_MTIME`. */
+	readonly mtimes = new Map<string, string>();
+
+	/** Sets an issue file's modification time. */
+	modified(root: string, name: string, at: string): this {
+		this.mtimes.set(`${root}\0${name}`, at);
+		return this;
+	}
+
+	private mtimeOf(root: string, name: string): string {
+		return this.mtimes.get(`${root}\0${name}`) ?? MEMORY_MTIME;
+	}
 
 	folder(path: string): this {
 		for (let dir = path; dir !== "/"; dir = posix.dirname(dir)) this.folders.add(dir);
@@ -115,7 +132,7 @@ export class MemoryContent implements ContentStore {
 		if (entry === undefined) return { kind: "missing" };
 		return typeof entry === "string"
 			? { kind: "unreadable", message: entry }
-			: { kind: "read", source: parseSource(entry) };
+			: { kind: "read", source: parseSource(entry), modifiedAt: this.mtimeOf(root, name) };
 	}
 
 	/** The bytes of an issue file, as written now. */
@@ -147,11 +164,13 @@ export class MemoryContent implements ContentStore {
 			locked: (this.locks?.held.size ?? 0) > 0,
 		});
 		this.issues.get(root)?.set(name, result.bytes);
+		this.modified(root, name, MEMORY_WRITTEN_MTIME);
 		return {
 			kind: "written",
 			revision: result.revision,
 			edited: result.edited.map(({ key }) => key),
 			body: result.body,
+			modifiedAt: MEMORY_WRITTEN_MTIME,
 		};
 	}
 
@@ -161,6 +180,7 @@ export class MemoryContent implements ContentStore {
 		const bytes = formatNewFile(file.fields, file.body);
 		this.issueCreates.push({ root, name, file, locked: (this.locks?.held.size ?? 0) > 0 });
 		this.issue(root, name, bytes);
+		this.modified(root, name, MEMORY_WRITTEN_MTIME);
 		return { kind: "created", revision: revisionOf(bytes) };
 	}
 
@@ -168,7 +188,9 @@ export class MemoryContent implements ContentStore {
 		const unreadable = this.unreadableDescriptors.get(root);
 		if (unreadable !== undefined) return { kind: "unreadable", message: unreadable };
 		const bytes = this.descriptors.get(this.real(root));
-		return bytes === undefined ? { kind: "missing" } : { kind: "read", source: parseSource(bytes) };
+		return bytes === undefined
+			? { kind: "missing" }
+			: { kind: "read", source: parseSource(bytes), modifiedAt: MEMORY_MTIME };
 	}
 
 	async createDescriptor(

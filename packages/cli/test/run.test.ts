@@ -222,6 +222,7 @@ describe("issue commands", () => {
 		valid: true,
 		diagnostics: [],
 		revision: `sha256:${"a".repeat(64)}`,
+		updated_at: "2026-11-30T08:00:00.000Z",
 	};
 	const list: IssueList = {
 		project: { uid: detail.uid, key: "ATL", name: "Atlas", path: detail.path, state: "ok" },
@@ -889,6 +890,7 @@ describe("issue create", () => {
 			blocked_by: [],
 			body: "## Goal\n\nPasskeys.\n",
 			revision: `sha256:${"c".repeat(64)}`,
+			updated_at: "2026-11-30T09:00:00.000Z",
 		},
 	};
 
