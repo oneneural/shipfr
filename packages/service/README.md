@@ -4,16 +4,17 @@ The local ShipFR service: one `ShipfrApi` behind an HTTP API on 127.0.0.1, so th
 
 ## Interface
 
-- `createServiceApp({ api, token, port, status, onStop, activity? })`: the Hono app. One `POST /v1/<method>` route per `ShipfrApi` method, `GET /v1/service` (status) and `POST /v1/service/stop`, behind the token, Host and Origin checks and an 8 MiB body limit (`MAX_REQUEST_BYTES`). Request bodies are checked with Zod schemas (`src/schemas.ts`) typed against the contracts inputs, so a contracts change a schema misses fails `tsc`.
-- `runService({ api, files, port, idleMs, version, pid, now?, onShutdownSignal?, log? })`: takes the service lock, listens on `LOOPBACK` (127.0.0.1), writes the record, and stops on request, on a signal or after `idleMs` with no request (`DEFAULT_IDLE_MS`: 30 minutes). Answers `started` (with `stopped` and `stop`), `held` (another service has the lock) or `failed` (`service.start_failed`).
+- `createServiceApp({ api, token, port, status, onStop, activity?, events?, heartbeatMs? })`: the Hono app. One `POST /v1/<method>` route per `ShipfrApi` method, `GET /v1/service` (status), `POST /v1/service/stop` and `GET /v1/events` (the event stream), behind the token, Host and Origin checks and an 8 MiB body limit (`MAX_REQUEST_BYTES`). Request bodies are checked with Zod schemas (`src/schemas.ts`) typed against the contracts inputs, so a contracts change a schema misses fails `tsc`.
+- `runService({ api, events?, files, port, idleMs, version, pid, heartbeatMs?, now?, onShutdownSignal?, log? })`: takes the service lock, listens on `LOOPBACK` (127.0.0.1), writes the record, and stops on request, on a signal or after `idleMs` with no request and no open event stream (`DEFAULT_IDLE_MS`: 30 minutes). On a stop, every event stream gets `stopped` and ends. Answers `started` (with `stopped` and `stop`), `held` (another service has the lock) or `failed` (`service.start_failed`).
+- `createEventLog({ keep?, now?, run? })`: the changes the stream sends, in memory. It is the `EventSink` the app gives core, so each write core makes through the service is published here; it gives each change a cursor `<run>.<seq>`, keeps the last `keep` (`DEFAULT_KEEP`: 1000) for clients that reconnect, and answers an older cursor, or one from another run, with `resync`. `DEFAULT_HEARTBEAT_MS` (15 s) is how often an idle stream sends a comment line.
 
-The service takes the `ShipfrApi` the app builds (core over the real store adapters, as the CLI runs it), so every write takes the same project and registry lock files as an in-process CLI. Routes, checks and statuses are in [docs/http-api.md](docs/http-api.md).
+The service takes the `ShipfrApi` the app builds (core over the real store adapters, as the CLI runs it), so every write takes the same project and registry lock files as an in-process CLI. Routes, checks, statuses and the events are in [docs/http-api.md](docs/http-api.md); the stream's design is [ADR 0005](../../docs/adr/0005-live-changes-from-the-local-service.md).
 
 ## Owns, and never
 
-- **Owns:** the HTTP API, its checks, the request count, the idle timer and the service's lifecycle in its files.
+- **Owns:** the HTTP API, its checks, the request count, the idle timer, the event log and stream, and the service's lifecycle in its files.
 - **Never:** decides a rule (core does), touches project files itself, listens on another interface, sends CORS headers, or logs a request body or the token.
 
 ## Test
 
-`pnpm exec vitest run --project service` from the repo root: the app through `app.request()` with a fake api, and `runService` with real listeners on test ports from the workspace's `test/ports.ts` (the next port when one is taken) in temporary data folders. End-to-end runs with the built binary are in `apps/shipfr`.
+`pnpm exec vitest run --project service` from the repo root: the app and the event stream through `app.request()` with a fake api, the event log on its own, and `runService` with real listeners on test ports from the workspace's `test/ports.ts` (the next port when one is taken) in temporary data folders. End-to-end runs with the built binary are in `apps/shipfr`.

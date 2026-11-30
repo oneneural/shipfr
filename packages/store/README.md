@@ -9,6 +9,7 @@ The filesystem adapters core runs on: the user data folder, the project registry
 - `createFileContentStore({ fileOps? })`: core's `ContentStore` over project folders: the descriptor, the issue files in `.shipfr/issues/`, the issue edit (`editIssueFields`: fields and the body), which splices with `@shipfr/markdown` and replaces the file atomically, and a new issue file (`createIssueFile`), written with `formatNewFile` and linked into place, never over an existing file. `fileOps` (the open, rename, link and unlink calls a write makes) is for tests that fail a step.
 - `createFileProjectLocks(dataFolder)`: core's `ProjectLocks`, one lock file per project in the data folder's `locks/`.
 - `createServiceFiles(dataFolder, { fileOps? })`: the local service's lock, record and log in `service/`: `read` (never creates anything), `claim`, `writeRecord`, `removeRecord` and `releaseLock` (only the owner's session), `removeStale`, `openLog` and `readLogTail`. `staleFiles(state, { unreachable })` says which files a stopped service left.
+- `isProcessAlive(pid)`: whether a process with that pid runs on this host, the same check the locks use for a dead holder; `shipfr service stop` uses it to answer only once the service has exited.
 
 Paths, the registry format, locking, the service's files, how an issue file is replaced and how writes stay atomic are in [docs/data-folder.md](docs/data-folder.md).
 

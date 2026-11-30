@@ -70,7 +70,7 @@ shipfr issue list        # now goes through the service: same output, exit code 
 shipfr service stop
 ```
 
-While the service runs, every command goes through it; when it doesn't, commands run in-process as before, under the same lock files, so the two never write at once. It listens on 127.0.0.1 only, needs a per-session token kept in a file only you can read, and stops by itself after 30 minutes with no request. A service killed or crashed leaves nothing that blocks the next start. How it works: [ADR 0003](docs/adr/0003-one-local-service-per-user.md) and [the HTTP API](packages/service/docs/http-api.md).
+While the service runs, every command goes through it; when it doesn't, commands run in-process as before, under the same lock files, so the two never write at once. It listens on 127.0.0.1 only, needs a per-session token kept in a file only you can read, and stops by itself after 30 minutes with no request. A service killed or crashed leaves nothing that blocks the next start. `shipfr service stop` returns once the service has exited. Every write made through the service, from the CLI or an agent, is also streamed to connected clients as a change event (`GET /v1/events`, with the same token), which is what the web UI will use to update live; an open stream keeps the service running. How it works: [ADR 0003](docs/adr/0003-one-local-service-per-user.md), [ADR 0005](docs/adr/0005-live-changes-from-the-local-service.md) and [the HTTP API](packages/service/docs/http-api.md).
 
 ## Use ShipFR from a coding agent
 
@@ -111,7 +111,7 @@ shipfr/
 │   ├── mcp/        the MCP server: six tools for coding agents over ShipfrApi
 │   └── cli/        commands, human output, --json and exit codes
 ├── docs/
-│   ├── adr/        architecture decision records: file format v1, the bundled package, the local service, MCP
+│   ├── adr/        architecture decision records: file format v1, the bundled package, the local service, MCP, live changes
 │   └── releasing.md  how to cut a pre-release
 ├── .github/        CI and the release workflow
 └── AGENTS.md       rules for agents and people working in this repo

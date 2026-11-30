@@ -5,7 +5,7 @@ The ShipFR engine. Every rule lives here once, as pure commands and queries over
 ## Interface
 
 - `createShipfr(ports)`: the in-process `ShipfrApi`: `addProject`, `relocateProject`, `listProjects`, `showProject`, `workspace`, `listIssues`, `showIssue`, `editIssue`, `createIssue`. Read operations get only the reading half of each port, so they can't write (SHIP-45).
-- **Ports** that adapters implement: `ContentStore` (`ContentReader` and `ContentWriter`), `Registry` (`RegistryReader` and `RegistryWriter`), `ProjectLocks`, `Clock`, `IdGenerator`. A port reports an expected failure by throwing `PortFailure` with a `ShipfrError`; anything else becomes `internal`.
+- **Ports** that adapters implement: `ContentStore` (`ContentReader` and `ContentWriter`), `Registry` (`RegistryReader` and `RegistryWriter`), `ProjectLocks`, `Clock`, `IdGenerator`, and the optional `EventSink`: each write that changed something calls `publish` once with its `Change`, after the write and under the project lock where it holds one (the service passes its event log; in-process there is none). A failed, refused or unchanged write publishes nothing, and a sink that throws never fails the write. A port reports an expected failure by throwing `PortFailure` with a `ShipfrError`; anything else becomes `internal`.
 
 ## What it decides
 

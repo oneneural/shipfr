@@ -41,4 +41,4 @@ Doc-3 makes the service the single writer while it runs, with one service per us
 - Any process running as the user can read the token and use the service, as it can the files themselves.
 - A service dying mid-request costs that command an exit 6; the next one runs in-process.
 - An upgrade while the old service runs is safe: commands run in-process with a warning until the service is restarted.
-- MCP, the web UI and claims build on this service; MCP starts it on demand ([ADR 0004](0004-mcp-through-the-local-service.md)). macOS and Linux only; Windows is untested.
+- MCP, the web UI and claims build on this service; MCP starts it on demand ([ADR 0004](0004-mcp-through-the-local-service.md)), and its writes are streamed to connected clients ([ADR 0005](0005-live-changes-from-the-local-service.md)). macOS and Linux only; Windows is untested.
