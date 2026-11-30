@@ -10,7 +10,7 @@ Every tool takes an optional `project`: a key (`ATL`), a UID or a folder path, a
 | --- | --- | --- | --- |
 | `project_list` | `shipfr project list` | `limit?`, `cursor?` (no `project`) | `projects` (this page), `total`, `next_cursor` |
 | `project_show` | `shipfr project show` | none | `ProjectDetail`, with the descriptor's `revision` |
-| `issue_list` | `shipfr issue list` | `status?` (a list of slugs or labels), `limit?`, `cursor?` | `IssueList` with this page's `issues` (each with its `revision`), `total` (every issue file), `next_cursor` |
+| `issue_list` | `shipfr issue list` | `status?` (a list of slugs or labels), `limit?`, `cursor?` | `IssueList` with this page's `issues` (each with its `revision` and `updated_at`), `total` (every issue file), `next_cursor` |
 | `issue_show` | `shipfr issue show` | `ref` (ID in any case, or UID) | `IssueShow`: every field, the body, blockers, problems and `revision` |
 | `issue_create` | `shipfr issue create` | `title`, `status?`, `priority?`, `assignee?`, `labels?`, `estimate?` (`{ "value": 2, "unit": "days" }`), `due?` (`YYYY-MM-DD`), `body?` | `IssueCreate`: the new issue with its `revision` |
 | `issue_edit` | `shipfr issue edit` | `ref`, `expected_revision`, then any of `title`, `status`, `priority`, `assignee`, `due`, `labels`, `add_labels`, `remove_labels`, `estimate`, `body` | `IssueEdit`: `changes`, `previous_revision` and the new `revision` |

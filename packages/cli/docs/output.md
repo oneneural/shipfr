@@ -62,7 +62,7 @@ Failure:
       "uid": "019b...", "id": "ATL-31", "title": "Design the session flow", "status": "in_progress",
       "priority": "urgent", "blocked": false, "assignee": "dana", "labels": [],
       "file": ".shipfr/issues/ATL-31-design-the-session-flow.md", "state": "ok", "valid": true, "diagnostics": [],
-      "revision": "sha256:3f1b..."
+      "revision": "sha256:3f1b...", "updated_at": "2026-11-30T08:12:44.120Z"
     }
   ],
   "total": 5
@@ -72,8 +72,9 @@ Failure:
 - `issues` are sorted by readable number. `status_filter` is null without `--status`; a file whose status can't be read is kept by every filter, so problems stay in view. `total` counts every issue file before the filter.
 - Every file in `.shipfr/issues/` that v1 reads is listed, even one that can't be parsed: its values are null and `diagnostics` say why. `state` is `ok`, `read_only` (a newer schema) or `invalid`; `valid` is true only for `ok`.
 - Each row has its file's `revision`, as `issue show` gives it (null when the bytes can't be read), so a client can edit straight from a list with `--expected-revision`.
+- Each row has `updated_at`: when the file last changed on this machine (its modification time, ISO 8601 in UTC; null when it can't be read). It is read, never written: anything that rewrites the file sets it, an editor or a `git checkout` as much as ShipFR, so it is not when the content was last decided.
 
-`issue show` (`IssueShow`) has `project`, `issue` and `blockers`. `issue` adds to the summary fields `project_uid`, `created_at`, `blocked_reason`, `estimate` (`{ "value": 3, "unit": "points" }` or null), `due`, `blocked_by` (UIDs as stored), `body` (as written, null when the file can't be parsed) and `revision` (`sha256:...` of the exact bytes, null when they can't be read). `blockers` has one entry per `blocked_by` UID: `{ "uid", "resolved", "id", "title", "status" }`, with nulls and `resolved: false` when no issue has that UID.
+`issue show` (`IssueShow`) has `project`, `issue` and `blockers`. `issue` adds to the summary fields `project_uid`, `created_at`, `blocked_reason`, `estimate` (`{ "value": 3, "unit": "points" }` or null), `due`, `blocked_by` (UIDs as stored), `body` (as written, null when the file can't be parsed) and `revision` (`sha256:...` of the exact bytes, null when they can't be read). `updated_at` is in the summary fields, as in `issue list`. `blockers` has one entry per `blocked_by` UID: `{ "uid", "resolved", "id", "title", "status" }`, with nulls and `resolved: false` when no issue has that UID.
 
 An invalid or newer-schema issue is shown with exit 0 and `valid: false`: reads report problems, only writes refuse.
 
@@ -86,7 +87,8 @@ An invalid or newer-schema issue is shown with exit 0 and `valid: false`: reads 
     "uid": "019b...", "id": "ATL-44", "title": "Add a packing list", "status": "todo", "priority": null,
     "blocked": false, "assignee": null, "labels": [], "file": ".shipfr/issues/ATL-44-add-a-packing-list.md",
     "state": "ok", "valid": true, "diagnostics": [], "project_uid": "019b...", "created_at": "2026-11-30T09:00:00Z",
-    "blocked_reason": null, "estimate": null, "due": null, "blocked_by": [], "body": "", "revision": "sha256:5e96..."
+    "blocked_reason": null, "estimate": null, "due": null, "blocked_by": [], "body": "", "revision": "sha256:5e96...",
+    "updated_at": "2026-11-30T09:00:00.512Z"
   }
 }
 ```

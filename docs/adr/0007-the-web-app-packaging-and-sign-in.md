@@ -52,3 +52,4 @@ The service refuses any request without its bearer token, and checks Host and Or
 - Browsers send a cookie for `127.0.0.1` to every port on it, so another server on this machine that the browser visits receives the cookie. The name carries the port and the id is a session id, never the token: it can't mint codes or stop the service, and it dies with the service. On a shared machine, another user's process could receive it; SHIP-61 keeps that case.
 - Every new web library goes through the pack's license check. A font package that brings anything but `.woff2` files, or a non-font package under the OFL, fails the pack.
 - A browser without a session, or after a restart, sees the signed-out page and the command to run. Nothing in the browser can sign in by itself.
+- Issue bodies are rendered as Markdown without HTML, images or unsafe links: [the rules](../../apps/web/docs/markdown.md) (SHIP-11.5).

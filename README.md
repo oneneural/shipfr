@@ -2,7 +2,7 @@
 
 ShipFR is a local-first work-management tool for developers and coding agents. The first milestone brings two projects, Markdown issues and linked documentation into one offline workflow across the CLI, MCP and web UI.
 
-Product domain: shipfr.sh. Maintainer: OneNeural. This checkout is early: the `shipfr` command registers projects, keeps them when their folders move, lists and shows them and their issues, creates issues with the next readable ID, and changes an issue's title, status, priority, assignee, labels, estimate, due date and body, rewriting only those values in the file. `shipfr service start` runs one local service that every command then goes through, `shipfr mcp start` gives coding agents the same projects and issues over MCP, through that service, and `shipfr open` opens the web app, which shows your projects and follows changes live. Issues are Markdown files in file format v1 ([ADR 0001](docs/adr/0001-file-format-v1.md)), so they can also be written by hand.
+Product domain: shipfr.sh. Maintainer: OneNeural. This checkout is early: the `shipfr` command registers projects, keeps them when their folders move, lists and shows them and their issues, creates issues with the next readable ID, and changes an issue's title, status, priority, assignee, labels, estimate, due date and body, rewriting only those values in the file. `shipfr service start` runs one local service that every command then goes through, `shipfr mcp start` gives coding agents the same projects and issues over MCP, through that service, and `shipfr open` opens the web app, which shows your projects and their issues and follows changes live. Issues are Markdown files in file format v1 ([ADR 0001](docs/adr/0001-file-format-v1.md)), so they can also be written by hand.
 
 **License:** not chosen yet. The repo has no LICENSE file until the founder decides; the decision is tracked in the workspace (doc-2).
 
@@ -26,7 +26,7 @@ From a checkout you need Node 26.13.1 (`.node-version`) and pnpm 12.23.0 (`packa
 
 ```bash
 pnpm install
-pnpm check     # build, types, Biome, sherif, knip, then every test
+pnpm check     # build, the web app, types, Biome, sherif, knip, then every test (the browser tests need Google Chrome)
 pnpm test      # every test
 pnpm format    # fix formatting and import order
 pnpm release:pack && pnpm release:smoke   # pack the installable tarball and smoke-test it
@@ -79,7 +79,7 @@ shipfr open                 # starts the service if needed and opens your browse
 shipfr open --no-browser    # prints the sign-in link instead; it works once, within 60 s
 ```
 
-The web app lists every registered project and updates live as you, an agent or your editor change things. The service serves it on 127.0.0.1; the browser signs in with a one-time code swapped for a cookie, so the service's token never reaches the page. A browser stays signed in until the service stops; then `shipfr open` again. It follows your system's light or dark theme. Issues come to it next. How it works: [ADR 0007](docs/adr/0007-the-web-app-packaging-and-sign-in.md) and [apps/web](apps/web/README.md).
+The web app lists every registered project and its issues, grouped by status, with the issue you pick open beside them (its body rendered as Markdown, with no HTML, images or unsafe links), and updates live as you, an agent or your editor change things. ↑ ↓ move, Enter opens, Esc closes, and the URL names the issue, so a link opens the same view. The service serves it on 127.0.0.1; the browser signs in with a one-time code swapped for a cookie, so the service's token never reaches the page. A browser stays signed in until the service stops; then `shipfr open` again. It follows your system's light or dark theme. How it works: [ADR 0007](docs/adr/0007-the-web-app-packaging-and-sign-in.md) and [apps/web](apps/web/README.md).
 
 ## Use ShipFR from a coding agent
 
