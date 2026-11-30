@@ -1,10 +1,10 @@
 import { mkdtempSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
-import { createServer } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { API_ROUTES, type ShipfrApi } from "@shipfr/contracts";
 import { createServiceFiles, type ServiceFiles } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
+import { bindTestPort } from "../../../test/ports.ts";
 import { type RunServiceResult, runService } from "../src/index.ts";
 
 const made: string[] = [];
@@ -31,20 +31,24 @@ const api = Object.fromEntries(
 	]),
 ) as unknown as ShipfrApi;
 
-// ShipFR's test listeners stay in 4300 to 4398 (4399 is the smoke test's dead registry).
-let nextPort = 4300 + (Number(process.env.VITEST_POOL_ID ?? "0") % 8) * 10;
-async function freePort(): Promise<number> {
-	for (let tries = 0; tries < 99; tries += 1) {
-		const port = nextPort;
-		nextPort = nextPort >= 4398 ? 4300 : nextPort + 1;
-		const free = await new Promise<boolean>((resolve) => {
-			const probe = createServer();
-			probe.once("error", () => resolve(false));
-			probe.listen(port, "127.0.0.1", () => probe.close(() => resolve(true)));
-		});
-		if (free) return port;
-	}
-	throw new Error("no free port in 4300 to 4398");
+/** Runs the service on a test port (`test/ports.ts`), binding the next one when a port is taken. */
+function onTestPort(
+	options: Omit<Parameters<typeof runService>[0], "port">,
+): Promise<RunServiceResult> {
+	return bindTestPort(async (port) => {
+		// Only the attempt that bound its port reaches the caller's log: held until then, passed on after.
+		const early: string[] = [];
+		let kept = false;
+		const log = (line: string): void => {
+			if (kept) options.log?.(line);
+			else early.push(line);
+		};
+		const result = await runService({ ...options, port, log });
+		if (result.kind === "failed" && result.error.message.includes("EADDRINUSE")) return undefined;
+		kept = true;
+		for (const line of early) options.log?.(line);
+		return result;
+	});
 }
 
 async function start(
@@ -52,23 +56,17 @@ async function start(
 	idleMs = 60_000,
 	log: string[] = [],
 ): Promise<Extract<RunServiceResult, { kind: "started" }>> {
-	for (let tries = 0; tries < 5; tries += 1) {
-		const result = await runService({
-			api,
-			files: f,
-			port: await freePort(),
-			idleMs,
-			version: "0.2.0-pre.1",
-			pid: process.pid,
-			log: (line) => log.push(line),
-		});
-		if (result.kind === "started") {
-			running.push(result);
-			return result;
-		}
-		if (result.kind === "held") throw new Error("held");
-	}
-	throw new Error("could not start");
+	const result = await onTestPort({
+		api,
+		files: f,
+		idleMs,
+		version: "0.2.0-pre.1",
+		pid: process.pid,
+		log: (line) => log.push(line),
+	});
+	if (result.kind !== "started") throw new Error(result.kind);
+	running.push(result);
+	return result;
 }
 
 const post = (address: string, token: string, path: string, headers: Record<string, string> = {}) =>
@@ -179,11 +177,9 @@ describe("running the service", () => {
 					release = () => resolve({ ok: true, value: "late", warnings: [] });
 				}),
 		} as unknown as ShipfrApi;
-		const port = await freePort();
-		const result = await runService({
+		const result = await onTestPort({
 			api: slow,
 			files: f,
-			port,
 			idleMs: 150,
 			version: "x",
 			pid: 1,
@@ -202,11 +198,9 @@ describe("running the service", () => {
 	it("stops on the shutdown signal it registered", async () => {
 		const f = files();
 		let signal = (): void => undefined;
-		const port = await freePort();
-		const result = await runService({
+		const result = await onTestPort({
 			api,
 			files: f,
-			port,
 			idleMs: 60_000,
 			version: "x",
 			pid: 1,

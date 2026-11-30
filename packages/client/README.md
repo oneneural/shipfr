@@ -22,4 +22,4 @@ Transport failures are outcomes, never throws:
 
 ## Test
 
-`pnpm exec vitest run --project client` from the repo root, with a fake `fetch`, and one real closed port for "never sent".
+`pnpm exec vitest run --project client` from the repo root, with a fake `fetch`, and one real port nothing listens on (4399, which no test binds) for "never sent".

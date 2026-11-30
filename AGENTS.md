@@ -42,6 +42,7 @@ Dependencies point one way: `contracts` ← `markdown`, `core` ← `store` ← `
 ## Tests
 
 - **Test first.** Tests live in each package's `test/` folder and run as one Vitest project per package.
+- **Test ports come from `test/ports.ts`** (4300 to 4399). A listener binds its port itself and moves to the next when it is taken; never probe a port and bind it later.
 - **No real HOME, no network.** A test that needs files uses a new temporary folder, never the user's home.
 - **Fixtures are byte-exact** (`.gitattributes` marks `test/fixtures/` as `-text`; Biome and `.editorconfig` skip them). Never let an editor or formatter touch them.
 

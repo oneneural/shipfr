@@ -1,5 +1,6 @@
 import { API_ROUTES, type Outcome, type ShipfrApi } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
+import { DEAD_PORT } from "../../../test/ports.ts";
 import { createServiceClient, neverSent } from "../src/index.ts";
 
 const ADDRESS = "http://127.0.0.1:4321";
@@ -173,18 +174,8 @@ describe("the service client", () => {
 
 describe("the service client over a real socket", () => {
 	it("reports a port nothing listens on as never sent", async () => {
-		const { createServer } = await import("node:net");
-		// A port in ShipFR's test range (4300 to 4398) that was free a moment ago.
-		let port = 0;
-		for (let candidate = 4398; candidate >= 4300 && port === 0; candidate -= 1) {
-			port = await new Promise<number>((resolve) => {
-				const probe = createServer();
-				probe.once("error", () => resolve(0));
-				probe.listen(candidate, "127.0.0.1", () => probe.close(() => resolve(candidate)));
-			});
-		}
 		const outcome = await createServiceClient({
-			address: `http://127.0.0.1:${port}`,
+			address: `http://127.0.0.1:${DEAD_PORT}`,
 			token: "x",
 		}).workspace();
 		expect(neverSent(outcome)).toBe(true);

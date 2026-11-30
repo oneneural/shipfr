@@ -14,12 +14,13 @@ import type {
 	SuccessEnvelope,
 } from "@shipfr/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { testPorts } from "../../../test/ports.ts";
 import { machine, snapshot, VERSION } from "./harness.ts";
 import {
 	alive,
 	bin,
-	freePort,
 	type Machine,
+	portTaken,
 	serviceFiles,
 	shipfr,
 	startService,
@@ -67,14 +68,18 @@ afterEach(async () => {
 	machines.clear();
 });
 
-/** The port each machine's service listens on, so it stays in ShipFR's test range. */
+/**
+ * The port each machine's service binds, so it stays in ShipFR's test range: the port of the service the test
+ * started, or a test port for `mcp start` to bind when it starts the service on demand (`retriedIfPortTaken`).
+ */
 const ports = new Map<string, number>();
 
-async function env(m: M, extra: Record<string, string> = {}): Promise<Record<string, string>> {
+function env(m: M, extra: Record<string, string> = {}): Record<string, string> {
 	machines.add(m);
 	let port = ports.get(m.data);
 	if (port === undefined) {
-		port = await freePort();
+		[port] = testPorts();
+		if (port === undefined) throw new Error("no test port");
 		ports.set(m.data, port);
 	}
 	return {
@@ -93,7 +98,7 @@ async function connect(m: M, cwd: string, extra: Record<string, string> = {}): P
 		command: process.execPath,
 		args: [bin, "mcp", "start"],
 		cwd,
-		env: await env(m, extra),
+		env: env(m, extra),
 		stderr: "pipe",
 	});
 	const client = new Client({ name: "shipfr-test", version: "0" });
@@ -145,6 +150,23 @@ function cli<T>(args: readonly string[], cwd: string, m: Machine): SuccessEnvelo
 }
 
 /**
+ * Runs a test of the on-demand start, and again (3 tries in all) on a new machine and another test port while a
+ * service it started found its port taken: `mcp start` binds the one port SHIPFR_SERVICE_PORT names, another suite
+ * on the machine may hold it, and the tests that restart the service free that port for a moment in between.
+ */
+async function retriedIfPortTaken(test: () => Promise<void>): Promise<void> {
+	for (let tries = 1; ; tries += 1) {
+		const before = new Set(machines);
+		try {
+			return await test();
+		} catch (error) {
+			const taken = [...machines].some((m) => !before.has(m) && portTaken(m));
+			if (!taken || tries === 3) throw error;
+		}
+	}
+}
+
+/**
  * A registered project whose service the test started itself, through the harness's retry on a taken port; the
  * MCP servers then find it running. Tests of the on-demand start use `registered` and a port of their own.
  */
@@ -162,103 +184,105 @@ function registered(fixture = "atlas"): { m: M; project: string } {
 }
 
 describe("shipfr mcp start (AC1)", () => {
-	it("initializes, lists the six tools and answers a call, starting the service", async () => {
-		const { m, project } = registered();
-		const agent = await connect(m, project);
-		expect(agent.client.getServerVersion()).toMatchObject({ name: "shipfr", version: VERSION });
-		const { tools } = await agent.client.listTools();
-		expect(tools.map((t) => t.name).sort()).toStrictEqual([
-			"issue_create",
-			"issue_edit",
-			"issue_list",
-			"issue_show",
-			"project_list",
-			"project_show",
-		]);
-		const listed = data(await call<IssueList>(agent, "issue_list"));
-		expect(listed.issues.map((i) => i.id)).toStrictEqual([
-			"ATL-9",
-			"ATL-31",
-			"ATL-41",
-			"ATL-42",
-			"ATL-43",
-		]);
-		const pid = await servicePid(m);
-		const status = cli<{ running: boolean; pid: number; version: string }>(
-			["service", "status"],
-			m.home,
-			m,
-		).data;
-		expect(status).toMatchObject({ running: true, pid, version: VERSION });
-		expect(agent.stderr).toContain(`started the ShipFR service at http://127.0.0.1:`);
-	});
+	it("initializes, lists the six tools and answers a call, starting the service", () =>
+		retriedIfPortTaken(async () => {
+			const { m, project } = registered();
+			const agent = await connect(m, project);
+			expect(agent.client.getServerVersion()).toMatchObject({ name: "shipfr", version: VERSION });
+			const { tools } = await agent.client.listTools();
+			expect(tools.map((t) => t.name).sort()).toStrictEqual([
+				"issue_create",
+				"issue_edit",
+				"issue_list",
+				"issue_show",
+				"project_list",
+				"project_show",
+			]);
+			const listed = data(await call<IssueList>(agent, "issue_list"));
+			expect(listed.issues.map((i) => i.id)).toStrictEqual([
+				"ATL-9",
+				"ATL-31",
+				"ATL-41",
+				"ATL-42",
+				"ATL-43",
+			]);
+			const pid = await servicePid(m);
+			const status = cli<{ running: boolean; pid: number; version: string }>(
+				["service", "status"],
+				m.home,
+				m,
+			).data;
+			expect(status).toMatchObject({ running: true, pid, version: VERSION });
+			expect(agent.stderr).toContain(`started the ShipFR service at http://127.0.0.1:`);
+		}));
 
-	it("writes only JSON-RPC messages to stdout, logs to stderr, and exits 0 when stdin closes, leaving the service running", async () => {
-		const { m, project } = registered();
-		const child = spawn(process.execPath, [bin, "mcp", "start"], {
-			cwd: project,
-			env: await env(m),
-			stdio: ["pipe", "pipe", "pipe"],
-		});
-		children.push(child);
-		let stdout = "";
-		let stderr = "";
-		child.stdout.on("data", (chunk: Buffer) => {
-			stdout += chunk.toString("utf8");
-		});
-		child.stderr.on("data", (chunk: Buffer) => {
-			stderr += chunk.toString("utf8");
-		});
-		const exited = new Promise<number | null>((resolve) => child.once("exit", resolve));
-		const send = (message: object): void => {
-			child.stdin.write(`${JSON.stringify(message)}\n`);
-		};
-		const answered = (id: number): Promise<void> =>
-			until(() => stdout.split("\n").some((line) => line.includes(`"id":${id}`)));
-		send({
-			jsonrpc: "2.0",
-			id: 1,
-			method: "initialize",
-			params: {
-				protocolVersion: "2025-11-25",
-				capabilities: {},
-				clientInfo: { name: "raw", version: "0" },
-			},
-		});
-		await answered(1);
-		send({ jsonrpc: "2.0", method: "notifications/initialized" });
-		send({ jsonrpc: "2.0", id: 2, method: "tools/list" });
-		send({
-			jsonrpc: "2.0",
-			id: 3,
-			method: "tools/call",
-			params: { name: "issue_list", arguments: {} },
-		});
-		await answered(3);
-		const lines = stdout.split("\n").filter((line) => line !== "");
-		expect(lines.length).toBe(3);
-		for (const line of lines) expect(JSON.parse(line)).toMatchObject({ jsonrpc: "2.0" });
-		const init = JSON.parse(lines[0] ?? "") as { result: { protocolVersion: string } };
-		expect(init.result.protocolVersion).toBe("2025-11-25");
-		const listed = JSON.parse(lines[2] ?? "") as {
-			result: { structuredContent: { ok: boolean; command: string } };
-		};
-		expect(listed.result.structuredContent).toMatchObject({ ok: true, command: "issue.list" });
-		const pid = await servicePid(m);
+	it("writes only JSON-RPC messages to stdout, logs to stderr, and exits 0 when stdin closes, leaving the service running", () =>
+		retriedIfPortTaken(async () => {
+			const { m, project } = registered();
+			const child = spawn(process.execPath, [bin, "mcp", "start"], {
+				cwd: project,
+				env: env(m),
+				stdio: ["pipe", "pipe", "pipe"],
+			});
+			children.push(child);
+			let stdout = "";
+			let stderr = "";
+			child.stdout.on("data", (chunk: Buffer) => {
+				stdout += chunk.toString("utf8");
+			});
+			child.stderr.on("data", (chunk: Buffer) => {
+				stderr += chunk.toString("utf8");
+			});
+			const exited = new Promise<number | null>((resolve) => child.once("exit", resolve));
+			const send = (message: object): void => {
+				child.stdin.write(`${JSON.stringify(message)}\n`);
+			};
+			const answered = (id: number): Promise<void> =>
+				until(() => stdout.split("\n").some((line) => line.includes(`"id":${id}`)));
+			send({
+				jsonrpc: "2.0",
+				id: 1,
+				method: "initialize",
+				params: {
+					protocolVersion: "2025-11-25",
+					capabilities: {},
+					clientInfo: { name: "raw", version: "0" },
+				},
+			});
+			await answered(1);
+			send({ jsonrpc: "2.0", method: "notifications/initialized" });
+			send({ jsonrpc: "2.0", id: 2, method: "tools/list" });
+			send({
+				jsonrpc: "2.0",
+				id: 3,
+				method: "tools/call",
+				params: { name: "issue_list", arguments: {} },
+			});
+			await answered(3);
+			const lines = stdout.split("\n").filter((line) => line !== "");
+			expect(lines.length).toBe(3);
+			for (const line of lines) expect(JSON.parse(line)).toMatchObject({ jsonrpc: "2.0" });
+			const init = JSON.parse(lines[0] ?? "") as { result: { protocolVersion: string } };
+			expect(init.result.protocolVersion).toBe("2025-11-25");
+			const listed = JSON.parse(lines[2] ?? "") as {
+				result: { structuredContent: { ok: boolean; command: string } };
+			};
+			expect(listed.result.structuredContent).toMatchObject({ ok: true, command: "issue.list" });
+			const pid = await servicePid(m);
 
-		const closing = Date.now();
-		child.stdin.end();
-		expect(await exited).toBe(0);
-		expect(Date.now() - closing).toBeLessThan(2_000);
-		expect(stdout.split("\n").filter((line) => line !== "")).toHaveLength(3);
-		expect(stderr).toContain("started the ShipFR service");
-		// The service is the only process left, and it is no longer the MCP server's child.
-		expect(alive(pid)).toBe(true);
-		expect(
-			execFileSync("ps", ["-o", "ppid=", "-p", String(pid)], { encoding: "utf8" }).trim(),
-		).toBe("1");
-		expect(cli<{ running: boolean }>(["service", "status"], m.home, m).data.running).toBe(true);
-	});
+			const closing = Date.now();
+			child.stdin.end();
+			expect(await exited).toBe(0);
+			expect(Date.now() - closing).toBeLessThan(2_000);
+			expect(stdout.split("\n").filter((line) => line !== "")).toHaveLength(3);
+			expect(stderr).toContain("started the ShipFR service");
+			// The service is the only process left, and it is no longer the MCP server's child.
+			expect(alive(pid)).toBe(true);
+			expect(
+				execFileSync("ps", ["-o", "ppid=", "-p", String(pid)], { encoding: "utf8" }).trim(),
+			).toBe("1");
+			expect(cli<{ running: boolean }>(["service", "status"], m.home, m).data.running).toBe(true);
+		}));
 
 	it("exits 0 promptly when its client closes the connection", async () => {
 		const { m, project } = await running();
@@ -532,67 +556,70 @@ describe("one service for every agent (AC4)", () => {
 		expect(agent.stderr).not.toContain("started the ShipFR service");
 	});
 
-	it("shares one service between two agents, whose racing edits give one success and one conflict", async () => {
-		const { m, project } = registered();
-		const [a, b] = await Promise.all([connect(m, project), connect(m, project)]);
-		if (a === undefined || b === undefined) throw new Error("no agents");
-		await Promise.all([call(a, "project_show"), call(b, "project_show")]);
-		const pid = await servicePid(m);
-		const pids = execFileSync("pgrep", ["-f", `${bin} service start --foreground`], {
-			encoding: "utf8",
-		})
-			.trim()
-			.split("\n")
-			.map(Number)
-			.filter((p) => serviceFiles(m).read()?.pid === p);
-		expect(pids).toStrictEqual([pid]);
+	it("shares one service between two agents, whose racing edits give one success and one conflict", () =>
+		retriedIfPortTaken(async () => {
+			const { m, project } = registered();
+			const [a, b] = await Promise.all([connect(m, project), connect(m, project)]);
+			if (a === undefined || b === undefined) throw new Error("no agents");
+			await Promise.all([call(a, "project_show"), call(b, "project_show")]);
+			const pid = await servicePid(m);
+			const pids = execFileSync("pgrep", ["-f", `${bin} service start --foreground`], {
+				encoding: "utf8",
+			})
+				.trim()
+				.split("\n")
+				.map(Number)
+				.filter((p) => serviceFiles(m).read()?.pid === p);
+			expect(pids).toStrictEqual([pid]);
 
-		for (let round = 0; round < 10; round += 1) {
-			const revision = data(await call<IssueShow>(a, "issue_show", { ref: "ATL-42" })).issue
-				.revision;
-			const [ra, rb] = await Promise.all([
-				call<IssueEdit>(a, "issue_edit", {
-					ref: "ATL-42",
-					expected_revision: revision,
-					title: `A ${round}`,
-				}),
-				call<IssueEdit>(b, "issue_edit", {
-					ref: "ATL-42",
-					expected_revision: revision,
-					title: `B ${round}`,
-				}),
-			]);
-			const outcomes = [ra, rb].map((r) => (r.ok ? "ok" : r.error.code)).sort();
-			expect(outcomes).toStrictEqual(["conflict.stale_revision", "ok"]);
-			const winner = (ra.ok ? ra : rb) as SuccessEnvelope<IssueEdit>;
-			const now = cli<IssueShow>(["issue", "show", "ATL-42"], project, m).data.issue;
-			expect(now.title).toBe(winner.data.issue.title);
-			expect(now.revision).toBe(winner.data.revision);
-		}
-		expect(await servicePid(m)).toBe(pid);
-	});
+			for (let round = 0; round < 10; round += 1) {
+				const revision = data(await call<IssueShow>(a, "issue_show", { ref: "ATL-42" })).issue
+					.revision;
+				const [ra, rb] = await Promise.all([
+					call<IssueEdit>(a, "issue_edit", {
+						ref: "ATL-42",
+						expected_revision: revision,
+						title: `A ${round}`,
+					}),
+					call<IssueEdit>(b, "issue_edit", {
+						ref: "ATL-42",
+						expected_revision: revision,
+						title: `B ${round}`,
+					}),
+				]);
+				const outcomes = [ra, rb].map((r) => (r.ok ? "ok" : r.error.code)).sort();
+				expect(outcomes).toStrictEqual(["conflict.stale_revision", "ok"]);
+				const winner = (ra.ok ? ra : rb) as SuccessEnvelope<IssueEdit>;
+				const now = cli<IssueShow>(["issue", "show", "ATL-42"], project, m).data.issue;
+				expect(now.title).toBe(winner.data.issue.title);
+				expect(now.revision).toBe(winner.data.revision);
+			}
+			expect(await servicePid(m)).toBe(pid);
+		}));
 
-	it("starts a new service when the one it used was killed", async () => {
-		const { m, project } = registered();
-		const agent = await connect(m, project);
-		data(await call(agent, "project_show"));
-		const first = await servicePid(m);
-		process.kill(first, "SIGKILL");
-		await until(() => !alive(first));
-		data(await call(agent, "issue_list"));
-		const second = await servicePid(m);
-		expect(second).not.toBe(first);
-	});
+	it("starts a new service when the one it used was killed", () =>
+		retriedIfPortTaken(async () => {
+			const { m, project } = registered();
+			const agent = await connect(m, project);
+			data(await call(agent, "project_show"));
+			const first = await servicePid(m);
+			process.kill(first, "SIGKILL");
+			await until(() => !alive(first));
+			data(await call(agent, "issue_list"));
+			const second = await servicePid(m);
+			expect(second).not.toBe(first);
+		}));
 
-	it("starts the service again after it stopped for being idle", async () => {
-		const { m, project } = registered();
-		const agent = await connect(m, project, { SHIPFR_SERVICE_IDLE_MS: "1000" });
-		data(await call(agent, "project_show"));
-		const first = await servicePid(m);
-		await until(() => !alive(first) && serviceFiles(m).read() === null, 10_000);
-		data(await call(agent, "project_show"));
-		expect(await servicePid(m)).not.toBe(first);
-	});
+	it("starts the service again after it stopped for being idle", () =>
+		retriedIfPortTaken(async () => {
+			const { m, project } = registered();
+			const agent = await connect(m, project, { SHIPFR_SERVICE_IDLE_MS: "1000" });
+			data(await call(agent, "project_show"));
+			const first = await servicePid(m);
+			await until(() => !alive(first) && serviceFiles(m).read() === null, 10_000);
+			data(await call(agent, "project_show"));
+			expect(await servicePid(m)).not.toBe(first);
+		}));
 
 	it("refuses to use a service of another version, writing nothing", async () => {
 		const { m, project } = await running();

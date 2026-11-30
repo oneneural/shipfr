@@ -16,4 +16,4 @@ The service takes the `ShipfrApi` the app builds (core over the real store adapt
 
 ## Test
 
-`pnpm exec vitest run --project service` from the repo root: the app through `app.request()` with a fake api, and `runService` with real listeners on ports 4300 to 4398 in temporary data folders. End-to-end runs with the built binary are in `apps/shipfr`.
+`pnpm exec vitest run --project service` from the repo root: the app through `app.request()` with a fake api, and `runService` with real listeners on test ports from the workspace's `test/ports.ts` (the next port when one is taken) in temporary data folders. End-to-end runs with the built binary are in `apps/shipfr`.
