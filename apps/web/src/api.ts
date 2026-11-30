@@ -1,5 +1,5 @@
 import { createServiceClient, type ServiceClient } from "@shipfr/client";
-import type { ProjectDetail, ProjectList } from "@shipfr/contracts";
+import type { IssueList, IssueShow, ProjectList } from "@shipfr/contracts";
 import { queryOptions } from "@tanstack/react-query";
 import { unwrap } from "./state.ts";
 
@@ -17,9 +17,22 @@ export const projectsQuery = queryOptions({
 	queryFn: (): Promise<ProjectList> => unwrap(service.listProjects()),
 });
 
-export const projectQuery = (ref: string) =>
+/**
+ * Everything read about one project sits under `["project", uid]`, whichever way the URL names it, so one change event
+ * refreshes the list and any open issue together (`invalidationsFor`).
+ */
+export const issuesQuery = (projectUid: string) =>
 	queryOptions({
-		queryKey: ["project", ref],
-		queryFn: (): Promise<ProjectDetail> =>
-			unwrap(service.showProject({ cwd: NO_FOLDER, project: ref })),
+		queryKey: ["project", projectUid, "issues"],
+		queryFn: (): Promise<IssueList> =>
+			unwrap(service.listIssues({ scope: { cwd: NO_FOLDER, project: projectUid } })),
+	});
+
+export const issueQuery = (projectUid: string, ref: string) =>
+	queryOptions({
+		queryKey: ["project", projectUid, "issue", ref],
+		queryFn: (): Promise<IssueShow> =>
+			unwrap(service.showIssue({ scope: { cwd: NO_FOLDER, project: projectUid }, ref })),
+		// An issue that is gone stays gone: say so at once rather than after retries.
+		retry: false,
 	});

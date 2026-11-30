@@ -1,6 +1,6 @@
 import type { ProjectSummary } from "@shipfr/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { AlertTriangle, ChevronDown, Folder, FolderOpen } from "lucide-react";
+import { AlertTriangle, ChevronDown, Folder, FolderOpen, ListTodo } from "lucide-react";
 import { type ReactElement, useEffect, useState } from "react";
 import { cn } from "../lib/cn.ts";
 import { projectName, projectRef, STATE_LABEL } from "../state.ts";
@@ -36,6 +36,7 @@ export function Sidebar({
 				{(projects ?? []).map((project) => (
 					<li key={project.uid}>
 						<ProjectLink project={project} current={project.uid === current?.uid} />
+						{project.uid === current?.uid ? <ProjectViews project={project} /> : null}
 					</li>
 				))}
 			</ul>
@@ -89,6 +90,25 @@ function ProjectLink({
 	);
 }
 
+/** The current project's views, nested under it as in wireframe 01. Docs join Issues with SHIP-13. */
+function ProjectViews({ project }: { project: ProjectSummary }): ReactElement {
+	return (
+		<ul className="mt-px pl-5 max-md:hidden">
+			<li>
+				<Link
+					to="/projects/$ref"
+					params={{ ref: projectRef(project) }}
+					activeOptions={{ exact: false }}
+					className="flex h-8 items-center gap-2 rounded-sm px-2 text-foreground/85 text-sm transition-colors duration-100 ease-out hover:bg-muted/70 hover:text-foreground data-[status=active]:bg-muted data-[status=active]:font-medium data-[status=active]:text-foreground"
+				>
+					<ListTodo className="size-4 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
+					Issues
+				</Link>
+			</li>
+		</ul>
+	);
+}
+
 /** Switches project from anywhere: click it, or press ⌘⇧P (Ctrl+Shift+P elsewhere). */
 function ProjectSwitcher({
 	projects,
@@ -114,7 +134,7 @@ function ProjectSwitcher({
 		<Menu open={open} onOpenChange={setOpen}>
 			<MenuTrigger
 				disabled={projects.length === 0}
-				className="flex h-9 w-full items-center gap-2 rounded-sm border border-input bg-background px-2.5 text-left text-sm outline-none transition-colors duration-100 hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 disabled:cursor-default disabled:hover:bg-background data-popup-open:bg-muted"
+				className="flex h-9 w-full items-center gap-2 rounded-sm border border-input bg-background px-2.5 text-left text-sm outline-none transition-colors duration-100 hover:bg-muted focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-2 disabled:cursor-default disabled:hover:bg-background data-popup-open:bg-muted"
 			>
 				<span className="min-w-0 flex-1 truncate font-medium">
 					{current === undefined ? (

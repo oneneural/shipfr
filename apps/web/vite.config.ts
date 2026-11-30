@@ -60,6 +60,6 @@ export default defineConfig({
 		assetsInlineLimit: 0,
 		sourcemap: false,
 		// One bundle is right for an app served from this machine: nothing to gain from splitting it.
-		chunkSizeWarningLimit: 700,
+		chunkSizeWarningLimit: 800,
 	},
 });

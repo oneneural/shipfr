@@ -1,0 +1,257 @@
+import {
+	type Blocker,
+	type IssueDetail as Detail,
+	type IssueSummary,
+	STATUS_LABEL,
+} from "@shipfr/contracts";
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import type { ReactElement, ReactNode } from "react";
+import { issueQuery } from "../api.ts";
+import { Markdown } from "../components/markdown.tsx";
+import { PriorityIcon, priorityText } from "../components/priority-icon.tsx";
+import { Problems } from "../components/problems.tsx";
+import { StatusIcon } from "../components/status-icon.tsx";
+import { Button } from "../components/ui/button.tsx";
+import { Kbd } from "../components/ui/kbd.tsx";
+import { fileName, fullTime, isFileRef } from "../issues.ts";
+import { cn } from "../lib/cn.ts";
+import { ApiError } from "../state.ts";
+
+/** What the panel shows of an issue: the full read once it arrives, the list's row meanwhile. */
+type Shown =
+	| { readonly kind: "full"; readonly issue: Detail; readonly blockers: readonly Blocker[] }
+	| { readonly kind: "summary"; readonly issue: IssueSummary };
+
+/**
+ * Wireframe 01's right panel: the ID and Close, the title, then the body (rendered Markdown) beside the properties
+ * rail. It follows the issue live: an edit refetches it in place, and one that is gone says so.
+ */
+export function IssueDetailPanel({
+	projectUid,
+	project,
+	projectName,
+	issueRef,
+	row,
+	listLoaded,
+	onClose,
+}: {
+	projectUid: string;
+	/** The project's ref in URLs. */
+	project: string;
+	projectName: string;
+	/** The issue as the URL names it. */
+	issueRef: string;
+	/** The list's row for it, when the list has one. */
+	row: IssueSummary | undefined;
+	listLoaded: boolean;
+	onClose: () => void;
+}): ReactElement {
+	const byFile = isFileRef(issueRef);
+	const query = useQuery({ ...issueQuery(projectUid, issueRef), enabled: !byFile });
+	const gone =
+		(byFile && listLoaded && row === undefined) ||
+		(query.isError &&
+			query.error instanceof ApiError &&
+			query.error.error.code.startsWith("not_found"));
+	const shown: Shown | null =
+		!byFile && query.data !== undefined && !query.isError
+			? { kind: "full", issue: query.data.issue, blockers: query.data.blockers }
+			: row === undefined
+				? null
+				: { kind: "summary", issue: row };
+	// A file with no ID or UID goes by its file name (its URL says `file:<name>`).
+	const heading =
+		shown?.issue.id ??
+		(shown === null ? issueRef.replace(/^file:/, "") : fileName(shown.issue.file));
+
+	return (
+		<div className="flex h-full min-h-0 flex-col">
+			<div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b px-5">
+				<span className="truncate font-mono text-[13px]">{heading}</span>
+				<Button variant="outline" size="sm" onClick={onClose} aria-label="Close the issue (Escape)">
+					Close
+					<Kbd>Esc</Kbd>
+				</Button>
+			</div>
+			<div className="@container min-h-0 flex-1 overflow-y-auto">
+				{gone ? (
+					<p className="px-5 py-6 text-muted-foreground">
+						{heading} is no longer in {projectName}: it was deleted, renamed to another ID or moved.
+					</p>
+				) : query.isError && !byFile ? (
+					<div role="alert" className="px-5 py-6">
+						<p className="font-medium">ShipFR couldn't read {heading}.</p>
+						<p className="text-muted-foreground">{query.error.message}</p>
+					</div>
+				) : shown === null ? null : (
+					<Content shown={shown} project={project} final={byFile} />
+				)}
+			</div>
+		</div>
+	);
+}
+
+/** `final`: the list's row is all there is (a file with no ID or UID, which `showIssue` can't address). */
+function Content({
+	shown,
+	project,
+	final,
+}: {
+	shown: Shown;
+	project: string;
+	final: boolean;
+}): ReactElement {
+	const { issue } = shown;
+	return (
+		<article className="flex flex-col animate-in fade-in [animation-duration:150ms]">
+			<h2
+				className={cn(
+					"border-b px-5 pt-5 pb-4 font-semibold text-xl",
+					issue.title === null && "text-muted-foreground",
+				)}
+			>
+				{issue.title ?? fileName(issue.file)}
+			</h2>
+			<div className="grid grid-cols-1 @min-[520px]:grid-cols-[minmax(0,1fr)_196px]">
+				<div className="order-2 flex min-w-0 flex-col gap-4 px-5 py-5 @min-[520px]:order-1">
+					<Problems diagnostics={issue.diagnostics} />
+					{shown.kind === "summary" && final ? (
+						<p className="text-muted-foreground">
+							The body shows here once the file has an ID and its frontmatter reads.
+						</p>
+					) : shown.kind === "summary" ? (
+						<div className="flex flex-col gap-2" aria-hidden="true">
+							<span className="h-3 w-3/4 rounded-sm bg-muted" />
+							<span className="h-3 w-1/2 rounded-sm bg-muted" />
+						</div>
+					) : shown.issue.body === null ? (
+						<p className="text-muted-foreground">The body can't be read until the file is fixed.</p>
+					) : shown.issue.body.trim() === "" ? (
+						<p className="text-muted-foreground">No description.</p>
+					) : (
+						<Markdown text={shown.issue.body} />
+					)}
+				</div>
+				<Properties shown={shown} project={project} />
+			</div>
+		</article>
+	);
+}
+
+/** The properties rail of wireframes 01 and 03, minus what has no feature yet (claims, milestone, docs, branch). */
+function Properties({ shown, project }: { shown: Shown; project: string }): ReactElement {
+	const { issue } = shown;
+	const full = shown.kind === "full" ? shown.issue : null;
+	return (
+		<dl className="order-1 grid grid-cols-2 gap-x-6 border-b px-5 py-3 @min-[520px]:order-2 @min-[520px]:flex @min-[520px]:flex-col @min-[520px]:border-b-0 @min-[520px]:border-l @min-[520px]:px-4 @min-[520px]:py-5">
+			<Property label="Status">
+				<span className="flex items-center gap-1.5">
+					<StatusIcon status={issue.status} />
+					{issue.status === null ? "None" : STATUS_LABEL[issue.status]}
+				</span>
+			</Property>
+			{issue.blocked || (full !== null && full.blocked_reason !== null) ? (
+				<Property label="Blocked">
+					<span className={issue.blocked ? "text-destructive" : "text-muted-foreground"}>
+						{issue.blocked ? "Yes" : "No"}
+						{full?.blocked_reason ? `: ${full.blocked_reason}` : ""}
+					</span>
+				</Property>
+			) : null}
+			<Property label="Priority">
+				<span className="flex items-center gap-1.5">
+					<PriorityIcon priority={issue.priority} />
+					{priorityText(issue.priority)}
+				</span>
+			</Property>
+			<Property label="Assignee">
+				{issue.assignee ?? <span className="text-muted-foreground">Unassigned</span>}
+			</Property>
+			<Property label="Labels">
+				{issue.labels.length === 0 ? (
+					<span className="text-muted-foreground">None</span>
+				) : (
+					<span className="flex flex-wrap gap-1">
+						{issue.labels.map((label) => (
+							<span
+								key={label}
+								className="rounded-sm border px-1.5 text-muted-foreground text-xs leading-5"
+							>
+								{label}
+							</span>
+						))}
+					</span>
+				)}
+			</Property>
+			{full?.estimate ? (
+				<Property label="Estimate">
+					{full.estimate.value} {full.estimate.unit}
+				</Property>
+			) : null}
+			{full?.due ? (
+				<Property label="Due">
+					<span className="font-mono text-[13px]">{full.due}</span>
+				</Property>
+			) : null}
+			{shown.kind === "full" && shown.blockers.length > 0 ? (
+				<Property label="Blocked by">
+					<ul className="flex flex-col gap-1">
+						{shown.blockers.map((b) => (
+							<li key={b.uid} className="flex min-w-0 items-center gap-1.5">
+								{b.resolved && b.id !== null ? (
+									<>
+										<StatusIcon status={b.status} />
+										<Link
+											to="/projects/$ref/issues/$issue"
+											params={{ ref: project, issue: b.id }}
+											className="font-mono text-[13px] underline-offset-4 hover:underline"
+											title={b.title ?? undefined}
+										>
+											{b.id}
+										</Link>
+									</>
+								) : (
+									<span className="truncate text-muted-foreground" title={b.uid}>
+										Not in this project
+									</span>
+								)}
+							</li>
+						))}
+					</ul>
+				</Property>
+			) : null}
+			{full?.created_at ? (
+				<Property label="Created">
+					<time dateTime={full.created_at}>{fullTime(full.created_at)}</time>
+				</Property>
+			) : null}
+			{issue.updated_at === null ? null : (
+				<Property label="Updated">
+					<time dateTime={issue.updated_at} title="When the file last changed on this machine">
+						{fullTime(issue.updated_at)}
+					</time>
+				</Property>
+			)}
+			<Property label="File">
+				<span className="flex flex-col font-mono text-[12px] text-muted-foreground">
+					<span className="break-all">{fileName(issue.file)}</span>
+					{issue.revision === null ? null : (
+						<span title={issue.revision}>
+							{issue.revision.replace(/^sha256:/, "").slice(0, 12)}
+						</span>
+					)}
+				</span>
+			</Property>
+		</dl>
+	);
+}
+
+function Property({ label, children }: { label: string; children: ReactNode }): ReactElement {
+	return (
+		<div className="flex flex-col gap-1 border-b border-border/60 py-2 last:border-b-0">
+			<dt className="text-muted-foreground text-xs">{label}</dt>
+			<dd className="min-w-0 text-sm">{children}</dd>
+		</div>
+	);
+}

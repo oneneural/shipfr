@@ -1,0 +1,201 @@
+import type { IssueStatus, IssueSummary, ServiceEvent } from "@shipfr/contracts";
+import { describe, expect, it } from "vitest";
+import {
+	findIssue,
+	groupIssues,
+	invalidationsFor,
+	issueRef,
+	moveSelection,
+	panelLayout,
+	relativeTime,
+	visibleLabels,
+} from "../src/issues.ts";
+
+function issue(
+	n: number,
+	status: IssueStatus | null,
+	more: Partial<IssueSummary> = {},
+): IssueSummary {
+	return {
+		uid: `uid-${n}`,
+		id: `ATL-${n}`,
+		title: `Issue ${n}`,
+		status,
+		priority: null,
+		blocked: false,
+		assignee: null,
+		labels: [],
+		file: `.shipfr/issues/ATL-${n}.md`,
+		state: "ok",
+		valid: true,
+		diagnostics: [],
+		revision: `sha256:${n}`,
+		updated_at: "2026-11-30T10:00:00.000Z",
+		...more,
+	};
+}
+
+describe("groupIssues", () => {
+	it("groups by status in workflow order, keeping the CLI's order inside each group, and hides empty groups", () => {
+		const groups = groupIssues([
+			issue(1, "done"),
+			issue(2, "todo"),
+			issue(3, "in_progress"),
+			issue(4, "todo"),
+			issue(5, "done"),
+		]);
+		expect(groups.map((g) => [g.status, g.label, g.issues.map((i) => i.id)])).toStrictEqual([
+			["todo", "To Do", ["ATL-2", "ATL-4"]],
+			["in_progress", "In Progress", ["ATL-3"]],
+			["done", "Done", ["ATL-1", "ATL-5"]],
+		]);
+	});
+
+	it("keeps an invalid file in its status's group, and one with no readable status in a last group", () => {
+		const broken = issue(7, "review", { state: "invalid", valid: false });
+		const noStatus = issue(8, null, { state: "invalid", valid: false, title: null });
+		const groups = groupIssues([noStatus, issue(6, "todo"), broken]);
+		expect(groups.map((g) => [g.status, g.label, g.issues.length])).toStrictEqual([
+			["todo", "To Do", 1],
+			["review", "Review", 1],
+			[null, "No status", 1],
+		]);
+		expect(groups[1]?.issues[0]).toBe(broken);
+	});
+
+	it("is empty for no issues", () => {
+		expect(groupIssues([])).toStrictEqual([]);
+	});
+});
+
+describe("issueRef and findIssue", () => {
+	it("names an issue by its readable ID, else its UID, else its file name", () => {
+		expect(issueRef(issue(1, "todo"))).toBe("ATL-1");
+		expect(issueRef(issue(2, "todo", { id: null }))).toBe("uid-2");
+		expect(issueRef(issue(3, null, { id: null, uid: null, file: ".shipfr/issues/notes.md" }))).toBe(
+			"file:notes.md",
+		);
+	});
+
+	it("finds an issue by ID in any case, by UID, or by file name", () => {
+		const list = [
+			issue(1, "todo"),
+			issue(2, "todo", { id: null }),
+			issue(3, null, { id: null, uid: null, file: ".shipfr/issues/notes.md" }),
+		];
+		expect(findIssue(list, "atl-1")?.uid).toBe("uid-1");
+		expect(findIssue(list, "uid-2")?.uid).toBe("uid-2");
+		expect(findIssue(list, "file:notes.md")?.file).toBe(".shipfr/issues/notes.md");
+		expect(findIssue(list, "ATL-9")).toBeUndefined();
+		expect(findIssue(list, "file:")).toBeUndefined();
+	});
+});
+
+describe("visibleLabels", () => {
+	it("shows up to two labels, then a count of the rest", () => {
+		expect(visibleLabels([])).toStrictEqual({ shown: [], more: 0 });
+		expect(visibleLabels(["a", "b"])).toStrictEqual({ shown: ["a", "b"], more: 0 });
+		expect(visibleLabels(["a", "b", "c", "d"])).toStrictEqual({ shown: ["a", "b"], more: 2 });
+	});
+});
+
+describe("relativeTime", () => {
+	const now = new Date("2026-11-30T12:00:00.000Z").getTime();
+	const ago = (ms: number): string => new Date(now - ms).toISOString();
+
+	it("says now, then minutes, hours and days, then a date", () => {
+		expect(relativeTime(ago(10_000), now, "en")).toBe("now");
+		expect(relativeTime(ago(60_000), now, "en")).toBe("1 m");
+		expect(relativeTime(ago(18 * 60_000), now, "en")).toBe("18 m");
+		expect(relativeTime(ago(3 * 3_600_000), now, "en")).toBe("3 h");
+		expect(relativeTime(ago(2 * 86_400_000), now, "en")).toBe("2 d");
+		expect(relativeTime("2026-10-03T09:00:00.000Z", now, "en")).toBe("Oct 3");
+		expect(relativeTime("2025-10-03T09:00:00.000Z", now, "en")).toBe("Oct 3, 2025");
+	});
+
+	it("treats a time ahead of the clock as now, and has nothing to say without one", () => {
+		expect(relativeTime(ago(-60_000), now, "en")).toBe("now");
+		expect(relativeTime(null, now, "en")).toBe("");
+		expect(relativeTime("not a date", now, "en")).toBe("");
+	});
+});
+
+describe("moveSelection", () => {
+	it("moves down and up with the arrows and J and K, stopping at the ends", () => {
+		expect(moveSelection("ArrowDown", 0, 3)).toBe(1);
+		expect(moveSelection("j", 1, 3)).toBe(2);
+		expect(moveSelection("ArrowDown", 2, 3)).toBe(2);
+		expect(moveSelection("ArrowUp", 2, 3)).toBe(1);
+		expect(moveSelection("k", 0, 3)).toBe(0);
+	});
+
+	it("jumps to the ends with Home and End", () => {
+		expect(moveSelection("Home", 2, 3)).toBe(0);
+		expect(moveSelection("End", 0, 3)).toBe(2);
+	});
+
+	it("starts at the first row when nothing is selected", () => {
+		expect(moveSelection("ArrowDown", -1, 3)).toBe(0);
+		expect(moveSelection("ArrowUp", -1, 3)).toBe(0);
+	});
+
+	it("ignores other keys and empty lists", () => {
+		expect(moveSelection("Enter", 0, 3)).toBeNull();
+		expect(moveSelection("x", 0, 3)).toBeNull();
+		expect(moveSelection("ArrowDown", -1, 0)).toBeNull();
+	});
+});
+
+describe("invalidationsFor", () => {
+	const project = { uid: "p-1", key: "ATL", path: "/dev/atlas" };
+	const change = (kind: string, issueRef = true): ServiceEvent =>
+		({
+			type: "change",
+			cursor: "r.1",
+			at: "2026-11-30T12:00:00Z",
+			kind,
+			origin: "external",
+			project,
+			issue: issueRef ? { uid: "u", id: "ATL-1", file: "ATL-1.md", previous_file: null } : null,
+			revision: null,
+			fields: null,
+		}) as ServiceEvent;
+
+	it("refreshes the project's issues and open details on any issue change", () => {
+		for (const kind of ["issue.created", "issue.edited", "issue.renamed", "issue.deleted"]) {
+			expect(invalidationsFor(change(kind))).toStrictEqual([["project", "p-1"]]);
+		}
+	});
+
+	it("refreshes the project list too on a project change", () => {
+		for (const kind of ["project.added", "project.edited", "project.relocated"]) {
+			expect(invalidationsFor(change(kind, false))).toStrictEqual([
+				["projects"],
+				["project", "p-1"],
+			]);
+		}
+	});
+
+	it("refreshes everything after a resync, and nothing for ready or stopped", () => {
+		expect(invalidationsFor({ type: "resync", cursor: "r.0", reason: "other_run" })).toBe("all");
+		expect(invalidationsFor({ type: "ready", cursor: "r.0" })).toStrictEqual([]);
+		expect(invalidationsFor({ type: "stopped", cursor: "r.0", reason: "asked" })).toStrictEqual([]);
+	});
+});
+
+describe("panelLayout", () => {
+	it("opens beside the list at 44 % of the main view", () => {
+		expect(panelLayout(1200, null)).toStrictEqual({ mode: "beside", width: 528 });
+	});
+
+	it("keeps the list at least 480 px and the panel at least 360 px", () => {
+		expect(panelLayout(1200, 1000)).toStrictEqual({ mode: "beside", width: 720 });
+		expect(panelLayout(1200, 100)).toStrictEqual({ mode: "beside", width: 360 });
+		expect(panelLayout(840, null)).toStrictEqual({ mode: "beside", width: 360 });
+	});
+
+	it("becomes a sheet over the list when both don't fit", () => {
+		expect(panelLayout(839, 400)).toStrictEqual({ mode: "sheet", width: 520 });
+		expect(panelLayout(400, null)).toStrictEqual({ mode: "sheet", width: 400 });
+	});
+});

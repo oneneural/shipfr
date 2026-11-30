@@ -15,7 +15,7 @@ import { StatusBar } from "./components/status-bar.tsx";
 import { ViewHeader } from "./components/view-header.tsx";
 import { useLive } from "./live.ts";
 import { FirstRun } from "./screens/first-run.tsx";
-import { ProjectPage } from "./screens/project-page.tsx";
+import { ProjectIssues } from "./screens/project-issues.tsx";
 import { SignedOut } from "./screens/signed-out.tsx";
 import { accessOf, findProject, projectRef } from "./state.ts";
 
@@ -56,8 +56,10 @@ function Home(): ReactElement | null {
 	return <Navigate to="/projects/$ref" params={{ ref: projectRef(first) }} replace />;
 }
 
+/** `/projects/$ref` and `/projects/$ref/issues/$issue`: the project's issues, with the named one open. */
 function Project(): ReactElement | null {
 	const { ref } = projectRoute.useParams();
+	const { issue } = useParams({ strict: false });
 	const { data } = useQuery(projectsQuery);
 	if (data === undefined) return null;
 	const project = findProject(data.projects, ref);
@@ -74,7 +76,7 @@ function Project(): ReactElement | null {
 			</>
 		);
 	}
-	return <ProjectPage key={project.uid} project={project} />;
+	return <ProjectIssues key={project.uid} project={project} openRef={issue} />;
 }
 
 function Problem({ message }: { message: string }): ReactElement {
@@ -99,9 +101,25 @@ const projectRoute = createRoute({
 	component: Project,
 });
 
+// The project's page draws the open issue itself, so the list stays mounted as issues open and close.
+const projectIndexRoute = createRoute({
+	getParentRoute: () => projectRoute,
+	path: "/",
+	component: () => null,
+});
+
+const issueRoute = createRoute({
+	getParentRoute: () => projectRoute,
+	path: "issues/$issue",
+	component: () => null,
+});
+
 export function createAppRouter(queryClient: QueryClient) {
 	return createRouter({
-		routeTree: rootRoute.addChildren([homeRoute, projectRoute]),
+		routeTree: rootRoute.addChildren([
+			homeRoute,
+			projectRoute.addChildren([projectIndexRoute, issueRoute]),
+		]),
 		context: { queryClient },
 		defaultPreload: "intent",
 		scrollRestoration: true,
