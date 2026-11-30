@@ -23,16 +23,16 @@ const SHARED: readonly number[] = range(4300, 4389);
 const workers = Math.max(1, availableParallelism());
 const size = Math.max(1, Math.floor(SHARED.length / workers));
 const first = ((Number(process.env.VITEST_POOL_ID ?? "1") - 1) % workers) * size;
-let turn = 0;
 
 /**
- * The ports to try for one listener, in order: this worker's block from where its last listener left off, then
- * every other shared port. (To let the OS pick instead, this would return `[0]`.)
+ * The ports to try for one listener, in order: this worker's block from a random point, then every other shared port.
+ * A random start, not the next port after the last, keeps a second suite's worker with the same pool ID from walking
+ * the same ports in step with this one, where each retry lands on the port the other takes next. (To let the OS pick
+ * instead, this would return `[0]`.)
  */
 export function testPorts(): readonly number[] {
 	const block = SHARED.slice(first, first + size);
-	const at = turn % size;
-	turn += 1;
+	const at = Math.floor(Math.random() * size);
 	return [
 		...block.slice(at),
 		...block.slice(0, at),
