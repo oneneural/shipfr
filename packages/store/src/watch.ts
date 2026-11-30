@@ -15,8 +15,8 @@ export type FolderHint =
 
 export interface FolderWatch {
 	/**
-	 * Whether the folders are still the ones being watched: the same `.shipfr/` and `.shipfr/issues/` (device and
-	 * inode), each watched if it exists. False after a folder was moved, deleted or replaced, when a watcher may have
+	 * Whether the folders are still the ones being watched: the same `.shipfr/` and `.shipfr/issues/` (device, inode
+	 * and birth time), each watched if it exists. False after a folder was moved, deleted or replaced, when a watcher may have
 	 * gone quiet without an error (macOS does that after a move), so the caller should watch again.
 	 */
 	current(): boolean;
@@ -80,9 +80,8 @@ export function watchProjectFolders(root: string, onHint: (hint: FolderHint) => 
 		if (name === null) {
 			onHint({ kind: "all", reason: "unnamed" });
 		} else if (name === "issues") {
-			const now = identity(issues);
-			if (now === innerId && (now === null || inner !== null)) return;
-			innerId = now;
+			// Always watched again: a folder removed and made again at once can get the same inode back (Linux).
+			innerId = identity(issues);
 			armIssues();
 			onHint({ kind: "all", reason: "issues_folder" });
 		} else if (name === "project.md") {
@@ -104,11 +103,14 @@ export function watchProjectFolders(root: string, onHint: (hint: FolderHint) => 
 	};
 }
 
-/** A folder's device and inode, or null when there is no folder at `path`. */
+/**
+ * A folder's device, inode and birth time (0 where the filesystem keeps none), or null when there is no folder at
+ * `path`. The birth time tells apart a folder made again with the inode of the one removed.
+ */
 function identity(path: string): string | null {
 	try {
 		const stats = statSync(path);
-		return stats.isDirectory() ? `${stats.dev}:${stats.ino}` : null;
+		return stats.isDirectory() ? `${stats.dev}:${stats.ino}:${stats.birthtimeMs}` : null;
 	} catch {
 		return null;
 	}
