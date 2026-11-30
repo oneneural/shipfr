@@ -233,7 +233,8 @@ describe("service stop", () => {
 			if (json) expect(JSON.parse(stop.stdout).data).toMatchObject({ outcome: "stopped", pid });
 			else expect(stop.stdout).toBe(`Stopped the ShipFR service (pid ${pid}).\n`);
 		}
-	});
+		// Twenty runs of the binary: room for a loaded machine or CI.
+	}, 60_000);
 });
 
 describe("a service that went away", () => {
