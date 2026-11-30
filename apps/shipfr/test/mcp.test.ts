@@ -150,17 +150,19 @@ function cli<T>(args: readonly string[], cwd: string, m: Machine): SuccessEnvelo
 }
 
 /**
- * Runs a test of the on-demand start, and once more on a new machine and the next test port if a service it started
- * found its port taken: `mcp start` binds the one port SHIPFR_SERVICE_PORT names, and another suite on the machine
- * may hold it.
+ * Runs a test of the on-demand start, and again (3 tries in all) on a new machine and another test port while a
+ * service it started found its port taken: `mcp start` binds the one port SHIPFR_SERVICE_PORT names, another suite
+ * on the machine may hold it, and the tests that restart the service free that port for a moment in between.
  */
 async function retriedIfPortTaken(test: () => Promise<void>): Promise<void> {
-	const before = new Set(machines);
-	try {
-		await test();
-	} catch (error) {
-		if (![...machines].some((m) => !before.has(m) && portTaken(m))) throw error;
-		await test();
+	for (let tries = 1; ; tries += 1) {
+		const before = new Set(machines);
+		try {
+			return await test();
+		} catch (error) {
+			const taken = [...machines].some((m) => !before.has(m) && portTaken(m));
+			if (!taken || tries === 3) throw error;
+		}
 	}
 }
 
