@@ -1,8 +1,10 @@
 import { posix } from "node:path";
+import type { Change } from "@shipfr/contracts";
 import { editSource, formatNewFile, parseSource, revisionOf } from "@shipfr/markdown";
 import type {
 	ContentStore,
 	DescriptorField,
+	EventSink,
 	FieldEdit,
 	FieldsEdit,
 	IssueCreateWrite,
@@ -232,6 +234,18 @@ export class MemoryLocks implements ProjectLocks {
 	}
 }
 
+/** An event sink in memory: every change, with whether a project lock was held when it was published. */
+export class MemoryEvents implements EventSink {
+	readonly changes: Change[] = [];
+	readonly publishedWhileLocked: boolean[] = [];
+	locks: MemoryLocks | undefined;
+
+	publish(change: Change): void {
+		this.changes.push(change);
+		this.publishedWhileLocked.push((this.locks?.held.size ?? 0) > 0);
+	}
+}
+
 const NOW = new Date("2026-11-29T12:34:56.789Z");
 export const NEW_UID = "019b3fa1-2ce8-7000-8000-0000000000aa";
 
@@ -239,17 +253,21 @@ export function memoryPorts(
 	content = new MemoryContent(),
 	registry = new MemoryRegistry(),
 	locks = new MemoryLocks(),
+	events = new MemoryEvents(),
 ): Ports & {
 	content: MemoryContent;
 	registry: MemoryRegistry;
 	locks: MemoryLocks;
+	events: MemoryEvents;
 } {
 	content.locks = locks;
 	registry.locks = locks;
+	events.locks = locks;
 	return {
 		content,
 		registry,
 		locks,
+		events,
 		clock: { now: () => NOW },
 		ids: { uuid: () => NEW_UID },
 	};

@@ -6,10 +6,18 @@ import {
 	type ProjectDetail,
 } from "@shipfr/contracts";
 import { type NewIssueValues, parseNewIssueValues } from "./edit-values.ts";
+import { publish } from "./events.ts";
 import { ISSUES_FOLDER, type IssueFile } from "./issue-view.ts";
 import { loadIssues, refOf } from "./issues.ts";
 import { failure, success } from "./outcome.ts";
-import type { Clock, ContentStore, IdGenerator, NewIssueField, ProjectLocks } from "./ports.ts";
+import type {
+	Clock,
+	ContentStore,
+	EventSink,
+	IdGenerator,
+	NewIssueField,
+	ProjectLocks,
+} from "./ports.ts";
 import { viewProject } from "./project-view.ts";
 import { wholeSeconds } from "./time.ts";
 import { checkProjectWritable } from "./writable.ts";
@@ -19,6 +27,7 @@ interface CreatePorts {
 	readonly locks: ProjectLocks;
 	readonly clock: Clock;
 	readonly ids: IdGenerator;
+	readonly events?: EventSink;
 }
 
 /** How often a name that appeared after the scan is numbered again before giving up. */
@@ -70,6 +79,13 @@ export async function createIssue(
 					{ details: { file: `${ISSUES_FOLDER}/${name}` } },
 				);
 			}
+			publish(ports.events, {
+				kind: "issue.created",
+				project: { uid: current.uid, key: current.key, path: current.path },
+				issue: { uid: created.detail.uid, id: created.detail.id },
+				revision: created.detail.revision,
+				fields: null,
+			});
 			return success({ project: refOf(current), issue: created.detail });
 		}
 		return failure(

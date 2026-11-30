@@ -5,6 +5,7 @@ import type {
 	ShipfrError,
 } from "@shipfr/contracts";
 import { pathRegistered, registrableDescriptor, viewRegistered } from "./add-project.ts";
+import { publish } from "./events.ts";
 import { failure, success } from "./outcome.ts";
 import { checkOldPath } from "./placement.ts";
 import type { Ports, RegistryDecision, RegistryEntry } from "./ports.ts";
@@ -79,6 +80,13 @@ export async function relocateProject(
 		if (decision.kind === "keep") return unchanged(ports, decision.entry);
 
 		const { project, warnings } = await viewRegistered(ports, decision.entry);
+		publish(ports.events, {
+			kind: "project.relocated",
+			project: { uid: project.uid, key: project.key, path: project.path },
+			issue: null,
+			revision: null,
+			fields: null,
+		});
 		return success(
 			{ outcome: "relocated", previous_path: entry.path, previous_state: old.state, project },
 			warnings,

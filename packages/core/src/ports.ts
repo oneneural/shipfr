@@ -1,4 +1,10 @@
-import type { Diagnostic, EditableField, ParsedSource, ShipfrError } from "@shipfr/contracts";
+import type {
+	Change,
+	Diagnostic,
+	EditableField,
+	ParsedSource,
+	ShipfrError,
+} from "@shipfr/contracts";
 
 /**
  * The interfaces core needs from the outside world. Adapters implement them (the store for files, the app for the
@@ -170,12 +176,24 @@ export interface IdGenerator {
 	uuid(): string;
 }
 
+/**
+ * Where core reports each write that changed something (doc-3: the event that refreshes every connected client). The
+ * service passes one; in-process there is none. Called after the write has landed, under the project lock where the
+ * write holds one, so one project's changes arrive in write order. It must return at once; core ignores anything it
+ * throws, since the write has already happened.
+ */
+export interface EventSink {
+	publish(change: Change): void;
+}
+
 export interface Ports {
 	readonly content: ContentStore;
 	readonly registry: Registry;
 	readonly locks: ProjectLocks;
 	readonly clock: Clock;
 	readonly ids: IdGenerator;
+	/** None: no one to tell (the CLI in-process). */
+	readonly events?: EventSink;
 }
 
 /** An expected failure inside a port, such as an unreadable registry or a held lock. */
