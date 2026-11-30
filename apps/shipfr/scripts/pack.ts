@@ -1,11 +1,13 @@
-// Packs the installable shipfr tarball: `pnpm release:pack` from the repo root (it builds first).
-// Bundles the tsc-built binary and everything it imports, except Node's own modules, into one file, stages a package
-// with no dependencies and runs `npm pack`. ADR 0002 says why; docs/releasing.md says how a release uses it.
+// Packs the installable shipfr tarball: `pnpm release:pack` from the repo root (it builds the code and the web app first).
+// Bundles the tsc-built binary and everything it imports, except Node's own modules, into one file, adds the built web
+// app (`web/`), stages a package with no dependencies and runs `npm pack`. ADR 0002 and ADR 0007 say why;
+// docs/releasing.md says how a release uses it.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
 	chmodSync,
 	copyFileSync,
+	cpSync,
 	existsSync,
 	mkdirSync,
 	readdirSync,
@@ -14,7 +16,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { builtinModules } from "node:module";
-import { join, relative, sep } from "node:path";
+import { extname, join, relative, sep } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { rolldown } from "rolldown";
@@ -24,6 +26,10 @@ const app = fileURLToPath(new URL("..", import.meta.url));
 const entry = join(app, "dist", "bin.js");
 const out = join(app, "release");
 const stage = join(out, "package");
+/** The built web app (`pnpm build:web`), served by the service from `../web/` beside `dist/` (ADR 0007). */
+const web = join(app, "web");
+/** The web build's list of every `node_modules` file it took in, which the pack names in the notices. */
+const webBundled = join(web, ".vite", "bundled.json");
 
 // Licenses that keep ShipFR's own license choice open (workspace doc-2): permissive, compatible with AGPL-3.0.
 const ALLOWED_LICENSES = new Set([
@@ -34,6 +40,20 @@ const ALLOWED_LICENSES = new Set([
 	"Apache-2.0",
 	"0BSD",
 ]);
+
+/**
+ * Fonts may also be OFL-1.1 (ADR 0007): the license covers the font files only, and embedding them in an app leaves
+ * ShipFR's own license open. A package under it may contribute nothing but font files.
+ */
+const FONT_LICENSE = "OFL-1.1";
+const FONT_FILE = /\.woff2$/;
+
+/** Whether a package's license may ship, given the files of it that went into the bundle. */
+type Allows = (license: string, files: readonly string[]) => boolean;
+const permissive: Allows = (license) => ALLOWED_LICENSES.has(license);
+const permissiveOrFonts: Allows = (license, files) =>
+	permissive(license, files) ||
+	(license === FONT_LICENSE && files.length > 0 && files.every((file) => FONT_FILE.test(file)));
 
 interface Manifest {
 	readonly name: string;
@@ -132,19 +152,19 @@ function vendored(moduleIds: readonly string[], packages: ReadonlySet<string>): 
 }
 
 /** Every third-party package inside the bundle, each with its license, refusing any outside the allowlist. */
-function thirdParty(moduleIds: readonly string[]): ThirdParty[] {
-	const roots = new Set<string>();
+function thirdParty(moduleIds: readonly string[], allows: Allows = permissive): ThirdParty[] {
+	const roots = new Map<string, string[]>();
 	for (const id of moduleIds) {
 		if (id.startsWith("\0")) continue; // rolldown's own runtime helpers
 		const root = packageRoot(id);
-		if (root !== undefined) roots.add(root);
+		if (root !== undefined) roots.set(root, [...(roots.get(root) ?? []), id]);
 		else if (!id.startsWith(join(app, "..", "..")))
 			fail(`unexpected module outside the repo: ${id}`);
 	}
-	const own = [...roots].map((root) => {
+	const own = [...roots].map(([root, files]) => {
 		const manifest = readManifest(root);
 		const license = manifest.license ?? "UNKNOWN";
-		if (!ALLOWED_LICENSES.has(license)) {
+		if (!allows(license, files)) {
 			fail(
 				`${manifest.name}@${manifest.version} is ${license}, which is not in the license allowlist`,
 			);
@@ -160,12 +180,49 @@ function thirdParty(moduleIds: readonly string[]): ThirdParty[] {
 	return [...own, ...inside].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-function notices(packages: readonly ThirdParty[]): string {
-	const sections = packages.map((p) => {
-		const inside = p.inside === undefined ? "" : ` (inside ${p.inside})`;
-		return `## ${p.name} ${p.version}\n\nLicense: ${p.license}${inside}\n\n\`\`\`text\n${p.text}\n\`\`\`\n`;
+function sections(packages: readonly ThirdParty[]): string {
+	return packages
+		.map((p) => {
+			const inside = p.inside === undefined ? "" : ` (inside ${p.inside})`;
+			return `### ${p.name} ${p.version}\n\nLicense: ${p.license}${inside}\n\n\`\`\`text\n${p.text}\n\`\`\`\n`;
+		})
+		.join("\n");
+}
+
+function notices(cli: readonly ThirdParty[], webApp: readonly ThirdParty[]): string {
+	return [
+		"# Third-party notices\n",
+		"## The shipfr command\n",
+		"shipfr's `dist/bin.js` bundles the following packages. Their licenses follow.\n",
+		sections(cli),
+		"## The web app\n",
+		"The web app in `web/` (scripts, styles and fonts) bundles the following packages. Their licenses follow.\n",
+		sections(webApp),
+	].join("\n");
+}
+
+/** Copies the built web app into the stage, without the build's own notes, and names the packages it bundles. */
+function stageWeb(): ThirdParty[] {
+	if (!existsSync(join(web, "index.html")) || !existsSync(webBundled)) {
+		fail(`${relative(process.cwd(), web)} has no built web app; run \`pnpm build:web\` first`);
+	}
+	cpSync(web, join(stage, "web"), {
+		recursive: true,
+		filter: (path) => relative(web, path).split(sep)[0] !== ".vite",
 	});
-	return `# Third-party notices\n\nshipfr's \`dist/bin.js\` bundles the following packages. Their licenses follow.\n\n${sections.join("\n")}`;
+	const files = JSON.parse(readFileSync(webBundled, "utf8")) as string[];
+	return thirdParty(files, permissiveOrFonts);
+}
+
+/** The web app's own size by kind, as the handover records it. */
+function webSizes(): string {
+	const assets = join(stage, "web", "assets");
+	const totals = new Map<string, number>();
+	for (const name of readdirSync(assets)) {
+		const kind = { ".js": "JS", ".css": "CSS", ".woff2": "fonts" }[extname(name)] ?? "other";
+		totals.set(kind, (totals.get(kind) ?? 0) + readFileSync(join(assets, name)).byteLength);
+	}
+	return [...totals].map(([kind, bytes]) => `${kind} ${(bytes / 1000).toFixed(1)} kB`).join(", ");
 }
 
 /** Fails unless the bundle loads nothing but Node's own modules. */
@@ -206,7 +263,7 @@ function stageManifest(source: Manifest): void {
 		private: true,
 		type: "module",
 		bin: { shipfr: "./dist/bin.js" },
-		files: ["dist", "THIRD-PARTY-NOTICES.md"],
+		files: ["dist", "web", "THIRD-PARTY-NOTICES.md"],
 		engines: source.engines,
 	};
 	writeFileSync(join(stage, "package.json"), `${JSON.stringify(manifest, null, "\t")}\n`);
@@ -241,7 +298,8 @@ if (engines === undefined) fail("apps/shipfr/package.json has no engines.node");
 rmSync(out, { recursive: true, force: true });
 mkdirSync(join(stage, "dist"), { recursive: true });
 const packages = await bundle();
-writeFileSync(join(stage, "THIRD-PARTY-NOTICES.md"), notices(packages));
+const webPackages = stageWeb();
+writeFileSync(join(stage, "THIRD-PARTY-NOTICES.md"), notices(packages, webPackages));
 copyFileSync(join(app, "README.md"), join(stage, "README.md"));
 stageManifest(source);
 
@@ -256,8 +314,12 @@ const kB = (bytes: number): string => `${(bytes / 1000).toFixed(1)} kB`;
 const lines = [
 	`Packed ${relative(process.cwd(), packed.tarball)}`,
 	`  packed ${kB(packed.size)}, unpacked ${kB(packed.unpackedSize)}, sha256 ${digest}`,
-	...packed.files.map((file) => `  ${file.path.padEnd(24)} ${kB(file.size)}`),
+	...packed.files
+		.filter((file) => !file.path.startsWith("web/"))
+		.map((file) => `  ${file.path.padEnd(24)} ${kB(file.size)}`),
+	`  web/ ${packed.files.filter((file) => file.path.startsWith("web/")).length} files: ${webSizes()}`,
 	`  bundles ${packages.map((p) => `${p.name}@${p.version} (${p.license})`).join(", ")}`,
+	`  web bundles ${webPackages.map((p) => `${p.name}@${p.version} (${p.license})`).join(", ")}`,
 	`  needs Node ${engines}`,
 ];
 process.stdout.write(`${lines.join("\n")}\n`);

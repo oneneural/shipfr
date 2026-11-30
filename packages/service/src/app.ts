@@ -12,6 +12,9 @@ import {
 	type ServiceStop,
 	type ShipfrApi,
 	type ShipfrError,
+	WEB_CODE_ROUTE,
+	WEB_SIGN_IN_ROUTE,
+	type WebCode,
 } from "@shipfr/contracts";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -19,6 +22,8 @@ import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { createEventLog, type EventLog } from "./event-log.ts";
 import { DEFAULT_HEARTBEAT_MS, eventStream } from "./event-stream.ts";
 import { INPUT_SCHEMAS } from "./schemas.ts";
+import { NO_WEB_APP, PAGE_HEADERS, type WebApp, type WebFile } from "./web.ts";
+import { createWebSessions, type WebSessions } from "./web-auth.ts";
 
 /** The largest request body: an issue body is at most 1 MiB, and JSON escaping can grow it. */
 export const MAX_REQUEST_BYTES = 8 * 1024 * 1024;
@@ -39,9 +44,26 @@ export interface ServiceAppOptions {
 	readonly events?: EventLog;
 	/** How often an idle event stream sends a comment line. Default 15 s. */
 	readonly heartbeatMs?: number;
+	/** The built web app the service serves at its root. None: a page saying it isn't built. */
+	readonly web?: WebApp;
+	/** The browsers' one-time codes and sessions. New and empty by default. */
+	readonly sessions?: WebSessions;
+	/** The clock the codes expire by. */
+	readonly now?: () => Date;
 }
 
 type Method = keyof ShipfrApi;
+
+/** How a request to `/v1/` proved itself: the service token, or a signed-in browser's cookie. */
+type Via = "token" | "cookie";
+
+/** Why a request was refused, in `details.reason`: no valid token or cookie, a foreign Host, or a foreign page. */
+type RefusedReason = "token" | "host" | "origin";
+
+/** The cookie a signed-in browser holds; the port is in its name, since browsers share cookies across ports. */
+export function sessionCookieName(port: number): string {
+	return `shipfr_session_${port}`;
+}
 
 /**
  * The service's HTTP app: one `POST` route per `ShipfrApi` method, answering its `Outcome` as JSON with the HTTP
@@ -54,7 +76,39 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 	const heartbeatMs = options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
 	const expected = digest(options.token);
 	let requests = 0;
+	const sessions =
+		options.sessions ?? createWebSessions({ now: options.now ?? (() => new Date()) });
 	const app = new Hono();
+
+	/**
+	 * The service token in `Authorization` works everywhere under `/v1/`. Without one, a signed-in browser's cookie
+	 * works for the API, the event stream and the status, and only from the service's own pages: a POST must carry
+	 * the service's Origin, and `Sec-Fetch-Site`, when sent, must be `same-origin`.
+	 */
+	const authenticate = (c: Context): Via | Response => {
+		const authorization = c.req.header("authorization");
+		if (authorization !== undefined) {
+			const given = /^Bearer (\S+)$/.exec(authorization)?.[1];
+			return given !== undefined && timingSafeEqual(digest(given), expected)
+				? "token"
+				: refuse(c, 401, "token", "The request has no valid service token.");
+		}
+		const id = cookieValue(c.req.header("cookie"), sessionCookieName(options.port()));
+		if (id === undefined || !sessions.isSession(id)) {
+			return refuse(c, 401, "token", "The request has no valid service token.");
+		}
+		const site = c.req.header("sec-fetch-site");
+		if (
+			(site !== undefined && site !== "same-origin") ||
+			(c.req.method !== "GET" && c.req.header("origin") === undefined)
+		) {
+			return refuse(c, 403, "origin", "A browser may call the service only from its own pages.");
+		}
+		if (!BROWSER_ROUTES.has(`${c.req.method} ${c.req.path}`)) {
+			return refuse(c, 403, "token", `${c.req.method} ${c.req.path} needs the service token.`);
+		}
+		return "cookie";
+	};
 
 	app.use(async (_c, next) => {
 		activity?.begin();
@@ -73,21 +127,28 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 			return refuse(
 				c,
 				403,
+				"host",
 				"The service answers only requests for 127.0.0.1 or localhost on its port.",
 			);
 		}
 		const origin = c.req.header("origin");
 		if (origin !== undefined && !hosts.some((host) => origin === `http://${host}`)) {
-			return refuse(c, 403, `The service refuses requests from the web page at ${origin}.`);
+			return refuse(
+				c,
+				403,
+				"origin",
+				`The service refuses requests from the web page at ${origin}.`,
+			);
 		}
-		const given = /^Bearer (\S+)$/.exec(c.req.header("authorization") ?? "")?.[1];
-		if (given === undefined || !timingSafeEqual(digest(given), expected)) {
-			return refuse(c, 401, "The request has no valid service token.");
-		}
+		await next();
+	});
+
+	app.use("/v1/*", async (c, next) => {
+		const via = authenticate(c);
+		if (typeof via !== "string") return via;
 		await next();
 		requests += 1;
 	});
-
 	app.use(
 		bodyLimit({
 			maxSize: MAX_REQUEST_BYTES,
@@ -151,6 +212,38 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 		return answer(c, { ok: true, value: stopped, warnings: [] });
 	});
 
+	app.post(WEB_CODE_ROUTE, (c) => {
+		// The `/v1/` check let this request through, so an `Authorization` header here is the valid token.
+		if (c.req.header("authorization") === undefined) {
+			return refuse(c, 403, "token", "Only a holder of the service token can mint a sign-in code.");
+		}
+		const { code, expiresAt } = sessions.mintCode();
+		const value: WebCode = { code, expires_at: iso(expiresAt) };
+		return answer(c, { ok: true, value, warnings: [] });
+	});
+
+	// A code works once: a valid one sets the browser's cookie, and every answer redirects to a URL without it.
+	app.get(WEB_SIGN_IN_ROUTE, (c) => {
+		const id = sessions.redeem(c.req.query("code") ?? "");
+		const headers: Record<string, string> = {
+			...PAGE_HEADERS,
+			"cache-control": "no-store",
+			location: samePath(c.req.query("to")),
+		};
+		if (id !== undefined) {
+			headers["set-cookie"] =
+				`${sessionCookieName(options.port())}=${id}; Path=/; HttpOnly; SameSite=Strict`;
+		}
+		return c.body(null, 303, headers);
+	});
+
+	// The web app: its files, and its page for every other path outside `/v1/`, where the app routes itself.
+	app.get("*", async (c, next) => {
+		if (c.req.path.startsWith("/v1/") || c.req.path === "/v1") return next();
+		const file = (await options.web?.file(c.req.path)) ?? (await options.web?.page());
+		return file === undefined ? c.html(NO_WEB_APP, 200, PAGE_HEADERS) : send(c, file);
+	});
+
 	app.notFound((c) =>
 		answer(c, fail("invalid_input", `No route ${c.req.method} ${c.req.path}.`), 404),
 	);
@@ -188,17 +281,50 @@ function answer(c: Context, outcome: Outcome<unknown>, status?: number): Respons
 	return c.json(outcome, code as ContentfulStatusCode);
 }
 
-function refuse(c: Context, status: 401 | 403, message: string): Response {
+function refuse(c: Context, status: 401 | 403, reason: RefusedReason, message: string): Response {
 	return answer(
 		c,
 		fail(
 			"service.refused",
 			message,
-			{},
-			"Run `shipfr service status`; clients read the address and token from the service's record.",
+			{ reason },
+			"Run `shipfr service status`; clients read the address and token from the service's record. In a browser, run `shipfr open`.",
 		),
 		status,
 	);
+}
+
+/** The routes a signed-in browser may call: the API, the event stream and the status, never stop or a new code. */
+const BROWSER_ROUTES: ReadonlySet<string> = new Set([
+	...Object.values(API_ROUTES).map((path) => `POST ${path}`),
+	`GET ${EVENTS_ROUTE}`,
+	`GET ${SERVICE_STATUS_ROUTE}`,
+]);
+
+/** The value of one cookie in a `Cookie` header. */
+function cookieValue(header: string | undefined, name: string): string | undefined {
+	for (const pair of (header ?? "").split(";")) {
+		const at = pair.indexOf("=");
+		if (at > 0 && pair.slice(0, at).trim() === name) return pair.slice(at + 1).trim();
+	}
+	return undefined;
+}
+
+/** A path on this service to go to after signing in: `/` unless `to` is a path here (not `//host`, no backslash). */
+function samePath(to: string | undefined): string {
+	return to !== undefined && /^\/(?![/\\])[^\\\s]*$/.test(to) ? to : "/";
+}
+
+function send(c: Context, file: WebFile): Response {
+	return c.body(file.body as Uint8Array<ArrayBuffer>, 200, {
+		...PAGE_HEADERS,
+		"content-type": file.type,
+		"cache-control": file.immutable ? "public, max-age=31536000, immutable" : "no-store",
+	});
+}
+
+function iso(date: Date): string {
+	return date.toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
 function fail(

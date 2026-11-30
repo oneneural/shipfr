@@ -25,6 +25,7 @@ import {
 	type ShipfrError,
 	STATUS_LABEL,
 	type TextField,
+	type WebOpen,
 	type WorkspaceInfo,
 } from "@shipfr/contracts";
 import type { Style } from "./style.ts";
@@ -546,6 +547,19 @@ function indent(text: string): string {
 		.split(/\r?\n/)
 		.map((line) => (line === "" ? "" : `  ${line}`))
 		.join("\n");
+}
+
+export function webOpen(open: WebOpen, ctx: HumanContext): string {
+	const project =
+		open.project === null
+			? ""
+			: ` (${open.project.name ?? open.project.key ?? open.project.uid}${open.project.key === null || open.project.name === null ? "" : `, ${open.project.key}`})`;
+	const started = open.started
+		? `${ctx.style.ok("Started")} the ShipFR service at ${open.address}.\n`
+		: "";
+	if (open.opened)
+		return `${started}${ctx.style.ok("Opened")} ShipFR${project} in your browser at ${open.address}/.\n`;
+	return `${started}Open this link in your browser to sign in to ShipFR${project}. It works once, within 60 s:\n${open.url}\n`;
 }
 
 export function serviceStart({ outcome, status }: ServiceStart, ctx: HumanContext): string {

@@ -11,10 +11,11 @@ import {
 	type ServiceControl,
 	type ServiceStatus,
 	type ShipfrApi,
+	type WebOpen,
 } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { tilde } from "../src/human.ts";
-import { runCli } from "../src/index.ts";
+import { type Browser, runCli } from "../src/index.ts";
 
 const detail: ProjectDetail = {
 	uid: "019b3fa1-2ce8-7000-8000-000000000001",
@@ -58,6 +59,7 @@ async function run(
 		files = {},
 		service = fakeService(),
 		mcp = { serve: async () => ({ ok: false, error: { code: "internal", message: "unused" } }) },
+		browser = { open: async () => true },
 	}: {
 		tty?: boolean;
 		env?: object;
@@ -67,6 +69,7 @@ async function run(
 		files?: Record<string, Uint8Array>;
 		service?: ServiceControl;
 		mcp?: McpControl;
+		browser?: Browser;
 	} = {},
 ) {
 	let stdout = "";
@@ -90,6 +93,7 @@ async function run(
 		api,
 		service,
 		mcp,
+		browser,
 		version: "1.2.3",
 	});
 	return { code, stdout, stderr };
@@ -111,6 +115,7 @@ function fakeService(
 		serve: answer("serve"),
 		status: answer("status"),
 		stop: answer("stop"),
+		open: answer("open"),
 	};
 }
 
@@ -1033,6 +1038,97 @@ describe("issue create", () => {
 			command: "issue.create",
 			error: { code: "conflict.issue_exists", category: "conflict" },
 		});
+	});
+});
+
+describe("open", () => {
+	const unused: Outcome<unknown> = { ok: false, error: { code: "internal", message: "unused" } };
+	const prepared: WebOpen = {
+		url: "http://127.0.0.1:4310/signin?code=c0de&to=%2Fprojects%2FATL",
+		address: "http://127.0.0.1:4310",
+		expires_at: "2026-11-30T10:01:00Z",
+		project: { uid: "0193", key: "ATL", name: "Atlas" },
+		started: true,
+		opened: false,
+	};
+	const ok = { ok: true, value: prepared, warnings: [] } as const;
+
+	it("prepares a link for the project you are in and opens it in the browser", async () => {
+		const seen: [string, unknown][] = [];
+		const opened: string[] = [];
+		const { code, stdout } = await run(["open"], fakeApi(unused), {
+			service: fakeService({ open: ok }, seen),
+			browser: {
+				open: async (url) => {
+					opened.push(url);
+					return true;
+				},
+			},
+		});
+		expect(code).toBe(0);
+		expect(seen).toEqual([["open", { scope: { cwd: "/home/dana/dev/atlas" } }]]);
+		expect(opened).toEqual([prepared.url]);
+		expect(stdout).toBe(
+			"Started the ShipFR service at http://127.0.0.1:4310.\nOpened ShipFR (Atlas, ATL) in your browser at http://127.0.0.1:4310/.\n",
+		);
+		// The code stays out of the terminal when the browser has it.
+		expect(stdout).not.toContain("c0de");
+	});
+
+	it("prints the link instead with --no-browser, and opens nothing", async () => {
+		const opened: string[] = [];
+		const { code, stdout } = await run(
+			["open", "--no-browser", "--project", "ATL"],
+			fakeApi(unused),
+			{
+				service: fakeService({ open: { ...ok, value: { ...prepared, started: false } } }),
+				browser: {
+					open: async (url) => {
+						opened.push(url);
+						return true;
+					},
+				},
+			},
+		);
+		expect(code).toBe(0);
+		expect(opened).toEqual([]);
+		expect(stdout).toBe(
+			`Open this link in your browser to sign in to ShipFR (Atlas, ATL). It works once, within 60 s:\n${prepared.url}\n`,
+		);
+	});
+
+	it("prints the link with a warning when no browser starts", async () => {
+		const { code, stdout, stderr } = await run(["open"], fakeApi(unused), {
+			service: fakeService({ open: ok }),
+			browser: { open: async () => false },
+		});
+		expect(code).toBe(0);
+		expect(stdout).toContain(prepared.url);
+		expect(stderr).toContain("No browser could be started");
+	});
+
+	it("answers one envelope with --json", async () => {
+		const { code, stdout } = await run(["open", "--json"], fakeApi(unused), {
+			service: fakeService({ open: ok }),
+		});
+		expect(code).toBe(0);
+		expect(JSON.parse(stdout)).toEqual({
+			schema_version: 1,
+			ok: true,
+			command: "open",
+			data: { ...prepared, opened: true },
+			meta: { warnings: [] },
+		});
+	});
+
+	it("reports a failure to prepare the link with its exit code", async () => {
+		const { code, stdout } = await run(["open", "--json", "--no-browser"], fakeApi(unused), {
+			service: fakeService({
+				open: { ok: false, error: { code: "service.start_failed", message: "no" } },
+			}),
+		});
+		expect(code).toBe(6);
+		expect(JSON.parse(stdout)).toMatchObject({ ok: false, command: "open" });
 	});
 });
 

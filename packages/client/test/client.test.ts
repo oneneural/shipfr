@@ -181,3 +181,50 @@ describe("the service client over a real socket", () => {
 		expect(neverSent(outcome)).toBe(true);
 	});
 });
+
+describe("the client in the web app, with no token", () => {
+	it("calls the same origin with no Authorization header, sending the browser's cookie", async () => {
+		const credentials: RequestInit["credentials"][] = [];
+		const { fetch: inner, sent } = fakeFetch(() => json(ok));
+		const fetch = ((url: string, init: RequestInit) => {
+			credentials.push(init.credentials);
+			return inner(url, init);
+		}) as typeof globalThis.fetch;
+		const client = createServiceClient({ address: "", fetch });
+		expect(await client.listProjects()).toStrictEqual(ok);
+		expect(sent).toStrictEqual([
+			{
+				url: API_ROUTES.listProjects,
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: {},
+			},
+		]);
+		expect(credentials).toStrictEqual(["same-origin"]);
+	});
+
+	it("passes a signed-out refusal through as service.refused", async () => {
+		const refused = {
+			ok: false,
+			error: { code: "service.refused", message: "No token.", details: { reason: "token" } },
+		};
+		const { fetch } = fakeFetch(() => json(refused, 401));
+		expect(await createServiceClient({ address: "", fetch }).listProjects()).toStrictEqual(refused);
+	});
+
+	it("asks for a web code with the token", async () => {
+		const code = {
+			ok: true,
+			value: { code: "c", expires_at: "2026-11-30T10:01:00Z" },
+			warnings: [],
+		};
+		const { fetch, sent } = fakeFetch(() => json(code));
+		const client = createServiceClient({ address: ADDRESS, token: "tk", fetch });
+		expect(await client.webCode()).toStrictEqual(code);
+		expect(sent[0]).toMatchObject({
+			url: `${ADDRESS}/v1/web/code`,
+			method: "POST",
+			headers: { authorization: "Bearer tk" },
+		});
+	});
+});

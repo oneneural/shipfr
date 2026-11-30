@@ -1,4 +1,9 @@
-export { createServiceApp, MAX_REQUEST_BYTES, type ServiceAppOptions } from "./app.ts";
+export {
+	createServiceApp,
+	MAX_REQUEST_BYTES,
+	type ServiceAppOptions,
+	sessionCookieName,
+} from "./app.ts";
 export {
 	createEventLog,
 	DEFAULT_KEEP,
@@ -27,3 +32,5 @@ export {
 	type WatchResult,
 	type WatchScope,
 } from "./watch.ts";
+export { createWebApp, type WebApp, type WebFile } from "./web.ts";
+export { createWebSessions, type WebSessions } from "./web-auth.ts";

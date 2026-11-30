@@ -49,7 +49,15 @@ export interface CliIo {
 	readonly service: ServiceControl;
 	/** Serves MCP on standard input and output (`shipfr mcp start`). */
 	readonly mcp: McpControl;
+	/** Opens a link in the person's default browser (`shipfr open`). */
+	readonly browser: Browser;
 	readonly version: string;
+}
+
+/** The person's default browser. */
+export interface Browser {
+	/** Asks the system to open `url`; false when no browser could be started. */
+	open(url: string): Promise<boolean>;
 }
 
 const HELP_AFTER = `
@@ -69,6 +77,8 @@ Start here:
   shipfr issue edit ATL-42 --clear assignee,due
   shipfr issue edit ATL-42 --add-label ux --remove-label backend --estimate "2 days"
   shipfr issue edit ATL-42 --body-file notes.md      or --body-file - < notes.md
+  shipfr open                           open ShipFR in your browser (starts the service)
+  shipfr open --no-browser              print a one-time sign-in link instead
   shipfr service start                  run the local service; commands then go through it
   shipfr service status                 whether it runs, where, and since when
   shipfr service stop
@@ -418,6 +428,40 @@ export async function runCli(io: CliIo): Promise<number> {
 			report("workspace", await io.api.workspace(), (value) => human.workspace(value, ctx));
 		});
 
+	program
+		.command("open")
+		.description(
+			"open ShipFR in your browser, signed in, on the project you are in (starts the service if needed)",
+		)
+		.option("--no-browser", "print the one-time sign-in link instead of opening a browser")
+		.action(async (_options: unknown, command: Command) => {
+			ran = "open";
+			const options = command.optsWithGlobals<{ browser: boolean; project?: string }>();
+			const outcome = await io.service.open({ scope: scopeOf(io.cwd, options.project) });
+			if (!outcome.ok || !options.browser) {
+				return report("open", outcome, (value) => human.webOpen(value, ctx));
+			}
+			const opened = await io.browser.open(outcome.value.url);
+			report(
+				"open",
+				{
+					ok: true,
+					value: { ...outcome.value, opened },
+					warnings: opened
+						? outcome.warnings
+						: [
+								...outcome.warnings,
+								{
+									code: "browser.open_failed",
+									severity: "warning",
+									message: "No browser could be started; open the link above yourself.",
+								},
+							],
+				},
+				(value) => human.webOpen(value, ctx),
+			);
+		});
+
 	const service = program
 		.command("service")
 		.description("run the local ShipFR service that commands, agents and the browser share");
@@ -738,6 +782,7 @@ function commandOf(argv: readonly string[]): CommandName {
 	]);
 	const words = argv.filter((arg, i) => !arg.startsWith("-") && !takesValue.has(argv[i - 1] ?? ""));
 	if (words[0] === "workspace") return "workspace";
+	if (words[0] === "open") return "open";
 	if (words[0] === "project") {
 		if (words[1] === "add") return "project.add";
 		if (words[1] === "relocate") return "project.relocate";

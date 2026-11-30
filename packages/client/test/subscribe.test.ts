@@ -120,6 +120,7 @@ describe("subscribe", () => {
 		const seen: string[] = [];
 		const done = client.subscribe({
 			onEvent: (e) => seen.push(`${e.type}:${e.cursor.slice(-1)}`),
+			onDrop: () => seen.push("drop"),
 			retryMs: 1,
 		});
 		await tick();
@@ -133,7 +134,7 @@ describe("subscribe", () => {
 		second.send(ready(2));
 		second.send(stopped(2));
 		const end = await done;
-		expect(seen).toStrictEqual(["ready:0", "change:1", "change:2", "ready:2", "stopped:2"]);
+		expect(seen).toStrictEqual(["ready:0", "change:1", "drop", "change:2", "ready:2", "stopped:2"]);
 		expect(sent.map((h) => h["last-event-id"])).toStrictEqual([undefined, `${RUN}.1`]);
 		expect(sent[0]).toMatchObject({ authorization: "Bearer tk", accept: "text/event-stream" });
 		expect(end).toStrictEqual({ reason: "stopped", cursor: `${RUN}.2`, event: stopped(2) });
@@ -259,5 +260,56 @@ describe("subscribe", () => {
 		await expect(done).rejects.toThrow("the handler broke");
 		expect(seen).toStrictEqual(["ready", "change"]);
 		expect(stream.cancelled).toBe(true);
+	});
+});
+
+describe("subscribe in the web app, with no token", () => {
+	it("follows the same origin's stream with no Authorization header, sending the browser's cookie", async () => {
+		const stream = scriptedStream();
+		const seen: {
+			url: string;
+			headers: Record<string, string>;
+			credentials?: RequestInit["credentials"];
+		}[] = [];
+		const fetch = (async (url: string, init: RequestInit) => {
+			seen.push({
+				url,
+				headers: init.headers as Record<string, string>,
+				...(init.credentials === undefined ? {} : { credentials: init.credentials }),
+			});
+			return sse(stream.body);
+		}) as unknown as typeof globalThis.fetch;
+		const done = createServiceClient({ address: "", fetch }).subscribe({
+			onEvent: () => undefined,
+		});
+		await tick();
+		stream.send(stopped(1));
+		expect((await done).reason).toBe("stopped");
+		expect(seen).toStrictEqual([
+			{ url: "/v1/events", headers: { accept: "text/event-stream" }, credentials: "same-origin" },
+		]);
+	});
+});
+
+describe("the default fetch", () => {
+	it("is called as a plain function, as a browser's fetch must be", async () => {
+		const original = globalThis.fetch;
+		const receivers: unknown[] = [];
+		globalThis.fetch = function (this: unknown) {
+			receivers.push(this);
+			return Promise.resolve(sse(new ReadableStream({ start: (c) => c.close() })));
+		} as typeof fetch;
+		try {
+			const controller = new AbortController();
+			const done = createServiceClient({ address: "" }).subscribe({
+				onEvent: () => undefined,
+				onDrop: () => controller.abort(),
+				signal: controller.signal,
+			});
+			expect((await done).reason).toBe("aborted");
+			expect(receivers).toStrictEqual([undefined]);
+		} finally {
+			globalThis.fetch = original;
+		}
 	});
 });

@@ -11,6 +11,8 @@ export interface SubscribeOptions {
 	readonly cursor?: string;
 	/** Each event in order: changes, `ready` on every connect, `resync`, and `stopped` last. */
 	readonly onEvent: (event: ServiceEvent) => void;
+	/** Told each time the connection drops and the subscription is about to reconnect; `ready` follows once it has. */
+	readonly onDrop?: () => void;
 	/** Ends the subscription. */
 	readonly signal?: AbortSignal;
 	/** The first wait before reconnecting, doubled after each failed try up to `maxRetryMs`. Default 500 ms. */
@@ -58,7 +60,7 @@ type Drop =
  * or one `resync`. Rejects only when `onEvent` throws.
  */
 export async function subscribeEvents(
-	target: { readonly address: string; readonly token: string; readonly fetch: typeof fetch },
+	target: { readonly address: string; readonly token?: string; readonly fetch: typeof fetch },
 	options: SubscribeOptions,
 ): Promise<SubscriptionEnd> {
 	const { signal } = options;
@@ -83,10 +85,11 @@ export async function subscribeEvents(
 			try {
 				response = await target.fetch(`${target.address}${EVENTS_ROUTE}`, {
 					headers: {
-						authorization: `Bearer ${target.token}`,
+						...(target.token === undefined ? {} : { authorization: `Bearer ${target.token}` }),
 						accept: "text/event-stream",
 						...(cursor === undefined ? {} : { "last-event-id": cursor }),
 					},
+					credentials: "same-origin",
 					signal: attempt.signal,
 				});
 			} catch (error) {
@@ -99,6 +102,7 @@ export async function subscribeEvents(
 						details: { sent: false },
 					});
 				}
+				options.onDrop?.();
 				await pause(wait, signal);
 				wait = Math.min(wait * 2, max);
 				continue;
@@ -131,6 +135,7 @@ export async function subscribeEvents(
 			});
 			if (drop.kind === "stopped") return { reason: "stopped", cursor, event: drop.event };
 			if (signal?.aborted) return { reason: "aborted", cursor };
+			options.onDrop?.();
 			await pause(wait, signal);
 			wait = Math.min(wait * 2, max);
 		} finally {

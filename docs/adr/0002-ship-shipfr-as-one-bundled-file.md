@@ -1,6 +1,6 @@
 # ADR 0002: Ship shipfr as one bundled file
 
-- **Status:** proposed (the coordinator approved the approach in SHIP-9.5's plan review, 2026-11-30; packaging is the builder's call in doc-3)
+- **Status:** accepted (decision-16, founder 2026-11-30; before that, the coordinator approved the approach in SHIP-9.5's plan review, 2026-11-30; packaging is the builder's call in doc-3)
 - **Date:** 2026-11-30
 - **Task:** SHIP-9.5, the Read slice's pre-release (SHIP-9)
 - **Deciders:** drafted by the executor, reviewed by the coordinator

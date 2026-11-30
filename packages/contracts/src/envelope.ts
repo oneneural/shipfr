@@ -18,6 +18,7 @@ export type CommandName =
 	| "service.status"
 	| "service.stop"
 	| "workspace"
+	| "open"
 	| "shipfr";
 
 export interface SuccessEnvelope<T> {

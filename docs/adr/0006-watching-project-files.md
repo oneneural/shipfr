@@ -1,6 +1,6 @@
 # ADR 0006: Watching project files
 
-- **Status:** proposed (the coordinator approved the plan in SHIP-11.3's review, 2026-11-30)
+- **Status:** accepted (decision-16, founder 2026-11-30; before that, the coordinator approved the plan in SHIP-11.3's review, 2026-11-30)
 - **Date:** 2026-11-30
 - **Task:** SHIP-11.3 (SHIP-66), the See slice (SHIP-11)
 - **Deciders:** drafted by the executor, reviewed by the coordinator

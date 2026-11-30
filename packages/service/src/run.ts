@@ -6,6 +6,7 @@ import { type ServiceFiles, type ServiceLock, serviceLockFor } from "@shipfr/sto
 import { createServiceApp } from "./app.ts";
 import { createEventLog, type EventLog } from "./event-log.ts";
 import type { ProjectWatching } from "./watch.ts";
+import type { WebApp } from "./web.ts";
 
 /** The address the service listens on; nothing listens on any other interface. */
 export const LOOPBACK = "127.0.0.1";
@@ -35,6 +36,8 @@ export interface RunServiceOptions {
 	readonly watching?: ProjectWatching;
 	/** How often an idle event stream sends a comment line (default 15 s). */
 	readonly heartbeatMs?: number;
+	/** The built web app to serve at the service's root. None: a page saying it isn't built. */
+	readonly web?: WebApp;
 	readonly files: ServiceFiles;
 	/** 0 lets the OS pick a free port. */
 	readonly port: number;
@@ -112,7 +115,9 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 		status,
 		onStop: () => stop("asked"),
 		events,
+		now,
 		...(options.heartbeatMs === undefined ? {} : { heartbeatMs: options.heartbeatMs }),
+		...(options.web === undefined ? {} : { web: options.web }),
 		activity: {
 			begin: () => {
 				inFlight += 1;

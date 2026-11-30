@@ -13,8 +13,9 @@ Lasting product and architecture choices for ShipFR, one record each (decision-6
 | Record | Status |
 | --- | --- |
 | [0001: File format v1 for projects and issues](0001-file-format-v1.md) | accepted |
-| [0002: Ship shipfr as one bundled file](0002-ship-shipfr-as-one-bundled-file.md) | proposed |
-| [0003: One local service per user](0003-one-local-service-per-user.md) | proposed |
-| [0004: MCP through the local service](0004-mcp-through-the-local-service.md) | proposed |
-| [0005: Live changes from the local service](0005-live-changes-from-the-local-service.md) | proposed |
-| [0006: Watching project files](0006-watching-project-files.md) | proposed |
+| [0002: Ship shipfr as one bundled file](0002-ship-shipfr-as-one-bundled-file.md) | accepted |
+| [0003: One local service per user](0003-one-local-service-per-user.md) | accepted |
+| [0004: MCP through the local service](0004-mcp-through-the-local-service.md) | accepted |
+| [0005: Live changes from the local service](0005-live-changes-from-the-local-service.md) | accepted |
+| [0006: Watching project files](0006-watching-project-files.md) | accepted |
+| [0007: The web app: packaging and sign-in](0007-the-web-app-packaging-and-sign-in.md) | proposed |

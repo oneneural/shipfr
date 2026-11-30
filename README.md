@@ -2,7 +2,7 @@
 
 ShipFR is a local-first work-management tool for developers and coding agents. The first milestone brings two projects, Markdown issues and linked documentation into one offline workflow across the CLI, MCP and web UI.
 
-Product domain: shipfr.sh. Maintainer: OneNeural. This checkout is early: the `shipfr` command registers projects, keeps them when their folders move, lists and shows them and their issues, creates issues with the next readable ID, and changes an issue's title, status, priority, assignee, labels, estimate, due date and body, rewriting only those values in the file. `shipfr service start` runs one local service that every command then goes through, and `shipfr mcp start` gives coding agents the same projects and issues over MCP, through that service. Issues are Markdown files in file format v1 ([ADR 0001](docs/adr/0001-file-format-v1.md)), so they can also be written by hand.
+Product domain: shipfr.sh. Maintainer: OneNeural. This checkout is early: the `shipfr` command registers projects, keeps them when their folders move, lists and shows them and their issues, creates issues with the next readable ID, and changes an issue's title, status, priority, assignee, labels, estimate, due date and body, rewriting only those values in the file. `shipfr service start` runs one local service that every command then goes through, `shipfr mcp start` gives coding agents the same projects and issues over MCP, through that service, and `shipfr open` opens the web app, which shows your projects and follows changes live. Issues are Markdown files in file format v1 ([ADR 0001](docs/adr/0001-file-format-v1.md)), so they can also be written by hand.
 
 **License:** not chosen yet. The repo has no LICENSE file until the founder decides; the decision is tracked in the workspace (doc-2).
 
@@ -37,7 +37,7 @@ pnpm release:pack && pnpm release:smoke   # pack the installable tarball and smo
 ## Try it from a checkout
 
 ```bash
-pnpm install && pnpm build
+pnpm install && pnpm build && pnpm build:web
 alias shipfr="node $PWD/apps/shipfr/dist/bin.js"
 
 cd ~/dev/my-project
@@ -70,7 +70,16 @@ shipfr issue list        # now goes through the service: same output, exit code 
 shipfr service stop
 ```
 
-While the service runs, every command goes through it; when it doesn't, commands run in-process as before, under the same lock files, so the two never write at once. It listens on 127.0.0.1 only, needs a per-session token kept in a file only you can read, and stops by itself after 30 minutes with no request. A service killed or crashed leaves nothing that blocks the next start. `shipfr service stop` returns once the service has exited. Every write made through the service, from the CLI or an agent, is also streamed to connected clients as a change event (`GET /v1/events`, with the same token), which is what the web UI will use to update live; an open stream keeps the service running. Edits made outside ShipFR while it runs (your editor, `mv`, `rm`, a `git checkout`) are streamed too, marked `external`, about half a second later. How it works: [ADR 0003](docs/adr/0003-one-local-service-per-user.md), [ADR 0005](docs/adr/0005-live-changes-from-the-local-service.md), [ADR 0006](docs/adr/0006-watching-project-files.md) and [the HTTP API](packages/service/docs/http-api.md).
+While the service runs, every command goes through it; when it doesn't, commands run in-process as before, under the same lock files, so the two never write at once. It listens on 127.0.0.1 only, needs a per-session token kept in a file only you can read, and stops by itself after 30 minutes with no request. A service killed or crashed leaves nothing that blocks the next start. `shipfr service stop` returns once the service has exited. Every write made through the service, from the CLI or an agent, is also streamed to connected clients as a change event (`GET /v1/events`, with the same token), which is what the web app uses to update live; an open stream keeps the service running. Edits made outside ShipFR while it runs (your editor, `mv`, `rm`, a `git checkout`) are streamed too, marked `external`, about half a second later. How it works: [ADR 0003](docs/adr/0003-one-local-service-per-user.md), [ADR 0005](docs/adr/0005-live-changes-from-the-local-service.md), [ADR 0006](docs/adr/0006-watching-project-files.md) and [the HTTP API](packages/service/docs/http-api.md).
+
+## Open the web app
+
+```bash
+shipfr open                 # starts the service if needed and opens your browser, signed in, on this project
+shipfr open --no-browser    # prints the sign-in link instead; it works once, within 60 s
+```
+
+The web app lists every registered project and updates live as you, an agent or your editor change things. The service serves it on 127.0.0.1; the browser signs in with a one-time code swapped for a cookie, so the service's token never reaches the page. A browser stays signed in until the service stops; then `shipfr open` again. It follows your system's light or dark theme. Issues come to it next. How it works: [ADR 0007](docs/adr/0007-the-web-app-packaging-and-sign-in.md) and [apps/web](apps/web/README.md).
 
 ## Use ShipFR from a coding agent
 
@@ -100,18 +109,20 @@ The last form fits most other clients. The agent gets six tools: `project_list`,
 ```text
 shipfr/
 ├── apps/
-│   └── shipfr/     the `shipfr` binary: wires the packages together and routes commands to the service
+│   ├── shipfr/     the `shipfr` binary: wires the packages together and routes commands to the service
+│   └── web/        the web app the service serves: React, TanStack Router and Query, Tailwind CSS, shadcn/ui
 ├── packages/
 │   ├── contracts/  shared types: records, diagnostic and error codes, the API, the JSON envelope
 │   ├── markdown/   source-preserving frontmatter parsing, field edits and new files
 │   ├── core/       every rule: validation, project scope, issue queries, creating issues, field edits
 │   ├── store/      the data folder, the registry, project locks, the service's files and project files on disk
-│   ├── service/    the local service: the HTTP API over ShipfrApi, its checks and its lifecycle
+│   ├── service/    the local service: the HTTP API over ShipfrApi, its checks, the browser sign-in and its lifecycle
 │   ├── client/     the typed client for the service
 │   ├── mcp/        the MCP server: six tools for coding agents over ShipfrApi
 │   └── cli/        commands, human output, --json and exit codes
 ├── docs/
-│   ├── adr/        architecture decision records: file format v1, the bundled package, the local service, MCP, live changes
+│   ├── adr/        architecture decision records: file format v1, the bundled package, the local service, MCP, live changes, watching, the web app
+│   ├── design/     the design language: principles, tokens, layout, motion, voice
 │   └── releasing.md  how to cut a pre-release
 ├── .github/        CI and the release workflow
 └── AGENTS.md       rules for agents and people working in this repo

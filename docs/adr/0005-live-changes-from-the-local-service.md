@@ -1,6 +1,6 @@
 # ADR 0005: Live changes from the local service
 
-- **Status:** proposed (the coordinator approved the plan in SHIP-11.2's review, 2026-11-30)
+- **Status:** accepted (decision-16, founder 2026-11-30; before that, the coordinator approved the plan in SHIP-11.2's review, 2026-11-30)
 - **Date:** 2026-11-30
 - **Task:** SHIP-11.2, the See slice (SHIP-11)
 - **Deciders:** drafted by the executor, reviewed by the coordinator

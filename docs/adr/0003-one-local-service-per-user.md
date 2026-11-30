@@ -1,6 +1,6 @@
 # ADR 0003: One local service per user
 
-- **Status:** proposed (the coordinator approved the plan in SHIP-10.2's review, 2026-11-30)
+- **Status:** accepted (decision-16, founder 2026-11-30; before that, the coordinator approved the plan in SHIP-10.2's review, 2026-11-30)
 - **Date:** 2026-11-30
 - **Task:** SHIP-10.2, the Agents slice (SHIP-10)
 - **Deciders:** drafted by the executor, reviewed by the coordinator

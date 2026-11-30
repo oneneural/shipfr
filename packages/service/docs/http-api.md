@@ -1,6 +1,6 @@
 # The service's HTTP API
 
-Version 1, on `http://127.0.0.1:<port>` only. The route table and the statuses are constants in `@shipfr/contracts` (`API_ROUTES`, `HTTP_STATUS`); `@shipfr/client` is the one client.
+Version 1, on `http://127.0.0.1:<port>` only. The route table and the statuses are constants in `@shipfr/contracts` (`API_ROUTES`, `HTTP_STATUS`, `WEB_CODE_ROUTE`, `WEB_SIGN_IN_ROUTE`); `@shipfr/client` is the one client. The same port serves the web app ([below](#the-web-app), [ADR 0007](../../../docs/adr/0007-the-web-app-packaging-and-sign-in.md)).
 
 ## Routes
 
@@ -11,6 +11,9 @@ Version 1, on `http://127.0.0.1:<port>` only. The route table and the statuses a
 | `GET /v1/service` | none | `Outcome<ServiceStatus>`; `requests` counts the requests answered before this one |
 | `GET /v1/events` | none; optionally `Last-Event-ID: <cursor>` | `text/event-stream` of `ServiceEvent`s ([events](#events)) |
 | `POST /v1/service/stop` | `{}` | `Outcome<ServiceStop>`, then the service stops |
+| `POST /v1/web/code` | `{}` | `Outcome<WebCode>`: a one-time sign-in code for a browser ([sign-in](#sign-in)); the bearer token only |
+| `GET /signin?code=<code>&to=<path>` | none | `303` to `to`, with the session cookie when the code was good ([sign-in](#sign-in)) |
+| `GET` anything else outside `/v1/` | none | The web app ([below](#the-web-app)) |
 
 The answer is the same `Outcome` the in-process API returns, warnings included, so a client sees the same contract either way. A body that isn't JSON, or doesn't fit the method's input exactly (a missing or unknown key, a wrong type, `null` for a key that is absent when unset), is `invalid_input` with the paths in `details.issues`, and the method isn't called. Core still checks every value.
 
@@ -20,8 +23,8 @@ The answer is the same `Outcome` the in-process API returns, warnings included, 
 | --- | --- |
 | 200 | Success |
 | 400 | `invalid_argument` |
-| 401 | No `Authorization: Bearer <token>`, or the wrong token (`service.refused`) |
-| 403 | A `Host` other than `127.0.0.1:<port>` or `localhost:<port>`, or an `Origin` other than `http://127.0.0.1:<port>` or `http://localhost:<port>` (`service.refused`) |
+| 401 | No `Authorization: Bearer <token>` and no valid session cookie, or the wrong token (`service.refused`, `details.reason: "token"`) |
+| 403 | A `Host` other than `127.0.0.1:<port>` or `localhost:<port>` (`reason: "host"`), an `Origin` other than `http://127.0.0.1:<port>` or `http://localhost:<port>`, or a cookie request from another site or without `Origin` on a POST (`reason: "origin"`), or a cookie on a route it may not call (`reason: "token"`) (`service.refused`) |
 | 404 | `not_found`, or an unknown route |
 | 409 | `ambiguous_project`, `ambiguous_issue`, `recovery_required`, `conflict` |
 | 413 | A body over 8 MiB (`invalid_input`) |
@@ -36,10 +39,29 @@ The body of every answer is an `Outcome`; clients read it and not the status.
 - **Token:** 32 random bytes, base64url, new at each start, in the record (`service/service.json`, mode 0600 in a 0700 folder). Compared through SHA-256 in constant time.
 - **Host and Origin:** the Host check stops DNS rebinding (a page that points its own name at 127.0.0.1). A browser Origin that is not the service's own is refused even with the token. No CORS headers are sent.
 - **Loopback only:** the server listens on 127.0.0.1, never 0.0.0.0 or `::`.
+- **Browser session:** a request with no `Authorization` header may carry the session cookie instead ([sign-in](#sign-in)). It passes only for the `ShipfrApi` routes, `GET /v1/events` and `GET /v1/service`, with `Sec-Fetch-Site`, if sent, `same-origin`, and with `Origin` (the service's own) on every POST. A request with a bearer header is judged on the token alone.
+
+## Sign-in
+
+How a browser signs in without ever holding the token (decision-15):
+
+1. `shipfr open` asks for a code: `POST /v1/web/code` with the bearer token answers `{ code, expires_at }`. The code is 32 random bytes, base64url; it works once and for 60 s. The service keeps its SHA-256 only, at most 16 waiting (a 17th drops the oldest). A cookie can't ask for one.
+2. The browser opens `/signin?code=<code>&to=/projects/ATL`. A good code answers `303` to `to` (a path on this origin; anything else becomes `/`) with `Set-Cookie: shipfr_session_<port>=<id>; Path=/; HttpOnly; SameSite=Strict`. The id is 32 random bytes; the service keeps its digest, at most 64 (signing in a 65th signs the oldest out). A used, expired or unknown code answers the same `303` with no cookie. Either answer is `no-store`, sends `Referrer-Policy: no-referrer` and has no body.
+3. The app calls the API and follows `/v1/events` with the cookie. Sessions live in memory: a restart signs every browser out, and `shipfr open` signs in again.
+
+## The web app
+
+The service serves the built app from the `web/` folder beside its code (`apps/shipfr/web/` in the repo, after `pnpm build:web`).
+
+- `GET /`, and any path that isn't a file, answers `index.html` (the app's routes), `cache-control: no-store`.
+- `/assets/<name>` and `/<name>` at the root answer that file, if the name is a single segment of letters, digits, `.`, `_` and `-` (not starting with `.`); `assets/` files are content-hashed and `immutable`. No other path reaches the disk.
+- Every page and file carries `content-security-policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`, `x-content-type-options: nosniff` and `referrer-policy: no-referrer`.
+- The page and files need no cookie (the app itself shows the signed-out page); the Host check applies as everywhere.
+- A build without `web/` answers a short page that says so.
 
 ## Events
 
-`GET /v1/events` streams every change the service makes, and every change made to a registered project's files outside ShipFR while it runs, as Server-Sent Events ([ADR 0005](../../../docs/adr/0005-live-changes-from-the-local-service.md), [ADR 0006](../../../docs/adr/0006-watching-project-files.md)). It passes the same token, Host and Origin checks as every route and is refused the same way (401 or 403 with a `service.refused` outcome). It sends no CORS headers, and the answer is `cache-control: no-store`.
+`GET /v1/events` streams every change the service makes, and every change made to a registered project's files outside ShipFR while it runs, as Server-Sent Events ([ADR 0005](../../../docs/adr/0005-live-changes-from-the-local-service.md), [ADR 0006](../../../docs/adr/0006-watching-project-files.md)). It passes the same token (or session cookie), Host and Origin checks as every route and is refused the same way (401 or 403 with a `service.refused` outcome). It sends no CORS headers, and the answer is `cache-control: no-store`.
 
 - **Frames.** `retry: 1000` once at the start. Then each event as `id: <cursor>`, `event: <type>` and `data: <the event as one line of JSON>`. A `: ping` comment line comes every 15 s while nothing else does.
 - **Events** (`ServiceEvent` in `@shipfr/contracts`). Each has `type` and `cursor`:

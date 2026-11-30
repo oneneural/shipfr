@@ -927,6 +927,93 @@ try {
 		"service stop stops the service mcp start started, leaving no record or lock",
 	);
 	servicePid = undefined;
+
+	// The web app: `shipfr open --no-browser` starts the service and prints a one-time sign-in link; a browser's
+	// visit swaps it for a cookie, which then loads the app and calls the API. The same link a second time does nothing.
+	shipfrEnv.SHIPFR_SERVICE_PORT = SERVICE_PORT;
+	const opened = json(["open", "--no-browser"], work, "open", true);
+	delete shipfrEnv.SHIPFR_SERVICE_PORT;
+	const address = `http://127.0.0.1:${SERVICE_PORT}`;
+	const signIn = typeof opened.data?.url === "string" ? opened.data.url : "";
+	const project = opened.data?.project as Record<string, unknown> | null | undefined;
+	check(
+		opened.data?.started === true &&
+			opened.data.opened === false &&
+			opened.data.address === address &&
+			project?.key === "ATL" &&
+			new RegExp(`^${address}/signin\\?code=[A-Za-z0-9_-]{43}&to=%2Fprojects%2FATL$`).test(signIn),
+		"open --no-browser starts the service and answers a sign-in link to the project's page",
+	);
+	const webStatus = json(["service", "status"], work, "service.status", true);
+	servicePid = typeof webStatus.data?.pid === "number" ? webStatus.data.pid : undefined;
+	// Each request on a connection of its own: earlier services here had the same port, and a kept-alive
+	// connection to one of them would be reset.
+	const fresh = { connection: "close" };
+	const swap = await fetch(signIn, { redirect: "manual", headers: fresh });
+	await swap.body?.cancel();
+	const setCookie = swap.headers.get("set-cookie") ?? "";
+	const cookie = setCookie.split(";")[0] ?? "";
+	check(
+		swap.status === 303 &&
+			swap.headers.get("location") === "/projects/ATL" &&
+			cookie.startsWith(`shipfr_session_${SERVICE_PORT}=`) &&
+			/; HttpOnly/.test(setCookie) &&
+			/; SameSite=Strict/.test(setCookie),
+		"the link answers 303 to a URL without the code, with an HttpOnly, SameSite=Strict cookie",
+	);
+	const page = await fetch(`${address}/projects/ATL`, { headers: { ...fresh, cookie } });
+	const html = await page.text();
+	const script = /<script type="module" crossorigin src="(\/assets\/[^"]+\.js)"/.exec(html)?.[1];
+	check(
+		page.status === 200 &&
+			(page.headers.get("content-security-policy") ?? "").includes("default-src 'self'") &&
+			script !== undefined,
+		"the app's page loads, with its content security policy",
+	);
+	const asset = await fetch(`${address}${script}`, { headers: fresh });
+	await asset.body?.cancel();
+	check(
+		asset.status === 200 &&
+			(asset.headers.get("content-type") ?? "").startsWith("text/javascript") &&
+			(asset.headers.get("cache-control") ?? "").includes("immutable"),
+		"its script loads from the installed web/ folder",
+	);
+	const fromPage = (withCookie: boolean): Promise<Response> =>
+		fetch(`${address}/v1/listProjects`, {
+			method: "POST",
+			headers: {
+				...fresh,
+				"content-type": "application/json",
+				origin: address,
+				"sec-fetch-site": "same-origin",
+				...(withCookie ? { cookie } : {}),
+			},
+			body: "{}",
+		});
+	const listedWeb = (await (await fromPage(true)).json()) as {
+		ok: boolean;
+		value?: { projects?: { key: string | null }[] };
+	};
+	check(
+		listedWeb.ok && (listedWeb.value?.projects ?? []).some((p) => p.key === "ATL"),
+		"the app's API call with the cookie lists the projects",
+	);
+	const replay = await fetch(signIn, { redirect: "manual", headers: fresh });
+	await replay.body?.cancel();
+	const withoutCookie = await fromPage(false);
+	await withoutCookie.body?.cancel();
+	check(
+		replay.status === 303 &&
+			replay.headers.get("set-cookie") === null &&
+			withoutCookie.status === 401,
+		"the same link again gives no cookie, and the API refuses a browser without one (401)",
+	);
+	const webStopped = json(["service", "stop"], work, "service.stop", true);
+	check(
+		webStopped.data?.outcome === "stopped" && servicePid !== undefined && !isAlive(servicePid),
+		"service stop stops the service open started",
+	);
+	servicePid = undefined;
 } finally {
 	rmSync(root, { recursive: true, force: true });
 }
