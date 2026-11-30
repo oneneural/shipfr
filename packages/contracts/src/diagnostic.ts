@@ -52,7 +52,8 @@ export type DiagnosticCode =
 	| "file.unreadable"
 	| "schema.unsupported"
 	| "metadata.unknown_key"
-	| "service.version_mismatch";
+	| "service.version_mismatch"
+	| "browser.open_failed";
 
 /** Errors make a file invalid; warnings and notes are shown and block nothing (ADR 0001). */
 export type Severity = "error" | "warning" | "note";

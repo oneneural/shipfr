@@ -8,12 +8,13 @@
 	},
 	"scripts": {
 		"build": "tsc -b",
+		"build:web": "pnpm --filter @shipfr/web build",
 		"typecheck": "pnpm -r --workspace-concurrency=1 run typecheck",
 		"lint": "biome ci . && sherif && knip",
 		"format": "biome check --write .",
 		"test": "vitest run",
 		"check": "pnpm build && pnpm typecheck && pnpm lint && pnpm test",
-		"release:pack": "pnpm build && node apps/shipfr/scripts/pack.ts",
+		"release:pack": "pnpm build && pnpm build:web && node apps/shipfr/scripts/pack.ts",
 		"release:smoke": "node apps/shipfr/scripts/smoke.ts"
 	},
 	"devDependencies": {

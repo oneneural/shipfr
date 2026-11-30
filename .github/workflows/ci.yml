@@ -39,6 +39,8 @@ jobs:
         run: pnpm lint
       - name: Test
         run: pnpm test
+      - name: Build the web app
+        run: pnpm build:web
       - name: Pack the tarball
         run: node apps/shipfr/scripts/pack.ts
       - name: Smoke-test the installed tarball

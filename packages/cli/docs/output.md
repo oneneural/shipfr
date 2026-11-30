@@ -42,8 +42,8 @@ Failure:
 }
 ```
 
-- `command` is `project.add`, `project.relocate`, `project.list`, `project.show`, `issue.list`, `issue.show`, `issue.create`, `issue.edit`, `workspace`, `service.start`, `service.status`, `service.stop`, or `shipfr` for a usage error before a command is known.
-- `data` is the record from `@shipfr/contracts`: `AddProjectResult`, `RelocateProjectResult`, `ProjectList`, `ProjectDetail`, `IssueList`, `IssueShow`, `IssueCreate`, `IssueEdit`, `WorkspaceInfo`, `ServiceStart`, `ServiceStatus` or `ServiceStop`. Field names are snake_case.
+- `command` is `project.add`, `project.relocate`, `project.list`, `project.show`, `issue.list`, `issue.show`, `issue.create`, `issue.edit`, `workspace`, `service.start`, `service.status`, `service.stop`, `open`, or `shipfr` for a usage error before a command is known.
+- `data` is the record from `@shipfr/contracts`: `AddProjectResult`, `RelocateProjectResult`, `ProjectList`, `ProjectDetail`, `IssueList`, `IssueShow`, `IssueCreate`, `IssueEdit`, `WorkspaceInfo`, `ServiceStart`, `ServiceStatus`, `ServiceStop` or `WebOpen`. Field names are snake_case.
 - `issue_count` on a project counts its issue files, valid or not (the rows `issue list` shows without a filter); null when the project or its `.shipfr/issues/` can't be read. Text output shows it as the ISSUES column and the Issues line, `-` for null.
 - `RelocateProjectResult` (`project relocate`): `outcome` (`relocated`, or `already_registered` when the project is already registered at the folder and nothing changed), `previous_path`, `previous_state` (what the old path holds now: `missing`, `other_project`, or `same_folder` when it is a symbolic link to the folder or another spelling of it; null when nothing changed) and `project`, the project at its new path.
 - `meta.warnings` holds diagnostics with severity `warning` that didn't stop the command, such as `registry.duplicate_key`, `schema.unsupported` when `project add` or `project relocate` takes a newer-schema project read-only, or `service.version_mismatch` when a running service is another version, so the command ran in-process (in text, one `warning:` line on stderr).
@@ -151,6 +151,18 @@ While `shipfr service start` has a service running, every command goes through i
 - `service start` (`ServiceStart`): `outcome` (`started`, or `already_running` when one runs; nothing changed) and `status`.
 - `service stop` (`ServiceStop`): `outcome` (`stopped` or `not_running`), the `pid` and `address` it stopped (null when none), and `removed_stale` (files a stopped service left were removed).
 
+## Opening the web app
+
+`shipfr open` (`WebOpen`):
+
+```json
+{ "url": "http://127.0.0.1:52811/signin?code=...&to=%2Fprojects%2FATL", "address": "http://127.0.0.1:52811", "expires_at": "2026-11-30T10:01:00.000Z", "project": { "uid": "019b...", "key": "ATL", "name": "Atlas" }, "started": false, "opened": true }
+```
+
+- `url` is the one-time sign-in link: it works once, until `expires_at` (60 s). `project` is the project it opens on (the one you are in, or `--project`), null for the workspace outside a project. `started` says whether this command started the service; `opened` whether a browser was started (always false with `--no-browser`).
+- Text: when a browser opened, one line with the address and no code (`Opened ShipFR (Atlas, ATL) in your browser at http://127.0.0.1:52811/.`); with `--no-browser`, or when no browser started, the link on its own line. `Started the ShipFR service at ...` comes first when it started one.
+- No browser started: the warning `browser.open_failed`, exit 0, and the link printed so you can open it yourself.
+
 ## Error codes and exit codes
 
 The exit code comes from the error's category, so scripts can branch without parsing.
@@ -179,10 +191,12 @@ The exit code comes from the error's category, so scripts can branch without par
 | 6 | `store_unavailable` | `store.registry_invalid` | `config.json` can't be read; it is never overwritten |
 | 6 | `store_unavailable` | `store.locked` | Another ShipFR process holds the registry lock or the project's lock, or (`project relocate`) the registration changed while relocating; retryable |
 | 6 | `store_unavailable` | `service.unavailable` | A request to the running service got no answer (a reset, a 30 s timeout, or an answer that isn't ShipFR's), so it may have been applied; or a `service` command found a live process holding the service lock that doesn't answer (ShipFR never kills it). Retryable once checked; `details.sent` says whether the request left |
-| 6 | `store_unavailable` | `service.refused` | The service refused the request: no or a wrong token, or a foreign Host or Origin. The CLI reads the token from the service's own record, so this means another program's request or a record replaced by hand |
+| 6 | `store_unavailable` | `service.refused` | The service refused the request: no or a wrong token (or, from a browser, no valid session), or a foreign Host or Origin; `details.reason` is `token`, `host` or `origin`. The CLI reads the token from the service's own record, so this means another program's request or a record replaced by hand |
 | 6 | `store_unavailable` | `service.version_mismatch` | MCP only: the running service is another version of ShipFR, so the call was not sent and nothing was written. Run `shipfr service stop`; the next call starts this version. (For CLI commands it is a warning and the command runs in-process) |
 | 6 | `io_failure` | `service.start_failed` | `service start`: the service couldn't start (the `--port` is taken, the data folder can't be written); `details.log_tail` has the log's last lines. Nothing is left running, and no lock or record |
 | 6 | `io_failure` | `io.failure` | A filesystem operation failed, such as listing `.shipfr/issues/` or writing or creating an issue (a read-only folder, a full disk, `.shipfr/issues` that is a file; the old file is left complete, and a failed create leaves no file), or `issue edit` refused a symbolic link, a hard-linked or a read-only file, or an edit that would make the file larger than 1 MiB |
+
+**New after v0.2.0-pre.1:** `shipfr open` (`open`, `WebOpen`) and the warning `browser.open_failed`; `service.refused` carries `details.reason`.
 
 **New after v0.1.0-pre.2:** `issue create` (`issue.create`, `IssueCreate`) and the error code `conflict.issue_exists`; `service start`, `service status` and `service stop` (`service.*`, `ServiceStart`, `ServiceStatus`, `ServiceStop`), the error codes `service.unavailable`, `service.refused` and `service.start_failed`, the warning `service.version_mismatch`, and `service.unavailable` is retryable. `shipfr mcp start` and its six tools, with the error code `service.version_mismatch` for MCP. `issue list` rows (and `issue edit`'s `issue`) carry the file's `revision`. Text output of `issue list` and `issue show` shows the priority's label (`High`), as `issue edit` already did; `--json` keeps the slug.
 

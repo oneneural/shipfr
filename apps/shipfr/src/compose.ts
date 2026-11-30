@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
-import { type InputStream, type OutputStream, runCli } from "@shipfr/cli";
+import { fileURLToPath } from "node:url";
+import { type Browser, type InputStream, type OutputStream, runCli } from "@shipfr/cli";
 import type { ShipfrApi } from "@shipfr/contracts";
 import {
 	type Clock,
@@ -13,7 +14,12 @@ import {
 	type IdGenerator,
 	type Ports,
 } from "@shipfr/core";
-import { createProjectWatching, type ProjectWatching, type WatchFolders } from "@shipfr/service";
+import {
+	createProjectWatching,
+	createWebApp,
+	type ProjectWatching,
+	type WatchFolders,
+} from "@shipfr/service";
 import {
 	createFileContentStore,
 	createFileProjectLocks,
@@ -23,6 +29,7 @@ import {
 	resolveDataFolder,
 	watchProjectFolders,
 } from "@shipfr/store";
+import { systemBrowser } from "./browser.ts";
 import { mcpApi } from "./mcp-api.ts";
 import { createMcpControl } from "./mcp-control.ts";
 import { routedApi } from "./routed-api.ts";
@@ -57,6 +64,8 @@ export interface AppIo {
 	readonly onShutdownSignal?: (stop: () => void) => void;
 	/** The process's own standard input and output, for `shipfr mcp start` to speak MCP over. */
 	readonly stdio?: { readonly input: Readable; readonly output: Writable };
+	/** Tests only: what `shipfr open` opens links with, instead of the system's browser. */
+	readonly browser?: Browser;
 	/** Tests only: run in-process even while a service runs, to race the two. */
 	readonly service?: "off";
 	/**
@@ -129,6 +138,7 @@ export function main(io: AppIo): Promise<number> {
 		pid: io.pid ?? 0,
 		serving: createServing(io, log),
 		log,
+		web: createWebApp(WEB_ROOT),
 		...(io.execPath === undefined ? {} : { execPath: io.execPath }),
 		...(io.entry === undefined ? {} : { entry: io.entry }),
 		...(io.onShutdownSignal === undefined ? {} : { onShutdownSignal: io.onShutdownSignal }),
@@ -149,9 +159,16 @@ export function main(io: AppIo): Promise<number> {
 			...(io.stdio === undefined ? {} : { stdio: io.stdio }),
 			...(io.onShutdownSignal === undefined ? {} : { onShutdownSignal: io.onShutdownSignal }),
 		}),
+		browser: io.browser ?? systemBrowser(io.platform, io.env),
 		version: VERSION,
 	});
 }
+
+/**
+ * The built web app, beside this app's code: `apps/shipfr/web/` in the repository (written by `pnpm build:web`) and
+ * `web/` in the installed package, which the pack copies there (ADR 0007).
+ */
+const WEB_ROOT = fileURLToPath(new URL("../web/", import.meta.url));
 
 /**
  * Output whose reader may stop early, as in `shipfr issue list | head -1`. Node reports the closed pipe as an

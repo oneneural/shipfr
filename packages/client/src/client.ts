@@ -7,6 +7,8 @@ import {
 	type ServiceStop,
 	type ShipfrApi,
 	type ShipfrError,
+	WEB_CODE_ROUTE,
+	type WebCode,
 } from "@shipfr/contracts";
 import {
 	causeCode,
@@ -16,10 +18,13 @@ import {
 } from "./subscribe.ts";
 
 export interface ServiceClientOptions {
-	/** `http://127.0.0.1:<port>`, from the service's record. */
+	/** `http://127.0.0.1:<port>`, from the service's record; `""` in the web app, which the service itself serves. */
 	readonly address: string;
-	/** The per-session token, from the service's record. */
-	readonly token: string;
+	/**
+	 * The per-session token, from the service's record. None in the web app: the browser then sends its sign-in
+	 * cookie, which only a page from the service itself can (ADR 0007).
+	 */
+	readonly token?: string;
 	/** Defaults to the global `fetch`. */
 	readonly fetch?: typeof fetch;
 	/** How long to wait for an answer before giving up with `service.unavailable`. Default 30 s. */
@@ -30,6 +35,8 @@ export interface ServiceClientOptions {
 export interface ServiceClient extends ShipfrApi {
 	status(): Promise<Outcome<ServiceStatus>>;
 	stop(): Promise<Outcome<ServiceStop>>;
+	/** A one-time code a browser swaps for its sign-in cookie; needs the token. */
+	webCode(): Promise<Outcome<WebCode>>;
 	/**
 	 * Follows the service's changes until it stops, refuses, goes away or the signal aborts, reconnecting from the
 	 * last cursor when the connection drops (the stream only reads, so opening it again is always safe).
@@ -57,7 +64,8 @@ const DEFAULT_TIMEOUT_MS = 30_000;
  * whether the request left), or `service.refused` when the service turned it away (401, 403).
  */
 export function createServiceClient(options: ServiceClientOptions): ServiceClient {
-	const send = options.fetch ?? fetch;
+	// Not the bare global: a browser's `fetch` throws "Illegal invocation" when called as a method of another object.
+	const send: typeof fetch = options.fetch ?? ((input, init) => fetch(input, init));
 	const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
 	const request = async <T>(
@@ -70,9 +78,10 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
 			response = await send(`${options.address}${path}`, {
 				method,
 				headers: {
-					authorization: `Bearer ${options.token}`,
+					...(options.token === undefined ? {} : { authorization: `Bearer ${options.token}` }),
 					...(body === undefined ? {} : { "content-type": "application/json" }),
 				},
+				credentials: "same-origin",
 				...(body === undefined ? {} : { body: JSON.stringify(body) }),
 				signal: AbortSignal.timeout(timeoutMs),
 			});
@@ -116,9 +125,14 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
 		createIssue: call("createIssue"),
 		status: () => request("GET", SERVICE_STATUS_ROUTE),
 		stop: () => request("POST", SERVICE_STOP_ROUTE, {}),
+		webCode: () => request("POST", WEB_CODE_ROUTE, {}),
 		subscribe: (subscription) =>
 			subscribeEvents(
-				{ address: options.address, token: options.token, fetch: send },
+				{
+					address: options.address,
+					...(options.token === undefined ? {} : { token: options.token }),
+					fetch: send,
+				},
 				subscription,
 			),
 	};

@@ -1,0 +1,38 @@
+import { Check, Copy } from "lucide-react";
+import { type ReactElement, useEffect, useState } from "react";
+import { Button } from "./ui/button.tsx";
+import { Tooltip } from "./ui/tooltip.tsx";
+
+/** A command to run in a terminal, with a button that copies it. The check fades after a second. */
+export function CopyCommand({ command }: { command: string }): ReactElement {
+	const [copied, setCopied] = useState(false);
+	useEffect(() => {
+		if (!copied) return;
+		const timer = setTimeout(() => setCopied(false), 1000);
+		return () => clearTimeout(timer);
+	}, [copied]);
+	return (
+		<div className="flex h-10 items-center justify-between gap-2 rounded-sm border border-border bg-card pr-1.5 pl-3">
+			<code className="truncate font-mono text-[13px]">
+				<span className="select-none text-muted-foreground">$ </span>
+				{command}
+			</code>
+			<Tooltip content={copied ? "Copied" : "Copy command"}>
+				<Button
+					variant="ghost"
+					size="icon"
+					aria-label={copied ? "Copied" : `Copy ${command}`}
+					onClick={() => {
+						void navigator.clipboard?.writeText(command).then(() => setCopied(true));
+					}}
+				>
+					{copied ? (
+						<Check className="animate-in fade-in zoom-in-75 text-primary duration-200" />
+					) : (
+						<Copy />
+					)}
+				</Button>
+			</Tooltip>
+		</div>
+	);
+}

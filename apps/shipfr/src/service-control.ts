@@ -1,14 +1,16 @@
 import { spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createServiceClient, neverSent } from "@shipfr/client";
-import type {
-	Outcome,
-	ServiceControl,
-	ServiceStart,
-	ServiceStartInput,
-	ServiceStatus,
-	ShipfrApi,
-	ShipfrError,
+import {
+	type Outcome,
+	type ServiceControl,
+	type ServiceStart,
+	type ServiceStartInput,
+	type ServiceStatus,
+	type ShipfrApi,
+	type ShipfrError,
+	WEB_SIGN_IN_ROUTE,
+	type WebOpen,
 } from "@shipfr/contracts";
 import {
 	createEventLog,
@@ -16,6 +18,7 @@ import {
 	type EventLog,
 	type ProjectWatching,
 	runService,
+	type WebApp,
 } from "@shipfr/service";
 import {
 	isProcessAlive,
@@ -42,6 +45,8 @@ export interface ServiceControlDeps {
 		readonly watching?: ProjectWatching;
 	};
 	readonly onShutdownSignal?: (stop: () => void) => void;
+	/** The built web app the service serves. */
+	readonly web?: WebApp;
 	/** Where the foreground service writes its log lines (the log file, when started in the background). */
 	readonly log: (line: string) => void;
 	/** Whether a pid still runs; the store's check by default (tests slow it down). */
@@ -121,7 +126,7 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 	const already = (status: ServiceStatus): Outcome<ServiceStart> =>
 		success({ outcome: "already_running", status });
 
-	return {
+	const control: ServiceControl = {
 		async status() {
 			return guard(async () => {
 				const now = await settle();
@@ -222,6 +227,7 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 					version: deps.version,
 					pid: deps.pid,
 					log: deps.log,
+					...(deps.web === undefined ? {} : { web: deps.web }),
 					...(deps.onShutdownSignal === undefined
 						? {}
 						: { onShutdownSignal: deps.onShutdownSignal }),
@@ -274,8 +280,60 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 				);
 			});
 		},
+
+		async open({ scope }) {
+			return guard(async () => {
+				const start = await control.start({});
+				if (!start.ok) return start;
+				const now = await probe();
+				if (now.kind !== "running") {
+					return failure("service.unavailable", "The service stopped right after it started.", {
+						hint: "Run `shipfr open` again.",
+					});
+				}
+				const { record } = now;
+				if (now.status.version !== deps.version) {
+					return failure(
+						"service.version_mismatch",
+						`The running service is shipfr ${now.status.version ?? "?"}, not ${deps.version}, so it can't open this version's app.`,
+						{ hint: "Run `shipfr service stop`, then `shipfr open` again." },
+					);
+				}
+				const client = createServiceClient({ address: record.address, token: record.token });
+				const shown = await client.showProject(scope);
+				let project: WebOpen["project"] = null;
+				if (shown.ok) {
+					const { uid, key, name } = shown.value;
+					project = { uid, key, name };
+				} else if (scope.project !== undefined || !NO_PROJECT_HERE.has(shown.error.code)) {
+					return shown;
+				}
+				const code = await client.webCode();
+				if (!code.ok) return code;
+				const to =
+					project === null ? "/" : `/projects/${encodeURIComponent(project.key ?? project.uid)}`;
+				const query = new URLSearchParams({ code: code.value.code });
+				if (to !== "/") query.set("to", to);
+				return success({
+					url: `${record.address}${WEB_SIGN_IN_ROUTE}?${query.toString()}`,
+					address: record.address,
+					expires_at: code.value.expires_at,
+					project,
+					started: start.value.outcome === "started",
+					opened: false,
+				} satisfies WebOpen);
+			});
+		},
 	};
+	return control;
 }
+
+/** Why the current folder names no project: `shipfr open` then opens the workspace instead. */
+const NO_PROJECT_HERE: ReadonlySet<ShipfrError["code"]> = new Set<ShipfrError["code"]>([
+	"scope.no_project",
+	"project.not_registered",
+	"project.not_initialized",
+]);
 
 function unresponsive(
 	probe: Extract<Probe, { kind: "busy" }>,

@@ -14,6 +14,7 @@ const projects = {
 	mcp: "packages/mcp",
 	cli: "packages/cli",
 	shipfr: "apps/shipfr",
+	web: "apps/web",
 };
 
 export default defineConfig({

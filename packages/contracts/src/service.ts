@@ -1,4 +1,4 @@
-import type { Outcome, ShipfrApi } from "./api.ts";
+import type { Outcome, Scope, ShipfrApi } from "./api.ts";
 import type { ErrorCategory } from "./errors.ts";
 
 /**
@@ -57,6 +57,42 @@ export interface ServiceControl {
 	serve(input: ServiceStartInput): Promise<Outcome<ServiceStart>>;
 	status(): Promise<Outcome<ServiceStatus>>;
 	stop(): Promise<Outcome<ServiceStop>>;
+	/**
+	 * Starts the service when none runs, then asks it for a one-time sign-in code for the browser. The URL opens the
+	 * scope's project when the scope names a registered project, and the workspace otherwise.
+	 */
+	open(input: WebOpenInput): Promise<Outcome<WebOpen>>;
+}
+
+export interface WebOpenInput {
+	/** The project to open: `--project`, else the one holding the current folder; none opens the workspace. */
+	readonly scope: Scope;
+}
+
+/** What `shipfr open` prepared: a sign-in link that works once, before `expires_at`. */
+export interface WebOpen {
+	/** `http://127.0.0.1:<port>/signin?code=<code>&to=<path>`: open it once in a browser to sign in. */
+	readonly url: string;
+	/** The service's address, `http://127.0.0.1:<port>`; the app lives at its root. */
+	readonly address: string;
+	/** When the code stops working, ISO 8601 in UTC. */
+	readonly expires_at: string;
+	/** The project the link opens; null for the workspace. */
+	readonly project: {
+		readonly uid: string;
+		readonly key: string | null;
+		readonly name: string | null;
+	} | null;
+	/** Whether the service was started for this. */
+	readonly started: boolean;
+	/** Whether a browser was asked to open the link; false with `--no-browser` or when none could be started. */
+	readonly opened: boolean;
+}
+
+/** A one-time code from `POST /v1/web/code`. */
+export interface WebCode {
+	readonly code: string;
+	readonly expires_at: string;
 }
 
 /**
@@ -80,6 +116,15 @@ export const SERVICE_STATUS_ROUTE = "/v1/service";
 
 /** `POST`: answers `Outcome<ServiceStop>`, then stops the service once requests in flight have finished. */
 export const SERVICE_STOP_ROUTE = "/v1/service/stop";
+
+/** `POST`, with the service token only: answers `Outcome<WebCode>`, a code a browser swaps for its sign-in cookie. */
+export const WEB_CODE_ROUTE = "/v1/web/code";
+
+/** `GET ?code=<code>&to=<path>`: swaps a one-time code for the browser's cookie and redirects to `to`. */
+export const WEB_SIGN_IN_ROUTE = "/signin";
+
+/** How long a one-time sign-in code works. */
+export const WEB_CODE_TTL_MS = 60_000;
 
 /** The HTTP status of a failed outcome, by its error category. A success is 200. */
 export const HTTP_STATUS: Readonly<Record<ErrorCategory, number>> = {

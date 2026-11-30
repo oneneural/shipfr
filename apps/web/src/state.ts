@@ -1,0 +1,72 @@
+import type { Outcome, ProjectState, ProjectSummary, ShipfrError } from "@shipfr/contracts";
+
+/** A failed call, carrying the service's typed error so screens can branch on its code. */
+export class ApiError extends Error {
+	readonly error: ShipfrError;
+	constructor(error: ShipfrError) {
+		super(error.message);
+		this.name = "ApiError";
+		this.error = error;
+	}
+}
+
+/** The value of an outcome, or an `ApiError` thrown for TanStack Query to hold. */
+export async function unwrap<T>(outcome: Promise<Outcome<T>>): Promise<T> {
+	const result = await outcome;
+	if (!result.ok) throw new ApiError(result.error);
+	return result.value;
+}
+
+/**
+ * What a failed call means for the whole app:
+ * - `signed-out`: the browser holds no valid sign-in cookie (none yet, or the service restarted);
+ * - `unreachable`: nothing answers, so the service isn't running;
+ * - `error`: anything else, shown where it happened.
+ */
+export type Access = "signed-out" | "unreachable" | "error";
+
+export function accessOf(error: unknown): Access {
+	if (!(error instanceof ApiError)) return "error";
+	const { code, details } = error.error;
+	if (code === "service.refused" && details?.reason === "token") return "signed-out";
+	if (code === "service.unavailable") return "unreachable";
+	return "error";
+}
+
+/** The reference a project's page goes by: its key, readable and stable, else its uid. */
+export function projectRef(project: Pick<ProjectSummary, "key" | "uid">): string {
+	return project.key ?? project.uid;
+}
+
+/** The project a page reference names, by key (any case) or uid. */
+export function findProject<T extends Pick<ProjectSummary, "key" | "uid">>(
+	projects: readonly T[],
+	ref: string,
+): T | undefined {
+	const wanted = ref.toUpperCase();
+	return projects.find((p) => p.uid === ref || p.key?.toUpperCase() === wanted);
+}
+
+/** A project's name as people see it; a project whose descriptor can't be read shows its folder's name. */
+export function projectName(project: Pick<ProjectSummary, "name" | "path">): string {
+	if (project.name !== null && project.name.trim() !== "") return project.name;
+	const parts = project.path.split(/[\\/]/).filter((part) => part !== "");
+	return parts.at(-1) ?? project.path;
+}
+
+/** The label a project's state carries beside its name; none when it is fine. */
+export const STATE_LABEL: Readonly<Record<ProjectState, string | null>> = {
+	ok: null,
+	read_only: "Read-only",
+	invalid: "Invalid",
+	missing: "Missing",
+};
+
+/** The live connection to the service, as the status bar shows it. */
+export type Connection = "connecting" | "live" | "reconnecting" | "stopped";
+
+/** How many issue files a project holds, in words. */
+export function issueCountLabel(count: number | null): string {
+	if (count === null) return "Issues can't be read";
+	return count === 1 ? "1 issue" : `${count} issues`;
+}
