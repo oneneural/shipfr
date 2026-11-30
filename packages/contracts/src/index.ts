@@ -35,6 +35,16 @@ export {
 	type ShipfrError,
 } from "./errors.ts";
 export {
+	type Change,
+	type ChangeKind,
+	EVENTS_ROUTE,
+	type ResyncReason,
+	SERVICE_EVENT_TYPES,
+	type ServiceEvent,
+	type ServiceEventType,
+	type StoppedReason,
+} from "./events.ts";
+export {
 	type Blocker,
 	EDITABLE_FIELDS,
 	type EditableField,
