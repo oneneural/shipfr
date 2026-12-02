@@ -1,8 +1,12 @@
 import { readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { machine, snapshot } from "./harness.ts";
 import { serviceFiles, shipfr, startService } from "./service-harness.ts";
+
+// Each case runs every read command as its own process (and the service case starts one), which takes several
+// seconds under a full suite.
+vi.setConfig({ testTimeout: 30_000 });
 
 // SHIP-45: read commands never change a byte or an mtime, in a project or in the data folder, even when they fail.
 // Issue commands run against Atlas (valid issues) and Messy (every problem v1 reports) from every folder.
