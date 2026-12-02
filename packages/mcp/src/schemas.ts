@@ -1,4 +1,9 @@
-import type { CreateIssueInput, EditIssueInput, ListIssuesInput } from "@shipfr/contracts";
+import type {
+	CreateIssueInput,
+	EditIssueInput,
+	ListDocsInput,
+	ListIssuesInput,
+} from "@shipfr/contracts";
 import { z } from "zod";
 
 /** A and B are assignable both ways. */
@@ -48,6 +53,8 @@ export type ProjectListArgs = Paging;
 export type ProjectShowArgs = Project;
 export type IssueListArgs = Project & Omit<ListIssuesInput, "scope"> & Paging;
 export type IssueShowArgs = Project & { readonly ref: string };
+export type DocListArgs = Project & Omit<ListDocsInput, "scope"> & Paging;
+export type DocShowArgs = Project & { readonly path: string };
 export type IssueCreateArgs = Project & Omit<CreateIssueInput, "scope">;
 /** The holder and actor come from the server's session, never from the agent. */
 export type IssueClaimArgs = Project & { readonly ref: string; readonly lease_minutes?: number };
@@ -124,6 +131,26 @@ export const issueListSchema = exact<IssueListArgs>()(
 );
 
 export const issueShowSchema = exact<IssueShowArgs>()(z.strictObject({ project, ref }));
+
+export const docListSchema = exact<DocListArgs>()(
+	z.strictObject({
+		project,
+		mount: text
+			.describe("Keep only this mount's documents, by its key (as doc_list's mounts name it).")
+			.exactOptional(),
+		limit,
+		cursor,
+	}),
+);
+
+export const docShowSchema = exact<DocShowArgs>()(
+	z.strictObject({
+		project,
+		path: text.describe(
+			"The document's path relative to the project root, with `/` between folders, exactly as doc_list gives it (docs/guide.md).",
+		),
+	}),
+);
 
 export const issueCreateSchema = exact<IssueCreateArgs>()(
 	z.strictObject({

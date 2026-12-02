@@ -811,6 +811,54 @@ try {
 		"relocating changed no byte or mtime in the project",
 	);
 
+	// Documentation (SHIP-13.2, ADR 0010): mounted where it is with one descriptor item, read in place, never written.
+	mkdirSync(join(work, "docs"));
+	writeFileSync(
+		join(work, "docs", "guide.md"),
+		"---\ntitle: The guide\n---\nHow to plan a trip.\n",
+	);
+	writeFileSync(join(work, "docs", "draft.md"), "# Draft\n");
+	const descriptorFile = join(work, ".shipfr", "project.md");
+	const descriptorBefore = readFileSync(descriptorFile, "utf8");
+	const docsBefore = treeState(join(work, "docs"));
+	const mounted = json(["doc", "mount", "docs", "--exclude", "draft.md"], work, "doc.mount", true);
+	check(
+		(mounted.data?.mount as { key?: string } | undefined)?.key === "docs" &&
+			readFileSync(descriptorFile, "utf8") ===
+				descriptorBefore.replace(
+					"\n---\n",
+					"\ndocumentation:\n  - key: docs\n    path: docs\n    exclude:\n      - draft.md\n---\n",
+				),
+		"doc mount adds one item to documentation and nothing else",
+	);
+	const docList = json(["doc", "list"], work, "doc.list", true);
+	const docPaths = (
+		(docList.data?.documents as { path: string; title: string }[] | undefined) ?? []
+	).map((d) => `${d.path} ${d.title}`);
+	check(
+		JSON.stringify(docPaths) === JSON.stringify(["docs/guide.md The guide"]),
+		`doc list gives the one document, titled, without the excluded draft (${docPaths.join(", ")})`,
+	);
+	const docShow = json(["doc", "show", "docs/guide.md"], work, "doc.show", true);
+	check(
+		(docShow.data?.document as { body?: string } | undefined)?.body === "How to plan a trip.\n",
+		"doc show gives the document's body",
+	);
+	const refusedDoc = shipfr(["doc", "show", "../secret.md", "--json"], work);
+	check(
+		refusedDoc.code === 3 &&
+			(JSON.parse(refusedDoc.stdout) as Envelope).error?.code === "not_found.document" &&
+			refusedDoc.stdout.includes('"reason": "path_form"'),
+		"doc show ../secret.md: not_found.document (path_form), exit 3",
+		refusedDoc,
+	);
+	json(["doc", "unmount", "docs"], work, "doc.unmount", true);
+	check(
+		readFileSync(descriptorFile, "utf8").includes("\ndocumentation: null\n---\n") &&
+			JSON.stringify(treeState(join(work, "docs"))) === JSON.stringify(docsBefore),
+		"doc unmount leaves documentation: null, and no file under docs/ changed",
+	);
+
 	// Git worktrees (ADR 0008): a second worktree reaches the registered checkout's queue, and a branch switch there
 	// pauses writes until it switches back. Proves the installed file can ask Git.
 	const gitEnv = { ...shipfrEnv, GIT_CONFIG_NOSYSTEM: "1" };
@@ -1301,6 +1349,8 @@ try {
 	check(
 		JSON.stringify(toolNames.sort()) ===
 			JSON.stringify([
+				"doc_list",
+				"doc_show",
 				"issue_claim",
 				"issue_create",
 				"issue_edit",
@@ -1311,7 +1361,7 @@ try {
 				"project_list",
 				"project_show",
 			]),
-		`tools/list gives the nine tools (${toolNames.join(", ")})`,
+		`tools/list gives the eleven tools (${toolNames.join(", ")})`,
 	);
 	const mcpList = await tool("issue_list", {});
 	const mcpRows = (mcpList.data?.issues as { id: string; revision: string }[] | undefined) ?? [];

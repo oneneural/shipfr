@@ -92,6 +92,9 @@ Start here:
   shipfr issue edit ATL-42 --body-file notes.md      or --body-file - < notes.md
   shipfr issue claim ATL-42 --actor ship-cl   claim it for an hour; others get a conflict
   shipfr issue renew ATL-42 --for 2h    renew your claim; release ends it, revoke takes it back
+  shipfr doc mount docs                 mount the docs folder where it is (also . or README.md)
+  shipfr doc list                       the project's documents, by path
+  shipfr doc show docs/guide.md         one document: title and body
   shipfr open                           open ShipFR in your browser (starts the service)
   shipfr open --no-browser              print a one-time sign-in link instead
   shipfr service start                  run the local service; commands then go through it
@@ -489,6 +492,105 @@ export async function runCli(io: CliIo): Promise<number> {
 			);
 		});
 
+	// Documentation (SHIP-13.2, ADR 0010): mounts in the descriptor; documents stay where they are and are only read.
+	const doc = program
+		.command("doc")
+		.description("mount a project's documentation where it is, and read it");
+
+	doc
+		.command("list")
+		.description("the project's mounts and every document under them, by path")
+		.option("--mount <key>", "only this mount's documents")
+		.action(async (_options: unknown, command: Command) => {
+			ran = "doc.list";
+			const { project: chosen, mount } = command.optsWithGlobals<{
+				project?: string;
+				mount?: string;
+			}>();
+			const outcome = await io.api.listDocs({
+				scope: scopeOf(io.cwd, chosen),
+				...(mount === undefined ? {} : { mount }),
+			});
+			report("doc.list", outcome, (value, here) => human.docList(value, here));
+		});
+
+	doc
+		.command("show <path>")
+		.description("one document by its path from the project root, as doc list shows it")
+		.action(async (path: string, _options: unknown, command: Command) => {
+			ran = "doc.show";
+			const { project: chosen } = command.optsWithGlobals<{ project?: string }>();
+			const outcome = await io.api.showDoc({ scope: scopeOf(io.cwd, chosen), path });
+			report("doc.show", outcome, (value, here) => human.docShow(value, here));
+		});
+
+	doc
+		.command("mount <path>")
+		.description(
+			"mount a folder, the project root (.) or a Markdown file, relative to the project root, in .shipfr/project.md",
+		)
+		.option("--key <key>", "the mount's key (default: from the path, such as docs or readme)")
+		.option(
+			"--exclude <pattern>",
+			"leave out matching paths, relative to the mount (* ? and **); repeat for more",
+			collect,
+			[] as string[],
+		)
+		.option("--landing <path>", "the mount's landing page, a document relative to the mount")
+		.option(
+			"--expected-revision <revision>",
+			"write only if the descriptor still has this revision",
+		)
+		.option(
+			"--idempotency-key <key>",
+			"run it again safely with the same key: it is applied at most once",
+		)
+		.action(async (path: string, _options: unknown, command: Command) => {
+			ran = "doc.mount";
+			const options = command.optsWithGlobals<MountOptions>();
+			const outcome = await io.api.mountDocs({
+				scope: scopeOf(io.cwd, options.project),
+				path,
+				...(options.key === undefined ? {} : { key: options.key }),
+				...(options.exclude.length === 0 ? {} : { exclude: options.exclude }),
+				...(options.landing === undefined ? {} : { landing: options.landing }),
+				...(options.expectedRevision === undefined
+					? {}
+					: { expected_revision: options.expectedRevision }),
+				...keyOf(options),
+			});
+			report("doc.mount", keyedHint(outcome, options), (value, here) =>
+				human.docMount(value, here),
+			);
+		});
+
+	doc
+		.command("unmount <key>")
+		.description("remove a mount from .shipfr/project.md; its files are not touched")
+		.option(
+			"--expected-revision <revision>",
+			"write only if the descriptor still has this revision",
+		)
+		.option(
+			"--idempotency-key <key>",
+			"run it again safely with the same key: it is applied at most once",
+		)
+		.action(async (key: string, _options: unknown, command: Command) => {
+			ran = "doc.unmount";
+			const options = command.optsWithGlobals<Omit<MountOptions, "exclude">>();
+			const outcome = await io.api.unmountDocs({
+				scope: scopeOf(io.cwd, options.project),
+				key,
+				...(options.expectedRevision === undefined
+					? {}
+					: { expected_revision: options.expectedRevision }),
+				...keyOf(options),
+			});
+			report("doc.unmount", keyedHint(outcome, options), (value, here) =>
+				human.docMount(value, here),
+			);
+		});
+
 	// Claims (SHIP-37, SHIP-38): a lease on an issue for one holder. The CLI's holder is the actor: its commands share
 	// one token, kept in the data folder and never shown, so each agent on the CLI needs its own actor.
 	const holderOf = async (
@@ -781,6 +883,15 @@ interface EditOptions {
 	readonly expectedRevision?: string;
 	readonly idempotencyKey?: string;
 	readonly actor?: string;
+}
+
+interface MountOptions {
+	readonly project?: string;
+	readonly key?: string;
+	readonly exclude: string[];
+	readonly landing?: string;
+	readonly expectedRevision?: string;
+	readonly idempotencyKey?: string;
 }
 
 interface ClaimOptions {

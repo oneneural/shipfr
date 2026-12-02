@@ -1,4 +1,4 @@
-import { readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { machine, snapshot } from "./harness.ts";
@@ -29,12 +29,40 @@ const READS: readonly (readonly string[])[] = [
 	["issue", "show", "MSY-50", "--project", "MSY"],
 	["issue", "show", "ATL-404"],
 	["issue", "show", "nope"],
+	// SHIP-13.2: documents are read where they are, refused or not.
+	["doc", "list"],
+	["doc", "list", "--mount", "docs"],
+	["doc", "list", "--mount", "nope"],
+	["doc", "show", "docs/guide.md"],
+	["doc", "show", "docs/Guide.md"],
+	["doc", "show", "../secret.md"],
+	["doc", "show", "docs/big.md"],
+	["doc", "show", "docs/leak.md"],
+	["doc", "show", "docs/nope.md"],
 ];
+
+/** Mounts documentation in Atlas through its descriptor, as `doc mount` would, with files the reads must leave alone. */
+function withDocs(atlas: string, home: string): void {
+	const path = join(atlas, ".shipfr", "project.md");
+	writeFileSync(
+		path,
+		readFileSync(path, "utf8").replace(
+			'    team: "platform"\n---',
+			'    team: "platform"\ndocumentation:\n  - key: docs\n    path: docs\n  - key: gone\n    path: gone\n---',
+		),
+	);
+	mkdirSync(join(atlas, "docs"));
+	writeFileSync(join(atlas, "docs", "guide.md"), "# Guide\n");
+	writeFileSync(join(atlas, "docs", "big.md"), "#".repeat(1024 * 1024 + 1));
+	writeFileSync(join(home, "secret.md"), "# Secret\n");
+	symlinkSync(join(home, "secret.md"), join(atlas, "docs", "leak.md"));
+}
 
 describe("read commands never write", () => {
 	it("leave every project and the data folder exactly as they were", async () => {
 		const m = machine();
 		const atlas = m.project("atlas");
+		withDocs(atlas, m.home);
 		const invalid = m.project("invalid");
 		const newer = m.project("newer");
 		const plain = m.project("plain");
@@ -106,6 +134,7 @@ describe("read commands never write", () => {
 	it("never create the data folder, the registry or a lock", async () => {
 		const m = machine();
 		const atlas = m.project("atlas");
+		withDocs(atlas, m.home);
 		const before = snapshot(m.home);
 		for (const args of READS) {
 			await m.run(args, atlas);
@@ -118,6 +147,7 @@ describe("read commands never write", () => {
 	it("leave everything as it was when they go through a running service, or meet a stale one", async () => {
 		const m = machine();
 		const atlas = m.project("atlas");
+		withDocs(atlas, m.home);
 		const messy = m.project("messy");
 		await m.run(["project", "add"], atlas);
 		await m.run(["project", "add"], messy);

@@ -3,14 +3,18 @@ import type {
 	ClaimIssueInput,
 	CreateIssueInput,
 	EditIssueInput,
+	ListDocsInput,
 	ListIssuesInput,
+	MountDocsInput,
 	ReleaseClaimInput,
 	RelocateProjectInput,
 	ResetClaimsInput,
 	RevokeClaimInput,
 	Scope,
 	ShipfrApi,
+	ShowDocInput,
 	ShowIssueInput,
+	UnmountDocsInput,
 } from "@shipfr/contracts";
 import { z } from "zod";
 
@@ -129,6 +133,33 @@ const resetClaims = exact<ResetClaimsInput>()(
 	z.strictObject({ scope: scope.readonly(), actor: text }),
 );
 
+const listDocs = exact<ListDocsInput>()(
+	z.strictObject({ scope: scope.readonly(), mount: text.exactOptional() }),
+);
+
+const showDoc = exact<ShowDocInput>()(z.strictObject({ scope: scope.readonly(), path: text }));
+
+const mountDocs = exact<MountDocsInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		path: text,
+		key: text.exactOptional(),
+		exclude: list.exactOptional(),
+		landing: text.exactOptional(),
+		expected_revision: text.exactOptional(),
+		idempotency_key: text.exactOptional(),
+	}),
+);
+
+const unmountDocs = exact<UnmountDocsInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		key: text,
+		expected_revision: text.exactOptional(),
+		idempotency_key: text.exactOptional(),
+	}),
+);
+
 /** Methods that take no input get `{}` as their body. */
 const none = z.strictObject({});
 
@@ -148,4 +179,8 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	releaseClaim,
 	revokeClaim,
 	resetClaims,
+	listDocs,
+	showDoc,
+	mountDocs,
+	unmountDocs,
 };

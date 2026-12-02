@@ -60,6 +60,10 @@ export function routedApi(
 		releaseClaim: through("releaseClaim"),
 		revokeClaim: through("revokeClaim"),
 		resetClaims: through("resetClaims"),
+		listDocs: through("listDocs"),
+		showDoc: through("showDoc"),
+		mountDocs: through("mountDocs"),
+		unmountDocs: through("unmountDocs"),
 	};
 }
 

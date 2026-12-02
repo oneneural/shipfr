@@ -1,5 +1,7 @@
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import type {
+	DocList,
+	DocumentSummary,
 	IssueList,
 	IssueSummary,
 	Outcome,
@@ -14,6 +16,27 @@ const CWD = "/home/dana/dev/atlas";
 type Calls = [string, unknown][];
 
 const ok = <T>(value: T): Outcome<T> => ({ ok: true, value, warnings: [] });
+
+/** A doc list with `n` documents under one mount. */
+function docs(n: number): DocList {
+	const documents: DocumentSummary[] = Array.from({ length: n }, (_, i) => ({
+		path: `docs/${i + 1}.md`,
+		mount: "docs",
+		title: `Doc ${i + 1}`,
+		title_from: "heading",
+		revision: `sha256:${String(i).padStart(64, "0")}`,
+		size: 10,
+		modified_at: "2026-12-01T00:00:00.000Z",
+	}));
+	return {
+		project: { uid: "u", key: "ATL", name: "Atlas", path: CWD, state: "ok" },
+		mounts: [
+			{ key: "docs", path: "docs", exclude: [], landing: null, state: "ok", document_count: n },
+		],
+		documents,
+		skipped: [{ path: "docs/big.md", mount: "docs", reason: "too_large" }],
+	};
+}
 
 function fakeApi(
 	answers: Partial<Record<keyof ShipfrApi, Outcome<unknown> | (() => never)>> = {},
@@ -42,6 +65,10 @@ function fakeApi(
 		releaseClaim: answer("releaseClaim"),
 		revokeClaim: answer("revokeClaim"),
 		resetClaims: answer("resetClaims"),
+		listDocs: answer("listDocs"),
+		showDoc: answer("showDoc"),
+		mountDocs: answer("mountDocs"),
+		unmountDocs: answer("unmountDocs"),
 	};
 }
 
@@ -83,7 +110,7 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("tools/list", () => {
-	it("lists the nine tools with titles, annotations and object input schemas", async () => {
+	it("lists the eleven tools with titles, annotations and object input schemas", async () => {
 		const client = await connect(fakeApi());
 		const { tools } = await client.listTools();
 		expect(tools.map((t) => t.name)).toStrictEqual([
@@ -91,6 +118,8 @@ describe("tools/list", () => {
 			"project_show",
 			"issue_list",
 			"issue_show",
+			"doc_list",
+			"doc_show",
 			"issue_create",
 			"issue_edit",
 			"issue_claim",
@@ -105,6 +134,9 @@ describe("tools/list", () => {
 		}
 		const byName = Object.fromEntries(tools.map((t) => [t.name, t]));
 		expect(byName.issue_list?.annotations?.readOnlyHint).toBe(true);
+		expect(byName.doc_list?.annotations?.readOnlyHint).toBe(true);
+		expect(byName.doc_show?.annotations?.readOnlyHint).toBe(true);
+		expect(byName.doc_show?.inputSchema.required).toStrictEqual(["path"]);
 		expect(byName.issue_edit?.annotations).toMatchObject({
 			readOnlyHint: false,
 			destructiveHint: false,
@@ -163,6 +195,13 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 		["project_show", {}, "showProject", { cwd: CWD }],
 		["project_show", { project: "ATL" }, "showProject", { cwd: CWD, project: "ATL" }],
 		["issue_show", { ref: "atl-1" }, "showIssue", { scope: { cwd: CWD }, ref: "atl-1" }],
+		["doc_show", { path: "docs/a.md" }, "showDoc", { scope: { cwd: CWD }, path: "docs/a.md" }],
+		[
+			"doc_list",
+			{ project: "ATL", mount: "docs" },
+			"listDocs",
+			{ scope: { cwd: CWD, project: "ATL" }, mount: "docs" },
+		],
 		[
 			"issue_list",
 			{ project: "/x", status: ["todo", "In Progress"] },
@@ -227,11 +266,15 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 		],
 	])("%s %j", async (name, args, method, input) => {
 		const calls: Calls = [];
-		const lists = { listProjects: ok({ projects: [] }), listIssues: ok(issues(0)) };
+		const lists = {
+			listProjects: ok({ projects: [] }),
+			listIssues: ok(issues(0)),
+			listDocs: ok(docs(0)),
+		};
 		const client = await connect(fakeApi(lists, calls), {});
 		const { envelope, isError } = await call(client, name, args);
 		expect(isError).toBeUndefined();
-		if (name === "project_list" || name === "issue_list") {
+		if (name === "project_list" || name === "issue_list" || name === "doc_list") {
 			expect(calls[0]?.[0]).toBe(method);
 		} else {
 			expect(envelope).toStrictEqual({
@@ -397,6 +440,26 @@ describe("pagination", () => {
 		} while (cursor !== undefined);
 		expect(pages).toBe(3);
 		expect(seen).toStrictEqual(["ATL-1", "ATL-2", "ATL-3", "ATL-4", "ATL-5"]);
+	});
+
+	it("pages doc_list the same way, keeping mounts, skipped and total (SHIP-13.2)", async () => {
+		const client = await connect(fakeApi({ listDocs: ok(docs(5)) }));
+		const seen: string[] = [];
+		let cursor: string | undefined;
+		do {
+			const { envelope } = await call(client, "doc_list", {
+				limit: 2,
+				...(cursor === undefined ? {} : { cursor }),
+			});
+			const data = envelope.data as DocList & { total: number; next_cursor: string | null };
+			expect(envelope.command).toBe("doc.list");
+			expect(data.total).toBe(5);
+			expect(data.mounts).toHaveLength(1);
+			expect(data.skipped).toHaveLength(1);
+			seen.push(...data.documents.map((d) => d.path));
+			cursor = data.next_cursor ?? undefined;
+		} while (cursor !== undefined);
+		expect(seen).toStrictEqual(["docs/1.md", "docs/2.md", "docs/3.md", "docs/4.md", "docs/5.md"]);
 	});
 
 	it("gives 50 rows by default and null next_cursor on a short list", async () => {
