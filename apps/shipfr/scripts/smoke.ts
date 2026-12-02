@@ -41,6 +41,10 @@ interface Envelope {
 	readonly command: string;
 	readonly data?: Record<string, unknown>;
 	readonly error?: { readonly code: string; readonly details?: Record<string, unknown> };
+	readonly meta?: {
+		readonly warnings?: readonly { readonly code: string }[];
+		readonly worktree?: string;
+	};
 }
 
 let passed = 0;
@@ -144,6 +148,107 @@ function shipfr(args: readonly string[], cwd: string, input?: string): Run {
 		code: result.status,
 		stdout: result.stdout,
 		stderr: result.stderr,
+	};
+}
+
+/** Runs `shipfr` without waiting for it, so several can run at once. */
+function shipfrAsync(args: readonly string[], cwd: string): Promise<Run> {
+	return new Promise((done) => {
+		const child = spawn(bin, args, { cwd, env: shipfrEnv });
+		let stdout = "";
+		let stderr = "";
+		child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+			stdout += chunk;
+		});
+		child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+			stderr += chunk;
+		});
+		child.on("close", (code) => done({ label: `shipfr ${args.join(" ")}`, code, stdout, stderr }));
+	});
+}
+
+function envelopeOf(run: Run): Envelope | undefined {
+	try {
+		return JSON.parse(run.stdout) as Envelope;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * `rounds` times, two actors claim ATL-41 at the same moment from two processes: exactly one gets it and the other
+ * gets `conflict.claim_held` naming the winner (exit 4). The winner releases it before the next round.
+ */
+async function claimRace(cwd: string, rounds: number, how: string): Promise<void> {
+	const actors = ["racer-a", "racer-b"] as const;
+	const wins = { "racer-a": 0, "racer-b": 0 };
+	for (let round = 1; round <= rounds; round += 1) {
+		const runs = await Promise.all(
+			actors.map((actor) =>
+				shipfrAsync(["issue", "claim", "ATL-41", "--actor", actor, "--json"], cwd),
+			),
+		);
+		const won = runs.findIndex(
+			(run) => run.code === 0 && envelopeOf(run)?.data?.change === "claimed",
+		);
+		const winner = actors[won];
+		const lost = runs[1 - won];
+		const lostError = lost === undefined ? undefined : envelopeOf(lost)?.error;
+		if (
+			winner === undefined ||
+			lost === undefined ||
+			lost.code !== 4 ||
+			lostError?.code !== "conflict.claim_held" ||
+			lostError.details?.actor !== winner
+		)
+			fail(
+				`claim race (${how}), round ${round}: not one winner and one claim_held`,
+				lost ?? runs[0],
+			);
+		wins[winner] += 1;
+		const release = shipfr(["issue", "release", "ATL-41", "--actor", winner], cwd);
+		if (release.code !== 0) fail(`claim race (${how}), round ${round}: release`, release);
+	}
+	check(
+		true,
+		`claim race (${how}): ${rounds} of ${rounds} rounds give one owner and one claim_held naming it (racer-a won ${wins["racer-a"]}, racer-b ${wins["racer-b"]})`,
+	);
+}
+
+/**
+ * Starts `shipfr args` and SIGKILLs it the moment its own temporary file (`.<file>.<pid>.<hex>.tmp`) appears in
+ * `folder`, polling between turns of the event loop. Reports whether the kill landed and whether that temporary
+ * file was still there afterwards (killed before the rename or link).
+ */
+async function killAtTemp(
+	args: readonly string[],
+	cwd: string,
+	folder: string,
+): Promise<{ killed: boolean; beforeRename: boolean }> {
+	const child = spawn(bin, args, { cwd, env: shipfrEnv, stdio: "ignore" });
+	let closed = false;
+	const exited = new Promise<void>((done) =>
+		child.on("close", () => {
+			closed = true;
+			done();
+		}),
+	);
+	const mark = `.${child.pid}.`;
+	const own = (name: string): boolean =>
+		name.startsWith(".") && name.includes(mark) && name.endsWith(".tmp");
+	const deadline = Date.now() + 5000;
+	while (!closed && Date.now() < deadline) {
+		if (readdirSync(folder).some(own)) {
+			child.kill("SIGKILL");
+			break;
+		}
+		await new Promise((next) => setImmediate(next));
+	}
+	if (!closed && Date.now() >= deadline) child.kill("SIGKILL");
+	await exited;
+	return {
+		killed: child.signalCode === "SIGKILL",
+		beforeRename: readdirSync(folder).some(own),
 	};
 }
 
@@ -577,6 +682,70 @@ try {
 		freeStatus,
 	);
 
+	// A stale owner (SHIP-12.6): a person takes the issue back and gives it to another actor; the first holder's
+	// status change is then refused as superseded, with what it sent, and nothing is written.
+	const firstOwner = json(
+		["issue", "claim", "ATL-41", "--actor", "smoke-one"],
+		atlas,
+		"issue.claim",
+		true,
+	);
+	const firstGeneration = (firstOwner.data?.claim as { generation?: number } | null)?.generation;
+	const revoked = json(
+		["issue", "revoke", "ATL-41", "--actor", "smoke-admin"],
+		atlas,
+		"issue.revoke",
+		true,
+	);
+	const secondOwner = json(
+		["issue", "claim", "ATL-41", "--actor", "smoke-two"],
+		atlas,
+		"issue.claim",
+		true,
+	);
+	const secondGeneration = (secondOwner.data?.claim as { generation?: number } | null)?.generation;
+	check(
+		typeof firstGeneration === "number" &&
+			revoked.data?.change === "revoked" &&
+			secondGeneration === firstGeneration + 1,
+		"a person revokes smoke-one's claim and smoke-two claims it, one generation later",
+	);
+	const beforeStale = fileState(file41);
+	const staleOwner = shipfr(
+		["issue", "edit", "ATL-41", "--status", "done", "--actor", "smoke-one", "--json"],
+		atlas,
+	);
+	const staleError = (JSON.parse(staleOwner.stdout) as Envelope).error;
+	const staleDetails = staleError?.details as
+		| {
+				reason?: unknown;
+				generation?: unknown;
+				your_generation?: unknown;
+				submitted?: { status?: unknown };
+		  }
+		| undefined;
+	check(
+		staleOwner.code === 4 &&
+			staleError?.code === "conflict.claim_lost" &&
+			staleDetails?.reason === "superseded" &&
+			staleDetails.generation === secondGeneration &&
+			staleDetails.your_generation === firstGeneration &&
+			staleDetails.submitted?.status === "done" &&
+			JSON.stringify(fileState(file41)) === JSON.stringify(beforeStale),
+		"the stale owner's status change: conflict.claim_lost superseded, its values given back, the file untouched, exit 4",
+		staleOwner,
+	);
+	const newOwnerEdit = shipfr(
+		["issue", "edit", "ATL-41", "--status", "done", "--actor", "smoke-two"],
+		atlas,
+	);
+	check(newOwnerEdit.code === 0, "the new owner changes the status", newOwnerEdit);
+	json(["issue", "release", "ATL-41", "--actor", "smoke-two"], atlas, "issue.release", true);
+
+	// A claim race (SHIP-12.5): two processes claim at the same moment, in-process; one wins and the other is told
+	// who holds it.
+	await claimRace(atlas, 10, "in-process");
+
 	// A malformed file: shown with its diagnostic, never written.
 	const file1 = join(broken, ".shipfr", "issues", "BRK-1-broken.md");
 	mkdirSync(dirname(file1), { recursive: true });
@@ -690,20 +859,93 @@ try {
 			JSON.stringify(fromLinked).includes(`"worktree":"${linked}"`),
 		"issue list in the second worktree reads the registered checkout's queue and names the worktree",
 	);
+	// One queue: what one worktree writes, the other reads at once, claims included.
+	const wtsFile = join(repo, ".shipfr", "issues", "WTS-1-shared-queue.md");
+	const shownIn = (cwd: string): Envelope =>
+		json(["issue", "show", "WTS-1"], cwd, "issue.show", true);
+	const issueOf = (envelope: Envelope): Record<string, unknown> | undefined =>
+		envelope.data?.issue as Record<string, unknown> | undefined;
+	json(["issue", "edit", "WTS-1", "--status", "in_progress"], linked, "issue.edit", true);
+	check(
+		issueOf(shownIn(repo))?.status === "in_progress",
+		"an edit from the second worktree is read at once in the registered checkout",
+	);
+	json(["issue", "edit", "WTS-1", "--priority", "high"], repo, "issue.edit", true);
+	const seenInLinked = shownIn(linked);
+	check(
+		issueOf(seenInLinked)?.priority === "high" && seenInLinked.meta?.worktree === linked,
+		"an edit in the registered checkout is read at once from the second worktree",
+	);
+	json(["issue", "claim", "WTS-1", "--actor", "wt-agent"], linked, "issue.claim", true);
+	check(
+		(shownIn(repo).data?.claim as { actor?: unknown } | null)?.actor === "wt-agent",
+		"a claim from the second worktree shows as the owner in the registered checkout",
+	);
+	json(["issue", "release", "WTS-1", "--actor", "wt-agent"], linked, "issue.release", true);
+
+	// A switch on the registered checkout pauses writes from every worktree; both still read the one queue.
 	check(
 		git(repo, "switch", "-q", "-c", "feature-x").code === 0,
 		"git switch on the registered checkout",
 	);
-	const paused = shipfr(["issue", "edit", "WTS-1", "--status", "done", "--json"], linked);
+	const pausedReads = [repo, linked].map((cwd) => json(["issue", "list"], cwd, "issue.list", true));
+	const idsOf = (envelope: Envelope): string =>
+		JSON.stringify(
+			((envelope.data?.issues as { id?: string }[] | undefined) ?? []).map((row) => row.id),
+		);
 	check(
-		paused.code === 4 &&
-			(JSON.parse(paused.stdout) as Envelope).error?.code === "conflict.branch_switched",
-		"an edit while it is on another branch: conflict.branch_switched, exit 4",
-		paused,
+		pausedReads.every(
+			(envelope) =>
+				envelope.meta?.warnings?.some((w) => w.code === "project.branch_switched") === true,
+		) &&
+			idsOf(pausedReads[0] as Envelope) === idsOf(pausedReads[1] as Envelope) &&
+			pausedReads[1]?.meta?.worktree === linked,
+		"while it is on another branch, both worktrees read the same queue with project.branch_switched",
 	);
+	const beforePause = fileState(wtsFile);
+	for (const [cwd, where] of [
+		[linked, "the second worktree"],
+		[repo, "the registered checkout"],
+	] as const) {
+		const paused = shipfr(["issue", "edit", "WTS-1", "--status", "done", "--json"], cwd);
+		check(
+			paused.code === 4 &&
+				envelopeOf(paused)?.error?.code === "conflict.branch_switched" &&
+				JSON.stringify(fileState(wtsFile)) === JSON.stringify(beforePause),
+			`an edit from ${where} while it is on another branch: conflict.branch_switched, exit 4, the file untouched`,
+			paused,
+		);
+	}
 	check(git(repo, "switch", "-q", "main").code === 0, "git switch back");
 	const resumed = shipfr(["issue", "edit", "WTS-1", "--status", "done"], linked);
 	check(resumed.code === 0, "the edit works again from the second worktree", resumed);
+	const createdInLinked = json(
+		["issue", "create", "--title", "From the second worktree"],
+		linked,
+		"issue.create",
+		true,
+	);
+	const createdId = issueOf(createdInLinked)?.id;
+	check(
+		typeof createdId === "string" &&
+			idsOf(json(["issue", "list"], repo, "issue.list", true)).includes(`"${createdId}"`),
+		"an issue created from the second worktree after the switch back is in the registered checkout's list",
+	);
+	// A switch in the second worktree changes nothing: same queue, writes go on.
+	check(
+		git(linked, "switch", "-q", "-c", "feat-c").code === 0,
+		"git switch in the second worktree",
+	);
+	const afterOwnSwitch = json(["issue", "list"], linked, "issue.list", true);
+	const ownSwitchEdit = shipfr(["issue", "edit", "WTS-1", "--status", "review"], linked);
+	check(
+		(afterOwnSwitch.data?.project as { path?: string } | undefined)?.path === repo &&
+			(afterOwnSwitch.meta?.warnings ?? []).length === 0 &&
+			ownSwitchEdit.code === 0 &&
+			readFileSync(wtsFile, "utf8").includes("\nstatus: review\n"),
+		"after a switch in the second worktree it still reads and writes the registered checkout's queue",
+		ownSwitchEdit,
+	);
 
 	// A reader that stops at once (`| :`): no stack trace, and the command's own exit code.
 	const piped = spawnSync(
@@ -816,6 +1058,52 @@ try {
 		"issue create with the same --idempotency-key twice makes one issue and the same result; runtime.sqlite is 0600",
 	);
 
+	// SHIP-12.3: a keyed write killed mid-way (SIGKILL the moment its temporary file appears, so between the write
+	// and the rename or just after) and run again gives one consistent file and one receipt: a third run replays it.
+	// The exact kill points are in apps/shipfr/test/crash.test.ts, through a test-only entry this tarball lacks.
+	const workIssues = join(work, ".shipfr", "issues");
+	const statuses = ["todo", "in_progress", "review", "done"];
+	let status = String(issueOf(json(["issue", "show", "ATL-9"], work, "issue.show", true))?.status);
+	let killedWrites = 0;
+	let beforeRename = 0;
+	const attempts = 7;
+	for (let attempt = 1; attempt <= attempts; attempt += 1) {
+		const creating = attempt > 5;
+		const key = `smoke-kill-${attempt}`;
+		status = statuses[(statuses.indexOf(status) + 1) % statuses.length] ?? "todo";
+		const args = creating
+			? ["issue", "create", "--title", `Killed create ${attempt}`, "--idempotency-key", key]
+			: ["issue", "edit", "ATL-9", "--status", status, "--idempotency-key", key];
+		const command = creating ? "issue.create" : "issue.edit";
+		const kill = await killAtTemp(args, work, workIssues);
+		if (kill.killed) killedWrites += 1;
+		if (kill.beforeRename) beforeRename += 1;
+		const retried = json(args, work, command, true);
+		const replayed = json(args, work, command, true);
+		const shown = issueOf(
+			json(
+				["issue", "show", creating ? String(issueOf(retried)?.id) : "ATL-9"],
+				work,
+				"issue.show",
+				true,
+			),
+		);
+		const leftovers = readdirSync(workIssues).filter((name) => name.endsWith(".tmp"));
+		const created = readdirSync(workIssues).filter((name) =>
+			name.endsWith(`-killed-create-${attempt}.md`),
+		);
+		check(
+			(creating ? created.length === 1 : shown?.status === status) &&
+				leftovers.length === 0 &&
+				replayed.meta?.warnings?.some((w) => w.code === "idempotency.replayed") === true &&
+				JSON.stringify(replayed.data) === JSON.stringify(retried.data),
+			`${command} ${key}, ${kill.killed ? "killed" : "not killed (it finished first)"}${kill.beforeRename ? " before the rename" : ""}: the retry gives one consistent file, no temporary file, and a third run replays it (one receipt)`,
+		);
+	}
+	process.stdout.write(
+		`      ${killedWrites} of ${attempts} writes killed, ${beforeRename} of them before the rename or link\n`,
+	);
+
 	// The local service: started from the installed binary, a read and an edit through it, then stopped.
 	const serviceFolder = join(data, "service");
 	const notYet = json(["service", "status"], work, "service.status", true);
@@ -867,6 +1155,8 @@ try {
 		(counted.data?.requests as number) - requestsBefore === 3,
 		"the service answered the list and the edit (and the status call before them)",
 	);
+	// The same claim race, through the service.
+	await claimRace(work, 5, "through the service");
 	// The event stream: an edit through the service arrives as one event, and the stop ends the stream.
 	const evRecord = JSON.parse(readFileSync(join(serviceFolder, "service.json"), "utf8")) as {
 		address: string;
