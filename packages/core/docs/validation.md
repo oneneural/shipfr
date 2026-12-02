@@ -24,8 +24,9 @@ The shared checks (`schema_version`, required keys, value rules, unknown keys) a
 | `description` | no | A string |
 | `created_at` | no | A timestamp |
 | `extensions` | no | A mapping of namespaces: lowercase letters, digits, hyphens and dots, starting with a letter; `shipfr` reserved. Values inside a namespace are never checked |
+| `documentation` | no | A list of mounts (ADR 0010). Every problem is a warning (`documentation.invalid_mount`) and the mount is skipped; never an error ([documents](documents.md#mounts)) |
 
-Reserved: `workflow`, `path_base`, `repositories`, `documentation`, `aliases`.
+Reserved: `workflow`, `path_base`, `repositories`, `aliases`.
 
 ## Issue keys
 

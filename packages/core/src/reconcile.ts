@@ -304,6 +304,16 @@ export function createReconciler(
 				const state = seen.get(change.project.uid);
 				// A claim change writes no file (its revision is null), so it says nothing about what the file holds.
 				const wroteFile = change.issue !== null && !CLAIM_KINDS.has(change.kind);
+				// The service's own descriptor write (a mount or unmount): seen, so the watcher doesn't report it again.
+				if (
+					state !== undefined &&
+					change.kind === "project.edited" &&
+					change.issue === null &&
+					change.revision !== null &&
+					state.present
+				) {
+					state.descriptor = change.revision;
+				}
 				if (state !== undefined && state.files !== null && change.issue !== null && wroteFile) {
 					state.files.set(change.issue.file, {
 						revision: change.revision,

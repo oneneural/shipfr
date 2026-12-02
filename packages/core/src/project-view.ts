@@ -1,5 +1,6 @@
 import type { Diagnostic, ProjectDetail, ProjectState, ProjectSummary } from "@shipfr/contracts";
 import { sortDiagnostics } from "./frontmatter-rules.ts";
+import { readMounts } from "./mounts.ts";
 import type { ContentReader, RegistryEntry } from "./ports.ts";
 import { validateDescriptor } from "./validate-descriptor.ts";
 
@@ -39,6 +40,7 @@ async function readProject(
 		description: null,
 		created_at: null,
 		overview: null,
+		documentation: [],
 	};
 	const descriptor = (revision: string | null) => ({ file: DESCRIPTOR_FILE, revision });
 
@@ -112,6 +114,7 @@ async function readProject(
 		description: text(data.description),
 		created_at: text(data.created_at),
 		overview: source.body,
+		documentation: readMounts(data.documentation, source.keyLines.get("documentation")).mounts,
 		state,
 		diagnostics: validation.diagnostics,
 		descriptor: descriptor(source.revision),

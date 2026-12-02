@@ -1,6 +1,12 @@
 import { posix } from "node:path";
 import type { Change, Outcome } from "@shipfr/contracts";
-import { editSource, formatNewFile, parseSource, revisionOf } from "@shipfr/markdown";
+import {
+	editListItems,
+	editSource,
+	formatNewFile,
+	parseSource,
+	revisionOf,
+} from "@shipfr/markdown";
 import type {
 	ClaimDecision,
 	ClaimEpoch,
@@ -10,6 +16,11 @@ import type {
 	ClaimState,
 	ContentStore,
 	DescriptorField,
+	DescriptorListEdit,
+	DescriptorWrite,
+	DocumentFile,
+	DocumentLocation,
+	DocumentRead,
 	EpochReason,
 	EpochRotation,
 	EventSink,
@@ -23,6 +34,10 @@ import type {
 	IssueWrite,
 	KeyRequest,
 	KeyState,
+	MountEntry,
+	MountFilter,
+	MountListing,
+	MountRead,
 	NewIssueFile,
 	Ports,
 	ProjectLocks,
@@ -83,6 +98,126 @@ export class MemoryContent implements ContentStore {
 	failAfterBegin: Error | undefined;
 	/** Modification times by `root` and file name, for files whose time isn't `MEMORY_MTIME`. */
 	readonly mtimes = new Map<string, string>();
+	/** Documents by absolute path. */
+	readonly documents = new Map<string, Uint8Array>();
+	/** Mount paths (absolute) that lead out of their project root, as a symbolic link would. */
+	readonly outsideRoot = new Set<string>();
+	/** Document paths (absolute) that lead out of their mount, as a symbolic link would. */
+	readonly outsideMount = new Set<string>();
+	/** Every call to a document reader method, in order: the method and its path. */
+	readonly documentCalls: string[] = [];
+	/** Every descriptor list edit that was written, with whether the project lock was held. */
+	readonly descriptorWrites: { root: string; edit: DescriptorListEdit; locked: boolean }[] = [];
+	/** Every `settleDescriptorWrite`, in order. */
+	readonly settledDescriptors: { root: string; temps: readonly string[] }[] = [];
+
+	/** Adds a document file at `path`, relative to `root`. */
+	document(root: string, path: string, text: string | Uint8Array): this {
+		const absolute = posix.join(root, path);
+		this.folder(posix.dirname(absolute));
+		this.documents.set(absolute, typeof text === "string" ? encoder.encode(text) : text);
+		return this;
+	}
+
+	async inspectMount(root: string, path: string): Promise<MountRead> {
+		this.documentCalls.push(`inspectMount ${path}`);
+		const absolute = path === "." ? root : posix.join(root, path);
+		if (this.outsideRoot.has(absolute)) return { kind: "outside_root" };
+		if (this.documents.has(absolute)) return { kind: "file" };
+		return this.folders.has(absolute) ? { kind: "folder" } : { kind: "missing" };
+	}
+
+	async listMount(root: string, mount: string, filter: MountFilter): Promise<MountListing> {
+		this.documentCalls.push(`listMount ${mount}`);
+		const held = await this.inspectMount(root, mount);
+		this.documentCalls.pop();
+		if (held.kind === "missing" || held.kind === "outside_root") return { kind: held.kind };
+		const base = mount === "." ? root : posix.join(root, mount);
+		const entries: MountEntry[] = [];
+		for (const [absolute, bytes] of [...this.documents].sort(([a], [b]) => (a < b ? -1 : 1))) {
+			if (held.kind === "file" ? absolute !== base : !absolute.startsWith(`${base}/`)) continue;
+			const path = posix.relative(root, absolute);
+			const name = posix.basename(absolute);
+			if (!filter.wanted(name)) continue;
+			if (held.kind === "folder") {
+				const segments = posix.relative(base, absolute).split("/");
+				if (segments.some((_, i) => filter.excluded(segments.slice(0, i + 1).join("/")))) continue;
+			}
+			entries.push(
+				this.outsideMount.has(absolute)
+					? { kind: "outside_mount", path }
+					: { kind: "file", file: this.fileOf(root, absolute, bytes) },
+			);
+		}
+		return { kind: "listed", entries };
+	}
+
+	async locateDocument(root: string, _mount: string, path: string): Promise<DocumentLocation> {
+		this.documentCalls.push(`locateDocument ${path}`);
+		const absolute = posix.join(root, path);
+		if (this.outsideMount.has(absolute)) return { kind: "refused", reason: "outside_mount" };
+		const bytes = this.documents.get(absolute);
+		if (bytes !== undefined) return { kind: "found", file: this.fileOf(root, absolute, bytes) };
+		const near = [...this.documents.keys()].find((d) => d.toLowerCase() === absolute.toLowerCase());
+		return near === undefined
+			? { kind: "refused", reason: "missing" }
+			: { kind: "refused", reason: "missing", near: posix.relative(root, near) };
+	}
+
+	async readDocument(
+		_root: string,
+		_mount: string,
+		file: DocumentFile,
+		limit: number,
+	): Promise<DocumentRead> {
+		this.documentCalls.push(`readDocument ${file.path}`);
+		const bytes = this.documents.get(file.location);
+		if (bytes === undefined) return { kind: "refused", reason: "missing" };
+		if (bytes.length > limit) return { kind: "refused", reason: "too_large" };
+		return { kind: "read", bytes, size: bytes.length, modifiedAt: MEMORY_MTIME };
+	}
+
+	private fileOf(root: string, absolute: string, bytes: Uint8Array): DocumentFile {
+		return {
+			path: posix.relative(root, absolute),
+			location: absolute,
+			size: bytes.length,
+			modifiedAt: MEMORY_MTIME,
+		};
+	}
+
+	async editDescriptorList(
+		root: string,
+		edit: DescriptorListEdit,
+		journal?: WriteJournal,
+	): Promise<DescriptorWrite> {
+		const real = this.real(root);
+		const bytes = this.descriptors.get(real);
+		if (bytes === undefined) return { kind: "missing" };
+		const result = editListItems(bytes, edit);
+		if (!result.ok) {
+			const { error } = result;
+			if (error.code === "conflict.stale_revision") {
+				return { kind: "stale", currentRevision: error.currentRevision };
+			}
+			if (error.code === "invalid_input") throw new Error(error.message);
+			return { kind: "refused", diagnostics: error.diagnostics };
+		}
+		await this.begin(journal, {
+			file: "project.md",
+			newRevision: result.revision,
+			temps: [".project.md.1.0000000a.tmp"],
+			edited: [edit.key],
+			body: null,
+		});
+		this.descriptorWrites.push({ root, edit, locked: (this.locks?.held.size ?? 0) > 0 });
+		this.descriptors.set(real, result.bytes);
+		return { kind: "written", revision: result.revision };
+	}
+
+	async settleDescriptorWrite(root: string, temps: readonly string[]): Promise<void> {
+		this.settledDescriptors.push({ root, temps });
+	}
 
 	/** Sets an issue file's modification time. */
 	modified(root: string, name: string, at: string): this {

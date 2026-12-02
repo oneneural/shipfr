@@ -11,10 +11,11 @@ import type {
 	InterruptedWrite,
 	KeyedOperation,
 	RuntimeStore,
+	WriteEntry,
 	WriteJournal,
 	WritePlan,
 } from "./ports.ts";
-import { entryOf, viewProject } from "./project-view.ts";
+import { DESCRIPTOR_FILE, entryOf, viewProject } from "./project-view.ts";
 
 interface JournalPorts {
 	readonly content: ContentStore;
@@ -75,8 +76,8 @@ export async function journaledWrite<T>(
 					: undefined;
 			if (block === undefined) return taken;
 			return interrupted(
-				block.issueId ?? block.file,
-				`${ISSUES_FOLDER}/${block.file}`,
+				isDescriptorWrite(block) ? (project.key ?? project.path) : (block.issueId ?? block.file),
+				journaledFile(block),
 				block.currentRevision,
 				block,
 			);
@@ -189,24 +190,32 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 			continue;
 		}
 		settled += 1;
-		const read = await content.readIssueFile(project.path, entry.file);
+		const descriptor = isDescriptorWrite(entry);
+		const read = descriptor
+			? await content.readDescriptor(project.path)
+			: await content.readIssueFile(project.path, entry.file);
+		// Only temporary files remain to settle for a descriptor write: it replaces the file by one rename.
+		const settle = (direction: "back" | "forward"): Promise<void> =>
+			descriptor
+				? content.settleDescriptorWrite(project.path, entry.temps)
+				: content.settleWrite(project.path, entry, direction);
 		const now =
 			read.kind === "read" ? read.source.revision : read.kind === "missing" ? null : undefined;
 		const before =
 			now !== undefined &&
 			(entry.expectedRevision === null ? now === null : now === entry.expectedRevision);
 		if (now === entry.newRevision) {
-			await content.settleWrite(project.path, entry, "forward");
+			await settle("forward");
 			const receipt =
 				entry.key === null
 					? null
 					: await receiptOf(ports, project, entry, read.kind === "read" ? read.modifiedAt : null);
 			await runtime.endWrite(entry.id, { key: entry.key, receipt }, clock.now());
 		} else if (before) {
-			await content.settleWrite(project.path, entry, "back");
+			await settle("back");
 			await runtime.endWrite(entry.id, { key: entry.key, receipt: null }, clock.now());
 		} else {
-			await content.settleWrite(project.path, entry, "back");
+			await settle("back");
 			const at = clock.now();
 			await runtime.blockWrite(entry.id, now ?? null, at);
 			blocked.push({
@@ -227,6 +236,12 @@ async function receiptOf(
 	entry: InterruptedWrite,
 	modifiedAt: string | null,
 ): Promise<Outcome<unknown>> {
+	if (isDescriptorWrite(entry)) {
+		// Planned in full before the write: the descriptor's new revision is all a mount result learns from the file.
+		return entry.planned === null
+			? failure("internal", "A descriptor write left no plan.")
+			: success(entry.planned);
+	}
 	if (entry.operation === "issue.edit" && entry.planned !== null) {
 		const planned = entry.planned as IssueEdit;
 		return success({ ...planned, issue: { ...planned.issue, updated_at: modifiedAt } });
@@ -253,7 +268,14 @@ export function interrupted<T>(
 	current: string | null,
 	entry: InterruptedWrite,
 ): Outcome<T> {
-	const what = entry.operation === "issue.create" ? "creating" : "editing";
+	const what =
+		entry.operation === "issue.create"
+			? "creating"
+			: entry.operation === "doc.mount"
+				? "mounting documents in"
+				: entry.operation === "doc.unmount"
+					? "unmounting documents from"
+					: "editing";
 	const revisions =
 		entry.expectedRevision === null
 			? `it now holds other bytes than ShipFR was writing (${short(entry.newRevision)})`
@@ -262,8 +284,11 @@ export function interrupted<T>(
 		"conflict.write_interrupted",
 		`ShipFR stopped while ${what} ${shown} (${file}) at ${entry.startedAt}, and the file was changed before ShipFR could finish: ${revisions}. ShipFR left it as it is; nothing was written.`,
 		{
-			hint:
-				current === null
+			hint: isDescriptorWrite(entry)
+				? current === null
+					? `Fix ${file} in an editor so \`shipfr project show\` reads it, then mount or unmount again with \`--expected-revision\` set to the revision it shows.`
+					: `Check it with \`shipfr project show\`, then run \`shipfr doc mount\` or \`shipfr doc unmount\` again with \`--expected-revision ${short(current)}\` to go on from the file as it is.`
+				: current === null
 					? `Fix ${file} in an editor so \`shipfr issue show ${shown}\` reads it, then edit it with \`--expected-revision\` set to the revision it shows.`
 					: `Check it with \`shipfr issue show ${shown}\`, then run \`shipfr issue edit ${shown} --expected-revision ${short(current)}\` (with the change you want, or none) to go on from the file as it is.`,
 			details: {
@@ -278,6 +303,16 @@ export function interrupted<T>(
 			},
 		},
 	);
+}
+
+/** True for an entry of a write to `.shipfr/project.md` (`doc.mount`, `doc.unmount`) rather than to an issue file. */
+export function isDescriptorWrite(entry: Pick<WriteEntry, "operation">): boolean {
+	return entry.operation === "doc.mount" || entry.operation === "doc.unmount";
+}
+
+/** The file an entry writes, relative to the project root. */
+function journaledFile(entry: Pick<WriteEntry, "operation" | "file">): string {
+	return isDescriptorWrite(entry) ? DESCRIPTOR_FILE : `${ISSUES_FOLDER}/${entry.file}`;
 }
 
 /** A revision as `issue show` prints it: `sha256:` and the first 12 hex digits. */

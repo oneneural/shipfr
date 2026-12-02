@@ -18,7 +18,7 @@ import { publish } from "./events.ts";
 import { parseIdempotencyKey } from "./idempotency.ts";
 import { fileNameId, summarizeIssue } from "./issue-view.ts";
 import { findIssue, loadIssues, parseIssueRef, refOf } from "./issues.ts";
-import { interrupted, journaledWrite } from "./journal.ts";
+import { interrupted, isDescriptorWrite, journaledWrite } from "./journal.ts";
 import { failure, success } from "./outcome.ts";
 import type {
 	Clock,
@@ -143,7 +143,8 @@ export async function editIssue(
 
 				const blocks = session.blocked.filter(
 					(entry) =>
-						entry.file === name || (entry.issueUid !== null && entry.issueUid === detail.uid),
+						!isDescriptorWrite(entry) &&
+						(entry.file === name || (entry.issueUid !== null && entry.issueUid === detail.uid)),
 				);
 				if (blocks.length > 0) {
 					const acknowledged =
@@ -403,7 +404,7 @@ function stale(shown: string, file: string, expected: string, current: string): 
 	);
 }
 
-function parseExpectedRevision(value: string | undefined): Outcome<string | null> {
+export function parseExpectedRevision(value: string | undefined): Outcome<string | null> {
 	if (value === undefined) return success(null);
 	const text = value.trim();
 	if (!REVISION.test(text)) {
@@ -416,7 +417,7 @@ function parseExpectedRevision(value: string | undefined): Outcome<string | null
 	return success(text.toLowerCase());
 }
 
-function short(revision: string): string {
+export function short(revision: string): string {
 	return revision.length === FULL_REVISION_LENGTH
 		? revision.slice(0, "sha256:".length + 12)
 		: revision;
