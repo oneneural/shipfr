@@ -336,7 +336,6 @@ importers:
       '@shipfr/contracts':
         specifier: workspace:*
         version: link:../contracts
-    devDependencies:
       '@shipfr/markdown':
         specifier: workspace:*
         version: link:../markdown

@@ -19,9 +19,7 @@
 		"test": "vitest run --project core --root ../.."
 	},
 	"dependencies": {
-		"@shipfr/contracts": "workspace:*"
-	},
-	"devDependencies": {
+		"@shipfr/contracts": "workspace:*",
 		"@shipfr/markdown": "workspace:*"
 	}
 }
