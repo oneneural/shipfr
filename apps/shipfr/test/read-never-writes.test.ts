@@ -39,6 +39,10 @@ const READS: readonly (readonly string[])[] = [
 	["doc", "show", "docs/big.md"],
 	["doc", "show", "docs/leak.md"],
 	["doc", "show", "docs/nope.md"],
+	// SHIP-13.3: the index is only inspected, missing, built or not ShipFR's.
+	["index", "status"],
+	["index", "status", "--project", "ATL"],
+	["index", "status", "--project", "NOPE"],
 ];
 
 /** Mounts documentation in Atlas through its descriptor, as `doc mount` would, with files the reads must leave alone. */
@@ -142,6 +146,56 @@ describe("read commands never write", () => {
 		}
 		expect(snapshot(m.home)).toStrictEqual(before);
 		expect(snapshot(m.data)).toStrictEqual({});
+	});
+
+	it("index status leaves a fully built index.sqlite as it was, in-process and through the service (SHIP-13.3)", async () => {
+		const m = machine();
+		const atlas = m.project("atlas");
+		withDocs(atlas, m.home);
+		await m.run(["project", "add"], atlas);
+		await m.run(["search", "guide", "--all"], atlas);
+		expect(readFileSync(join(m.data, "index.sqlite")).length).toBeGreaterThan(0);
+		writeFileSync(join(atlas, "docs", "guide.md"), "# Guide, changed\n");
+		const before = snapshot(m.home);
+		for (const args of [
+			["index", "status"],
+			["index", "status", "--project", "ATL"],
+		]) {
+			await m.run(args, atlas);
+			await m.run([...args, "--json"], atlas);
+		}
+		expect(snapshot(m.home)).toStrictEqual(before);
+
+		await startService(m);
+		const index = join(m.data, "index.sqlite");
+		const indexBefore = snapshot(index);
+		const project = snapshot(atlas);
+		for (const args of [
+			["index", "status"],
+			["index", "status", "--json"],
+		]) {
+			expect(shipfr(args, atlas, m).code).toBe(0);
+		}
+		expect(snapshot(index)).toStrictEqual(indexBefore);
+		expect(snapshot(atlas)).toStrictEqual(project);
+	});
+
+	it("search writes only index.sqlite: no project byte, no registry, no runtime store (SHIP-13.3)", async () => {
+		const m = machine();
+		const atlas = m.project("atlas");
+		withDocs(atlas, m.home);
+		await m.run(["project", "add"], atlas);
+		const before = snapshot(m.home);
+		for (const args of [
+			["search", "guide"],
+			["search", "ATL-42", "--all"],
+			["search", "nothing", "--json"],
+		]) {
+			expect((await m.run(args, atlas)).code).toBe(0);
+		}
+		const after = snapshot(m.home);
+		const changed = Object.keys(after).filter((path) => after[path] !== before[path]);
+		expect(changed.sort()).toStrictEqual(["./shipfr-data", "./shipfr-data/index.sqlite"]);
 	});
 
 	it("leave everything as it was when they go through a running service, or meet a stale one", async () => {
