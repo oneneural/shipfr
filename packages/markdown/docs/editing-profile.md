@@ -7,9 +7,10 @@ What `@shipfr/markdown` preserves, edits and refuses when it sets or clears top-
 | Library | Version | Why |
 | --- | --- | --- |
 | [`yaml`](https://eemeli.org/yaml/) | 2.9.1, pinned exactly | Its document model gives each node's exact source range, keeps comments, anchors and scalar styles, and reports duplicate keys with positions. Pinned because edits rely on its ranges; a version change is reviewed against the golden tests. |
+| [`mdast-util-from-markdown`](https://github.com/syntax-tree/mdast-util-from-markdown), [`mdast-util-to-string`](https://github.com/syntax-tree/mdast-util-to-string) | 2.1.0, 4.0.0, pinned exactly | CommonMark parsing for a document's title only: the first top-level `#` heading as plain text (SHIP-13.2). The remark parser of doc-3, without its plugin pipeline. |
 | Node `node:crypto` | Node 26.13.1 | SHA-256 for revisions. |
 
-No Markdown body parser yet. Field edits never touch the body, and a body edit replaces it whole, so the body is opaque text. The unified/remark parser (doc-3) arrives with the first task that needs body positions, such as links or headings.
+Edits never parse the body: field edits don't touch it, and a body edit replaces it whole, so the body is opaque text. Only `parseDocument` parses Markdown, to find a document's title.
 
 ## How an edit works
 
@@ -92,6 +93,23 @@ These files are well-formed but are not edited, because the change can't be made
 | `refused.unsafe_edit` | The edited file would not read back with only the asked values changed (a safety net; no fixture reaches it) |
 
 Until v0.1.0-pre.1 these codes named the status (`refused.status_alias` and the rest); they cover every key now.
+
+## Lists of mappings
+
+`editListItems(bytes, { key, append?, removeAt?, expectedRevision })` adds or removes one whole item of a top-level block list of block mappings, such as the descriptor's `documentation` (SHIP-13.2, [ADR 0010](../../../docs/adr/0010-documents-are-mounted-in-place-and-linked-by-path.md#editing-the-two-keys)). An item's values are strings or lists of strings. The goldens are in `test/fixtures/documentation/`.
+
+| The file has | ShipFR writes |
+| --- | --- |
+| No key | The list, inserted before the closing `---`: `documentation:`, then `  - key: docs` and one line per other entry at four spaces, a list value as `    exclude:` with `      - item` lines |
+| `null`, `~` or no value | The items after the key's line; the null text and the spaces after the colon go, a comment on the line stays (`documentation: null # none yet` becomes `documentation: # none yet`) |
+| A block list of block mappings, indented or not | Append: the item's lines after the last item, with the first item's dash and indent and the file's newline. Remove: the item's lines, from its dash to the next item's dash (or the end of the list). Every other byte stays |
+| One item, removed | `null` in place of the list, as a clear does |
+
+Refused, with the codes above: a flow list or a flow item (`refused.value_shape`), an item that is not a mapping or holds a nested mapping or a list of non-strings (`refused.value_shape`), a comment anywhere inside the list (`refused.value_comment`), an anchor, alias or tag on the list, an item or an entry, and a multi-line scalar. Each new value is plain when it reads back the same and is not a YAML 1.1 boolean, otherwise double-quoted. The result is read back as for any edit (`refused.unsafe_edit`).
+
+## Reading a document
+
+`parseDocument(bytes, fileName)` reads any Markdown file for `doc list` and `doc show`. NUL or invalid UTF-8 is `not_markdown`. Frontmatter is optional; when it doesn't parse, the warning `document.malformed_frontmatter` is given and the whole text (without a BOM) is the body. The title is the frontmatter's `title` (a non-empty single line), else the first top-level `#` heading (ATX or Setext) as plain text with whitespace collapsed, else the file name without `.md` or `.markdown`. The revision is that of the exact bytes.
 
 ## Not covered yet
 

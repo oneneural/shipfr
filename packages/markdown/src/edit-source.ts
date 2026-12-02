@@ -85,7 +85,7 @@ const encoder = new TextEncoder();
 // Control characters and the Unicode line and paragraph separators.
 const UNSAFE_VALUE = /[\p{Cc}\u2028\u2029]/u;
 // A key ShipFR may insert as `key: value` without quoting the key.
-const SIMPLE_KEY = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+export const SIMPLE_KEY = /^[A-Za-z_][A-Za-z0-9_-]*$/;
 
 /**
  * Sets or clears top-level frontmatter keys and replaces the body by splicing only their bytes (or inserting one
@@ -211,7 +211,7 @@ function checkValue(value: FieldData | null): string | null {
 	return null;
 }
 
-function isSafeString(value: string): boolean {
+export function isSafeString(value: string): boolean {
 	return value !== "" && value === value.trim() && !UNSAFE_VALUE.test(value);
 }
 
@@ -289,7 +289,11 @@ function renderNew(value: FieldData, quote: boolean): string {
  * Copies the original bytes between the splices untouched; only the inserted text is encoded. The splices are
  * ranges of distinct keys and the body, so they never overlap.
  */
-function spliceBytes(bytes: Uint8Array, text: string, splices: readonly Splice[]): Uint8Array {
+export function spliceBytes(
+	bytes: Uint8Array,
+	text: string,
+	splices: readonly Splice[],
+): Uint8Array {
 	const ordered = [...splices].sort((a, b) => a.start - b.start || a.end - b.end);
 	const parts: Uint8Array[] = [];
 	let from = 0;
@@ -342,7 +346,7 @@ function without(
 	return Object.fromEntries(Object.entries(data).filter(([key]) => !keys.has(key)));
 }
 
-function diagnosticsError(diagnostics: readonly SourceDiagnostic[]): EditSourceError {
+export function diagnosticsError(diagnostics: readonly SourceDiagnostic[]): EditSourceError {
 	return diagnostics.some(isMalformed)
 		? { code: "malformed", diagnostics }
 		: { code: "refused", diagnostics };
