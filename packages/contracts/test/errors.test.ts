@@ -29,6 +29,7 @@ describe("idempotency codes", () => {
 	it("are a conflict, a write to check before retrying, and a store that can't be used", () => {
 		expect(ERROR_CATEGORY["conflict.idempotency_reused"]).toBe("conflict");
 		expect(ERROR_CATEGORY["conflict.idempotency_pending"]).toBe("recovery_required");
+		expect(ERROR_CATEGORY["conflict.write_interrupted"]).toBe("recovery_required");
 		expect(ERROR_CATEGORY["store.runtime_invalid"]).toBe("store_unavailable");
 	});
 });

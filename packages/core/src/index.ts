@@ -8,6 +8,7 @@ export type {
 	FieldEdit,
 	FieldsEdit,
 	IdGenerator,
+	InterruptedWrite,
 	IssueCreateWrite,
 	IssueFolderRead,
 	IssueWrite,
@@ -27,6 +28,10 @@ export type {
 	RegistryWriter,
 	RuntimeStore,
 	SourceRead,
+	WriteEnd,
+	WriteEntry,
+	WriteJournal,
+	WritePlan,
 } from "./ports.ts";
 export { PortFailure } from "./ports.ts";
 export {

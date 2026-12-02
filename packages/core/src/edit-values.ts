@@ -55,7 +55,10 @@ const UNIT_WORDS: Readonly<Record<string, EstimateUnit>> = {
  * them: the status slug, the lowercase priority, the plural estimate unit. A bad value is `invalid_input` naming
  * what is allowed.
  */
-export function parseAskedValues(input: FieldInput): Outcome<AskedValues> {
+export function parseAskedValues(
+	input: FieldInput,
+	{ noneAllowed = false }: { readonly noneAllowed?: boolean } = {},
+): Outcome<AskedValues> {
 	const text = new Map<TextField, string | null>();
 	for (const field of TEXT_FIELDS) {
 		const given = input[field];
@@ -71,10 +74,12 @@ export function parseAskedValues(input: FieldInput): Outcome<AskedValues> {
 	const body = input.body === undefined ? undefined : parseBody(input.body);
 	if (body !== undefined && !body.ok) return body;
 
-	if (text.size === 0 && labels.value === null && estimate === undefined && body === undefined) {
+	const none =
+		text.size === 0 && labels.value === null && estimate === undefined && body === undefined;
+	if (none && !noneAllowed) {
 		return failure(
 			"invalid_input",
-			`Nothing to change: give at least one of ${EDITABLE_FIELDS.join(", ")}.`,
+			`Nothing to change: give at least one of ${EDITABLE_FIELDS.join(", ")}, or only an expected revision to check it.`,
 		);
 	}
 	return success({

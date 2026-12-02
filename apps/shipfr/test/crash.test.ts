@@ -1,0 +1,281 @@
+import { spawn } from "node:child_process";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
+import type { IssueCreate, IssueEdit } from "@shipfr/contracts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { failed, machine, type Run, success } from "./harness.ts";
+import { alive, bin, serviceFiles, shipfr, startService, until } from "./service-harness.ts";
+
+// SHIP-12.3 (SHIP-67, SHIP-12 AC 3): a real `shipfr` process killed at any step of an issue write leaves the issue
+// consistent, and the next write settles it: a retry with the same key gives one file and exactly one receipt. The
+// processes run `test/crash-entry.ts`, the real app with a test-only way to SIGKILL itself at a named step; the
+// retries run the built binary, as a person would.
+
+vi.setConfig({ testTimeout: 60_000 });
+
+type M = ReturnType<typeof machine>;
+
+const entry = fileURLToPath(new URL("./crash-entry.ts", import.meta.url));
+const ISSUES = [".shipfr", "issues"];
+const ATL_42 = "ATL-42-add-email-sign-in.md";
+const KEY = "0b5c2f4e-7a1d-4c3b-9e8f-112233445566";
+const POINTS = ["journaled", "temp", "renamed", "receipt"] as const;
+
+const cleanups: (() => void)[] = [];
+afterEach(() => {
+	for (const cleanup of cleanups.splice(0)) cleanup();
+});
+
+/** Runs `entry` (the built binary by default) without blocking, so tests can run at once. */
+function run(
+	m: M,
+	args: readonly string[],
+	cwd: string,
+	{ crash, via = bin }: { crash?: string; via?: string } = {},
+): Promise<Run & { signal: NodeJS.Signals | null }> {
+	return new Promise((resolve, reject) => {
+		const child = spawn(process.execPath, [via, ...args], {
+			cwd,
+			env: {
+				PATH: process.env.PATH,
+				HOME: m.home,
+				SHIPFR_HOME: m.data,
+				NO_COLOR: "1",
+				...(crash === undefined ? {} : { SHIPFR_TEST_CRASH: crash }),
+			},
+		});
+		let stdout = "";
+		let stderr = "";
+		child.stdout.on("data", (chunk: Buffer) => {
+			stdout += chunk.toString("utf8");
+		});
+		child.stderr.on("data", (chunk: Buffer) => {
+			stderr += chunk.toString("utf8");
+		});
+		child.once("error", reject);
+		child.once("exit", (code, signal) => resolve({ code: code ?? -1, signal, stdout, stderr }));
+	});
+}
+
+async function registered() {
+	const m = machine();
+	const atlas = m.project("atlas");
+	expect((await m.run(["project", "add"], atlas)).code).toBe(0);
+	return { m, atlas };
+}
+
+const names = (atlas: string): string[] => readdirSync(join(atlas, ...ISSUES)).sort();
+const temps = (atlas: string): string[] => names(atlas).filter((name) => name.startsWith("."));
+const read = (atlas: string, name: string): string =>
+	readFileSync(join(atlas, ...ISSUES, name), "utf8");
+
+/** What runtime.sqlite holds: every receipt's key and state, and how many journal entries are left. */
+function runtime(m: M): { receipts: { key: string; state: string }[]; writes: number } {
+	const db = new DatabaseSync(join(m.data, "runtime.sqlite"), { readOnly: true });
+	try {
+		const receipts = db.prepare("SELECT key, state FROM receipts ORDER BY key").all() as {
+			key: string;
+			state: string;
+		}[];
+		const { n } = db.prepare("SELECT count(*) AS n FROM writes").get() as { n: number };
+		return { receipts: receipts.map(({ key, state }) => ({ key, state })), writes: Number(n) };
+	} finally {
+		db.close();
+	}
+}
+
+/** Kills a write at `point` and checks the process died there, leaving its journal entry. */
+async function killed(m: M, args: readonly string[], cwd: string, point: string): Promise<void> {
+	const crashed = await run(m, args, cwd, { crash: point, via: entry });
+	expect(crashed.signal, crashed.stderr).toBe("SIGKILL");
+	expect(runtime(m).writes).toBe(1);
+}
+
+describe("a write killed mid-way, retried with the same key", () => {
+	describe.each(POINTS)("at %s", (point) => {
+		it("issue create: one new file, complete, and exactly one receipt", async () => {
+			const { m, atlas } = await registered();
+			const before = names(atlas);
+			const args = [
+				"issue",
+				"create",
+				"--title",
+				"Pack the tent",
+				"--idempotency-key",
+				KEY,
+				"--json",
+			];
+			await killed(m, args, atlas, point);
+
+			const retry = await run(m, args, atlas);
+			expect(retry.code, retry.stdout).toBe(0);
+			const created = success<IssueCreate>(retry).data;
+			expect(created.issue).toMatchObject({ id: "ATL-44", title: "Pack the tent", status: "todo" });
+			expect(names(atlas)).toStrictEqual([...before, "ATL-44-pack-the-tent.md"].sort());
+			expect(read(atlas, "ATL-44-pack-the-tent.md")).toContain('title: "Pack the tent"');
+			expect(temps(atlas)).toStrictEqual([]);
+			expect(runtime(m)).toStrictEqual({ receipts: [{ key: KEY, state: "done" }], writes: 0 });
+
+			// Once more: the same result, nothing written.
+			const again = await run(m, args, atlas);
+			expect(success<IssueCreate>(again).data).toStrictEqual(created);
+			expect(names(atlas)).toHaveLength(before.length + 1);
+			expect(runtime(m).receipts).toHaveLength(1);
+		});
+
+		it("issue edit: the change applied once, the rest of the file as it was, and exactly one receipt", async () => {
+			const { m, atlas } = await registered();
+			const original = read(atlas, ATL_42);
+			const args = [
+				"issue",
+				"edit",
+				"ATL-42",
+				"--status",
+				"in_progress",
+				"--idempotency-key",
+				KEY,
+				"--json",
+			];
+			await killed(m, args, atlas, point);
+
+			const retry = await run(m, args, atlas);
+			expect(retry.code, retry.stdout).toBe(0);
+			const edited = success<IssueEdit>(retry).data;
+			expect(edited).toMatchObject({ change: "replaced", previous_status: "todo" });
+			const expected = original.replace("status: todo", "status: in_progress");
+			expect(read(atlas, ATL_42)).toBe(expected);
+			expect(temps(atlas)).toStrictEqual([]);
+			expect(runtime(m)).toStrictEqual({ receipts: [{ key: KEY, state: "done" }], writes: 0 });
+
+			const again = await run(m, args, atlas);
+			expect(success<IssueEdit>(again).data).toStrictEqual(edited);
+			expect(read(atlas, ATL_42)).toBe(expected);
+		});
+	});
+});
+
+describe("an interrupted write", () => {
+	it("without a key is settled by the next write to the project", async () => {
+		const { m, atlas } = await registered();
+		const original = read(atlas, ATL_42);
+		await killed(m, ["issue", "edit", "ATL-42", "--status", "done"], atlas, "renamed");
+		expect(temps(atlas)).toStrictEqual([]);
+		const next = await run(m, ["issue", "edit", "ATL-43", "--status", "review"], atlas);
+		expect(next.code, next.stderr).toBe(0);
+		expect(read(atlas, ATL_42)).toBe(original.replace("status: todo", "status: done"));
+		expect(runtime(m)).toStrictEqual({ receipts: [], writes: 0 });
+	});
+
+	it("whose file then changed in an editor is left alone; that issue waits, others don't (AC 4)", async () => {
+		const { m, atlas } = await registered();
+		const args = [
+			"issue",
+			"edit",
+			"ATL-42",
+			"--status",
+			"done",
+			"--idempotency-key",
+			KEY,
+			"--json",
+		];
+		await killed(m, args, atlas, "temp");
+		expect(temps(atlas)).toHaveLength(1);
+		// A person edits the file before ShipFR runs again.
+		const third = read(atlas, ATL_42).replace("title: ", "title: Edited ");
+		writeFileSync(join(atlas, ...ISSUES, ATL_42), third);
+
+		const retry = await run(m, args, atlas);
+		expect(retry.code).toBe(4);
+		const refused = failed(retry).error;
+		expect(refused).toMatchObject({
+			code: "conflict.write_interrupted",
+			category: "recovery_required",
+			details: { file: `.shipfr/issues/${ATL_42}`, operation: "issue.edit", idempotency_key: KEY },
+		});
+		expect(refused.message).toContain("ATL-42");
+		expect(read(atlas, ATL_42)).toBe(third);
+		expect(temps(atlas)).toStrictEqual([]);
+		// Any other write to ATL-42 waits too.
+		const other = await run(m, ["issue", "edit", "ATL-42", "--priority", "high", "--json"], atlas);
+		expect(failed(other).error.code).toBe("conflict.write_interrupted");
+		// Other issues and new issues are writable.
+		expect((await run(m, ["issue", "edit", "ATL-43", "--status", "done"], atlas)).code).toBe(0);
+		expect((await run(m, ["issue", "create", "--title", "New"], atlas)).code).toBe(0);
+
+		// The way out the error names: an edit with the current revision, here changing nothing.
+		const current = String(refused.details?.current_revision);
+		const hint = refused.hint ?? "";
+		expect(hint).toContain(`--expected-revision ${current.slice(0, 19)}`);
+		const seen = await run(
+			m,
+			["issue", "edit", "ATL-42", "--expected-revision", current.slice(0, 19), "--json"],
+			atlas,
+		);
+		expect(seen.code, seen.stdout).toBe(0);
+		expect(success<IssueEdit>(seen).data.change).toBe("unchanged");
+		expect(read(atlas, ATL_42)).toBe(third);
+		expect((await run(m, ["issue", "edit", "ATL-42", "--priority", "high"], atlas)).code).toBe(0);
+		expect(runtime(m).writes).toBe(0);
+	});
+});
+
+describe("a service killed mid-write", () => {
+	it("is settled by the retry after it, which nothing reports as a change (ADR 0006)", async () => {
+		const { m, atlas } = await registered();
+		const original = read(atlas, ATL_42);
+		const crashing = await startService(m, { SHIPFR_TEST_CRASH: "renamed" }, entry);
+		cleanups.push(() => {
+			if (alive(crashing.pid)) process.kill(crashing.pid, "SIGKILL");
+		});
+		const args = [
+			"issue",
+			"edit",
+			"ATL-42",
+			"--status",
+			"review",
+			"--idempotency-key",
+			KEY,
+			"--json",
+		];
+		const lost = await run(m, args, atlas);
+		expect(lost.code).toBe(6);
+		expect(failed(lost).error.code).toBe("service.unavailable");
+		await until(() => !alive(crashing.pid));
+		expect(runtime(m).writes).toBe(1);
+
+		// A new service; a client follows it from its start.
+		await startService(m);
+		const record = serviceFiles(m).read();
+		if (record === null) throw new Error("no service");
+		const { createServiceClient } = await import("@shipfr/client");
+		const events: string[] = [];
+		const controller = new AbortController();
+		cleanups.push(() => controller.abort());
+		let ready = false;
+		void createServiceClient({ address: record.address, token: record.token }).subscribe({
+			onEvent: (event) => {
+				if (event.type === "ready") ready = true;
+				if (event.type === "change") events.push(`${event.kind} ${event.origin}`);
+			},
+			signal: controller.signal,
+			retryMs: 50,
+		});
+		await until(() => ready);
+
+		const retry = await run(m, args, atlas);
+		expect(retry.code, retry.stdout).toBe(0);
+		expect(success<IssueEdit>(retry).meta.warnings[0]?.code).toBe("idempotency.replayed");
+		expect(read(atlas, ATL_42)).toBe(original.replace("status: todo", "status: review"));
+		expect(temps(atlas)).toStrictEqual([]);
+		expect(runtime(m)).toStrictEqual({ receipts: [{ key: KEY, state: "done" }], writes: 0 });
+		// Long enough for the watcher (its waits are 300 ms): recovery changed nothing a client must hear of.
+		await new Promise((resolve) => setTimeout(resolve, 900));
+		expect(events).toStrictEqual([]);
+		// The stream is live: the next write is reported once.
+		expect(shipfr(["issue", "edit", "ATL-43", "--status", "done"], atlas, m).code).toBe(0);
+		await until(() => events.length > 0);
+		expect(events).toStrictEqual(["issue.edited shipfr"]);
+	});
+});

@@ -7,6 +7,7 @@ import type {
 	EventSink,
 	FieldEdit,
 	FieldsEdit,
+	InterruptedWrite,
 	IssueCreateWrite,
 	IssueFolderRead,
 	IssueWrite,
@@ -21,6 +22,10 @@ import type {
 	RegistrySnapshot,
 	RuntimeStore,
 	SourceRead,
+	WriteEnd,
+	WriteEntry,
+	WriteJournal,
+	WritePlan,
 } from "../src/index.ts";
 
 const encoder = new TextEncoder();
@@ -57,6 +62,15 @@ export class MemoryContent implements ContentStore {
 	/** Runs just before an issue write reads the file, as if another program changed it in between. */
 	beforeIssueWrite: ((root: string, name: string) => void) | undefined;
 	locks: MemoryLocks | undefined;
+	/** Temporary files left in `.shipfr/issues/`, by `root` and name, with their bytes. */
+	readonly temps = new Map<string, Uint8Array>();
+	/** Every `settleWrite`, in order. */
+	readonly settled: { root: string; file: string; temps: readonly string[]; direction: string }[] =
+		[];
+	/** Every plan a writer gave its journal, in order. */
+	readonly plans: WritePlan[] = [];
+	/** Thrown by the writer right after its journal recorded the plan, as a failed temporary write would. */
+	failAfterBegin: Error | undefined;
 	/** Modification times by `root` and file name, for files whose time isn't `MEMORY_MTIME`. */
 	readonly mtimes = new Map<string, string>();
 
@@ -145,7 +159,28 @@ export class MemoryContent implements ContentStore {
 		return entry;
 	}
 
-	async editIssueFields(root: string, name: string, edit: FieldsEdit): Promise<IssueWrite> {
+	/** Records a plan in the journal as a writer does, then fails if asked to. */
+	private async begin(journal: WriteJournal | undefined, plan: WritePlan): Promise<void> {
+		this.plans.push(plan);
+		await journal?.begin(plan);
+		if (this.failAfterBegin !== undefined) throw this.failAfterBegin;
+	}
+
+	async settleWrite(
+		root: string,
+		write: Pick<WritePlan, "file" | "temps">,
+		direction: "back" | "forward",
+	): Promise<void> {
+		this.settled.push({ root, file: write.file, temps: write.temps, direction });
+		for (const temp of write.temps) this.temps.delete(`${root}\0${temp}`);
+	}
+
+	async editIssueFields(
+		root: string,
+		name: string,
+		edit: FieldsEdit,
+		journal?: WriteJournal,
+	): Promise<IssueWrite> {
 		this.beforeIssueWrite?.(root, name);
 		const entry = this.issues.get(root)?.get(name);
 		if (entry === undefined) return { kind: "missing" };
@@ -160,6 +195,13 @@ export class MemoryContent implements ContentStore {
 			return { kind: "refused", diagnostics: error.diagnostics };
 		}
 		if (result.change === "unchanged") return { kind: "unchanged" };
+		await this.begin(journal, {
+			file: name,
+			newRevision: result.revision,
+			temps: [`.${name}.1.0000000a.tmp`],
+			edited: result.edited.map(({ key }) => key),
+			body: result.body,
+		});
 		this.issueWrites.push({
 			root,
 			name,
@@ -177,10 +219,22 @@ export class MemoryContent implements ContentStore {
 		};
 	}
 
-	async createIssueFile(root: string, name: string, file: NewIssueFile): Promise<IssueCreateWrite> {
+	async createIssueFile(
+		root: string,
+		name: string,
+		file: NewIssueFile,
+		journal?: WriteJournal,
+	): Promise<IssueCreateWrite> {
 		this.beforeIssueCreate?.(root, name);
-		if (this.issues.get(root)?.has(name) === true) return { kind: "exists" };
 		const bytes = formatNewFile(file.fields, file.body);
+		await this.begin(journal, {
+			file: name,
+			newRevision: revisionOf(bytes),
+			temps: [`.${name}.1.0000000a.tmp`, `.${name}.1.0000000b.tmp`],
+			edited: file.fields.map(({ key }) => key),
+			body: null,
+		});
+		if (this.issues.get(root)?.has(name) === true) return { kind: "exists" };
 		this.issueCreates.push({ root, name, file, locked: (this.locks?.held.size ?? 0) > 0 });
 		this.issue(root, name, bytes);
 		this.modified(root, name, MEMORY_WRITTEN_MTIME);
@@ -283,7 +337,10 @@ export interface MemoryReceipt {
 	locked: boolean;
 }
 
-/** Receipts in memory, by key; `failure` makes every call throw it. */
+/** A journal entry in memory. */
+export type MemoryWrite = InterruptedWrite & { locked: boolean };
+
+/** Receipts and the write journal in memory; `failure` makes every call throw it. */
 export class MemoryRuntime implements RuntimeStore {
 	readonly keys = new Map<string, MemoryReceipt>();
 	/** Every call, in order. */
@@ -327,6 +384,77 @@ export class MemoryRuntime implements RuntimeStore {
 		this.calls.push(`release ${key}`);
 		if (this.failure !== undefined) throw this.failure;
 		if (this.keys.get(key)?.state === "pending") this.keys.delete(key);
+	}
+
+	/** Journal entries by id; a test may add one as a writer that died would have left it. */
+	readonly writes = new Map<string, MemoryWrite>();
+	private nextWrite = 1;
+	/** Thrown by `endWrite`, as a store that fails after the file was written. */
+	endFailure: Error | undefined;
+
+	/** Adds an entry as a write that stopped mid-way leaves it; returns its id. */
+	interrupted(entry: WriteEntry, state: "open" | "blocked" = "open"): string {
+		const id = String(this.nextWrite++);
+		this.writes.set(id, {
+			...structuredClone(entry),
+			id,
+			state,
+			currentRevision: null,
+			blockedAt: null,
+			locked: false,
+		});
+		return id;
+	}
+
+	async beginWrite(entry: WriteEntry): Promise<string> {
+		this.calls.push(`begin ${entry.operation} ${entry.file}`);
+		if (this.failure !== undefined) throw this.failure;
+		const id = this.interrupted(entry);
+		const row = this.writes.get(id);
+		if (row !== undefined) row.locked = (this.locks?.held.size ?? 0) > 0;
+		return id;
+	}
+
+	async endWrite(id: string, end: WriteEnd): Promise<void> {
+		this.calls.push(`end ${id}${end.receipt === null ? "" : " with receipt"}`);
+		if (this.failure !== undefined) throw this.failure;
+		if (this.endFailure !== undefined) throw this.endFailure;
+		this.writes.delete(id);
+		if (end.key === null) return;
+		const row = this.keys.get(end.key);
+		if (row?.state !== "pending") return;
+		if (end.receipt === null) this.keys.delete(end.key);
+		else {
+			row.state = "done";
+			row.receipt = structuredClone(end.receipt);
+		}
+	}
+
+	async interruptedWrites(projectUid: string): Promise<readonly InterruptedWrite[]> {
+		this.calls.push(`interrupted ${projectUid}`);
+		if (this.failure !== undefined) throw this.failure;
+		return [...this.writes.values()]
+			.filter((write) => write.projectUid === projectUid)
+			.map(({ locked: _locked, ...write }) => structuredClone(write));
+	}
+
+	async blockWrite(id: string, currentRevision: string | null, now: Date): Promise<void> {
+		this.calls.push(`block ${id}`);
+		if (this.failure !== undefined) throw this.failure;
+		const row = this.writes.get(id);
+		if (row === undefined) return;
+		this.writes.set(id, {
+			...row,
+			state: "blocked",
+			currentRevision,
+			blockedAt: now.toISOString(),
+		});
+	}
+
+	async dropWrite(id: string): Promise<void> {
+		this.calls.push(`drop ${id}`);
+		if (this.failure !== undefined) throw this.failure;
+		if (this.writes.get(id)?.state === "blocked") this.writes.delete(id);
 	}
 }
 

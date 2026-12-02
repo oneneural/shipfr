@@ -1,0 +1,270 @@
+import type { IssueEdit, Outcome, ProjectDetail } from "@shipfr/contracts";
+import { type KeyedWrite, takeKey } from "./idempotency.ts";
+import { ISSUES_FOLDER } from "./issue-view.ts";
+import { loadIssues, refOf } from "./issues.ts";
+import { caught, failure, success } from "./outcome.ts";
+import type {
+	Clock,
+	ContentStore,
+	InterruptedWrite,
+	KeyedOperation,
+	RuntimeStore,
+	WriteJournal,
+	WritePlan,
+} from "./ports.ts";
+import { viewProject } from "./project-view.ts";
+
+interface JournalPorts {
+	readonly content: ContentStore;
+	readonly runtime: RuntimeStore;
+	readonly clock: Clock;
+}
+
+/** The issue one attempt writes, and for a keyed edit what its receipt holds before the write. */
+interface AttemptTarget {
+	readonly issueUid: string | null;
+	readonly issueId: string | null;
+	/** An edit's revision; null for a create. */
+	readonly expectedRevision: string | null;
+	/** A keyed write's result as far as the plan tells it; the rest is read from the file if it is finished later. */
+	readonly planned?: (plan: WritePlan) => unknown;
+}
+
+/** One journaled write, as the command running it sees it. */
+export interface WriteSession {
+	/** The blocked entries of this project: issues whose interrupted write found the file changed meanwhile. */
+	readonly blocked: readonly InterruptedWrite[];
+	/** The journal to give the writer for one attempt at an issue file. */
+	attempt(target: AttemptTarget): WriteJournal;
+	/** The attempt's write reached the file. */
+	wrote(): void;
+	/** Ends an attempt that wrote nothing, before trying again (a create numbering again). */
+	discard(): Promise<void>;
+}
+
+/**
+ * Runs a write to a project's issue files with the write journal (SHIP-67, doc-3 write path steps 4 and 6), under
+ * the project lock the caller holds:
+ * 1. writes that stopped mid-way in this project are settled first (`settleInterrupted`);
+ * 2. an idempotency key is taken (`takeKey`), which may answer at once;
+ * 3. the write runs; its writer records each attempt in the journal before it touches the file;
+ * 4. the entry is removed and the key completed with the outcome (or freed, when nothing was written), in one
+ *    transaction.
+ * A process killed anywhere in 3 or 4 leaves the entry, which the next write to the project settles.
+ */
+export async function journaledWrite<T>(
+	ports: JournalPorts,
+	project: ProjectDetail,
+	operation: KeyedOperation,
+	keyed: KeyedWrite | null,
+	run: (session: WriteSession) => Promise<Outcome<T>>,
+): Promise<Outcome<T>> {
+	const { runtime, clock } = ports;
+	const { blocked } = await settleInterrupted(ports, project);
+	const key = keyed?.key ?? null;
+	if (keyed !== null) {
+		const taken = await takeKey<T>(runtime, clock, keyed);
+		if (taken !== null) {
+			// A key held by a write that found its file changed: say what happened to it, not only that it is pending.
+			const block =
+				!taken.ok && taken.error.code === "conflict.idempotency_pending"
+					? blocked.find((entry) => entry.key === keyed.key)
+					: undefined;
+			if (block === undefined) return taken;
+			return interrupted(
+				block.issueId ?? block.file,
+				`${ISSUES_FOLDER}/${block.file}`,
+				block.currentRevision,
+				block,
+			);
+		}
+	}
+
+	let open: string | null = null;
+	let wrote = false;
+	const session: WriteSession = {
+		blocked,
+		attempt: (target) => ({
+			begin: async (plan) => {
+				if (open !== null) throw new Error("a journaled attempt began while another was open");
+				open = await runtime.beginWrite({
+					projectUid: project.uid,
+					operation,
+					key,
+					issueUid: target.issueUid,
+					issueId: target.issueId,
+					file: plan.file,
+					expectedRevision: target.expectedRevision,
+					newRevision: plan.newRevision,
+					temps: plan.temps,
+					planned: key === null ? null : (target.planned?.(plan) ?? null),
+					startedAt: clock.now().toISOString(),
+				});
+			},
+		}),
+		wrote: () => {
+			wrote = true;
+		},
+		discard: async () => {
+			if (open === null) return;
+			const id = open;
+			open = null;
+			await runtime.endWrite(id, { key: null, receipt: null }, clock.now());
+		},
+	};
+
+	let outcome: Outcome<T>;
+	try {
+		outcome = await run(session);
+	} catch (error) {
+		if (!wrote) {
+			// Nothing reached the file: undo the entry and free the key. If that fails too, the next write settles it.
+			const id: string | null = open;
+			if (id !== null) {
+				await runtime.endWrite(id, { key, receipt: null }, clock.now()).catch(() => undefined);
+			} else if (key !== null) {
+				await runtime.releaseKey(key).catch(() => undefined);
+			}
+			throw error;
+		}
+		outcome = caught(error);
+	}
+	// Once the file was written its outcome is the receipt, even a failure after the write; an `unchanged` edit is
+	// a receipt too. A write that changed nothing frees the key.
+	const receipt = outcome.ok || wrote ? outcome : null;
+	const id: string | null = open;
+	// Without a key there is no one to answer, so no receipt is kept.
+	if (id !== null) {
+		await runtime.endWrite(id, { key, receipt: key === null ? null : receipt }, clock.now());
+	} else if (key !== null) {
+		if (receipt !== null) await runtime.completeKey(key, receipt, clock.now());
+		else await runtime.releaseKey(key);
+	}
+	return outcome;
+}
+
+/** What settling a project's interrupted writes found. */
+interface Settled {
+	/** Entries settled now: rolled back, rolled forward or blocked (SHIP-12.6 rotates the epoch when any were). */
+	readonly settled: number;
+	/** Every blocked entry of the project, new or old. */
+	readonly blocked: readonly InterruptedWrite[];
+}
+
+/**
+ * Settles the writes to a project that stopped mid-way (SHIP-67). Called under the project lock, so every open
+ * entry belongs to a writer that died: a live one would hold the lock. For each, the file is read now:
+ * - it has the new revision: the write landed, so it is rolled forward: a create's last step is finished, the
+ *   temporary files go, and the key gets the receipt the write would have returned;
+ * - it has the revision the write expected (a create: the name is free): the write never landed, so it is rolled
+ *   back: the temporary files go and the key is freed, so the same call can run again;
+ * - anything else: the file changed meanwhile, so ShipFR can't tell what happened. The file is left as it is, the
+ *   temporary files go, the key stays pending, and the entry is `blocked` until someone has seen the file.
+ * Nothing is published: a rolled-forward file has the bytes it had, and temporary files are never listed.
+ */
+async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): Promise<Settled> {
+	const { content, runtime, clock } = ports;
+	const entries = await runtime.interruptedWrites(project.uid);
+	const blocked: InterruptedWrite[] = [];
+	let settled = 0;
+	for (const entry of entries) {
+		if (entry.state === "blocked") {
+			blocked.push(entry);
+			continue;
+		}
+		settled += 1;
+		const read = await content.readIssueFile(project.path, entry.file);
+		const now =
+			read.kind === "read" ? read.source.revision : read.kind === "missing" ? null : undefined;
+		const before =
+			now !== undefined &&
+			(entry.expectedRevision === null ? now === null : now === entry.expectedRevision);
+		if (now === entry.newRevision) {
+			await content.settleWrite(project.path, entry, "forward");
+			const receipt =
+				entry.key === null
+					? null
+					: await receiptOf(ports, project, entry, read.kind === "read" ? read.modifiedAt : null);
+			await runtime.endWrite(entry.id, { key: entry.key, receipt }, clock.now());
+		} else if (before) {
+			await content.settleWrite(project.path, entry, "back");
+			await runtime.endWrite(entry.id, { key: entry.key, receipt: null }, clock.now());
+		} else {
+			await content.settleWrite(project.path, entry, "back");
+			const at = clock.now();
+			await runtime.blockWrite(entry.id, now ?? null, at);
+			blocked.push({
+				...entry,
+				state: "blocked",
+				currentRevision: now ?? null,
+				blockedAt: at.toISOString(),
+			});
+		}
+	}
+	return { settled, blocked };
+}
+
+/** The result a write that landed would have returned, for its key. */
+async function receiptOf(
+	{ content }: JournalPorts,
+	project: ProjectDetail,
+	entry: InterruptedWrite,
+	modifiedAt: string | null,
+): Promise<Outcome<unknown>> {
+	if (entry.operation === "issue.edit" && entry.planned !== null) {
+		const planned = entry.planned as IssueEdit;
+		return success({ ...planned, issue: { ...planned.issue, updated_at: modifiedAt } });
+	}
+	// A create: read back as `issue create` does.
+	const current = await viewProject(content, project);
+	const loaded = await loadIssues(content, current);
+	if (!loaded.ok) return loaded;
+	const created = loaded.value.find((file) => file.name === entry.file);
+	if (created === undefined) {
+		return failure(
+			"not_found.issue",
+			`${ISSUES_FOLDER}/${entry.file} was removed just after ShipFR created it.`,
+			{ details: { file: `${ISSUES_FOLDER}/${entry.file}` } },
+		);
+	}
+	return success({ project: refOf(current), issue: created.detail });
+}
+
+/** An issue whose interrupted write found it changed meanwhile: what happened, and how to go on. */
+export function interrupted<T>(
+	shown: string,
+	file: string,
+	current: string | null,
+	entry: InterruptedWrite,
+): Outcome<T> {
+	const what = entry.operation === "issue.create" ? "creating" : "editing";
+	const revisions =
+		entry.expectedRevision === null
+			? `it now holds other bytes than ShipFR was writing (${short(entry.newRevision)})`
+			: `it is neither the revision ShipFR started from (${short(entry.expectedRevision)}) nor the one it was writing (${short(entry.newRevision)})`;
+	return failure(
+		"conflict.write_interrupted",
+		`ShipFR stopped while ${what} ${shown} (${file}) at ${entry.startedAt}, and the file was changed before ShipFR could finish: ${revisions}. ShipFR left it as it is; nothing was written.`,
+		{
+			hint:
+				current === null
+					? `Fix ${file} in an editor so \`shipfr issue show ${shown}\` reads it, then edit it with \`--expected-revision\` set to the revision it shows.`
+					: `Check it with \`shipfr issue show ${shown}\`, then run \`shipfr issue edit ${shown} --expected-revision ${short(current)}\` (with the change you want, or none) to go on from the file as it is.`,
+			details: {
+				file,
+				issue_uid: entry.issueUid,
+				operation: entry.operation,
+				started_at: entry.startedAt,
+				expected_revision: entry.expectedRevision,
+				new_revision: entry.newRevision,
+				current_revision: current,
+				idempotency_key: entry.key,
+			},
+		},
+	);
+}
+
+/** A revision as `issue show` prints it: `sha256:` and the first 12 hex digits. */
+function short(revision: string): string {
+	return revision.slice(0, "sha256:".length + 12);
+}

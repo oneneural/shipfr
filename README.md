@@ -54,7 +54,7 @@ shipfr issue edit MYP-1 --title "Sign in with a passkey" --priority high --assig
 shipfr issue edit MYP-1 --clear assignee,due    # writes null in place of each value
 shipfr issue edit MYP-1 --add-label ux --remove-label backend --estimate "2 days"
 shipfr issue edit MYP-1 --body-file notes.md    # or --body-file - < notes.md; the frontmatter stays as it is
-shipfr issue create --title "Fix login" --idempotency-key "$(uuidgen)"   # safe to run again: applied at most once
+shipfr issue create --title "Fix login" --idempotency-key "$(uuidgen)"   # safe to run again: applied at most once, even if the first run was killed
 shipfr workspace                      # where ShipFR keeps its registry
 
 mv ~/dev/my-project ~/work/my-project
@@ -71,7 +71,7 @@ shipfr issue list        # now goes through the service: same output, exit code 
 shipfr service stop
 ```
 
-While the service runs, every command goes through it; when it doesn't, commands run in-process as before, under the same lock files, so the two never write at once. It listens on 127.0.0.1 only, needs a per-session token kept in a file only you can read, and stops by itself after 30 minutes with no request. A service killed or crashed leaves nothing that blocks the next start. `shipfr service stop` returns once the service has exited. Every write made through the service, from the CLI or an agent, is also streamed to connected clients as a change event (`GET /v1/events`, with the same token), which is what the web app uses to update live; an open stream keeps the service running. Edits made outside ShipFR while it runs (your editor, `mv`, `rm`, a `git checkout`) are streamed too, marked `external`, about half a second later. How it works: [ADR 0003](docs/adr/0003-one-local-service-per-user.md), [ADR 0005](docs/adr/0005-live-changes-from-the-local-service.md), [ADR 0006](docs/adr/0006-watching-project-files.md) and [the HTTP API](packages/service/docs/http-api.md).
+While the service runs, every command goes through it; when it doesn't, commands run in-process as before, under the same lock files, so the two never write at once. It listens on 127.0.0.1 only, needs a per-session token kept in a file only you can read, and stops by itself after 30 minutes with no request. A service killed or crashed leaves nothing that blocks the next start, and a write any ShipFR process was making when it was killed is finished or undone by the next write to that project ([the write journal](packages/store/docs/data-folder.md#the-write-journal)). `shipfr service stop` returns once the service has exited. Every write made through the service, from the CLI or an agent, is also streamed to connected clients as a change event (`GET /v1/events`, with the same token), which is what the web app uses to update live; an open stream keeps the service running. Edits made outside ShipFR while it runs (your editor, `mv`, `rm`, a `git checkout`) are streamed too, marked `external`, about half a second later. How it works: [ADR 0003](docs/adr/0003-one-local-service-per-user.md), [ADR 0005](docs/adr/0005-live-changes-from-the-local-service.md), [ADR 0006](docs/adr/0006-watching-project-files.md) and [the HTTP API](packages/service/docs/http-api.md).
 
 ## Open the web app
 

@@ -105,11 +105,14 @@ describe("shipfr issue create --idempotency-key", () => {
 		expect(existsSync(runtime)).toBe(false);
 	});
 
-	it("leaves runtime.sqlite alone when a write has no key", async () => {
+	it("opens runtime.sqlite for every write, keyed or not (the write journal), and never for a read", async () => {
 		const { m, atlas, runtime } = await registered();
-		expect((await m.run(["issue", "create", "--title", "T"], atlas)).code).toBe(0);
-		expect((await m.run(["issue", "edit", "ATL-42", "--status", "done"], atlas)).code).toBe(0);
+		expect((await m.run(["issue", "list"], atlas)).code).toBe(0);
+		expect((await m.run(["issue", "show", "ATL-42"], atlas)).code).toBe(0);
 		expect(existsSync(runtime)).toBe(false);
+		expect((await m.run(["issue", "create", "--title", "T"], atlas)).code).toBe(0);
+		expect(existsSync(runtime)).toBe(true);
+		expect((await m.run(["issue", "edit", "ATL-42", "--status", "done"], atlas)).code).toBe(0);
 	});
 });
 
@@ -133,13 +136,15 @@ describe("shipfr issue edit --idempotency-key", () => {
 });
 
 describe("a runtime store ShipFR can't use", () => {
-	it("stops keyed writes with store.runtime_invalid (exit 6), is never recreated, and unkeyed writes still work", async () => {
+	it("stops every write with store.runtime_invalid (exit 6), is never recreated, and reads still work", async () => {
 		const { m, atlas, runtime } = await registered();
 		writeFileSync(runtime, "not a database ".repeat(400));
 		const before = { project: snapshot(atlas), runtime: readFileSync(runtime) };
 		for (const args of [
 			["issue", "create", "--title", "T", "--idempotency-key", KEY, "--json"],
 			["issue", "edit", "ATL-42", "--status", "done", "--idempotency-key", KEY, "--json"],
+			["issue", "create", "--title", "T", "--json"],
+			["issue", "edit", "ATL-42", "--status", "done", "--json"],
 		]) {
 			const run = await m.run(args, atlas);
 			expect(run.code).toBe(6);
@@ -152,6 +157,6 @@ describe("a runtime store ShipFR can't use", () => {
 		}
 		expect(snapshot(atlas)).toStrictEqual(before.project);
 		expect(readFileSync(runtime)).toStrictEqual(before.runtime);
-		expect((await m.run(["issue", "create", "--title", "T"], atlas)).code).toBe(0);
+		expect((await m.run(["issue", "show", "ATL-42"], atlas)).code).toBe(0);
 	});
 });

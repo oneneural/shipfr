@@ -12,15 +12,17 @@ import type {
 } from "@shipfr/contracts";
 import { type AskedValues, nextLabels, parseAskedValues } from "./edit-values.ts";
 import { publish } from "./events.ts";
-import { onceForKey, parseIdempotencyKey } from "./idempotency.ts";
+import { parseIdempotencyKey } from "./idempotency.ts";
 import { fileNameId, summarizeIssue } from "./issue-view.ts";
 import { findIssue, loadIssues, parseIssueRef, refOf } from "./issues.ts";
+import { interrupted, journaledWrite } from "./journal.ts";
 import { failure, success } from "./outcome.ts";
 import type {
 	Clock,
 	ContentStore,
 	EventSink,
 	FieldEdit,
+	InterruptedWrite,
 	ProjectLocks,
 	RuntimeStore,
 } from "./ports.ts";
@@ -44,14 +46,17 @@ interface EditPorts {
  * SHIP-35, SHIP-64). Every value is checked first. Under the project lock, core reads the project and every issue
  * file again, refuses a file ShipFR must not write, checks the expected revision, and asks the writer to splice only
  * the values that differ into bytes that still have the revision core read, so no change made after that read is
- * ever overwritten. With an idempotency key, a repeated call returns the first one's result (`onceForKey`).
+ * ever overwritten. The write is recorded in the write journal (`journaledWrite`). With an idempotency key, a repeated
+ * call returns the first one's result. An issue whose interrupted write found it changed (a blocked entry) is
+ * written again only by an edit that names its current revision: the caller has seen it as it is. An edit with
+ * only an expected revision changes nothing and checks the revision.
  */
 export async function editIssue(
 	ports: EditPorts,
 	project: ProjectDetail,
 	input: Omit<EditIssueInput, "scope">,
 ): Promise<Outcome<IssueEdit>> {
-	const asked = parseAskedValues(input);
+	const asked = parseAskedValues(input, { noneAllowed: input.expected_revision !== undefined });
 	if (!asked.ok) return asked;
 	const ref = parseIssueRef(input.ref);
 	if (!ref.ok) return ref;
@@ -65,7 +70,7 @@ export async function editIssue(
 			: { key: key.value, operation: "issue.edit" as const, projectUid: project.uid, input };
 
 	return ports.locks.withProjectLock(project.uid, () =>
-		onceForKey(ports.runtime, ports.clock, keyed, async (wrote) => {
+		journaledWrite(ports, project, "issue.edit", keyed, async (session) => {
 			// Read again under the lock: another writer may have changed the project since it was resolved.
 			const current = await viewProject(ports.content, project);
 			const writable = checkProjectWritable(current);
@@ -77,6 +82,18 @@ export async function editIssue(
 			const { name, detail } = found.value;
 			// A file without a readable `id` is named by the ID its file name starts with, as `issue show` finds it.
 			const shown = detail.id ?? fileNameId(name) ?? detail.uid ?? name;
+
+			const blocks = session.blocked.filter(
+				(entry) =>
+					entry.file === name || (entry.issueUid !== null && entry.issueUid === detail.uid),
+			);
+			if (blocks.length > 0) {
+				const acknowledged =
+					expected.value !== null && (detail.revision?.startsWith(expected.value) ?? false);
+				const first = blocks[0] as InterruptedWrite;
+				if (!acknowledged) return interrupted(shown, detail.file, detail.revision, first);
+				for (const entry of blocks) await ports.runtime.dropWrite(entry.id);
+			}
 
 			if (detail.state === "read_only") {
 				return failure(
@@ -126,14 +143,26 @@ export async function editIssue(
 			if (changes.length === 0) return success(result([], revision));
 
 			const body = changes.find((change) => change.field === "body");
-			const write = await ports.content.editIssueFields(current.path, name, {
-				fields: changes.flatMap(fieldEdit),
-				...(body === undefined ? {} : { body: body.value }),
-				expectedRevision: revision,
-			});
+			const write = await ports.content.editIssueFields(
+				current.path,
+				name,
+				{
+					fields: changes.flatMap(fieldEdit),
+					...(body === undefined ? {} : { body: body.value }),
+					expectedRevision: revision,
+				},
+				session.attempt({
+					issueUid: detail.uid,
+					issueId: detail.id,
+					expectedRevision: revision,
+					// What the receipt will hold, but `updated_at`, which is read from the file if it is settled later.
+					planned: (plan) =>
+						result(writtenChanges(changes, plan.edited, plan.body), plan.newRevision, null),
+				}),
+			);
 			switch (write.kind) {
 				case "written": {
-					wrote();
+					session.wrote();
 					const edited = result(
 						writtenChanges(changes, write.edited, write.body),
 						write.revision,

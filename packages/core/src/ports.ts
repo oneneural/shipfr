@@ -116,13 +116,53 @@ export interface ContentWriter {
 	 * bytes it reads, and again just before the file is replaced. A file the splice can't edit is `refused`; a failure to write throws
 	 * `PortFailure` (`io.failure`) and leaves the file as it was.
 	 */
-	editIssueFields(root: string, name: string, edit: FieldsEdit): Promise<IssueWrite>;
+	editIssueFields(
+		root: string,
+		name: string,
+		edit: FieldsEdit,
+		journal?: WriteJournal,
+	): Promise<IssueWrite>;
 	/**
 	 * Writes a new entry of `.shipfr/issues/` (creating the folder when it is missing) atomically, never over an
 	 * existing file: `exists` if one already has the name. A failure to write throws `PortFailure` (`io.failure`)
 	 * and leaves neither the file nor a temporary file behind.
 	 */
-	createIssueFile(root: string, name: string, file: NewIssueFile): Promise<IssueCreateWrite>;
+	createIssueFile(
+		root: string,
+		name: string,
+		file: NewIssueFile,
+		journal?: WriteJournal,
+	): Promise<IssueCreateWrite>;
+	/**
+	 * Settles what a write that stopped mid-way left in `.shipfr/issues/` (SHIP-67): `back` removes its temporary
+	 * files; `forward` first lets a temporary file with the same bytes as `write.file` but another inode replace it,
+	 * as a create would have (the bytes, so the revision, stay the same), then removes the rest. Only names that are
+	 * the writer's own temporary files for `write.file` and regular files are ever touched; anything else is left.
+	 */
+	settleWrite(
+		root: string,
+		write: Pick<WritePlan, "file" | "temps">,
+		direction: "back" | "forward",
+	): Promise<void>;
+}
+
+/** What a write is about to do to an issue file: what the writer tells the journal before it touches anything. */
+export interface WritePlan {
+	/** The entry of `.shipfr/issues/` it writes. */
+	readonly file: string;
+	/** The revision of the bytes it will write. */
+	readonly newRevision: string;
+	/** The temporary files it will make, by name in `.shipfr/issues/`. */
+	readonly temps: readonly string[];
+	/** An edit: the keys whose bytes change. A create: every key. */
+	readonly edited: readonly string[];
+	/** An edit: the body as it will be written, when it changes; null otherwise. */
+	readonly body: string | null;
+}
+
+/** Where a writer records its plan (doc-3 write path step 4). A failure to record stops the write untouched. */
+export interface WriteJournal {
+	begin(plan: WritePlan): Promise<void>;
 }
 
 export type ContentStore = ContentReader & ContentWriter;
@@ -204,10 +244,46 @@ export type KeyState =
 	| { readonly kind: "pending"; readonly createdAt: string }
 	| { readonly kind: "reused"; readonly operation: string; readonly createdAt: string };
 
+/** One write to an issue file, recorded before the file is touched (SHIP-67, doc-3's write journal). */
+export interface WriteEntry {
+	readonly projectUid: string;
+	readonly operation: KeyedOperation;
+	/** The write's idempotency key; null when it has none. */
+	readonly key: string | null;
+	readonly issueUid: string | null;
+	readonly issueId: string | null;
+	/** The entry of `.shipfr/issues/` it writes. */
+	readonly file: string;
+	/** The revision the file must have for an edit; null for a create (the name must be free). */
+	readonly expectedRevision: string | null;
+	readonly newRevision: string;
+	/** The writer's temporary files, by name in `.shipfr/issues/`. */
+	readonly temps: readonly string[];
+	/** A keyed edit: its result as far as it is known before the write, to answer the key if it is finished later. */
+	readonly planned: unknown;
+	readonly startedAt: string;
+}
+
+/** A journal entry left by a write that never finished: still to settle (`open`), or settled as `blocked`. */
+export interface InterruptedWrite extends WriteEntry {
+	/** The entry's id, as `beginWrite` returned it. */
+	readonly id: string;
+	readonly state: "open" | "blocked";
+	/** `blocked`: the revision the file had instead (null: it was gone). */
+	readonly currentRevision: string | null;
+	readonly blockedAt: string | null;
+}
+
+/** How a journaled write ended: the key (if any) gets `receipt`, or is freed when it is null. */
+export interface WriteEnd {
+	readonly key: string | null;
+	readonly receipt: Outcome<unknown> | null;
+}
+
 /**
- * ShipFR's own operational records, which are not project content (doc-3's `runtime.sqlite`): for now the receipts
- * of keyed writes. Called by core under the project lock. A store that can't be used throws `PortFailure`
- * (`store.runtime_invalid`, or `store.locked` when another process holds it too long).
+ * ShipFR's own operational records, which are not project content (doc-3's `runtime.sqlite`): the receipts of keyed
+ * writes and the write journal. Called by core under the project lock. A store that can't be used throws
+ * `PortFailure` (`store.runtime_invalid`, or `store.locked` when another process holds it too long).
  */
 export interface RuntimeStore {
 	/** Takes `key` for this request, or says who has it; expired receipts are dropped first. */
@@ -216,6 +292,19 @@ export interface RuntimeStore {
 	completeKey(key: string, receipt: Outcome<unknown>, now: Date): Promise<void>;
 	/** Frees a key whose write wrote nothing, so the caller can try again with it. */
 	releaseKey(key: string): Promise<void>;
+	/** Records a write before it touches the file; returns the entry's id. */
+	beginWrite(entry: WriteEntry): Promise<string>;
+	/**
+	 * Removes a write's entry and, in the same transaction, completes its key with the receipt (or frees the key when
+	 * the receipt is null). A key that is no longer pending is left as it is.
+	 */
+	endWrite(id: string, end: WriteEnd, now: Date): Promise<void>;
+	/** The entries of a project's writes that never finished, oldest first. */
+	interruptedWrites(projectUid: string): Promise<readonly InterruptedWrite[]>;
+	/** Marks an entry `blocked`: its file changed to `currentRevision` meanwhile, so ShipFR leaves it alone. */
+	blockWrite(id: string, currentRevision: string | null, now: Date): Promise<void>;
+	/** Removes a blocked entry once someone has seen the file as it is; its key stays as it was. */
+	dropWrite(id: string): Promise<void>;
 }
 
 export interface Clock {
@@ -243,7 +332,7 @@ export interface Ports {
 	readonly locks: ProjectLocks;
 	readonly clock: Clock;
 	readonly ids: IdGenerator;
-	/** Receipts of keyed writes; opened by the first write that carries a key. */
+	/** Receipts of keyed writes and the write journal; opened by the first write. */
 	readonly runtime: RuntimeStore;
 	/** None: no one to tell (the CLI in-process). */
 	readonly events?: EventSink;

@@ -397,7 +397,7 @@ export async function runCli(io: CliIo): Promise<number> {
 		)
 		.option(
 			"--expected-revision <revision>",
-			"edit only if the file still has this revision (as issue show prints it)",
+			"edit only if the file still has this revision (as issue show prints it); alone, only check it",
 		)
 		.option(
 			"--idempotency-key <key>",
@@ -414,9 +414,12 @@ export async function runCli(io: CliIo): Promise<number> {
 				if (!read.ok) return fail("issue.edit", read.error);
 				body = read.body;
 			}
-			if (Object.keys(fields).length === 0 && body === undefined) {
+			// With only --expected-revision it checks the revision and changes nothing (which also clears an
+			// interrupted write's block, SHIP-67).
+			const none = Object.keys(fields).length === 0 && body === undefined;
+			if (none && options.expectedRevision === undefined) {
 				return usage(
-					"issue edit needs a change: --title, --status, --priority, --assignee, --add-label, --remove-label, --labels, --estimate, --due, --body-file or --clear, such as --status in_progress.",
+					"issue edit needs a change: --title, --status, --priority, --assignee, --add-label, --remove-label, --labels, --estimate, --due, --body-file or --clear, such as --status in_progress; or only --expected-revision to check it.",
 				);
 			}
 			const outcome = await io.api.editIssue({

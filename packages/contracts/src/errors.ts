@@ -19,6 +19,7 @@ export type ErrorCode =
 	| "conflict.issue_exists"
 	| "conflict.idempotency_reused"
 	| "conflict.idempotency_pending"
+	| "conflict.write_interrupted"
 	| "validation.failed"
 	| "edit.refused"
 	| "schema.unsupported"
@@ -62,6 +63,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"conflict.issue_exists": "conflict",
 	"conflict.idempotency_reused": "conflict",
 	"conflict.idempotency_pending": "recovery_required",
+	"conflict.write_interrupted": "recovery_required",
 	"validation.failed": "validation_failed",
 	"edit.refused": "validation_failed",
 	"schema.unsupported": "schema_unsupported",

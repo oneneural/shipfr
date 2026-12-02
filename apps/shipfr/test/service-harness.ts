@@ -14,14 +14,15 @@ export interface Machine {
 	readonly data: string;
 }
 
-/** Runs the built binary to completion with the machine's HOME and SHIPFR_HOME. */
+/** Runs the built binary (or another entry, such as the crash tests') to completion with the machine's HOME and SHIPFR_HOME. */
 export function shipfr(
 	args: readonly string[],
 	cwd: string,
 	m: Machine,
 	env: Record<string, string> = {},
+	entry: string = bin,
 ): { code: number | null; stdout: string; stderr: string } {
-	const result = spawnSync(process.execPath, [bin, ...args], {
+	const result = spawnSync(process.execPath, [entry, ...args], {
 		cwd,
 		env: { PATH: process.env.PATH, HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1", ...env },
 		encoding: "utf8",
@@ -58,10 +59,11 @@ export function alive(pid: number): boolean {
 export async function startService(
 	m: Machine,
 	env: Record<string, string> = {},
+	entry: string = bin,
 ): Promise<ServiceStatus & { pid: number; address: string; port: number }> {
 	return bindTestPort(async (port) => {
 		const flag = port === 0 ? [] : ["--port", String(port)];
-		const run = shipfr(["service", "start", ...flag, "--json"], m.home, m, env);
+		const run = shipfr(["service", "start", ...flag, "--json"], m.home, m, env, entry);
 		const envelope = JSON.parse(run.stdout) as Envelope<ServiceStart>;
 		if (!envelope.ok) {
 			if (envelope.error.code === "service.start_failed" && taken(envelope.error.details.log_tail))

@@ -2,7 +2,16 @@ import { createHash } from "node:crypto";
 import { chmodSync, closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
-import { type KeyRequest, type KeyState, PortFailure, type RuntimeStore } from "@shipfr/core";
+import {
+	type InterruptedWrite,
+	type KeyedOperation,
+	type KeyRequest,
+	type KeyState,
+	PortFailure,
+	type RuntimeStore,
+	type WriteEnd,
+	type WriteEntry,
+} from "@shipfr/core";
 import { errorCode, ioFailure } from "./io-failure.ts";
 
 /** A keyed write's result, as core hands it over and gets it back. */
@@ -33,6 +42,25 @@ const MIGRATIONS: readonly string[] = [
 		completed_at TEXT
 	) STRICT;
 	CREATE INDEX receipts_by_created_at ON receipts (created_at);`,
+	// v2, the write journal (SHIP-67): one row per issue write from before it touches the file until it is finished.
+	`CREATE TABLE writes (
+		id INTEGER PRIMARY KEY,
+		project_uid TEXT NOT NULL,
+		operation TEXT NOT NULL,
+		idempotency_key TEXT,
+		issue_uid TEXT,
+		issue_id TEXT,
+		file TEXT NOT NULL,
+		expected_revision TEXT,
+		new_revision TEXT NOT NULL,
+		temps TEXT NOT NULL,
+		planned TEXT,
+		state TEXT NOT NULL CHECK (state IN ('open', 'blocked')),
+		current_revision TEXT,
+		started_at TEXT NOT NULL,
+		blocked_at TEXT
+	) STRICT;
+	CREATE INDEX writes_by_project ON writes (project_uid, id);`,
 ];
 
 /** The schema version this ShipFR writes; a newer file is never written. */
@@ -45,7 +73,7 @@ export interface RuntimeStoreOptions {
 	readonly busyTimeoutMs?: number;
 }
 
-/** The runtime store in `runtime.sqlite`, opened by its first use. */
+/** The runtime store in `runtime.sqlite`, opened by its first use: the first write. */
 export interface FileRuntimeStore extends RuntimeStore {
 	readonly path: string;
 	/** Closes the database, if it was opened; the next use opens it again. */
@@ -66,6 +94,29 @@ interface Statements {
 	readonly insert: StatementSync;
 	readonly complete: StatementSync;
 	readonly release: StatementSync;
+	readonly beginWrite: StatementSync;
+	readonly deleteWrite: StatementSync;
+	readonly projectWrites: StatementSync;
+	readonly blockWrite: StatementSync;
+	readonly dropWrite: StatementSync;
+}
+
+interface WriteRow {
+	readonly id: number | bigint;
+	readonly project_uid: string;
+	readonly operation: string;
+	readonly idempotency_key: string | null;
+	readonly issue_uid: string | null;
+	readonly issue_id: string | null;
+	readonly file: string;
+	readonly expected_revision: string | null;
+	readonly new_revision: string;
+	readonly temps: string;
+	readonly planned: string | null;
+	readonly state: string;
+	readonly current_revision: string | null;
+	readonly started_at: string;
+	readonly blocked_at: string | null;
 }
 
 interface Open {
@@ -82,11 +133,12 @@ interface ReceiptRow {
 }
 
 /**
- * ShipFR's operational records in `<data folder>/runtime.sqlite` (doc-3), through `node:sqlite`: for now the
- * receipts of keyed writes (SHIP-36). Nothing opens the file until the first keyed write, so reads never create it.
+ * ShipFR's operational records in `<data folder>/runtime.sqlite` (doc-3), through `node:sqlite`: the receipts of
+ * keyed writes (SHIP-36) and the write journal (SHIP-67). Nothing opens the file until the first write, so reads
+ * never create it.
  * The file is created 0600 in a 0700 data folder, in WAL mode with `synchronous=FULL`. It is authoritative, never
  * disposable: a file that can't be read, isn't a database, is damaged, belongs to another program or has a newer
- * schema stops keyed writes with `store.runtime_invalid` and is left exactly as it is.
+ * schema stops writes with `store.runtime_invalid` and is left exactly as it is.
  *
  * Every call is one short `BEGIN IMMEDIATE` transaction, taken while core holds the project lock and never across
  * file I/O, so the lock order is always project lock, then the database.
@@ -152,6 +204,48 @@ export function createFileRuntimeStore(
 		async releaseKey(key: string): Promise<void> {
 			await use(({ statements }) => statements.release.run(key));
 		},
+		async beginWrite(entry: WriteEntry): Promise<string> {
+			const planned = entry.planned === null ? null : JSON.stringify(entry.planned);
+			return use(({ statements }) => {
+				const { lastInsertRowid } = statements.beginWrite.run(
+					entry.projectUid,
+					entry.operation,
+					entry.key,
+					entry.issueUid,
+					entry.issueId,
+					entry.file,
+					entry.expectedRevision,
+					entry.newRevision,
+					JSON.stringify(entry.temps),
+					planned,
+					entry.startedAt,
+				);
+				return String(lastInsertRowid);
+			});
+		},
+		async endWrite(id: string, end: WriteEnd, now: Date): Promise<void> {
+			const receipt = end.receipt === null ? null : JSON.stringify(end.receipt);
+			await use(({ statements }) => {
+				statements.deleteWrite.run(id);
+				if (end.key === null) return;
+				if (receipt === null) statements.release.run(end.key);
+				else statements.complete.run(receipt, now.toISOString(), end.key);
+			});
+		},
+		async interruptedWrites(projectUid: string): Promise<readonly InterruptedWrite[]> {
+			const rows = await use(
+				({ statements }) => statements.projectWrites.all(projectUid) as unknown as WriteRow[],
+			);
+			return rows.map((row) => writeOf(row, path));
+		},
+		async blockWrite(id: string, currentRevision: string | null, now: Date): Promise<void> {
+			await use(({ statements }) =>
+				statements.blockWrite.run(currentRevision, now.toISOString(), id),
+			);
+		},
+		async dropWrite(id: string): Promise<void> {
+			await use(({ statements }) => statements.dropWrite.run(id));
+		},
 		close() {
 			const closing = opening;
 			opening = undefined;
@@ -165,7 +259,7 @@ export function createFileRuntimeStore(
 
 /** Opens the file, creating it when missing, checks it is ShipFR's, sound and not newer, and brings its schema up. */
 async function openRuntime(dataFolder: string, path: string, busyTimeoutMs: number): Promise<Open> {
-	// Loaded here, not at the top: only a keyed write needs SQLite, so other commands never load it.
+	// Loaded here, not at the top: only a write needs SQLite, so read commands never load it.
 	const { DatabaseSync } = await import("node:sqlite");
 	try {
 		mkdirSync(dataFolder, { recursive: true, mode: 0o700 });
@@ -273,6 +367,55 @@ function prepare(db: DatabaseSync): Statements {
 			"UPDATE receipts SET state = 'done', receipt = ?, completed_at = ? WHERE key = ? AND state = 'pending'",
 		),
 		release: db.prepare("DELETE FROM receipts WHERE key = ? AND state = 'pending'"),
+		beginWrite: db.prepare(
+			`INSERT INTO writes (project_uid, operation, idempotency_key, issue_uid, issue_id, file, expected_revision,
+				new_revision, temps, planned, state, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)`,
+		),
+		deleteWrite: db.prepare("DELETE FROM writes WHERE id = ?"),
+		projectWrites: db.prepare("SELECT * FROM writes WHERE project_uid = ? ORDER BY id"),
+		blockWrite: db.prepare(
+			"UPDATE writes SET state = 'blocked', current_revision = ?, blocked_at = ? WHERE id = ?",
+		),
+		dropWrite: db.prepare("DELETE FROM writes WHERE id = ? AND state = 'blocked'"),
+	};
+}
+
+const OPERATIONS: ReadonlySet<string> = new Set<KeyedOperation>(["issue.create", "issue.edit"]);
+
+/** A journal row as core sees it; a row ShipFR could not have written means the file is damaged. */
+function writeOf(row: WriteRow, path: string): InterruptedWrite {
+	let temps: unknown;
+	let planned: unknown = null;
+	try {
+		temps = JSON.parse(row.temps);
+		if (row.planned !== null) planned = JSON.parse(row.planned);
+	} catch {
+		throw invalid(path, "damaged", `${path} holds a write journal entry that isn't valid JSON.`);
+	}
+	const state = row.state === "blocked" ? "blocked" : "open";
+	if (
+		!OPERATIONS.has(row.operation) ||
+		!Array.isArray(temps) ||
+		!temps.every((temp) => typeof temp === "string")
+	) {
+		throw invalid(path, "damaged", `${path} holds a write journal entry ShipFR didn't write.`);
+	}
+	return {
+		id: String(row.id),
+		projectUid: row.project_uid,
+		operation: row.operation as KeyedOperation,
+		key: row.idempotency_key,
+		issueUid: row.issue_uid,
+		issueId: row.issue_id,
+		file: row.file,
+		expectedRevision: row.expected_revision,
+		newRevision: row.new_revision,
+		temps: temps as string[],
+		planned,
+		startedAt: row.started_at,
+		state,
+		currentRevision: row.current_revision,
+		blockedAt: row.blocked_at,
 	};
 }
 
@@ -349,7 +492,7 @@ function invalid(
 		message: `${message} Nothing was written.`,
 		hint:
 			extra.hint ??
-			"ShipFR never recreates it. Restore it from a backup, or move it aside to start with no receipts; writes without an idempotency key still work.",
+			"ShipFR never recreates it, and writes to issues wait for it. Restore it from a backup, or move it aside to start with no receipts and no record of interrupted writes; reading still works.",
 		details: {
 			path,
 			reason,

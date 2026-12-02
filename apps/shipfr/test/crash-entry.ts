@@ -1,0 +1,72 @@
+#!/usr/bin/env node
+// Tests only, never shipped: `shipfr` as `src/bin.ts` runs it, with the real adapters, except that it kills itself
+// (SIGKILL: nothing runs after it, as when the machine loses power or a person kills it) at one step of an issue
+// write, named by SHIPFR_TEST_CRASH:
+// - `journaled`: just after the journal entry is recorded, before any temporary file;
+// - `temp`: once the temporary files are written and flushed, before the rename (an edit) or link (a create);
+// - `renamed`: just after that rename or link;
+// - `receipt`: after the write and its read-back, just before the entry ends with the receipt.
+// Without the variable it is `shipfr`. A service it starts runs this file too, with the same variable.
+import { link, open, rename, unlink } from "node:fs/promises";
+import { homedir } from "node:os";
+import process from "node:process";
+import type { RuntimeStore } from "@shipfr/core";
+import type { FileOps } from "@shipfr/store";
+import { main } from "../src/compose.ts";
+
+const at = process.env.SHIPFR_TEST_CRASH ?? "";
+const die = (): never => {
+	process.kill(process.pid, "SIGKILL");
+	throw new Error("unreachable");
+};
+
+/** The first rename or link of a write is the one that puts its file in place. */
+let placed = false;
+const place =
+	<A extends unknown[]>(call: (...args: A) => Promise<void>) =>
+	async (...args: A): Promise<void> => {
+		const first = !placed;
+		placed = true;
+		if (first && at === "temp") die();
+		await call(...args);
+		if (first && at === "renamed") die();
+	};
+const fileOps: FileOps = { open, unlink, rename: place(rename), link: place(link) };
+
+const runtime = (store: RuntimeStore): RuntimeStore => ({
+	reserveKey: (request) => store.reserveKey(request),
+	completeKey: (key, receipt, now) => store.completeKey(key, receipt, now),
+	releaseKey: (key) => store.releaseKey(key),
+	interruptedWrites: (projectUid) => store.interruptedWrites(projectUid),
+	blockWrite: (id, revision, now) => store.blockWrite(id, revision, now),
+	dropWrite: (id) => store.dropWrite(id),
+	beginWrite: async (entry) => {
+		const id = await store.beginWrite(entry);
+		if (at === "journaled") die();
+		return id;
+	},
+	endWrite: async (id, end, now) => {
+		if (at === "receipt") die();
+		await store.endWrite(id, end, now);
+	},
+});
+
+process.exitCode = await main({
+	argv: process.argv.slice(2),
+	cwd: process.cwd(),
+	env: process.env,
+	platform: process.platform,
+	home: homedir(),
+	stdin: process.stdin,
+	stdout: process.stdout,
+	stderr: process.stderr,
+	stdio: { input: process.stdin, output: process.stdout },
+	execPath: process.execPath,
+	entry: process.argv[1] ?? "",
+	pid: process.pid,
+	onShutdownSignal: (stop) => {
+		process.once("SIGTERM", stop);
+		process.once("SIGINT", stop);
+	},
+	...(at === "" ? {} : { fileOps, runtime }),
+});

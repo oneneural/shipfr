@@ -115,6 +115,7 @@ describe("the service's API routes", () => {
 		["conflict.stale_revision", 409],
 		["conflict.idempotency_reused", 409],
 		["conflict.idempotency_pending", 409],
+		["conflict.write_interrupted", 409],
 		["store.runtime_invalid", 503],
 		["conflict.project_moved", 409],
 		["validation.failed", 422],
