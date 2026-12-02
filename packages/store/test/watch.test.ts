@@ -306,21 +306,35 @@ describe("watchProjectFolders with mounts", waitsForFileEvents, () => {
 
 	it("hints a document written, renamed and deleted in a mount's folders, by its path", async () => {
 		const { root, docs } = mounted();
+		const http = join(docs, "api", "http.md");
+		const rest = join(docs, "api", "rest.md");
 		const w = watching(root, [DOCS]);
 		await settled(w, root);
-		writeFileSync(join(docs, "guide.md"), "# Guide, edited\n");
-		await until(() => w.paths().includes("docs/guide.md"));
+		await untilMade(
+			() => writeFileSync(join(docs, "guide.md"), `# Guide ${Date.now()}\n`),
+			() => w.paths().includes("docs/guide.md"),
+		);
 		w.hints.length = 0;
-		writeFileSync(join(docs, "api", "http.md"), "# HTTP\n");
-		await until(() => w.paths().includes("docs/api/http.md"));
+		await untilMade(
+			() => writeFileSync(http, `# HTTP ${Date.now()}\n`),
+			() => w.paths().includes("docs/api/http.md"),
+		);
 		w.hints.length = 0;
-		renameSync(join(docs, "api", "http.md"), join(docs, "api", "rest.md"));
-		await until(
+		await untilMade(
+			() => {
+				if (existsSync(rest)) renameSync(rest, http);
+				renameSync(http, rest);
+			},
 			() => w.paths().includes("docs/api/http.md") && w.paths().includes("docs/api/rest.md"),
 		);
 		w.hints.length = 0;
-		rmSync(join(docs, "api", "rest.md"));
-		await until(() => w.paths().includes("docs/api/rest.md"));
+		await untilMade(
+			() => {
+				if (!existsSync(rest)) writeFileSync(rest, "# REST\n");
+				rmSync(rest);
+			},
+			() => w.paths().includes("docs/api/rest.md"),
+		);
 	});
 
 	it("hints nothing for an excluded folder, node_modules or a name that isn't Markdown", async () => {
@@ -330,8 +344,11 @@ describe("watchProjectFolders with mounts", waitsForFileEvents, () => {
 		writeFileSync(join(docs, "drafts", "wip.md"), "# WIP\n");
 		writeFileSync(join(docs, "node_modules", "x", "README.md"), "# x\n");
 		writeFileSync(join(docs, "notes.txt"), "x\n");
-		writeFileSync(join(docs, "last.md"), "# Last\n");
-		await until(() => w.paths().includes("docs/last.md"));
+		// Written last, so once it is reported the others' events have come too (events come in order).
+		await untilMade(
+			() => writeFileSync(join(docs, "last.md"), `# Last ${Date.now()}\n`),
+			() => w.paths().includes("docs/last.md"),
+		);
 		await pause(150);
 		expect(w.paths().filter((path) => path !== "docs/last.md")).toStrictEqual([]);
 		expect(w.folders()).toBe(false);
@@ -339,14 +356,22 @@ describe("watchProjectFolders with mounts", waitsForFileEvents, () => {
 
 	it("watches a folder made in a mount after it started, and the writes in it (folder by folder)", async () => {
 		const { root, docs } = mounted();
+		const guides = join(docs, "guides");
 		const w = watching(root, [DOCS], { recursive: false });
 		await settled(w, root);
-		mkdirSync(join(docs, "guides"));
-		await until(() => w.folders());
+		await untilMade(
+			() => {
+				rmSync(guides, { recursive: true, force: true });
+				mkdirSync(guides);
+			},
+			() => w.folders(),
+		);
 		expect(w.watch.folders()).toStrictEqual({ total: 3, watched: 3 });
 		await settled(w, root);
-		writeFileSync(join(docs, "guides", "a.md"), "# A\n");
-		await until(() => w.paths().includes("docs/guides/a.md"));
+		await untilMade(
+			() => writeFileSync(join(guides, "a.md"), `# A ${Date.now()}\n`),
+			() => w.paths().includes("docs/guides/a.md"),
+		);
 	});
 
 	it("reports a write in a folder made after it started, with no watcher to add (recursive, macOS)", async () => {
@@ -355,15 +380,10 @@ describe("watchProjectFolders with mounts", waitsForFileEvents, () => {
 		await settled(w, root);
 		mkdirSync(join(docs, "guides"));
 		expect(w.watch.folders()).toStrictEqual({ total: 2, watched: 2 });
-		// Written again every 3 s until reported, within ARRIVAL_MS, as a write made while FSEvents is busy can be lost.
-		await diagnosed(async () => {
-			const deadline = Date.now() + ARRIVAL_MS;
-			do {
-				writeFileSync(join(docs, "guides", "a.md"), `# A ${Date.now()}\n`);
-				if (await holds(() => w.paths().includes("docs/guides/a.md"), 3_000)) return;
-			} while (Date.now() < deadline);
-			throw new Error("timed out");
-		});
+		await untilMade(
+			() => writeFileSync(join(docs, "guides", "a.md"), `# A ${Date.now()}\n`),
+			() => w.paths().includes("docs/guides/a.md"),
+		);
 	});
 
 	it("follows new mounts in place, and the issue folder's watcher keeps reporting", async () => {
@@ -373,17 +393,14 @@ describe("watchProjectFolders with mounts", waitsForFileEvents, () => {
 		await settled(w, root);
 		w.watch.mounts([watchMountOf({ key: "notes", path: "notes", exclude: [], landing: null })]);
 		expect(w.watch.folders()).toStrictEqual({ total: 1, watched: 1 });
-		// A watcher just started can miss its first moments (the service checks every project then), so the write is
-		// made again every 3 s until it is reported, within ARRIVAL_MS.
-		await diagnosed(async () => {
-			const deadline = Date.now() + ARRIVAL_MS;
-			do {
-				writeFileSync(join(root, "notes", "a.md"), `# A ${Date.now()}\n`);
-				if (await holds(() => w.paths().includes("notes/a.md"), 3_000)) return;
-			} while (Date.now() < deadline);
-			throw new Error("timed out");
-		});
-		writeFileSync(join(issues, "ATL-1-one.md"), "a");
-		await until(() => w.names().includes("ATL-1-one.md"));
+		// A watcher just started can miss its first moments (the service checks every project then).
+		await untilMade(
+			() => writeFileSync(join(root, "notes", "a.md"), `# A ${Date.now()}\n`),
+			() => w.paths().includes("notes/a.md"),
+		);
+		await untilMade(
+			() => writeFileSync(join(issues, "ATL-1-one.md"), `a ${Date.now()}`),
+			() => w.names().includes("ATL-1-one.md"),
+		);
 	});
 });
