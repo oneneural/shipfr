@@ -1,8 +1,8 @@
 import { spawn } from "node:child_process";
 import { type Browser, chromium, type Page } from "playwright-core";
 import { afterAll } from "vitest";
-import { diagnosed } from "../../../test/file-events.ts";
-import { bin, type Machine } from "./service-harness.ts";
+import { diagnosed, type Witness } from "../../../test/file-events.ts";
+import { bin, DROPPED_MS, LIVE_MS, liveChange, type Machine } from "./service-harness.ts";
 
 // The browser tests (`*web*.test.ts`) drive the installed Google Chrome with playwright-core (no browser download)
 // against the built binary and web build; a Chrome elsewhere can be named with SHIPFR_TEST_CHROME. In CI (`CI` set)
@@ -44,9 +44,6 @@ export const PANE_COOKIE = {
 	path: "/",
 } as const;
 
-/** Each live change must show within this, without a reload. */
-const LIVE_MS = 2_000;
-
 /** Runs a script in the page and returns its value (the tests compile without the DOM's types). */
 export async function js<T>(page: Page, expression: string): Promise<T> {
 	return (await page.evaluate(expression)) as T;
@@ -64,12 +61,35 @@ export async function shows(page: Page, expression: string, ms = LIVE_MS): Promi
 	}
 }
 
+/** A change made outside ShipFR: when it was written, the file's name, and the test's own witness of the system. */
+export interface FileChange {
+	readonly wroteAt: number;
+	readonly name: string;
+	readonly system: Witness;
+}
+
 /**
- * `shows` for a change made outside ShipFR, which reaches the page through a file event: a speed budget
- * (test/file-events.ts). When it fails, the error also says what the file-event canary saw.
+ * `shows` for a change made outside ShipFR, which reaches the page through a file event or the service's stat check:
+ * a speed budget (test/file-events.ts), 2 s, or 5 s when the system was late with it (service-harness `liveChange`).
+ * When it fails, the error also says what the file-event canary saw.
  */
-export function showsFileChange(page: Page, expression: string): Promise<void> {
-	return diagnosed(() => shows(page, expression));
+export function showsFileChange(
+	page: Page,
+	m: Machine,
+	change: FileChange,
+	expression: string,
+): Promise<void> {
+	const { wroteAt, name, system } = change;
+	return diagnosed(async () => {
+		const deadline = wroteAt + DROPPED_MS;
+		while ((await js(page, `Boolean(${expression})`)) !== true) {
+			if (Date.now() > deadline) {
+				liveChange(m, wroteAt, Number.POSITIVE_INFINITY, system.announced(name, wroteAt));
+			}
+			await new Promise((resolve) => setTimeout(resolve, 50));
+		}
+		liveChange(m, wroteAt, Date.now(), system.announced(name, wroteAt));
+	});
 }
 
 /** `shipfr mcp start` in `cwd`, one `tools/call`, then closed: as an agent's client would. */

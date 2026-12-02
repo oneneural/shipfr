@@ -12,19 +12,21 @@ import type { Envelope, ServiceControl, ServiceEvent } from "@shipfr/contracts";
 import type { WatchFolders } from "@shipfr/service";
 import { createServiceFiles, watchProjectFolders } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
-import { diagnosed } from "../../../test/file-events.ts";
+import { diagnosed, witness } from "../../../test/file-events.ts";
 import { testPorts } from "../../../test/ports.ts";
 import { createServing } from "../src/compose.ts";
 import { createServiceControl } from "../src/service-control.ts";
 import { machine, VERSION } from "./harness.ts";
-import { serviceFiles, shipfr, startService, until } from "./service-harness.ts";
+import { liveChange, serviceFiles, shipfr, startService, until } from "./service-harness.ts";
 
 // SHIP-13.12: while the service runs, a document changed in a mounted folder by any editor reaches every subscribed
 // client as one `document.changed`, within the bounds issues have (ADR 0006); excluded folders never report, and the
 // watching follows the mounts. The tests at the end drop the file events, as a busy macOS fseventsd does, or cap the
 // watched folders, and show the stat checks find the changes within their bounds.
 // The file waits for file events, so it runs after the rest of the suite, one file at a time (vitest.config.ts, project
-// shipfr-watch). Each wait is an arrival check (service-harness `until`, 10 s) unless it is marked a speed budget.
+// shipfr-watch). Each wait is an arrival check (service-harness `until`, 10 s) unless it is marked a speed budget. A
+// live change made with the built service running has 2 s, or 5 s when the system was late with it (service-harness
+// `liveChange`); the in-process tests at the end hold the stat checks to their own bounds.
 
 type M = ReturnType<typeof machine>;
 type ChangeEvent = Extract<ServiceEvent, { type: "change" }>;
@@ -67,11 +69,27 @@ async function follow(m: M) {
 		signal: controller.signal,
 		retryMs: 50,
 	});
+	// When the system announced each change, as a watcher of the test's own heard it.
+	const system = witness(m.home);
+	cleanups.push(() => system.close());
 	await until(() => events.some((e) => e.type === "ready"));
 	const changes = (): ChangeEvent[] => events.filter((e): e is ChangeEvent => e.type === "change");
 	return {
 		changes,
 		arrived,
+		/**
+		 * Speed budget: the change at `index`, to the file `name`, arrived within 2 s of the write at `wroteAt`, or within
+		 * 5 s when the system was late with it (`liveChange`).
+		 */
+		live: (index: number, wroteAt: number, name: string): Promise<void> =>
+			diagnosed(async () =>
+				liveChange(
+					m,
+					wroteAt,
+					arrived[index] ?? Number.POSITIVE_INFINITY,
+					system.announced(name, wroteAt),
+				),
+			),
 		/** Waits for `count` changes in all, then long enough for any other to come. */
 		settle: async (count: number, quiet = 700): Promise<ChangeEvent[]> => {
 			await diagnosed(() => until(() => changes().length >= count));
@@ -138,7 +156,7 @@ async function serveHere(m: M, watch: NonNullable<Parameters<typeof createServin
 const project = (atlas: string) => ({ uid: ATLAS_UID, key: "ATL", path: atlas });
 
 describe("mounted documents edited outside ShipFR while the service runs", () => {
-	it("gives one document.changed within 2 s for a new, an edited, a renamed and a deleted document", async () => {
+	it("gives one document.changed within 2 s (5 s when the system was late) for a new, an edited, a renamed and a deleted document", async () => {
 		const m = machine();
 		const atlas = atlasWithDocs(m);
 		const docs = join(atlas, "docs");
@@ -150,7 +168,7 @@ describe("mounted documents edited outside ShipFR while the service runs", () =>
 		let wroteAt = Date.now();
 		writeFileSync(join(docs, "api", "new.md"), "# New\n");
 		let [last] = (await stream.settle(1)).slice(-1);
-		await within(stream.arrived, 0, wroteAt, 2000);
+		await stream.live(0, wroteAt, "new.md");
 		expect(last).toStrictEqual({
 			type: "change",
 			cursor: last?.cursor,
@@ -167,7 +185,7 @@ describe("mounted documents edited outside ShipFR while the service runs", () =>
 		wroteAt = Date.now();
 		appendFileSync(join(docs, "guide.md"), "\nA line from an editor.\n");
 		[last] = (await stream.settle(2)).slice(-1);
-		await within(stream.arrived, 1, wroteAt, 2000);
+		await stream.live(1, wroteAt, "guide.md");
 		expect(last).toMatchObject({
 			kind: "document.changed",
 			document: { path: "docs/guide.md", mount: "docs", previous_path: null },
@@ -177,7 +195,7 @@ describe("mounted documents edited outside ShipFR while the service runs", () =>
 		wroteAt = Date.now();
 		renameSync(join(docs, "api", "new.md"), join(docs, "api", "renamed.md"));
 		[last] = (await stream.settle(3)).slice(-1);
-		await within(stream.arrived, 2, wroteAt, 2000);
+		await stream.live(2, wroteAt, "renamed.md");
 		expect(last).toMatchObject({
 			kind: "document.changed",
 			document: { path: "docs/api/renamed.md", previous_path: "docs/api/new.md" },
@@ -187,7 +205,7 @@ describe("mounted documents edited outside ShipFR while the service runs", () =>
 		wroteAt = Date.now();
 		rmSync(join(docs, "api", "renamed.md"));
 		[last] = (await stream.settle(4)).slice(-1);
-		await within(stream.arrived, 3, wroteAt, 2000);
+		await stream.live(3, wroteAt, "renamed.md");
 		expect(last).toMatchObject({
 			kind: "document.changed",
 			document: { path: "docs/api/renamed.md", previous_path: null },
@@ -238,7 +256,7 @@ describe("mounted documents edited outside ShipFR while the service runs", () =>
 		let wroteAt = Date.now();
 		appendFileSync(join(atlas, "notes", "a.md"), "\nEdited.\n");
 		let [last] = (await stream.settle(2)).slice(-1);
-		await within(stream.arrived, 1, wroteAt, 2000);
+		await stream.live(1, wroteAt, "a.md");
 		expect(last).toMatchObject({
 			kind: "document.changed",
 			document: { path: "notes/a.md", mount: "notes" },
@@ -265,7 +283,7 @@ describe("mounted documents edited outside ShipFR while the service runs", () =>
 		wroteAt = Date.now();
 		appendFileSync(join(atlas, "wiki", "home.md"), "\nEdited.\n");
 		[last] = (await stream.settle(5)).slice(-1);
-		await within(stream.arrived, 4, wroteAt, 2000);
+		await stream.live(4, wroteAt, "home.md");
 		expect(last).toMatchObject({
 			kind: "document.changed",
 			document: { path: "wiki/home.md", mount: "wiki" },

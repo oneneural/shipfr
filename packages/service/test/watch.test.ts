@@ -107,6 +107,7 @@ function setup(
 		fastCheckMs?: number;
 		fastForMs?: number;
 		armFastForMs?: number;
+		onArmLook?: (path: string) => void;
 	} = {},
 ) {
 	const reconciler = new FakeReconciler();
@@ -159,6 +160,7 @@ function setup(
 		fastForMs: options.fastForMs ?? 60_000,
 		armFastForMs: options.armFastForMs ?? 0,
 		log: (line) => lines.push(line),
+		...(options.onArmLook === undefined ? {} : { onArmLook: options.onArmLook }),
 	});
 	opened.push(watching);
 	const live = (path: string): FakeFolders | undefined =>
@@ -305,6 +307,44 @@ describe("project watching", () => {
 		await watching.start();
 		await until(() => reconciler.calls.length === 2);
 		expect(reconciler.calls.map((c) => c.scope)).toStrictEqual(["all", "all"]);
+	});
+
+	it("tells a test when that look has run: after its reconcile, once each time a watcher starts", async () => {
+		const looks: string[] = [];
+		const { reconciler, watching, live } = setup({
+			armGraceMs: 50,
+			onArmLook: (path) => looks.push(path),
+		});
+		let open: () => void = () => undefined;
+		reconciler.gate = new Promise((resolve) => {
+			open = resolve;
+		});
+		const started = watching.start();
+		// The start's own look isn't the one after the watcher started.
+		await until(() => reconciler.calls.length === 1);
+		open();
+		await started;
+		expect(looks).toStrictEqual([]);
+		// The look after the start: held in its reconcile, so heard only once that ends.
+		reconciler.gate = new Promise((resolve) => {
+			open = resolve;
+		});
+		await until(() => reconciler.calls.length === 2);
+		await sleep(30);
+		expect(looks).toStrictEqual([]);
+		open();
+		await until(() => looks.length === 1);
+		expect(looks).toStrictEqual(["/dev/a"]);
+		// A hint's reconcile is not that look.
+		live("/dev/a")?.send({ kind: "names", names: ["ATL-1.md"] });
+		await until(() => reconciler.calls.length === 3);
+		await sleep(30);
+		expect(looks).toHaveLength(1);
+		// A watcher started again after it failed brings its own look.
+		live("/dev/a")?.send({ kind: "failed", message: "EMFILE" });
+		await until(() => looks.length === 2);
+		await sleep(100);
+		expect(looks).toStrictEqual(["/dev/a", "/dev/a"]);
 	});
 
 	it("sweeps: re-reads the registry, restarts a watcher that is no longer current, and reconciles every file", async () => {

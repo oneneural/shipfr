@@ -126,6 +126,78 @@ export async function startLogged(
 	});
 }
 
+/** SHIP-11's live budget: a change reaches a client within this while file events announce it. */
+export const LIVE_MS = 2_000;
+
+/**
+ * The documented bound while the system drops file events (http-api.md, 'When file events go missing'; ADR 0006):
+ * the service's stat check, every 5 s while events keep up, finds the change.
+ */
+export const DROPPED_MS = 5_000;
+
+/** What the service logs when a stat check finds a change no file event announced, while it checks every 5 s. */
+const NO_FILE_EVENT = " watch: a change came with no file event";
+
+/** The machine's service log lines about watching. */
+function watchLines(m: Machine): string[] {
+	const { log } = serviceFiles(m);
+	return existsSync(log)
+		? readFileSync(log, "utf8")
+				.split("\n")
+				.filter((line) => line.includes(" watch: "))
+		: [];
+}
+
+/**
+ * What the machine's service logged about watching, for a missed budget: `a change came with no file event` means a
+ * stat check found a change the system didn't announce in time; no such line means a file event announced it, so the
+ * time went to a late event or a slow service (the canary tells which is likelier).
+ */
+function watchLog(m: Machine): string {
+	const lines = watchLines(m);
+	return lines.length === 0 ? "service log: no watch lines" : `service log: ${lines.join(" | ")}`;
+}
+
+/**
+ * The speed budget of a change made outside ShipFR, written at `wroteAt` and seen by a client at `seenAt` (ms since the
+ * epoch, or Infinity when it never came). It holds when the change took under LIVE_MS. It holds under DROPPED_MS when
+ * the system was late and ShipFR was not:
+ * - the service logged, between the write and `seenAt`, that a stat check found a change no file event announced (the
+ *   system dropped it). The service logs that once, when its checks go from every 5 s to every second; after that a
+ *   dropped change is found within about a second and keeps LIVE_MS. The line names no file, so the test must have no
+ *   other change in flight.
+ * - or the system announced it late (`announcedAt`, from a test's own `witness`), and the client saw it within LIVE_MS
+ *   of that.
+ * Throws with the times, the service's watch lines and what the witness heard otherwise.
+ */
+export function liveChange(
+	m: Machine,
+	wroteAt: number,
+	seenAt: number,
+	announcedAt: number | null,
+): void {
+	const took = seenAt - wroteAt;
+	if (took < LIVE_MS) return;
+	const found = watchLines(m).some((line) => {
+		if (!line.includes(NO_FILE_EVENT)) return false;
+		const at = Date.parse(line.slice(0, line.indexOf(" ")));
+		return at >= wroteAt && at <= seenAt;
+	});
+	const late = announcedAt !== null && seenAt - announcedAt < LIVE_MS;
+	if ((found || late) && took < DROPPED_MS) return;
+	const system =
+		announcedAt === null
+			? "the test's own watcher heard no event for it"
+			: `the test's own watcher heard it after ${announcedAt - wroteAt} ms`;
+	throw new Error(
+		!Number.isFinite(took)
+			? `a change was not seen within ${DROPPED_MS} ms (${system}; ${watchLog(m)})`
+			: found || late
+				? `a change the system was late with took ${took} ms, over the ${DROPPED_MS} ms bound (${system}; ${watchLog(m)})`
+				: `a change took ${took} ms, over the ${LIVE_MS} ms live budget, and the system wasn't late with it (${system}; ${watchLog(m)})`,
+	);
+}
+
 /** Waits until `check` holds, up to `ms`. */
 export async function until(check: () => boolean, ms = 10_000): Promise<void> {
 	const deadline = Date.now() + ms;

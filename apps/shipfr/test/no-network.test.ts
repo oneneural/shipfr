@@ -9,7 +9,7 @@ import type { Browser } from "playwright-core";
 import { describe, expect, it } from "vitest";
 import { machine } from "./harness.ts";
 import { type Machine, shipfr, startService } from "./service-harness.ts";
-import { browser, js } from "./web-harness.ts";
+import { browser, js, shows } from "./web-harness.ts";
 
 // SHIP-13.7 (SHIP-59, SHIP-70): no code path of ShipFR reaches beyond this machine. Every `shipfr` process here (the
 // CLI, the service it starts, the MCP server) loads network-guard.ts through NODE_OPTIONS, which records and refuses
@@ -260,10 +260,12 @@ describe.skipIf(browser === null)(
 			seen.push(...(await violations()));
 
 			await page.goto(`${address}/projects/ATL/issues/ATL-101`);
-			await page.waitForSelector("[data-issue-page] article");
-			expect(
-				await js(page, `document.querySelector("[data-issue-page] article")?.textContent`),
-			).toContain("The remote content issue.");
+			// The article shows the title first and the body once it has loaded: wait for the body (an arrival, not a budget).
+			await shows(
+				page,
+				`document.querySelector("[data-issue-page] article")?.textContent.includes("The remote content issue.")`,
+				10_000,
+			);
 			// Nothing from the body became a fetching element.
 			expect(
 				await js(
