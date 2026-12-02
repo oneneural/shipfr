@@ -53,9 +53,9 @@ afterEach(async () => {
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
- * What the machine's service logged about watching. On a missed budget it tells a dropped event from a slow service:
- * `a change came with no file event` means a stat check found the change the system never announced (ADR 0006's 5 s
- * bound, SHIP-13.11); no such line means the service had the event in time to keep the budget.
+ * What the machine's service logged about watching, for a missed budget: `a change came with no file event` means a
+ * stat check found a change the system didn't announce in time (ADR 0006's 5 s bound, SHIP-13.11); no such line means
+ * a file event announced it, so the time went to a late event or a slow service (the canary tells which is likelier).
  */
 function watchLog(m: M): string {
 	const { log } = serviceFiles(m);
