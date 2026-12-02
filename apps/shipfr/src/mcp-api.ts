@@ -84,8 +84,8 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 			// Nothing was listening: the service went away since its record was read. Nothing happened, so start it
 			// again and send the call once more.
 			let unsentRetries = 1;
-			// The answer was lost after the call was sent: only a keyed write may go again.
-			let lostResends = isKeyedWrite(method, args[0]) ? 1 : 0;
+			// The answer was lost after the call was sent: only a keyed write or a holder's own claim call may go again.
+			let lostResends = isKeyedWrite(method, args[0]) || isHolderCall(method) ? 1 : 0;
 			for (;;) {
 				const api = await client();
 				if (!api.ok) return api as Result;
@@ -113,6 +113,10 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 			showIssue: through("showIssue"),
 			editIssue: through("editIssue"),
 			createIssue: through("createIssue"),
+			claimIssue: through("claimIssue"),
+			renewClaim: through("renewClaim"),
+			releaseClaim: through("releaseClaim"),
+			revokeClaim: through("revokeClaim"),
 		},
 		async ensure() {
 			const api = await client();
@@ -130,6 +134,15 @@ function isKeyedWrite(method: keyof ShipfrApi, input: unknown): boolean {
 		"idempotency_key" in input &&
 		input.idempotency_key !== undefined
 	);
+}
+
+/**
+ * A claim, renewal or release by one holder: sent twice, it ends as once (a repeated claim renews, a repeated release
+ * finds nothing to do, and someone else's claim meanwhile is a conflict). A revoke is not: it could end a claim made
+ * since the first one.
+ */
+function isHolderCall(method: keyof ShipfrApi): boolean {
+	return method === "claimIssue" || method === "renewClaim" || method === "releaseClaim";
 }
 
 function mismatch(running: string, mine: string): Outcome<never> {

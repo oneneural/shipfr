@@ -2,6 +2,11 @@ import { posix } from "node:path";
 import type { Change, Outcome } from "@shipfr/contracts";
 import { editSource, formatNewFile, parseSource, revisionOf } from "@shipfr/markdown";
 import type {
+	ClaimDecision,
+	ClaimKey,
+	ClaimRead,
+	ClaimRecord,
+	ClaimState,
 	ContentStore,
 	DescriptorField,
 	EventSink,
@@ -455,6 +460,56 @@ export class MemoryRuntime implements RuntimeStore {
 		this.calls.push(`drop ${id}`);
 		if (this.failure !== undefined) throw this.failure;
 		if (this.writes.get(id)?.state === "blocked") this.writes.delete(id);
+	}
+
+	/** Claims by `<project uid> <issue uid>`, with their holder's token (the file keeps only a digest). */
+	readonly claims = new Map<string, { record: ClaimRecord; holder: string | null }>();
+	/** The latest time a claim call saw. */
+	highWater: string | null = null;
+	/** Makes `readClaim` answer `unavailable` with this message. */
+	unreadable: string | undefined;
+
+	async readClaim(key: ClaimKey): Promise<ClaimRead> {
+		this.calls.push(`read claim ${key.issueUid}`);
+		if (this.unreadable !== undefined) return { kind: "unavailable", message: this.unreadable };
+		const row = this.claims.get(`${key.projectUid} ${key.issueUid}`);
+		return {
+			kind: "read",
+			record: row === undefined ? null : structuredClone(row.record),
+			highWater: this.highWater,
+		};
+	}
+
+	async updateClaim<T>(
+		key: ClaimKey,
+		token: string | null,
+		decide: (state: ClaimState) => ClaimDecision<T>,
+	): Promise<T> {
+		this.calls.push(`claim ${key.issueUid}`);
+		if (this.failure !== undefined) throw this.failure;
+		const id = `${key.projectUid} ${key.issueUid}`;
+		const row = this.claims.get(id);
+		const decision = decide({
+			record: row === undefined ? null : structuredClone(row.record),
+			holds: row !== undefined && token !== null && row.holder === token,
+			highWater: this.highWater,
+		});
+		if (decision.endLeasesAt !== null) {
+			const end = decision.endLeasesAt;
+			for (const claim of this.claims.values()) {
+				if (claim.record.state === "held" && claim.record.expiresAt > end) {
+					claim.record = { ...claim.record, expiresAt: end };
+				}
+			}
+		}
+		if (decision.put !== null) {
+			this.claims.set(id, {
+				record: structuredClone(decision.put),
+				holder: decision.grant ? token : (this.claims.get(id)?.holder ?? null),
+			});
+		}
+		this.highWater = decision.seen;
+		return decision.result;
 	}
 }
 

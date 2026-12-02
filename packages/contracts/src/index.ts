@@ -9,6 +9,18 @@ export type {
 	ShipfrApi,
 	ShowIssueInput,
 } from "./api.ts";
+export {
+	CLAIM_LEASE_MINUTES,
+	type ClaimChange,
+	type ClaimHolder,
+	type ClaimIssueInput,
+	type ClaimLostReason,
+	type ClaimView,
+	type IssueClaim,
+	type ReleaseClaimInput,
+	type RenewClaimInput,
+	type RevokeClaimInput,
+} from "./claim.ts";
 export type {
 	Diagnostic,
 	DiagnosticCode,

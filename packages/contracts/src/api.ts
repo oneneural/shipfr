@@ -1,3 +1,10 @@
+import type {
+	ClaimIssueInput,
+	IssueClaim,
+	ReleaseClaimInput,
+	RenewClaimInput,
+	RevokeClaimInput,
+} from "./claim.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 import type { ShipfrError } from "./errors.ts";
 import type { IssueCreate, IssueEdit, IssueList, IssueShow } from "./issue.ts";
@@ -152,4 +159,12 @@ export interface ShipfrApi {
 	showIssue(input: ShowIssueInput): Promise<Outcome<IssueShow>>;
 	editIssue(input: EditIssueInput): Promise<Outcome<IssueEdit>>;
 	createIssue(input: CreateIssueInput): Promise<Outcome<IssueCreate>>;
+	/** Claims an issue for the holder, or renews the holder's own live claim (SHIP-37). */
+	claimIssue(input: ClaimIssueInput): Promise<Outcome<IssueClaim>>;
+	/** Renews the holder's live claim; an expired one is `conflict.claim_lost` (SHIP-38). */
+	renewClaim(input: RenewClaimInput): Promise<Outcome<IssueClaim>>;
+	/** Ends the holder's own claim; nothing to do when no one holds the issue. */
+	releaseClaim(input: ReleaseClaimInput): Promise<Outcome<IssueClaim>>;
+	/** Ends anyone's live claim on the issue: a person taking it back. */
+	revokeClaim(input: RevokeClaimInput): Promise<Outcome<IssueClaim>>;
 }

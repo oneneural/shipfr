@@ -7,6 +7,7 @@
 	},
 	"include": ["src"],
 	"references": [
+		{ "path": "../contracts/tsconfig.build.json" },
 		{ "path": "../core/tsconfig.build.json" },
 		{ "path": "../markdown/tsconfig.build.json" }
 	]

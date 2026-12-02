@@ -40,6 +40,8 @@ const runtime = (store: RuntimeStore): RuntimeStore => ({
 	interruptedWrites: (projectUid) => store.interruptedWrites(projectUid),
 	blockWrite: (id, revision, now) => store.blockWrite(id, revision, now),
 	dropWrite: (id) => store.dropWrite(id),
+	readClaim: (key) => store.readClaim(key),
+	updateClaim: (key, token, decide) => store.updateClaim(key, token, decide),
 	beginWrite: async (entry) => {
 		const id = await store.beginWrite(entry);
 		if (at === "journaled") die();

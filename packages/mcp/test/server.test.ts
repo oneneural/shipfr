@@ -37,8 +37,15 @@ function fakeApi(
 		showIssue: answer("showIssue"),
 		editIssue: answer("editIssue"),
 		createIssue: answer("createIssue"),
+		claimIssue: answer("claimIssue"),
+		renewClaim: answer("renewClaim"),
+		releaseClaim: answer("releaseClaim"),
+		revokeClaim: answer("revokeClaim"),
 	};
 }
+
+/** The session's token: made by the app for each `mcp start`; no tool takes or returns it. */
+const TOKEN = "s".repeat(43);
 
 const open: { close(): Promise<void> }[] = [];
 afterEach(async () => {
@@ -50,7 +57,13 @@ async function connect(
 	clientOptions: ConstructorParameters<typeof Client>[1] = {},
 ): Promise<Client> {
 	const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-	const server = runMcpServer({ api, cwd: CWD, version: "1.2.3", transport: serverSide });
+	const server = runMcpServer({
+		api,
+		cwd: CWD,
+		version: "1.2.3",
+		transport: serverSide,
+		holder: { token: TOKEN, actor: "ship-cl" },
+	});
 	open.push(server);
 	const client = new Client({ name: "test", version: "0" }, clientOptions);
 	await client.connect(clientSide);
@@ -69,7 +82,7 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("tools/list", () => {
-	it("lists the six tools with titles, annotations and object input schemas", async () => {
+	it("lists the nine tools with titles, annotations and object input schemas", async () => {
 		const client = await connect(fakeApi());
 		const { tools } = await client.listTools();
 		expect(tools.map((t) => t.name)).toStrictEqual([
@@ -79,6 +92,9 @@ describe("tools/list", () => {
 			"issue_show",
 			"issue_create",
 			"issue_edit",
+			"issue_claim",
+			"issue_renew",
+			"issue_release",
 		]);
 		for (const t of tools) {
 			expect(t.title).toBeTruthy();
@@ -115,6 +131,19 @@ describe("tools/list", () => {
 			"idempotency_key",
 		);
 		expect(byName.issue_list?.inputSchema.additionalProperties).toBe(false);
+		// The token and the actor come from the server, never from the agent.
+		for (const name of ["issue_claim", "issue_renew"]) {
+			expect(Object.keys(byName[name]?.inputSchema.properties ?? {})).toStrictEqual([
+				"project",
+				"ref",
+				"lease_minutes",
+			]);
+		}
+		expect(Object.keys(byName.issue_release?.inputSchema.properties ?? {})).toStrictEqual([
+			"project",
+			"ref",
+		]);
+		expect(JSON.stringify(tools)).not.toContain(TOKEN);
 	});
 
 	it("gives instructions that point agents at revisions and codes", async () => {
@@ -122,6 +151,7 @@ describe("tools/list", () => {
 		expect(client.getInstructions()).toContain("expected_revision");
 		expect(client.getInstructions()).toContain("conflict.stale_revision");
 		expect(client.getInstructions()).toContain("idempotency_key");
+		expect(client.getInstructions()).toContain("issue_claim");
 		expect(client.getServerVersion()).toMatchObject({ name: "shipfr", version: "1.2.3" });
 	});
 });
@@ -295,6 +325,10 @@ describe("a wrong shape is invalid_input with its paths, and the API isn't calle
 			"estimate.value",
 		],
 		["issue_edit", { ref: "ATL-1", expected_revision: "x", title: null }, "title"],
+		["issue_claim", { ref: "ATL-1", lease_minutes: 0 }, "lease_minutes"],
+		["issue_claim", { ref: "ATL-1", lease_minutes: 1441 }, "lease_minutes"],
+		["issue_claim", { ref: "ATL-1", token: "x" }, ""],
+		["issue_release", { ref: "ATL-1", lease_minutes: 5 }, ""],
 		["issue_list", { limit: 0 }, "limit"],
 		["issue_list", { limit: 201 }, "limit"],
 		["issue_list", { limit: 2.5 }, "limit"],
@@ -456,5 +490,103 @@ describe("protocol versions", () => {
 	it("counter-offers 2025-11-25 to a client that offers only 2024-11-05", async () => {
 		const attempt = connect(fakeApi(), { supportedProtocolVersions: ["2024-11-05"] });
 		await expect(attempt).rejects.toThrow(/2025-11-25|protocol version/i);
+	});
+});
+
+describe("claims", () => {
+	const held = (uid: string, change: string, claim: unknown) =>
+		ok({
+			project: {
+				uid: "019b3fa1-2ce8-7000-8000-000000000001",
+				key: "ATL",
+				name: "Atlas",
+				path: CWD,
+				state: "ok",
+			},
+			issue: { uid, id: "ATL-1", title: "T", file: ".shipfr/issues/ATL-1-t.md" },
+			change,
+			claim,
+		});
+	const view = {
+		actor: "ship-cl",
+		via: "mcp test",
+		generation: 1,
+		claimed_at: "2026-12-02T10:00:00.000Z",
+		renewed_at: "2026-12-02T10:00:00.000Z",
+		expires_at: "2026-12-02T11:00:00.000Z",
+	};
+
+	it("claims with the session's holder, its via naming the client, and never shows the token", async () => {
+		const calls: Calls = [];
+		const client = await connect(fakeApi({ claimIssue: held("u1", "claimed", view) }, calls));
+		const { envelope, isError } = await call(client, "issue_claim", {
+			ref: "ATL-1",
+			lease_minutes: 30,
+		});
+		expect(isError).toBeFalsy();
+		expect(envelope.command).toBe("issue.claim");
+		expect(calls).toStrictEqual([
+			[
+				"claimIssue",
+				{
+					scope: { cwd: CWD },
+					ref: "ATL-1",
+					holder: { token: TOKEN, actor: "ship-cl", via: "mcp test" },
+					lease_minutes: 30,
+				},
+			],
+		]);
+		expect(JSON.stringify(envelope)).not.toContain(TOKEN);
+	});
+
+	it("renews and releases with the same holder", async () => {
+		const calls: Calls = [];
+		const client = await connect(
+			fakeApi(
+				{ renewClaim: held("u1", "renewed", view), releaseClaim: held("u1", "released", null) },
+				calls,
+			),
+		);
+		await call(client, "issue_renew", { ref: "ATL-1", project: "ATL" });
+		await call(client, "issue_release", { ref: "ATL-1" });
+		expect(
+			calls.map(([name, input]) => [name, (input as { holder: unknown }).holder]),
+		).toStrictEqual([
+			["renewClaim", { token: TOKEN, actor: "ship-cl", via: "mcp test" }],
+			["releaseClaim", { token: TOKEN, actor: "ship-cl", via: "mcp test" }],
+		]);
+	});
+
+	it("releases what the session still holds when the connection ends, and nothing it let go", async () => {
+		const calls: Calls = [];
+		let answer = held("u1", "claimed", view);
+		const api = fakeApi({ releaseClaim: held("u3", "released", null) }, calls);
+		const claimIssue = api.claimIssue;
+		const client = await connect({
+			...api,
+			claimIssue: async (input) => {
+				await claimIssue(input);
+				return answer as never;
+			},
+		});
+		await call(client, "issue_claim", { ref: "ATL-1" });
+		answer = held("u2", "claimed", view);
+		await call(client, "issue_claim", { ref: "ATL-2", project: "ATL" });
+		answer = held("u3", "claimed", view);
+		await call(client, "issue_claim", { ref: "ATL-3" });
+		await call(client, "issue_release", { ref: "ATL-3" });
+		calls.length = 0;
+		const server = open[0];
+		await client.close();
+		await server?.close();
+		// Give the close a turn to release.
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		const released = calls.filter(([name]) => name === "releaseClaim").map(([, input]) => input);
+		expect(released).toHaveLength(2);
+		expect(released).toContainEqual({
+			scope: { cwd: CWD, project: "019b3fa1-2ce8-7000-8000-000000000001" },
+			ref: "u1",
+			holder: { token: TOKEN, actor: "ship-cl", via: "mcp" },
+		});
 	});
 });

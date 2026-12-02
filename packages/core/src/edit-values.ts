@@ -183,7 +183,7 @@ function parseField(field: TextField, given: string | null): Outcome<string | nu
 }
 
 /** A title, assignee or label: a non-empty single line, written exactly as given (never trimmed). */
-function text(field: string, value: string): Outcome<string> {
+export function text(field: string, value: string): Outcome<string> {
 	if (isSafeText(value)) return success(value);
 	return failure(
 		"invalid_input",

@@ -1,4 +1,10 @@
 export type {
+	ClaimDecision,
+	ClaimKey,
+	ClaimRead,
+	ClaimReader,
+	ClaimRecord,
+	ClaimState,
 	Clock,
 	ContentReader,
 	ContentStore,

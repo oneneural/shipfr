@@ -1,10 +1,11 @@
-import type { Outcome, ProjectDetail, ShipfrApi } from "@shipfr/contracts";
+import type { IssueClaim, Outcome, ProjectDetail, ShipfrApi } from "@shipfr/contracts";
 import { addProject } from "./add-project.ts";
+import { type ClaimOperation, type ClaimRequest, runClaim } from "./claims.ts";
 import { createIssue } from "./create-issue.ts";
 import { editIssue } from "./edit-issue.ts";
 import { listIssues, showIssue } from "./issues.ts";
 import { caught, success } from "./outcome.ts";
-import type { ContentReader, Ports, RegistryReader } from "./ports.ts";
+import type { ClaimReader, Clock, ContentReader, Ports, RegistryReader } from "./ports.ts";
 import { markDuplicateKeys, summarize, viewProject } from "./project-view.ts";
 import { relocateProject } from "./relocate-project.ts";
 import { resolveProject } from "./scope.ts";
@@ -13,6 +14,19 @@ import { resolveProject } from "./scope.ts";
 export function createShipfr(ports: Ports): ShipfrApi {
 	// Read operations get only the reading half of each port, so they can't write (SHIP-45).
 	const reader: Readers = { content: ports.content, registry: ports.registry };
+	const claims: { reader: ClaimReader; clock: Clock } = {
+		reader: ports.runtime,
+		clock: ports.clock,
+	};
+	const claim =
+		(operation: ClaimOperation) =>
+		({ scope, ...request }: ClaimRequest): Promise<Outcome<IssueClaim>> =>
+			guard(async () => {
+				const project = await resolveProject(scope, await loadProjects(reader), reader.content);
+				return project.ok
+					? runClaim(ports, project.value, operation, { scope, ...request })
+					: project;
+			});
 	return {
 		addProject: (input) => guard(() => addProject(ports, input)),
 		// Writes only the registry, under the project's lock and then the registry's.
@@ -43,7 +57,7 @@ export function createShipfr(ports: Ports): ShipfrApi {
 		showIssue: ({ scope, ref }) =>
 			guard(async () => {
 				const project = await resolveProject(scope, await loadProjects(reader), reader.content);
-				return project.ok ? showIssue(reader.content, project.value, ref) : project;
+				return project.ok ? showIssue(reader.content, claims, project.value, ref) : project;
 			}),
 		// The one write to issue files: it gets the writer and the project locks.
 		editIssue: ({ scope, ...edit }) =>
@@ -57,6 +71,11 @@ export function createShipfr(ports: Ports): ShipfrApi {
 				const project = await resolveProject(scope, await loadProjects(reader), reader.content);
 				return project.ok ? createIssue(ports, project.value, input) : project;
 			}),
+		// Claims change only the runtime store, in one transaction each; reads of them never write (SHIP-37).
+		claimIssue: claim("claim"),
+		renewClaim: claim("renew"),
+		releaseClaim: claim("release"),
+		revokeClaim: claim("revoke"),
 	};
 }
 

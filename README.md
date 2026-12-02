@@ -55,6 +55,8 @@ shipfr issue edit MYP-1 --clear assignee,due    # writes null in place of each v
 shipfr issue edit MYP-1 --add-label ux --remove-label backend --estimate "2 days"
 shipfr issue edit MYP-1 --body-file notes.md    # or --body-file - < notes.md; the frontmatter stays as it is
 shipfr issue create --title "Fix login" --idempotency-key "$(uuidgen)"   # safe to run again: applied at most once, even if the first run was killed
+shipfr issue claim MYP-1 --actor dana  # a 60-minute lease: anyone else claiming it is told who holds it and until when
+shipfr issue release MYP-1 --actor dana
 shipfr workspace                      # where ShipFR keeps its registry
 
 mv ~/dev/my-project ~/work/my-project
@@ -101,7 +103,7 @@ args = ["mcp", "start"]
 { "mcpServers": { "shipfr": { "command": "shipfr", "args": ["mcp", "start"] } } }
 ```
 
-The last form fits most other clients. The agent gets six tools: `project_list`, `project_show`, `issue_list`, `issue_show`, `issue_create` and `issue_edit`. Each answers with the envelope `shipfr --json` prints, so it can branch on `error.code`. An edit needs the `revision` the agent read, so it never overwrites a change it hasn't seen. Every call goes through the local service, which `mcp start` starts when none runs, so several agents share one writer. The tools: [packages/mcp/docs/tools.md](packages/mcp/docs/tools.md); why: [ADR 0004](docs/adr/0004-mcp-through-the-local-service.md).
+The last form fits most other clients. The agent gets nine tools: `project_list`, `project_show`, `issue_list`, `issue_show`, `issue_create`, `issue_edit`, and `issue_claim`, `issue_renew` and `issue_release`, so two agents never work on one issue: a claim by another session is told who holds it and until when. Pass `--actor <name>` in `args` to name who the agent claims as. Each answers with the envelope `shipfr --json` prints, so it can branch on `error.code`. An edit needs the `revision` the agent read, so it never overwrites a change it hasn't seen. Every call goes through the local service, which `mcp start` starts when none runs, so several agents share one writer. The tools: [packages/mcp/docs/tools.md](packages/mcp/docs/tools.md); why: [ADR 0004](docs/adr/0004-mcp-through-the-local-service.md).
 
 `shipfr --help` lists every command. Set `SHIPFR_HOME` to keep the registry somewhere other than the platform's user data folder, for example a temporary folder while trying it.
 
@@ -119,7 +121,7 @@ shipfr/
 │   ├── store/      the data folder, the registry, project locks, the service's files and project files on disk
 │   ├── service/    the local service: the HTTP API over ShipfrApi, its checks, the browser sign-in and its lifecycle
 │   ├── client/     the typed client for the service
-│   ├── mcp/        the MCP server: six tools for coding agents over ShipfrApi
+│   ├── mcp/        the MCP server: nine tools for coding agents over ShipfrApi
 │   └── cli/        commands, human output, --json and exit codes
 ├── docs/
 │   ├── adr/        architecture decision records: file format v1, the bundled package, the local service, MCP, live changes, watching, the web app

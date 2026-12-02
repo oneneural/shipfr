@@ -26,6 +26,7 @@ import {
 	createFileProjectLocks,
 	createFileRegistry,
 	createFileRuntimeStore,
+	createHolderTokens,
 	createServiceFiles,
 	type FileOps,
 	type FileRuntimeStore,
@@ -50,6 +51,8 @@ export interface AppIo {
 	readonly env: Readonly<Record<string, string | undefined>>;
 	readonly platform: NodeJS.Platform;
 	readonly home: string;
+	/** The OS user's name: who claims when neither --actor nor SHIPFR_ACTOR says. */
+	readonly user?: string;
 	readonly stdout: AppOutput;
 	readonly stderr: AppOutput;
 	/** Standard input, read only for `--body-file -`. None reads as empty. */
@@ -173,6 +176,7 @@ export function main(io: AppIo): Promise<number> {
 			...(io.onShutdownSignal === undefined ? {} : { onShutdownSignal: io.onShutdownSignal }),
 		}),
 		browser: io.browser ?? systemBrowser(io.platform, io.env),
+		holders: createHolderTokens(resolveDataFolder(io)),
 		version: VERSION,
 	});
 	// The command has finished with this process's runtime store (a service started here has its own).

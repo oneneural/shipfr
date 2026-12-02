@@ -1,9 +1,11 @@
 import {
 	type AddProjectResult,
+	type ClaimView,
 	type Diagnostic,
 	type EditableField,
 	type Estimate,
 	type FieldChange,
+	type IssueClaim,
 	type IssueCreate,
 	type IssueDetail,
 	type IssueEdit,
@@ -266,7 +268,10 @@ No issues match${filterText}; the project has ${count(total, "issue")}.
 	].join("\n");
 }
 
-export function issueShow({ project, issue, blockers }: IssueShow, ctx: HumanContext): string {
+export function issueShow(
+	{ project, issue, blockers, claim }: IssueShow,
+	ctx: HumanContext,
+): string {
 	const { style } = ctx;
 	const fields: [string, string][] = [
 		["Status", statusLabel(issue.status)],
@@ -280,6 +285,7 @@ export function issueShow({ project, issue, blockers }: IssueShow, ctx: HumanCon
 				]
 			: optional("Blocked", issue.blocked_reason === null ? null : `no (${issue.blocked_reason})`)),
 		...optional("Assignee", issue.assignee),
+		...optional("Claimed by", claim === null ? null : claimLine(claim)),
 		...optional("Labels", issue.labels.length === 0 ? null : issue.labels.join(", ")),
 		...optional("Estimate", estimateText(issue)),
 		...optional("Due", issue.due),
@@ -345,6 +351,46 @@ ${labelled([["Revision", shortRevision(result.revision)]], style).join("\n")}
 ${style.bold(`${name}  ${shown(issue.title, "(no title)")}`)}
 ${labelled(fields, style).join("\n")}
 `;
+}
+
+/** What `issue claim`, `renew`, `release` and `revoke` did; `asked` names the command for a call that did nothing. */
+export function issueClaim(
+	{ project, issue, change, claim }: IssueClaim,
+	asked: "claim" | "renew" | "release" | "revoke",
+	ctx: HumanContext,
+): string {
+	const { style } = ctx;
+	const name = shown(issue.id, issue.uid);
+	const said: Record<IssueClaim["change"], string> = {
+		claimed: `Claimed ${name}`,
+		renewed: `Renewed the claim on ${name}`,
+		released: `Released ${name}`,
+		revoked: `Revoked the claim on ${name}`,
+		none: "",
+	};
+	const title = shown(issue.title, "(no title)");
+	const headline =
+		change === "none"
+			? `${name}  ${title} is not claimed; nothing to ${asked}`
+			: `${said[change]}  ${title}`;
+	const fields: [string, string][] =
+		claim === null
+			? []
+			: [
+					["Claimed by", `${claim.actor} (${claim.via})`],
+					["Until", claim.expires_at],
+					["Generation", String(claim.generation)],
+				];
+	return `${[
+		style.bold(projectLine(project, ctx)),
+		"",
+		style.bold(headline),
+		...labelled(fields, style),
+	].join("\n")}\n`;
+}
+
+function claimLine(claim: ClaimView): string {
+	return `${claim.actor} (${claim.via}) until ${claim.expires_at}`;
 }
 
 export function issueCreate({ project, issue }: IssueCreate, ctx: HumanContext): string {

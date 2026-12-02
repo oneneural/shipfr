@@ -55,6 +55,10 @@ export function routedApi(
 		showIssue: through("showIssue"),
 		editIssue: through("editIssue"),
 		createIssue: through("createIssue"),
+		claimIssue: through("claimIssue"),
+		renewClaim: through("renewClaim"),
+		releaseClaim: through("releaseClaim"),
+		revokeClaim: through("revokeClaim"),
 	};
 }
 

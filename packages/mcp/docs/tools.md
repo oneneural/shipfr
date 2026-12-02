@@ -1,6 +1,6 @@
 # MCP tools
 
-`shipfr mcp start` serves these six tools. Every result is the `--json` envelope of the matching CLI command ([output](../../cli/docs/output.md)), so an agent branches on `error.code` exactly as a script does.
+`shipfr mcp start` serves these nine tools. Every result is the `--json` envelope of the matching CLI command ([output](../../cli/docs/output.md)), so an agent branches on `error.code` exactly as a script does.
 
 ## The tools
 
@@ -14,17 +14,30 @@ Every tool takes an optional `project`: a key (`ATL`), a UID or a folder path, a
 | `issue_show` | `shipfr issue show` | `ref` (ID in any case, or UID) | `IssueShow`: every field, the body, blockers, problems and `revision` |
 | `issue_create` | `shipfr issue create` | `title`, `status?`, `priority?`, `assignee?`, `labels?`, `estimate?` (`{ "value": 2, "unit": "days" }`), `due?` (`YYYY-MM-DD`), `body?`, `idempotency_key?` | `IssueCreate`: the new issue with its `revision` |
 | `issue_edit` | `shipfr issue edit` | `ref`, `expected_revision`, then any of `title`, `status`, `priority`, `assignee`, `due`, `labels`, `add_labels`, `remove_labels`, `estimate`, `body`; `idempotency_key?` | `IssueEdit`: `changes`, `previous_revision` and the new `revision` |
+| `issue_claim` | `shipfr issue claim` | `ref`, `lease_minutes?` (1 to 1440, default 60) | `IssueClaim`: `change` (`claimed`, or `renewed` when this session already held it) and the `claim` |
+| `issue_renew` | `shipfr issue renew` | `ref`, `lease_minutes?` (default: the claim's own length) | `IssueClaim` with `change: "renewed"` |
+| `issue_release` | `shipfr issue release` | `ref` | `IssueClaim` with `change: "released"`, or `none` when this session held no claim on it |
 
 - **Values** follow the CLI's rules, checked by the same core: statuses, priorities, dates, estimate units, single-line text, labels. A bad value is `invalid_input` and nothing is written.
 - **Clearing:** on `issue_edit`, `null` clears `priority`, `assignee`, `due`, `labels` or `estimate` (as `--clear`); `labels: []` clears the labels too. The title, status and body can't be cleared. A field left out is not touched.
 - **Labels** are real lists, so a label may contain a comma (the CLI can't name one).
-- **Annotations:** the four reads are `readOnlyHint: true`; `issue_create` and `issue_edit` are `readOnlyHint: false, destructiveHint: false`; every tool is `openWorldHint: false`.
+- **Annotations:** the four reads are `readOnlyHint: true`; the writes and claim tools are `readOnlyHint: false, destructiveHint: false`; every tool is `openWorldHint: false`.
 
 ## Writes need the revision you read
 
 `issue_edit` requires `expected_revision`: the `revision` from `issue_show` or an `issue_list` row (`sha256:` and the digest, or at least its first 12 hex digits). The edit applies only if the file still has it. Otherwise the result is `conflict.stale_revision` with `details.current_revision` and nothing is written: show the issue again, then decide whether to edit. With no field to change, `issue_edit` only checks the revision (`change: "unchanged"`).
 
 A ShipFR write that was killed mid-way is settled by the next write to the project. If the issue's file was changed by something else meanwhile, ShipFR leaves it alone and `issue_edit` on that issue is `conflict.write_interrupted` (`details` has the revisions and `idempotency_key`) until a call passes the issue's current revision: show the issue, then call `issue_edit` with that `expected_revision` (with a change, or none). Other issues are unaffected ([the write journal](../../store/docs/data-folder.md#the-write-journal)).
+
+## Claims
+
+Claim an issue with `issue_claim` before working on it, so no other agent or person takes it (SHIP-12.5, [ADR 0009](../../../docs/adr/0009-claims-are-leases-in-the-runtime-store.md)). The claim is a lease: renew it with `issue_renew` before `expires_at`, and `issue_release` it when done.
+
+- **Who holds it:** this MCP session. Each `mcp start` process makes its own random token, which no tool takes or returns, so two sessions are two holders even for one user. The claim is shown as the actor (`mcp start --actor`, else `SHIPFR_ACTOR`, else the OS user) and `via`: `mcp` and the client's name from `initialize` (`mcp claude-code`).
+- **Someone else holds it:** `conflict.claim_held`, with the owner's `actor` and `via`, and `expires_at`, in `details`. Pick other work.
+- **Your lease ended:** `issue_renew` is `conflict.claim_lost` with `details.reason` (`expired`, `released`, `revoked`, or `never` when the claim isn't this session's). Claim it again if it is free.
+- `issue_show` gives the current owner as `claim` (null when nobody holds a live claim).
+- **When the session ends** (the client closes the connection), the server releases the claims it still holds. A session that crashes leaves them to expire. Revoking someone else's claim is a person's, with `shipfr issue revoke`.
 
 ## Safe retries
 
@@ -47,7 +60,7 @@ The tools' JSON Schemas (with `additionalProperties: false`) are listed in `tool
 
 ## The service
 
-Every call goes through the one local service, never in-process, so any number of agents share one write authority (doc-3). `mcp start` starts the service when none runs, at once in the background and again on any call that finds none (after `service stop`, a crash or the idle exit). A call that never reached the service is sent once more after the start. One that was sent and lost its answer (a reset, a 30 s timeout) may have been applied: with an `idempotency_key` it is sent once more (starting the service again if it is gone), and the key makes it apply at most once; without one it is `service.unavailable` and never sent again. A keyed call lost twice is `service.unavailable` too. A running service of another version is `service.version_mismatch` and nothing is written; `shipfr service stop` fixes it.
+Every call goes through the one local service, never in-process, so any number of agents share one write authority (doc-3). `mcp start` starts the service when none runs, at once in the background and again on any call that finds none (after `service stop`, a crash or the idle exit). A call that never reached the service is sent once more after the start. One that was sent and lost its answer (a reset, a 30 s timeout) may have been applied: with an `idempotency_key` it is sent once more (starting the service again if it is gone), and the key makes it apply at most once; without one it is `service.unavailable` and never sent again. `issue_claim`, `issue_renew` and `issue_release` are sent once more the same way: a repeat by the same holder changes nothing more. A keyed call lost twice is `service.unavailable` too. A running service of another version is `service.version_mismatch` and nothing is written; `shipfr service stop` fixes it.
 
 ## Protocol versions
 

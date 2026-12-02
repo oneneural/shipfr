@@ -280,12 +280,73 @@ export interface WriteEnd {
 	readonly receipt: Outcome<unknown> | null;
 }
 
+/** Which issue a claim is on: claims key on UIDs, so moving or renaming the file keeps them. */
+export interface ClaimKey {
+	readonly projectUid: string;
+	readonly issueUid: string;
+}
+
+/** An issue's claim as the runtime store keeps it (SHIP-37): never the token, only who and until when. */
+export interface ClaimRecord {
+	/** Counts the claims ever granted on the issue; a renewal keeps it. */
+	readonly generation: number;
+	/** `held` until released or revoked; a held claim whose lease has ended is expired, not rewritten. */
+	readonly state: "held" | "released" | "revoked";
+	readonly actor: string;
+	readonly via: string;
+	/** The lease's length, used again by a renewal that gives none. */
+	readonly leaseMs: number;
+	readonly claimedAt: string;
+	readonly renewedAt: string;
+	readonly expiresAt: string;
+	/** When it was released or revoked, and by whom. */
+	readonly endedAt: string | null;
+	readonly endedBy: string | null;
+}
+
+/** What a claim call finds, inside the runtime store's transaction. */
+export interface ClaimState {
+	readonly record: ClaimRecord | null;
+	/** True when the token given is the one the claim was granted to. */
+	readonly holds: boolean;
+	/** The latest time a claim call saw, ISO 8601; null before the first (the clock rule, ADR 0009). */
+	readonly highWater: string | null;
+}
+
+/** What core decided a claim call does: the record to keep, if it changes, and the answer. */
+export interface ClaimDecision<T> {
+	/** The issue's claim from now on; null leaves it as it is. */
+	readonly put: ClaimRecord | null;
+	/** `put` is a new grant: the token given becomes its holder. Otherwise the holder stays. */
+	readonly grant: boolean;
+	/** The time to keep as the latest seen. */
+	readonly seen: string;
+	/** The clock stepped back: every lease still running ends at this instant, before `put`. */
+	readonly endLeasesAt: string | null;
+	readonly result: T;
+}
+
+/** What reading an issue's claim found: the record and the latest time seen, or why the store can't say. */
+export type ClaimRead =
+	| {
+			readonly kind: "read";
+			readonly record: ClaimRecord | null;
+			readonly highWater: string | null;
+	  }
+	| { readonly kind: "unavailable"; readonly message: string };
+
+/** Reading claims. Reads get only this: it never creates, migrates or writes the runtime store (SHIP-45). */
+export interface ClaimReader {
+	readClaim(key: ClaimKey): Promise<ClaimRead>;
+}
+
 /**
  * ShipFR's own operational records, which are not project content (doc-3's `runtime.sqlite`): the receipts of keyed
- * writes and the write journal. Called by core under the project lock. A store that can't be used throws
+ * writes, the write journal and claims. Writes call it under the project lock; claim calls don't need that lock,
+ * since each is one transaction of the store's own. A store that can't be used throws
  * `PortFailure` (`store.runtime_invalid`, or `store.locked` when another process holds it too long).
  */
-export interface RuntimeStore {
+export interface RuntimeStore extends ClaimReader {
 	/** Takes `key` for this request, or says who has it; expired receipts are dropped first. */
 	reserveKey(request: KeyRequest): Promise<KeyState>;
 	/** Records the result of the write that took `key`, so the same request gets it again. */
@@ -305,6 +366,16 @@ export interface RuntimeStore {
 	blockWrite(id: string, currentRevision: string | null, now: Date): Promise<void>;
 	/** Removes a blocked entry once someone has seen the file as it is; its key stays as it was. */
 	dropWrite(id: string): Promise<void>;
+	/**
+	 * One claim call, in one transaction: reads the issue's claim, whether `token` is its holder's and the latest time
+	 * seen, asks `decide` (synchronous, so it reads the clock inside the transaction), and keeps what it decided. Only
+	 * a digest of the token is ever stored.
+	 */
+	updateClaim<T>(
+		key: ClaimKey,
+		token: string | null,
+		decide: (state: ClaimState) => ClaimDecision<T>,
+	): Promise<T>;
 }
 
 export interface Clock {
@@ -332,7 +403,7 @@ export interface Ports {
 	readonly locks: ProjectLocks;
 	readonly clock: Clock;
 	readonly ids: IdGenerator;
-	/** Receipts of keyed writes and the write journal; opened by the first write. */
+	/** Receipts of keyed writes, the write journal and claims; opened by the first write or claim call. */
 	readonly runtime: RuntimeStore;
 	/** None: no one to tell (the CLI in-process). */
 	readonly events?: EventSink;

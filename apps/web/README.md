@@ -1,6 +1,6 @@
 # @shipfr/web
 
-The ShipFR web app: every registered project in a sidebar, each project's issues grouped by status, an opened issue as a full page (its body rendered as Markdown, safely; the pane beside the list is behind a switch), and the first-run screen when there are none, all updated live from the local service. The service serves it and `shipfr open` opens it, signed in ([ADR 0007](../../docs/adr/0007-the-web-app-packaging-and-sign-in.md)). It follows the [design guide](../../docs/design/README.md) and wireframes 01, 03 and 08 (in the workspace's `docs/design/wireframes/`).
+The ShipFR web app: every registered project in a sidebar, each project's issues grouped by status, an opened issue as a full page (its body rendered as Markdown, safely, and who has claimed it; the pane beside the list is behind a switch), and the first-run screen when there are none, all updated live from the local service. The service serves it and `shipfr open` opens it, signed in ([ADR 0007](../../docs/adr/0007-the-web-app-packaging-and-sign-in.md)). It follows the [design guide](../../docs/design/README.md) and wireframes 01, 03 and 08 (in the workspace's `docs/design/wireframes/`).
 
 Private: it is never published on its own. `vite build` writes the app into `apps/shipfr/web/`, which the `shipfr` package ships and the service serves from beside its code.
 
@@ -23,7 +23,7 @@ A service restart signs the browser out: run `shipfr open` again. Use a temporar
 
 `pnpm exec vitest run --project web` from the repo root covers the pure parts (`src/state.ts`, `src/issues.ts`, `src/issue-view.ts`, `src/theme.ts` and the first-paint script `public/theme.js`) and the Markdown rendering's safety (`src/components/markdown.tsx`). `pnpm typecheck` checks the app with its own `tsconfig.json`.
 
-The browser tests are `apps/shipfr/test/web-*.test.ts` (the issue list with the pane, the full issue page, and the theme and scrolling): playwright-core drives the installed Google Chrome against the built binary and this app's build, so run `pnpm build && pnpm build:web` first (`pnpm check` does). Without Chrome they are skipped with the reason, except in CI, where they fail; `SHIPFR_TEST_CHROME` names another Chrome. Screens are also checked by hand, with screenshots in both themes, in each UI task.
+The browser tests are `apps/shipfr/test/web-*.test.ts` (the issue list with the pane, the full issue page, the theme and scrolling, and a claim's owner shown live): playwright-core drives the installed Google Chrome against the built binary and this app's build, so run `pnpm build && pnpm build:web` first (`pnpm check` does). Without Chrome they are skipped with the reason, except in CI, where they fail; `SHIPFR_TEST_CHROME` names another Chrome. Screens are also checked by hand, with screenshots in both themes, in each UI task.
 
 ## Owns, and never
 

@@ -66,6 +66,8 @@ function setup(api: ShipfrApi = recordingApi().api) {
 
 const scope = { cwd: "/home/dana/dev/atlas" };
 
+const HOLDER = { token: "t".repeat(43), actor: "ship-cl", via: "cli" };
+
 const validInputs: Record<keyof ShipfrApi, unknown> = {
 	addProject: { cwd: "/a", path: "b", init: { key: "ATL", name: "Atlas" } },
 	relocateProject: { cwd: "/a" },
@@ -92,6 +94,10 @@ const validInputs: Record<keyof ShipfrApi, unknown> = {
 		due: "2026-12-01",
 		idempotency_key: "k-2",
 	},
+	claimIssue: { scope, ref: "ATL-42", holder: HOLDER, lease_minutes: 30 },
+	renewClaim: { scope, ref: "ATL-42", holder: HOLDER },
+	releaseClaim: { scope, ref: "ATL-42", holder: HOLDER },
+	revokeClaim: { scope, ref: "ATL-42", actor: "dana" },
 };
 
 describe("the service's API routes", () => {
@@ -116,6 +122,8 @@ describe("the service's API routes", () => {
 		["conflict.idempotency_reused", 409],
 		["conflict.idempotency_pending", 409],
 		["conflict.write_interrupted", 409],
+		["conflict.claim_held", 409],
+		["conflict.claim_lost", 409],
 		["store.runtime_invalid", 503],
 		["conflict.project_moved", 409],
 		["validation.failed", 422],
@@ -177,6 +185,22 @@ describe("the service's API routes", () => {
 		};
 		expect(answer.ok).toBe(false);
 		expect(answer.error).toMatchObject({ code: "invalid_input", message });
+		expect(calls).toStrictEqual([]);
+	});
+
+	it.each([
+		["no holder", { scope, ref: "A-1" }],
+		["a holder without a token", { scope, ref: "A-1", holder: { actor: "a", via: "cli" } }],
+		["a holder with more", { scope, ref: "A-1", holder: { ...HOLDER, admin: true } }],
+		["a lease as text", { scope, ref: "A-1", holder: HOLDER, lease_minutes: "30" }],
+	])("refuses a claim with %s, never echoing the token", async (_name, body) => {
+		const { api, calls } = recordingApi();
+		const { send } = setup(api);
+		const response = await send(API_ROUTES.claimIssue, { body });
+		expect(response.status).toBe(400);
+		const answer = await response.text();
+		expect(JSON.parse(answer).error.code).toBe("invalid_input");
+		expect(answer).not.toContain(HOLDER.token);
 		expect(calls).toStrictEqual([]);
 	});
 

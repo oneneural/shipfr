@@ -1,5 +1,6 @@
 import {
 	type Blocker,
+	type ClaimView,
 	type IssueDetail as Detail,
 	type IssueSummary,
 	STATUS_LABEL,
@@ -16,11 +17,17 @@ import { Button } from "../components/ui/button.tsx";
 import { Kbd } from "../components/ui/kbd.tsx";
 import { fileName, fullTime, isFileRef } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
+import { useNow } from "../lib/hooks.ts";
 import { ApiError } from "../state.ts";
 
 /** What a view shows of an issue: the full read once it arrives, the list's row meanwhile. */
 export type Shown =
-	| { readonly kind: "full"; readonly issue: Detail; readonly blockers: readonly Blocker[] }
+	| {
+			readonly kind: "full";
+			readonly issue: Detail;
+			readonly blockers: readonly Blocker[];
+			readonly claim: ClaimView | null;
+	  }
 	| { readonly kind: "summary"; readonly issue: IssueSummary };
 
 /** What a view of one issue needs to draw it, whichever view it is (the pane or the full page). */
@@ -56,7 +63,12 @@ export function useShownIssue(
 			query.error.error.code.startsWith("not_found"));
 	const shown: Shown | null =
 		!byFile && query.data !== undefined && !query.isError
-			? { kind: "full", issue: query.data.issue, blockers: query.data.blockers }
+			? {
+					kind: "full",
+					issue: query.data.issue,
+					blockers: query.data.blockers,
+					claim: query.data.claim,
+				}
 			: row === undefined
 				? null
 				: { kind: "summary", issue: row };
@@ -229,6 +241,7 @@ export function Properties({
 			<Property label="Assignee">
 				{issue.assignee ?? <span className="text-muted-foreground">Unassigned</span>}
 			</Property>
+			{shown.kind === "full" && shown.claim !== null ? <ClaimedBy claim={shown.claim} /> : null}
 			<Property label="Labels">
 				{issue.labels.length === 0 ? (
 					<span className="text-muted-foreground">None</span>
@@ -306,6 +319,32 @@ export function Properties({
 			</Property>
 		</dl>
 	);
+}
+
+/**
+ * Who holds the issue's claim and until when (SHIP-37), display only. It disappears once the lease ends, judged by
+ * this browser's clock between the service's updates.
+ */
+function ClaimedBy({ claim }: { claim: ClaimView }): ReactElement | null {
+	const now = useNow(15_000);
+	if (Date.parse(claim.expires_at) <= now) return null;
+	return (
+		<Property label="Claimed by">
+			<span title={`${claim.via}, claimed ${fullTime(claim.claimed_at)}`}>
+				{claim.actor}{" "}
+				<span className="text-muted-foreground">until {shortTime(claim.expires_at)}</span>
+			</span>
+		</Property>
+	);
+}
+
+/** A lease's end as the person reads it: the time today, else the date and time. */
+function shortTime(iso: string): string {
+	const at = new Date(iso);
+	const today = at.toDateString() === new Date().toDateString();
+	return today
+		? at.toLocaleTimeString(undefined, { timeStyle: "short" })
+		: at.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
 function Property({ label, children }: { label: string; children: ReactNode }): ReactElement {

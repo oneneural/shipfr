@@ -1,6 +1,7 @@
 import {
 	ERROR_CATEGORY,
 	type ErrorCode,
+	type IssueClaim,
 	type IssueCreate,
 	type IssueList,
 	type IssueShow,
@@ -15,7 +16,11 @@ import {
 } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { tilde } from "../src/human.ts";
-import { type Browser, runCli } from "../src/index.ts";
+import { type Browser, type HolderTokens, runCli } from "../src/index.ts";
+
+/** A token as the holder files would give it, made from the actor so a test can find it in output. */
+const tokenOf = (actor: string): string =>
+	`tok_${actor.replace(/[^A-Za-z0-9]/g, "_")}`.padEnd(43, "x");
 
 const detail: ProjectDetail = {
 	uid: "019b3fa1-2ce8-7000-8000-000000000001",
@@ -44,6 +49,10 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 		showIssue: answer,
 		editIssue: answer,
 		createIssue: answer,
+		claimIssue: answer,
+		renewClaim: answer,
+		releaseClaim: answer,
+		revokeClaim: answer,
 	};
 }
 
@@ -60,6 +69,10 @@ async function run(
 		service = fakeService(),
 		mcp = { serve: async () => ({ ok: false, error: { code: "internal", message: "unused" } }) },
 		browser = { open: async () => true },
+		holders = {
+			tokenFor: async (actor: string) => ({ ok: true, value: tokenOf(actor), warnings: [] }),
+		},
+		user,
 	}: {
 		tty?: boolean;
 		env?: object;
@@ -70,6 +83,8 @@ async function run(
 		service?: ServiceControl;
 		mcp?: McpControl;
 		browser?: Browser;
+		holders?: HolderTokens;
+		user?: string;
 	} = {},
 ) {
 	let stdout = "";
@@ -94,6 +109,8 @@ async function run(
 		service,
 		mcp,
 		browser,
+		holders,
+		...(user === undefined ? {} : { user }),
 		version: "1.2.3",
 	});
 	return { code, stdout, stderr };
@@ -316,6 +333,7 @@ describe("issue commands", () => {
 					body: null,
 				},
 				blockers: [],
+				claim: null,
 			};
 			const showApi = fakeApi({ ok: true, value: showValue, warnings: [] });
 			const shown = await run(["issue", "show", "ATL-42"], showApi);
@@ -1323,20 +1341,37 @@ describe("service commands", () => {
 
 describe("mcp start", () => {
 	const ok = <T>(value: T): Outcome<T> => ({ ok: true, value, warnings: [] });
-	const serving = (outcome: Outcome<null>, calls: { n: number }): McpControl => ({
-		serve: async () => {
+	const serving = (outcome: Outcome<null>, calls: { n: number; actor?: string }): McpControl => ({
+		serve: async ({ actor }) => {
 			calls.n += 1;
+			calls.actor = actor;
 			return outcome;
 		},
 	});
 
 	it("serves MCP and writes nothing itself", async () => {
+		const calls: { n: number; actor?: string } = { n: 0 };
+		const result = await run(["mcp", "start"], fakeApi(ok(null)), {
+			mcp: serving(ok(null), calls),
+			user: "dana",
+		});
+		expect(result).toStrictEqual({ code: 0, stdout: "", stderr: "" });
+		expect(calls).toStrictEqual({ n: 1, actor: "dana" });
+		await run(["mcp", "start", "--actor", "ship-cl"], fakeApi(ok(null)), {
+			mcp: serving(ok(null), calls),
+			env: { SHIPFR_ACTOR: "ship-cx" },
+		});
+		expect(calls.actor).toBe("ship-cl");
+	});
+
+	it("needs an actor for the session's claims", async () => {
 		const calls = { n: 0 };
 		const result = await run(["mcp", "start"], fakeApi(ok(null)), {
 			mcp: serving(ok(null), calls),
 		});
-		expect(result).toStrictEqual({ code: 0, stdout: "", stderr: "" });
-		expect(calls.n).toBe(1);
+		expect(result.code).toBe(2);
+		expect(result.stderr).toContain("--actor");
+		expect(calls.n).toBe(0);
 	});
 
 	it("reports a failure to serve on stderr only, with its exit code", async () => {
@@ -1346,6 +1381,7 @@ describe("mcp start", () => {
 				{ ok: false, error: { code: "service.start_failed", message: "No service." } },
 				calls,
 			),
+			user: "dana",
 		});
 		expect(result).toStrictEqual({
 			code: 6,
@@ -1368,5 +1404,181 @@ describe("mcp start", () => {
 		expect(result.stdout).toBe("");
 		expect(result.stderr).toContain(message);
 		expect(calls.n).toBe(0);
+	});
+});
+
+describe("shipfr issue claim, renew, release and revoke", () => {
+	const claimed: IssueClaim = {
+		project: {
+			uid: detail.uid,
+			key: "ATL",
+			name: "Atlas",
+			path: "/home/dana/dev/atlas",
+			state: "ok",
+		},
+		issue: {
+			uid: "019b3fa1-2ce8-7000-8000-000000000042",
+			id: "ATL-42",
+			title: "Add email sign-in",
+			file: ".shipfr/issues/ATL-42-add-email-sign-in.md",
+		},
+		change: "claimed",
+		claim: {
+			actor: "ship-cl",
+			via: "cli",
+			generation: 3,
+			claimed_at: "2026-12-02T10:00:00.000Z",
+			renewed_at: "2026-12-02T10:00:00.000Z",
+			expires_at: "2026-12-02T11:00:00.000Z",
+		},
+	};
+
+	function recording(outcome: Outcome<unknown>): { api: ShipfrApi; calls: [string, unknown][] } {
+		const calls: [string, unknown][] = [];
+		const api = fakeApi(outcome);
+		const record =
+			(name: keyof ShipfrApi) =>
+			async (input: unknown): Promise<never> => {
+				calls.push([name, input]);
+				return outcome as never;
+			};
+		return {
+			calls,
+			api: {
+				...api,
+				claimIssue: record("claimIssue"),
+				renewClaim: record("renewClaim"),
+				releaseClaim: record("releaseClaim"),
+				revokeClaim: record("revokeClaim"),
+			},
+		};
+	}
+
+	it("claims with the actor's token from the holder files, never from the command line", async () => {
+		const { api, calls } = recording({ ok: true, value: claimed, warnings: [] });
+		const done = await run(["issue", "claim", "ATL-42", "--actor", "ship-cl", "--for", "2h"], api);
+		expect(done.code).toBe(0);
+		expect(calls).toStrictEqual([
+			[
+				"claimIssue",
+				{
+					scope: { cwd: "/home/dana/dev/atlas" },
+					ref: "ATL-42",
+					holder: { token: tokenOf("ship-cl"), actor: "ship-cl", via: "cli" },
+					lease_minutes: 120,
+				},
+			],
+		]);
+		expect(done.stdout).toContain("Claimed ATL-42  Add email sign-in");
+		expect(done.stdout).toContain("ship-cl (cli)");
+		expect(done.stdout).toContain("2026-12-02T11:00:00.000Z");
+		expect(done.stdout + done.stderr).not.toContain(tokenOf("ship-cl"));
+		const json = await run(["issue", "claim", "ATL-42", "--json"], api, { user: "dana" });
+		expect(JSON.parse(json.stdout).command).toBe("issue.claim");
+		expect(json.stdout).not.toContain(tokenOf("dana"));
+	});
+
+	it("takes the actor from --actor, then SHIPFR_ACTOR, then the user name, and needs one", async () => {
+		const { api, calls } = recording({ ok: true, value: claimed, warnings: [] });
+		await run(["issue", "renew", "ATL-42"], api, {
+			env: { SHIPFR_ACTOR: "ship-cx" },
+			user: "dana",
+		});
+		await run(["issue", "release", "ATL-42"], api, { user: "dana" });
+		await run(["issue", "revoke", "ATL-42", "--actor", "lee"], api, { user: "dana" });
+		expect(
+			calls.map(([name, input]) => [
+				name,
+				(input as { holder?: { actor: string } }).holder?.actor ??
+					(input as { actor: string }).actor,
+			]),
+		).toStrictEqual([
+			["renewClaim", "ship-cx"],
+			["releaseClaim", "dana"],
+			["revokeClaim", "lee"],
+		]);
+		expect((calls[2]?.[1] ?? {}) as Record<string, unknown>).not.toHaveProperty("holder");
+		const none = await run(["issue", "claim", "ATL-42"], api, { env: { SHIPFR_ACTOR: "" } });
+		expect(none.code).toBe(2);
+		expect(none.stderr).toContain("--actor");
+	});
+
+	it.each(["30", "30m", "90 minutes", "2h", "24h"])("reads --for %s as minutes", async (given) => {
+		const { api, calls } = recording({ ok: true, value: claimed, warnings: [] });
+		await run(["issue", "claim", "ATL-42", "--for", given], api, { user: "dana" });
+		expect(((calls[0]?.[1] ?? {}) as { lease_minutes?: number }).lease_minutes).toBe(
+			{ "30": 30, "30m": 30, "90 minutes": 90, "2h": 120, "24h": 1440 }[given],
+		);
+	});
+
+	it("refuses a --for it can't read, before asking for a token", async () => {
+		const { api, calls } = recording({ ok: true, value: claimed, warnings: [] });
+		const asked: string[] = [];
+		const done = await run(["issue", "claim", "ATL-42", "--for", "1.5h"], api, {
+			user: "dana",
+			holders: {
+				tokenFor: async (actor) => {
+					asked.push(actor);
+					return { ok: true, value: tokenOf(actor), warnings: [] };
+				},
+			},
+		});
+		expect(done.code).toBe(2);
+		expect(calls).toStrictEqual([]);
+		expect(asked).toStrictEqual([]);
+	});
+
+	it("reports a holder file it can't use as the failure, and sends nothing", async () => {
+		const { api, calls } = recording({ ok: true, value: claimed, warnings: [] });
+		const done = await run(["issue", "claim", "ATL-42", "--json"], api, {
+			user: "dana",
+			holders: {
+				tokenFor: async () => ({
+					ok: false,
+					error: { code: "io.failure", message: "holders/x is not a regular file" },
+				}),
+			},
+		});
+		expect(done.code).toBe(6);
+		expect(JSON.parse(done.stdout).error.code).toBe("io.failure");
+		expect(calls).toStrictEqual([]);
+	});
+
+	it("prints a conflict naming the owner and when the lease ends, exit 4", async () => {
+		const { api } = recording({
+			ok: false,
+			error: {
+				code: "conflict.claim_held",
+				message:
+					"ATL-42 is claimed by ship-cl (cli) until 2026-12-02T11:00:00.000Z, so it was not claimed.",
+				hint: "Pick other work.",
+				details: { actor: "ship-cl", expires_at: "2026-12-02T11:00:00.000Z" },
+			},
+		});
+		const done = await run(["issue", "claim", "ATL-42"], api, { user: "dana" });
+		expect(done.code).toBe(4);
+		expect(done.stderr).toContain("claimed by ship-cl (cli) until 2026-12-02T11:00:00.000Z");
+	});
+
+	it("says when there was nothing to release, and shows the claim in issue show", async () => {
+		const none = recording({
+			ok: true,
+			value: { ...claimed, change: "none", claim: null },
+			warnings: [],
+		});
+		const released = await run(["issue", "release", "ATL-42"], none.api, { user: "dana" });
+		expect(released.stdout).toContain(
+			"ATL-42  Add email sign-in is not claimed; nothing to release",
+		);
+	});
+
+	it("offers no option that takes a token", async () => {
+		for (const command of ["claim", "renew", "release", "revoke"]) {
+			const help = await run(
+				["issue", command, "--help"],
+				fakeApi({ ok: true, value: null, warnings: [] }),
+			);
+			expect(help.stdout.toLowerCase()).not.toContain("token");
+		}
 	});
 });
