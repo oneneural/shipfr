@@ -40,7 +40,8 @@ export type IdentityCode =
 	| "identity.duplicate_id"
 	| "identity.file_name_mismatch";
 
-export type LinkCode = "link.unresolved" | "link.cycle";
+/** A `blocked_by` entry naming no issue, a cycle of blockers, or a `documents` entry that is not a document (ADR 0010). */
+export type LinkCode = "link.unresolved" | "link.cycle" | "link.document_unresolved";
 
 /** A mount in the descriptor's `documentation` list that lists nothing, or a document's own problem (ADR 0010). */
 export type DocumentationCode =

@@ -110,6 +110,17 @@ export const labels: ValueCheck = (value) => {
 	return null;
 };
 
+/**
+ * An issue's `documents`: a list of strings (ADR 0010). What each names is checked where links are resolved, as a
+ * warning, so a broken link never makes the issue invalid.
+ */
+export const documentPaths: ValueCheck = (value) => {
+	const expected = "a list of document paths, each a string";
+	if (!Array.isArray(value)) return wrongType(expected);
+	for (const entry of value) if (typeof entry !== "string") return wrongType(expected);
+	return null;
+};
+
 /** A list of UIDs in lowercase canonical form. */
 export const uidList: ValueCheck = (value) => {
 	const expected = "a list of issue UIDs in lowercase canonical form";

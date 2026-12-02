@@ -27,6 +27,7 @@ export type {
 	IndexAnswer,
 	IndexBatch,
 	IndexEntry,
+	IndexedIssue,
 	IndexInspection,
 	IndexKey,
 	IndexNote,

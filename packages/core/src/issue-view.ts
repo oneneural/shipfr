@@ -53,6 +53,7 @@ export function viewIssue(name: string, read: Exclude<SourceRead, { kind: "missi
 		estimate: null,
 		due: null,
 		blocked_by: [],
+		documents: [],
 	};
 	const none = { name, keyLines: new Map<string, number>(), newerSchema: false, rawId: null };
 
@@ -105,6 +106,7 @@ export function viewIssue(name: string, read: Exclude<SourceRead, { kind: "missi
 		estimate: value("estimate") as { value: number; unit: EstimateUnit } | null,
 		due: value("due") as string | null,
 		blocked_by: (value("blocked_by") as string[] | null) ?? [],
+		documents: (value("documents") as string[] | null) ?? [],
 		body: source.body,
 		revision: source.revision,
 		updated_at: read.modifiedAt,
@@ -189,6 +191,7 @@ function complete(
 		estimate,
 		due,
 		blocked_by,
+		documents,
 		body,
 		revision,
 		updated_at,
@@ -213,6 +216,7 @@ function complete(
 		estimate,
 		due,
 		blocked_by,
+		documents,
 		body,
 		revision,
 		updated_at,

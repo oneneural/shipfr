@@ -1,4 +1,5 @@
 import type { ProjectDetail } from "@shipfr/contracts";
+import { inBatches } from "./batches.ts";
 import { collectDocuments, readDocumentFile, resolveMounts } from "./docs.ts";
 import { viewIssue } from "./issue-view.ts";
 import type {
@@ -65,6 +66,7 @@ export async function currentFiles(
 					mount: mount.mount.key,
 					title,
 					searchable: true,
+					links: [],
 					text: { ref: path, title, labels: "", body },
 				};
 			},
@@ -138,6 +140,7 @@ function issueEntry(name: string, stamp: string, read: SourceRead): IndexEntry {
 		mount: null,
 		title: detail.title,
 		searchable,
+		links: detail.documents.map((path) => path.normalize("NFC")),
 		text: {
 			ref: detail.id ?? "",
 			title: detail.title ?? "",
@@ -164,21 +167,7 @@ function unsearchable(
 		mount,
 		title: null,
 		searchable: false,
+		links: [],
 		text: { ref: "", title: "", labels: "", body: "" },
 	};
-}
-
-/** Runs `work` on every item, a few at a time, keeping the order. */
-async function inBatches<T, R>(items: readonly T[], work: (item: T) => Promise<R>): Promise<R[]> {
-	const results: R[] = new Array(items.length);
-	let next = 0;
-	const worker = async (): Promise<void> => {
-		while (next < items.length) {
-			const at = next;
-			next += 1;
-			results[at] = await work(items[at] as T);
-		}
-	};
-	await Promise.all(Array.from({ length: Math.min(16, items.length) }, worker));
-	return results;
 }

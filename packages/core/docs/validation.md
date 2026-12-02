@@ -46,9 +46,10 @@ Reserved: `workflow`, `path_base`, `repositories`, `aliases`.
 | `estimate` | no | A mapping of exactly `value`, a positive number, and `unit`, one of `points`, `hours`, `days` |
 | `due` | no | A `YYYY-MM-DD` string that is a real calendar date |
 | `blocked_by` | no | A list of UIDs |
+| `documents` | no | A list of strings: linked document paths (ADR 0010, SHIP-13.4). Only the shape is an error; an entry that is not a document of the project is the warning `link.document_unresolved`, reported by `issue show` ([documents](documents.md#links)) |
 | `extensions` | no | As for the descriptor |
 
-Reserved: `type`, `parent_uid`, `milestone_uid`, `cycle_uid`, `release_uid`, `documents`, `updated_at`, `aliases`.
+Reserved: `type`, `parent_uid`, `milestone_uid`, `cycle_uid`, `release_uid`, `updated_at`, `aliases`.
 
 A value that breaks its rule is shown as missing (null, an empty list or `false`) in the issue's record, and its diagnostic names the value found.
 

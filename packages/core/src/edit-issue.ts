@@ -13,7 +13,13 @@ import {
 	type TextField,
 } from "@shipfr/contracts";
 import { fenceCheck, parseActor, parseHolder } from "./claims.ts";
-import { type AskedValues, nextLabels, parseAskedValues } from "./edit-values.ts";
+import { findDocument, refusedDocument } from "./docs.ts";
+import {
+	type AskedValues,
+	type DocumentEdit,
+	nextLabels,
+	parseAskedValues,
+} from "./edit-values.ts";
 import { publish } from "./events.ts";
 import { parseIdempotencyKey } from "./idempotency.ts";
 import { fileNameId, summarizeIssue } from "./issue-view.ts";
@@ -22,6 +28,7 @@ import { interrupted, isDescriptorWrite, journaledWrite } from "./journal.ts";
 import { failure, success } from "./outcome.ts";
 import type {
 	Clock,
+	ContentReader,
 	ContentStore,
 	EventSink,
 	FieldEdit,
@@ -181,7 +188,18 @@ export async function editIssue(
 				if (expected.value !== null && !revision.startsWith(expected.value)) {
 					return stale(shown, detail.file, expected.value, revision);
 				}
-				const changes = changesOf(asked.value, detail);
+				let documents: readonly string[] | undefined;
+				if (asked.value.documents !== undefined) {
+					const next = await nextDocuments(
+						ports.content,
+						current,
+						detail.documents,
+						asked.value.documents,
+					);
+					if (!next.ok) return next;
+					documents = next.value;
+				}
+				const changes = changesOf(asked.value, detail, documents);
 				const result = (
 					changed: readonly FieldChange[],
 					now: string,
@@ -270,10 +288,52 @@ export async function editIssue(
 }
 
 /**
- * The fields whose value would change, in `EDITABLE_FIELDS` order, compared with what core read under the lock:
- * text as strings, labels as ordered lists, the estimate by value and unit, the body as text.
+ * The issue's `documents` after an edit (ADR 0010), from the file's list as read under the lock. Each path the edit
+ * links that the list doesn't hold yet must be a document of the project now, and is written in its listed spelling;
+ * one that isn't is `not_found.document` with the reason, and nothing is written. A link already in the list is kept
+ * as it is, resolved or not, and a removal matches in NFC without looking at the disk, so a broken link can always be
+ * removed.
  */
-function changesOf(asked: AskedValues, detail: IssueDetail): FieldChange[] {
+async function nextDocuments(
+	content: ContentReader,
+	project: ProjectDetail,
+	current: readonly string[],
+	edit: DocumentEdit,
+): Promise<Outcome<readonly string[]>> {
+	const held = (list: readonly string[], path: string): string | undefined =>
+		list.find((entry) => entry.normalize("NFC") === path);
+	const asked = edit.kind === "set" ? edit.labels : edit.add;
+	const linked: string[] = [];
+	for (const path of asked) {
+		const kept = held(current, path);
+		if (kept !== undefined) {
+			linked.push(kept);
+			continue;
+		}
+		const found = await findDocument(content, project, path);
+		if (found.kind === "refused") return refusedDocument(project, path, found);
+		linked.push(found.document.path);
+	}
+	if (edit.kind === "set") return success(unique(linked));
+	const next = current.filter((entry) => !edit.remove.includes(entry.normalize("NFC")));
+	for (const path of linked) if (held(next, path.normalize("NFC")) === undefined) next.push(path);
+	return success(next);
+}
+
+/** The list without repeats, keeping the first of each. */
+function unique(list: readonly string[]): string[] {
+	return list.filter((entry, i) => list.indexOf(entry) === i);
+}
+
+/**
+ * The fields whose value would change, in `EDITABLE_FIELDS` order, compared with what core read under the lock:
+ * text as strings, labels and documents as ordered lists, the estimate by value and unit, the body as text.
+ */
+function changesOf(
+	asked: AskedValues,
+	detail: IssueDetail,
+	documents: readonly string[] | undefined,
+): FieldChange[] {
 	const changes: FieldChange[] = [];
 	const text = (field: TextField): void => {
 		const value = asked.text.get(field);
@@ -286,15 +346,17 @@ function changesOf(asked: AskedValues, detail: IssueDetail): FieldChange[] {
 	text("assignee");
 	if (asked.labels !== undefined) {
 		const value = nextLabels(detail.labels, asked.labels);
-		const same =
-			value.length === detail.labels.length &&
-			value.every((label, i) => label === detail.labels[i]);
-		if (!same) changes.push({ field: "labels", previous: detail.labels, value });
+		if (!sameList(value, detail.labels)) {
+			changes.push({ field: "labels", previous: detail.labels, value });
+		}
 	}
 	if (asked.estimate !== undefined && !sameEstimate(asked.estimate, detail.estimate)) {
 		changes.push({ field: "estimate", previous: detail.estimate, value: asked.estimate });
 	}
 	text("due");
+	if (documents !== undefined && !sameList(documents, detail.documents)) {
+		changes.push({ field: "documents", previous: detail.documents, value: documents });
+	}
 	if (asked.body !== undefined && asked.body !== detail.body) {
 		changes.push({ field: "body", previous: detail.body ?? "", value: asked.body });
 	}
@@ -316,6 +378,10 @@ function textValue(detail: IssueDetail, field: TextField): string | null {
 	}
 }
 
+function sameList(a: readonly string[], b: readonly string[]): boolean {
+	return a.length === b.length && a.every((entry, i) => entry === b[i]);
+}
+
 function sameEstimate(a: Estimate | null, b: Estimate | null): boolean {
 	return a === null || b === null ? a === b : a.value === b.value && a.unit === b.unit;
 }
@@ -326,7 +392,8 @@ function fieldEdit(change: FieldChange): FieldEdit[] {
 		case "body":
 			return [];
 		case "labels":
-			return [{ key: "labels", value: change.value.length === 0 ? null : change.value }];
+		case "documents":
+			return [{ key: change.field, value: change.value.length === 0 ? null : change.value }];
 		case "estimate":
 			return [
 				{

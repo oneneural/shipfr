@@ -31,6 +31,7 @@ import type {
 	IndexAnswer,
 	IndexBatch,
 	IndexEntry,
+	IndexedIssue,
 	IndexInspection,
 	IndexKey,
 	IndexNote,
@@ -832,6 +833,30 @@ export class MemoryIndex implements SearchIndex {
 				return this.apply(batch);
 			},
 		};
+	}
+
+	/** Every `issueLinks` call. */
+	linkReads = 0;
+
+	async issueLinks(uid: string): Promise<ReadonlyMap<string, IndexedIssue> | null> {
+		this.linkReads += 1;
+		const entries = this.entries.get(uid);
+		if (entries === undefined) return null;
+		return new Map(
+			[...entries.values()]
+				.filter((e) => e.kind === "issue")
+				.map((e) => [
+					e.path,
+					{
+						stamp: e.stamp,
+						id: e.id,
+						uid: e.uid,
+						title: e.title,
+						status: e.status,
+						links: e.links,
+					},
+				]),
+		);
 	}
 
 	async inspect(): Promise<IndexInspection> {

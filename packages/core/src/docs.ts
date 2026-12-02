@@ -13,6 +13,7 @@ import {
 	type SkippedFile,
 } from "@shipfr/contracts";
 import { parseDocument } from "@shipfr/markdown";
+import { type BacklinkPorts, linkedIssues } from "./backlinks.ts";
 import { checkPathForm, isMarkdownName, isWithin, joinPath, relativeTo } from "./doc-paths.ts";
 import { type Exclusions, exclusionsOf, isDefaultExcluded } from "./exclusions.ts";
 import { refOf } from "./issues.ts";
@@ -102,49 +103,70 @@ export async function listDocs(
 }
 
 /**
- * Shows one document by its path relative to the project root. The path's form is checked before anything is
- * read; then the mount that holds it, its exclusions, and the file on disk. Any refusal is `not_found.document` with
- * the reason, and the file's bytes are never read for one. A path the volume finds under another case or
- * normalization is answered in its listed spelling.
+ * Shows one document by its path relative to the project root, with the issues that link to it (`backlinks.ts`). The
+ * path's form is checked before anything is read; then the mount that holds it, its exclusions, and the file on disk.
+ * Any refusal is `not_found.document` with the reason, and the file's bytes are never read for one. A path the volume
+ * finds under another case or normalization is answered in its listed spelling.
  */
 export async function showDoc(
-	content: ContentReader,
+	ports: BacklinkPorts,
 	project: ProjectDetail,
 	asked: string,
 ): Promise<Outcome<DocShow>> {
 	const readable = checkProjectReadable(project);
 	if (!readable.ok) return readable;
+	const found = await findDocument(ports.content, project, asked);
+	if (found.kind === "refused") return refusedDocument(project, asked, found);
+	const linked = await linkedIssues(ports, project, found.document.path);
+	return success({
+		project: refOf(project),
+		document: found.document,
+		linked_issues: linked.issues,
+	});
+}
+
+/** A document found by a path as given, or why that path is not one. */
+export type FoundDocument =
+	| { readonly kind: "found"; readonly mount: DocMount; readonly document: DocumentDetail }
+	| {
+			readonly kind: "refused";
+			readonly reason: DocumentRefusal;
+			/** Why, in words that finish "is not a document of ATL: ...". */
+			readonly why: string;
+			/** The listed spelling, when the path differs from it only in case on a case-sensitive volume. */
+			readonly near?: string;
+	  };
+
+/**
+ * Finds and reads the document a path names, by ADR 0010's two steps: its form without touching the disk, then the
+ * mount that holds it, its exclusions and the file. `doc show` and linking a document (`issue edit --add-doc`) find
+ * documents this way; the document answers in its listed spelling.
+ */
+export async function findDocument(
+	content: ContentReader,
+	project: ProjectDetail,
+	asked: string,
+): Promise<FoundDocument> {
+	const refused = (reason: DocumentRefusal, why: string, near?: string): FoundDocument =>
+		near === undefined ? { kind: "refused", reason, why } : { kind: "refused", reason, why, near };
 	const form = checkPathForm(asked);
-	if (!form.ok) return notDocument(project, asked, "path_form", `its form is refused: ${form.why}`);
+	if (!form.ok) return refused("path_form", `its form is refused: ${form.why}`);
 	const path = form.path;
 	if (isDefaultExcluded(path)) {
-		return notDocument(
-			project,
-			asked,
-			"excluded",
-			"it is inside `.shipfr`, a hidden folder or `node_modules`",
-		);
+		return refused("excluded", "it is inside `.shipfr`, a hidden folder or `node_modules`");
 	}
-	if (!isMarkdownName(path))
-		return notDocument(project, asked, "not_markdown", "it is not a .md or .markdown file");
+	if (!isMarkdownName(path)) return refused("not_markdown", "it is not a .md or .markdown file");
 	const holding = project.documentation.filter((mount) => isWithin(mount.path, path));
-	if (holding.length === 0)
-		return notDocument(project, asked, "outside_mount", "no mount holds it");
+	if (holding.length === 0) return refused("outside_mount", "no mount holds it");
 	const mount = holding.find((m) => !exclusionsOf(m.exclude).excludes(relativeTo(m.path, path)));
-	if (mount === undefined)
-		return notDocument(project, asked, "excluded", "its mount's exclusions leave it out");
+	if (mount === undefined) return refused("excluded", "its mount's exclusions leave it out");
 
 	const held = await content.inspectMount(project.path, mount.path);
 	if (held.kind === "outside_root") {
-		return notDocument(
-			project,
-			asked,
-			"outside_root",
-			`its mount \`${mount.key}\` leaves the project root`,
-		);
+		return refused("outside_root", `its mount \`${mount.key}\` leaves the project root`);
 	}
 	if (held.kind === "missing" || (held.kind === "file" && path !== mount.path)) {
-		return notDocument(project, asked, "missing", "there is no such file");
+		return refused("missing", "there is no such file");
 	}
 	const exclusions = exclusionsOf(mount.exclude);
 	const located = await content.locateDocument(project.path, mount.path, path, (rel) =>
@@ -159,15 +181,14 @@ export async function showDoc(
 					: located.reason === "excluded"
 						? "it is a symbolic link to a file its mount's exclusions leave out"
 						: "there is no such file";
-		return notDocument(project, asked, located.reason, why, located.near);
+		return refused(located.reason, why, located.near);
 	}
 	// The listed spelling can differ from the asked one in case or normalization: check it against the rules again.
 	const listed = located.file.path;
 	if (exclusions.excludes(relativeTo(mount.path, listed))) {
-		return notDocument(project, asked, "excluded", "its mount's exclusions leave it out");
+		return refused("excluded", "its mount's exclusions leave it out");
 	}
-	if (!isMarkdownName(listed))
-		return notDocument(project, asked, "not_markdown", "it is not a .md or .markdown file");
+	if (!isMarkdownName(listed)) return refused("not_markdown", "it is not a .md or .markdown file");
 	const read = await readDocumentFile(content, project, mount, located.file);
 	if (read.kind === "skipped") {
 		const why =
@@ -178,9 +199,18 @@ export async function showDoc(
 					: read.reason === "outside_mount"
 						? `it leads out of its mount \`${mount.key}\` through a symbolic link`
 						: "there is no such file";
-		return notDocument(project, asked, read.reason, why);
+		return refused(read.reason, why);
 	}
-	return success({ project: refOf(project), document: read.document });
+	return { kind: "found", mount, document: read.document };
+}
+
+/** `not_found.document` for a path that is not a document, with its reason and a hint. */
+export function refusedDocument<T>(
+	project: ProjectDetail,
+	asked: string,
+	found: Extract<FoundDocument, { kind: "refused" }>,
+): Outcome<T> {
+	return notDocument(project, asked, found.reason, found.why, found.near);
 }
 
 /** Every document the project's mounts list now, by path, with its mount; and the files that are not documents. */

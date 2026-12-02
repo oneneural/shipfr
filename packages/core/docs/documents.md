@@ -1,6 +1,6 @@
 # Documents
 
-How core mounts a project's documentation where it is and reads it (SHIP-13.2, [ADR 0010](../../../docs/adr/0010-documents-are-mounted-in-place-and-linked-by-path.md)). Code: `src/doc-paths.ts` (path form), `src/exclusions.ts`, `src/mounts.ts` (the `documentation` value), `src/docs.ts` (`listDocs`, `showDoc`) and `src/mount-docs.ts` (`mountDocs`, `unmountDocs`).
+How core mounts a project's documentation where it is and reads it (SHIP-13.2, [ADR 0010](../../../docs/adr/0010-documents-are-mounted-in-place-and-linked-by-path.md)). Code: `src/doc-paths.ts` (path form), `src/exclusions.ts`, `src/mounts.ts` (the `documentation` value), `src/docs.ts` (`listDocs`, `showDoc`, `findDocument`), `src/mount-docs.ts` (`mountDocs`, `unmountDocs`), and for links `src/links.ts` (`resolveLinks`) and `src/backlinks.ts` (`linkedIssues`).
 
 ## Mounts
 
@@ -20,7 +20,7 @@ Unknown keys inside a mount are kept and noted (`metadata.unknown_key`). The che
 
 Every path is relative to the project root, `/`-separated and NFC, in input and output alike. The form is checked first, as text, before anything touches the disk (`checkPathForm`): empty, absolute, a drive letter, a backslash, `%`, a control character or line break, an empty segment, and `.` or `..` are refused. Only a mount path may be exactly `.` (the project root).
 
-Then, for `doc show`:
+Then, for `doc show` and for a link being added (`findDocument`):
 
 1. **Default exclusions:** `.shipfr`, any segment starting with `.`, any `node_modules` segment.
 2. **Markdown name:** `.md` or `.markdown`, extension in any case.
@@ -45,3 +45,12 @@ Any refusal is `not_found.document` with `details.path` and `details.reason`: `p
 - **Unmount** finds the item by `key` in the list as written, so a mount ShipFR skipped as invalid can still be removed; an unknown key is `not_found.mount`. Removing the last item writes `documentation: null`.
 - A list written in a form ShipFR can't change item by item (a flow list, a comment inside it, anchors, tags) is `edit.refused` with the reason, and nothing is written.
 - A successful write publishes `project.edited` with `origin: "shipfr"` and `fields: ["documentation"]`. The reconciler records its revision, so the watcher never reports it again.
+
+## Links
+
+An issue links documents through its `documents` list (SHIP-13.4, decision-31): paths relative to the project root, stored on the issue only. The document is never written.
+
+- **Adding** (`issue edit --add-doc`, `add_documents`, or a whole `documents` list): under the project lock, inside the write journal and after the idempotency receipt is checked, each path the list doesn't hold yet goes through `findDocument` (the steps above). A refusal is `not_found.document` with its reason and nothing is written; a found one is written in its listed spelling. A path already linked (compared in NFC) is kept where it is. The list is spliced like labels (`fieldEdit`), so it is source-preserving and revision-checked, and `issue.edited` lists `documents` in `fields`.
+- **Removing** (`--remove-doc`, `remove_documents`) matches entries in NFC without looking at the disk, so a link whose document is gone can always be removed. Removing the last writes `documents: null`.
+- **Resolving** (`issue show`): each entry resolves only when `findDocument` finds it and its listed path equals the entry in NFC, case included, so a link that works on a Mac works on Linux. Every other entry gets `resolved: false` with a reason and one `link.document_unresolved` warning on the issue; the issue stays valid and writable. `issue list` doesn't resolve links, so it never walks a mount.
+- **The reverse side** (`doc show`'s `linked_issues`): the search index keeps each issue's links (ADR 0011). `linkedIssues` reads them through `SearchIndex.issueLinks`, which opens the file read-only, trusts them only for an issue file whose stamp is still the one indexed, and reads every other issue file itself (changed, new, or all of them when there is no usable index). So it is always current, works without the index, and writes nothing, not even the index. Issues are sorted by readable number.

@@ -118,6 +118,19 @@ export interface EditIssueInput {
 	/** Labels to remove (every copy, matched exactly); one that isn't there is ignored. Never also in `add_labels`. */
 	readonly remove_labels?: readonly string[];
 	/**
+	 * The whole new list of linked documents (ADR 0010): document paths relative to the project root, each once; `[]`
+	 * or null clears it. Each must be a document of the project now (else `not_found.document`, with the reason); the
+	 * file gets its listed spelling. Not with `add_documents` or `remove_documents`.
+	 */
+	readonly documents?: readonly string[] | null;
+	/** Documents to link at the end of the list, in this order; one already linked is left where it is. As above. */
+	readonly add_documents?: readonly string[];
+	/**
+	 * Links to remove, matched in Unicode NFC; one that isn't there is ignored. Need not be a document any more, so a
+	 * broken link can always be removed. Never also in `add_documents`.
+	 */
+	readonly remove_documents?: readonly string[];
+	/**
 	 * A positive, finite number and a unit: `points`, `hours` or `days`, any case, singular or plural (the file gets
 	 * the plural). Null clears it.
 	 */

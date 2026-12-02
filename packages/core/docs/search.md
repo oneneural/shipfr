@@ -10,7 +10,7 @@ How core finds issues and documents (SHIP-13.3, [ADR 0011](../../../docs/adr/001
 
 For each project in scope, `currentFiles` lists what the index should hold without opening a file: the issue files' stamps (`ContentReader.stampIssueFiles`) and every document `doc list` would list (`collectDocuments`, the same walk, so exclusions, links and mounts are the same rules). `updateOf` compares those stamps with the index's (`IndexSession.stamps`), reads only the files that are new or changed, 16 at a time, and drops the ones that are gone. Each change carries the stamp it expects to replace, so the store applies it only if no other search got there first.
 
-An issue contributes its ID, title, labels (joined by spaces) and body, and is indexed with its UID, status and `idKey` (`ATL-42`, upper case, no leading zeros). A document contributes its path, title and body, and its mount key. A file that can't be read or is too large is kept with its stamp and no text, so it isn't read again until it changes.
+An issue contributes its ID, title, labels (joined by spaces) and body, and is indexed with its UID, status, `idKey` (`ATL-42`, upper case, no leading zeros) and its `documents` in NFC as `links` (schema 2, SHIP-13.4), which `doc show` reads for its linked issues ([documents](documents.md#links)). A document contributes its path, title and body, and its mount key. A file that can't be read or is too large is kept with its stamp and no text, so it isn't read again until it changes.
 
 ## The query
 

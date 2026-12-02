@@ -1,6 +1,6 @@
 import type { Scope } from "./api.ts";
 import type { Diagnostic } from "./diagnostic.ts";
-import type { ProjectRef } from "./issue.ts";
+import type { IssueStatus, ProjectRef } from "./issue.ts";
 
 /**
  * The largest document ShipFR reads, in bytes (SHIP-13.2): the limit it already keeps for project files. A larger
@@ -93,9 +93,21 @@ export interface DocList {
 	readonly skipped: readonly SkippedFile[];
 }
 
+/** An issue whose `documents` list names a document (ADR 0010): the reverse side of a link, derived, never stored. */
+export interface LinkedIssue {
+	readonly uid: string | null;
+	readonly id: string | null;
+	readonly title: string | null;
+	readonly status: IssueStatus | null;
+	/** Relative to the project root. */
+	readonly file: string;
+}
+
 export interface DocShow {
 	readonly project: ProjectRef;
 	readonly document: DocumentDetail;
+	/** The project's issues that link to it, by readable number. */
+	readonly linked_issues: readonly LinkedIssue[];
 }
 
 /** What `doc mount` or `doc unmount` did to the descriptor. */
