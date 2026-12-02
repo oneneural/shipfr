@@ -18,10 +18,60 @@ import { fileName, fullTime, isFileRef } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { ApiError } from "../state.ts";
 
-/** What the panel shows of an issue: the full read once it arrives, the list's row meanwhile. */
-type Shown =
+/** What a view shows of an issue: the full read once it arrives, the list's row meanwhile. */
+export type Shown =
 	| { readonly kind: "full"; readonly issue: Detail; readonly blockers: readonly Blocker[] }
 	| { readonly kind: "summary"; readonly issue: IssueSummary };
+
+/** What a view of one issue needs to draw it, whichever view it is (the pane or the full page). */
+export interface ShownIssue {
+	/** The full read, else the list's row, else nothing yet. */
+	readonly shown: Shown | null;
+	/** The issue is no longer there (deleted, renamed to another ID or moved). */
+	readonly gone: boolean;
+	/** Why it couldn't be read, when the read failed for another reason. */
+	readonly error: string | null;
+	/** What the issue goes by: its ID, else its file name. */
+	readonly heading: string;
+	/** The list's row is all there is (a file with no ID or UID, which `showIssue` can't address). */
+	readonly final: boolean;
+}
+
+/**
+ * Reads the issue a URL names and follows it live: an edit refetches it in place (`invalidationsFor`), and one that is
+ * gone says so. The list's row shows meanwhile, so the view is never blank.
+ */
+export function useShownIssue(
+	projectUid: string,
+	issueRef: string,
+	row: IssueSummary | undefined,
+	listLoaded: boolean,
+): ShownIssue {
+	const byFile = isFileRef(issueRef);
+	const query = useQuery({ ...issueQuery(projectUid, issueRef), enabled: !byFile });
+	const gone =
+		(byFile && listLoaded && row === undefined) ||
+		(query.isError &&
+			query.error instanceof ApiError &&
+			query.error.error.code.startsWith("not_found"));
+	const shown: Shown | null =
+		!byFile && query.data !== undefined && !query.isError
+			? { kind: "full", issue: query.data.issue, blockers: query.data.blockers }
+			: row === undefined
+				? null
+				: { kind: "summary", issue: row };
+	// A file with no ID or UID goes by its file name (its URL says `file:<name>`).
+	const heading =
+		shown?.issue.id ??
+		(shown === null ? issueRef.replace(/^file:/, "") : fileName(shown.issue.file));
+	const error = query.isError && !byFile && !gone ? query.error.message : null;
+	return { shown, gone, error, heading, final: byFile };
+}
+
+/** The pane's and the page's words for an issue that is gone. */
+export function goneText(heading: string, projectName: string): string {
+	return `${heading} is no longer in ${projectName}: it was deleted, renamed to another ID or moved.`;
+}
 
 /**
  * Wireframe 01's right panel: the ID and Close, the title, then the body (rendered Markdown) beside the properties
@@ -47,23 +97,12 @@ export function IssueDetailPanel({
 	listLoaded: boolean;
 	onClose: () => void;
 }): ReactElement {
-	const byFile = isFileRef(issueRef);
-	const query = useQuery({ ...issueQuery(projectUid, issueRef), enabled: !byFile });
-	const gone =
-		(byFile && listLoaded && row === undefined) ||
-		(query.isError &&
-			query.error instanceof ApiError &&
-			query.error.error.code.startsWith("not_found"));
-	const shown: Shown | null =
-		!byFile && query.data !== undefined && !query.isError
-			? { kind: "full", issue: query.data.issue, blockers: query.data.blockers }
-			: row === undefined
-				? null
-				: { kind: "summary", issue: row };
-	// A file with no ID or UID goes by its file name (its URL says `file:<name>`).
-	const heading =
-		shown?.issue.id ??
-		(shown === null ? issueRef.replace(/^file:/, "") : fileName(shown.issue.file));
+	const { shown, gone, error, heading, final } = useShownIssue(
+		projectUid,
+		issueRef,
+		row,
+		listLoaded,
+	);
 
 	return (
 		<div className="flex h-full min-h-0 flex-col">
@@ -76,16 +115,14 @@ export function IssueDetailPanel({
 			</div>
 			<div className="@container min-h-0 flex-1 overflow-y-auto">
 				{gone ? (
-					<p className="px-5 py-6 text-muted-foreground">
-						{heading} is no longer in {projectName}: it was deleted, renamed to another ID or moved.
-					</p>
-				) : query.isError && !byFile ? (
+					<p className="px-5 py-6 text-muted-foreground">{goneText(heading, projectName)}</p>
+				) : error !== null ? (
 					<div role="alert" className="px-5 py-6">
 						<p className="font-medium">ShipFR couldn't read {heading}.</p>
-						<p className="text-muted-foreground">{query.error.message}</p>
+						<p className="text-muted-foreground">{error}</p>
 					</div>
 				) : shown === null ? null : (
-					<Content shown={shown} project={project} final={byFile} />
+					<Content shown={shown} project={project} final={final} />
 				)}
 			</div>
 		</div>
@@ -115,36 +152,60 @@ function Content({
 			</h2>
 			<div className="grid grid-cols-1 @min-[520px]:grid-cols-[minmax(0,1fr)_196px]">
 				<div className="order-2 flex min-w-0 flex-col gap-4 px-5 py-5 @min-[520px]:order-1">
-					<Problems diagnostics={issue.diagnostics} />
-					{shown.kind === "summary" && final ? (
-						<p className="text-muted-foreground">
-							The body shows here once the file has an ID and its frontmatter reads.
-						</p>
-					) : shown.kind === "summary" ? (
-						<div className="flex flex-col gap-2" aria-hidden="true">
-							<span className="h-3 w-3/4 rounded-sm bg-muted" />
-							<span className="h-3 w-1/2 rounded-sm bg-muted" />
-						</div>
-					) : shown.issue.body === null ? (
-						<p className="text-muted-foreground">The body can't be read until the file is fixed.</p>
-					) : shown.issue.body.trim() === "" ? (
-						<p className="text-muted-foreground">No description.</p>
-					) : (
-						<Markdown text={shown.issue.body} />
-					)}
+					<IssueBody shown={shown} final={final} />
 				</div>
-				<Properties shown={shown} project={project} />
+				<Properties
+					shown={shown}
+					project={project}
+					className="order-1 grid grid-cols-2 gap-x-6 border-b px-5 py-3 @min-[520px]:order-2 @min-[520px]:flex @min-[520px]:flex-col @min-[520px]:border-b-0 @min-[520px]:border-l @min-[520px]:px-4 @min-[520px]:py-5"
+				/>
 			</div>
 		</article>
 	);
 }
 
-/** The properties rail of wireframes 01 and 03, minus what has no feature yet (claims, milestone, docs, branch). */
-function Properties({ shown, project }: { shown: Shown; project: string }): ReactElement {
+/** The issue's problems, then its body rendered as Markdown, or why there is none to show yet. */
+export function IssueBody({ shown, final }: { shown: Shown; final: boolean }): ReactElement {
+	return (
+		<>
+			<Problems diagnostics={shown.issue.diagnostics} />
+			{shown.kind === "summary" && final ? (
+				<p className="text-muted-foreground">
+					The body shows here once the file has an ID and its frontmatter reads.
+				</p>
+			) : shown.kind === "summary" ? (
+				<div className="flex flex-col gap-2" aria-hidden="true">
+					<span className="h-3 w-3/4 rounded-sm bg-muted" />
+					<span className="h-3 w-1/2 rounded-sm bg-muted" />
+				</div>
+			) : shown.issue.body === null ? (
+				<p className="text-muted-foreground">The body can't be read until the file is fixed.</p>
+			) : shown.issue.body.trim() === "" ? (
+				<p className="text-muted-foreground">No description.</p>
+			) : (
+				<Markdown text={shown.issue.body} />
+			)}
+		</>
+	);
+}
+
+/**
+ * The properties rail of wireframes 01 and 03, minus what has no feature yet (claims, milestone, docs, branch). Each
+ * view lays it out (`className`): a column beside the body, or a compact grid above it.
+ */
+export function Properties({
+	shown,
+	project,
+	className,
+}: {
+	shown: Shown;
+	project: string;
+	className: string;
+}): ReactElement {
 	const { issue } = shown;
 	const full = shown.kind === "full" ? shown.issue : null;
 	return (
-		<dl className="order-1 grid grid-cols-2 gap-x-6 border-b px-5 py-3 @min-[520px]:order-2 @min-[520px]:flex @min-[520px]:flex-col @min-[520px]:border-b-0 @min-[520px]:border-l @min-[520px]:px-4 @min-[520px]:py-5">
+		<dl className={className}>
 			<Property label="Status">
 				<span className="flex items-center gap-1.5">
 					<StatusIcon status={issue.status} />
