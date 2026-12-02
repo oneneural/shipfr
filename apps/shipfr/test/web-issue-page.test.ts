@@ -205,7 +205,8 @@ describe.skipIf(browser === null)("an issue as a full page (SHIP-11.8)", () => {
 		await openByClick(page, address, "ATL-43");
 		await page.reload();
 		await page.waitForSelector("[data-issue-page] article");
-		expect(await js(page, pageTitle)).toBe("Show trip dates in the header");
+		// Until the issue loads after a reload, the heading shows its ID; wait for the title.
+		await shows(page, `${pageTitle} === "Show trip dates in the header"`);
 		await page.keyboard.press("Escape");
 		await page.waitForURL(`${address}/projects/ATL`);
 		await shows(page, `document.activeElement?.dataset.issue === "ATL-43"`);

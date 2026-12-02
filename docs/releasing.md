@@ -17,7 +17,7 @@ pnpm release:smoke    # installs it offline in a temporary prefix and runs the R
 
 ## Cut a pre-release
 
-1. In a pull request, set `version` in `apps/shipfr/package.json` (for example `0.2.0-pre.1`) and run `pnpm install` so the lockfile agrees. Merge it once CI passes.
+1. In a pull request, set `version` in `apps/shipfr/package.json` (for example `0.2.0-pre.1`) and run `pnpm install` so the lockfile agrees. Update the release's own case in `apps/shipfr/test/release-tag.test.ts` (it accepts this tag and refuses the previous one) and the version in the README's install steps. Merge it once CI passes.
 2. Tag the merge commit on `main` and push the tag:
 
    ```bash
