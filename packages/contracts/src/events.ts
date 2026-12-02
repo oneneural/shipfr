@@ -60,10 +60,11 @@ export interface Change {
 	 */
 	readonly revision: string | null;
 	/**
-	 * The fields whose value changed, in `EDITABLE_FIELDS` order, for an `issue.edited` the service made; null
-	 * otherwise (an outside edit says only that the file changed).
+	 * The fields whose value changed, in `EDITABLE_FIELDS` order, for an `issue.edited` the service made, and
+	 * `["documentation"]` for a `project.edited` that a mount or unmount made (ADR 0010); null otherwise (an outside
+	 * edit says only that the file changed).
 	 */
-	readonly fields: readonly EditableField[] | null;
+	readonly fields: readonly (EditableField | "documentation")[] | null;
 }
 
 /** Why a stream got `resync` instead of the events after its cursor. */

@@ -1,4 +1,5 @@
 import type { Outcome } from "./api.ts";
+import type { DocList } from "./docs.ts";
 import type { IssueList } from "./issue.ts";
 import type { ProjectList } from "./records.ts";
 
@@ -11,6 +12,13 @@ export interface ProjectPage extends ProjectList {
 
 /** `IssueList` with only this page's issues; `total` still counts every issue file in the project. */
 export interface IssuePage extends IssueList {
+	readonly next_cursor: string | null;
+}
+
+/** `DocList` with only this page's documents. */
+export interface DocPage extends DocList {
+	/** Every document listed, before paging. */
+	readonly total: number;
 	readonly next_cursor: string | null;
 }
 

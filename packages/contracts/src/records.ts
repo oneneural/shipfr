@@ -1,4 +1,5 @@
 import type { Diagnostic } from "./diagnostic.ts";
+import type { DocMount } from "./docs.ts";
 
 /**
  * - `ok`: the descriptor is valid v1.
@@ -40,6 +41,8 @@ export interface ProjectDetail extends ProjectSummary {
 	readonly created_at: string | null;
 	/** The descriptor's body: free Markdown, shown as written. */
 	readonly overview: string | null;
+	/** The descriptor's valid documentation mounts, in file order (ADR 0010); a bad one is skipped with a warning. */
+	readonly documentation: readonly DocMount[];
 	readonly descriptor: {
 		/** Relative to the project root, with `/` separators. */
 		readonly file: string;

@@ -28,6 +28,7 @@ export {
 export type {
 	Diagnostic,
 	DiagnosticCode,
+	DocumentationCode,
 	IdentityCode,
 	LinkCode,
 	MalformedCode,
@@ -36,6 +37,24 @@ export type {
 	Severity,
 	ValidationCode,
 } from "./diagnostic.ts";
+export {
+	type DocList,
+	type DocMount,
+	type DocMountResult,
+	type DocShow,
+	type DocumentDetail,
+	type DocumentRefusal,
+	type DocumentSummary,
+	type ListDocsInput,
+	MAX_DOCUMENT_BYTES,
+	type MountDocsInput,
+	type MountState,
+	type MountView,
+	type ShowDocInput,
+	type SkippedFile,
+	type TitleSource,
+	type UnmountDocsInput,
+} from "./docs.ts";
 export {
 	type CommandName,
 	ENVELOPE_VERSION,
@@ -86,7 +105,7 @@ export {
 	STATUS_LABEL,
 	type TextField,
 } from "./issue.ts";
-export type { IssuePage, McpControl, ProjectPage } from "./mcp.ts";
+export type { DocPage, IssuePage, McpControl, ProjectPage } from "./mcp.ts";
 export type {
 	AddProjectOutcome,
 	AddProjectResult,
