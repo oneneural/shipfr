@@ -1,4 +1,12 @@
-import { constants, type Stats } from "node:fs";
+import {
+	constants,
+	type Dirent,
+	lstatSync,
+	readdirSync,
+	realpathSync,
+	type Stats,
+	statSync,
+} from "node:fs";
 import { type FileHandle, lstat, open, readdir, realpath, stat } from "node:fs/promises";
 import { basename, join, relative, sep } from "node:path";
 import type {
@@ -57,94 +65,18 @@ export function createDocumentReader(openForRead: OpenForRead = open): {
 		limit: number,
 	): Promise<DocumentRead>;
 } {
-	/** The mount's location, real path and kind, or why it lists nothing. */
-	const resolveMount = async (root: string, mount: string): Promise<ResolvedMount> => {
-		const location = locate(root, mount);
-		const rootReal = await realOrNull(root);
-		const real = await realOrNull(location);
-		if (rootReal === null || real === null) return { kind: "missing" };
-		if (!inside(rootReal, real)) return { kind: "outside_root" };
-		const info = await statOrNull(real);
-		if (info?.isDirectory()) return { kind: "folder", location, real, info };
-		if (info?.isFile()) return { kind: "file", location, real, info };
-		return { kind: "missing" };
-	};
-
 	return {
 		async inspectMount(root, path) {
-			return { kind: (await resolveMount(root, path)).kind };
+			return { kind: resolveMount(root, path).kind };
 		},
 
 		async listMount(root, mount, filter) {
-			const resolved = await resolveMount(root, mount);
-			if (resolved.kind === "missing" || resolved.kind === "outside_root")
-				return { kind: resolved.kind };
-			if (resolved.kind === "file") {
-				const name = basename(resolved.location).normalize("NFC");
-				if (!filter.wanted(name)) return { kind: "listed", entries: [] };
-				return {
-					kind: "listed",
-					entries: [{ kind: "file", file: fileOf(mount, resolved.location, resolved.info) }],
-				};
-			}
-			const entries: MountEntry[] = [];
-			const visited = new Set<string>([resolved.real]);
-			const walk = async (folder: string, rel: string): Promise<void> => {
-				let dirents: Awaited<ReturnType<typeof readdirTyped>>;
-				try {
-					dirents = await readdirTyped(folder);
-				} catch (error) {
-					// A folder that vanished or can't be read lists nothing; the rest of the mount still does.
-					if (NOT_THERE.has(errorCode(error) ?? "") || errorCode(error) === "EACCES") return;
-					throw ioFailure("list", folder, error);
-				}
-				dirents.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-				for (const dirent of dirents) {
-					const listed = dirent.name.normalize("NFC");
-					const path = rel === "" ? listed : `${rel}/${listed}`;
-					if (filter.excluded(path)) continue;
-					const location = join(folder, dirent.name);
-					if (dirent.isDirectory()) {
-						const real = await realOrNull(location);
-						if (real === null || visited.has(real)) continue;
-						visited.add(real);
-						await walk(location, path);
-					} else if (dirent.isFile()) {
-						if (!filter.wanted(listed)) continue;
-						const info = await lstatOrNull(location);
-						if (info?.isFile())
-							entries.push({ kind: "file", file: fileOf(joinRel(mount, path), location, info) });
-					} else if (dirent.isSymbolicLink()) {
-						const real = await realOrNull(location);
-						if (real === null) continue;
-						const info = await statOrNull(real);
-						if (info === null) continue;
-						// A link into an excluded folder (or to an excluded file) is not followed: its text stays out.
-						if (inside(resolved.real, real) && filter.excluded(relativeIn(resolved.real, real))) {
-							continue;
-						}
-						if (!inside(resolved.real, real)) {
-							if (info.isFile() && filter.wanted(listed)) {
-								entries.push({ kind: "outside_mount", path: joinRel(mount, path) });
-							}
-							continue;
-						}
-						if (info.isDirectory()) {
-							if (visited.has(real)) continue;
-							visited.add(real);
-							await walk(location, path);
-						} else if (info.isFile() && filter.wanted(listed)) {
-							entries.push({ kind: "file", file: fileOf(joinRel(mount, path), location, info) });
-						}
-					}
-				}
-			};
-			await walk(resolved.location, "");
-			return { kind: "listed", entries };
+			const scan = scanMount(root, mount, filter);
+			return scan.kind === "listed" ? { kind: "listed", entries: scan.entries } : scan;
 		},
 
 		async locateDocument(root, mount, path, excluded) {
-			const resolved = await resolveMount(root, mount);
+			const resolved = resolveMount(root, mount);
 			if (resolved.kind === "outside_root") return { kind: "refused", reason: "outside_root" };
 			if (resolved.kind === "missing") return { kind: "refused", reason: "missing" };
 			if (resolved.kind === "file") {
@@ -182,7 +114,7 @@ export function createDocumentReader(openForRead: OpenForRead = open): {
 		},
 
 		async readDocument(root, mount, file, limit) {
-			const resolved = await resolveMount(root, mount);
+			const resolved = resolveMount(root, mount);
 			if (resolved.kind !== "folder" && resolved.kind !== "file")
 				return { kind: "refused", reason: "missing" };
 			const real = await realOrNull(file.location);
@@ -215,6 +147,117 @@ export function createDocumentReader(openForRead: OpenForRead = open): {
 			}
 		},
 	};
+}
+
+/** A mount's path on disk, resolved without blocking on anything but the stats themselves. */
+function resolveMount(root: string, mount: string): ResolvedMount {
+	const location = locate(root, mount);
+	const rootReal = realOrNullSync(root);
+	const real = realOrNullSync(location);
+	if (rootReal === null || real === null) return { kind: "missing" };
+	if (!inside(rootReal, real)) return { kind: "outside_root" };
+	const info = statOrNullSync(real);
+	if (info?.isDirectory()) return { kind: "folder", location, real, info };
+	if (info?.isFile()) return { kind: "file", location, real, info };
+	return { kind: "missing" };
+}
+
+/** A folder a walk entered: where it is, its real path, and its path relative to the mount ("" for the mount's own). */
+interface WalkedFolder {
+	readonly location: string;
+	readonly real: string;
+	readonly rel: string;
+}
+
+/**
+ * What a mount holds now: its documents (and links leading out of it) as `listMount` lists them, and every folder the
+ * walk entered, in walk order; or why it holds nothing. A file mount enters no folder.
+ */
+export type MountScan =
+	| {
+			readonly kind: "listed";
+			readonly mount: "folder" | "file";
+			readonly location: string;
+			readonly entries: readonly MountEntry[];
+			readonly folders: readonly WalkedFolder[];
+	  }
+	| { readonly kind: "missing" }
+	| { readonly kind: "outside_root" };
+
+/**
+ * Walks a mount (ADR 0010), the one walk `doc list`, the search index and the service's watching of mount folders
+ * share: entries in code-unit order, excluded paths never listed or entered, symbolic links followed only while their
+ * real path stays inside the mount (each real folder once) and never into an excluded path, regular files only, each
+ * stat taken with `lstat` (or `stat` of a link's target) and no file opened. Synchronous: the service runs it every few
+ * seconds to compare stats, where the promise API costs three times the CPU for the same wall time (SHIP-13.11).
+ */
+export function scanMount(root: string, mount: string, filter: MountFilter): MountScan {
+	const resolved = resolveMount(root, mount);
+	if (resolved.kind === "missing" || resolved.kind === "outside_root")
+		return { kind: resolved.kind };
+	if (resolved.kind === "file") {
+		const name = basename(resolved.location).normalize("NFC");
+		const entries: MountEntry[] = filter.wanted(name)
+			? [{ kind: "file", file: fileOf(mount, resolved.location, resolved.info) }]
+			: [];
+		return { kind: "listed", mount: "file", location: resolved.location, entries, folders: [] };
+	}
+	const entries: MountEntry[] = [];
+	const folders: WalkedFolder[] = [];
+	const visited = new Set<string>([resolved.real]);
+	const walk = (folder: string, real: string, rel: string): void => {
+		let dirents: Dirent[];
+		try {
+			dirents = readdirSync(folder, { withFileTypes: true });
+		} catch (error) {
+			// A folder that vanished or can't be read lists nothing; the rest of the mount still does.
+			if (NOT_THERE.has(errorCode(error) ?? "") || errorCode(error) === "EACCES") return;
+			throw ioFailure("list", folder, error);
+		}
+		folders.push({ location: folder, real, rel });
+		dirents.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+		for (const dirent of dirents) {
+			const listed = dirent.name.normalize("NFC");
+			const path = rel === "" ? listed : `${rel}/${listed}`;
+			if (filter.excluded(path)) continue;
+			const location = join(folder, dirent.name);
+			if (dirent.isDirectory()) {
+				const target = realOrNullSync(location);
+				if (target === null || visited.has(target)) continue;
+				visited.add(target);
+				walk(location, target, path);
+			} else if (dirent.isFile()) {
+				if (!filter.wanted(listed)) continue;
+				const info = lstatOrNullSync(location);
+				if (info?.isFile())
+					entries.push({ kind: "file", file: fileOf(joinRel(mount, path), location, info) });
+			} else if (dirent.isSymbolicLink()) {
+				const target = realOrNullSync(location);
+				if (target === null) continue;
+				const info = statOrNullSync(target);
+				if (info === null) continue;
+				// A link into an excluded folder (or to an excluded file) is not followed: its text stays out.
+				if (inside(resolved.real, target) && filter.excluded(relativeIn(resolved.real, target))) {
+					continue;
+				}
+				if (!inside(resolved.real, target)) {
+					if (info.isFile() && filter.wanted(listed)) {
+						entries.push({ kind: "outside_mount", path: joinRel(mount, path) });
+					}
+					continue;
+				}
+				if (info.isDirectory()) {
+					if (visited.has(target)) continue;
+					visited.add(target);
+					walk(location, target, path);
+				} else if (info.isFile() && filter.wanted(listed)) {
+					entries.push({ kind: "file", file: fileOf(joinRel(mount, path), location, info) });
+				}
+			}
+		}
+	};
+	walk(resolved.location, resolved.real, "");
+	return { kind: "listed", mount: "folder", location: resolved.location, entries, folders };
 }
 
 /** The entry of `folder` that `segment` names: exactly (in NFC), else the one the volume itself opens for it. */
@@ -284,8 +327,28 @@ function inside(folder: string, path: string): boolean {
 	return path === folder || path.startsWith(folder.endsWith(sep) ? folder : `${folder}${sep}`);
 }
 
-function readdirTyped(folder: string) {
-	return readdir(folder, { withFileTypes: true });
+function realOrNullSync(path: string): string | null {
+	try {
+		return realpathSync(path);
+	} catch {
+		return null;
+	}
+}
+
+function statOrNullSync(path: string): Stats | null {
+	try {
+		return statSync(path);
+	} catch {
+		return null;
+	}
+}
+
+function lstatOrNullSync(path: string): Stats | null {
+	try {
+		return lstatSync(path);
+	} catch {
+		return null;
+	}
 }
 
 async function realOrNull(path: string): Promise<string | null> {
