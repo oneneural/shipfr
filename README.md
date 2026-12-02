@@ -12,9 +12,9 @@ Pre-releases are tarballs on [GitHub releases](https://github.com/oneneural/ship
 
 ```bash
 cd "$(mktemp -d)"
-gh release download v0.2.0-pre.1 --repo oneneural/shipfr --pattern 'shipfr-*'
-shasum -a 256 -c shipfr-0.2.0-pre.1.tgz.sha256
-npm install -g ./shipfr-0.2.0-pre.1.tgz
+gh release download v0.3.0-pre.1 --repo oneneural/shipfr --pattern 'shipfr-*'
+shasum -a 256 -c shipfr-0.3.0-pre.1.tgz.sha256
+npm install -g ./shipfr-0.3.0-pre.1.tgz
 shipfr --version
 ```
 
@@ -32,7 +32,7 @@ pnpm format    # fix formatting and import order
 pnpm release:pack && pnpm release:smoke   # pack the installable tarball and smoke-test it
 ```
 
-`pnpm check` must pass before a pull request. CI runs the same steps, then packs and smoke-tests the tarball, on every pull request and on `main`.
+`pnpm check`, `pnpm release:pack` and `pnpm release:smoke` must pass locally before a pull request. The CI workflow that runs them on GitHub is disabled while the repo is private; the Release workflow runs them on every tag.
 
 ## Try it from a checkout
 

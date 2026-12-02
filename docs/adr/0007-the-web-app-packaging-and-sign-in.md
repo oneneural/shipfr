@@ -1,6 +1,6 @@
 # ADR 0007: The web app: packaging and sign-in
 
-- **Status:** proposed (the coordinator approved the plan in SHIP-11.4's review, 2026-11-30; the sign-in design is decision-15)
+- **Status:** accepted (decision-21, founder 2026-12-02; before that, the coordinator approved the plan in SHIP-11.4's review, 2026-11-30; the sign-in design is decision-15)
 - **Date:** 2026-11-30
 - **Task:** SHIP-11.4, the See slice (SHIP-11)
 - **Deciders:** drafted by the executor, reviewed by the coordinator
