@@ -1769,20 +1769,28 @@ try {
 		issuePage.status === 200 && (await issuePage.text()) === html,
 		`a link to /projects/ATL/issues/${issueId} loads the app's page`,
 	);
-	// A document page (SHIP-13.5): the docs mounted again and linked, its URL loads the app's page under the same
-	// content security policy, and the app's calls read the document with its linked issue and refuse a path
+	// A document page (SHIP-13.5): with the docs mounted (above, for the event stream) and linked to ATL-42, its URL
+	// loads the app's page under the same content security policy, which allows nothing from elsewhere; the installed
+	// script carries the docs view; and the app's calls read the document with its linked issue and refuse a path
 	// outside the mount.
-	json(["doc", "mount", "docs", "--exclude", "draft.md"], work, "doc.mount", true);
 	json(["issue", "edit", "ATL-42", "--add-doc", "docs/guide.md"], work, "issue.edit", true);
+	const csp = page.headers.get("content-security-policy") ?? "";
 	const docPage = await fetch(`${address}/projects/ATL/docs/docs/guide.md`, {
 		headers: { ...fresh, cookie },
 	});
 	check(
 		docPage.status === 200 &&
 			(await docPage.text()) === html &&
-			docPage.headers.get("content-security-policy") ===
-				page.headers.get("content-security-policy"),
-		"a link to /projects/ATL/docs/docs/guide.md loads the app's page, with its content security policy",
+			docPage.headers.get("content-security-policy") === csp &&
+			csp.includes("img-src 'self' data:") &&
+			csp.includes("connect-src 'self'") &&
+			!/https?:|\*/.test(csp),
+		"a link to /projects/ATL/docs/docs/guide.md loads the app's page, with its content security policy (nothing from elsewhere)",
+	);
+	const appScript = await (await fetch(`${address}${script}`, { headers: fresh })).text();
+	check(
+		appScript.includes("Mounted files") && appScript.includes("Linked issues"),
+		"the installed web app's script has the docs view (the mounted-files tree and linked issues)",
 	);
 	const docWeb = (await fromApp("/v1/showDoc", { scope, path: "docs/guide.md" })) as {
 		ok: boolean;
