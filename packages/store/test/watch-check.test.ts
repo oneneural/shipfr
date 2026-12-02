@@ -226,9 +226,9 @@ describe("FolderWatch.checkDocuments", () => {
 		expect(w.checkDocuments()).toBeNull();
 	});
 
-	it("gives `all` for a folder made or removed, once, and then names its documents", () => {
+	it("gives `all` for a folder made or removed, once, and then names its documents (folder by folder)", () => {
 		const { root, docs } = mounted();
-		const w = watchMounts(root, [docsMount()]);
+		const w = watchMounts(root, [docsMount()], { recursive: false });
 		mkdirSync(join(docs, "guides"));
 		writeFileSync(join(docs, "guides", "a.md"), "# A\n");
 		expect(paths(w)).toBe("all:folders");
@@ -269,7 +269,7 @@ describe("FolderWatch.checkDocuments", () => {
 	it("watches the shallowest folders up to the cap, and says which changes were beyond it", () => {
 		const { root, docs } = mounted();
 		mkdirSync(join(docs, "api", "v1", "deep"), { recursive: true });
-		const w = watchMounts(root, [docsMount()], { mountFolderCap: 2 });
+		const w = watchMounts(root, [docsMount()], { mountFolderCap: 2, recursive: false });
 		// docs, docs/api, docs/api/v1, docs/api/v1/deep: drafts, node_modules and .git are never walked.
 		expect(w.folders()).toStrictEqual({ total: 4, watched: 2 });
 		writeFileSync(join(docs, "api", "v1", "deep", "x.md"), "# X\n");
@@ -282,14 +282,14 @@ describe("FolderWatch.checkDocuments", () => {
 		});
 	});
 
-	it("follows new mounts in place, and never opens a watcher on an excluded folder", () => {
+	it("follows new mounts in place, and never opens a watcher on an excluded folder (folder by folder)", () => {
 		const { root, docs } = mounted();
 		const opened: string[] = [];
 		const spy: WatchOptions["watch"] = (path, listener) => {
 			opened.push(path.slice(root.length + 1) || ".");
 			return fsWatch(path, listener);
 		};
-		const w = watchMounts(root, [], { watch: spy });
+		const w = watchMounts(root, [], { watch: spy, recursive: false });
 		expect(opened.sort()).toStrictEqual([".shipfr", ".shipfr/issues"]);
 		opened.length = 0;
 		w.mounts([docsMount()]);
@@ -301,6 +301,97 @@ describe("FolderWatch.checkDocuments", () => {
 		expect(w.checkDocuments()).toBeNull();
 		writeFileSync(join(docs, "drafts", "wip.md"), "# WIP, edited\n");
 		expect(paths(w)).toStrictEqual(["docs/drafts/wip.md"]);
+	});
+
+	// On macOS each folder mount is one recursive watcher: closing a watcher there blocks while the process's FSEvents
+	// stream is rebuilt (ADR 0006), so a mount costs one close.
+	describe("recursive (macOS)", () => {
+		function spied(root: string): {
+			opened: [string, boolean][];
+			listeners: Map<string, (type: string, name: string | null) => void>;
+			watch: NonNullable<WatchOptions["watch"]>;
+		} {
+			const opened: [string, boolean][] = [];
+			const listeners = new Map<string, (type: string, name: string | null) => void>();
+			return {
+				opened,
+				listeners,
+				watch: (path, listener, deep) => {
+					const at = path.slice(root.length + 1) || ".";
+					opened.push([at, deep]);
+					listeners.set(at, listener);
+					return fsWatch(path, () => undefined);
+				},
+			};
+		}
+
+		it("watches each folder mount by one recursive watcher, and a file mount's folder for its name", () => {
+			const { root } = mounted();
+			writeFileSync(join(root, "README.md"), "# Atlas\n");
+			const readme = watchMountOf({ key: "readme", path: "README.md", exclude: [], landing: null });
+			const spy = spied(root);
+			const w = watchMounts(root, [docsMount(), readme], { watch: spy.watch, recursive: true });
+			expect(spy.opened.filter(([at]) => !at.startsWith(".shipfr")).sort()).toStrictEqual([
+				[".", false],
+				["docs", true],
+			]);
+			// Every folder is covered: nothing capped.
+			expect(w.folders()).toStrictEqual({ total: 3, watched: 3 });
+			spy.opened.length = 0;
+			w.mounts([docsMount([]), readme]);
+			// The same folders: only the filter changes, nothing is closed or opened.
+			expect(spy.opened).toStrictEqual([]);
+		});
+
+		it("drops every event below an excluded folder before anything else, and names the rest by path", () => {
+			const { root, docs } = mounted();
+			const hints: unknown[] = [];
+			const spy = spied(root);
+			const w = watchProjectFolders(root, (h) => hints.push(h), [docsMount()], {
+				watch: spy.watch,
+				recursive: true,
+			});
+			open.push(w);
+			const send = spy.listeners.get("docs");
+			if (send === undefined) throw new Error("docs not watched");
+			for (const name of [
+				"node_modules/x/r.md",
+				".git/HEAD",
+				"drafts/wip.md",
+				"drafts",
+				"notes.txt",
+			]) {
+				send("change", name);
+			}
+			expect(hints).toStrictEqual([]);
+			send("change", "api/http.md");
+			send("rename", "guide.md");
+			expect(hints).toStrictEqual([
+				{ kind: "documents", paths: ["docs/api/http.md"], unwatched: [] },
+				{ kind: "documents", paths: ["docs/guide.md"], unwatched: [] },
+			]);
+			hints.length = 0;
+			// A folder made, renamed or removed below: look at every document, with no watcher to change.
+			mkdirSync(join(docs, "guides"));
+			send("rename", "guides");
+			send("rename", "api");
+			expect(hints).toStrictEqual([
+				{ kind: "documents", paths: "all", reason: "unnamed" },
+				{ kind: "documents", paths: "all", reason: "unnamed" },
+			]);
+			expect(spy.opened.filter(([at]) => at.startsWith("docs/"))).toStrictEqual([]);
+		});
+
+		it("names a document in a folder made later, and one gone with its folder", () => {
+			const { root, docs } = mounted();
+			const w = watchMounts(root, [docsMount()], { recursive: true });
+			mkdirSync(join(docs, "guides"));
+			writeFileSync(join(docs, "guides", "a.md"), "# A\n");
+			expect(paths(w)).toStrictEqual(["docs/guides/a.md"]);
+			rmSync(join(docs, "guides"), { recursive: true });
+			expect(paths(w)).toStrictEqual(["docs/guides/a.md"]);
+			expect(w.checkDocuments()).toBeNull();
+		});
 	});
 
 	it("reads and writes nothing in the project", () => {
