@@ -281,7 +281,7 @@ describe.skipIf(browser === null)("an issue as a full page (SHIP-11.8)", () => {
 		expect(requests.filter((url) => !url.startsWith(`${address}/`))).toStrictEqual([]);
 		expect(problems).toStrictEqual([]);
 		await context.close();
-	}, 60_000);
+	});
 
 	it("never changes the open issue on its own: repeated status and title edits and the list's keys leave the URL and history alone", async () => {
 		const { m, atlas, context, page, address, problems } = await signedIn();
@@ -320,7 +320,7 @@ describe.skipIf(browser === null)("an issue as a full page (SHIP-11.8)", () => {
 		await shows(page, `document.activeElement?.dataset.issue === "ATL-9"`);
 		expect(problems).toStrictEqual([]);
 		await context.close();
-	}, 60_000);
+	});
 
 	it("follows changes from the CLI, MCP and an editor on the open page within two seconds, and says when it is gone", async () => {
 		const { m, atlas, context, page, address, problems } = await signedIn();
@@ -381,5 +381,5 @@ describe.skipIf(browser === null)("an issue as a full page (SHIP-11.8)", () => {
 
 		expect(problems).toStrictEqual([]);
 		await context.close();
-	}, 60_000);
+	});
 });

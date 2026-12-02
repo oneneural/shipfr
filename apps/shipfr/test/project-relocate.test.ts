@@ -364,7 +364,7 @@ describe("one project lock, wherever the folder is", () => {
 		expect(edit.code).toBe(6);
 		expect(failed(edit).error.code).toBe("store.locked");
 		rmSync(lock);
-	}, 15_000);
+	});
 });
 
 describe("a copy put back at the old path after relocating", () => {

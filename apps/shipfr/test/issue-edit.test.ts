@@ -389,7 +389,7 @@ describe("shipfr issue edit --status", () => {
 			expect(readFileSync(file, "utf8")).toContain(`\nstatus: ${winner}\n`);
 			expect(failed(loser).error.details.current_revision).toBe(revision(readFileSync(file)));
 		}
-	}, 30000);
+	});
 });
 
 /** Filesystem calls where writing the temporary file fails as on a full disk. */

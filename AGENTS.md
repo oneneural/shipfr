@@ -45,6 +45,7 @@ Dependencies point one way: `contracts` ← `markdown`, `core` ← `store` ← `
 - **Test first.** Tests live in each package's `test/` folder and run as one Vitest project per package.
 - **Test ports come from `test/ports.ts`** (4300 to 4399). A listener binds its port itself and moves to the next when it is taken; never probe a port and bind it later.
 - **No real HOME, no network.** A test that needs files uses a new temporary folder, never the user's home.
+- **Timeouts.** A test that starts a process gets 60 s (`test/timeouts.ts`): every test and hook of apps/shipfr through the root `vitest.config.ts`, and a package's test or suite by taking `spawns` as its options. Every other test keeps Vitest's defaults (5 s, 10 s a hook), and a test sets its own only to go above them.
 - **Browser tests** (`apps/shipfr/test/*web*`) use playwright-core with the installed Google Chrome, never a downloaded browser, against the built web app (`pnpm build:web`). Without Chrome they skip locally and fail in CI.
 - **Fixtures are byte-exact** (`.gitattributes` marks `test/fixtures/` as `-text`; Biome and `.editorconfig` skip them). Never let an editor or formatter touch them.
 

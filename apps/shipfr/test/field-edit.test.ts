@@ -484,5 +484,5 @@ describe("shipfr issue edit: title, priority, assignee and due", () => {
 				expect(text).toContain('title: "Show trip dates in the header"');
 			}
 		}
-	}, 30000);
+	});
 });

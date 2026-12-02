@@ -143,7 +143,7 @@ describe.skipIf(browser === null)("the theme and scrolling in a browser (SHIP-11
 		expect(await js(page, "window.__notReloaded === true")).toBe(true);
 		expect(problems).toStrictEqual([]);
 		await context.close();
-	}, 60_000);
+	});
 
 	it("keeps the theme and the panel width across a reload and a new sign-in to a restarted service, from the first paint", async () => {
 		const { m, atlas, port, context, page, problems } = await signedIn();
@@ -194,7 +194,7 @@ describe.skipIf(browser === null)("the theme and scrolling in a browser (SHIP-11
 		// Only the refused app code above failed to load; the CSP refused nothing.
 		expect(problems.filter((p) => !p.startsWith("pageerror"))).toStrictEqual([]);
 		await context.close();
-	}, 60_000);
+	});
 
 	it("never bounces or chains past the end of a pane, and the panes still scroll by wheel and keyboard", async () => {
 		const { page, problems, context } = await signedIn({ width: 1280, height: 420 });
@@ -239,7 +239,7 @@ describe.skipIf(browser === null)("the theme and scrolling in a browser (SHIP-11
 
 		expect(problems).toStrictEqual([]);
 		await context.close();
-	}, 60_000);
+	});
 });
 
 /** Listens on `port` so a service can't bind it; undefined when something else already has it. */

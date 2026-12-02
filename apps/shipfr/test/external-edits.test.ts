@@ -20,7 +20,7 @@ import type {
 } from "@shipfr/contracts";
 import type { WatchFolders } from "@shipfr/service";
 import { createServiceFiles, watchProjectFolders } from "@shipfr/store";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { testPorts } from "../../../test/ports.ts";
 import { createServing } from "../src/compose.ts";
 import { createServiceControl } from "../src/service-control.ts";
@@ -31,8 +31,6 @@ import { bin, serviceFiles, shipfr, startService, until } from "./service-harnes
 // client as one change marked external, and the service's own writes are never reported a second time. Most tests run
 // the built binary's service; the fault and slow-reconcile tests run the same service in this process, with the
 // test-only seams of `AppIo.watch`.
-
-vi.setConfig({ testTimeout: 60_000 });
 
 type M = ReturnType<typeof machine>;
 type ChangeEvent = Extract<ServiceEvent, { type: "change" }>;

@@ -7,15 +7,13 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { createServiceClient } from "@shipfr/client";
 import type { Envelope, IssueClaim, IssueShow, ServiceEvent } from "@shipfr/contracts";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { main } from "../src/compose.ts";
 import { machine, snapshot } from "./harness.ts";
 import { alive, bin, serviceFiles, shipfr, startService, until } from "./service-harness.ts";
 
 // SHIP-12.5: claims from the built binary and in-process, through the service and over MCP. Every service started
 // here is stopped after the test (service-harness's afterEach); every MCP client is closed.
-
-vi.setConfig({ testTimeout: 60_000 });
 
 type M = ReturnType<typeof machine>;
 

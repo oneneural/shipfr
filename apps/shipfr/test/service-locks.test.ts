@@ -116,5 +116,5 @@ describe("the service and an in-process CLI", () => {
 		// Ten edits went through the service and ten ran in-process (the status call that read r0 counts too).
 		expect(requests(m) - r0).toBe(11);
 		expect(winners["in-process"] + winners.service).toBe(10);
-	}, 60_000);
+	});
 });

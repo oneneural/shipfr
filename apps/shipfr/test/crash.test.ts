@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import type { IssueCreate, IssueEdit } from "@shipfr/contracts";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { failed, machine, type Run, success } from "./harness.ts";
 import { alive, bin, serviceFiles, shipfr, startService, until } from "./service-harness.ts";
 
@@ -12,8 +12,6 @@ import { alive, bin, serviceFiles, shipfr, startService, until } from "./service
 // consistent, and the next write settles it: a retry with the same key gives one file and exactly one receipt. The
 // processes run `test/crash-entry.ts`, the real app with a test-only way to SIGKILL itself at a named step; the
 // retries run the built binary, as a person would.
-
-vi.setConfig({ testTimeout: 60_000 });
 
 type M = ReturnType<typeof machine>;
 

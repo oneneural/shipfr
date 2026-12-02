@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import type { KeyRequest, WriteEntry } from "@shipfr/core";
 import { PortFailure } from "@shipfr/core";
 import { afterEach, describe, expect, it } from "vitest";
+import { spawns } from "../../../test/timeouts.ts";
 import {
 	createFileRuntimeStore,
 	type FileRuntimeStore,
@@ -373,7 +374,7 @@ describe("the runtime store", () => {
 		});
 	});
 
-	it("gives one key to one of two processes taking it at once", async () => {
+	it("gives one key to one of two processes taking it at once", spawns, async () => {
 		const data = tempFolder();
 		// Bring the schema up first, so both racers find the same file.
 		const store = open(data);

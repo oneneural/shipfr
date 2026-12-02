@@ -3,6 +3,7 @@ import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
 import { describe, expect, it } from "vitest";
+import { spawns } from "../../../test/timeouts.ts";
 import { createGitReader } from "../src/index.ts";
 import { tempFolder } from "./temp.ts";
 
@@ -45,7 +46,8 @@ function scratch() {
 	return { root, env, git, repo, commit, reader: createGitReader({ env }) };
 }
 
-describe("asking Git where a folder is", () => {
+// Every case runs Git as a child process.
+describe("asking Git where a folder is", spawns, () => {
 	it("reads the main work tree, a subfolder and a linked worktree of one repository", async () => {
 		const s = scratch();
 		const repo = s.repo("repo");

@@ -128,7 +128,7 @@ describe("the shipfr binary", () => {
 				`\nstatus: ${a.code === 0 ? "review" : "done"}\n`,
 			);
 		}
-	}, 30000);
+	});
 
 	it("gives two processes creating issues at once different IDs, and keeps both files", async () => {
 		for (let round = 0; round < 5; round += 1) {
@@ -147,7 +147,7 @@ describe("the shipfr binary", () => {
 			}
 			expect(readdirSync(issues).filter((name) => name.startsWith("."))).toStrictEqual([]);
 		}
-	}, 30000);
+	});
 
 	it("prints its version", () => {
 		const m = machine();

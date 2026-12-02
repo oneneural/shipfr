@@ -5,14 +5,12 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { createServiceClient, type SubscriptionEnd } from "@shipfr/client";
 import { type Envelope, EVENTS_ROUTE, type ServiceEvent } from "@shipfr/contracts";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { machine } from "./harness.ts";
 import { alive, bin, serviceFiles, shipfr, startService, until } from "./service-harness.ts";
 
 // SHIP-11.2: the built binary's service streams one event per write made through it, by the CLI or over MCP, and
 // `@shipfr/client` follows that stream. Every service started here is stopped after the test (service-harness).
-
-vi.setConfig({ testTimeout: 30_000 });
 
 type M = ReturnType<typeof machine>;
 

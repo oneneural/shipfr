@@ -14,7 +14,7 @@ import type {
 	ProjectList,
 	SuccessEnvelope,
 } from "@shipfr/contracts";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { bindTestPort, testPorts } from "../../../test/ports.ts";
 import { machine, snapshot, VERSION } from "./harness.ts";
 import {
@@ -33,9 +33,6 @@ import {
 // client runs it. Every service an MCP server starts is stopped after the test (service-harness's afterEach).
 
 type M = ReturnType<typeof machine>;
-
-// Each test spawns the binary several times and starts a service: room for a loaded machine or CI.
-vi.setConfig({ testTimeout: 30_000 });
 
 interface Agent {
 	readonly client: Client;
