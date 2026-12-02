@@ -1,6 +1,12 @@
 import { createServiceClient, type ServiceClient } from "@shipfr/client";
-import type { IssueList, IssueShow, ProjectList } from "@shipfr/contracts";
-import { queryOptions } from "@tanstack/react-query";
+import type {
+	IndexStatus,
+	IssueList,
+	IssueShow,
+	ProjectList,
+	SearchResult,
+} from "@shipfr/contracts";
+import { keepPreviousData, queryOptions } from "@tanstack/react-query";
 import { unwrap } from "./state.ts";
 
 /**
@@ -36,3 +42,32 @@ export const issueQuery = (projectUid: string, ref: string) =>
 		// An issue that is gone stays gone: say so at once rather than after retries.
 		retry: false,
 	});
+
+/** The most hits the search view shows at once. */
+export const SEARCH_VIEW_LIMIT = 50;
+
+/**
+ * A search of one project (`projectUid`) or of every project (null). Every search sits under `["search"]`, so any
+ * change refreshes the results on screen (`invalidationsFor`). The previous results stay while the next arrive, so
+ * the list never blanks between keystrokes.
+ */
+export const searchQuery = (query: string, projectUid: string | null) =>
+	queryOptions({
+		queryKey: ["search", projectUid ?? "all", query],
+		queryFn: (): Promise<SearchResult> =>
+			unwrap(
+				service.search(
+					projectUid === null
+						? { scope: { cwd: NO_FOLDER }, all: true, query, limit: SEARCH_VIEW_LIMIT }
+						: { scope: { cwd: NO_FOLDER, project: projectUid }, query, limit: SEARCH_VIEW_LIMIT },
+				),
+			),
+		placeholderData: keepPreviousData,
+		retry: false,
+	});
+
+/** How current the index is for every project (read-only); the status bar shows it. */
+export const indexStatusQuery = queryOptions({
+	queryKey: ["index"],
+	queryFn: (): Promise<IndexStatus> => unwrap(service.indexStatus({ scope: { cwd: NO_FOLDER } })),
+});

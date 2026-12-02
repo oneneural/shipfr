@@ -7,6 +7,7 @@ import {
 	Navigate,
 	Outlet,
 	useParams,
+	useSearch,
 } from "@tanstack/react-router";
 import type { ReactElement } from "react";
 import { projectsQuery } from "./api.ts";
@@ -17,7 +18,9 @@ import { type FromList, issueViewFromCookie } from "./issue-view.ts";
 import { useLive } from "./live.ts";
 import { FirstRun } from "./screens/first-run.tsx";
 import { ProjectIssues } from "./screens/project-issues.tsx";
+import { SearchView } from "./screens/search.tsx";
 import { SignedOut } from "./screens/signed-out.tsx";
+import { plainSearch, searchParams } from "./search.ts";
 import { accessOf, findProject, projectRef } from "./state.ts";
 
 /** The frame of wireframe 01: sidebar, main view and status bar; or the signed-out page in its place. */
@@ -25,12 +28,14 @@ function Shell(): ReactElement {
 	const projects = useQuery(projectsQuery);
 	const live = useLive();
 	const params = useParams({ strict: false });
+	const searchProject = useSearch({ strict: false, select: (search) => search.project });
 	const access = projects.isError ? accessOf(projects.error) : null;
 	if (live.ended !== null) return <SignedOut reason={live.ended} />;
 	if (access === "signed-out" || access === "unreachable") return <SignedOut reason={access} />;
 	const list = projects.data?.projects;
-	const current =
-		list !== undefined && params.ref !== undefined ? findProject(list, params.ref) : undefined;
+	// The project in view: the one the URL is in, or the one the search view is scoped to.
+	const ref = params.ref ?? searchProject;
+	const current = list !== undefined && ref !== undefined ? findProject(list, ref) : undefined;
 	return (
 		<div className="flex h-dvh flex-col">
 			<div className="flex min-h-0 flex-1">
@@ -87,6 +92,11 @@ function Project(): ReactElement | null {
 	);
 }
 
+/** `/search?q=&project=`: the search view (SHIP-13.6). */
+function SearchScreen(): ReactElement {
+	return <SearchView params={searchRoute.useSearch()} />;
+}
+
 function Problem({ message }: { message: string }): ReactElement {
 	return (
 		<div role="alert" className="px-6 py-6">
@@ -116,6 +126,13 @@ const projectIndexRoute = createRoute({
 	component: () => null,
 });
 
+const searchRoute = createRoute({
+	getParentRoute: () => rootRoute,
+	path: "/search",
+	validateSearch: searchParams,
+	component: SearchScreen,
+});
+
 const issueRoute = createRoute({
 	getParentRoute: () => projectRoute,
 	path: "issues/$issue",
@@ -126,10 +143,13 @@ export function createAppRouter(queryClient: QueryClient) {
 	return createRouter({
 		routeTree: rootRoute.addChildren([
 			homeRoute,
+			searchRoute,
 			projectRoute.addChildren([projectIndexRoute, issueRoute]),
 		]),
 		context: { queryClient },
 		defaultPreload: "intent",
+		// Search values stay the plain text in the URL (`?q=ATL-42`), never JSON.
+		...plainSearch,
 		scrollRestoration: true,
 	});
 }

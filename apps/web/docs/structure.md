@@ -11,10 +11,11 @@ Vite (Rolldown) with the React plugin, React 19, TanStack Router (routes in code
 | `index.html` | The page: the favicons, `/theme.js` and the root element |
 | `public/theme.js` | Applies the chosen theme before the first paint (see Themes); copied beside `index.html` as it is |
 | `src/main.tsx` | The providers: Base UI's CSP mode (no inline styles), the query client, tooltips and the router |
-| `src/router.tsx` | The routes: the shell, `/` (the first project, or the first-run screen), `/projects/$ref` (a key in any case, or a UID: its issues) and `/projects/$ref/issues/$issue` (the same, with that issue open); unknown paths go to `/` |
-| `src/api.ts` | The one `@shipfr/client` client (`address: ""`, the page's own origin, no token) and the queries: `["projects"]`, `["project", uid, "issues"]` and `["project", uid, "issue", ref]` |
+| `src/router.tsx` | The routes: the shell, `/` (the first project, or the first-run screen), `/search?q=&project=` (the search view), `/projects/$ref` (a key in any case, or a UID: its issues) and `/projects/$ref/issues/$issue` (the same, with that issue open); unknown paths go to `/`. Search values in URLs are plain text, never JSON (`plainSearch`) |
+| `src/api.ts` | The one `@shipfr/client` client (`address: ""`, the page's own origin, no token) and the queries: `["projects"]`, `["project", uid, "issues"]`, `["project", uid, "issue", ref]`, `["search", uid or "all", query]` and `["index"]` (the index's state) |
 | `src/live.ts` | Follows the event stream: what each event makes stale is `invalidationsFor` (`src/issues.ts`); it says when the connection drops, stops or is refused |
 | `src/issues.ts` | Pure helpers for the issue list: groups and their order, issue refs in URLs, relative times, the selection's moves, what an event makes stale, the detail panel's width |
+| `src/search.ts` | Pure helpers for search: the URL's values, the result groups, where a hit opens, a snippet's marked words, the index's label in the status bar |
 | `src/issue-view.ts` | The switch: whether an opened issue shows as a full page or in the pane, from its cookie; and whether the list opened the page (for Esc) |
 | `src/theme.ts` | The theme choice: read from and kept in its cookie, applied at once, System following the OS |
 | `src/lib/cookies.ts` | Reading and writing the page's preference cookies (see Themes for why not `localStorage`) |
@@ -22,9 +23,9 @@ Vite (Rolldown) with the React plugin, React 19, TanStack Router (routes in code
 | `src/state.ts` | Pure helpers: errors as values, signed out or unreachable, project names, references and labels |
 | `src/styles.css` | The design tokens for both themes (light on `:root`, dark on `:root.dark`), the overscroll rule, from the [design guide](../../../docs/design/README.md) |
 | `src/fonts.css` | The font faces |
-| `src/components/` | The sidebar (projects, the `⌘⇧P` switcher, the current project's Issues, the theme menu at its foot), the view header, the status bar, the brand, copyable commands, the issue list, status and priority icons, problems, Markdown |
+| `src/components/` | The sidebar (Search and its `/` key, projects, the `⌘⇧P` switcher, the current project's Issues, the theme menu at its foot), the view header, the status bar, the brand, copyable commands, the issue list, status and priority icons, problems, Markdown |
 | `src/components/ui/` | shadcn components (Button, Kbd, Menu with radio items, Tooltip) |
-| `src/screens/` | A project's issues, an issue as a full page (`issue-page.tsx`) or in the pane (`issue-detail.tsx`, which also holds the parts both share), the first-run screen and the signed-out page |
+| `src/screens/` | Search (`search.tsx`), a project's issues, an issue as a full page (`issue-page.tsx`) or in the pane (`issue-detail.tsx`, which also holds the parts both share), the first-run screen and the signed-out page |
 | `vite.config.ts` | Builds into `apps/shipfr/web/`, assets never inlined (the CSP allows only files from the service), and writes `.vite/bundled.json` for the pack's license check |
 
 ## Signed in, signed out
@@ -56,9 +57,24 @@ Wireframe 03 as far as M1 goes (no activity, evidence, claims, milestone, linked
 - **The pane** (SHIP-11.5, wireframe 01): the issue beside the list, two columns (body, properties) when the panel is at least 520 px wide, otherwise the properties first. Esc closes it and puts focus back on its row. With the issue open, moving the selection opens the next one in its place (replacing the history entry).
 - **Width:** the panel opens at 44 % of the main view, and its edge can be dragged or moved with ← and → (16 px a press); the list keeps at least 480 px and the panel at least 360 px. A dragged width is kept in the `shipfr_detail_width` cookie, so it survives a service restart (see Themes). When the main view is under 840 px, the panel is a sheet over the list. This answers wireframe 01's open question.
 
+## Search
+
+Wireframe 04's Search, as a view of its own (`src/screens/search.tsx`), over `POST /v1/search` (SHIP-13.3; the browser's cookie may call it and `indexStatus`, never `rebuildIndex`).
+
+- **Opening it:** `/` from anywhere, except while typing, with a modifier, or in a menu or dialog; on the search view it selects what is typed. Search in the sidebar does the same. Both search the current scope: the project in view, else every project. The scope menu in the header switches between one project and all of them.
+- **The URL:** `/search?q=<text>&project=<key or UID>` (project left out for all), the URL contract shared with SHIP-13.5. The text goes in the URL 120 ms after typing stops, replacing the history entry, so a reload, Back or a shared link shows the same search and history holds searches rather than keystrokes.
+- **Results:** up to 50, as you type (the previous results stay until the next arrive). Grouped: "Go to" first, the hits the text names exactly (an ID or UID in any case, or a document path), then Issues, then Documents, each in the service's rank. A row shows the status (issues) or a file icon, the ID or path, the title and the project's key, and under it the snippet with the matched words marked. More than 50 says so.
+- **Where a hit opens:** an issue's page; a document's page at `/projects/<ref>/docs/<stored path>`, each segment URL-encoded (SHIP-13.5 serves it; until then the link goes to the project).
+- **Keys:** the box keeps focus; ↑ ↓ move the active result (shown, and named by `aria-activedescendant`), Enter opens it, the first by default. Enter typed before the results for that text arrive searches at once and opens the first result when it comes, so typing `ATL-42` and Enter goes straight there. Esc clears the box. Rows stay out of the Tab order (the combobox pattern); each is a link, so a middle-click or "open in a new tab" work.
+- **Empty and failed:** an empty box says what can be searched; no hits says "No matches for “…” in …", with Search all projects from a project; a failed search says "Search failed." with the service's message and Try again. Skeleton rows show only after 150 ms.
+
+## The index in the status bar
+
+`indexStatus` (read-only) and whether a search is running give one label (`indexLabel`): "Index not built" (no index yet; the first search builds it), "Building index…" or "Updating index…" while a search runs on it, "Index n files behind" (files changed or not yet indexed; the next search reads them), "Index up to date", "Index in memory" (amber: the file is newer, another program's, not a file or unreadable, so each search works from memory) and "Search unavailable" (no FTS5). The tooltip says what it means. It is read again after each search and on every change event. A rebuild run from the CLI has no event, so the label catches up at the next change or search.
+
 ## Live
 
-The status bar shows the connection: Live, Reconnecting (the stream dropped and the client is opening it again with its last cursor) or stopped. Queries never refetch on a timer or on focus; the event stream is what makes the app current. A change to an issue refetches its project's list and any of its issues that are open (on the page or in the pane); a project change also refetches the project list; `resync` refetches everything. A row that changes updates in place without motion; a new one fades in. An open issue that was deleted, or renamed to another ID, says so.
+The status bar shows the connection: Live, Reconnecting (the stream dropped and the client is opening it again with its last cursor) or stopped. Queries never refetch on a timer or on focus; the event stream is what makes the app current. A change to an issue refetches its project's list and any of its issues that are open (on the page or in the pane), the search on screen and the index's state; a project change also refetches the project list; `resync` refetches everything. Documents changed outside ShipFR send no event yet (SHIP-13.12), so the search view shows them at the next search or event. A row that changes updates in place without motion; a new one fades in. An open issue that was deleted, or renamed to another ID, says so.
 
 ## Themes, motion and size
 

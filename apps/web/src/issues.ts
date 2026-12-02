@@ -128,14 +128,17 @@ export function moveSelection(key: string, current: number, count: number): numb
 export type QueryPrefix = readonly string[];
 
 /**
- * What an event makes stale: any change in a project, its issue list and open issues (all under `["project", uid]`);
- * a project change, the project list as well; a `resync`, everything.
+ * What an event makes stale: any change in a project, its issue list and open issues (all under `["project", uid]`),
+ * every search and the index state; a project change, the project list as well; a `resync`, everything.
  */
 export function invalidationsFor(event: ServiceEvent): readonly QueryPrefix[] | "all" {
 	if (event.type === "resync") return "all";
 	if (event.type !== "change") return [];
 	const project = ["project", event.project.uid];
-	return event.kind.startsWith("project.") ? [["projects"], project] : [project];
+	const derived = [["search"], ["index"]];
+	return event.kind.startsWith("project.")
+		? [["projects"], project, ...derived]
+		: [project, ...derived];
 }
 
 /** The list never gets narrower than this beside the detail panel (wireframe 01's question). */

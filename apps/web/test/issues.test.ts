@@ -161,9 +161,13 @@ describe("invalidationsFor", () => {
 			fields: null,
 		}) as ServiceEvent;
 
-	it("refreshes the project's issues and open details on any issue change", () => {
+	it("refreshes the project's issues, open details, searches and index state on any issue change", () => {
 		for (const kind of ["issue.created", "issue.edited", "issue.renamed", "issue.deleted"]) {
-			expect(invalidationsFor(change(kind))).toStrictEqual([["project", "p-1"]]);
+			expect(invalidationsFor(change(kind))).toStrictEqual([
+				["project", "p-1"],
+				["search"],
+				["index"],
+			]);
 		}
 	});
 
@@ -172,6 +176,8 @@ describe("invalidationsFor", () => {
 			expect(invalidationsFor(change(kind, false))).toStrictEqual([
 				["projects"],
 				["project", "p-1"],
+				["search"],
+				["index"],
 			]);
 		}
 	});
