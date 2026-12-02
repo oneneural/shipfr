@@ -93,11 +93,30 @@ describe("the service's event stream", () => {
 		renameSync(atlas, join(m.home, "dev", "atlas-moved"));
 		const relocated = json(["project", "relocate"], join(m.home, "dev", "atlas-moved"), m);
 		expect(relocated.ok).toBe(true);
-		await watcher.settle(6);
-
 		const moved = join(m.home, "dev", "atlas-moved");
+		// A stat check (SHIP-13.11) can run between the move and the relocate and rightly report the project gone, then
+		// back at its new folder (ADR 0006): two external project.edited, apart from the six changes checked below.
+		const gap = (c: { kind: string; origin: string }): boolean =>
+			c.kind === "project.edited" && c.origin === "external";
+		await diagnosed(() => until(() => watcher.changes().filter((c) => !gap(c)).length >= 6));
+		await new Promise((resolve) => setTimeout(resolve, 400));
+		const gone = watcher.changes().filter(gap);
+		expect(gone.map((c) => [c.project.path, c.revision === null])).toStrictEqual(
+			gone.length === 0
+				? []
+				: [
+						[atlas, true],
+						[moved, false],
+					],
+		);
+
 		const freshUid = revisionOf(initialized, ["project", "uid"]);
-		expect(watcher.changes().map(({ cursor: _c, at: _a, ...rest }) => rest)).toStrictEqual([
+		expect(
+			watcher
+				.changes()
+				.filter((c) => !gap(c))
+				.map(({ cursor: _c, at: _a, ...rest }) => rest),
+		).toStrictEqual([
 			{
 				type: "change",
 				kind: "project.added",
@@ -169,7 +188,8 @@ describe("the service's event stream", () => {
 			},
 		]);
 		const cursors = watcher.changes().map((e) => Number(e.cursor.split(".")[1]));
-		expect(cursors).toStrictEqual([1, 2, 3, 4, 5, 6]);
+		expect(cursors).toStrictEqual(cursors.map((_, i) => i + 1));
+		expect(cursors).toHaveLength(6 + gone.length);
 		for (const event of watcher.changes())
 			expect(event.at).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
 	});

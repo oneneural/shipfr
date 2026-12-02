@@ -11,7 +11,7 @@ import {
 
 // SHIP-11.3: the mechanics of watching, with a fake folder watcher and a fake reconciler: hints merged over a short
 // wait, one reconcile at a time, retries after a held lock, a failed watcher started again, the watched set kept
-// equal to the registry, and the sweep.
+// equal to the registry, and the sweep. SHIP-13.11: the stat checks that find what the system's file events dropped.
 
 const A: WatchedProject = { uid: "a", path: "/dev/a", added_at: "2026-11-01T00:00:00Z" };
 const B: WatchedProject = { uid: "b", path: "/dev/b", added_at: "2026-11-01T00:00:00Z" };
@@ -68,19 +68,43 @@ interface FakeFolders {
 	readonly send: (hint: WatchHint) => void;
 	isCurrent: boolean;
 	closed: boolean;
+	/** What the next `check()` finds (then nothing), and how many checks ran. */
+	found: WatchHint | null;
+	checks: number;
 }
 
-function setup(options: { sweepMs?: number; armGraceMs?: number } = {}) {
+function setup(
+	options: {
+		sweepMs?: number;
+		armGraceMs?: number;
+		checkMs?: number;
+		fastCheckMs?: number;
+		fastForMs?: number;
+	} = {},
+) {
 	const reconciler = new FakeReconciler();
 	const folders: FakeFolders[] = [];
 	const lines: string[] = [];
 	const watching = createProjectWatching({
 		reconciler,
 		watchFolders: (path, send) => {
-			const f: FakeFolders = { path, send, isCurrent: true, closed: false };
+			const f: FakeFolders = {
+				path,
+				send,
+				isCurrent: true,
+				closed: false,
+				found: null,
+				checks: 0,
+			};
 			folders.push(f);
 			return {
 				current: () => f.isCurrent,
+				check: () => {
+					f.checks += 1;
+					const found = f.found;
+					f.found = null;
+					return found;
+				},
 				close: () => {
 					f.closed = true;
 				},
@@ -91,6 +115,9 @@ function setup(options: { sweepMs?: number; armGraceMs?: number } = {}) {
 		rearmMs: 40,
 		armGraceMs: options.armGraceMs ?? 60_000,
 		sweepMs: options.sweepMs ?? 60_000,
+		checkMs: options.checkMs ?? 60_000,
+		fastCheckMs: options.fastCheckMs ?? 60_000,
+		fastForMs: options.fastForMs ?? 60_000,
 		log: (line) => lines.push(line),
 	});
 	opened.push(watching);
@@ -276,5 +303,168 @@ describe("project watching", () => {
 		expect(folders.every((f) => f.closed)).toBe(true);
 		await sleep(150);
 		expect(reconciler.calls).toHaveLength(1);
+	});
+});
+
+describe("checks for dropped file events", () => {
+	it("checks every watched project at the check interval, and reconciles the names a check found", async () => {
+		const { reconciler, watching, live } = setup({ checkMs: 100, fastCheckMs: 100 });
+		reconciler.entries = [A, B];
+		await watching.start();
+		reconciler.calls.length = 0;
+		const a = live("/dev/a");
+		if (a !== undefined) a.found = { kind: "names", names: ["ATL-1.md"] };
+		await until(() => reconciler.calls.length === 1);
+		expect(reconciler.calls).toStrictEqual([{ path: "/dev/a", scope: ["ATL-1.md"] }]);
+		await until(() => (live("/dev/b")?.checks ?? 0) >= 2);
+	});
+
+	it("checks faster after a check finds a change no event announced, and slows down again", async () => {
+		const { reconciler, watching, live, lines } = setup({
+			checkMs: 400,
+			fastCheckMs: 40,
+			fastForMs: 300,
+		});
+		await watching.start();
+		const a = live("/dev/a");
+		if (a === undefined) throw new Error("not watched");
+		await until(() => a.checks === 1, 1000);
+		a.found = { kind: "names", names: ["ATL-1.md"] };
+		await until(() => a.checks === 2, 1000);
+		await sleep(200);
+		// About five checks in 200 ms at 40 ms, not none at 400 ms.
+		expect(a.checks).toBeGreaterThanOrEqual(4);
+		expect(lines).toStrictEqual(["watch: a change came with no file event; checking every 40 ms"]);
+		await sleep(400);
+		const slow = a.checks;
+		await sleep(300);
+		expect(a.checks - slow).toBeLessThanOrEqual(1);
+		expect(reconciler.calls.at(-1)).toStrictEqual({ path: "/dev/a", scope: ["ATL-1.md"] });
+	});
+
+	it("doesn't count a change the watcher announced since the last check, nor the descriptor it announced", async () => {
+		const { watching, live, lines } = setup({ checkMs: 100, fastCheckMs: 10 });
+		await watching.start();
+		const a = live("/dev/a");
+		if (a === undefined) throw new Error("not watched");
+		a.send({ kind: "names", names: ["ATL-1.md"] });
+		a.found = { kind: "names", names: ["ATL-1.md"] };
+		await until(() => a.checks === 1, 1000);
+		a.send({ kind: "names", names: [] });
+		a.found = { kind: "names", names: [] };
+		await until(() => a.checks === 2, 1000);
+		a.send({ kind: "all", reason: "unnamed" });
+		a.found = { kind: "all", reason: "issues_folder" };
+		await until(() => a.checks === 3, 1000);
+		await sleep(150);
+		expect(lines).toStrictEqual([]);
+		expect(a.checks).toBeLessThanOrEqual(5);
+	});
+
+	it("counts a name the watcher didn't announce, and `all` from a check", async () => {
+		for (const found of [
+			{ kind: "names", names: ["ATL-1.md", "ATL-2.md"] },
+			{ kind: "names", names: [] },
+			{ kind: "all", reason: "issues_folder" },
+		] as const) {
+			const { watching, live, lines } = setup({ checkMs: 50, fastCheckMs: 10 });
+			await watching.start();
+			const a = live("/dev/a");
+			if (a === undefined) throw new Error("not watched");
+			a.send({ kind: "names", names: ["ATL-1.md"] });
+			a.found = found;
+			await until(() => lines.length === 1, 1000);
+			await watching.close();
+		}
+	});
+
+	it("checks every project once, shortly after any watcher starts or stops, without counting what it finds", async () => {
+		const { reconciler, watching, live, lines } = setup({ armGraceMs: 50 });
+		// O is never touched: its checks show each watcher change elsewhere reached every project.
+		const O: WatchedProject = { uid: "o", path: "/dev/o", added_at: A.added_at };
+		reconciler.entries = [A, B, O];
+		await watching.start();
+		const o = live("/dev/o");
+		if (o === undefined) throw new Error("not watched");
+		// The start's watchers: one check of each, 50 ms after the last one started.
+		await until(() => o.checks === 1, 1000);
+		await sleep(100);
+		expect(o.checks).toBe(1);
+
+		const C: WatchedProject = { uid: "c", path: "/dev/c", added_at: A.added_at };
+		const told = (): void => {
+			for (const listener of reconciler.listeners) listener();
+		};
+		const sources: [string, () => void][] = [
+			[
+				"a project added",
+				() => {
+					reconciler.entries = [A, B, O, C];
+					told();
+				},
+			],
+			[
+				"a project relocated",
+				() => {
+					reconciler.entries = [A, { ...B, path: "/dev/b-moved" }, O, C];
+					told();
+				},
+			],
+			[
+				"a project removed",
+				() => {
+					reconciler.entries = [A, { ...B, path: "/dev/b-moved" }, O];
+					told();
+				},
+			],
+			["a watcher failed", () => live("/dev/a")?.send({ kind: "failed", message: "EMFILE" })],
+			[
+				"the store watching issues/ again",
+				() => live("/dev/a")?.send({ kind: "all", reason: "issues_folder" }),
+			],
+		];
+		for (const [source, change] of sources) {
+			const before = o.checks;
+			change();
+			await until(() => o.checks > before, 1000).catch(() => {
+				throw new Error(`no check after ${source}`);
+			});
+			// The failed watcher is started again 40 ms later, which is a change of its own.
+			await sleep(150);
+		}
+
+		// What these checks find is reconciled, but turns on no faster checks.
+		o.found = { kind: "names", names: ["O-7.md"] };
+		reconciler.calls.length = 0;
+		live("/dev/a")?.send({ kind: "all", reason: "issues_folder" });
+		await until(() => reconciler.calls.some((c) => c.path === "/dev/o"), 1000);
+		expect(reconciler.calls).toContainEqual({ path: "/dev/o", scope: ["O-7.md"] });
+		expect(lines.filter((line) => line.includes("no file event"))).toStrictEqual([]);
+	});
+
+	it("merges the checks for several watcher changes close together into one", async () => {
+		const { reconciler, watching, live } = setup({ armGraceMs: 80 });
+		reconciler.entries = [A];
+		await watching.start();
+		const a = live("/dev/a");
+		if (a === undefined) throw new Error("not watched");
+		await until(() => a.checks === 1, 1000);
+		for (const n of [1, 2, 3]) {
+			reconciler.entries = [A, { uid: `n${n}`, path: `/dev/n${n}`, added_at: A.added_at }];
+			for (const listener of reconciler.listeners) listener();
+			await watching.settled();
+			await sleep(20);
+		}
+		await sleep(200);
+		expect(a.checks).toBe(2);
+	});
+
+	it("checks nothing after close", async () => {
+		const { watching, folders } = setup({ checkMs: 20, armGraceMs: 20 });
+		await watching.start();
+		await watching.close();
+		const counts = folders.map((f) => f.checks);
+		await sleep(100);
+		expect(folders.map((f) => f.checks)).toStrictEqual(counts);
 	});
 });

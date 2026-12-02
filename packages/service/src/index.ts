@@ -21,6 +21,9 @@ export {
 } from "./run.ts";
 export {
 	createProjectWatching,
+	DEFAULT_CHECK_MS,
+	DEFAULT_FAST_CHECK_MS,
+	DEFAULT_FAST_FOR_MS,
 	DEFAULT_SWEEP_MS,
 	type FolderWatcher,
 	type ProjectWatching,

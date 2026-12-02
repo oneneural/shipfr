@@ -1,7 +1,7 @@
 /**
  * Watching the registered projects' files while the service runs (SHIP-11.3, ADR 0006). This holds only the
- * mechanics: one folder watcher per project, hints merged over a short wait, one reconcile at a time, retries, and
- * a sweep. What counts as a change is the reconciler's rule (core); the folder watcher is the store's. Both are typed
+ * mechanics: one folder watcher per project, hints merged over a short wait, one reconcile at a time, retries, a
+ * check of every watched file's stats for the events the system dropped (SHIP-13.11), and a sweep. What counts as a change is the reconciler's rule (core); the folder watcher is the store's. Both are typed
  * here by shape, so the service doesn't import core.
  */
 
@@ -36,6 +36,8 @@ export type WatchHint =
 
 export interface FolderWatcher {
 	current(): boolean;
+	/** Compares the files' stats with the last check: what differs, as a hint, or null (the store's `check`). */
+	check(): WatchHint | null;
 	close(): void;
 }
 
@@ -58,6 +60,12 @@ export interface ProjectWatchingOptions {
 	readonly armGraceMs?: number;
 	/** How often every project is checked in full. Default 60 s. */
 	readonly sweepMs?: number;
+	/** How often every watched file's stats are compared while file events keep up. Default 5 s. */
+	readonly checkMs?: number;
+	/** How often they are compared after a check found a change no event announced. Default 1 s. */
+	readonly fastCheckMs?: number;
+	/** How long the faster checks go on after the last such change. Default 60 s. */
+	readonly fastForMs?: number;
 	/** One line for the service's log: a watcher that failed or was started again, never a file's content. */
 	readonly log?: (line: string) => void;
 }
@@ -72,6 +80,26 @@ export interface ProjectWatching {
 }
 
 export const DEFAULT_SWEEP_MS = 60_000;
+export const DEFAULT_CHECK_MS = 5_000;
+export const DEFAULT_FAST_CHECK_MS = 1_000;
+export const DEFAULT_FAST_FOR_MS = 60_000;
+
+/** What a project's watcher reported since its last check: a check finding anything else found a missed event. */
+interface Heard {
+	all: boolean;
+	descriptor: boolean;
+	readonly names: Set<string>;
+}
+
+const nothingHeard = (): Heard => ({ all: false, descriptor: false, names: new Set() });
+
+/** Whether a check's hint names a change the watcher didn't report (its event was dropped, or is late). */
+function missed(found: WatchHint, heard: Heard): boolean {
+	if (heard.all || found.kind === "failed") return false;
+	if (found.kind === "all") return true;
+	if (found.names.length === 0) return !heard.descriptor;
+	return found.names.some((name) => !heard.names.has(name));
+}
 
 interface Watched {
 	entry: WatchedProject;
@@ -84,6 +112,7 @@ interface Watched {
 	rearm: ReturnType<typeof setTimeout> | undefined;
 	grace: ReturnType<typeof setTimeout> | undefined;
 	running: Promise<void> | null;
+	heard: Heard;
 }
 
 export function createProjectWatching(options: ProjectWatchingOptions): ProjectWatching {
@@ -93,11 +122,18 @@ export function createProjectWatching(options: ProjectWatchingOptions): ProjectW
 	const rearmMs = options.rearmMs ?? 500;
 	const armGraceMs = options.armGraceMs ?? 300;
 	const sweepMs = options.sweepMs ?? DEFAULT_SWEEP_MS;
+	const checkMs = options.checkMs ?? DEFAULT_CHECK_MS;
+	const fastCheckMs = options.fastCheckMs ?? DEFAULT_FAST_CHECK_MS;
+	const fastForMs = options.fastForMs ?? DEFAULT_FAST_FOR_MS;
 	const log = options.log ?? (() => undefined);
 	const watched = new Map<string, Watched>();
 	let closed = false;
 	let chain: Promise<void> = Promise.resolve();
 	let sweep: ReturnType<typeof setInterval> | undefined;
+	let checks: ReturnType<typeof setTimeout> | undefined;
+	let afterChange: ReturnType<typeof setTimeout> | undefined;
+	/** Until when the checks run every `fastCheckMs`: a minute after the last change no event announced. */
+	let fastUntil = 0;
 
 	const add = (w: Watched, scope: WatchScope): void => {
 		if (w.pending === null) w.since = Date.now();
@@ -146,8 +182,59 @@ export function createProjectWatching(options: ProjectWatchingOptions): ProjectW
 		schedule(w);
 	};
 
+	/**
+	 * Compares every watched project's stats with its last check, one project per turn of the event loop, so a request
+	 * waits at most for one project's check. A change found that no event announced turns on the faster checks, unless
+	 * `counted` is false: a check just after a watcher started or stopped expects to find what that moment lost.
+	 */
+	const checkAll = async (counted: boolean): Promise<void> => {
+		for (const w of [...watched.values()]) {
+			if (closed) return;
+			if (watched.get(w.entry.uid) !== w || w.folders === null) continue;
+			const found = w.folders.check();
+			const heard = w.heard;
+			w.heard = nothingHeard();
+			if (found !== null && found.kind !== "failed") {
+				if (counted && missed(found, heard)) {
+					if (Date.now() >= fastUntil) {
+						log(`watch: a change came with no file event; checking every ${fastCheckMs} ms`);
+					}
+					fastUntil = Date.now() + fastForMs;
+				}
+				hint(w, found.kind === "all" ? "all" : found.names);
+			}
+			await new Promise<void>((resolve) => setImmediate(resolve));
+		}
+	};
+
+	const nextCheck = (): void => {
+		if (closed) return;
+		checks = setTimeout(
+			() => {
+				void checkAll(true).finally(nextCheck);
+			},
+			Date.now() < fastUntil ? fastCheckMs : checkMs,
+		);
+		checks.unref?.();
+	};
+
+	/**
+	 * A watcher started or stopped. On macOS the process's other watchers can lose their events for a moment then
+	 * (libuv rebuilds the stream they share), so every project is checked once, `armGraceMs` after the last such change.
+	 */
+	const watchersChanged = (): void => {
+		if (closed) return;
+		if (afterChange !== undefined) clearTimeout(afterChange);
+		afterChange = setTimeout(() => {
+			afterChange = undefined;
+			void checkAll(false);
+		}, armGraceMs);
+		afterChange.unref?.();
+	};
+
 	const arm = (w: Watched): void => {
 		w.folders?.close();
+		watchersChanged();
 		if (w.grace !== undefined) clearTimeout(w.grace);
 		w.grace = setTimeout(() => {
 			w.grace = undefined;
@@ -159,11 +246,17 @@ export function createProjectWatching(options: ProjectWatchingOptions): ProjectW
 		handle = watchFolders(w.entry.path, (h) => {
 			if (closed || watched.get(w.entry.uid) !== w || w.folders !== handle) return;
 			if (h.kind !== "failed") {
+				if (h.kind === "all") w.heard.all = true;
+				else if (h.names.length === 0) w.heard.descriptor = true;
+				else for (const name of h.names) w.heard.names.add(name);
+				// The store started `issues/`'s watcher again.
+				if (h.kind === "all" && h.reason === "issues_folder") watchersChanged();
 				hint(w, h.kind === "all" ? "all" : h.names);
 				return;
 			}
 			w.folders?.close();
 			w.folders = null;
+			watchersChanged();
 			log(`watch: ${w.entry.path}: ${h.message}; watching again in ${rearmMs} ms`);
 			if (w.rearm !== undefined) clearTimeout(w.rearm);
 			w.rearm = setTimeout(() => {
@@ -181,6 +274,7 @@ export function createProjectWatching(options: ProjectWatchingOptions): ProjectW
 		if (w.timer !== undefined) clearTimeout(w.timer);
 		if (w.rearm !== undefined) clearTimeout(w.rearm);
 		if (w.grace !== undefined) clearTimeout(w.grace);
+		if (w.folders !== null) watchersChanged();
 		w.folders?.close();
 		w.folders = null;
 		w.pending = null;
@@ -209,6 +303,7 @@ export function createProjectWatching(options: ProjectWatchingOptions): ProjectW
 					rearm: undefined,
 					grace: undefined,
 					running: null,
+					heard: nothingHeard(),
 				};
 				watched.set(entry.uid, fresh);
 				arm(fresh);
@@ -254,11 +349,14 @@ export function createProjectWatching(options: ProjectWatchingOptions): ProjectW
 			if (closed) return;
 			sweep = setInterval(() => void sweepOnce(), sweepMs);
 			sweep.unref?.();
+			nextCheck();
 		},
 		settled: () => chain,
 		async close() {
 			closed = true;
 			if (sweep !== undefined) clearInterval(sweep);
+			if (checks !== undefined) clearTimeout(checks);
+			if (afterChange !== undefined) clearTimeout(afterChange);
 			const running: Promise<void>[] = [];
 			for (const w of watched.values()) {
 				drop(w);
