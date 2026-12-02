@@ -103,7 +103,7 @@ While the service runs it watches `.shipfr/` and `.shipfr/issues/` of every regi
 
 ## Lifecycle
 
-- **Start:** take `service/service.lock` (O_EXCL), listen, start watching every registered project (and read each one's files once, as the baseline), then write the record. So a record always has a listener behind it until the stop begins, and a running service is already watching.
+- **Start:** take `service/service.lock` (O_EXCL), listen, settle the writes a killed process left open in any project ([the write journal](../../store/docs/data-folder.md#the-write-journal), SHIP-262), start watching every registered project (and read each one's files once, as the baseline), then write the record. So a record always has a listener behind it until the stop begins, and a running service is already watching.
 - **Stop** (on `POST /v1/service/stop`, SIGTERM, SIGINT or the idle timer): stop watching, remove the record, send `stopped` to every event stream and end it, stop taking connections, finish requests in flight, close, release the lock. The log gets one line, `stopped: <why>`. `shipfr service stop` answers once the process has exited.
 - **Idle:** the timer starts when the service starts and again when each request ends or the last event stream closes; it doesn't run while a request is in flight or a stream is open. `SHIPFR_SERVICE_IDLE_MS` sets it (default 30 minutes).
-- **The log** (`service/service.log`, 0600, replaced each start) holds the start line, the stop line, errors and a line for each watcher that failed, never a request body, a file's content or the token.
+- **The log** (`service/service.log`, 0600, replaced each start) holds the start line, the stop line, errors, a line for each project whose interrupted writes were settled or left at the start, and a line for each watcher that failed, never a request body, a file's content or the token.

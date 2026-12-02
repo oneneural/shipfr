@@ -665,6 +665,15 @@ export class MemoryRuntime implements RuntimeStore {
 			.map(({ locked: _locked, ...write }) => structuredClone(write));
 	}
 
+	async projectsWithOpenWrites(): Promise<readonly string[]> {
+		this.calls.push("open projects");
+		if (this.failure !== undefined) throw this.failure;
+		const uids = [...this.writes.values()]
+			.filter((write) => write.state === "open")
+			.map((write) => write.projectUid);
+		return [...new Set(uids)].sort();
+	}
+
 	async blockWrite(id: string, currentRevision: string | null, now: Date): Promise<void> {
 		this.calls.push(`block ${id}`);
 		if (this.failure !== undefined) throw this.failure;

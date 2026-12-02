@@ -34,6 +34,12 @@ export interface RunServiceOptions {
 	 * record is written, so a running service is already watching, and closed first on stop. None: no watching.
 	 */
 	readonly watching?: ProjectWatching;
+	/**
+	 * Settles the writes that processes left open when they died (SHIP-262): run once it listens and before it
+	 * watches or writes its record, so no client reaches it before, and watching starts from the settled files. A
+	 * failure is logged and the service starts anyway: each project's next write settles what is left.
+	 */
+	readonly recover?: () => Promise<void>;
 	/** How often an idle event stream sends a comment line (default 15 s). */
 	readonly heartbeatMs?: number;
 	/** The built web app to serve at the service's root. None: a page saying it isn't built. */
@@ -64,7 +70,8 @@ export type RunServiceResult =
 	| { readonly kind: "failed"; readonly error: ShipfrError };
 
 /**
- * Runs the service: takes the lock, listens on 127.0.0.1, then writes the record clients find it by. It stops on
+ * Runs the service: takes the lock, listens on 127.0.0.1, settles interrupted writes, starts watching, then writes the
+ * record clients find it by. It stops on
  * request, on a signal, or after `idleMs` with no request: it removes its record first (so a record with nothing
  * listening is always stale), finishes requests in flight, closes, and releases its lock.
  */
@@ -193,6 +200,9 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 		};
 	}
 	port = (server.address() as AddressInfo).port;
+	await options.recover?.().catch((error: unknown) => {
+		log(`${now().toISOString()} could not settle interrupted writes: ${String(error)}`);
+	});
 	await watching?.start().catch((error: unknown) => {
 		log(`${now().toISOString()} could not watch the projects: ${String(error)}`);
 	});

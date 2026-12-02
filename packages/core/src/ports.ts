@@ -568,6 +568,12 @@ export interface RuntimeStore extends ClaimReader {
 	endWrite(id: string, end: WriteEnd, now: Date): Promise<void>;
 	/** The entries of a project's writes that never finished, oldest first. */
 	interruptedWrites(projectUid: string): Promise<readonly InterruptedWrite[]>;
+	/**
+	 * The projects with an `open` entry, a write a process left when it died, for settling them when the service
+	 * starts (SHIP-262). Reads only: it never creates, migrates or writes the store, so asking costs nothing when
+	 * nothing was ever written.
+	 */
+	projectsWithOpenWrites(): Promise<readonly string[]>;
 	/** Marks an entry `blocked`: its file changed to `currentRevision` meanwhile, so ShipFR leaves it alone. */
 	blockWrite(id: string, currentRevision: string | null, now: Date): Promise<void>;
 	/** Removes a blocked entry once someone has seen the file as it is; its key stays as it was. */

@@ -4,18 +4,21 @@ import { type KeyedWrite, takeKey } from "./idempotency.ts";
 import { ISSUES_FOLDER } from "./issue-view.ts";
 import { loadIssues, refOf } from "./issues.ts";
 import { caught, failure, success } from "./outcome.ts";
-import type {
-	Clock,
-	ContentStore,
-	EventSink,
-	InterruptedWrite,
-	KeyedOperation,
-	RuntimeStore,
-	WriteEntry,
-	WriteJournal,
-	WritePlan,
+import {
+	type Clock,
+	type ContentStore,
+	type EventSink,
+	type InterruptedWrite,
+	type KeyedOperation,
+	PortFailure,
+	type Ports,
+	type RuntimeStore,
+	type WriteEntry,
+	type WriteJournal,
+	type WritePlan,
 } from "./ports.ts";
 import { DESCRIPTOR_FILE, entryOf, viewProject } from "./project-view.ts";
+import { gateWrite } from "./worktree.ts";
 
 interface JournalPorts {
 	readonly content: ContentStore;
@@ -145,6 +148,77 @@ export async function journaledWrite<T>(
 		else await runtime.releaseKey(key);
 	}
 	return outcome;
+}
+
+/** What settling at the service's start did in one project. */
+export type StartSettle =
+	| {
+			readonly kind: "settled";
+			/** The project's key, or its path when it has none. */
+			readonly project: string;
+			readonly uid: string;
+			/** Entries settled: rolled back, rolled forward or newly blocked. */
+			readonly settled: number;
+			/** Entries of the project now blocked, waiting for someone to see the file. */
+			readonly blocked: number;
+	  }
+	| {
+			readonly kind: "skipped";
+			readonly project: string;
+			readonly uid: string;
+			/** Why it was left for its next write to settle. */
+			readonly reason: string;
+	  };
+
+/**
+ * Settles every project's writes that a process left open when it died, without waiting for the next write to each
+ * project (SHIP-262): the service runs it when it starts, before it answers anything. Each project is settled as its
+ * next write would settle it, under its lock and after its branch check: the same rule, the claim epoch moved on
+ * first. A project that isn't registered, whose folder can't be read, that is paused (ADR 0008) or whose lock or
+ * files fail is left for its next write, and the rest go on. Asking which projects have open entries only reads the
+ * runtime store; nothing is opened for writing when none has.
+ */
+export async function settleOnStart(ports: Ports): Promise<readonly StartSettle[]> {
+	const uids = await ports.runtime.projectsWithOpenWrites();
+	if (uids.length === 0) return [];
+	const { entries } = await ports.registry.read();
+	const results: StartSettle[] = [];
+	for (const uid of uids) {
+		const entry = entries.find((registered) => registered.uid === uid);
+		if (entry === undefined) {
+			results.push({ kind: "skipped", project: uid, uid, reason: "not registered" });
+			continue;
+		}
+		const skipped = (reason: string): StartSettle => ({
+			kind: "skipped",
+			project: entry.path,
+			uid,
+			reason,
+		});
+		try {
+			const project = await viewProject(ports.content, entry);
+			const shown = project.key ?? project.path;
+			if (project.state === "missing") {
+				results.push({
+					...skipped(project.diagnostics[0]?.message ?? "its folder can't be read"),
+					project: shown,
+				});
+				continue;
+			}
+			results.push(
+				await ports.locks.withProjectLock(uid, async (): Promise<StartSettle> => {
+					// A paused project writes nothing and settles nothing (ADR 0008).
+					const gate = await gateWrite(ports, project);
+					if (!gate.ok) return { ...skipped(gate.error.message), project: shown };
+					const { settled, blocked } = await settleInterrupted(ports, project);
+					return { kind: "settled", project: shown, uid, settled, blocked: blocked.length };
+				}),
+			);
+		} catch (error) {
+			results.push(skipped(error instanceof PortFailure ? error.error.message : String(error)));
+		}
+	}
+	return results;
 }
 
 /** What settling a project's interrupted writes found. */

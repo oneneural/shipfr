@@ -95,7 +95,12 @@ Every write to an issue file, keyed or not, is recorded in `runtime.sqlite` befo
 3. It writes the temporary files, then renames (an edit) or links and renames (a create), as in the two sections below.
 4. The entry is deleted and the key completed with the result (or freed, if nothing was written) in one transaction.
 
-**Settling, before the next write to the project.** Under the project lock, so any entry found belongs to a process that died (a live writer holds the lock), in the service and in-process alike. For each entry the file is read now:
+**Settling, when the service starts and before the next write to the project.** Under the project lock, so any entry found belongs to a process that died (a live writer holds the lock), in the service and in-process alike. It happens at two moments (SHIP-262):
+
+- **When the service starts,** for every registered project with an `open` entry, once it listens and before it watches the projects or writes its record, so no client reaches it before and the watching starts from the settled files. Finding which projects have one only reads `runtime.sqlite` (a missing file is not created), so a start with nothing open costs nothing. A project that is paused ([ADR 0008](../../../docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md)), whose folder can't be read, that is no longer registered, or whose lock or files fail is left for its next write; the service log has a line for each project settled or left. A start with one interrupted write in each of 5 projects took about 50 ms longer (SHIP-262's notes).
+- **Before the next write to the project,** from any client, in-process or through the service, which also covers a CLI write killed while a service runs. The in-process CLI settles only there: its reads never open `runtime.sqlite` for writing (SHIP-45).
+
+Reads never settle anything. For each entry the file is read now:
 
 | The file has | So the write | ShipFR |
 | --- | --- | --- |
@@ -109,7 +114,7 @@ Settling removes only names that are the writer's temporary files for that entry
 
 **The descriptor** (SHIP-13.2): `doc mount` and `doc unmount` replace `.shipfr/project.md` as an edit replaces an issue file, and are journaled and settled the same way: rolled forward or back by the descriptor's revision, or blocked when it changed meanwhile. A blocked descriptor write blocks only the next mount or unmount (`conflict.write_interrupted`, cleared by one with the descriptor's current `--expected-revision`); issue writes are unaffected. Settling removes only the writer's own temporary files of `project.md` in `.shipfr/`.
 
-**Limits.** A create rolled back because its file is gone can't tell a write that never landed from an issue someone deleted just after it was created; a retry with the same key creates it again. Settling happens at the next write to the project, not when the service starts, so interrupted writes in a project nobody writes to stay recorded (reads are unaffected). Temporary files left by v0.3 and earlier crashes are in no entry: listings skip them and they are safe to delete by hand. Each write costs two more short SQLite transactions and one indexed read (the cost is in SHIP-12.3's notes).
+**Limits.** A create rolled back because its file is gone can't tell a write that never landed from an issue someone deleted just after it was created; a retry with the same key creates it again. Without a service, settling waits for the next write to the project, so interrupted writes in a project nobody writes to stay recorded until the service next starts (reads are unaffected). Temporary files left by v0.3 and earlier crashes are in no entry: listings skip them and they are safe to delete by hand. Each write costs two more short SQLite transactions and one indexed read (the cost is in SHIP-12.3's notes).
 
 ## Claims
 
@@ -146,7 +151,7 @@ The CLI's claim tokens: one file per actor, named by the SHA-256 of the actor's 
 
 A failure at any step removes the temporary file and reports `io.failure` with the reason (for example `EACCES` for a read-only folder, `ENOSPC` for a full disk); the old file is complete, since it is only ever replaced by a rename. A folder fsync that the platform can't do (Windows) is ignored, as the rename has happened.
 
-**Crashes.** The entry is recorded between steps 2 and 3, with the temporary file's name. A crash before step 5 leaves the old file complete and the temporary file; a crash after it leaves the new file. Either way the next write to the project settles it ([the write journal](#the-write-journal)): rolled back or forward, and the temporary file removed.
+**Crashes.** The entry is recorded between steps 2 and 3, with the temporary file's name. A crash before step 5 leaves the old file complete and the temporary file; a crash after it leaves the new file. Either way the next service start or write to the project settles it ([the write journal](#the-write-journal)): rolled back or forward, and the temporary file removed.
 
 **Limits:** the rename gives the file a new inode, so its owner (when another user owns it), ACLs and extended attributes are not carried over; only the mode is. The gap between step 4 and step 5 is microseconds but not zero: an editor saving in exactly that gap loses its change.
 
