@@ -13,7 +13,7 @@ import { join } from "node:path";
 import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
-import type { KeyRequest } from "@shipfr/core";
+import type { KeyRequest, WriteEntry } from "@shipfr/core";
 import { PortFailure } from "@shipfr/core";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -68,7 +68,7 @@ async function failureOf(work: Promise<unknown>): Promise<PortFailure> {
 }
 
 describe("the runtime store", () => {
-	it("creates nothing until the first keyed write, then runtime.sqlite at 0600 in a 0700 folder, with its schema", async () => {
+	it("creates nothing until the first write, then runtime.sqlite at 0600 in a 0700 folder, with its schema", async () => {
 		const data = join(tempFolder(), "shipfr");
 		const store = open(data);
 		expect(existsSync(data)).toBe(false);
@@ -81,7 +81,7 @@ describe("the runtime store", () => {
 		expect(mode(`${path}-shm`)).toBe(0o600);
 		const db = new DatabaseSync(path, { readOnly: true });
 		try {
-			expect({ ...db.prepare("PRAGMA user_version").get() }).toStrictEqual({ user_version: 1 });
+			expect({ ...db.prepare("PRAGMA user_version").get() }).toStrictEqual({ user_version: 2 });
 			expect({ ...db.prepare("PRAGMA application_id").get() }).toStrictEqual({
 				application_id: 0x53485052,
 			});
@@ -91,7 +91,7 @@ describe("the runtime store", () => {
 		} finally {
 			db.close();
 		}
-		expect(RUNTIME_SCHEMA_VERSION).toBe(1);
+		expect(RUNTIME_SCHEMA_VERSION).toBe(2);
 	});
 
 	it("answers new, pending, done and reused, and keeps receipts across a reopen", async () => {
@@ -166,7 +166,7 @@ describe("the runtime store", () => {
 				"a newer schema",
 				(path) => {
 					const db = new DatabaseSync(path);
-					db.exec("PRAGMA application_id = 1397248082; PRAGMA user_version = 2; CREATE TABLE t(x)");
+					db.exec("PRAGMA application_id = 1397248082; PRAGMA user_version = 3; CREATE TABLE t(x)");
 					db.close();
 				},
 				"newer_schema",
@@ -243,6 +243,131 @@ describe("the runtime store", () => {
 			);
 			writeFileSync(path, "");
 			expect(await store.reserveKey(request("k1"))).toStrictEqual({ kind: "new" });
+		});
+	});
+
+	describe("the write journal", () => {
+		const entry = (extra: Partial<WriteEntry> = {}): WriteEntry => ({
+			projectUid: PROJECT,
+			operation: "issue.edit",
+			key: null,
+			issueUid: "019b3fa1-2ce8-7000-8000-0000000000aa",
+			issueId: "ATL-1",
+			file: "ATL-1-a.md",
+			expectedRevision: `sha256:${"a".repeat(64)}`,
+			newRevision: `sha256:${"b".repeat(64)}`,
+			temps: [".ATL-1-a.md.42.0123abcd.tmp"],
+			planned: null,
+			startedAt: NOW.toISOString(),
+			...extra,
+		});
+
+		it("records a write, lists it by project until it ends, and removes it then", async () => {
+			const data = tempFolder();
+			const store = open(data);
+			const id = await store.beginWrite(entry({ planned: { change: "replaced" } }));
+			const other = await store.beginWrite(entry({ projectUid: OTHER }));
+			expect(id).not.toBe(other);
+			expect(await store.interruptedWrites(PROJECT)).toStrictEqual([
+				{
+					...entry({ planned: { change: "replaced" } }),
+					id,
+					state: "open",
+					currentRevision: null,
+					blockedAt: null,
+				},
+			]);
+			// Kept across a reopen, as after a crash.
+			store.close();
+			const reopened = open(data);
+			expect(await reopened.interruptedWrites(PROJECT)).toHaveLength(1);
+			await reopened.endWrite(id, { key: null, receipt: null }, NOW);
+			expect(await reopened.interruptedWrites(PROJECT)).toStrictEqual([]);
+			expect(await reopened.interruptedWrites(OTHER)).toHaveLength(1);
+		});
+
+		it("completes the key with the receipt, or frees it, as it removes the entry", async () => {
+			const store = open(tempFolder());
+			await store.reserveKey(request("k1"));
+			const first = await store.beginWrite(entry({ key: "k1" }));
+			await store.endWrite(first, { key: "k1", receipt: RECEIPT }, NOW);
+			expect(await store.reserveKey(request("k1"))).toStrictEqual({
+				kind: "done",
+				receipt: RECEIPT,
+			});
+			await store.reserveKey(request("k2"));
+			const second = await store.beginWrite(entry({ key: "k2" }));
+			await store.endWrite(second, { key: "k2", receipt: null }, NOW);
+			expect(await store.reserveKey(request("k2"))).toStrictEqual({ kind: "new" });
+			expect(await store.interruptedWrites(PROJECT)).toStrictEqual([]);
+		});
+
+		it("blocks an entry with the revision found, and drops only a blocked one", async () => {
+			const store = open(tempFolder());
+			const id = await store.beginWrite(entry());
+			await store.dropWrite(id);
+			expect(await store.interruptedWrites(PROJECT)).toHaveLength(1);
+			const later = new Date(NOW.getTime() + 1000);
+			await store.blockWrite(id, `sha256:${"c".repeat(64)}`, later);
+			expect(await store.interruptedWrites(PROJECT)).toMatchObject([
+				{
+					id,
+					state: "blocked",
+					currentRevision: `sha256:${"c".repeat(64)}`,
+					blockedAt: later.toISOString(),
+				},
+			]);
+			await store.dropWrite(id);
+			expect(await store.interruptedWrites(PROJECT)).toStrictEqual([]);
+		});
+
+		it("brings a schema 1 file up to 2, keeping its receipts", async () => {
+			const data = tempFolder();
+			const path = join(data, RUNTIME_FILE);
+			const db = new DatabaseSync(path);
+			// Schema 1 as SHIP-12.2 shipped it.
+			db.exec(`CREATE TABLE receipts (key TEXT PRIMARY KEY, operation TEXT NOT NULL, project_uid TEXT NOT NULL,
+				fingerprint TEXT NOT NULL, state TEXT NOT NULL CHECK (state IN ('pending', 'done')), receipt TEXT,
+				created_at TEXT NOT NULL, completed_at TEXT) STRICT;
+				CREATE INDEX receipts_by_created_at ON receipts (created_at);
+				PRAGMA application_id = 1397248082; PRAGMA user_version = 1;`);
+			db.close();
+			const first = open(data);
+			await first.reserveKey(request("k1"));
+			await first.completeKey("k1", RECEIPT, NOW);
+			first.close();
+			// Back to 1, as a file written by v0.3 would be, with the journal table gone.
+			const back = new DatabaseSync(path);
+			back.exec("DROP TABLE writes; PRAGMA user_version = 1;");
+			back.close();
+			const store = open(data);
+			expect(await store.reserveKey(request("k1"))).toStrictEqual({
+				kind: "done",
+				receipt: RECEIPT,
+			});
+			expect(await store.interruptedWrites(PROJECT)).toStrictEqual([]);
+			const check = new DatabaseSync(path, { readOnly: true });
+			try {
+				expect({ ...check.prepare("PRAGMA user_version").get() }).toStrictEqual({
+					user_version: 2,
+				});
+			} finally {
+				check.close();
+			}
+		});
+
+		it("refuses an entry ShipFR couldn't have written as damaged", async () => {
+			const data = tempFolder();
+			const store = open(data);
+			await store.beginWrite(entry());
+			store.close();
+			const db = new DatabaseSync(join(data, RUNTIME_FILE));
+			db.exec("UPDATE writes SET temps = 'not json'");
+			db.close();
+			expect((await failureOf(open(data).interruptedWrites(PROJECT))).error).toMatchObject({
+				code: "store.runtime_invalid",
+				details: { reason: "damaged" },
+			});
 		});
 	});
 

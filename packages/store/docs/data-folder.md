@@ -32,7 +32,7 @@ ShipFR keeps machine-local state in one user data folder. Project files never ho
 ## Writing safely
 
 - **The lock:** `config.lock` beside the registry, created with O_EXCL and holding the owner's pid, host, start time and a random token. A lock whose process on this host no longer runs is removed; a live one is waited for (about 2 seconds), then `store.locked`, which is retryable. Only the token's owner removes the lock. Two processes that find the same stale lock at the same moment can race; one-shot CLI runs make that rare, and the service (SHIP-10) becomes the single writer.
-- **Under the lock** the registry is read again, core decides (add, move, keep or refuse), and a change is written to a temporary file beside it, fsynced, renamed over `config.json`, and the folder fsynced. A crash leaves the old file or the new one.
+- **Under the lock** the registry is read again, core decides (add, move, keep or refuse), and a change is written to a temporary file beside it, fsynced, renamed over `config.json`, and the folder fsynced. A crash leaves the old file or the new one, and at most a hidden `.config.json.<pid>.<random>.tmp`, safe to delete. The registry and the descriptor are not in the [write journal](#the-write-journal), which covers issue files only: both writes are already all or nothing, and rare.
 - **A new descriptor** (`project add --init`) is created the way an issue file is ([below](#creating-an-issue-file)): hard-linked to `project.md` from a temporary file in `.shipfr/`, then replaced by an identical copy. The link fails if a file appeared in the meantime, so an existing descriptor is never overwritten. The temporary files are always removed. `project add --init` doesn't make `.shipfr/issues/` (Git would drop the empty folder anyway); the first `issue create` does ([below](#creating-an-issue-file)).
 
 ## Project locks
@@ -44,23 +44,50 @@ ShipFR keeps machine-local state in one user data folder. Project files never ho
 
 ## The runtime store, `runtime.sqlite`
 
-ShipFR's own operational records, which are not project content (doc-3): for now the receipts of writes made with an idempotency key (SHIP-36, `--idempotency-key`, MCP's `idempotency_key`). The write journal (SHIP-12.3) and claims (SHIP-12.5) join it later. It is authoritative and never disposable: back it up with the data folder.
+ShipFR's own operational records, which are not project content (doc-3): the receipts of writes made with an idempotency key (SHIP-36, `--idempotency-key`, MCP's `idempotency_key`) and the write journal (SHIP-67). Claims (SHIP-12.5) join it later. It is authoritative and never disposable: back it up with the data folder.
 
-- **Opened only by a keyed write.** Reads, and writes without a key, never open or create it (until the write journal, every write will). The first keyed write creates the data folder (0700) and `runtime.sqlite` with mode 0600, before SQLite opens it; SQLite gives its `-wal` and `-shm` files the same mode. A looser mode on an existing file is set back to 0600 once the file is known to be ShipFR's.
-- **Format:** SQLite through Node's built-in `node:sqlite`, in WAL mode with `synchronous=FULL`. `PRAGMA application_id` is `0x53485052` ("SHPR") and `PRAGMA user_version` is the schema version, 1. Each version is one migration step applied in a transaction; a step already shipped never changes.
-- **Never recreated.** On first use in each process ShipFR checks that the file is a regular file (not a link), that this user can read and write it, that it is an SQLite database, ShipFR's (or empty), not newer than this ShipFR and sound (`PRAGMA quick_check`). Otherwise keyed writes stop with `store.runtime_invalid` (`details.reason`: `unreadable`, `not_a_file`, `not_a_database`, `foreign`, `newer_schema` or `damaged`), and the file is left exactly as it was: not recreated, moved, migrated or written. The next keyed write checks again, so fixing or restoring the file is enough. Moving it aside starts with no receipts.
+- **Opened by every write to an issue.** Reads never open or create it. The first write creates the data folder (0700) and `runtime.sqlite` with mode 0600, before SQLite opens it; SQLite gives its `-wal` and `-shm` files the same mode. A looser mode on an existing file is set back to 0600 once the file is known to be ShipFR's.
+- **Format:** SQLite through Node's built-in `node:sqlite`, in WAL mode with `synchronous=FULL`. `PRAGMA application_id` is `0x53485052` ("SHPR") and `PRAGMA user_version` is the schema version: 1 added the receipts, 2 the write journal. Each version is one migration step applied in a transaction, so a file from v0.3 is brought up on its first use; a step already shipped never changes.
+- **Never recreated.** On first use in each process ShipFR checks that the file is a regular file (not a link), that this user can read and write it, that it is an SQLite database, ShipFR's (or empty), not newer than this ShipFR and sound (`PRAGMA quick_check`). Otherwise every write to an issue stops with `store.runtime_invalid` (`details.reason`: `unreadable`, `not_a_file`, `not_a_database`, `foreign`, `newer_schema` or `damaged`), and the file is left exactly as it was: not recreated, moved, migrated or written. Reads still work. The next write checks again, so fixing or restoring the file is enough. Moving it aside starts with no receipts and no record of interrupted writes.
 - **Local disks only.** WAL needs every process on one host and a filesystem with working shared memory: a data folder on a network share is not supported.
 
 ### Receipts
 
 One row per key: the key, the operation (`issue.create` or `issue.edit`), the project UID, a SHA-256 of the request (the operation, the project and every value as given, as canonical JSON), the state (`pending` or `done`), the result as JSON, and when it was taken and completed.
 
-1. Core takes the project lock, then asks for the key in one `BEGIN IMMEDIATE` transaction, before it reads anything: expired receipts are deleted, then a new key is stored as `pending`; a `done` key with the same request returns its result (with the warning `idempotency.replayed`); one with another request is `conflict.idempotency_reused`; a `pending` one with the same request is `conflict.idempotency_pending`.
-2. The write runs as usual. Once it has written the file, its result (a success, or a failure after the file was written) completes the key as `done` in a second transaction. A write that wrote nothing deletes the pending row, so the key can be used again.
+1. Core takes the project lock, settles the project's [interrupted writes](#the-write-journal), then asks for the key in one `BEGIN IMMEDIATE` transaction, before it reads anything: expired receipts are deleted, then a new key is stored as `pending`; a `done` key with the same request returns its result (with the warning `idempotency.replayed`); one with another request is `conflict.idempotency_reused`; a `pending` one with the same request is `conflict.idempotency_pending`.
+2. The write runs, journaled. Once it has written the file, its result (a success, or a failure after the file was written) completes the key as `done`, in the transaction that ends its journal entry. A write that wrote nothing deletes the pending row, so the key can be used again.
 3. **Lock order** is always the project lock, then the database, and a transaction is never held across file I/O or with the registry lock, so the two can't deadlock. Two keyed writes to different projects that use the same key are settled by SQLite: one takes it, the other gets `conflict.idempotency_reused`. A transaction that waits more than 5 s for another process is `store.locked` (retryable).
 4. **Retention:** a receipt is kept for 7 days from when its key was taken (`RECEIPT_RETENTION_MS`), then deleted the next time any key is taken. The same key then counts as new. A receipt is a few kB, up to about 2 MB for an edit that replaces a 1 MiB body.
 
-**A keyed write that stopped mid-way** (its process was killed after step 1) leaves its key `pending`. Whether the file was written can't be told yet, so that key answers `conflict.idempotency_pending` and never writes a second time; the person checks the issue and uses a new key. The write journal (SHIP-12.3) records each write before it touches the file and will settle such keys when ShipFR starts.
+**A keyed write that stopped mid-way** (its process was killed) leaves its key `pending` and its journal entry. The next write to the project settles the entry, and with it the key: a write that landed completes the key with the result it would have returned, one that didn't frees it, so the same call runs again. Only a key whose issue changed meanwhile stays `pending` (below). A key left pending by v0.3, before the journal, has no entry: it answers `conflict.idempotency_pending` until it expires; check the issue and use a new key.
+
+## The write journal
+
+Every write to an issue file, keyed or not, is recorded in `runtime.sqlite` before the file is touched and until the write has finished (doc-3's write path steps 4 and 6, SHIP-67), so a process killed at any step (a crash, a power cut, `kill -9`) leaves the issue consistent and the next write knows what to finish.
+
+**An entry** (table `writes`) holds the operation (`issue.create` or `issue.edit`), the idempotency key (or none), the project UID, the issue's UID and ID, the file name in `.shipfr/issues/`, the revision an edit expects (none for a create: the name must be free), the revision of the bytes it writes, the names of its temporary files, for a keyed edit the result as known before the write, and when it started. A finished write's entry is deleted, so the table holds only interrupted writes.
+
+**A write,** under the project lock:
+
+1. Core settles the project's interrupted writes (below), then takes the idempotency key, if any.
+2. The writer computes the new bytes and picks its temporary file names, then records the entry (one transaction). If that fails, nothing has been touched.
+3. It writes the temporary files, then renames (an edit) or links and renames (a create), as in the two sections below.
+4. The entry is deleted and the key completed with the result (or freed, if nothing was written) in one transaction.
+
+**Settling, before the next write to the project.** Under the project lock, so any entry found belongs to a process that died (a live writer holds the lock), in the service and in-process alike. For each entry the file is read now:
+
+| The file has | So the write | ShipFR |
+| --- | --- | --- |
+| The new revision | Landed | Rolls forward: for a create stopped after its link, the never-linked copy takes the name (the same bytes, so the same revision); the temporary files go; the key gets the result the write would have returned (an edit's from the entry, `updated_at` read from the file; a create's read back) |
+| The expected revision (a create: no file at the name) | Never landed | Rolls back: the temporary files go and the key is freed, so the same call runs again |
+| Anything else, or an edited file is gone | Can't be told: the file changed meanwhile | Leaves the file as it is, removes the temporary files, keeps the key `pending`, and marks the entry `blocked` with the revision it found |
+
+Settling removes only names that are the writer's temporary files for that entry's file (`.<name>.<pid>.<8 hex>.tmp`) and regular files, so a tampered entry can't delete anything else. It publishes no event: a rolled-forward file holds the bytes it held, and temporary files are never listed or watched ([ADR 0006](../../../docs/adr/0006-watching-project-files.md)), so a watching service reports nothing for it, and a change it already reported before the crash is not reported again.
+
+**A blocked issue.** Writes to that issue (found by its file name or its UID, so a rename doesn't escape it) fail with `conflict.write_interrupted` (exit 4), naming the issue, the file, when the write started, the three revisions and the key; a retry with the write's key gets the same error. Other issues and new issues stay writable. An edit that passes the issue's current revision, as `issue show` prints it (`--expected-revision`, MCP's `expected_revision`), clears the block: its caller has seen the file as it is. It may change nothing (`shipfr issue edit ATL-42 --expected-revision sha256:…` alone only checks the revision). The write's key stays `pending` until it expires.
+
+**Limits.** A create rolled back because its file is gone can't tell a write that never landed from an issue someone deleted just after it was created; a retry with the same key creates it again. Settling happens at the next write to the project, not when the service starts, so interrupted writes in a project nobody writes to stay recorded (reads are unaffected). Temporary files left by v0.3 and earlier crashes are in no entry: listings skip them and they are safe to delete by hand. Each write costs two more short SQLite transactions and one indexed read (the cost is in SHIP-12.3's notes).
 
 ## Replacing an issue file
 
@@ -74,7 +101,9 @@ One row per key: the key, the operation (`issue.create` or `issue.edit`), the pr
 
 A failure at any step removes the temporary file and reports `io.failure` with the reason (for example `EACCES` for a read-only folder, `ENOSPC` for a full disk); the old file is complete, since it is only ever replaced by a rename. A folder fsync that the platform can't do (Windows) is ignored, as the rename has happened.
 
-**Limits:** the rename gives the file a new inode, so its owner (when another user owns it), ACLs and extended attributes are not carried over; only the mode is. The gap between step 4 and step 5 is microseconds but not zero: an editor saving in exactly that gap loses its change. A crash between steps 3 and 5 leaves the old file complete and a `.…tmp` file, which listings skip; removing it waits for the write journal (Coordinate slice).
+**Crashes.** The entry is recorded between steps 2 and 3, with the temporary file's name. A crash before step 5 leaves the old file complete and the temporary file; a crash after it leaves the new file. Either way the next write to the project settles it ([the write journal](#the-write-journal)): rolled back or forward, and the temporary file removed.
+
+**Limits:** the rename gives the file a new inode, so its owner (when another user owns it), ACLs and extended attributes are not carried over; only the mode is. The gap between step 4 and step 5 is microseconds but not zero: an editor saving in exactly that gap loses its change.
 
 ## Creating an issue file
 
@@ -91,7 +120,7 @@ A failure up to and including the link is `io.failure` with the reason; no new f
 
 **Why the copy (SHIP-11.6).** On macOS a file that was ever hard-linked gives no `fs.watch` event when it is deleted, so with the link alone a person deleting an issue ShipFR had created was seen only at the service's 60 s sweep. Measured on macOS 27.0.1 (APFS, Node 26.13.1): deleting a linked file gave no event in 10 of 10 tries, and still none after a stat, open, `utimes`, `chmod`, a rename to itself or away and back; a never-linked file renamed over the name gave the event 10 of 10. Cloning (`copyFile` with `COPYFILE_FICLONE_FORCE`) is not available in Node on macOS (ENOSYS). Linux was never affected; the same code runs on every platform. The cost is one more small write and fsync per create: a median of about 17 ms per create against 11 ms on that Mac (five runs of 200 creates each through `createIssueFile`).
 
-**Crashes and gaps.** At every step the name is absent, or holds the complete claim, or the complete identical copy; never a partial file. A crash can leave `.…tmp` files, which listings skip. The link and the rename are two calls, so two gaps remain, each microseconds: a write landing between the link and the check is kept (the copy is dropped), but one landing between the check and the rename is replaced by the copy, as in an edit's last gap ([above](#replacing-an-issue-file)). After the rename the file's modification time is the copy's, which is what `create` reads back and reports as `updated_at`.
+**Crashes and gaps.** The entry is recorded between steps 2 and 3, with both temporary files' names. At every step the name is absent, or holds the complete claim, or the complete identical copy; never a partial file. A crash before the link leaves the name free and is rolled back; one after it is rolled forward, the copy taking the name if it hadn't yet ([the write journal](#the-write-journal)); either way the temporary files are removed. The link and the rename are two calls, so two gaps remain, each microseconds: a write landing between the link and the check is kept (the copy is dropped), but one landing between the check and the rename is replaced by the copy, as in an edit's last gap ([above](#replacing-an-issue-file)). After the rename the file's modification time is the copy's, which is what `create` reads back and reports as `updated_at`.
 
 **Limit:** a file created by an earlier version keeps the silent delete on macOS while the system keeps that file's inode cached (how long was not measured); the service's sweep still reports it within a minute. ShipFR doesn't rewrite such files.
 

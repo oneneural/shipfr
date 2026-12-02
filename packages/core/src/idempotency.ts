@@ -1,5 +1,5 @@
 import type { Diagnostic, Outcome } from "@shipfr/contracts";
-import { caught, failure, success } from "./outcome.ts";
+import { failure, success } from "./outcome.ts";
 import type { Clock, KeyedOperation, RuntimeStore } from "./ports.ts";
 
 /** 1 to 128 letters, digits, `.`, `_`, `:` or `-`: a UUID fits, and a key never needs quoting in a shell. */
@@ -28,24 +28,19 @@ export interface KeyedWrite {
 }
 
 /**
- * Runs a write once per idempotency key (SHIP-36). Called under the project lock, before anything is read, so the
- * answer to a repeated call never depends on what the issue holds now:
- * - a key this request already finished returns that result again, with an `idempotency.replayed` warning;
- * - a key another request has fails with `conflict.idempotency_reused`;
- * - a key whose write stopped mid-way fails with `conflict.idempotency_pending` (the write journal, SHIP-67, will
- *   settle those);
- * - a new key runs the write. Once the write has reached the file (`run` calls `wrote`), its outcome is the
- *   receipt, even a failure after the write; a write that changed nothing frees the key, so the caller can read
- *   again and retry with it. An edit that found every value already set is a receipt too.
- * Without a key, `run` runs as before and the runtime store is never opened.
+ * Takes an idempotency key for a write (SHIP-36), under the project lock, before anything is read, so the answer to
+ * a repeated call never depends on what the issue holds now. Returns the answer when there is one already:
+ * - a key this request already finished: that result again, with an `idempotency.replayed` warning;
+ * - a key another request has: `conflict.idempotency_reused`;
+ * - a key whose write stopped mid-way and couldn't be settled (its issue changed meanwhile, or the write is from
+ *   before the write journal): `conflict.idempotency_pending`.
+ * Null: the key is now held as pending for this write, which `journaledWrite` completes or frees.
  */
-export async function onceForKey<T>(
+export async function takeKey<T>(
 	runtime: RuntimeStore,
 	clock: Clock,
-	keyed: KeyedWrite | null,
-	run: (wrote: () => void) => Promise<Outcome<T>>,
-): Promise<Outcome<T>> {
-	if (keyed === null) return run(() => {});
+	keyed: KeyedWrite,
+): Promise<Outcome<T> | null> {
 	const { key, operation, projectUid } = keyed;
 	const state = await runtime.reserveKey({
 		key,
@@ -80,25 +75,8 @@ export async function onceForKey<T>(
 				},
 			);
 		case "new":
-			break;
+			return null;
 	}
-
-	let wrote = false;
-	let outcome: Outcome<T>;
-	try {
-		outcome = await run(() => {
-			wrote = true;
-		});
-	} catch (error) {
-		if (!wrote) {
-			await runtime.releaseKey(key).catch(() => undefined);
-			throw error;
-		}
-		outcome = caught(error);
-	}
-	if (outcome.ok || wrote) await runtime.completeKey(key, outcome, clock.now());
-	else await runtime.releaseKey(key);
-	return outcome;
 }
 
 /**

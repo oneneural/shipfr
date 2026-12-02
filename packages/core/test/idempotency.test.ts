@@ -158,11 +158,15 @@ describe("a keyed create", () => {
 		value(await create({ title: "Add sign-in", idempotency_key: KEY }));
 		expect(names()).toHaveLength(1);
 		expect(ports.runtime.calls).toStrictEqual([
+			`interrupted ${ATLAS_UID}`,
 			`reserve ${KEY}`,
 			`release ${KEY}`,
+			`interrupted ${ATLAS_UID}`,
 			`reserve ${KEY}`,
-			`complete ${KEY}`,
+			"begin issue.create ATL-1-add-sign-in.md",
+			"end 1 with receipt",
 		]);
+		expect(ports.runtime.keys.get(KEY)?.state).toBe("done");
 	});
 
 	it("whose write fails in the writer frees the key and reports the failure", async () => {
@@ -180,8 +184,8 @@ describe("a keyed create", () => {
 	it("keeps a failure that came after the file was written as the receipt", async () => {
 		const { create, names, ports, content } = atlas();
 		const created = content.createIssueFile.bind(content);
-		content.createIssueFile = async (root, name, file) => {
-			const write = await created(root, name, file);
+		content.createIssueFile = async (root, name, file, journal) => {
+			const write = await created(root, name, file, journal);
 			content.unlistable.set(root, "EIO");
 			return write;
 		};
@@ -207,7 +211,7 @@ describe("a keyed create", () => {
 		expect(ports.locks.taken).toHaveLength(1);
 	});
 
-	it("a runtime store that can't be used stops the keyed write and nothing is written", async () => {
+	it("a runtime store that can't be used stops every write and nothing is written", async () => {
 		const { create, names, ports } = atlas();
 		ports.runtime.failure = new PortFailure({
 			code: "store.runtime_invalid",
@@ -217,9 +221,13 @@ describe("a keyed create", () => {
 			"store.runtime_invalid",
 		);
 		expect(names()).toStrictEqual([]);
-		// Without a key the store isn't asked.
-		value(await create({ title: "T" }));
-		expect(ports.runtime.calls).toStrictEqual([`reserve ${KEY}`]);
+		// Without a key too: every write is journaled (SHIP-67).
+		expect(error(await create({ title: "T" })).code).toBe("store.runtime_invalid");
+		expect(names()).toStrictEqual([]);
+		expect(ports.runtime.calls).toStrictEqual([
+			`interrupted ${ATLAS_UID}`,
+			`interrupted ${ATLAS_UID}`,
+		]);
 	});
 });
 

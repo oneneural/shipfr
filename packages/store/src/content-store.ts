@@ -1,5 +1,15 @@
 import { constants } from "node:fs";
-import { access, lstat, mkdir, open, readdir, realpath, rmdir, stat } from "node:fs/promises";
+import {
+	access,
+	lstat,
+	mkdir,
+	open,
+	readdir,
+	readFile,
+	realpath,
+	rmdir,
+	stat,
+} from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import {
 	type ContentStore,
@@ -11,9 +21,11 @@ import {
 	type NewIssueFile,
 	PortFailure,
 	type SourceRead,
+	type WriteJournal,
+	type WritePlan,
 } from "@shipfr/core";
 import { editSource, formatNewFile, parseSource, revisionOf } from "@shipfr/markdown";
-import { createFile, replaceFile } from "./atomic.ts";
+import { createFile, replaceFile, syncFolder, tempPath } from "./atomic.ts";
 import { type FileOps, nodeFileOps } from "./file-ops.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
 
@@ -92,7 +104,12 @@ export function createFileContentStore({
 			return readSource(path, constants.O_RDONLY | NO_FOLLOW | NON_BLOCK);
 		},
 
-		async editIssueFields(root, name, edit: FieldsEdit): Promise<IssueWrite> {
+		async editIssueFields(
+			root,
+			name,
+			edit: FieldsEdit,
+			journal?: WriteJournal,
+		): Promise<IssueWrite> {
 			if (basename(name) !== name || name.startsWith(".")) {
 				throw refusal(join(issuesPath(root), name), "is not an issue file name");
 			}
@@ -115,11 +132,21 @@ export function createFileContentStore({
 				throw refusal(path, `would be larger than ${MAX_FILE_BYTES} bytes, the most ShipFR reads`);
 			}
 
+			// Recorded before anything is written: a failure to record leaves the file untouched.
+			const temp = tempPath(path);
+			await journal?.begin({
+				file: name,
+				newRevision: result.revision,
+				temps: [basename(temp)],
+				edited: result.edited.map(({ key }) => key),
+				body: result.body,
+			});
 			let latest = edit.expectedRevision;
 			let replaced: boolean;
 			try {
 				replaced = await replaceFile(path, result.bytes, {
 					mode: current.mode,
+					temp,
 					ops: fileOps,
 					// The lock keeps ShipFR writers out, but not an editor: look once more just before the rename.
 					beforeRename: async () => {
@@ -142,7 +169,12 @@ export function createFileContentStore({
 				: { kind: "stale", currentRevision: latest };
 		},
 
-		async createIssueFile(root, name, file: NewIssueFile): Promise<IssueCreateWrite> {
+		async createIssueFile(
+			root,
+			name,
+			file: NewIssueFile,
+			journal?: WriteJournal,
+		): Promise<IssueCreateWrite> {
 			const folder = issuesPath(root);
 			const path = join(folder, name);
 			if (basename(name) !== name || name.startsWith(".") || !name.endsWith(".md")) {
@@ -152,6 +184,15 @@ export function createFileContentStore({
 			if (bytes.length > MAX_FILE_BYTES) {
 				throw refusal(path, `would be larger than ${MAX_FILE_BYTES} bytes, the most ShipFR reads`);
 			}
+			const revision = revisionOf(bytes);
+			const temps = [tempPath(path), tempPath(path)] as const;
+			await journal?.begin({
+				file: name,
+				newRevision: revision,
+				temps: temps.map((temp) => basename(temp)),
+				edited: file.fields.map(({ key }) => key),
+				body: null,
+			});
 			let madeFolder = false;
 			try {
 				madeFolder = (await mkdir(folder)) === undefined;
@@ -159,12 +200,45 @@ export function createFileContentStore({
 				if (errorCode(error) !== "EEXIST") throw ioFailure("create", folder, error);
 			}
 			try {
-				return (await createFile(path, bytes, fileOps))
-					? { kind: "created", revision: revisionOf(bytes) }
+				return (await createFile(path, bytes, fileOps, temps))
+					? { kind: "created", revision }
 					: { kind: "exists" };
 			} catch (error) {
 				if (madeFolder) await rmdir(folder).catch(() => undefined);
 				throw ioFailure("write", path, error);
+			}
+		},
+
+		async settleWrite(
+			root,
+			write: Pick<WritePlan, "file" | "temps">,
+			direction: "back" | "forward",
+		): Promise<void> {
+			const { file } = write;
+			if (basename(file) !== file || file.startsWith(".")) return;
+			const folder = issuesPath(root);
+			const target = join(folder, file);
+			const own = write.temps.filter((temp) => isTempOf(file, temp)).map((t) => join(folder, t));
+			// Best effort throughout: the decision was made on the file's revision, and a temporary file left behind
+			// is never listed.
+			if (direction === "forward") {
+				const placed = await regularFile(target);
+				for (const temp of own) {
+					const candidate = await regularFile(temp);
+					if (placed === null || candidate === null || candidate.ino === placed.ino) continue;
+					if (!sameBytes(candidate.bytes, placed.bytes)) continue;
+					// A create stopped between its link and its last rename: the copy, never linked, takes the name.
+					try {
+						await fileOps.rename(temp, target);
+						await syncFolder(folder, fileOps);
+					} catch {
+						// The name holds the complete file already.
+					}
+					break;
+				}
+			}
+			for (const temp of own) {
+				if ((await regularFile(temp)) !== null) await fileOps.unlink(temp).catch(() => undefined);
 			}
 		},
 
@@ -298,6 +372,27 @@ async function revisionNow(path: string): Promise<string> {
 	} finally {
 		await handle.close();
 	}
+}
+
+/** Whether `temp` is one of the names `tempPath` gives for `.shipfr/issues/<file>`. */
+function isTempOf(file: string, temp: string): boolean {
+	if (!temp.startsWith(`.${file}.`)) return false;
+	return /^\d+\.[0-9a-f]{8}\.tmp$/.test(temp.slice(file.length + 2));
+}
+
+/** A regular file's inode and bytes (at most 1 MiB), or null when there is none or it can't be read. */
+async function regularFile(path: string): Promise<{ ino: number; bytes: Uint8Array } | null> {
+	try {
+		const info = await lstat(path);
+		if (!info.isFile() || info.size > MAX_FILE_BYTES) return null;
+		return { ino: info.ino, bytes: new Uint8Array(await readFile(path)) };
+	} catch {
+		return null;
+	}
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+	return a.length === b.length && a.every((byte, i) => byte === b[i]);
 }
 
 /** A file ShipFR won't write, reported as `io.failure` with the reason, and left untouched. */

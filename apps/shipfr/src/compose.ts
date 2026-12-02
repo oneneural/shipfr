@@ -13,6 +13,7 @@ import {
 	type EventSink,
 	type IdGenerator,
 	type Ports,
+	type RuntimeStore,
 } from "@shipfr/core";
 import {
 	createProjectWatching,
@@ -55,8 +56,10 @@ export interface AppIo {
 	readonly stdin?: AsyncIterable<Uint8Array | string> & { readonly isTTY?: boolean };
 	readonly clock?: Clock;
 	readonly ids?: IdGenerator;
-	/** Tests only: the filesystem calls an issue write makes, to simulate a full disk. */
+	/** Tests only: the filesystem calls an issue write makes, to simulate a full disk or a crash. */
 	readonly fileOps?: FileOps;
+	/** Tests only: wraps the runtime store, to stop the process at a step of a write (the crash tests). */
+	readonly runtime?: (store: RuntimeStore) => RuntimeStore;
 	/** The Node binary and this script, so `shipfr service start` can run the service as a new process. */
 	readonly execPath?: string;
 	readonly entry?: string;
@@ -81,16 +84,18 @@ export interface AppIo {
 	};
 }
 
-type ApiIo = Pick<AppIo, "env" | "platform" | "home" | "clock" | "ids" | "fileOps">;
+type ApiIo = Pick<AppIo, "env" | "platform" | "home" | "clock" | "ids" | "fileOps" | "runtime">;
 
 /**
  * The real adapters: files, the registry, the project locks and the runtime store in the data folder, the clock and
- * new UIDs. The runtime store opens `runtime.sqlite` only when a keyed write first needs it.
+ * new UIDs. The runtime store opens `runtime.sqlite` only when a write first needs it.
  */
-function realPorts(io: ApiIo): Ports & { readonly runtime: FileRuntimeStore } {
+function realPorts(io: ApiIo): Ports & { readonly close: () => void } {
 	const dataFolder = resolveDataFolder(io);
+	const runtime: FileRuntimeStore = createFileRuntimeStore(dataFolder);
 	return {
-		runtime: createFileRuntimeStore(dataFolder),
+		runtime: io.runtime === undefined ? runtime : io.runtime(runtime),
+		close: () => runtime.close(),
 		content: createFileContentStore(io.fileOps === undefined ? {} : { fileOps: io.fileOps }),
 		registry: createFileRegistry(dataFolder),
 		locks: createFileProjectLocks(dataFolder),
@@ -122,7 +127,7 @@ export function createServing(
 				log: (line) => void log(`${new Date().toISOString()} ${line}`),
 				...(io.watch?.sweepMs === undefined ? {} : { sweepMs: io.watch.sweepMs }),
 			}),
-			close: () => ports.runtime.close(),
+			close: ports.close,
 		};
 	};
 }
@@ -171,7 +176,7 @@ export function main(io: AppIo): Promise<number> {
 		version: VERSION,
 	});
 	// The command has finished with this process's runtime store (a service started here has its own).
-	return run.finally(() => ports.runtime.close());
+	return run.finally(ports.close);
 }
 
 /**

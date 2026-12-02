@@ -7,9 +7,10 @@ import {
 } from "@shipfr/contracts";
 import { type NewIssueValues, parseNewIssueValues } from "./edit-values.ts";
 import { publish } from "./events.ts";
-import { onceForKey, parseIdempotencyKey } from "./idempotency.ts";
+import { parseIdempotencyKey } from "./idempotency.ts";
 import { ISSUES_FOLDER, type IssueFile } from "./issue-view.ts";
 import { loadIssues, refOf } from "./issues.ts";
+import { journaledWrite, type WriteSession } from "./journal.ts";
 import { failure, success } from "./outcome.ts";
 import type {
 	Clock,
@@ -40,8 +41,8 @@ const MAX_SLUG = 50;
 /**
  * Creates an issue (SHIP-23): every value is checked first. Under the project lock, core reads the project and every
  * issue file again, takes the next readable number (ADR 0001 Identity), names the file `<id>-<slug>.md` and asks the
- * writer to create it, never over an existing file. The new issue is read back as `issue show` reads it. With an
- * idempotency key, a repeated call returns the first one's result (`onceForKey`).
+ * writer to create it, never over an existing file, recorded in the write journal (`journaledWrite`). The new issue
+ * is read back as `issue show` reads it. With an idempotency key, a repeated call returns the first one's result.
  */
 export async function createIssue(
 	ports: CreatePorts,
@@ -58,18 +59,18 @@ export async function createIssue(
 			: { key: key.value, operation: "issue.create" as const, projectUid: project.uid, input };
 
 	return ports.locks.withProjectLock(project.uid, () =>
-		onceForKey(ports.runtime, ports.clock, keyed, (wrote) =>
-			create(ports, project, values.value, wrote),
+		journaledWrite(ports, project, "issue.create", keyed, (session) =>
+			create(ports, project, values.value, session),
 		),
 	);
 }
 
-/** The create itself, under the project lock; `wrote` is called once the new file is in place. */
+/** The create itself, under the project lock, each attempt at a name recorded in the write journal. */
 async function create(
 	ports: CreatePorts,
 	project: ProjectDetail,
 	values: NewIssueValues,
-	wrote: () => void,
+	session: WriteSession,
 ): Promise<Outcome<IssueCreate>> {
 	// Read again under the lock: another writer may have changed the project since it was resolved.
 	const current = await viewProject(ports.content, project);
@@ -86,12 +87,17 @@ async function create(
 		const id = `${projectKey}-${nextNumber(loaded.value, projectKey)}`;
 		name = fileName(id, values.title);
 		const fields = newIssueFields(values, { uid, id, projectUid: current.uid, createdAt });
-		const write = await ports.content.createIssueFile(current.path, name, {
-			fields,
-			body: values.body,
-		});
-		if (write.kind === "exists") continue;
-		wrote();
+		const write = await ports.content.createIssueFile(
+			current.path,
+			name,
+			{ fields, body: values.body },
+			session.attempt({ issueUid: uid, issueId: id, expectedRevision: null }),
+		);
+		if (write.kind === "exists") {
+			await session.discard();
+			continue;
+		}
+		session.wrote();
 
 		const after = await loadIssues(ports.content, current);
 		if (!after.ok) return after;

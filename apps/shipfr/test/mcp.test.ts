@@ -490,7 +490,6 @@ describe("reads and writes the CLI's issues (AC3)", () => {
 		[{ title: "two\nlines" }, "invalid_input"],
 		[{ labels: ["a"], add_labels: ["b"] }, "invalid_input"],
 		[{ status: 3 }, "invalid_input"],
-		[{}, "invalid_input"],
 	])("refuses %j as %s, writing nothing", async (fields, code) => {
 		const { m, project } = await running();
 		const agent = await connect(m, project);
@@ -504,6 +503,20 @@ describe("reads and writes the CLI's issues (AC3)", () => {
 			...fields,
 		});
 		expect(refused.ok ? null : refused.error.code).toBe(code);
+		expect(snapshot(project)).toStrictEqual(before);
+	});
+
+	it("with no values only checks the revision: unchanged, writing nothing (SHIP-12.3)", async () => {
+		const { m, project } = await running();
+		const agent = await connect(m, project);
+		await servicePid(m);
+		const revision = data(await call<IssueShow>(agent, "issue_show", { ref: "ATL-42" })).issue
+			.revision;
+		const before = snapshot(project);
+		const checked = data(
+			await call<IssueEdit>(agent, "issue_edit", { ref: "ATL-42", expected_revision: revision }),
+		);
+		expect(checked).toMatchObject({ change: "unchanged", changes: [], revision });
 		expect(snapshot(project)).toStrictEqual(before);
 	});
 

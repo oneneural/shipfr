@@ -4,8 +4,11 @@ import { basename, dirname, join } from "node:path";
 import { type FileOps, nodeFileOps, type WriteHandle } from "./file-ops.ts";
 import { errorCode } from "./io-failure.ts";
 
-/** A temporary file beside `path`, so a rename or link stays on one filesystem. Names starting with `.` are never read as issues. */
-function tempPath(path: string): string {
+/**
+ * A new temporary file name beside `path`, so a rename or link stays on one filesystem: `.<name>.<pid>.<8 hex>.tmp`.
+ * Names starting with `.` are never read as issues.
+ */
+export function tempPath(path: string): string {
 	return join(
 		dirname(path),
 		`.${basename(path)}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`,
@@ -14,12 +17,11 @@ function tempPath(path: string): string {
 
 /** Writes `bytes` to a new temporary file beside `path` and flushes it. On any failure the temporary file is removed. */
 async function writeTemp(
-	path: string,
+	temp: string,
 	bytes: Uint8Array,
 	ops: FileOps,
 	mode: number | undefined,
 ): Promise<string> {
-	const temp = tempPath(path);
 	// Created with the final mode when one is given, so a private file is never readable by others, even briefly.
 	const handle = await ops.open(temp, "wx", mode ?? 0o644);
 	try {
@@ -46,7 +48,7 @@ async function closeQuietly(handle: WriteHandle): Promise<void> {
 }
 
 /** Flushes a folder's entries, so a rename or link survives a crash. Some platforms can't; that is not an error. */
-async function syncFolder(folder: string, ops: FileOps): Promise<void> {
+export async function syncFolder(folder: string, ops: FileOps): Promise<void> {
 	let handle: WriteHandle | undefined;
 	try {
 		handle = await ops.open(folder, "r");
@@ -61,6 +63,8 @@ async function syncFolder(folder: string, ops: FileOps): Promise<void> {
 export interface ReplaceOptions {
 	/** The mode the new file gets (`0o644` less the umask when omitted). */
 	readonly mode?: number;
+	/** The temporary file to write, from `tempPath(path)`; a new one when omitted. */
+	readonly temp?: string;
 	/** Runs after the new bytes are flushed and before the rename; returning false cancels the replace. */
 	readonly beforeRename?: () => Promise<boolean>;
 	readonly ops?: FileOps;
@@ -74,9 +78,9 @@ export interface ReplaceOptions {
 export async function replaceFile(
 	path: string,
 	bytes: Uint8Array,
-	{ mode, beforeRename, ops = nodeFileOps }: ReplaceOptions = {},
+	{ mode, temp: chosen, beforeRename, ops = nodeFileOps }: ReplaceOptions = {},
 ): Promise<boolean> {
-	const temp = await writeTemp(path, bytes, ops, mode);
+	const temp = await writeTemp(chosen ?? tempPath(path), bytes, ops, mode);
 	try {
 		if (beforeRename !== undefined && !(await beforeRename())) {
 			await ops.unlink(temp).catch(() => undefined);
@@ -95,7 +99,7 @@ export async function replaceFile(
  * Creates `path` with `bytes` only if nothing is there, all or nothing, so the name is only ever absent or holds the
  * complete bytes. Returns false when `path` already exists.
  *
- * Two temporary files get the same bytes, each fsynced. The first is hard-linked to the name, which fails if a file
+ * Two temporary files (`temps`, new ones when omitted) get the same bytes, each fsynced. The first is hard-linked to the name, which fails if a file
  * appeared in the meantime, so nothing is overwritten. The second then replaces it by a rename, unless the name no
  * longer holds the linked file: on macOS a file that was ever hard-linked gives no watch event when it is deleted
  * (SHIP-11.6), so the file left in place must be one that never was. When that rename fails, or someone changed the
@@ -105,11 +109,12 @@ export async function createFile(
 	path: string,
 	bytes: Uint8Array,
 	ops: FileOps = nodeFileOps,
+	temps: readonly [claim: string, copy: string] = [tempPath(path), tempPath(path)],
 ): Promise<boolean> {
-	const claim = await writeTemp(path, bytes, ops, undefined);
+	const claim = await writeTemp(temps[0], bytes, ops, undefined);
 	let copy: string;
 	try {
-		copy = await writeTemp(path, bytes, ops, undefined);
+		copy = await writeTemp(temps[1], bytes, ops, undefined);
 	} catch (error) {
 		await ops.unlink(claim).catch(() => undefined);
 		throw error;
