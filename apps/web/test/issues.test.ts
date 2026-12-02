@@ -176,8 +176,9 @@ describe("invalidationsFor", () => {
 			...change("document.changed", false),
 			document: { path: "docs/guide.md", mount: "docs", previous_path: null },
 		} as ServiceEvent;
-		expect(invalidationsFor(documentChange)).toStrictEqual([["project", "p-1"]]);
-		expect(invalidationsFor(change("something.newer", false))).toStrictEqual([["project", "p-1"]]);
+		const refreshed = [["project", "p-1"], ["search"], ["index"]];
+		expect(invalidationsFor(documentChange)).toStrictEqual(refreshed);
+		expect(invalidationsFor(change("something.newer", false))).toStrictEqual(refreshed);
 	});
 
 	it("refreshes the project list too on a project change", () => {
