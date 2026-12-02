@@ -16,17 +16,22 @@ import type {
 	Clock,
 	ContentStore,
 	EventSink,
+	GitReader,
 	IdGenerator,
 	NewIssueField,
 	ProjectLocks,
+	Registry,
 	RuntimeStore,
 } from "./ports.ts";
-import { viewProject } from "./project-view.ts";
+import { entryOf, viewProject } from "./project-view.ts";
 import { wholeSeconds } from "./time.ts";
+import { decorate, gateWrite } from "./worktree.ts";
 import { checkProjectWritable } from "./writable.ts";
 
 interface CreatePorts {
 	readonly content: ContentStore;
+	readonly registry: Registry;
+	readonly git: GitReader;
 	readonly locks: ProjectLocks;
 	readonly clock: Clock;
 	readonly ids: IdGenerator;
@@ -58,11 +63,18 @@ export async function createIssue(
 			? null
 			: { key: key.value, operation: "issue.create" as const, projectUid: project.uid, input };
 
-	return ports.locks.withProjectLock(project.uid, () =>
-		journaledWrite(ports, project, "issue.create", keyed, (session) =>
-			create(ports, project, values.value, session),
-		),
-	);
+	return ports.locks.withProjectLock(project.uid, async () => {
+		// A paused project writes nothing and settles no journal entry (ADR 0008).
+		const gate = await gateWrite(ports, project);
+		if (!gate.ok) return gate;
+		return decorate(
+			await journaledWrite(ports, project, "issue.create", keyed, (session) =>
+				create(ports, project, values.value, session),
+			),
+			gate.value,
+			undefined,
+		);
+	});
 }
 
 /** The create itself, under the project lock, each attempt at a name recorded in the write journal. */
@@ -73,7 +85,7 @@ async function create(
 	session: WriteSession,
 ): Promise<Outcome<IssueCreate>> {
 	// Read again under the lock: another writer may have changed the project since it was resolved.
-	const current = await viewProject(ports.content, project);
+	const current = await viewProject(ports.content, entryOf(project));
 	const writable = checkProjectWritable(current);
 	if (!writable.ok) return writable;
 	const projectKey = current.key ?? "";

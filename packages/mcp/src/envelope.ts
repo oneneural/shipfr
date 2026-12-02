@@ -15,7 +15,10 @@ export function envelopeOf<T>(command: CommandName, outcome: Outcome<T>): Envelo
 			ok: true,
 			command,
 			data: outcome.value,
-			meta: { warnings: outcome.warnings },
+			meta:
+				outcome.worktree === undefined
+					? { warnings: outcome.warnings }
+					: { warnings: outcome.warnings, worktree: outcome.worktree },
 		};
 	}
 	const { error } = outcome;

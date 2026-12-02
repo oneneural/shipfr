@@ -100,9 +100,18 @@ export function createFileRegistry(
 function moveEntry(current: RegistryFile, entry: RegistryEntry): unknown[] {
 	const index = current.entries.findIndex((e) => e.uid === entry.uid);
 	if (index === -1) throw new Error(`no registry entry for uid ${entry.uid} to move`);
-	return current.rawProjects.map((raw, i) =>
-		i === index ? { ...(raw as Record<string, unknown>), path: entry.path } : raw,
-	);
+	return current.rawProjects.map((raw, i) => {
+		if (i !== index) return raw;
+		// The Git record follows the entry: set, or removed when the checkout is no longer in a repository (ADR 0008).
+		const { git: _git, ...rest } = raw as Record<string, unknown>;
+		return entry.git === undefined
+			? { ...rest, path: entry.path }
+			: {
+					...rest,
+					path: entry.path,
+					git: { common_dir: entry.git.common_dir, branch: entry.git.branch },
+				};
+	});
 }
 
 function parseRegistry(path: string, text: string): RegistryFile {
@@ -149,10 +158,27 @@ function parseRegistry(path: string, text: string): RegistryFile {
 			throw invalid(
 				`has an invalid project entry at index ${index} (it needs uid, an absolute path and added_at)`,
 			);
-		return {
+		const base = {
 			uid: entry.uid as string,
 			path: entry.path as string,
 			added_at: entry.added_at as string,
+		};
+		if (entry.git === undefined) return base;
+		const git = entry.git as Record<string, unknown> | null;
+		const gitOk =
+			typeof git === "object" &&
+			git !== null &&
+			typeof git.common_dir === "string" &&
+			isAbsolute(git.common_dir) &&
+			typeof git.branch === "string" &&
+			git.branch.startsWith("refs/");
+		if (!gitOk)
+			throw invalid(
+				`has an invalid git value in the project entry at index ${index} (it needs an absolute common_dir and a full branch ref)`,
+			);
+		return {
+			...base,
+			git: { common_dir: git.common_dir as string, branch: git.branch as string },
 		};
 	});
 	return { exists: true, raw, rawProjects: projects, entries };

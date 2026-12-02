@@ -123,7 +123,7 @@ export async function runCli(io: CliIo): Promise<number> {
 	const report = <T>(
 		command: CommandName,
 		outcome: Outcome<T>,
-		render: (value: T) => string,
+		render: (value: T, here: human.HumanContext) => string,
 	): void => {
 		ran = command;
 		if (outcome.ok) {
@@ -133,11 +133,19 @@ export async function runCli(io: CliIo): Promise<number> {
 					ok: true,
 					command,
 					data: outcome.value,
-					meta: { warnings: outcome.warnings },
+					meta:
+						outcome.worktree === undefined
+							? { warnings: outcome.warnings }
+							: { warnings: outcome.warnings, worktree: outcome.worktree },
 				};
 				io.stdout.write(`${JSON.stringify(envelope, null, 2)}\n`);
 			} else {
-				io.stdout.write(render(outcome.value));
+				io.stdout.write(
+					render(
+						outcome.value,
+						outcome.worktree === undefined ? ctx : { ...ctx, worktree: outcome.worktree },
+					),
+				);
 				if (outcome.warnings.length > 0) io.stderr.write(human.warnings(outcome.warnings, ctx));
 			}
 			exitCode = EXIT_OK;
@@ -223,7 +231,7 @@ export async function runCli(io: CliIo): Promise<number> {
 				...(path === undefined ? {} : { path }),
 				...(init === undefined ? {} : { init }),
 			});
-			report("project.add", outcome, (value) => human.addResult(value, ctx));
+			report("project.add", outcome, (value, here) => human.addResult(value, here));
 		});
 
 	project
@@ -241,14 +249,16 @@ export async function runCli(io: CliIo): Promise<number> {
 				cwd: io.cwd,
 				...(path === undefined ? {} : { path }),
 			});
-			report("project.relocate", outcome, (value) => human.relocateResult(value, ctx));
+			report("project.relocate", outcome, (value, here) => human.relocateResult(value, here));
 		});
 
 	project
 		.command("list")
 		.description("every registered project with its key, name and path")
 		.action(async () => {
-			report("project.list", await io.api.listProjects(), (value) => human.projectList(value, ctx));
+			report("project.list", await io.api.listProjects(), (value, here) =>
+				human.projectList(value, here),
+			);
 		});
 
 	project
@@ -265,7 +275,7 @@ export async function runCli(io: CliIo): Promise<number> {
 				cwd: io.cwd,
 				...(chosen === undefined ? {} : { project: chosen }),
 			});
-			report("project.show", outcome, (value) => human.projectDetail(value, ctx));
+			report("project.show", outcome, (value, here) => human.projectDetail(value, here));
 		});
 
 	const issue = program
@@ -291,7 +301,7 @@ export async function runCli(io: CliIo): Promise<number> {
 				scope: scopeOf(io.cwd, chosen),
 				...(status.length === 0 ? {} : { status }),
 			});
-			report("issue.list", outcome, (value) => human.issueList(value, ctx));
+			report("issue.list", outcome, (value, here) => human.issueList(value, here));
 		});
 
 	issue
@@ -303,7 +313,7 @@ export async function runCli(io: CliIo): Promise<number> {
 			ran = "issue.show";
 			const { project: chosen } = command.optsWithGlobals<{ project?: string }>();
 			const outcome = await io.api.showIssue({ scope: scopeOf(io.cwd, chosen), ref });
-			report("issue.show", outcome, (value) => human.issueShow(value, ctx));
+			report("issue.show", outcome, (value, here) => human.issueShow(value, here));
 		});
 
 	const collect = (value: string, previous: string[]): string[] => [...previous, value];
@@ -366,7 +376,9 @@ export async function runCli(io: CliIo): Promise<number> {
 				...(body === undefined ? {} : { body }),
 				...keyOf(options),
 			});
-			report("issue.create", keyedHint(outcome, options), (value) => human.issueCreate(value, ctx));
+			report("issue.create", keyedHint(outcome, options), (value, here) =>
+				human.issueCreate(value, here),
+			);
 		});
 
 	issue
@@ -443,7 +455,9 @@ export async function runCli(io: CliIo): Promise<number> {
 					: { expected_revision: options.expectedRevision }),
 				...keyOf(options),
 			});
-			report("issue.edit", keyedHint(outcome, options), (value) => human.issueEdit(value, ctx));
+			report("issue.edit", keyedHint(outcome, options), (value, here) =>
+				human.issueEdit(value, here),
+			);
 		});
 
 	// Claims (SHIP-37, SHIP-38): a lease on an issue for one holder. The CLI's holder is the actor: its commands share
@@ -503,7 +517,7 @@ export async function runCli(io: CliIo): Promise<number> {
 				const input = { scope: scopeOf(io.cwd, options.project), ref, holder, ...lease };
 				const outcome =
 					asked === "claim" ? await io.api.claimIssue(input) : await io.api.renewClaim(input);
-				report(name, outcome, (value) => human.issueClaim(value, asked, ctx));
+				report(name, outcome, (value, here) => human.issueClaim(value, asked, here));
 			});
 	}
 
@@ -521,7 +535,7 @@ export async function runCli(io: CliIo): Promise<number> {
 				ref,
 				holder,
 			});
-			report("issue.release", outcome, (value) => human.issueClaim(value, "release", ctx));
+			report("issue.release", outcome, (value, here) => human.issueClaim(value, "release", here));
 		});
 
 	issue
@@ -543,14 +557,14 @@ export async function runCli(io: CliIo): Promise<number> {
 				ref,
 				actor,
 			});
-			report("issue.revoke", outcome, (value) => human.issueClaim(value, "revoke", ctx));
+			report("issue.revoke", outcome, (value, here) => human.issueClaim(value, "revoke", here));
 		});
 
 	program
 		.command("workspace")
 		.description("the data folder, the registry and how many projects it holds")
 		.action(async () => {
-			report("workspace", await io.api.workspace(), (value) => human.workspace(value, ctx));
+			report("workspace", await io.api.workspace(), (value, here) => human.workspace(value, here));
 		});
 
 	program
@@ -564,7 +578,7 @@ export async function runCli(io: CliIo): Promise<number> {
 			const options = command.optsWithGlobals<{ browser: boolean; project?: string }>();
 			const outcome = await io.service.open({ scope: scopeOf(io.cwd, options.project) });
 			if (!outcome.ok || !options.browser) {
-				return report("open", outcome, (value) => human.webOpen(value, ctx));
+				return report("open", outcome, (value, here) => human.webOpen(value, here));
 			}
 			const opened = await io.browser.open(outcome.value.url);
 			report(
@@ -583,7 +597,7 @@ export async function runCli(io: CliIo): Promise<number> {
 								},
 							],
 				},
-				(value) => human.webOpen(value, ctx),
+				(value, here) => human.webOpen(value, here),
 			);
 		});
 
@@ -617,7 +631,7 @@ export async function runCli(io: CliIo): Promise<number> {
 			const outcome = await (options.foreground === true
 				? io.service.serve(input)
 				: io.service.start(input));
-			report("service.start", outcome, (value) => human.serviceStart(value, ctx));
+			report("service.start", outcome, (value, here) => human.serviceStart(value, here));
 		});
 
 	service
@@ -641,7 +655,9 @@ export async function runCli(io: CliIo): Promise<number> {
 			if (command.optsWithGlobals<{ project?: string }>().project !== undefined) {
 				return usage("service stop takes no --project.");
 			}
-			report("service.stop", await io.service.stop(), (value) => human.serviceStop(value, ctx));
+			report("service.stop", await io.service.stop(), (value, here) =>
+				human.serviceStop(value, here),
+			);
 		});
 
 	program

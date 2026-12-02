@@ -21,6 +21,7 @@ import { DESCRIPTOR_FILE, markDuplicateKeys, viewProject } from "./project-view.
 import { wholeSeconds } from "./time.ts";
 import { validateDescriptor } from "./validate-descriptor.ts";
 import { isProjectKey, isSingleLine } from "./values.ts";
+import { otherWorktree } from "./worktree.ts";
 
 /**
  * Registers a project (SHIP-16), first writing a new descriptor with `init` (SHIP-17). Without `init` the root is
@@ -108,15 +109,35 @@ async function register(
 	if (!checked.ok) return checked;
 	const uid = checked.value;
 
-	// The same project registered at another path: say whether it moved here (relocate) or this is a copy.
+	const here = await ports.git.inspect(root);
+	// The same project registered at another path: another worktree of its repository uses that registration (ADR
+	// 0008); otherwise say whether it moved here (relocate) or this is a copy.
 	const elsewhere = (await registry.read()).entries.find((e) => e.uid === uid && e.path !== root);
 	if (elsewhere !== undefined) {
+		if (here.kind === "worktree") {
+			const view = await viewRegistered(ports, elsewhere);
+			if ((await otherWorktree(ports.git, view.project, here)) !== null) {
+				return {
+					ok: true,
+					value: { outcome: "already_registered", project: view.project },
+					warnings: view.warnings,
+					worktree: here.root,
+				};
+			}
+		}
 		const project = (await folderProject(content, root)) ?? { uid, key: null };
 		const old = await checkOldPath(content, elsewhere, root);
 		return { ok: false, error: movedError(project, elsewhere, root, old) };
 	}
 
-	const entry: RegistryEntry = { uid, path: root, added_at: wholeSeconds(clock.now()) };
+	// The home branch is the one checked out now (ADR 0008); none outside Git, on a detached HEAD, or without Git.
+	const git =
+		here.kind === "worktree" && here.branch !== null
+			? { common_dir: here.commonDir, branch: here.branch }
+			: undefined;
+	const added_at = wholeSeconds(clock.now());
+	const entry: RegistryEntry =
+		git === undefined ? { uid, path: root, added_at } : { uid, path: root, added_at, git };
 	const decision = await registry.update((current): RegistryDecision => {
 		const same = current.entries.find((e) => e.uid === uid);
 		if (same !== undefined && same.path === root) return { kind: "keep", entry: same };

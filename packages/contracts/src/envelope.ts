@@ -30,7 +30,11 @@ export interface SuccessEnvelope<T> {
 	readonly ok: true;
 	readonly command: CommandName;
 	readonly data: T;
-	readonly meta: { readonly warnings: readonly Diagnostic[] };
+	readonly meta: {
+		readonly warnings: readonly Diagnostic[];
+		/** The Git worktree the command ran in, when it reached the project's registered checkout from another one. */
+		readonly worktree?: string;
+	};
 }
 
 export interface FailureEnvelope {

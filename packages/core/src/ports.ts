@@ -167,11 +167,21 @@ export interface WriteJournal {
 
 export type ContentStore = ContentReader & ContentWriter;
 
+/** What the registry records about a registered checkout in Git (ADR 0008). */
+export interface RegistryGit {
+	/** The real absolute path of the repository's common Git directory. */
+	readonly common_dir: string;
+	/** The full ref of the home branch, such as `refs/heads/main`. */
+	readonly branch: string;
+}
+
 /** One registered project: only facts local to this machine. Key and name live in the descriptor. */
 export interface RegistryEntry {
 	readonly uid: string;
 	readonly path: string;
 	readonly added_at: string;
+	/** None: the registry records no repository for the checkout (outside Git, or registered before ADR 0008). */
+	readonly git?: RegistryGit;
 }
 
 export interface RegistrySnapshot {
@@ -195,7 +205,10 @@ export interface RegistryReader {
 export type RegistryDecision =
 	| { readonly kind: "add"; readonly entry: RegistryEntry }
 	| { readonly kind: "keep"; readonly entry: RegistryEntry }
-	/** Point the entry with this UID at `entry.path`; its other facts stay as they are in the file. */
+	/**
+	 * Point the entry with this UID at `entry.path` and set its `git` to `entry.git` (removed when that is absent);
+	 * its other facts stay as they are in the file. Also used with the same path, to record or change `git` only.
+	 */
 	| { readonly kind: "move"; readonly entry: RegistryEntry }
 	| { readonly kind: "refuse"; readonly error: ShipfrError };
 
@@ -208,6 +221,30 @@ export interface RegistryWriter {
 }
 
 export type Registry = RegistryReader & RegistryWriter;
+
+/**
+ * What Git says about a folder (ADR 0008):
+ * - `none`: the folder is not in a Git work tree (or Git says it is a bare repository);
+ * - `unavailable`: Git couldn't be asked: no `git` binary, a timeout, or another failure (the message says);
+ * - `worktree`: the folder is in a work tree: its repository's common Git directory and the work tree's root, both
+ *   real paths, and its HEAD: the full ref of the branch it is on (null when detached), and the detached commit
+ *   (null when on a branch).
+ */
+export type GitRead =
+	| { readonly kind: "none" }
+	| { readonly kind: "unavailable"; readonly message: string }
+	| {
+			readonly kind: "worktree";
+			readonly commonDir: string;
+			readonly root: string;
+			readonly branch: string | null;
+			readonly head: string | null;
+	  };
+
+/** Asking Git about a folder. Read-only: it never changes the repository. */
+export interface GitReader {
+	inspect(folder: string): Promise<GitRead>;
+}
 
 /** One lock per project, held while a write reads, decides and writes, so ShipFR writers never interleave. */
 export interface ProjectLocks {
@@ -400,6 +437,8 @@ export interface EventSink {
 export interface Ports {
 	readonly content: ContentStore;
 	readonly registry: Registry;
+	/** Which worktree and branch a folder is in, so every worktree reaches the registered checkout (ADR 0008). */
+	readonly git: GitReader;
 	readonly locks: ProjectLocks;
 	readonly clock: Clock;
 	readonly ids: IdGenerator;

@@ -55,7 +55,10 @@ export type DiagnosticCode =
 	| "service.version_mismatch"
 	| "browser.open_failed"
 	| "idempotency.replayed"
-	| "claims.unavailable";
+	| "claims.unavailable"
+	| "project.branch_switched"
+	| "project.git_unavailable"
+	| "project.home_branch_recorded";
 
 /** Errors make a file invalid; warnings and notes are shown and block nothing (ADR 0001). */
 export type Severity = "error" | "warning" | "note";

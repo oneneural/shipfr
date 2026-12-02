@@ -16,7 +16,7 @@ export type OldPath =
 /** Checks the old path of `entry` against `root`, the folder where its project's descriptor was found. Reads only. */
 export async function checkOldPath(
 	content: ContentReader,
-	entry: RegistryEntry,
+	entry: Pick<RegistryEntry, "uid" | "path">,
 	root: string,
 ): Promise<OldPath> {
 	// The old path may now lead to the new folder: a symbolic link, or a case-only rename on a case-insensitive disk.
@@ -59,7 +59,7 @@ export async function folderProject(
  */
 export function movedError(
 	project: FolderProject,
-	entry: RegistryEntry,
+	entry: Pick<RegistryEntry, "path">,
 	root: string,
 	old: OldPath,
 ): ShipfrError {
@@ -77,7 +77,7 @@ export function movedError(
 			return {
 				code: "conflict.project_moved",
 				message: `${who} is registered at ${entry.path}, which still holds it, so ${root} is a copy.`,
-				hint: `ShipFR works with one checkout per project for now: use ${entry.path}, or remove this copy.`,
+				hint: `ShipFR works with one checkout per project, and with Git worktrees of its repository: use ${entry.path}, or remove this copy.`,
 				details,
 			};
 		case "unclear":

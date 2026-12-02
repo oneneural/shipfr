@@ -28,6 +28,7 @@ const detail: ProjectDetail = {
 	name: "Atlas",
 	path: "/home/dana/dev/atlas",
 	added_at: "2026-11-29T10:00:00Z",
+	git: null,
 	state: "ok",
 	diagnostics: [],
 	description: null,
@@ -778,6 +779,7 @@ describe("project relocate", () => {
 		outcome: "relocated",
 		previous_path: "/home/dana/dev/atlas",
 		previous_state: "missing",
+		previous_home_branch: null,
 		project: moved,
 	} as const;
 

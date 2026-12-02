@@ -64,6 +64,19 @@ cd ~/work/my-project
 shipfr project relocate               # point the registration here; the project's files are not touched
 ```
 
+## Work from Git worktrees
+
+```bash
+cd ~/dev/my-project && git switch main       # register the checkout that stays on the main branch
+shipfr project add
+git worktree add ../my-project-feat -b feat  # agents work in worktrees of their own
+cd ../my-project-feat
+shipfr issue list                            # the same queue: "MYP  My project  ~/dev/my-project  (from worktree ~/dev/my-project-feat)"
+shipfr issue edit MYP-1 --status in_progress # written in ~/dev/my-project/.shipfr/issues/, ready to commit there
+```
+
+Every Git worktree of a registered project's repository works on the registered checkout's `.shipfr/`, never its own copy, so agents in separate worktrees share one queue, one set of claims and one event stream; `--json` names the worktree as `meta.worktree`. **Keep the registered checkout on its home branch** (the branch it was on at `project add`) and do feature work in other worktrees: while the registered checkout is on another branch or a detached HEAD, reads still work with a warning, but writes and claims fail with `conflict.branch_switched` (exit 4), whose hint gives the command to switch back. Switching back resumes at once; `shipfr project relocate` in the registered checkout makes its current branch the home branch instead, and run in another worktree moves the queue there. A project outside Git works as before. Each command in a repository runs `git` once or twice (about 10 ms each). Why: [ADR 0008](docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md).
+
 ## Run the service
 
 ```bash
@@ -86,7 +99,7 @@ The web app lists every registered project and its issues, grouped by status, an
 
 ## Use ShipFR from a coding agent
 
-`shipfr mcp start` is an MCP server on stdio. Add it to your agent's MCP configuration; the agent starts it in its own folder, so calls use the project that folder is in unless they name another.
+`shipfr mcp start` is an MCP server on stdio. Add it to your agent's MCP configuration; the agent starts it in its own folder, so calls use the project that folder is in unless they name another, also from another Git worktree of it ([above](#work-from-git-worktrees)).
 
 ```bash
 claude mcp add shipfr -- shipfr mcp start   # Claude Code

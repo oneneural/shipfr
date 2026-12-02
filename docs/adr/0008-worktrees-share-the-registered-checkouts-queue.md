@@ -35,12 +35,12 @@ A folder is a registered project's when either holds:
 
 The first rule works when the other worktree has no `.shipfr/` at all (a branch older than the project, a sparse checkout, a deleted folder); the second when the project folder moved inside the repository on that branch. Either way the scope is the registered entry and its path. A folder in another repository, or outside Git, with the registered UID stays `conflict.project_moved`, as today. `--project` resolves as today.
 
-**The output names the store it used.** The human project line already prints the registered path; from another worktree it adds "(from worktree `<root>`)". In `--json`, `data`'s project path is the registered checkout, and the envelope's `meta` names the worktree the command ran from. SHIP-12.4 fixes the exact field.
+**The output names the store it used.** The human project line already prints the registered path; from another worktree it adds "(from worktree `<root>`)". In `--json`, `data`'s project path is the registered checkout, and the envelope's `meta.worktree` is the root of the worktree the command ran from, present only then (SHIP-12.4).
 
 ### A branch switch
 
 - **The registry records the home branch**: the full ref the registered checkout was on (`refs/heads/main`, or `refs/heads/trunk` in a repository without `main`).
-- **Paused** means the registered checkout's HEAD is not the home branch: another branch, a detached HEAD, or a rebase or bisect that detached it. The check runs on every command, with the HEAD read in the same Git call; for a write it runs again under the project lock, so a switch can't slip between the check and the write.
+- **Paused** means the registered checkout's HEAD is not the home branch: another branch, a detached HEAD, or a rebase or bisect that detached it. A read checks it once, after finding the project; a write checks it under the project lock, so a switch can't slip between the check and the write; a claim or renewal checks it just before its transaction.
 - **While paused:**
   - `issue create`, `issue edit` and settling the write journal ([SHIP-12.3](../../packages/store/docs/data-folder.md#the-write-journal)) fail with `conflict.branch_switched`, and nothing is written. A journal entry planned on the home branch is never settled against another branch's files.
   - `issue claim` and `issue renew` fail with `conflict.branch_switched`. `issue release` and `issue revoke` still work: they only end ownership, and refusing them would keep a stale owner in place.
@@ -110,6 +110,17 @@ A removed registered checkout needs no new code: `conflict.project_moved` (or `n
 ### Cost
 
 One `git rev-parse` per command measured 9.2 ms on average over 50 runs (macOS on an Apple M4 Max, Git 2.54.0), so a command that resolves a project in a repository takes about 10 ms longer. Outside a repository the same Git call answers that there is none (not measured separately); without a `git` binary there is no call.
+
+SHIP-12.4 measured the built `shipfr`, run in-process 80 times per case, interleaved (2026-12-02, the same machine, Git 2.54.0, under a load average of 12 to 19; medians):
+
+| Case | Git calls | `issue show ATL-42` | `issue edit` (no change) |
+| --- | --- | --- | --- |
+| A project outside Git | 0 | 116.9 ms | 130.5 ms |
+| In the registered checkout | 1 (the pause check) | 129.9 ms | 131.5 ms |
+| From another worktree | 2 (the folder, the registered checkout), plus 1 under the lock for a write | 142.1 ms | 155.7 ms |
+| `git rev-parse` alone | 1 | 11.2 ms | |
+
+A read from another worktree pays about 25 ms, one in the registered checkout about 13 ms. Within one command each folder is asked once; a write asks again under its lock.
 
 ### Out of scope
 
@@ -182,10 +193,12 @@ Run on 2026-12-02 in new `mktemp -d` folders with a temporary `HOME` and `SHIPFR
 
 ## Consequences
 
-- SHIP-12.4 builds this: a Git port in the store, the resolution in core's scope, the pause in the write path and claim calls, `project add` and `relocate` recording `git`, the codes above in `contracts`, and tests on temporary repositories only. The data-folder doc, the READMEs and the MCP tools doc change with it.
+- SHIP-12.4 built this: core's `GitReader` port with the store's `createGitReader`, the resolution in core's scope (`worktree.ts`), the pause in the write path and claim calls, `project add` and `relocate` recording `git` (relocate answers `branch_accepted`, with `previous_home_branch`, and `other_worktree` when it moves the queue), the codes above in `contracts`, `meta.worktree` in every envelope, `git` on project records, and tests on temporary repositories only. The data-folder doc, the READMEs, the CLI output doc and the MCP tools doc changed with it.
+- An entry whose checkout left the recorded repository (`.git` removed, or another repository there now) is treated as Git being missing: reads warn, writes and claims refuse with `store.git_unavailable`, and `project relocate` there records the new state (SHIP-12.4 review, 3-A).
+- The web app shows no paused state yet: it only reads, and reads work while paused. A notice is a follow-up.
 - Agents can work from their own worktrees with no `--project`, and every one of them sees the same queue, the same claims and the same events.
 - Issue changes made by agents accumulate, uncommitted, in the registered checkout. Someone commits them there; ShipFR doesn't.
 - Readable IDs are allocated only in the registered checkout, so worktrees no longer create clashing numbers. Branches that carry their own `.shipfr/` edits can still bring duplicates when merged, reported as ADR 0001 says.
 - A person who uses the registered checkout for feature work pauses ShipFR until they switch back; the hint says how, and the README's setup advice says to keep it on the main branch.
-- Every command in a repository costs about 10 ms more, for one Git process.
+- Every command in a repository costs about 10 to 25 ms more, for one or two Git processes ([cost](#cost)).
 - An older ShipFR on the same data folder keeps the `git` field but doesn't pause.
