@@ -118,6 +118,9 @@ export const API_ROUTES: Readonly<Record<keyof ShipfrApi, string>> = {
 	showDoc: "/v1/showDoc",
 	mountDocs: "/v1/mountDocs",
 	unmountDocs: "/v1/unmountDocs",
+	search: "/v1/search",
+	indexStatus: "/v1/indexStatus",
+	rebuildIndex: "/v1/rebuildIndex",
 };
 
 /** `GET`: the service's `Outcome<ServiceStatus>`. */

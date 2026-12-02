@@ -61,6 +61,9 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 		showDoc: answer,
 		mountDocs: answer,
 		unmountDocs: answer,
+		search: answer,
+		indexStatus: answer,
+		rebuildIndex: answer,
 	};
 }
 

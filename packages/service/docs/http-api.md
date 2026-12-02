@@ -6,7 +6,7 @@ Version 1, on `http://127.0.0.1:<port>` only. The route table and the statuses a
 
 | Route | Body | Answer |
 | --- | --- | --- |
-| `POST /v1/addProject`, `relocateProject`, `showProject`, `listIssues`, `showIssue`, `editIssue`, `createIssue`, `claimIssue`, `renewClaim`, `releaseClaim`, `revokeClaim`, `resetClaims`, `listDocs`, `showDoc`, `mountDocs`, `unmountDocs` | The method's input as JSON (`AddProjectInput`, `ScopeInput`, `EditIssueInput`, `ClaimIssueInput`, `ShowDocInput` and the rest) | The method's `Outcome` |
+| `POST /v1/addProject`, `relocateProject`, `showProject`, `listIssues`, `showIssue`, `editIssue`, `createIssue`, `claimIssue`, `renewClaim`, `releaseClaim`, `revokeClaim`, `resetClaims`, `listDocs`, `showDoc`, `mountDocs`, `unmountDocs`, `search`, `indexStatus`, `rebuildIndex` | The method's input as JSON (`AddProjectInput`, `ScopeInput`, `EditIssueInput`, `ClaimIssueInput`, `ShowDocInput` and the rest) | The method's `Outcome` |
 | `POST /v1/listProjects`, `POST /v1/workspace` | `{}` | The method's `Outcome` |
 | `GET /v1/service` | none | `Outcome<ServiceStatus>`; `requests` counts the requests answered before this one |
 | `GET /v1/events` | none; optionally `Last-Event-ID: <cursor>` | `text/event-stream` of `ServiceEvent`s ([events](#events)) |
@@ -39,7 +39,7 @@ The body of every answer is an `Outcome`; clients read it and not the status.
 - **Token:** 32 random bytes, base64url, new at each start, in the record (`service/service.json`, mode 0600 in a 0700 folder). Compared through SHA-256 in constant time.
 - **Host and Origin:** the Host check stops DNS rebinding (a page that points its own name at 127.0.0.1). A browser Origin that is not the service's own is refused even with the token. No CORS headers are sent.
 - **Loopback only:** the server listens on 127.0.0.1, never 0.0.0.0 or `::`.
-- **Browser session:** a request with no `Authorization` header may carry the session cookie instead ([sign-in](#sign-in)). It passes only for the `ShipfrApi` routes, `GET /v1/events` and `GET /v1/service`, with `Sec-Fetch-Site`, if sent, `same-origin`, and with `Origin` (the service's own) on every POST. A request with a bearer header is judged on the token alone.
+- **Browser session:** a request with no `Authorization` header may carry the session cookie instead ([sign-in](#sign-in)). It passes only for the `ShipfrApi` routes except `rebuildIndex` (a maintenance step, from the CLI), `GET /v1/events` and `GET /v1/service`, with `Sec-Fetch-Site`, if sent, `same-origin`, and with `Origin` (the service's own) on every POST. A request with a bearer header is judged on the token alone.
 
 ## Sign-in
 

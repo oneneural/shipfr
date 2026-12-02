@@ -181,8 +181,14 @@ export async function mountDocs(
 					? "a file mount has no landing page"
 					: exclusionsOf(exclude).excludes(landing)
 						? "the mount's exclusions leave it out"
-						: (await ports.content.locateDocument(current.path, path, joinPath(path, landing)))
-									.kind !== "found"
+						: (
+									await ports.content.locateDocument(
+										current.path,
+										path,
+										joinPath(path, landing),
+										(rel) => exclusionsOf(exclude).excludes(rel),
+									)
+								).kind !== "found"
 							? "there is no such file in the mount"
 							: null;
 			if (problem !== null) {

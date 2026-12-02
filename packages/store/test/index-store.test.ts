@@ -1,0 +1,442 @@
+import {
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import type { IndexEntry, IndexQuery, IndexSession } from "@shipfr/core";
+import { PortFailure } from "@shipfr/core";
+import { describe, expect, it } from "vitest";
+import { createFileSearchIndex, INDEX_FILE, INDEX_SCHEMA_VERSION } from "../src/index.ts";
+import { marked } from "../src/index-store.ts";
+import { snapshot, tempFolder } from "./temp.ts";
+
+// SHIP-13.3, ADR 0011: index.sqlite is a projection of the files. The store owns its states (missing, older, newer,
+// damaged, foreign, not a file), its schema and its SQL; core decides what goes in it.
+
+const P = "019b3fa1-2ce8-7000-8000-000000000001";
+const Q = "019b3fa1-2ce8-7000-8000-000000000002";
+
+function entry(path: string, body: string, extra: Partial<IndexEntry> = {}): IndexEntry {
+	const issue = path.endsWith(".md") && !path.includes("/");
+	return {
+		kind: issue ? "issue" : "document",
+		path,
+		stamp: `s-${body.length}`,
+		id: issue ? path.replace(/-.*$/, "").replace(/^(\w+)(\d)/, "$1-$2") : null,
+		idKey: null,
+		uid: null,
+		status: issue ? "todo" : null,
+		mount: issue ? null : "docs",
+		title: extra.title ?? path,
+		searchable: true,
+		text: { ref: path, title: extra.title ?? path, labels: "", body },
+		...extra,
+	};
+}
+
+const query = (text: string, extra: Partial<IndexQuery> = {}): IndexQuery => ({
+	projectUids: [P],
+	terms: text.split(" ").map((word, i, all) => ({ text: word, prefix: i === all.length - 1 })),
+	exact: { idKey: null, uid: null, pathFold: text.toLowerCase() },
+	limit: 20,
+	offset: 0,
+	...extra,
+});
+
+async function put(session: IndexSession, ...entries: IndexEntry[]): Promise<void> {
+	await session.commit({
+		updates: [
+			{
+				projectUid: P,
+				indexedAt: "2026-12-03T00:00:00.000Z",
+				put: entries.map((e) => ({ entry: e, expected: null })),
+				drop: [],
+			},
+		],
+	});
+}
+
+function header(path: string): { id: number; version: number } {
+	const db = new DatabaseSync(path, { readOnly: true });
+	try {
+		const id = Number(
+			(db.prepare("PRAGMA application_id").get() as { application_id: number }).application_id,
+		);
+		const version = Number(
+			(db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version,
+		);
+		return { id, version };
+	} finally {
+		db.close();
+	}
+}
+
+describe("the index file", () => {
+	it("is made 0600 with the FTS5 schema, ShipFR's application id and the schema version", async () => {
+		const folder = tempFolder();
+		const index = createFileSearchIndex(folder);
+		const session = await index.open();
+		expect(session).toMatchObject({ mode: "file", notes: [] });
+		index.close();
+		const path = join(folder, INDEX_FILE);
+		expect(statSync(path).mode & 0o777).toBe(0o600);
+		expect(header(path)).toStrictEqual({ id: 0x53485049, version: INDEX_SCHEMA_VERSION });
+		// A rollback journal: no -wal or -shm files beside it.
+		expect(readdirSync(folder).sort()).toStrictEqual([INDEX_FILE]);
+		expect((await index.inspect()).fts5).toBe(true);
+	});
+
+	it("has FTS5 in this Node's SQLite", () => {
+		const db = new DatabaseSync(":memory:");
+		expect(() =>
+			db.exec("CREATE VIRTUAL TABLE t USING fts5(x, tokenize = 'unicode61 remove_diacritics 2')"),
+		).not.toThrow();
+		db.close();
+	});
+
+	it("removes a stale journal before making a new file", async () => {
+		const folder = tempFolder();
+		writeFileSync(join(folder, `${INDEX_FILE}-journal`), "stale");
+		writeFileSync(join(folder, `${INDEX_FILE}-wal`), "stale");
+		const index = createFileSearchIndex(folder);
+		await index.open();
+		index.close();
+		expect(readdirSync(folder).sort()).toStrictEqual([INDEX_FILE]);
+	});
+
+	it("replaces a damaged file and says so", async () => {
+		const folder = tempFolder();
+		writeFileSync(
+			join(folder, INDEX_FILE),
+			"this is not a database, just text that is long enough".repeat(20),
+		);
+		const index = createFileSearchIndex(folder);
+		const session = await index.open();
+		expect(session.mode).toBe("file");
+		expect(session.notes).toMatchObject([{ kind: "rebuilt", reason: "damaged" }]);
+		index.close();
+		expect(header(join(folder, INDEX_FILE)).version).toBe(INDEX_SCHEMA_VERSION);
+	});
+
+	it("empties an older version's file in place and builds it again", async () => {
+		const folder = tempFolder();
+		const path = join(folder, INDEX_FILE);
+		const old = new DatabaseSync(path);
+		old.exec(
+			"CREATE TABLE stuff (x); CREATE VIRTUAL TABLE t USING fts5(y); PRAGMA application_id = 1397248073; PRAGMA user_version = 0;",
+		);
+		old.close();
+		const index = createFileSearchIndex(folder);
+		const session = await index.open();
+		expect(session.notes).toMatchObject([{ kind: "rebuilt", reason: "older" }]);
+		await put(session, entry("docs/a.md", "an import"));
+		index.close();
+		const db = new DatabaseSync(path, { readOnly: true });
+		const tables = (
+			db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all() as { name: string }[]
+		).map((t) => t.name);
+		db.close();
+		expect(tables).not.toContain("stuff");
+		expect(tables).toContain("entries");
+	});
+
+	it("sets up a file another process has only just made, without calling it an earlier version", async () => {
+		const folder = tempFolder();
+		// What a racing process leaves for a moment: the empty file it made, before its schema is in.
+		writeFileSync(join(folder, INDEX_FILE), "", { mode: 0o600 });
+		const index = createFileSearchIndex(folder);
+		const session = await index.open();
+		expect(session).toMatchObject({ mode: "file", notes: [] });
+		index.close();
+		expect(header(join(folder, INDEX_FILE)).version).toBe(INDEX_SCHEMA_VERSION);
+	});
+
+	it("opens many at once on a new file, each answering, none calling it older", async () => {
+		const folder = tempFolder();
+		const indexes = Array.from({ length: 6 }, () => createFileSearchIndex(folder));
+		const sessions = await Promise.all(indexes.map((index) => index.open()));
+		for (const session of sessions) {
+			expect(session.notes.filter((n) => n.reason === "older")).toStrictEqual([]);
+		}
+		for (const index of indexes) index.close();
+	});
+
+	it("leaves a newer version's file alone, searches in memory, and lets rebuild replace it", async () => {
+		const folder = tempFolder();
+		const path = join(folder, INDEX_FILE);
+		const newer = new DatabaseSync(path);
+		newer.exec(
+			`PRAGMA application_id = 1397248073; PRAGMA user_version = ${INDEX_SCHEMA_VERSION + 1}; CREATE TABLE future (x);`,
+		);
+		newer.close();
+		const before = readFileSync(path);
+		const index = createFileSearchIndex(folder);
+		const session = await index.open();
+		expect(session.mode).toBe("memory");
+		expect(session.notes).toMatchObject([{ kind: "bypassed", reason: "newer" }]);
+		await put(session, entry("docs/a.md", "an import"));
+		expect(readFileSync(path)).toStrictEqual(before);
+		expect((await index.inspect()).file).toMatchObject({
+			state: "newer",
+			schema_version: INDEX_SCHEMA_VERSION + 1,
+		});
+
+		const rebuilt = await index.open({ rebuild: true });
+		expect(rebuilt.mode).toBe("file");
+		expect(rebuilt.notes).toMatchObject([{ kind: "rebuilt", reason: "newer" }]);
+		index.close();
+		expect(header(path).version).toBe(INDEX_SCHEMA_VERSION);
+	});
+
+	it("never deletes another program's database: memory with a warning naming it, and rebuild refuses", async () => {
+		const folder = tempFolder();
+		const path = join(folder, INDEX_FILE);
+		const foreign = new DatabaseSync(path);
+		foreign.exec("CREATE TABLE notes (x); INSERT INTO notes VALUES ('mine');");
+		foreign.close();
+		const before = readFileSync(path);
+		const index = createFileSearchIndex(folder);
+		const session = await index.open();
+		expect(session.mode).toBe("memory");
+		expect(session.notes).toMatchObject([
+			{ kind: "bypassed", reason: "foreign", message: expect.stringContaining(path) },
+		]);
+		await expect(index.open({ rebuild: true })).rejects.toMatchObject({
+			error: {
+				code: "store.index_unavailable",
+				details: { reason: "foreign" },
+				hint: expect.stringContaining("Move it"),
+			},
+		});
+		expect((await index.inspect()).file.state).toBe("foreign");
+		index.close();
+		expect(readFileSync(path)).toStrictEqual(before);
+	});
+
+	it.each([
+		[
+			"a symbolic link",
+			(path: string, folder: string) => {
+				writeFileSync(join(folder, "target"), "x");
+				symlinkSync(join(folder, "target"), path);
+			},
+		],
+		["a folder", (path: string) => mkdirSync(path)],
+	])("leaves %s at its path alone and searches in memory", async (_name, make) => {
+		const folder = tempFolder();
+		const path = join(folder, INDEX_FILE);
+		make(path, folder);
+		const before = snapshot(folder);
+		const index = createFileSearchIndex(folder);
+		const session = await index.open();
+		expect(session).toMatchObject({
+			mode: "memory",
+			notes: [{ kind: "bypassed", reason: "not_a_file" }],
+		});
+		await expect(index.open({ rebuild: true })).rejects.toBeInstanceOf(PortFailure);
+		expect((await index.inspect()).file.state).toBe("not_a_file");
+		index.close();
+		expect(snapshot(folder)).toStrictEqual(before);
+	});
+
+	it("opens again when the file is deleted while open", async () => {
+		const folder = tempFolder();
+		const index = createFileSearchIndex(folder);
+		await put(await index.open(), entry("docs/a.md", "an import"));
+		rmSync(join(folder, INDEX_FILE));
+		const session = await index.open();
+		expect(session.mode).toBe("file");
+		expect(await session.stamps(P)).toStrictEqual(new Map());
+		index.close();
+		expect(existsSync(join(folder, INDEX_FILE))).toBe(true);
+	});
+
+	it("inspects without creating, changing or repairing anything", async () => {
+		const folder = tempFolder();
+		const index = createFileSearchIndex(folder);
+		expect((await index.inspect()).file).toMatchObject({ state: "missing", size: null });
+		expect(readdirSync(folder)).toStrictEqual([]);
+
+		await put(await index.open(), entry("docs/a.md", "an import"));
+		index.close();
+		const before = snapshot(folder);
+		const seen = await createFileSearchIndex(folder).inspect();
+		expect(seen.file).toMatchObject({ state: "ok", schema_version: INDEX_SCHEMA_VERSION });
+		expect(seen.projects.get(P)?.stamps).toStrictEqual(new Map([["document:docs/a.md", "s-9"]]));
+		expect(snapshot(folder)).toStrictEqual(before);
+
+		writeFileSync(join(folder, INDEX_FILE), "garbage".repeat(200));
+		const damaged = snapshot(folder);
+		expect((await createFileSearchIndex(folder).inspect()).file.state).toBe("damaged");
+		expect(snapshot(folder)).toStrictEqual(damaged);
+	});
+
+	it("says busy when another process holds the file past the timeout", async () => {
+		const folder = tempFolder();
+		const first = createFileSearchIndex(folder);
+		await first.open();
+		first.close();
+		const holder = new DatabaseSync(join(folder, INDEX_FILE));
+		holder.exec("BEGIN EXCLUSIVE");
+		try {
+			const index = createFileSearchIndex(folder, { busyTimeoutMs: 50 });
+			const session = await index.open();
+			// The open itself may find it busy (memory) or a write may (store.locked); either way nothing waits long.
+			if (session.mode === "file") {
+				await expect(put(session, entry("docs/a.md", "x"))).rejects.toMatchObject({
+					error: { code: "store.locked" },
+				});
+			} else {
+				expect(session.notes).toMatchObject([{ kind: "bypassed", reason: "busy" }]);
+			}
+			index.close();
+		} finally {
+			holder.exec("ROLLBACK");
+			holder.close();
+		}
+	});
+});
+
+describe("writes and queries", () => {
+	it("applies a change only where the index still has what the search saw", async () => {
+		const folder = tempFolder();
+		const index = createFileSearchIndex(folder);
+		const session = await index.open();
+		await put(session, entry("docs/a.md", "first"));
+		const update = (body: string, expected: string | null) =>
+			session.commit({
+				updates: [
+					{
+						projectUid: P,
+						indexedAt: "2026-12-03T00:00:01.000Z",
+						put: [{ entry: entry("docs/a.md", body, { stamp: body }), expected }],
+						drop: [],
+					},
+				],
+			});
+		await update("stale", null); // expected none, but one is there: skipped
+		expect(await session.stamps(P)).toStrictEqual(new Map([["document:docs/a.md", "s-5"]]));
+		await update("newer", "s-5");
+		expect(await session.stamps(P)).toStrictEqual(new Map([["document:docs/a.md", "newer"]]));
+		await session.commit({
+			updates: [
+				{
+					projectUid: P,
+					indexedAt: "x",
+					put: [],
+					drop: [{ key: "document:docs/a.md", expected: "old" }],
+				},
+			],
+		});
+		expect((await session.stamps(P)).size).toBe(1);
+		await session.commit({
+			updates: [
+				{
+					projectUid: P,
+					indexedAt: "x",
+					put: [],
+					drop: [{ key: "document:docs/a.md", expected: "newer" }],
+				},
+			],
+		});
+		expect((await session.stamps(P)).size).toBe(0);
+		index.close();
+	});
+
+	it("answers exact paths first, then text best first, with highlighted snippets, within the projects asked", async () => {
+		const folder = tempFolder();
+		const index = createFileSearchIndex(folder);
+		const session = await index.open();
+		await put(
+			session,
+			entry("docs/import.md", "Nothing here mentions it twice.", { title: "Importing data" }),
+			entry(
+				"docs/other.md",
+				"A long body that, somewhere in   the\nmiddle, talks about an interrupted café import.",
+			),
+			entry("docs/unsearchable.md", "import", { searchable: false }),
+		);
+		await session.commit({
+			updates: [
+				{
+					projectUid: Q,
+					indexedAt: "x",
+					put: [{ entry: entry("docs/q.md", "import in another project"), expected: null }],
+					drop: [],
+				},
+			],
+		});
+		const answer = await session.commit({ updates: [], query: query("import") });
+		expect(answer?.rows.map((r) => r.path)).toStrictEqual(["docs/import.md", "docs/other.md"]);
+		expect(answer?.total).toBe(2);
+		const other = answer?.rows[1];
+		expect(other?.snippets?.body.text).toContain("middle, talks about an interrupted café import.");
+		const [start, end] = other?.snippets?.body.highlights[0] ?? [0, 0];
+		expect(other?.snippets?.body.text.slice(start, end)).toBe("import");
+		expect(answer?.rows[0]?.snippets?.title.highlights).toStrictEqual([[0, 9]]);
+
+		const cafe = await session.commit({ updates: [], query: query("cafe") });
+		expect(cafe?.rows.map((r) => r.path)).toStrictEqual(["docs/other.md"]);
+
+		const exact = await session.commit({ updates: [], query: query("DOCS/OTHER.md") });
+		expect(exact?.exact.map((r) => r.path)).toStrictEqual(["docs/other.md"]);
+		expect(exact?.exact[0]?.snippets).toBeNull();
+
+		const both = await session.commit({
+			updates: [],
+			query: query("import", { projectUids: [P, Q] }),
+		});
+		expect(both?.total).toBe(3);
+		index.close();
+	});
+
+	it("treats every query term as text, whatever it holds", async () => {
+		const folder = tempFolder();
+		const index = createFileSearchIndex(folder);
+		const session = await index.open();
+		await put(session, entry("docs/a.md", 'say "NEAR" AND OR NOT * a:b'));
+		for (const text of ['"', "NEAR(", "AND", "*", "a:b", "'; DROP TABLE entries; --", "x"]) {
+			const answer = await session.commit({
+				updates: [],
+				query: { ...query("x"), terms: [{ text, prefix: true }] },
+			});
+			expect(answer).not.toBeNull();
+		}
+		expect((await session.stamps(P)).size).toBe(1);
+		index.close();
+	});
+
+	it("counts and forgets projects", async () => {
+		const folder = tempFolder();
+		const index = createFileSearchIndex(folder);
+		const session = await index.open();
+		await put(session, entry("ATL1-one.md", "x"), entry("docs/a.md", "y"));
+		expect(await session.count(P)).toStrictEqual({ issues: 1, documents: 1 });
+		await session.commit({ keepOnly: [Q], updates: [] });
+		expect(await session.count(P)).toStrictEqual({ issues: 0, documents: 0 });
+		await put(session, entry("docs/a.md", "y"));
+		await session.commit({ clear: "all", updates: [] });
+		expect((await index.inspect()).projects.size).toBe(0);
+		index.close();
+	});
+});
+
+describe("marked", () => {
+	it("turns the markers into ranges on one line", () => {
+		expect(marked("a  big\n\tdeal x")).toStrictEqual({
+			text: "a big deal x",
+			highlights: [
+				[2, 5],
+				[11, 12],
+			],
+		});
+		expect(marked("")).toStrictEqual({ text: "", highlights: [] });
+	});
+});

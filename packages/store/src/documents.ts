@@ -1,6 +1,6 @@
 import { constants, type Stats } from "node:fs";
 import { type FileHandle, lstat, open, readdir, realpath, stat } from "node:fs/promises";
-import { basename, join, sep } from "node:path";
+import { basename, join, relative, sep } from "node:path";
 import type {
 	DocumentFile,
 	DocumentLocation,
@@ -44,7 +44,12 @@ const NON_BLOCK = constants.O_NONBLOCK ?? 0;
 export function createDocumentReader(openForRead: OpenForRead = open): {
 	inspectMount(root: string, path: string): Promise<MountRead>;
 	listMount(root: string, mount: string, filter: MountFilter): Promise<MountListing>;
-	locateDocument(root: string, mount: string, path: string): Promise<DocumentLocation>;
+	locateDocument(
+		root: string,
+		mount: string,
+		path: string,
+		excluded: (path: string) => boolean,
+	): Promise<DocumentLocation>;
 	readDocument(
 		root: string,
 		mount: string,
@@ -114,6 +119,10 @@ export function createDocumentReader(openForRead: OpenForRead = open): {
 						if (real === null) continue;
 						const info = await statOrNull(real);
 						if (info === null) continue;
+						// A link into an excluded folder (or to an excluded file) is not followed: its text stays out.
+						if (inside(resolved.real, real) && filter.excluded(relativeIn(resolved.real, real))) {
+							continue;
+						}
 						if (!inside(resolved.real, real)) {
 							if (info.isFile() && filter.wanted(listed)) {
 								entries.push({ kind: "outside_mount", path: joinRel(mount, path) });
@@ -134,7 +143,7 @@ export function createDocumentReader(openForRead: OpenForRead = open): {
 			return { kind: "listed", entries };
 		},
 
-		async locateDocument(root, mount, path) {
+		async locateDocument(root, mount, path, excluded) {
 			const resolved = await resolveMount(root, mount);
 			if (resolved.kind === "outside_root") return { kind: "refused", reason: "outside_root" };
 			if (resolved.kind === "missing") return { kind: "refused", reason: "missing" };
@@ -164,6 +173,9 @@ export function createDocumentReader(openForRead: OpenForRead = open): {
 			const real = await realOrNull(location);
 			if (real === null) return { kind: "refused", reason: "missing" };
 			if (!inside(resolved.real, real)) return { kind: "refused", reason: "outside_mount" };
+			if (real !== resolved.real && excluded(relativeIn(resolved.real, real))) {
+				return { kind: "refused", reason: "excluded" };
+			}
 			const info = await statOrNull(real);
 			if (!info?.isFile()) return { kind: "refused", reason: "missing" };
 			return { kind: "found", file: fileOf(joinRel(mount, listed.join("/")), location, info) };
@@ -237,7 +249,26 @@ async function findEntry(
 }
 
 function fileOf(path: string, location: string, info: Stats): DocumentFile {
-	return { path, location, size: info.size, modifiedAt: info.mtime.toISOString() };
+	return {
+		path,
+		location,
+		size: info.size,
+		modifiedAt: info.mtime.toISOString(),
+		stamp: stampOf(info),
+	};
+}
+
+/**
+ * A file's version as its stats tell it, without opening it: inode, size, modification and change time. The change
+ * time is in it because no tool can set it, so an edit that keeps the size and the modification time still differs.
+ */
+export function stampOf(info: Stats): string {
+	return `${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
+}
+
+/** A real path inside `folder`, relative to it with `/` separators, in NFC: as exclusions are matched. */
+function relativeIn(folder: string, path: string): string {
+	return relative(folder, path).split(sep).join("/").normalize("NFC");
 }
 
 /** Where a path relative to the project root is on disk. */

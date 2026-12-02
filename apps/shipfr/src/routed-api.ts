@@ -64,6 +64,9 @@ export function routedApi(
 		showDoc: through("showDoc"),
 		mountDocs: through("mountDocs"),
 		unmountDocs: through("unmountDocs"),
+		search: through("search"),
+		indexStatus: through("indexStatus"),
+		rebuildIndex: through("rebuildIndex"),
 	};
 }
 

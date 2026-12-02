@@ -69,6 +69,19 @@ One row per key: the key, the operation (`issue.create`, `issue.edit`, `doc.moun
 
 **A keyed write that stopped mid-way** (its process was killed) leaves its key `pending` and its journal entry. The next write to the project settles the entry, and with it the key: a write that landed completes the key with the result it would have returned, one that didn't frees it, so the same call runs again. Only a key whose issue changed meanwhile stays `pending` (below). A key left pending by v0.3, before the journal, has no entry: it answers `conflict.idempotency_pending` until it expires; check the issue and use a new key.
 
+## The search index, `index.sqlite`
+
+A copy of the projects' searchable text, for `shipfr search` ([ADR 0011](../../../docs/adr/0011-search-through-a-rebuildable-index.md)). It holds nothing that isn't in the files: delete it at any time and the next search builds it again. It is never backed up or trusted over the files, and nothing in it touches `runtime.sqlite`.
+
+- **Written only by `search` and `index rebuild`** (`createFileSearchIndex`). `index status` opens it read-only, or not at all when it is missing, and changes nothing. Issue and document commands never open it.
+- **Format:** SQLite through `node:sqlite` with an FTS5 table (`unicode61 remove_diacritics 2`), `PRAGMA application_id` `0x53485049` ("SHPI"), `PRAGMA user_version` 1, a rollback journal (`journal_mode DELETE`, so there is never a `-wal` or `-shm` file) and `synchronous NORMAL`. A new version raises `user_version` and empties an older file in place; there are no migrations.
+- **Tables:** `projects` (each project's UID and when it was last brought up to date), `entries` (one row per issue file or document: its project, kind, path, stamp, ID, UID, status, mount, title and the start of its body) and `texts` (the FTS5 table: ID or path, title, labels, body).
+- **Stamps:** each file's `lstat` inode, size, modification and change time. A search lists the files in scope, compares stamps, reads only new and changed files, and applies the changes and its query in one `BEGIN IMMEDIATE` transaction, each change only where the stored stamp is still the one it saw.
+- **Made with mode 0600** before SQLite opens it, after removing a stale `-journal`, `-wal` or `-shm` beside it; a looser mode on ShipFR's own file is set back to 0600.
+- **A file that isn't ShipFR's current index** is handled by its state (ADR 0011's table): damaged or older is rebuilt with the warning `index.rebuilt`; newer, another program's database, a link, a folder or an unwritable file is left exactly as it was while searches answer from an index in memory (`index.bypassed`); `index rebuild` replaces a newer one and refuses the rest with `store.index_unavailable` (`details.reason`). Deleted while open, it is opened again.
+- **Busy:** a transaction waits up to 5 s for another process, then the search answers from memory with a warning; `index rebuild` fails with `store.locked`.
+- **No FTS5** in Node's SQLite: search and the index commands fail with `store.index_unavailable` (`no_fts5`). Official Node.js 26 builds have it on macOS and Linux.
+
 ## The write journal
 
 Every write to an issue file, keyed or not, is recorded in `runtime.sqlite` before the file is touched and until the write has finished (doc-3's write path steps 4 and 6, SHIP-67), so a process killed at any step (a crash, a power cut, `kill -9`) leaves the issue consistent and the next write knows what to finish.

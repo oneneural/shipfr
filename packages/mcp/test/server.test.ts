@@ -69,6 +69,9 @@ function fakeApi(
 		showDoc: answer("showDoc"),
 		mountDocs: answer("mountDocs"),
 		unmountDocs: answer("unmountDocs"),
+		search: answer("search"),
+		indexStatus: answer("indexStatus"),
+		rebuildIndex: answer("rebuildIndex"),
 	};
 }
 
@@ -110,7 +113,7 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("tools/list", () => {
-	it("lists the eleven tools with titles, annotations and object input schemas", async () => {
+	it("lists the twelve tools with titles, annotations and object input schemas", async () => {
 		const client = await connect(fakeApi());
 		const { tools } = await client.listTools();
 		expect(tools.map((t) => t.name)).toStrictEqual([
@@ -120,6 +123,7 @@ describe("tools/list", () => {
 			"issue_show",
 			"doc_list",
 			"doc_show",
+			"search",
 			"issue_create",
 			"issue_edit",
 			"issue_claim",
@@ -137,6 +141,15 @@ describe("tools/list", () => {
 		expect(byName.doc_list?.annotations?.readOnlyHint).toBe(true);
 		expect(byName.doc_show?.annotations?.readOnlyHint).toBe(true);
 		expect(byName.doc_show?.inputSchema.required).toStrictEqual(["path"]);
+		expect(byName.search?.annotations?.readOnlyHint).toBe(true);
+		expect(byName.search?.inputSchema.required).toStrictEqual(["query"]);
+		expect(Object.keys(byName.search?.inputSchema.properties ?? {})).toStrictEqual([
+			"project",
+			"query",
+			"all",
+			"limit",
+			"cursor",
+		]);
 		expect(byName.issue_edit?.annotations).toMatchObject({
 			readOnlyHint: false,
 			destructiveHint: false,
@@ -185,6 +198,7 @@ describe("tools/list", () => {
 		expect(client.getInstructions()).toContain("conflict.stale_revision");
 		expect(client.getInstructions()).toContain("idempotency_key");
 		expect(client.getInstructions()).toContain("issue_claim");
+		expect(client.getInstructions()).toContain("search");
 		expect(client.getServerVersion()).toMatchObject({ name: "shipfr", version: "1.2.3" });
 	});
 });
@@ -460,6 +474,70 @@ describe("pagination", () => {
 			cursor = data.next_cursor ?? undefined;
 		} while (cursor !== undefined);
 		expect(seen).toStrictEqual(["docs/1.md", "docs/2.md", "docs/3.md", "docs/4.md", "docs/5.md"]);
+	});
+
+	it("pages search through the service's offset, keeping total, and refuses another search's cursor (SHIP-13.3)", async () => {
+		const calls: Calls = [];
+		const hits = Array.from({ length: 5 }, (_, i) => ({
+			kind: "document",
+			project: { uid: "u", key: "ATL", name: "Atlas", path: CWD, state: "ok" },
+			match: "text",
+			title: `Doc ${i + 1}`,
+			snippet: "an import",
+			highlights: [[3, 9]],
+			path: `docs/${i + 1}.md`,
+			mount: "docs",
+		}));
+		const api = fakeApi({}, calls);
+		api.search = async (input) => {
+			calls.push(["search", input]);
+			const offset = input.offset ?? 0;
+			const limit = input.limit ?? 20;
+			return ok({
+				query: input.query,
+				scope: "project",
+				projects: [],
+				hits: hits.slice(offset, offset + limit),
+				total: hits.length,
+				offset,
+				index: "file",
+			}) as never;
+		};
+		const client = await connect(api);
+		const seen: string[] = [];
+		let cursor: string | undefined;
+		do {
+			const { envelope } = await call(client, "search", {
+				query: "import",
+				limit: 2,
+				...(cursor === undefined ? {} : { cursor }),
+			});
+			const data = envelope.data as {
+				hits: { path: string }[];
+				total: number;
+				next_cursor: string | null;
+			};
+			expect(envelope.command).toBe("search");
+			expect(data.total).toBe(5);
+			seen.push(...data.hits.map((h) => h.path));
+			cursor = data.next_cursor ?? undefined;
+		} while (cursor !== undefined);
+		expect(seen).toStrictEqual(["docs/1.md", "docs/2.md", "docs/3.md", "docs/4.md", "docs/5.md"]);
+		expect(calls.map(([, input]) => (input as { offset: number }).offset)).toStrictEqual([0, 2, 4]);
+		expect(calls[0]).toStrictEqual([
+			"search",
+			{ scope: { cwd: CWD }, query: "import", limit: 2, offset: 0 },
+		]);
+		const first = (await call(client, "search", { query: "import", limit: 2 })).envelope.data as {
+			next_cursor: string;
+		};
+		const other = await call(client, "search", { query: "login", cursor: first.next_cursor });
+		expect(other.isError).toBe(true);
+		expect(other.envelope).toMatchObject({
+			ok: false,
+			command: "search",
+			error: { code: "invalid_input", details: { field: "cursor" } },
+		});
 	});
 
 	it("gives 50 rows by default and null next_cursor on a short list", async () => {

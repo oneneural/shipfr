@@ -1,0 +1,70 @@
+# ADR 0011: Search through an index ShipFR can always rebuild
+
+- **Status:** proposed (the coordinator approved the plan in SHIP-13.3's review, 2026-12-02, open points 1 to 9 at their recommendations with point 5 changed for a foreign file; the founder accepts this record)
+- **Date:** 2026-12-03
+- **Task:** SHIP-13.3 (SHIP-31, SHIP-32, SHIP-69), the Know slice (SHIP-13)
+- **Deciders:** drafted by the executor, reviewed by the coordinator
+
+## Summary
+
+`shipfr search`, the MCP tool `search` and `POST /v1/search` find issues and mounted documents by their words, a readable ID, a UID or a path. They answer from `index.sqlite` in the data folder, an SQLite FTS5 index that is only a copy of the files: before each answer the search compares every file's stamp in its scope with the index, reads only the files that changed, and answers in the same transaction. Deleting the file loses nothing.
+
+## Context
+
+ADR 0001 put search, backlinks and derived values in `index.sqlite`, rebuildable, and doc-3 kept it apart from `runtime.sqlite`, which holds claims, receipts and the write journal. SHIP-45 says reads never write a project file. Agents and people search across issues and documents (SHIP-31, SHIP-32). The service watches project folders (ADR 0006), but the CLI also runs in-process without it, and a watcher misses changes, so freshness can't depend on one.
+
+## Decision
+
+### What is indexed
+
+- **Issues:** the readable ID, the title, the labels and the body (the fields a person searches by). An unreadable issue file is remembered by its stamp and matched by its ID only when it has one.
+- **Documents:** every document `doc list` lists under the project's mounts (ADR 0010): its title and body, by its path. A file the mount's exclusions leave out is never read, also through a symbolic link inside the mount that leads to it: such a link is not followed while listing, and `doc show` refuses it (reason `excluded`). Files too large or unreadable are remembered by stamp, with no text.
+
+### Freshness without watching
+
+A file's stamp is its inode, size, modification time and change time, read with `lstat`. Every search lists the issue folder and walks the mounts of the projects in scope (never opening a file), compares the stamps with the index, reads only new and changed files, and applies the changes and the query in one `BEGIN IMMEDIATE` transaction. A change is applied only where the index still holds the stamp the search saw, so a slower search never overwrites what a faster one wrote, and every answer reflects the files at the moment its search began.
+
+### Scope
+
+The project the command runs in; every registered project with `--all`, or when the folder is in none; `--project` names one. A workspace search also forgets the index rows of projects no longer registered. A project paused by a branch switch (ADR 0008) is searched with its warning.
+
+### Queries and results
+
+Words are separated by spaces and all must match; `"a phrase"` matches in order; the last word also matches the start of a longer word. Case and accents are ignored (FTS5 `unicode61 remove_diacritics 2`). Nothing else is syntax: each part is quoted for FTS5, so `NEAR(`, `*`, `-`, `:` and `^` are plain text. The query is at most 500 characters.
+
+An exact readable ID (any case, leading zeros ignored), UID or document path comes first, once, with `match` `id` or `path`. Text matches follow, ordered by bm25 with weights ID 5, title 10, labels 3, body 1. Each hit has a one-line snippet and `highlights`, `[start, end)` UTF-16 ranges in it, never markup. `limit` (1 to 100, default 20) and `offset` page the results; MCP pages with an opaque cursor.
+
+### Who writes it
+
+Only `search` and `index rebuild` write `index.sqlite`; `index status` opens it read-only and only compares stamps. Issue and document reads and writes never touch it. A browser signed in with the cookie may search and read the status, never rebuild.
+
+### The file
+
+`index.sqlite` is created with mode 0600 before SQLite opens it, carries `application_id` `0x53485049` ("SHPI") and `user_version` 1, and uses a rollback journal (`journal_mode DELETE`, so a read-only look makes no `-wal` or `-shm` file) with `synchronous NORMAL`. A schema change raises `user_version`; there are no migrations.
+
+| Found at `index.sqlite` | Search | `index rebuild` |
+| --- | --- | --- |
+| Nothing | Makes it (removing a stale `-journal`, `-wal` or `-shm` first) | Makes it |
+| ShipFR's, current | Uses it | Empties it and builds it again |
+| ShipFR's, older version | Empties it in place and builds it, warning `index.rebuilt` | The same |
+| Damaged, or not a database | Replaces it, warning `index.rebuilt` | The same |
+| A newer ShipFR's | Leaves it, answers from an index in memory, warning `index.bypassed` | Replaces it |
+| Another program's SQLite database | Leaves it, answers from memory, warning naming the file | Refuses: `store.index_unavailable`, reason `foreign`, hint to move it away |
+| A link, a folder, unwritable | Leaves it, answers from memory with a warning | Refuses |
+| Busy past 5 s | Answers from memory, warning | `store.locked` |
+
+Deleted while a process has it open, it is opened again on the next search. Without FTS5 in Node's SQLite, search and the index commands fail with `store.index_unavailable` (reason `no_fts5`) and everything else works.
+
+## Alternatives considered
+
+- **Watching instead of comparing stamps.** Faster in a running service, but the CLI runs without it and watchers miss changes (SHIP-13.11). Comparing stamps costs one `lstat` per file; on 2,500 issues and 1,000 documents a warm search takes about as long as `issue list`. Watching can later make the comparison skip unchanged projects (SHIP-13.12).
+- **A table in `runtime.sqlite`.** One file fewer, but a damaged or foreign index would then put claims and receipts at risk, and the runtime store is never recreated by design.
+- **Scanning files on every search with no index.** No state, but no ranking, and every search reads every byte.
+- **WAL journal mode,** as for the runtime store. Better concurrency, but `index status` must never create files, and opening a WAL database, even read-only, can create its `-shm` file.
+
+## Consequences
+
+- Search is always current, from every client, with or without the service.
+- The first search on a machine builds the index: 0.8 s for 2,500 issues and 1,000 documents, measured on macOS in SHIP-13.3, so no progress message is shown.
+- A search writes to the data folder. It is no longer a pure read in the SHIP-45 sense, but it changes only the derived index, never a project file, the registry or the runtime store.
+- Two processes that search at once both answer correctly; one may wait for the other's transaction.

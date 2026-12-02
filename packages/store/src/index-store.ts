@@ -1,0 +1,834 @@
+import {
+	accessSync,
+	chmodSync,
+	closeSync,
+	constants,
+	lstatSync,
+	openSync,
+	unlinkSync,
+} from "node:fs";
+import { join } from "node:path";
+import type { DatabaseSync, StatementSync } from "node:sqlite";
+import type { IndexFileState, IndexFileView } from "@shipfr/contracts";
+import {
+	type IndexAnswer,
+	type IndexBatch,
+	type IndexEntry,
+	type IndexInspection,
+	type IndexKey,
+	type IndexNote,
+	type IndexQuery,
+	type IndexRow,
+	type IndexSession,
+	type MarkedText,
+	PortFailure,
+	type SearchIndex,
+} from "@shipfr/core";
+import { errorCode } from "./io-failure.ts";
+
+// The search index, `index.sqlite` (ADR 0011): a projection of the project files, kept apart from `runtime.sqlite`
+// so nothing done to it can touch claims, receipts or the journal. Only mechanics live here: the file's states, the
+// schema and the SQL. What is indexed, when and in which order hits come is core's rule.
+
+/** `PRAGMA user_version`: a schema change raises it, and an older file is emptied and built again, never migrated. */
+export const INDEX_SCHEMA_VERSION = 1;
+
+/** `PRAGMA application_id`, "SHPI": tells the index from the runtime store ("SHPR") and any other database. */
+const APPLICATION_ID = 0x53485049;
+
+export const INDEX_FILE = "index.sqlite";
+
+/** SQLite's own files beside a database: a stale one must never be applied to a new file of the same name. */
+const SIDE_FILES = ["-journal", "-wal", "-shm"];
+
+/** The markers `snippet()` puts around a match; private-use characters, taken out of every indexed text. */
+const OPEN_MARK = "";
+const CLOSE_MARK = "";
+const MARKS = /[]/gu;
+
+/** How many characters of a body are kept to show for an exact hit. */
+const HEAD_CHARS = 400;
+
+/** bm25 weights, in column order: the ID or path, the title, the labels, the body. */
+const WEIGHTS = "5.0, 10.0, 3.0, 1.0";
+
+export interface FileSearchIndex extends SearchIndex {
+	/** Closes the file, if open. The index in memory, if any, goes with it. */
+	close(): void;
+}
+
+export interface SearchIndexOptions {
+	/** How long a write waits for another process's transaction. Default 5 s. */
+	readonly busyTimeoutMs?: number;
+}
+
+/** The index file's state as one open found it, with its connection when it can be used. */
+type Classified =
+	| { readonly state: "ok" | "older"; readonly db: DatabaseSync }
+	| {
+			readonly state: Exclude<IndexFileState, "ok" | "older">;
+			readonly version: number | null;
+			readonly why: string;
+	  }
+	| { readonly state: "busy"; readonly why: string };
+
+interface OpenFile {
+	readonly db: DatabaseSync;
+	readonly dev: number;
+	readonly ino: number;
+}
+
+export function createFileSearchIndex(
+	dataFolder: string,
+	options: SearchIndexOptions = {},
+): FileSearchIndex {
+	const path = join(dataFolder, INDEX_FILE);
+	const busyTimeoutMs = options.busyTimeoutMs ?? 5000;
+	let sqlite: typeof import("node:sqlite") | undefined;
+	let file: OpenFile | undefined;
+	let memory: DatabaseSync | undefined;
+	let fts5: boolean | undefined;
+
+	const load = async (): Promise<typeof import("node:sqlite")> => {
+		// Loaded on first use: only search and the index commands need SQLite here.
+		sqlite ??= await import("node:sqlite");
+		return sqlite;
+	};
+
+	const hasFts5 = (Database: typeof DatabaseSync): boolean => {
+		if (fts5 === undefined) {
+			const probe = new Database(":memory:");
+			try {
+				probe.exec("CREATE VIRTUAL TABLE probe USING fts5(text)");
+				fts5 = true;
+			} catch {
+				fts5 = false;
+			} finally {
+				probe.close();
+			}
+		}
+		return fts5;
+	};
+
+	const closeFile = (): void => {
+		file?.db.close();
+		file = undefined;
+	};
+
+	/** The file as it is now: ShipFR's (current or older), or why it can't be used. Writes nothing. */
+	const classify = (Database: typeof DatabaseSync, readOnly: boolean): Classified => {
+		let db: DatabaseSync;
+		try {
+			db = new Database(path, { timeout: busyTimeoutMs, readOnly });
+		} catch (error) {
+			return { state: "unreadable", version: null, why: reasonOf(error) };
+		}
+		try {
+			const head = snapshot(db, () => ({
+				id: pragma(db, "application_id"),
+				version: pragma(db, "user_version"),
+				objects: Number(
+					(db.prepare("SELECT count(*) AS n FROM sqlite_schema").get() as { n: number }).n,
+				),
+			}));
+			const blank = head.id === 0 && head.version === 0 && head.objects === 0;
+			if (head.id !== APPLICATION_ID && !blank) {
+				db.close();
+				return {
+					state: "foreign",
+					version: head.version,
+					why: "it is another program's SQLite database",
+				};
+			}
+			if (head.version > INDEX_SCHEMA_VERSION) {
+				db.close();
+				return {
+					state: "newer",
+					version: head.version,
+					why: `schema version ${head.version}`,
+				};
+			}
+			if (head.version < INDEX_SCHEMA_VERSION) return { state: "older", db };
+			return { state: "ok", db };
+		} catch (error) {
+			db.close();
+			const code = sqliteCode(error);
+			if (code === SQLITE_BUSY || code === SQLITE_LOCKED) {
+				return { state: "busy", why: reasonOf(error) };
+			}
+			if (code === SQLITE_NOTADB || code === SQLITE_CORRUPT) {
+				return { state: "damaged", version: null, why: reasonOf(error) };
+			}
+			return { state: "unreadable", version: null, why: reasonOf(error) };
+		}
+	};
+
+	/** Removes the file and SQLite's files beside it, each only when it is a regular file. */
+	const remove = (): void => {
+		closeFile();
+		for (const name of [path, ...SIDE_FILES.map((suffix) => `${path}${suffix}`)]) {
+			try {
+				if (lstatSync(name).isFile()) unlinkSync(name);
+			} catch (error) {
+				if (errorCode(error) !== "ENOENT") throw unavailable("unwritable", reasonOf(error));
+			}
+		}
+	};
+
+	/** Makes a new file, 0600 before SQLite opens it, with the schema; null if another process made one first. */
+	const create = (Database: typeof DatabaseSync): DatabaseSync | null => {
+		// A stale journal or WAL left from a deleted file would be applied to the new one: they go first.
+		for (const suffix of SIDE_FILES) {
+			try {
+				const side = `${path}${suffix}`;
+				if (lstatSync(side).isFile()) unlinkSync(side);
+			} catch {
+				// None there, or not ours to remove: SQLite then refuses the new file, and the search is bypassed.
+			}
+		}
+		try {
+			closeSync(openSync(path, "wx", 0o600));
+		} catch (error) {
+			if (errorCode(error) === "EEXIST") return null;
+			throw error;
+		}
+		const db = new Database(path, { timeout: busyTimeoutMs });
+		try {
+			configure(db);
+			immediate(db, () => createSchema(db));
+			return db;
+		} catch (error) {
+			db.close();
+			throw error;
+		}
+	};
+
+	/** The file for writing, made or repaired as needed; or why the search runs in memory instead. */
+	const openFile = (
+		Database: typeof DatabaseSync,
+		rebuild: boolean,
+	): { db: DatabaseSync; notes: IndexNote[] } | IndexNote => {
+		const bypass = (reason: string, message: string): IndexNote => {
+			if (rebuild) {
+				throw unavailable(
+					reason,
+					`${path} ${message}, so ShipFR won't replace it.`,
+					"Move it out of the data folder, then run `shipfr index rebuild` again.",
+				);
+			}
+			return {
+				kind: "bypassed",
+				reason,
+				message: `${path} ${message}, so this search used an index built in memory.`,
+			};
+		};
+		const notes: IndexNote[] = [];
+		for (let attempt = 0; attempt < 3; attempt += 1) {
+			let info: ReturnType<typeof lstatSync> | null;
+			try {
+				info = lstatSync(path);
+			} catch (error) {
+				if (errorCode(error) !== "ENOENT")
+					return bypass("unreadable", `can't be read (${reasonOf(error)})`);
+				info = null;
+			}
+			if (info === null) {
+				if (!writable(dataFolder)) {
+					return bypass("unwritable", "can't be made: the data folder isn't writable");
+				}
+				let db: DatabaseSync | null;
+				try {
+					db = create(Database);
+				} catch (error) {
+					return bypass("unwritable", `can't be made (${reasonOf(error)})`);
+				}
+				if (db === null) continue;
+				return { db, notes };
+			}
+			if (!info.isFile()) {
+				return bypass(
+					"not_a_file",
+					`is not a regular file (it is a ${info.isSymbolicLink() ? "symbolic link" : "folder or device"})`,
+				);
+			}
+			const found = classify(Database, false);
+			switch (found.state) {
+				case "busy":
+					if (rebuild) throw busy(found.why);
+					return bypass("busy", `is busy: another ShipFR process held it too long (${found.why})`);
+				case "foreign":
+					return bypass(
+						"foreign",
+						"is not ShipFR's search index: it is another program's SQLite database",
+					);
+				case "unreadable":
+					return bypass("unreadable", `can't be opened (${found.why})`);
+				case "newer":
+					if (!rebuild) return bypass("newer", `belongs to a newer ShipFR (${found.why})`);
+					remove();
+					notes.push({
+						kind: "rebuilt",
+						reason: "newer",
+						message: `${path} was a newer ShipFR's index; it was replaced.`,
+					});
+					continue;
+				case "damaged":
+				case "missing":
+				case "not_a_file":
+					remove();
+					notes.push({
+						kind: "rebuilt",
+						reason: "damaged",
+						message: `${path} was damaged (${found.why}); it was replaced and built again.`,
+					});
+					continue;
+			}
+			const { db } = found;
+			if (!writable(dataFolder) || !writable(path)) {
+				db.close();
+				return bypass("unwritable", "can't be written by this user");
+			}
+			try {
+				if (found.state === "ok") {
+					const check = db.prepare("PRAGMA quick_check").all() as { quick_check: string }[];
+					if (check.length !== 1 || check[0]?.quick_check !== "ok") {
+						db.close();
+						remove();
+						notes.push({
+							kind: "rebuilt",
+							reason: "damaged",
+							message: `${path} was damaged (${check[0]?.quick_check ?? "no answer"}); it was replaced and built again.`,
+						});
+						continue;
+					}
+				}
+				// Known to be ShipFR's now: a looser mode goes back to 0600.
+				if ((info.mode & 0o077) !== 0) chmodSync(path, 0o600);
+				configure(db);
+				if (found.state === "older") {
+					// Looked at again under the write lock: another process may have just made this file (an empty
+					// one is a file being made, not an earlier version) or already upgraded it.
+					const done = immediate(db, () => {
+						if (
+							pragma(db, "application_id") === APPLICATION_ID &&
+							pragma(db, "user_version") === INDEX_SCHEMA_VERSION
+						) {
+							return "current";
+						}
+						const blank =
+							Number(
+								(db.prepare("SELECT count(*) AS n FROM sqlite_schema").get() as { n: number }).n,
+							) === 0;
+						dropSchema(db);
+						createSchema(db);
+						return blank ? "made" : "emptied";
+					});
+					if (done === "emptied") {
+						notes.push({
+							kind: "rebuilt",
+							reason: "older",
+							message: `${path} was an earlier version's index; it was emptied and built again.`,
+						});
+					}
+				}
+				return { db, notes };
+			} catch (error) {
+				db.close();
+				const code = sqliteCode(error);
+				if (code === SQLITE_BUSY || code === SQLITE_LOCKED) {
+					if (rebuild) throw busy(reasonOf(error));
+					return bypass(
+						"busy",
+						`is busy: another ShipFR process held it too long (${reasonOf(error)})`,
+					);
+				}
+				return bypass("unwritable", `can't be written (${reasonOf(error)})`);
+			}
+		}
+		return bypass("unwritable", "kept changing while ShipFR opened it");
+	};
+
+	/** The open file, still the one at the path and still ShipFR's index; closed when not. */
+	const stillOpen = (): OpenFile | undefined => {
+		if (file === undefined) return undefined;
+		try {
+			const info = lstatSync(path);
+			if (info.isFile() && info.dev === file.dev && info.ino === file.ino) {
+				// Read again from the file: an overwrite in place shows here.
+				if (
+					pragma(file.db, "application_id") === APPLICATION_ID &&
+					pragma(file.db, "user_version") === INDEX_SCHEMA_VERSION
+				) {
+					return file;
+				}
+			}
+		} catch {
+			// Deleted, replaced or damaged since: opened again below.
+		}
+		closeFile();
+		return undefined;
+	};
+
+	const inMemory = (Database: typeof DatabaseSync): DatabaseSync => {
+		if (memory === undefined) {
+			memory = new Database(":memory:");
+			createSchema(memory);
+		}
+		return memory;
+	};
+
+	return {
+		async open(openOptions = {}) {
+			const { DatabaseSync: Database } = await load();
+			if (!hasFts5(Database)) throw noFts5();
+			if (openOptions.memory === true) return session(inMemory(Database), "memory", []);
+			const kept = stillOpen();
+			if (kept !== undefined) return session(kept.db, "file", []);
+			const opened = openFile(Database, openOptions.rebuild === true);
+			if ("kind" in opened) return session(inMemory(Database), "memory", [opened]);
+			const info = lstatSync(path);
+			file = { db: opened.db, dev: info.dev, ino: info.ino };
+			// A file that works again replaces the index in memory.
+			memory?.close();
+			memory = undefined;
+			return session(opened.db, "file", opened.notes);
+		},
+
+		async inspect(): Promise<IndexInspection> {
+			const { DatabaseSync: Database } = await load();
+			const fts = hasFts5(Database);
+			const view = (
+				state: IndexFileState,
+				version: number | null,
+				size: number | null,
+			): IndexFileView => ({ path, state, schema_version: version, size });
+			let info: ReturnType<typeof lstatSync>;
+			try {
+				info = lstatSync(path);
+			} catch (error) {
+				const state = errorCode(error) === "ENOENT" ? "missing" : "unreadable";
+				return { file: view(state, null, null), fts5: fts, projects: new Map() };
+			}
+			if (!info.isFile()) {
+				return { file: view("not_a_file", null, null), fts5: fts, projects: new Map() };
+			}
+			const found = classify(Database, true);
+			if (found.state === "busy") {
+				return { file: view("unreadable", null, info.size), fts5: fts, projects: new Map() };
+			}
+			if (found.state !== "ok") {
+				const version = "db" in found ? pragma(found.db, "user_version") : found.version;
+				if ("db" in found) found.db.close();
+				return { file: view(found.state, version, info.size), fts5: fts, projects: new Map() };
+			}
+			try {
+				const projects = snapshot(found.db, () => readProjects(found.db));
+				return { file: view("ok", INDEX_SCHEMA_VERSION, info.size), fts5: fts, projects };
+			} catch (error) {
+				const code = sqliteCode(error);
+				const state = code === SQLITE_NOTADB || code === SQLITE_CORRUPT ? "damaged" : "unreadable";
+				return { file: view(state, null, info.size), fts5: fts, projects: new Map() };
+			} finally {
+				found.db.close();
+			}
+		},
+
+		close() {
+			closeFile();
+			memory?.close();
+			memory = undefined;
+		},
+	};
+}
+
+/** One open index, file or memory: the session core uses for a search or a rebuild. */
+function session(
+	db: DatabaseSync,
+	mode: "file" | "memory",
+	notes: readonly IndexNote[],
+): IndexSession {
+	return {
+		mode,
+		notes,
+		async stamps(projectUid) {
+			const rows = db
+				.prepare("SELECT key, stamp FROM entries WHERE project_uid = ?")
+				.all(projectUid) as { key: IndexKey; stamp: string }[];
+			return new Map(rows.map((row) => [row.key, row.stamp]));
+		},
+		async count(projectUid) {
+			const rows = db
+				.prepare("SELECT kind, count(*) AS n FROM entries WHERE project_uid = ? GROUP BY kind")
+				.all(projectUid) as { kind: string; n: number }[];
+			const of = (kind: string): number => Number(rows.find((row) => row.kind === kind)?.n ?? 0);
+			return { issues: of("issue"), documents: of("document") };
+		},
+		async commit(batch) {
+			try {
+				return immediate(db, () => apply(db, batch));
+			} catch (error) {
+				const code = sqliteCode(error);
+				if (code === SQLITE_BUSY || code === SQLITE_LOCKED) throw busy(reasonOf(error));
+				throw error;
+			}
+		},
+	};
+}
+
+/** The batch's writes, then its query, inside the caller's transaction. */
+function apply(db: DatabaseSync, batch: IndexBatch): IndexAnswer | null {
+	const forget = (where: string, ...args: string[]): void => {
+		db.prepare(`DELETE FROM texts WHERE rowid IN (SELECT id FROM entries WHERE ${where})`).run(
+			...args,
+		);
+		db.prepare(`DELETE FROM entries WHERE ${where}`).run(...args);
+		db.prepare(`DELETE FROM projects WHERE ${where.replaceAll("project_uid", "uid")}`).run(...args);
+	};
+	if (batch.clear === "all") {
+		db.exec("DELETE FROM texts; DELETE FROM entries; DELETE FROM projects;");
+	} else if (batch.clear !== undefined) {
+		for (const uid of batch.clear) forget("project_uid = ?", uid);
+	}
+	if (batch.keepOnly !== undefined) {
+		forget("project_uid NOT IN (SELECT value FROM json_each(?))", JSON.stringify(batch.keepOnly));
+	}
+
+	const find = db.prepare("SELECT id, stamp FROM entries WHERE project_uid = ? AND key = ?");
+	const removeText = db.prepare("DELETE FROM texts WHERE rowid = ?");
+	const removeEntry = db.prepare("DELETE FROM entries WHERE id = ?");
+	const insertEntry = db.prepare(
+		`INSERT INTO entries (project_uid, key, kind, path, stamp, ref_id, id_key, uid, status, mount, title, path_fold,
+			searchable, head) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+	);
+	const insertText = db.prepare(
+		"INSERT INTO texts (rowid, ref, title, labels, body) VALUES (?, ?, ?, ?, ?)",
+	);
+	const touch = db.prepare(
+		"INSERT INTO projects (uid, indexed_at) VALUES (?, ?) ON CONFLICT (uid) DO UPDATE SET indexed_at = excluded.indexed_at",
+	);
+	for (const update of batch.updates) {
+		for (const { entry, expected } of update.put) {
+			const key: IndexKey = `${entry.kind}:${entry.path}`;
+			const row = find.get(update.projectUid, key) as { id: number; stamp: string } | undefined;
+			// Another search got here first with a newer read: keep what it wrote.
+			if ((row?.stamp ?? null) !== expected) continue;
+			if (row !== undefined) {
+				removeText.run(row.id);
+				removeEntry.run(row.id);
+			}
+			put(insertEntry, insertText, update.projectUid, key, entry);
+		}
+		for (const { key, expected } of update.drop) {
+			const row = find.get(update.projectUid, key) as { id: number; stamp: string } | undefined;
+			if (row === undefined || row.stamp !== expected) continue;
+			removeText.run(row.id);
+			removeEntry.run(row.id);
+		}
+		touch.run(update.projectUid, update.indexedAt);
+	}
+	return batch.query === undefined ? null : answer(db, batch.query);
+}
+
+function put(
+	insertEntry: StatementSync,
+	insertText: StatementSync,
+	projectUid: string,
+	key: IndexKey,
+	entry: IndexEntry,
+): void {
+	const clean = (text: string): string => text.normalize("NFC").replace(MARKS, " ");
+	const body = clean(entry.text.body);
+	const { id } = insertEntry.get(
+		projectUid,
+		key,
+		entry.kind,
+		entry.path,
+		entry.stamp,
+		entry.id,
+		entry.idKey,
+		entry.uid,
+		entry.status,
+		entry.mount,
+		entry.title,
+		entry.path.normalize("NFC").toLowerCase(),
+		entry.searchable ? 1 : 0,
+		body.slice(0, HEAD_CHARS),
+	) as { id: number };
+	if (!entry.searchable) return;
+	insertText.run(
+		id,
+		clean(entry.text.ref),
+		clean(entry.text.title),
+		clean(entry.text.labels),
+		body,
+	);
+}
+
+interface RowData {
+	readonly id: number;
+	readonly project_uid: string;
+	readonly kind: IndexEntry["kind"];
+	readonly path: string;
+	readonly ref_id: string | null;
+	readonly uid: string | null;
+	readonly status: string | null;
+	readonly mount: string | null;
+	readonly title: string | null;
+	readonly head: string;
+	readonly sb?: string;
+	readonly st?: string;
+}
+
+const COLUMNS =
+	"e.id, e.project_uid, e.kind, e.path, e.ref_id, e.uid, e.status, e.mount, e.title, e.head";
+
+function answer(db: DatabaseSync, query: IndexQuery): IndexAnswer {
+	const projects = JSON.stringify(query.projectUids);
+	const exact = db
+		.prepare(
+			`SELECT ${COLUMNS} FROM entries e
+			WHERE e.project_uid IN (SELECT value FROM json_each(?4)) AND (
+				(e.kind = 'issue' AND ((?1 IS NOT NULL AND e.id_key = ?1) OR (?2 IS NOT NULL AND e.uid = ?2)))
+				OR (e.kind = 'document' AND e.path_fold = ?3))
+			ORDER BY e.kind DESC, e.project_uid, e.path`,
+		)
+		.all(
+			query.exact.idKey,
+			query.exact.uid,
+			query.exact.pathFold,
+			projects,
+		) as unknown as RowData[];
+	if (query.terms.length === 0) return { exact: exact.map(rowOf), rows: [], total: 0 };
+
+	const match = query.terms
+		.map((term) => `"${term.text.replaceAll('"', '""')}"${term.prefix ? "*" : ""}`)
+		.join(" ");
+	const skip = JSON.stringify(exact.map((row) => row.id));
+	const where = `texts MATCH ? AND e.project_uid IN (SELECT value FROM json_each(?))
+		AND e.id NOT IN (SELECT value FROM json_each(?))`;
+	const total = Number(
+		(
+			db
+				.prepare(
+					`SELECT count(*) AS n FROM texts JOIN entries e ON e.id = texts.rowid WHERE ${where}`,
+				)
+				.get(match, projects, skip) as { n: number }
+		).n,
+	);
+	const rows = db
+		.prepare(
+			`SELECT ${COLUMNS},
+				snippet(texts, 3, '${OPEN_MARK}', '${CLOSE_MARK}', '…', 12) AS sb,
+				snippet(texts, 1, '${OPEN_MARK}', '${CLOSE_MARK}', '…', 12) AS st
+			FROM texts JOIN entries e ON e.id = texts.rowid WHERE ${where}
+			ORDER BY bm25(texts, ${WEIGHTS}), e.project_uid, e.path LIMIT ? OFFSET ?`,
+		)
+		.all(match, projects, skip, query.limit, query.offset) as unknown as RowData[];
+	return { exact: exact.map(rowOf), rows: rows.map(rowOf), total };
+}
+
+function rowOf(row: RowData): IndexRow {
+	return {
+		projectUid: row.project_uid,
+		kind: row.kind,
+		path: row.path,
+		id: row.ref_id,
+		uid: row.uid,
+		status: row.status,
+		mount: row.mount,
+		title: row.title,
+		snippets:
+			row.sb === undefined || row.st === undefined
+				? null
+				: { body: marked(row.sb), title: marked(row.st) },
+		head: row.head,
+	};
+}
+
+/**
+ * A snippet with its markers taken out, on one line: runs of white space become one space, and each marked match
+ * becomes a `[start, end)` range of the plain text.
+ */
+export function marked(snippet: string): MarkedText {
+	let text = "";
+	const highlights: [number, number][] = [];
+	let start = -1;
+	let space = false;
+	for (const char of snippet) {
+		if (char === OPEN_MARK) {
+			if (space && text.length > 0) text += " ";
+			space = false;
+			start = text.length;
+		} else if (char === CLOSE_MARK) {
+			if (start >= 0 && text.length > start) highlights.push([start, text.length]);
+			start = -1;
+		} else if (/\s/u.test(char)) {
+			space = true;
+		} else {
+			if (space && text.length > 0) text += " ";
+			space = false;
+			text += char;
+		}
+	}
+	return { text, highlights };
+}
+
+function readProjects(db: DatabaseSync): IndexInspection["projects"] {
+	const projects = new Map<string, { stamps: Map<IndexKey, string>; indexedAt: string | null }>();
+	for (const row of db.prepare("SELECT uid, indexed_at FROM projects").all() as {
+		uid: string;
+		indexed_at: string;
+	}[]) {
+		projects.set(row.uid, { stamps: new Map(), indexedAt: row.indexed_at });
+	}
+	for (const row of db.prepare("SELECT project_uid, key, stamp FROM entries").all() as {
+		project_uid: string;
+		key: IndexKey;
+		stamp: string;
+	}[]) {
+		let project = projects.get(row.project_uid);
+		if (project === undefined) {
+			project = { stamps: new Map(), indexedAt: null };
+			projects.set(row.project_uid, project);
+		}
+		project.stamps.set(row.key, row.stamp);
+	}
+	return projects;
+}
+
+function configure(db: DatabaseSync): void {
+	// A projection: a rollback journal (no -wal or -shm files, so a read-only look writes nothing) and NORMAL sync.
+	db.exec("PRAGMA journal_mode = DELETE");
+	db.exec("PRAGMA synchronous = NORMAL");
+}
+
+function createSchema(db: DatabaseSync): void {
+	db.exec(`
+		CREATE TABLE projects (uid TEXT PRIMARY KEY, indexed_at TEXT NOT NULL);
+		CREATE TABLE entries (
+			id INTEGER PRIMARY KEY,
+			project_uid TEXT NOT NULL,
+			key TEXT NOT NULL,
+			kind TEXT NOT NULL,
+			path TEXT NOT NULL,
+			stamp TEXT NOT NULL,
+			ref_id TEXT,
+			id_key TEXT,
+			uid TEXT,
+			status TEXT,
+			mount TEXT,
+			title TEXT,
+			path_fold TEXT NOT NULL,
+			searchable INTEGER NOT NULL,
+			head TEXT NOT NULL,
+			UNIQUE (project_uid, key)
+		);
+		CREATE INDEX entries_id_key ON entries (id_key);
+		CREATE INDEX entries_uid ON entries (uid);
+		CREATE INDEX entries_path_fold ON entries (path_fold);
+		CREATE VIRTUAL TABLE texts USING fts5(ref, title, labels, body, tokenize = 'unicode61 remove_diacritics 2');
+		PRAGMA application_id = ${APPLICATION_ID};
+		PRAGMA user_version = ${INDEX_SCHEMA_VERSION};
+	`);
+}
+
+/** Drops every table an earlier version made (their indexes go with them): what is left is an empty database. */
+function dropSchema(db: DatabaseSync): void {
+	const tables = (virtual: boolean): string[] =>
+		(
+			db
+				.prepare(
+					"SELECT name, sql FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+				)
+				.all() as { name: string; sql: string | null }[]
+		)
+			.filter(
+				(row) => (row.sql?.toUpperCase().startsWith("CREATE VIRTUAL TABLE") ?? false) === virtual,
+			)
+			.map((row) => row.name);
+	// Virtual tables first: dropping one drops its shadow tables.
+	for (const name of tables(true)) db.exec(`DROP TABLE "${name.replaceAll('"', '""')}"`);
+	for (const name of tables(false)) db.exec(`DROP TABLE "${name.replaceAll('"', '""')}"`);
+	for (const row of db.prepare("SELECT name FROM sqlite_schema WHERE type = 'view'").all() as {
+		name: string;
+	}[]) {
+		db.exec(`DROP VIEW "${row.name.replaceAll('"', '""')}"`);
+	}
+}
+
+function writable(path: string): boolean {
+	try {
+		accessSync(path, constants.W_OK);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+function snapshot<T>(db: DatabaseSync, work: () => T): T {
+	db.exec("BEGIN");
+	try {
+		return work();
+	} finally {
+		if (db.isTransaction) db.exec("COMMIT");
+	}
+}
+
+function immediate<T>(db: DatabaseSync, work: () => T): T {
+	db.exec("BEGIN IMMEDIATE");
+	try {
+		const result = work();
+		db.exec("COMMIT");
+		return result;
+	} catch (error) {
+		if (db.isTransaction) db.exec("ROLLBACK");
+		throw error;
+	}
+}
+
+function pragma(db: DatabaseSync, name: "application_id" | "user_version"): number {
+	const row = db.prepare(`PRAGMA ${name}`).get() as Record<string, number | bigint>;
+	return Number(row[name]);
+}
+
+const SQLITE_BUSY = 5;
+const SQLITE_LOCKED = 6;
+const SQLITE_CORRUPT = 11;
+const SQLITE_NOTADB = 26;
+
+function sqliteCode(error: unknown): number | undefined {
+	return typeof error === "object" && error !== null && "errcode" in error
+		? Number(error.errcode) & 0xff
+		: undefined;
+}
+
+function noFts5(): PortFailure {
+	return unavailable(
+		"no_fts5",
+		"This Node's SQLite has no FTS5 full-text search, which ShipFR's search needs.",
+		"Use an official Node.js 26 build: its SQLite includes FTS5. Everything else in ShipFR works without it.",
+	);
+}
+
+function unavailable(reason: string, message: string, hint?: string): PortFailure {
+	return new PortFailure({
+		code: "store.index_unavailable",
+		message,
+		...(hint === undefined ? {} : { hint }),
+		details: { reason },
+	});
+}
+
+function busy(why: string): PortFailure {
+	return new PortFailure({
+		code: "store.locked",
+		message: `The search index is busy: another ShipFR process held it too long (${why}).`,
+		hint: "Try again in a moment.",
+	});
+}
+
+function reasonOf(error: unknown): string {
+	const code = errorCode(error);
+	const message = error instanceof Error ? error.message : String(error);
+	return code === undefined || message.includes(code) ? message : `${code}: ${message}`;
+}

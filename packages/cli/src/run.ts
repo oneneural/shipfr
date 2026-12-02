@@ -95,6 +95,9 @@ Start here:
   shipfr doc mount docs                 mount the docs folder where it is (also . or README.md)
   shipfr doc list                       the project's documents, by path
   shipfr doc show docs/guide.md         one document: title and body
+  shipfr search import recovery         issues and documents with those words (or ATL-42, or a path)
+  shipfr search login --all             in every project
+  shipfr index status                   how current the search index is; index rebuild builds it again
   shipfr open                           open ShipFR in your browser (starts the service)
   shipfr open --no-browser              print a one-time sign-in link instead
   shipfr service start                  run the local service; commands then go through it
@@ -186,6 +189,16 @@ export async function runCli(io: CliIo): Promise<number> {
 
 	const usage = (message: string): void =>
 		fail(ran, { code: "invalid_input", message, hint: "Run `shipfr --help` for usage." });
+
+	/** A flag's whole number; undefined when it wasn't given, null (after reporting it) when it isn't one. */
+	const wholeNumber = (text: string | undefined, flag: string): number | undefined | null => {
+		if (text === undefined) return undefined;
+		if (!/^\d{1,9}$/.test(text)) {
+			usage(`${flag} takes a whole number, such as ${flag} 20.`);
+			return null;
+		}
+		return Number(text);
+	};
 
 	const program = new Command("shipfr")
 		.description("Local-first work management for developers and their coding agents.")
@@ -713,6 +726,59 @@ export async function runCli(io: CliIo): Promise<number> {
 		});
 
 	program
+		.command("search <query...>")
+		.description(
+			"find issues and documents by their words, an ID (ATL-42) or a path, in the project you are in (or every project outside one)",
+		)
+		.option("--all", "search every registered project")
+		.option("--limit <n>", "how many hits to show (1 to 100, default 20)")
+		.option("--offset <n>", "skip this many hits, for the next page")
+		.action(async (words: string[], _options: unknown, command: Command) => {
+			ran = "search";
+			const options = command.optsWithGlobals<{
+				project?: string;
+				all?: boolean;
+				limit?: string;
+				offset?: string;
+			}>();
+			const limit = wholeNumber(options.limit, "--limit");
+			const offset = wholeNumber(options.offset, "--offset");
+			if (limit === null || offset === null) return;
+			const outcome = await io.api.search({
+				scope: scopeOf(io.cwd, options.project),
+				query: words.join(" "),
+				...(options.all === true ? { all: true } : {}),
+				...(limit === undefined ? {} : { limit }),
+				...(offset === undefined ? {} : { offset }),
+			});
+			report("search", outcome, (value, here) => human.searchResult(value, here));
+		});
+
+	const index = program
+		.command("index")
+		.description("the search index: a copy of the projects' text that ShipFR can always rebuild");
+
+	index
+		.command("status")
+		.description("how current the search index is for each project (or --project's)")
+		.action(async (_options: unknown, command: Command) => {
+			ran = "index.status";
+			const { project: chosen } = command.optsWithGlobals<{ project?: string }>();
+			const outcome = await io.api.indexStatus({ scope: scopeOf(io.cwd, chosen) });
+			report("index.status", outcome, (value, here) => human.indexStatus(value, here));
+		});
+
+	index
+		.command("rebuild")
+		.description("empty the search index (or --project's part) and build it again from the files")
+		.action(async (_options: unknown, command: Command) => {
+			ran = "index.rebuild";
+			const { project: chosen } = command.optsWithGlobals<{ project?: string }>();
+			const outcome = await io.api.rebuildIndex({ scope: scopeOf(io.cwd, chosen) });
+			report("index.rebuild", outcome, (value, here) => human.indexRebuild(value, here));
+		});
+
+	program
 		.command("workspace")
 		.description("the data folder, the registry and how many projects it holds")
 		.action(async () => {
@@ -1140,10 +1206,17 @@ function commandOf(argv: readonly string[]): CommandName {
 		"--port",
 		"--actor",
 		"--for",
+		"--limit",
+		"--offset",
 	]);
 	const words = argv.filter((arg, i) => !arg.startsWith("-") && !takesValue.has(argv[i - 1] ?? ""));
 	if (words[0] === "workspace") return "workspace";
 	if (words[0] === "open") return "open";
+	if (words[0] === "search") return "search";
+	if (words[0] === "index") {
+		if (words[1] === "status") return "index.status";
+		if (words[1] === "rebuild") return "index.rebuild";
+	}
 	if (words[0] === "project") {
 		if (words[1] === "add") return "project.add";
 		if (words[1] === "relocate") return "project.relocate";

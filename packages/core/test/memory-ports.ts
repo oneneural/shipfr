@@ -28,9 +28,19 @@ import type {
 	FieldsEdit,
 	GitRead,
 	GitReader,
+	IndexAnswer,
+	IndexBatch,
+	IndexEntry,
+	IndexInspection,
+	IndexKey,
+	IndexNote,
+	IndexQuery,
+	IndexRow,
+	IndexSession,
 	InterruptedWrite,
 	IssueCreateWrite,
 	IssueFolderRead,
+	IssueStampsRead,
 	IssueWrite,
 	KeyRequest,
 	KeyState,
@@ -46,6 +56,7 @@ import type {
 	RegistryEntry,
 	RegistrySnapshot,
 	RuntimeStore,
+	SearchIndex,
 	SourceRead,
 	WriteEnd,
 	WriteEntry,
@@ -152,7 +163,12 @@ export class MemoryContent implements ContentStore {
 		return { kind: "listed", entries };
 	}
 
-	async locateDocument(root: string, _mount: string, path: string): Promise<DocumentLocation> {
+	async locateDocument(
+		root: string,
+		_mount: string,
+		path: string,
+		_excluded: (path: string) => boolean,
+	): Promise<DocumentLocation> {
 		this.documentCalls.push(`locateDocument ${path}`);
 		const absolute = posix.join(root, path);
 		if (this.outsideMount.has(absolute)) return { kind: "refused", reason: "outside_mount" };
@@ -183,6 +199,7 @@ export class MemoryContent implements ContentStore {
 			location: absolute,
 			size: bytes.length,
 			modifiedAt: MEMORY_MTIME,
+			stamp: stampOf(bytes),
 		};
 	}
 
@@ -289,7 +306,23 @@ export class MemoryContent implements ContentStore {
 		return { kind: "read", names: [...(this.issues.get(root)?.keys() ?? [])].sort() };
 	}
 
+	async stampIssueFiles(root: string): Promise<IssueStampsRead> {
+		const reason = this.unlistable.get(root);
+		if (reason !== undefined) return { kind: "unreadable", message: reason };
+		const files = [...(this.issues.get(root) ?? new Map<string, Uint8Array | string>())]
+			.sort(([a], [b]) => (a < b ? -1 : 1))
+			.map(([name, entry]) => ({
+				name,
+				stamp: typeof entry === "string" ? `unreadable:${entry}` : stampOf(entry),
+			}));
+		return { kind: "read", files };
+	}
+
+	/** Every issue file read, by name, in order. */
+	readonly issueReads: string[] = [];
+
 	async readIssueFile(root: string, name: string): Promise<SourceRead> {
+		this.issueReads.push(name);
 		const entry = this.issues.get(root)?.get(name);
 		if (entry === undefined) return { kind: "missing" };
 		return typeof entry === "string"
@@ -754,6 +787,163 @@ export class MemoryRuntime implements RuntimeStore {
 	}
 }
 
+/** A file's stamp in memory: its bytes' revision, so any change to them changes it. */
+function stampOf(bytes: Uint8Array): string {
+	return revisionOf(bytes);
+}
+
+/**
+ * The search index in memory. It matches as the real one does in spirit, not in ranking: every term must be a word
+ * (or the start of one, for a prefix term) of the entry's text, case and accents ignored; hits come by title match,
+ * then by path.
+ */
+export class MemoryIndex implements SearchIndex {
+	readonly entries = new Map<string, Map<IndexKey, IndexEntry>>();
+	readonly indexedAt = new Map<string, string>();
+	/** Every open, with its options. */
+	readonly opens: { rebuild: boolean; memory: boolean }[] = [];
+	/** Every commit, in order. */
+	readonly commits: IndexBatch[] = [];
+	/** What the next file open says, and whether it falls back to memory. */
+	notes: IndexNote[] = [];
+	/** The commits that fail with this error, in turn, before one succeeds. */
+	readonly failCommits: Error[] = [];
+	inspections = 0;
+
+	async open(options: { rebuild?: boolean; memory?: boolean } = {}): Promise<IndexSession> {
+		this.opens.push({ rebuild: options.rebuild === true, memory: options.memory === true });
+		const notes = options.memory === true ? [] : this.notes;
+		return {
+			mode: options.memory === true ? "memory" : "file",
+			notes,
+			stamps: async (uid) =>
+				new Map([...(this.entries.get(uid) ?? new Map())].map(([key, e]) => [key, e.stamp])),
+			count: async (uid) => {
+				const all = [...(this.entries.get(uid)?.values() ?? [])];
+				return {
+					issues: all.filter((e) => e.kind === "issue").length,
+					documents: all.filter((e) => e.kind === "document").length,
+				};
+			},
+			commit: async (batch) => {
+				const failure = this.failCommits.shift();
+				if (failure !== undefined) throw failure;
+				this.commits.push(batch);
+				return this.apply(batch);
+			},
+		};
+	}
+
+	async inspect(): Promise<IndexInspection> {
+		this.inspections += 1;
+		const projects = new Map(
+			[...this.entries].map(([uid, entries]) => [
+				uid,
+				{
+					stamps: new Map([...entries].map(([key, e]) => [key, e.stamp])),
+					indexedAt: this.indexedAt.get(uid) ?? null,
+				},
+			]),
+		);
+		return {
+			file: { path: "/data/index.sqlite", state: "ok", schema_version: 1, size: 4096 },
+			fts5: true,
+			projects,
+		};
+	}
+
+	private apply(batch: IndexBatch): IndexAnswer | null {
+		if (batch.clear === "all") {
+			this.entries.clear();
+			this.indexedAt.clear();
+		} else {
+			for (const uid of batch.clear ?? []) {
+				this.entries.delete(uid);
+				this.indexedAt.delete(uid);
+			}
+		}
+		if (batch.keepOnly !== undefined) {
+			for (const uid of [...this.entries.keys()]) {
+				if (!batch.keepOnly.includes(uid)) this.entries.delete(uid);
+			}
+		}
+		for (const update of batch.updates) {
+			const entries = this.entries.get(update.projectUid) ?? new Map<IndexKey, IndexEntry>();
+			this.entries.set(update.projectUid, entries);
+			for (const { entry, expected } of update.put) {
+				const key: IndexKey = `${entry.kind}:${entry.path}`;
+				if ((entries.get(key)?.stamp ?? null) !== expected) continue;
+				entries.set(key, entry);
+			}
+			for (const { key, expected } of update.drop) {
+				if (entries.get(key)?.stamp === expected) entries.delete(key);
+			}
+			this.indexedAt.set(update.projectUid, update.indexedAt);
+		}
+		return batch.query === undefined ? null : this.answer(batch.query);
+	}
+
+	private answer(query: IndexQuery): IndexAnswer {
+		const all = query.projectUids.flatMap((uid) =>
+			[...(this.entries.get(uid)?.values() ?? [])].map((entry) => ({ uid, entry })),
+		);
+		const exact = all.filter(({ entry }) =>
+			entry.kind === "issue"
+				? (query.exact.idKey !== null && entry.idKey === query.exact.idKey) ||
+					(query.exact.uid !== null && entry.uid === query.exact.uid)
+				: entry.path.normalize("NFC").toLowerCase() === query.exact.pathFold,
+		);
+		const fold = (text: string): string =>
+			text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+		const matches = all.filter(
+			(hit) =>
+				hit.entry.searchable &&
+				!exact.includes(hit) &&
+				query.terms.length > 0 &&
+				query.terms.every((term) => {
+					const words = fold(Object.values(hit.entry.text).join(" ")).split(/[^\p{L}\p{N}]+/u);
+					const want = fold(term.text);
+					if (want.includes(" "))
+						return fold(Object.values(hit.entry.text).join(" ")).includes(want);
+					return words.some((word) => (term.prefix ? word.startsWith(want) : word === want));
+				}),
+		);
+		const inTitle = (entry: IndexEntry): number =>
+			query.terms.some((t) => fold(entry.text.title).includes(fold(t.text))) ? 0 : 1;
+		matches.sort(
+			(a, b) => inTitle(a.entry) - inTitle(b.entry) || (a.entry.path < b.entry.path ? -1 : 1),
+		);
+		const row = (uid: string, entry: IndexEntry, marked: boolean): IndexRow => {
+			const at = marked ? fold(entry.text.body).indexOf(fold(query.terms[0]?.text ?? "\0")) : -1;
+			const length = query.terms[0]?.text.length ?? 0;
+			return {
+				projectUid: uid,
+				kind: entry.kind,
+				path: entry.path,
+				id: entry.id,
+				uid: entry.uid,
+				status: entry.status,
+				mount: entry.mount,
+				title: entry.title,
+				snippets: marked
+					? {
+							body: { text: entry.text.body, highlights: at < 0 ? [] : [[at, at + length]] },
+							title: { text: entry.text.title, highlights: [] },
+						}
+					: null,
+				head: entry.text.body.slice(0, 400),
+			};
+		};
+		return {
+			exact: exact.map(({ uid, entry }) => row(uid, entry, false)),
+			rows: matches
+				.slice(query.offset, query.offset + query.limit)
+				.map(({ uid, entry }) => row(uid, entry, true)),
+			total: matches.length,
+		};
+	}
+}
+
 const NOW = new Date("2026-11-29T12:34:56.789Z");
 export const NEW_UID = "019b3fa1-2ce8-7000-8000-0000000000aa";
 
@@ -764,6 +954,7 @@ export function memoryPorts(
 	events = new MemoryEvents(),
 	runtime = new MemoryRuntime(),
 	git = new MemoryGit(),
+	index = new MemoryIndex(),
 ): Ports & {
 	content: MemoryContent;
 	registry: MemoryRegistry;
@@ -771,6 +962,7 @@ export function memoryPorts(
 	locks: MemoryLocks;
 	events: MemoryEvents;
 	runtime: MemoryRuntime;
+	index: MemoryIndex;
 } {
 	content.locks = locks;
 	registry.locks = locks;
@@ -783,6 +975,7 @@ export function memoryPorts(
 		locks,
 		events,
 		runtime,
+		index,
 		clock: { now: () => NOW },
 		ids: { uuid: () => NEW_UID },
 	};

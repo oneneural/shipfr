@@ -852,6 +852,53 @@ try {
 		"doc show ../secret.md: not_found.document (path_form), exit 3",
 		refusedDoc,
 	);
+
+	// Search (SHIP-13.3, ADR 0011): issues and mounted documents, through index.sqlite, which proves the installed
+	// Node's SQLite has FTS5; the index is a copy that can be deleted with nothing lost.
+	const projectBeforeSearch = JSON.stringify(treeState(work));
+	const hitsOf = (envelope: Envelope): string[] =>
+		(
+			(envelope.data?.hits as
+				| { kind: string; id?: string; path?: string; match: string }[]
+				| undefined) ?? []
+		).map((h) => `${h.kind === "issue" ? h.id : h.path} ${h.match}`);
+	const found = json(["search", "plan", "trip"], work, "search", true);
+	check(
+		hitsOf(found).includes("docs/guide.md text") && found.data?.index === "file",
+		`search finds the mounted document by its words (${hitsOf(found).join(", ")})`,
+	);
+	const byId = json(["search", "atl-42"], work, "search", true);
+	check(
+		hitsOf(byId)[0] === "ATL-42 id",
+		`search puts the exact ID first (${hitsOf(byId).join(", ")})`,
+	);
+	check(
+		hitsOf(json(["search", "Draft"], work, "search", true)).length === 0,
+		"search never finds the excluded draft",
+	);
+	const indexFile = join(data, "index.sqlite");
+	check(
+		existsSync(indexFile) && (statSync(indexFile).mode & 0o777) === 0o600,
+		"search made index.sqlite with mode 0600",
+	);
+	const indexStatus = json(["index", "status", "--project", work], work, "index.status", true);
+	const searched = (indexStatus.data?.projects as { state: string }[] | undefined) ?? [];
+	check(
+		indexStatus.data?.fts5 === true && searched.length === 1 && searched[0]?.state === "fresh",
+		"index status: FTS5 present, the searched project fresh",
+	);
+	rmSync(indexFile);
+	check(
+		JSON.stringify(hitsOf(json(["search", "plan", "trip"], work, "search", true))) ===
+			JSON.stringify(hitsOf(found)),
+		"search gives the same hits with index.sqlite deleted",
+	);
+	json(["index", "rebuild"], work, "index.rebuild", true);
+	check(
+		JSON.stringify(treeState(work)) === projectBeforeSearch,
+		"search and index rebuild changed no byte or mtime in the project",
+	);
+
 	json(["doc", "unmount", "docs"], work, "doc.unmount", true);
 	check(
 		readFileSync(descriptorFile, "utf8").includes("\ndocumentation: null\n---\n") &&
@@ -1360,8 +1407,9 @@ try {
 				"issue_show",
 				"project_list",
 				"project_show",
+				"search",
 			]),
-		`tools/list gives the eleven tools (${toolNames.join(", ")})`,
+		`tools/list gives the twelve tools (${toolNames.join(", ")})`,
 	);
 	const mcpList = await tool("issue_list", {});
 	const mcpRows = (mcpList.data?.issues as { id: string; revision: string }[] | undefined) ?? [];

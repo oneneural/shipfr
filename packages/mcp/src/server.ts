@@ -31,6 +31,7 @@ const INSTRUCTIONS = `ShipFR keeps a developer's projects and issues as Markdown
 - Claim an issue with issue_claim before working on it. On conflict.claim_held someone else holds it until details.expires_at: pick other work. Renew with issue_renew before your lease ends, and issue_release when done.
 - Only the holder of a live claim changes a claimed issue's status. If issue_edit or issue_renew answers conflict.claim_lost, your claim ended and another agent may own the work: stop, show the issue, then claim it again or pick other work. details.submitted has the values you sent.
 - doc_list lists the project's documentation by path relative to the project root; pass a path from it to doc_show. A path outside the mounts is not_found.document: ShipFR never reads it.
+- search finds issues and documents by words, an ID or a path, always current; open a hit with issue_show (its id) or doc_show (its path).
 - Calls without project use the project the server's folder is in; name one by key, UID or path.`;
 
 /** ShipFR's MCP server with its tools, not yet connected. `session` holds the connection's claims. */

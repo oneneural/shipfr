@@ -1,8 +1,11 @@
-import type {
-	CreateIssueInput,
-	EditIssueInput,
-	ListDocsInput,
-	ListIssuesInput,
+import {
+	type CreateIssueInput,
+	type EditIssueInput,
+	type ListDocsInput,
+	type ListIssuesInput,
+	SEARCH_LIMIT_DEFAULT,
+	SEARCH_LIMIT_MAX,
+	SEARCH_QUERY_MAX,
 } from "@shipfr/contracts";
 import { z } from "zod";
 
@@ -55,6 +58,12 @@ export type IssueListArgs = Project & Omit<ListIssuesInput, "scope"> & Paging;
 export type IssueShowArgs = Project & { readonly ref: string };
 export type DocListArgs = Project & Omit<ListDocsInput, "scope"> & Paging;
 export type DocShowArgs = Project & { readonly path: string };
+export type SearchArgs = Project & {
+	readonly query: string;
+	readonly all?: boolean;
+	readonly limit?: number;
+	readonly cursor?: string;
+};
 export type IssueCreateArgs = Project & Omit<CreateIssueInput, "scope">;
 /** The holder and actor come from the server's session, never from the agent. */
 export type IssueClaimArgs = Project & { readonly ref: string; readonly lease_minutes?: number };
@@ -149,6 +158,31 @@ export const docShowSchema = exact<DocShowArgs>()(
 		path: text.describe(
 			"The document's path relative to the project root, with `/` between folders, exactly as doc_list gives it (docs/guide.md).",
 		),
+	}),
+);
+
+export const searchSchema = exact<SearchArgs>()(
+	z.strictObject({
+		project,
+		query: text.describe(
+			`What to find, at most ${SEARCH_QUERY_MAX} characters: words (every one must match; the last also matches the start of a longer word), "a phrase" in double quotes, a readable ID (ATL-42), a UID or a document path. Case and accents are ignored. Nothing else is syntax.`,
+		),
+		all: z
+			.boolean()
+			.describe(
+				"Search every registered project. Default: the project, or every project when the working folder is in none.",
+			)
+			.exactOptional(),
+		limit: z
+			.number()
+			.int()
+			.min(1)
+			.max(SEARCH_LIMIT_MAX)
+			.describe(
+				`How many hits to return, 1 to ${SEARCH_LIMIT_MAX}; default ${SEARCH_LIMIT_DEFAULT}.`,
+			)
+			.exactOptional(),
+		cursor,
 	}),
 );
 

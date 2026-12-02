@@ -3,14 +3,17 @@ import type {
 	ClaimIssueInput,
 	CreateIssueInput,
 	EditIssueInput,
+	IndexStatusInput,
 	ListDocsInput,
 	ListIssuesInput,
 	MountDocsInput,
+	RebuildIndexInput,
 	ReleaseClaimInput,
 	RelocateProjectInput,
 	ResetClaimsInput,
 	RevokeClaimInput,
 	Scope,
+	SearchInput,
 	ShipfrApi,
 	ShowDocInput,
 	ShowIssueInput,
@@ -160,6 +163,20 @@ const unmountDocs = exact<UnmountDocsInput>()(
 	}),
 );
 
+const search = exact<SearchInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		query: text,
+		all: z.boolean().exactOptional(),
+		limit: z.number().exactOptional(),
+		offset: z.number().exactOptional(),
+	}),
+);
+
+const indexStatus = exact<IndexStatusInput>()(z.strictObject({ scope: scope.readonly() }));
+
+const rebuildIndex = exact<RebuildIndexInput>()(z.strictObject({ scope: scope.readonly() }));
+
 /** Methods that take no input get `{}` as their body. */
 const none = z.strictObject({});
 
@@ -183,4 +200,7 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	showDoc,
 	mountDocs,
 	unmountDocs,
+	search,
+	indexStatus,
+	rebuildIndex,
 };

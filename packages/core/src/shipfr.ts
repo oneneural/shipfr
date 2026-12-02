@@ -11,6 +11,7 @@ import { type ClaimOperation, type ClaimRequest, resetClaims, runClaim } from ".
 import { createIssue } from "./create-issue.ts";
 import { listDocs, resolveMounts, showDoc } from "./docs.ts";
 import { editIssue } from "./edit-issue.ts";
+import { indexStatus, rebuildIndex } from "./index-admin.ts";
 import { listIssues, showIssue } from "./issues.ts";
 import { mountDocs, unmountDocs } from "./mount-docs.ts";
 import { caught, success } from "./outcome.ts";
@@ -26,7 +27,9 @@ import type {
 import { markDuplicateKeys, summarize, viewProject } from "./project-view.ts";
 import { relocateProject } from "./relocate-project.ts";
 import { resolveProject } from "./scope.ts";
+import { checkSearchInput, type SearchScope, search } from "./search.ts";
 import { decorate, gateWrite, readWarnings } from "./worktree.ts";
+import { checkProjectReadable } from "./writable.ts";
 
 /** ShipFR in-process: every operation over the given ports, with the same results a remote client will return. */
 export function createShipfr(ports: Ports): ShipfrApi {
@@ -158,7 +161,75 @@ export function createShipfr(ports: Ports): ShipfrApi {
 			guard(() => inProject(scope, "write", (project) => mountDocs(ports, project, input))),
 		unmountDocs: ({ scope, ...input }) =>
 			guard(() => inProject(scope, "write", (project) => unmountDocs(ports, project, input))),
+		// Writes only the derived index (ADR 0011): the reader, the index and the clock, never a writer (SHIP-45).
+		search: (input) =>
+			guard(async () => {
+				const checked = checkSearchInput(input);
+				if (!checked.ok) return checked;
+				const git = onceEach(reader.git);
+				const projects = await loadProjects(reader);
+				const everyProject: SearchScope = {
+					kind: "workspace",
+					projects,
+					registered: projects.map((project) => project.uid),
+				};
+				let scope: SearchScope = everyProject;
+				let worktree: string | undefined;
+				if (input.all !== true) {
+					const resolved = await resolveProject(input.scope, projects, reader.content, git);
+					if (resolved.ok) {
+						const project = resolved.value;
+						const readable = checkProjectReadable(project);
+						if (!readable.ok) return readable;
+						scope = { kind: "project", projects: [project] };
+						worktree = resolved.worktree;
+					} else if (
+						!(resolved.error.code === "scope.no_project" && input.scope.project === undefined)
+					) {
+						// A folder in no project searches every project; anything else is the usual error.
+						return resolved;
+					}
+				}
+				const warnings = (
+					await Promise.all(
+						scope.projects
+							.filter((project) => project.state !== "missing")
+							.map((project) => readWarnings(git, project)),
+					)
+				).flat();
+				const found = await search(
+					{ content: reader.content, index: ports.index, clock: ports.clock },
+					scope,
+					input,
+				);
+				return decorate(found, warnings, worktree);
+			}),
+		// Inspects the index and compares stamps; writes nothing, not even the index.
+		indexStatus: ({ scope }) =>
+			guard(async () => {
+				const chosen = await chosenProjects(scope);
+				if (!chosen.ok) return chosen;
+				return indexStatus({ content: reader.content, index: ports.index }, chosen.value);
+			}),
+		rebuildIndex: ({ scope }) =>
+			guard(async () => {
+				const chosen = await chosenProjects(scope);
+				if (!chosen.ok) return chosen;
+				return rebuildIndex(
+					{ content: reader.content, index: ports.index, clock: ports.clock },
+					chosen.value,
+					scope.project !== undefined,
+				);
+			}),
 	};
+
+	/** The project `--project` names, or every registered project. */
+	async function chosenProjects(scope: Scope): Promise<Outcome<readonly ProjectDetail[]>> {
+		const projects = await loadProjects(reader);
+		if (scope.project === undefined) return success(projects);
+		const resolved = await resolveProject(scope, projects, reader.content, onceEach(reader.git));
+		return resolved.ok ? success([resolved.value]) : resolved;
+	}
 }
 
 interface Readers {

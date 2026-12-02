@@ -139,6 +139,15 @@ An invalid or newer-schema issue is shown with exit 0 and `valid: false`: reads 
 - `doc show <path>` (`DocShow`): `project` and `document`: the summary's fields, `frontmatter` (null when there is none), `body` and `diagnostics`. On a volume that finds the path under another case (a Mac), the answer has the listed spelling; elsewhere such a path is `not_found.document` with `details.listed_path` and a hint naming it.
 - `doc mount <path>` and `doc unmount <key>` (`DocMountResult`): `project`, `change` (`mounted`, `unmounted`), the `mount`, `previous_revision` and `revision` of the descriptor. `doc mount` takes `--key`, `--exclude` (repeatable), `--landing`, `--expected-revision` and `--idempotency-key`; `doc unmount` the last two.
 
+## Search
+
+`search <words...>`, `index status` and `index rebuild` (SHIP-13.3, [ADR 0011](../../../docs/adr/0011-search-through-a-rebuildable-index.md)). Search is always current: files changed since the last search are read again first ([how](../../core/docs/search.md)).
+
+- `search` (`SearchResult`): `query`, `scope` (`project`, or `workspace` with `--all` or outside any project), `projects` searched, `hits`, `total` (every hit), `offset` and `index` (`file`, or `memory` when `index.sqlite` couldn't be used). Each hit has `kind` (`issue` or `document`), `project`, `match` (`id` or `path` for the exact reference, first; `text` otherwise), `title`, `snippet` (one line) and `highlights` (`[start, end)` ranges in the snippet, UTF-16). An issue adds `id`, `uid`, `status` and `file` (`.shipfr/issues/<name>`); a document `path` and `mount`. `--limit` (1 to 100, default 20) and `--offset` page. The text form prints each hit (ID or path, then its title) with its snippet indented under it, matches in bold on a terminal, then the count; no match is `No matches for "<query>" in <project>.` with exit 0.
+- `index status` (`IndexStatus`): `file` (`path`, `state`: `ok`, `missing`, `older`, `newer`, `damaged`, `foreign`, `not_a_file` or `unreadable`, `schema_version`, `size`), `fts5`, and for each project (or `--project`'s) `state` (`fresh`, `stale`, `empty`, `unavailable`), `issues`, `documents`, `out_of_date` and `indexed_at`. It writes nothing.
+- `index rebuild` (`IndexRebuild`): `file`, `index`, `projects` (each with `issues` and `documents`) and `took_ms`. `--project` rebuilds only that project's part. A file at `index.sqlite` that isn't ShipFR's index is refused (`store.index_unavailable`, exit 6) and left as it is.
+- **Warnings:** `index.rebuilt` when a damaged or earlier index was replaced, `index.bypassed` when the search answered from an index in memory (the file is newer, another program's, not a regular file, unwritable or busy).
+
 ## Running a write again safely
 
 `issue create` and `issue edit` take `--idempotency-key <key>` (SHIP-36): 1 to 128 letters, digits, `.`, `_`, `:` or `-`, such as a new UUID for each intended change (`--idempotency-key "$(uuidgen)"`). Any other key is `invalid_input` (exit 2).

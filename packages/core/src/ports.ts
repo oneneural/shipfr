@@ -2,6 +2,8 @@ import type {
 	Change,
 	Diagnostic,
 	EditableField,
+	IndexFileView,
+	IndexMode,
 	Outcome,
 	ParsedSource,
 	ShipfrError,
@@ -37,7 +39,10 @@ export type MountRead =
 
 /** What a walk of a mount is told, so the rules stay in core and the walk only follows them. */
 export interface MountFilter {
-	/** True when a path relative to the mount, a file's or a folder's, is excluded: the walk neither lists nor enters it. */
+	/**
+	 * True when a path relative to the mount, a file's or a folder's, is excluded: the walk neither lists nor enters
+	 * it, nor follows a symbolic link whose target (relative to the mount's real path) it matches.
+	 */
 	excluded(path: string): boolean;
 	/** True for a file name the walk lists (a Markdown name). */
 	wanted(name: string): boolean;
@@ -52,6 +57,11 @@ export interface DocumentFile {
 	readonly size: number;
 	/** ISO 8601 in UTC. */
 	readonly modifiedAt: string;
+	/**
+	 * What the file's stats say about its version, opaque to core: it differs after any write (the store uses inode,
+	 * size, modification and change time). The search index compares it to know which files to read again.
+	 */
+	readonly stamp: string;
 }
 
 /** One file a walk found: a regular file inside the mount, or a symbolic link it didn't follow out of the mount. */
@@ -72,7 +82,7 @@ export type DocumentLocation =
 	| { readonly kind: "found"; readonly file: DocumentFile }
 	| {
 			readonly kind: "refused";
-			readonly reason: "outside_root" | "outside_mount" | "missing";
+			readonly reason: "outside_root" | "outside_mount" | "excluded" | "missing";
 			readonly near?: string;
 	  };
 
@@ -85,6 +95,14 @@ export type DocumentRead =
 			readonly modifiedAt: string;
 	  }
 	| { readonly kind: "refused"; readonly reason: "outside_mount" | "missing" | "too_large" };
+
+/** The entries `listIssueFiles` lists, each with its stamp (as `DocumentFile.stamp`), read without opening any. */
+export type IssueStampsRead =
+	| {
+			readonly kind: "read";
+			readonly files: readonly { readonly name: string; readonly stamp: string }[];
+	  }
+	| { readonly kind: "unreadable"; readonly message: string };
 
 /** Reading project files. Read operations get only this, so they can't write (SHIP-45). */
 export interface ContentReader {
@@ -100,6 +118,8 @@ export interface ContentReader {
 	listIssueFiles(root: string): Promise<IssueFolderRead>;
 	/** One entry of `.shipfr/issues/`, by name; symbolic links are not followed. */
 	readIssueFile(root: string, name: string): Promise<SourceRead>;
+	/** The same entries as `listIssueFiles`, each with its stamp; nothing is opened. */
+	stampIssueFiles(root: string): Promise<IssueStampsRead>;
 	/** What the mount path `path` (relative to `root`, form-checked) holds on disk; symbolic links followed. */
 	inspectMount(root: string, path: string): Promise<MountRead>;
 	/**
@@ -110,9 +130,15 @@ export interface ContentReader {
 	/**
 	 * Finds `path` (relative to `root`, form-checked, inside the mount at `mount`) without opening it: each segment
 	 * matched in its folder's listing, exactly (NFC) or, where the volume itself finds the name under another case
-	 * or normalization, as the volume does.
+	 * or normalization, as the volume does. A symbolic link whose target `excluded` matches (its real path relative
+	 * to the mount's) is refused as `excluded`, so a link never reaches an excluded file.
 	 */
-	locateDocument(root: string, mount: string, path: string): Promise<DocumentLocation>;
+	locateDocument(
+		root: string,
+		mount: string,
+		path: string,
+		excluded: (path: string) => boolean,
+	): Promise<DocumentLocation>;
 	/**
 	 * Reads a file `listMount` or `locateDocument` found, at most `limit` bytes: its real path must still be inside
 	 * the mount, and it must be a regular file no larger than `limit`, or nothing is read.
@@ -565,6 +591,156 @@ export interface RuntimeStore extends ClaimReader {
 	): Promise<EpochRotation>;
 }
 
+/** One file as the search index keeps it (ADR 0011): what is searched, and what a hit shows. */
+export interface IndexEntry {
+	readonly kind: "issue" | "document";
+	/** The issue file's name in `.shipfr/issues/`, or the document path. */
+	readonly path: string;
+	readonly stamp: string;
+	/** The readable ID, as written; null for a document or an issue without one. */
+	readonly id: string | null;
+	/** `KEY-n` (upper case, no leading zeros) for comparing a typed ID; null without an ID. */
+	readonly idKey: string | null;
+	readonly uid: string | null;
+	readonly status: string | null;
+	/** A document's mount key; null for an issue. */
+	readonly mount: string | null;
+	readonly title: string | null;
+	/** False for a file that is remembered (its stamp) but has nothing to search: unreadable, too large. */
+	readonly searchable: boolean;
+	/** The searched text: the ID or the path, the title, the labels, the body. */
+	readonly text: {
+		readonly ref: string;
+		readonly title: string;
+		readonly labels: string;
+		readonly body: string;
+	};
+}
+
+/** A key for one file of a project in the index: its kind and its path. */
+export type IndexKey = `${IndexEntry["kind"]}:${string}`;
+
+/**
+ * One project's changes, applied only where the index still has what the search saw (`expected`, a stamp, or null
+ * for none), so a slower search never overwrites what a faster one wrote.
+ */
+export interface IndexUpdate {
+	readonly projectUid: string;
+	/** ISO 8601 in UTC: when the project was last brought up to date. */
+	readonly indexedAt: string;
+	readonly put: readonly { readonly entry: IndexEntry; readonly expected: string | null }[];
+	readonly drop: readonly { readonly key: IndexKey; readonly expected: string }[];
+}
+
+/** One word or phrase of a query; the store passes it to FTS5 as a quoted string, never as syntax. */
+export interface QueryTerm {
+	readonly text: string;
+	/** Also matches as the start of a longer word. */
+	readonly prefix: boolean;
+}
+
+export interface IndexQuery {
+	readonly projectUids: readonly string[];
+	/** All must match; none: only the exact matches are looked up. */
+	readonly terms: readonly QueryTerm[];
+	/** The query as an ID key, a UID and a folded path, compared exactly. */
+	readonly exact: {
+		readonly idKey: string | null;
+		readonly uid: string | null;
+		readonly pathFold: string;
+	};
+	/** Text matches wanted: the first `limit` after skipping `offset`. */
+	readonly limit: number;
+	readonly offset: number;
+}
+
+/** Some text and the matched words in it, `[start, end)` in UTF-16 code units. */
+export interface MarkedText {
+	readonly text: string;
+	readonly highlights: readonly (readonly [number, number])[];
+}
+
+export interface IndexRow {
+	readonly projectUid: string;
+	readonly kind: IndexEntry["kind"];
+	readonly path: string;
+	readonly id: string | null;
+	readonly uid: string | null;
+	readonly status: string | null;
+	readonly mount: string | null;
+	readonly title: string | null;
+	/** Snippets of the body and of the title around the matches, for a text match; null for an exact one. */
+	readonly snippets: { readonly body: MarkedText; readonly title: MarkedText } | null;
+	/** The first few hundred characters of the body. */
+	readonly head: string;
+}
+
+export interface IndexAnswer {
+	/** Rows the query names exactly (by ID, UID or path), every one. */
+	readonly exact: readonly IndexRow[];
+	/** Text matches, best first, other than the exact ones, `limit` of them after `offset`. */
+	readonly rows: readonly IndexRow[];
+	/** Every text match other than the exact ones. */
+	readonly total: number;
+}
+
+/** What one search or rebuild writes in one transaction, and the question it then answers. */
+export interface IndexBatch {
+	/** Empty the whole index, or these projects' part, first. */
+	readonly clear?: "all" | readonly string[];
+	/** Drop every project not in this list (no longer registered). */
+	readonly keepOnly?: readonly string[];
+	readonly updates: readonly IndexUpdate[];
+	readonly query?: IndexQuery;
+}
+
+/** Why the index is used as it is: `rebuilt` from a damaged or older file, or `bypassed` in memory. */
+export interface IndexNote {
+	readonly kind: "rebuilt" | "bypassed";
+	readonly reason: string;
+	readonly message: string;
+}
+
+/** The index opened for a search or a rebuild. */
+export interface IndexSession {
+	readonly mode: IndexMode;
+	readonly notes: readonly IndexNote[];
+	/** Each indexed file's stamp for one project, by key. */
+	stamps(projectUid: string): Promise<ReadonlyMap<IndexKey, string>>;
+	/** Applies the batch in one transaction and answers its query, if it has one. */
+	commit(batch: IndexBatch): Promise<IndexAnswer | null>;
+	/** Counts the indexed issues and documents of a project. */
+	count(projectUid: string): Promise<{ readonly issues: number; readonly documents: number }>;
+}
+
+/** What `inspect` finds: the file's state and, when it can be read, each project's stamps and time. */
+export interface IndexInspection {
+	readonly file: IndexFileView;
+	readonly fts5: boolean;
+	/** By project UID; empty when the file can't be read. */
+	readonly projects: ReadonlyMap<
+		string,
+		{ readonly stamps: ReadonlyMap<IndexKey, string>; readonly indexedAt: string | null }
+	>;
+}
+
+/**
+ * The search index, `index.sqlite` in the data folder (ADR 0011): derived from the files, so it can be deleted at any
+ * time. Only search and rebuild write it; it never touches a project file or the runtime store. A failure is
+ * `PortFailure`: `store.index_unavailable` (no FTS5, or a file `index rebuild` must not replace) or `store.locked`
+ * (another process held it too long).
+ */
+export interface SearchIndex {
+	/**
+	 * Opens it for writing: makes a missing file, replaces a damaged one, empties an older one, and uses an index in
+	 * memory when the file can't be used (newer, foreign, not a regular file, unwritable, busy) or when `memory` is
+	 * set. With `rebuild`, a newer file is replaced too, and one that must not be is refused.
+	 */
+	open(options?: { readonly rebuild?: boolean; readonly memory?: boolean }): Promise<IndexSession>;
+	/** Reads what is there without creating, changing or repairing anything (`index status`). */
+	inspect(): Promise<IndexInspection>;
+}
+
 export interface Clock {
 	now(): Date;
 }
@@ -594,6 +770,8 @@ export interface Ports {
 	readonly ids: IdGenerator;
 	/** Receipts of keyed writes, the write journal and claims; opened by the first write or claim call. */
 	readonly runtime: RuntimeStore;
+	/** The search index; only search and rebuild open it. */
+	readonly index: SearchIndex;
 	/** None: no one to tell (the CLI in-process). */
 	readonly events?: EventSink;
 }

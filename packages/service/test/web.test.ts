@@ -279,6 +279,15 @@ describe("a signed-in browser's calls", () => {
 		expect(onStop).not.toHaveBeenCalled();
 	});
 
+	it("searches and reads the index status, but can't rebuild the index (SHIP-13.3)", async () => {
+		const { fromPage, cookie, calls } = await signedIn();
+		expect((await fromPage(API_ROUTES.search, cookie)).status).not.toBe(403);
+		expect((await fromPage(API_ROUTES.indexStatus, cookie)).status).not.toBe(403);
+		const rebuild = await fromPage(API_ROUTES.rebuildIndex, cookie);
+		expect(rebuild.status).toBe(403);
+		expect(calls).not.toContain("rebuildIndex");
+	});
+
 	it("never lets the cookie stand in for a wrong token", async () => {
 		const { fromPage, cookie } = await signedIn();
 		const response = await fromPage(API_ROUTES.listProjects, cookie, {
