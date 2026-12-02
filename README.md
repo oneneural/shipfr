@@ -18,7 +18,7 @@ npm install -g ./shipfr-0.4.0-pre.1.tgz
 shipfr --version
 ```
 
-The tarball has no dependencies, so the install needs no network. Upgrade by installing a newer tarball the same way; remove it with `npm uninstall -g shipfr`. Cutting a release: [docs/releasing.md](docs/releasing.md).
+The tarball has no dependencies, so the install needs no network, and nothing ShipFR does afterwards reaches beyond your machine: the CLI, the service, MCP and the web app work with the network off and make no outside request, not even for an image or a link in your docs ([the M1 journey](docs/m1-journey.md) runs it all offline). Upgrade by installing a newer tarball the same way; remove it with `npm uninstall -g shipfr`. Cutting a release: [docs/releasing.md](docs/releasing.md).
 
 ## Develop, check and test
 
@@ -149,6 +149,7 @@ shipfr/
 ├── docs/
 │   ├── adr/        architecture decision records: file format v1, the bundled package, the local service, MCP, live changes, watching, the web app
 │   ├── design/     the design language: principles, tokens, layout, motion, voice
+│   ├── m1-journey.md  the M1 journey, run offline on a packaged build
 │   └── releasing.md  how to cut a pre-release
 ├── .github/        CI and the release workflow
 └── AGENTS.md       rules for agents and people working in this repo
