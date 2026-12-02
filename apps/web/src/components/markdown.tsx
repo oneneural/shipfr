@@ -1,7 +1,9 @@
 import { ImageOff } from "lucide-react";
-import type { ComponentProps, ReactElement } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
+import { type ComponentProps, type MouseEvent, type ReactElement, useMemo } from "react";
+import ReactMarkdown, { type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { cn } from "../lib/cn.ts";
+import { highlightCode } from "./highlight.ts";
 
 /** The only addresses a link in an issue may open. */
 const LINK_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
@@ -22,7 +24,45 @@ export function safeHref(href: string | undefined): string | null {
 	return LINK_PROTOCOLS.has(url.protocol) ? url.href : null;
 }
 
-function SafeLink({ href, children }: ComponentProps<"a">): ReactElement {
+/**
+ * Links between documents (SHIP-13.5): `resolve` names the app page a relative address leads to, when it leads to one
+ * of the project's documents, and `open` goes there inside the app.
+ */
+export interface DocLinks {
+	resolve(href: string | undefined): string | null;
+	open(page: string): void;
+}
+
+/** A plain left click, which the app handles; any other (a new tab, a modifier) is the browser's. */
+function plainClick(event: MouseEvent): boolean {
+	return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+}
+
+const LINK_CLASS =
+	"text-foreground underline decoration-muted-foreground/60 underline-offset-4 transition-colors duration-100 hover:decoration-foreground";
+
+function SafeLink({
+	href,
+	children,
+	docLinks,
+}: ComponentProps<"a"> & { docLinks?: DocLinks | undefined }): ReactElement {
+	const page = docLinks?.resolve(href) ?? null;
+	if (page !== null && docLinks !== undefined) {
+		return (
+			<a
+				href={page}
+				data-doc-link=""
+				className={LINK_CLASS}
+				onClick={(event) => {
+					if (!plainClick(event)) return;
+					event.preventDefault();
+					docLinks.open(page);
+				}}
+			>
+				{children}
+			</a>
+		);
+	}
 	const safe = safeHref(href);
 	if (safe === null) {
 		return (
@@ -32,12 +72,7 @@ function SafeLink({ href, children }: ComponentProps<"a">): ReactElement {
 		);
 	}
 	return (
-		<a
-			href={safe}
-			target="_blank"
-			rel="noopener noreferrer"
-			className="text-foreground underline decoration-muted-foreground/60 underline-offset-4 transition-colors duration-100 hover:decoration-foreground"
-		>
+		<a href={safe} target="_blank" rel="noopener noreferrer" className={LINK_CLASS}>
 			{children}
 		</a>
 	);
@@ -49,7 +84,7 @@ function ImageChip({ src, alt }: ComponentProps<"img">): ReactElement {
 	return (
 		<span
 			className="inline-flex max-w-full items-center gap-1.5 rounded-sm border border-border bg-muted/50 px-1.5 py-0.5 align-middle text-muted-foreground text-xs"
-			title="Images in issues aren't loaded"
+			title="Images aren't loaded"
 		>
 			<ImageOff className="size-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
 			<span className="text-foreground">{alt === undefined || alt === "" ? "Image" : alt}</span>
@@ -58,23 +93,52 @@ function ImageChip({ src, alt }: ComponentProps<"img">): ReactElement {
 	);
 }
 
-/** Each element with the app's tokens; no typography plugin. `node` is react-markdown's, never passed to the DOM. */
-const COMPONENTS: Components = {
-	a: ({ node: _node, ...props }) => <SafeLink {...props} />,
+/** How text is set: an issue body in the app's dense UI size, or a document at the guide's reading size (15 / 26). */
+export type MarkdownVariant = "issue" | "document";
+
+/** The headings' sizes for each variant. */
+const HEADINGS: Readonly<Record<MarkdownVariant, readonly string[]>> = {
+	issue: [
+		"mt-6 mb-2 font-semibold text-base",
+		"mt-6 mb-2 font-semibold text-sm",
+		"mt-5 mb-1.5 font-semibold text-sm",
+		"mt-4 mb-1 font-medium text-sm",
+		"mt-4 mb-1 font-medium text-sm",
+		"mt-4 mb-1 font-medium text-muted-foreground text-sm",
+	],
+	document: [
+		"mt-8 mb-3 font-semibold text-[24px] leading-8",
+		"mt-8 mb-2 font-semibold text-[18px] leading-7",
+		"mt-6 mb-2 font-semibold text-base",
+		"mt-5 mb-1.5 font-semibold text-[15px]",
+		"mt-4 mb-1 font-medium text-[15px]",
+		"mt-4 mb-1 font-medium text-muted-foreground text-[15px]",
+	],
+};
+
+/**
+ * Each element with the app's tokens; no typography plugin. `node` is react-markdown's, never passed to the DOM.
+ * Built per variant and per set of document links.
+ */
+function markdownComponents(variant: MarkdownVariant, docLinks: DocLinks | undefined): Components {
+	const h = HEADINGS[variant];
+	return {
+		...SHARED,
+		a: ({ node: _node, ...props }) => <SafeLink {...props} docLinks={docLinks} />,
+		h1: ({ node: _node, ...props }) => <h1 className={h[0]} {...props} />,
+		h2: ({ node: _node, ...props }) => <h2 className={h[1]} {...props} />,
+		h3: ({ node: _node, ...props }) => <h3 className={h[2]} {...props} />,
+		h4: ({ node: _node, ...props }) => <h4 className={h[3]} {...props} />,
+		h5: ({ node: _node, ...props }) => <h5 className={h[4]} {...props} />,
+		h6: ({ node: _node, ...props }) => <h6 className={h[5]} {...props} />,
+		p: ({ node: _node, ...props }) => (
+			<p className={variant === "document" ? "my-3" : "my-2 leading-6"} {...props} />
+		),
+	};
+}
+
+const SHARED: Components = {
 	img: ({ node: _node, ...props }) => <ImageChip {...props} />,
-	h1: ({ node: _node, ...props }) => (
-		<h1 className="mt-6 mb-2 font-semibold text-base" {...props} />
-	),
-	h2: ({ node: _node, ...props }) => <h2 className="mt-6 mb-2 font-semibold text-sm" {...props} />,
-	h3: ({ node: _node, ...props }) => (
-		<h3 className="mt-5 mb-1.5 font-semibold text-sm" {...props} />
-	),
-	h4: ({ node: _node, ...props }) => <h4 className="mt-4 mb-1 font-medium text-sm" {...props} />,
-	h5: ({ node: _node, ...props }) => <h5 className="mt-4 mb-1 font-medium text-sm" {...props} />,
-	h6: ({ node: _node, ...props }) => (
-		<h6 className="mt-4 mb-1 font-medium text-muted-foreground text-sm" {...props} />
-	),
-	p: ({ node: _node, ...props }) => <p className="my-2 leading-6" {...props} />,
 	ul: ({ node: _node, className, ...props }) => (
 		<ul
 			className={
@@ -108,9 +172,12 @@ const COMPONENTS: Components = {
 		<blockquote className="my-3 border-l-2 pl-3 text-muted-foreground" {...props} />
 	),
 	hr: ({ node: _node, ...props }) => <hr className="my-5" {...props} />,
-	code: ({ node: _node, ...props }) => (
+	code: ({ node: _node, className, ...props }) => (
 		<code
-			className="rounded-[4px] bg-muted px-1 py-px font-mono text-[12px] [overflow-wrap:anywhere]"
+			className={cn(
+				"rounded-[4px] bg-muted px-1 py-px font-mono text-[12px] [overflow-wrap:anywhere]",
+				className,
+			)}
 			{...props}
 		/>
 	),
@@ -135,15 +202,39 @@ const COMPONENTS: Components = {
 /** Rendering may not change what an address says: links and images are judged by the components above. */
 const keepUrl = (url: string): string => url;
 
+const REMARK: Options["remarkPlugins"] = [remarkGfm];
+/** Fenced code in a pinned language is highlighted offline (./highlight.ts); everything else stays as written. */
+const REHYPE: Options["rehypePlugins"] = [highlightCode];
+
 /**
- * An issue's Markdown body, safely: GitHub-flavoured Markdown as React elements, never `innerHTML`. Raw HTML in the
- * text is shown as text, images never load, and only `http`, `https` and `mailto` links are links
- * (apps/web/docs/markdown.md).
+ * Markdown from a file, safely: an issue's body or a document, as GitHub-flavoured Markdown turned into React
+ * elements, never `innerHTML`. Raw HTML in the text is shown as text, images never load, fenced code is highlighted
+ * from a pinned set of languages, and only `http`, `https` and `mailto` links leave the app; a document's relative
+ * link to another of the project's documents opens it in the app (`docLinks`). See apps/web/docs/markdown.md.
  */
-export function Markdown({ text }: { text: string }): ReactElement {
+export function Markdown({
+	text,
+	variant = "issue",
+	docLinks,
+}: {
+	text: string;
+	variant?: MarkdownVariant;
+	docLinks?: DocLinks;
+}): ReactElement {
+	const components = useMemo(() => markdownComponents(variant, docLinks), [variant, docLinks]);
 	return (
-		<div className="text-sm [&>*:first-child]:mt-0">
-			<ReactMarkdown remarkPlugins={[remarkGfm]} components={COMPONENTS} urlTransform={keepUrl}>
+		<div
+			className={cn(
+				"[&>*:first-child]:mt-0",
+				variant === "document" ? "max-w-[72ch] text-[15px] leading-[26px]" : "text-sm",
+			)}
+		>
+			<ReactMarkdown
+				remarkPlugins={REMARK}
+				rehypePlugins={REHYPE}
+				components={components}
+				urlTransform={keepUrl}
+			>
 				{text}
 			</ReactMarkdown>
 		</div>

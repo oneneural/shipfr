@@ -31,6 +31,14 @@
 	--status-progress: oklch(0.8 0.15 80);
 	--status-review: oklch(0.7 0.15 290);
 	--status-done: oklch(0.72 0.15 150);
+	/* Fenced code (src/components/markdown.tsx): highlight.js's token classes, each at least 4.5:1 on --muted. */
+	--code-comment: oklch(0.52 0.015 128);
+	--code-keyword: oklch(0.5 0.17 300);
+	--code-string: oklch(0.48 0.12 145);
+	--code-number: oklch(0.52 0.14 55);
+	--code-title: oklch(0.48 0.13 250);
+	--code-type: oklch(0.5 0.12 200);
+	--code-deletion: oklch(0.52 0.19 25);
 }
 
 :root.dark {
@@ -46,6 +54,13 @@
 	--primary-foreground: oklch(0.202 0.017 129);
 	--destructive: oklch(0.65 0.2 25);
 	--sidebar: oklch(0.155 0.01 128);
+	--code-comment: oklch(0.66 0.015 125);
+	--code-keyword: oklch(0.78 0.12 300);
+	--code-string: oklch(0.82 0.13 135);
+	--code-number: oklch(0.8 0.12 65);
+	--code-title: oklch(0.8 0.1 240);
+	--code-type: oklch(0.8 0.09 195);
+	--code-deletion: oklch(0.74 0.15 25);
 }
 
 @theme inline {
@@ -136,5 +151,61 @@
 			/* biome-ignore lint/complexity/noImportantStyles: as above. */
 			transition-property: opacity, color, background-color, border-color !important;
 		}
+	}
+}
+
+/*
+ * Highlighted code: the classes highlight.js's grammars give tokens (lowlight). Colours only, from the tokens above,
+ * so a code block reads the same in both themes and nothing is styled inline.
+ */
+@layer components {
+	.hljs-comment,
+	.hljs-quote {
+		color: var(--code-comment);
+		font-style: italic;
+	}
+	.hljs-keyword,
+	.hljs-selector-tag,
+	.hljs-literal,
+	.hljs-built_in,
+	.hljs-meta .hljs-keyword {
+		color: var(--code-keyword);
+	}
+	.hljs-string,
+	.hljs-regexp,
+	.hljs-addition,
+	.hljs-symbol,
+	.hljs-template-tag {
+		color: var(--code-string);
+	}
+	.hljs-number,
+	.hljs-variable,
+	.hljs-template-variable,
+	.hljs-attr,
+	.hljs-attribute {
+		color: var(--code-number);
+	}
+	.hljs-title,
+	.hljs-section,
+	.hljs-name,
+	.hljs-selector-id,
+	.hljs-selector-class {
+		color: var(--code-title);
+	}
+	.hljs-type,
+	.hljs-params,
+	.hljs-meta,
+	.hljs-tag,
+	.hljs-bullet {
+		color: var(--code-type);
+	}
+	.hljs-deletion {
+		color: var(--code-deletion);
+	}
+	.hljs-emphasis {
+		font-style: italic;
+	}
+	.hljs-strong {
+		font-weight: 600;
 	}
 }
