@@ -18,6 +18,7 @@ ADR 0001 put search, backlinks and derived values in `index.sqlite`, rebuildable
 ### What is indexed
 
 - **Issues:** the readable ID, the title, the labels and the body (the fields a person searches by). An unreadable issue file is remembered by its stamp and matched by its ID only when it has one.
+- **Links** (since SHIP-13.4, 2026-12-03, schema 2): each issue's `documents`, the reverse side of a link that `doc show` lists (ADR 0010).
 - **Documents:** every document `doc list` lists under the project's mounts (ADR 0010): its title and body, by its path. A file the mount's exclusions leave out is never read, also through a symbolic link inside the mount that leads to it: such a link is not followed while listing, and `doc show` refuses it (reason `excluded`). Files too large or unreadable are remembered by stamp, with no text.
 
 ### Freshness without watching
@@ -36,11 +37,11 @@ An exact readable ID (any case, leading zeros ignored), UID or document path com
 
 ### Who writes it
 
-Only `search` and `index rebuild` write `index.sqlite`; `index status` opens it read-only and only compares stamps. Issue and document reads and writes never touch it. A browser signed in with the cookie may search and read the status, never rebuild.
+Only `search` and `index rebuild` write `index.sqlite`; `index status` opens it read-only and only compares stamps. `doc show` (since SHIP-13.4) opens it read-only for the links of the issues whose stamps still match, reads the other issue files itself, and never writes it, so its linked issues are current with or without an index. Issue and document reads and writes never touch it. A browser signed in with the cookie may search and read the status, never rebuild.
 
 ### The file
 
-`index.sqlite` is created with mode 0600 before SQLite opens it, carries `application_id` `0x53485049` ("SHPI") and `user_version` 1, and uses a rollback journal (`journal_mode DELETE`, so a read-only look makes no `-wal` or `-shm` file) with `synchronous NORMAL`. A schema change raises `user_version`; there are no migrations.
+`index.sqlite` is created with mode 0600 before SQLite opens it, carries `application_id` `0x53485049` ("SHPI") and `user_version` 2 (1 before SHIP-13.4 added links), and uses a rollback journal (`journal_mode DELETE`, so a read-only look makes no `-wal` or `-shm` file) with `synchronous NORMAL`. A schema change raises `user_version`; there are no migrations.
 
 | Found at `index.sqlite` | Search | `index rebuild` |
 | --- | --- | --- |
