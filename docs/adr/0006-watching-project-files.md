@@ -1,6 +1,6 @@
 # ADR 0006: Watching project files
 
-- **Status:** accepted (decision-16, founder 2026-11-30; before that, the coordinator approved the plan in SHIP-11.3's review, 2026-11-30). Amended 2026-12-02 by SHIP-13.11 ([dropped events](#2026-12-02-dropped-events-ship-1311)), approved in the coordinator's plan review.
+- **Status:** accepted (decision-16, founder 2026-11-30; before that, the coordinator approved the plan in SHIP-11.3's review, 2026-11-30). Amended 2026-12-02 by SHIP-13.11 ([dropped events](#2026-12-02-dropped-events-ship-1311)) and 2026-12-03 by SHIP-13.12 ([mounted documents](#2026-12-03-mounted-documents-ship-1312)), each approved in the coordinator's plan review.
 - **Date:** 2026-11-30
 - **Task:** SHIP-11.3 (SHIP-66), the See slice (SHIP-11)
 - **Deciders:** drafted by the executor, reviewed by the coordinator
@@ -100,3 +100,47 @@ A check is synchronous (`lstatSync`; `fs.promises` costs three times the CPU for
 - The two-second live promise holds while `fseventsd` drops or delays events, except for the first change after a quiet spell (up to 5 s).
 - The service stats every watched file every 5 s while it runs. The log gets one line when a check first finds a change no event announced.
 - Every write sets a file's change time, so a check finds every edit the content sweep would; the sweep is still what restarts a watcher that went quiet and re-reads the registry.
+
+## 2026-12-03: Mounted documents (SHIP-13.12)
+
+### Context
+
+Mounted documents ([ADR 0010](0010-documents-are-mounted-in-place-and-linked-by-path.md)) live in the project's own folders, outside `.shipfr/`, and change with every editor save. The browser's docs view (SHIP-13.5) needs to stay live as issues do. Search was already correct without watching: it compares stamps before every answer ([ADR 0011](0011-search-through-a-rebuildable-index.md)). The watch had to see exactly the documents `doc list` lists, keep `.git`, `node_modules` and the mount's exclusions out, and stay cheap on a large docs tree.
+
+### Decision
+
+- **One walk.** The store's `scanMount` is the one synchronous walk of a mount (sorted, excluded folders never entered, links followed only while their real path stays inside the mount, `lstat` and `realpath` only), shared by `doc list`, the search refresh, the watcher and its check. The filter it applies (core's `watchMountOf`: ADR 0010's exclusions and the Markdown names) comes from core, so there is no second copy of the rules.
+- **A watcher per folder.** Each folder the walk enters is watched by itself, not recursively (a file mount watches its folder for that one name), each real folder once across overlapping mounts. An event naming a Markdown file the filter wants is a hint for that path; one naming a folder makes the store walk again, open and close the folders that differ, and hint every document.
+- **The cap.** At most 256 mount folders per project are watched, the shallowest first. The rest are not watched but are still walked by the check, so a change there shows within 5 s. The service logs once per project when it caps.
+- **The check covers documents.** `checkDocuments()` runs with `check()` at the same times (every 5 s, every 1 s after a miss): it walks the mounts again and compares each document's stats and the set of folders with the last check. A path beyond the cap, or a changed set of folders, is not a miss.
+- **The event.** The reconciler compares the listed documents by stamp, reads only those whose stamp moved, and publishes one `document.changed` (`origin: "external"`) per difference: `document` (`path`, `mount`, `previous_path`) and the revision now, null when the path is no longer a document. A gone path and a new path with the same revision, and no other path with it, are one rename. A `touch` gives nothing. `issue` is null; `Change` became a union, and a client tells the shapes apart by `kind`.
+- **Mount changes re-arm.** A mount or unmount through ShipFR, or a hand edit of `documentation`, makes the reconciler re-read the mounts; documents that come into or leave view that way give no event (the `project.edited` says the mounts changed), and the watcher follows the new mounts in place without closing the issue watchers.
+- **No echo.** ShipFR writes no document in M1, so every document change is outside ShipFR and no lock is taken; a later task that writes documents records them through the reconciler's sink first, as issue writes are.
+- **Faster checks after a watcher starts.** A new folder watcher can miss its first moments on macOS (the first edit after a mount took about 2 s in the tests, found only by the 5 s check). So for 10 s after any watcher starts or stops the checks run every second, then go back to 5 s; what they find then is not a miss.
+- **The sweep** (60 s) compares documents by stamp, not by content: every write sets the change time.
+
+### Bounds and cost
+
+The bounds are the issues' (above): about half a second when events arrive, within 5 s for the first dropped change, then about a second; a change in a folder beyond the cap, within 5 s.
+
+COST_PARAGRAPH
+
+### Alternatives considered
+
+| Option | Trade-off | Outcome |
+| --- | --- | --- |
+| **One synchronous walk shared by listing, watching and checking** | One rule for what a document is; `doc list` and the search refresh block the loop for the walk | **Chosen** |
+| An async walk for listing, a second sync walk for the check | No block for `doc list`; two walks to keep in step | Rejected |
+| A recursive watcher on each mount | One watcher, but it enters `.git` and `node_modules` and isn't supported on every platform | Rejected |
+| No cap on watched folders | A whole repository mounted could arm thousands of watchers on macOS's one shared stream | Rejected |
+| Two events for a rename | Simpler; the open document page couldn't follow a rename | Rejected |
+| A `document` field on every change | Every existing event and test gains `document: null` | Rejected |
+| Comparing every document's content at the sweep | About 150 ms of reading per 1,000 documents a minute, for a change no stamp would show | Rejected |
+
+### Consequences
+
+- A document edited in any editor shows live in clients, with the issues' bounds; a client built before `document.changed` reads it as "something in this project changed" and refreshes the project.
+- A docs tree deeper or wider than 256 folders shows changes in its lower folders within 5 s, not half a second.
+- `doc list` and the search refresh walk synchronously in the service; the block is measured above.
+- For 10 s after any watcher starts or stops, every project is checked every second.
+
