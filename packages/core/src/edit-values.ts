@@ -24,11 +24,18 @@ export type LabelEdit =
 			readonly remove: readonly string[];
 	  };
 
+/**
+ * How an edit changes the linked documents: a whole new list (`[]` clears it), or links removed and then added. Paths
+ * are in NFC; whether each added one is a document is checked under the project lock, where it is written.
+ */
+export type DocumentEdit = LabelEdit;
+
 /** The values an edit asks for, as the file will hold them. A field left out is not asked for. */
 export interface AskedValues {
 	/** The text fields, in `EDITABLE_FIELDS` order; null clears. */
 	readonly text: ReadonlyMap<TextField, string | null>;
 	readonly labels?: LabelEdit;
+	readonly documents?: DocumentEdit;
 	/** Null clears. */
 	readonly estimate?: Estimate | null;
 	readonly body?: string;
@@ -71,11 +78,17 @@ export function parseAskedValues(
 	if (!labels.ok) return labels;
 	const estimate = input.estimate === undefined ? undefined : parseEstimate(input.estimate);
 	if (estimate !== undefined && !estimate.ok) return estimate;
+	const documents = parseDocuments(input);
+	if (!documents.ok) return documents;
 	const body = input.body === undefined ? undefined : parseBody(input.body);
 	if (body !== undefined && !body.ok) return body;
 
 	const none =
-		text.size === 0 && labels.value === null && estimate === undefined && body === undefined;
+		text.size === 0 &&
+		labels.value === null &&
+		estimate === undefined &&
+		documents.value === null &&
+		body === undefined;
 	if (none && !noneAllowed) {
 		return failure(
 			"invalid_input",
@@ -86,6 +99,7 @@ export function parseAskedValues(
 		text,
 		...(labels.value === null ? {} : { labels: labels.value }),
 		...(estimate === undefined ? {} : { estimate: estimate.value }),
+		...(documents.value === null ? {} : { documents: documents.value }),
 		...(body === undefined ? {} : { body: body.value }),
 	});
 }
@@ -229,6 +243,57 @@ function parseLabels(
 			"invalid_input",
 			`The label ${JSON.stringify(both)} is both added and removed.`,
 			{ details: { field: "labels", value: both } },
+		);
+	}
+	if (add.length === 0 && remove.length === 0) return success(null);
+	return success({ kind: "change", add: [...new Set(add)], remove });
+}
+
+/**
+ * The documents an edit links and unlinks, in NFC (ADR 0010), as labels are edited. Only their shape is checked here:
+ * strings without NUL, each once, never both added and removed. Whether a path is a document is decided where it is
+ * written, under the project lock.
+ */
+function parseDocuments(
+	input: Pick<FieldInput, "documents" | "add_documents" | "remove_documents">,
+): Outcome<DocumentEdit | null> {
+	const { documents, add_documents: added = [], remove_documents: removed = [] } = input;
+	for (const path of [...(documents ?? []), ...added, ...removed]) {
+		if (typeof path !== "string" || path.includes("\0")) {
+			return failure("invalid_input", "A document path must be text without NUL characters.", {
+				hint: "Give the path relative to the project root, as `shipfr doc list` shows it.",
+				details: { field: "documents" },
+			});
+		}
+	}
+	const nfc = (paths: readonly string[]): string[] => paths.map((path) => path.normalize("NFC"));
+	if (documents !== undefined) {
+		if (added.length > 0 || removed.length > 0) {
+			return failure(
+				"invalid_input",
+				"Give the whole list of documents, or documents to add and remove, not both.",
+				{ details: { field: "documents" } },
+			);
+		}
+		const list = nfc(documents ?? []);
+		const repeated = list.find((path, i) => list.indexOf(path) !== i);
+		if (repeated !== undefined) {
+			return failure(
+				"invalid_input",
+				`The document ${JSON.stringify(repeated)} is given more than once.`,
+				{ details: { field: "documents", value: repeated } },
+			);
+		}
+		return success({ kind: "set", labels: list });
+	}
+	const add = nfc(added);
+	const remove = nfc(removed);
+	const both = add.find((path) => remove.includes(path));
+	if (both !== undefined) {
+		return failure(
+			"invalid_input",
+			`The document ${JSON.stringify(both)} is both linked and unlinked.`,
+			{ details: { field: "documents", value: both } },
 		);
 	}
 	if (add.length === 0 && remove.length === 0) return success(null);

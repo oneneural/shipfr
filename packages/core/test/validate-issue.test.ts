@@ -76,13 +76,26 @@ describe("a valid issue", () => {
 			"milestone_uid",
 			"cycle_uid",
 			"release_uid",
-			"documents",
 			"updated_at",
 			"aliases",
 		];
 		expect(
 			validate(Object.fromEntries(reserved.map((key) => [key, '"x"']))).diagnostics,
 		).toStrictEqual([]);
+	});
+
+	it("takes any list of strings as `documents`: what each names is checked where links resolve (SHIP-13.4)", () => {
+		expect(validate({ documents: '["docs/a.md", "../x.md", ""]' }).diagnostics).toStrictEqual([]);
+		expect(validate({ documents: "[]" }).diagnostics).toStrictEqual([]);
+		expect(validate({ documents: "null" }).diagnostics).toStrictEqual([]);
+	});
+
+	it("refuses `documents` that is not a list of strings (ADR 0010)", () => {
+		for (const wrong of ['"docs/a.md"', "[1]", "{a: b}"]) {
+			expect(validate({ documents: wrong }).diagnostics).toMatchObject([
+				{ code: "validation.wrong_type", severity: "error", key: "documents" },
+			]);
+		}
 	});
 });
 

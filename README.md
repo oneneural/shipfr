@@ -62,7 +62,8 @@ shipfr project reset-claims --actor dana   # ends every live claim in the projec
 shipfr doc mount docs --exclude drafts   # mount your docs folder where it is: one item in .shipfr/project.md
 shipfr doc mount README.md            # a single Markdown file works too, and so does the project root (.)
 shipfr doc list                       # every mounted document by path, with its title
-shipfr doc show docs/guide.md         # one document, read in place; ShipFR never writes your docs
+shipfr doc show docs/guide.md         # one document, read in place, with the issues that link to it; ShipFR never writes your docs
+shipfr issue edit MYP-1 --add-doc docs/guide.md   # link a document to an issue; issue show lists it, --remove-doc unlinks
 shipfr search import recovery         # issues and documents with those words, always current (or MYP-1, or a path)
 shipfr search login --all             # in every registered project
 shipfr index status                   # the search index is a copy ShipFR can delete and rebuild: index rebuild

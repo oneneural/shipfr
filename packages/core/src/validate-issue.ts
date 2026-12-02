@@ -7,6 +7,7 @@ import {
 import {
 	boolean,
 	date,
+	documentPaths,
 	estimate,
 	extensions,
 	labels,
@@ -38,6 +39,8 @@ const ISSUE_RULES: FileRules = {
 		estimate: { required: false, check: estimate },
 		due: { required: false, check: date },
 		blocked_by: { required: false, check: uidList },
+		// Only its shape is an error; an entry that is not a document is a warning where links are resolved (ADR 0010).
+		documents: { required: false, check: documentPaths },
 		extensions: { required: false, check: extensions },
 	},
 	reserved: new Set([
@@ -46,7 +49,6 @@ const ISSUE_RULES: FileRules = {
 		"milestone_uid",
 		"cycle_uid",
 		"release_uid",
-		"documents",
 		"updated_at",
 		"aliases",
 	]),

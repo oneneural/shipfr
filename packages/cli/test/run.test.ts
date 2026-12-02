@@ -346,9 +346,11 @@ describe("issue commands", () => {
 					estimate: null,
 					due: null,
 					blocked_by: [],
+					documents: [],
 					body: null,
 				},
 				blockers: [],
+				documents: [],
 				claim: null,
 			};
 			const showApi = fakeApi({ ok: true, value: showValue, warnings: [] });
@@ -394,7 +396,7 @@ describe("issue commands", () => {
 			error: {
 				code: "invalid_input",
 				message:
-					"issue edit needs a change: --title, --status, --priority, --assignee, --add-label, --remove-label, --labels, --estimate, --due, --body-file or --clear, such as --status in_progress; or only --expected-revision to check it.",
+					"issue edit needs a change: --title, --status, --priority, --assignee, --add-label, --remove-label, --labels, --add-doc, --remove-doc, --estimate, --due, --body-file or --clear, such as --status in_progress; or only --expected-revision to check it.",
 			},
 		});
 		const unknown = await run(
@@ -493,7 +495,7 @@ describe("issue commands", () => {
 		],
 		[
 			["--clear", "blocked"],
-			'"blocked" can\'t be cleared: use priority, assignee, labels, estimate, due.',
+			'"blocked" can\'t be cleared: use priority, assignee, labels, documents, estimate, due.',
 		],
 		[["--clear", "due", "--due", "2026-12-15"], "Set --due or clear it, not both."],
 		[["--clear", "estimate", "--estimate", "3 points"], "Set --estimate or clear it, not both."],
@@ -584,6 +586,45 @@ describe("issue commands", () => {
 		expect(seen).toMatchObject({ labels: null, estimate: null });
 		await run(["issue", "edit", "ATL-42", "--body-file", "-"], api);
 		expect(seen).toMatchObject({ body: "" });
+	});
+
+	it("passes --add-doc and --remove-doc as given, and --clear documents as null (SHIP-13.4)", async () => {
+		let seen: unknown;
+		const api = fakeApi({ ok: false, error: { code: "internal", message: "stop" } });
+		api.editIssue = async (input) => {
+			seen = input;
+			return { ok: false, error: { code: "internal", message: "stop" } };
+		};
+		await run(
+			[
+				"issue",
+				"edit",
+				"ATL-42",
+				"--add-doc",
+				"docs/a, b.md",
+				"--add-doc",
+				"README.md",
+				"--remove-doc",
+				"docs/old.md",
+			],
+			api,
+		);
+		expect(seen).toStrictEqual({
+			scope: { cwd: "/home/dana/dev/atlas" },
+			ref: "ATL-42",
+			add_documents: ["docs/a, b.md", "README.md"],
+			remove_documents: ["docs/old.md"],
+		});
+		await run(["issue", "edit", "ATL-42", "--clear", "documents"], api);
+		expect(seen).toMatchObject({ documents: null });
+		const both = await run(
+			["issue", "edit", "ATL-42", "--add-doc", "a.md", "--clear", "documents", "--json"],
+			api,
+		);
+		expect(both.code).toBe(2);
+		expect(JSON.parse(both.stdout).error.message).toBe(
+			"Link or unlink documents, or clear them, not both.",
+		);
 	});
 
 	it.each([
@@ -923,6 +964,7 @@ describe("issue create", () => {
 			estimate: { value: 1, unit: "days" },
 			due: "2026-12-15",
 			blocked_by: [],
+			documents: [],
 			body: "## Goal\n\nPasskeys.\n",
 			revision: `sha256:${"c".repeat(64)}`,
 			updated_at: "2026-11-30T09:00:00.000Z",
@@ -1943,6 +1985,7 @@ describe("shipfr doc", () => {
 						body: "Read me.\n",
 						diagnostics: [],
 					},
+					linked_issues: [],
 				},
 				warnings: [],
 			}),
@@ -1950,7 +1993,46 @@ describe("shipfr doc", () => {
 		expect(shown.code).toBe(0);
 		expect(shown.stdout).toMatch(/^The guide\n/);
 		expect(shown.stdout).toContain("docs/guide.md  sha256:aaaaaaaaaaaa\n");
+		expect(shown.stdout).toContain("Linked issues  (none)\n");
 		expect(shown.stdout).toContain("  Read me.\n");
+	});
+
+	it("shows the issues that link to a document, and an issue's documents with the ones that don't resolve (SHIP-13.4)", async () => {
+		const shown = await run(
+			["doc", "show", "docs/guide.md"],
+			fakeApi({
+				ok: true,
+				value: {
+					project: ATLAS,
+					document: {
+						...LIST.documents[1],
+						frontmatter: null,
+						body: "",
+						diagnostics: [],
+					},
+					linked_issues: [
+						{
+							uid: null,
+							id: "ATL-42",
+							title: "Add email sign-in",
+							status: "in_progress",
+							file: ".shipfr/issues/ATL-42-add-email-sign-in.md",
+						},
+						{
+							uid: null,
+							id: "ATL-43",
+							title: "Reset password",
+							status: "todo",
+							file: ".shipfr/issues/ATL-43-reset-password.md",
+						},
+					],
+				},
+				warnings: [],
+			}),
+		);
+		expect(shown.stdout).toContain(
+			"Linked issues  ATL-42  Add email sign-in  (In Progress)\n               ATL-43  Reset password  (To Do)\n",
+		);
 	});
 
 	it("exits 3 for a refused document, with the reason in the envelope", async () => {

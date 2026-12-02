@@ -14,6 +14,7 @@ import {
 	type IndexAnswer,
 	type IndexBatch,
 	type IndexEntry,
+	type IndexedIssue,
 	type IndexInspection,
 	type IndexKey,
 	type IndexNote,
@@ -31,7 +32,7 @@ import { errorCode } from "./io-failure.ts";
 // schema and the SQL. What is indexed, when and in which order hits come is core's rule.
 
 /** `PRAGMA user_version`: a schema change raises it, and an older file is emptied and built again, never migrated. */
-export const INDEX_SCHEMA_VERSION = 1;
+export const INDEX_SCHEMA_VERSION = 2;
 
 /** `PRAGMA application_id`, "SHPI": tells the index from the runtime store ("SHPR") and any other database. */
 const APPLICATION_ID = 0x53485049;
@@ -433,6 +434,28 @@ export function createFileSearchIndex(
 			}
 		},
 
+		async issueLinks(projectUid) {
+			const { DatabaseSync: Database } = await load();
+			try {
+				if (!lstatSync(path).isFile()) return null;
+			} catch {
+				return null;
+			}
+			const found = classify(Database, true);
+			if (found.state !== "ok") {
+				if ("db" in found) found.db.close();
+				return null;
+			}
+			try {
+				return snapshot(found.db, () => readIssueLinks(found.db, projectUid));
+			} catch {
+				// Damaged or busy: the caller reads the issue files instead.
+				return null;
+			} finally {
+				found.db.close();
+			}
+		},
+
 		close() {
 			closeFile();
 			memory?.close();
@@ -481,11 +504,14 @@ function apply(db: DatabaseSync, batch: IndexBatch): IndexAnswer | null {
 		db.prepare(`DELETE FROM texts WHERE rowid IN (SELECT id FROM entries WHERE ${where})`).run(
 			...args,
 		);
+		db.prepare(`DELETE FROM links WHERE entry_id IN (SELECT id FROM entries WHERE ${where})`).run(
+			...args,
+		);
 		db.prepare(`DELETE FROM entries WHERE ${where}`).run(...args);
 		db.prepare(`DELETE FROM projects WHERE ${where.replaceAll("project_uid", "uid")}`).run(...args);
 	};
 	if (batch.clear === "all") {
-		db.exec("DELETE FROM texts; DELETE FROM entries; DELETE FROM projects;");
+		db.exec("DELETE FROM texts; DELETE FROM links; DELETE FROM entries; DELETE FROM projects;");
 	} else if (batch.clear !== undefined) {
 		for (const uid of batch.clear) forget("project_uid = ?", uid);
 	}
@@ -495,7 +521,15 @@ function apply(db: DatabaseSync, batch: IndexBatch): IndexAnswer | null {
 
 	const find = db.prepare("SELECT id, stamp FROM entries WHERE project_uid = ? AND key = ?");
 	const removeText = db.prepare("DELETE FROM texts WHERE rowid = ?");
-	const removeEntry = db.prepare("DELETE FROM entries WHERE id = ?");
+	const removeLinks = db.prepare("DELETE FROM links WHERE entry_id = ?");
+	const removeEntryRow = db.prepare("DELETE FROM entries WHERE id = ?");
+	const removeEntry = {
+		run(id: number): void {
+			removeLinks.run(id);
+			removeEntryRow.run(id);
+		},
+	};
+	const insertLink = db.prepare("INSERT OR IGNORE INTO links (entry_id, path) VALUES (?, ?)");
 	const insertEntry = db.prepare(
 		`INSERT INTO entries (project_uid, key, kind, path, stamp, ref_id, id_key, uid, status, mount, title, path_fold,
 			searchable, head) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
@@ -516,7 +550,7 @@ function apply(db: DatabaseSync, batch: IndexBatch): IndexAnswer | null {
 				removeText.run(row.id);
 				removeEntry.run(row.id);
 			}
-			put(insertEntry, insertText, update.projectUid, key, entry);
+			put(insertEntry, insertText, insertLink, update.projectUid, key, entry);
 		}
 		for (const { key, expected } of update.drop) {
 			const row = find.get(update.projectUid, key) as { id: number; stamp: string } | undefined;
@@ -532,6 +566,7 @@ function apply(db: DatabaseSync, batch: IndexBatch): IndexAnswer | null {
 function put(
 	insertEntry: StatementSync,
 	insertText: StatementSync,
+	insertLink: StatementSync,
 	projectUid: string,
 	key: IndexKey,
 	entry: IndexEntry,
@@ -554,6 +589,7 @@ function put(
 		entry.searchable ? 1 : 0,
 		body.slice(0, HEAD_CHARS),
 	) as { id: number };
+	for (const link of entry.links) insertLink.run(id, link.normalize("NFC"));
 	if (!entry.searchable) return;
 	insertText.run(
 		id,
@@ -673,6 +709,46 @@ export function marked(snippet: string): MarkedText {
 	return { text, highlights };
 }
 
+/** A project's indexed issues by file name, each with its links (`doc show`'s reverse side). */
+function readIssueLinks(db: DatabaseSync, projectUid: string): Map<string, IndexedIssue> {
+	const issues = new Map<string, { -readonly [K in keyof IndexedIssue]: IndexedIssue[K] }>();
+	const rows = db
+		.prepare(
+			`SELECT id, path, stamp, ref_id, uid, status, title FROM entries
+			WHERE project_uid = ? AND kind = 'issue'`,
+		)
+		.all(projectUid) as {
+		id: number;
+		path: string;
+		stamp: string;
+		ref_id: string | null;
+		uid: string | null;
+		status: string | null;
+		title: string | null;
+	}[];
+	const byId = new Map<number, string[]>();
+	for (const row of rows) {
+		const links: string[] = [];
+		byId.set(row.id, links);
+		issues.set(row.path, {
+			stamp: row.stamp,
+			id: row.ref_id,
+			uid: row.uid,
+			title: row.title,
+			status: row.status,
+			links,
+		});
+	}
+	const links = db
+		.prepare(
+			`SELECT l.entry_id, l.path FROM links l JOIN entries e ON e.id = l.entry_id
+			WHERE e.project_uid = ? ORDER BY l.rowid`,
+		)
+		.all(projectUid) as { entry_id: number; path: string }[];
+	for (const link of links) byId.get(link.entry_id)?.push(link.path);
+	return issues;
+}
+
 function readProjects(db: DatabaseSync): IndexInspection["projects"] {
 	const projects = new Map<string, { stamps: Map<IndexKey, string>; indexedAt: string | null }>();
 	for (const row of db.prepare("SELECT uid, indexed_at FROM projects").all() as {
@@ -726,6 +802,8 @@ function createSchema(db: DatabaseSync): void {
 		CREATE INDEX entries_id_key ON entries (id_key);
 		CREATE INDEX entries_uid ON entries (uid);
 		CREATE INDEX entries_path_fold ON entries (path_fold);
+		CREATE TABLE links (entry_id INTEGER NOT NULL, path TEXT NOT NULL, UNIQUE (entry_id, path));
+		CREATE INDEX links_path ON links (path);
 		CREATE VIRTUAL TABLE texts USING fts5(ref, title, labels, body, tokenize = 'unicode61 remove_diacritics 2');
 		PRAGMA application_id = ${APPLICATION_ID};
 		PRAGMA user_version = ${INDEX_SCHEMA_VERSION};

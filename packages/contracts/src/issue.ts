@@ -1,5 +1,6 @@
 import type { ClaimView } from "./claim.ts";
 import type { Diagnostic } from "./diagnostic.ts";
+import type { DocumentRefusal } from "./docs.ts";
 import type { ProjectSummary } from "./records.ts";
 
 /** The fixed M1 workflow (ADR 0001): stored as these slugs, shown with `STATUS_LABEL`. */
@@ -85,6 +86,11 @@ export interface IssueDetail extends IssueSummary {
 	readonly due: string | null;
 	/** Issue UIDs, as stored. */
 	readonly blocked_by: readonly string[];
+	/**
+	 * Linked documents (ADR 0010, decision-31): paths relative to the project root, as stored, in file order. Stored on
+	 * the issue only; the document is never written.
+	 */
+	readonly documents: readonly string[];
 	/** The text after the closing `---` line, as written; null when the file can't be parsed. */
 	readonly body: string | null;
 }
@@ -111,11 +117,30 @@ export interface Blocker {
 	readonly status: IssueStatus | null;
 }
 
+/**
+ * A `documents` entry, with the document it names when there is one. An entry resolves only when it is a document of
+ * the issue's project in its listed spelling, case included (ADR 0010); otherwise `reason` says why, and the issue
+ * carries a `link.document_unresolved` warning.
+ */
+export interface LinkedDocument {
+	/** The entry as stored. */
+	readonly path: string;
+	readonly resolved: boolean;
+	/** The key of the mount it is listed under; null when it doesn't resolve. */
+	readonly mount: string | null;
+	/** The document's title (ADR 0010); null when it doesn't resolve. */
+	readonly title: string | null;
+	/** Why it doesn't resolve; null when it does. */
+	readonly reason: DocumentRefusal | null;
+}
+
 export interface IssueShow {
 	readonly project: ProjectRef;
 	readonly issue: IssueDetail;
 	/** One per `blocked_by` entry, in file order. */
 	readonly blockers: readonly Blocker[];
+	/** One per `documents` entry, in file order. */
+	readonly documents: readonly LinkedDocument[];
 	/**
 	 * The issue's live claim, from the runtime store; null when no one holds it, its lease has ended, or the runtime
 	 * store can't be read (then with a `claims.unavailable` warning).
@@ -132,6 +157,7 @@ export type EditableField =
 	| "labels"
 	| "estimate"
 	| "due"
+	| "documents"
 	| "body";
 
 export const EDITABLE_FIELDS: readonly EditableField[] = [
@@ -142,6 +168,7 @@ export const EDITABLE_FIELDS: readonly EditableField[] = [
 	"labels",
 	"estimate",
 	"due",
+	"documents",
 	"body",
 ];
 
@@ -150,12 +177,12 @@ export type TextField = "title" | "status" | "priority" | "assignee" | "due";
 
 /**
  * One field `issue edit` changed: its value before and after. A text field or the estimate is null for no value;
- * labels are `[]` for none; the body is its full text.
+ * labels and documents are `[]` for none; the body is its full text.
  */
 export type FieldChange =
 	| { readonly field: TextField; readonly previous: string | null; readonly value: string | null }
 	| {
-			readonly field: "labels";
+			readonly field: "labels" | "documents";
 			readonly previous: readonly string[];
 			readonly value: readonly string[];
 	  }

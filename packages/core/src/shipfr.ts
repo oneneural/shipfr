@@ -154,8 +154,13 @@ export function createShipfr(ports: Ports): ShipfrApi {
 		// Documents are read through the reader only: listing and showing never write (SHIP-45, ADR 0010).
 		listDocs: ({ scope, mount }) =>
 			guard(() => inProject(scope, "read", (project) => listDocs(reader.content, project, mount))),
+		// Its linked issues come from the index's read only, and from the issue files it doesn't hold as they are now.
 		showDoc: ({ scope, path }) =>
-			guard(() => inProject(scope, "read", (project) => showDoc(reader.content, project, path))),
+			guard(() =>
+				inProject(scope, "read", (project) =>
+					showDoc({ content: reader.content, index: ports.index }, project, path),
+				),
+			),
 		// The two writes to the descriptor: the writer, the project lock, the branch gate and the journal.
 		mountDocs: ({ scope, ...input }) =>
 			guard(() => inProject(scope, "write", (project) => mountDocs(ports, project, input))),

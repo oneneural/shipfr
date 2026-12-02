@@ -17,7 +17,9 @@ import {
 	type IssueFile,
 	summarizeIssue,
 	viewIssue,
+	withDiagnostics,
 } from "./issue-view.ts";
+import { resolveLinks } from "./links.ts";
 import { failure, success } from "./outcome.ts";
 import type { ClaimReader, Clock, ContentReader, SourceRead } from "./ports.ts";
 
@@ -45,8 +47,8 @@ export async function listIssues(
 }
 
 /**
- * One issue by readable ID or UID, with its blockers (SHIP-24, SHIP-27) and its live claim (SHIP-37). Invalid files
- * are shown, not refused.
+ * One issue by readable ID or UID, with its blockers (SHIP-24, SHIP-27), its linked documents (ADR 0010; one that
+ * doesn't resolve is a warning on the issue) and its live claim (SHIP-37). Invalid files are shown, not refused.
  */
 export async function showIssue(
 	content: ContentReader,
@@ -61,7 +63,13 @@ export async function showIssue(
 	const files = loaded.value;
 	const found = findIssue(files, wanted.value, project);
 	if (!found.ok) return found;
-	const match = found.value;
+	const links = await resolveLinks(
+		content,
+		project,
+		found.value.detail.documents,
+		found.value.keyLines.get("documents"),
+	);
+	const match = withDiagnostics(found.value, links.warnings);
 
 	const blockers = match.detail.blocked_by.map((uid): Blocker => {
 		const blocker = files.find(({ detail }) => detail.uid === uid)?.detail;
@@ -77,7 +85,13 @@ export async function showIssue(
 					claims.clock.now(),
 				);
 	return success(
-		{ project: refOf(project), issue: match.detail, blockers, claim: shown.claim },
+		{
+			project: refOf(project),
+			issue: match.detail,
+			blockers,
+			documents: links.documents,
+			claim: shown.claim,
+		},
 		shown.warnings,
 	);
 }

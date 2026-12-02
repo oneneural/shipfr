@@ -608,6 +608,8 @@ export interface IndexEntry {
 	readonly title: string | null;
 	/** False for a file that is remembered (its stamp) but has nothing to search: unreadable, too large. */
 	readonly searchable: boolean;
+	/** An issue's `documents`, in NFC (ADR 0010): the reverse links `doc show` reads; empty for a document. */
+	readonly links: readonly string[];
 	/** The searched text: the ID or the path, the title, the labels, the body. */
 	readonly text: {
 		readonly ref: string;
@@ -713,6 +715,18 @@ export interface IndexSession {
 	count(projectUid: string): Promise<{ readonly issues: number; readonly documents: number }>;
 }
 
+/** An issue as the index holds it, for the reverse side of its document links (`doc show`). */
+export interface IndexedIssue {
+	/** The stamp the issue file had when it was indexed. */
+	readonly stamp: string;
+	readonly id: string | null;
+	readonly uid: string | null;
+	readonly title: string | null;
+	readonly status: string | null;
+	/** Its `documents`, in NFC. */
+	readonly links: readonly string[];
+}
+
 /** What `inspect` finds: the file's state and, when it can be read, each project's stamps and time. */
 export interface IndexInspection {
 	readonly file: IndexFileView;
@@ -739,6 +753,11 @@ export interface SearchIndex {
 	open(options?: { readonly rebuild?: boolean; readonly memory?: boolean }): Promise<IndexSession>;
 	/** Reads what is there without creating, changing or repairing anything (`index status`). */
 	inspect(): Promise<IndexInspection>;
+	/**
+	 * A project's indexed issues by file name, read like `inspect`: nothing is created, changed or repaired. Null when
+	 * there is no usable index file (missing, damaged, older, newer, foreign, busy).
+	 */
+	issueLinks(projectUid: string): Promise<ReadonlyMap<string, IndexedIssue> | null>;
 }
 
 export interface Clock {

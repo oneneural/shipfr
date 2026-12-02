@@ -222,6 +222,20 @@ export const issueEditSchema = exact<IssueEditArgs>()(
 			.exactOptional(),
 		add_labels: list.describe("Labels to add at the end, in this order.").exactOptional(),
 		remove_labels: list.describe("Labels to remove.").exactOptional(),
+		documents: list
+			.nullable()
+			.describe(
+				"The whole new list of linked documents, as paths from doc_list; [] or null clears it. Not with add_documents or remove_documents.",
+			)
+			.exactOptional(),
+		add_documents: list
+			.describe(
+				"Documents to link, as paths from doc_list (relative to the project root). Each must be a document now: else not_found.document with details.reason.",
+			)
+			.exactOptional(),
+		remove_documents: list
+			.describe("Links to remove, as stored; a broken link can be removed too.")
+			.exactOptional(),
 		estimate: estimate.nullable().describe("{ value, unit }; null clears it.").exactOptional(),
 		body: body.describe("The whole new body.").exactOptional(),
 		idempotency_key: idempotencyKey,
