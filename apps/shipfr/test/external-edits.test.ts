@@ -7,11 +7,17 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { createServiceClient } from "@shipfr/client";
-import type { Envelope, ServiceControl, ServiceEvent } from "@shipfr/contracts";
+import type {
+	Envelope,
+	IssueDetail,
+	IssueSummary,
+	ServiceControl,
+	ServiceEvent,
+} from "@shipfr/contracts";
 import type { WatchFolders } from "@shipfr/service";
 import { createServiceFiles, watchProjectFolders } from "@shipfr/store";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -220,6 +226,68 @@ describe("edits made outside ShipFR while the service runs", () => {
 			project,
 			issue: null,
 			revision: shown.descriptor.revision,
+		});
+	});
+
+	// SHIP-11.6: on macOS a file that was ever hard-linked gives no watch event when it is deleted; ShipFR's create
+	// leaves a file that never was, so deleting it shows like any other delete.
+	it("gives issue.deleted within 2 s for a file `issue create` made through the service, after exactly one issue.created", async () => {
+		const m = machine();
+		const atlas = m.project("atlas");
+		expect(shipfr(["project", "add"], atlas, m).code).toBe(0);
+		await startService(m);
+		const stream = await follow(m);
+		const created = json<{ issue: IssueDetail }>(
+			["issue", "create", "--title", "Pack the bags"],
+			atlas,
+			m,
+		).issue;
+		const [event] = await stream.settle(1, 1000);
+		expect(event).toMatchObject({
+			kind: "issue.created",
+			origin: "shipfr",
+			issue: { id: created.id, file: basename(created.file) },
+			revision: created.revision,
+		});
+		// The file in place is the copy renamed over the linked one: the time `create` reports is the one a list reads.
+		const listed = json<{ issues: IssueSummary[] }>(["issue", "list"], atlas, m).issues.find(
+			(issue) => issue.id === created.id,
+		);
+		expect(listed).toMatchObject({ revision: created.revision, updated_at: created.updated_at });
+
+		const wroteAt = Date.now();
+		rmSync(join(atlas, created.file));
+		const [deleted] = (await stream.settle(2)).slice(-1);
+		expect((stream.arrived[1] ?? Number.POSITIVE_INFINITY) - wroteAt).toBeLessThan(2000);
+		expect(deleted).toMatchObject({
+			kind: "issue.deleted",
+			origin: "external",
+			issue: { id: created.id, file: basename(created.file) },
+			revision: null,
+		});
+	});
+
+	it("gives issue.deleted within 2 s for a file `issue create` made with no service running", async () => {
+		const m = machine();
+		const atlas = m.project("atlas");
+		expect(shipfr(["project", "add"], atlas, m).code).toBe(0);
+		const created = json<{ issue: IssueDetail }>(
+			["issue", "create", "--title", "Pack the bags"],
+			atlas,
+			m,
+		).issue;
+		await startService(m);
+		const stream = await follow(m);
+		// Past the new watcher's own full comparison (300 ms), so the delete is the watcher's to report.
+		await sleep(600);
+		const wroteAt = Date.now();
+		rmSync(join(atlas, created.file));
+		const [deleted] = await stream.settle(1);
+		expect((stream.arrived[0] ?? Number.POSITIVE_INFINITY) - wroteAt).toBeLessThan(2000);
+		expect(deleted).toMatchObject({
+			kind: "issue.deleted",
+			origin: "external",
+			issue: { id: created.id, file: basename(created.file) },
 		});
 	});
 

@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Envelope, IssueShow, WebOpen } from "@shipfr/contracts";
 import { type Browser, chromium, type Page } from "playwright-core";
@@ -342,16 +342,16 @@ describe.skipIf(browser === null)("the issue list and detail in a browser (SHIP-
 		await new Promise((resolve) => setTimeout(resolve, 500));
 		await shows(page, `${rowText("ATL-43")}.includes("Show trip dates and times")`);
 
-		// A delete with its detail open: the row goes, and the detail says so. The file is one ShipFR didn't create: on
-		// macOS a file made by `createFile`'s hard link and unchanged since gets no watch event when deleted (FSEvents),
-		// so that case shows at the next change or sweep (a known limit, recorded on SHIP-11.5).
-		await page.click('[data-issue="ATL-41"]');
+		// A delete with its detail open: the row goes, and the detail says so. The file is the one the CLI created above,
+		// which on macOS gave no watch event when deleted until SHIP-11.6 (its create left a once hard-linked file).
+		await page.click('[data-issue="ATL-52"]');
 		await page.waitForSelector('aside[aria-label="Issue"] article');
-		rmSync(join(issues, "ATL-41-plan-the-trip-page.md"));
-		await shows(page, `!document.querySelector('[data-issue="ATL-41"]')`);
+		const created = readdirSync(issues).find((name) => name.startsWith("ATL-52-"));
+		rmSync(join(issues, created ?? "ATL-52 not found"));
+		await shows(page, `!document.querySelector('[data-issue="ATL-52"]')`);
 		await shows(
 			page,
-			`document.querySelector("aside")?.textContent.includes("ATL-41 is no longer in Atlas")`,
+			`document.querySelector("aside")?.textContent.includes("ATL-52 is no longer in Atlas")`,
 		);
 
 		await stillSamePage(page);
