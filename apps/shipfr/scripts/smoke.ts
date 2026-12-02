@@ -985,6 +985,11 @@ try {
 
 	// Search (SHIP-13.3, ADR 0011): issues and mounted documents, through index.sqlite, which proves the installed
 	// Node's SQLite has FTS5; the index is a copy that can be deleted with nothing lost.
+	// A live claim on ATL-42 while the index goes, to show deleting and rebuilding it leaves claims alone.
+	json(["issue", "claim", "ATL-42", "--actor", "smoke-one"], work, "issue.claim", true);
+	const claimOf = (): string =>
+		JSON.stringify(json(["issue", "show", "ATL-42"], work, "issue.show", true).data?.claim ?? null);
+	const claimBeforeIndex = claimOf();
 	const projectBeforeSearch = JSON.stringify(treeState(work));
 	const hitsOf = (envelope: Envelope): string[] =>
 		(
@@ -1001,6 +1006,11 @@ try {
 	check(
 		hitsOf(byId)[0] === "ATL-42 id",
 		`search puts the exact ID first (${hitsOf(byId).join(", ")})`,
+	);
+	const byPath = json(["search", "docs/guide.md"], work, "search", true);
+	check(
+		hitsOf(byPath)[0] === "docs/guide.md path",
+		`search puts the exact document path first (${hitsOf(byPath).join(", ")})`,
 	);
 	check(
 		hitsOf(json(["search", "Draft"], work, "search", true)).length === 0,
@@ -1032,6 +1042,11 @@ try {
 		JSON.stringify(linkedIds()) === JSON.stringify(["ATL-42"]),
 		"doc show lists the same linked issue after index.sqlite was deleted and rebuilt",
 	);
+	check(
+		claimBeforeIndex.includes('"actor":"smoke-one"') && claimOf() === claimBeforeIndex,
+		"smoke-one's claim on ATL-42 is the same after index.sqlite was deleted and rebuilt",
+	);
+	json(["issue", "release", "ATL-42", "--actor", "smoke-one"], work, "issue.release", true);
 	json(["issue", "edit", "ATL-42", "--remove-doc", "docs/guide.md"], work, "issue.edit", true);
 	check(linkedIds().length === 0, "issue edit --remove-doc unlinks it, and doc show lists none");
 
@@ -1753,6 +1768,47 @@ try {
 	check(
 		issuePage.status === 200 && (await issuePage.text()) === html,
 		`a link to /projects/ATL/issues/${issueId} loads the app's page`,
+	);
+	// A document page (SHIP-13.5): with the docs mounted (above, for the event stream) and linked to ATL-42, its URL
+	// loads the app's page under the same content security policy, which allows nothing from elsewhere; the installed
+	// script carries the docs view; and the app's calls read the document with its linked issue and refuse a path
+	// outside the mount.
+	json(["issue", "edit", "ATL-42", "--add-doc", "docs/guide.md"], work, "issue.edit", true);
+	const csp = page.headers.get("content-security-policy") ?? "";
+	const docPage = await fetch(`${address}/projects/ATL/docs/docs/guide.md`, {
+		headers: { ...fresh, cookie },
+	});
+	check(
+		docPage.status === 200 &&
+			(await docPage.text()) === html &&
+			docPage.headers.get("content-security-policy") === csp &&
+			csp.includes("img-src 'self' data:") &&
+			csp.includes("connect-src 'self'") &&
+			!/https?:|\*/.test(csp),
+		"a link to /projects/ATL/docs/docs/guide.md loads the app's page, with its content security policy (nothing from elsewhere)",
+	);
+	const appScript = await (await fetch(`${address}${script}`, { headers: fresh })).text();
+	check(
+		appScript.includes("Mounted files") && appScript.includes("Linked issues"),
+		"the installed web app's script has the docs view (the mounted-files tree and linked issues)",
+	);
+	const docWeb = (await fromApp("/v1/showDoc", { scope, path: "docs/guide.md" })) as {
+		ok: boolean;
+		value?: { document?: { title?: string }; linked_issues?: { id: string | null }[] };
+	};
+	check(
+		docWeb.ok &&
+			docWeb.value?.document?.title === "The guide" &&
+			(docWeb.value.linked_issues ?? []).some((issue) => issue.id === "ATL-42"),
+		"the app's call with the cookie shows the document with ATL-42 linked",
+	);
+	const outsideWeb = (await fromApp("/v1/showDoc", { scope, path: "docs/../../secret.md" })) as {
+		ok: boolean;
+		error?: { code?: string };
+	};
+	check(
+		!outsideWeb.ok && outsideWeb.error?.code === "not_found.document",
+		"the app's call for a path outside the mount is not_found.document",
 	);
 	const replay = await fetch(signIn, { redirect: "manual", headers: fresh });
 	await replay.body?.cancel();
