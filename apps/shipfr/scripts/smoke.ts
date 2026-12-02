@@ -853,6 +853,44 @@ try {
 		refusedDoc,
 	);
 
+	// Links (SHIP-13.4, ADR 0010): an issue links a document by its path; the document lists the issue, derived.
+	const linkedIds = (): string[] =>
+		(
+			(json(["doc", "show", "docs/guide.md"], work, "doc.show", true).data?.linked_issues as
+				| { id: string }[]
+				| undefined) ?? []
+		).map((issue) => issue.id);
+	const linkedEdit = json(
+		["issue", "edit", "ATL-42", "--add-doc", "docs/guide.md"],
+		work,
+		"issue.edit",
+		true,
+	);
+	const linkedShow = json(["issue", "show", "ATL-42"], work, "issue.show", true);
+	const shownLinks = (linkedShow.data?.documents as
+		| { path: string; resolved: boolean; title: string }[]
+		| undefined) ?? [{ path: "", resolved: false, title: "" }];
+	check(
+		(linkedEdit.data?.changes as { field: string }[] | undefined)?.[0]?.field === "documents" &&
+			shownLinks.length === 1 &&
+			shownLinks[0]?.resolved === true &&
+			shownLinks[0]?.title === "The guide",
+		"issue edit --add-doc links the document, and issue show lists it with its title",
+	);
+	check(
+		JSON.stringify(linkedIds()) === JSON.stringify(["ATL-42"]),
+		"doc show lists the issue that links to the document",
+	);
+	const refusedLink = shipfr(
+		["issue", "edit", "ATL-42", "--add-doc", "docs/draft.md", "--json"],
+		work,
+	);
+	check(
+		refusedLink.code === 3 && refusedLink.stdout.includes('"reason": "excluded"'),
+		"issue edit --add-doc of an excluded file: not_found.document (excluded), exit 3",
+		refusedLink,
+	);
+
 	// Search (SHIP-13.3, ADR 0011): issues and mounted documents, through index.sqlite, which proves the installed
 	// Node's SQLite has FTS5; the index is a copy that can be deleted with nothing lost.
 	const projectBeforeSearch = JSON.stringify(treeState(work));
@@ -898,6 +936,12 @@ try {
 		JSON.stringify(treeState(work)) === projectBeforeSearch,
 		"search and index rebuild changed no byte or mtime in the project",
 	);
+	check(
+		JSON.stringify(linkedIds()) === JSON.stringify(["ATL-42"]),
+		"doc show lists the same linked issue after index.sqlite was deleted and rebuilt",
+	);
+	json(["issue", "edit", "ATL-42", "--remove-doc", "docs/guide.md"], work, "issue.edit", true);
+	check(linkedIds().length === 0, "issue edit --remove-doc unlinks it, and doc show lists none");
 
 	json(["doc", "unmount", "docs"], work, "doc.unmount", true);
 	check(

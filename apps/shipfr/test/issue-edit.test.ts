@@ -281,7 +281,7 @@ describe("shipfr issue edit --status", () => {
 	it.each([
 		[
 			["issue", "edit", "ATL-43"],
-			"issue edit needs a change: --title, --status, --priority, --assignee, --add-label, --remove-label, --labels, --estimate, --due, --body-file or --clear, such as --status in_progress; or only --expected-revision to check it.",
+			"issue edit needs a change: --title, --status, --priority, --assignee, --add-label, --remove-label, --labels, --add-doc, --remove-doc, --estimate, --due, --body-file or --clear, such as --status in_progress; or only --expected-revision to check it.",
 		],
 		[["issue", "edit", "ATL-43", "--status", "doing"], '"doing" is not a status.'],
 		[

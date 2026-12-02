@@ -39,6 +39,10 @@ const READS: readonly (readonly string[])[] = [
 	["doc", "show", "docs/big.md"],
 	["doc", "show", "docs/leak.md"],
 	["doc", "show", "docs/nope.md"],
+	// SHIP-13.4: links are resolved, and reverse links read from the index and the issue files, without a write.
+	["issue", "show", "ATL-43"],
+	["issue", "show", "ATL-43", "--json"],
+	["doc", "show", "docs/guide.md", "--json"],
 	// SHIP-13.3: the index is only inspected, missing, built or not ShipFR's.
 	["index", "status"],
 	["index", "status", "--project", "ATL"],
@@ -57,6 +61,15 @@ function withDocs(atlas: string, home: string): void {
 	);
 	mkdirSync(join(atlas, "docs"));
 	writeFileSync(join(atlas, "docs", "guide.md"), "# Guide\n");
+	// ATL-43 links the guide, a missing document and a path refused by its form (SHIP-13.4).
+	const issue = join(atlas, ".shipfr", "issues", "ATL-43-show-trip-dates-in-the-header.md");
+	writeFileSync(
+		issue,
+		readFileSync(issue, "utf8").replace(
+			'created_at: "2026-11-29T10:06:00Z"\n',
+			'created_at: "2026-11-29T10:06:00Z"\ndocuments:\n  - docs/guide.md\n  - docs/gone.md\n  - ../secret.md\n',
+		),
+	);
 	writeFileSync(join(atlas, "docs", "big.md"), "#".repeat(1024 * 1024 + 1));
 	writeFileSync(join(home, "secret.md"), "# Secret\n");
 	symlinkSync(join(home, "secret.md"), join(atlas, "docs", "leak.md"));
@@ -148,7 +161,7 @@ describe("read commands never write", () => {
 		expect(snapshot(m.data)).toStrictEqual({});
 	});
 
-	it("index status leaves a fully built index.sqlite as it was, in-process and through the service (SHIP-13.3)", async () => {
+	it("index status and doc show leave a fully built index.sqlite as it was, in-process and through the service (SHIP-13.3, SHIP-13.4)", async () => {
 		const m = machine();
 		const atlas = m.project("atlas");
 		withDocs(atlas, m.home);
@@ -160,6 +173,7 @@ describe("read commands never write", () => {
 		for (const args of [
 			["index", "status"],
 			["index", "status", "--project", "ATL"],
+			["doc", "show", "docs/guide.md"],
 		]) {
 			await m.run(args, atlas);
 			await m.run([...args, "--json"], atlas);
@@ -173,6 +187,7 @@ describe("read commands never write", () => {
 		for (const args of [
 			["index", "status"],
 			["index", "status", "--json"],
+			["doc", "show", "docs/guide.md", "--json"],
 		]) {
 			expect(shipfr(args, atlas, m).code).toBe(0);
 		}
