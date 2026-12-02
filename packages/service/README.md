@@ -1,6 +1,6 @@
 # @shipfr/service
 
-The local ShipFR service: one `ShipfrApi` behind an HTTP API on 127.0.0.1, so the CLI, and next MCP and the web UI, share one writer while it runs ([ADR 0003](../../docs/adr/0003-one-local-service-per-user.md)). It also serves the web app and signs a browser in ([ADR 0007](../../docs/adr/0007-the-web-app-packaging-and-sign-in.md)).
+The local ShipFR service: one `ShipfrApi` behind an HTTP API on 127.0.0.1, so the CLI, MCP and the web UI share one writer while it runs ([ADR 0003](../../docs/adr/0003-one-local-service-per-user.md)). It also serves the web app and signs a browser in ([ADR 0007](../../docs/adr/0007-the-web-app-packaging-and-sign-in.md)).
 
 ## Interface
 
