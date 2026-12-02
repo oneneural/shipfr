@@ -171,6 +171,15 @@ describe("invalidationsFor", () => {
 		}
 	});
 
+	it("refreshes the project on a document change, and on any change of a kind it doesn't know", () => {
+		const documentChange = {
+			...change("document.changed", false),
+			document: { path: "docs/guide.md", mount: "docs", previous_path: null },
+		} as ServiceEvent;
+		expect(invalidationsFor(documentChange)).toStrictEqual([["project", "p-1"]]);
+		expect(invalidationsFor(change("something.newer", false))).toStrictEqual([["project", "p-1"]]);
+	});
+
 	it("refreshes the project list too on a project change", () => {
 		for (const kind of ["project.added", "project.edited", "project.relocated"]) {
 			expect(invalidationsFor(change(kind, false))).toStrictEqual([
