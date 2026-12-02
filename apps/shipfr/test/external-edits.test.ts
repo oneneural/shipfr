@@ -448,12 +448,28 @@ describe("edits made outside ShipFR while the service runs", () => {
 		const moved = join(m.home, "dev", "atlas-moved");
 		renameSync(atlas, moved);
 		expect(shipfr(["project", "relocate"], moved, m).code).toBe(0);
-		all = await stream.settle(3);
+		// A stat check (SHIP-13.11) can run between the move and the relocate and rightly report the project gone, then
+		// back at its new folder (ADR 0006): two external project.edited, counted apart (as in events.test).
+		const gap = (c: ChangeEvent): boolean => c.kind === "project.edited" && c.origin === "external";
+		const rest = (): ChangeEvent[] => stream.changes().filter((c) => !gap(c));
+		await diagnosed(() => until(() => rest().length >= 3));
+		await sleep(700);
+		const gaps = stream.changes().filter(gap);
+		expect(gaps.map((c) => [c.project.path, c.revision === null])).toStrictEqual(
+			gaps.length === 0
+				? []
+				: [
+						[atlas, true],
+						[moved, false],
+					],
+		);
+		all = rest();
+		expect(all).toHaveLength(3);
 		// An unchanged move gives the relocate and nothing for its issues.
 		expect(all[2]).toMatchObject({ kind: "project.relocated", project: { path: moved } });
 
 		appendFileSync(join(moved, ...ISSUES, "ATL-9-write-the-readme.md"), "\nMoved.\n");
-		all = await stream.settle(4);
+		all = (await stream.settle(4 + gaps.length)).filter((c) => !gap(c));
 		expect(all[3]).toMatchObject({
 			kind: "issue.edited",
 			origin: "external",
@@ -468,7 +484,7 @@ describe("edits made outside ShipFR while the service runs", () => {
 			readFileSync(join(moved, ".shipfr", "project.md")),
 		);
 		writeFileSync(join(atlas, ...ISSUES, "ATL-9-write-the-readme.md"), "changed\n");
-		await stream.settle(4, 1200);
+		await stream.settle(4 + gaps.length, 1200);
 	});
 
 	it("reconciles when the watcher fails: the changes it missed, once each, and nothing for the rest", async () => {
