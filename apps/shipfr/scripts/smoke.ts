@@ -2,8 +2,11 @@
 // `pnpm release:smoke [path/to/shipfr-<version>.tgz]` (default: the one `pnpm release:pack` wrote).
 // Needs only Node and npm, so it also checks a tarball downloaded from a release. Everything happens in a new
 // temporary folder: npm prefix, npm cache, HOME and SHIPFR_HOME. The registry is a dead local address and npm runs
-// offline, so the install fails if it needs anything beyond the tarball.
+// offline, so the install fails if it needs anything beyond the tarball. The whole run, the journey helper at its end
+// included (journey.ts), happens with outbound network denied but loopback (SHIP-13.7): it runs itself again inside
+// macOS's sandbox-exec, or on Linux in a network namespace of its own (unshare) where only loopback is up.
 import { spawn, spawnSync } from "node:child_process";
+import { lookup } from "node:dns/promises";
 import {
 	appendFileSync,
 	cpSync,
@@ -18,6 +21,7 @@ import {
 	statSync,
 	writeFileSync,
 } from "node:fs";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import process from "node:process";
@@ -25,8 +29,66 @@ import { fileURLToPath } from "node:url";
 
 const DEAD_REGISTRY = "http://127.0.0.1:4399/";
 // The service's port in the smoke test, kept for it in the workspace's test/ports.ts (no other test binds it).
-const SERVICE_PORT = "4390";
+// SHIPFR_SMOKE_PORT moves it, so two checkouts can run the smoke test at once.
+const SERVICE_PORT = process.env.SHIPFR_SMOKE_PORT ?? "4390";
 const app = fileURLToPath(new URL("..", import.meta.url));
+
+// Outbound network denied, loopback allowed: the profile sandbox-exec runs the smoke test under on macOS.
+const DENY_NETWORK =
+	'(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote ip "localhost:*"))';
+// Set in the run inside the sandbox to how the network is denied; "none" when it couldn't be (Linux without unshare).
+const DENIED = "SHIPFR_SMOKE_NETWORK_DENIED";
+
+/** Runs this script again with outbound network denied and exits with its code, unless this is that run. */
+function denyNetwork(): string {
+	const inside = process.env[DENIED];
+	if (inside !== undefined) return inside;
+	const self = [process.execPath, fileURLToPath(import.meta.url), ...process.argv.slice(2)];
+	let wrapper: { how: string; command: string; args: string[] } | undefined;
+	if (process.platform === "darwin")
+		wrapper = {
+			how: "sandbox-exec",
+			command: "/usr/bin/sandbox-exec",
+			args: ["-p", DENY_NETWORK, ...self],
+		};
+	else if (
+		process.platform === "linux" &&
+		spawnSync("unshare", ["--user", "--map-root-user", "--net", "true"]).status === 0
+	)
+		wrapper = {
+			how: "unshare",
+			command: "unshare",
+			args: [
+				"--user",
+				"--map-root-user",
+				"--net",
+				"sh",
+				"-c",
+				'ip link set lo up && exec "$@"',
+				"sh",
+				...self,
+			],
+		};
+	if (wrapper === undefined) {
+		process.stdout.write(
+			`smoke: outbound network NOT denied: no sandbox on ${process.platform} (on Linux, unshare needs unprivileged user namespaces)\n`,
+		);
+		return "none";
+	}
+	const inner = spawnSync(wrapper.command, wrapper.args, {
+		stdio: "inherit",
+		env: { ...process.env, [DENIED]: wrapper.how },
+	});
+	if (inner.error !== undefined) {
+		process.stderr.write(
+			`smoke: FAILED: could not run ${wrapper.command}: ${inner.error.message}\n`,
+		);
+		process.exit(1);
+	}
+	process.exit(inner.status ?? 1);
+}
+
+const denied = denyNetwork();
 const fixture = join(app, "test", "fixtures", "atlas");
 
 interface Run {
@@ -329,6 +391,36 @@ function fileState(file: string): { bytes: string; mtime: number; mode: number }
 process.stdout.write(`Smoke test of ${tarball}\n  in ${root}\n`);
 
 try {
+	// The network: denied for this whole run, loopback aside. A connection to TEST-NET-1 (an address no host has, so
+	// nothing is reached if the sandbox let it through) and a DNS lookup fail at once.
+	if (denied !== "none") {
+		const tcp = await new Promise<string>((done) => {
+			const socket = connect({ host: "192.0.2.1", port: 80 });
+			const timer = setTimeout(() => {
+				socket.destroy();
+				done("no answer in 2 s");
+			}, 2000);
+			socket.once("connect", () => {
+				clearTimeout(timer);
+				socket.destroy();
+				done("connected");
+			});
+			socket.once("error", (error: NodeJS.ErrnoException) => {
+				clearTimeout(timer);
+				done(String(error.code));
+			});
+		});
+		check(
+			tcp === "EPERM" || tcp === "ENETUNREACH",
+			`outbound network denied (${denied}): a connection to 192.0.2.1:80 fails at once (${tcp})`,
+		);
+		const name = await lookup("example.com").then(
+			() => "resolved",
+			(error: NodeJS.ErrnoException) => String(error.code),
+		);
+		check(name !== "resolved", `a DNS lookup of example.com fails (${name})`);
+	}
+
 	// Install: from the tarball alone, offline, into the temporary prefix.
 	const install = npm(["install", "--global", tarball]);
 	check(
@@ -1653,8 +1745,34 @@ try {
 		"service stop stops the service open started",
 	);
 	servicePid = undefined;
+
+	// The M1 journey helper (docs/m1-journey.md) against the installed binary: two MCP agents racing for a claim, a
+	// stale edit, the service killed mid-write and recovered, and the search index deleted and rebuilt.
+	const journey = spawnSync(
+		process.execPath,
+		[join(app, "scripts", "journey.ts"), "--bin", bin, "--rounds", "6", "--writes", "10"],
+		{
+			cwd: home,
+			env: { ...shipfrEnv, SHIPFR_SERVICE_PORT: SERVICE_PORT },
+			encoding: "utf8",
+			timeout: 300_000,
+		},
+	);
+	process.stdout.write(`\n${indent(journey.stdout.trimEnd())}\n\n`);
+	check(
+		journey.status === 0 && journey.stdout.includes("PASS: 4 of 4 steps"),
+		"the journey helper passes its four steps against the installed binary",
+		{
+			label: "node apps/shipfr/scripts/journey.ts",
+			code: journey.status,
+			stdout: journey.stdout,
+			stderr: journey.stderr,
+		},
+	);
 } finally {
 	rmSync(root, { recursive: true, force: true });
 }
 
-process.stdout.write(`Smoke test passed: ${passed} checks on shipfr ${version}\n`);
+process.stdout.write(
+	`Smoke test passed: ${passed} checks on shipfr ${version}, outbound network ${denied === "none" ? "NOT denied" : `denied (${denied})`}\n`,
+);

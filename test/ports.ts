@@ -3,7 +3,7 @@ import { availableParallelism } from "node:os";
 // Every test listener in the workspace takes its port from here, so no two pickers share ports without knowing.
 // ShipFR's test ports are 4300 to 4399 (HERDR.md, founder 2026-11-29):
 // - 4300 to 4389: every listener whose port doesn't matter, one block per Vitest worker;
-// - 4390: the smoke test's service (apps/shipfr/scripts/smoke.ts), its own process;
+// - 4390: the smoke test's service (apps/shipfr/scripts/smoke.ts), its own process (SHIPFR_SMOKE_PORT moves it);
 // - 4391 to 4398: tests about `--port` itself (`PORT_FLAG_PORTS`), and no other test;
 // - 4399: never bound (`DEAD_PORT`), a port nothing listens on.
 // A port is never probed and then bound: the listener itself binds it, and a port found taken (another suite on the

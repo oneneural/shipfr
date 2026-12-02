@@ -1,0 +1,484 @@
+// The M1 journey helper (SHIP-13.7, decision-33): the parts of the doc-1 journey a person can't time by hand, run
+// against the installed `shipfr` with scripted agents, no model and no network. See docs/m1-journey.md.
+//
+//   node apps/shipfr/scripts/journey.ts [--bin <path to shipfr>] [--rounds <n>] [--writes <n>]
+//
+// It needs SHIPFR_HOME set (so it never touches a real data folder) and uses HOME, SHIPFR_SERVICE_PORT and PATH as
+// given. It makes its own project (key JRN, or JRN2 to JRN9 when taken) in a new folder under HOME, with a mounted
+// docs folder and three issues, then:
+//   1. two MCP agents (`shipfr mcp start` twice, hand-written JSON-RPC) race to claim one issue, round after round;
+//   2. both read another issue, one edits it, and the other's edit with the revision it read is refused;
+//   3. one agent runs a loop of keyed edits, and the service is SIGKILLed the moment its temporary file appears (in
+//      the middle of a write); the agent's MCP server starts the service again and resends the call with its key;
+//   4. with a claim held, the search index is deleted and rebuilt: same hits, same links, same owner, no file changed.
+// It prints Markdown to paste into the task, and exits 0 when every step passed. The project stays for a look in the
+// browser; the service is stopped at the end if none was running before.
+import { type ChildProcessWithoutNullStreams, spawn, spawnSync } from "node:child_process";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
+import { connect } from "node:net";
+import { delimiter, join } from "node:path";
+import process from "node:process";
+import { parseArgs } from "node:util";
+
+interface Envelope {
+	readonly ok: boolean;
+	readonly command: string;
+	readonly data?: Record<string, unknown>;
+	readonly error?: { readonly code: string; readonly details?: Record<string, unknown> };
+	readonly meta?: { readonly warnings?: readonly { readonly code: string }[] };
+}
+
+const { values: flags } = parseArgs({
+	options: {
+		bin: { type: "string" },
+		rounds: { type: "string", default: "10" },
+		writes: { type: "string", default: "12" },
+	},
+});
+const rounds = Number(flags.rounds);
+const writes = Number(flags.writes);
+
+const rows: [step: string, result: string, evidence: string][] = [];
+const children: ChildProcessWithoutNullStreams[] = [];
+let checks = 0;
+
+class StepFailed extends Error {}
+
+function check(condition: boolean, what: string): void {
+	if (!condition) throw new StepFailed(what);
+	checks += 1;
+}
+
+function stop(message: string): never {
+	process.stderr.write(`journey: ${message}\n`);
+	process.exit(2);
+}
+
+const dataFolder = process.env.SHIPFR_HOME;
+if (dataFolder === undefined || dataFolder === "")
+	stop(
+		"set SHIPFR_HOME to a data folder for this run (a temporary one), so the helper never touches your real data",
+	);
+const home = process.env.HOME ?? stop("HOME is not set");
+
+function findBin(): string {
+	if (flags.bin !== undefined) return flags.bin;
+	for (const folder of (process.env.PATH ?? "").split(delimiter)) {
+		const candidate = join(folder, "shipfr");
+		if (folder !== "" && existsSync(candidate)) return candidate;
+	}
+	return stop("no shipfr on PATH; install the package or pass --bin <path>");
+}
+const bin = findBin();
+
+function run(args: readonly string[], cwd: string): Envelope {
+	const result = spawnSync(bin, [...args, "--json"], { cwd, env: process.env, encoding: "utf8" });
+	try {
+		return JSON.parse(result.stdout) as Envelope;
+	} catch {
+		throw new StepFailed(
+			`shipfr ${args.join(" ")} printed no envelope (exit ${result.status}): ${result.stderr.trim()}`,
+		);
+	}
+}
+
+function must(args: readonly string[], cwd: string): Record<string, unknown> {
+	const envelope = run(args, cwd);
+	if (!envelope.ok || envelope.data === undefined)
+		throw new StepFailed(`shipfr ${args.join(" ")}: ${JSON.stringify(envelope.error)}`);
+	return envelope.data;
+}
+
+/** A coding agent's MCP client: `shipfr mcp start --actor <name>`, spoken to in JSON-RPC lines over stdio. */
+class Agent {
+	readonly name: string;
+	readonly child: ChildProcessWithoutNullStreams;
+	stderr = "";
+	private buffer = "";
+	private nextId = 0;
+	private readonly waiting = new Map<number, (message: Record<string, unknown>) => void>();
+
+	constructor(name: string, cwd: string) {
+		this.name = name;
+		this.child = spawn(bin, ["mcp", "start", "--actor", name], { cwd, env: process.env });
+		children.push(this.child);
+		this.child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+			this.stderr += chunk;
+		});
+		this.child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+			this.buffer += chunk;
+			for (let at = this.buffer.indexOf("\n"); at >= 0; at = this.buffer.indexOf("\n")) {
+				const line = this.buffer.slice(0, at);
+				this.buffer = this.buffer.slice(at + 1);
+				const message = JSON.parse(line) as Record<string, unknown>;
+				this.waiting.get(message.id as number)?.(message);
+			}
+		});
+	}
+
+	rpc(method: string, params: unknown): Promise<Record<string, unknown>> {
+		this.nextId += 1;
+		const id = this.nextId;
+		return new Promise((resolve, reject) => {
+			const timer = setTimeout(
+				() => reject(new StepFailed(`${this.name}: no answer to ${method} in 60 s`)),
+				60_000,
+			);
+			this.waiting.set(id, (message) => {
+				clearTimeout(timer);
+				this.waiting.delete(id);
+				const result = message.result as Record<string, unknown> | undefined;
+				if (result === undefined)
+					reject(
+						new StepFailed(`${this.name}: ${method} answered ${JSON.stringify(message.error)}`),
+					);
+				else resolve(result);
+			});
+			this.child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+		});
+	}
+
+	async start(): Promise<void> {
+		await this.rpc("initialize", {
+			protocolVersion: "2025-11-25",
+			capabilities: {},
+			clientInfo: { name: "journey", version: "0" },
+		});
+		this.child.stdin.write(
+			`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`,
+		);
+	}
+
+	async tool(name: string, args: Record<string, unknown>): Promise<Envelope> {
+		const result = await this.rpc("tools/call", { name, arguments: args });
+		return result.structuredContent as Envelope;
+	}
+
+	async close(): Promise<void> {
+		this.child.stdin.end();
+		await new Promise((done) => {
+			if (this.child.exitCode !== null) done(undefined);
+			else this.child.once("exit", done);
+		});
+	}
+}
+
+const issueOf = (envelope: Envelope): Record<string, unknown> =>
+	(envelope.data?.issue ?? {}) as Record<string, unknown>;
+
+function servicePid(): number | undefined {
+	const record = join(dataFolder as string, "service", "service.json");
+	if (!existsSync(record)) return undefined;
+	return (JSON.parse(readFileSync(record, "utf8")) as { pid?: number }).pid;
+}
+
+function alive(pid: number): boolean {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** Every file under `folder` with its bytes and mtime, for "no project byte changed". */
+function tree(folder: string): string {
+	return JSON.stringify(
+		(readdirSync(folder, { recursive: true }) as string[])
+			.sort()
+			.filter((name) => statSync(join(folder, name)).isFile())
+			.map((name) => [
+				name,
+				readFileSync(join(folder, name), "latin1"),
+				statSync(join(folder, name)).mtimeMs,
+			]),
+	);
+}
+
+/** What a connection to 192.0.2.1 (TEST-NET-1, a documentation address no host has) does from here. */
+function networkProbe(): Promise<string> {
+	return new Promise((done) => {
+		const socket = connect({ host: "192.0.2.1", port: 80 });
+		const timer = setTimeout(() => {
+			socket.destroy();
+			done("got no answer within 1.5 s: the network may be on");
+		}, 1500);
+		socket.once("connect", () => {
+			clearTimeout(timer);
+			socket.destroy();
+			done("connected: the network is on");
+		});
+		socket.once("error", (error: NodeJS.ErrnoException) => {
+			clearTimeout(timer);
+			const why =
+				error.code === "EPERM"
+					? "a sandbox denies outbound connections"
+					: error.code === "ENETUNREACH"
+						? "there is no network route: the network is off"
+						: "check the network by hand";
+			done(`failed at once (${error.code}): ${why}`);
+		});
+	});
+}
+
+async function step(name: string, body: () => Promise<string>): Promise<boolean> {
+	const started = Date.now();
+	try {
+		const evidence = await body();
+		rows.push([name, "PASS", `${evidence} (${((Date.now() - started) / 1000).toFixed(1)} s)`]);
+		return true;
+	} catch (error) {
+		rows.push([name, "FAIL", (error as Error).message]);
+		return false;
+	}
+}
+
+// Setup: a project of its own.
+const network = await networkProbe();
+const version = spawnSync(bin, ["--version"], { env: process.env, encoding: "utf8" }).stdout.trim();
+const taken = new Set(
+	((must(["project", "list"], home).projects as { key: string | null }[] | undefined) ?? []).map(
+		(p) => p.key,
+	),
+);
+const key = ["JRN", ...Array.from({ length: 8 }, (_, i) => `JRN${i + 2}`)].find(
+	(k) => !taken.has(k),
+);
+if (key === undefined) stop("JRN to JRN9 are all registered; use a fresh SHIPFR_HOME");
+const folder = realpathSync(mkdtempSync(join(home, "journey-")));
+const ranBefore = servicePid() !== undefined && alive(servicePid() as number);
+const started = new Date().toISOString();
+let ok = true;
+
+try {
+	must(["project", "add", "--init", "--key", key, "--name", "Journey"], folder);
+	mkdirSync(join(folder, "docs"));
+	writeFileSync(
+		join(folder, "docs", "recovery.md"),
+		"# Recovery\n\nWhat happens when a write is cut short: the journal settles it on the next write.\n",
+	);
+	must(["doc", "mount", "docs"], folder);
+	for (const title of [
+		"Race for the recovery notes",
+		"Edit this from two agents",
+		"Write this in a loop",
+	])
+		must(["issue", "create", "--title", title], folder);
+	must(["issue", "edit", `${key}-1`, "--add-doc", "docs/recovery.md"], folder);
+	const [raceRef, staleRef, loopRef] = [1, 2, 3].map((n) => `${key}-${n}`) as [
+		string,
+		string,
+		string,
+	];
+
+	const a = new Agent("agent-a", folder);
+	const b = new Agent("agent-b", folder);
+	await Promise.all([a.start(), b.start()]);
+
+	ok &&= await step("Claim race", async () => {
+		const wins = { "agent-a": 0, "agent-b": 0 };
+		for (let round = 1; round <= rounds; round += 1) {
+			// Who sends first alternates, so neither has the edge of the first line written.
+			const order = round % 2 === 1 ? [a, b] : [b, a];
+			const answers = await Promise.all(
+				order.map((agent) => agent.tool("issue_claim", { ref: raceRef })),
+			);
+			const won = answers.findIndex((e) => e.ok && e.data?.change === "claimed");
+			const winner = order[won];
+			const lost = answers[1 - won];
+			check(
+				winner !== undefined &&
+					lost !== undefined &&
+					!lost.ok &&
+					lost.error?.code === "conflict.claim_held" &&
+					lost.error.details?.actor === winner.name,
+				`round ${round}: not one owner and one conflict.claim_held naming it: ${JSON.stringify(answers.map((e) => e.error ?? e.data?.change))}`,
+			);
+			wins[(winner as Agent).name as keyof typeof wins] += 1;
+			const released = await (winner as Agent).tool("issue_release", { ref: raceRef });
+			check(
+				released.ok && released.data?.change === "released",
+				`round ${round}: the winner's release`,
+			);
+		}
+		return `${rounds} of ${rounds} rounds: one owner and one conflict.claim_held naming it (agent-a won ${wins["agent-a"]}, agent-b ${wins["agent-b"]})`;
+	});
+
+	ok &&= await step("Stale edit", async () => {
+		const readA = await a.tool("issue_show", { ref: staleRef });
+		const readB = await b.tool("issue_show", { ref: staleRef });
+		const file = join(folder, String(issueOf(readA).file));
+		const edited = await b.tool("issue_edit", {
+			ref: staleRef,
+			expected_revision: issueOf(readB).revision,
+			status: "in_progress",
+		});
+		check(edited.ok, `agent-b's edit: ${JSON.stringify(edited.error)}`);
+		const after = readFileSync(file);
+		const stale = await a.tool("issue_edit", {
+			ref: staleRef,
+			expected_revision: issueOf(readA).revision,
+			status: "review",
+		});
+		check(
+			!stale.ok &&
+				stale.error?.code === "conflict.stale_revision" &&
+				stale.error.details?.current_revision === edited.data?.revision,
+			`agent-a's stale edit: ${JSON.stringify(stale.error ?? stale.data)}`,
+		);
+		check(readFileSync(file).equals(after), "the stale edit wrote nothing");
+		return "agent-b's edit applied (todo to in_progress); agent-a's edit with the revision it read is conflict.stale_revision naming the current one, and the file is unchanged";
+	});
+
+	ok &&= await step("Crash recovery", async () => {
+		// agent-b holds a claim through it: a recovery of a killed write ends live claims (ADR 0009, epoch).
+		check((await b.tool("issue_claim", { ref: raceRef })).ok, "agent-b claims before the loop");
+		const issues = join(folder, ".shipfr", "issues");
+		const killAt = Math.max(2, Math.ceil(writes / 2));
+		const sent: { key: string; args: Record<string, unknown>; answer: Envelope }[] = [];
+		let killed: { pid: number; at: number; midWrite: boolean } | undefined;
+		const run = `${Date.now().toString(36)}`;
+		for (let i = 1; i <= writes; i += 1) {
+			const read = await a.tool("issue_show", { ref: loopRef });
+			const args = {
+				ref: loopRef,
+				expected_revision: issueOf(read).revision,
+				title: `Loop write ${i} of ${writes}`,
+				idempotency_key: `journey-${run}-${i}`,
+			};
+			const pid = servicePid();
+			let watch: Promise<boolean> = Promise.resolve(false);
+			let answered = false;
+			if (killed === undefined && i >= killAt && pid !== undefined) {
+				// Kill the service the moment its own temporary file appears: in the middle of this write.
+				const mark = `.${pid}.`;
+				watch = (async () => {
+					const deadline = Date.now() + 10_000;
+					while (!answered && Date.now() < deadline) {
+						if (
+							readdirSync(issues).some(
+								(n) => n.startsWith(".") && n.includes(mark) && n.endsWith(".tmp"),
+							)
+						) {
+							process.kill(pid, "SIGKILL");
+							return true;
+						}
+						await new Promise((next) => setImmediate(next));
+					}
+					return false;
+				})();
+			}
+			const answer = await a.tool("issue_edit", args);
+			answered = true;
+			if (await watch) killed = { pid: pid as number, at: i, midWrite: true };
+			check(answer.ok, `write ${i}: ${JSON.stringify(answer.error)}`);
+			sent.push({ key: args.idempotency_key, args, answer });
+		}
+		check(
+			killed !== undefined,
+			`no write was caught mid-way in writes ${killAt} to ${writes}; run it again`,
+		);
+		const after = servicePid();
+		check(
+			after !== undefined && after !== killed?.pid && !alive(killed?.pid as number),
+			"the killed service is gone and a new one runs",
+		);
+		const final = must(["issue", "show", loopRef], folder).issue as Record<string, unknown>;
+		const leftovers = readdirSync(issues).filter((n) => n.endsWith(".tmp"));
+		check(
+			final.title === `Loop write ${writes} of ${writes}` &&
+				final.valid === true &&
+				leftovers.length === 0,
+			`the file after the loop: title ${String(final.title)}, valid ${String(final.valid)}, ${leftovers.length} temporary files`,
+		);
+		// Each key again: every write was applied exactly once, so each repeat is replayed with the first answer.
+		for (const { key: k, args, answer } of sent) {
+			const again = await a.tool("issue_edit", args);
+			check(
+				again.ok &&
+					again.meta?.warnings?.some((w) => w.code === "idempotency.replayed") === true &&
+					JSON.stringify(again.data) === JSON.stringify(answer.data),
+				`${k} repeated is not a replay of its first answer`,
+			);
+		}
+		const renew = await b.tool("issue_renew", { ref: raceRef });
+		const claims = renew.ok
+			? "agent-b's claim survived (the kill left nothing to recover)"
+			: `agent-b's claim ended (${renew.error?.code}, reason ${String(renew.error?.details?.reason)}): ShipFR recovered the interrupted write and moved the claim epoch, as ADR 0009 says`;
+		check(
+			renew.ok ||
+				(renew.error?.code === "conflict.claim_lost" && renew.error.details?.reason === "reset"),
+			`agent-b's renew: ${JSON.stringify(renew.error)}`,
+		);
+		return `${writes} keyed writes by agent-a; the service (pid ${killed?.pid}) SIGKILLed during write ${killed?.at}, its temporary file on disk; agent-a's MCP server started a new one (pid ${after}) and resent the call with its key; all ${writes} applied once (each key repeated is replayed), the file is valid with the last title, no temporary file left; ${claims}`;
+	});
+
+	ok &&= await step("Index rebuild", async () => {
+		const claim = await b.tool("issue_claim", { ref: raceRef });
+		check(claim.ok, `agent-b's claim before the rebuild: ${JSON.stringify(claim.error)}`);
+		const view = (): string => {
+			const hits = (must(["search", "recovery"], folder).hits as Record<string, unknown>[]).map(
+				(h) => (h.kind === "issue" ? String(h.id) : String(h.path)),
+			);
+			const linked = (
+				(must(["doc", "show", "docs/recovery.md"], folder).linked_issues as
+					| { id: string }[]
+					| undefined) ?? []
+			).map((i) => i.id);
+			const owner = (must(["issue", "show", raceRef], folder).claim as { actor?: string } | null)
+				?.actor;
+			return JSON.stringify({ hits, linked, owner });
+		};
+		const before = view();
+		const bytes = tree(folder);
+		const index = join(dataFolder as string, "index.sqlite");
+		check(existsSync(index), "index.sqlite exists before the delete");
+		for (const file of [index, `${index}-wal`, `${index}-shm`]) rmSync(file, { force: true });
+		const afterDelete = view();
+		must(["index", "rebuild"], folder);
+		const afterRebuild = view();
+		check(afterDelete === before, `after the delete: ${afterDelete}, before: ${before}`);
+		check(afterRebuild === before, `after the rebuild: ${afterRebuild}, before: ${before}`);
+		check(tree(folder) === bytes, "a project file changed");
+		check(existsSync(index), "index.sqlite is back");
+		const shown = JSON.parse(before) as { hits: string[]; linked: string[]; owner: string };
+		return `index.sqlite deleted, then index rebuild: the same hits for "recovery" (${shown.hits.join(", ")}), docs/recovery.md still linked from ${shown.linked.join(", ")}, ${raceRef} still claimed by ${shown.owner}, no project file changed`;
+	});
+
+	await Promise.all([a.close(), b.close()]);
+} catch (error) {
+	if (!(error instanceof StepFailed)) throw error;
+	ok = false;
+	rows.push(["Setup", "FAIL", error.message]);
+} finally {
+	for (const child of children) if (child.exitCode === null) child.kill("SIGKILL");
+	if (!ranBefore) spawnSync(bin, ["service", "stop"], { cwd: home, env: process.env });
+}
+
+const cell = (text: string): string => text.replaceAll("|", "\\|").replaceAll("\n", " ");
+process.stdout.write(
+	[
+		`### M1 journey helper: shipfr ${version}, ${started}`,
+		"",
+		`- Project ${key} in ${folder}, data folder ${dataFolder}`,
+		`- Network: a TCP connection to 192.0.2.1:80 ${network}`,
+		"",
+		"| Step | Result | Evidence |",
+		"| --- | --- | --- |",
+		...rows.map(([name, result, evidence]) => `| ${name} | ${result} | ${cell(evidence)} |`),
+		"",
+		`${ok ? "PASS" : "FAIL"}: ${rows.filter((r) => r[1] === "PASS").length} of 4 steps, ${checks} checks`,
+		"",
+	].join("\n"),
+);
+process.exit(ok ? 0 : 1);
