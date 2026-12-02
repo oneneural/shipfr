@@ -67,7 +67,9 @@ export type DiagnosticCode =
 	| "claims.unavailable"
 	| "project.branch_switched"
 	| "project.git_unavailable"
-	| "project.home_branch_recorded";
+	| "project.home_branch_recorded"
+	| "index.bypassed"
+	| "index.rebuilt";
 
 /** Errors make a file invalid; warnings and notes are shown and block nothing (ADR 0001). */
 export type Severity = "error" | "warning" | "note";

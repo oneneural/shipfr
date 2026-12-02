@@ -105,7 +105,7 @@ export {
 	STATUS_LABEL,
 	type TextField,
 } from "./issue.ts";
-export type { DocPage, IssuePage, McpControl, ProjectPage } from "./mcp.ts";
+export type { DocPage, IssuePage, McpControl, ProjectPage, SearchPage } from "./mcp.ts";
 export type {
 	AddProjectOutcome,
 	AddProjectResult,
@@ -119,6 +119,26 @@ export type {
 	RelocateProjectResult,
 	WorkspaceInfo,
 } from "./records.ts";
+export {
+	type DocumentHit,
+	type IndexFileState,
+	type IndexFileView,
+	type IndexMode,
+	type IndexProjectState,
+	type IndexProjectView,
+	type IndexRebuild,
+	type IndexStatus,
+	type IndexStatusInput,
+	type IssueHit,
+	type RebuildIndexInput,
+	SEARCH_LIMIT_DEFAULT,
+	SEARCH_LIMIT_MAX,
+	SEARCH_QUERY_MAX,
+	type SearchHit,
+	type SearchInput,
+	type SearchMatch,
+	type SearchResult,
+} from "./search.ts";
 export {
 	API_ROUTES,
 	HTTP_STATUS,

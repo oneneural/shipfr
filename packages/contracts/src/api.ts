@@ -27,6 +27,14 @@ import type {
 	RelocateProjectResult,
 	WorkspaceInfo,
 } from "./records.ts";
+import type {
+	IndexRebuild,
+	IndexStatus,
+	IndexStatusInput,
+	RebuildIndexInput,
+	SearchInput,
+	SearchResult,
+} from "./search.ts";
 
 /**
  * The result of every operation: a value with any warnings, or one typed error. `worktree` is set when the command
@@ -208,4 +216,13 @@ export interface ShipfrApi {
 	mountDocs(input: MountDocsInput): Promise<Outcome<DocMountResult>>;
 	/** Removes a mount from the descriptor's `documentation` list. */
 	unmountDocs(input: UnmountDocsInput): Promise<Outcome<DocMountResult>>;
+	/**
+	 * Finds issues and documents by their text, ID or path (SHIP-31, SHIP-32). Writes only the derived index,
+	 * `index.sqlite`, which it first brings up to date with the files; never a project file or the runtime store.
+	 */
+	search(input: SearchInput): Promise<Outcome<SearchResult>>;
+	/** How current the index is for each project; reads only, never writes (SHIP-45). */
+	indexStatus(input: IndexStatusInput): Promise<Outcome<IndexStatus>>;
+	/** Empties the index (or one project's part) and builds it again from the files (SHIP-69). */
+	rebuildIndex(input: RebuildIndexInput): Promise<Outcome<IndexRebuild>>;
 }
