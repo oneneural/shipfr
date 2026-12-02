@@ -94,7 +94,7 @@ While the service runs it watches `.shipfr/` and `.shipfr/issues/` of every regi
 
 - **Never twice.** A write through the service gives its own event only: the service records what it wrote before the watcher can see it.
 - **Bursts.** Watch events only say where to look. The service waits for 50 ms of quiet (250 ms at most), then compares the files, so a `git checkout` gives one event per changed file and none for the others, and a file written twice quickly gives one or two.
-- **Missed events.** When a watcher fails it is started again after 500 ms and every file is compared. Every 60 s the service also compares every file of every project and restarts any watcher whose folder moved or was replaced, so a watcher that went quiet (macOS after a folder move) costs at most a minute.
+- **Missed events.** When a watcher fails it is started again after 500 ms and every file is compared. Every 60 s the service also compares every file of every project and restarts any watcher whose folder moved or was replaced, so a watcher that went quiet (macOS after a folder move) costs at most a minute. The same holds when macOS's `fseventsd` is busy (another program writing many files at once): it can drop events without any sign to the watcher, and those changes show at the next comparison (SHIP-13.10).
 - **Projects added or relocated** through the service are watched from the moment the command answers; a relocated project's old folder no longer is.
 - An outside change doesn't count as activity for the idle timer.
 

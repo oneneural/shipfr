@@ -1,4 +1,11 @@
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+	appendFileSync,
+	mkdirSync,
+	readFileSync,
+	renameSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
@@ -6,11 +13,14 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { createServiceClient, type SubscriptionEnd } from "@shipfr/client";
 import { type Envelope, EVENTS_ROUTE, type ServiceEvent } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { diagnosed } from "../../../test/file-events.ts";
 import { machine } from "./harness.ts";
 import { alive, bin, serviceFiles, shipfr, startService, until } from "./service-harness.ts";
 
 // SHIP-11.2: the built binary's service streams one event per write made through it, by the CLI or over MCP, and
 // `@shipfr/client` follows that stream. Every service started here is stopped after the test (service-harness).
+// One test waits for a file event (an arrival check, test/file-events.ts), so the file runs after the rest of the
+// suite, one file at a time (vitest.config.ts, project shipfr-watch).
 
 type M = ReturnType<typeof machine>;
 
@@ -74,10 +84,16 @@ describe("the service's event stream", () => {
 			m,
 		);
 		const initialized = json(["project", "add", "--init", "--key", "FRS"], fresh, m);
+		// An outside edit, waited for (arrival check). File events come in order, so the service has then had the
+		// watcher's hints for its own writes above, which a busy fseventsd delivers a second or more late. Otherwise one
+		// could come after the folder moved, and the service would rightly report project.md gone and back.
+		appendFileSync(join(atlas, ".shipfr", "issues", "ATL-9-write-the-readme.md"), "\nOutside.\n");
+		await diagnosed(() => until(() => watcher.changes().length === 5));
+		const outside = json(["issue", "show", "ATL-9"], atlas, m);
 		renameSync(atlas, join(m.home, "dev", "atlas-moved"));
 		const relocated = json(["project", "relocate"], join(m.home, "dev", "atlas-moved"), m);
 		expect(relocated.ok).toBe(true);
-		await watcher.settle(5);
+		await watcher.settle(6);
 
 		const moved = join(m.home, "dev", "atlas-moved");
 		const freshUid = revisionOf(initialized, ["project", "uid"]);
@@ -130,6 +146,20 @@ describe("the service's event stream", () => {
 			},
 			{
 				type: "change",
+				kind: "issue.edited",
+				origin: "external",
+				project: { uid: ATLAS_UID, key: "ATL", path: atlas },
+				issue: {
+					uid: revisionOf(outside, ["issue", "uid"]),
+					id: "ATL-9",
+					file: "ATL-9-write-the-readme.md",
+					previous_file: null,
+				},
+				revision: revisionOf(outside, ["issue", "revision"]),
+				fields: null,
+			},
+			{
+				type: "change",
 				kind: "project.relocated",
 				origin: "shipfr",
 				project: { uid: ATLAS_UID, key: "ATL", path: moved },
@@ -139,7 +169,7 @@ describe("the service's event stream", () => {
 			},
 		]);
 		const cursors = watcher.changes().map((e) => Number(e.cursor.split(".")[1]));
-		expect(cursors).toStrictEqual([1, 2, 3, 4, 5]);
+		expect(cursors).toStrictEqual([1, 2, 3, 4, 5, 6]);
 		for (const event of watcher.changes())
 			expect(event.at).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
 	});

@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 import { PROCESS_TIMEOUT } from "./test/timeouts.ts";
 
 const here = (path: string): string => fileURLToPath(new URL(path, import.meta.url));
@@ -18,20 +18,52 @@ const projects = {
 	web: "apps/web",
 };
 
+// Tests that wait for file events (test/file-events.ts) run after everything else, one file at a time: the rest of the
+// suite's writes make a busy macOS fseventsd slow or drop events. Each is its own project, in a group of its own.
+const fileEvents = {
+	store: { name: "store-watch", files: ["test/watch.test.ts"] },
+	shipfr: {
+		name: "shipfr-watch",
+		files: [
+			"test/events.test.ts",
+			"test/external-edits.test.ts",
+			"test/web-issues.test.ts",
+			"test/web-issue-page.test.ts",
+		],
+	},
+} as const;
+
 // Every test of the app starts processes (the binary, the service, Chrome), so its tests and hooks get the process
 // allowance; the packages keep Vitest's defaults and mark their own process tests (test/timeouts.ts).
 const processes = { testTimeout: PROCESS_TIMEOUT, hookTimeout: PROCESS_TIMEOUT };
 
 export default defineConfig({
 	test: {
-		projects: Object.entries(projects).map(([name, root]) => ({
-			extends: true,
-			test: {
-				name,
-				root: here(root),
-				include: ["test/**/*.test.ts"],
-				...(name === "shipfr" ? processes : {}),
-			},
-		})),
+		projects: [
+			...Object.entries(projects).map(([name, root]) => ({
+				extends: true,
+				test: {
+					name,
+					root: here(root),
+					include: ["test/**/*.test.ts"],
+					exclude: [
+						...configDefaults.exclude,
+						...(name in fileEvents ? fileEvents[name as keyof typeof fileEvents].files : []),
+					],
+					...(name === "shipfr" ? processes : {}),
+				},
+			})),
+			...Object.entries(fileEvents).map(([package_, { name, files }], index) => ({
+				extends: true,
+				test: {
+					name,
+					root: here(projects[package_ as keyof typeof fileEvents]),
+					include: [...files],
+					fileParallelism: false,
+					sequence: { groupOrder: index + 1 },
+					...(package_ === "shipfr" ? processes : {}),
+				},
+			})),
+		],
 	},
 });

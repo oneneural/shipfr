@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { type Browser, chromium, type Page } from "playwright-core";
 import { afterAll } from "vitest";
+import { diagnosed } from "../../../test/file-events.ts";
 import { bin, type Machine } from "./service-harness.ts";
 
 // The browser tests (`*web*.test.ts`) drive the installed Google Chrome with playwright-core (no browser download)
@@ -61,6 +62,14 @@ export async function shows(page: Page, expression: string, ms = LIVE_MS): Promi
 		if (Date.now() > deadline) throw new Error(`not shown within ${ms} ms: ${expression}`);
 		await new Promise((resolve) => setTimeout(resolve, 50));
 	}
+}
+
+/**
+ * `shows` for a change made outside ShipFR, which reaches the page through a file event: a speed budget
+ * (test/file-events.ts). When it fails, the error also says what the file-event canary saw.
+ */
+export function showsFileChange(page: Page, expression: string): Promise<void> {
+	return diagnosed(() => shows(page, expression));
 }
 
 /** `shipfr mcp start` in `cwd`, one `tools/call`, then closed: as an agent's client would. */
