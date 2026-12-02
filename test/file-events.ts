@@ -6,6 +6,7 @@ import { join } from "node:path";
 // (vitest.config.ts), since the rest of the suite's writes make a busy macOS fseventsd slow or drop events (SHIP-13.10).
 // Each such wait is one of two kinds:
 // - an arrival check: only that the change is reported. It waits ARRIVAL_MS, as fseventsd can take over a second.
+//   As fseventsd can also drop an event for good, store watch.test makes a change again until it is reported.
 // - a speed budget: a product promise, such as a live change within two seconds (SHIP-11). It keeps its budget.
 // When either fails, `diagnosed` adds what a fresh watcher sees, so a dropping fseventsd reads as the system's state.
 

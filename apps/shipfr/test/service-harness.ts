@@ -106,6 +106,26 @@ export function serviceFiles(m: Machine) {
 	};
 }
 
+/**
+ * Waits until a service this test started has written its start lines to service.log: its own `started at` line and
+ * the two lines `service start --foreground` prints. Both come just after the service answers, so `startService` can
+ * return first; a test that snapshots the data folder waits for them, or sees them as a write (SHIP-265).
+ */
+export async function startLogged(
+	m: Machine,
+	service: { readonly pid: number; readonly address: string },
+): Promise<void> {
+	const { log } = serviceFiles(m);
+	const own = `started at ${service.address} (pid ${service.pid}, `;
+	// The foreground's two lines are one write, ending with the second.
+	const printed = `${service.address} (pid ${service.pid}).\nCommands now go through it;`;
+	await until(() => {
+		if (!existsSync(log)) return false;
+		const text = readFileSync(log, "utf8");
+		return text.includes(own) && text.includes(printed) && text.endsWith("\n");
+	});
+}
+
 /** Waits until `check` holds, up to `ms`. */
 export async function until(check: () => boolean, ms = 10_000): Promise<void> {
 	const deadline = Date.now() + ms;

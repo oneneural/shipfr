@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import {
 	appendFileSync,
+	existsSync,
 	mkdirSync,
 	readFileSync,
 	renameSync,
@@ -51,11 +52,19 @@ afterEach(async () => {
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Speed budget: the change at `index` arrived within 2 s of the write at `wroteAt`. */
-function within2s(arrived: readonly number[], index: number, wroteAt: number): Promise<void> {
-	return diagnosed(async () => {
-		expect((arrived[index] ?? Number.POSITIVE_INFINITY) - wroteAt).toBeLessThan(2000);
-	});
+/**
+ * What the machine's service logged about watching, for a missed budget: `a change came with no file event` means a
+ * stat check found a change the system didn't announce in time (ADR 0006's 5 s bound, SHIP-13.11); no such line means
+ * a file event announced it, so the time went to a late event or a slow service (the canary tells which is likelier).
+ */
+function watchLog(m: M): string {
+	const { log } = serviceFiles(m);
+	const lines = existsSync(log)
+		? readFileSync(log, "utf8")
+				.split("\n")
+				.filter((line) => line.includes(" watch: "))
+		: [];
+	return lines.length === 0 ? "service log: no watch lines" : `service log: ${lines.join(" | ")}`;
 }
 
 /** Subscribes to the machine's running service, waits until the stream is live, and keeps each change's arrival. */
@@ -80,6 +89,12 @@ async function follow(m: M) {
 	return {
 		changes,
 		arrived,
+		/** Speed budget: the change at `index` arrived within 2 s of the write at `wroteAt`. */
+		within2s: (index: number, wroteAt: number): Promise<void> =>
+			diagnosed(async () => {
+				const took = (arrived[index] ?? Number.POSITIVE_INFINITY) - wroteAt;
+				expect(took, watchLog(m)).toBeLessThan(2000);
+			}),
 		/** Waits for `count` changes in all, then long enough for any other to come (the watch's waits are 300 ms). */
 		settle: async (count: number, quiet = 700): Promise<ChangeEvent[]> => {
 			// Arrival check; the quiet wait then checks that nothing more comes.
@@ -197,7 +212,7 @@ describe("edits made outside ShipFR while the service runs", () => {
 		let wroteAt = Date.now();
 		writeFileSync(join(issues, "ATL-50-new.md"), issueText(atlas, 50));
 		let [created] = (await stream.settle(1)).slice(-1);
-		await within2s(stream.arrived, 0, wroteAt);
+		await stream.within2s(0, wroteAt);
 		expect(created).toMatchObject({
 			kind: "issue.created",
 			origin: "external",
@@ -210,7 +225,7 @@ describe("edits made outside ShipFR while the service runs", () => {
 		wroteAt = Date.now();
 		appendFileSync(join(issues, "ATL-42-add-email-sign-in.md"), "\nA line from an editor.\n");
 		[created] = (await stream.settle(2)).slice(-1);
-		await within2s(stream.arrived, 1, wroteAt);
+		await stream.within2s(1, wroteAt);
 		expect(created).toMatchObject({
 			kind: "issue.edited",
 			origin: "external",
@@ -228,7 +243,7 @@ describe("edits made outside ShipFR while the service runs", () => {
 		wroteAt = Date.now();
 		renameSync(join(issues, "ATL-50-new.md"), join(issues, "ATL-50-renamed.md"));
 		[created] = (await stream.settle(3)).slice(-1);
-		await within2s(stream.arrived, 2, wroteAt);
+		await stream.within2s(2, wroteAt);
 		expect(created).toMatchObject({
 			kind: "issue.renamed",
 			origin: "external",
@@ -244,7 +259,7 @@ describe("edits made outside ShipFR while the service runs", () => {
 		wroteAt = Date.now();
 		rmSync(join(issues, "ATL-50-renamed.md"));
 		[created] = (await stream.settle(4)).slice(-1);
-		await within2s(stream.arrived, 3, wroteAt);
+		await stream.within2s(3, wroteAt);
 		expect(created).toMatchObject({
 			kind: "issue.deleted",
 			origin: "external",
@@ -256,7 +271,7 @@ describe("edits made outside ShipFR while the service runs", () => {
 		const descriptor = join(atlas, ".shipfr", "project.md");
 		writeFileSync(descriptor, readFileSync(descriptor, "utf8").replace("Atlas", "Atlas, renamed"));
 		[created] = (await stream.settle(5)).slice(-1);
-		await within2s(stream.arrived, 4, wroteAt);
+		await stream.within2s(4, wroteAt);
 		const shown = json<{ descriptor: { revision: string } }>(["project", "show"], atlas, m);
 		expect(created).toMatchObject({
 			kind: "project.edited",
@@ -296,7 +311,7 @@ describe("edits made outside ShipFR while the service runs", () => {
 		const wroteAt = Date.now();
 		rmSync(join(atlas, created.file));
 		const [deleted] = (await stream.settle(2)).slice(-1);
-		await within2s(stream.arrived, 1, wroteAt);
+		await stream.within2s(1, wroteAt);
 		expect(deleted).toMatchObject({
 			kind: "issue.deleted",
 			origin: "external",
@@ -321,7 +336,7 @@ describe("edits made outside ShipFR while the service runs", () => {
 		const wroteAt = Date.now();
 		rmSync(join(atlas, created.file));
 		const [deleted] = await stream.settle(1);
-		await within2s(stream.arrived, 0, wroteAt);
+		await stream.within2s(0, wroteAt);
 		expect(deleted).toMatchObject({
 			kind: "issue.deleted",
 			origin: "external",
@@ -433,12 +448,28 @@ describe("edits made outside ShipFR while the service runs", () => {
 		const moved = join(m.home, "dev", "atlas-moved");
 		renameSync(atlas, moved);
 		expect(shipfr(["project", "relocate"], moved, m).code).toBe(0);
-		all = await stream.settle(3);
+		// A stat check (SHIP-13.11) can run between the move and the relocate and rightly report the project gone, then
+		// back at its new folder (ADR 0006): two external project.edited, counted apart (as in events.test).
+		const gap = (c: ChangeEvent): boolean => c.kind === "project.edited" && c.origin === "external";
+		const rest = (): ChangeEvent[] => stream.changes().filter((c) => !gap(c));
+		await diagnosed(() => until(() => rest().length >= 3));
+		await sleep(700);
+		const gaps = stream.changes().filter(gap);
+		expect(gaps.map((c) => [c.project.path, c.revision === null])).toStrictEqual(
+			gaps.length === 0
+				? []
+				: [
+						[atlas, true],
+						[moved, false],
+					],
+		);
+		all = rest();
+		expect(all).toHaveLength(3);
 		// An unchanged move gives the relocate and nothing for its issues.
 		expect(all[2]).toMatchObject({ kind: "project.relocated", project: { path: moved } });
 
 		appendFileSync(join(moved, ...ISSUES, "ATL-9-write-the-readme.md"), "\nMoved.\n");
-		all = await stream.settle(4);
+		all = (await stream.settle(4 + gaps.length)).filter((c) => !gap(c));
 		expect(all[3]).toMatchObject({
 			kind: "issue.edited",
 			origin: "external",
@@ -453,7 +484,7 @@ describe("edits made outside ShipFR while the service runs", () => {
 			readFileSync(join(moved, ".shipfr", "project.md")),
 		);
 		writeFileSync(join(atlas, ...ISSUES, "ATL-9-write-the-readme.md"), "changed\n");
-		await stream.settle(4, 1200);
+		await stream.settle(4 + gaps.length, 1200);
 	});
 
 	it("reconciles when the watcher fails: the changes it missed, once each, and nothing for the rest", async () => {

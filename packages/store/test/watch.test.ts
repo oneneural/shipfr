@@ -1,4 +1,5 @@
 import {
+	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
@@ -59,10 +60,18 @@ async function holds(check: () => boolean, ms: number): Promise<boolean> {
 	return true;
 }
 
-/** Arrival check: waits until `check` holds, up to ARRIVAL_MS. */
-function until(check: () => boolean): Promise<void> {
+/**
+ * Arrival check. A busy macOS fseventsd can drop a change's event for good (SHIP-265), so this makes the change, and
+ * makes it again every 3 s until `check` holds, up to ARRIVAL_MS. A watcher that never reports it fails every time.
+ */
+function untilMade(change: () => unknown, check: () => boolean, what = "timed out"): Promise<void> {
 	return diagnosed(async () => {
-		if (!(await holds(check, ARRIVAL_MS))) throw new Error("timed out");
+		const deadline = Date.now() + ARRIVAL_MS;
+		do {
+			await change();
+			if (await holds(check, Math.min(3_000, deadline - Date.now()))) return;
+		} while (Date.now() < deadline);
+		throw new Error(what);
 	});
 }
 
@@ -77,14 +86,11 @@ async function settled(w: ReturnType<typeof watching>, root: string): Promise<vo
 	const descriptor = join(root, ".shipfr", "project.md");
 	const hinted = (): boolean => w.hints.some((h) => h.kind === "names" && h.names.length === 0);
 	w.hints.length = 0;
-	await diagnosed(async () => {
-		const deadline = Date.now() + ARRIVAL_MS;
-		do {
-			writeFileSync(descriptor, readFileSync(descriptor));
-			if (await holds(hinted, Math.min(3_000, deadline - Date.now()))) return;
-		} while (Date.now() < deadline);
-		throw new Error("timed out settling");
-	});
+	await untilMade(
+		() => writeFileSync(descriptor, readFileSync(descriptor)),
+		hinted,
+		"timed out settling",
+	);
 	await pause(150);
 	w.hints.length = 0;
 }
@@ -92,20 +98,41 @@ async function settled(w: ReturnType<typeof watching>, root: string): Promise<vo
 describe("watchProjectFolders", waitsForFileEvents, () => {
 	it("hints an atomic write, a plain write, a rename and a delete by file name", async () => {
 		const { root, issues } = project();
+		const one = join(issues, "ATL-1-one.md");
+		const moved = join(issues, "ATL-1-moved.md");
 		const w = watching(root);
 		await settled(w, root);
-		writeFileSync(join(issues, ".ATL-1-one.md.1.tmp"), "a");
-		renameSync(join(issues, ".ATL-1-one.md.1.tmp"), join(issues, "ATL-1-one.md"));
-		await until(() => w.names().includes("ATL-1-one.md"));
+		await untilMade(
+			() => {
+				writeFileSync(join(issues, ".ATL-1-one.md.1.tmp"), "a");
+				renameSync(join(issues, ".ATL-1-one.md.1.tmp"), one);
+			},
+			() => w.names().includes("ATL-1-one.md"),
+		);
 		w.hints.length = 0;
-		writeFileSync(join(issues, "ATL-1-one.md"), "b");
-		await until(() => w.names().includes("ATL-1-one.md"));
+		await untilMade(
+			() => writeFileSync(one, "b"),
+			() => w.names().includes("ATL-1-one.md"),
+		);
 		w.hints.length = 0;
-		renameSync(join(issues, "ATL-1-one.md"), join(issues, "ATL-1-moved.md"));
-		await until(() => w.names().includes("ATL-1-one.md") && w.names().includes("ATL-1-moved.md"));
+		await untilMade(
+			() => {
+				if (existsSync(moved)) renameSync(moved, one);
+				renameSync(one, moved);
+			},
+			() => w.names().includes("ATL-1-one.md") && w.names().includes("ATL-1-moved.md"),
+		);
 		w.hints.length = 0;
-		rmSync(join(issues, "ATL-1-moved.md"));
-		await until(() => w.names().includes("ATL-1-moved.md"));
+		await untilMade(
+			async () => {
+				if (!existsSync(moved)) {
+					writeFileSync(moved, "b");
+					await settled(w, root);
+				}
+				rmSync(moved);
+			},
+			() => w.names().includes("ATL-1-moved.md"),
+		);
 		expect(w.watch.current()).toBe(true);
 	});
 
@@ -113,37 +140,65 @@ describe("watchProjectFolders", waitsForFileEvents, () => {
 	// must leave a file that never was.
 	it("hints the delete of an issue file ShipFR created, by name", async () => {
 		const { root, issues } = project();
-		await createFileContentStore().createIssueFile(root, "ATL-1-one.md", {
-			fields: [{ key: "title", value: "One", quote: true }],
-			body: "",
-		});
+		const file = join(issues, "ATL-1-one.md");
+		const create = (): Promise<unknown> =>
+			createFileContentStore().createIssueFile(root, "ATL-1-one.md", {
+				fields: [{ key: "title", value: "One", quote: true }],
+				body: "",
+			});
+		await create();
 		const w = watching(root);
 		await settled(w, root);
-		rmSync(join(issues, "ATL-1-one.md"));
-		await until(() => w.names().includes("ATL-1-one.md"));
+		// A delete made again is a new file created by ShipFR, its own events settled, then deleted. A file that gives
+		// no event when deleted (SHIP-11.6) still fails every time.
+		await untilMade(
+			async () => {
+				if (!existsSync(file)) {
+					await create();
+					await settled(w, root);
+				}
+				rmSync(file);
+			},
+			() => w.names().includes("ATL-1-one.md"),
+		);
 	});
 
 	it("hints the delete of a descriptor ShipFR created", async () => {
 		const root = realpathSync(mkdtempSync(join(tmpdir(), "shipfr-watch-")));
 		made.push(root);
 		mkdirSync(join(root, ".shipfr", "issues"), { recursive: true });
-		await createFileContentStore().createDescriptor(root, [
-			{ key: "name", value: "Atlas", quote: true },
-		]);
+		const descriptor = join(root, ".shipfr", "project.md");
+		const create = (): Promise<unknown> =>
+			createFileContentStore().createDescriptor(root, [
+				{ key: "name", value: "Atlas", quote: true },
+			]);
+		await create();
 		const w = watching(root);
 		await settled(w, root);
-		rmSync(join(root, ".shipfr", "project.md"));
-		await until(() => w.hints.some((h) => h.kind === "names" && h.names.length === 0));
+		await untilMade(
+			async () => {
+				if (!existsSync(descriptor)) {
+					await create();
+					await settled(w, root);
+				}
+				rmSync(descriptor);
+			},
+			() => w.hints.some((h) => h.kind === "names" && h.names.length === 0),
+		);
 	});
 
 	it("never hints a temporary file or a name that isn't Markdown", async () => {
 		const { root, issues } = project();
 		const w = watching(root);
 		await settled(w, root);
-		writeFileSync(join(issues, ".ATL-2.md.9.tmp"), "a");
-		writeFileSync(join(issues, "notes.txt"), "a");
-		writeFileSync(join(issues, "ATL-3-three.md"), "a");
-		await until(() => w.names().includes("ATL-3-three.md"));
+		await untilMade(
+			() => {
+				writeFileSync(join(issues, ".ATL-2.md.9.tmp"), "a");
+				writeFileSync(join(issues, "notes.txt"), "a");
+				writeFileSync(join(issues, "ATL-3-three.md"), "a");
+			},
+			() => w.names().includes("ATL-3-three.md"),
+		);
 		await pause(150);
 		expect(w.names().filter((name) => name !== "ATL-3-three.md")).toStrictEqual([]);
 	});
@@ -152,20 +207,29 @@ describe("watchProjectFolders", waitsForFileEvents, () => {
 		const { root } = project();
 		const w = watching(root);
 		await settled(w, root);
-		writeFileSync(join(root, ".shipfr", "project.md"), "---\nname: x\n---\n");
-		await until(() => w.hints.some((h) => h.kind === "names" && h.names.length === 0));
+		await untilMade(
+			() => writeFileSync(join(root, ".shipfr", "project.md"), "---\nname: x\n---\n"),
+			() => w.hints.some((h) => h.kind === "names" && h.names.length === 0),
+		);
 	});
 
 	it("picks up an issues folder made after it started, and the writes in it", async () => {
 		const { root, issues } = project(false);
 		const w = watching(root);
 		await settled(w, root);
-		mkdirSync(issues);
-		await until(() => w.hints.some((h) => h.kind === "all"));
+		await untilMade(
+			() => {
+				rmSync(issues, { recursive: true, force: true });
+				mkdirSync(issues);
+			},
+			() => w.hints.some((h) => h.kind === "all"),
+		);
 		// A watcher just started can miss its first moments; the service looks at every file once more for that.
 		await settled(w, root);
-		writeFileSync(join(issues, "ATL-1-one.md"), "a");
-		await until(() => w.names().includes("ATL-1-one.md"));
+		await untilMade(
+			() => writeFileSync(join(issues, "ATL-1-one.md"), "a"),
+			() => w.names().includes("ATL-1-one.md"),
+		);
 		expect(w.watch.current()).toBe(true);
 	});
 
@@ -174,12 +238,18 @@ describe("watchProjectFolders", waitsForFileEvents, () => {
 		writeFileSync(join(issues, "ATL-1-one.md"), "a");
 		const w = watching(root);
 		await settled(w, root);
-		rmSync(issues, { recursive: true });
-		mkdirSync(issues);
-		await until(() => w.hints.some((h) => h.kind === "all"));
+		await untilMade(
+			() => {
+				rmSync(issues, { recursive: true, force: true });
+				mkdirSync(issues);
+			},
+			() => w.hints.some((h) => h.kind === "all"),
+		);
 		await settled(w, root);
-		writeFileSync(join(issues, "ATL-2-two.md"), "a");
-		await until(() => w.names().includes("ATL-2-two.md"));
+		await untilMade(
+			() => writeFileSync(join(issues, "ATL-2-two.md"), "a"),
+			() => w.names().includes("ATL-2-two.md"),
+		);
 	});
 
 	it("is no longer current once the project folder is moved away", async () => {

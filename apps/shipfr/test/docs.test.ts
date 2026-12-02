@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type {
 	DocList,
@@ -193,11 +193,12 @@ documentation:
 		expect(descriptor(atlas)).toContain("  - key: docs\n");
 	});
 
-	it("lists about 1000 documents within a second, and says how long it took (for SHIP-13.3)", async () => {
+	it("lists about 1000 documents in at most 50 times the work of reading them plainly, and says how long it took (for SHIP-13.3)", async () => {
 		const m = machine();
 		const atlas = m.project("atlas");
+		const docs = join(atlas, "docs");
 		for (let folder = 0; folder < 20; folder += 1) {
-			const path = join(atlas, "docs", `area-${folder}`);
+			const path = join(docs, `area-${folder}`);
 			mkdirSync(path, { recursive: true });
 			for (let file = 0; file < 50; file += 1) {
 				writeFileSync(
@@ -208,18 +209,46 @@ documentation:
 		}
 		await m.run(["project", "add"], atlas);
 		await m.run(["doc", "mount", "docs"], atlas);
-		const times: number[] = [];
-		for (let i = 0; i < 3; i += 1) {
+		// The budget is relative (SHIP-265). Wall time counts a busy machine's waits, and even CPU time doubles there
+		// (Apple's efficiency cores, shared caches), so the listing's CPU time is set against that of a plain read of
+		// the same files, each read taken just before a listing in this process, as medians of five. Alone, listing
+		// takes about 220 ms of CPU, 14 to 16 times the plain read; inside a full test run 480 to 560 ms, still 14 to
+		// 16 times; under 24 busy loops about 21 times. Fifty times, about 0.75 s alone, fails a listing about 3.5
+		// times slower than today's (a 0.6 ms delay per document gave 56).
+		const cpuOf = async (work: () => unknown): Promise<number> => {
+			const usage = process.cpuUsage();
+			await work();
+			const used = process.cpuUsage(usage);
+			return (used.user + used.system) / 1000;
+		};
+		const plainRead = (): void => {
+			for (const name of readdirSync(docs, { recursive: true, encoding: "utf8" })) {
+				if (name.endsWith(".md")) /^title: (.*)$/m.exec(readFileSync(join(docs, name), "utf8"));
+			}
+		};
+		const plain: number[] = [];
+		const cpu: number[] = [];
+		const wall: number[] = [];
+		for (let i = 0; i < 5; i += 1) {
+			plain.push(await cpuOf(plainRead));
 			const started = performance.now();
-			const run = await m.run(["doc", "list", "--json"], atlas);
-			times.push(performance.now() - started);
-			expect(success<DocList>(run).data.documents).toHaveLength(1000);
+			cpu.push(
+				await cpuOf(async () => {
+					const run = await m.run(["doc", "list", "--json"], atlas);
+					expect(success<DocList>(run).data.documents).toHaveLength(1000);
+				}),
+			);
+			wall.push(performance.now() - started);
 		}
-		const best = Math.min(...times);
+		const median = (values: readonly number[]): number =>
+			[...values].sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? Number.NaN;
+		const ratio = median(cpu) / Math.max(median(plain), 1);
+		const list = (values: readonly number[]): string =>
+			values.map((value) => `${value.toFixed(0)} ms`).join(", ");
 		process.stderr.write(
-			`doc list over 1000 documents: ${times.map((t) => `${t.toFixed(0)} ms`).join(", ")}\n`,
+			`doc list over 1000 documents: CPU ${list(cpu)}; plain read ${list(plain)}; median ratio ${ratio.toFixed(1)}; wall ${list(wall)}\n`,
 		);
-		expect(best).toBeLessThan(1000);
+		expect(ratio).toBeLessThan(50);
 	});
 });
 

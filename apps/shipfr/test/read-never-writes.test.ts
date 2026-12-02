@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "nod
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { machine, snapshot } from "./harness.ts";
-import { serviceFiles, shipfr, startService } from "./service-harness.ts";
+import { serviceFiles, shipfr, startLogged, startService } from "./service-harness.ts";
 
 // SHIP-45: read commands never change a byte or an mtime, in a project or in the data folder, even when they fail.
 // Issue commands run against Atlas (valid issues) and Messy (every problem v1 reports) from every folder.
@@ -221,6 +221,8 @@ describe("read commands never write", () => {
 		await m.run(["project", "add"], atlas);
 		await m.run(["project", "add"], messy);
 		const service = await startService(m);
+		// Its start lines reach service.log just after it answers: the snapshot comes after them.
+		await startLogged(m, service);
 		const reads = [...READS, ["service", "status"]];
 
 		let before = snapshot(m.home);
