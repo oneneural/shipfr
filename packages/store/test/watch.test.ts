@@ -1,4 +1,5 @@
 import {
+	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
@@ -67,6 +68,21 @@ function until(check: () => boolean): Promise<void> {
 }
 
 /**
+ * Arrival check for a change whose event the system can drop, as a busy macOS fseventsd does: makes the change, and
+ * makes it again every 3 s until `check` holds, up to ARRIVAL_MS. A watcher that never reports it fails every time.
+ */
+function untilMade(change: () => unknown, check: () => boolean, what = "timed out"): Promise<void> {
+	return diagnosed(async () => {
+		const deadline = Date.now() + ARRIVAL_MS;
+		do {
+			await change();
+			if (await holds(check, Math.min(3_000, deadline - Date.now()))) return;
+		} while (Date.now() < deadline);
+		throw new Error(what);
+	});
+}
+
+/**
  * Waits until the events of everything done so far have come, then forgets the hints. FSEvents (macOS) can deliver
  * the setup's own events, from before the watch began, a second or more later when fseventsd is busy, and a late
  * `issues` event makes the watcher start `issues/`'s watcher again, losing what comes with it. Events come in order,
@@ -77,14 +93,11 @@ async function settled(w: ReturnType<typeof watching>, root: string): Promise<vo
 	const descriptor = join(root, ".shipfr", "project.md");
 	const hinted = (): boolean => w.hints.some((h) => h.kind === "names" && h.names.length === 0);
 	w.hints.length = 0;
-	await diagnosed(async () => {
-		const deadline = Date.now() + ARRIVAL_MS;
-		do {
-			writeFileSync(descriptor, readFileSync(descriptor));
-			if (await holds(hinted, Math.min(3_000, deadline - Date.now()))) return;
-		} while (Date.now() < deadline);
-		throw new Error("timed out settling");
-	});
+	await untilMade(
+		() => writeFileSync(descriptor, readFileSync(descriptor)),
+		hinted,
+		"timed out settling",
+	);
 	await pause(150);
 	w.hints.length = 0;
 }
@@ -113,14 +126,27 @@ describe("watchProjectFolders", waitsForFileEvents, () => {
 	// must leave a file that never was.
 	it("hints the delete of an issue file ShipFR created, by name", async () => {
 		const { root, issues } = project();
-		await createFileContentStore().createIssueFile(root, "ATL-1-one.md", {
-			fields: [{ key: "title", value: "One", quote: true }],
-			body: "",
-		});
+		const file = join(issues, "ATL-1-one.md");
+		const create = (): Promise<unknown> =>
+			createFileContentStore().createIssueFile(root, "ATL-1-one.md", {
+				fields: [{ key: "title", value: "One", quote: true }],
+				body: "",
+			});
+		await create();
 		const w = watching(root);
 		await settled(w, root);
-		rmSync(join(issues, "ATL-1-one.md"));
-		await until(() => w.names().includes("ATL-1-one.md"));
+		// A busy fseventsd can drop the delete's event (SHIP-265), so a missed one is made again: created by ShipFR,
+		// its own events settled, deleted. A file that gives no event when deleted (SHIP-11.6) still fails every time.
+		await untilMade(
+			async () => {
+				if (!existsSync(file)) {
+					await create();
+					await settled(w, root);
+				}
+				rmSync(file);
+			},
+			() => w.names().includes("ATL-1-one.md"),
+		);
 	});
 
 	it("hints the delete of a descriptor ShipFR created", async () => {
@@ -174,12 +200,20 @@ describe("watchProjectFolders", waitsForFileEvents, () => {
 		writeFileSync(join(issues, "ATL-1-one.md"), "a");
 		const w = watching(root);
 		await settled(w, root);
-		rmSync(issues, { recursive: true });
-		mkdirSync(issues);
-		await until(() => w.hints.some((h) => h.kind === "all"));
+		// The folder's own event is the one a busy fseventsd was seen to drop (SHIP-265), so both changes are made
+		// again until hinted; a watcher that doesn't follow the new folder still never reports the file.
+		await untilMade(
+			() => {
+				rmSync(issues, { recursive: true, force: true });
+				mkdirSync(issues);
+			},
+			() => w.hints.some((h) => h.kind === "all"),
+		);
 		await settled(w, root);
-		writeFileSync(join(issues, "ATL-2-two.md"), "a");
-		await until(() => w.names().includes("ATL-2-two.md"));
+		await untilMade(
+			() => writeFileSync(join(issues, "ATL-2-two.md"), "a"),
+			() => w.names().includes("ATL-2-two.md"),
+		);
 	});
 
 	it("is no longer current once the project folder is moved away", async () => {

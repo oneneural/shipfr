@@ -193,7 +193,7 @@ documentation:
 		expect(descriptor(atlas)).toContain("  - key: docs\n");
 	});
 
-	it("lists about 1000 documents within a second, and says how long it took (for SHIP-13.3)", async () => {
+	it("lists about 1000 documents within a second of CPU time, and says how long it took (for SHIP-13.3)", async () => {
 		const m = machine();
 		const atlas = m.project("atlas");
 		for (let folder = 0; folder < 20; folder += 1) {
@@ -208,18 +208,25 @@ documentation:
 		}
 		await m.run(["project", "add"], atlas);
 		await m.run(["doc", "mount", "docs"], atlas);
-		const times: number[] = [];
+		// The list runs in this process, so its CPU time (user and system, every thread) is the work it does; the wall
+		// time also counts the waits of a busy machine. Alone, both are about 200 to 300 ms (SHIP-265); loaded, the
+		// wall time reached 860 ms and the CPU time 566 ms (Apple's efficiency cores). So the budget is CPU time: a
+		// second, which a listing about four times slower than today misses.
+		const ms = (values: readonly number[]): string =>
+			values.map((t) => `${t.toFixed(0)} ms`).join(", ");
+		const wall: number[] = [];
+		const cpu: number[] = [];
 		for (let i = 0; i < 3; i += 1) {
 			const started = performance.now();
+			const usage = process.cpuUsage();
 			const run = await m.run(["doc", "list", "--json"], atlas);
-			times.push(performance.now() - started);
+			const used = process.cpuUsage(usage);
+			cpu.push((used.user + used.system) / 1000);
+			wall.push(performance.now() - started);
 			expect(success<DocList>(run).data.documents).toHaveLength(1000);
 		}
-		const best = Math.min(...times);
-		process.stderr.write(
-			`doc list over 1000 documents: ${times.map((t) => `${t.toFixed(0)} ms`).join(", ")}\n`,
-		);
-		expect(best).toBeLessThan(1000);
+		process.stderr.write(`doc list over 1000 documents: CPU ${ms(cpu)}; wall ${ms(wall)}\n`);
+		expect(Math.min(...cpu)).toBeLessThan(1000);
 	});
 });
 
