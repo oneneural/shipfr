@@ -7,6 +7,7 @@ import { createRoot } from "react-dom/client";
 import { TooltipProvider } from "./components/ui/tooltip.tsx";
 import { createAppRouter } from "./router.tsx";
 import { accessOf } from "./state.ts";
+import { followSystemTheme } from "./theme.ts";
 
 const queryClient = new QueryClient({
 	defaultOptions: {
@@ -20,6 +21,7 @@ const queryClient = new QueryClient({
 	},
 });
 const router = createAppRouter(queryClient);
+followSystemTheme();
 
 const root = document.getElementById("root");
 if (root === null) throw new Error("The page has no #root element.");

@@ -112,6 +112,7 @@ The app shell has three regions plus a status bar:
 
 - **The project switcher is always visible** and the current scope is always clear (breadcrumb plus highlighted project). Switching projects keeps filters and scroll position where useful.
 - **The detail panel opens beside the list**, so the user never loses their place. A full-page view is one shortcut away (`Enter` again or `⌘ Enter`).
+- **The theme menu** (Light, Dark or System) sits at the foot of the sidebar, where wireframe 01 has its bottom row (SHIP-11.7).
 - **The status bar** shows local or server mode, active agents, index state and save state. It is the home of "is everything OK?".
 - **The detail panel's width** (wireframe 01's open question, answered in SHIP-11.5): it opens at 44 % of the main view and can be dragged, or moved 16 px with ← and → on its edge; the list keeps at least 480 px and the panel at least 360 px, and a dragged width is remembered. Below 600 px of list width the Labels column hides (labels stay in the detail).
 - **When the main view is under 840 px** (about a 1080 px window with the sidebar) the detail panel becomes a sheet over the list. Below 768 px the sidebar collapses to an icon rail. Mobile apps are out of scope.
@@ -199,7 +200,7 @@ Rules:
 - Icon-only buttons have an accessible name and a tooltip.
 - Status, priority and conflict use icon plus text or label, never colour alone. Priority icons (Lucide): urgent `CircleAlert` in the destructive colour, high `ChevronsUp`, medium `ChevronUp`, low `ChevronDown`, none a muted dash, each named for screen readers and on hover ("Priority: High").
 - Lists and the board are fully usable with the keyboard and a screen reader. Drag and drop always has a keyboard path.
-- Respect system theme, reduced motion and font size. Layout holds at 200 % zoom.
+- Follow the system theme by default, with Light or Dark by choice (SHIP-11.7); respect reduced motion and font size. Layout holds at 200 % zoom.
 
 ## Voice
 

@@ -21,9 +21,9 @@ A service restart signs the browser out: run `shipfr open` again. Use a temporar
 
 ## Test
 
-`pnpm exec vitest run --project web` from the repo root covers the pure parts (`src/state.ts`, `src/issues.ts`) and the Markdown rendering's safety (`src/components/markdown.tsx`). `pnpm typecheck` checks the app with its own `tsconfig.json`.
+`pnpm exec vitest run --project web` from the repo root covers the pure parts (`src/state.ts`, `src/issues.ts`, `src/theme.ts` and the first-paint script `public/theme.js`) and the Markdown rendering's safety (`src/components/markdown.tsx`). `pnpm typecheck` checks the app with its own `tsconfig.json`.
 
-The browser tests are in `apps/shipfr/test/web-issues.test.ts`: playwright-core drives the installed Google Chrome against the built binary and this app's build, so run `pnpm build && pnpm build:web` first (`pnpm check` does). Without Chrome they are skipped with the reason, except in CI, where they fail; `SHIPFR_TEST_CHROME` names another Chrome. Screens are also checked by hand, with screenshots in both themes, in each UI task.
+The browser tests are `apps/shipfr/test/web-*.test.ts` (the issue list, and the theme and scrolling): playwright-core drives the installed Google Chrome against the built binary and this app's build, so run `pnpm build && pnpm build:web` first (`pnpm check` does). Without Chrome they are skipped with the reason, except in CI, where they fail; `SHIPFR_TEST_CHROME` names another Chrome. Screens are also checked by hand, with screenshots in both themes, in each UI task.
 
 ## Owns, and never
 

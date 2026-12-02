@@ -5,10 +5,11 @@ import { type ReactElement, useEffect, useState } from "react";
 import { cn } from "../lib/cn.ts";
 import { projectName, projectRef, STATE_LABEL } from "../state.ts";
 import { Lockup } from "./brand.tsx";
+import { ThemeMenu } from "./theme-menu.tsx";
 import { Kbd } from "./ui/kbd.tsx";
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger } from "./ui/menu.tsx";
 
-/** The sidebar of wireframe 01: the brand, the project switcher and every registered project. */
+/** The sidebar of wireframe 01: the brand, the project switcher, every registered project, and the theme at its foot. */
 export function Sidebar({
 	projects,
 	current,
@@ -32,7 +33,7 @@ export function Sidebar({
 			<div className="flex h-9 items-center px-4 pt-2 font-medium text-muted-foreground text-xs max-md:hidden">
 				Projects
 			</div>
-			<ul className="flex flex-col gap-px overflow-y-auto px-2 pb-2 max-md:pt-2">
+			<ul className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto px-2 pb-2 max-md:pt-2">
 				{(projects ?? []).map((project) => (
 					<li key={project.uid}>
 						<ProjectLink project={project} current={project.uid === current?.uid} />
@@ -40,6 +41,9 @@ export function Sidebar({
 					</li>
 				))}
 			</ul>
+			<div className="shrink-0 px-2 py-2">
+				<ThemeMenu />
+			</div>
 		</nav>
 	);
 }

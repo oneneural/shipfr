@@ -1,11 +1,14 @@
 /*
  * ShipFR's design tokens (docs/design/README.md): the one place for colours, type, radius and motion. Components use
  * the semantic names (`bg-background`, `text-muted-foreground`), never raw values. Names follow shadcn/ui's, so its
- * components work unchanged. The theme follows the system (light and dark).
+ * components work unchanged. Light is the default; `.dark` on <html> switches to dark (Light, Dark or System,
+ * src/theme.ts; set before the first paint by public/theme.js).
  */
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "./fonts.css";
+
+@custom-variant dark (&:where(.dark, .dark *));
 
 :root {
 	--background: oklch(0.99 0.003 120);
@@ -30,21 +33,19 @@
 	--status-done: oklch(0.72 0.15 150);
 }
 
-@media (prefers-color-scheme: dark) {
-	:root {
-		--background: oklch(0.17 0.01 128);
-		--foreground: oklch(0.97 0.015 123);
-		--card: oklch(0.202 0.017 129);
-		--popover: oklch(0.202 0.017 129);
-		--muted: oklch(0.24 0.012 128);
-		--muted-foreground: oklch(0.7 0.015 125);
-		--border: oklch(1 0 0 / 8%);
-		--input: oklch(1 0 0 / 12%);
-		--primary: oklch(0.913 0.18 124);
-		--primary-foreground: oklch(0.202 0.017 129);
-		--destructive: oklch(0.65 0.2 25);
-		--sidebar: oklch(0.155 0.01 128);
-	}
+:root.dark {
+	--background: oklch(0.17 0.01 128);
+	--foreground: oklch(0.97 0.015 123);
+	--card: oklch(0.202 0.017 129);
+	--popover: oklch(0.202 0.017 129);
+	--muted: oklch(0.24 0.012 128);
+	--muted-foreground: oklch(0.7 0.015 125);
+	--border: oklch(1 0 0 / 8%);
+	--input: oklch(1 0 0 / 12%);
+	--primary: oklch(0.913 0.18 124);
+	--primary-foreground: oklch(0.202 0.017 129);
+	--destructive: oklch(0.65 0.2 25);
+	--sidebar: oklch(0.155 0.01 128);
 }
 
 @theme inline {
@@ -96,8 +97,27 @@
 	* {
 		@apply border-border;
 	}
+	/* Scrollbars and native controls follow the theme too. */
 	html {
-		color-scheme: light dark;
+		color-scheme: light;
+	}
+	html.dark {
+		color-scheme: dark;
+	}
+	/*
+	 * No bounce or scroll chaining past the end of the page or any pane (decision-22). Only the vertical axis: the
+	 * page keeps the back and forward swipe, and a pane that scrolls sideways adds `overscroll-x-none` itself.
+	 */
+	* {
+		overscroll-behavior-y: none;
+	}
+	/* While the theme switches, nothing fades: every colour changes in the same frame (src/theme.ts). */
+	.theme-switching,
+	.theme-switching *,
+	.theme-switching *::before,
+	.theme-switching *::after {
+		/* biome-ignore lint/complexity/noImportantStyles: a component's own transition must not run for a theme switch. */
+		transition: none !important;
 	}
 	body {
 		@apply bg-background text-sm text-foreground antialiased;
