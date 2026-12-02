@@ -2,7 +2,6 @@ import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { PROCESS_TIMEOUT } from "../../../test/timeouts.ts";
 import {
 	createFileContentStore,
 	type FolderHint,
@@ -37,9 +36,7 @@ function watching(root: string) {
 	return { hints, names, watch };
 }
 
-// These tests check that a change is hinted, not how fast: FSEvents (macOS) comes from another process and can take
-// seconds on a busy machine, as it is while the whole suite runs. A change never hinted still fails.
-async function until(check: () => boolean, ms = 10_000): Promise<void> {
+async function until(check: () => boolean, ms = 3000): Promise<void> {
 	const deadline = Date.now() + ms;
 	while (!check()) {
 		if (Date.now() > deadline) throw new Error("timed out");
@@ -50,7 +47,7 @@ async function until(check: () => boolean, ms = 10_000): Promise<void> {
 // FSEvents (macOS) can deliver the events of the moments before a watch began; let them pass first.
 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 150));
 
-describe("watchProjectFolders", { timeout: PROCESS_TIMEOUT }, () => {
+describe("watchProjectFolders", () => {
 	it("hints an atomic write, a plain write, a rename and a delete by file name", async () => {
 		const { root, issues } = project();
 		const w = watching(root);
@@ -82,7 +79,7 @@ describe("watchProjectFolders", { timeout: PROCESS_TIMEOUT }, () => {
 		await settle();
 		w.hints.length = 0;
 		rmSync(join(issues, "ATL-1-one.md"));
-		await until(() => w.names().includes("ATL-1-one.md"));
+		await until(() => w.names().includes("ATL-1-one.md"), 2000);
 	});
 
 	it("hints the delete of a descriptor ShipFR created", async () => {
@@ -96,7 +93,7 @@ describe("watchProjectFolders", { timeout: PROCESS_TIMEOUT }, () => {
 		await settle();
 		w.hints.length = 0;
 		rmSync(join(root, ".shipfr", "project.md"));
-		await until(() => w.hints.some((h) => h.kind === "names" && h.names.length === 0));
+		await until(() => w.hints.some((h) => h.kind === "names" && h.names.length === 0), 2000);
 	});
 
 	it("never hints a temporary file or a name that isn't Markdown", async () => {
