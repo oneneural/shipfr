@@ -24,6 +24,9 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
 | `shipfr issue release <ref> [--actor NAME]` | Ends the actor's claim; nothing to release is exit 0 |
 | `shipfr issue revoke <ref> [--actor NAME]` | Takes back an issue someone else holds, recording who did |
 | `shipfr project reset-claims [--actor NAME]` | Ends every live claim in the project at once by moving its claim epoch on, and prints how many ended; earlier holders must claim again ([reset](docs/output.md#resetting-a-projects-claims)) |
+| `shipfr search <words...> [--all] [--limit N] [--offset N]` | Issues and mounted documents with those words (all must match; `"a phrase"`; the last word also as a prefix), an ID (`ATL-42`) or a path: in the project you are in, or every project with `--all` or outside any. The exact ID or path first, then text matches, each with a snippet. Always current; writes only the search index ([search](docs/output.md#search)) |
+| `shipfr index status` | How current the search index is for each project (or `--project`'s), and its file's state. Writes nothing |
+| `shipfr index rebuild` | Empties the search index (or `--project`'s part) and builds it again from the files |
 | `shipfr workspace` | The data folder, the registry path and the project count |
 | `shipfr service start [--port N] [--foreground]` | Starts one background service for the user on 127.0.0.1 and prints its address and pid; when one runs, reports it and changes nothing. The OS picks the port unless `--port` or `SHIPFR_SERVICE_PORT` sets it. `--foreground` runs the service in this process until it stops (what the background start runs). The three `service` commands take no `--project` |
 | `shipfr service status` | Whether the service runs: status, address, pid, version, start time and uptime, requests answered and the data folder; not running exits 0 and says whether a stopped service left files behind |

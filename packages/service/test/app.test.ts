@@ -113,6 +113,9 @@ const validInputs: Record<keyof ShipfrApi, unknown> = {
 		idempotency_key: "k-3",
 	},
 	unmountDocs: { scope, key: "docs", expected_revision: "sha256:abc", idempotency_key: "k-4" },
+	search: { scope, query: "import recovery", all: false, limit: 5, offset: 10 },
+	indexStatus: { scope },
+	rebuildIndex: { scope: { cwd: "/a", project: "ATL" } },
 };
 
 describe("the service's API routes", () => {

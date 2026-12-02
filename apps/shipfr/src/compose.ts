@@ -26,6 +26,7 @@ import {
 	createFileProjectLocks,
 	createFileRegistry,
 	createFileRuntimeStore,
+	createFileSearchIndex,
 	createGitReader,
 	createHolderTokens,
 	createServiceFiles,
@@ -91,15 +92,21 @@ export interface AppIo {
 type ApiIo = Pick<AppIo, "env" | "platform" | "home" | "clock" | "ids" | "fileOps" | "runtime">;
 
 /**
- * The real adapters: files, the registry, the project locks and the runtime store in the data folder, the clock and
- * new UIDs. The runtime store opens `runtime.sqlite` only when a write first needs it.
+ * The real adapters: files, the registry, the project locks, the runtime store and the search index in the data
+ * folder, the clock and new UIDs. The runtime store opens `runtime.sqlite` only when a write first needs it, and the
+ * index opens `index.sqlite` only for a search or an index command.
  */
 function realPorts(io: ApiIo): Ports & { readonly close: () => void } {
 	const dataFolder = resolveDataFolder(io);
 	const runtime: FileRuntimeStore = createFileRuntimeStore(dataFolder);
+	const index = createFileSearchIndex(dataFolder);
 	return {
 		runtime: io.runtime === undefined ? runtime : io.runtime(runtime),
-		close: () => runtime.close(),
+		index,
+		close: () => {
+			runtime.close();
+			index.close();
+		},
 		content: createFileContentStore(io.fileOps === undefined ? {} : { fileOps: io.fileOps }),
 		registry: createFileRegistry(dataFolder),
 		git: createGitReader({ env: io.env }),

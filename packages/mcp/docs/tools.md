@@ -1,6 +1,6 @@
 # MCP tools
 
-`shipfr mcp start` serves these eleven tools. Every result is the `--json` envelope of the matching CLI command ([output](../../cli/docs/output.md)), so an agent branches on `error.code` exactly as a script does.
+`shipfr mcp start` serves these twelve tools. Every result is the `--json` envelope of the matching CLI command ([output](../../cli/docs/output.md)), so an agent branches on `error.code` exactly as a script does.
 
 ## The tools
 
@@ -14,6 +14,7 @@ Every tool takes an optional `project`: a key (`ATL`), a UID or a folder path, a
 | `issue_show` | `shipfr issue show` | `ref` (ID in any case, or UID) | `IssueShow`: every field, the body, blockers, problems and `revision` |
 | `doc_list` | `shipfr doc list` | `mount?` (a mount's key), `limit?`, `cursor?` | `DocList` with this page's `documents` (each with its `path`, `title` and `revision`), every `mount` with its state and count, `skipped`, `total`, `next_cursor` |
 | `doc_show` | `shipfr doc show` | `path` (relative to the project root, as `doc_list` gives it) | `DocShow`: the document's `frontmatter`, `body`, `title` and `revision` |
+| `search` | `shipfr search` | `query`, `all?`, `limit?` (1 to 100, default 20), `cursor?` | `SearchResult` with this page's `hits` (exact ID, UID or path first, then text matches, each with a snippet and `highlights`), `total`, `next_cursor` |
 | `issue_create` | `shipfr issue create` | `title`, `status?`, `priority?`, `assignee?`, `labels?`, `estimate?` (`{ "value": 2, "unit": "days" }`), `due?` (`YYYY-MM-DD`), `body?`, `idempotency_key?` | `IssueCreate`: the new issue with its `revision` |
 | `issue_edit` | `shipfr issue edit` | `ref`, `expected_revision`, then any of `title`, `status`, `priority`, `assignee`, `due`, `labels`, `add_labels`, `remove_labels`, `estimate`, `body`; `idempotency_key?` | `IssueEdit`: `changes`, `previous_revision` and the new `revision` |
 | `issue_claim` | `shipfr issue claim` | `ref`, `lease_minutes?` (1 to 1440, default 60) | `IssueClaim`: `change` (`claimed`, or `renewed` when this session already held it) and the `claim` |
@@ -24,7 +25,8 @@ Every tool takes an optional `project`: a key (`ATL`), a UID or a folder path, a
 - **Clearing:** on `issue_edit`, `null` clears `priority`, `assignee`, `due`, `labels` or `estimate` (as `--clear`); `labels: []` clears the labels too. The title, status and body can't be cleared. A field left out is not touched.
 - **Labels** are real lists, so a label may contain a comma (the CLI can't name one).
 - **Documents** are read where they are and never written over MCP: mounting is a person's choice, with `shipfr doc mount` ([ADR 0010](../../../docs/adr/0010-documents-are-mounted-in-place-and-linked-by-path.md)). A `path` outside the mounts, excluded, not Markdown, larger than 1 MiB or leading out through a link is `not_found.document` with `details.reason`, and ShipFR never reads that file ([documents](../../core/docs/documents.md)).
-- **Annotations:** the six reads are `readOnlyHint: true`; the writes and claim tools are `readOnlyHint: false, destructiveHint: false`; every tool is `openWorldHint: false`.
+- **Search** ([ADR 0011](../../../docs/adr/0011-search-through-a-rebuildable-index.md)) is always current: files changed since the last search are read again before it answers. It writes only ShipFR's own index, never a project file, so it is a read for an agent. Words must all match, `"a phrase"` matches in order, the last word matches as a prefix; nothing else is syntax. Open a hit with `issue_show` (its `id`) or `doc_show` (its `path`).
+- **Annotations:** the seven reads are `readOnlyHint: true`; the writes and claim tools are `readOnlyHint: false, destructiveHint: false`; every tool is `openWorldHint: false`.
 
 ## Writes need the revision you read
 
@@ -60,7 +62,7 @@ The tools' JSON Schemas (with `additionalProperties: false`) are listed in `tool
 
 ## Pagination
 
-`limit` is 1 to 200 (default 50). When more rows follow, `next_cursor` is a string to pass back as `cursor` for the next page; on the last page it is null. A cursor is opaque: it holds the offset and the list it was made for (the tool, `project`, and `status` or `mount`), so one from another list, a broken one, or one past the end is `invalid_input` with `details.field: "cursor"`; leave it out to start again. The list is read whole on each call: an issue created between pages appears on a later page (it has the highest number), and one deleted can shift the rest by one.
+`limit` is 1 to 200 (default 50); for `search`, 1 to 100 (default 20), and the service pages it, so a page is never read whole. When more rows follow, `next_cursor` is a string to pass back as `cursor` for the next page; on the last page it is null. A cursor is opaque: it holds the offset and the list it was made for (the tool, `project`, and `status`, `mount`, or `all` and `query`), so one from another list, a broken one, or one past the end is `invalid_input` with `details.field: "cursor"`; leave it out to start again. The list is read whole on each call: an issue created between pages appears on a later page (it has the highest number), and one deleted can shift the rest by one.
 
 ## The service
 

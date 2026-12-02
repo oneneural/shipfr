@@ -7,10 +7,11 @@ import type {
 	Outcome,
 	ProjectPage,
 	Scope,
+	SearchPage,
 	ShipfrApi,
 } from "@shipfr/contracts";
 import type { z } from "zod";
-import { pageOf } from "./page.ts";
+import { decode, encode, pageOf } from "./page.ts";
 import {
 	type DocListArgs,
 	type DocShowArgs,
@@ -32,6 +33,8 @@ import {
 	type ProjectShowArgs,
 	projectListSchema,
 	projectShowSchema,
+	type SearchArgs,
+	searchSchema,
 } from "./schemas.ts";
 
 /**
@@ -177,6 +180,49 @@ export const TOOLS: readonly Tool[] = [
 		command: "doc.show",
 		readOnly: true,
 		call: (api, args, cwd) => api.showDoc({ scope: scopeOf(cwd, args.project), path: args.path }),
+	}),
+	tool<SearchArgs>({
+		name: "search",
+		title: "Search issues and documents",
+		description:
+			"Finds issues and documents by their words, a readable ID, a UID or a document path (as `shipfr search --json`), in the project, or in every project with all (also when the working folder is in none). An exact ID, UID or path comes first with match id or path, then text matches, best first, each with a one-line snippet and highlights ([start, end) character ranges in it). Always current: files changed since the last search are read again first. It writes only ShipFR's search index, never a project file. Paged: pass next_cursor back as cursor; total counts every hit.",
+		schema: searchSchema,
+		command: "search",
+		readOnly: true,
+		async call(api, args, cwd) {
+			const list = JSON.stringify(["search", args.project ?? null, args.all ?? false, args.query]);
+			let offset = 0;
+			if (args.cursor !== undefined) {
+				const at = decode(args.cursor, list);
+				if (at === null) {
+					return {
+						ok: false,
+						error: {
+							code: "invalid_input",
+							message: "The cursor isn't one this search gave.",
+							hint: "Leave out cursor to start the search again.",
+							details: { field: "cursor" },
+						},
+					};
+				}
+				offset = at;
+			}
+			const found = await api.search({
+				scope: scopeOf(cwd, args.project),
+				query: args.query,
+				...(args.all === undefined ? {} : { all: args.all }),
+				...(args.limit === undefined ? {} : { limit: args.limit }),
+				offset,
+			});
+			if (!found.ok) return found;
+			const end = found.value.offset + found.value.hits.length;
+			const value: SearchPage = {
+				...found.value,
+				next_cursor:
+					end < found.value.total && found.value.hits.length > 0 ? encode(end, list) : null,
+			};
+			return { ...found, value };
+		},
 	}),
 	tool<IssueCreateArgs>({
 		name: "issue_create",

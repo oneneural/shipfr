@@ -42,11 +42,13 @@ export function pageOf<T>(
 	};
 }
 
-function encode(offset: number, list: string): string {
+/** A cursor for the list `list` that resumes at `offset`: for a list the service pages itself, such as search. */
+export function encode(offset: number, list: string): string {
 	return Buffer.from(JSON.stringify({ o: offset, l: list }), "utf8").toString("base64url");
 }
 
-function decode(cursor: string, list: string): number | null {
+/** The offset a cursor resumes at, or null when it isn't one this list gave. */
+export function decode(cursor: string, list: string): number | null {
 	try {
 		const parsed: unknown = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
 		if (typeof parsed !== "object" || parsed === null) return null;

@@ -294,9 +294,14 @@ function refuse(c: Context, status: 401 | 403, reason: RefusedReason, message: s
 	);
 }
 
-/** The routes a signed-in browser may call: the API, the event stream and the status, never stop or a new code. */
+/**
+ * The routes a signed-in browser may call: the API, the event stream and the status, never stop, a new code or a
+ * rebuild of the index (a maintenance step, taken from the CLI).
+ */
 const BROWSER_ROUTES: ReadonlySet<string> = new Set([
-	...Object.values(API_ROUTES).map((path) => `POST ${path}`),
+	...Object.entries(API_ROUTES)
+		.filter(([method]) => method !== "rebuildIndex")
+		.map(([, path]) => `POST ${path}`),
 	`GET ${EVENTS_ROUTE}`,
 	`GET ${SERVICE_STATUS_ROUTE}`,
 ]);

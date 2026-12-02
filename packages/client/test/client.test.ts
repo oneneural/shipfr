@@ -53,6 +53,9 @@ const inputs: { [K in keyof ShipfrApi]: Parameters<ShipfrApi[K]> } = {
 	showDoc: [{ scope: { cwd: "/a" }, path: "docs/a.md" }],
 	mountDocs: [{ scope: { cwd: "/a" }, path: "docs", exclude: ["drafts"] }],
 	unmountDocs: [{ scope: { cwd: "/a" }, key: "docs" }],
+	search: [{ scope: { cwd: "/a" }, query: "import", all: true, limit: 5, offset: 10 }],
+	indexStatus: [{ scope: { cwd: "/a" } }],
+	rebuildIndex: [{ scope: { cwd: "/a", project: "ATL" } }],
 };
 
 describe("the service client", () => {
