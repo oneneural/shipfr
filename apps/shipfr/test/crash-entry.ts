@@ -38,6 +38,7 @@ const runtime = (store: RuntimeStore): RuntimeStore => ({
 	completeKey: (key, receipt, now) => store.completeKey(key, receipt, now),
 	releaseKey: (key) => store.releaseKey(key),
 	interruptedWrites: (projectUid) => store.interruptedWrites(projectUid),
+	projectsWithOpenWrites: () => store.projectsWithOpenWrites(),
 	blockWrite: (id, revision, now) => store.blockWrite(id, revision, now),
 	dropWrite: (id) => store.dropWrite(id),
 	readClaim: (key) => store.readClaim(key),

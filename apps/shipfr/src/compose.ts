@@ -14,6 +14,7 @@ import {
 	type IdGenerator,
 	type Ports,
 	type RuntimeStore,
+	settleOnStart,
 } from "@shipfr/core";
 import {
 	createProjectWatching,
@@ -120,25 +121,42 @@ function realPorts(io: ApiIo): Ports & { readonly close: () => void } {
 
 /**
  * What the service runs: ShipFR over the real adapters, its writes published through the reconciler's sink to the
- * event log, and the watching of every registered project's files, which publishes outside changes to the same log.
+ * event log, the watching of every registered project's files, which publishes outside changes to the same log, and
+ * settling the writes processes left open, once as it starts.
  * The CLI in-process runs `createShipfr(realPorts(io))` alone: no one to tell, nothing to watch.
  */
 export function createServing(
 	io: ApiIo & Pick<AppIo, "watch">,
 	log: (line: string) => unknown,
-): (events: EventSink) => { api: ShipfrApi; watching: ProjectWatching; close: () => void } {
+): (events: EventSink) => {
+	api: ShipfrApi;
+	watching: ProjectWatching;
+	recover: () => Promise<void>;
+	close: () => void;
+} {
 	return (events) => {
 		const ports = realPorts(io);
 		const reconciler = createReconciler(
 			{ ...ports, events },
 			io.watch?.hold === undefined ? {} : { hold: io.watch.hold },
 		);
+		const stamp = (line: string): void => void log(`${new Date().toISOString()} ${line}`);
 		return {
 			api: createShipfr({ ...ports, events: reconciler.sink }),
+			// Settled as each project's next write would settle it, its claim changes published like a write's.
+			recover: async () => {
+				for (const result of await settleOnStart({ ...ports, events: reconciler.sink })) {
+					stamp(
+						result.kind === "settled"
+							? `settled ${result.settled} interrupted ${result.settled === 1 ? "write" : "writes"} in ${result.project}${result.blocked > 0 ? ` (${result.blocked} blocked until someone sees the file)` : ""}`
+							: `left interrupted writes in ${result.project} for its next write: ${result.reason}`,
+					);
+				}
+			},
 			watching: createProjectWatching({
 				reconciler,
 				watchFolders: io.watch?.folders ?? watchProjectFolders,
-				log: (line) => void log(`${new Date().toISOString()} ${line}`),
+				log: stamp,
 				...(io.watch?.sweepMs === undefined ? {} : { sweepMs: io.watch.sweepMs }),
 				...(io.watch?.armLooked === undefined ? {} : { onArmLook: io.watch.armLooked }),
 			}),

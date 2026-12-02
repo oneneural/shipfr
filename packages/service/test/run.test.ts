@@ -233,6 +233,53 @@ describe("running the service", () => {
 		expect(order).toStrictEqual(["start", "close, record there"]);
 	});
 
+	// SHIP-262: interrupted writes are settled before anyone can find the service, and before watching starts.
+	it("settles interrupted writes once it listens, before it watches or writes its record", async () => {
+		const f = files();
+		const order: string[] = [];
+		const result = await onTestPort({
+			api,
+			files: f,
+			idleMs: 60_000,
+			version: "0.2.0-pre.1",
+			pid: process.pid,
+			recover: async () => {
+				order.push(`recover, record ${(await f.read()).record === null ? "none" : "there"}`);
+			},
+			watching: {
+				start: async () => {
+					order.push("watch");
+				},
+				settled: async () => undefined,
+				close: async () => undefined,
+			},
+		});
+		if (result.kind !== "started") throw new Error(result.kind);
+		running.push(result);
+		expect(order).toStrictEqual(["recover, record none", "watch"]);
+	});
+
+	it("starts even when settling fails, and logs it", async () => {
+		const f = files();
+		const log: string[] = [];
+		const result = await onTestPort({
+			api,
+			files: f,
+			idleMs: 60_000,
+			version: "0.2.0-pre.1",
+			pid: process.pid,
+			log: (line) => log.push(line),
+			recover: () => Promise.reject(new Error("runtime.sqlite is damaged")),
+		});
+		if (result.kind !== "started") throw new Error(result.kind);
+		running.push(result);
+		expect((await f.read()).record?.address).toBe(result.status.address);
+		expect(log[0]).toMatch(
+			/ could not settle interrupted writes: Error: runtime\.sqlite is damaged$/,
+		);
+		expect(log[1]).toMatch(/ started at /);
+	});
+
 	// SHIP-13.12: on macOS closing a file watcher blocks the event loop (ADR 0006), so the stop is answered before the
 	// watchers close. The client runs in another process, since one here would wait for the same blocked loop.
 	it("answers a stop before closing watching, even when closing blocks", spawns, async () => {

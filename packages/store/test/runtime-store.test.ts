@@ -362,6 +362,53 @@ describe("the runtime store", () => {
 			}
 		});
 
+		it("lists the projects with an open entry, reading only (SHIP-262)", async () => {
+			const data = tempFolder();
+			// Nothing was ever written: none, and asking creates nothing.
+			const empty = snapshot(data);
+			expect(await open(data).projectsWithOpenWrites()).toStrictEqual([]);
+			expect(snapshot(data)).toStrictEqual(empty);
+
+			const writer = open(data);
+			await writer.beginWrite(entry());
+			await writer.beginWrite(entry());
+			const blocked = await writer.beginWrite(entry({ projectUid: OTHER }));
+			await writer.blockWrite(blocked, null, NOW);
+			// The writer itself, and another process that has written nothing.
+			expect(await writer.projectsWithOpenWrites()).toStrictEqual([PROJECT]);
+			writer.close();
+			const reader = open(data);
+			expect(await reader.projectsWithOpenWrites()).toStrictEqual([PROJECT]);
+			// Once the same store writes, it answers from its own handle.
+			await reader.beginWrite(entry({ projectUid: OTHER }));
+			expect(await reader.projectsWithOpenWrites()).toStrictEqual([PROJECT, OTHER].sort());
+		});
+
+		it("lists none in a schema 1 file without bringing it up, and refuses a newer one", async () => {
+			const data = tempFolder();
+			const path = join(data, RUNTIME_FILE);
+			const db = new DatabaseSync(path);
+			db.exec(`CREATE TABLE receipts (key TEXT PRIMARY KEY) STRICT;
+				PRAGMA application_id = 1397248082; PRAGMA user_version = 1;`);
+			db.close();
+			expect(await open(data).projectsWithOpenWrites()).toStrictEqual([]);
+			const check = new DatabaseSync(path, { readOnly: true });
+			try {
+				expect({ ...check.prepare("PRAGMA user_version").get() }).toStrictEqual({
+					user_version: 1,
+				});
+			} finally {
+				check.close();
+			}
+			const newer = new DatabaseSync(path);
+			newer.exec(`PRAGMA user_version = ${RUNTIME_SCHEMA_VERSION + 1};`);
+			newer.close();
+			expect((await failureOf(open(data).projectsWithOpenWrites())).error).toMatchObject({
+				code: "store.runtime_invalid",
+				details: { reason: "newer_schema" },
+			});
+		});
+
 		it("refuses an entry ShipFR couldn't have written as damaged", async () => {
 			const data = tempFolder();
 			const store = open(data);

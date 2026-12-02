@@ -3,7 +3,7 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
-import type { IssueCreate, IssueEdit } from "@shipfr/contracts";
+import type { IssueClaim, IssueCreate, IssueEdit, IssueShow } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { failed, machine, type Run, success } from "./harness.ts";
 import { alive, bin, serviceFiles, shipfr, startService, until } from "./service-harness.ts";
@@ -275,5 +275,96 @@ describe("a service killed mid-write", () => {
 		expect(shipfr(["issue", "edit", "ATL-43", "--status", "done"], atlas, m).code).toBe(0);
 		await until(() => events.length > 0);
 		expect(events).toStrictEqual(["issue.edited shipfr"]);
+	});
+});
+
+// SHIP-262: the service settles what a killed write left when it starts, with no further write to the project; reads
+// before it leave everything as the crash left it.
+describe("a write killed mid-way, then the service started", () => {
+	/** The project's claim epochs as runtime.sqlite keeps them. */
+	function epochs(m: M): unknown[] {
+		const db = new DatabaseSync(join(m.data, "runtime.sqlite"), { readOnly: true });
+		try {
+			return db
+				.prepare("SELECT epoch, reason FROM claim_epochs")
+				.all()
+				.map((row) => ({ ...row }));
+		} finally {
+			db.close();
+		}
+	}
+
+	it.each([
+		["renamed", "finished"],
+		["temp", "rolled back"],
+	] as const)("at %s: %s by the start alone, the epoch moved on", async (point, outcome) => {
+		const { m, atlas } = await registered();
+		const original = read(atlas, "ATL-43-show-trip-dates-in-the-header.md");
+		const claimed = await run(m, ["issue", "claim", "ATL-42", "--actor", "alice", "--json"], atlas);
+		expect(success<IssueClaim>(claimed).data.claim).toMatchObject({ actor: "alice", epoch: 1 });
+		const args = [
+			"issue",
+			"edit",
+			"ATL-43",
+			"--status",
+			"review",
+			"--idempotency-key",
+			KEY,
+			"--json",
+		];
+		await killed(m, args, atlas, point);
+		const left = {
+			files: names(atlas),
+			text: read(atlas, "ATL-43-show-trip-dates-in-the-header.md"),
+		};
+
+		// Reads in-process see the file as the crash left it, and settle nothing (SHIP-45).
+		for (const command of [
+			["issue", "show", "ATL-43", "--json"],
+			["issue", "list", "--json"],
+			["project", "show", "--json"],
+		]) {
+			expect((await run(m, command, atlas)).code).toBe(0);
+		}
+		expect(names(atlas)).toStrictEqual(left.files);
+		expect(read(atlas, "ATL-43-show-trip-dates-in-the-header.md")).toBe(left.text);
+		expect(runtime(m).writes).toBe(1);
+		expect(epochs(m)).toStrictEqual([]);
+
+		// Starting the service settles it; nothing else runs.
+		await startService(m);
+		expect(read(atlas, "ATL-43-show-trip-dates-in-the-header.md")).toBe(
+			outcome === "finished" ? original.replace("status: todo", "status: review") : original,
+		);
+		expect(temps(atlas)).toStrictEqual([]);
+		expect(runtime(m)).toStrictEqual({
+			receipts: outcome === "finished" ? [{ key: KEY, state: "done" }] : [],
+			writes: 0,
+		});
+		expect(epochs(m)).toStrictEqual([{ epoch: 2, reason: "recovery" }]);
+		expect(readFileSync(serviceFiles(m).log, "utf8")).toContain(
+			"settled 1 interrupted write in ATL",
+		);
+		// Through the service: alice's claim from before the crash is over.
+		const shown = await run(m, ["issue", "show", "ATL-42", "--json"], atlas);
+		expect(success<IssueShow>(shown).data.claim).toBeNull();
+		const stale = await run(
+			m,
+			["issue", "edit", "ATL-42", "--status", "done", "--actor", "alice", "--json"],
+			atlas,
+		);
+		expect(failed(stale).error).toMatchObject({
+			code: "conflict.claim_lost",
+			details: { reason: "reset" },
+		});
+		// The retry is answered as the settled write left it: replayed, or written once.
+		const retry = await run(m, args, atlas);
+		expect(retry.code, retry.stdout).toBe(0);
+		expect(success<IssueEdit>(retry).meta.warnings.map((w) => w.code)).toStrictEqual(
+			outcome === "finished" ? ["idempotency.replayed"] : [],
+		);
+		expect(read(atlas, "ATL-43-show-trip-dates-in-the-header.md")).toBe(
+			original.replace("status: todo", "status: review"),
+		);
 	});
 });

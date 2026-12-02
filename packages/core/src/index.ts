@@ -1,4 +1,5 @@
 export { watchMountOf } from "./docs.ts";
+export { type StartSettle, settleOnStart } from "./journal.ts";
 export type {
 	ClaimDecision,
 	ClaimEpoch,

@@ -113,6 +113,9 @@ const MIGRATIONS: readonly string[] = [
 		SELECT project_uid, issue_uid, holder, generation FROM claims;`,
 ];
 
+/** The first schema version with the write journal: an older file has no interrupted writes. */
+const JOURNAL_SINCE = 2;
+
 /** The first schema version with claims: an older file has none, and a read says so without migrating it. */
 const CLAIMS_SINCE = 3;
 
@@ -332,6 +335,42 @@ export function createFileRuntimeStore(
 				({ statements }) => statements.projectWrites.all(projectUid) as unknown as WriteRow[],
 			);
 			return rows.map((row) => writeOf(row, path));
+		},
+		async projectsWithOpenWrites(): Promise<readonly string[]> {
+			const query =
+				"SELECT DISTINCT project_uid FROM writes WHERE state = 'open' ORDER BY project_uid";
+			const uids = (db: DatabaseSync): string[] =>
+				(db.prepare(query).all() as { project_uid: string }[]).map((row) => row.project_uid);
+			try {
+				if (opened !== undefined) return uids(opened.db);
+				// Nothing was ever written: nothing to settle, and the file is not created for asking.
+				if (!exists(path)) return [];
+				reading ??= await openReadOnly(path, busyTimeoutMs);
+				const db = reading;
+				const version = pragma(db, "user_version");
+				const applicationId = pragma(db, "application_id");
+				if (applicationId !== APPLICATION_ID && !(applicationId === 0 && version === 0)) {
+					throw invalid(
+						path,
+						"foreign",
+						`${path} is an SQLite database, but not ShipFR's runtime store, so ShipFR won't use it.`,
+					);
+				}
+				if (version > RUNTIME_SCHEMA_VERSION) {
+					throw invalid(
+						path,
+						"newer_schema",
+						`${path} has schema version ${version}, newer than this ShipFR understands (${RUNTIME_SCHEMA_VERSION}), so it is never written.`,
+						{ schema_version: version, hint: "Update ShipFR." },
+					);
+				}
+				// A file from before the journal has no entries; asking never brings it up.
+				return version < JOURNAL_SINCE ? [] : uids(db);
+			} catch (error) {
+				reading?.close();
+				reading = undefined;
+				throw asPortFailure(error, path);
+			}
 		},
 		async blockWrite(id: string, currentRevision: string | null, now: Date): Promise<void> {
 			await use(({ statements }) =>

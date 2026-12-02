@@ -33,7 +33,7 @@ Every tool takes an optional `project`: a key (`ATL`), a UID or a folder path, a
 
 `issue_edit` requires `expected_revision`: the `revision` from `issue_show` or an `issue_list` row (`sha256:` and the digest, or at least its first 12 hex digits). The edit applies only if the file still has it. Otherwise the result is `conflict.stale_revision` with `details.current_revision` and nothing is written: show the issue again, then decide whether to edit. With no field to change, `issue_edit` only checks the revision (`change: "unchanged"`).
 
-A ShipFR write that was killed mid-way is settled by the next write to the project. If the issue's file was changed by something else meanwhile, ShipFR leaves it alone and `issue_edit` on that issue is `conflict.write_interrupted` (`details` has the revisions and `idempotency_key`) until a call passes the issue's current revision: show the issue, then call `issue_edit` with that `expected_revision` (with a change, or none). Other issues are unaffected ([the write journal](../../store/docs/data-folder.md#the-write-journal)).
+A ShipFR write that was killed mid-way is settled when the service starts, or by the next write to the project. If the issue's file was changed by something else meanwhile, ShipFR leaves it alone and `issue_edit` on that issue is `conflict.write_interrupted` (`details` has the revisions and `idempotency_key`) until a call passes the issue's current revision: show the issue, then call `issue_edit` with that `expected_revision` (with a change, or none). Other issues are unaffected ([the write journal](../../store/docs/data-folder.md#the-write-journal)).
 
 ## Claims
 

@@ -43,6 +43,8 @@ export interface ServiceControlDeps {
 	readonly serving: (events: EventLog) => {
 		readonly api: ShipfrApi;
 		readonly watching?: ProjectWatching;
+		/** Settles the writes processes left open when they died, as the service starts (SHIP-262). */
+		readonly recover?: () => Promise<void>;
 		/** Releases what `api` holds open (the runtime store), once the service has stopped. */
 		readonly close?: () => void;
 	};
@@ -218,11 +220,12 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 				if (before.kind === "busy") return unresponsive(before, files);
 				await files.removeStale({ unreachable: before.unreachable });
 				const events = createEventLog();
-				const { api, watching, close } = deps.serving(events);
+				const { api, watching, recover, close } = deps.serving(events);
 				const result = await runService({
 					api,
 					events,
 					...(watching === undefined ? {} : { watching }),
+					...(recover === undefined ? {} : { recover }),
 					files,
 					port: port.value,
 					idleMs: idle.value,

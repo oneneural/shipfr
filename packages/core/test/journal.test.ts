@@ -7,12 +7,13 @@ import type {
 	ShipfrError,
 } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
-import { createShipfr, PortFailure } from "../src/index.ts";
+import { createShipfr, PortFailure, settleOnStart } from "../src/index.ts";
 import {
 	ATLAS_UID,
 	descriptorText,
 	issueText,
 	MemoryContent,
+	MemoryGit,
 	MemoryRegistry,
 	memoryPorts,
 	uid,
@@ -320,5 +321,177 @@ describe("an edit with only an expected revision", () => {
 		).toBe("conflict.stale_revision");
 		expect(error(await f.edit({ ref: "ATL-1" })).code).toBe("invalid_input");
 		expect(f.content.issueWrites).toHaveLength(0);
+	});
+});
+
+// SHIP-262: the service settles every project's open entries when it starts, with no write to the project.
+describe("settling when the service starts", () => {
+	const HOLDER = { token: "a".repeat(43), actor: "agent-a", via: "cli" };
+
+	it("finishes a write that landed, moves the claim epoch on and ends the claims from before", async () => {
+		const f = atlas();
+		const api = createShipfr(f.ports);
+		value(await api.claimIssue({ scope: { cwd: ROOT }, ref: "ATL-2", holder: HOLDER }));
+		await landedThenStopped(f, () =>
+			f.edit({ ref: "ATL-1", status: "done", idempotency_key: KEY }),
+		);
+		const landed = f.text(ONE);
+		const changes = f.ports.events.changes.length;
+		f.runtime.calls.length = 0;
+
+		expect(await settleOnStart(f.ports)).toStrictEqual([
+			{ kind: "settled", project: "ATL", uid: ATLAS_UID, settled: 1, blocked: 0 },
+		]);
+		expect(f.text(ONE)).toBe(landed);
+		expect(f.content.settled).toMatchObject([{ file: ONE, direction: "forward" }]);
+		expect(f.entries()).toStrictEqual([]);
+		expect(f.runtime.keys.get(KEY)?.state).toBe("done");
+		expect(f.runtime.epochs.get(ATLAS_UID)).toMatchObject({ epoch: 2, reason: "recovery" });
+		expect(f.ports.events.changes.slice(changes).map((c) => c.kind)).toStrictEqual([
+			"project.claims_reset",
+		]);
+		expect(f.runtime.calls.slice(0, 2)).toStrictEqual([
+			"open projects",
+			`interrupted ${ATLAS_UID}`,
+		]);
+		// The retry with the key is answered from the receipt, and writes nothing.
+		const again = await f.edit({ ref: "ATL-1", status: "done", idempotency_key: KEY });
+		expect(again.ok && again.warnings.map((w) => w.code)).toStrictEqual(["idempotency.replayed"]);
+		expect(f.content.issueWrites).toHaveLength(1);
+	});
+
+	it("rolls back a write that never landed and frees its key", async () => {
+		const f = atlas();
+		await landedThenStopped(f, () =>
+			f.edit({ ref: "ATL-1", status: "done", idempotency_key: KEY }),
+		);
+		f.content.issue(ROOT, ONE, issueText(1));
+		expect(await settleOnStart(f.ports)).toMatchObject([{ kind: "settled", settled: 1 }]);
+		expect(f.content.settled).toMatchObject([{ file: ONE, direction: "back" }]);
+		expect(f.text(ONE)).toBe(issueText(1));
+		expect(f.entries()).toStrictEqual([]);
+		expect(f.runtime.keys.has(KEY)).toBe(false);
+	});
+
+	it("blocks an issue whose file changed meanwhile, as the next write would", async () => {
+		const f = atlas();
+		await landedThenStopped(f, () => f.edit({ ref: "ATL-1", status: "done" }));
+		f.content.issue(ROOT, ONE, issueText(1, { status: "review" }));
+		expect(await settleOnStart(f.ports)).toMatchObject([
+			{ kind: "settled", settled: 1, blocked: 1 },
+		]);
+		expect(f.text(ONE)).toBe(issueText(1, { status: "review" }));
+		expect(f.entries()).toMatchObject([{ state: "blocked" }]);
+		// Nothing left open: the next start settles nothing more.
+		expect(await settleOnStart(f.ports)).toStrictEqual([]);
+	});
+
+	it("does nothing when no write is open: no lock, no rotation, no runtime write", async () => {
+		const f = atlas();
+		await landedThenStopped(f, () => f.edit({ ref: "ATL-1", status: "done" }));
+		f.content.issue(ROOT, ONE, issueText(1, { status: "review" }));
+		await settleOnStart(f.ports);
+		f.runtime.calls.length = 0;
+		const taken = f.ports.locks.taken.length;
+		expect(await settleOnStart(f.ports)).toStrictEqual([]);
+		expect(f.runtime.calls).toStrictEqual(["open projects"]);
+		expect(f.ports.locks.taken).toHaveLength(taken);
+	});
+
+	it("leaves a project that isn't registered, can't be read or is paused for its next write", async () => {
+		const f = atlas();
+		const git = f.ports.git.add(ROOT, `${ROOT}/.git`, "main");
+		await landedThenStopped(f, () => f.edit({ ref: "ATL-1", status: "done" }));
+		const openEntry = (projectUid: string): void => {
+			f.runtime.interrupted({
+				projectUid,
+				operation: "issue.edit",
+				key: null,
+				issueUid: null,
+				issueId: null,
+				file: "X-1-x.md",
+				expectedRevision: "sha256:1",
+				newRevision: "sha256:2",
+				temps: [],
+				planned: null,
+				startedAt: "2026-12-03T09:00:00.000Z",
+			});
+		};
+		const unregistered = "019b0000-0000-7000-8000-00000000dead";
+		const gone = "019b0000-0000-7000-8000-0000000000bb";
+		f.ports.registry.with({ uid: gone, path: "/dev/gone", added_at: "2026-11-01T09:00:00Z" });
+		openEntry(unregistered);
+		openEntry(gone);
+
+		MemoryGit.switch(git, "feature-x");
+		const results = await settleOnStart(f.ports);
+		expect(results).toHaveLength(3);
+		expect(results).toContainEqual(
+			expect.objectContaining({
+				kind: "skipped",
+				project: "ATL",
+				reason: expect.stringContaining("feature-x"),
+			}),
+		);
+		expect(results).toContainEqual({
+			kind: "skipped",
+			project: unregistered,
+			uid: unregistered,
+			reason: "not registered",
+		});
+		expect(results).toContainEqual(
+			expect.objectContaining({ kind: "skipped", project: "/dev/gone", uid: gone }),
+		);
+		expect(f.entries().filter((e) => e.state === "open")).toHaveLength(3);
+		expect(f.runtime.epochs.size).toBe(0);
+
+		// Back on its branch, the project is settled at the next start.
+		MemoryGit.switch(git, "main");
+		expect(await settleOnStart(f.ports)).toContainEqual(
+			expect.objectContaining({ kind: "settled", project: "ATL", settled: 1 }),
+		);
+	});
+
+	it("goes on with the other projects when one fails", async () => {
+		const f = atlas();
+		await landedThenStopped(f, () => f.edit({ ref: "ATL-1", status: "done" }));
+		const stuck = "019b0000-0000-7000-8000-0000000000aa";
+		f.ports.registry.with({ uid: stuck, path: "/dev/stuck", added_at: "2026-11-01T09:00:00Z" });
+		f.content.descriptor("/dev/stuck", descriptorText(stuck, "STK", "Stuck"));
+		f.runtime.interrupted({
+			projectUid: stuck,
+			operation: "issue.edit",
+			key: null,
+			issueUid: null,
+			issueId: null,
+			file: "STK-1-x.md",
+			expectedRevision: "sha256:1",
+			newRevision: "sha256:2",
+			temps: [],
+			planned: null,
+			startedAt: "2026-12-03T09:00:00.000Z",
+		});
+		const locks = f.ports.locks;
+		const held: typeof locks = Object.assign(Object.create(Object.getPrototypeOf(locks)), locks, {
+			withProjectLock: <T>(uid: string, work: () => Promise<T>): Promise<T> =>
+				uid === stuck
+					? Promise.reject(new PortFailure({ code: "store.locked", message: "Stuck is locked." }))
+					: locks.withProjectLock(uid, work),
+		});
+		const results = await settleOnStart({ ...f.ports, locks: held });
+		expect(results).toHaveLength(2);
+		expect(results).toContainEqual({
+			kind: "skipped",
+			project: "/dev/stuck",
+			uid: stuck,
+			reason: "Stuck is locked.",
+		});
+		expect(results).toContainEqual({
+			kind: "settled",
+			project: "ATL",
+			uid: ATLAS_UID,
+			settled: 1,
+			blocked: 0,
+		});
 	});
 });
