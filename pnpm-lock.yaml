@@ -274,8 +274,8 @@ importers:
         specifier: ^2.1.1
         version: 2.1.1
       highlight.js:
-        specifier: ^11.12.0
-        version: 11.12.0
+        specifier: ~11.11.2
+        version: 11.11.2
       lowlight:
         specifier: ^3.3.0
         version: 3.3.0
@@ -1385,10 +1385,6 @@ packages:
 
   highlight.js@11.11.2:
     resolution: {integrity: sha512-oaXMACAU0kzOMXBjWpNcX+vlwSBCIAiZ9BHa7gA15NOTtT2L/l8OSZDuqS2XppOhZBPJ7hm4o8ep2kyuip2uEQ==}
-    engines: {node: '>=12.0.0'}
-
-  highlight.js@11.12.0:
-    resolution: {integrity: sha512-nbfWpyRMcMrPMmDwJB+dhX/eiaPKtc2RB+0QZskqJ3WjRA/FDS0e9hZrx8EC/lbEv8gXy98FcDbNa/dspAaJMg==}
     engines: {node: '>=12.0.0'}
 
   hono@4.13.23:
@@ -2738,8 +2734,6 @@ snapshots:
       '@types/hast': 3.0.5
 
   highlight.js@11.11.2: {}
-
-  highlight.js@11.12.0: {}
 
   hono@4.13.23: {}
 
