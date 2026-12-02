@@ -17,7 +17,7 @@ import { IssueList, IssueListSkeleton } from "../components/issue-list.tsx";
 import { Problems } from "../components/problems.tsx";
 import { Kbd } from "../components/ui/kbd.tsx";
 import { ViewHeader } from "../components/view-header.tsx";
-import { type IssueView, opensFromList } from "../issue-view.ts";
+import { type IssueView, opensAnIssue, opensFromList } from "../issue-view.ts";
 import {
 	findIssue,
 	groupIssues,
@@ -151,8 +151,9 @@ export function ProjectIssues({
 				close();
 				return;
 			}
-			// Over the full page, the list's keys are off: they scroll the page.
-			if (pageOpen) return;
+			// Over the full page, the list's keys are off: they scroll the page, and nothing here may change which issue
+			// it shows. Checked against the route as it is at this key, not only this render's props (SHIP-11.8 review).
+			if (view === "page" && (pageOpen || opensAnIssue(router.state.location.pathname))) return;
 			if (event.key === "Enter") {
 				// A focused row is a link: the browser follows it. Otherwise open the selection.
 				const onRow = event.target instanceof HTMLElement && event.target.closest("[data-issue]");
@@ -172,11 +173,12 @@ export function ProjectIssues({
 			if (key === undefined) return;
 			setSelected(key);
 			focusRow(key);
-			if (open !== null && key !== open) void openIssueAt(key, true);
+			// Only the pane follows the selection; the full page never changes issue from the list.
+			if (view === "pane" && open !== null && key !== open) void openIssueAt(key, true);
 		};
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
-	}, [flat, selected, open, pageOpen, close, focusRow, openIssueAt]);
+	}, [flat, selected, open, view, pageOpen, router, close, focusRow, openIssueAt]);
 
 	// The panel: beside the list, resizable, or a sheet over it when both don't fit.
 	const area = useRef<HTMLDivElement>(null);

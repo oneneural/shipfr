@@ -40,6 +40,18 @@ const UNSAFE_BODY = `Raw HTML: <script>window.ran = 1</script> <img src="x" oner
 
 [docs](https://shipfr.sh/docs) [bad](javascript:window.ran=3) [encoded](jav&#x61;script:window.ran=4)`;
 
+/** Records each pushState and replaceState the app makes in `window.__history`. */
+const HISTORY_HOOK = `(() => {
+	window.__history = [];
+	for (const kind of ["pushState", "replaceState"]) {
+		const call = history[kind].bind(history);
+		history[kind] = (state, title, url) => {
+			window.__history.push(kind + " " + String(url));
+			return call(state, title, url);
+		};
+	}
+})()`;
+
 const page$ = "document.querySelector('[data-issue-page]')";
 const list$ = "document.querySelector('[data-issue-list]')";
 const pageTitle = `${page$}?.querySelector("h1")?.textContent`;
@@ -73,6 +85,8 @@ async function signedIn(): Promise<{
 	if (!open.ok) throw new Error(JSON.stringify(open.error));
 
 	const context = await (browser as Browser).newContext({ viewport: { width: 1440, height: 600 } });
+	// Every history entry the app adds or replaces, so a test can tell the page never navigated on its own.
+	await context.addInitScript(HISTORY_HOOK);
 	const page = await context.newPage();
 	const requests: string[] = [];
 	const problems: string[] = [];
@@ -264,6 +278,45 @@ describe.skipIf(browser === null)("an issue as a full page (SHIP-11.8)", () => {
 		await shows(page, `document.activeElement?.dataset.issue === "ATL-100"`);
 
 		expect(requests.filter((url) => !url.startsWith(`${address}/`))).toStrictEqual([]);
+		expect(problems).toStrictEqual([]);
+		await context.close();
+	}, 60_000);
+
+	it("never changes the open issue on its own: repeated status and title edits and the list's keys leave the URL and history alone", async () => {
+		const { m, atlas, context, page, address, problems } = await signedIn();
+		await openByClick(page, address, "ATL-9");
+		await js(page, "window.__notReloaded = true");
+		const length = await js<number>(page, "history.length");
+		const calls = await js<string[]>(page, "window.__history");
+
+		// Each edit moves ATL-9 to another status group (so the list regroups and renumbers its rows) and renames it.
+		const edits: [string, string][] = [
+			["in-progress", "Write the README by hand check"],
+			["todo", "Write the README"],
+			["done", "Write the README again"],
+			["review", "Write the README once more"],
+			["in-progress", "Write the README, last time"],
+		];
+		for (const [status, title] of edits) {
+			expect(
+				shipfr(["issue", "edit", "ATL-9", "--status", status, "--title", title], atlas, m).code,
+			).toBe(0);
+			await shows(page, `${pageTitle} === ${JSON.stringify(title)}`);
+			// The keys that move the list's selection (and, in the pane, the open issue) do nothing to the page.
+			for (const key of ["ArrowUp", "k", "ArrowDown", "j", "Home", "End"])
+				await page.keyboard.press(key);
+			await new Promise((resolve) => setTimeout(resolve, 300));
+			expect(await js(page, "location.pathname")).toBe("/projects/ATL/issues/ATL-9");
+			expect(await js(page, "history.length")).toBe(length);
+			expect(await js(page, "window.__history")).toStrictEqual(calls);
+			expect(await js(page, "document.title")).toBe(`ATL-9 ${title} · ShipFR`);
+		}
+		expect(await js(page, "window.__notReloaded === true")).toBe(true);
+
+		// Esc still returns to the list, with ATL-9 selected in its new group.
+		await page.keyboard.press("Escape");
+		await page.waitForURL(`${address}/projects/ATL`);
+		await shows(page, `document.activeElement?.dataset.issue === "ATL-9"`);
 		expect(problems).toStrictEqual([]);
 		await context.close();
 	}, 60_000);

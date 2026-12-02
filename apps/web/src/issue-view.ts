@@ -14,6 +14,11 @@ export function issueViewFromCookie(cookies: string): IssueView {
 	return cookieValue(cookies, ISSUE_VIEW_COOKIE) === "pane" ? "pane" : "page";
 }
 
+/** Whether a path opens an issue (`/projects/<ref>/issues/<issue>`), whatever view shows it. */
+export function opensAnIssue(pathname: string): boolean {
+	return /^\/projects\/[^/]+\/issues\/[^/]+\/?$/.test(pathname);
+}
+
 /** What the router keeps with a history entry that this project's list opened (a row's link, or Enter). */
 export interface FromList {
 	readonly fromList?: string;
