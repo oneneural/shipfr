@@ -3,16 +3,13 @@ import { join } from "node:path";
 import process from "node:process";
 import type { Envelope, WebOpen } from "@shipfr/contracts";
 import type { Browser } from "playwright-core";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { machine } from "./harness.ts";
 import { shipfr, startService } from "./service-harness.ts";
 import { browser, js, shows } from "./web-harness.ts";
 
 // SHIP-12.4 (AC 2): an edit made from another Git worktree of a registered project reaches the open web app within
 // two seconds, without a reload, because it lands in the registered checkout's queue (ADR 0008).
-
-// Each test runs the built binary a dozen times or more, slower when the whole suite runs at once.
-vi.setConfig({ testTimeout: 30_000 });
 
 function git(home: string, cwd: string, ...args: string[]): void {
 	const run = spawnSync(

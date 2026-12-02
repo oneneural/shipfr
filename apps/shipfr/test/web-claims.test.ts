@@ -1,6 +1,6 @@
 import type { Envelope, WebOpen } from "@shipfr/contracts";
 import type { Browser } from "playwright-core";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { machine } from "./harness.ts";
 import { shipfr, startService } from "./service-harness.ts";
 import { browser, js, PANE_COOKIE, shows } from "./web-harness.ts";
@@ -8,8 +8,6 @@ import { browser, js, PANE_COOKIE, shows } from "./web-harness.ts";
 // SHIP-12.5 (AC6): a claim's owner shows live on the open issue, in the pane and on the full page, from the claim
 // events the service streams, in a real browser (web-harness.ts) against the built binary and web build. SHIP-12.6:
 // it goes, live, when the project's claims are reset.
-
-vi.setConfig({ testTimeout: 30_000 });
 
 /** The view's properties: the page's rail, or the whole pane, which has no separate rail. */
 const rail = (root: string): string =>

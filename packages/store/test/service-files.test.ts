@@ -12,6 +12,7 @@ import {
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { spawns } from "../../../test/timeouts.ts";
 import {
 	createServiceFiles,
 	type ServiceLock,
@@ -131,7 +132,7 @@ describe("the service files", () => {
 		});
 	});
 
-	it("break a lock whose holder on this host is gone", async () => {
+	it("break a lock whose holder on this host is gone", spawns, async () => {
 		const files = createServiceFiles(join(tempFolder(), "data"));
 		await files.claim(lockOf("s1", deadPid()));
 		expect((await files.read()).lockDead).toBe(true);
@@ -139,7 +140,7 @@ describe("the service files", () => {
 		expect((await files.read()).lock?.session).toBe("s2");
 	});
 
-	it("keep a lock held on another host, which can't be checked", async () => {
+	it("keep a lock held on another host, which can't be checked", spawns, async () => {
 		const files = createServiceFiles(join(tempFolder(), "data"));
 		await files.claim({ ...lockOf("s1", deadPid()), host: "another-host" });
 		expect((await files.read()).lockDead).toBe(false);
@@ -264,7 +265,7 @@ describe("stale service files", () => {
 		expect(readdirSync(files.folder)).toStrictEqual([]);
 	});
 
-	it("are removed when their holder died", async () => {
+	it("are removed when their holder died", spawns, async () => {
 		const files = createServiceFiles(join(tempFolder(), "data"));
 		const dead = lockOf("s1", deadPid());
 		await files.claim(dead);

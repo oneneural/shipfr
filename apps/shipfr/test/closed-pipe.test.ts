@@ -169,7 +169,7 @@ describe("the shipfr binary with a closed stdout", () => {
 				expect(got.stderr).not.toMatch(/EPIPE|node:events|Unhandled/);
 			}
 		}
-	}, 30000);
+	});
 
 	it("exits with the usual code when stderr is closed too", async () => {
 		const { atlas, env, open } = await setUp();
@@ -177,7 +177,7 @@ describe("the shipfr binary with a closed stdout", () => {
 			const expected = open(args);
 			expect((await runClosed(args, atlas, env, true)).code).toBe(expected.status);
 		}
-	}, 30000);
+	});
 
 	it("still makes the edit it was asked for", async () => {
 		const { atlas, env } = await setUp();
@@ -186,7 +186,7 @@ describe("the shipfr binary with a closed stdout", () => {
 		const got = await runClosed(["issue", "edit", "ATL-42", "--status", "review"], atlas, env);
 		expect(got).toStrictEqual({ code: 0, stderr: "" });
 		expect(readFileSync(file, "utf8")).toBe(before.replace("status: todo", "status: review"));
-	}, 30000);
+	});
 
 	it("prints the first line through head -1 and exits 0, with nothing on stderr", async () => {
 		const { m, atlas, env } = await setUp();
@@ -200,5 +200,5 @@ describe("the shipfr binary with a closed stdout", () => {
 		expect(result.stdout).toBe("ATL  Atlas  ~/dev/atlas\n");
 		expect(result.stderr).toBe("");
 		expect(readFileSync(codeFile, "utf8")).toBe("0\n");
-	}, 30000);
+	});
 });

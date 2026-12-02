@@ -17,6 +17,7 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import type { ClaimDecision, ClaimRecord, ClaimState } from "@shipfr/core";
 import { afterEach, describe, expect, it } from "vitest";
+import { spawns } from "../../../test/timeouts.ts";
 import {
 	createFileRuntimeStore,
 	createHolderTokens,
@@ -178,7 +179,7 @@ describe("claims in runtime.sqlite", () => {
 		});
 	});
 
-	it("gives one claim to one of two processes claiming at once, 20 of 20", async () => {
+	it("gives one claim to one of two processes claiming at once, 20 of 20", spawns, async () => {
 		const data = tempFolder();
 		const setup = open(data);
 		await setup.readClaim(KEY);
@@ -226,7 +227,7 @@ describe("claims in runtime.sqlite", () => {
 	});
 });
 
-describe("processes opening a new runtime.sqlite at once", () => {
+describe("processes opening a new runtime.sqlite at once", spawns, () => {
 	it("all get it set up, with one claim between them and no store.locked or foreign file", async () => {
 		const module = fileURLToPath(new URL("../src/index.ts", import.meta.url));
 		for (let round = 0; round < 5; round += 1) {
@@ -416,12 +417,15 @@ describe("holder tokens", () => {
 		expect(!outcome.ok && outcome.error.message).toContain(file);
 	});
 
-	it("gives two processes asking for a new actor's token at once the same token", async () => {
-		const data = tempFolder();
-		const module = fileURLToPath(new URL("../src/index.ts", import.meta.url));
-		const start = Date.now() + 400;
-		const racer = (): Promise<string> => {
-			const script = `
+	it(
+		"gives two processes asking for a new actor's token at once the same token",
+		spawns,
+		async () => {
+			const data = tempFolder();
+			const module = fileURLToPath(new URL("../src/index.ts", import.meta.url));
+			const start = Date.now() + 400;
+			const racer = (): Promise<string> => {
+				const script = `
 				const { createHolderTokens } = await import(${JSON.stringify(module)});
 				const tokens = createHolderTokens(${JSON.stringify(data)});
 				while (Date.now() < ${start}) {}
@@ -429,21 +433,22 @@ describe("holder tokens", () => {
 				for (let i = 0; i < 10; i += 1) out.push((await tokens.tokenFor("actor-" + i)).value);
 				console.log(JSON.stringify(out));
 			`;
-			const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
-				stdio: ["ignore", "pipe", "inherit"],
-			});
-			let output = "";
-			child.stdout.on("data", (chunk: Buffer) => {
-				output += chunk.toString("utf8");
-			});
-			return once(child, "exit").then(() => output);
-		};
-		const [a, b] = await Promise.all([racer(), racer()]);
-		const left = JSON.parse(a || "[]") as string[];
-		expect(left).toHaveLength(10);
-		expect(JSON.parse(b || "[]")).toStrictEqual(left);
-		expect(readdirSync(join(data, HOLDERS_FOLDER))).toHaveLength(10);
-	});
+				const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
+					stdio: ["ignore", "pipe", "inherit"],
+				});
+				let output = "";
+				child.stdout.on("data", (chunk: Buffer) => {
+					output += chunk.toString("utf8");
+				});
+				return once(child, "exit").then(() => output);
+			};
+			const [a, b] = await Promise.all([racer(), racer()]);
+			const left = JSON.parse(a || "[]") as string[];
+			expect(left).toHaveLength(10);
+			expect(JSON.parse(b || "[]")).toStrictEqual(left);
+			expect(readdirSync(join(data, HOLDERS_FOLDER))).toHaveLength(10);
+		},
+	);
 });
 
 // SHIP-39, SHIP-40: schema v4, the claim epoch per project and the last generation each holder was granted.

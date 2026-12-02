@@ -204,7 +204,7 @@ describe.skipIf(browser === null)("the issue list and detail in a browser (SHIP-
 		await page.waitForSelector('[data-issue="STU-1"]');
 		expect(await rowKeys(page)).toStrictEqual(["STU-1"]);
 		expect(requests.filter((url) => url.startsWith("pageerror"))).toStrictEqual([]);
-	}, 60_000);
+	});
 
 	it("follows changes from the CLI, MCP and an editor within two seconds, without a reload", async () => {
 		const { m, atlas, page } = await signedIn();
@@ -268,5 +268,5 @@ describe.skipIf(browser === null)("the issue list and detail in a browser (SHIP-
 		);
 
 		await stillSamePage(page);
-	}, 60_000);
+	});
 });

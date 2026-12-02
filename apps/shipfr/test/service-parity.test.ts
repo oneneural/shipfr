@@ -291,5 +291,5 @@ describe("the CLI through the service", () => {
 				shipfr(["service", "status", "--json"], throughService.home, throughService).stdout,
 			).data.pid,
 		).toBe(service.pid);
-	}, 60_000);
+	});
 });

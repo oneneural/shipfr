@@ -1,14 +1,12 @@
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { IssueCreate, IssueEdit } from "@shipfr/contracts";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { failed, machine, snapshot, success } from "./harness.ts";
 import { startService } from "./service-harness.ts";
 
 // SHIP-12.2 (SHIP-36): `--idempotency-key` makes `issue create` and `issue edit` safe to run again, in-process and
 // through the service alike.
-
-vi.setConfig({ testTimeout: 30_000 });
 
 const ISSUES = ".shipfr/issues";
 const KEY = "0b5c2f4e-7a1d-4c3b-9e8f-112233445566";

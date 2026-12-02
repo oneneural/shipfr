@@ -14,7 +14,7 @@ import type {
 	IssueShow,
 	ServiceEvent,
 } from "@shipfr/contracts";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { machine } from "./harness.ts";
 import { alive, bin, serviceFiles, shipfr, startService, until } from "./service-harness.ts";
 
@@ -22,8 +22,6 @@ import { alive, bin, serviceFiles, shipfr, startService, until } from "./service
 // every claim from before a recovery or a reset. Processes run the built binary, `test/clock-entry.ts` (the real app
 // with a clock a test moves through a file, so a lease ends without waiting for it) or `test/crash-entry.ts`. Every
 // service started here is stopped after the test (service-harness's afterEach); every MCP client is closed.
-
-vi.setConfig({ testTimeout: 60_000 });
 
 type M = ReturnType<typeof machine>;
 

@@ -6,16 +6,13 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { createServiceClient } from "@shipfr/client";
 import type { Envelope, IssueEdit, IssueList, ServiceEvent } from "@shipfr/contracts";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { machine } from "./harness.ts";
 import { bin, serviceFiles, shipfr, startService, until } from "./service-harness.ts";
 
 // SHIP-12.4, ADR 0008: every Git worktree of a registered project works on the registered checkout's queue, and a
 // branch switch on that checkout pauses writes and claims. Real temporary repositories, a temporary HOME, and the
 // built binary run from each folder, as a person or an agent runs it.
-
-// Each test runs the built binary a dozen times or more, slower when the whole suite runs at once.
-vi.setConfig({ testTimeout: 30_000 });
 
 type M = ReturnType<typeof machine>;
 

@@ -234,7 +234,7 @@ describe("service stop", () => {
 			else expect(stop.stdout).toBe(`Stopped the ShipFR service (pid ${pid}).\n`);
 		}
 		// Twenty runs of the binary: room for a loaded machine or CI.
-	}, 60_000);
+	});
 });
 
 describe("a service that went away", () => {
@@ -391,7 +391,7 @@ describe("the idle exit", () => {
 		await until(() => !alive(service.pid), idleMs + 10_000);
 		expect(readdirSync(files.folder)).toStrictEqual(["service.log"]);
 		expect(readFileSync(files.log, "utf8")).toMatch(/stopped: idle\n$/);
-	}, 30_000);
+	});
 });
 
 describe("the background service", () => {

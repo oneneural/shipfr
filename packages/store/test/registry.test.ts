@@ -4,6 +4,7 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import type { RegistryEntry } from "@shipfr/core";
 import { describe, expect, it } from "vitest";
+import { spawns } from "../../../test/timeouts.ts";
 import { createFileRegistry } from "../src/index.ts";
 import { failing, type Step } from "./failing-ops.ts";
 import { snapshot, tempFolder } from "./temp.ts";
@@ -132,7 +133,7 @@ describe("updating the registry", () => {
 		);
 	});
 
-	it("breaks a lock left by a process that is gone", async () => {
+	it("breaks a lock left by a process that is gone", spawns, async () => {
 		const data = tempFolder();
 		const dead = spawnSync(process.execPath, [
 			"-e",

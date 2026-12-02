@@ -576,5 +576,5 @@ describe("shipfr issue edit: labels, estimate and body", () => {
 				expect(text).not.toContain("from-a");
 			}
 		}
-	}, 30000);
+	});
 });
