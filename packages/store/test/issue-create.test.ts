@@ -1,11 +1,20 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	renameSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
+import { link, open, rename, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import type { NewIssueFile } from "@shipfr/core";
 import { PortFailure } from "@shipfr/core";
 import { revisionOf } from "@shipfr/markdown";
 import { describe, expect, it } from "vitest";
-import { createFileContentStore } from "../src/index.ts";
-import { failing, type Step } from "./failing-ops.ts";
+import { createFileContentStore, type FileOps } from "../src/index.ts";
+import { bind, failing, type Step } from "./failing-ops.ts";
 import { snapshot, tempFolder } from "./temp.ts";
 
 const NAME = "ATL-1-add-email-sign-in.md";
@@ -22,6 +31,9 @@ const FILE: NewIssueFile = {
 	],
 	body: "Body.\n",
 };
+/** The real calls, as the store makes them. */
+const real: FileOps = { open, rename, link, unlink };
+
 const EXPECTED = [
 	"---",
 	"schema_version: 1",
@@ -65,6 +77,8 @@ describe("creating an issue file on disk", () => {
 		expect(bytes.toString("utf8")).toBe(EXPECTED);
 		expect(result).toStrictEqual({ kind: "created", revision: revisionOf(bytes) });
 		expect(readdirSync(issues(root))).toStrictEqual([NAME]);
+		// One name: the file in place was never hard-linked (SHIP-11.6: macOS reports its delete).
+		expect(statSync(join(issues(root), NAME)).nlink).toBe(1);
 	});
 
 	it("creates .shipfr/issues/ when it is missing", async () => {
@@ -140,6 +154,93 @@ describe("creating an issue file on disk", () => {
 			fileOps: failing("folder-sync"),
 		}).createIssueFile(root, NAME, FILE);
 		expect(result.kind).toBe("created");
+		expect(readdirSync(issues(root))).toStrictEqual([NAME]);
+	});
+
+	it.each<Step>(["open", "writeFile", "sync", "close"])(
+		"leaves no new file and no temporary file when %s fails for the second temporary file (the copy)",
+		async (step) => {
+			const root = project();
+			const failure = await failureOf(
+				createFileContentStore({ fileOps: failing(step, { temp: 2 }) }).createIssueFile(
+					root,
+					NAME,
+					FILE,
+				),
+			);
+			expect(failure.error.code).toBe("io.failure");
+			expect(readdirSync(issues(root))).toStrictEqual([]);
+		},
+	);
+
+	it("still reports the file, complete and with no temporary file, when the copy's rename fails", async () => {
+		const root = project();
+		const result = await createFileContentStore({ fileOps: failing("rename") }).createIssueFile(
+			root,
+			NAME,
+			FILE,
+		);
+		expect(result.kind).toBe("created");
+		expect(readFileSync(join(issues(root), NAME), "utf8")).toBe(EXPECTED);
+		expect(readdirSync(issues(root))).toStrictEqual([NAME]);
+	});
+
+	it("never has a partial file under the name: after every call it is absent or complete", async () => {
+		const root = project();
+		const path = join(issues(root), NAME);
+		const seen = new Set<string>();
+		const look = (): void => {
+			seen.add(existsSync(path) ? readFileSync(path, "utf8") : "<absent>");
+		};
+		const observed =
+			<T>(run: () => Promise<T>) =>
+			async (): Promise<T> => {
+				const result = await run();
+				look();
+				return result;
+			};
+		const ops: FileOps = {
+			async open(file, flags, mode) {
+				const handle = bind(await real.open(file, flags, mode));
+				look();
+				return {
+					writeFile: (data) => observed(() => handle.writeFile(data))(),
+					chmod: (m) => observed(() => handle.chmod(m))(),
+					sync: observed(() => handle.sync()),
+					close: observed(() => handle.close()),
+				};
+			},
+			rename: (from, to) => observed(() => real.rename(from, to))(),
+			link: (from, to) => observed(() => real.link(from, to))(),
+			unlink: (file) => observed(() => real.unlink(file))(),
+		};
+		await createFileContentStore({ fileOps: ops }).createIssueFile(root, NAME, FILE);
+		expect([...seen].sort()).toStrictEqual(["<absent>", EXPECTED].sort());
+		expect(readdirSync(issues(root))).toStrictEqual([NAME]);
+	});
+
+	it.each([
+		["written in place", (path: string) => writeFileSync(path, "a person's edit\n")],
+		[
+			"replaced",
+			(path: string) => {
+				writeFileSync(`${path}.theirs`, "a person's edit\n");
+				renameSync(`${path}.theirs`, path);
+			},
+		],
+	])("keeps a file %s just after the link, dropping the copy", async (_how, change) => {
+		const root = project();
+		const path = join(issues(root), NAME);
+		const ops: FileOps = {
+			...real,
+			async link(from, to) {
+				await real.link(from, to);
+				change(path);
+			},
+		};
+		const result = await createFileContentStore({ fileOps: ops }).createIssueFile(root, NAME, FILE);
+		expect(result.kind).toBe("created");
+		expect(readFileSync(path, "utf8")).toBe("a person's edit\n");
 		expect(readdirSync(issues(root))).toStrictEqual([NAME]);
 	});
 });

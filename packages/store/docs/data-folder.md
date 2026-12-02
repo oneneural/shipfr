@@ -33,7 +33,7 @@ ShipFR keeps machine-local state in one user data folder. Project files never ho
 
 - **The lock:** `config.lock` beside the registry, created with O_EXCL and holding the owner's pid, host, start time and a random token. A lock whose process on this host no longer runs is removed; a live one is waited for (about 2 seconds), then `store.locked`, which is retryable. Only the token's owner removes the lock. Two processes that find the same stale lock at the same moment can race; one-shot CLI runs make that rare, and the service (SHIP-10) becomes the single writer.
 - **Under the lock** the registry is read again, core decides (add, move, keep or refuse), and a change is written to a temporary file beside it, fsynced, renamed over `config.json`, and the folder fsynced. A crash leaves the old file or the new one.
-- **A new descriptor** (`project add --init`) is written to a temporary file in `.shipfr/`, fsynced, then hard-linked to `project.md`. The link fails if a file appeared in the meantime, so an existing descriptor is never overwritten. The temporary file is always removed. `project add --init` doesn't make `.shipfr/issues/` (Git would drop the empty folder anyway); the first `issue create` does ([below](#creating-an-issue-file)).
+- **A new descriptor** (`project add --init`) is created the way an issue file is ([below](#creating-an-issue-file)): hard-linked to `project.md` from a temporary file in `.shipfr/`, then replaced by an identical copy. The link fails if a file appeared in the meantime, so an existing descriptor is never overwritten. The temporary files are always removed. `project add --init` doesn't make `.shipfr/issues/` (Git would drop the empty folder anyway); the first `issue create` does ([below](#creating-an-issue-file)).
 
 ## Project locks
 
@@ -63,10 +63,17 @@ A failure at any step removes the temporary file and reports `io.failure` with t
 1. **Check the name:** a plain `*.md` name not starting with `.`; otherwise `io.failure`.
 2. **Build the bytes** with `@shipfr/markdown`'s `formatNewFile` (UTF-8, no BOM, LF, the body's CRLF written as LF). A file over 1 MiB is `io.failure`.
 3. **Make `.shipfr/issues/`** when it is missing (`.shipfr/` must exist: it holds the descriptor). An `issues` that is a file fails with `io.failure`.
-4. **Write a temporary file** `.<name>.<pid>.<random>.tmp` in `issues/` (O_EXCL, mode 0644 less the umask), fsync, close.
-5. **Hard-link it to the name.** The link fails if a file has the name, so nothing is ever overwritten: the result is `exists` and core numbers again. The temporary file is removed in every case, then the folder is fsynced.
+4. **Write two temporary files** `.<name>.<pid>.<random>.tmp` in `issues/` with the same bytes, each O_EXCL, mode 0644 less the umask, fsynced and closed: the claim and the copy.
+5. **Hard-link the claim to the name.** The link fails if a file has the name, so nothing is ever overwritten: the result is `exists` and core numbers again. The claim's name is then removed.
+6. **Rename the copy over the name,** if the name still holds the linked file (same device, inode, size and modification time). If it doesn't (someone wrote or replaced it since the link), or the rename fails, the file in place stays and the copy is removed; the result is still `created`. Then the folder is fsynced.
 
-A failure at any step is `io.failure` with the reason; no new file and no temporary file are left, and an `issues/` folder this call made is removed again. The same create-by-link writes the descriptor (`project add --init`).
+A failure up to and including the link is `io.failure` with the reason; no new file and no temporary file are left, and an `issues/` folder this call made is removed again. The same create writes the descriptor (`project add --init`).
+
+**Why the copy (SHIP-11.6).** On macOS a file that was ever hard-linked gives no `fs.watch` event when it is deleted, so with the link alone a person deleting an issue ShipFR had created was seen only at the service's 60 s sweep. Measured on macOS 27.0.1 (APFS, Node 26.13.1): deleting a linked file gave no event in 10 of 10 tries, and still none after a stat, open, `utimes`, `chmod`, a rename to itself or away and back; a never-linked file renamed over the name gave the event 10 of 10. Cloning (`copyFile` with `COPYFILE_FICLONE_FORCE`) is not available in Node on macOS (ENOSYS). Linux was never affected; the same code runs on every platform. The cost is one more small write and fsync per create: a median of about 17 ms per create against 11 ms on that Mac (five runs of 200 creates each through `createIssueFile`).
+
+**Crashes and gaps.** At every step the name is absent, or holds the complete claim, or the complete identical copy; never a partial file. A crash can leave `.…tmp` files, which listings skip. The link and the rename are two calls, so two gaps remain, each microseconds: a write landing between the link and the check is kept (the copy is dropped), but one landing between the check and the rename is replaced by the copy, as in an edit's last gap ([above](#replacing-an-issue-file)). After the rename the file's modification time is the copy's, which is what `create` reads back and reports as `updated_at`.
+
+**Limit:** a file created by an earlier version keeps the silent delete on macOS while the system keeps that file's inode cached (how long was not measured); the service's sweep still reports it within a minute. ShipFR doesn't rewrite such files.
 
 ## The service's files
 

@@ -2,7 +2,12 @@ import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { type FolderHint, type FolderWatch, watchProjectFolders } from "../src/index.ts";
+import {
+	createFileContentStore,
+	type FolderHint,
+	type FolderWatch,
+	watchProjectFolders,
+} from "../src/index.ts";
 
 // SHIP-11.3: the folder watcher over real folders and `node:fs.watch`. It reports hints; deciding what changed is
 // the reconciler's job, so these tests only check that each change is hinted, and nothing is for temporary files.
@@ -60,6 +65,35 @@ describe("watchProjectFolders", () => {
 		rmSync(join(issues, "ATL-1-moved.md"));
 		await until(() => w.names().includes("ATL-1-moved.md"));
 		expect(w.watch.current()).toBe(true);
+	});
+
+	// SHIP-11.6: on macOS a file that was ever hard-linked gives no event when it is deleted, so ShipFR's own creates
+	// must leave a file that never was.
+	it("hints the delete of an issue file ShipFR created, by name", async () => {
+		const { root, issues } = project();
+		await createFileContentStore().createIssueFile(root, "ATL-1-one.md", {
+			fields: [{ key: "title", value: "One", quote: true }],
+			body: "",
+		});
+		const w = watching(root);
+		await settle();
+		w.hints.length = 0;
+		rmSync(join(issues, "ATL-1-one.md"));
+		await until(() => w.names().includes("ATL-1-one.md"), 2000);
+	});
+
+	it("hints the delete of a descriptor ShipFR created", async () => {
+		const root = realpathSync(mkdtempSync(join(tmpdir(), "shipfr-watch-")));
+		made.push(root);
+		mkdirSync(join(root, ".shipfr", "issues"), { recursive: true });
+		await createFileContentStore().createDescriptor(root, [
+			{ key: "name", value: "Atlas", quote: true },
+		]);
+		const w = watching(root);
+		await settle();
+		w.hints.length = 0;
+		rmSync(join(root, ".shipfr", "project.md"));
+		await until(() => w.hints.some((h) => h.kind === "names" && h.names.length === 0), 2000);
 	});
 
 	it("never hints a temporary file or a name that isn't Markdown", async () => {

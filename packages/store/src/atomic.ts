@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { lstat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { type FileOps, nodeFileOps, type WriteHandle } from "./file-ops.ts";
 import { errorCode } from "./io-failure.ts";
@@ -91,23 +92,54 @@ export async function replaceFile(
 }
 
 /**
- * Creates `path` with `bytes` only if nothing is there, all or nothing: temp, fsync, then a hard link, which fails
- * if a file appeared in the meantime. Returns false when `path` already exists.
+ * Creates `path` with `bytes` only if nothing is there, all or nothing, so the name is only ever absent or holds the
+ * complete bytes. Returns false when `path` already exists.
+ *
+ * Two temporary files get the same bytes, each fsynced. The first is hard-linked to the name, which fails if a file
+ * appeared in the meantime, so nothing is overwritten. The second then replaces it by a rename, unless the name no
+ * longer holds the linked file: on macOS a file that was ever hard-linked gives no watch event when it is deleted
+ * (SHIP-11.6), so the file left in place must be one that never was. When that rename fails, or someone changed the
+ * name first, the linked file stays (complete) and the copy is removed.
  */
 export async function createFile(
 	path: string,
 	bytes: Uint8Array,
 	ops: FileOps = nodeFileOps,
 ): Promise<boolean> {
-	const temp = await writeTemp(path, bytes, ops, undefined);
+	const claim = await writeTemp(path, bytes, ops, undefined);
+	let copy: string;
 	try {
-		await ops.link(temp, path);
+		copy = await writeTemp(path, bytes, ops, undefined);
 	} catch (error) {
-		if (errorCode(error) === "EEXIST") return false;
+		await ops.unlink(claim).catch(() => undefined);
 		throw error;
+	}
+	try {
+		const linked = await sameFile(claim);
+		try {
+			await ops.link(claim, path);
+		} catch (error) {
+			if (errorCode(error) === "EEXIST") return false;
+			throw error;
+		}
+		await ops.unlink(claim).catch(() => undefined);
+		if (linked !== null && (await sameFile(path)) === linked) {
+			await ops.rename(copy, path).catch(() => undefined);
+		}
 	} finally {
-		await ops.unlink(temp).catch(() => undefined);
+		await ops.unlink(claim).catch(() => undefined);
+		await ops.unlink(copy).catch(() => undefined);
 	}
 	await syncFolder(dirname(path), ops);
 	return true;
+}
+
+/** A file's device, inode, size and modification time, or null when there is none: whether a name still holds it. */
+async function sameFile(path: string): Promise<string | null> {
+	try {
+		const info = await lstat(path, { bigint: true });
+		return `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}`;
+	} catch {
+		return null;
+	}
 }
