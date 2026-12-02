@@ -47,30 +47,44 @@ function watching(root: string) {
 	return { hints, names, watch };
 }
 
+const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Whether `check` came to hold within `ms`. */
+async function holds(check: () => boolean, ms: number): Promise<boolean> {
+	const deadline = Date.now() + ms;
+	while (!check()) {
+		if (Date.now() > deadline) return false;
+		await pause(10);
+	}
+	return true;
+}
+
 /** Arrival check: waits until `check` holds, up to ARRIVAL_MS. */
 function until(check: () => boolean): Promise<void> {
 	return diagnosed(async () => {
-		const deadline = Date.now() + ARRIVAL_MS;
-		while (!check()) {
-			if (Date.now() > deadline) throw new Error("timed out");
-			await new Promise((resolve) => setTimeout(resolve, 10));
-		}
+		if (!(await holds(check, ARRIVAL_MS))) throw new Error("timed out");
 	});
 }
-
-const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
  * Waits until the events of everything done so far have come, then forgets the hints. FSEvents (macOS) can deliver
  * the setup's own events, from before the watch began, a second or more later when fseventsd is busy, and a late
  * `issues` event makes the watcher start `issues/`'s watcher again, losing what comes with it. Events come in order,
  * so this rewrites `project.md` as it is and waits for its hint, then gives a watcher started again a moment to begin.
+ * A write made while a watcher is starting can itself be lost, so it is made again every 3 s, within ARRIVAL_MS.
  */
 async function settled(w: ReturnType<typeof watching>, root: string): Promise<void> {
 	const descriptor = join(root, ".shipfr", "project.md");
+	const hinted = (): boolean => w.hints.some((h) => h.kind === "names" && h.names.length === 0);
 	w.hints.length = 0;
-	writeFileSync(descriptor, readFileSync(descriptor));
-	await until(() => w.hints.some((h) => h.kind === "names" && h.names.length === 0));
+	await diagnosed(async () => {
+		const deadline = Date.now() + ARRIVAL_MS;
+		do {
+			writeFileSync(descriptor, readFileSync(descriptor));
+			if (await holds(hinted, Math.min(3_000, deadline - Date.now()))) return;
+		} while (Date.now() < deadline);
+		throw new Error("timed out settling");
+	});
 	await pause(150);
 	w.hints.length = 0;
 }
