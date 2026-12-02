@@ -9,6 +9,15 @@ import type {
 	RevokeClaimInput,
 } from "./claim.ts";
 import type { Diagnostic } from "./diagnostic.ts";
+import type {
+	DocList,
+	DocMountResult,
+	DocShow,
+	ListDocsInput,
+	MountDocsInput,
+	ShowDocInput,
+	UnmountDocsInput,
+} from "./docs.ts";
 import type { ShipfrError } from "./errors.ts";
 import type { IssueCreate, IssueEdit, IssueList, IssueShow } from "./issue.ts";
 import type {
@@ -191,4 +200,12 @@ export interface ShipfrApi {
 	revokeClaim(input: RevokeClaimInput): Promise<Outcome<IssueClaim>>;
 	/** Ends every claim in a project by moving it to the next claim epoch (SHIP-40). */
 	resetClaims(input: ResetClaimsInput): Promise<Outcome<ClaimsReset>>;
+	/** The documents of the project's mounts (ADR 0010); reads only, never writes (SHIP-45). */
+	listDocs(input: ListDocsInput): Promise<Outcome<DocList>>;
+	/** One document by its path relative to the project root; any refused path is `not_found.document`. */
+	showDoc(input: ShowDocInput): Promise<Outcome<DocShow>>;
+	/** Adds a mount to the descriptor's `documentation` list (SHIP-28). */
+	mountDocs(input: MountDocsInput): Promise<Outcome<DocMountResult>>;
+	/** Removes a mount from the descriptor's `documentation` list. */
+	unmountDocs(input: UnmountDocsInput): Promise<Outcome<DocMountResult>>;
 }

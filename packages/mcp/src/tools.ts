@@ -1,6 +1,7 @@
 import type {
 	ClaimHolder,
 	CommandName,
+	DocPage,
 	IssueClaim,
 	IssuePage,
 	Outcome,
@@ -11,6 +12,10 @@ import type {
 import type { z } from "zod";
 import { pageOf } from "./page.ts";
 import {
+	type DocListArgs,
+	type DocShowArgs,
+	docListSchema,
+	docShowSchema,
 	type IssueClaimArgs,
 	type IssueCreateArgs,
 	type IssueEditArgs,
@@ -139,6 +144,39 @@ export const TOOLS: readonly Tool[] = [
 		command: "issue.show",
 		readOnly: true,
 		call: (api, args, cwd) => api.showIssue({ scope: scopeOf(cwd, args.project), ref: args.ref }),
+	}),
+	tool<DocListArgs>({
+		name: "doc_list",
+		title: "List documents",
+		description:
+			"A project's documentation: its mounts (key, path, state, document count) and every Markdown document under them, by path relative to the project root, with its title, size and revision (as `shipfr doc list --json`). Filter by mount. Files a person might expect but ShipFR can't show are in skipped with a reason. Paged: pass next_cursor back as cursor; total counts every document.",
+		schema: docListSchema,
+		command: "doc.list",
+		readOnly: true,
+		async call(api, args, cwd) {
+			const listed = await api.listDocs({ scope: scopeOf(cwd, args.project), ...rest(args) });
+			if (!listed.ok) return listed;
+			const list = JSON.stringify(["doc_list", args.project ?? null, args.mount ?? null]);
+			const page = pageOf(listed.value.documents, list, args.limit, args.cursor);
+			if (!page.ok) return page;
+			const value: DocPage = {
+				...listed.value,
+				documents: page.value.rows,
+				total: listed.value.documents.length,
+				next_cursor: page.value.next_cursor,
+			};
+			return { ...listed, value };
+		},
+	}),
+	tool<DocShowArgs>({
+		name: "doc_show",
+		title: "Show a document",
+		description:
+			"One document by its path from doc_list: its frontmatter, Markdown body, title and revision (as `shipfr doc show --json`). A path outside the project's mounts, excluded, too large or not Markdown is not_found.document with details.reason; ShipFR never reads such a file.",
+		schema: docShowSchema,
+		command: "doc.show",
+		readOnly: true,
+		call: (api, args, cwd) => api.showDoc({ scope: scopeOf(cwd, args.project), path: args.path }),
 	}),
 	tool<IssueCreateArgs>({
 		name: "issue_create",

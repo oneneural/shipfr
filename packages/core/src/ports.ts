@@ -28,6 +28,64 @@ export type IssueFolderRead =
 	| { readonly kind: "read"; readonly names: readonly string[] }
 	| { readonly kind: "unreadable"; readonly message: string };
 
+/** What a mount's path holds on disk now (ADR 0010): a folder or a file inside the project root, or neither. */
+export type MountRead =
+	| { readonly kind: "folder" }
+	| { readonly kind: "file" }
+	| { readonly kind: "missing" }
+	| { readonly kind: "outside_root" };
+
+/** What a walk of a mount is told, so the rules stay in core and the walk only follows them. */
+export interface MountFilter {
+	/** True when a path relative to the mount, a file's or a folder's, is excluded: the walk neither lists nor enters it. */
+	excluded(path: string): boolean;
+	/** True for a file name the walk lists (a Markdown name). */
+	wanted(name: string): boolean;
+}
+
+/** A Markdown-named file found in a mount. */
+export interface DocumentFile {
+	/** Relative to the project root, `/`-separated, NFC: the listed spelling, built from the folder listings. */
+	readonly path: string;
+	/** Where the adapter reads it from; core passes it back as it is. */
+	readonly location: string;
+	readonly size: number;
+	/** ISO 8601 in UTC. */
+	readonly modifiedAt: string;
+}
+
+/** One file a walk found: a regular file inside the mount, or a symbolic link it didn't follow out of the mount. */
+export type MountEntry =
+	| { readonly kind: "file"; readonly file: DocumentFile }
+	| { readonly kind: "outside_mount"; readonly path: string };
+
+export type MountListing =
+	| { readonly kind: "listed"; readonly entries: readonly MountEntry[] }
+	| { readonly kind: "missing" }
+	| { readonly kind: "outside_root" };
+
+/**
+ * Where a path inside a mount leads: a regular file (in its listed spelling), or why not. `near` is a listed path
+ * that differs from the one asked only in case, on a volume that tells them apart.
+ */
+export type DocumentLocation =
+	| { readonly kind: "found"; readonly file: DocumentFile }
+	| {
+			readonly kind: "refused";
+			readonly reason: "outside_root" | "outside_mount" | "missing";
+			readonly near?: string;
+	  };
+
+/** A document's bytes, read only after its real path was checked again; or why not. */
+export type DocumentRead =
+	| {
+			readonly kind: "read";
+			readonly bytes: Uint8Array;
+			readonly size: number;
+			readonly modifiedAt: string;
+	  }
+	| { readonly kind: "refused"; readonly reason: "outside_mount" | "missing" | "too_large" };
+
 /** Reading project files. Read operations get only this, so they can't write (SHIP-45). */
 export interface ContentReader {
 	/** The real path of the folder at `path` resolved against `base`, or null when there is no such folder. */
@@ -42,6 +100,29 @@ export interface ContentReader {
 	listIssueFiles(root: string): Promise<IssueFolderRead>;
 	/** One entry of `.shipfr/issues/`, by name; symbolic links are not followed. */
 	readIssueFile(root: string, name: string): Promise<SourceRead>;
+	/** What the mount path `path` (relative to `root`, form-checked) holds on disk; symbolic links followed. */
+	inspectMount(root: string, path: string): Promise<MountRead>;
+	/**
+	 * Every Markdown-named file under the mount at `mount`, following symbolic links that stay inside it (each folder
+	 * once), never entering an excluded folder, never opening a file. A file mount lists itself.
+	 */
+	listMount(root: string, mount: string, filter: MountFilter): Promise<MountListing>;
+	/**
+	 * Finds `path` (relative to `root`, form-checked, inside the mount at `mount`) without opening it: each segment
+	 * matched in its folder's listing, exactly (NFC) or, where the volume itself finds the name under another case
+	 * or normalization, as the volume does.
+	 */
+	locateDocument(root: string, mount: string, path: string): Promise<DocumentLocation>;
+	/**
+	 * Reads a file `listMount` or `locateDocument` found, at most `limit` bytes: its real path must still be inside
+	 * the mount, and it must be a regular file no larger than `limit`, or nothing is read.
+	 */
+	readDocument(
+		root: string,
+		mount: string,
+		file: DocumentFile,
+		limit: number,
+	): Promise<DocumentRead>;
 }
 
 /** One frontmatter key of a new descriptor, in the order core chose. */
@@ -107,6 +188,21 @@ export type IssueCreateWrite =
 	| { readonly kind: "created"; readonly revision: string }
 	| { readonly kind: "exists" };
 
+/** One whole-item edit of a top-level list in the descriptor (ADR 0010): append an item, or remove one by index. */
+export interface DescriptorListEdit {
+	readonly key: string;
+	readonly append?: Readonly<Record<string, string | readonly string[]>>;
+	readonly removeAt?: number;
+	readonly expectedRevision: string;
+}
+
+/** What happened to the descriptor the writer was asked to edit. Nothing is written unless it is `written`. */
+export type DescriptorWrite =
+	| { readonly kind: "written"; readonly revision: string }
+	| { readonly kind: "stale"; readonly currentRevision: string }
+	| { readonly kind: "refused"; readonly diagnostics: readonly Diagnostic[] }
+	| { readonly kind: "missing" };
+
 export interface ContentWriter {
 	/** Writes `.shipfr/project.md` atomically, never over an existing file: `exists` if one is already there. */
 	createDescriptor(root: string, fields: readonly DescriptorField[]): Promise<"created" | "exists">;
@@ -144,11 +240,23 @@ export interface ContentWriter {
 		write: Pick<WritePlan, "file" | "temps">,
 		direction: "back" | "forward",
 	): Promise<void>;
+	/**
+	 * Splices one item edit into `.shipfr/project.md` (`editListItems`) in one atomic write, only if its bytes still
+	 * have `expectedRevision` (checked against the bytes read and again just before the rename). The journal gets
+	 * the plan first, with `file` set to `project.md`. A descriptor the splice can't edit is `refused`.
+	 */
+	editDescriptorList(
+		root: string,
+		edit: DescriptorListEdit,
+		journal?: WriteJournal,
+	): Promise<DescriptorWrite>;
+	/** Removes the temporary files a descriptor write that stopped mid-way left in `.shipfr/`; only its own. */
+	settleDescriptorWrite(root: string, temps: readonly string[]): Promise<void>;
 }
 
 /** What a write is about to do to an issue file: what the writer tells the journal before it touches anything. */
 export interface WritePlan {
-	/** The entry of `.shipfr/issues/` it writes. */
+	/** The entry of `.shipfr/issues/` it writes; `project.md` for a descriptor write (`doc.mount`, `doc.unmount`). */
 	readonly file: string;
 	/** The revision of the bytes it will write. */
 	readonly newRevision: string;
@@ -253,7 +361,7 @@ export interface ProjectLocks {
 }
 
 /** The writes an idempotency key can name. */
-export type KeyedOperation = "issue.create" | "issue.edit";
+export type KeyedOperation = "issue.create" | "issue.edit" | "doc.mount" | "doc.unmount";
 
 /** A write asking to take an idempotency key. */
 export interface KeyRequest {
@@ -289,7 +397,7 @@ export interface WriteEntry {
 	readonly key: string | null;
 	readonly issueUid: string | null;
 	readonly issueId: string | null;
-	/** The entry of `.shipfr/issues/` it writes. */
+	/** The entry of `.shipfr/issues/` it writes; `project.md` (in `.shipfr/`) for `doc.mount` and `doc.unmount`. */
 	readonly file: string;
 	/** The revision the file must have for an edit; null for a create (the name must be free). */
 	readonly expectedRevision: string | null;

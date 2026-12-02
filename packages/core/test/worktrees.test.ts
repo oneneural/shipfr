@@ -209,6 +209,35 @@ describe("a branch switch on the registered checkout", () => {
 		expect(t.ports.runtime.calls.filter((c) => c.startsWith("begin"))).toStrictEqual([]);
 	});
 
+	it("pauses mount and unmount too, and still lets doc list and show read (SHIP-13.2)", async () => {
+		const t = setup();
+		t.content.document(REPO, "docs/a.md", "# A\n");
+		MemoryGit.switch(t.main, "feature-x");
+		for (const scope of [t.from(REPO), t.from(WT)]) {
+			expect(error(await t.api.mountDocs({ scope, path: "docs" })).code).toBe(
+				"conflict.branch_switched",
+			);
+			expect(error(await t.api.unmountDocs({ scope, key: "docs" })).code).toBe(
+				"conflict.branch_switched",
+			);
+		}
+		expect(t.content.descriptorWrites).toStrictEqual([]);
+		const listed = await t.api.listDocs({ scope: t.from(REPO) });
+		if (!listed.ok) throw new Error(JSON.stringify(listed.error));
+		expect(listed.warnings.map((w) => w.code)).toContain("project.branch_switched");
+	});
+
+	it("mounts in the registered checkout's descriptor from another worktree (SHIP-13.2)", async () => {
+		const t = setup();
+		t.content.document(REPO, "docs/a.md", "# A\n");
+		const mounted = value(await t.api.mountDocs({ scope: t.from(WT), path: "docs" }));
+		expect(mounted.project.path).toBe(REPO);
+		expect(t.content.descriptorWrites).toMatchObject([{ root: REPO, locked: true }]);
+		expect(
+			value(await t.api.listDocs({ scope: t.from(WT) })).documents.map((d) => d.path),
+		).toStrictEqual(["docs/a.md"]);
+	});
+
 	it("still lets release and revoke end ownership, with the warning", async () => {
 		const t = setup();
 		value(await t.api.claimIssue({ scope: t.from(WT), ref: "ATL-1", holder: A }));

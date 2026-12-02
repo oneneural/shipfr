@@ -695,7 +695,12 @@ function prepare(db: DatabaseSync): Statements {
 	};
 }
 
-const OPERATIONS: ReadonlySet<string> = new Set<KeyedOperation>(["issue.create", "issue.edit"]);
+const OPERATIONS: ReadonlySet<string> = new Set<KeyedOperation>([
+	"issue.create",
+	"issue.edit",
+	"doc.mount",
+	"doc.unmount",
+]);
 
 /** A journal row as core sees it; a row ShipFR could not have written means the file is damaged. */
 function writeOf(row: WriteRow, path: string): InterruptedWrite {

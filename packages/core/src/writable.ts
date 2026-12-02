@@ -37,3 +37,8 @@ export function checkProjectWritable(project: ProjectDetail): Outcome<null> {
 			);
 	}
 }
+
+/** Reads need a project whose folder still holds it; a newer or invalid descriptor is shown as far as v1 allows. */
+export function checkProjectReadable(project: ProjectDetail): Outcome<null> {
+	return project.state === "missing" ? checkProjectWritable(project) : success(null);
+}

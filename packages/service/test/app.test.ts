@@ -101,6 +101,18 @@ const validInputs: Record<keyof ShipfrApi, unknown> = {
 	releaseClaim: { scope, ref: "ATL-42", holder: HOLDER },
 	revokeClaim: { scope, ref: "ATL-42", actor: "dana" },
 	resetClaims: { scope, actor: "dana" },
+	listDocs: { scope, mount: "docs" },
+	showDoc: { scope, path: "docs/guide.md" },
+	mountDocs: {
+		scope,
+		path: "docs",
+		key: "docs",
+		exclude: ["drafts"],
+		landing: "index.md",
+		expected_revision: "sha256:abc",
+		idempotency_key: "k-3",
+	},
+	unmountDocs: { scope, key: "docs", expected_revision: "sha256:abc", idempotency_key: "k-4" },
 };
 
 describe("the service's API routes", () => {

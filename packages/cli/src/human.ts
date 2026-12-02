@@ -3,6 +3,9 @@ import {
 	type ClaimsReset,
 	type ClaimView,
 	type Diagnostic,
+	type DocList,
+	type DocMountResult,
+	type DocShow,
 	type EditableField,
 	type Estimate,
 	type FieldChange,
@@ -111,6 +114,15 @@ export function projectDetail(project: ProjectDetail, ctx: HumanContext): string
 		],
 	];
 	const lines = [style.bold(title(project)), ...labelled(fields, style)];
+	if (project.documentation.length > 0) {
+		lines.push(
+			"",
+			style.bold("Documentation"),
+			...columns(project.documentation.map((mount) => [mount.key, mount.path])).map(
+				(line) => `  ${line}`,
+			),
+		);
+	}
 	if (project.diagnostics.length > 0) {
 		lines.push("", style.bold("Problems"), diagnosticLines(project.diagnostics, ctx));
 	}
@@ -372,6 +384,100 @@ ${labelled([["Revision", shortRevision(result.revision)]], style).join("\n")}
 	return `${header}
 
 ${style.bold(`${name}  ${shown(issue.title, "(no title)")}`)}
+${labelled(fields, style).join("\n")}
+`;
+}
+
+const SKIP_REASON: Readonly<Record<DocList["skipped"][number]["reason"], string>> = {
+	too_large: "larger than 1 MiB",
+	not_markdown: "not UTF-8 text",
+	outside_mount: "a link out of its mount",
+};
+
+/** `doc list`: the mounts, then every document by path with its title; skipped files last. */
+export function docList(list: DocList, ctx: HumanContext): string {
+	const { style } = ctx;
+	const header = style.bold(projectLine(list.project, ctx));
+	if (list.mounts.length === 0) {
+		return `${header}
+
+Nothing is mounted. Mount a folder or a Markdown file with \`shipfr doc mount <path>\`, such as \`shipfr doc mount docs\`.
+`;
+	}
+	const mountRows = list.mounts.map((mount) => [
+		mount.key,
+		mount.path,
+		mount.state === "ok"
+			? count(mount.document_count, "document")
+			: style.warning(mount.state.replace("_", " ")),
+	]);
+	const lines = [
+		header,
+		"",
+		style.bold("Mounts"),
+		...columns(mountRows).map((line) => `  ${line}`),
+	];
+	if (list.documents.length === 0) {
+		lines.push("", "No documents.");
+	} else {
+		const cells = list.documents.map((document) => [document.path, document.title]);
+		const head = ["PATH", "TITLE"];
+		lines.push(
+			"",
+			...columns([head, ...cells]).map((line, i) => (i === 0 ? style.dim(line) : line)),
+		);
+	}
+	if (list.skipped.length > 0) {
+		lines.push(
+			"",
+			style.bold("Skipped"),
+			...columns(list.skipped.map((file) => [file.path, SKIP_REASON[file.reason]])).map(
+				(line) => `  ${style.warning(line)}`,
+			),
+		);
+	}
+	return `${lines.join("\n")}\n`;
+}
+
+/** `doc show`: the title, where it is, then the body as written. */
+export function docShow({ project, document }: DocShow, ctx: HumanContext): string {
+	const { style } = ctx;
+	const fields: [string, string][] = [
+		["Path", `${document.path}  ${shortRevision(document.revision)}`],
+		["Mount", document.mount],
+		["Project", projectLine(project, ctx)],
+		["Modified", document.modified_at],
+	];
+	const lines = [style.bold(document.title), ...labelled(fields, style)];
+	if (document.diagnostics.length > 0) {
+		lines.push("", style.bold("Problems"), diagnosticLines(document.diagnostics, ctx));
+	}
+	const body = document.body.trim();
+	if (body !== "") lines.push("", indent(body));
+	return `${lines.join("\n")}\n`;
+}
+
+/** `doc mount` and `doc unmount`: what changed in the descriptor. */
+export function docMount(result: DocMountResult, ctx: HumanContext): string {
+	const { style } = ctx;
+	const { mount } = result;
+	const fields: [string, string][] = [
+		["Key", mount.key],
+		["Path", mount.path],
+		...optional("Exclude", mount.exclude.length === 0 ? null : mount.exclude.join(", ")),
+		...optional("Landing", mount.landing),
+		[
+			"Revision",
+			`${shortRevision(result.revision)} ${style.dim(`(was ${shortRevision(result.previous_revision)})`)}`,
+		],
+	];
+	const what =
+		result.change === "mounted"
+			? `Mounted ${mount.path} as \`${mount.key}\` in .shipfr/project.md.`
+			: `Unmounted \`${mount.key}\` from .shipfr/project.md; ${mount.path} is untouched.`;
+	return `${style.bold(projectLine(result.project, ctx))}
+
+${style.ok(what)}
 ${labelled(fields, style).join("\n")}
 `;
 }

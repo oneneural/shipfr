@@ -42,6 +42,14 @@ export type IdentityCode =
 
 export type LinkCode = "link.unresolved" | "link.cycle";
 
+/** A mount in the descriptor's `documentation` list that lists nothing, or a document's own problem (ADR 0010). */
+export type DocumentationCode =
+	| "documentation.invalid_mount"
+	| "documentation.outside_root"
+	| "documentation.missing"
+	| "documentation.landing_unresolved"
+	| "document.malformed_frontmatter";
+
 export type DiagnosticCode =
 	| MalformedCode
 	| RefusedCode
@@ -49,6 +57,7 @@ export type DiagnosticCode =
 	| RegistryCode
 	| IdentityCode
 	| LinkCode
+	| DocumentationCode
 	| "file.unreadable"
 	| "schema.unsupported"
 	| "metadata.unknown_key"

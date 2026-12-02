@@ -174,6 +174,28 @@ describe("the service's event stream", () => {
 			expect(event.at).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
 	});
 
+	it("gets one project.edited per mount and unmount, and never the same change again from the watcher (SHIP-13.2)", async () => {
+		const m = machine();
+		const atlas = m.project("atlas");
+		mkdirSync(join(atlas, "docs"));
+		writeFileSync(join(atlas, "docs", "guide.md"), "# Guide\n");
+		expect(shipfr(["project", "add"], atlas, m).code).toBe(0);
+		await startService(m);
+		const watcher = await watch(m);
+
+		const mounted = json(["doc", "mount", "docs"], atlas, m);
+		const unmounted = json(["doc", "unmount", "docs"], atlas, m);
+		// An outside edit, waited for (arrival check): by then the watcher has had the hints for the two writes above.
+		appendFileSync(join(atlas, ".shipfr", "issues", "ATL-9-write-the-readme.md"), "\nOutside.\n");
+		await diagnosed(() => until(() => watcher.changes().length === 3));
+		await watcher.settle(3);
+		expect(watcher.changes().map((c) => [c.kind, c.origin, c.fields, c.revision])).toStrictEqual([
+			["project.edited", "shipfr", ["documentation"], revisionOf(mounted, ["revision"])],
+			["project.edited", "shipfr", ["documentation"], revisionOf(unmounted, ["revision"])],
+			["issue.edited", "external", null, expect.stringMatching(/^sha256:/)],
+		]);
+	});
+
 	it("gets nothing for a write that failed, was refused, was locked out or changed nothing", async () => {
 		const m = machine();
 		const atlas = m.project("atlas");

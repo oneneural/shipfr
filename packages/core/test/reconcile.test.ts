@@ -241,6 +241,22 @@ describe("the reconciler", () => {
 		expect(changes[0]?.issue?.uid).toBe(NEW_UID);
 	});
 
+	it("never reports the service's own mount and unmount again (SHIP-13.2)", async () => {
+		const { api, content, reconciler, changes, external } = setup();
+		content.document(ROOT, "docs/a.md", "# A\n");
+		await reconciler.reconcile(ENTRY, "all");
+		const mounted = await api.mountDocs({ scope: { cwd: ROOT }, path: "docs" });
+		await reconciler.reconcile(ENTRY, "all");
+		const unmounted = await api.unmountDocs({ scope: { cwd: ROOT }, key: "docs" });
+		await reconciler.reconcile(ENTRY, "all");
+		expect(mounted.ok && unmounted.ok).toBe(true);
+		expect(external()).toStrictEqual([]);
+		expect(changes.map((c) => [c.kind, c.origin, c.fields])).toStrictEqual([
+			["project.edited", "shipfr", ["documentation"]],
+			["project.edited", "shipfr", ["documentation"]],
+		]);
+	});
+
 	it("never takes a claim change, which writes no file, for the file's revision", async () => {
 		const { api, reconciler, changes, external } = setup();
 		await reconciler.reconcile(ENTRY, "all");

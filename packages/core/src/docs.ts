@@ -1,0 +1,306 @@
+import {
+	type Diagnostic,
+	type DocList,
+	type DocMount,
+	type DocShow,
+	type DocumentDetail,
+	type DocumentRefusal,
+	type DocumentSummary,
+	MAX_DOCUMENT_BYTES,
+	type MountView,
+	type Outcome,
+	type ProjectDetail,
+	type SkippedFile,
+} from "@shipfr/contracts";
+import { parseDocument } from "@shipfr/markdown";
+import { checkPathForm, isMarkdownName, isWithin, joinPath, relativeTo } from "./doc-paths.ts";
+import { type Exclusions, exclusionsOf, isDefaultExcluded } from "./exclusions.ts";
+import { refOf } from "./issues.ts";
+import { failure, success } from "./outcome.ts";
+import type { ContentReader, DocumentFile, MountRead } from "./ports.ts";
+import { checkProjectReadable } from "./writable.ts";
+
+/** A mount with what its path holds on disk now. */
+interface ResolvedMount {
+	readonly mount: DocMount;
+	readonly held: MountRead["kind"];
+	readonly exclusions: Exclusions;
+	/** Why it lists nothing, when it doesn't. */
+	readonly warning: Diagnostic | null;
+}
+
+/**
+ * Lists the documents of a project's mounts (ADR 0010), reading every file only to title it; never writes
+ * (SHIP-45). A mount whose path is missing or leaves the project root lists nothing, with a warning; a document
+ * under two mounts is listed once, under the first. Markdown-named files that are not documents (too large, not
+ * UTF-8 text, a link leaving the mount) are listed as skipped, so a person sees why; excluded files are not.
+ */
+export async function listDocs(
+	content: ContentReader,
+	project: ProjectDetail,
+	only: string | undefined,
+): Promise<Outcome<DocList>> {
+	const readable = checkProjectReadable(project);
+	if (!readable.ok) return readable;
+	if (only !== undefined && !project.documentation.some((mount) => mount.key === only)) {
+		return noMount(project, only);
+	}
+	const resolved = await resolveMounts(content, project);
+	const shown = (key: string): boolean => only === undefined || key === only;
+	const warnings = resolved.flatMap(({ mount, warning }) =>
+		warning !== null && shown(mount.key) ? [warning] : [],
+	);
+
+	// Every walk first, so a file under two mounts goes to the first; then read only what is listed.
+	const owner = new Map<string, { mount: ResolvedMount; file: DocumentFile }>();
+	const skipped: SkippedFile[] = [];
+	for (const mount of resolved) {
+		if (mount.held !== "folder" && mount.held !== "file") continue;
+		const listing = await content.listMount(project.path, mount.mount.path, {
+			excluded: (path) => mount.exclusions.excludes(path),
+			wanted: isMarkdownName,
+		});
+		if (listing.kind !== "listed") continue;
+		for (const entry of listing.entries) {
+			const path = entry.kind === "file" ? entry.file.path : entry.path;
+			if (owner.has(path) || skipped.some((file) => file.path === path)) continue;
+			if (entry.kind === "outside_mount") {
+				skipped.push({ path, mount: mount.mount.key, reason: "outside_mount" });
+			} else {
+				owner.set(path, { mount, file: entry.file });
+			}
+		}
+	}
+
+	const documents: DocumentSummary[] = [];
+	const counts = new Map<string, number>();
+	for (const [path, { mount, file }] of owner) {
+		if (only !== undefined && mount.mount.key !== only) continue;
+		const read = await readOne(content, project, mount.mount, file);
+		if (read.kind === "skipped") {
+			if (read.reason !== "missing")
+				skipped.push({ path, mount: mount.mount.key, reason: read.reason });
+			continue;
+		}
+		const {
+			body: _body,
+			frontmatter: _frontmatter,
+			diagnostics: _diagnostics,
+			...summary
+		} = read.document;
+		documents.push(summary);
+		counts.set(mount.mount.key, (counts.get(mount.mount.key) ?? 0) + 1);
+	}
+	documents.sort((a, b) => compare(a.path, b.path));
+	const kept = skipped.filter((file) => shown(file.mount));
+	kept.sort((a, b) => compare(a.path, b.path));
+
+	for (const { mount, held } of resolved) {
+		if (mount.landing === null || !shown(mount.key) || held !== "folder") continue;
+		const landing = joinPath(mount.path, mount.landing);
+		if (!documents.some((document) => document.path === landing && document.mount === mount.key)) {
+			warnings.push({
+				code: "documentation.landing_unresolved",
+				severity: "warning",
+				message: `The landing page ${mount.landing} of mount \`${mount.key}\` is not one of its documents, so it is ignored.`,
+				key: "documentation",
+			});
+		}
+	}
+
+	const mounts: MountView[] = resolved
+		.filter(({ mount }) => shown(mount.key))
+		.map(({ mount, held }) => ({
+			...mount,
+			state: held === "folder" || held === "file" ? "ok" : held,
+			document_count: counts.get(mount.key) ?? 0,
+		}));
+	return success({ project: refOf(project), mounts, documents, skipped: kept }, warnings);
+}
+
+/**
+ * Shows one document by its path relative to the project root. The path's form is checked before anything is
+ * read; then the mount that holds it, its exclusions, and the file on disk. Any refusal is `not_found.document` with
+ * the reason, and the file's bytes are never read for one. A path the volume finds under another case or
+ * normalization is answered in its listed spelling.
+ */
+export async function showDoc(
+	content: ContentReader,
+	project: ProjectDetail,
+	asked: string,
+): Promise<Outcome<DocShow>> {
+	const readable = checkProjectReadable(project);
+	if (!readable.ok) return readable;
+	const form = checkPathForm(asked);
+	if (!form.ok) return notDocument(project, asked, "path_form", `its form is refused: ${form.why}`);
+	const path = form.path;
+	if (isDefaultExcluded(path)) {
+		return notDocument(
+			project,
+			asked,
+			"excluded",
+			"it is inside `.shipfr`, a hidden folder or `node_modules`",
+		);
+	}
+	if (!isMarkdownName(path))
+		return notDocument(project, asked, "not_markdown", "it is not a .md or .markdown file");
+	const holding = project.documentation.filter((mount) => isWithin(mount.path, path));
+	if (holding.length === 0)
+		return notDocument(project, asked, "outside_mount", "no mount holds it");
+	const mount = holding.find((m) => !exclusionsOf(m.exclude).excludes(relativeTo(m.path, path)));
+	if (mount === undefined)
+		return notDocument(project, asked, "excluded", "its mount's exclusions leave it out");
+
+	const held = await content.inspectMount(project.path, mount.path);
+	if (held.kind === "outside_root") {
+		return notDocument(
+			project,
+			asked,
+			"outside_root",
+			`its mount \`${mount.key}\` leaves the project root`,
+		);
+	}
+	if (held.kind === "missing" || (held.kind === "file" && path !== mount.path)) {
+		return notDocument(project, asked, "missing", "there is no such file");
+	}
+	const located = await content.locateDocument(project.path, mount.path, path);
+	if (located.kind === "refused") {
+		const why =
+			located.reason === "outside_mount"
+				? `it leads out of its mount \`${mount.key}\` through a symbolic link`
+				: located.reason === "outside_root"
+					? "it leaves the project root"
+					: "there is no such file";
+		return notDocument(project, asked, located.reason, why, located.near);
+	}
+	// The listed spelling can differ from the asked one in case or normalization: check it against the rules again.
+	const listed = located.file.path;
+	if (exclusionsOf(mount.exclude).excludes(relativeTo(mount.path, listed))) {
+		return notDocument(project, asked, "excluded", "its mount's exclusions leave it out");
+	}
+	if (!isMarkdownName(listed))
+		return notDocument(project, asked, "not_markdown", "it is not a .md or .markdown file");
+	const read = await readOne(content, project, mount, located.file);
+	if (read.kind === "skipped") {
+		const why =
+			read.reason === "too_large"
+				? `it is larger than ${MAX_DOCUMENT_BYTES} bytes`
+				: read.reason === "not_markdown"
+					? "it is not UTF-8 text"
+					: read.reason === "outside_mount"
+						? `it leads out of its mount \`${mount.key}\` through a symbolic link`
+						: "there is no such file";
+		return notDocument(project, asked, read.reason, why);
+	}
+	return success({ project: refOf(project), document: read.document });
+}
+
+type ReadOne =
+	| { readonly kind: "read"; readonly document: DocumentDetail }
+	| {
+			readonly kind: "skipped";
+			readonly reason: "too_large" | "not_markdown" | "outside_mount" | "missing";
+	  };
+
+async function readOne(
+	content: ContentReader,
+	project: ProjectDetail,
+	mount: DocMount,
+	file: DocumentFile,
+): Promise<ReadOne> {
+	if (file.size > MAX_DOCUMENT_BYTES) return { kind: "skipped", reason: "too_large" };
+	const read = await content.readDocument(project.path, mount.path, file, MAX_DOCUMENT_BYTES);
+	if (read.kind === "refused") return { kind: "skipped", reason: read.reason };
+	const name = file.path.slice(file.path.lastIndexOf("/") + 1);
+	const parsed = parseDocument(read.bytes, name);
+	if (!parsed.ok) return { kind: "skipped", reason: "not_markdown" };
+	return {
+		kind: "read",
+		document: {
+			path: file.path,
+			mount: mount.key,
+			title: parsed.title,
+			title_from: parsed.titleFrom,
+			revision: parsed.revision,
+			size: read.size,
+			modified_at: read.modifiedAt,
+			frontmatter: parsed.frontmatter,
+			body: parsed.body,
+			diagnostics: parsed.diagnostics,
+		},
+	};
+}
+
+/**
+ * The project's mounts with what each path holds on disk, and a warning for each that lists nothing: a path that is
+ * missing or a file that isn't Markdown (`documentation.missing`), or one that leaves the root.
+ */
+export async function resolveMounts(
+	content: ContentReader,
+	project: ProjectDetail,
+): Promise<ResolvedMount[]> {
+	const resolved: ResolvedMount[] = [];
+	for (const mount of project.documentation) {
+		const read = await content.inspectMount(project.path, mount.path);
+		let held = read.kind;
+		if (held === "file" && !isMarkdownName(mount.path)) held = "missing";
+		const warning: Diagnostic | null =
+			held === "missing"
+				? {
+						code: "documentation.missing",
+						severity: "warning",
+						message: `Mount \`${mount.key}\` (${mount.path}) is not a folder or a Markdown file in the project, so it lists nothing.`,
+						key: "documentation",
+					}
+				: held === "outside_root"
+					? {
+							code: "documentation.outside_root",
+							severity: "warning",
+							message: `Mount \`${mount.key}\` (${mount.path}) leads out of the project root through a symbolic link, so it lists nothing.`,
+							key: "documentation",
+						}
+					: null;
+		resolved.push({ mount, held, exclusions: exclusionsOf(mount.exclude), warning });
+	}
+	return resolved;
+}
+
+function notDocument<T>(
+	project: ProjectDetail,
+	path: string,
+	reason: DocumentRefusal,
+	why: string,
+	near?: string,
+): Outcome<T> {
+	const shown = project.key ?? project.path;
+	const hint =
+		near !== undefined
+			? `The file is listed as ${near}: a path must match its case exactly.`
+			: reason === "path_form"
+				? "Give the path relative to the project root, with `/` between folders, as `shipfr doc list` shows it."
+				: "Run `shipfr doc list` to see the project's documents.";
+	return failure(
+		"not_found.document",
+		`${JSON.stringify(path)} is not a document of ${shown}: ${why}.`,
+		{
+			hint,
+			details: near === undefined ? { path, reason } : { path, reason, listed_path: near },
+		},
+	);
+}
+
+function noMount<T>(project: ProjectDetail, key: string): Outcome<T> {
+	const keys = project.documentation.map((mount) => mount.key);
+	return failure("not_found.mount", `${project.key ?? project.path} has no mount \`${key}\`.`, {
+		hint:
+			keys.length === 0
+				? "Nothing is mounted; mount a folder with `shipfr doc mount <path>`."
+				: `Its mounts are ${keys.map((k) => `\`${k}\``).join(", ")}.`,
+		details: { key, mounts: keys },
+	});
+}
+
+/** Code-unit order: the same on every machine. */
+function compare(a: string, b: string): number {
+	return a < b ? -1 : a > b ? 1 : 0;
+}

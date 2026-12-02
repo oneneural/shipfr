@@ -9,8 +9,10 @@ import type {
 import { addProject } from "./add-project.ts";
 import { type ClaimOperation, type ClaimRequest, resetClaims, runClaim } from "./claims.ts";
 import { createIssue } from "./create-issue.ts";
+import { listDocs, resolveMounts, showDoc } from "./docs.ts";
 import { editIssue } from "./edit-issue.ts";
 import { listIssues, showIssue } from "./issues.ts";
+import { mountDocs, unmountDocs } from "./mount-docs.ts";
 import { caught, success } from "./outcome.ts";
 import type {
 	ClaimReader,
@@ -97,8 +99,18 @@ export function createShipfr(ports: Ports): ShipfrApi {
 				const projects = await loadProjects(reader);
 				return success({ projects: projects.map(summarize) });
 			}),
+		// With the warnings of mounts that list nothing, read from disk only here and in the doc reads (ADR 0010).
 		showProject: (scope) =>
-			guard(() => inProject(scope, "read", async (project) => success(project))),
+			guard(() =>
+				inProject(scope, "read", async (project) => {
+					if (project.state === "missing") return success(project);
+					const mounts = await resolveMounts(reader.content, project);
+					return success(
+						project,
+						mounts.flatMap(({ warning }) => (warning === null ? [] : [warning])),
+					);
+				}),
+			),
 		workspace: () =>
 			guard(async () => {
 				const { dataFolder, registryPath } = reader.registry.location;
@@ -136,6 +148,16 @@ export function createShipfr(ports: Ports): ShipfrApi {
 					ports.locks.withProjectLock(project.uid, () => resetClaims(ports, project, { actor })),
 				),
 			),
+		// Documents are read through the reader only: listing and showing never write (SHIP-45, ADR 0010).
+		listDocs: ({ scope, mount }) =>
+			guard(() => inProject(scope, "read", (project) => listDocs(reader.content, project, mount))),
+		showDoc: ({ scope, path }) =>
+			guard(() => inProject(scope, "read", (project) => showDoc(reader.content, project, path))),
+		// The two writes to the descriptor: the writer, the project lock, the branch gate and the journal.
+		mountDocs: ({ scope, ...input }) =>
+			guard(() => inProject(scope, "write", (project) => mountDocs(ports, project, input))),
+		unmountDocs: ({ scope, ...input }) =>
+			guard(() => inProject(scope, "write", (project) => unmountDocs(ports, project, input))),
 	};
 }
 

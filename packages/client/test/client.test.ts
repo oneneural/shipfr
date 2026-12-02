@@ -49,6 +49,10 @@ const inputs: { [K in keyof ShipfrApi]: Parameters<ShipfrApi[K]> } = {
 	releaseClaim: [{ scope: { cwd: "/a" }, ref: "ATL-1", holder: HOLDER }],
 	revokeClaim: [{ scope: { cwd: "/a" }, ref: "ATL-1", actor: "dana" }],
 	resetClaims: [{ scope: { cwd: "/a" }, actor: "dana" }],
+	listDocs: [{ scope: { cwd: "/a" }, mount: "docs" }],
+	showDoc: [{ scope: { cwd: "/a" }, path: "docs/a.md" }],
+	mountDocs: [{ scope: { cwd: "/a" }, path: "docs", exclude: ["drafts"] }],
+	unmountDocs: [{ scope: { cwd: "/a" }, key: "docs" }],
 };
 
 describe("the service client", () => {

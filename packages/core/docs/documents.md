@@ -1,0 +1,47 @@
+# Documents
+
+How core mounts a project's documentation where it is and reads it (SHIP-13.2, [ADR 0010](../../../docs/adr/0010-documents-are-mounted-in-place-and-linked-by-path.md)). Code: `src/doc-paths.ts` (path form), `src/exclusions.ts`, `src/mounts.ts` (the `documentation` value), `src/docs.ts` (`listDocs`, `showDoc`) and `src/mount-docs.ts` (`mountDocs`, `unmountDocs`).
+
+## Mounts
+
+A mount is one item of the descriptor's `documentation` list: `key`, `path`, and optionally `exclude` and `landing`. `readMounts` reads the list for every project read. Every problem is a warning, never an error, and `schema_version` stays 1:
+
+| Code | When |
+| --- | --- |
+| `documentation.invalid_mount` | The value is not a list, an item is not a mapping, or a mount has a bad or missing `key` or `path`, a path the form rules or default exclusions refuse, a bad `exclude` or `landing`, or the key or path of an earlier mount. The mount is skipped. Also for a mount inside or around an earlier one, which is kept: a document under both is listed once, under the first |
+| `documentation.missing` | The path is not a folder or a Markdown file in the project (doc list, doc show and project show only) |
+| `documentation.outside_root` | The path leads out of the project root through a symbolic link (the same three reads) |
+| `documentation.landing_unresolved` | The landing page is not one of the mount's documents (doc list) |
+| `document.malformed_frontmatter` | A document's frontmatter doesn't parse: the whole file is its body (doc show) |
+
+Unknown keys inside a mount are kept and noted (`metadata.unknown_key`). The checks on disk run only in those three reads, so listing projects never walks a mount.
+
+## Paths
+
+Every path is relative to the project root, `/`-separated and NFC, in input and output alike. The form is checked first, as text, before anything touches the disk (`checkPathForm`): empty, absolute, a drive letter, a backslash, `%`, a control character or line break, an empty segment, and `.` or `..` are refused. Only a mount path may be exactly `.` (the project root).
+
+Then, for `doc show`:
+
+1. **Default exclusions:** `.shipfr`, any segment starting with `.`, any `node_modules` segment.
+2. **Markdown name:** `.md` or `.markdown`, extension in any case.
+3. **A mount that holds it** and whose `exclude` patterns leave it in (the first such mount).
+4. **On disk:** the mount must be inside the root; the path is resolved segment by segment against each folder's listing, exactly in NFC, else as the file the volume itself opens for it (same device and inode), so a Mac finds `docs/Guide.md` as `docs/guide.md` and answers with the listed spelling. Where it isn't found but a name differs only in case, the refusal names the listed path (`details.listed_path`). Symbolic links are followed only while they stay inside their mount.
+5. **The listed spelling** is checked against the exclusions and the Markdown name again.
+6. **Size:** at most 1 MiB (`MAX_DOCUMENT_BYTES`), known from the file's size before it is read.
+7. **Content:** UTF-8 without NUL, else `not_markdown`.
+
+Any refusal is `not_found.document` with `details.path` and `details.reason`: `path_form`, `excluded`, `not_markdown`, `outside_mount`, `outside_root`, `missing` or `too_large`. A refused file's bytes are never read.
+
+## Listing
+
+`listDocs` walks every mount (the store follows a link to a folder once, so a cycle ends), gives each document to the first mount that lists it, and reads each document once to title it: the frontmatter `title` (a non-empty single line), else the first top-level `#` heading as plain text, else the file name without its extension (`title_from`). Documents are sorted by path in code-unit order. Files with a Markdown name that are not documents are in `skipped` with a reason (`too_large`, `not_markdown`, `outside_mount`), so a person sees why a file is missing; excluded files are not listed at all. `--mount <key>` keeps one mount's documents; an unknown key is `not_found.mount`. A mount that lists nothing has `state` `missing` or `outside_root` and a warning.
+
+## Mounting and unmounting
+
+`mountDocs` and `unmountDocs` are the only writes, and they write only the descriptor, one whole item of `documentation` each, through `editListItems` in the markdown package ([editing profile](../../markdown/docs/editing-profile.md#lists-of-mappings)). Nothing under a mount is ever written.
+
+- **Checked before the lock:** the path form (`.` allowed), the default exclusions, the key (2 to 32 lowercase letters, digits and hyphens, starting with a letter; when not given it is made from the path's last segment: `docs`, `readme` for `README.md`, `root` for `.`), each exclusion pattern, the landing page's form, the expected revision and the idempotency key. Each failure is `invalid_input` with `details.reason` (`path_form`, `excluded`, `key`, `exclude`, `landing`).
+- **Under the project lock**, as `editIssue` is: the branch gate (ADR 0008), the write journal with the operation `doc.mount` or `doc.unmount` and the file `project.md`, the idempotency key, a descriptor ShipFR must not write, and the expected revision of the descriptor (`conflict.stale_revision`). Then a key, path or overlap another mount has is `conflict.mount_exists`; a path that is missing, leaves the root or is a file that isn't Markdown is `invalid_input` (`missing`, `outside_root`, `not_markdown`); a landing page must be a document of the folder mount (`landing`).
+- **Unmount** finds the item by `key` in the list as written, so a mount ShipFR skipped as invalid can still be removed; an unknown key is `not_found.mount`. Removing the last item writes `documentation: null`.
+- A list written in a form ShipFR can't change item by item (a flow list, a comment inside it, anchors, tags) is `edit.refused` with the reason, and nothing is written.
+- A successful write publishes `project.edited` with `origin: "shipfr"` and `fields: ["documentation"]`. The reconciler records its revision, so the watcher never reports it again.

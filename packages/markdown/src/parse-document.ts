@@ -1,0 +1,107 @@
+import type { Diagnostic, TitleSource } from "@shipfr/contracts";
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { toString as plainText } from "mdast-util-to-string";
+import { decodeUtf8 } from "./decode.ts";
+import { readIssueSource } from "./issue-source.ts";
+import { bodyOf } from "./plan-body.ts";
+import { revisionOf } from "./revision.ts";
+
+/**
+ * A document read without changing it (ADR 0010): its revision, its frontmatter if it has a readable one, its body,
+ * and its title. A file that is not UTF-8 text (a NUL byte, invalid UTF-8) is not a document.
+ */
+export type ParsedDocument =
+	| {
+			readonly ok: true;
+			readonly revision: string;
+			/** Null when the file has no frontmatter, or one that can't be read. */
+			readonly frontmatter: Readonly<Record<string, unknown>> | null;
+			/** The text after the frontmatter, or the whole text (without a byte order mark) when there is none to use. */
+			readonly body: string;
+			readonly title: string;
+			readonly titleFrom: TitleSource;
+			/** `document.malformed_frontmatter` when the frontmatter can't be read. Warnings only. */
+			readonly diagnostics: readonly Diagnostic[];
+	  }
+	| { readonly ok: false; readonly revision: string; readonly reason: "not_markdown" };
+
+const MARKDOWN_EXTENSION = /\.(?:md|markdown)$/i;
+const LINE_BREAK = /[\r\n\u2028\u2029]/;
+
+/**
+ * Reads a Markdown document. Frontmatter is optional: a file without it is an ordinary document with no
+ * diagnostics, and one whose frontmatter can't be read keeps its whole text as the body with a warning. The title is
+ * the frontmatter `title` (a non-empty single line), else the first top-level H1 outside code as plain text, else
+ * `fileName` without its Markdown extension.
+ */
+export function parseDocument(bytes: Uint8Array, fileName: string): ParsedDocument {
+	const revision = revisionOf(bytes);
+	const decoded = decodeUtf8(bytes);
+	if (!decoded.ok) return { ok: false, revision, reason: "not_markdown" };
+	const whole = decoded.text.slice(decoded.bomLength);
+
+	let frontmatter: Readonly<Record<string, unknown>> | null = null;
+	let body = whole;
+	const diagnostics: Diagnostic[] = [];
+	const read = readIssueSource(bytes);
+	if (read.ok) {
+		frontmatter = read.source.data;
+		body = bodyOf(read.source);
+	} else {
+		const problem = read.diagnostics[0];
+		if (problem !== undefined && problem.code !== "refused.no_frontmatter") {
+			diagnostics.push({
+				code: "document.malformed_frontmatter",
+				severity: "warning",
+				message: `The frontmatter can't be read, so it is shown as text and not used: ${problem.message}`,
+				line: problem.line,
+			});
+		}
+	}
+
+	const fromFrontmatter = frontmatterTitle(frontmatter);
+	if (fromFrontmatter !== null) {
+		return {
+			ok: true,
+			revision,
+			frontmatter,
+			body,
+			title: fromFrontmatter,
+			titleFrom: "frontmatter",
+			diagnostics,
+		};
+	}
+	const heading = firstHeading(body);
+	if (heading !== null) {
+		return {
+			ok: true,
+			revision,
+			frontmatter,
+			body,
+			title: heading,
+			titleFrom: "heading",
+			diagnostics,
+		};
+	}
+	const title = fileName.replace(MARKDOWN_EXTENSION, "") || fileName;
+	return { ok: true, revision, frontmatter, body, title, titleFrom: "file_name", diagnostics };
+}
+
+function frontmatterTitle(data: Readonly<Record<string, unknown>> | null): string | null {
+	const value = data?.title;
+	if (typeof value !== "string" || LINE_BREAK.test(value)) return null;
+	const title = value.trim();
+	return title === "" ? null : title;
+}
+
+/** The text of the first level-one heading at the top level of the body (ATX or setext), or null. */
+function firstHeading(body: string): string | null {
+	// No `#` and no `=`: there can't be a level-one heading, so skip the parse.
+	if (!body.includes("#") && !body.includes("=")) return null;
+	for (const node of fromMarkdown(body).children) {
+		if (node.type !== "heading" || node.depth !== 1) continue;
+		const text = plainText(node).replace(/\s+/g, " ").trim();
+		if (text !== "") return text;
+	}
+	return null;
+}

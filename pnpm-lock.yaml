@@ -336,7 +336,6 @@ importers:
       '@shipfr/contracts':
         specifier: workspace:*
         version: link:../contracts
-    devDependencies:
       '@shipfr/markdown':
         specifier: workspace:*
         version: link:../markdown
@@ -346,6 +345,12 @@ importers:
       '@shipfr/contracts':
         specifier: workspace:*
         version: link:../contracts
+      mdast-util-from-markdown:
+        specifier: 2.1.0
+        version: 2.1.0
+      mdast-util-to-string:
+        specifier: 4.0.0
+        version: 4.0.0
       yaml:
         specifier: 2.9.1
         version: 2.9.1

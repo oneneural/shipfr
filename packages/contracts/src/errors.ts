@@ -6,6 +6,8 @@ export type ErrorCode =
 	| "invalid_input"
 	| "not_found.project"
 	| "not_found.issue"
+	| "not_found.document"
+	| "not_found.mount"
 	| "scope.no_project"
 	| "scope.ambiguous"
 	| "identity.ambiguous_id"
@@ -23,6 +25,7 @@ export type ErrorCode =
 	| "conflict.claim_held"
 	| "conflict.claim_lost"
 	| "conflict.branch_switched"
+	| "conflict.mount_exists"
 	| "validation.failed"
 	| "edit.refused"
 	| "schema.unsupported"
@@ -54,6 +57,8 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	invalid_input: "invalid_argument",
 	"not_found.project": "not_found",
 	"not_found.issue": "not_found",
+	"not_found.document": "not_found",
+	"not_found.mount": "not_found",
 	"scope.no_project": "not_found",
 	"scope.ambiguous": "ambiguous_project",
 	"identity.ambiguous_id": "ambiguous_issue",
@@ -71,6 +76,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"conflict.claim_held": "conflict",
 	"conflict.claim_lost": "conflict",
 	"conflict.branch_switched": "recovery_required",
+	"conflict.mount_exists": "conflict",
 	"validation.failed": "validation_failed",
 	"edit.refused": "validation_failed",
 	"schema.unsupported": "schema_unsupported",

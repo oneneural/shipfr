@@ -1,4 +1,10 @@
 export {
+	type EditListItemsInput,
+	editListItems,
+	type ItemData,
+	type ItemValue,
+} from "./edit-list-items.ts";
+export {
 	type EditedKey,
 	type EditSourceError,
 	type EditSourceInput,
@@ -9,5 +15,6 @@ export {
 	type StaleRevisionConflict,
 } from "./edit-source.ts";
 export { type FileEntry, type FileValue, formatNewFile } from "./format-new-file.ts";
+export { type ParsedDocument, parseDocument } from "./parse-document.ts";
 export { type ParseIssueResult, parseIssue, parseSource } from "./parse-issue.ts";
 export { revisionOf } from "./revision.ts";

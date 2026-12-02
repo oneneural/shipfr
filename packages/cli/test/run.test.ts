@@ -1,4 +1,5 @@
 import {
+	type DocList,
 	ERROR_CATEGORY,
 	type ErrorCode,
 	type IssueClaim,
@@ -36,6 +37,7 @@ const detail: ProjectDetail = {
 	overview: null,
 	descriptor: { file: ".shipfr/project.md", revision: null },
 	issue_count: 2,
+	documentation: [],
 };
 
 function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
@@ -55,6 +57,10 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 		releaseClaim: answer,
 		revokeClaim: answer,
 		resetClaims: answer,
+		listDocs: answer,
+		showDoc: answer,
+		mountDocs: answer,
+		unmountDocs: answer,
 	};
 }
 
@@ -1762,5 +1768,236 @@ describe("shipfr issue edit under a claim, and project reset-claims", () => {
 		]);
 		const none = await run(["project", "reset-claims"], api, { env: { SHIPFR_ACTOR: "" } });
 		expect(none.code).toBe(2);
+	});
+});
+
+// SHIP-13.2: the doc commands, over ShipfrApi.
+describe("shipfr doc", () => {
+	const ATLAS = {
+		uid: "019b3fa1-2ce8-7000-8000-000000000001",
+		key: "ATL",
+		name: "Atlas",
+		path: "/home/dana/dev/atlas",
+		state: "ok",
+	} as const;
+	const REV = `sha256:${"a".repeat(64)}`;
+	const LIST: DocList = {
+		project: ATLAS,
+		mounts: [
+			{
+				key: "docs",
+				path: "docs",
+				exclude: ["drafts"],
+				landing: null,
+				state: "ok",
+				document_count: 2,
+			},
+			{
+				key: "gone",
+				path: "gone",
+				exclude: [],
+				landing: null,
+				state: "missing",
+				document_count: 0,
+			},
+		],
+		documents: [
+			{
+				path: "docs/api/http.md",
+				mount: "docs",
+				title: "HTTP API",
+				title_from: "heading",
+				revision: REV,
+				size: 10,
+				modified_at: "2026-12-01T00:00:00.000Z",
+			},
+			{
+				path: "docs/guide.md",
+				mount: "docs",
+				title: "The guide",
+				title_from: "frontmatter",
+				revision: REV,
+				size: 20,
+				modified_at: "2026-12-01T00:00:00.000Z",
+			},
+		],
+		skipped: [{ path: "docs/big.md", mount: "docs", reason: "too_large" }],
+	};
+
+	function recordingDocs(outcome: Outcome<unknown>): {
+		api: ShipfrApi;
+		calls: [string, unknown][];
+	} {
+		const calls: [string, unknown][] = [];
+		const record =
+			(name: keyof ShipfrApi) =>
+			async (input: unknown): Promise<never> => {
+				calls.push([name, input]);
+				return outcome as never;
+			};
+		return {
+			calls,
+			api: {
+				...fakeApi(outcome),
+				listDocs: record("listDocs"),
+				showDoc: record("showDoc"),
+				mountDocs: record("mountDocs"),
+				unmountDocs: record("unmountDocs"),
+			},
+		};
+	}
+
+	it("sends each command's fields with the scope", async () => {
+		const { api, calls } = recordingDocs({ ok: false, error: { code: "internal", message: "x" } });
+		await run(["doc", "list", "--mount", "docs", "--project", "ATL"], api);
+		await run(["doc", "show", "docs/guide.md"], api);
+		await run(
+			[
+				"doc",
+				"mount",
+				"docs",
+				"--key",
+				"handbook",
+				"--exclude",
+				"drafts",
+				"--exclude",
+				"**/old",
+				"--landing",
+				"index.md",
+				"--expected-revision",
+				"sha256:abc",
+				"--idempotency-key",
+				"k-1",
+			],
+			api,
+		);
+		await run(["doc", "mount", "."], api);
+		await run(["doc", "unmount", "docs", "--idempotency-key", "k-2"], api);
+		const scope = { cwd: "/home/dana/dev/atlas" };
+		expect(calls).toStrictEqual([
+			["listDocs", { scope: { ...scope, project: "ATL" }, mount: "docs" }],
+			["showDoc", { scope, path: "docs/guide.md" }],
+			[
+				"mountDocs",
+				{
+					scope,
+					path: "docs",
+					key: "handbook",
+					exclude: ["drafts", "**/old"],
+					landing: "index.md",
+					expected_revision: "sha256:abc",
+					idempotency_key: "k-1",
+				},
+			],
+			["mountDocs", { scope, path: "." }],
+			["unmountDocs", { scope, key: "docs", idempotency_key: "k-2" }],
+		]);
+	});
+
+	it("lists mounts, documents by path and skipped files", async () => {
+		const listed = await run(["doc", "list"], fakeApi({ ok: true, value: LIST, warnings: [] }));
+		expect(listed.code).toBe(0);
+		expect(listed.stdout).toContain("docs  docs  2 documents");
+		expect(listed.stdout).toContain("gone  gone  missing");
+		expect(listed.stdout).toMatch(/docs\/api\/http\.md\s+HTTP API\n/);
+		expect(listed.stdout).toMatch(/docs\/guide\.md\s+The guide\n/);
+		expect(listed.stdout).toMatch(/docs\/big\.md\s+larger than 1 MiB/);
+		const empty = await run(
+			["doc", "list"],
+			fakeApi({
+				ok: true,
+				value: { ...LIST, mounts: [], documents: [], skipped: [] },
+				warnings: [],
+			}),
+		);
+		expect(empty.stdout).toContain("Nothing is mounted");
+	});
+
+	it("prints a doc list envelope with --json", async () => {
+		const listed = await run(
+			["doc", "list", "--json"],
+			fakeApi({ ok: true, value: LIST, warnings: [] }),
+		);
+		expect(JSON.parse(listed.stdout)).toStrictEqual({
+			schema_version: 1,
+			ok: true,
+			command: "doc.list",
+			data: LIST,
+			meta: { warnings: [] },
+		});
+	});
+
+	it("shows a document's title and body", async () => {
+		const shown = await run(
+			["doc", "show", "docs/guide.md"],
+			fakeApi({
+				ok: true,
+				value: {
+					project: ATLAS,
+					document: {
+						...LIST.documents[1],
+						frontmatter: { title: "The guide" },
+						body: "Read me.\n",
+						diagnostics: [],
+					},
+				},
+				warnings: [],
+			}),
+		);
+		expect(shown.code).toBe(0);
+		expect(shown.stdout).toMatch(/^The guide\n/);
+		expect(shown.stdout).toContain("docs/guide.md  sha256:aaaaaaaaaaaa\n");
+		expect(shown.stdout).toContain("  Read me.\n");
+	});
+
+	it("exits 3 for a refused document, with the reason in the envelope", async () => {
+		const refused = await run(
+			["doc", "show", "../secret.md", "--json"],
+			fakeApi({
+				ok: false,
+				error: {
+					code: "not_found.document",
+					message: "no",
+					hint: "h",
+					details: { path: "../secret.md", reason: "path_form" },
+				},
+			}),
+		);
+		expect(refused.code).toBe(3);
+		expect(JSON.parse(refused.stdout)).toMatchObject({
+			ok: false,
+			command: "doc.show",
+			error: {
+				code: "not_found.document",
+				category: "not_found",
+				details: { reason: "path_form" },
+			},
+		});
+	});
+
+	it("says what mount and unmount changed", async () => {
+		const result = {
+			project: ATLAS,
+			change: "mounted",
+			mount: { key: "docs", path: "docs", exclude: ["drafts"], landing: null },
+			previous_revision: REV,
+			revision: `sha256:${"b".repeat(64)}`,
+		} as const;
+		const mounted = await run(
+			["doc", "mount", "docs"],
+			fakeApi({ ok: true, value: result, warnings: [] }),
+		);
+		expect(mounted.stdout).toContain("Mounted docs as `docs` in .shipfr/project.md.");
+		expect(mounted.stdout).toContain("drafts");
+		const unmounted = await run(
+			["doc", "unmount", "docs"],
+			fakeApi({ ok: true, value: { ...result, change: "unmounted" }, warnings: [] }),
+		);
+		expect(unmounted.stdout).toContain("docs is untouched");
+		const conflict = await run(
+			["doc", "mount", "docs"],
+			fakeApi({ ok: false, error: { code: "conflict.mount_exists", message: "no" } }),
+		);
+		expect(conflict.code).toBe(4);
 	});
 });

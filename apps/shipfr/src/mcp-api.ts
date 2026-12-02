@@ -118,6 +118,10 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 			releaseClaim: through("releaseClaim"),
 			revokeClaim: through("revokeClaim"),
 			resetClaims: through("resetClaims"),
+			listDocs: through("listDocs"),
+			showDoc: through("showDoc"),
+			mountDocs: through("mountDocs"),
+			unmountDocs: through("unmountDocs"),
 		},
 		async ensure() {
 			const api = await client();
@@ -129,7 +133,10 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 /** A write that carries an idempotency key, so sending it twice applies it at most once. */
 function isKeyedWrite(method: keyof ShipfrApi, input: unknown): boolean {
 	return (
-		(method === "createIssue" || method === "editIssue") &&
+		(method === "createIssue" ||
+			method === "editIssue" ||
+			method === "mountDocs" ||
+			method === "unmountDocs") &&
 		typeof input === "object" &&
 		input !== null &&
 		"idempotency_key" in input &&

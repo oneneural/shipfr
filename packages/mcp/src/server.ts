@@ -30,6 +30,7 @@ const INSTRUCTIONS = `ShipFR keeps a developer's projects and issues as Markdown
 - Give issue_create and issue_edit a new idempotency_key (a UUID) per change. If a call's answer is lost (service.unavailable), send the same call with the same key: it is applied at most once.
 - Claim an issue with issue_claim before working on it. On conflict.claim_held someone else holds it until details.expires_at: pick other work. Renew with issue_renew before your lease ends, and issue_release when done.
 - Only the holder of a live claim changes a claimed issue's status. If issue_edit or issue_renew answers conflict.claim_lost, your claim ended and another agent may own the work: stop, show the issue, then claim it again or pick other work. details.submitted has the values you sent.
+- doc_list lists the project's documentation by path relative to the project root; pass a path from it to doc_show. A path outside the mounts is not_found.document: ShipFR never reads it.
 - Calls without project use the project the server's folder is in; name one by key, UID or path.`;
 
 /** ShipFR's MCP server with its tools, not yet connected. `session` holds the connection's claims. */

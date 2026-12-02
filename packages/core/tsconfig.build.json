@@ -6,5 +6,8 @@
 		"tsBuildInfoFile": "dist/.tsbuildinfo"
 	},
 	"include": ["src"],
-	"references": [{ "path": "../contracts/tsconfig.build.json" }]
+	"references": [
+		{ "path": "../contracts/tsconfig.build.json" },
+		{ "path": "../markdown/tsconfig.build.json" }
+	]
 }
