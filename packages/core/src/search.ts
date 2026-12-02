@@ -1,0 +1,223 @@
+import {
+	type Diagnostic,
+	ISSUE_STATUSES,
+	type IssueStatus,
+	type Outcome,
+	type ProjectDetail,
+	type ProjectRef,
+	SEARCH_LIMIT_DEFAULT,
+	SEARCH_LIMIT_MAX,
+	SEARCH_QUERY_MAX,
+	type SearchHit,
+	type SearchInput,
+	type SearchResult,
+} from "@shipfr/contracts";
+import { currentFiles, type IndexPorts, idKeyOf, updateOf } from "./index-files.ts";
+import { ISSUES_FOLDER } from "./issue-view.ts";
+import { refOf } from "./issues.ts";
+import { failure, success } from "./outcome.ts";
+import type {
+	Clock,
+	IndexAnswer,
+	IndexNote,
+	IndexRow,
+	IndexSession,
+	IndexUpdate,
+	MarkedText,
+} from "./ports.ts";
+import { PortFailure } from "./ports.ts";
+import { exactOf, parseTerms } from "./search-query.ts";
+
+/** What a search runs over: the projects in scope, and whether that is the whole workspace. */
+export interface SearchScope {
+	readonly kind: "project" | "workspace";
+	readonly projects: readonly ProjectDetail[];
+	/** For a workspace search: every registered project's UID, so the index can forget the others. */
+	readonly registered?: readonly string[];
+}
+
+/** Checks a search's input before anything is read. */
+export function checkSearchInput(input: SearchInput): Outcome<null> {
+	const bad = (field: string, message: string, hint: string): Outcome<null> =>
+		failure("invalid_input", message, { hint, details: { field } });
+	if (typeof input.query !== "string" || input.query.trim() === "") {
+		return bad(
+			"query",
+			"The search query is empty.",
+			"Give a word to search for, an ID or a path.",
+		);
+	}
+	if (input.query.length > SEARCH_QUERY_MAX) {
+		return bad(
+			"query",
+			`The search query has ${input.query.length} characters; the most is ${SEARCH_QUERY_MAX}.`,
+			"Search for fewer words.",
+		);
+	}
+	if (input.query.includes("\0")) {
+		return bad("query", "The search query holds a NUL character.", "Remove it.");
+	}
+	if (
+		input.limit !== undefined &&
+		(!Number.isInteger(input.limit) || input.limit < 1 || input.limit > SEARCH_LIMIT_MAX)
+	) {
+		return bad(
+			"limit",
+			`The limit must be a whole number from 1 to ${SEARCH_LIMIT_MAX}.`,
+			`Leave it out for ${SEARCH_LIMIT_DEFAULT}.`,
+		);
+	}
+	if (input.offset !== undefined && (!Number.isInteger(input.offset) || input.offset < 0)) {
+		return bad(
+			"offset",
+			"The offset must be a whole number, 0 or more.",
+			"Leave it out to start at the top.",
+		);
+	}
+	if (input.all === true && input.scope.project !== undefined) {
+		return bad(
+			"all",
+			"Search either every project (--all) or one (--project), not both.",
+			"Leave out one of them.",
+		);
+	}
+	return success(null);
+}
+
+/**
+ * Finds issues and documents (SHIP-31, SHIP-32, ADR 0011). First it brings the index up to date with the files of
+ * every project in scope, reading only the files whose stamps differ, then it answers in the same transaction: the
+ * exact ID, UID or path first, then text matches, best first. It writes only the index, never a project file or the
+ * runtime store (SHIP-45). When the index file is busy, the search runs again on an index in memory.
+ */
+export async function search(
+	ports: IndexPorts & { readonly clock: Clock },
+	scope: SearchScope,
+	input: SearchInput,
+): Promise<Outcome<SearchResult>> {
+	const limit = input.limit ?? SEARCH_LIMIT_DEFAULT;
+	const offset = input.offset ?? 0;
+	const searched = scope.projects.filter((project) => project.state !== "missing");
+	const empty: SearchResult = {
+		query: input.query,
+		scope: scope.kind,
+		projects: searched.map(refOf),
+		hits: [],
+		total: 0,
+		offset,
+		index: "file",
+	};
+	if (searched.length === 0) return success(empty);
+
+	const query = {
+		projectUids: searched.map((project) => project.uid),
+		terms: parseTerms(input.query),
+		exact: exactOf(input.query, idKeyOf),
+		limit: offset + limit,
+		offset: 0,
+	};
+	const run = async (session: IndexSession): Promise<IndexAnswer> => {
+		const updates: IndexUpdate[] = [];
+		const indexedAt = ports.clock.now().toISOString();
+		for (const project of searched) {
+			const files = await currentFiles(ports.content, project);
+			if (files.kind !== "listed") continue;
+			updates.push(
+				await updateOf(project.uid, files.files, await session.stamps(project.uid), indexedAt),
+			);
+		}
+		const answer = await session.commit({
+			updates,
+			query,
+			...(scope.registered === undefined ? {} : { keepOnly: scope.registered }),
+		});
+		return answer ?? { exact: [], rows: [], total: 0 };
+	};
+
+	let session = await ports.index.open();
+	const notes: IndexNote[] = [...session.notes];
+	let answer: IndexAnswer;
+	try {
+		answer = await run(session);
+	} catch (error) {
+		if (
+			!(error instanceof PortFailure && error.error.code === "store.locked") ||
+			session.mode !== "file"
+		) {
+			throw error;
+		}
+		session = await ports.index.open({ memory: true });
+		notes.push({
+			kind: "bypassed",
+			reason: "busy",
+			message: `${error.error.message} This search used an index built in memory.`,
+		});
+		answer = await run(session);
+	}
+
+	const byUid = new Map(searched.map((project) => [project.uid, refOf(project)]));
+	const hits = [...answer.exact, ...answer.rows].flatMap((row, i) => {
+		const project = byUid.get(row.projectUid);
+		return project === undefined ? [] : [hitOf(row, project, i < answer.exact.length)];
+	});
+	return success(
+		{
+			...empty,
+			hits: hits.slice(offset, offset + limit),
+			total: answer.exact.length + answer.total,
+			index: session.mode,
+		},
+		notes.map(noteWarning),
+	);
+}
+
+/** An index note as the warning a client shows. */
+export function noteWarning(note: IndexNote): Diagnostic {
+	return {
+		code: note.kind === "rebuilt" ? "index.rebuilt" : "index.bypassed",
+		severity: "warning",
+		message: note.message,
+	};
+}
+
+function hitOf(row: IndexRow, project: ProjectRef, exact: boolean): SearchHit {
+	const marked = exact ? null : pick(row.snippets);
+	const { text, highlights } = marked ?? { text: headOf(row.head), highlights: [] };
+	const common = { project, title: row.title, snippet: text, highlights };
+	if (row.kind === "issue") {
+		return {
+			kind: "issue",
+			...common,
+			match: exact ? "id" : "text",
+			id: row.id,
+			uid: row.uid,
+			status: ISSUE_STATUSES.includes(row.status as IssueStatus)
+				? (row.status as IssueStatus)
+				: null,
+			file: `${ISSUES_FOLDER}/${row.path}`,
+		};
+	}
+	return {
+		kind: "document",
+		...common,
+		match: exact ? "path" : "text",
+		path: row.path,
+		mount: row.mount ?? "",
+	};
+}
+
+/** The body's snippet when a match is in it, else the title's when one is there; null for neither. */
+function pick(snippets: IndexRow["snippets"]): MarkedText | null {
+	if (snippets === null) return null;
+	if (snippets.body.highlights.length > 0) return snippets.body;
+	if (snippets.title.highlights.length > 0) return snippets.title;
+	return null;
+}
+
+/** The start of a body on one line, cut at a word near 160 characters. */
+function headOf(head: string): string {
+	const line = head.replace(/\s+/gu, " ").trim();
+	if (line.length <= 160) return line;
+	const cut = line.lastIndexOf(" ", 160);
+	return `${line.slice(0, cut > 80 ? cut : 160)}…`;
+}

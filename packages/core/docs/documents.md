@@ -25,7 +25,7 @@ Then, for `doc show`:
 1. **Default exclusions:** `.shipfr`, any segment starting with `.`, any `node_modules` segment.
 2. **Markdown name:** `.md` or `.markdown`, extension in any case.
 3. **A mount that holds it** and whose `exclude` patterns leave it in (the first such mount).
-4. **On disk:** the mount must be inside the root; the path is resolved segment by segment against each folder's listing, exactly in NFC, else as the file the volume itself opens for it (same device and inode), so a Mac finds `docs/Guide.md` as `docs/guide.md` and answers with the listed spelling. Where it isn't found but a name differs only in case, the refusal names the listed path (`details.listed_path`). Symbolic links are followed only while they stay inside their mount.
+4. **On disk:** the mount must be inside the root; the path is resolved segment by segment against each folder's listing, exactly in NFC, else as the file the volume itself opens for it (same device and inode), so a Mac finds `docs/Guide.md` as `docs/guide.md` and answers with the listed spelling. Where it isn't found but a name differs only in case, the refusal names the listed path (`details.listed_path`). Symbolic links are followed only while they stay inside their mount, and never to a file or folder the mount's exclusions leave out (`excluded`, SHIP-13.3): a link is no way around an exclusion, in `doc show`, `doc list` or search.
 5. **The listed spelling** is checked against the exclusions and the Markdown name again.
 6. **Size:** at most 1 MiB (`MAX_DOCUMENT_BYTES`), known from the file's size before it is read.
 7. **Content:** UTF-8 without NUL, else `not_markdown`.

@@ -21,7 +21,7 @@ import type { ContentReader, DocumentFile, MountRead } from "./ports.ts";
 import { checkProjectReadable } from "./writable.ts";
 
 /** A mount with what its path holds on disk now. */
-interface ResolvedMount {
+export interface ResolvedMount {
 	readonly mount: DocMount;
 	readonly held: MountRead["kind"];
 	readonly exclusions: Exclusions;
@@ -51,32 +51,15 @@ export async function listDocs(
 		warning !== null && shown(mount.key) ? [warning] : [],
 	);
 
-	// Every walk first, so a file under two mounts goes to the first; then read only what is listed.
-	const owner = new Map<string, { mount: ResolvedMount; file: DocumentFile }>();
-	const skipped: SkippedFile[] = [];
-	for (const mount of resolved) {
-		if (mount.held !== "folder" && mount.held !== "file") continue;
-		const listing = await content.listMount(project.path, mount.mount.path, {
-			excluded: (path) => mount.exclusions.excludes(path),
-			wanted: isMarkdownName,
-		});
-		if (listing.kind !== "listed") continue;
-		for (const entry of listing.entries) {
-			const path = entry.kind === "file" ? entry.file.path : entry.path;
-			if (owner.has(path) || skipped.some((file) => file.path === path)) continue;
-			if (entry.kind === "outside_mount") {
-				skipped.push({ path, mount: mount.mount.key, reason: "outside_mount" });
-			} else {
-				owner.set(path, { mount, file: entry.file });
-			}
-		}
-	}
+	const collected = await collectDocuments(content, project, resolved);
+	const { owner } = collected;
+	const skipped: SkippedFile[] = [...collected.skipped];
 
 	const documents: DocumentSummary[] = [];
 	const counts = new Map<string, number>();
 	for (const [path, { mount, file }] of owner) {
 		if (only !== undefined && mount.mount.key !== only) continue;
-		const read = await readOne(content, project, mount.mount, file);
+		const read = await readDocumentFile(content, project, mount.mount, file);
 		if (read.kind === "skipped") {
 			if (read.reason !== "missing")
 				skipped.push({ path, mount: mount.mount.key, reason: read.reason });
@@ -163,24 +146,29 @@ export async function showDoc(
 	if (held.kind === "missing" || (held.kind === "file" && path !== mount.path)) {
 		return notDocument(project, asked, "missing", "there is no such file");
 	}
-	const located = await content.locateDocument(project.path, mount.path, path);
+	const exclusions = exclusionsOf(mount.exclude);
+	const located = await content.locateDocument(project.path, mount.path, path, (rel) =>
+		exclusions.excludes(rel),
+	);
 	if (located.kind === "refused") {
 		const why =
 			located.reason === "outside_mount"
 				? `it leads out of its mount \`${mount.key}\` through a symbolic link`
 				: located.reason === "outside_root"
 					? "it leaves the project root"
-					: "there is no such file";
+					: located.reason === "excluded"
+						? "it is a symbolic link to a file its mount's exclusions leave out"
+						: "there is no such file";
 		return notDocument(project, asked, located.reason, why, located.near);
 	}
 	// The listed spelling can differ from the asked one in case or normalization: check it against the rules again.
 	const listed = located.file.path;
-	if (exclusionsOf(mount.exclude).excludes(relativeTo(mount.path, listed))) {
+	if (exclusions.excludes(relativeTo(mount.path, listed))) {
 		return notDocument(project, asked, "excluded", "its mount's exclusions leave it out");
 	}
 	if (!isMarkdownName(listed))
 		return notDocument(project, asked, "not_markdown", "it is not a .md or .markdown file");
-	const read = await readOne(content, project, mount, located.file);
+	const read = await readDocumentFile(content, project, mount, located.file);
 	if (read.kind === "skipped") {
 		const why =
 			read.reason === "too_large"
@@ -195,6 +183,47 @@ export async function showDoc(
 	return success({ project: refOf(project), document: read.document });
 }
 
+/** Every document the project's mounts list now, by path, with its mount; and the files that are not documents. */
+export interface CollectedDocuments {
+	readonly owner: ReadonlyMap<
+		string,
+		{ readonly mount: ResolvedMount; readonly file: DocumentFile }
+	>;
+	readonly skipped: readonly SkippedFile[];
+}
+
+/**
+ * Walks every mount that holds something, without opening a file: a file under two mounts goes to the first, a link
+ * out of its mount is skipped, and the exclusions are core's (ADR 0010). `doc list` and the search index list the
+ * same documents this way.
+ */
+export async function collectDocuments(
+	content: ContentReader,
+	project: ProjectDetail,
+	resolved: readonly ResolvedMount[],
+): Promise<CollectedDocuments> {
+	const owner = new Map<string, { mount: ResolvedMount; file: DocumentFile }>();
+	const skipped: SkippedFile[] = [];
+	for (const mount of resolved) {
+		if (mount.held !== "folder" && mount.held !== "file") continue;
+		const listing = await content.listMount(project.path, mount.mount.path, {
+			excluded: (path) => mount.exclusions.excludes(path),
+			wanted: isMarkdownName,
+		});
+		if (listing.kind !== "listed") continue;
+		for (const entry of listing.entries) {
+			const path = entry.kind === "file" ? entry.file.path : entry.path;
+			if (owner.has(path) || skipped.some((file) => file.path === path)) continue;
+			if (entry.kind === "outside_mount") {
+				skipped.push({ path, mount: mount.mount.key, reason: "outside_mount" });
+			} else {
+				owner.set(path, { mount, file: entry.file });
+			}
+		}
+	}
+	return { owner, skipped };
+}
+
 type ReadOne =
 	| { readonly kind: "read"; readonly document: DocumentDetail }
 	| {
@@ -202,7 +231,8 @@ type ReadOne =
 			readonly reason: "too_large" | "not_markdown" | "outside_mount" | "missing";
 	  };
 
-async function readOne(
+/** Reads and parses one listed document: never a file over the size limit or one that left its mount meanwhile. */
+export async function readDocumentFile(
 	content: ContentReader,
 	project: ProjectDetail,
 	mount: DocMount,
