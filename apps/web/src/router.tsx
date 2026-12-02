@@ -7,6 +7,7 @@ import {
 	Navigate,
 	Outlet,
 	useParams,
+	useRouterState,
 	useSearch,
 } from "@tanstack/react-router";
 import type { ReactElement } from "react";
@@ -17,6 +18,7 @@ import { ViewHeader } from "./components/view-header.tsx";
 import { type FromList, issueViewFromCookie } from "./issue-view.ts";
 import { useLive } from "./live.ts";
 import { FirstRun } from "./screens/first-run.tsx";
+import { ProjectDocs } from "./screens/project-docs.tsx";
 import { ProjectIssues } from "./screens/project-issues.tsx";
 import { SearchView } from "./screens/search.tsx";
 import { SignedOut } from "./screens/signed-out.tsx";
@@ -62,10 +64,19 @@ function Home(): ReactElement | null {
 	return <Navigate to="/projects/$ref" params={{ ref: projectRef(first) }} replace />;
 }
 
-/** `/projects/$ref` and `/projects/$ref/issues/$issue`: the project's issues, with the named one open. */
+/**
+ * `/projects/$ref` and `/projects/$ref/issues/$issue`: the project's issues, with the named one open.
+ * `/projects/$ref/docs` and `/projects/$ref/docs/<stored path>`: its docs, with the named document open (SHIP-13.5).
+ */
 function Project(): ReactElement | null {
 	const { ref } = projectRoute.useParams();
-	const { issue } = useParams({ strict: false });
+	const { issue, _splat } = useParams({ strict: false });
+	const inDocs = useRouterState({
+		select: (state) =>
+			state.matches.some(
+				(match) => match.routeId === docsRoute.id || match.routeId === docRoute.id,
+			),
+	});
 	const { data } = useQuery(projectsQuery);
 	if (data === undefined) return null;
 	const project = findProject(data.projects, ref);
@@ -80,6 +91,15 @@ function Project(): ReactElement | null {
 					</Link>
 				</div>
 			</>
+		);
+	}
+	if (inDocs) {
+		return (
+			<ProjectDocs
+				key={project.uid}
+				project={project}
+				path={_splat === undefined || _splat === "" ? null : _splat}
+			/>
 		);
 	}
 	return (
@@ -139,12 +159,25 @@ const issueRoute = createRoute({
 	component: () => null,
 });
 
+const docsRoute = createRoute({
+	getParentRoute: () => projectRoute,
+	path: "docs",
+	component: () => null,
+});
+
+// The stored path, `/`-separated, each segment URL-encoded (the URL contract shared with search, SHIP-13.6).
+const docRoute = createRoute({
+	getParentRoute: () => projectRoute,
+	path: "docs/$",
+	component: () => null,
+});
+
 export function createAppRouter(queryClient: QueryClient) {
 	return createRouter({
 		routeTree: rootRoute.addChildren([
 			homeRoute,
 			searchRoute,
-			projectRoute.addChildren([projectIndexRoute, issueRoute]),
+			projectRoute.addChildren([projectIndexRoute, issueRoute, docsRoute, docRoute]),
 		]),
 		context: { queryClient },
 		defaultPreload: "intent",

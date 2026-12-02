@@ -3,10 +3,12 @@ import {
 	type ClaimView,
 	type IssueDetail as Detail,
 	type IssueSummary,
+	type LinkedDocument,
 	STATUS_LABEL,
 } from "@shipfr/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import { AlertTriangle, FileText } from "lucide-react";
 import type { ReactElement, ReactNode } from "react";
 import { issueQuery } from "../api.ts";
 import { Markdown } from "../components/markdown.tsx";
@@ -15,6 +17,7 @@ import { Problems } from "../components/problems.tsx";
 import { StatusIcon } from "../components/status-icon.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Kbd } from "../components/ui/kbd.tsx";
+import { REFUSAL_TEXT } from "../docs.ts";
 import { fileName, fullTime, isFileRef } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { useNow } from "../lib/hooks.ts";
@@ -27,6 +30,8 @@ export type Shown =
 			readonly issue: Detail;
 			readonly blockers: readonly Blocker[];
 			readonly claim: ClaimView | null;
+			/** The issue's links to documents, each with whether it resolves (SHIP-13.4). */
+			readonly documents: readonly LinkedDocument[];
 	  }
 	| { readonly kind: "summary"; readonly issue: IssueSummary };
 
@@ -68,6 +73,7 @@ export function useShownIssue(
 					issue: query.data.issue,
 					blockers: query.data.blockers,
 					claim: query.data.claim,
+					documents: query.data.documents,
 				}
 			: row === undefined
 				? null
@@ -202,7 +208,7 @@ export function IssueBody({ shown, final }: { shown: Shown; final: boolean }): R
 }
 
 /**
- * The properties rail of wireframes 01 and 03, minus what has no feature yet (claims, milestone, docs, branch). Each
+ * The properties rail of wireframes 01 and 03, minus what has no feature yet (milestone, branch). Each
  * view lays it out (`className`): a column beside the body, or a compact grid above it.
  */
 export function Properties({
@@ -295,6 +301,19 @@ export function Properties({
 					</ul>
 				</Property>
 			) : null}
+			{shown.kind === "full" ? (
+				<Property label="Linked docs">
+					{shown.documents.length === 0 ? (
+						<span className="text-muted-foreground">None</span>
+					) : (
+						<ul className="flex flex-col gap-1">
+							{shown.documents.map((document) => (
+								<LinkedDocRow key={document.path} document={document} project={project} />
+							))}
+						</ul>
+					)}
+				</Property>
+			) : null}
 			{full?.created_at ? (
 				<Property label="Created">
 					<time dateTime={full.created_at}>{fullTime(full.created_at)}</time>
@@ -318,6 +337,55 @@ export function Properties({
 				</span>
 			</Property>
 		</dl>
+	);
+}
+
+/** A linked document: its title opening its page, or, when it doesn't resolve, its path and why, muted. */
+function LinkedDocRow({
+	document,
+	project,
+}: {
+	document: LinkedDocument;
+	project: string;
+}): ReactElement {
+	if (!document.resolved) {
+		const why = document.reason === null ? "not a document" : REFUSAL_TEXT[document.reason];
+		return (
+			<li
+				data-linked-doc={document.path}
+				className="flex min-w-0 items-start gap-1.5 text-muted-foreground"
+				title={`${document.path}: ${why}`}
+			>
+				<AlertTriangle
+					className="mt-0.5 size-3.5 shrink-0 text-status-progress"
+					strokeWidth={1.5}
+					role="img"
+					aria-label="Unresolved"
+				/>
+				<span className="min-w-0">
+					<span className="break-all font-mono text-[12px]">{document.path}</span>
+					<span className="block text-xs">{why}</span>
+				</span>
+			</li>
+		);
+	}
+	return (
+		<li className="min-w-0">
+			<Link
+				to="/projects/$ref/docs/$"
+				params={{ ref: project, _splat: document.path }}
+				data-linked-doc={document.path}
+				title={document.path}
+				className="flex min-w-0 items-start gap-1.5 underline-offset-4 hover:underline"
+			>
+				<FileText
+					className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
+					strokeWidth={1.5}
+					aria-hidden="true"
+				/>
+				<span className="min-w-0 break-words">{document.title ?? document.path}</span>
+			</Link>
+		</li>
 	);
 }
 

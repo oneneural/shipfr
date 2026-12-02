@@ -1,0 +1,650 @@
+import type {
+	DocList,
+	DocShow,
+	DocumentRefusal,
+	LinkedIssue,
+	MountView,
+	ProjectSummary,
+} from "@shipfr/contracts";
+import { useQuery } from "@tanstack/react-query";
+import { Link, Navigate, useNavigate } from "@tanstack/react-router";
+import { ChevronRight, FileText, Folder, FolderOpen } from "lucide-react";
+import {
+	type ReactElement,
+	type KeyboardEvent as ReactKeyboardEvent,
+	type ReactNode,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
+import { docQuery, docsQuery } from "../api.ts";
+import { CopyCommand } from "../components/copy-command.tsx";
+import { type DocLinks, Markdown } from "../components/markdown.tsx";
+import { Problems } from "../components/problems.tsx";
+import { StatusIcon } from "../components/status-icon.tsx";
+import { ViewHeader } from "../components/view-header.tsx";
+import {
+	type DocNode,
+	docHref,
+	docTree,
+	firstDocument,
+	foldersOf,
+	frontmatterEntries,
+	isMissingDocument,
+	REFUSAL_TEXT,
+	resolveDocLink,
+} from "../docs.ts";
+import { fullTime } from "../issues.ts";
+import { cn } from "../lib/cn.ts";
+import { useDelayed, useWidth } from "../lib/hooks.ts";
+import { ApiError, projectName, projectRef } from "../state.ts";
+
+/** The page's title in the browser while a document is open, and once it closes. */
+const APP_TITLE = "ShipFR";
+/** Below this main-view width, the document's rail sits above its text instead of beside it. */
+const RAIL_BESIDE = 960;
+
+/**
+ * Wireframe 04, read-only: a project's docs. The mounted-files tree on the left; the document the URL names (`path`)
+ * beside it with its stored path, the rendered text, and a rail of the issues that link to it and its frontmatter.
+ * With no document named, the first mount's landing page (or README) opens; with nothing mounted, how to mount.
+ * Everything follows the project live: any change in it reads the tree and the open document again.
+ */
+export function ProjectDocs({
+	project,
+	path,
+}: {
+	project: ProjectSummary;
+	/** The stored path the URL names; null on `/projects/$ref/docs`. */
+	path: string | null;
+}): ReactElement {
+	const ref = projectRef(project);
+	const name = projectName(project);
+	const list = useQuery(docsQuery(project.uid));
+	const slow = useDelayed(list.isPending, 150);
+
+	if (path === null && list.data !== undefined) {
+		const first = firstDocument(list.data);
+		if (first !== null) {
+			return <Navigate to="/projects/$ref/docs/$" params={{ ref, _splat: first }} replace />;
+		}
+	}
+
+	const noMounts = list.data !== undefined && list.data.mounts.length === 0;
+	const open =
+		path === null ? undefined : list.data?.documents.find((document) => document.path === path);
+	return (
+		<div className="flex min-h-0 flex-1 flex-col">
+			<ViewHeader
+				trail={open === undefined ? [name, "Docs"] : [name, "Docs", open.title]}
+				title="Docs"
+			/>
+			{list.isError ? (
+				<div role="alert" className="px-6 py-6">
+					<p className="font-medium">ShipFR couldn't list the docs of {name}.</p>
+					<p className="text-muted-foreground">{list.error.message}</p>
+				</div>
+			) : noMounts ? (
+				<NothingMounted name={name} />
+			) : (
+				<div className="flex min-h-0 flex-1">
+					<aside
+						aria-label="Mounted files"
+						className="flex w-56 shrink-0 flex-col overflow-y-auto border-r px-2 py-4 max-lg:w-48"
+					>
+						<h2 className="px-2 pb-2 font-medium text-muted-foreground text-xs">Mounted files</h2>
+						{list.data === undefined ? (
+							slow ? (
+								<TreeSkeleton />
+							) : null
+						) : (
+							<>
+								<DocTree projectRef={ref} list={list.data} open={path} />
+								<MountProblems list={list.data} />
+							</>
+						)}
+					</aside>
+					<div className="flex min-h-0 min-w-0 flex-1 flex-col">
+						{path === null ? (
+							list.data === undefined ? null : (
+								<p className="px-8 py-6 text-muted-foreground">
+									{list.data.documents.length === 0
+										? "The mounted folders hold no Markdown documents yet."
+										: "Pick a document from the tree."}
+								</p>
+							)
+						) : (
+							<DocumentView
+								key={path}
+								project={project}
+								path={path}
+								listed={list.data?.documents}
+							/>
+						)}
+					</div>
+				</div>
+			)}
+		</div>
+	);
+}
+
+function NothingMounted({ name }: { name: string }): ReactElement {
+	return (
+		<div className="flex max-w-xl flex-col gap-3 px-6 py-6">
+			<p>
+				No docs are mounted in {name}. Mount a folder to read its Markdown here; nothing is copied
+				or changed.
+			</p>
+			<CopyCommand command="shipfr doc mount docs" />
+		</div>
+	);
+}
+
+function TreeSkeleton(): ReactElement {
+	return (
+		<div className="flex flex-col gap-2 px-2" aria-hidden="true">
+			<span className="h-3 w-24 rounded-sm bg-muted" />
+			<span className="ml-4 h-3 w-28 rounded-sm bg-muted" />
+			<span className="ml-4 h-3 w-20 rounded-sm bg-muted" />
+		</div>
+	);
+}
+
+/** What a mount that lists nothing, and a file that isn't a document, mean, in a line each. */
+const MOUNT_STATE_TEXT: Readonly<Record<Exclude<MountView["state"], "ok">, string>> = {
+	missing: "not found",
+	outside_root: "outside the project",
+};
+
+function MountProblems({ list }: { list: DocList }): ReactElement | null {
+	const mounts = list.mounts.filter((mount) => mount.state !== "ok");
+	if (mounts.length === 0 && list.skipped.length === 0) return null;
+	return (
+		<ul className="mt-4 flex flex-col gap-1 border-t px-2 pt-3 text-muted-foreground text-xs">
+			{mounts.map((mount) => (
+				<li key={mount.key} data-mount-problem={mount.key}>
+					<span className="font-mono">{mount.path}</span>:{" "}
+					{MOUNT_STATE_TEXT[mount.state as Exclude<MountView["state"], "ok">]}
+				</li>
+			))}
+			{list.skipped.map((file) => (
+				<li key={file.path} data-skipped={file.path} title={file.path}>
+					<span className="font-mono">{file.path.slice(file.path.lastIndexOf("/") + 1)}</span>{" "}
+					skipped: {REFUSAL_TEXT[file.reason]}
+				</li>
+			))}
+		</ul>
+	);
+}
+
+/**
+ * The mounted files as a tree: folders open and close, documents are links. ↑ ↓ move between rows, ← closes a folder
+ * (or goes to the one holding the row), → opens one, Home and End go to the ends; Enter and Space work as on any link
+ * or button. The open document is marked, and the folders holding it are open.
+ */
+function DocTree({
+	projectRef: ref,
+	list,
+	open,
+}: {
+	projectRef: string;
+	list: DocList;
+	open: string | null;
+}): ReactElement {
+	const tree = useMemo(() => docTree(list.documents), [list.documents]);
+	const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
+	// Opening a document opens the folders that hold it.
+	useEffect(() => {
+		if (open === null) return;
+		const holding = foldersOf(open);
+		setClosed((was) =>
+			holding.some((folder) => was.has(folder))
+				? new Set([...was].filter((folder) => !holding.includes(folder)))
+				: was,
+		);
+	}, [open]);
+	const toggle = (folder: string, to?: boolean): void =>
+		setClosed((was) => {
+			const isOpen = !was.has(folder);
+			const next = to ?? !isOpen;
+			if (next === isOpen) return was;
+			const set = new Set(was);
+			if (next) set.delete(folder);
+			else set.add(folder);
+			return set;
+		});
+
+	const root = useRef<HTMLUListElement>(null);
+	const onKeyDown = (event: ReactKeyboardEvent<HTMLUListElement>): void => {
+		const rows = [...(root.current?.querySelectorAll<HTMLElement>("[data-tree-row]") ?? [])];
+		const target = event.target instanceof HTMLElement ? event.target : null;
+		const at = target === null ? -1 : rows.indexOf(target);
+		if (at < 0) return;
+		const focus = (index: number): void => {
+			const row = rows[Math.max(0, Math.min(index, rows.length - 1))];
+			row?.focus();
+		};
+		const folder = target?.dataset.folder;
+		switch (event.key) {
+			case "ArrowDown":
+				focus(at + 1);
+				break;
+			case "ArrowUp":
+				focus(at - 1);
+				break;
+			case "Home":
+				focus(0);
+				break;
+			case "End":
+				focus(rows.length - 1);
+				break;
+			case "ArrowRight":
+				if (folder === undefined) return;
+				if (closed.has(folder)) toggle(folder, true);
+				else focus(at + 1);
+				break;
+			case "ArrowLeft": {
+				if (folder !== undefined && !closed.has(folder)) {
+					toggle(folder, false);
+					break;
+				}
+				const path = folder ?? target?.dataset.doc ?? "";
+				const parent = foldersOf(path).at(-1);
+				if (parent === undefined) return;
+				rows.find((row) => row.dataset.folder === parent)?.focus();
+				break;
+			}
+			default:
+				return;
+		}
+		event.preventDefault();
+	};
+
+	if (tree.length === 0) {
+		return <p className="px-2 text-muted-foreground text-xs">No Markdown documents yet.</p>;
+	}
+	return (
+		<ul ref={root} aria-label="Documents" className="flex flex-col gap-px" onKeyDown={onKeyDown}>
+			{tree.map((node) => (
+				<TreeNode
+					key={node.path}
+					node={node}
+					projectRef={ref}
+					open={open}
+					closed={closed}
+					toggle={toggle}
+				/>
+			))}
+		</ul>
+	);
+}
+
+const ROW =
+	"flex h-7 w-full min-w-0 items-center gap-1.5 rounded-sm px-2 text-left text-[13px] transition-colors duration-100 ease-out hover:bg-muted/70";
+
+function TreeNode({
+	node,
+	projectRef: ref,
+	open,
+	closed,
+	toggle,
+}: {
+	node: DocNode;
+	projectRef: string;
+	open: string | null;
+	closed: ReadonlySet<string>;
+	toggle: (folder: string) => void;
+}): ReactElement {
+	if (node.kind === "document") {
+		const current = node.path === open;
+		return (
+			<li>
+				<Link
+					to="/projects/$ref/docs/$"
+					params={{ ref, _splat: node.path }}
+					data-tree-row=""
+					data-doc={node.path}
+					aria-current={current ? "page" : undefined}
+					title={node.title === node.name ? node.path : `${node.title}\n${node.path}`}
+					className={cn(
+						ROW,
+						current ? "bg-muted font-medium text-foreground" : "text-foreground/85",
+					)}
+				>
+					<FileText
+						className="size-3.5 shrink-0 text-muted-foreground"
+						strokeWidth={1.5}
+						aria-hidden="true"
+					/>
+					<span className="truncate font-mono">{node.name}</span>
+				</Link>
+			</li>
+		);
+	}
+	const isOpen = !closed.has(node.path);
+	const Icon = isOpen ? FolderOpen : Folder;
+	return (
+		<li>
+			<button
+				type="button"
+				data-tree-row=""
+				data-folder={node.path}
+				aria-expanded={isOpen}
+				onClick={() => toggle(node.path)}
+				className={cn(ROW, "text-foreground/85")}
+			>
+				<ChevronRight
+					className={cn(
+						"-ml-1 size-3.5 shrink-0 text-muted-foreground transition-transform duration-100",
+						isOpen && "rotate-90",
+					)}
+					strokeWidth={1.5}
+					aria-hidden="true"
+				/>
+				<Icon
+					className="size-3.5 shrink-0 text-muted-foreground"
+					strokeWidth={1.5}
+					aria-hidden="true"
+				/>
+				<span className="truncate font-mono">{node.name}</span>
+			</button>
+			{isOpen ? (
+				<ul className="flex flex-col gap-px pl-3">
+					{node.children.map((child) => (
+						<TreeNode
+							key={child.path}
+							node={child}
+							projectRef={ref}
+							open={open}
+							closed={closed}
+							toggle={toggle}
+						/>
+					))}
+				</ul>
+			) : null}
+		</li>
+	);
+}
+
+/**
+ * The document the URL names: its stored path and revision, its problems, its text as Markdown, and the rail of the
+ * issues that link to it and its frontmatter. A path that isn't a document says so, and nothing more is read; one
+ * deleted while open says it is gone.
+ */
+function DocumentView({
+	project,
+	path,
+	listed,
+}: {
+	project: ProjectSummary;
+	path: string;
+	listed: DocList["documents"] | undefined;
+}): ReactElement {
+	const ref = projectRef(project);
+	const name = projectName(project);
+	const navigate = useNavigate();
+	const query = useQuery(docQuery(project.uid, path));
+	const slow = useDelayed(query.isPending, 150);
+	const missing = query.isError && isMissingDocument(query.error);
+	// Read once, then not found: it was deleted, renamed or moved while open.
+	const gone = missing && query.data !== undefined;
+	const reason = missing ? refusalOf(query.error) : null;
+	const shown: DocShow | undefined = query.isError ? undefined : query.data;
+	const title = shown?.document.title ?? null;
+
+	useEffect(() => {
+		document.title = `${title ?? path} · ${APP_TITLE}`;
+		return () => {
+			document.title = APP_TITLE;
+		};
+	}, [title, path]);
+
+	const docLinks = useMemo((): DocLinks => {
+		const paths = new Set((listed ?? []).map((document) => document.path));
+		return {
+			resolve: (href) => {
+				const target = resolveDocLink(path, href, paths);
+				return target === null ? null : docHref(ref, target);
+			},
+			open: (page) => void navigate({ href: page }),
+		};
+	}, [listed, path, ref, navigate]);
+
+	const area = useRef<HTMLDivElement>(null);
+	const wide = useWidth(area) >= RAIL_BESIDE;
+
+	return (
+		<section
+			ref={area}
+			aria-label={`Document ${path}`}
+			data-doc-page={path}
+			className="flex min-h-0 flex-1 flex-col"
+		>
+			<div className="flex h-11 shrink-0 items-center gap-3 border-b px-6">
+				<FileText
+					className="size-4 shrink-0 text-muted-foreground"
+					strokeWidth={1.5}
+					aria-hidden="true"
+				/>
+				<span
+					data-doc-path=""
+					className="min-w-0 flex-1 truncate font-mono text-[13px]"
+					title={path}
+				>
+					{path}
+				</span>
+				{shown === undefined ? null : (
+					<span
+						className="shrink-0 font-mono text-muted-foreground text-xs"
+						title={shown.document.revision}
+					>
+						{shown.document.revision.replace(/^sha256:/, "").slice(0, 12)}
+					</span>
+				)}
+			</div>
+			{gone ? (
+				<Notice>
+					<span className="font-mono">{path}</span> is no longer in {name}: it was deleted, renamed
+					or moved.
+				</Notice>
+			) : missing ? (
+				<Notice>
+					No document at <span className="font-mono">{path}</span> in {name}
+					{reason === null ? "." : `: ${REFUSAL_TEXT[reason]}.`}
+				</Notice>
+			) : query.isError ? (
+				<div role="alert" className="px-8 py-6">
+					<p className="font-medium">ShipFR couldn't read {path}.</p>
+					<p className="text-muted-foreground">{query.error.message}</p>
+				</div>
+			) : shown === undefined ? (
+				slow ? (
+					<BodySkeleton />
+				) : null
+			) : (
+				<div
+					className={cn(
+						"min-h-0 flex-1",
+						wide
+							? "grid grid-cols-[minmax(0,1fr)_280px] grid-rows-[minmax(0,1fr)]"
+							: "flex flex-col overflow-y-auto",
+					)}
+				>
+					<div
+						tabIndex={-1}
+						data-doc-body=""
+						className={cn("min-w-0 outline-none", wide && "min-h-0 overflow-y-auto")}
+					>
+						{wide ? null : <Rail shown={shown} projectRef={ref} wide={false} />}
+						<article className="flex flex-col gap-4 px-8 pt-6 pb-12 animate-in fade-in [animation-duration:150ms]">
+							<Problems diagnostics={shown.document.diagnostics} />
+							{shown.document.body.trim() === "" ? (
+								<p className="text-muted-foreground">This document is empty.</p>
+							) : (
+								<Markdown text={shown.document.body} variant="document" docLinks={docLinks} />
+							)}
+						</article>
+					</div>
+					{wide ? <Rail shown={shown} projectRef={ref} wide /> : null}
+				</div>
+			)}
+		</section>
+	);
+}
+
+function refusalOf(error: unknown): DocumentRefusal | null {
+	if (!(error instanceof ApiError)) return null;
+	const reason = error.error.details?.reason;
+	return typeof reason === "string" && reason in REFUSAL_TEXT ? (reason as DocumentRefusal) : null;
+}
+
+function Notice({ children }: { children: ReactNode }): ReactElement {
+	return (
+		<p data-doc-notice="" className="px-8 py-6 text-muted-foreground">
+			{children}
+		</p>
+	);
+}
+
+function BodySkeleton(): ReactElement {
+	return (
+		<div className="flex flex-col gap-3 px-8 py-6" aria-hidden="true">
+			<span className="h-5 w-1/3 rounded-sm bg-muted" />
+			<span className="h-3 w-3/4 rounded-sm bg-muted" />
+			<span className="h-3 w-2/3 rounded-sm bg-muted" />
+		</div>
+	);
+}
+
+/** The document's rail (wireframe 04): the issues that link to it, then its frontmatter and file as properties. */
+function Rail({
+	shown,
+	projectRef: ref,
+	wide,
+}: {
+	shown: DocShow;
+	projectRef: string;
+	wide: boolean;
+}): ReactElement {
+	const { document } = shown;
+	const entries = frontmatterEntries(document.frontmatter);
+	return (
+		<aside
+			aria-label="Document details"
+			className={cn(
+				"flex flex-col gap-6",
+				wide ? "min-h-0 overflow-y-auto border-l px-4 py-5" : "border-b px-8 py-4",
+			)}
+		>
+			<section aria-label="Linked issues">
+				<h2 className="pb-2 font-semibold text-sm">Linked issues</h2>
+				{shown.linked_issues.length === 0 ? (
+					<p className="text-muted-foreground text-sm">No issue links here.</p>
+				) : (
+					<ul className="flex flex-col">
+						{shown.linked_issues.map((issue) => (
+							<LinkedIssueRow key={issue.file} issue={issue} projectRef={ref} />
+						))}
+					</ul>
+				)}
+			</section>
+			<section aria-label="Properties">
+				<h2 className="pb-1 font-semibold text-sm">Properties</h2>
+				<dl className={wide ? "flex flex-col" : "grid grid-cols-2 gap-x-6"}>
+					{entries.map(({ key, value }) => (
+						<Property key={`fm:${key}`} label={key} data={`fm:${key}`}>
+							{value.kind === "empty" ? (
+								<span className="text-muted-foreground">None</span>
+							) : value.kind === "list" ? (
+								<span className="flex flex-wrap gap-1">
+									{value.items.map((item, i) => (
+										<span
+											// biome-ignore lint/suspicious/noArrayIndexKey: a list may repeat a value.
+											key={i}
+											className="rounded-sm border px-1.5 text-muted-foreground text-xs leading-5"
+										>
+											{item}
+										</span>
+									))}
+								</span>
+							) : (
+								<span className="break-words">{value.text}</span>
+							)}
+						</Property>
+					))}
+					<Property label="Mount">
+						<span className="font-mono text-[13px]">{document.mount}</span>
+					</Property>
+					<Property label="Modified">
+						<time dateTime={document.modified_at} title="When the file last changed">
+							{fullTime(document.modified_at)}
+						</time>
+					</Property>
+					<Property label="Size">{sizeText(document.size)}</Property>
+				</dl>
+			</section>
+		</aside>
+	);
+}
+
+function LinkedIssueRow({
+	issue,
+	projectRef: ref,
+}: {
+	issue: LinkedIssue;
+	projectRef: string;
+}): ReactElement {
+	const target = issue.id ?? issue.uid;
+	const content = (
+		<>
+			<span className="flex items-center gap-1.5">
+				<StatusIcon status={issue.status} />
+				<span className="font-mono text-muted-foreground text-xs">{issue.id ?? issue.file}</span>
+			</span>
+			<span className="font-medium text-sm">{issue.title ?? "Untitled"}</span>
+		</>
+	);
+	return (
+		<li className="border-t first:border-t-0">
+			{target === null ? (
+				<span className="flex flex-col gap-0.5 py-2">{content}</span>
+			) : (
+				<Link
+					to="/projects/$ref/issues/$issue"
+					params={{ ref, issue: target }}
+					data-linked-issue={target}
+					className="-mx-2 flex flex-col gap-0.5 rounded-sm px-2 py-2 transition-colors duration-100 ease-out hover:bg-muted/70"
+				>
+					{content}
+				</Link>
+			)}
+		</li>
+	);
+}
+
+function sizeText(bytes: number): string {
+	if (bytes < 1024) return `${bytes} B`;
+	if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+	return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function Property({
+	label,
+	data,
+	children,
+}: {
+	label: string;
+	data?: string;
+	children: ReactNode;
+}): ReactElement {
+	return (
+		<div
+			data-property={data}
+			className="flex flex-col gap-1 border-b border-border/60 py-2 last:border-b-0"
+		>
+			<dt className="break-all text-muted-foreground text-xs">{label}</dt>
+			<dd className="min-w-0 text-sm">{children}</dd>
+		</div>
+	);
+}

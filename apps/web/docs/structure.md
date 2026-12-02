@@ -2,7 +2,7 @@
 
 ## Stack
 
-Vite (Rolldown) with the React plugin, React 19, TanStack Router (routes in code, no generator) and TanStack Query, react-markdown with remark-gfm, Tailwind CSS 4 configured in CSS (`@theme`), shadcn/ui components on Base UI primitives, `tw-animate-css`, Lucide icons, and Inter and Geist Mono self-hosted from `@fontsource-variable` (Latin and Latin Extended only). Versions are in `package.json`; every package that reaches the build has its license checked by the pack ([ADR 0007](../../../docs/adr/0007-the-web-app-packaging-and-sign-in.md)).
+Vite (Rolldown) with the React plugin, React 19, TanStack Router (routes in code, no generator) and TanStack Query, react-markdown with remark-gfm, lowlight with a pinned set of highlight.js grammars for fenced code, Tailwind CSS 4 configured in CSS (`@theme`), shadcn/ui components on Base UI primitives, `tw-animate-css`, Lucide icons, and Inter and Geist Mono self-hosted from `@fontsource-variable` (Latin and Latin Extended only). Versions are in `package.json`; every package that reaches the build has its license checked by the pack ([ADR 0007](../../../docs/adr/0007-the-web-app-packaging-and-sign-in.md)).
 
 ## Files
 
@@ -11,10 +11,11 @@ Vite (Rolldown) with the React plugin, React 19, TanStack Router (routes in code
 | `index.html` | The page: the favicons, `/theme.js` and the root element |
 | `public/theme.js` | Applies the chosen theme before the first paint (see Themes); copied beside `index.html` as it is |
 | `src/main.tsx` | The providers: Base UI's CSP mode (no inline styles), the query client, tooltips and the router |
-| `src/router.tsx` | The routes: the shell, `/` (the first project, or the first-run screen), `/search?q=&project=` (the search view), `/projects/$ref` (a key in any case, or a UID: its issues) and `/projects/$ref/issues/$issue` (the same, with that issue open); unknown paths go to `/`. Search values in URLs are plain text, never JSON (`plainSearch`) |
-| `src/api.ts` | The one `@shipfr/client` client (`address: ""`, the page's own origin, no token) and the queries: `["projects"]`, `["project", uid, "issues"]`, `["project", uid, "issue", ref]`, `["search", uid or "all", query]` and `["index"]` (the index's state) |
+| `src/router.tsx` | The routes: the shell, `/` (the first project, or the first-run screen), `/search?q=&project=` (the search view), `/projects/$ref` (a key in any case, or a UID: its issues), `/projects/$ref/issues/$issue` (the same, with that issue open), `/projects/$ref/docs` (its docs) and `/projects/$ref/docs/<stored path>` (a document, a splat with each segment URL-encoded); unknown paths go to `/`. Search values in URLs are plain text, never JSON (`plainSearch`) |
+| `src/api.ts` | The one `@shipfr/client` client (`address: ""`, the page's own origin, no token) and the queries: `["projects"]`, `["project", uid, "issues"]`, `["project", uid, "issue", ref]`, `["project", uid, "docs"]` (its mounts and documents), `["project", uid, "doc", path]` (one document and its linked issues), `["search", uid or "all", query]` and `["index"]` (the index's state) |
 | `src/live.ts` | Follows the event stream: what each event makes stale is `invalidationsFor` (`src/issues.ts`); it says when the connection drops, stops or is refused |
 | `src/issues.ts` | Pure helpers for the issue list: groups and their order, issue refs in URLs, relative times, the selection's moves, what an event makes stale, the detail panel's width |
+| `src/docs.ts` | Pure helpers for docs: a document's URL, the mounted-files tree, where a relative link in a document leads, frontmatter as properties, the document a project's docs open on |
 | `src/search.ts` | Pure helpers for search: the URL's values, the result groups, where a hit opens, a snippet's marked words, the index's label in the status bar |
 | `src/issue-view.ts` | The switch: whether an opened issue shows as a full page or in the pane, from its cookie; and whether the list opened the page (for Esc) |
 | `src/theme.ts` | The theme choice: read from and kept in its cookie, applied at once, System following the OS |
@@ -23,9 +24,9 @@ Vite (Rolldown) with the React plugin, React 19, TanStack Router (routes in code
 | `src/state.ts` | Pure helpers: errors as values, signed out or unreachable, project names, references and labels |
 | `src/styles.css` | The design tokens for both themes (light on `:root`, dark on `:root.dark`), the overscroll rule, from the [design guide](../../../docs/design/README.md) |
 | `src/fonts.css` | The font faces |
-| `src/components/` | The sidebar (Search and its `/` key, projects, the `⌘⇧P` switcher, the current project's Issues, the theme menu at its foot), the view header, the status bar, the brand, copyable commands, the issue list, status and priority icons, problems, Markdown |
+| `src/components/` | The sidebar (Search and its `/` key, projects, the `⌘⇧P` switcher, the current project's Issues and Docs with the G chords, the theme menu at its foot), the view header, the status bar, the brand, copyable commands, the issue list, status and priority icons, problems, Markdown and the code highlighter (`highlight.ts`) |
 | `src/components/ui/` | shadcn components (Button, Kbd, Menu with radio items, Tooltip) |
-| `src/screens/` | Search (`search.tsx`), a project's issues, an issue as a full page (`issue-page.tsx`) or in the pane (`issue-detail.tsx`, which also holds the parts both share), the first-run screen and the signed-out page |
+| `src/screens/` | Search (`search.tsx`), a project's docs (`project-docs.tsx`), a project's issues, an issue as a full page (`issue-page.tsx`) or in the pane (`issue-detail.tsx`, which also holds the parts both share), the first-run screen and the signed-out page |
 | `vite.config.ts` | Builds into `apps/shipfr/web/`, assets never inlined (the CSP allows only files from the service), and writes `.vite/bundled.json` for the pack's license check |
 
 ## Signed in, signed out
@@ -41,7 +42,7 @@ The app never sees the token. `shipfr open` signs the browser in with a one-time
 
 ### The full page
 
-Wireframe 03 as far as M1 goes (no activity, evidence, claims, milestone, linked docs, branch or Commands yet), drawn over the project's list (`src/screens/issue-page.tsx`):
+Wireframe 03 as far as M1 goes (no activity, evidence, milestone, branch or Commands yet), drawn over the project's list (`src/screens/issue-page.tsx`):
 
 - **Top bar:** the breadcrumb (project / Issues / the ID; the first two link to the list) and "Back to issues" with its `Esc` chip.
 - **Body column:** the ID, the title, then the problems and the body as Markdown, at most 760 px wide. **Properties rail** beside it, 280 px. Its `Claimed by` property (SHIP-12.5) shows who holds a live claim and until when; it goes when the claim is released or revoked, when the project's claims are reset (SHIP-12.6), and when the lease ends by the browser's clock (display only). The two scroll apart, so the properties stay in view however long the body grows (wireframe 03's question). When the page is under 840 px wide, the properties sit above the body as a compact grid and the page scrolls as one.
@@ -64,9 +65,21 @@ Wireframe 04's Search, as a view of its own (`src/screens/search.tsx`), over `PO
 - **Opening it:** `/` from anywhere, except while typing, with a modifier, or in a menu or dialog; on the search view it selects what is typed. Search in the sidebar does the same. Both search the current scope: the project in view, else every project. The scope menu in the header switches between one project and all of them.
 - **The URL:** `/search?q=<text>&project=<key or UID>` (project left out for all), the URL contract shared with SHIP-13.5. The text goes in the URL 120 ms after typing stops, replacing the history entry, so a reload, Back or a shared link shows the same search and history holds searches rather than keystrokes.
 - **Results:** up to 50, as you type (the previous results stay until the next arrive). Grouped: "Go to" first, the hits the text names exactly (an ID or UID in any case, or a document path), then Issues, then Documents, each in the service's rank. A row shows the status (issues) or a file icon, the ID or path, the title and the project's key, and under it the snippet with the matched words marked. More than 50 says so.
-- **Where a hit opens:** an issue's page; a document's page at `/projects/<ref>/docs/<stored path>`, each segment URL-encoded (SHIP-13.5 serves it; until then the link goes to the project).
+- **Where a hit opens:** an issue's page; a document's page at `/projects/<ref>/docs/<stored path>`, each segment URL-encoded (see Docs).
 - **Keys:** the box keeps focus; ↑ ↓ move the active result (shown, and named by `aria-activedescendant`), Enter opens it, the first by default. Enter typed before the results for that text arrive searches at once and opens the first result when it comes, so typing `ATL-42` and Enter goes straight there. Esc clears the box. Rows stay out of the Tab order (the combobox pattern); each is a link, so a middle-click or "open in a new tab" work.
 - **Empty and failed:** an empty box says what can be searched; no hits says "No matches for “…” in …", with Search all projects from a project; a failed search says "Search failed." with the service's message and Try again. Skeleton rows show only after 150 ms.
+
+## Docs
+
+Wireframe 04, read-only (`src/screens/project-docs.tsx`), over `listDocs` and `showDoc` (SHIP-13.2, 13.4). Docs sits under Issues in the sidebar for the project in view.
+
+- **The URL:** `/projects/<ref>/docs/<stored path>`, the path relative to the project root with each segment URL-encoded (`docHref`), shared with search. `/projects/<ref>/docs` opens the first mount's landing page (ADR 0010), else its `README.md` or `index.md`, replacing the history entry; else the tree and "Pick a document". With nothing mounted it says so, with `shipfr doc mount docs` to copy.
+- **Mounted files:** the documents as a tree by their stored paths, folders first, then files, each by name; only folders that hold a document. A mount that lists nothing (missing, outside the project) and a skipped file (a link out of its mount, too large, not Markdown text) are named under the tree with why. Folders open and close; opening a document opens the folders that hold it. ↑ ↓ move between rows, ← closes a folder or goes to the one holding the row, → opens one, Home and End go to the ends; rows are links and buttons, so Enter, Space and Tab work as usual.
+- **The document:** a bar with the stored path (Geist Mono) and the revision's first 12 digits; its problems (a malformed frontmatter); its text at the document size (15 / 26, at most 72ch, `variant="document"`). The rail beside it (above it below 960 px): Linked issues (status, ID, title; each opens the issue page; derived, never stored, ADR 0010), then Properties: each frontmatter key in file order (text, a list of chips, "None", or nested values as JSON text, never Markdown), then mount, modified time and size. The breadcrumb and the tab's title carry the document's title.
+- **Paths that aren't documents:** the URL's path goes to `showDoc` as the router decodes it, so ADR 0010's rules judge it in the service: a climb (`..%2F`), a percent sign, an absolute path, a backslash, a link out of its mount, an excluded or non-Markdown file each say "No document at … in …" and why, and nothing is read. A `%2e%2e` segment is resolved by the browser before the app sees it, so it never reaches the docs at all.
+- **Links in a document:** see [markdown.md](markdown.md#documents).
+- **On the issue page:** a Linked docs property in both the page and the pane, each document by title opening its page; a link that doesn't resolve shows its path and why, muted, with a warning icon (and the issue's `link.document_unresolved` problem above the body).
+- **Keys:** G then D opens the project's docs and G then I its issues (the design guide), within a second of each other, never while typing, with a modifier, or in a menu or dialog.
 
 ## The index in the status bar
 
@@ -74,7 +87,7 @@ Wireframe 04's Search, as a view of its own (`src/screens/search.tsx`), over `PO
 
 ## Live
 
-The status bar shows the connection: Live, Reconnecting (the stream dropped and the client is opening it again with its last cursor) or stopped. Queries never refetch on a timer or on focus; the event stream is what makes the app current. A change to an issue refetches its project's list and any of its issues that are open (on the page or in the pane), the search on screen and the index's state; a project change also refetches the project list; `resync` refetches everything. Documents changed outside ShipFR send no event yet (SHIP-13.12), so the search view shows them at the next search or event. A row that changes updates in place without motion; a new one fades in. An open issue that was deleted, or renamed to another ID, says so.
+The status bar shows the connection: Live, Reconnecting (the stream dropped and the client is opening it again with its last cursor) or stopped. Queries never refetch on a timer or on focus; the event stream is what makes the app current. A change to an issue refetches its project's list and any of its issues that are open (on the page or in the pane), the search on screen and the index's state; a project change also refetches the project list; `resync` refetches everything. A document changed on disk sends `document.changed` (SHIP-13.12), a change in its project like any other, so the docs tree, an open document, its linked issues and the search on screen all refetch; a document deleted while open says it is gone, and one renamed while open says the same (the new name is in the tree). A row that changes updates in place without motion; a new one fades in. An open issue that was deleted, or renamed to another ID, says so.
 
 ## Themes, motion and size
 
