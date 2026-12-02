@@ -21,6 +21,7 @@ import type {
 import type { WatchFolders } from "@shipfr/service";
 import { createServiceFiles, watchProjectFolders } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
+import { diagnosed } from "../../../test/file-events.ts";
 import { testPorts } from "../../../test/ports.ts";
 import { createServing } from "../src/compose.ts";
 import { createServiceControl } from "../src/service-control.ts";
@@ -31,6 +32,9 @@ import { bin, serviceFiles, shipfr, startService, until } from "./service-harnes
 // client as one change marked external, and the service's own writes are never reported a second time. Most tests run
 // the built binary's service; the fault and slow-reconcile tests run the same service in this process, with the
 // test-only seams of `AppIo.watch`.
+// The file waits for file events, so it runs after the rest of the suite, one file at a time (vitest.config.ts, project
+// shipfr-watch). Each wait is an arrival check (service-harness `until`, 10 s) unless it is marked a speed budget: an
+// outside change reaches a client within 2 s (SHIP-11), which here also shows the watcher, not the 60 s sweep, found it.
 
 type M = ReturnType<typeof machine>;
 type ChangeEvent = Extract<ServiceEvent, { type: "change" }>;
@@ -44,6 +48,13 @@ afterEach(async () => {
 });
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Speed budget: the change at `index` arrived within 2 s of the write at `wroteAt`. */
+function within2s(arrived: readonly number[], index: number, wroteAt: number): Promise<void> {
+	return diagnosed(async () => {
+		expect((arrived[index] ?? Number.POSITIVE_INFINITY) - wroteAt).toBeLessThan(2000);
+	});
+}
 
 /** Subscribes to the machine's running service, waits until the stream is live, and keeps each change's arrival. */
 async function follow(m: M) {
@@ -69,7 +80,8 @@ async function follow(m: M) {
 		arrived,
 		/** Waits for `count` changes in all, then long enough for any other to come (the watch's waits are 300 ms). */
 		settle: async (count: number, quiet = 700): Promise<ChangeEvent[]> => {
-			await until(() => changes().length >= count);
+			// Arrival check; the quiet wait then checks that nothing more comes.
+			await diagnosed(() => until(() => changes().length >= count));
 			await sleep(quiet);
 			expect(changes()).toHaveLength(count);
 			return changes();
@@ -150,14 +162,11 @@ describe("edits made outside ShipFR while the service runs", () => {
 		const stream = await follow(m);
 		const project = { uid: ATLAS_UID, key: "ATL", path: atlas };
 		const issues = join(atlas, ...ISSUES);
-		const within2s = (index: number, wroteAt: number): void => {
-			expect((stream.arrived[index] ?? Number.POSITIVE_INFINITY) - wroteAt).toBeLessThan(2000);
-		};
 
 		let wroteAt = Date.now();
 		writeFileSync(join(issues, "ATL-50-new.md"), issueText(atlas, 50));
 		let [created] = (await stream.settle(1)).slice(-1);
-		within2s(0, wroteAt);
+		await within2s(stream.arrived, 0, wroteAt);
 		expect(created).toMatchObject({
 			kind: "issue.created",
 			origin: "external",
@@ -170,7 +179,7 @@ describe("edits made outside ShipFR while the service runs", () => {
 		wroteAt = Date.now();
 		appendFileSync(join(issues, "ATL-42-add-email-sign-in.md"), "\nA line from an editor.\n");
 		[created] = (await stream.settle(2)).slice(-1);
-		within2s(1, wroteAt);
+		await within2s(stream.arrived, 1, wroteAt);
 		expect(created).toMatchObject({
 			kind: "issue.edited",
 			origin: "external",
@@ -188,7 +197,7 @@ describe("edits made outside ShipFR while the service runs", () => {
 		wroteAt = Date.now();
 		renameSync(join(issues, "ATL-50-new.md"), join(issues, "ATL-50-renamed.md"));
 		[created] = (await stream.settle(3)).slice(-1);
-		within2s(2, wroteAt);
+		await within2s(stream.arrived, 2, wroteAt);
 		expect(created).toMatchObject({
 			kind: "issue.renamed",
 			origin: "external",
@@ -204,7 +213,7 @@ describe("edits made outside ShipFR while the service runs", () => {
 		wroteAt = Date.now();
 		rmSync(join(issues, "ATL-50-renamed.md"));
 		[created] = (await stream.settle(4)).slice(-1);
-		within2s(3, wroteAt);
+		await within2s(stream.arrived, 3, wroteAt);
 		expect(created).toMatchObject({
 			kind: "issue.deleted",
 			origin: "external",
@@ -216,7 +225,7 @@ describe("edits made outside ShipFR while the service runs", () => {
 		const descriptor = join(atlas, ".shipfr", "project.md");
 		writeFileSync(descriptor, readFileSync(descriptor, "utf8").replace("Atlas", "Atlas, renamed"));
 		[created] = (await stream.settle(5)).slice(-1);
-		within2s(4, wroteAt);
+		await within2s(stream.arrived, 4, wroteAt);
 		const shown = json<{ descriptor: { revision: string } }>(["project", "show"], atlas, m);
 		expect(created).toMatchObject({
 			kind: "project.edited",
@@ -256,7 +265,7 @@ describe("edits made outside ShipFR while the service runs", () => {
 		const wroteAt = Date.now();
 		rmSync(join(atlas, created.file));
 		const [deleted] = (await stream.settle(2)).slice(-1);
-		expect((stream.arrived[1] ?? Number.POSITIVE_INFINITY) - wroteAt).toBeLessThan(2000);
+		await within2s(stream.arrived, 1, wroteAt);
 		expect(deleted).toMatchObject({
 			kind: "issue.deleted",
 			origin: "external",
@@ -281,7 +290,7 @@ describe("edits made outside ShipFR while the service runs", () => {
 		const wroteAt = Date.now();
 		rmSync(join(atlas, created.file));
 		const [deleted] = await stream.settle(1);
-		expect((stream.arrived[0] ?? Number.POSITIVE_INFINITY) - wroteAt).toBeLessThan(2000);
+		await within2s(stream.arrived, 0, wroteAt);
 		expect(deleted).toMatchObject({
 			kind: "issue.deleted",
 			origin: "external",
@@ -329,7 +338,7 @@ describe("edits made outside ShipFR while the service runs", () => {
 
 		writeFileSync(join(issues, "ATL-100.md"), issueText(atlas, 100, "\nOnce.\n"));
 		writeFileSync(join(issues, "ATL-100.md"), issueText(atlas, 100, "\nTwice.\n"));
-		await until(() => stream.changes().length > 50);
+		await diagnosed(() => until(() => stream.changes().length > 50));
 		await sleep(700);
 		const twice = stream.changes().slice(50);
 		expect(twice.length).toBeGreaterThanOrEqual(1);
@@ -436,14 +445,13 @@ describe("edits made outside ShipFR while the service runs", () => {
 		const atlas = m.project("atlas");
 		const issues = join(atlas, ...ISSUES);
 		expect(shipfr(["project", "add"], atlas, m).code).toBe(0);
-		// A watcher that can be muted (dropping its events, as an overflow would) and made to fail.
+		// A watcher that drops every event, as an overflow would, and can be made to fail: the service learns of a change
+		// only by comparing files. Its events never reach the service, so a late one (a busy fseventsd delivers the
+		// setup's own a second or more late) can't make it compare early.
 		const sends: ((hint: Parameters<Parameters<WatchFolders>[1]>[0]) => void)[] = [];
-		let muted = false;
 		const folders: WatchFolders = (root, onHint) => {
 			sends.push(onHint);
-			return watchProjectFolders(root, (hint) => {
-				if (!muted) onHint(hint);
-			});
+			return watchProjectFolders(root, () => undefined);
 		};
 		const { log } = await serveHere(m, { folders });
 		const stream = await follow(m);
@@ -451,13 +459,11 @@ describe("edits made outside ShipFR while the service runs", () => {
 		await sleep(500);
 
 		for (const round of [1, 2]) {
-			muted = true;
 			appendFileSync(join(issues, "ATL-9-write-the-readme.md"), `\nMissed ${round}.\n`);
 			appendFileSync(join(issues, "ATL-31-design-the-session-flow.md"), `\nMissed ${round}.\n`);
 			writeFileSync(join(issues, `ATL-${60 + round}.md`), issueText(atlas, 60 + round));
 			await sleep(800);
 			expect(stream.changes()).toHaveLength((round - 1) * 3);
-			muted = false;
 			sends.at(-1)?.({ kind: "failed", message: "overflow (test)" });
 			const all = await stream.settle(round * 3);
 			expect(
@@ -524,7 +530,7 @@ describe("edits made outside ShipFR while the service runs", () => {
 
 		slow = true;
 		appendFileSync(join(atlas, ...ISSUES, "ATL-42-add-email-sign-in.md"), "\nFrom an editor.\n");
-		await until(() => held === 1);
+		await diagnosed(() => until(() => held === 1));
 		slow = false;
 		const started = Date.now();
 		const [cli, mcp] = await Promise.all([

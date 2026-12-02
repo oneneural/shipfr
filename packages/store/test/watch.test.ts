@@ -1,7 +1,16 @@
-import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	renameSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { ARRIVAL_MS, diagnosed, waitsForFileEvents } from "../../../test/file-events.ts";
 import {
 	createFileContentStore,
 	type FolderHint,
@@ -11,6 +20,8 @@ import {
 
 // SHIP-11.3: the folder watcher over real folders and `node:fs.watch`. It reports hints; deciding what changed is
 // the reconciler's job, so these tests only check that each change is hinted, and nothing is for temporary files.
+// Every wait here is an arrival check, not a speed budget (test/file-events.ts): this file runs after the rest of the
+// suite, one file at a time (vitest.config.ts, project store-watch).
 
 const made: string[] = [];
 const open: FolderWatch[] = [];
@@ -36,22 +47,53 @@ function watching(root: string) {
 	return { hints, names, watch };
 }
 
-async function until(check: () => boolean, ms = 3000): Promise<void> {
+const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Whether `check` came to hold within `ms`. */
+async function holds(check: () => boolean, ms: number): Promise<boolean> {
 	const deadline = Date.now() + ms;
 	while (!check()) {
-		if (Date.now() > deadline) throw new Error("timed out");
-		await new Promise((resolve) => setTimeout(resolve, 10));
+		if (Date.now() > deadline) return false;
+		await pause(10);
 	}
+	return true;
 }
 
-// FSEvents (macOS) can deliver the events of the moments before a watch began; let them pass first.
-const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 150));
+/** Arrival check: waits until `check` holds, up to ARRIVAL_MS. */
+function until(check: () => boolean): Promise<void> {
+	return diagnosed(async () => {
+		if (!(await holds(check, ARRIVAL_MS))) throw new Error("timed out");
+	});
+}
 
-describe("watchProjectFolders", () => {
+/**
+ * Waits until the events of everything done so far have come, then forgets the hints. FSEvents (macOS) can deliver
+ * the setup's own events, from before the watch began, a second or more later when fseventsd is busy, and a late
+ * `issues` event makes the watcher start `issues/`'s watcher again, losing what comes with it. Events come in order,
+ * so this rewrites `project.md` as it is and waits for its hint, then gives a watcher started again a moment to begin.
+ * A write made while a watcher is starting can itself be lost, so it is made again every 3 s, within ARRIVAL_MS.
+ */
+async function settled(w: ReturnType<typeof watching>, root: string): Promise<void> {
+	const descriptor = join(root, ".shipfr", "project.md");
+	const hinted = (): boolean => w.hints.some((h) => h.kind === "names" && h.names.length === 0);
+	w.hints.length = 0;
+	await diagnosed(async () => {
+		const deadline = Date.now() + ARRIVAL_MS;
+		do {
+			writeFileSync(descriptor, readFileSync(descriptor));
+			if (await holds(hinted, Math.min(3_000, deadline - Date.now()))) return;
+		} while (Date.now() < deadline);
+		throw new Error("timed out settling");
+	});
+	await pause(150);
+	w.hints.length = 0;
+}
+
+describe("watchProjectFolders", waitsForFileEvents, () => {
 	it("hints an atomic write, a plain write, a rename and a delete by file name", async () => {
 		const { root, issues } = project();
 		const w = watching(root);
-		await settle();
+		await settled(w, root);
 		writeFileSync(join(issues, ".ATL-1-one.md.1.tmp"), "a");
 		renameSync(join(issues, ".ATL-1-one.md.1.tmp"), join(issues, "ATL-1-one.md"));
 		await until(() => w.names().includes("ATL-1-one.md"));
@@ -76,10 +118,9 @@ describe("watchProjectFolders", () => {
 			body: "",
 		});
 		const w = watching(root);
-		await settle();
-		w.hints.length = 0;
+		await settled(w, root);
 		rmSync(join(issues, "ATL-1-one.md"));
-		await until(() => w.names().includes("ATL-1-one.md"), 2000);
+		await until(() => w.names().includes("ATL-1-one.md"));
 	});
 
 	it("hints the delete of a descriptor ShipFR created", async () => {
@@ -90,29 +131,27 @@ describe("watchProjectFolders", () => {
 			{ key: "name", value: "Atlas", quote: true },
 		]);
 		const w = watching(root);
-		await settle();
-		w.hints.length = 0;
+		await settled(w, root);
 		rmSync(join(root, ".shipfr", "project.md"));
-		await until(() => w.hints.some((h) => h.kind === "names" && h.names.length === 0), 2000);
+		await until(() => w.hints.some((h) => h.kind === "names" && h.names.length === 0));
 	});
 
 	it("never hints a temporary file or a name that isn't Markdown", async () => {
 		const { root, issues } = project();
 		const w = watching(root);
-		await settle();
+		await settled(w, root);
 		writeFileSync(join(issues, ".ATL-2.md.9.tmp"), "a");
 		writeFileSync(join(issues, "notes.txt"), "a");
 		writeFileSync(join(issues, "ATL-3-three.md"), "a");
 		await until(() => w.names().includes("ATL-3-three.md"));
-		await settle();
+		await pause(150);
 		expect(w.names().filter((name) => name !== "ATL-3-three.md")).toStrictEqual([]);
 	});
 
 	it("hints the descriptor as no issue names", async () => {
 		const { root } = project();
 		const w = watching(root);
-		await settle();
-		w.hints.length = 0;
+		await settled(w, root);
 		writeFileSync(join(root, ".shipfr", "project.md"), "---\nname: x\n---\n");
 		await until(() => w.hints.some((h) => h.kind === "names" && h.names.length === 0));
 	});
@@ -120,11 +159,11 @@ describe("watchProjectFolders", () => {
 	it("picks up an issues folder made after it started, and the writes in it", async () => {
 		const { root, issues } = project(false);
 		const w = watching(root);
-		await settle();
+		await settled(w, root);
 		mkdirSync(issues);
 		await until(() => w.hints.some((h) => h.kind === "all"));
 		// A watcher just started can miss its first moments; the service looks at every file once more for that.
-		await settle();
+		await settled(w, root);
 		writeFileSync(join(issues, "ATL-1-one.md"), "a");
 		await until(() => w.names().includes("ATL-1-one.md"));
 		expect(w.watch.current()).toBe(true);
@@ -134,12 +173,11 @@ describe("watchProjectFolders", () => {
 		const { root, issues } = project();
 		writeFileSync(join(issues, "ATL-1-one.md"), "a");
 		const w = watching(root);
-		await settle();
+		await settled(w, root);
 		rmSync(issues, { recursive: true });
 		mkdirSync(issues);
 		await until(() => w.hints.some((h) => h.kind === "all"));
-		await settle();
-		w.hints.length = 0;
+		await settled(w, root);
 		writeFileSync(join(issues, "ATL-2-two.md"), "a");
 		await until(() => w.names().includes("ATL-2-two.md"));
 	});
@@ -147,7 +185,7 @@ describe("watchProjectFolders", () => {
 	it("is no longer current once the project folder is moved away", async () => {
 		const { root } = project();
 		const w = watching(root);
-		await settle();
+		await settled(w, root);
 		expect(w.watch.current()).toBe(true);
 		renameSync(root, `${root}-moved`);
 		made.push(`${root}-moved`);
@@ -166,11 +204,11 @@ describe("watchProjectFolders", () => {
 	it("reports nothing after close", async () => {
 		const { root, issues } = project();
 		const w = watching(root);
-		await settle();
+		await settled(w, root);
 		w.watch.close();
 		w.hints.length = 0;
 		writeFileSync(join(issues, "ATL-1-one.md"), "a");
-		await settle();
+		await pause(150);
 		expect(w.hints).toStrictEqual([]);
 		expect(w.watch.current()).toBe(false);
 	});
