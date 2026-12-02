@@ -1,0 +1,191 @@
+# ADR 0008: Worktrees share the registered checkout's issue queue
+
+- **Status:** proposed (the policy is the founder's, decision-26, 2026-12-02; the coordinator approved the plan in SHIP-12.1's review, 2026-12-02; the founder accepts this record with ADRs 0009 and 0010 before v0.4.0-pre.1 is tagged)
+- **Date:** 2026-12-02
+- **Task:** SHIP-12.1 (the decision for SHIP-20 and SHIP-21), the Coordinate slice (SHIP-12); SHIP-12.4 builds it
+- **Deciders:** the founder chose the policy; drafted by the executor, reviewed by the coordinator
+
+## Summary
+
+A project's live issue queue is the `.shipfr/` folder of the checkout it is registered at. A command, an MCP call or the service working from any other Git worktree of the same repository reads and writes that queue, never the worktree's own copy. The registry records the registered checkout's Git repository and its home branch. While that checkout is on another branch or a detached HEAD, the project is paused: reads still work with a warning, while writes and new claims fail with `conflict.branch_switched` until the checkout is switched back or `shipfr project relocate` accepts the new branch. Without Git, nothing changes: one checkout per project, as today.
+
+**Keep the registered checkout on the main branch and do feature work in other worktrees.** A person who switches the registered checkout to a feature branch pauses ShipFR's writes for every agent until they switch back.
+
+## Context
+
+Doc-3 and [ADR 0001](0001-file-format-v1.md) leave the store across branches and worktrees to an ADR in this slice, before multi-agent claims depend on it. Coding agents usually work in their own `git worktree`, each with its own copy of the repository's files, `.shipfr/` included. Today the nearest `.shipfr/project.md` decides the project. From a second worktree it has the registered UID while the registered path still holds the project, so every command there is `conflict.project_moved` ("a copy"), and only `--project` reaches the queue. A branch switch on the registered checkout silently changes the issues every client sees ([prototype](#prototype)).
+
+The research named two policies: a canonical main checkout and a dedicated planning worktree. The founder chose the canonical main checkout (decision-26, 2026-12-02): "the registered checkout's .shipfr/ is the live queue; commands in any other worktree of the same repository use it; a branch switch on that checkout pauses writes and claims until switched back or reconciled".
+
+## Decision
+
+### The live queue
+
+- **The registered checkout's `.shipfr/` is the queue.** Every read and write of the project's issues, from any worktree, goes to the files there. The project lock, the runtime store (receipts, the write journal, claims) and the event stream are keyed by the project's UID, so they are shared already.
+- **Issue changes are ordinary files in the registered checkout.** Issues created or edited from a feature worktree land, uncommitted, in the registered checkout, and are committed there like any other edit. A worktree's own copy of `.shipfr/` is ignored while ShipFR runs: a hand edit there arrives only when its branch is merged, and then it is an outside change ([ADR 0006](0006-watching-project-files.md)), with duplicate readable IDs reported as ADR 0001 says.
+
+### Finding the live store from any worktree
+
+The store adapter asks Git, once per command, for the folder's common Git directory, its worktree root and its HEAD: one `git rev-parse --path-format=absolute --git-common-dir --show-toplevel --symbolic-full-name HEAD`, run with every `GIT_*` variable removed so a hook's `GIT_DIR` can't point it elsewhere. On an unborn branch it falls back to `git symbolic-ref -q HEAD` for the branch. Core reads the answer through a port and decides; it never runs a process.
+
+A folder is a registered project's when either holds:
+
+1. its common Git directory equals the entry's `git.common_dir`, and the folder is inside that worktree's copy of the project folder (the registered path's place relative to its own worktree root, applied to this worktree's root); or
+2. its nearest `.shipfr/project.md` has the registered UID and the same common Git directory.
+
+The first rule works when the other worktree has no `.shipfr/` at all (a branch older than the project, a sparse checkout, a deleted folder); the second when the project folder moved inside the repository on that branch. Either way the scope is the registered entry and its path. A folder in another repository, or outside Git, with the registered UID stays `conflict.project_moved`, as today. `--project` resolves as today.
+
+**The output names the store it used.** The human project line already prints the registered path; from another worktree it adds "(from worktree `<root>`)". In `--json`, `data`'s project path is the registered checkout, and the envelope's `meta` names the worktree the command ran from. SHIP-12.4 fixes the exact field.
+
+### A branch switch
+
+- **The registry records the home branch**: the full ref the registered checkout was on (`refs/heads/main`, or `refs/heads/trunk` in a repository without `main`).
+- **Paused** means the registered checkout's HEAD is not the home branch: another branch, a detached HEAD, or a rebase or bisect that detached it. The check runs on every command, with the HEAD read in the same Git call; for a write it runs again under the project lock, so a switch can't slip between the check and the write.
+- **While paused:**
+  - `issue create`, `issue edit` and settling the write journal ([SHIP-12.3](../../packages/store/docs/data-folder.md#the-write-journal)) fail with `conflict.branch_switched`, and nothing is written. A journal entry planned on the home branch is never settled against another branch's files.
+  - `issue claim` and `issue renew` fail with `conflict.branch_switched`. `issue release` and `issue revoke` still work: they only end ownership, and refusing them would keep a stale owner in place.
+  - Reads (`issue list`, `issue show`, `project show`, MCP reads, the web) work and carry the warning `project.branch_switched`, because what they show is another branch's files.
+- **The hint gives the exact commands**: `git -C <registered path> switch main` to resume; `shipfr project relocate` in `<registered path>` to make the current branch the queue's branch; and, to keep the feature work, `git -C <registered path> worktree add ../<folder> <branch>` after switching back.
+- **Clearing it:** switching back clears the pause with no ShipFR command. Accepting the new branch is explicit: `shipfr project relocate` run in the registered checkout records its current branch as the home branch, and says so in its output (it refuses on a detached HEAD). Claims are untouched by either; a claim on an issue that the new branch lacks stays until it is released, revoked or expires.
+- **A switch in any other worktree changes nothing.** Git refuses to check out a branch another worktree holds, so a feature worktree can't take the home branch without `--force`.
+
+### Moving the queue to another worktree
+
+`shipfr project relocate` run in another worktree of the same repository moves the registry entry there and records that worktree's branch. Today relocate refuses a folder whose old path still holds the project (a copy); a worktree of the same repository is not a copy, so it is allowed. It is also how ShipFR follows a registered checkout that was removed.
+
+### Without Git
+
+- **No repository, or a project registered before Git was set up:** the entry has no `git` field and ShipFR behaves exactly as today: one checkout per project, copies are `conflict.project_moved`, no pause. `project relocate` records `git` once the checkout is in a repository.
+- **Git missing after it was present** (the entry has `git`, but no `git` binary runs): reads work with the warning `project.git_unavailable`; writes, claims and renewals fail with `store.git_unavailable` until Git runs again. Reason: the entry says the queue lives in a repository, and ShipFR can no longer tell whether the checkout is on its home branch. Writing anyway risks the silent write to another branch's files that the pause exists to prevent, and installing Git or fixing `PATH` is a one-step recovery. From another worktree, without Git, the folder can't be matched, so it falls back to today's rule.
+
+### The registry change
+
+Each entry in `config.json` gains an optional `git` object:
+
+```json
+{
+  "uid": "01a23692-c6e9-70c3-b6fc-e6a8e9ca9d3c",
+  "path": "/Users/dana/dev/atlas",
+  "added_at": "2026-12-02T12:00:00.000Z",
+  "git": { "common_dir": "/Users/dana/dev/atlas/.git", "branch": "refs/heads/main" }
+}
+```
+
+- `common_dir` is the real absolute path of the repository's common Git directory; `branch` is the full ref name of the home branch.
+- **Written by** `project add` and `project relocate`. An entry without `git` whose checkout is in a repository gets it on its first write, which records the branch the checkout is on and says so with the warning `project.home_branch_recorded`; on a detached HEAD that write is `conflict.branch_switched` instead. Reads never write the registry (SHIP-45). That first write takes the registry lock inside the project lock, the order `project relocate` already uses, so it can't deadlock with `project add`.
+- **`schema_version` stays 1.** The field is optional, and ShipFR already keeps keys it doesn't know when it adds or moves an entry ([the registry](../../packages/store/docs/data-folder.md#the-registry-configjson)), so an older ShipFR reads and preserves it. An older ShipFR doesn't pause, though: running one against the same data folder skips the protection.
+
+### Error and warning codes
+
+| Code | Kind | Category | When |
+| --- | --- | --- | --- |
+| `conflict.branch_switched` | error | `recovery_required` (exit 4) | A write, claim or renewal while the registered checkout is off its home branch. `details`: `registered_path`, `home_branch`, `current_branch` (or `null`) and `head` (the detached commit, or `null`) |
+| `store.git_unavailable` | error | `store_unavailable` (exit 6) | A write, claim or renewal on an entry with `git` when no `git` binary runs |
+| `project.branch_switched` | warning | | A read while paused |
+| `project.git_unavailable` | warning | | A read on an entry with `git` when no `git` binary runs |
+| `project.home_branch_recorded` | warning | | The first write that records the home branch of an entry registered before this change |
+
+A removed registered checkout needs no new code: `conflict.project_moved` (or `not_found.project`) with a hint to run `shipfr project relocate` in a remaining worktree.
+
+### Edge cases
+
+| Case | Behaviour |
+| --- | --- |
+| Detached HEAD on the registered checkout | Paused, `current_branch` null and `head` the commit |
+| A rebase or bisect in progress there | Paused while HEAD is detached; clears when it finishes or is aborted |
+| Removed registered checkout, `git worktree remove` | The entry's path is gone: commands from another worktree say to run `shipfr project relocate` there |
+| Removed main checkout, `rm -rf` | The common Git directory goes with it, so linked worktrees are no longer Git work trees; today's rule applies, which finds the registered UID with the registered path gone and says to relocate |
+| No `main` branch | The home branch is whatever was checked out at `project add` (`refs/heads/trunk`) |
+| Unborn branch (no commit yet) | The home branch is read with `git symbolic-ref` |
+| Branch renamed (`git branch -m main trunk`) | Paused, since the ref changed; `project relocate` accepts the new name |
+| Bare repository with only linked worktrees | Works: the registered checkout is a linked worktree like any other |
+| Registered checkout is itself a linked worktree | Works the same; the main working tree is just another worktree |
+| Reftable refs (`git init --ref-format=reftable`) | Works, because Git is asked: the `HEAD` file holds a stub, `ref: refs/heads/.invalid` |
+| Symbolic links or case-only differences in paths | Compared as real paths, as the registry already does |
+| `.shipfr/` ignored by Git or absent on a branch | Rule 1 above still finds the project |
+| Two worktrees on one branch (`--force`) | Allowed by Git only on request; the queue is still the registered checkout's |
+| `GIT_DIR` or `GIT_WORK_TREE` set by a hook | Removed before ShipFR runs Git |
+| Submodules | A submodule is its own repository; its project resolves within it. Not tried in the prototype |
+
+### Cost
+
+One `git rev-parse` per command measured 9.2 ms on average over 50 runs (macOS on an Apple M4 Max, Git 2.54.0), so a command that resolves a project in a repository takes about 10 ms longer. Outside a repository the same Git call answers that there is none (not measured separately); without a `git` binary there is no call.
+
+### Out of scope
+
+- Attaching or forking a copied project (another clone, a copied folder): SHIP-73, M2. Only worktrees of one repository share a queue.
+- More than one live queue per project, or a queue per branch.
+- Syncing hand edits made in a worktree's own `.shipfr/` into the queue before they are merged.
+- Committing issue changes on the user's behalf.
+- What happens to claims when an accepted branch lacks their issues: they stay until released, revoked or expired; the epoch reset (SHIP-12.6) is the general recovery.
+
+## Prototype
+
+Run on 2026-12-02 in new `mktemp -d` folders with a temporary `HOME` and `SHIPFR_HOME`, then removed. Part one ran today's ShipFR (main at `e327455`, built with `pnpm build`); part two ran a scratch script that applies this record's rule over `git rev-parse` (not product code).
+
+**Today, two worktrees and a branch switch:**
+
+| Step | Command | What it showed |
+| --- | --- | --- |
+| Register on `main` | `git init -b main repo`, `shipfr project add --init --key ATL`, two `issue create`, commit | `ATL-1`, `ATL-2` |
+| Second worktree | `git worktree add ../wt-b -b feat-b`, then `shipfr issue list` in `wt-b` | `conflict.project_moved`: "…/wt-b is a copy", exit 4 |
+| The workaround | `shipfr --project ATL issue create --title 'From wt-b'` in `wt-b` | Works; `ATL-3` written, untracked, in `repo` |
+| Branch switch | `git switch other` in `repo` (with `ATL-3` committed there as "Only on other") | `issue list` silently shows the other branch's files, plus the untracked `ATL-3` carried over: two `ATL-3`, `identity.duplicate_id` |
+| A write meanwhile | `shipfr issue edit ATL-3 --status in_progress` | `identity.ambiguous_id`; an edit by UID would have written to the other branch's file |
+| Switch back | `git switch main` | Three issues again |
+
+**The planning-worktree alternative, briefly:**
+
+| Step | Command | What it showed |
+| --- | --- | --- |
+| Register a planning worktree | `git worktree add ../planning -b shipfr-planning`, `shipfr project add` there, one `issue create`, commit | Registered at `…/planning` |
+| Switch code branches | `git switch other` in `repo`, `shipfr --project ATL issue list` | The queue doesn't move: the planning branch's three issues |
+| From the main checkout | `shipfr issue list` in `repo` | `conflict.project_moved`, "a copy": every other worktree still needs this record's resolution |
+| History | `git log --oneline main -- .shipfr` and `shipfr-planning -- .shipfr` | The planning commit is only on `shipfr-planning` until merged |
+
+**This record's rule** (`resolve` in the scratch script, from the folder named):
+
+| Step | Command | Result |
+| --- | --- | --- |
+| Register | `shipfr project add` in `repo` on `main` | `git: {common_dir: $T/repo/.git, branch: refs/heads/main}` |
+| From a worktree | `wt-b`, and `wt-b/.shipfr` | Resolves to `repo`; live |
+| Switch the registered checkout | `git -C repo switch -c other` | Paused from both `repo` and `wt-b`: home `refs/heads/main`, now `refs/heads/other` |
+| Switch back | `git -C repo switch main` | Live |
+| Detached HEAD | `git -C repo switch --detach` | Paused, now detached |
+| Stopped rebase, then abort | `git -C repo rebase -x false HEAD~1`, `git rebase --abort` | Paused while stopped (detached); live after the abort |
+| Switch in the worktree | `git -C wt-b switch -c feat-c` | Live: nothing changes |
+| Worktree without `.shipfr/` | `git -C wt-b rm -r .shipfr`, commit | Still resolves to `repo` (rule 1) |
+| A hook's `GIT_DIR` | `GIT_DIR=/nowhere` in `wt-b` | Resolves to `repo`: the variable is removed |
+| No `git` binary | `PATH=/nonexistent` in `repo`; in `wt-b` | `repo`: writes refused, reads warn; `wt-b`: today's rule |
+| Registered linked worktree | `git worktree add ../wt-r -b queue`, register `wt-r`, run in `repo` | Resolves to `wt-r`; live on `refs/heads/queue` |
+| `git worktree remove` of it | `git worktree remove wt-r`, run in `repo` | Registered checkout missing: run `shipfr project relocate` here |
+| `rm -rf` of the main checkout | `rm -rf repo-c`, `git rev-parse` in `wt-c` | Not a Git work tree; today's rule |
+| No `main` branch | `git init -b trunk`, register | Home `refs/heads/trunk`; live |
+| Unborn branch | `git init -b main` with no commit, register | Home `refs/heads/main`; live |
+| Reftable | `git init --ref-format=reftable`, a worktree, `cat .git/HEAD` | `HEAD` file is `ref: refs/heads/.invalid`; the worktree resolves, live on `refs/heads/main` |
+| Bare repository | `git clone --bare`, worktrees `bare-main` (main) and `bare-feat` | `bare-feat` resolves to `bare-main`; live |
+| Same branch twice | `git -C wt-b switch main` | Git: "fatal: 'main' is already used by worktree at …/repo" |
+| Cost | 50 runs of the `git rev-parse` above | 9.2 ms per call |
+
+## Alternatives considered
+
+| Option | Trade-off | Outcome |
+| --- | --- | --- |
+| **Canonical main checkout: the registered checkout's `.shipfr/` is the queue** | No new concept and today's layout; issue changes are ordinary files on the main branch. A feature branch in that checkout pauses writes | **Chosen** (decision-26) |
+| A dedicated planning worktree on its own branch | Code branch switches never move the queue, but a new concept to explain, issue history off the main branch until merged, and other worktrees still need this resolution | Rejected (decision-26; tried above) |
+| Defer worktrees to M2 | Nothing to build now, but agents in worktrees keep getting `conflict.project_moved` | Rejected (decision-26) |
+| Match worktrees by the descriptor's UID only | No Git involved, but a worktree and a copied folder look the same, and a worktree without `.shipfr/` isn't found | Rejected |
+| Read `.git` files instead of running Git | No process, but reftable repositories store HEAD elsewhere (the prototype's stub `HEAD`), and Git plans reftable as a future default | Rejected |
+| Require the repository's default branch | No branch to record, but a local repository often has no `origin/HEAD`, and some use `trunk` or `master` | Rejected: record the branch at `project add` |
+| A new command to accept a branch (`shipfr project accept-branch`) | A clearer name, but one more command; `relocate` already means "the queue lives here, as it is now" | Rejected (SHIP-12.1 review) |
+| Write as today when Git goes missing | Never blocks, but can write silently to another branch's files | Rejected: refuse writes, warn on reads |
+
+## Consequences
+
+- SHIP-12.4 builds this: a Git port in the store, the resolution in core's scope, the pause in the write path and claim calls, `project add` and `relocate` recording `git`, the codes above in `contracts`, and tests on temporary repositories only. The data-folder doc, the READMEs and the MCP tools doc change with it.
+- Agents can work from their own worktrees with no `--project`, and every one of them sees the same queue, the same claims and the same events.
+- Issue changes made by agents accumulate, uncommitted, in the registered checkout. Someone commits them there; ShipFR doesn't.
+- Readable IDs are allocated only in the registered checkout, so worktrees no longer create clashing numbers. Branches that carry their own `.shipfr/` edits can still bring duplicates when merged, reported as ADR 0001 says.
+- A person who uses the registered checkout for feature work pauses ShipFR until they switch back; the hint says how, and the README's setup advice says to keep it on the main branch.
+- Every command in a repository costs about 10 ms more, for one Git process.
+- An older ShipFR on the same data folder keeps the `git` field but doesn't pause.
