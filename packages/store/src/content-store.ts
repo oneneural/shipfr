@@ -14,6 +14,8 @@ import { basename, dirname, join, resolve } from "node:path";
 import {
 	type ContentStore,
 	type DescriptorField,
+	type DescriptorListEdit,
+	type DescriptorWrite,
 	type FieldsEdit,
 	type IssueCreateWrite,
 	type IssueFolderRead,
@@ -24,8 +26,15 @@ import {
 	type WriteJournal,
 	type WritePlan,
 } from "@shipfr/core";
-import { editSource, formatNewFile, parseSource, revisionOf } from "@shipfr/markdown";
+import {
+	editListItems,
+	editSource,
+	formatNewFile,
+	parseSource,
+	revisionOf,
+} from "@shipfr/markdown";
 import { createFile, replaceFile, syncFolder, tempPath } from "./atomic.ts";
+import { createDocumentReader, type OpenForRead } from "./documents.ts";
 import { type FileOps, nodeFileOps } from "./file-ops.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
 
@@ -36,13 +45,18 @@ const NOT_THERE = new Set(["ENOENT", "ENOTDIR"]);
 export interface ContentStoreOptions {
 	/** The calls an issue write makes; tests pass failing ones. */
 	readonly fileOps?: FileOps;
+	/** How a document is opened for reading; tests pass a recording one. */
+	readonly openDocument?: OpenForRead;
 }
 
 /** Project files on disk. Reading never writes, creates or touches anything (SHIP-45). */
 export function createFileContentStore({
 	fileOps = nodeFileOps,
+	openDocument,
 }: ContentStoreOptions = {}): ContentStore {
 	return {
+		...createDocumentReader(openDocument),
+
 		async resolveDirectory(base, path) {
 			const absolute = resolve(base, path);
 			try {
@@ -242,6 +256,65 @@ export function createFileContentStore({
 			}
 		},
 
+		async editDescriptorList(
+			root,
+			edit: DescriptorListEdit,
+			journal?: WriteJournal,
+		): Promise<DescriptorWrite> {
+			const path = descriptorPath(root);
+			const current = await readForWrite(path);
+			if (current === null) return { kind: "missing" };
+			const result = editListItems(current.bytes, edit);
+			if (!result.ok) {
+				const { error } = result;
+				if (error.code === "conflict.stale_revision") {
+					return { kind: "stale", currentRevision: error.currentRevision };
+				}
+				// Core decided the edit; reaching this is a bug, reported as `internal`.
+				if (error.code === "invalid_input") throw new Error(error.message);
+				return { kind: "refused", diagnostics: error.diagnostics };
+			}
+			if (result.bytes.length > MAX_FILE_BYTES) {
+				throw refusal(path, `would be larger than ${MAX_FILE_BYTES} bytes, the most ShipFR reads`);
+			}
+			const temp = tempPath(path);
+			await journal?.begin({
+				file: DESCRIPTOR_NAME,
+				newRevision: result.revision,
+				temps: [basename(temp)],
+				edited: [edit.key],
+				body: null,
+			});
+			let latest = edit.expectedRevision;
+			let replaced: boolean;
+			try {
+				replaced = await replaceFile(path, result.bytes, {
+					mode: current.mode,
+					temp,
+					ops: fileOps,
+					beforeRename: async () => {
+						latest = await revisionNow(path);
+						return latest === edit.expectedRevision;
+					},
+				});
+			} catch (error) {
+				if (error instanceof PortFailure) throw error;
+				throw ioFailure("write", path, error);
+			}
+			return replaced
+				? { kind: "written", revision: result.revision }
+				: { kind: "stale", currentRevision: latest };
+		},
+
+		async settleDescriptorWrite(root, temps) {
+			const folder = join(root, ".shipfr");
+			for (const temp of temps) {
+				if (!isTempOf(DESCRIPTOR_NAME, temp)) continue;
+				const path = join(folder, temp);
+				if ((await regularFile(path)) !== null) await fileOps.unlink(path).catch(() => undefined);
+			}
+		},
+
 		async createDescriptor(root, fields: readonly DescriptorField[]) {
 			const folder = join(root, ".shipfr");
 			const bytes = formatNewFile(fields);
@@ -404,8 +477,10 @@ function refusal(path: string, why: string): PortFailure {
 	});
 }
 
+const DESCRIPTOR_NAME = "project.md";
+
 function descriptorPath(root: string): string {
-	return join(root, ".shipfr", "project.md");
+	return join(root, ".shipfr", DESCRIPTOR_NAME);
 }
 
 function issuesPath(root: string): string {
