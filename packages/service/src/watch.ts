@@ -452,7 +452,9 @@ export function createProjectWatching(options: ProjectWatchingOptions): ProjectW
 				};
 				watched.set(entry.uid, fresh);
 				arm(fresh);
-				add(fresh, "all");
+				// Only the issues, which a start or a project add waits for. The documents (a first look reads every one, and
+				// they can be many) are taken by the full look `arm` schedules just after, which nothing waits for.
+				add(fresh, "all", false);
 				now.push(flush(fresh));
 			} else if (w.entry.path !== entry.path) {
 				// Relocated: the old folder is no longer watched, and the new one is compared with what was seen.

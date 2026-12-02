@@ -520,6 +520,15 @@ describe("watching mounted documents", () => {
 		expect(live("/dev/a")?.mounts).toStrictEqual([[MOUNT]]);
 	});
 
+	it("starts without waiting for any project's documents, then compares them", async () => {
+		const { reconciler, watching } = setup({ armGraceMs: 30 });
+		reconciler.entries = [A, B];
+		await watching.start();
+		expect(reconciler.documentRuns).toStrictEqual([]);
+		await until(() => reconciler.documentRuns.length === 2);
+		expect([...reconciler.documentRuns].sort()).toStrictEqual(["/dev/a", "/dev/b"]);
+	});
+
 	it("reconciles documents for a document hint, merged with issue hints into one reconcile", async () => {
 		const { reconciler, watching, live } = setup();
 		await watching.start();
@@ -551,9 +560,11 @@ describe("watching mounted documents", () => {
 	});
 
 	it("reconciles documents of a project the service mounted in, and only that one", async () => {
-		const { reconciler, watching } = setup();
+		const { reconciler, watching } = setup({ armGraceMs: 30 });
 		reconciler.entries = [A, B];
 		await watching.start();
+		// The documents compared once each, at the full look after each watcher starts.
+		await until(() => reconciler.documentRuns.length === 2);
 		const runs = reconciler.documentRuns.length;
 		for (const listener of reconciler.mountListeners) listener("b");
 		await until(() => reconciler.documentRuns.length === runs + 1);

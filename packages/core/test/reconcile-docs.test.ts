@@ -119,6 +119,27 @@ describe("the reconciler's documents", () => {
 		});
 	});
 
+	it("leaves the documents out of a baseline asked without them, and takes them as seen at the next reconcile", async () => {
+		const { content, reconciler, documents } = setup();
+		expect(await reconciler.reconcile(ENTRY, "all", { documents: false })).toStrictEqual({
+			kind: "reconciled",
+			published: 0,
+		});
+		expect(content.documentCalls).toStrictEqual([]);
+		expect(reconciler.watchMounts(ATLAS_UID)).toStrictEqual([]);
+		content.document(ROOT, "docs/new.md", "# New\n");
+		// Even a reconcile not asked for documents takes them, since none were seen: silently, with the mounts.
+		const next = await reconciler.reconcile(ENTRY, []);
+		expect(next).toMatchObject({ kind: "reconciled", published: 0 });
+		expect(next.kind === "reconciled" ? next.mounts?.map((m) => m.path) : null).toStrictEqual([
+			"docs",
+		]);
+		expect(documents()).toStrictEqual([]);
+		content.document(ROOT, "docs/new.md", "# New, edited\n");
+		await reconciler.reconcile(ENTRY, [], { documents: true });
+		expect(documents()).toStrictEqual([doc("docs/new.md", rev("# New, edited\n"))]);
+	});
+
 	it("compares documents only when asked, or on a full reconcile", async () => {
 		const { content, reconciler, documents } = setup();
 		await reconciler.reconcile(ENTRY, "all");

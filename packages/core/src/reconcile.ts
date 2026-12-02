@@ -51,7 +51,8 @@ export type ReconcileScope = "all" | readonly string[];
 export interface ReconcileOptions {
 	/**
 	 * Whether to compare the project's mounted documents too (SHIP-13.12): the walk `doc list` makes, the stats
-	 * compared with what was seen, and only new and changed files read. Default: when `scope` is `all`.
+	 * compared with what was seen, and only new and changed files read. Default: when `scope` is `all`. A baseline
+	 * without them leaves them to the next reconcile, which takes them as seen, whatever it is asked.
 	 */
 	readonly documents?: boolean;
 }
@@ -166,7 +167,7 @@ export function createReconciler(
 		return new Map(list.map((name, i) => [name, reads[i] ?? "gone"]));
 	};
 
-	const baseline = async (entry: RegistryEntry): Promise<ReconcileResult> => {
+	const baseline = async (entry: RegistryEntry, documents: boolean): Promise<ReconcileResult> => {
 		const state: Seen = {
 			present: false,
 			descriptor: null,
@@ -193,6 +194,8 @@ export function createReconciler(
 					if (read !== "gone" && !state.touched?.has(name)) state.files?.set(name, read);
 				}
 			}
+			// Without them, the next reconcile takes the documents as seen (their mounts not yet being known).
+			if (!documents) return { kind: "reconciled", published: 0 };
 			const found = await documentsOf(entry, state, project, false);
 			return found.mounts === undefined
 				? { kind: "reconciled", published: 0 }
@@ -433,7 +436,7 @@ export function createReconciler(
 		const state = seen.get(entry.uid);
 		if (state === undefined) {
 			try {
-				return await baseline(entry);
+				return await baseline(entry, options.documents ?? scope === "all");
 			} catch (error) {
 				return failed(error);
 			}
