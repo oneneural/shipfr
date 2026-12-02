@@ -1,29 +1,38 @@
 import { Menu as BaseMenu } from "@base-ui/react/menu";
+import { Check } from "lucide-react";
 import type { ComponentProps, ReactElement } from "react";
 import { cn } from "../../lib/cn.ts";
 
 export const Menu = BaseMenu.Root;
 export const MenuTrigger = BaseMenu.Trigger;
+export const MenuRadioGroup = BaseMenu.RadioGroup;
 
-/** The floating list: fades and scales in from its trigger (150 ms in, 100 ms out). */
+/** The floating list: fades and scales in from its trigger, 4 px towards where it opens (150 ms in, 100 ms out). */
 export function MenuContent({
 	className,
+	side = "bottom",
 	align = "start",
 	sideOffset = 4,
 	...props
 }: ComponentProps<typeof BaseMenu.Popup> & {
+	side?: "top" | "bottom";
 	align?: "start" | "center" | "end";
 	sideOffset?: number;
 }): ReactElement {
 	return (
 		<BaseMenu.Portal>
-			<BaseMenu.Positioner className="z-50 outline-none" align={align} sideOffset={sideOffset}>
+			<BaseMenu.Positioner
+				className="z-50 outline-none"
+				side={side}
+				align={align}
+				sideOffset={sideOffset}
+			>
 				<BaseMenu.Popup
 					data-slot="menu-content"
 					className={cn(
 						"min-w-(--anchor-width) origin-(--transform-origin) rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-popover outline-none",
 						"transition-[opacity,scale,translate] duration-150 ease-out-expo data-ending-style:duration-100 data-ending-style:ease-in",
-						"data-starting-style:-translate-y-1 data-starting-style:scale-[0.98] data-starting-style:opacity-0 data-ending-style:scale-[0.98] data-ending-style:opacity-0",
+						"data-starting-style:-translate-y-1 data-[side=top]:data-starting-style:translate-y-1 data-starting-style:scale-[0.98] data-starting-style:opacity-0 data-ending-style:scale-[0.98] data-ending-style:opacity-0",
 						className,
 					)}
 					{...props}
@@ -46,6 +55,31 @@ export function MenuItem({
 			)}
 			{...props}
 		/>
+	);
+}
+
+/** One of a few choices: the chosen one is checked, and picking one closes the menu. */
+export function MenuRadioItem({
+	className,
+	children,
+	closeOnClick = true,
+	...props
+}: ComponentProps<typeof BaseMenu.RadioItem>): ReactElement {
+	return (
+		<BaseMenu.RadioItem
+			data-slot="menu-radio-item"
+			closeOnClick={closeOnClick}
+			className={cn(
+				"flex h-8 cursor-default select-none items-center gap-2 rounded-sm px-2 text-sm outline-none data-highlighted:bg-muted",
+				className,
+			)}
+			{...props}
+		>
+			{children}
+			<BaseMenu.RadioItemIndicator className="ml-auto flex text-foreground">
+				<Check className="size-4" strokeWidth={1.5} aria-hidden="true" />
+			</BaseMenu.RadioItemIndicator>
+		</BaseMenu.RadioItem>
 	);
 }
 

@@ -8,18 +8,21 @@ Vite (Rolldown) with the React plugin, React 19, TanStack Router (routes in code
 
 | File | Holds |
 | --- | --- |
-| `index.html` | The page: the favicons and the root element |
+| `index.html` | The page: the favicons, `/theme.js` and the root element |
+| `public/theme.js` | Applies the chosen theme before the first paint (see Themes); copied beside `index.html` as it is |
 | `src/main.tsx` | The providers: Base UI's CSP mode (no inline styles), the query client, tooltips and the router |
 | `src/router.tsx` | The routes: the shell, `/` (the first project, or the first-run screen), `/projects/$ref` (a key in any case, or a UID: its issues) and `/projects/$ref/issues/$issue` (the same, with that issue open); unknown paths go to `/` |
 | `src/api.ts` | The one `@shipfr/client` client (`address: ""`, the page's own origin, no token) and the queries: `["projects"]`, `["project", uid, "issues"]` and `["project", uid, "issue", ref]` |
 | `src/live.ts` | Follows the event stream: what each event makes stale is `invalidationsFor` (`src/issues.ts`); it says when the connection drops, stops or is refused |
 | `src/issues.ts` | Pure helpers for the issue list: groups and their order, issue refs in URLs, relative times, the selection's moves, what an event makes stale, the detail panel's width |
+| `src/theme.ts` | The theme choice: read from and kept in its cookie, applied at once, System following the OS |
+| `src/lib/cookies.ts` | Reading and writing the page's preference cookies (see Themes for why not `localStorage`) |
 | `src/lib/hooks.ts` | `useNow` (a clock for relative times), `useDelayed` (skeletons only after 150 ms), `useWidth` |
 | `src/state.ts` | Pure helpers: errors as values, signed out or unreachable, project names, references and labels |
-| `src/styles.css` | The design tokens for both themes, from the [design guide](../../../docs/design/README.md) |
+| `src/styles.css` | The design tokens for both themes (light on `:root`, dark on `:root.dark`), the overscroll rule, from the [design guide](../../../docs/design/README.md) |
 | `src/fonts.css` | The font faces |
-| `src/components/` | The sidebar (projects, the `⌘⇧P` switcher, the current project's Issues), the view header, the status bar, the brand, copyable commands, the issue list, status and priority icons, problems, Markdown |
-| `src/components/ui/` | shadcn components (Button, Kbd, Menu, Tooltip) |
+| `src/components/` | The sidebar (projects, the `⌘⇧P` switcher, the current project's Issues, the theme menu at its foot), the view header, the status bar, the brand, copyable commands, the issue list, status and priority icons, problems, Markdown |
+| `src/components/ui/` | shadcn components (Button, Kbd, Menu with radio items, Tooltip) |
 | `src/screens/` | A project's issues with the detail panel, the first-run screen and the signed-out page |
 | `vite.config.ts` | Builds into `apps/shipfr/web/`, assets never inlined (the CSP allows only files from the service), and writes `.vite/bundled.json` for the pack's license check |
 
@@ -32,7 +35,7 @@ The app never sees the token. `shipfr open` signs the browser in with a one-time
 - **Groups** in workflow order (To Do, In Progress, Review, Done), then "No status" for files whose status can't be read; empty groups are hidden. Rows inside are in the CLI's order. Invalid and read-only files are shown with their label, never hidden.
 - **Columns:** status (with the blocked badge), ID, title, priority, labels (two, then `+n`; hidden when the list is under 600 px), assignee, updated. "Updated" is `updated_at`: when the file last changed on this machine.
 - **The open issue** is in the URL: the readable ID, else the UID, else `file:<name>` for a file with neither (shown from the list's row, since `showIssue` can't address it). It opens beside the list, showing the row's values until its full read arrives. Two columns (body, properties) when the panel is at least 520 px wide, otherwise the properties first.
-- **Width:** the panel opens at 44 % of the main view, and its edge can be dragged or moved with ← and → (16 px a press); the list keeps at least 480 px and the panel at least 360 px. A dragged width is kept in `localStorage` (`shipfr.detail-width`). When the main view is under 840 px, the panel is a sheet over the list. This answers wireframe 01's open question.
+- **Width:** the panel opens at 44 % of the main view, and its edge can be dragged or moved with ← and → (16 px a press); the list keeps at least 480 px and the panel at least 360 px. A dragged width is kept in the `shipfr_detail_width` cookie, so it survives a service restart (see Themes). When the main view is under 840 px, the panel is a sheet over the list. This answers wireframe 01's open question.
 - **Keys:** ↑ ↓ (or J K), Home and End move the selection and focus; Enter opens the selected issue; Esc closes it and puts focus back on its row. With the issue open, moving the selection opens the next one in its place (replacing the history entry). No key acts while typing, in a menu or in a dialog. Rows are links, so a click, a middle-click or "open in a new tab" work too.
 
 ## Live
@@ -41,4 +44,8 @@ The status bar shows the connection: Live, Reconnecting (the stream dropped and 
 
 ## Themes, motion and size
 
-The theme follows the system (`prefers-color-scheme`). `prefers-reduced-motion` shortens every animation and leaves only colour and opacity transitions. Below 768 px the sidebar becomes an icon rail with the mark only.
+- **Theme:** Light, Dark or System, from the menu at the foot of the sidebar (Tab to it, Enter, the arrows, Enter; in the icon rail, its icon with a tooltip). System is the default and follows the OS setting, also when it changes while the page is open. A choice applies at once, without a reload, and every colour changes in the same frame (`.theme-switching` turns transitions off for it).
+- **Where the choice is kept:** the `shipfr_theme` cookie (`light` or `dark`; System clears it; any other value reads as System), for 400 days. Not `localStorage`: the service picks a new port at each start ([ADR 0003](../../../docs/adr/0003-one-local-service-per-user.md)), localStorage belongs to one origin, port included, and would be empty after every restart. A cookie belongs to the host, so every port on 127.0.0.1 shares it, and the choice survives a reload, a new sign-in and a restarted service. Other servers on 127.0.0.1 can read it; it is a preference, never a secret. The detail panel's width uses the same helpers (`src/lib/cookies.ts`).
+- **No flash:** `public/theme.js`, a plain script file in `<head>` (the CSP runs no inline script), reads the cookie and sets `.dark` on `<html>` and the `color-scheme` meta before the stylesheet paints anything. It repeats the rule in `src/theme.ts`; `test/theme.test.ts` runs it against every cookie case to keep the two in step. The tokens switch on `.dark`, and `color-scheme` follows, so scrollbars and native controls match. `dark:` utilities match `.dark` too.
+- **No bounce:** every element has `overscroll-behavior-y: none`, so neither the page nor any pane rubber-bands or passes its scroll on at its ends; wheel, trackpad and keyboard scrolling are unchanged. The page keeps its sideways overscroll, so the back and forward swipe still works; a pane that scrolls sideways (code blocks and tables in Markdown) adds `overscroll-x-none` itself.
+- **Motion and size:** `prefers-reduced-motion` shortens every animation and leaves only colour and opacity transitions. Below 768 px the sidebar becomes an icon rail with the mark only.

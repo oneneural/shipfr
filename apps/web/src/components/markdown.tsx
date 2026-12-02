@@ -116,12 +116,12 @@ const COMPONENTS: Components = {
 	),
 	pre: ({ node: _node, ...props }) => (
 		<pre
-			className="my-3 overflow-x-auto rounded-sm border bg-muted/50 p-3 font-mono text-[12px] leading-5 [&>code]:bg-transparent [&>code]:p-0"
+			className="my-3 overflow-x-auto overscroll-x-none rounded-sm border bg-muted/50 p-3 font-mono text-[12px] leading-5 [&>code]:bg-transparent [&>code]:p-0"
 			{...props}
 		/>
 	),
 	table: ({ node: _node, ...props }) => (
-		<div className="my-3 overflow-x-auto">
+		<div className="my-3 overflow-x-auto overscroll-x-none">
 			<table className="w-full border-collapse text-left text-sm" {...props} />
 		</div>
 	),

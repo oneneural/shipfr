@@ -27,21 +27,22 @@ import {
 	panelLayout,
 } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
+import { cookieText, cookieValue, writeCookie } from "../lib/cookies.ts";
 import { useDelayed, useNow, useWidth } from "../lib/hooks.ts";
 import { issueCountLabel, projectName, projectRef, STATE_LABEL } from "../state.ts";
 import { IssueDetailPanel } from "./issue-detail.tsx";
 
-/** Where a dragged panel width is kept, per browser. */
-const WIDTH_KEY = "shipfr.detail-width";
+/** The cookie that keeps a dragged panel width, per browser, across service restarts (lib/cookies.ts). */
+const WIDTH_COOKIE = "shipfr_detail_width";
 /** How far ← and → move the panel's edge. */
 const KEY_STEP = 16;
 
 function storedWidth(): number | null {
-	const value = Number(globalThis.localStorage?.getItem(WIDTH_KEY));
+	const value = Number(cookieValue(document.cookie, WIDTH_COOKIE));
 	return Number.isFinite(value) && value > 0 ? value : null;
 }
 
-/** Keys the list handles never fire while typing, inside a menu or dialog, or on the panel's edge. */
+/** Keys the list handles never fire while typing, inside a menu or dialog (or on its open button), or on the panel's edge. */
 function ignored(event: KeyboardEvent): boolean {
 	if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return true;
 	const target = event.target instanceof HTMLElement ? event.target : null;
@@ -49,7 +50,8 @@ function ignored(event: KeyboardEvent): boolean {
 	if (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return true;
 	// The panel's edge moves with ← and →; ↑ ↓, Enter and Esc still work there.
 	if (target.closest('[role="separator"]') !== null) return event.key.startsWith("Arrow");
-	return target.closest('[role="menu"], [role="dialog"]') !== null;
+	// A menu's own button while it opens counts as the menu: its keys are the menu's, not the list's.
+	return target.closest('[role="menu"], [role="dialog"], [aria-expanded="true"]') !== null;
 }
 
 /**
@@ -146,7 +148,7 @@ export function ProjectIssues({
 	const [wanted, setWanted] = useState<number | null>(storedWidth);
 	const layout = panelLayout(areaWidth, wanted);
 	useEffect(() => {
-		if (wanted !== null) globalThis.localStorage?.setItem(WIDTH_KEY, String(wanted));
+		if (wanted !== null) writeCookie(cookieText(WIDTH_COOKIE, String(Math.round(wanted))));
 	}, [wanted]);
 	// From the width as it stands, so keys repeated faster than a render each count.
 	const resize = (to: (current: number) => number): void =>

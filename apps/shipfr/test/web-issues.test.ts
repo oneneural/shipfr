@@ -2,41 +2,14 @@ import { spawn } from "node:child_process";
 import { readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Envelope, IssueShow, WebOpen } from "@shipfr/contracts";
-import { type Browser, chromium, type Page } from "playwright-core";
-import { afterAll, describe, expect, it } from "vitest";
+import type { Browser, Page } from "playwright-core";
+import { describe, expect, it } from "vitest";
 import { machine } from "./harness.ts";
 import { bin, type Machine, shipfr, startService } from "./service-harness.ts";
+import { browser, js, shows } from "./web-harness.ts";
 
-// SHIP-11.5: the issue list and detail in a real browser, against the built binary and web build, following changes
-// made by the CLI, MCP and an editor. playwright-core drives the installed Google Chrome (no browser download); a
-// Chrome elsewhere can be named with SHIPFR_TEST_CHROME. In CI (`CI` set) a missing Chrome fails the run; on a
-// machine without Chrome the suite is skipped with the reason.
-
-async function launch(): Promise<Browser | string> {
-	const path = process.env.SHIPFR_TEST_CHROME;
-	try {
-		return await chromium.launch(
-			path === undefined
-				? { channel: "chrome", headless: true }
-				: { executablePath: path, headless: true },
-		);
-	} catch (error) {
-		const reason = `Chrome could not start: ${(error as Error).message.split("\n")[0]}`;
-		if (process.env.CI !== undefined) throw new Error(`${reason} (CI needs the browser tests)`);
-		return reason;
-	}
-}
-
-const chrome = await launch();
-if (typeof chrome === "string") process.stderr.write(`Skipping the browser tests. ${chrome}\n`);
-const browser = typeof chrome === "string" ? null : chrome;
-
-afterAll(async () => {
-	await browser?.close();
-});
-
-/** Each live change must show within this, without a reload (AC3). */
-const LIVE_MS = 2_000;
+// SHIP-11.5: the issue list and detail in a real browser (web-harness.ts), against the built binary and web build,
+// following changes made by the CLI, MCP and an editor.
 
 const ATLAS_UID = "019b3fa1-2ce8-7000-8000-000000000001";
 
@@ -64,23 +37,6 @@ Raw HTML: <script>window.ran = 1</script> <img src="x" onerror="window.ran = 2">
 
 [docs](https://shipfr.sh/docs) [bad](javascript:window.ran=3) [encoded](jav&#x61;script:window.ran=4)
 `;
-
-/** Runs a script in the page and returns its value (the tests compile without the DOM's types). */
-async function js<T>(page: Page, expression: string): Promise<T> {
-	return (await page.evaluate(expression)) as T;
-}
-
-/**
- * Waits until `expression` is true in the page, within the live budget. It polls from here: the page's CSP refuses
- * `eval`, which `waitForFunction` with a string would need.
- */
-async function shows(page: Page, expression: string, ms = LIVE_MS): Promise<void> {
-	const deadline = Date.now() + ms;
-	while ((await js(page, `Boolean(${expression})`)) !== true) {
-		if (Date.now() > deadline) throw new Error(`not shown within ${ms} ms: ${expression}`);
-		await new Promise((resolve) => setTimeout(resolve, 50));
-	}
-}
 
 const rowKeys = (page: Page): Promise<string[]> =>
 	js(page, `[...document.querySelectorAll("[data-issue]")].map((r) => r.dataset.issue)`);
