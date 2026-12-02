@@ -81,7 +81,7 @@ describe("the runtime store", () => {
 		expect(mode(`${path}-shm`)).toBe(0o600);
 		const db = new DatabaseSync(path, { readOnly: true });
 		try {
-			expect({ ...db.prepare("PRAGMA user_version").get() }).toStrictEqual({ user_version: 3 });
+			expect({ ...db.prepare("PRAGMA user_version").get() }).toStrictEqual({ user_version: 4 });
 			expect({ ...db.prepare("PRAGMA application_id").get() }).toStrictEqual({
 				application_id: 0x53485052,
 			});
@@ -91,7 +91,7 @@ describe("the runtime store", () => {
 		} finally {
 			db.close();
 		}
-		expect(RUNTIME_SCHEMA_VERSION).toBe(3);
+		expect(RUNTIME_SCHEMA_VERSION).toBe(4);
 	});
 
 	it("answers new, pending, done and reused, and keeps receipts across a reopen", async () => {
@@ -166,7 +166,7 @@ describe("the runtime store", () => {
 				"a newer schema",
 				(path) => {
 					const db = new DatabaseSync(path);
-					db.exec("PRAGMA application_id = 1397248082; PRAGMA user_version = 4; CREATE TABLE t(x)");
+					db.exec("PRAGMA application_id = 1397248082; PRAGMA user_version = 5; CREATE TABLE t(x)");
 					db.close();
 				},
 				"newer_schema",
@@ -339,7 +339,7 @@ describe("the runtime store", () => {
 			// Back to 1, as a file written by v0.3 would be, with the journal table gone.
 			const back = new DatabaseSync(path);
 			back.exec(
-				"DROP TABLE writes; DROP TABLE claims; DROP TABLE claim_clock; PRAGMA user_version = 1;",
+				"DROP TABLE writes; DROP TABLE claims; DROP TABLE claim_clock; DROP TABLE claim_epochs; DROP TABLE claim_holders; PRAGMA user_version = 1;",
 			);
 			back.close();
 			const store = open(data);
@@ -351,7 +351,7 @@ describe("the runtime store", () => {
 			const check = new DatabaseSync(path, { readOnly: true });
 			try {
 				expect({ ...check.prepare("PRAGMA user_version").get() }).toStrictEqual({
-					user_version: 3,
+					user_version: 4,
 				});
 			} finally {
 				check.close();

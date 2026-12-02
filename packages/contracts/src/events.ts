@@ -3,7 +3,8 @@ import type { EditableField } from "./issue.ts";
 /**
  * What changed. The service's own writes give one per successful write that wrote something (none for a failed or
  * unchanged one): `issue.created`, `issue.edited`, `project.added` and `project.relocated`; its claim calls give
- * `issue.claimed`, `issue.claim_renewed`, `issue.claim_released` and `issue.claim_revoked`, which change no file. Files changed outside
+ * `issue.claimed`, `issue.claim_renewed`, `issue.claim_released` and `issue.claim_revoked`, which change no file, and
+ * `project.claims_reset` (issue null) when a project's claim epoch moves on and live claims end. Files changed outside
  * ShipFR while the service runs give `issue.created`, `issue.edited`, `issue.renamed`, `issue.deleted` and
  * `project.edited`.
  */
@@ -18,6 +19,7 @@ export type ChangeKind =
 	| "issue.claim_revoked"
 	| "project.added"
 	| "project.edited"
+	| "project.claims_reset"
 	| "project.relocated";
 
 /** Who made a change: the service itself (through the CLI, MCP or the API), or something else (an editor, git). */

@@ -41,6 +41,7 @@ function fakeApi(
 		renewClaim: answer("renewClaim"),
 		releaseClaim: answer("releaseClaim"),
 		revokeClaim: answer("revokeClaim"),
+		resetClaims: answer("resetClaims"),
 	};
 }
 
@@ -220,6 +221,8 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 				add_labels: [],
 				title: "New",
 				idempotency_key: "k-1",
+				// The session's holder, never an argument (SHIP-39).
+				holder: { token: TOKEN, actor: "ship-cl", via: "mcp test" },
 			},
 		],
 	])("%s %j", async (name, args, method, input) => {

@@ -56,7 +56,9 @@ shipfr issue edit MYP-1 --add-label ux --remove-label backend --estimate "2 days
 shipfr issue edit MYP-1 --body-file notes.md    # or --body-file - < notes.md; the frontmatter stays as it is
 shipfr issue create --title "Fix login" --idempotency-key "$(uuidgen)"   # safe to run again: applied at most once, even if the first run was killed
 shipfr issue claim MYP-1 --actor dana  # a 60-minute lease: anyone else claiming it is told who holds it and until when
+shipfr issue edit MYP-1 --status done --actor dana   # on a claimed issue only the holder changes the status
 shipfr issue release MYP-1 --actor dana
+shipfr project reset-claims --actor dana   # ends every live claim in the project, when the agents that held them are gone
 shipfr workspace                      # where ShipFR keeps its registry
 
 mv ~/dev/my-project ~/work/my-project

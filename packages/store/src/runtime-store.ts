@@ -4,10 +4,13 @@ import { join } from "node:path";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import {
 	type ClaimDecision,
+	type ClaimEpoch,
 	type ClaimKey,
 	type ClaimRead,
 	type ClaimRecord,
 	type ClaimState,
+	type EpochReason,
+	type EpochRotation,
 	type InterruptedWrite,
 	type KeyedOperation,
 	type KeyRequest,
@@ -88,10 +91,33 @@ const MIGRATIONS: readonly string[] = [
 		id INTEGER PRIMARY KEY CHECK (id = 1),
 		high_water TEXT NOT NULL
 	) STRICT;`,
+	// v4, fencing (SHIP-39, SHIP-40): each claim keeps the project's claim epoch it was granted in (1 until a project
+	// first moves on); one row per project whose epoch moved on; and the last generation each holder (a digest) was
+	// granted per issue, so a holder whose claim someone else's followed hears that it was superseded.
+	`ALTER TABLE claims ADD COLUMN epoch INTEGER NOT NULL DEFAULT 1;
+	CREATE TABLE claim_epochs (
+		project_uid TEXT PRIMARY KEY,
+		epoch INTEGER NOT NULL,
+		rotated_at TEXT NOT NULL,
+		reason TEXT NOT NULL CHECK (reason IN ('recovery', 'reset')),
+		rotated_by TEXT
+	) STRICT;
+	CREATE TABLE claim_holders (
+		project_uid TEXT NOT NULL,
+		issue_uid TEXT NOT NULL,
+		holder TEXT NOT NULL,
+		generation INTEGER NOT NULL,
+		PRIMARY KEY (project_uid, issue_uid, holder)
+	) STRICT;
+	INSERT INTO claim_holders (project_uid, issue_uid, holder, generation)
+		SELECT project_uid, issue_uid, holder, generation FROM claims;`,
 ];
 
 /** The first schema version with claims: an older file has none, and a read says so without migrating it. */
 const CLAIMS_SINCE = 3;
+
+/** The first schema version with claim epochs: in an older file every claim is from epoch 1. */
+const EPOCHS_SINCE = 4;
 
 /** The schema version this ShipFR writes; a newer file is never written. */
 export const RUNTIME_SCHEMA_VERSION = MIGRATIONS.length;
@@ -135,10 +161,24 @@ interface Statements {
 	readonly updateClaim: StatementSync;
 	readonly endLeases: StatementSync;
 	readonly seen: StatementSync;
+	readonly epoch: StatementSync;
+	readonly heldGeneration: StatementSync;
+	readonly recordHolder: StatementSync;
+	readonly liveInEpoch: StatementSync;
+	readonly rotate: StatementSync;
+}
+
+interface EpochRow {
+	readonly epoch: number | bigint;
+	readonly rotated_at: string;
+	readonly reason: string;
+	readonly rotated_by: string | null;
 }
 
 interface ClaimRow {
 	readonly generation: number | bigint;
+	/** Missing in a file from before epochs (schema v3), read without migrating it. */
+	readonly epoch?: number | bigint;
 	readonly state: string;
 	readonly actor: string;
 	readonly via: string;
@@ -311,15 +351,10 @@ export function createFileRuntimeStore(
 			let ruleFailed: { error: unknown } | undefined;
 			try {
 				return await use(({ statements }) => {
-					const row = statements.claim.get(key.projectUid, key.issueUid) as ClaimRow | undefined;
-					const clock = statements.highWater.get() as { high_water: string } | undefined;
+					const state = stateOf(statements, key, digest, path);
 					let decision: ClaimDecision<T>;
 					try {
-						decision = decide({
-							record: row === undefined ? null : claimOf(row, path),
-							holds: row !== undefined && digest !== null && sameDigest(row.holder, digest),
-							highWater: clock?.high_water ?? null,
-						});
+						decision = decide(state);
 					} catch (error) {
 						ruleFailed = { error };
 						throw error;
@@ -344,7 +379,9 @@ export function createFileRuntimeStore(
 							put.expiresAt,
 							put.endedAt,
 							put.endedBy,
+							put.epoch,
 						);
+						statements.recordHolder.run(key.projectUid, key.issueUid, digest, put.generation);
 					} else if (put !== null) {
 						statements.updateClaim.run(
 							put.generation,
@@ -369,6 +406,23 @@ export function createFileRuntimeStore(
 				throw error;
 			}
 		},
+		async readFence(key: ClaimKey, token: string | null): Promise<ClaimState> {
+			const digest = token === null ? null : sha256(token);
+			return use(({ statements }) => stateOf(statements, key, digest, path));
+		},
+		async rotateEpoch(
+			projectUid: string,
+			rotation: { readonly reason: EpochReason; readonly by: string | null; readonly at: string },
+		): Promise<EpochRotation> {
+			return use(({ statements }) => {
+				const before = epochOf(statements.epoch.get(projectUid) as EpochRow | undefined, path);
+				const live = statements.liveInEpoch.get(projectUid, before.epoch, rotation.at) as {
+					n: number | bigint;
+				};
+				statements.rotate.run(projectUid, rotation.at, rotation.reason, rotation.by);
+				return { epoch: before.epoch + 1, ended: Number(live.n) };
+			});
+		},
 		async readClaim(key: ClaimKey): Promise<ClaimRead> {
 			try {
 				if (opened !== undefined) {
@@ -377,10 +431,11 @@ export function createFileRuntimeStore(
 						opened.db,
 						() => statements.claim.get(key.projectUid, key.issueUid) as ClaimRow | undefined,
 						() => statements.highWater.get() as { high_water: string } | undefined,
+						() => statements.epoch.get(key.projectUid) as EpochRow | undefined,
 						path,
 					);
 				}
-				if (!exists(path)) return { kind: "read", record: null, highWater: null };
+				if (!exists(path)) return { kind: "read", record: null, highWater: null, epoch: 1 };
 				reading ??= await openReadOnly(path, busyTimeoutMs);
 				const db = reading;
 				const version = pragma(db, "user_version");
@@ -394,7 +449,8 @@ export function createFileRuntimeStore(
 					);
 				}
 				// A file from before claims has none; a read never brings it up.
-				if (version < CLAIMS_SINCE) return { kind: "read", record: null, highWater: null };
+				if (version < CLAIMS_SINCE)
+					return { kind: "read", record: null, highWater: null, epoch: 1 };
 				return readOne(
 					db,
 					() =>
@@ -405,6 +461,14 @@ export function createFileRuntimeStore(
 						db.prepare("SELECT high_water FROM claim_clock WHERE id = 1").get() as
 							| { high_water: string }
 							| undefined,
+					() =>
+						version < EPOCHS_SINCE
+							? undefined
+							: (db
+									.prepare(
+										"SELECT epoch, rotated_at, reason, rotated_by FROM claim_epochs WHERE project_uid = ?",
+									)
+									.get(key.projectUid) as EpochRow | undefined),
 					path,
 				);
 			} catch (error) {
@@ -593,7 +657,8 @@ function prepare(db: DatabaseSync): Statements {
 		highWater: db.prepare("SELECT high_water FROM claim_clock WHERE id = 1"),
 		grantClaim: db.prepare(
 			`INSERT OR REPLACE INTO claims (project_uid, issue_uid, generation, state, actor, via, holder, lease_ms,
-				claimed_at, renewed_at, expires_at, ended_at, ended_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				claimed_at, renewed_at, expires_at, ended_at, ended_by, epoch)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		),
 		// The holder stays: only a grant sets it.
 		updateClaim: db.prepare(
@@ -606,6 +671,26 @@ function prepare(db: DatabaseSync): Statements {
 		seen: db.prepare(
 			`INSERT INTO claim_clock (id, high_water) VALUES (1, ?)
 				ON CONFLICT (id) DO UPDATE SET high_water = excluded.high_water`,
+		),
+		epoch: db.prepare(
+			"SELECT epoch, rotated_at, reason, rotated_by FROM claim_epochs WHERE project_uid = ?",
+		),
+		heldGeneration: db.prepare(
+			"SELECT generation FROM claim_holders WHERE project_uid = ? AND issue_uid = ? AND holder = ?",
+		),
+		recordHolder: db.prepare(
+			`INSERT INTO claim_holders (project_uid, issue_uid, holder, generation) VALUES (?, ?, ?, ?)
+				ON CONFLICT (project_uid, issue_uid, holder) DO UPDATE SET generation = excluded.generation`,
+		),
+		liveInEpoch: db.prepare(
+			`SELECT count(*) AS n FROM claims
+				WHERE project_uid = ? AND state = 'held' AND epoch = ? AND expires_at > ?`,
+		),
+		// Epoch 1 has no row, so the first move on writes 2.
+		rotate: db.prepare(
+			`INSERT INTO claim_epochs (project_uid, epoch, rotated_at, reason, rotated_by) VALUES (?, 2, ?, ?, ?)
+				ON CONFLICT (project_uid) DO UPDATE SET epoch = epoch + 1, rotated_at = excluded.rotated_at,
+				reason = excluded.reason, rotated_by = excluded.rotated_by`,
 		),
 	};
 }
@@ -658,6 +743,7 @@ function claimOf(row: ClaimRow, path: string): ClaimRecord {
 	}
 	return {
 		generation: Number(row.generation),
+		epoch: row.epoch === undefined ? 1 : Number(row.epoch),
 		state: row.state as ClaimRecord["state"],
 		actor: row.actor,
 		via: row.via,
@@ -670,11 +756,52 @@ function claimOf(row: ClaimRow, path: string): ClaimRecord {
 	};
 }
 
-/** One issue's claim and the latest time seen, read in one snapshot. */
+/** What a claim call or a fenced edit decides by, inside the caller's transaction. */
+function stateOf(
+	statements: Statements,
+	key: ClaimKey,
+	digest: string | null,
+	path: string,
+): ClaimState {
+	const row = statements.claim.get(key.projectUid, key.issueUid) as ClaimRow | undefined;
+	const clock = statements.highWater.get() as { high_water: string } | undefined;
+	const held =
+		digest === null
+			? undefined
+			: (statements.heldGeneration.get(key.projectUid, key.issueUid, digest) as
+					| { generation: number | bigint }
+					| undefined);
+	return {
+		record: row === undefined ? null : claimOf(row, path),
+		holds: row !== undefined && digest !== null && sameDigest(row.holder, digest),
+		highWater: clock?.high_water ?? null,
+		epoch: epochOf(statements.epoch.get(key.projectUid) as EpochRow | undefined, path),
+		heldGeneration: held === undefined ? null : Number(held.generation),
+	};
+}
+
+const EPOCH_REASONS: ReadonlySet<string> = new Set<EpochReason>(["recovery", "reset"]);
+
+/** A project's claim epoch: 1 with no row; a row ShipFR could not have written means the file is damaged. */
+function epochOf(row: EpochRow | undefined, path: string): ClaimEpoch {
+	if (row === undefined) return { epoch: 1, rotatedAt: null, reason: null, by: null };
+	if (!EPOCH_REASONS.has(row.reason)) {
+		throw invalid(path, "damaged", `${path} holds a claim epoch ShipFR didn't write.`);
+	}
+	return {
+		epoch: Number(row.epoch),
+		rotatedAt: row.rotated_at,
+		reason: row.reason as EpochReason,
+		by: row.rotated_by,
+	};
+}
+
+/** One issue's claim, the latest time seen and the project's epoch, read in one snapshot. */
 function readOne(
 	db: DatabaseSync,
 	claim: () => ClaimRow | undefined,
 	highWater: () => { high_water: string } | undefined,
+	epoch: () => EpochRow | undefined,
 	path: string,
 ): ClaimRead {
 	db.exec("BEGIN");
@@ -685,6 +812,7 @@ function readOne(
 			kind: "read",
 			record: row === undefined ? null : claimOf(row, path),
 			highWater: clock?.high_water ?? null,
+			epoch: epochOf(epoch(), path).epoch,
 		};
 	} finally {
 		if (db.isTransaction) db.exec("COMMIT");

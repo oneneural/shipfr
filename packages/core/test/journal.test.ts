@@ -15,6 +15,7 @@ import {
 	MemoryContent,
 	MemoryRegistry,
 	memoryPorts,
+	uid,
 } from "./memory-ports.ts";
 
 // SHIP-67: every issue write is journaled; the next write to the project settles one that stopped mid-way.
@@ -76,6 +77,8 @@ describe("every issue write", () => {
 			"begin issue.create ATL-3-add-sign-in.md",
 			"end 1",
 			`interrupted ${ATLAS_UID}`,
+			// A status change is fenced under the lock, before the write (SHIP-39).
+			`fence ${uid(1)} locked`,
 			"begin issue.edit ATL-1-one.md",
 			"end 2",
 		]);

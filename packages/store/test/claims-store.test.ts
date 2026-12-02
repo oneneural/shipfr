@@ -49,6 +49,7 @@ function open(dataFolder: string): FileRuntimeStore {
 function record(extra: Partial<ClaimRecord> = {}): ClaimRecord {
 	return {
 		generation: 1,
+		epoch: 1,
 		state: "held",
 		actor: "ship-cl",
 		via: "cli",
@@ -78,6 +79,8 @@ function keep(
 	});
 }
 
+const EPOCH_1 = { epoch: 1, rotatedAt: null, reason: null, by: null };
+
 const mode = (path: string): number => statSync(path).mode & 0o777;
 const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
 
@@ -86,12 +89,20 @@ describe("claims in runtime.sqlite", () => {
 		const data = tempFolder();
 		const store = open(data);
 		const first = await store.updateClaim(KEY, TOKEN, keep(record(), true));
-		expect(first).toStrictEqual({ record: null, holds: false, highWater: null });
+		expect(first).toStrictEqual({
+			record: null,
+			holds: false,
+			highWater: null,
+			epoch: EPOCH_1,
+			heldGeneration: null,
+		});
 		const again = await store.updateClaim(KEY, TOKEN, keep(null, false));
 		expect(again).toStrictEqual({
 			record: record(),
 			holds: true,
 			highWater: "2026-12-02T10:00:00.000Z",
+			epoch: EPOCH_1,
+			heldGeneration: 1,
 		});
 		expect((await store.updateClaim(KEY, OTHER_TOKEN, keep(null, false))).holds).toBe(false);
 		expect((await store.updateClaim(KEY, null, keep(null, false))).holds).toBe(false);
@@ -143,6 +154,7 @@ describe("claims in runtime.sqlite", () => {
 			kind: "read",
 			record: record({ expiresAt: "2026-12-02T09:00:00.000Z" }),
 			highWater: "2026-12-02T09:00:00.000Z",
+			epoch: 1,
 		});
 		// A released claim keeps its end.
 		const released = await store.readClaim(other);
@@ -162,6 +174,7 @@ describe("claims in runtime.sqlite", () => {
 			kind: "read",
 			record: null,
 			highWater: null,
+			epoch: 1,
 		});
 	});
 
@@ -262,6 +275,7 @@ describe("reading claims", () => {
 			kind: "read",
 			record: null,
 			highWater: null,
+			epoch: 1,
 		});
 		expect(existsSync(join(data, RUNTIME_FILE))).toBe(false);
 	});
@@ -279,6 +293,7 @@ describe("reading claims", () => {
 			kind: "read",
 			record: record(),
 			highWater: "2026-12-02T10:00:00.000Z",
+			epoch: 1,
 		});
 		reader.close();
 		expect(readFileSync(path)).toStrictEqual(before);
@@ -304,13 +319,16 @@ describe("reading claims", () => {
 		});
 		writer.close();
 		const db = new DatabaseSync(path);
-		db.exec("DROP TABLE claims; DROP TABLE claim_clock; PRAGMA user_version = 2;");
+		db.exec(
+			"DROP TABLE claims; DROP TABLE claim_clock; DROP TABLE claim_epochs; DROP TABLE claim_holders; PRAGMA user_version = 2;",
+		);
 		db.close();
 		const reader = open(data);
 		expect(await reader.readClaim(KEY)).toStrictEqual({
 			kind: "read",
 			record: null,
 			highWater: null,
+			epoch: 1,
 		});
 		reader.close();
 		const check = new DatabaseSync(path, { readOnly: true });
@@ -327,7 +345,7 @@ describe("reading claims", () => {
 			"a newer schema",
 			(path) => {
 				const db = new DatabaseSync(path);
-				db.exec("PRAGMA application_id = 1397248082; PRAGMA user_version = 4; CREATE TABLE t(x)");
+				db.exec("PRAGMA application_id = 1397248082; PRAGMA user_version = 5; CREATE TABLE t(x)");
 				db.close();
 			},
 		],
@@ -425,5 +443,189 @@ describe("holder tokens", () => {
 		expect(left).toHaveLength(10);
 		expect(JSON.parse(b || "[]")).toStrictEqual(left);
 		expect(readdirSync(join(data, HOLDERS_FOLDER))).toHaveLength(10);
+	});
+});
+
+// SHIP-39, SHIP-40: schema v4, the claim epoch per project and the last generation each holder was granted.
+describe("fencing in runtime.sqlite", () => {
+	const OTHER_PROJECT = "019b3fa1-2ce8-7000-8000-000000000002";
+
+	it("reads what a fenced edit checks in one snapshot: the claim, the holder, its last generation, the epoch", async () => {
+		const data = tempFolder();
+		const store = open(data);
+		await store.updateClaim(KEY, TOKEN, keep(record(), true));
+		await store.updateClaim(KEY, OTHER_TOKEN, keep(record({ generation: 2 }), true));
+		expect(await store.readFence(KEY, TOKEN)).toStrictEqual({
+			record: record({ generation: 2 }),
+			holds: false,
+			highWater: "2026-12-02T10:00:00.000Z",
+			epoch: EPOCH_1,
+			heldGeneration: 1,
+		});
+		expect(await store.readFence(KEY, OTHER_TOKEN)).toMatchObject({
+			holds: true,
+			heldGeneration: 2,
+		});
+		expect(await store.readFence(KEY, null)).toMatchObject({ holds: false, heldGeneration: null });
+		store.close();
+		// Only digests are kept, in both tables.
+		const bytes = readFileSync(join(data, RUNTIME_FILE)).toString("latin1");
+		expect(bytes).not.toContain(TOKEN);
+		expect(bytes).not.toContain(OTHER_TOKEN);
+		const db = new DatabaseSync(join(data, RUNTIME_FILE), { readOnly: true });
+		try {
+			expect(
+				db
+					.prepare("SELECT holder, generation FROM claim_holders ORDER BY generation")
+					.all()
+					.map((row) => ({ ...row })),
+			).toStrictEqual([
+				{ holder: sha256(TOKEN), generation: 1 },
+				{ holder: sha256(OTHER_TOKEN), generation: 2 },
+			]);
+		} finally {
+			db.close();
+		}
+	});
+
+	it("moves one project to its next epoch, counting the live claims it ended, and keeps it", async () => {
+		const data = tempFolder();
+		const store = open(data);
+		const second = { projectUid: PROJECT, issueUid: "019b3fa1-2ce8-7000-8000-000000000043" };
+		const third = { projectUid: PROJECT, issueUid: "019b3fa1-2ce8-7000-8000-000000000044" };
+		const elsewhere = { projectUid: OTHER_PROJECT, issueUid: ISSUE };
+		await store.updateClaim(KEY, TOKEN, keep(record(), true));
+		await store.updateClaim(second, TOKEN, keep(record({ state: "released" }), true));
+		await store.updateClaim(
+			third,
+			TOKEN,
+			keep(record({ expiresAt: "2026-12-02T10:30:00.000Z" }), true),
+		);
+		await store.updateClaim(elsewhere, TOKEN, keep(record(), true));
+		// At 10:45 the third claim's lease is over and the second was released: one was live.
+		expect(
+			await store.rotateEpoch(PROJECT, {
+				reason: "recovery",
+				by: null,
+				at: "2026-12-02T10:45:00.000Z",
+			}),
+		).toStrictEqual({ epoch: 2, ended: 1 });
+		expect(
+			await store.rotateEpoch(PROJECT, {
+				reason: "reset",
+				by: "dana",
+				at: "2026-12-02T10:50:00.000Z",
+			}),
+		).toStrictEqual({ epoch: 3, ended: 0 });
+		store.close();
+
+		const again = open(data);
+		expect((await again.readFence(KEY, TOKEN)).epoch).toStrictEqual({
+			epoch: 3,
+			rotatedAt: "2026-12-02T10:50:00.000Z",
+			reason: "reset",
+			by: "dana",
+		});
+		expect((await again.readFence(elsewhere, TOKEN)).epoch).toStrictEqual(EPOCH_1);
+		// The claim rows stay as they were: a claim from an earlier epoch is over by the rule, not rewritten.
+		const read = await again.readClaim(KEY);
+		expect(read).toStrictEqual({
+			kind: "read",
+			record: record(),
+			highWater: "2026-12-02T10:00:00.000Z",
+			epoch: 3,
+		});
+	});
+
+	it("brings a schema 3 file up to 4, keeping its claims in epoch 1 and recording their holders", async () => {
+		const data = tempFolder();
+		const path = join(data, RUNTIME_FILE);
+		const first = open(data);
+		await first.updateClaim(KEY, TOKEN, keep(record({ generation: 3 }), true));
+		first.close();
+		// Back to schema 3, as v0.4 pre-releases before fencing wrote it.
+		const back = new DatabaseSync(path);
+		back.exec(
+			"DROP TABLE claim_epochs; DROP TABLE claim_holders; ALTER TABLE claims DROP COLUMN epoch; PRAGMA user_version = 3;",
+		);
+		back.close();
+
+		// A read neither migrates it nor fails on the missing column: every claim is in epoch 1.
+		const reader = open(data);
+		expect(await reader.readClaim(KEY)).toStrictEqual({
+			kind: "read",
+			record: record({ generation: 3 }),
+			highWater: "2026-12-02T10:00:00.000Z",
+			epoch: 1,
+		});
+		reader.close();
+		const version = (): unknown => {
+			const check = new DatabaseSync(path, { readOnly: true });
+			try {
+				return { ...check.prepare("PRAGMA user_version").get() };
+			} finally {
+				check.close();
+			}
+		};
+		expect(version()).toStrictEqual({ user_version: 3 });
+
+		const writer = open(data);
+		expect(await writer.readFence(KEY, TOKEN)).toStrictEqual({
+			record: record({ generation: 3 }),
+			holds: true,
+			highWater: "2026-12-02T10:00:00.000Z",
+			epoch: EPOCH_1,
+			heldGeneration: 3,
+		});
+		writer.close();
+		expect(version()).toStrictEqual({ user_version: 4 });
+	});
+
+	it("refuses an epoch row ShipFR didn't write", async () => {
+		const data = tempFolder();
+		const store = open(data);
+		await store.rotateEpoch(PROJECT, {
+			reason: "reset",
+			by: "dana",
+			at: "2026-12-02T10:00:00.000Z",
+		});
+		store.close();
+		const db = new DatabaseSync(join(data, RUNTIME_FILE));
+		// The CHECK keeps SQLite from writing it, so the row is forged with the check off.
+		db.exec("PRAGMA ignore_check_constraints = ON; UPDATE claim_epochs SET reason = 'other';");
+		db.close();
+		const again = open(data);
+		await expect(again.readFence(KEY, TOKEN)).rejects.toMatchObject({
+			error: { code: "store.runtime_invalid", details: { reason: "damaged" } },
+		});
+	});
+});
+
+describe("an actor's existing token", () => {
+	it("is read without creating the folder or a file, and is the one tokenFor made", async () => {
+		const data = tempFolder();
+		const tokens = createHolderTokens(data);
+		expect(await tokens.existingToken("ship-cl")).toStrictEqual({
+			ok: true,
+			value: null,
+			warnings: [],
+		});
+		expect(existsSync(join(data, HOLDERS_FOLDER))).toBe(false);
+		const made = await tokens.tokenFor("ship-cl");
+		expect(made.ok).toBe(true);
+		expect(await tokens.existingToken("ship-cl")).toStrictEqual(made);
+		expect(await tokens.existingToken("ship-cx")).toStrictEqual({
+			ok: true,
+			value: null,
+			warnings: [],
+		});
+		expect(readdirSync(join(data, HOLDERS_FOLDER))).toHaveLength(1);
+	});
+
+	it("refuses a holders path that is not a folder", async () => {
+		const data = tempFolder();
+		writeFileSync(join(data, HOLDERS_FOLDER), "x");
+		const read = await createHolderTokens(data).existingToken("ship-cl");
+		expect(read.ok).toBe(false);
 	});
 });

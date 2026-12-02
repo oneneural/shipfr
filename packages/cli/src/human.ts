@@ -1,5 +1,6 @@
 import {
 	type AddProjectResult,
+	type ClaimsReset,
 	type ClaimView,
 	type Diagnostic,
 	type EditableField,
@@ -408,6 +409,30 @@ export function issueClaim(
 		"",
 		style.bold(headline),
 		...labelled(fields, style),
+	].join("\n")}\n`;
+}
+
+export function claimsReset(
+	{ project, epoch, ended, reset_at }: ClaimsReset,
+	ctx: HumanContext,
+): string {
+	const { style } = ctx;
+	const headline =
+		ended === 0
+			? "Reset the claims: none was live"
+			: `Reset the claims: ${ended} live ${ended === 1 ? "claim" : "claims"} ended`;
+	return `${[
+		style.bold(projectLine(project, ctx)),
+		"",
+		style.bold(headline),
+		...labelled(
+			[
+				["Epoch", String(epoch)],
+				["At", reset_at],
+			],
+			style,
+		),
+		"Agents that held one claim it again before changing an issue's status.",
 	].join("\n")}\n`;
 }
 

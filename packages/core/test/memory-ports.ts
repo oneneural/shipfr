@@ -3,12 +3,15 @@ import type { Change, Outcome } from "@shipfr/contracts";
 import { editSource, formatNewFile, parseSource, revisionOf } from "@shipfr/markdown";
 import type {
 	ClaimDecision,
+	ClaimEpoch,
 	ClaimKey,
 	ClaimRead,
 	ClaimRecord,
 	ClaimState,
 	ContentStore,
 	DescriptorField,
+	EpochReason,
+	EpochRotation,
 	EventSink,
 	FieldEdit,
 	FieldsEdit,
@@ -517,6 +520,11 @@ export class MemoryRuntime implements RuntimeStore {
 	/** Makes `readClaim` answer `unavailable` with this message. */
 	unreadable: string | undefined;
 
+	/** Claim epochs by project UID; none means epoch 1. */
+	readonly epochs = new Map<string, ClaimEpoch>();
+	/** The last generation each token was granted, by `<project uid> <issue uid> <token>`. */
+	readonly holders = new Map<string, number>();
+
 	async readClaim(key: ClaimKey): Promise<ClaimRead> {
 		this.calls.push(`read claim ${key.issueUid}`);
 		if (this.unreadable !== undefined) return { kind: "unavailable", message: this.unreadable };
@@ -525,7 +533,59 @@ export class MemoryRuntime implements RuntimeStore {
 			kind: "read",
 			record: row === undefined ? null : structuredClone(row.record),
 			highWater: this.highWater,
+			epoch: this.epochOf(key.projectUid).epoch,
 		};
+	}
+
+	private epochOf(projectUid: string): ClaimEpoch {
+		return this.epochs.get(projectUid) ?? { epoch: 1, rotatedAt: null, reason: null, by: null };
+	}
+
+	private stateOf(key: ClaimKey, token: string | null): ClaimState {
+		const row = this.claims.get(`${key.projectUid} ${key.issueUid}`);
+		const held =
+			token === null ? undefined : this.holders.get(`${key.projectUid} ${key.issueUid} ${token}`);
+		return {
+			record: row === undefined ? null : structuredClone(row.record),
+			holds: row !== undefined && token !== null && row.holder === token,
+			highWater: this.highWater,
+			epoch: this.epochOf(key.projectUid),
+			heldGeneration: held ?? null,
+		};
+	}
+
+	async readFence(key: ClaimKey, token: string | null): Promise<ClaimState> {
+		this.calls.push(`fence ${key.issueUid}${(this.locks?.held.size ?? 0) > 0 ? " locked" : ""}`);
+		if (this.failure !== undefined) throw this.failure;
+		return this.stateOf(key, token);
+	}
+
+	async rotateEpoch(
+		projectUid: string,
+		rotation: { readonly reason: EpochReason; readonly by: string | null; readonly at: string },
+	): Promise<EpochRotation> {
+		this.calls.push(`rotate ${projectUid} ${rotation.reason}`);
+		if (this.failure !== undefined) throw this.failure;
+		const before = this.epochOf(projectUid).epoch;
+		let ended = 0;
+		for (const [id, claim] of this.claims) {
+			const { record } = claim;
+			if (
+				id.startsWith(`${projectUid} `) &&
+				record.state === "held" &&
+				record.epoch === before &&
+				record.expiresAt > rotation.at
+			) {
+				ended += 1;
+			}
+		}
+		this.epochs.set(projectUid, {
+			epoch: before + 1,
+			rotatedAt: rotation.at,
+			reason: rotation.reason,
+			by: rotation.by,
+		});
+		return { epoch: before + 1, ended };
 	}
 
 	async updateClaim<T>(
@@ -536,12 +596,7 @@ export class MemoryRuntime implements RuntimeStore {
 		this.calls.push(`claim ${key.issueUid}`);
 		if (this.failure !== undefined) throw this.failure;
 		const id = `${key.projectUid} ${key.issueUid}`;
-		const row = this.claims.get(id);
-		const decision = decide({
-			record: row === undefined ? null : structuredClone(row.record),
-			holds: row !== undefined && token !== null && row.holder === token,
-			highWater: this.highWater,
-		});
+		const decision = decide(this.stateOf(key, token));
 		if (decision.endLeasesAt !== null) {
 			const end = decision.endLeasesAt;
 			for (const claim of this.claims.values()) {
@@ -549,6 +604,9 @@ export class MemoryRuntime implements RuntimeStore {
 					claim.record = { ...claim.record, expiresAt: end };
 				}
 			}
+		}
+		if (decision.put !== null && decision.grant && token !== null) {
+			this.holders.set(`${id} ${token}`, decision.put.generation);
 		}
 		if (decision.put !== null) {
 			this.claims.set(id, {

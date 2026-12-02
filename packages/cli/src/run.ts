@@ -1,4 +1,6 @@
 import {
+	CLAIM_PROTECTED_FIELDS,
+	type ClaimHolder,
 	type CommandName,
 	type EditableField,
 	type EditIssueInput,
@@ -61,6 +63,8 @@ export interface CliIo {
 /** Where the CLI keeps each actor's claim token; the token is never printed or put on a command line. */
 export interface HolderTokens {
 	tokenFor(actor: string): Promise<Outcome<string>>;
+	/** The actor's token if it ever claimed; null otherwise. Creates nothing. */
+	existingToken(actor: string): Promise<Outcome<string | null>>;
 }
 
 /** The person's default browser. */
@@ -278,6 +282,24 @@ export async function runCli(io: CliIo): Promise<number> {
 			report("project.show", outcome, (value, here) => human.projectDetail(value, here));
 		});
 
+	project
+		.command("reset-claims")
+		.description(
+			"end every claim in the project at once (a new claim epoch): agents that held one must claim again",
+		)
+		.option(
+			"--actor <name>",
+			"who resets them, as recorded (default: SHIPFR_ACTOR, else your user name)",
+		)
+		.action(async (_options: unknown, command: Command) => {
+			ran = "project.reset-claims";
+			const options = command.optsWithGlobals<ClaimOptions>();
+			const actor = actorOf(options);
+			if (actor === null) return usage(NO_ACTOR);
+			const outcome = await io.api.resetClaims({ scope: scopeOf(io.cwd, options.project), actor });
+			report("project.reset-claims", outcome, (value, here) => human.claimsReset(value, here));
+		});
+
 	const issue = program
 		.command("issue")
 		.description("create, list, read and edit a project's issues");
@@ -426,6 +448,10 @@ export async function runCli(io: CliIo): Promise<number> {
 			"--idempotency-key <key>",
 			"apply this write at most once: running it again with the same key returns the first result",
 		)
+		.option(
+			"--actor <name>",
+			"whose claim the edit is made under (default: SHIPFR_ACTOR, else your user name); on a claimed issue only the holder may change the status",
+		)
 		.action(async (ref: string, _options: unknown, command: Command) => {
 			ran = "issue.edit";
 			const options = command.optsWithGlobals<EditOptions>();
@@ -445,9 +471,12 @@ export async function runCli(io: CliIo): Promise<number> {
 					"issue edit needs a change: --title, --status, --priority, --assignee, --add-label, --remove-label, --labels, --estimate, --due, --body-file or --clear, such as --status in_progress; or only --expected-revision to check it.",
 				);
 			}
+			const holder = await editHolder(fields, options);
+			if (holder !== null && !holder.ok) return fail("issue.edit", holder.error);
 			const outcome = await io.api.editIssue({
 				scope: scopeOf(io.cwd, options.project),
 				ref,
+				...(holder === null ? {} : holder.value),
 				...fields,
 				...(body === undefined ? {} : { body }),
 				...(options.expectedRevision === undefined
@@ -478,7 +507,28 @@ export async function runCli(io: CliIo): Promise<number> {
 		}
 		return { token: token.value, actor, via: "cli" };
 	};
-	const actorOf = (options: ClaimOptions): string | null =>
+	/**
+	 * The claim an edit is made under (SHIP-39): the actor's own token, sent only when the edit sets a field a claim
+	 * protects and the actor has claimed before; never created by an edit.
+	 */
+	const editHolder = async (
+		fields: Readonly<Record<string, unknown>>,
+		options: EditOptions,
+	): Promise<Outcome<{ holder: ClaimHolder } | { actor: string }> | null> => {
+		if (!CLAIM_PROTECTED_FIELDS.some((field) => fields[field] !== undefined)) return null;
+		const actor = actorOf(options);
+		if (actor === null) return null;
+		const token = await io.holders.existingToken(actor);
+		if (!token.ok) return token;
+		// An actor that never claimed has no token: it is named only, for the command a refusal's hint gives.
+		return {
+			ok: true,
+			value:
+				token.value === null ? { actor } : { holder: { token: token.value, actor, via: "cli" } },
+			warnings: [],
+		};
+	};
+	const actorOf = (options: { readonly actor?: string }): string | null =>
 		options.actor ?? nonEmpty(io.env.SHIPFR_ACTOR) ?? nonEmpty(io.user) ?? null;
 	const leaseOf = (options: ClaimOptions): { lease_minutes?: number } | string => {
 		if (options.for === undefined) return {};
@@ -730,6 +780,7 @@ interface EditOptions {
 	readonly clear: string[];
 	readonly expectedRevision?: string;
 	readonly idempotencyKey?: string;
+	readonly actor?: string;
 }
 
 interface ClaimOptions {
@@ -987,6 +1038,7 @@ function commandOf(argv: readonly string[]): CommandName {
 		if (words[1] === "relocate") return "project.relocate";
 		if (words[1] === "list") return "project.list";
 		if (words[1] === "show") return "project.show";
+		if (words[1] === "reset-claims") return "project.reset-claims";
 	}
 	if (words[0] === "service") {
 		if (words[1] === "start") return "service.start";

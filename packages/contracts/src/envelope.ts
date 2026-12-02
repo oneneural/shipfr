@@ -10,6 +10,7 @@ export type CommandName =
 	| "project.relocate"
 	| "project.list"
 	| "project.show"
+	| "project.reset-claims"
 	| "issue.list"
 	| "issue.show"
 	| "issue.edit"

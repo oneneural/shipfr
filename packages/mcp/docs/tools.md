@@ -35,7 +35,8 @@ Claim an issue with `issue_claim` before working on it, so no other agent or per
 
 - **Who holds it:** this MCP session. Each `mcp start` process makes its own random token, which no tool takes or returns, so two sessions are two holders even for one user. The claim is shown as the actor (`mcp start --actor`, else `SHIPFR_ACTOR`, else the OS user) and `via`: `mcp` and the client's name from `initialize` (`mcp claude-code`).
 - **Someone else holds it:** `conflict.claim_held`, with the owner's `actor` and `via`, and `expires_at`, in `details`. Pick other work.
-- **Your lease ended:** `issue_renew` is `conflict.claim_lost` with `details.reason` (`expired`, `released`, `revoked`, or `never` when the claim isn't this session's). Claim it again if it is free.
+- **Your lease ended:** `issue_renew` is `conflict.claim_lost` with `details.reason` (`expired`, `released`, `revoked`, `superseded` when someone claimed it after yours ended, `reset` when the project's claims were reset or ShipFR recovered an interrupted write, or `never` when the claim isn't this session's). The hint ends with the `issue_claim` call to claim it again.
+- **Changing the status** (SHIP-12.6): on a claimed issue only the session holding the live claim may set `status` with `issue_edit`; the server sends the session's claim with every edit. Otherwise the edit is `conflict.claim_held` or `conflict.claim_lost`, nothing is written, and `details.submitted` has the arguments you sent. The fence is checked before `expected_revision`. Other fields stay open, and an issue nobody holds is open to anyone.
 - `issue_show` gives the current owner as `claim` (null when nobody holds a live claim).
 - **When the session ends** (the client closes the connection), the server releases the claims it still holds. A session that crashes leaves them to expire. Revoking someone else's claim is a person's, with `shipfr issue revoke`.
 

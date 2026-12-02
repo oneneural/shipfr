@@ -1,4 +1,5 @@
 import type { IssueEdit, Outcome, ProjectDetail } from "@shipfr/contracts";
+import { claimsReset } from "./claims.ts";
 import { type KeyedWrite, takeKey } from "./idempotency.ts";
 import { ISSUES_FOLDER } from "./issue-view.ts";
 import { loadIssues, refOf } from "./issues.ts";
@@ -6,6 +7,7 @@ import { caught, failure, success } from "./outcome.ts";
 import type {
 	Clock,
 	ContentStore,
+	EventSink,
 	InterruptedWrite,
 	KeyedOperation,
 	RuntimeStore,
@@ -18,6 +20,7 @@ interface JournalPorts {
 	readonly content: ContentStore;
 	readonly runtime: RuntimeStore;
 	readonly clock: Clock;
+	readonly events?: EventSink;
 }
 
 /** The issue one attempt writes, and for a keyed edit what its receipt holds before the write. */
@@ -145,7 +148,7 @@ export async function journaledWrite<T>(
 
 /** What settling a project's interrupted writes found. */
 interface Settled {
-	/** Entries settled now: rolled back, rolled forward or blocked (SHIP-12.6 rotates the epoch when any were). */
+	/** Entries settled now: rolled back, rolled forward or blocked; the claim epoch moved on when any were. */
 	readonly settled: number;
 	/** Every blocked entry of the project, new or old. */
 	readonly blocked: readonly InterruptedWrite[];
@@ -160,11 +163,24 @@ interface Settled {
  *   back: the temporary files go and the key is freed, so the same call can run again;
  * - anything else: the file changed meanwhile, so ShipFR can't tell what happened. The file is left as it is, the
  *   temporary files go, the key stays pending, and the entry is `blocked` until someone has seen the file.
- * Nothing is published: a rolled-forward file has the bytes it had, and temporary files are never listed.
+ * Nothing is published for the files: a rolled-forward file has the bytes it had, and temporary files are never
+ * listed.
+ *
+ * Finding any entry to settle first moves the project to its next claim epoch (SHIP-40), so every claim from before
+ * the crash is over and its holder claims again with the issue as it is now. It goes first, so a process killed while
+ * settling rotates again next time rather than never.
  */
 async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): Promise<Settled> {
 	const { content, runtime, clock } = ports;
 	const entries = await runtime.interruptedWrites(project.uid);
+	if (entries.some((entry) => entry.state === "open")) {
+		const rotated = await runtime.rotateEpoch(project.uid, {
+			reason: "recovery",
+			by: null,
+			at: clock.now().toISOString(),
+		});
+		if (rotated.ended > 0) claimsReset(ports.events, project);
+	}
 	const blocked: InterruptedWrite[] = [];
 	let settled = 0;
 	for (const entry of entries) {

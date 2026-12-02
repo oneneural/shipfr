@@ -52,9 +52,11 @@ export type IssueCreateArgs = Project & Omit<CreateIssueInput, "scope">;
 /** The holder and actor come from the server's session, never from the agent. */
 export type IssueClaimArgs = Project & { readonly ref: string; readonly lease_minutes?: number };
 export type IssueReleaseArgs = Project & { readonly ref: string };
-/** As `EditIssueInput`, but the revision the agent read is required. */
+/** As `EditIssueInput`, but the revision the agent read is required; the holder is the session's, never an argument. */
 export type IssueEditArgs = Project &
-	Omit<EditIssueInput, "scope" | "expected_revision"> & { readonly expected_revision: string };
+	Omit<EditIssueInput, "scope" | "expected_revision" | "holder" | "actor"> & {
+		readonly expected_revision: string;
+	};
 
 const MAX_PAGE = 200;
 export const DEFAULT_PAGE = 50;

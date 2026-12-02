@@ -1,5 +1,6 @@
 export type {
 	ClaimDecision,
+	ClaimEpoch,
 	ClaimKey,
 	ClaimRead,
 	ClaimReader,
@@ -10,6 +11,8 @@ export type {
 	ContentStore,
 	ContentWriter,
 	DescriptorField,
+	EpochReason,
+	EpochRotation,
 	EventSink,
 	FieldEdit,
 	FieldsEdit,

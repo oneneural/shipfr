@@ -54,6 +54,7 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 		renewClaim: answer,
 		releaseClaim: answer,
 		revokeClaim: answer,
+		resetClaims: answer,
 	};
 }
 
@@ -72,6 +73,11 @@ async function run(
 		browser = { open: async () => true },
 		holders = {
 			tokenFor: async (actor: string) => ({ ok: true, value: tokenOf(actor), warnings: [] }),
+			existingToken: async (actor: string) => ({
+				ok: true,
+				value: tokenOf(actor),
+				warnings: [],
+			}),
 		},
 		user,
 	}: {
@@ -1429,6 +1435,7 @@ describe("shipfr issue claim, renew, release and revoke", () => {
 			actor: "ship-cl",
 			via: "cli",
 			generation: 3,
+			epoch: 1,
 			claimed_at: "2026-12-02T10:00:00.000Z",
 			renewed_at: "2026-12-02T10:00:00.000Z",
 			expires_at: "2026-12-02T11:00:00.000Z",
@@ -1523,6 +1530,7 @@ describe("shipfr issue claim, renew, release and revoke", () => {
 					asked.push(actor);
 					return { ok: true, value: tokenOf(actor), warnings: [] };
 				},
+				existingToken: async () => ({ ok: true, value: null, warnings: [] }),
 			},
 		});
 		expect(done.code).toBe(2);
@@ -1539,6 +1547,7 @@ describe("shipfr issue claim, renew, release and revoke", () => {
 					ok: false,
 					error: { code: "io.failure", message: "holders/x is not a regular file" },
 				}),
+				existingToken: async () => ({ ok: true, value: null, warnings: [] }),
 			},
 		});
 		expect(done.code).toBe(6);
@@ -1582,5 +1591,176 @@ describe("shipfr issue claim, renew, release and revoke", () => {
 			);
 			expect(help.stdout.toLowerCase()).not.toContain("token");
 		}
+	});
+});
+
+// SHIP-39, SHIP-40: an edit's claim by handle (the actor), and resetting a project's claims.
+describe("shipfr issue edit under a claim, and project reset-claims", () => {
+	function recording(outcome: Outcome<unknown>): { api: ShipfrApi; calls: [string, unknown][] } {
+		const calls: [string, unknown][] = [];
+		const record =
+			(name: keyof ShipfrApi) =>
+			async (input: unknown): Promise<never> => {
+				calls.push([name, input]);
+				return outcome as never;
+			};
+		return {
+			calls,
+			api: {
+				...fakeApi(outcome),
+				editIssue: record("editIssue"),
+				resetClaims: record("resetClaims"),
+			},
+		};
+	}
+
+	/** Holder files where only `actors` ever claimed; records each actor asked for. */
+	function holdersFor(actors: string[], asked: string[] = []): HolderTokens {
+		return {
+			tokenFor: async () => {
+				throw new Error("an edit never makes a token");
+			},
+			existingToken: async (actor) => {
+				asked.push(actor);
+				return { ok: true, value: actors.includes(actor) ? tokenOf(actor) : null, warnings: [] };
+			},
+		};
+	}
+
+	it("sends the actor's existing token with a status change, never on the command line or in output", async () => {
+		const { api, calls } = recording({ ok: false, error: { code: "internal", message: "x" } });
+		const done = await run(
+			["issue", "edit", "ATL-42", "--status", "done", "--actor", "ship-cl"],
+			api,
+			{
+				holders: holdersFor(["ship-cl"]),
+			},
+		);
+		expect(calls).toStrictEqual([
+			[
+				"editIssue",
+				{
+					scope: { cwd: "/home/dana/dev/atlas" },
+					ref: "ATL-42",
+					holder: { token: tokenOf("ship-cl"), actor: "ship-cl", via: "cli" },
+					status: "done",
+				},
+			],
+		]);
+		expect(done.stdout + done.stderr).not.toContain(tokenOf("ship-cl"));
+	});
+
+	it("takes the actor as claims do, sends none for an actor that never claimed, and asks nothing for other fields", async () => {
+		const { api, calls } = recording({ ok: false, error: { code: "internal", message: "x" } });
+		const asked: string[] = [];
+		const holders = holdersFor(["ship-cx"], asked);
+		await run(["issue", "edit", "ATL-42", "--status", "done"], api, {
+			env: { SHIPFR_ACTOR: "ship-cx" },
+			user: "dana",
+			holders,
+		});
+		await run(["issue", "edit", "ATL-42", "--status", "done"], api, { user: "dana", holders });
+		await run(["issue", "edit", "ATL-42", "--title", "New"], api, { user: "dana", holders });
+		expect(asked).toStrictEqual(["ship-cx", "dana"]);
+		// An actor that never claimed is named only, for the command a refusal's hint gives; no token is made.
+		expect(
+			calls.map(([, input]) => {
+				const { holder, actor } = input as { holder?: { actor: string }; actor?: string };
+				return [holder?.actor, actor];
+			}),
+		).toStrictEqual([
+			["ship-cx", undefined],
+			[undefined, "dana"],
+			[undefined, undefined],
+		]);
+	});
+
+	it("reports a holder file it can't read as the failure, and sends nothing", async () => {
+		const { api, calls } = recording({ ok: false, error: { code: "internal", message: "x" } });
+		const done = await run(["issue", "edit", "ATL-42", "--status", "done", "--json"], api, {
+			user: "dana",
+			holders: {
+				tokenFor: async () => ({ ok: false, error: { code: "internal", message: "unused" } }),
+				existingToken: async () => ({
+					ok: false,
+					error: { code: "io.failure", message: "holders/x is not a regular file" },
+				}),
+			},
+		});
+		expect(done.code).toBe(6);
+		expect(JSON.parse(done.stdout)).toMatchObject({
+			command: "issue.edit",
+			error: { code: "io.failure" },
+		});
+		expect(calls).toStrictEqual([]);
+	});
+
+	it("prints a fenced edit's conflict with the command to claim again, exit 4", async () => {
+		const { api } = recording({
+			ok: false,
+			error: {
+				code: "conflict.claim_lost",
+				message:
+					"You hold no live claim on ATL-42: its lease ended at 2026-12-02T11:00:00.000Z. Nothing was written.",
+				hint: "Read it again, then claim it again with `shipfr issue claim ATL-42 --actor ship-cl`.",
+				details: { reason: "expired", submitted: { ref: "ATL-42", status: "done" } },
+			},
+		});
+		const done = await run(["issue", "edit", "ATL-42", "--status", "done"], api, {
+			user: "ship-cl",
+		});
+		expect(done.code).toBe(4);
+		expect(done.stderr).toContain("Nothing was written.");
+		expect(done.stderr).toContain("shipfr issue claim ATL-42 --actor ship-cl");
+		const json = await run(["issue", "edit", "ATL-42", "--status", "done", "--json"], api, {
+			user: "ship-cl",
+		});
+		expect(JSON.parse(json.stdout).error.details.submitted).toStrictEqual({
+			ref: "ATL-42",
+			status: "done",
+		});
+	});
+
+	it("offers no option on issue edit that takes a token, and refuses --token", async () => {
+		const api = fakeApi({ ok: true, value: null, warnings: [] });
+		const help = await run(["issue", "edit", "--help"], api);
+		expect(help.stdout).toContain("--actor");
+		expect(help.stdout.toLowerCase()).not.toContain("token");
+		const token = await run(["issue", "edit", "ATL-42", "--status", "done", "--token", "x"], api);
+		expect(token.code).toBe(2);
+	});
+
+	it("resets the project's claims as the actor, readable and --json", async () => {
+		const reset = {
+			project: {
+				uid: detail.uid,
+				key: "ATL",
+				name: "Atlas",
+				path: "/home/dana/dev/atlas",
+				state: "ok",
+			},
+			epoch: 3,
+			ended: 2,
+			reset_at: "2026-12-02T10:00:00.000Z",
+		};
+		const { api, calls } = recording({ ok: true, value: reset, warnings: [] });
+		const done = await run(["project", "reset-claims"], api, { user: "dana" });
+		expect(done.code).toBe(0);
+		expect(calls).toStrictEqual([
+			["resetClaims", { scope: { cwd: "/home/dana/dev/atlas" }, actor: "dana" }],
+		]);
+		expect(done.stdout).toContain("Reset the claims: 2 live claims ended");
+		expect(done.stdout).toContain("Epoch");
+		const json = await run(
+			["project", "reset-claims", "--project", "ATL", "--actor", "lee", "--json"],
+			api,
+		);
+		expect(JSON.parse(json.stdout)).toMatchObject({ command: "project.reset-claims", data: reset });
+		expect(calls[1]).toStrictEqual([
+			"resetClaims",
+			{ scope: { cwd: "/home/dana/dev/atlas", project: "ATL" }, actor: "lee" },
+		]);
+		const none = await run(["project", "reset-claims"], api, { env: { SHIPFR_ACTOR: "" } });
+		expect(none.code).toBe(2);
 	});
 });

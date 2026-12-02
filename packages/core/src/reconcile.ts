@@ -1,4 +1,4 @@
-import type { Change, ChangedIssue } from "@shipfr/contracts";
+import type { Change, ChangedIssue, ChangeKind } from "@shipfr/contracts";
 import { publish } from "./events.ts";
 import { viewIssue } from "./issue-view.ts";
 import type {
@@ -10,6 +10,14 @@ import type {
 } from "./ports.ts";
 import { PortFailure } from "./ports.ts";
 import { viewProject } from "./project-view.ts";
+
+/** The changes to an issue's claim, which live in the runtime store and touch no project file. */
+const CLAIM_KINDS: ReadonlySet<ChangeKind> = new Set<ChangeKind>([
+	"issue.claimed",
+	"issue.claim_renewed",
+	"issue.claim_released",
+	"issue.claim_revoked",
+]);
 
 /** What the reconciler needs: reading the files and the registry, the project locks, and where changes go. */
 export interface ReconcilerPorts {
@@ -294,7 +302,9 @@ export function createReconciler(
 		sink: {
 			publish(change) {
 				const state = seen.get(change.project.uid);
-				if (state !== undefined && state.files !== null && change.issue !== null) {
+				// A claim change writes no file (its revision is null), so it says nothing about what the file holds.
+				const wroteFile = change.issue !== null && !CLAIM_KINDS.has(change.kind);
+				if (state !== undefined && state.files !== null && change.issue !== null && wroteFile) {
 					state.files.set(change.issue.file, {
 						revision: change.revision,
 						uid: change.issue.uid,
