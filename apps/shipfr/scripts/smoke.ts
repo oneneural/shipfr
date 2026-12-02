@@ -527,6 +527,56 @@ try {
 	);
 	check(released.data?.change === "released", "issue release ends the claim");
 
+	// Fencing (SHIP-12.6): only the holder changes the status of a claimed issue; a reset ends every claim.
+	json(["issue", "claim", "ATL-41", "--actor", "smoke-one"], atlas, "issue.claim", true);
+	const fenced = shipfr(
+		["issue", "edit", "ATL-41", "--status", "review", "--actor", "smoke-two"],
+		atlas,
+	);
+	check(
+		fenced.code === 4 && fenced.stderr.includes("claimed by smoke-one"),
+		"another actor's status change on a claimed issue exits 4 naming the owner",
+		fenced,
+	);
+	const retitled = shipfr(
+		["issue", "edit", "ATL-41", "--title", "Retitled while claimed", "--actor", "smoke-two"],
+		atlas,
+	);
+	check(retitled.code === 0, "another actor may still change the title", retitled);
+	const ownStatus = shipfr(
+		["issue", "edit", "ATL-41", "--status", "review", "--actor", "smoke-one"],
+		atlas,
+	);
+	check(ownStatus.code === 0, "the holder changes the status", ownStatus);
+	const reset = json(
+		["project", "reset-claims", "--actor", "smoke-admin"],
+		atlas,
+		"project.reset-claims",
+		true,
+	);
+	check(
+		reset.data?.ended === 1 && reset.data?.epoch === 2,
+		"project reset-claims ends the live claim, epoch 2",
+	);
+	const afterReset = shipfr(["issue", "renew", "ATL-41", "--actor", "smoke-one", "--json"], atlas);
+	const afterResetEnvelope = JSON.parse(afterReset.stdout) as Envelope;
+	check(
+		afterReset.code === 4 &&
+			afterResetEnvelope.error?.code === "conflict.claim_lost" &&
+			(afterResetEnvelope.error?.details as { reason?: unknown } | undefined)?.reason === "reset",
+		"the old holder's renewal says the claims were reset, exit 4",
+		afterReset,
+	);
+	const freeStatus = shipfr(
+		["issue", "edit", "ATL-41", "--status", "in_progress", "--actor", "smoke-two"],
+		atlas,
+	);
+	check(
+		freeStatus.code === 0,
+		"after the reset anyone who never held it changes the status",
+		freeStatus,
+	);
+
 	// A malformed file: shown with its diagnostic, never written.
 	const file1 = join(broken, ".shipfr", "issues", "BRK-1-broken.md");
 	mkdirSync(dirname(file1), { recursive: true });

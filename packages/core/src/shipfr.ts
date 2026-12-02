@@ -7,7 +7,7 @@ import type {
 	ShipfrApi,
 } from "@shipfr/contracts";
 import { addProject } from "./add-project.ts";
-import { type ClaimOperation, type ClaimRequest, runClaim } from "./claims.ts";
+import { type ClaimOperation, type ClaimRequest, resetClaims, runClaim } from "./claims.ts";
 import { createIssue } from "./create-issue.ts";
 import { editIssue } from "./edit-issue.ts";
 import { listIssues, showIssue } from "./issues.ts";
@@ -57,24 +57,37 @@ export function createShipfr(ports: Ports): ShipfrApi {
 	const claim =
 		(operation: ClaimOperation) =>
 		({ scope, ...request }: ClaimRequest): Promise<Outcome<IssueClaim>> =>
-			guard(() =>
-				// Release and revoke only end ownership, so a paused project still allows them (ADR 0008).
-				operation === "release" || operation === "revoke"
-					? inProject(scope, "read", (project) =>
-							runClaim(ports, project, operation, { scope, ...request }),
-						)
-					: inProject(scope, "write", async (project) => {
-							// Checked before the claim's own transaction. A claim takes no project lock, except to record a home
-							// branch for the first time.
+			guard(() => {
+				const run = (project: ProjectDetail): Promise<Outcome<IssueClaim>> =>
+					runClaim(ports, project, operation, { scope, ...request });
+				switch (operation) {
+					// Releasing only ends the caller's own claim: no lock, and a paused project allows it (ADR 0008).
+					case "release":
+						return inProject(scope, "read", run);
+					// Revoking ends anyone's claim: under the project lock, so a fenced write in flight lands first (SHIP-39).
+					case "revoke":
+						return inProject(scope, "read", (project) =>
+							ports.locks.withProjectLock(project.uid, () => run(project)),
+						);
+					// A renewal keeps the caller's own claim: no owner changes, so no lock beyond recording a home branch.
+					case "renew":
+						return inProject(scope, "write", async (project) => {
 							const gate = await gateWrite(ports, project, ports.locks);
 							if (!gate.ok) return gate;
-							return decorate(
-								await runClaim(ports, project, operation, { scope, ...request }),
-								gate.value,
-								undefined,
-							);
-						}),
-			);
+							return decorate(await run(project), gate.value, undefined);
+						});
+					// A claim may grant the issue to a new owner: under the project lock, like a write, so a fenced write's
+					// check and its rename never interleave with a change of owner (SHIP-39).
+					case "claim":
+						return inProject(scope, "write", (project) =>
+							ports.locks.withProjectLock(project.uid, async () => {
+								const gate = await gateWrite(ports, project);
+								if (!gate.ok) return gate;
+								return decorate(await run(project), gate.value, undefined);
+							}),
+						);
+				}
+			});
 	return {
 		addProject: (input) => guard(() => addProject(ports, input)),
 		// Writes only the registry, under the project's lock and then the registry's.
@@ -116,6 +129,13 @@ export function createShipfr(ports: Ports): ShipfrApi {
 		renewClaim: claim("renew"),
 		releaseClaim: claim("release"),
 		revokeClaim: claim("revoke"),
+		// Moves the project to its next claim epoch under its lock; a paused project allows it, as it only ends claims.
+		resetClaims: ({ scope, actor }) =>
+			guard(() =>
+				inProject(scope, "read", (project) =>
+					ports.locks.withProjectLock(project.uid, () => resetClaims(ports, project, { actor })),
+				),
+			),
 	};
 }
 

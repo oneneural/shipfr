@@ -59,6 +59,7 @@ export function routedApi(
 		renewClaim: through("renewClaim"),
 		releaseClaim: through("releaseClaim"),
 		revokeClaim: through("revokeClaim"),
+		resetClaims: through("resetClaims"),
 	};
 }
 

@@ -1,8 +1,11 @@
 import type {
+	ClaimHolder,
 	ClaimIssueInput,
+	ClaimsReset,
 	IssueClaim,
 	ReleaseClaimInput,
 	RenewClaimInput,
+	ResetClaimsInput,
 	RevokeClaimInput,
 } from "./claim.ts";
 import type { Diagnostic } from "./diagnostic.ts";
@@ -120,6 +123,16 @@ export interface EditIssueInput {
 	 * kept for 7 days.
 	 */
 	readonly idempotency_key?: string;
+	/**
+	 * Who edits, as a claim holder (SHIP-39): on an issue someone holds, setting a protected field
+	 * (`CLAIM_PROTECTED_FIELDS`) needs the holder's live claim. Not part of the idempotency comparison.
+	 */
+	readonly holder?: ClaimHolder;
+	/**
+	 * Who edits when no `holder` is sent (a CLI actor that never claimed): it only names them in the command a fenced
+	 * edit's hint gives. Not part of the idempotency comparison.
+	 */
+	readonly actor?: string;
 }
 
 /**
@@ -176,4 +189,6 @@ export interface ShipfrApi {
 	releaseClaim(input: ReleaseClaimInput): Promise<Outcome<IssueClaim>>;
 	/** Ends anyone's live claim on the issue: a person taking it back. */
 	revokeClaim(input: RevokeClaimInput): Promise<Outcome<IssueClaim>>;
+	/** Ends every claim in a project by moving it to the next claim epoch (SHIP-40). */
+	resetClaims(input: ResetClaimsInput): Promise<Outcome<ClaimsReset>>;
 }

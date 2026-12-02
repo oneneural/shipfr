@@ -325,8 +325,10 @@ export interface ClaimKey {
 
 /** An issue's claim as the runtime store keeps it (SHIP-37): never the token, only who and until when. */
 export interface ClaimRecord {
-	/** Counts the claims ever granted on the issue; a renewal keeps it. */
+	/** Counts the claims ever granted on the issue; a renewal keeps it. The fencing generation (SHIP-39). */
 	readonly generation: number;
+	/** The project's claim epoch it was granted in; a claim from an earlier epoch is over (SHIP-40). */
+	readonly epoch: number;
 	/** `held` until released or revoked; a held claim whose lease has ended is expired, not rewritten. */
 	readonly state: "held" | "released" | "revoked";
 	readonly actor: string;
@@ -341,13 +343,37 @@ export interface ClaimRecord {
 	readonly endedBy: string | null;
 }
 
-/** What a claim call finds, inside the runtime store's transaction. */
+/** Why a project's claim epoch last moved on: a recovery of interrupted writes, or `project reset-claims`. */
+export type EpochReason = "recovery" | "reset";
+
+/** A project's claim epoch (SHIP-40): 1 until it first moves on. */
+export interface ClaimEpoch {
+	readonly epoch: number;
+	/** When, why and by whom it last moved on; null while it is 1. */
+	readonly rotatedAt: string | null;
+	readonly reason: EpochReason | null;
+	readonly by: string | null;
+}
+
+/** What a claim call or a fenced edit finds, inside one transaction of the runtime store. */
 export interface ClaimState {
 	readonly record: ClaimRecord | null;
 	/** True when the token given is the one the claim was granted to. */
 	readonly holds: boolean;
 	/** The latest time a claim call saw, ISO 8601; null before the first (the clock rule, ADR 0009). */
 	readonly highWater: string | null;
+	/** The project's current claim epoch. */
+	readonly epoch: ClaimEpoch;
+	/** The last generation the token given was granted on this issue; null if never (or no token). */
+	readonly heldGeneration: number | null;
+}
+
+/** What moving a project to its next claim epoch did. */
+export interface EpochRotation {
+	/** The epoch from now on. */
+	readonly epoch: number;
+	/** How many claims were held in the old epoch with their lease running at `at`. */
+	readonly ended: number;
 }
 
 /** What core decided a claim call does: the record to keep, if it changes, and the answer. */
@@ -369,6 +395,8 @@ export type ClaimRead =
 			readonly kind: "read";
 			readonly record: ClaimRecord | null;
 			readonly highWater: string | null;
+			/** The project's current claim epoch: a record from an earlier one is over. */
+			readonly epoch: number;
 	  }
 	| { readonly kind: "unavailable"; readonly message: string };
 
@@ -379,8 +407,9 @@ export interface ClaimReader {
 
 /**
  * ShipFR's own operational records, which are not project content (doc-3's `runtime.sqlite`): the receipts of keyed
- * writes, the write journal and claims. Writes call it under the project lock; claim calls don't need that lock,
- * since each is one transaction of the store's own. A store that can't be used throws
+ * writes, the write journal and claims. Writes call it under the project lock. So do the claim calls that can change
+ * who holds an issue (claim, revoke, reset), so a fenced write's check and its rename never interleave with a new
+ * owner (SHIP-39); renew and release don't need it. A store that can't be used throws
  * `PortFailure` (`store.runtime_invalid`, or `store.locked` when another process holds it too long).
  */
 export interface RuntimeStore extends ClaimReader {
@@ -413,6 +442,19 @@ export interface RuntimeStore extends ClaimReader {
 		token: string | null,
 		decide: (state: ClaimState) => ClaimDecision<T>,
 	): Promise<T>;
+	/**
+	 * What a fenced edit checks, under the project lock: the issue's claim, whether `token` holds it, the last
+	 * generation `token` was granted on it, and the project's epoch, read in one snapshot. Writes nothing.
+	 */
+	readFence(key: ClaimKey, token: string | null): Promise<ClaimState>;
+	/**
+	 * Moves a project to its next claim epoch, under the project lock, ending every claim from before (SHIP-40).
+	 * `at` is the time leases are judged by, to count the ones it ended.
+	 */
+	rotateEpoch(
+		projectUid: string,
+		rotation: { readonly reason: EpochReason; readonly by: string | null; readonly at: string },
+	): Promise<EpochRotation>;
 }
 
 export interface Clock {

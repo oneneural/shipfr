@@ -16,6 +16,11 @@ const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 export interface HolderTokens {
 	/** The actor's token, made the first time it is asked for; never printed. */
 	tokenFor(actor: string): Promise<Outcome<string>>;
+	/**
+	 * The actor's token if it has one; null when it never claimed (no file, or no folder). Never creates anything,
+	 * so an edit that sends its actor's claim (SHIP-39) leaves the data folder as it is.
+	 */
+	existingToken(actor: string): Promise<Outcome<string | null>>;
 }
 
 /**
@@ -26,9 +31,28 @@ export interface HolderTokens {
  */
 export function createHolderTokens(dataFolder: string): HolderTokens {
 	const folder = join(dataFolder, HOLDERS_FOLDER);
+	const pathOf = (actor: string): string =>
+		join(folder, createHash("sha256").update(actor).digest("hex"));
 	return {
+		async existingToken(actor) {
+			const path = pathOf(actor);
+			try {
+				let info: Awaited<ReturnType<typeof lstat>>;
+				try {
+					info = await lstat(folder);
+				} catch (error) {
+					if (errorCode(error) === "ENOENT") return { ok: true, value: null, warnings: [] };
+					throw error;
+				}
+				if (!info.isDirectory()) return refused(folder, "is not a folder");
+				return (await read(path)) ?? { ok: true, value: null, warnings: [] };
+			} catch (error) {
+				const failure = ioFailure("read the claim token file", path, error);
+				return { ok: false, error: failure.error };
+			}
+		},
 		async tokenFor(actor) {
-			const path = join(folder, createHash("sha256").update(actor).digest("hex"));
+			const path = pathOf(actor);
 			try {
 				await mkdir(folder, { recursive: true, mode: 0o700 });
 				const info = await lstat(folder);
@@ -86,7 +110,7 @@ async function create(path: string): Promise<Outcome<string> | null> {
 	return { ok: true, value: token, warnings: [] };
 }
 
-function refused(path: string, what: string): Outcome<string> {
+function refused(path: string, what: string): Outcome<never> {
 	return {
 		ok: false,
 		error: {

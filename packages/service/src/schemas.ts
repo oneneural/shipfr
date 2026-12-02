@@ -6,6 +6,7 @@ import type {
 	ListIssuesInput,
 	ReleaseClaimInput,
 	RelocateProjectInput,
+	ResetClaimsInput,
 	RevokeClaimInput,
 	Scope,
 	ShipfrApi,
@@ -68,6 +69,9 @@ const showIssue = exact<ShowIssueInput>()(z.strictObject({ scope: scope.readonly
 
 const estimate = z.strictObject({ value: z.number(), unit: text }).readonly();
 
+// The holder's token is a secret: checked by core like any value, and never logged (bodies never are).
+const holder = z.strictObject({ token: text, actor: text, via: text }).readonly();
+
 const editIssue = exact<EditIssueInput>()(
 	z.strictObject({
 		scope: scope.readonly(),
@@ -84,6 +88,8 @@ const editIssue = exact<EditIssueInput>()(
 		body: text.exactOptional(),
 		expected_revision: text.exactOptional(),
 		idempotency_key: text.exactOptional(),
+		holder: holder.exactOptional(),
+		actor: text.exactOptional(),
 	}),
 );
 
@@ -102,9 +108,6 @@ const createIssue = exact<CreateIssueInput>()(
 	}),
 );
 
-// The holder's token is a secret: checked by core like any value, and never logged (bodies never are).
-const holder = z.strictObject({ token: text, actor: text, via: text }).readonly();
-
 const claimIssue = exact<ClaimIssueInput>()(
 	z.strictObject({
 		scope: scope.readonly(),
@@ -120,6 +123,10 @@ const releaseClaim = exact<ReleaseClaimInput>()(
 
 const revokeClaim = exact<RevokeClaimInput>()(
 	z.strictObject({ scope: scope.readonly(), ref: text, actor: text }),
+);
+
+const resetClaims = exact<ResetClaimsInput>()(
+	z.strictObject({ scope: scope.readonly(), actor: text }),
 );
 
 /** Methods that take no input get `{}` as their body. */
@@ -140,4 +147,5 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	renewClaim: claimIssue,
 	releaseClaim,
 	revokeClaim,
+	resetClaims,
 };

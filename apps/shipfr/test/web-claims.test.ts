@@ -6,7 +6,8 @@ import { shipfr, startService } from "./service-harness.ts";
 import { browser, js, PANE_COOKIE, shows } from "./web-harness.ts";
 
 // SHIP-12.5 (AC6): a claim's owner shows live on the open issue, in the pane and on the full page, from the claim
-// events the service streams, in a real browser (web-harness.ts) against the built binary and web build.
+// events the service streams, in a real browser (web-harness.ts) against the built binary and web build. SHIP-12.6:
+// it goes, live, when the project's claims are reset.
 
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -19,7 +20,7 @@ describe.skipIf(browser === null)("the owner of a claim in the web (SHIP-12.5)",
 		["the full page", false, "document.querySelector('[data-issue-page]')"],
 		["the pane", true, `document.querySelector('aside[aria-label="Issue"]')`],
 	])(
-		"shows on %s within two seconds of a claim, and goes on release",
+		"shows on %s within two seconds of a claim, and goes on release and on a reset",
 		async (_view, pane, root) => {
 			const m = machine();
 			const atlas = m.project("atlas");
@@ -51,6 +52,16 @@ describe.skipIf(browser === null)("the owner of a claim in the web (SHIP-12.5)",
 					SHIPFR_ACTOR: "ship-cl",
 				});
 				expect(release.code).toBe(0);
+				await shows(page, `!${rail(root)}.includes("Claimed by")`);
+
+				// SHIP-12.6: a reset of the project's claims ends it at once, and the page drops the owner live.
+				expect(
+					shipfr(["issue", "claim", "ATL-42"], atlas, m, { SHIPFR_ACTOR: "ship-cl" }).code,
+				).toBe(0);
+				await shows(page, `${rail(root)}.includes("Claimed by")`);
+				expect(shipfr(["project", "reset-claims"], atlas, m, { SHIPFR_ACTOR: "dana" }).code).toBe(
+					0,
+				);
 				await shows(page, `!${rail(root)}.includes("Claimed by")`);
 			} finally {
 				await context.close();

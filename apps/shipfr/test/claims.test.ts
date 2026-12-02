@@ -319,15 +319,21 @@ describe("a lease against the clock (AC3)", () => {
 		expect(
 			data((await at(m, clock, ["issue", "claim", "ATL-41"], atlas, "d")).envelope).claim,
 		).toMatchObject({ actor: "d", generation: 2, expires_at: "2026-12-02T11:00:00.000Z" });
-		// c's lease is over; d holds the issue now.
+		// c's lease is over; d holds the issue now, and c is told it was superseded (SHIP-12.6).
 		expect(
 			errorOf((await at(m, clock, ["issue", "renew", "ATL-41"], atlas, "c")).envelope),
-		).toMatchObject({ code: "conflict.claim_held", details: { actor: "d" } });
+		).toMatchObject({
+			code: "conflict.claim_lost",
+			details: { reason: "superseded", actor: "d", generation: 2, your_generation: 1 },
+		});
 		expect(
 			data((await at(m, clock, ["issue", "release", "ATL-41"], atlas, "d")).envelope).change,
 		).toBe("released");
 		expect(
 			errorOf((await at(m, clock, ["issue", "renew", "ATL-41"], atlas, "c")).envelope),
+		).toMatchObject({ code: "conflict.claim_lost", details: { reason: "superseded" } });
+		expect(
+			errorOf((await at(m, clock, ["issue", "renew", "ATL-41"], atlas, "e")).envelope),
 		).toMatchObject({ code: "conflict.claim_lost", details: { reason: "never" } });
 	});
 });

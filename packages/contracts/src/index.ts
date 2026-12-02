@@ -11,14 +11,18 @@ export type {
 } from "./api.ts";
 export {
 	CLAIM_LEASE_MINUTES,
+	CLAIM_PROTECTED_FIELDS,
 	type ClaimChange,
 	type ClaimHolder,
 	type ClaimIssueInput,
 	type ClaimLostReason,
+	type ClaimProtectedField,
+	type ClaimsReset,
 	type ClaimView,
 	type IssueClaim,
 	type ReleaseClaimInput,
 	type RenewClaimInput,
+	type ResetClaimsInput,
 	type RevokeClaimInput,
 } from "./claim.ts";
 export type {

@@ -241,6 +241,24 @@ describe("the reconciler", () => {
 		expect(changes[0]?.issue?.uid).toBe(NEW_UID);
 	});
 
+	it("never takes a claim change, which writes no file, for the file's revision", async () => {
+		const { api, reconciler, changes, external } = setup();
+		await reconciler.reconcile(ENTRY, "all");
+		const holder = { token: "a".repeat(43), actor: "ship-cl", via: "cli" };
+		const scope = { cwd: ROOT };
+		expect((await api.claimIssue({ scope, ref: "ATL-1", holder })).ok).toBe(true);
+		expect((await api.renewClaim({ scope, ref: "ATL-1", holder })).ok).toBe(true);
+		expect((await api.resetClaims({ scope, actor: "dana" })).ok).toBe(true);
+		await reconciler.reconcile(ENTRY, "all");
+		await reconciler.reconcile(ENTRY, ["ATL-1-one.md"]);
+		expect(external()).toStrictEqual([]);
+		expect(changes.map((c) => c.kind)).toStrictEqual([
+			"issue.claimed",
+			"issue.claim_renewed",
+			"project.claims_reset",
+		]);
+	});
+
 	it("keeps a write the service makes while the baseline is read", async () => {
 		const { api, content, reconciler, external } = setup();
 		// The edit lands while the baseline lists the folder, before it reads the file.

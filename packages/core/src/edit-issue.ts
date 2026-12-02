@@ -1,15 +1,18 @@
-import type {
-	EditIssueInput,
-	Estimate,
-	FieldChange,
-	IssueDetail,
-	IssueEdit,
-	IssueStatus,
-	IssueSummary,
-	Outcome,
-	ProjectDetail,
-	TextField,
+import {
+	CLAIM_PROTECTED_FIELDS,
+	type ClaimHolder,
+	type EditIssueInput,
+	type Estimate,
+	type FieldChange,
+	type IssueDetail,
+	type IssueEdit,
+	type IssueStatus,
+	type IssueSummary,
+	type Outcome,
+	type ProjectDetail,
+	type TextField,
 } from "@shipfr/contracts";
+import { fenceCheck, parseActor, parseHolder } from "./claims.ts";
 import { type AskedValues, nextLabels, parseAskedValues } from "./edit-values.ts";
 import { publish } from "./events.ts";
 import { parseIdempotencyKey } from "./idempotency.ts";
@@ -55,6 +58,10 @@ interface EditPorts {
  * call returns the first one's result. An issue whose interrupted write found it changed (a blocked entry) is
  * written again only by an edit that names its current revision: the caller has seen it as it is. An edit with
  * only an expected revision changes nothing and checks the revision.
+ *
+ * An edit that sets a field a claim protects (status; decision-28) is fenced under the lock, before the revision is
+ * checked (SHIP-39): on an issue someone holds only the holder may set it, and a caller whose own claim ended other
+ * than by its release must claim again (`fenceCheck`). It gets its values back in the conflict; nothing is written.
  */
 export async function editIssue(
 	ports: EditPorts,
@@ -69,10 +76,32 @@ export async function editIssue(
 	if (!expected.ok) return expected;
 	const key = parseIdempotencyKey(input.idempotency_key);
 	if (!key.ok) return key;
+	let holder: ClaimHolder | null = null;
+	if (input.holder !== undefined) {
+		const parsed = parseHolder(input.holder);
+		if (!parsed.ok) return parsed;
+		holder = parsed.value;
+	}
+	let actor: string | null = null;
+	if (input.actor !== undefined) {
+		const parsed = parseActor(input.actor);
+		if (!parsed.ok) return parsed;
+		actor = parsed.value;
+	}
+	const { holder: _holder, actor: _actor, idempotency_key: _key, ...submitted } = input;
+	const fenced = CLAIM_PROTECTED_FIELDS.filter(
+		(field) => (input as Readonly<Record<string, unknown>>)[field] !== undefined,
+	);
+	// The holder and actor say who asks, not what is asked: a retry from another session with the same key still matches.
 	const keyed =
 		key.value === null
 			? null
-			: { key: key.value, operation: "issue.edit" as const, projectUid: project.uid, input };
+			: {
+					key: key.value,
+					operation: "issue.edit" as const,
+					projectUid: project.uid,
+					input: { ...submitted, idempotency_key: key.value },
+				};
 
 	return ports.locks.withProjectLock(project.uid, async () => {
 		// A paused project writes nothing and settles no journal entry (ADR 0008).
@@ -95,6 +124,22 @@ export async function editIssue(
 				const { name, detail } = found.value;
 				// A file without a readable `id` is named by the ID its file name starts with, as `issue show` finds it.
 				const shown = detail.id ?? fileNameId(name) ?? detail.uid ?? name;
+
+				// The fence, under the lock and before the revision: a new owner can't be granted until this write ends.
+				if (fenced.length > 0 && detail.uid !== null) {
+					const state = await ports.runtime.readFence(
+						{ projectUid: current.uid, issueUid: detail.uid },
+						holder?.token ?? null,
+					);
+					const refused = fenceCheck<IssueEdit>(state, ports.clock.now(), {
+						fields: fenced,
+						submitted,
+						holder,
+						actor,
+						shown,
+					});
+					if (refused !== null) return refused;
+				}
 
 				const blocks = session.blocked.filter(
 					(entry) =>

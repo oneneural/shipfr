@@ -48,6 +48,7 @@ const inputs: { [K in keyof ShipfrApi]: Parameters<ShipfrApi[K]> } = {
 	renewClaim: [{ scope: { cwd: "/a" }, ref: "ATL-1", holder: HOLDER }],
 	releaseClaim: [{ scope: { cwd: "/a" }, ref: "ATL-1", holder: HOLDER }],
 	revokeClaim: [{ scope: { cwd: "/a" }, ref: "ATL-1", actor: "dana" }],
+	resetClaims: [{ scope: { cwd: "/a" }, actor: "dana" }],
 };
 
 describe("the service client", () => {

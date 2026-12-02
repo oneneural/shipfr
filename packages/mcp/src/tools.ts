@@ -154,11 +154,13 @@ export const TOOLS: readonly Tool[] = [
 		name: "issue_edit",
 		title: "Edit an issue",
 		description:
-			"Changes one issue's fields in one write, rewriting only those values in the file (as `shipfr issue edit --json`). expected_revision is required: the revision from issue_show or issue_list. A field left out is not touched; null clears priority, assignee, labels, estimate or due. A stale revision is conflict.stale_revision with details.current_revision: show the issue again before retrying. Pass a new idempotency_key (a UUID) so the call can be sent again safely if its answer is lost.",
+			"Changes one issue's fields in one write, rewriting only those values in the file (as `shipfr issue edit --json`). expected_revision is required: the revision from issue_show or issue_list. A field left out is not touched; null clears priority, assignee, labels, estimate or due. A stale revision is conflict.stale_revision with details.current_revision: show the issue again before retrying. Changing status on a claimed issue needs this session's live claim: conflict.claim_held names the owner, and conflict.claim_lost says your claim ended (details.reason); nothing is written, details.submitted has your values, so claim it again with issue_claim or pick other work. Pass a new idempotency_key (a UUID) so the call can be sent again safely if its answer is lost.",
 		schema: issueEditSchema,
 		command: "issue.edit",
 		readOnly: false,
-		call: (api, args, cwd) => api.editIssue({ scope: scopeOf(cwd, args.project), ...rest(args) }),
+		// The session's holder goes with every edit, so a status change on an issue it holds passes the fence (SHIP-39).
+		call: (api, args, cwd, session) =>
+			api.editIssue({ scope: scopeOf(cwd, args.project), ...rest(args), holder: session.holder() }),
 	}),
 	tool<IssueClaimArgs>({
 		name: "issue_claim",

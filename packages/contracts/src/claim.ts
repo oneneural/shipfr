@@ -47,8 +47,13 @@ export interface RevokeClaimInput {
 export interface ClaimView {
 	readonly actor: string;
 	readonly via: string;
-	/** Counts the claims ever granted on this issue, from 1; a renewal keeps it. */
+	/** Counts the claims ever granted on this issue, from 1; a renewal keeps it. The fencing generation. */
 	readonly generation: number;
+	/**
+	 * The project's claim epoch it was granted in, from 1. Recovering a write killed mid-way, or `project
+	 * reset-claims`, moves the project to the next epoch and ends every claim from before (SHIP-40).
+	 */
+	readonly epoch: number;
 	/** When this claim was granted, ISO 8601 in UTC. */
 	readonly claimed_at: string;
 	/** When it was last renewed; equal to `claimed_at` until then. */
@@ -76,11 +81,42 @@ export interface IssueClaim {
 }
 
 /**
- * Why the caller holds no live claim (`conflict.claim_lost`): its own lease ended, was released or was revoked, or
- * `never`, when the issue's claim isn't its (it never held one, or someone else has claimed it since: only the
- * latest claim of an issue is kept).
+ * Why the caller holds no live claim (`conflict.claim_lost`): its own lease ended, was released or was revoked;
+ * `superseded`, when someone was granted the issue after its claim; `reset`, when its claim is from before the
+ * project's claim epoch moved on (a recovery or `project reset-claims`); or `never`, when it never held one.
  */
-export type ClaimLostReason = "expired" | "released" | "revoked" | "never";
+export type ClaimLostReason = "expired" | "released" | "revoked" | "superseded" | "reset" | "never";
+
+/**
+ * The fields a live claim protects (decision-28): the issue's execution state. On an issue someone holds, an edit
+ * that sets any of them needs the holder's claim; the other fields stay open to anyone under revision checks.
+ * `blocked` and `blocked_reason` are not editable yet (SHIP-83); the fence covers them once they are.
+ */
+export const CLAIM_PROTECTED_FIELDS = ["status", "blocked", "blocked_reason"] as const;
+
+/** One of `CLAIM_PROTECTED_FIELDS`. */
+export type ClaimProtectedField = (typeof CLAIM_PROTECTED_FIELDS)[number];
+
+/**
+ * Ends every claim in a project by moving it to the next claim epoch (SHIP-40): a person starting over, for example
+ * after restoring the data folder. Needs no token; the actor is recorded.
+ */
+export interface ResetClaimsInput {
+	readonly scope: Scope;
+	/** Who resets them, as shown: a non-empty single line. */
+	readonly actor: string;
+}
+
+/** The result of `project reset-claims`. */
+export interface ClaimsReset {
+	readonly project: ProjectRef;
+	/** The project's claim epoch from now on. */
+	readonly epoch: number;
+	/** How many live claims it ended. */
+	readonly ended: number;
+	/** When, ISO 8601 in UTC. */
+	readonly reset_at: string;
+}
 
 /** Default and bounds of a lease. */
 export const CLAIM_LEASE_MINUTES = { default: 60, min: 1, max: 1440 } as const;

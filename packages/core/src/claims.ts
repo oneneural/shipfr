@@ -4,6 +4,7 @@ import {
 	type ClaimChange,
 	type ClaimHolder,
 	type ClaimLostReason,
+	type ClaimsReset,
 	type ClaimView,
 	type Diagnostic,
 	type IssueClaim,
@@ -142,11 +143,12 @@ export function claimTime(clock: Date, highWater: string | null): ClaimTime {
 	return { now, stepped: true };
 }
 
-/** Whether a claim is held and its lease is still running at `time`. */
-function isLive(record: ClaimRecord | null, time: ClaimTime): record is ClaimRecord {
+/** Whether a claim is held, from the project's current epoch, and its lease is still running at `time`. */
+function isLive(record: ClaimRecord | null, time: ClaimTime, epoch: number): record is ClaimRecord {
 	return (
 		record !== null &&
 		record.state === "held" &&
+		record.epoch === epoch &&
 		!time.stepped &&
 		time.now < Date.parse(record.expiresAt)
 	);
@@ -158,6 +160,7 @@ function viewOf(record: ClaimRecord): ClaimView {
 		actor: record.actor,
 		via: record.via,
 		generation: record.generation,
+		epoch: record.epoch,
 		claimed_at: record.claimedAt,
 		renewed_at: record.renewedAt,
 		expires_at: record.expiresAt,
@@ -182,7 +185,10 @@ export function shownClaim(
 		};
 	}
 	const time = claimTime(clock, read.highWater);
-	return { claim: isLive(read.record, time) ? viewOf(read.record) : null, warnings: [] };
+	return {
+		claim: isLive(read.record, time, read.epoch) ? viewOf(read.record) : null,
+		warnings: [],
+	};
 }
 
 interface Asked {
@@ -226,8 +232,12 @@ function decide(
 	});
 
 	const { record, holds } = state;
-	const live = isLive(record, time) ? record : null;
+	const live = isLive(record, time, state.epoch.epoch) ? record : null;
 	const mine = live !== null && holds;
+	// A renewal by a holder whose claim someone else's followed hears that, not only who holds it now.
+	if (live !== null && !holds && operation === "renew" && state.heldGeneration !== null) {
+		return answer(lost(state, time, shown, asked.holder, { reason: "superseded" }));
+	}
 	if (live !== null && !holds && operation !== "revoke")
 		return answer(held(live, shown, operation));
 
@@ -247,11 +257,14 @@ function decide(
 					"renewed",
 				);
 			}
-			if (operation === "renew") return answer(lost(record, holds, time, shown));
+			if (operation === "renew") {
+				return answer(lost(state, time, shown, asked.holder, { reason: lostReason(state) }));
+			}
 			const leaseMs = asked.leaseMs ?? CLAIM_LEASE_MINUTES.default * MINUTE;
 			return keep(
 				{
 					generation: (record?.generation ?? 0) + 1,
+					epoch: state.epoch.epoch,
 					state: "held",
 					actor: asked.actor,
 					via: asked.holder?.via ?? "",
@@ -298,6 +311,7 @@ function held(live: ClaimRecord, shown: string, operation: ClaimOperation): Outc
 				actor: live.actor,
 				via: live.via,
 				generation: live.generation,
+				epoch: live.epoch,
 				claimed_at: live.claimedAt,
 				expires_at: live.expiresAt,
 			},
@@ -305,20 +319,52 @@ function held(live: ClaimRecord, shown: string, operation: ClaimOperation): Outc
 	);
 }
 
-function lost(
-	record: ClaimRecord | null,
-	holds: boolean,
+/**
+ * Why the caller holds no live claim, from what the store found: its own claim's end (released, revoked, from an
+ * earlier epoch, or expired), an earlier generation of its own that someone else's claim followed, or none at all.
+ */
+function lostReason(state: ClaimState): ClaimLostReason {
+	const { record, holds, heldGeneration, epoch } = state;
+	if (record !== null && holds) {
+		if (record.state === "released") return "released";
+		if (record.state === "revoked") return "revoked";
+		if (record.epoch !== epoch.epoch) return "reset";
+		return "expired";
+	}
+	return heldGeneration !== null ? "superseded" : "never";
+}
+
+/** How the caller claims the issue again, as it would type it: the CLI command with its actor, or the MCP tool. */
+function reclaim(shown: string, holder: ClaimHolder | null, actor: string | null = null): string {
+	if (holder === null) {
+		return actor === null
+			? `\`shipfr issue claim ${shown}\` (MCP: issue_claim)`
+			: `\`shipfr issue claim ${shown} --actor ${quoted(actor)}\``;
+	}
+	if (holder.via === "mcp" || holder.via.startsWith("mcp ")) {
+		return `issue_claim with ref ${JSON.stringify(shown)}`;
+	}
+	return `\`shipfr issue claim ${shown} --actor ${quoted(holder.actor)}\``;
+}
+
+/** An actor as a shell word: as it is when it is plain, else in single quotes. */
+function quoted(actor: string): string {
+	return /^[A-Za-z0-9._@:+-]+$/.test(actor) ? actor : `'${actor.replaceAll("'", `'\\''`)}'`;
+}
+
+function lost<T>(
+	state: ClaimState,
 	time: ClaimTime,
 	shown: string,
-): Outcome<Decided> {
-	const reason: ClaimLostReason =
-		record === null || !holds
-			? "never"
-			: record.state === "released"
-				? "released"
-				: record.state === "revoked"
-					? "revoked"
-					: "expired";
+	holder: ClaimHolder | null,
+	asked: {
+		readonly reason: ClaimLostReason;
+		/** For a fenced edit: what it would have changed, and its values as given. */
+		readonly edit?: { readonly fields: readonly string[]; readonly submitted: unknown };
+	},
+): Outcome<T> {
+	const { record, epoch } = state;
+	const { reason, edit } = asked;
 	const why: Record<ClaimLostReason, string> = {
 		never: "no claim of yours is on it",
 		expired: time.stepped
@@ -326,19 +372,86 @@ function lost(
 			: `its lease ended at ${record?.expiresAt}`,
 		released: "it was released",
 		revoked: `${record?.endedBy ?? "someone"} revoked it at ${record?.endedAt}`,
+		superseded:
+			record === null
+				? "someone else claimed it after you"
+				: `${record.actor} (${record.via}) was granted it after you, as generation ${record.generation}`,
+		reset:
+			epoch.reason === "reset"
+				? `${epoch.by ?? "someone"} reset the project's claims at ${epoch.rotatedAt}`
+				: `ShipFR recovered an interrupted write in this project at ${epoch.rotatedAt}, which ends every claim from before`,
 	};
+	const done = edit === undefined ? "Nothing changed." : "Nothing was written.";
+	const live = isLive(record, time, epoch.epoch) ? record : null;
 	return failure(
 		"conflict.claim_lost",
-		`You hold no live claim on ${shown}: ${why[reason]}. Nothing changed.`,
+		`You hold no live claim on ${shown}: ${why[reason]}. ${done}`,
 		{
-			hint: `Claim it again with \`shipfr issue claim ${shown}\` (MCP: issue_claim).`,
+			hint:
+				live !== null
+					? `${live.actor} holds it until ${live.expiresAt}: pick other work, or once it is free claim it again with ${reclaim(shown, holder)}.`
+					: `Read it again, then claim it again with ${reclaim(shown, holder)}.`,
 			details: {
 				reason,
 				generation: record?.generation ?? null,
+				your_generation: state.heldGeneration,
+				epoch: epoch.epoch,
 				expires_at: record?.expiresAt ?? null,
+				...(live === null ? {} : { actor: live.actor, via: live.via }),
+				...(edit === undefined ? {} : { fields: edit.fields, submitted: edit.submitted }),
 			},
 		},
 	);
+}
+
+/** What a fenced edit asks: the protected fields it sets and its values as given, for the answer. */
+export interface FenceAsk {
+	readonly fields: readonly string[];
+	readonly submitted: unknown;
+	readonly holder: ClaimHolder | null;
+	/** Who asks when no holder was sent, for the command in the hint; null when unknown. */
+	readonly actor: string | null;
+	/** The issue as the answer names it. */
+	readonly shown: string;
+}
+
+/**
+ * The fence (SHIP-39, decision-28): may an edit that sets a protected field go ahead, judged from what the store
+ * found under the project lock? On an issue with a live claim only its holder may; otherwise anyone may, except a
+ * caller whose own claim on it ended other than by its own release (expired, revoked, reset or superseded), which
+ * must claim it again. Null: go ahead.
+ */
+export function fenceCheck<T>(state: ClaimState, clock: Date, ask: FenceAsk): Outcome<T> | null {
+	const time = claimTime(clock, state.highWater);
+	const { record, holds } = state;
+	const edit = { fields: ask.fields, submitted: ask.submitted };
+	if (isLive(record, time, state.epoch.epoch)) {
+		if (holds) return null;
+		if (state.heldGeneration !== null) {
+			return lost(state, time, ask.shown, ask.holder, { reason: "superseded", edit });
+		}
+		const what = ask.fields.join(", ");
+		return failure(
+			"conflict.claim_held",
+			`${ask.shown} is claimed by ${record.actor} (${record.via}) until ${record.expiresAt}, so its ${what} can't be set without that claim. Nothing was written.`,
+			{
+				hint: `Pick other work, or ask ${record.actor} to release it; a person can take it back with \`shipfr issue revoke ${ask.shown}\`. Other fields can still be edited. CLI commands by one actor share its claims, so each agent on the CLI needs its own --actor (or SHIPFR_ACTOR). Once it is free, claim it with ${reclaim(ask.shown, ask.holder, ask.actor)}.`,
+				details: {
+					actor: record.actor,
+					via: record.via,
+					generation: record.generation,
+					epoch: record.epoch,
+					claimed_at: record.claimedAt,
+					expires_at: record.expiresAt,
+					fields: ask.fields,
+					submitted: ask.submitted,
+				},
+			},
+		);
+	}
+	const reason = lostReason(state);
+	if (reason === "never" || reason === "released") return null;
+	return lost(state, time, ask.shown, ask.holder, { reason, edit });
 }
 
 function parseRequest(operation: ClaimOperation, request: ClaimRequest): Outcome<Asked> {
@@ -347,24 +460,10 @@ function parseRequest(operation: ClaimOperation, request: ClaimRequest): Outcome
 	if (operation === "revoke") {
 		actorGiven = request.actor;
 	} else {
-		const given = request.holder;
-		if (
-			typeof given !== "object" ||
-			given === null ||
-			typeof given.token !== "string" ||
-			!TOKEN.test(given.token)
-		) {
-			// Never echoes the token.
-			return failure(
-				"invalid_input",
-				"The claim holder's token is missing or not 32 to 256 base64url characters.",
-				{ details: { field: "holder.token" } },
-			);
-		}
-		const via = name("via", given.via);
-		if (!via.ok) return via;
-		holder = { token: given.token, actor: given.actor, via: via.value };
-		actorGiven = given.actor;
+		const given = parseHolder(request.holder);
+		if (!given.ok) return given;
+		holder = given.value;
+		actorGiven = holder.actor;
 	}
 	const actor = name("actor", actorGiven);
 	if (!actor.ok) return actor;
@@ -386,6 +485,79 @@ function parseRequest(operation: ClaimOperation, request: ClaimRequest): Outcome
 		);
 	}
 	return success({ holder, actor: actor.value, leaseMs: minutes * MINUTE });
+}
+
+/** Checks a claim holder as given: a token of the right shape (never echoed), an actor and a `via`. */
+/** An actor's name as claims take it (an edit's `actor`). */
+export function parseActor(given: unknown): Outcome<string> {
+	return name("actor", given);
+}
+
+export function parseHolder(given: unknown): Outcome<ClaimHolder> {
+	const holder = given as Partial<ClaimHolder> | null;
+	if (
+		typeof holder !== "object" ||
+		holder === null ||
+		typeof holder.token !== "string" ||
+		!TOKEN.test(holder.token)
+	) {
+		// Never echoes the token.
+		return failure(
+			"invalid_input",
+			"The claim holder's token is missing or not 32 to 256 base64url characters.",
+			{ details: { field: "holder.token" } },
+		);
+	}
+	const via = name("via", holder.via);
+	if (!via.ok) return via;
+	const actor = name("actor", holder.actor);
+	if (!actor.ok) return actor;
+	return success({ token: holder.token, actor: actor.value, via: via.value });
+}
+
+/**
+ * Ends every claim in a project by moving it to its next claim epoch (SHIP-40), under the project lock the caller
+ * holds. Claims from before are over: their holders hear `conflict.claim_lost` (reason `reset`) and claim again.
+ */
+export async function resetClaims(
+	ports: { readonly runtime: RuntimeStore; readonly clock: Clock; readonly events?: EventSink },
+	project: ProjectDetail,
+	input: { readonly actor: unknown },
+): Promise<Outcome<ClaimsReset>> {
+	const actor = name("actor", input.actor);
+	if (!actor.ok) return actor;
+	const at = ports.clock.now().toISOString();
+	const rotated = await ports.runtime.rotateEpoch(project.uid, {
+		reason: "reset",
+		by: actor.value,
+		at,
+	});
+	if (rotated.ended > 0) claimsReset(ports.events, project);
+	return success({
+		project: refOf(project),
+		epoch: rotated.epoch,
+		ended: rotated.ended,
+		reset_at: at,
+	});
+}
+
+/** Tells clients a project's claims ended at once (an epoch moved on), so they drop the owners they show. */
+export function claimsReset(
+	events: EventSink | undefined,
+	project: Pick<ProjectDetail, "uid" | "key" | "path">,
+): void {
+	try {
+		events?.publish({
+			kind: "project.claims_reset",
+			origin: "shipfr",
+			project: { uid: project.uid, key: project.key, path: project.path },
+			issue: null,
+			revision: null,
+			fields: null,
+		});
+	} catch {
+		// The epoch moved on; a sink that fails changes nothing (ADR 0005).
+	}
 }
 
 function name(field: "actor" | "via", value: unknown): Outcome<string> {

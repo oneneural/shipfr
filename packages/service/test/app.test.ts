@@ -86,6 +86,8 @@ const validInputs: Record<keyof ShipfrApi, unknown> = {
 		body: "x\n",
 		expected_revision: "sha256:abc",
 		idempotency_key: "k-1",
+		holder: HOLDER,
+		actor: "ship-cl",
 	},
 	createIssue: {
 		scope: { cwd: "/a", project: "ATL" },
@@ -98,6 +100,7 @@ const validInputs: Record<keyof ShipfrApi, unknown> = {
 	renewClaim: { scope, ref: "ATL-42", holder: HOLDER },
 	releaseClaim: { scope, ref: "ATL-42", holder: HOLDER },
 	revokeClaim: { scope, ref: "ATL-42", actor: "dana" },
+	resetClaims: { scope, actor: "dana" },
 };
 
 describe("the service's API routes", () => {
@@ -200,6 +203,17 @@ describe("the service's API routes", () => {
 		expect(response.status).toBe(400);
 		const answer = await response.text();
 		expect(JSON.parse(answer).error.code).toBe("invalid_input");
+		expect(answer).not.toContain(HOLDER.token);
+		expect(calls).toStrictEqual([]);
+	});
+
+	it("refuses an edit whose holder has more than a token, an actor and a via, never echoing the token", async () => {
+		const { api, calls } = recordingApi();
+		const { send } = setup(api);
+		const body = { scope, ref: "A-1", status: "done", holder: { ...HOLDER, admin: true } };
+		const response = await send(API_ROUTES.editIssue, { body });
+		expect(response.status).toBe(400);
+		const answer = await response.text();
 		expect(answer).not.toContain(HOLDER.token);
 		expect(calls).toStrictEqual([]);
 	});

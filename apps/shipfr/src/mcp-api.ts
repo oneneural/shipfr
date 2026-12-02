@@ -117,6 +117,7 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 			renewClaim: through("renewClaim"),
 			releaseClaim: through("releaseClaim"),
 			revokeClaim: through("revokeClaim"),
+			resetClaims: through("resetClaims"),
 		},
 		async ensure() {
 			const api = await client();

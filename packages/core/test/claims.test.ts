@@ -96,6 +96,7 @@ describe("claiming an issue", () => {
 			actor: "ship-cl",
 			via: "mcp claude-code",
 			generation: 1,
+			epoch: 1,
 			claimed_at: at(0),
 			renewed_at: at(0),
 			expires_at: at(60 * MINUTE),
@@ -117,6 +118,7 @@ describe("claiming an issue", () => {
 			actor: "ship-cl",
 			via: "mcp claude-code",
 			generation: 1,
+			epoch: 1,
 			claimed_at: at(0),
 			expires_at: at(30 * MINUTE),
 		});
@@ -203,7 +205,8 @@ describe("leases", () => {
 		const lost = error(await t.renew(A));
 		expect(lost.code).toBe("conflict.claim_lost");
 		expect(lost.details?.reason).toBe("expired");
-		expect(lost.hint).toContain("shipfr issue claim ATL-42");
+		// A's `via` is MCP, so the hint names the tool.
+		expect(lost.hint).toContain('issue_claim with ref "ATL-42"');
 		// Claiming again is a new claim.
 		expect(value(await t.claim(A)).claim?.generation).toBe(2);
 	});
@@ -324,8 +327,8 @@ describe("events", () => {
 			revision: null,
 			fields: null,
 		});
-		// No project lock: a claim changes no file.
-		expect(t.ports.locks.taken).toStrictEqual([]);
+		// Claims and revokes, which can change the owner, take the project lock (SHIP-39); renewals and releases don't.
+		expect(t.ports.locks.taken).toStrictEqual(Array(6).fill(ATLAS_UID));
 	});
 });
 
