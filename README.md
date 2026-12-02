@@ -59,6 +59,10 @@ shipfr issue claim MYP-1 --actor dana  # a 60-minute lease: anyone else claiming
 shipfr issue edit MYP-1 --status done --actor dana   # on a claimed issue only the holder changes the status
 shipfr issue release MYP-1 --actor dana
 shipfr project reset-claims --actor dana   # ends every live claim in the project, when the agents that held them are gone
+shipfr doc mount docs --exclude drafts   # mount your docs folder where it is: one item in .shipfr/project.md
+shipfr doc mount README.md            # a single Markdown file works too, and so does the project root (.)
+shipfr doc list                       # every mounted document by path, with its title
+shipfr doc show docs/guide.md         # one document, read in place; ShipFR never writes your docs
 shipfr workspace                      # where ShipFR keeps its registry
 
 mv ~/dev/my-project ~/work/my-project
@@ -118,7 +122,7 @@ args = ["mcp", "start"]
 { "mcpServers": { "shipfr": { "command": "shipfr", "args": ["mcp", "start"] } } }
 ```
 
-The last form fits most other clients. The agent gets nine tools: `project_list`, `project_show`, `issue_list`, `issue_show`, `issue_create`, `issue_edit`, and `issue_claim`, `issue_renew` and `issue_release`, so two agents never work on one issue: a claim by another session is told who holds it and until when. Pass `--actor <name>` in `args` to name who the agent claims as. Each answers with the envelope `shipfr --json` prints, so it can branch on `error.code`. An edit needs the `revision` the agent read, so it never overwrites a change it hasn't seen. Every call goes through the local service, which `mcp start` starts when none runs, so several agents share one writer. The tools: [packages/mcp/docs/tools.md](packages/mcp/docs/tools.md); why: [ADR 0004](docs/adr/0004-mcp-through-the-local-service.md).
+The last form fits most other clients. The agent gets eleven tools: `project_list`, `project_show`, `issue_list`, `issue_show`, `doc_list` and `doc_show` (the project's mounted documentation, read-only), `issue_create`, `issue_edit`, and `issue_claim`, `issue_renew` and `issue_release`, so two agents never work on one issue: a claim by another session is told who holds it and until when. Pass `--actor <name>` in `args` to name who the agent claims as. Each answers with the envelope `shipfr --json` prints, so it can branch on `error.code`. An edit needs the `revision` the agent read, so it never overwrites a change it hasn't seen. Every call goes through the local service, which `mcp start` starts when none runs, so several agents share one writer. The tools: [packages/mcp/docs/tools.md](packages/mcp/docs/tools.md); why: [ADR 0004](docs/adr/0004-mcp-through-the-local-service.md).
 
 `shipfr --help` lists every command. Set `SHIPFR_HOME` to keep the registry somewhere other than the platform's user data folder, for example a temporary folder while trying it.
 
@@ -131,12 +135,12 @@ shipfr/
 │   └── web/        the web app the service serves: React, TanStack Router and Query, Tailwind CSS, shadcn/ui
 ├── packages/
 │   ├── contracts/  shared types: records, diagnostic and error codes, the API, the JSON envelope
-│   ├── markdown/   source-preserving frontmatter parsing, field edits and new files
-│   ├── core/       every rule: validation, project scope, issue queries, creating issues, field edits
+│   ├── markdown/   source-preserving frontmatter parsing, field and list edits, new files, document titles
+│   ├── core/       every rule: validation, project scope, issue queries, creating issues, field edits, documents
 │   ├── store/      the data folder, the registry, project locks, the service's files and project files on disk
 │   ├── service/    the local service: the HTTP API over ShipfrApi, its checks, the browser sign-in and its lifecycle
 │   ├── client/     the typed client for the service
-│   ├── mcp/        the MCP server: nine tools for coding agents over ShipfrApi
+│   ├── mcp/        the MCP server: eleven tools for coding agents over ShipfrApi
 │   └── cli/        commands, human output, --json and exit codes
 ├── docs/
 │   ├── adr/        architecture decision records: file format v1, the bundled package, the local service, MCP, live changes, watching, the web app
