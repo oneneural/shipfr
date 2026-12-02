@@ -1,5 +1,4 @@
 import {
-	type ChangeKind,
 	CLAIM_LEASE_MINUTES,
 	type ClaimChange,
 	type ClaimHolder,
@@ -10,6 +9,7 @@ import {
 	type IssueClaim,
 	type Outcome,
 	type ProjectDetail,
+	type RecordChange,
 	type Scope,
 } from "@shipfr/contracts";
 import { text } from "./edit-values.ts";
@@ -115,7 +115,7 @@ export async function runClaim(
 	});
 }
 
-const CHANGE_KIND: Readonly<Record<Exclude<ClaimChange, "none">, ChangeKind>> = {
+const CHANGE_KIND: Readonly<Record<Exclude<ClaimChange, "none">, RecordChange["kind"]>> = {
 	claimed: "issue.claimed",
 	renewed: "issue.claim_renewed",
 	released: "issue.claim_released",

@@ -1,3 +1,4 @@
+export { watchMountOf } from "./docs.ts";
 export type {
 	ClaimDecision,
 	ClaimEpoch,
@@ -64,6 +65,7 @@ export type {
 	RuntimeStore,
 	SearchIndex,
 	SourceRead,
+	WatchMount,
 	WriteEnd,
 	WriteEntry,
 	WriteJournal,
@@ -72,6 +74,7 @@ export type {
 export { PortFailure } from "./ports.ts";
 export {
 	createReconciler,
+	type ReconcileOptions,
 	type ReconcileResult,
 	type Reconciler,
 	type ReconcilerOptions,

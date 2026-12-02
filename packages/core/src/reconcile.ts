@@ -1,5 +1,15 @@
-import type { Change, ChangedIssue, ChangeKind } from "@shipfr/contracts";
+import type {
+	Change,
+	ChangedIssue,
+	ChangeKind,
+	DocumentChange,
+	ProjectDetail,
+	RecordChange,
+} from "@shipfr/contracts";
+import { isWithin, relativeTo } from "./doc-paths.ts";
+import { collectDocuments, readDocumentFile, resolveMounts, watchMountOf } from "./docs.ts";
 import { publish } from "./events.ts";
+import { exclusionsOf } from "./exclusions.ts";
 import { viewIssue } from "./issue-view.ts";
 import type {
 	ContentReader,
@@ -7,6 +17,7 @@ import type {
 	ProjectLocks,
 	RegistryEntry,
 	RegistryReader,
+	WatchMount,
 } from "./ports.ts";
 import { PortFailure } from "./ports.ts";
 import { viewProject } from "./project-view.ts";
@@ -36,8 +47,25 @@ export interface ReconcilerOptions {
 /** Which issue files a reconcile looks at: every file, or these names (and any name that is new or gone). */
 export type ReconcileScope = "all" | readonly string[];
 
+/** What else a reconcile looks at. */
+export interface ReconcileOptions {
+	/**
+	 * Whether to compare the project's mounted documents too (SHIP-13.12): the walk `doc list` makes, the stats
+	 * compared with what was seen, and only new and changed files read. Default: when `scope` is `all`.
+	 */
+	readonly documents?: boolean;
+}
+
 export type ReconcileResult =
-	| { readonly kind: "reconciled"; readonly published: number }
+	| {
+			readonly kind: "reconciled";
+			readonly published: number;
+			/**
+			 * The project's mounts to watch, when they are new to the reconciler or changed (its first reconcile, a
+			 * mount or unmount, an edit of `documentation`): the watching of its folders follows them.
+			 */
+			readonly mounts?: readonly WatchMount[];
+	  }
 	/** The project lock was held too long by a writer; nothing was published, so try again. */
 	| { readonly kind: "locked" }
 	| { readonly kind: "failed"; readonly message: string };
@@ -57,17 +85,45 @@ export interface Reconciler {
 	 * Compares the project's files at `entry.path` with what was last seen and publishes the differences. The first
 	 * reconcile of a project only records what is there (the baseline) and publishes nothing.
 	 */
-	reconcile(entry: RegistryEntry, scope: ReconcileScope): Promise<ReconcileResult>;
+	reconcile(
+		entry: RegistryEntry,
+		scope: ReconcileScope,
+		options?: ReconcileOptions,
+	): Promise<ReconcileResult>;
 	/** Drops what was seen of a project that is no longer registered. */
 	forget(projectUid: string): void;
 	/** Called after the service adds or relocates a project, so the watched set can follow. */
 	onProjectsChanged(listener: () => void): void;
+	/** The mounts of a project to watch, as last seen; none before its first reconcile. */
+	watchMounts(projectUid: string): readonly WatchMount[];
+	/**
+	 * Called with a project's uid after the service mounted or unmounted documents in it, so the watching asks for a
+	 * reconcile and follows the new mounts it gives.
+	 */
+	onMountsChanged(listener: (projectUid: string) => void): void;
 }
 
 interface SeenFile {
 	readonly revision: string | null;
 	readonly uid: string | null;
 	readonly id: string | null;
+}
+
+/**
+ * A listed file of a mount, as last seen: its mount, its stamp (stats, opaque) and its revision; null when it is listed
+ * but not a document (too large, not UTF-8 text).
+ */
+interface SeenDocument {
+	readonly mount: string;
+	readonly stamp: string;
+	readonly revision: string | null;
+}
+
+/** What was seen of a project's mounts: the descriptor's mounts as one string, what to watch, and their files. */
+interface SeenMounts {
+	readonly signature: string;
+	readonly watch: readonly WatchMount[];
+	readonly documents: Map<string, SeenDocument>;
 }
 
 interface Seen {
@@ -79,6 +135,10 @@ interface Seen {
 	files: Map<string, SeenFile> | null;
 	/** While the baseline is read: the names the service wrote meanwhile, which the baseline must not overwrite. */
 	touched: Set<string> | null;
+	/** Null until the descriptor was first read. */
+	mounts: SeenMounts | null;
+	/** The service mounted or unmounted since: read the mounts again even if the descriptor's revision is known. */
+	mountsStale: boolean;
 }
 
 /** A file read during a reconcile: what it is now, or gone. */
@@ -91,6 +151,7 @@ export function createReconciler(
 	const { content, registry, locks, events } = ports;
 	const seen = new Map<string, Seen>();
 	const listeners: (() => void)[] = [];
+	const mountListeners: ((projectUid: string) => void)[] = [];
 
 	const readFile = async (root: string, name: string): Promise<Read> => {
 		const read = await content.readIssueFile(root, name);
@@ -112,6 +173,8 @@ export function createReconciler(
 			key: null,
 			files: new Map(),
 			touched: new Set(),
+			mounts: null,
+			mountsStale: false,
 		};
 		seen.set(entry.uid, state);
 		try {
@@ -130,7 +193,10 @@ export function createReconciler(
 					if (read !== "gone" && !state.touched?.has(name)) state.files?.set(name, read);
 				}
 			}
-			return { kind: "reconciled", published: 0 };
+			const found = await documentsOf(entry, state, project, false);
+			return found.mounts === undefined
+				? { kind: "reconciled", published: 0 }
+				: { kind: "reconciled", published: 0, mounts: found.mounts };
 		} finally {
 			state.touched = null;
 		}
@@ -141,7 +207,113 @@ export function createReconciler(
 		return changes.length;
 	};
 
-	const projectChange = (entry: RegistryEntry, state: Seen, revision: string | null): Change => ({
+	/**
+	 * Compares the project's mounted documents with what was seen and publishes one `document.changed` per difference
+	 * (SHIP-13.12), or, when the descriptor's mounts are new or changed, takes what they list now as seen: a document
+	 * that comes into or leaves view by a mount change gives no event (the `project.edited` says the mounts changed),
+	 * while one listed both before and after is still compared. No lock: ShipFR writes no document in M1, so there is
+	 * no write of its own to tell apart; every change is `external`. Returns the mounts to watch when they changed.
+	 */
+	const documentsOf = async (
+		entry: RegistryEntry,
+		state: Seen,
+		project: ProjectDetail,
+		publishing: boolean,
+	): Promise<{ published: number; mounts?: readonly WatchMount[] }> => {
+		if (project.state === "missing") return { published: 0 };
+		const signature = JSON.stringify(
+			project.documentation.map(({ key, path, exclude }) => [key, path, exclude]),
+		);
+		const before = state.mounts;
+		const remount = before === null || before.signature !== signature;
+		state.mountsStale = false;
+		const resolved = await resolveMounts(content, project);
+		const { owner } = await collectDocuments(content, project, resolved);
+		const documents = new Map<string, SeenDocument>();
+		const created = new Map<string, SeenDocument>();
+		const edited = new Map<string, SeenDocument>();
+		const deleted = new Map<string, SeenDocument>();
+		for (const [path, { mount, file }] of owner) {
+			const was = before?.documents.get(path);
+			if (was !== undefined && was.stamp === file.stamp) {
+				documents.set(
+					path,
+					was.mount === mount.mount.key ? was : { ...was, mount: mount.mount.key },
+				);
+				continue;
+			}
+			const read = await readDocumentFile(content, project, mount.mount, file);
+			// Gone between the walk and the read: as if not listed.
+			if (read.kind === "skipped" && read.reason === "missing") continue;
+			const now: SeenDocument = {
+				mount: mount.mount.key,
+				stamp: file.stamp,
+				revision: read.kind === "read" ? read.document.revision : null,
+			};
+			documents.set(path, now);
+			if (!publishing || (remount && was === undefined)) continue;
+			const wasDocument = was !== undefined && was.revision !== null;
+			if (now.revision === null) {
+				if (wasDocument) deleted.set(path, was);
+			} else if (!wasDocument) {
+				created.set(path, now);
+			} else if (was.revision !== now.revision) {
+				edited.set(path, now);
+			}
+		}
+		if (publishing && before !== null) {
+			for (const [path, was] of before.documents) {
+				if (owner.has(path) || was.revision === null) continue;
+				// Left view by a mount change: no event.
+				if (remount && !stillMounted(project, path, was.mount)) continue;
+				deleted.set(path, was);
+			}
+		}
+		const watch = remount ? project.documentation.map(watchMountOf) : (before?.watch ?? []);
+		state.mounts = { signature, watch, documents };
+		// The watching starts with no mounts: only a project that has some, or had, needs to tell it.
+		const told = remount && !(before === null && watch.length === 0);
+		if (!publishing) return told ? { published: 0, mounts: watch } : { published: 0 };
+
+		const where = { uid: entry.uid, key: state.key, path: entry.path };
+		const change = (
+			path: string,
+			at: SeenDocument,
+			revision: string | null,
+			previous: string | null = null,
+		): [string, DocumentChange] => [
+			path,
+			{
+				kind: "document.changed",
+				origin: "external",
+				project: where,
+				issue: null,
+				document: { path, mount: at.mount, previous_path: previous },
+				revision,
+				fields: null,
+			},
+		];
+		const changes: [string, DocumentChange][] = [];
+		for (const [from, to] of documentRenames(deleted, created)) {
+			const now = created.get(to);
+			if (now === undefined) continue;
+			changes.push(change(to, now, now.revision, from));
+			deleted.delete(from);
+			created.delete(to);
+		}
+		for (const [path, now] of created) changes.push(change(path, now, now.revision));
+		for (const [path, now] of edited) changes.push(change(path, now, now.revision));
+		for (const [path, was] of deleted) changes.push(change(path, was, null));
+		changes.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+		const published = send(changes.map(([, c]) => c));
+		return told ? { published, mounts: watch } : { published };
+	};
+
+	const projectChange = (
+		entry: RegistryEntry,
+		state: Seen,
+		revision: string | null,
+	): RecordChange => ({
 		kind: "project.edited",
 		origin: "external",
 		project: { uid: entry.uid, key: state.key, path: entry.path },
@@ -212,7 +384,7 @@ export function createReconciler(
 			const issueChanges: [string, Change][] = [];
 			const where = { uid: entry.uid, key: state.key, path: entry.path };
 			const issueChange = (
-				kind: Change["kind"],
+				kind: RecordChange["kind"],
 				file: string,
 				at: SeenFile,
 				revision: string | null,
@@ -256,11 +428,51 @@ export function createReconciler(
 	const reconcile = async (
 		entry: RegistryEntry,
 		scope: ReconcileScope,
+		options: ReconcileOptions = {},
+	): Promise<ReconcileResult> => {
+		const state = seen.get(entry.uid);
+		if (state === undefined) {
+			try {
+				return await baseline(entry);
+			} catch (error) {
+				return failed(error);
+			}
+		}
+		const issues = await reconcileIssues(entry, state, scope);
+		const documents = options.documents ?? scope === "all";
+		const descriptorMoved = state.mounts === null || state.mountsStale || issues.descriptor;
+		if (issues.result.kind !== "reconciled" || !(documents || descriptorMoved)) {
+			return issues.result;
+		}
+		try {
+			const project = await viewProject(content, entry);
+			const found = await documentsOf(entry, state, project, true);
+			const published = issues.result.published + found.published;
+			return found.mounts === undefined
+				? { kind: "reconciled", published }
+				: { kind: "reconciled", published, mounts: found.mounts };
+		} catch (error) {
+			return failed(error);
+		}
+	};
+
+	/** The issue files and the descriptor; `descriptor` says whether the descriptor's revision moved meanwhile. */
+	const reconcileIssues = async (
+		entry: RegistryEntry,
+		state: Seen,
+		scope: ReconcileScope,
+	): Promise<{ result: ReconcileResult; descriptor: boolean }> => {
+		const descriptorBefore = state.descriptor;
+		const result = await compareIssues(entry, state, scope);
+		return { result, descriptor: state.descriptor !== descriptorBefore };
+	};
+
+	const compareIssues = async (
+		entry: RegistryEntry,
+		state: Seen,
+		scope: ReconcileScope,
 	): Promise<ReconcileResult> => {
 		try {
-			const state = seen.get(entry.uid);
-			if (state === undefined) return await baseline(entry);
-
 			// First without the lock: find what may have changed, so a reconcile that finds nothing never takes it.
 			const project = await viewProject(content, entry);
 			if (project.state === "missing") {
@@ -291,10 +503,7 @@ export function createReconciler(
 			if (candidates.size === 0 && !descriptorChanged) return { kind: "reconciled", published: 0 };
 			return { kind: "reconciled", published: await commit(entry, state, candidates) };
 		} catch (error) {
-			if (error instanceof PortFailure && error.error.code === "store.locked") {
-				return { kind: "locked" };
-			}
-			return { kind: "failed", message: error instanceof Error ? error.message : String(error) };
+			return failed(error);
 		}
 	};
 
@@ -313,6 +522,7 @@ export function createReconciler(
 					state.present
 				) {
 					state.descriptor = change.revision;
+					if (change.fields?.includes("documentation")) state.mountsStale = true;
 				}
 				if (state !== undefined && state.files !== null && change.issue !== null && wroteFile) {
 					state.files.set(change.issue.file, {
@@ -323,6 +533,19 @@ export function createReconciler(
 					state.touched?.add(change.issue.file);
 				}
 				publish(events, change);
+				if (
+					state !== undefined &&
+					change.kind === "project.edited" &&
+					change.fields?.includes("documentation")
+				) {
+					for (const listener of mountListeners) {
+						try {
+							listener(change.project.uid);
+						} catch {
+							// The write stands; the next sweep compares the mounts.
+						}
+					}
+				}
 				if (change.kind === "project.added" || change.kind === "project.relocated") {
 					for (const listener of listeners) {
 						try {
@@ -342,7 +565,55 @@ export function createReconciler(
 		onProjectsChanged: (listener) => {
 			listeners.push(listener);
 		},
+		watchMounts: (projectUid) => seen.get(projectUid)?.mounts?.watch ?? [],
+		onMountsChanged: (listener) => {
+			mountListeners.push(listener);
+		},
 	};
+}
+
+function failed(error: unknown): ReconcileResult {
+	if (error instanceof PortFailure && error.error.code === "store.locked")
+		return { kind: "locked" };
+	return { kind: "failed", message: error instanceof Error ? error.message : String(error) };
+}
+
+/** Whether the descriptor's mount `key` still covers `path`, so it didn't leave view by a mount change. */
+function stillMounted(project: ProjectDetail, path: string, key: string): boolean {
+	const mount = project.documentation.find((m) => m.key === key);
+	if (mount === undefined) return false;
+	// A file mount lists itself, whatever its exclusions.
+	if (path === mount.path) return true;
+	if (!isWithin(mount.path, path)) return false;
+	return !exclusionsOf(mount.exclude).excludes(relativeTo(mount.path, path));
+}
+
+/**
+ * The renames among a document reconcile's deletes and creates: a gone path and a new path with the same revision
+ * (the same bytes), when that revision is on exactly one of each. Anything else stays a delete and a create.
+ */
+function documentRenames(
+	deleted: ReadonlyMap<string, SeenDocument>,
+	created: ReadonlyMap<string, SeenDocument>,
+): [string, string][] {
+	const byRevision = (files: ReadonlyMap<string, SeenDocument>): Map<string, string[]> => {
+		const found = new Map<string, string[]>();
+		for (const [path, file] of files) {
+			if (file.revision === null) continue;
+			found.set(file.revision, [...(found.get(file.revision) ?? []), path]);
+		}
+		return found;
+	};
+	const gone = byRevision(deleted);
+	const added = byRevision(created);
+	const pairs: [string, string][] = [];
+	for (const [revision, from] of gone) {
+		const to = added.get(revision);
+		if (from.length === 1 && to?.length === 1 && from[0] !== undefined && to[0] !== undefined) {
+			pairs.push([from[0], to[0]]);
+		}
+	}
+	return pairs;
 }
 
 /**
