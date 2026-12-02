@@ -1,6 +1,6 @@
 import type { ProjectSummary } from "@shipfr/contracts";
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import {
 	type ReactElement,
 	type KeyboardEvent as ReactKeyboardEvent,
@@ -17,6 +17,7 @@ import { IssueList, IssueListSkeleton } from "../components/issue-list.tsx";
 import { Problems } from "../components/problems.tsx";
 import { Kbd } from "../components/ui/kbd.tsx";
 import { ViewHeader } from "../components/view-header.tsx";
+import { type IssueView, opensAnIssue, opensFromList } from "../issue-view.ts";
 import {
 	findIssue,
 	groupIssues,
@@ -31,9 +32,12 @@ import { cookieText, cookieValue, writeCookie } from "../lib/cookies.ts";
 import { useDelayed, useNow, useWidth } from "../lib/hooks.ts";
 import { issueCountLabel, projectName, projectRef, STATE_LABEL } from "../state.ts";
 import { IssueDetailPanel } from "./issue-detail.tsx";
+import { IssuePage } from "./issue-page.tsx";
 
 /** The cookie that keeps a dragged panel width, per browser, across service restarts (lib/cookies.ts). */
 const WIDTH_COOKIE = "shipfr_detail_width";
+/** The full page puts its properties beside the body from this main-view width (the pane's sheet width too). */
+const PAGE_RAIL_BESIDE = MIN_LIST_WIDTH + MIN_PANEL_WIDTH;
 /** How far ← and → move the panel's edge. */
 const KEY_STEP = 16;
 
@@ -55,21 +59,26 @@ function ignored(event: KeyboardEvent): boolean {
 }
 
 /**
- * A project's page, wireframe 01: its issues grouped by status, and the issue the URL names open beside them.
- * ↑ ↓ (or J K) move the selection, Enter opens it, Esc closes it; with the detail open, the detail follows the
- * selection.
+ * A project's page, wireframe 01: its issues grouped by status, and the issue the URL names open as a full page over
+ * them (`view` "page", wireframe 03) or in a pane beside them ("pane"). ↑ ↓ (or J K) move the selection, Enter opens
+ * it, Esc returns to the list. In the pane, the open issue follows the selection.
  */
 export function ProjectIssues({
 	project,
 	openRef,
+	view,
 }: {
 	project: ProjectSummary;
 	/** The issue the URL names, if any. */
 	openRef: string | undefined;
+	/** How an open issue shows (the `shipfr_issue_view` switch, `issue-view.ts`). */
+	view: IssueView;
 }): ReactElement {
 	const ref = projectRef(project);
 	const name = projectName(project);
 	const navigate = useNavigate();
+	const router = useRouter();
+	const historyState = useLocation({ select: (location) => location.state });
 	const list = useQuery(issuesQuery(project.uid));
 	const issues = list.data?.issues;
 	const groups = useMemo(() => groupIssues(issues ?? []), [issues]);
@@ -100,13 +109,38 @@ export function ProjectIssues({
 
 	const openIssueAt = useCallback(
 		(key: string, replace: boolean) =>
-			navigate({ to: "/projects/$ref/issues/$issue", params: { ref, issue: key }, replace }),
+			navigate({
+				to: "/projects/$ref/issues/$issue",
+				params: { ref, issue: key },
+				replace,
+				state: { fromList: ref },
+			}),
 		[navigate, ref],
 	);
+	const pageOpen = view === "page" && openRef !== undefined;
 	const close = useCallback(() => {
-		const back = open;
-		void navigate({ to: "/projects/$ref", params: { ref } }).then(() => focusRow(back));
-	}, [navigate, ref, open, focusRow]);
+		// The full page goes back when this list opened it, so Back and Forward stay as they were.
+		if (pageOpen && opensFromList(historyState, ref)) {
+			router.history.back();
+			return;
+		}
+		void navigate({ to: "/projects/$ref", params: { ref } });
+	}, [navigate, router, historyState, pageOpen, ref]);
+
+	// However the issue closes (Esc, a button, the breadcrumb, the browser's Back), focus goes back to its row, once the
+	// row is there (on a page loaded at the issue's URL, the list may still be loading).
+	const wasOpen = useRef(open);
+	const focusLater = useRef<string | null>(null);
+	useEffect(() => {
+		if (open !== null) focusLater.current = null;
+		else if (wasOpen.current !== null) focusLater.current = wasOpen.current;
+		wasOpen.current = open;
+		const key = focusLater.current;
+		if (key !== null && flat.includes(key)) {
+			focusLater.current = null;
+			focusRow(key);
+		}
+	}, [open, flat, focusRow]);
 
 	useEffect(() => {
 		const onKey = (event: KeyboardEvent): void => {
@@ -117,6 +151,9 @@ export function ProjectIssues({
 				close();
 				return;
 			}
+			// Over the full page, the list's keys are off: they scroll the page, and nothing here may change which issue
+			// it shows. Checked against the route as it is at this key, not only this render's props (SHIP-11.8 review).
+			if (view === "page" && (pageOpen || opensAnIssue(router.state.location.pathname))) return;
 			if (event.key === "Enter") {
 				// A focused row is a link: the browser follows it. Otherwise open the selection.
 				const onRow = event.target instanceof HTMLElement && event.target.closest("[data-issue]");
@@ -136,11 +173,12 @@ export function ProjectIssues({
 			if (key === undefined) return;
 			setSelected(key);
 			focusRow(key);
-			if (open !== null && key !== open) void openIssueAt(key, true);
+			// Only the pane follows the selection; the full page never changes issue from the list.
+			if (view === "pane" && open !== null && key !== open) void openIssueAt(key, true);
 		};
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
-	}, [flat, selected, open, close, focusRow, openIssueAt]);
+	}, [flat, selected, open, view, pageOpen, router, close, focusRow, openIssueAt]);
 
 	// The panel: beside the list, resizable, or a sheet over it when both don't fit.
 	const area = useRef<HTMLDivElement>(null);
@@ -174,103 +212,126 @@ export function ProjectIssues({
 	const state = STATE_LABEL[project.state];
 	const total = list.data?.total;
 	return (
-		<>
-			<ViewHeader
-				trail={[name, "Issues"]}
-				title={
-					<span className="flex items-baseline gap-2" title={project.path}>
-						Issues
-						{total === undefined ? null : (
-							<span className="font-normal text-muted-foreground text-sm tabular-nums">
-								{issueCountLabel(total)}
-							</span>
-						)}
-					</span>
-				}
-			/>
-			{state === null && project.diagnostics.length === 0 ? null : (
-				<Problems
-					diagnostics={project.diagnostics}
-					title={state === null ? `${name} has problems` : `${name} is ${state.toLowerCase()}`}
-					className="mx-6 mt-3"
+		<div className="relative flex min-h-0 flex-1 flex-col">
+			{/* Under the full page the list stays mounted, hidden and inert, so its scroll, selection and data are kept. */}
+			<div
+				data-issue-list-layer=""
+				inert={pageOpen}
+				className={cn("flex min-h-0 flex-1 flex-col", pageOpen && "invisible")}
+			>
+				<ViewHeader
+					trail={[name, "Issues"]}
+					title={
+						<span className="flex items-baseline gap-2" title={project.path}>
+							Issues
+							{total === undefined ? null : (
+								<span className="font-normal text-muted-foreground text-sm tabular-nums">
+									{issueCountLabel(total)}
+								</span>
+							)}
+						</span>
+					}
 				/>
-			)}
-			<div ref={area} className="relative flex min-h-0 flex-1">
-				<section aria-label={`${name} issues`} className="@container flex min-w-0 flex-1 flex-col">
-					{list.isError ? (
-						<div role="alert" className="px-6 py-6">
-							<p className="font-medium">ShipFR couldn't read {name}'s issues.</p>
-							<p className="text-muted-foreground">{list.error.message}</p>
-						</div>
-					) : list.data === undefined ? (
-						slow ? (
-							<IssueListSkeleton />
-						) : null
-					) : list.data.total === 0 ? (
-						<NoIssues />
-					) : (
+				{state === null && project.diagnostics.length === 0 ? null : (
+					<Problems
+						diagnostics={project.diagnostics}
+						title={state === null ? `${name} has problems` : `${name} is ${state.toLowerCase()}`}
+						className="mx-6 mt-3"
+					/>
+				)}
+				<div ref={area} className="relative flex min-h-0 flex-1">
+					<section
+						aria-label={`${name} issues`}
+						className="@container flex min-w-0 flex-1 flex-col"
+					>
+						{list.isError ? (
+							<div role="alert" className="px-6 py-6">
+								<p className="font-medium">ShipFR couldn't read {name}'s issues.</p>
+								<p className="text-muted-foreground">{list.error.message}</p>
+							</div>
+						) : list.data === undefined ? (
+							slow ? (
+								<IssueListSkeleton />
+							) : null
+						) : list.data.total === 0 ? (
+							<NoIssues />
+						) : (
+							<>
+								<IssueList
+									groups={groups}
+									project={ref}
+									selected={selected}
+									open={open}
+									now={now}
+									rowRef={rowRef}
+									onFocusRow={setSelected}
+								/>
+								<KeyHints pane={view === "pane"} />
+							</>
+						)}
+					</section>
+					{view !== "pane" || openRef === undefined || areaWidth === 0 ? null : (
 						<>
-							<IssueList
-								groups={groups}
-								project={ref}
-								selected={selected}
-								open={open}
-								now={now}
-								rowRef={rowRef}
-								onFocusRow={setSelected}
-							/>
-							<KeyHints />
+							{layout.mode === "beside" ? (
+								// biome-ignore lint/a11y/useSemanticElements: an <hr> can't be focused and dragged; a focusable separator is the ARIA pattern for a splitter.
+								<div
+									role="separator"
+									aria-orientation="vertical"
+									aria-label="Resize the issue panel"
+									aria-valuenow={layout.width}
+									aria-valuemin={MIN_PANEL_WIDTH}
+									aria-valuemax={Math.max(MIN_PANEL_WIDTH, areaWidth - MIN_LIST_WIDTH)}
+									tabIndex={0}
+									onPointerDown={onDrag}
+									onKeyDown={onSeparatorKey}
+									className="group relative z-10 -mx-1 w-2 shrink-0 cursor-col-resize outline-none"
+								>
+									<span className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-border transition-colors duration-100 group-hover:bg-ring group-focus-visible:w-0.5 group-focus-visible:bg-ring" />
+								</div>
+							) : null}
+							<aside
+								aria-label="Issue"
+								style={{ width: layout.width }}
+								className={cn(
+									"min-h-0 shrink-0 bg-background animate-in fade-in slide-in-from-right-2 duration-200 ease-out-expo",
+									layout.mode === "sheet" &&
+										"absolute inset-y-0 right-0 z-20 border-l shadow-popover",
+								)}
+							>
+								<IssueDetailPanel
+									key={openRef}
+									projectUid={project.uid}
+									project={ref}
+									projectName={name}
+									issueRef={openRef}
+									row={openIssue}
+									listLoaded={issues !== undefined}
+									onClose={close}
+								/>
+							</aside>
 						</>
 					)}
-				</section>
-				{openRef === undefined || areaWidth === 0 ? null : (
-					<>
-						{layout.mode === "beside" ? (
-							// biome-ignore lint/a11y/useSemanticElements: an <hr> can't be focused and dragged; a focusable separator is the ARIA pattern for a splitter.
-							<div
-								role="separator"
-								aria-orientation="vertical"
-								aria-label="Resize the issue panel"
-								aria-valuenow={layout.width}
-								aria-valuemin={MIN_PANEL_WIDTH}
-								aria-valuemax={Math.max(MIN_PANEL_WIDTH, areaWidth - MIN_LIST_WIDTH)}
-								tabIndex={0}
-								onPointerDown={onDrag}
-								onKeyDown={onSeparatorKey}
-								className="group relative z-10 -mx-1 w-2 shrink-0 cursor-col-resize outline-none"
-							>
-								<span className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-border transition-colors duration-100 group-hover:bg-ring group-focus-visible:w-0.5 group-focus-visible:bg-ring" />
-							</div>
-						) : null}
-						<aside
-							aria-label="Issue"
-							style={{ width: layout.width }}
-							className={cn(
-								"min-h-0 shrink-0 bg-background animate-in fade-in slide-in-from-right-2 duration-200 ease-out-expo",
-								layout.mode === "sheet" &&
-									"absolute inset-y-0 right-0 z-20 border-l shadow-popover",
-							)}
-						>
-							<IssueDetailPanel
-								key={openRef}
-								projectUid={project.uid}
-								project={ref}
-								projectName={name}
-								issueRef={openRef}
-								row={openIssue}
-								listLoaded={issues !== undefined}
-								onClose={close}
-							/>
-						</aside>
-					</>
-				)}
+				</div>
 			</div>
-		</>
+			{pageOpen ? (
+				<IssuePage
+					key={openRef}
+					projectUid={project.uid}
+					project={ref}
+					projectName={name}
+					issueRef={openRef}
+					row={openIssue}
+					listLoaded={issues !== undefined}
+					wide={areaWidth >= PAGE_RAIL_BESIDE}
+					onBack={close}
+				/>
+			) : null}
+		</div>
 	);
 }
 
-/** Wireframe 01's footer hints, for the keys that work here. */
-function KeyHints(): ReactElement {
+/** Wireframe 01's footer hints, for the keys that work here. Esc closes only the pane: the list itself has no Esc. */
+function KeyHints({ pane }: { pane: boolean }): ReactElement {
 	return (
 		<div className="flex h-10 shrink-0 items-center gap-6 border-t px-4 text-muted-foreground text-xs max-md:hidden">
 			<span className="flex items-center gap-2">
@@ -279,9 +340,11 @@ function KeyHints(): ReactElement {
 			<span className="flex items-center gap-2">
 				<Kbd>Enter</Kbd>Open issue
 			</span>
-			<span className="flex items-center gap-2">
-				<Kbd>Esc</Kbd>Close
-			</span>
+			{pane ? (
+				<span className="flex items-center gap-2">
+					<Kbd>Esc</Kbd>Close
+				</span>
+			) : null}
 		</div>
 	);
 }

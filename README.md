@@ -79,7 +79,7 @@ shipfr open                 # starts the service if needed and opens your browse
 shipfr open --no-browser    # prints the sign-in link instead; it works once, within 60 s
 ```
 
-The web app lists every registered project and its issues, grouped by status, with the issue you pick open beside them (its body rendered as Markdown, with no HTML, images or unsafe links), and updates live as you, an agent or your editor change things. ↑ ↓ move, Enter opens, Esc closes, and the URL names the issue, so a link opens the same view. The service serves it on 127.0.0.1; the browser signs in with a one-time code swapped for a cookie, so the service's token never reaches the page. A browser stays signed in until the service stops; then `shipfr open` again. It follows your system's light or dark theme. How it works: [ADR 0007](docs/adr/0007-the-web-app-packaging-and-sign-in.md) and [apps/web](apps/web/README.md).
+The web app lists every registered project and its issues, grouped by status, and the issue you pick as a full page with its properties beside it (its body rendered as Markdown, with no HTML, images or unsafe links), and updates live as you, an agent or your editor change things. ↑ ↓ move, Enter opens, Esc goes back to the list where you left it, and the URL names the issue, so a link opens the same view. The service serves it on 127.0.0.1; the browser signs in with a one-time code swapped for a cookie, so the service's token never reaches the page. A browser stays signed in until the service stops; then `shipfr open` again. It follows your system's light or dark theme, or the one you pick. How it works: [ADR 0007](docs/adr/0007-the-web-app-packaging-and-sign-in.md) and [apps/web](apps/web/README.md).
 
 ## Use ShipFR from a coding agent
 

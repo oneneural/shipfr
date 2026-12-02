@@ -1,15 +1,15 @@
-import { spawn } from "node:child_process";
 import { readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Envelope, IssueShow, WebOpen } from "@shipfr/contracts";
 import type { Browser, Page } from "playwright-core";
 import { describe, expect, it } from "vitest";
 import { machine } from "./harness.ts";
-import { bin, type Machine, shipfr, startService } from "./service-harness.ts";
-import { browser, js, shows } from "./web-harness.ts";
+import { type Machine, shipfr, startService } from "./service-harness.ts";
+import { browser, js, mcpCall, PANE_COOKIE, shows } from "./web-harness.ts";
 
 // SHIP-11.5: the issue list and detail in a real browser (web-harness.ts), against the built binary and web build,
-// following changes made by the CLI, MCP and an editor.
+// following changes made by the CLI, MCP and an editor. These cover the pane beside the list, which the
+// `shipfr_issue_view` cookie switches on (SHIP-11.8); the full page is web-issue-page.test.ts.
 
 const ATLAS_UID = "019b3fa1-2ce8-7000-8000-000000000001";
 
@@ -74,6 +74,7 @@ async function signedIn(): Promise<{
 	if (!open.ok) throw new Error(JSON.stringify(open.error));
 
 	const context = await (browser as Browser).newContext({ viewport: { width: 1440, height: 900 } });
+	await context.addCookies([PANE_COOKIE]);
 	const page = await context.newPage();
 	const requests: string[] = [];
 	page.on("request", (request) => requests.push(request.url()));
@@ -90,50 +91,6 @@ async function mark(page: Page): Promise<void> {
 
 async function stillSamePage(page: Page): Promise<void> {
 	expect(await js(page, "window.__notReloaded === true")).toBe(true);
-}
-
-/** `shipfr mcp start` in `cwd`, one `tools/call`, then closed: as an agent's client would. */
-async function mcpCall(m: Machine, cwd: string, name: string, args: unknown): Promise<unknown> {
-	const child = spawn(process.execPath, [bin, "mcp", "start"], {
-		cwd,
-		env: { PATH: process.env.PATH, HOME: m.home, SHIPFR_HOME: m.data },
-		stdio: ["pipe", "pipe", "inherit"],
-	});
-	const lines: string[] = [];
-	let buffer = "";
-	const answer = new Promise<unknown>((resolve, reject) => {
-		child.stdout.on("data", (chunk: Buffer) => {
-			buffer += chunk.toString("utf8");
-			for (let at = buffer.indexOf("\n"); at >= 0; at = buffer.indexOf("\n")) {
-				lines.push(buffer.slice(0, at));
-				buffer = buffer.slice(at + 1);
-				const message = JSON.parse(lines.at(-1) as string) as { id?: number; result?: unknown };
-				if (message.id === 2) resolve(message.result);
-			}
-		});
-		child.on("exit", () => reject(new Error(`mcp start exited: ${lines.join("\n")}`)));
-	});
-	const send = (message: unknown): void => {
-		child.stdin.write(`${JSON.stringify(message)}\n`);
-	};
-	send({
-		jsonrpc: "2.0",
-		id: 1,
-		method: "initialize",
-		params: {
-			protocolVersion: "2025-11-25",
-			capabilities: {},
-			clientInfo: { name: "test", version: "0" },
-		},
-	});
-	send({ jsonrpc: "2.0", method: "notifications/initialized" });
-	send({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name, arguments: args } });
-	try {
-		return await answer;
-	} finally {
-		child.stdin.end();
-		child.kill();
-	}
 }
 
 describe.skipIf(browser === null)("the issue list and detail in a browser (SHIP-11.5)", () => {

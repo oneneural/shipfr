@@ -48,7 +48,7 @@ export function IssueList({
 }: IssueListProps): ReactElement {
 	const tabbable = selected ?? (groups[0]?.issues[0] ? issueRef(groups[0].issues[0]) : null);
 	return (
-		<div className="min-h-0 flex-1 overflow-y-auto pb-4">
+		<div data-issue-list="" className="min-h-0 flex-1 overflow-y-auto pb-4">
 			<div
 				className={cn(
 					GRID,
@@ -130,6 +130,7 @@ function IssueRow({
 		<Link
 			to="/projects/$ref/issues/$issue"
 			params={{ ref: project, issue: ref }}
+			state={{ fromList: project }}
 			ref={(element) => rowRef(ref, element)}
 			tabIndex={tabbable ? 0 : -1}
 			aria-current={open ? "page" : undefined}

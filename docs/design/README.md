@@ -111,7 +111,8 @@ The app shell has three regions plus a status bar:
 ```
 
 - **The project switcher is always visible** and the current scope is always clear (breadcrumb plus highlighted project). Switching projects keeps filters and scroll position where useful.
-- **The detail panel opens beside the list**, so the user never loses their place. A full-page view is one shortcut away (`Enter` again or `⌘ Enter`).
+- **Opening an issue shows it as a full page** (wireframe 03, decision-23), over the list, which keeps its place: Esc, Back to issues, the breadcrumb or the browser's Back return to it with the issue selected and the scroll where it was. The detail panel beside the list (wireframe 01) is the alternative, kept behind a switch; choosing between them is a setting to come (SHIP-258).
+- **The full page's properties rail stays pinned** (wireframe 03's question, answered in SHIP-11.8): the body column and the rail scroll apart, with the ID and title at the top of the body column, so status, priority and assignee stay in view however long the body, and later the activity and evidence, grow. Under 840 px of main view the properties sit above the body as a compact grid.
 - **The theme menu** (Light, Dark or System) sits at the foot of the sidebar, where wireframe 01 has its bottom row (SHIP-11.7).
 - **The status bar** shows local or server mode, active agents, index state and save state. It is the home of "is everything OK?".
 - **The detail panel's width** (wireframe 01's open question, answered in SHIP-11.5): it opens at 44 % of the main view and can be dragged, or moved 16 px with ← and → on its edge; the list keeps at least 480 px and the panel at least 360 px, and a dragged width is remembered. Below 600 px of list width the Labels column hides (labels stay in the detail).
@@ -142,7 +143,7 @@ Secondary detail (raw history, full evidence logs, settings) lives one level dow
 | `/` | Search in the current scope |
 | `C` | Create an issue in the current project |
 | `J` / `K` or arrows | Move selection |
-| `Enter` / `Esc` | Open in detail panel / close the top layer |
+| `Enter` / `Esc` | Open the issue / back to the list or close the top layer |
 | `X` | Select a row for bulk actions |
 | `S`, `P`, `A`, `L` | Set status, priority, assignee, labels on the selection |
 | `G` then `I`, `B`, `D`, `A` | Go to issues, board, docs, agents |

@@ -4,7 +4,7 @@ import type { Browser, BrowserContext, Page } from "playwright-core";
 import { describe, expect, it } from "vitest";
 import { machine } from "./harness.ts";
 import { type Machine, shipfr, startService } from "./service-harness.ts";
-import { browser, js, shows } from "./web-harness.ts";
+import { browser, js, PANE_COOKIE, shows } from "./web-harness.ts";
 
 // SHIP-11.7: Light, Dark or System in a real browser (web-harness.ts), kept across a reload and a new sign-in to a
 // restarted service (a new port), applied before the first paint within the page's CSP; and no overscroll bounce.
@@ -36,6 +36,8 @@ async function signedIn(viewport = { width: 1440, height: 900 }): Promise<{
 	expect(shipfr(["project", "add"], atlas, m).code).toBe(0);
 	const { port } = await startService(m);
 	const context = await (browser as Browser).newContext({ viewport, colorScheme: "light" });
+	// The panel's width and the panes' scrolling belong to the pane view (the switch of SHIP-11.8).
+	await context.addCookies([PANE_COOKIE]);
 	const page = await context.newPage();
 	// Anything the CSP refused, and anything that threw.
 	const problems: string[] = [];

@@ -13,6 +13,7 @@ import { projectsQuery } from "./api.ts";
 import { Sidebar } from "./components/sidebar.tsx";
 import { StatusBar } from "./components/status-bar.tsx";
 import { ViewHeader } from "./components/view-header.tsx";
+import { type FromList, issueViewFromCookie } from "./issue-view.ts";
 import { useLive } from "./live.ts";
 import { FirstRun } from "./screens/first-run.tsx";
 import { ProjectIssues } from "./screens/project-issues.tsx";
@@ -76,7 +77,14 @@ function Project(): ReactElement | null {
 			</>
 		);
 	}
-	return <ProjectIssues key={project.uid} project={project} openRef={issue} />;
+	return (
+		<ProjectIssues
+			key={project.uid}
+			project={project}
+			openRef={issue}
+			view={issueViewFromCookie(document.cookie)}
+		/>
+	);
 }
 
 function Problem({ message }: { message: string }): ReactElement {
@@ -130,4 +138,6 @@ declare module "@tanstack/react-router" {
 	interface Register {
 		router: ReturnType<typeof createAppRouter>;
 	}
+	/** A history entry that a project's list opened says so (`opensFromList`). */
+	interface HistoryState extends FromList {}
 }
