@@ -19,6 +19,7 @@ import {
 	type FieldsEdit,
 	type IssueCreateWrite,
 	type IssueFolderRead,
+	type IssueStampsRead,
 	type IssueWrite,
 	type NewIssueFile,
 	PortFailure,
@@ -34,7 +35,7 @@ import {
 	revisionOf,
 } from "@shipfr/markdown";
 import { createFile, replaceFile, syncFolder, tempPath } from "./atomic.ts";
-import { createDocumentReader, type OpenForRead } from "./documents.ts";
+import { createDocumentReader, type OpenForRead, stampOf } from "./documents.ts";
 import { type FileOps, nodeFileOps } from "./file-ops.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
 
@@ -94,6 +95,22 @@ export function createFileContentStore({
 			// Names starting with `.` are editor lock and temporary files; subfolders and other files are reserved.
 			const issues = names.filter((name) => !name.startsWith(".") && name.endsWith(".md"));
 			return { kind: "read", names: issues.sort() };
+		},
+
+		async stampIssueFiles(root): Promise<IssueStampsRead> {
+			const listed = await this.listIssueFiles(root);
+			if (listed.kind !== "read") return listed;
+			const files: { name: string; stamp: string }[] = [];
+			for (const name of listed.names) {
+				try {
+					files.push({ name, stamp: stampOf(await lstat(join(issuesPath(root), name))) });
+				} catch (error) {
+					// Gone since the listing: it is no longer an issue file.
+					if (NOT_THERE.has(errorCode(error) ?? "")) continue;
+					files.push({ name, stamp: `unreadable:${reason(error)}` });
+				}
+			}
+			return { kind: "read", files };
 		},
 
 		async readIssueFile(root, name): Promise<SourceRead> {

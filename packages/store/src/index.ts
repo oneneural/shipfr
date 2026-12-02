@@ -3,6 +3,13 @@ export { type DataFolderInput, resolveDataFolder } from "./data-folder.ts";
 export type { FileOps, WriteHandle } from "./file-ops.ts";
 export { createGitReader, type GitReaderOptions } from "./git.ts";
 export { createHolderTokens, HOLDERS_FOLDER, type HolderTokens } from "./holder-tokens.ts";
+export {
+	createFileSearchIndex,
+	type FileSearchIndex,
+	INDEX_FILE,
+	INDEX_SCHEMA_VERSION,
+	type SearchIndexOptions,
+} from "./index-store.ts";
 export { isProcessAlive } from "./lock.ts";
 export { createFileProjectLocks } from "./project-locks.ts";
 export { createFileRegistry, type RegistryOptions } from "./registry.ts";

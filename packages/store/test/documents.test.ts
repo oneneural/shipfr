@@ -19,6 +19,9 @@ const ALL: MountFilter = {
 	wanted: (name) => MARKDOWN.test(name),
 };
 
+/** No exclusions: what `locateDocument` takes for a mount without any. */
+const NONE = (_path: string): boolean => false;
+
 function project(): string {
 	const root = tempFolder();
 	mkdirSync(join(root, ".shipfr"));
@@ -135,14 +138,14 @@ describe("locateDocument", () => {
 	it("finds a document by its path, in its listed spelling", async () => {
 		const root = project();
 		const store = createFileContentStore();
-		expect(await store.locateDocument(root, "docs", "docs/guide.md")).toMatchObject({
+		expect(await store.locateDocument(root, "docs", "docs/guide.md", NONE)).toMatchObject({
 			kind: "found",
 			file: { path: "docs/guide.md", size: 8 },
 		});
-		expect(await store.locateDocument(root, "README.md", "README.md")).toMatchObject({
+		expect(await store.locateDocument(root, "README.md", "README.md", NONE)).toMatchObject({
 			kind: "found",
 		});
-		expect(await store.locateDocument(root, ".", "docs/api/http.md")).toMatchObject({
+		expect(await store.locateDocument(root, ".", "docs/api/http.md", NONE)).toMatchObject({
 			kind: "found",
 		});
 	});
@@ -151,7 +154,7 @@ describe("locateDocument", () => {
 		const root = project();
 		writeFileSync(join(root, "docs", "u\u0308ber.md"), "x");
 		expect(
-			await createFileContentStore().locateDocument(root, "docs", "docs/\u00fcber.md"),
+			await createFileContentStore().locateDocument(root, "docs", "docs/\u00fcber.md", NONE),
 		).toMatchObject({
 			kind: "found",
 			file: { path: "docs/\u00fcber.md" },
@@ -160,7 +163,12 @@ describe("locateDocument", () => {
 
 	it("names the listed path for one that differs only in case", async () => {
 		const root = project();
-		const located = await createFileContentStore().locateDocument(root, "docs", "docs/Guide.md");
+		const located = await createFileContentStore().locateDocument(
+			root,
+			"docs",
+			"docs/Guide.md",
+			NONE,
+		);
 		// A case-insensitive volume opens it as the same file and answers in the listed spelling; a case-sensitive one
 		// refuses it, naming the listed path.
 		if (located.kind === "found") expect(located.file.path).toBe("docs/guide.md");
@@ -176,23 +184,67 @@ describe("locateDocument", () => {
 		symlinkSync(join(root, "README.md"), join(root, "docs", "readme.md"));
 		symlinkSync(outside, join(root, "out"));
 		const store = createFileContentStore();
-		expect(await store.locateDocument(root, "docs", "docs/nope.md")).toStrictEqual({
+		expect(await store.locateDocument(root, "docs", "docs/nope.md", NONE)).toStrictEqual({
 			kind: "refused",
 			reason: "missing",
 		});
-		expect(await store.locateDocument(root, "docs", "docs/api")).toMatchObject({
+		expect(await store.locateDocument(root, "docs", "docs/api", NONE)).toMatchObject({
 			reason: "missing",
 		});
-		expect(await store.locateDocument(root, "docs", "docs/secret.md")).toMatchObject({
+		expect(await store.locateDocument(root, "docs", "docs/secret.md", NONE)).toMatchObject({
 			reason: "outside_mount",
 		});
 		// Inside the root but outside the mount is still outside the mount.
-		expect(await store.locateDocument(root, "docs", "docs/readme.md")).toMatchObject({
+		expect(await store.locateDocument(root, "docs", "docs/readme.md", NONE)).toMatchObject({
 			reason: "outside_mount",
 		});
-		expect(await store.locateDocument(root, "out", "out/secret.md")).toMatchObject({
+		expect(await store.locateDocument(root, "out", "out/secret.md", NONE)).toMatchObject({
 			reason: "outside_root",
 		});
+	});
+});
+
+describe("links to excluded files (SHIP-13.3)", () => {
+	const DRAFTS: MountFilter = {
+		excluded: (path) => ALL.excluded(path) || path === "drafts" || path.startsWith("drafts/"),
+		wanted: ALL.wanted,
+	};
+
+	it("neither lists nor finds a link inside the mount to a file its exclusions leave out", async () => {
+		const root = project();
+		mkdirSync(join(root, "docs", "drafts"));
+		writeFileSync(join(root, "docs", "drafts", "secret.md"), "zebra\n");
+		symlinkSync(join("drafts", "secret.md"), join(root, "docs", "link.md"));
+		symlinkSync("drafts", join(root, "docs", "linked"));
+		const store = createFileContentStore();
+		const listed = paths(await store.listMount(root, "docs", DRAFTS));
+		expect(listed).not.toContain("docs/link.md");
+		expect(listed).not.toContain("docs/linked/secret.md");
+		expect(listed).toContain("docs/guide.md");
+		const excluded = (path: string): boolean => DRAFTS.excluded(path);
+		expect(await store.locateDocument(root, "docs", "docs/link.md", excluded)).toStrictEqual({
+			kind: "refused",
+			reason: "excluded",
+		});
+		expect(
+			await store.locateDocument(root, "docs", "docs/linked/secret.md", excluded),
+		).toMatchObject({ kind: "refused" });
+		// Without the exclusion the same link is an ordinary document.
+		expect(await store.locateDocument(root, "docs", "docs/link.md", NONE)).toMatchObject({
+			kind: "found",
+		});
+	});
+
+	it("stamps a listed file from its inode, size and times, without opening it", async () => {
+		const root = project();
+		const { store, opened } = recording();
+		const before = await store.locateDocument(root, "docs", "docs/guide.md", NONE);
+		writeFileSync(join(root, "docs", "guide.md"), "# Guide, longer\n");
+		const after = await store.locateDocument(root, "docs", "docs/guide.md", NONE);
+		if (before.kind !== "found" || after.kind !== "found") throw new Error("expected the file");
+		expect(before.file.stamp).toMatch(/^\d+:\d+:[\d.]+:[\d.]+$/);
+		expect(after.file.stamp).not.toBe(before.file.stamp);
+		expect(opened).toStrictEqual([]);
 	});
 });
 
@@ -201,7 +253,7 @@ describe("readDocument", () => {
 		const root = project();
 		const { store, opened } = recording();
 		const before = snapshot(root);
-		const located = await store.locateDocument(root, "docs", "docs/guide.md");
+		const located = await store.locateDocument(root, "docs", "docs/guide.md", NONE);
 		if (located.kind !== "found") throw new Error("expected the file");
 		const read = await store.readDocument(root, "docs", located.file, 1024);
 		expect(read).toMatchObject({ kind: "read", size: 8 });
@@ -212,7 +264,12 @@ describe("readDocument", () => {
 
 	it("refuses one over the limit after reading only its size", async () => {
 		const root = project();
-		const located = await createFileContentStore().locateDocument(root, "docs", "docs/guide.md");
+		const located = await createFileContentStore().locateDocument(
+			root,
+			"docs",
+			"docs/guide.md",
+			NONE,
+		);
 		if (located.kind !== "found") throw new Error("expected the file");
 		expect(
 			await createFileContentStore().readDocument(root, "docs", located.file, 4),
@@ -232,6 +289,7 @@ describe("readDocument", () => {
 			location: join(root, "docs", "swap.md"),
 			size: 6,
 			modifiedAt: "",
+			stamp: "",
 		};
 		symlinkSync(join(outside, "secret.md"), file.location);
 		expect(await store.readDocument(root, "docs", file, 1024)).toStrictEqual({
@@ -252,7 +310,7 @@ describe("readDocument", () => {
 			const read = await store.readDocument(
 				root,
 				"docs",
-				{ path: "docs/pipe.md", location: fifo, size: 0, modifiedAt: "" },
+				{ path: "docs/pipe.md", location: fifo, size: 0, modifiedAt: "", stamp: "" },
 				1024,
 			);
 			expect(read).toStrictEqual({ kind: "refused", reason: "missing" });
