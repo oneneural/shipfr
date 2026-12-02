@@ -43,6 +43,8 @@ export interface ServiceControlDeps {
 	readonly serving: (events: EventLog) => {
 		readonly api: ShipfrApi;
 		readonly watching?: ProjectWatching;
+		/** Releases what `api` holds open (the runtime store), once the service has stopped. */
+		readonly close?: () => void;
 	};
 	readonly onShutdownSignal?: (stop: () => void) => void;
 	/** The built web app the service serves. */
@@ -216,7 +218,7 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 				if (before.kind === "busy") return unresponsive(before, files);
 				await files.removeStale({ unreachable: before.unreachable });
 				const events = createEventLog();
-				const { api, watching } = deps.serving(events);
+				const { api, watching, close } = deps.serving(events);
 				const result = await runService({
 					api,
 					events,
@@ -232,6 +234,8 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 						? {}
 						: { onShutdownSignal: deps.onShutdownSignal }),
 				});
+				if (result.kind !== "started") close?.();
+				else void result.stopped.finally(() => close?.());
 				if (result.kind === "failed") return { ok: false, error: result.error };
 				if (result.kind === "held") {
 					// Another start won the lock a moment ago.

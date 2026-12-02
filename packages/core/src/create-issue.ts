@@ -7,6 +7,7 @@ import {
 } from "@shipfr/contracts";
 import { type NewIssueValues, parseNewIssueValues } from "./edit-values.ts";
 import { publish } from "./events.ts";
+import { onceForKey, parseIdempotencyKey } from "./idempotency.ts";
 import { ISSUES_FOLDER, type IssueFile } from "./issue-view.ts";
 import { loadIssues, refOf } from "./issues.ts";
 import { failure, success } from "./outcome.ts";
@@ -17,6 +18,7 @@ import type {
 	IdGenerator,
 	NewIssueField,
 	ProjectLocks,
+	RuntimeStore,
 } from "./ports.ts";
 import { viewProject } from "./project-view.ts";
 import { wholeSeconds } from "./time.ts";
@@ -27,6 +29,7 @@ interface CreatePorts {
 	readonly locks: ProjectLocks;
 	readonly clock: Clock;
 	readonly ids: IdGenerator;
+	readonly runtime: RuntimeStore;
 	readonly events?: EventSink;
 }
 
@@ -37,7 +40,8 @@ const MAX_SLUG = 50;
 /**
  * Creates an issue (SHIP-23): every value is checked first. Under the project lock, core reads the project and every
  * issue file again, takes the next readable number (ADR 0001 Identity), names the file `<id>-<slug>.md` and asks the
- * writer to create it, never over an existing file. The new issue is read back as `issue show` reads it.
+ * writer to create it, never over an existing file. The new issue is read back as `issue show` reads it. With an
+ * idempotency key, a repeated call returns the first one's result (`onceForKey`).
  */
 export async function createIssue(
 	ports: CreatePorts,
@@ -46,58 +50,77 @@ export async function createIssue(
 ): Promise<Outcome<IssueCreate>> {
 	const values = parseNewIssueValues(input);
 	if (!values.ok) return values;
+	const key = parseIdempotencyKey(input.idempotency_key);
+	if (!key.ok) return key;
+	const keyed =
+		key.value === null
+			? null
+			: { key: key.value, operation: "issue.create" as const, projectUid: project.uid, input };
 
-	return ports.locks.withProjectLock(project.uid, async () => {
-		// Read again under the lock: another writer may have changed the project since it was resolved.
-		const current = await viewProject(ports.content, project);
-		const writable = checkProjectWritable(current);
-		if (!writable.ok) return writable;
-		const key = current.key ?? "";
-		const uid = ports.ids.uuid();
-		const createdAt = wholeSeconds(ports.clock.now());
+	return ports.locks.withProjectLock(project.uid, () =>
+		onceForKey(ports.runtime, ports.clock, keyed, (wrote) =>
+			create(ports, project, values.value, wrote),
+		),
+	);
+}
 
-		let name = "";
-		for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
-			const loaded = await loadIssues(ports.content, current);
-			if (!loaded.ok) return loaded;
-			const id = `${key}-${nextNumber(loaded.value, key)}`;
-			name = fileName(id, values.value.title);
-			const fields = newIssueFields(values.value, { uid, id, projectUid: current.uid, createdAt });
-			const write = await ports.content.createIssueFile(current.path, name, {
-				fields,
-				body: values.value.body,
-			});
-			if (write.kind === "exists") continue;
+/** The create itself, under the project lock; `wrote` is called once the new file is in place. */
+async function create(
+	ports: CreatePorts,
+	project: ProjectDetail,
+	values: NewIssueValues,
+	wrote: () => void,
+): Promise<Outcome<IssueCreate>> {
+	// Read again under the lock: another writer may have changed the project since it was resolved.
+	const current = await viewProject(ports.content, project);
+	const writable = checkProjectWritable(current);
+	if (!writable.ok) return writable;
+	const projectKey = current.key ?? "";
+	const uid = ports.ids.uuid();
+	const createdAt = wholeSeconds(ports.clock.now());
 
-			const after = await loadIssues(ports.content, current);
-			if (!after.ok) return after;
-			const created = after.value.find((file) => file.name === name);
-			if (created === undefined) {
-				return failure(
-					"not_found.issue",
-					`${ISSUES_FOLDER}/${name} was removed just after ShipFR created it.`,
-					{ details: { file: `${ISSUES_FOLDER}/${name}` } },
-				);
-			}
-			publish(ports.events, {
-				kind: "issue.created",
-				origin: "shipfr",
-				project: { uid: current.uid, key: current.key, path: current.path },
-				issue: { uid: created.detail.uid, id: created.detail.id, file: name, previous_file: null },
-				revision: created.detail.revision,
-				fields: null,
-			});
-			return success({ project: refOf(current), issue: created.detail });
+	let name = "";
+	for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
+		const loaded = await loadIssues(ports.content, current);
+		if (!loaded.ok) return loaded;
+		const id = `${projectKey}-${nextNumber(loaded.value, projectKey)}`;
+		name = fileName(id, values.title);
+		const fields = newIssueFields(values, { uid, id, projectUid: current.uid, createdAt });
+		const write = await ports.content.createIssueFile(current.path, name, {
+			fields,
+			body: values.body,
+		});
+		if (write.kind === "exists") continue;
+		wrote();
+
+		const after = await loadIssues(ports.content, current);
+		if (!after.ok) return after;
+		const created = after.value.find((file) => file.name === name);
+		if (created === undefined) {
+			return failure(
+				"not_found.issue",
+				`${ISSUES_FOLDER}/${name} was removed just after ShipFR created it.`,
+				{ details: { file: `${ISSUES_FOLDER}/${name}` } },
+			);
 		}
-		return failure(
-			"conflict.issue_exists",
-			`${ISSUES_FOLDER}/${name} appeared while ShipFR was creating it, ${ATTEMPTS} times; nothing was written.`,
-			{
-				hint: "Another program is writing issue files here. Try again when it has finished.",
-				details: { file: `${ISSUES_FOLDER}/${name}` },
-			},
-		);
-	});
+		publish(ports.events, {
+			kind: "issue.created",
+			origin: "shipfr",
+			project: { uid: current.uid, key: current.key, path: current.path },
+			issue: { uid: created.detail.uid, id: created.detail.id, file: name, previous_file: null },
+			revision: created.detail.revision,
+			fields: null,
+		});
+		return success({ project: refOf(current), issue: created.detail });
+	}
+	return failure(
+		"conflict.issue_exists",
+		`${ISSUES_FOLDER}/${name} appeared while ShipFR was creating it, ${ATTEMPTS} times; nothing was written.`,
+		{
+			hint: "Another program is writing issue files here. Try again when it has finished.",
+			details: { file: `${ISSUES_FOLDER}/${name}` },
+		},
+	);
 }
 
 /**

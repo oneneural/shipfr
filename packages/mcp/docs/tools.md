@@ -12,8 +12,8 @@ Every tool takes an optional `project`: a key (`ATL`), a UID or a folder path, a
 | `project_show` | `shipfr project show` | none | `ProjectDetail`, with the descriptor's `revision` |
 | `issue_list` | `shipfr issue list` | `status?` (a list of slugs or labels), `limit?`, `cursor?` | `IssueList` with this page's `issues` (each with its `revision` and `updated_at`), `total` (every issue file), `next_cursor` |
 | `issue_show` | `shipfr issue show` | `ref` (ID in any case, or UID) | `IssueShow`: every field, the body, blockers, problems and `revision` |
-| `issue_create` | `shipfr issue create` | `title`, `status?`, `priority?`, `assignee?`, `labels?`, `estimate?` (`{ "value": 2, "unit": "days" }`), `due?` (`YYYY-MM-DD`), `body?` | `IssueCreate`: the new issue with its `revision` |
-| `issue_edit` | `shipfr issue edit` | `ref`, `expected_revision`, then any of `title`, `status`, `priority`, `assignee`, `due`, `labels`, `add_labels`, `remove_labels`, `estimate`, `body` | `IssueEdit`: `changes`, `previous_revision` and the new `revision` |
+| `issue_create` | `shipfr issue create` | `title`, `status?`, `priority?`, `assignee?`, `labels?`, `estimate?` (`{ "value": 2, "unit": "days" }`), `due?` (`YYYY-MM-DD`), `body?`, `idempotency_key?` | `IssueCreate`: the new issue with its `revision` |
+| `issue_edit` | `shipfr issue edit` | `ref`, `expected_revision`, then any of `title`, `status`, `priority`, `assignee`, `due`, `labels`, `add_labels`, `remove_labels`, `estimate`, `body`; `idempotency_key?` | `IssueEdit`: `changes`, `previous_revision` and the new `revision` |
 
 - **Values** follow the CLI's rules, checked by the same core: statuses, priorities, dates, estimate units, single-line text, labels. A bad value is `invalid_input` and nothing is written.
 - **Clearing:** on `issue_edit`, `null` clears `priority`, `assignee`, `due`, `labels` or `estimate` (as `--clear`); `labels: []` clears the labels too. The title, status and body can't be cleared. A field left out is not touched.
@@ -23,6 +23,10 @@ Every tool takes an optional `project`: a key (`ATL`), a UID or a folder path, a
 ## Writes need the revision you read
 
 `issue_edit` requires `expected_revision`: the `revision` from `issue_show` or an `issue_list` row (`sha256:` and the digest, or at least its first 12 hex digits). The edit applies only if the file still has it. Otherwise the result is `conflict.stale_revision` with `details.current_revision` and nothing is written: show the issue again, then decide whether to edit.
+
+## Safe retries
+
+`issue_create` and `issue_edit` take an optional `idempotency_key`: a new value for each intended change, such as a UUID (1 to 128 letters, digits, `.`, `_`, `:` or `-`), as `--idempotency-key` (SHIP-36). The same key with the same arguments is applied at most once: a repeat returns the first result, with the warning `idempotency.replayed` in `meta.warnings`, and writes nothing. The same key with other arguments, another project or the other tool is `conflict.idempotency_reused`. Keys are kept for 7 days ([the runtime store](../../store/docs/data-folder.md#the-runtime-store-runtimesqlite)).
 
 ## Results
 
@@ -41,7 +45,7 @@ The tools' JSON Schemas (with `additionalProperties: false`) are listed in `tool
 
 ## The service
 
-Every call goes through the one local service, never in-process, so any number of agents share one write authority (doc-3). `mcp start` starts the service when none runs, at once in the background and again on any call that finds none (after `service stop`, a crash or the idle exit). A call that never reached the service is sent once more after the start; one that was sent and lost its answer is `service.unavailable` and never sent again. A running service of another version is `service.version_mismatch` and nothing is written; `shipfr service stop` fixes it.
+Every call goes through the one local service, never in-process, so any number of agents share one write authority (doc-3). `mcp start` starts the service when none runs, at once in the background and again on any call that finds none (after `service stop`, a crash or the idle exit). A call that never reached the service is sent once more after the start. One that was sent and lost its answer (a reset, a 30 s timeout) may have been applied: with an `idempotency_key` it is sent once more (starting the service again if it is gone), and the key makes it apply at most once; without one it is `service.unavailable` and never sent again. A keyed call lost twice is `service.unavailable` too. A running service of another version is `service.version_mismatch` and nothing is written; `shipfr service stop` fixes it.
 
 ## Protocol versions
 

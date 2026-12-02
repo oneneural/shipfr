@@ -56,6 +56,18 @@ export function neverSent(outcome: Outcome<unknown>): boolean {
 	);
 }
 
+/**
+ * True when the request was sent but its answer was lost (a reset, a timeout, an answer that isn't ShipFR's): it may
+ * have been applied. Only a write with an idempotency key may be sent again after this.
+ */
+export function answerLost(outcome: Outcome<unknown>): boolean {
+	return (
+		!outcome.ok &&
+		outcome.error.code === "service.unavailable" &&
+		outcome.error.details?.sent === true
+	);
+}
+
 const DEFAULT_TIMEOUT_MS = 30_000;
 
 /**

@@ -24,8 +24,10 @@ import {
 	createFileContentStore,
 	createFileProjectLocks,
 	createFileRegistry,
+	createFileRuntimeStore,
 	createServiceFiles,
 	type FileOps,
+	type FileRuntimeStore,
 	resolveDataFolder,
 	watchProjectFolders,
 } from "@shipfr/store";
@@ -81,10 +83,14 @@ export interface AppIo {
 
 type ApiIo = Pick<AppIo, "env" | "platform" | "home" | "clock" | "ids" | "fileOps">;
 
-/** The real adapters: files, the registry and the project locks in the data folder, the clock and new UIDs. */
-function realPorts(io: ApiIo): Ports {
+/**
+ * The real adapters: files, the registry, the project locks and the runtime store in the data folder, the clock and
+ * new UIDs. The runtime store opens `runtime.sqlite` only when a keyed write first needs it.
+ */
+function realPorts(io: ApiIo): Ports & { readonly runtime: FileRuntimeStore } {
 	const dataFolder = resolveDataFolder(io);
 	return {
+		runtime: createFileRuntimeStore(dataFolder),
 		content: createFileContentStore(io.fileOps === undefined ? {} : { fileOps: io.fileOps }),
 		registry: createFileRegistry(dataFolder),
 		locks: createFileProjectLocks(dataFolder),
@@ -101,7 +107,7 @@ function realPorts(io: ApiIo): Ports {
 export function createServing(
 	io: ApiIo & Pick<AppIo, "watch">,
 	log: (line: string) => unknown,
-): (events: EventSink) => { api: ShipfrApi; watching: ProjectWatching } {
+): (events: EventSink) => { api: ShipfrApi; watching: ProjectWatching; close: () => void } {
 	return (events) => {
 		const ports = realPorts(io);
 		const reconciler = createReconciler(
@@ -116,6 +122,7 @@ export function createServing(
 				log: (line) => void log(`${new Date().toISOString()} ${line}`),
 				...(io.watch?.sweepMs === undefined ? {} : { sweepMs: io.watch.sweepMs }),
 			}),
+			close: () => ports.runtime.close(),
 		};
 	};
 }
@@ -129,7 +136,8 @@ export function main(io: AppIo): Promise<number> {
 	const stdout = dropOnceClosed(io.stdout);
 	const stderr = dropOnceClosed(io.stderr);
 	const files = createServiceFiles(resolveDataFolder(io));
-	const inProcess = createShipfr(realPorts(io));
+	const ports = realPorts(io);
+	const inProcess = createShipfr(ports);
 	const log = (line: string): unknown => stderr.write(`${line}\n`);
 	const service = createServiceControl({
 		files,
@@ -143,7 +151,7 @@ export function main(io: AppIo): Promise<number> {
 		...(io.entry === undefined ? {} : { entry: io.entry }),
 		...(io.onShutdownSignal === undefined ? {} : { onShutdownSignal: io.onShutdownSignal }),
 	});
-	return runCli({
+	const run = runCli({
 		...io,
 		stdout,
 		stderr,
@@ -162,6 +170,8 @@ export function main(io: AppIo): Promise<number> {
 		browser: io.browser ?? systemBrowser(io.platform, io.env),
 		version: VERSION,
 	});
+	// The command has finished with this process's runtime store (a service started here has its own).
+	return run.finally(() => ports.runtime.close());
 }
 
 /**

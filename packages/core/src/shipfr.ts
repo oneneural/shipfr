@@ -3,8 +3,8 @@ import { addProject } from "./add-project.ts";
 import { createIssue } from "./create-issue.ts";
 import { editIssue } from "./edit-issue.ts";
 import { listIssues, showIssue } from "./issues.ts";
-import { failure, success } from "./outcome.ts";
-import { type ContentReader, PortFailure, type Ports, type RegistryReader } from "./ports.ts";
+import { caught, success } from "./outcome.ts";
+import type { ContentReader, Ports, RegistryReader } from "./ports.ts";
 import { markDuplicateKeys, summarize, viewProject } from "./project-view.ts";
 import { relocateProject } from "./relocate-project.ts";
 import { resolveProject } from "./scope.ts";
@@ -81,10 +81,6 @@ async function guard<T>(run: () => Promise<Outcome<T>>): Promise<Outcome<T>> {
 	try {
 		return await run();
 	} catch (error) {
-		if (error instanceof PortFailure) return { ok: false, error: error.error };
-		const message = error instanceof Error ? error.message : String(error);
-		return failure("internal", `Unexpected error: ${message}`, {
-			hint: "This is a bug in ShipFR. Please report it with the command you ran.",
-		});
+		return caught(error);
 	}
 }

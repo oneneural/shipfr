@@ -109,7 +109,11 @@ describe("tools/list", () => {
 			"remove_labels",
 			"estimate",
 			"body",
+			"idempotency_key",
 		]);
+		expect(Object.keys(byName.issue_create?.inputSchema.properties ?? {})).toContain(
+			"idempotency_key",
+		);
 		expect(byName.issue_list?.inputSchema.additionalProperties).toBe(false);
 	});
 
@@ -117,6 +121,7 @@ describe("tools/list", () => {
 		const client = await connect(fakeApi());
 		expect(client.getInstructions()).toContain("expected_revision");
 		expect(client.getInstructions()).toContain("conflict.stale_revision");
+		expect(client.getInstructions()).toContain("idempotency_key");
 		expect(client.getServerVersion()).toMatchObject({ name: "shipfr", version: "1.2.3" });
 	});
 });
@@ -170,6 +175,7 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 				estimate: null,
 				add_labels: [],
 				title: "New",
+				idempotency_key: "k-1",
 			},
 			"editIssue",
 			{
@@ -183,6 +189,7 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 				estimate: null,
 				add_labels: [],
 				title: "New",
+				idempotency_key: "k-1",
 			},
 		],
 	])("%s %j", async (name, args, method, input) => {

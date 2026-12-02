@@ -1,5 +1,5 @@
 import { posix } from "node:path";
-import type { Change } from "@shipfr/contracts";
+import type { Change, Outcome } from "@shipfr/contracts";
 import { editSource, formatNewFile, parseSource, revisionOf } from "@shipfr/markdown";
 import type {
 	ContentStore,
@@ -10,6 +10,8 @@ import type {
 	IssueCreateWrite,
 	IssueFolderRead,
 	IssueWrite,
+	KeyRequest,
+	KeyState,
 	NewIssueFile,
 	Ports,
 	ProjectLocks,
@@ -17,6 +19,7 @@ import type {
 	RegistryDecision,
 	RegistryEntry,
 	RegistrySnapshot,
+	RuntimeStore,
 	SourceRead,
 } from "../src/index.ts";
 
@@ -268,6 +271,65 @@ export class MemoryEvents implements EventSink {
 	}
 }
 
+/** One key's row, as `runtime.sqlite` keeps it. */
+export interface MemoryReceipt {
+	operation: string;
+	projectUid: string;
+	request: string;
+	state: "pending" | "done";
+	receipt: Outcome<unknown> | null;
+	createdAt: string;
+	/** Whether the project lock was held when the key was taken. */
+	locked: boolean;
+}
+
+/** Receipts in memory, by key; `failure` makes every call throw it. */
+export class MemoryRuntime implements RuntimeStore {
+	readonly keys = new Map<string, MemoryReceipt>();
+	/** Every call, in order. */
+	readonly calls: string[] = [];
+	failure: Error | undefined;
+	locks: MemoryLocks | undefined;
+
+	async reserveKey(request: KeyRequest): Promise<KeyState> {
+		this.calls.push(`reserve ${request.key}`);
+		if (this.failure !== undefined) throw this.failure;
+		const row = this.keys.get(request.key);
+		if (row === undefined) {
+			this.keys.set(request.key, {
+				operation: request.operation,
+				projectUid: request.projectUid,
+				request: request.request,
+				state: "pending",
+				receipt: null,
+				createdAt: request.now.toISOString(),
+				locked: (this.locks?.held.size ?? 0) > 0,
+			});
+			return { kind: "new" };
+		}
+		if (row.request !== request.request) {
+			return { kind: "reused", operation: row.operation, createdAt: row.createdAt };
+		}
+		if (row.state === "pending") return { kind: "pending", createdAt: row.createdAt };
+		return { kind: "done", receipt: structuredClone(row.receipt) as Outcome<unknown> };
+	}
+
+	async completeKey(key: string, receipt: Outcome<unknown>): Promise<void> {
+		this.calls.push(`complete ${key}`);
+		if (this.failure !== undefined) throw this.failure;
+		const row = this.keys.get(key);
+		if (row?.state !== "pending") throw new Error(`key ${key} is not pending`);
+		row.state = "done";
+		row.receipt = structuredClone(receipt);
+	}
+
+	async releaseKey(key: string): Promise<void> {
+		this.calls.push(`release ${key}`);
+		if (this.failure !== undefined) throw this.failure;
+		if (this.keys.get(key)?.state === "pending") this.keys.delete(key);
+	}
+}
+
 const NOW = new Date("2026-11-29T12:34:56.789Z");
 export const NEW_UID = "019b3fa1-2ce8-7000-8000-0000000000aa";
 
@@ -276,20 +338,24 @@ export function memoryPorts(
 	registry = new MemoryRegistry(),
 	locks = new MemoryLocks(),
 	events = new MemoryEvents(),
+	runtime = new MemoryRuntime(),
 ): Ports & {
 	content: MemoryContent;
 	registry: MemoryRegistry;
 	locks: MemoryLocks;
 	events: MemoryEvents;
+	runtime: MemoryRuntime;
 } {
 	content.locks = locks;
 	registry.locks = locks;
 	events.locks = locks;
+	runtime.locks = locks;
 	return {
 		content,
 		registry,
 		locks,
 		events,
+		runtime,
 		clock: { now: () => NOW },
 		ids: { uuid: () => NEW_UID },
 	};

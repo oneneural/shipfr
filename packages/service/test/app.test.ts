@@ -83,8 +83,15 @@ const validInputs: Record<keyof ShipfrApi, unknown> = {
 		estimate: { value: 2, unit: "days" },
 		body: "x\n",
 		expected_revision: "sha256:abc",
+		idempotency_key: "k-1",
 	},
-	createIssue: { scope: { cwd: "/a", project: "ATL" }, title: "T", labels: [], due: "2026-12-01" },
+	createIssue: {
+		scope: { cwd: "/a", project: "ATL" },
+		title: "T",
+		labels: [],
+		due: "2026-12-01",
+		idempotency_key: "k-2",
+	},
 };
 
 describe("the service's API routes", () => {
@@ -106,6 +113,9 @@ describe("the service's API routes", () => {
 		["not_found.issue", 404],
 		["scope.ambiguous", 409],
 		["conflict.stale_revision", 409],
+		["conflict.idempotency_reused", 409],
+		["conflict.idempotency_pending", 409],
+		["store.runtime_invalid", 503],
 		["conflict.project_moved", 409],
 		["validation.failed", 422],
 		["schema.unsupported", 422],
@@ -145,6 +155,11 @@ describe("the service's API routes", () => {
 			"The request body doesn't fit editIssue.",
 		],
 		["a scope without cwd", { scope: {}, ref: "A-1" }, "The request body doesn't fit editIssue."],
+		[
+			"an idempotency key that isn't text",
+			{ scope, ref: "A-1", idempotency_key: 7 },
+			"The request body doesn't fit editIssue.",
+		],
 		[
 			"an undefined title spelled null",
 			{ scope, ref: "A-1", title: null },

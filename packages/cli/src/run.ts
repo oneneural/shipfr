@@ -88,6 +88,7 @@ In scripts, every command takes --json and prints one envelope on stdout:
   shipfr project show --project ATL --json | jq -r .data.path
   rev=$(shipfr issue show ATL-42 --json | jq -r .data.issue.revision)
   shipfr issue edit ATL-42 --status done --expected-revision "$rev"
+  shipfr issue create --title "Fix login" --idempotency-key "$(uuidgen)"   safe to run again
 
 Exit codes: 0 ok, 1 internal, 2 usage, 3 not found, 4 ambiguous or conflict,
 5 validation or newer schema, 6 store or I/O.`;
@@ -311,6 +312,10 @@ export async function runCli(io: CliIo): Promise<number> {
 		)
 		.option("--due <date>", "the due date, YYYY-MM-DD")
 		.option("--body-file <path>", "the body: this file's text, or standard input with -")
+		.option(
+			"--idempotency-key <key>",
+			"apply this write at most once: running it again with the same key returns the first result",
+		)
 		.action(async (_options: unknown, command: Command) => {
 			ran = "issue.create";
 			const options = command.optsWithGlobals<CreateOptions>();
@@ -348,8 +353,9 @@ export async function runCli(io: CliIo): Promise<number> {
 				...(estimate === undefined ? {} : { estimate }),
 				...(options.due === undefined ? {} : { due: options.due }),
 				...(body === undefined ? {} : { body }),
+				...keyOf(options),
 			});
-			report("issue.create", outcome, (value) => human.issueCreate(value, ctx));
+			report("issue.create", keyedHint(outcome, options), (value) => human.issueCreate(value, ctx));
 		});
 
 	issue
@@ -393,6 +399,10 @@ export async function runCli(io: CliIo): Promise<number> {
 			"--expected-revision <revision>",
 			"edit only if the file still has this revision (as issue show prints it)",
 		)
+		.option(
+			"--idempotency-key <key>",
+			"apply this write at most once: running it again with the same key returns the first result",
+		)
 		.action(async (ref: string, _options: unknown, command: Command) => {
 			ran = "issue.edit";
 			const options = command.optsWithGlobals<EditOptions>();
@@ -417,8 +427,9 @@ export async function runCli(io: CliIo): Promise<number> {
 				...(options.expectedRevision === undefined
 					? {}
 					: { expected_revision: options.expectedRevision }),
+				...keyOf(options),
 			});
-			report("issue.edit", outcome, (value) => human.issueEdit(value, ctx));
+			report("issue.edit", keyedHint(outcome, options), (value) => human.issueEdit(value, ctx));
 		});
 
 	program
@@ -565,6 +576,7 @@ interface CreateOptions {
 	readonly estimate?: string;
 	readonly due?: string;
 	readonly bodyFile?: string;
+	readonly idempotencyKey?: string;
 }
 
 interface EditOptions {
@@ -581,6 +593,33 @@ interface EditOptions {
 	readonly bodyFile?: string;
 	readonly clear: string[];
 	readonly expectedRevision?: string;
+	readonly idempotencyKey?: string;
+}
+
+/** The idempotency key a write was given, as its input field. */
+function keyOf(options: { readonly idempotencyKey?: string }): { idempotency_key?: string } {
+	return options.idempotencyKey === undefined ? {} : { idempotency_key: options.idempotencyKey };
+}
+
+/**
+ * A keyed write whose answer was lost can simply be run again: the key applies it at most once. The CLI doesn't
+ * resend it itself; the hint says so.
+ */
+function keyedHint<T>(
+	outcome: Outcome<T>,
+	options: { readonly idempotencyKey?: string },
+): Outcome<T> {
+	if (outcome.ok || options.idempotencyKey === undefined) return outcome;
+	if (outcome.error.code !== "service.unavailable" || outcome.error.details?.sent !== true) {
+		return outcome;
+	}
+	return {
+		ok: false,
+		error: {
+			...outcome.error,
+			hint: "Run the same command again with the same --idempotency-key: it is applied at most once, and a repeat prints the first result.",
+		},
+	};
 }
 
 type EditFields = Omit<EditIssueInput, "scope" | "ref" | "expected_revision" | "body">;
@@ -778,6 +817,7 @@ function commandOf(argv: readonly string[]): CommandName {
 		"--body-file",
 		"--clear",
 		"--expected-revision",
+		"--idempotency-key",
 		"--port",
 	]);
 	const words = argv.filter((arg, i) => !arg.startsWith("-") && !takesValue.has(argv[i - 1] ?? ""));

@@ -1,4 +1,4 @@
-import { createServiceClient, neverSent } from "@shipfr/client";
+import { answerLost, createServiceClient, neverSent } from "@shipfr/client";
 import type { Outcome, ServiceControl, ShipfrApi, ShipfrError } from "@shipfr/contracts";
 import type { ServiceFiles } from "@shipfr/store";
 
@@ -9,6 +9,8 @@ export interface McpApiDeps {
 	readonly control: ServiceControl;
 	/** One line for stderr, such as the service this MCP server started. */
 	readonly log: (line: string) => void;
+	/** Tests only: how requests reach the service, to lose an answer. */
+	readonly fetch?: typeof fetch;
 }
 
 export interface McpApi {
@@ -22,7 +24,9 @@ export interface McpApi {
  * What MCP calls: every method goes through the one local service (doc-3), so however many agents connect there
  * is one write authority. Each call reads the service's record; with none, or a stale one, it starts the service
  * first. A call that never reached the service (it exited between the read and the send) starts it and is sent
- * once more; one that was sent and lost its answer is reported and never sent again, since it may have applied.
+ * once more. One that was sent and lost its answer may have applied: a write with an idempotency key is sent once
+ * more, since the key makes it apply at most once (the repeat gets the first result); anything else is reported
+ * and never sent again.
  */
 export function mcpApi(deps: McpApiDeps): McpApi {
 	let starting: Promise<Outcome<null>> | undefined;
@@ -52,7 +56,11 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 				if (record.version !== deps.version) return mismatch(record.version, deps.version);
 				return {
 					ok: true,
-					value: createServiceClient({ address: record.address, token: record.token }),
+					value: createServiceClient({
+						address: record.address,
+						token: record.token,
+						...(deps.fetch === undefined ? {} : { fetch: deps.fetch }),
+					}),
 					warnings: [],
 				};
 			}
@@ -73,16 +81,25 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 			type Result = Awaited<ReturnType<ShipfrApi[K]>>;
 			const run = (api: ShipfrApi): Promise<Result> =>
 				(api[method] as (...a: Parameters<ShipfrApi[K]>) => Promise<Result>)(...args);
-			let outcome: Outcome<unknown> | undefined;
-			for (let attempt = 0; attempt < 2; attempt += 1) {
+			// Nothing was listening: the service went away since its record was read. Nothing happened, so start it
+			// again and send the call once more.
+			let unsentRetries = 1;
+			// The answer was lost after the call was sent: only a keyed write may go again.
+			let lostResends = isKeyedWrite(method, args[0]) ? 1 : 0;
+			for (;;) {
 				const api = await client();
 				if (!api.ok) return api as Result;
-				outcome = await run(api.value);
-				// Nothing was listening: the service went away since its record was read. Nothing happened, so
-				// start it again and send the call once more.
-				if (!neverSent(outcome)) return outcome as Result;
+				const outcome = await run(api.value);
+				if (neverSent(outcome) && unsentRetries > 0) {
+					unsentRetries -= 1;
+					continue;
+				}
+				if (answerLost(outcome) && lostResends > 0) {
+					lostResends -= 1;
+					continue;
+				}
+				return outcome;
 			}
-			return outcome as Result;
 		};
 
 	return {
@@ -102,6 +119,17 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 			return api.ok ? { ok: true, value: null, warnings: [] } : api;
 		},
 	};
+}
+
+/** A write that carries an idempotency key, so sending it twice applies it at most once. */
+function isKeyedWrite(method: keyof ShipfrApi, input: unknown): boolean {
+	return (
+		(method === "createIssue" || method === "editIssue") &&
+		typeof input === "object" &&
+		input !== null &&
+		"idempotency_key" in input &&
+		input.idempotency_key !== undefined
+	);
 }
 
 function mismatch(running: string, mine: string): Outcome<never> {

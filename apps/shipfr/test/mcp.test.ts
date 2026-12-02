@@ -1,5 +1,6 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -14,7 +15,7 @@ import type {
 	SuccessEnvelope,
 } from "@shipfr/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { testPorts } from "../../../test/ports.ts";
+import { bindTestPort, testPorts } from "../../../test/ports.ts";
 import { machine, snapshot, VERSION } from "./harness.ts";
 import {
 	alive,
@@ -660,5 +661,125 @@ describe("reads never write", () => {
 		await call(agent, "issue_show", { ref: "ATL-999" });
 		expect(snapshot(project)).toStrictEqual(before.project);
 		expect(readFileSync(m.registryPath)).toStrictEqual(before.registry);
+	});
+});
+
+/**
+ * A proxy in front of the service that forwards every request and, for the next `drop` requests to `route`, lets the
+ * service apply it and then cuts the connection instead of answering: a lost answer, as after a reset.
+ */
+async function lossyProxy(target: string): Promise<{
+	address: string;
+	port: number;
+	/** The route of every request forwarded, in order. */
+	forwarded: string[];
+	drop(route: string, count: number): void;
+	close(): Promise<void>;
+}> {
+	const forwarded: string[] = [];
+	const drops = new Map<string, number>();
+	const server = createServer((request, response) => {
+		const chunks: Buffer[] = [];
+		request.on("data", (chunk: Buffer) => chunks.push(chunk));
+		request.on("end", () => {
+			const route = request.url ?? "";
+			forwarded.push(route);
+			void fetch(`${target}${route}`, {
+				method: request.method ?? "GET",
+				headers: {
+					...(request.headers.authorization === undefined
+						? {}
+						: { authorization: request.headers.authorization }),
+					...(request.headers["content-type"] === undefined
+						? {}
+						: { "content-type": request.headers["content-type"] }),
+				},
+				...(chunks.length === 0 ? {} : { body: Buffer.concat(chunks) }),
+			}).then(async (answer) => {
+				const body = await answer.text();
+				const left = drops.get(route) ?? 0;
+				if (left > 0) {
+					drops.set(route, left - 1);
+					request.socket.destroy();
+					return;
+				}
+				response.writeHead(answer.status, { "content-type": "application/json" }).end(body);
+			});
+		});
+	});
+	const port = await bindTestPort(
+		(candidate) =>
+			new Promise<number | undefined>((resolve, reject) => {
+				server.once("error", (error: NodeJS.ErrnoException) =>
+					error.code === "EADDRINUSE" ? resolve(undefined) : reject(error),
+				);
+				server.listen(candidate, "127.0.0.1", () => resolve(candidate));
+			}),
+	);
+	return {
+		address: `http://127.0.0.1:${port}`,
+		port,
+		forwarded,
+		drop: (route, count) => drops.set(route, count),
+		close: () =>
+			new Promise((resolve) => {
+				server.closeAllConnections();
+				server.close(() => resolve());
+			}),
+	};
+}
+
+describe("safe retries (SHIP-12.2)", () => {
+	it("sends a keyed write once more after its answer was lost and applies it once; never an unkeyed one", async () => {
+		const { m, project } = await running();
+		const agent = await connect(m, project);
+		data(await call(agent, "project_show"));
+		await servicePid(m);
+		const files = serviceFiles(m);
+		const original = readFileSync(files.record, "utf8");
+		const record = JSON.parse(original) as { address: string };
+		const proxy = await lossyProxy(record.address);
+		writeFileSync(
+			files.record,
+			JSON.stringify({ ...record, address: proxy.address, port: proxy.port }),
+		);
+		const issues = (): string[] => readdirSync(join(project, ".shipfr", "issues"));
+		const sends = (): number => proxy.forwarded.filter((r) => r === "/v1/createIssue").length;
+		try {
+			const before = issues().length;
+			proxy.drop("/v1/createIssue", 1);
+			const keyed = await call<IssueCreate>(agent, "issue_create", {
+				title: "Sent twice, made once",
+				idempotency_key: "mcp-retry-1",
+			});
+			expect(sends()).toBe(2);
+			expect(issues()).toHaveLength(before + 1);
+			expect(data(keyed).issue.title).toBe("Sent twice, made once");
+			expect(keyed.ok ? keyed.meta.warnings.map((w) => w.code) : null).toStrictEqual([
+				"idempotency.replayed",
+			]);
+
+			proxy.drop("/v1/createIssue", 1);
+			const unkeyed = await call(agent, "issue_create", { title: "Sent once" });
+			expect(unkeyed.ok ? null : unkeyed.error).toMatchObject({
+				code: "service.unavailable",
+				details: { sent: true },
+			});
+			expect(sends()).toBe(3);
+			// It was applied: the answer, not the write, was lost.
+			expect(issues()).toHaveLength(before + 2);
+
+			proxy.drop("/v1/createIssue", 2);
+			const lostTwice = await call(agent, "issue_create", {
+				title: "Lost twice",
+				idempotency_key: "mcp-retry-2",
+			});
+			expect(lostTwice.ok ? null : lostTwice.error.code).toBe("service.unavailable");
+			expect(sends()).toBe(5);
+			expect(issues()).toHaveLength(before + 3);
+		} finally {
+			writeFileSync(files.record, original);
+			await proxy.close();
+		}
 	});
 });

@@ -17,11 +17,14 @@ export type ErrorCode =
 	| "conflict.project_present"
 	| "conflict.stale_revision"
 	| "conflict.issue_exists"
+	| "conflict.idempotency_reused"
+	| "conflict.idempotency_pending"
 	| "validation.failed"
 	| "edit.refused"
 	| "schema.unsupported"
 	| "store.registry_invalid"
 	| "store.locked"
+	| "store.runtime_invalid"
 	| "io.failure"
 	| "service.unavailable"
 	| "service.refused"
@@ -57,11 +60,14 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"conflict.project_present": "recovery_required",
 	"conflict.stale_revision": "conflict",
 	"conflict.issue_exists": "conflict",
+	"conflict.idempotency_reused": "conflict",
+	"conflict.idempotency_pending": "recovery_required",
 	"validation.failed": "validation_failed",
 	"edit.refused": "validation_failed",
 	"schema.unsupported": "schema_unsupported",
 	"store.registry_invalid": "store_unavailable",
 	"store.locked": "store_unavailable",
+	"store.runtime_invalid": "store_unavailable",
 	"io.failure": "io_failure",
 	"service.unavailable": "store_unavailable",
 	"service.refused": "store_unavailable",

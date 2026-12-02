@@ -80,6 +80,7 @@ const editIssue = exact<EditIssueInput>()(
 		estimate: estimate.nullable().exactOptional(),
 		body: text.exactOptional(),
 		expected_revision: text.exactOptional(),
+		idempotency_key: text.exactOptional(),
 	}),
 );
 
@@ -94,6 +95,7 @@ const createIssue = exact<CreateIssueInput>()(
 		estimate: estimate.exactOptional(),
 		due: text.exactOptional(),
 		body: text.exactOptional(),
+		idempotency_key: text.exactOptional(),
 	}),
 );
 

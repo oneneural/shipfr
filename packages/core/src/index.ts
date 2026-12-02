@@ -11,6 +11,9 @@ export type {
 	IssueCreateWrite,
 	IssueFolderRead,
 	IssueWrite,
+	KeyedOperation,
+	KeyRequest,
+	KeyState,
 	NewIssueField,
 	NewIssueFile,
 	Ports,
@@ -22,6 +25,7 @@ export type {
 	RegistryReader,
 	RegistrySnapshot,
 	RegistryWriter,
+	RuntimeStore,
 	SourceRead,
 } from "./ports.ts";
 export { PortFailure } from "./ports.ts";

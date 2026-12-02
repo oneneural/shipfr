@@ -88,6 +88,11 @@ const title = text.describe(
 );
 const assignee = text.describe("One person or agent, as a single line.");
 const body = text.describe("The Markdown after the frontmatter, at most 1 MiB.");
+const idempotencyKey = text
+	.describe(
+		"Optional. A new value for each intended change, such as a UUID (1 to 128 letters, digits, . _ : -). If the answer is lost, send the same call with the same key: it is applied at most once, and a repeat returns the first result with the warning idempotency.replayed. The same key with other values fails with conflict.idempotency_reused.",
+	)
+	.exactOptional();
 const estimate = z
 	.strictObject({
 		value: z.number().describe("A positive number."),
@@ -126,6 +131,7 @@ export const issueCreateSchema = exact<IssueCreateArgs>()(
 		estimate: estimate.exactOptional(),
 		due: due.exactOptional(),
 		body: body.exactOptional(),
+		idempotency_key: idempotencyKey,
 	}),
 );
 
@@ -152,5 +158,6 @@ export const issueEditSchema = exact<IssueEditArgs>()(
 		remove_labels: list.describe("Labels to remove.").exactOptional(),
 		estimate: estimate.nullable().describe("{ value, unit }; null clears it.").exactOptional(),
 		body: body.describe("The whole new body.").exactOptional(),
+		idempotency_key: idempotencyKey,
 	}),
 );

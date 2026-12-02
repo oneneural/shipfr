@@ -41,4 +41,5 @@ Doc-3 makes the service the single writer while it runs, with one service per us
 - Any process running as the user can read the token and use the service, as it can the files themselves.
 - A service dying mid-request costs that command an exit 6; the next one runs in-process.
 - An upgrade while the old service runs is safe: commands run in-process with a warning until the service is restarted.
+- **Since SHIP-12.2 (2026-12-02):** a write sent with an idempotency key may be sent again after its answer was lost: the key applies it at most once and the repeat returns the first result. The CLI still doesn't resend on its own; its hint says to run the same command with the same `--idempotency-key`. Unkeyed writes keep the rule above: never resent ([MCP resends a keyed one once](0004-mcp-through-the-local-service.md)).
 - MCP, the web UI and claims build on this service; MCP starts it on demand ([ADR 0004](0004-mcp-through-the-local-service.md)), and its writes are streamed to connected clients ([ADR 0005](0005-live-changes-from-the-local-service.md)). macOS and Linux only; Windows is untested.
