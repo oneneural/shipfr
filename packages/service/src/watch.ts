@@ -492,9 +492,15 @@ export function createProjectWatching(options: ProjectWatchingOptions): ProjectW
 			reconciler.onProjectsChanged(() => {
 				void queue(sync);
 			});
+			// On the queue, so `settled()` (which a mount or unmount through the service waits for) covers comparing the
+			// documents and following the new mounts: a document edited once the command answered is reported.
 			reconciler.onMountsChanged((uid) => {
-				const w = watched.get(uid);
-				if (w !== undefined && !closed) hint(w, [], true);
+				void queue(async () => {
+					const w = watched.get(uid);
+					if (w === undefined || closed) return;
+					add(w, [], true);
+					await flush(w);
+				});
 			});
 			await queue(sync);
 			if (closed) return;

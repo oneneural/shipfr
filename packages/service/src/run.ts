@@ -227,8 +227,8 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 }
 
 /**
- * The api, with a project add or relocate answering only once the watching follows it, so a client that changes a
- * file right after can count on the event.
+ * The api, with a project add or relocate, and a mount or unmount, answering only once the watching follows it, so a
+ * client that changes a file right after can count on the event.
  */
 function followProjects(api: ShipfrApi, watching: ProjectWatching): ShipfrApi {
 	return {
@@ -240,6 +240,17 @@ function followProjects(api: ShipfrApi, watching: ProjectWatching): ShipfrApi {
 		},
 		relocateProject: async (input) => {
 			const result = await api.relocateProject(input);
+			await watching.settled();
+			return result;
+		},
+		// The new mounts are watched, and what they hold taken as seen, before the answer (SHIP-13.12).
+		mountDocs: async (input) => {
+			const result = await api.mountDocs(input);
+			await watching.settled();
+			return result;
+		},
+		unmountDocs: async (input) => {
+			const result = await api.unmountDocs(input);
 			await watching.settled();
 			return result;
 		},

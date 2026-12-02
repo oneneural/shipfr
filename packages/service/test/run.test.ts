@@ -281,7 +281,7 @@ describe("running the service", () => {
 		expect(answered.out).toMatch(/^200 .*"outcome":"stopped"/);
 	});
 
-	it("answers a project add or relocate only once watching has followed it", async () => {
+	it("answers a project add or relocate, and a mount or unmount, only once watching has followed it", async () => {
 		const f = files();
 		let settledAt = 0;
 		const watching = {
@@ -303,15 +303,22 @@ describe("running the service", () => {
 		if (result.kind !== "started") throw new Error(result.kind);
 		running.push(result);
 		const { token } = (await f.read()).record ?? { token: "" };
-		for (const route of ["/v1/addProject", "/v1/relocateProject"]) {
+		// SHIP-13.12: a mount or unmount too, so a document edited once it answers is compared with what was there.
+		const bodies: [string, unknown][] = [
+			["/v1/addProject", { cwd: "/" }],
+			["/v1/relocateProject", { cwd: "/" }],
+			["/v1/mountDocs", { scope: { cwd: "/" }, path: "docs" }],
+			["/v1/unmountDocs", { scope: { cwd: "/" }, key: "docs" }],
+		];
+		for (const [route, body] of bodies) {
 			settledAt = 0;
 			const response = await fetch(`${result.status.address}${route}`, {
 				method: "POST",
 				headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-				body: JSON.stringify({ cwd: "/" }),
+				body: JSON.stringify(body),
 			});
-			expect(response.status).toBe(200);
-			expect(settledAt).toBeGreaterThan(0);
+			expect(response.status, route).toBe(200);
+			expect(settledAt, route).toBeGreaterThan(0);
 		}
 		settledAt = 0;
 		expect((await post(result.status.address ?? "", token, "/v1/listProjects")).status).toBe(200);

@@ -559,6 +559,18 @@ describe("watching mounted documents", () => {
 		expect(live("/dev/a")).toBe(a);
 	});
 
+	it("settles only once a mount's documents are compared and its folders followed", async () => {
+		const { reconciler, watching, live } = setup();
+		await watching.start();
+		const a = live("/dev/a");
+		if (a === undefined) throw new Error("not watched");
+		reconciler.results.push({ kind: "reconciled", published: 0, mounts: [MOUNT] });
+		for (const listener of reconciler.mountListeners) listener("a");
+		await watching.settled();
+		expect(reconciler.documentRuns).toStrictEqual(["/dev/a"]);
+		expect(a.mounts.at(-1)).toStrictEqual([MOUNT]);
+	});
+
 	it("reconciles documents of a project the service mounted in, and only that one", async () => {
 		const { reconciler, watching } = setup({ armGraceMs: 30 });
 		reconciler.entries = [A, B];
