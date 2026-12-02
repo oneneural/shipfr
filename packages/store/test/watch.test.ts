@@ -17,6 +17,7 @@ import {
 	createFileContentStore,
 	type FolderHint,
 	type FolderWatch,
+	type WatchOptions,
 	watchProjectFolders,
 } from "../src/index.ts";
 
@@ -41,9 +42,9 @@ function project(withIssues = true): { root: string; issues: string } {
 	return { root, issues };
 }
 
-function watching(root: string, mounts: readonly WatchMount[] = []) {
+function watching(root: string, mounts: readonly WatchMount[] = [], options: WatchOptions = {}) {
 	const hints: FolderHint[] = [];
-	const watch = watchProjectFolders(root, (hint) => hints.push(hint), mounts);
+	const watch = watchProjectFolders(root, (hint) => hints.push(hint), mounts, options);
 	open.push(watch);
 	const names = (): string[] => hints.flatMap((h) => (h.kind === "names" ? h.names : []));
 	const paths = (): string[] =>
@@ -336,9 +337,9 @@ describe("watchProjectFolders with mounts", waitsForFileEvents, () => {
 		expect(w.folders()).toBe(false);
 	});
 
-	it("watches a folder made in a mount after it started, and the writes in it", async () => {
+	it("watches a folder made in a mount after it started, and the writes in it (folder by folder)", async () => {
 		const { root, docs } = mounted();
-		const w = watching(root, [DOCS]);
+		const w = watching(root, [DOCS], { recursive: false });
 		await settled(w, root);
 		mkdirSync(join(docs, "guides"));
 		await until(() => w.folders());
@@ -346,6 +347,23 @@ describe("watchProjectFolders with mounts", waitsForFileEvents, () => {
 		await settled(w, root);
 		writeFileSync(join(docs, "guides", "a.md"), "# A\n");
 		await until(() => w.paths().includes("docs/guides/a.md"));
+	});
+
+	it("reports a write in a folder made after it started, with no watcher to add (recursive, macOS)", async () => {
+		const { root, docs } = mounted();
+		const w = watching(root, [DOCS], { recursive: true });
+		await settled(w, root);
+		mkdirSync(join(docs, "guides"));
+		expect(w.watch.folders()).toStrictEqual({ total: 2, watched: 2 });
+		// Written again every 3 s until reported, within ARRIVAL_MS, as a write made while FSEvents is busy can be lost.
+		await diagnosed(async () => {
+			const deadline = Date.now() + ARRIVAL_MS;
+			do {
+				writeFileSync(join(docs, "guides", "a.md"), `# A ${Date.now()}\n`);
+				if (await holds(() => w.paths().includes("docs/guides/a.md"), 3_000)) return;
+			} while (Date.now() < deadline);
+			throw new Error("timed out");
+		});
 	});
 
 	it("follows new mounts in place, and the issue folder's watcher keeps reporting", async () => {

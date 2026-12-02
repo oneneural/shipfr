@@ -306,12 +306,13 @@ describe("document changes found by the stat checks (SHIP-13.12)", () => {
 		).toStrictEqual(["docs/guide.md", "docs/api/dropped.md"]);
 	});
 
+	// Folder by folder, as off macOS (macOS watches each mount by one recursive watcher, so nothing is capped there).
 	it("watches no more folders than the cap, says so once, and still finds a change beyond it within 5.5 s", async () => {
 		const m = machine();
 		const atlas = atlasWithDocs(m);
 		const docs = join(atlas, "docs");
 		const capped: WatchFolders = (root, onHint, mounts) =>
-			watchProjectFolders(root, onHint, mounts, { mountFolderCap: 1 });
+			watchProjectFolders(root, onHint, mounts, { mountFolderCap: 1, recursive: false });
 		const { log } = await serveHere(m, { folders: capped });
 		const stream = await follow(m);
 		await sleep(500);
