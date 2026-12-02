@@ -74,7 +74,9 @@ Failure:
 - Each row has its file's `revision`, as `issue show` gives it (null when the bytes can't be read), so a client can edit straight from a list with `--expected-revision`.
 - Each row has `updated_at`: when the file last changed on this machine (its modification time, ISO 8601 in UTC; null when it can't be read). It is read, never written: anything that rewrites the file sets it, an editor or a `git checkout` as much as ShipFR, so it is not when the content was last decided.
 
-`issue show` (`IssueShow`) has `project`, `issue` and `blockers`. `issue` adds to the summary fields `project_uid`, `created_at`, `blocked_reason`, `estimate` (`{ "value": 3, "unit": "points" }` or null), `due`, `blocked_by` (UIDs as stored), `body` (as written, null when the file can't be parsed) and `revision` (`sha256:...` of the exact bytes, null when they can't be read). `updated_at` is in the summary fields, as in `issue list`. `blockers` has one entry per `blocked_by` UID: `{ "uid", "resolved", "id", "title", "status" }`, with nulls and `resolved: false` when no issue has that UID.
+`issue show` (`IssueShow`) has `project`, `issue`, `blockers` and `claim`. `issue` adds to the summary fields `project_uid`, `created_at`, `blocked_reason`, `estimate` (`{ "value": 3, "unit": "points" }` or null), `due`, `blocked_by` (UIDs as stored), `body` (as written, null when the file can't be parsed) and `revision` (`sha256:...` of the exact bytes, null when they can't be read). `updated_at` is in the summary fields, as in `issue list`. `blockers` has one entry per `blocked_by` UID: `{ "uid", "resolved", "id", "title", "status" }`, with nulls and `resolved: false` when no issue has that UID.
+
+`claim` is the issue's live [claim](#claiming-an-issue) (`ClaimView`), or null when nobody holds one. Text output adds a `Claimed by` line (`ship-cl (cli) until 2026-12-02T11:40:00.000Z`).
 
 An invalid or newer-schema issue is shown with exit 0 and `valid: false`: reads report problems, only writes refuse.
 
@@ -136,6 +138,35 @@ An invalid or newer-schema issue is shown with exit 0 and `valid: false`: reads 
 - A run that stopped mid-write (its process was killed) can be run again with the same key: the write journal settles it first, so the change is applied once and the result printed (with `idempotency.replayed` if the first run had applied it). If the issue was changed by something else in between, the run fails with `conflict.write_interrupted` (above). A key left by v0.3 or earlier answers `conflict.idempotency_pending` (exit 4): check the issue, then use a new key.
 - Keys and their results are kept for 7 days in `runtime.sqlite` in the data folder ([the runtime store](../../store/docs/data-folder.md#the-runtime-store-runtimesqlite)); after that the same key counts as new. Every write to an issue uses the runtime store (the write journal), so one that can't be used stops issue writes with `store.runtime_invalid` (exit 6); reads still work.
 
+## Claiming an issue
+
+`issue claim <ref>` gives you a lease on an issue so nobody else takes it while you work (SHIP-12.5, [ADR 0009](../../../docs/adr/0009-claims-are-leases-in-the-runtime-store.md)). `issue renew <ref>` extends it, `issue release <ref>` ends it, and `issue revoke <ref>` lets a person take back an issue someone else holds. Claims live in `runtime.sqlite` in the data folder, never in project files.
+
+- **Who you are:** `--actor <name>`, else `SHIPFR_ACTOR`, else your OS user name. **CLI commands by one actor share that actor's claims** (one holder token per actor, kept in the data folder's `holders/`, never printed or typed). So two agents on the CLI must use different actors, or MCP, where each session is its own holder.
+- **How long:** `--for` on `claim` and `renew`: minutes (`30`, `30m`, `90 minutes`) or hours (`2h`), 1 minute to 24 hours; default 60 minutes for a claim, the claim's own length for a renew.
+- **Claiming one you already hold** renews it. Releasing one nobody holds, or revoking one that has no live claim, is `change: "none"`, exit 0.
+- A lease ends at `expires_at`, judged against the clock when the next call looks; a clock set back by more than 1 s ends every live lease, never lengthens one.
+
+`issue claim`, `renew`, `release` and `revoke` (`IssueClaim`):
+
+```json
+{
+  "project": { "uid": "019b...", "key": "ATL", "name": "Atlas", "path": "/Users/dana/dev/atlas", "state": "ok" },
+  "issue": { "uid": "019b...", "id": "ATL-42", "title": "Add email sign-in", "file": ".shipfr/issues/ATL-42-add-email-sign-in.md" },
+  "change": "claimed",
+  "claim": {
+    "actor": "ship-cl", "via": "cli", "generation": 3, "claimed_at": "2026-12-02T10:40:00.000Z",
+    "renewed_at": "2026-12-02T10:40:00.000Z", "expires_at": "2026-12-02T11:40:00.000Z"
+  }
+}
+```
+
+- `change` is `claimed`, `renewed`, `released`, `revoked` or `none`. `claim` is the claim now: yours after a claim or renew, null after a release or revoke.
+- `via` is `cli`, or `mcp` and the MCP client's name. `generation` grows by one each time the issue is claimed anew, never on a renew.
+- Someone else holds it: `conflict.claim_held` (exit 4), naming the owner and when the lease ends; `details` has `actor`, `via`, `generation`, `claimed_at` and `expires_at`. Pick other work or wait; a person can `issue revoke` it.
+- `renew` without a live claim of yours: `conflict.claim_lost` (exit 4), `details.reason` `expired`, `released`, `revoked` or `never` (the issue's claim isn't yours). Claim it again if it is free.
+- Text output: `Claimed ATL-42  Add email sign-in` (or `Renewed the claim on`, `Released`, `Revoked the claim on`), then `Claimed by`, `Until` and `Generation`; with nothing to do, `ATL-42  Add email sign-in is not claimed; nothing to release`.
+
 ## Through the service
 
 While `shipfr service start` has a service running, every command goes through it and prints the same text, envelope and exit code, and writes the same bytes, as in-process (the tests compare each command both ways). Only these differ:
@@ -150,9 +181,10 @@ While `shipfr service start` has a service running, every command goes through i
 - `project_list` and `issue_list` are paged: `data` adds `next_cursor` (null on the last page), and `project_list` adds `total`.
 - `issue_edit` requires `expected_revision`.
 - MCP never runs in-process: a running service of another version is the error `service.version_mismatch`, not a warning, and nothing is written.
-- A keyed `issue_create` or `issue_edit` (`idempotency_key`) whose answer was lost is sent once more; an unkeyed one never is.
+- A keyed `issue_create` or `issue_edit` (`idempotency_key`) whose answer was lost is sent once more; an unkeyed one never is. `issue_claim`, `issue_renew` and `issue_release` are sent once more too: a repeat by the same holder changes nothing more.
+- Each MCP session claims as its own holder, named by `mcp start --actor` (else `SHIPFR_ACTOR`, else the OS user) and the client's name. There is no `issue_revoke`: taking an issue back is a person's, with the CLI. A session's claims are released when it ends cleanly.
 
-`mcp start` itself prints nothing to stdout but protocol messages, and takes no `--json` or `--project` (exit 2).
+`mcp start` itself prints nothing to stdout but protocol messages, and takes no `--json` or `--project` (exit 2). It takes `--actor`, and with no actor at all (no `--actor`, `SHIPFR_ACTOR` or OS user name) it exits 2.
 
 ## Service records
 
@@ -203,19 +235,21 @@ The exit code comes from the error's category, so scripts can branch without par
 | 4 | `conflict` | `conflict.issue_exists` | `issue create`: a file kept appearing with the chosen name while ShipFR numbered it (3 tries); nothing was written. Retry once the other program has finished |
 | 4 | `conflict` | `conflict.stale_revision` | `issue edit`: the file no longer has the expected revision, or changed while ShipFR was writing; nothing was written. `details.current_revision` is the revision now |
 | 4 | `conflict` | `conflict.idempotency_reused` | The `--idempotency-key` was already used for other values, another project or the other command; nothing was written. `details` has the `idempotency_key`, `operation` and `created_at` |
+| 4 | `conflict` | `conflict.claim_held` | `issue claim`, `renew` or `release`: someone else holds a live claim on the issue; nothing changed. `details` has the owner's `actor` and `via`, the `generation`, `claimed_at` and `expires_at`. The hint says CLI commands by one actor share its claims, so each agent needs its own `--actor` |
+| 4 | `conflict` | `conflict.claim_lost` | `issue renew`: you hold no live claim on the issue; `details.reason` is `expired`, `released`, `revoked` or `never`. Claim it again if it is free |
 | 5 | `validation_failed` | `validation.failed` | The descriptor breaks file format v1 (`project add`, `project relocate`, or any write to the project, `issue create` included), or `issue edit` was asked to write an issue with errors; `details.diagnostics` lists every problem |
 | 5 | `validation_failed` | `edit.refused` | `issue edit`: a field is written so that ShipFR can't change it without touching other bytes (an alias, anchor, tag, a value over several lines, or a comment inside a list or estimate, `refused.value_comment`); `details.diagnostics` has the `refused.*` diagnostic, with the field in `key` |
 | 5 | `schema_unsupported` | `schema.unsupported` | `issue edit` on an issue, or `issue create` or `issue edit` in a project, with a newer schema. Reads and `project add` show such a project read-only with a `schema.unsupported` warning instead |
 | 6 | `store_unavailable` | `store.registry_invalid` | `config.json` can't be read; it is never overwritten |
 | 6 | `store_unavailable` | `store.locked` | Another ShipFR process holds the registry lock or the project's lock, or (`project relocate`) the registration changed while relocating; retryable |
-| 6 | `store_unavailable` | `store.runtime_invalid` | `issue create` or `issue edit` found `runtime.sqlite` unusable: `details.reason` is `unreadable`, `not_a_file`, `not_a_database`, `damaged`, `foreign` (another program's database) or `newer_schema` (with `schema_version`). It is never recreated or written; nothing was written. Reads still work |
+| 6 | `store_unavailable` | `store.runtime_invalid` | `issue create`, `issue edit` or a claim command found `runtime.sqlite` unusable: `details.reason` is `unreadable`, `not_a_file`, `not_a_database`, `damaged`, `foreign` (another program's database) or `newer_schema` (with `schema_version`). It is never recreated or written; nothing was written. Reads still work |
 | 6 | `store_unavailable` | `service.unavailable` | A request to the running service got no answer (a reset, a 30 s timeout, or an answer that isn't ShipFR's), so it may have been applied; or a `service` command found a live process holding the service lock that doesn't answer (ShipFR never kills it). Retryable once checked; `details.sent` says whether the request left |
 | 6 | `store_unavailable` | `service.refused` | The service refused the request: no or a wrong token (or, from a browser, no valid session), or a foreign Host or Origin; `details.reason` is `token`, `host` or `origin`. The CLI reads the token from the service's own record, so this means another program's request or a record replaced by hand |
 | 6 | `store_unavailable` | `service.version_mismatch` | MCP only: the running service is another version of ShipFR, so the call was not sent and nothing was written. Run `shipfr service stop`; the next call starts this version. (For CLI commands it is a warning and the command runs in-process) |
 | 6 | `io_failure` | `service.start_failed` | `service start`: the service couldn't start (the `--port` is taken, the data folder can't be written); `details.log_tail` has the log's last lines. Nothing is left running, and no lock or record |
 | 6 | `io_failure` | `io.failure` | A filesystem operation failed, such as listing `.shipfr/issues/` or writing or creating an issue (a read-only folder, a full disk, `.shipfr/issues` that is a file; the old file is left complete, and a failed create leaves no file), or `issue edit` refused a symbolic link, a hard-linked or a read-only file, or an edit that would make the file larger than 1 MiB |
 
-**New after v0.3.0-pre.1:** `--idempotency-key` on `issue create` and `issue edit` (`idempotency_key` over MCP and HTTP), the error codes `conflict.idempotency_reused`, `conflict.idempotency_pending` and `store.runtime_invalid`, and the warning `idempotency.replayed`. The write journal: interrupted writes are settled by the next write, the error code `conflict.write_interrupted`, `issue edit` with only `--expected-revision` checks it and changes nothing, and `store.runtime_invalid` now stops every issue write.
+**New after v0.3.0-pre.1:** claims: `issue claim`, `issue renew`, `issue release` and `issue revoke` (`issue.claim`, `issue.renew`, `issue.release`, `issue.revoke`, `IssueClaim`) with `--actor` and `--for`, `mcp start --actor`, `claim` in `issue show`, the error codes `conflict.claim_held` and `conflict.claim_lost`, and the warning `claims.unavailable` (`issue show` couldn't read `runtime.sqlite`, so `claim` is null). `--idempotency-key` on `issue create` and `issue edit` (`idempotency_key` over MCP and HTTP), the error codes `conflict.idempotency_reused`, `conflict.idempotency_pending` and `store.runtime_invalid`, and the warning `idempotency.replayed`. The write journal: interrupted writes are settled by the next write, the error code `conflict.write_interrupted`, `issue edit` with only `--expected-revision` checks it and changes nothing, and `store.runtime_invalid` now stops every issue write.
 
 **New after v0.2.0-pre.1:** `shipfr open` (`open`, `WebOpen`) and the warning `browser.open_failed`; `service.refused` carries `details.reason`.
 

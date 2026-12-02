@@ -1,8 +1,13 @@
-import { createHash } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { chmodSync, closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import {
+	type ClaimDecision,
+	type ClaimKey,
+	type ClaimRead,
+	type ClaimRecord,
+	type ClaimState,
 	type InterruptedWrite,
 	type KeyedOperation,
 	type KeyRequest,
@@ -61,7 +66,32 @@ const MIGRATIONS: readonly string[] = [
 		blocked_at TEXT
 	) STRICT;
 	CREATE INDEX writes_by_project ON writes (project_uid, id);`,
+	// v3, claims (SHIP-37): one row per claimed issue, kept after a release or revoke so its generation only grows;
+	// the holder is the SHA-256 of the holder's token, never the token. One row of the latest time a claim call saw.
+	`CREATE TABLE claims (
+		project_uid TEXT NOT NULL,
+		issue_uid TEXT NOT NULL,
+		generation INTEGER NOT NULL,
+		state TEXT NOT NULL CHECK (state IN ('held', 'released', 'revoked')),
+		actor TEXT NOT NULL,
+		via TEXT NOT NULL,
+		holder TEXT NOT NULL,
+		lease_ms INTEGER NOT NULL,
+		claimed_at TEXT NOT NULL,
+		renewed_at TEXT NOT NULL,
+		expires_at TEXT NOT NULL,
+		ended_at TEXT,
+		ended_by TEXT,
+		PRIMARY KEY (project_uid, issue_uid)
+	) STRICT;
+	CREATE TABLE claim_clock (
+		id INTEGER PRIMARY KEY CHECK (id = 1),
+		high_water TEXT NOT NULL
+	) STRICT;`,
 ];
+
+/** The first schema version with claims: an older file has none, and a read says so without migrating it. */
+const CLAIMS_SINCE = 3;
 
 /** The schema version this ShipFR writes; a newer file is never written. */
 export const RUNTIME_SCHEMA_VERSION = MIGRATIONS.length;
@@ -99,6 +129,26 @@ interface Statements {
 	readonly projectWrites: StatementSync;
 	readonly blockWrite: StatementSync;
 	readonly dropWrite: StatementSync;
+	readonly claim: StatementSync;
+	readonly highWater: StatementSync;
+	readonly grantClaim: StatementSync;
+	readonly updateClaim: StatementSync;
+	readonly endLeases: StatementSync;
+	readonly seen: StatementSync;
+}
+
+interface ClaimRow {
+	readonly generation: number | bigint;
+	readonly state: string;
+	readonly actor: string;
+	readonly via: string;
+	readonly holder: string;
+	readonly lease_ms: number | bigint;
+	readonly claimed_at: string;
+	readonly renewed_at: string;
+	readonly expires_at: string;
+	readonly ended_at: string | null;
+	readonly ended_by: string | null;
 }
 
 interface WriteRow {
@@ -134,8 +184,8 @@ interface ReceiptRow {
 
 /**
  * ShipFR's operational records in `<data folder>/runtime.sqlite` (doc-3), through `node:sqlite`: the receipts of
- * keyed writes (SHIP-36) and the write journal (SHIP-67). Nothing opens the file until the first write, so reads
- * never create it.
+ * keyed writes (SHIP-36), the write journal (SHIP-67) and claims (SHIP-37). Nothing creates the file until the first
+ * write or claim call; a read of claims opens an existing file read-only and never creates, migrates or writes it.
  * The file is created 0600 in a 0700 data folder, in WAL mode with `synchronous=FULL`. It is authoritative, never
  * disposable: a file that can't be read, isn't a database, is damaged, belongs to another program or has a newer
  * schema stops writes with `store.runtime_invalid` and is left exactly as it is.
@@ -151,12 +201,17 @@ export function createFileRuntimeStore(
 	const retentionMs = options.retentionMs ?? RECEIPT_RETENTION_MS;
 	const busyTimeoutMs = options.busyTimeoutMs ?? 5000;
 	let opening: Promise<Open> | undefined;
+	/** The writable handle once it opened, so a read in the same process uses it. */
+	let opened: Open | undefined;
+	/** A read-only handle, for reads in a process that hasn't written. */
+	let reading: DatabaseSync | undefined;
 
 	const use = async <T>(work: (open: Open) => T): Promise<T> => {
 		opening ??= openRuntime(dataFolder, path, busyTimeoutMs);
 		let open: Open;
 		try {
 			open = await opening;
+			opened = open;
 		} catch (error) {
 			// Not kept: the next write tries again, once the file is fixed.
 			opening = undefined;
@@ -246,7 +301,123 @@ export function createFileRuntimeStore(
 		async dropWrite(id: string): Promise<void> {
 			await use(({ statements }) => statements.dropWrite.run(id));
 		},
+		async updateClaim<T>(
+			key: ClaimKey,
+			token: string | null,
+			decide: (state: ClaimState) => ClaimDecision<T>,
+		): Promise<T> {
+			const digest = token === null ? null : sha256(token);
+			// A failure of the rule itself is passed on as it is, not as a damaged store.
+			let ruleFailed: { error: unknown } | undefined;
+			try {
+				return await use(({ statements }) => {
+					const row = statements.claim.get(key.projectUid, key.issueUid) as ClaimRow | undefined;
+					const clock = statements.highWater.get() as { high_water: string } | undefined;
+					let decision: ClaimDecision<T>;
+					try {
+						decision = decide({
+							record: row === undefined ? null : claimOf(row, path),
+							holds: row !== undefined && digest !== null && sameDigest(row.holder, digest),
+							highWater: clock?.high_water ?? null,
+						});
+					} catch (error) {
+						ruleFailed = { error };
+						throw error;
+					}
+					if (decision.endLeasesAt !== null) {
+						statements.endLeases.run(decision.endLeasesAt, decision.endLeasesAt);
+					}
+					const put = decision.put;
+					if (put !== null && decision.grant) {
+						if (digest === null) throw new Error("a claim was granted without a token");
+						statements.grantClaim.run(
+							key.projectUid,
+							key.issueUid,
+							put.generation,
+							put.state,
+							put.actor,
+							put.via,
+							digest,
+							put.leaseMs,
+							put.claimedAt,
+							put.renewedAt,
+							put.expiresAt,
+							put.endedAt,
+							put.endedBy,
+						);
+					} else if (put !== null) {
+						statements.updateClaim.run(
+							put.generation,
+							put.state,
+							put.actor,
+							put.via,
+							put.leaseMs,
+							put.claimedAt,
+							put.renewedAt,
+							put.expiresAt,
+							put.endedAt,
+							put.endedBy,
+							key.projectUid,
+							key.issueUid,
+						);
+					}
+					statements.seen.run(decision.seen);
+					return decision.result;
+				});
+			} catch (error) {
+				if (ruleFailed !== undefined) throw ruleFailed.error;
+				throw error;
+			}
+		},
+		async readClaim(key: ClaimKey): Promise<ClaimRead> {
+			try {
+				if (opened !== undefined) {
+					const { statements } = opened;
+					return readOne(
+						opened.db,
+						() => statements.claim.get(key.projectUid, key.issueUid) as ClaimRow | undefined,
+						() => statements.highWater.get() as { high_water: string } | undefined,
+						path,
+					);
+				}
+				if (!exists(path)) return { kind: "read", record: null, highWater: null };
+				reading ??= await openReadOnly(path, busyTimeoutMs);
+				const db = reading;
+				const version = pragma(db, "user_version");
+				const applicationId = pragma(db, "application_id");
+				if (applicationId !== APPLICATION_ID && !(applicationId === 0 && version === 0)) {
+					return unavailable(`${path} is not ShipFR's runtime store.`);
+				}
+				if (version > RUNTIME_SCHEMA_VERSION) {
+					return unavailable(
+						`${path} has schema version ${version}, newer than this ShipFR understands (${RUNTIME_SCHEMA_VERSION}).`,
+					);
+				}
+				// A file from before claims has none; a read never brings it up.
+				if (version < CLAIMS_SINCE) return { kind: "read", record: null, highWater: null };
+				return readOne(
+					db,
+					() =>
+						db
+							.prepare(`SELECT * FROM claims WHERE project_uid = ? AND issue_uid = ?`)
+							.get(key.projectUid, key.issueUid) as ClaimRow | undefined,
+					() =>
+						db.prepare("SELECT high_water FROM claim_clock WHERE id = 1").get() as
+							| { high_water: string }
+							| undefined,
+					path,
+				);
+			} catch (error) {
+				reading?.close();
+				reading = undefined;
+				const failure = asPortFailure(error, path);
+				return unavailable(failure.error.message.replace(/ Nothing was written\.$/, ""));
+			}
+		},
 		close() {
+			reading?.close();
+			reading = undefined;
+			opened = undefined;
 			const closing = opening;
 			opening = undefined;
 			void closing?.then(
@@ -274,15 +445,37 @@ async function openRuntime(dataFolder: string, path: string, busyTimeoutMs: numb
 		if (errorCode(error) !== "EEXIST") throw ioFailure("create", path, error);
 	}
 	const fileMode = checkFile(path);
+	// Processes that open a new file at once race to set it up: switching to WAL can find the file busy without
+	// waiting for it, so the whole open is tried again, within the busy timeout, while SQLite says busy.
+	const deadline = Date.now() + busyTimeoutMs;
+	for (;;) {
+		try {
+			return openOnce(DatabaseSync, path, busyTimeoutMs, fileMode);
+		} catch (error) {
+			if (!isBusy(error) || Date.now() >= deadline) throw asPortFailure(error, path);
+		}
+		await new Promise((resolve) => setTimeout(resolve, 20));
+	}
+}
 
+function openOnce(
+	Database: typeof DatabaseSync,
+	path: string,
+	busyTimeoutMs: number,
+	fileMode: number,
+): Open {
 	let db: DatabaseSync | undefined;
 	try {
-		db = new DatabaseSync(path, { timeout: busyTimeoutMs });
-		const applicationId = pragma(db, "application_id");
-		const version = pragma(db, "user_version");
-		const objects = Number(
-			(db.prepare("SELECT count(*) AS n FROM sqlite_schema").get() as { n: number }).n,
-		);
+		const handle = new Database(path, { timeout: busyTimeoutMs });
+		db = handle;
+		// One snapshot: a migration another process commits meanwhile can't make a new file look foreign.
+		const { applicationId, version, objects } = snapshot(handle, () => ({
+			applicationId: pragma(handle, "application_id"),
+			version: pragma(handle, "user_version"),
+			objects: Number(
+				(handle.prepare("SELECT count(*) AS n FROM sqlite_schema").get() as { n: number }).n,
+			),
+		}));
 		const blank = applicationId === 0 && version === 0 && objects === 0;
 		if (applicationId !== APPLICATION_ID && !blank) {
 			throw invalid(
@@ -315,8 +508,27 @@ async function openRuntime(dataFolder: string, path: string, busyTimeoutMs: numb
 		return { db, statements: prepare(db) };
 	} catch (error) {
 		db?.close();
-		throw asPortFailure(error, path);
+		throw error;
 	}
+}
+
+/** Runs `work` in one read transaction, so what it reads is one consistent state. */
+function snapshot<T>(db: DatabaseSync, work: () => T): T {
+	db.exec("BEGIN");
+	try {
+		return work();
+	} finally {
+		if (db.isTransaction) db.exec("COMMIT");
+	}
+}
+
+/** SQLite said the file is busy or locked by another connection. */
+function isBusy(error: unknown): boolean {
+	const errcode =
+		typeof error === "object" && error !== null && "errcode" in error
+			? Number(error.errcode) & 0xff
+			: undefined;
+	return errcode === SQLITE_BUSY || errcode === SQLITE_LOCKED;
 }
 
 /** The file must be a regular file, not a link, that this user can read and write. Returns its mode. */
@@ -377,6 +589,24 @@ function prepare(db: DatabaseSync): Statements {
 			"UPDATE writes SET state = 'blocked', current_revision = ?, blocked_at = ? WHERE id = ?",
 		),
 		dropWrite: db.prepare("DELETE FROM writes WHERE id = ? AND state = 'blocked'"),
+		claim: db.prepare("SELECT * FROM claims WHERE project_uid = ? AND issue_uid = ?"),
+		highWater: db.prepare("SELECT high_water FROM claim_clock WHERE id = 1"),
+		grantClaim: db.prepare(
+			`INSERT OR REPLACE INTO claims (project_uid, issue_uid, generation, state, actor, via, holder, lease_ms,
+				claimed_at, renewed_at, expires_at, ended_at, ended_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		),
+		// The holder stays: only a grant sets it.
+		updateClaim: db.prepare(
+			`UPDATE claims SET generation = ?, state = ?, actor = ?, via = ?, lease_ms = ?, claimed_at = ?,
+				renewed_at = ?, expires_at = ?, ended_at = ?, ended_by = ? WHERE project_uid = ? AND issue_uid = ?`,
+		),
+		endLeases: db.prepare(
+			"UPDATE claims SET expires_at = ? WHERE state = 'held' AND expires_at > ?",
+		),
+		seen: db.prepare(
+			`INSERT INTO claim_clock (id, high_water) VALUES (1, ?)
+				ON CONFLICT (id) DO UPDATE SET high_water = excluded.high_water`,
+		),
 	};
 }
 
@@ -417,6 +647,82 @@ function writeOf(row: WriteRow, path: string): InterruptedWrite {
 		currentRevision: row.current_revision,
 		blockedAt: row.blocked_at,
 	};
+}
+
+const CLAIM_STATES: ReadonlySet<string> = new Set(["held", "released", "revoked"]);
+
+/** A claim row as core sees it, without its holder; a row ShipFR could not have written means the file is damaged. */
+function claimOf(row: ClaimRow, path: string): ClaimRecord {
+	if (!CLAIM_STATES.has(row.state)) {
+		throw invalid(path, "damaged", `${path} holds a claim ShipFR didn't write.`);
+	}
+	return {
+		generation: Number(row.generation),
+		state: row.state as ClaimRecord["state"],
+		actor: row.actor,
+		via: row.via,
+		leaseMs: Number(row.lease_ms),
+		claimedAt: row.claimed_at,
+		renewedAt: row.renewed_at,
+		expiresAt: row.expires_at,
+		endedAt: row.ended_at,
+		endedBy: row.ended_by,
+	};
+}
+
+/** One issue's claim and the latest time seen, read in one snapshot. */
+function readOne(
+	db: DatabaseSync,
+	claim: () => ClaimRow | undefined,
+	highWater: () => { high_water: string } | undefined,
+	path: string,
+): ClaimRead {
+	db.exec("BEGIN");
+	try {
+		const row = claim();
+		const clock = highWater();
+		return {
+			kind: "read",
+			record: row === undefined ? null : claimOf(row, path),
+			highWater: clock?.high_water ?? null,
+		};
+	} finally {
+		if (db.isTransaction) db.exec("COMMIT");
+	}
+}
+
+/** Opens an existing file for reading only. SQLite may add its `-wal` and `-shm` files beside it; the file stays. */
+async function openReadOnly(path: string, busyTimeoutMs: number): Promise<DatabaseSync> {
+	const { DatabaseSync } = await import("node:sqlite");
+	const info = lstatSync(path);
+	if (!info.isFile()) {
+		throw invalid(path, "not_a_file", `${path} is not a regular file, so ShipFR won't use it.`);
+	}
+	return new DatabaseSync(path, { readOnly: true, timeout: busyTimeoutMs });
+}
+
+function exists(path: string): boolean {
+	try {
+		lstatSync(path);
+		return true;
+	} catch (error) {
+		if (errorCode(error) === "ENOENT") return false;
+		throw error;
+	}
+}
+
+function unavailable(message: string): ClaimRead {
+	return { kind: "unavailable", message };
+}
+
+function sha256(text: string): string {
+	return createHash("sha256").update(text).digest("hex");
+}
+
+function sameDigest(stored: string, given: string): boolean {
+	const a = Buffer.from(stored, "utf8");
+	const b = Buffer.from(given, "utf8");
+	return a.length === b.length && timingSafeEqual(a, b);
 }
 
 function immediate<T>(db: DatabaseSync, work: () => T): T {

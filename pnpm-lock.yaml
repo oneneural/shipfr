@@ -386,6 +386,9 @@ importers:
 
   packages/store:
     dependencies:
+      '@shipfr/contracts':
+        specifier: workspace:*
+        version: link:../contracts
       '@shipfr/core':
         specifier: workspace:*
         version: link:../core

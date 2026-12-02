@@ -49,6 +49,9 @@ export type ProjectShowArgs = Project;
 export type IssueListArgs = Project & Omit<ListIssuesInput, "scope"> & Paging;
 export type IssueShowArgs = Project & { readonly ref: string };
 export type IssueCreateArgs = Project & Omit<CreateIssueInput, "scope">;
+/** The holder and actor come from the server's session, never from the agent. */
+export type IssueClaimArgs = Project & { readonly ref: string; readonly lease_minutes?: number };
+export type IssueReleaseArgs = Project & { readonly ref: string };
 /** As `EditIssueInput`, but the revision the agent read is required. */
 export type IssueEditArgs = Project &
 	Omit<EditIssueInput, "scope" | "expected_revision"> & { readonly expected_revision: string };
@@ -161,3 +164,17 @@ export const issueEditSchema = exact<IssueEditArgs>()(
 		idempotency_key: idempotencyKey,
 	}),
 );
+
+const leaseMinutes = z
+	.number()
+	.int()
+	.min(1)
+	.max(1440)
+	.describe("How long the lease lasts from now, in minutes: 1 to 1440; default 60.")
+	.exactOptional();
+
+export const issueClaimSchema = exact<IssueClaimArgs>()(
+	z.strictObject({ project, ref, lease_minutes: leaseMinutes }),
+);
+
+export const issueReleaseSchema = exact<IssueReleaseArgs>()(z.strictObject({ project, ref }));

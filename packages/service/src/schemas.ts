@@ -1,9 +1,12 @@
 import type {
 	AddProjectInput,
+	ClaimIssueInput,
 	CreateIssueInput,
 	EditIssueInput,
 	ListIssuesInput,
+	ReleaseClaimInput,
 	RelocateProjectInput,
+	RevokeClaimInput,
 	Scope,
 	ShipfrApi,
 	ShowIssueInput,
@@ -99,6 +102,26 @@ const createIssue = exact<CreateIssueInput>()(
 	}),
 );
 
+// The holder's token is a secret: checked by core like any value, and never logged (bodies never are).
+const holder = z.strictObject({ token: text, actor: text, via: text }).readonly();
+
+const claimIssue = exact<ClaimIssueInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		ref: text,
+		holder,
+		lease_minutes: z.number().exactOptional(),
+	}),
+);
+
+const releaseClaim = exact<ReleaseClaimInput>()(
+	z.strictObject({ scope: scope.readonly(), ref: text, holder }),
+);
+
+const revokeClaim = exact<RevokeClaimInput>()(
+	z.strictObject({ scope: scope.readonly(), ref: text, actor: text }),
+);
+
 /** Methods that take no input get `{}` as their body. */
 const none = z.strictObject({});
 
@@ -113,4 +136,8 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	showIssue,
 	editIssue,
 	createIssue,
+	claimIssue,
+	renewClaim: claimIssue,
+	releaseClaim,
+	revokeClaim,
 };

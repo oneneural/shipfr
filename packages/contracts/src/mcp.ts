@@ -16,6 +16,9 @@ export interface IssuePage extends IssueList {
 
 /** `shipfr mcp start`: serves MCP on the process's standard input and output until the client goes away. */
 export interface McpControl {
-	/** Resolves once the client has closed the connection (or a signal stopped the server). */
-	serve(): Promise<Outcome<null>>;
+	/**
+	 * Resolves once the client has closed the connection (or a signal stopped the server). `actor` is who the session's
+	 * claims are shown as; the session holds them with a token of its own, which the agent never sees.
+	 */
+	serve(input: { readonly actor: string }): Promise<Outcome<null>>;
 }

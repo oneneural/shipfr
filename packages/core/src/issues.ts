@@ -9,6 +9,7 @@ import {
 	type ProjectRef,
 	STATUS_LABEL,
 } from "@shipfr/contracts";
+import { shownClaim } from "./claims.ts";
 import { checkIssueSet } from "./issue-set.ts";
 import {
 	fileNameId,
@@ -18,7 +19,7 @@ import {
 	viewIssue,
 } from "./issue-view.ts";
 import { failure, success } from "./outcome.ts";
-import type { ContentReader, SourceRead } from "./ports.ts";
+import type { ClaimReader, Clock, ContentReader, SourceRead } from "./ports.ts";
 
 /** A project's issues, sorted by readable number, optionally kept to some statuses (SHIP-26). */
 export async function listIssues(
@@ -43,9 +44,13 @@ export async function listIssues(
 	});
 }
 
-/** One issue by readable ID or UID, with its blockers (SHIP-24, SHIP-27). Invalid files are shown, not refused. */
+/**
+ * One issue by readable ID or UID, with its blockers (SHIP-24, SHIP-27) and its live claim (SHIP-37). Invalid files
+ * are shown, not refused.
+ */
 export async function showIssue(
 	content: ContentReader,
+	claims: { readonly reader: ClaimReader; readonly clock: Clock },
 	project: ProjectDetail,
 	ref: string,
 ): Promise<Outcome<IssueShow>> {
@@ -64,7 +69,17 @@ export async function showIssue(
 			? { uid, resolved: false, id: null, title: null, status: null }
 			: { uid, resolved: true, id: blocker.id, title: blocker.title, status: blocker.status };
 	});
-	return success({ project: refOf(project), issue: match.detail, blockers });
+	const shown =
+		match.detail.uid === null
+			? { claim: null, warnings: [] }
+			: shownClaim(
+					await claims.reader.readClaim({ projectUid: project.uid, issueUid: match.detail.uid }),
+					claims.clock.now(),
+				);
+	return success(
+		{ project: refOf(project), issue: match.detail, blockers, claim: shown.claim },
+		shown.warnings,
+	);
 }
 
 /** The one file a reference names: two matches are `identity.ambiguous_id`, none `not_found.issue`. */

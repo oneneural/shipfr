@@ -109,6 +109,10 @@ export const API_ROUTES: Readonly<Record<keyof ShipfrApi, string>> = {
 	showIssue: "/v1/showIssue",
 	editIssue: "/v1/editIssue",
 	createIssue: "/v1/createIssue",
+	claimIssue: "/v1/claimIssue",
+	renewClaim: "/v1/renewClaim",
+	releaseClaim: "/v1/releaseClaim",
+	revokeClaim: "/v1/revokeClaim",
 };
 
 /** `GET`: the service's `Outcome<ServiceStatus>`. */

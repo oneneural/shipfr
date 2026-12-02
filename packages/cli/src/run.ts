@@ -51,7 +51,16 @@ export interface CliIo {
 	readonly mcp: McpControl;
 	/** Opens a link in the person's default browser (`shipfr open`). */
 	readonly browser: Browser;
+	/** The CLI's claim tokens, one per actor, kept where only the user can read them (SHIP-41). */
+	readonly holders: HolderTokens;
+	/** The OS user's name: the actor of a claim when neither --actor nor SHIPFR_ACTOR gives one. */
+	readonly user?: string;
 	readonly version: string;
+}
+
+/** Where the CLI keeps each actor's claim token; the token is never printed or put on a command line. */
+export interface HolderTokens {
+	tokenFor(actor: string): Promise<Outcome<string>>;
 }
 
 /** The person's default browser. */
@@ -77,12 +86,14 @@ Start here:
   shipfr issue edit ATL-42 --clear assignee,due
   shipfr issue edit ATL-42 --add-label ux --remove-label backend --estimate "2 days"
   shipfr issue edit ATL-42 --body-file notes.md      or --body-file - < notes.md
+  shipfr issue claim ATL-42 --actor ship-cl   claim it for an hour; others get a conflict
+  shipfr issue renew ATL-42 --for 2h    renew your claim; release ends it, revoke takes it back
   shipfr open                           open ShipFR in your browser (starts the service)
   shipfr open --no-browser              print a one-time sign-in link instead
   shipfr service start                  run the local service; commands then go through it
   shipfr service status                 whether it runs, where, and since when
   shipfr service stop
-  shipfr mcp start                      serve MCP on stdio for a coding agent (in its MCP config)
+  shipfr mcp start --actor ship-cl      serve MCP on stdio for a coding agent (in its MCP config)
 
 In scripts, every command takes --json and prints one envelope on stdout:
   shipfr project show --project ATL --json | jq -r .data.path
@@ -435,6 +446,106 @@ export async function runCli(io: CliIo): Promise<number> {
 			report("issue.edit", keyedHint(outcome, options), (value) => human.issueEdit(value, ctx));
 		});
 
+	// Claims (SHIP-37, SHIP-38): a lease on an issue for one holder. The CLI's holder is the actor: its commands share
+	// one token, kept in the data folder and never shown, so each agent on the CLI needs its own actor.
+	const holderOf = async (
+		command: CommandName,
+		options: ClaimOptions,
+	): Promise<{ token: string; actor: string; via: string } | null> => {
+		const actor = actorOf(options);
+		if (actor === null) {
+			usage(NO_ACTOR);
+			return null;
+		}
+		const token = await io.holders.tokenFor(actor);
+		if (!token.ok) {
+			fail(command, token.error);
+			return null;
+		}
+		return { token: token.value, actor, via: "cli" };
+	};
+	const actorOf = (options: ClaimOptions): string | null =>
+		options.actor ?? nonEmpty(io.env.SHIPFR_ACTOR) ?? nonEmpty(io.user) ?? null;
+	const leaseOf = (options: ClaimOptions): { lease_minutes?: number } | string => {
+		if (options.for === undefined) return {};
+		const minutes = parseLease(options.for);
+		return minutes === undefined
+			? `"${options.for}" is not a lease length: give minutes or hours, such as 30m, 90m or 2h (1 minute to 24 hours).`
+			: { lease_minutes: minutes };
+	};
+	const ACTOR_OPTION = [
+		"--actor <name>",
+		"who holds the claim, as shown (default: SHIPFR_ACTOR, else your user name); commands by one actor share its claims",
+	] as const;
+	const LEASE_OPTION = [
+		"--for <length>",
+		"how long the lease lasts from now, such as 30m or 2h (default 60m; at most 24h)",
+	] as const;
+
+	for (const asked of ["claim", "renew"] as const) {
+		issue
+			.command(`${asked} <ref>`)
+			.description(
+				asked === "claim"
+					? "claim an issue: a lease that tells others you are working on it (a claim you hold is renewed)"
+					: "renew your claim on an issue before its lease ends",
+			)
+			.option(...LEASE_OPTION)
+			.option(...ACTOR_OPTION)
+			.action(async (ref: string, _options: unknown, command: Command) => {
+				const name: CommandName = asked === "claim" ? "issue.claim" : "issue.renew";
+				ran = name;
+				const options = command.optsWithGlobals<ClaimOptions>();
+				const lease = leaseOf(options);
+				if (typeof lease === "string") return usage(lease);
+				const holder = await holderOf(name, options);
+				if (holder === null) return;
+				const input = { scope: scopeOf(io.cwd, options.project), ref, holder, ...lease };
+				const outcome =
+					asked === "claim" ? await io.api.claimIssue(input) : await io.api.renewClaim(input);
+				report(name, outcome, (value) => human.issueClaim(value, asked, ctx));
+			});
+	}
+
+	issue
+		.command("release <ref>")
+		.description("end your claim on an issue, so others can take it")
+		.option(...ACTOR_OPTION)
+		.action(async (ref: string, _options: unknown, command: Command) => {
+			ran = "issue.release";
+			const options = command.optsWithGlobals<ClaimOptions>();
+			const holder = await holderOf("issue.release", options);
+			if (holder === null) return;
+			const outcome = await io.api.releaseClaim({
+				scope: scopeOf(io.cwd, options.project),
+				ref,
+				holder,
+			});
+			report("issue.release", outcome, (value) => human.issueClaim(value, "release", ctx));
+		});
+
+	issue
+		.command("revoke <ref>")
+		.description(
+			"end anyone's claim on an issue: take it back from an agent that stopped or is stuck",
+		)
+		.option(
+			"--actor <name>",
+			"who revokes it, as recorded (default: SHIPFR_ACTOR, else your user name)",
+		)
+		.action(async (ref: string, _options: unknown, command: Command) => {
+			ran = "issue.revoke";
+			const options = command.optsWithGlobals<ClaimOptions>();
+			const actor = actorOf(options);
+			if (actor === null) return usage(NO_ACTOR);
+			const outcome = await io.api.revokeClaim({
+				scope: scopeOf(io.cwd, options.project),
+				ref,
+				actor,
+			});
+			report("issue.revoke", outcome, (value) => human.issueClaim(value, "revoke", ctx));
+		});
+
 	program
 		.command("workspace")
 		.description("the data folder, the registry and how many projects it holds")
@@ -540,6 +651,10 @@ export async function runCli(io: CliIo): Promise<number> {
 		.description(
 			"serve MCP on standard input and output, through the local service (started when none runs)",
 		)
+		.option(
+			"--actor <name>",
+			"who this agent's claims are shown as (default: SHIPFR_ACTOR, else your user name), such as ship-cl",
+		)
 		.action(async (_options: unknown, command: Command) => {
 			if (wantsJson(io.argv)) {
 				return usage("mcp start speaks MCP on stdout and takes no --json.");
@@ -549,7 +664,9 @@ export async function runCli(io: CliIo): Promise<number> {
 					"mcp start takes no --project: it serves the folder it runs in, and each tool takes a project.",
 				);
 			}
-			const outcome = await io.mcp.serve();
+			const actor = actorOf(command.optsWithGlobals<ClaimOptions>());
+			if (actor === null) return usage(NO_ACTOR);
+			const outcome = await io.mcp.serve({ actor });
 			if (!outcome.ok) return fail(ran, outcome.error);
 			exitCode = EXIT_OK;
 		});
@@ -597,6 +714,27 @@ interface EditOptions {
 	readonly clear: string[];
 	readonly expectedRevision?: string;
 	readonly idempotencyKey?: string;
+}
+
+interface ClaimOptions {
+	readonly project?: string;
+	readonly actor?: string;
+	readonly for?: string;
+}
+
+const NO_ACTOR =
+	"No actor for the claim: give --actor <name> or set SHIPFR_ACTOR, such as --actor ship-cl.";
+
+function nonEmpty(value: string | undefined): string | undefined {
+	return value === undefined || value === "" ? undefined : value;
+}
+
+/** A lease length: `30m`, `2h`, or a bare number of minutes. */
+function parseLease(text: string): number | undefined {
+	const match = /^(\d{1,5})\s*(m|min|minutes?|h|hours?)?$/i.exec(text.trim());
+	if (match === null) return undefined;
+	const value = Number(match[1]);
+	return (match[2] ?? "m").toLowerCase().startsWith("h") ? value * 60 : value;
 }
 
 /** The idempotency key a write was given, as its input field. */
@@ -822,6 +960,8 @@ function commandOf(argv: readonly string[]): CommandName {
 		"--expected-revision",
 		"--idempotency-key",
 		"--port",
+		"--actor",
+		"--for",
 	]);
 	const words = argv.filter((arg, i) => !arg.startsWith("-") && !takesValue.has(argv[i - 1] ?? ""));
 	if (words[0] === "workspace") return "workspace";
@@ -842,6 +982,10 @@ function commandOf(argv: readonly string[]): CommandName {
 		if (words[1] === "show") return "issue.show";
 		if (words[1] === "edit") return "issue.edit";
 		if (words[1] === "create") return "issue.create";
+		if (words[1] === "claim") return "issue.claim";
+		if (words[1] === "renew") return "issue.renew";
+		if (words[1] === "release") return "issue.release";
+		if (words[1] === "revoke") return "issue.revoke";
 	}
 	return "shipfr";
 }

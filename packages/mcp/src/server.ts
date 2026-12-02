@@ -5,10 +5,10 @@ import {
 	type Transport,
 } from "@modelcontextprotocol/server";
 import { StdioServerTransport, serveStdio } from "@modelcontextprotocol/server/stdio";
-import type { Outcome, ShipfrApi, ShipfrError } from "@shipfr/contracts";
+import type { ClaimHolder, Outcome, ShipfrApi, ShipfrError } from "@shipfr/contracts";
 import type { z } from "zod";
 import { type ToolResult, toolResult } from "./envelope.ts";
-import { TOOLS, type Tool } from "./tools.ts";
+import { type McpSession, TOOLS, type Tool } from "./tools.ts";
 import { MCP_PROTOCOL_VERSIONS } from "./versions.ts";
 
 export interface McpServerOptions {
@@ -17,16 +17,25 @@ export interface McpServerOptions {
 	/** The server's working folder: the scope of a call that names no project. */
 	readonly cwd: string;
 	readonly version: string;
+	/**
+	 * Who this session's claims belong to: a random token made for this process, which no tool takes or returns, and
+	 * the actor they are shown as.
+	 */
+	readonly holder: Pick<ClaimHolder, "token" | "actor">;
 }
 
 const INSTRUCTIONS = `ShipFR keeps a developer's projects and issues as Markdown files. Every result is the JSON envelope \`shipfr --json\` prints: ok, data and meta.warnings, or error with a stable code to branch on.
 - Read before you write: issue_show (or issue_list) gives each issue's revision; pass it to issue_edit as expected_revision.
 - On conflict.stale_revision someone changed the issue since you read it: show it again, then decide whether to retry.
 - Give issue_create and issue_edit a new idempotency_key (a UUID) per change. If a call's answer is lost (service.unavailable), send the same call with the same key: it is applied at most once.
+- Claim an issue with issue_claim before working on it. On conflict.claim_held someone else holds it until details.expires_at: pick other work. Renew with issue_renew before your lease ends, and issue_release when done.
 - Calls without project use the project the server's folder is in; name one by key, UID or path.`;
 
-/** ShipFR's MCP server with its six tools, not yet connected. */
-export function createMcpServer(options: McpServerOptions): McpServer {
+/** ShipFR's MCP server with its tools, not yet connected. `session` holds the connection's claims. */
+export function createMcpServer(
+	options: McpServerOptions,
+	session: SessionState = newSession(),
+): McpServer {
 	const server = new McpServer(
 		{ name: "shipfr", version: options.version },
 		{
@@ -46,15 +55,56 @@ export function createMcpServer(options: McpServerOptions): McpServer {
 					? { readOnlyHint: true, openWorldHint: false }
 					: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
 			},
-			(args: unknown) => runTool(tool, options, args),
+			(args: unknown) => runTool(tool, options, args, mcpSession(options, session, server)),
 		);
 	}
 	return server;
 }
 
+/** What a connection keeps between calls: the issues it holds. */
+interface SessionState {
+	readonly held: McpSession["held"];
+}
+
+function newSession(): SessionState {
+	return { held: new Map() };
+}
+
+/** The session as tools see it, its `via` naming the client from its `initialize`. */
+function mcpSession(options: McpServerOptions, state: SessionState, server: McpServer): McpSession {
+	return {
+		held: state.held,
+		holder: () => {
+			const client = server.server.getClientVersion()?.name.trim().replace(/\s+/g, " ") ?? "";
+			const via = client === "" ? "mcp" : `mcp ${client}`.slice(0, 100);
+			return { token: options.holder.token, actor: options.holder.actor, via };
+		},
+	};
+}
+
 /**
- * Serves MCP on a stdio transport until the client closes it, then resolves. Both protocol eras are served: the
- * opening message picks one, and one server instance is pinned for the connection.
+ * Releases what a session still holds once its connection has ended, best effort: its token ends with the process,
+ * so a claim left behind could only expire or be revoked.
+ */
+async function releaseHeld(options: McpServerOptions, state: SessionState): Promise<void> {
+	const held = [...state.held.values()];
+	state.held.clear();
+	await Promise.all(
+		held.map(({ project, ref }) =>
+			options.api
+				.releaseClaim({
+					scope: { cwd: options.cwd, project },
+					ref,
+					holder: { token: options.holder.token, actor: options.holder.actor, via: "mcp" },
+				})
+				.catch(() => undefined),
+		),
+	);
+}
+
+/**
+ * Serves MCP on a stdio transport until the client closes it, then releases the session's claims and resolves. Both
+ * protocol eras are served: the opening message picks one, and one server instance is pinned for the connection.
  */
 export function runMcpServer(
 	options: McpServerOptions & {
@@ -63,11 +113,14 @@ export function runMcpServer(
 	},
 ): { readonly closed: Promise<void>; close(): Promise<void> } {
 	const watched = new WatchedTransport(options.transport);
-	const handle = serveStdio(() => createMcpServer(options), {
+	const session = newSession();
+	const handle = serveStdio(() => createMcpServer(options, session), {
 		transport: watched,
 		...(options.onError === undefined ? {} : { onerror: options.onError }),
 	});
-	return { closed: watched.closed, close: () => handle.close() };
+	// Resolves once the connection has ended and the session's claims were released.
+	const closed = watched.closed.then(() => releaseHeld(options, session));
+	return { closed, close: () => handle.close() };
 }
 
 /** The stdio transport over the given streams: newline-delimited JSON-RPC, and nothing else, on `output`. */
@@ -76,7 +129,12 @@ export function stdioTransport(input: Readable, output: Writable): Transport {
 }
 
 /** Checks the arguments with the tool's schema, so a wrong shape is `invalid_input` with its paths, then calls it. */
-async function runTool(tool: Tool, options: McpServerOptions, args: unknown): Promise<ToolResult> {
+async function runTool(
+	tool: Tool,
+	options: McpServerOptions,
+	args: unknown,
+	session: McpSession,
+): Promise<ToolResult> {
 	const parsed = tool.schema.safeParse(args ?? {});
 	if (!parsed.success) {
 		return toolResult(
@@ -91,7 +149,7 @@ async function runTool(tool: Tool, options: McpServerOptions, args: unknown): Pr
 	}
 	let outcome: Outcome<unknown>;
 	try {
-		outcome = await tool.call(options.api, parsed.data, options.cwd);
+		outcome = await tool.call(options.api, parsed.data, options.cwd, session);
 	} catch (error) {
 		outcome = failure(
 			"internal",

@@ -1,0 +1,86 @@
+import type { Scope } from "./api.ts";
+import type { ProjectRef } from "./issue.ts";
+
+/**
+ * Who asks for a claim (SHIP-37, SHIP-38, SHIP-41). The token proves it: the caller makes it, keeps it out of sight
+ * and sends it with every claim call; ShipFR keeps only its digest and never returns it. One token is one holder: an
+ * MCP session has its own, and CLI commands by the same actor share one. The actor and `via` only say who it is.
+ */
+export interface ClaimHolder {
+	/** 32 to 256 characters of `A-Z a-z 0-9 - _` (base64url), random and secret. */
+	readonly token: string;
+	/** Who holds the claim, as shown: a non-empty single line, as for `assignee`. */
+	readonly actor: string;
+	/** How the holder reaches ShipFR, as shown: `cli`, or `mcp` and the MCP client's name. */
+	readonly via: string;
+}
+
+/** Claims an issue, or renews the caller's own live claim. */
+export interface ClaimIssueInput {
+	readonly scope: Scope;
+	/** A readable ID (`ATL-42`, any case) or a UID. */
+	readonly ref: string;
+	readonly holder: ClaimHolder;
+	/** How long the lease lasts from now: 1 to 1440 minutes; 60 when left out. */
+	readonly lease_minutes?: number;
+}
+
+/** Renews the caller's live claim for its length (or `lease_minutes`) from now. */
+export type RenewClaimInput = ClaimIssueInput;
+
+/** Ends the caller's own claim. */
+export interface ReleaseClaimInput {
+	readonly scope: Scope;
+	readonly ref: string;
+	readonly holder: ClaimHolder;
+}
+
+/** Ends whoever's live claim an issue has: a person taking the issue back. Needs no token; the actor is recorded. */
+export interface RevokeClaimInput {
+	readonly scope: Scope;
+	readonly ref: string;
+	/** Who revokes it, as shown: a non-empty single line. */
+	readonly actor: string;
+}
+
+/** A live claim, as anyone may see it. Never carries the token. */
+export interface ClaimView {
+	readonly actor: string;
+	readonly via: string;
+	/** Counts the claims ever granted on this issue, from 1; a renewal keeps it. */
+	readonly generation: number;
+	/** When this claim was granted, ISO 8601 in UTC. */
+	readonly claimed_at: string;
+	/** When it was last renewed; equal to `claimed_at` until then. */
+	readonly renewed_at: string;
+	/** When the lease ends unless renewed. */
+	readonly expires_at: string;
+}
+
+/** What a claim call did. `none`: nothing to do (a release or revoke of an issue no one holds). */
+export type ClaimChange = "claimed" | "renewed" | "released" | "revoked" | "none";
+
+/** The result of `issue claim`, `renew`, `release` and `revoke`. */
+export interface IssueClaim {
+	readonly project: ProjectRef;
+	readonly issue: {
+		readonly uid: string;
+		readonly id: string | null;
+		readonly title: string | null;
+		/** Relative to the project root. */
+		readonly file: string;
+	};
+	readonly change: ClaimChange;
+	/** The claim now: the caller's after a claim or renew; null after a release or revoke. */
+	readonly claim: ClaimView | null;
+}
+
+/**
+ * Why the caller holds no live claim (`conflict.claim_lost`): its own lease ended, was released or was revoked, or
+ * `never`, when the issue's claim isn't its (it never held one, or someone else has claimed it since: only the
+ * latest claim of an issue is kept).
+ */
+export type ClaimLostReason = "expired" | "released" | "revoked" | "never";
+
+/** Default and bounds of a lease. */
+export const CLAIM_LEASE_MINUTES = { default: 60, min: 1, max: 1440 } as const;

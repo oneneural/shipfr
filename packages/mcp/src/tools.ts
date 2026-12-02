@@ -1,5 +1,7 @@
 import type {
+	ClaimHolder,
 	CommandName,
+	IssueClaim,
 	IssuePage,
 	Outcome,
 	ProjectPage,
@@ -9,19 +11,34 @@ import type {
 import type { z } from "zod";
 import { pageOf } from "./page.ts";
 import {
+	type IssueClaimArgs,
 	type IssueCreateArgs,
 	type IssueEditArgs,
 	type IssueListArgs,
+	type IssueReleaseArgs,
 	type IssueShowArgs,
+	issueClaimSchema,
 	issueCreateSchema,
 	issueEditSchema,
 	issueListSchema,
+	issueReleaseSchema,
 	issueShowSchema,
 	type ProjectListArgs,
 	type ProjectShowArgs,
 	projectListSchema,
 	projectShowSchema,
 } from "./schemas.ts";
+
+/**
+ * One MCP connection's claims (SHIP-49): the holder it claims as, with a token the agent never sees, and the issues
+ * it holds, released when the connection ends.
+ */
+export interface McpSession {
+	/** The holder, its `via` naming the MCP client as it introduced itself. */
+	holder(): ClaimHolder;
+	/** The issues this session holds, by UID: the scope and reference to release each with. */
+	readonly held: Map<string, { readonly project: string; readonly ref: string }>;
+}
 
 /** One MCP tool: its name and schema, the CLI command whose envelope it answers with, and the `ShipfrApi` call. */
 export interface Tool {
@@ -32,7 +49,7 @@ export interface Tool {
 	readonly command: CommandName;
 	readonly readOnly: boolean;
 	/** Runs the call with arguments the schema has checked; `cwd` is the server's working folder. */
-	call(api: ShipfrApi, args: unknown, cwd: string): Promise<Outcome<unknown>>;
+	call(api: ShipfrApi, args: unknown, cwd: string, session: McpSession): Promise<Outcome<unknown>>;
 }
 
 function tool<A>(definition: {
@@ -42,7 +59,7 @@ function tool<A>(definition: {
 	schema: z.ZodType<A>;
 	command: CommandName;
 	readOnly: boolean;
-	call(api: ShipfrApi, args: A, cwd: string): Promise<Outcome<unknown>>;
+	call(api: ShipfrApi, args: A, cwd: string, session: McpSession): Promise<Outcome<unknown>>;
 }): Tool {
 	return definition as unknown as Tool;
 }
@@ -143,4 +160,83 @@ export const TOOLS: readonly Tool[] = [
 		readOnly: false,
 		call: (api, args, cwd) => api.editIssue({ scope: scopeOf(cwd, args.project), ...rest(args) }),
 	}),
+	tool<IssueClaimArgs>({
+		name: "issue_claim",
+		title: "Claim an issue",
+		description:
+			"Claims an issue for this session before you work on it (as `shipfr issue claim --json`): a lease of lease_minutes (default 60) that tells other agents and people you hold it. Claiming one you already hold renews it. If someone else holds it, conflict.claim_held names them and details.expires_at says when the lease ends: pick other work. Renew with issue_renew before expires_at; release with issue_release when done. This session's claims are released when it ends.",
+		schema: issueClaimSchema,
+		command: "issue.claim",
+		readOnly: false,
+		call: (api, args, cwd, session) =>
+			tracked(
+				session,
+				args,
+				api.claimIssue({
+					scope: scopeOf(cwd, args.project),
+					ref: args.ref,
+					holder: session.holder(),
+					...(args.lease_minutes === undefined ? {} : { lease_minutes: args.lease_minutes }),
+				}),
+			),
+	}),
+	tool<IssueClaimArgs>({
+		name: "issue_renew",
+		title: "Renew a claim",
+		description:
+			"Renews this session's claim on an issue for lease_minutes from now (default: the claim's own length), as `shipfr issue renew --json`. If the lease already ended, conflict.claim_lost says why: claim it again with issue_claim if it is still free.",
+		schema: issueClaimSchema,
+		command: "issue.renew",
+		readOnly: false,
+		call: (api, args, cwd, session) =>
+			tracked(
+				session,
+				args,
+				api.renewClaim({
+					scope: scopeOf(cwd, args.project),
+					ref: args.ref,
+					holder: session.holder(),
+					...(args.lease_minutes === undefined ? {} : { lease_minutes: args.lease_minutes }),
+				}),
+			),
+	}),
+	tool<IssueReleaseArgs>({
+		name: "issue_release",
+		title: "Release a claim",
+		description:
+			"Ends this session's claim on an issue so others can take it (as `shipfr issue release --json`); change is none when you held no claim on it.",
+		schema: issueReleaseSchema,
+		command: "issue.release",
+		readOnly: false,
+		call: (api, args, cwd, session) =>
+			tracked(
+				session,
+				args,
+				api.releaseClaim({
+					scope: scopeOf(cwd, args.project),
+					ref: args.ref,
+					holder: session.holder(),
+				}),
+			),
+	}),
 ];
+
+/** Keeps the session's list of held issues up to date with a claim call's outcome. */
+async function tracked(
+	session: McpSession,
+	args: { readonly project?: string; readonly ref: string },
+	call: Promise<Outcome<IssueClaim>>,
+): Promise<Outcome<IssueClaim>> {
+	const outcome = await call;
+	if (outcome.ok) {
+		const { issue, project, claim } = outcome.value;
+		if (claim === null) session.held.delete(issue.uid);
+		else session.held.set(issue.uid, { project: project.uid, ref: issue.uid });
+	} else if (outcome.error.code === "conflict.claim_lost") {
+		// Whatever it was, this session doesn't hold it now; the UID isn't known from a failure, so match the ref.
+		for (const [uid, held] of session.held) {
+			if (held.ref === args.ref || uid === args.ref) session.held.delete(uid);
+		}
+	}
+	return outcome;
+}

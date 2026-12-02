@@ -495,6 +495,38 @@ try {
 		"the stale edit left the file untouched",
 	);
 
+	// Claims (SHIP-12.5): one owner, a conflict naming them for a second actor, shown, then released.
+	const claimed = json(
+		["issue", "claim", "ATL-41", "--actor", "smoke-one"],
+		atlas,
+		"issue.claim",
+		true,
+	);
+	check(
+		claimed.data?.change === "claimed" &&
+			(claimed.data?.claim as { actor?: unknown } | null)?.actor === "smoke-one",
+		"issue claim gives smoke-one the claim",
+	);
+	const held = shipfr(["issue", "claim", "ATL-41", "--actor", "smoke-two"], atlas);
+	check(
+		held.code === 4 && held.stderr.includes("claimed by smoke-one"),
+		"a second actor's claim exits 4 naming the owner",
+		held,
+	);
+	const claimShown = shipfr(["issue", "show", "ATL-41"], atlas);
+	check(
+		claimShown.code === 0 && /Claimed by\s+smoke-one \(cli\)/.test(claimShown.stdout),
+		"issue show names the owner",
+		claimShown,
+	);
+	const released = json(
+		["issue", "release", "ATL-41", "--actor", "smoke-one"],
+		atlas,
+		"issue.release",
+		true,
+	);
+	check(released.data?.change === "released", "issue release ends the claim");
+
 	// A malformed file: shown with its diagnostic, never written.
 	const file1 = join(broken, ".shipfr", "issues", "BRK-1-broken.md");
 	mkdirSync(dirname(file1), { recursive: true });
@@ -866,14 +898,17 @@ try {
 	check(
 		JSON.stringify(toolNames.sort()) ===
 			JSON.stringify([
+				"issue_claim",
 				"issue_create",
 				"issue_edit",
 				"issue_list",
+				"issue_release",
+				"issue_renew",
 				"issue_show",
 				"project_list",
 				"project_show",
 			]),
-		`tools/list gives the six tools (${toolNames.join(", ")})`,
+		`tools/list gives the nine tools (${toolNames.join(", ")})`,
 	);
 	const mcpList = await tool("issue_list", {});
 	const mcpRows = (mcpList.data?.issues as { id: string; revision: string }[] | undefined) ?? [];

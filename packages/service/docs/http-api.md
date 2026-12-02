@@ -6,7 +6,7 @@ Version 1, on `http://127.0.0.1:<port>` only. The route table and the statuses a
 
 | Route | Body | Answer |
 | --- | --- | --- |
-| `POST /v1/addProject`, `relocateProject`, `showProject`, `listIssues`, `showIssue`, `editIssue`, `createIssue` | The method's input as JSON (`AddProjectInput`, `ScopeInput`, `EditIssueInput` and the rest) | The method's `Outcome` |
+| `POST /v1/addProject`, `relocateProject`, `showProject`, `listIssues`, `showIssue`, `editIssue`, `createIssue`, `claimIssue`, `renewClaim`, `releaseClaim`, `revokeClaim` | The method's input as JSON (`AddProjectInput`, `ScopeInput`, `EditIssueInput`, `ClaimIssueInput` and the rest) | The method's `Outcome` |
 | `POST /v1/listProjects`, `POST /v1/workspace` | `{}` | The method's `Outcome` |
 | `GET /v1/service` | none | `Outcome<ServiceStatus>`; `requests` counts the requests answered before this one |
 | `GET /v1/events` | none; optionally `Last-Event-ID: <cursor>` | `text/event-stream` of `ServiceEvent`s ([events](#events)) |
@@ -15,7 +15,7 @@ Version 1, on `http://127.0.0.1:<port>` only. The route table and the statuses a
 | `GET /signin?code=<code>&to=<path>` | none | `303` to `to`, with the session cookie when the code was good ([sign-in](#sign-in)) |
 | `GET` anything else outside `/v1/` | none | The web app ([below](#the-web-app)) |
 
-The answer is the same `Outcome` the in-process API returns, warnings included, so a client sees the same contract either way. `editIssue` and `createIssue` take an optional `idempotency_key`: a request sent again with the same key and body is applied at most once and answers the first `Outcome` (with the warning `idempotency.replayed`), so a client whose answer was lost may send it again ([MCP does once](../../mcp/docs/tools.md#the-service)). A body that isn't JSON, or doesn't fit the method's input exactly (a missing or unknown key, a wrong type, `null` for a key that is absent when unset), is `invalid_input` with the paths in `details.issues`, and the method isn't called. Core still checks every value.
+The answer is the same `Outcome` the in-process API returns, warnings included, so a client sees the same contract either way. `editIssue` and `createIssue` take an optional `idempotency_key`: a request sent again with the same key and body is applied at most once and answers the first `Outcome` (with the warning `idempotency.replayed`), so a client whose answer was lost may send it again ([MCP does once](../../mcp/docs/tools.md#the-service)). `claimIssue`, `renewClaim` and `releaseClaim` take the caller's `holder` (`token`, `actor`, `via`); the service keeps only the token's SHA-256 and never answers, logs or streams it ([ADR 0009](../../../docs/adr/0009-claims-are-leases-in-the-runtime-store.md)). A repeat by the same holder changes nothing more, so these may be sent again too. A body that isn't JSON, or doesn't fit the method's input exactly (a missing or unknown key, a wrong type, `null` for a key that is absent when unset), is `invalid_input` with the paths in `details.issues`, and the method isn't called. Core still checks every value.
 
 ## Statuses
 
@@ -75,7 +75,7 @@ The service serves the built app from the `web/` folder beside its code (`apps/s
 
 - **Cursor.** `<run>.<seq>`: run is 16 hex digits, new at each start, and seq counts that run's changes from 1. A `ready`, `resync` or `stopped` event carries the latest change's cursor (`.0` before the first).
 - **Reconnecting.** Send the last cursor as `Last-Event-ID`. A cursor within the last 1000 changes of this run gets every change after it, in order, then `ready`. Any other cursor gets one `resync`: read everything again, then follow the live events after it.
-- **What counts.** Only writes that changed something: a refused or failed write, an edit that already had its values, and an add or relocate that was already registered send nothing. The service's own writes have `origin: "shipfr"` and kinds `issue.created`, `issue.edited`, `project.added` and `project.relocated`. Writes made in-process while no service ran send nothing; the next start takes the files as they are.
+- **What counts.** Only writes that changed something: a refused or failed write, an edit that already had its values, and an add or relocate that was already registered send nothing. The service's own writes have `origin: "shipfr"` and kinds `issue.created`, `issue.edited`, `project.added` and `project.relocated`, and claim changes `issue.claimed`, `issue.claim_renewed`, `issue.claim_released` and `issue.claim_revoked` (with `revision` and `fields` null: no file changed). A lease that runs out sends nothing; clients judge it by `expires_at`. Writes made in-process while no service ran send nothing; the next start takes the files as they are.
 - **Slow readers.** A stream more than 1000 events behind gets `resync` in place of the backlog.
 - **Idle and stop.** An open stream keeps the idle timer from running. On a stop, each stream gets `stopped` and ends; one that isn't read is cut off after 2 s.
 

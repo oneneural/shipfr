@@ -1,3 +1,4 @@
+import type { ClaimView } from "./claim.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 import type { ProjectSummary } from "./records.ts";
 
@@ -115,6 +116,11 @@ export interface IssueShow {
 	readonly issue: IssueDetail;
 	/** One per `blocked_by` entry, in file order. */
 	readonly blockers: readonly Blocker[];
+	/**
+	 * The issue's live claim, from the runtime store; null when no one holds it, its lease has ended, or the runtime
+	 * store can't be read (then with a `claims.unavailable` warning).
+	 */
+	readonly claim: ClaimView | null;
 }
 
 /** The fields `issue edit` changes, in the order they are shown and inserted. */

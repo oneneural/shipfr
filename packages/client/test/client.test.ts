@@ -32,6 +32,8 @@ const json = (value: unknown, status = 200): Response =>
 
 const ok: Outcome<string> = { ok: true, value: "v", warnings: [] };
 
+const HOLDER = { token: "t".repeat(43), actor: "ship-cl", via: "cli" };
+
 const inputs: { [K in keyof ShipfrApi]: Parameters<ShipfrApi[K]> } = {
 	addProject: [{ cwd: "/a", init: { key: "ATL" } }],
 	relocateProject: [{ cwd: "/a" }],
@@ -42,6 +44,10 @@ const inputs: { [K in keyof ShipfrApi]: Parameters<ShipfrApi[K]> } = {
 	showIssue: [{ scope: { cwd: "/a" }, ref: "ATL-1" }],
 	editIssue: [{ scope: { cwd: "/a" }, ref: "ATL-1", priority: null }],
 	createIssue: [{ scope: { cwd: "/a" }, title: "T" }],
+	claimIssue: [{ scope: { cwd: "/a" }, ref: "ATL-1", holder: HOLDER, lease_minutes: 30 }],
+	renewClaim: [{ scope: { cwd: "/a" }, ref: "ATL-1", holder: HOLDER }],
+	releaseClaim: [{ scope: { cwd: "/a" }, ref: "ATL-1", holder: HOLDER }],
+	revokeClaim: [{ scope: { cwd: "/a" }, ref: "ATL-1", actor: "dana" }],
 };
 
 describe("the service client", () => {

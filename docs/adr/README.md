@@ -19,3 +19,4 @@ Lasting product and architecture choices for ShipFR, one record each (decision-6
 | [0005: Live changes from the local service](0005-live-changes-from-the-local-service.md) | accepted |
 | [0006: Watching project files](0006-watching-project-files.md) | accepted |
 | [0007: The web app: packaging and sign-in](0007-the-web-app-packaging-and-sign-in.md) | accepted |
+| [0009: Claims are leases in the runtime store](0009-claims-are-leases-in-the-runtime-store.md) | proposed |

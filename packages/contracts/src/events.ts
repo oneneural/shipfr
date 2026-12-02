@@ -2,7 +2,8 @@ import type { EditableField } from "./issue.ts";
 
 /**
  * What changed. The service's own writes give one per successful write that wrote something (none for a failed or
- * unchanged one): `issue.created`, `issue.edited`, `project.added` and `project.relocated`. Files changed outside
+ * unchanged one): `issue.created`, `issue.edited`, `project.added` and `project.relocated`; its claim calls give
+ * `issue.claimed`, `issue.claim_renewed`, `issue.claim_released` and `issue.claim_revoked`, which change no file. Files changed outside
  * ShipFR while the service runs give `issue.created`, `issue.edited`, `issue.renamed`, `issue.deleted` and
  * `project.edited`.
  */
@@ -11,6 +12,10 @@ export type ChangeKind =
 	| "issue.edited"
 	| "issue.renamed"
 	| "issue.deleted"
+	| "issue.claimed"
+	| "issue.claim_renewed"
+	| "issue.claim_released"
+	| "issue.claim_revoked"
 	| "project.added"
 	| "project.edited"
 	| "project.relocated";
@@ -47,8 +52,9 @@ export interface Change {
 	readonly issue: ChangedIssue | null;
 	/**
 	 * The revision of the file now: the issue file's, or the descriptor's for `project.added` and `project.edited`.
-	 * Null for `project.relocated`, which writes only the registry, for `issue.deleted`, for an issue file that can't
-	 * be read, and for a `project.edited` whose descriptor is gone (the folder was moved or deleted).
+	 * Null for `project.relocated`, which writes only the registry, for a claim change, which writes no file, for
+	 * `issue.deleted`, for an issue file that can't be read, and for a `project.edited` whose descriptor is gone (the
+	 * folder was moved or deleted).
 	 */
 	readonly revision: string | null;
 	/**
