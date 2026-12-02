@@ -118,6 +118,11 @@ export interface ProjectWatchingOptions {
 	readonly armFastForMs?: number;
 	/** One line for the service's log: a watcher that failed or was started again, never a file's content. */
 	readonly log?: (line: string) => void;
+	/**
+	 * Tests only: called with the project's folder once the full look `armGraceMs` after one of its watchers started
+	 * has run, so a test can wait for it instead of guessing how long it takes on a busy machine.
+	 */
+	readonly onArmLook?: (path: string) => void;
 }
 
 export interface ProjectWatching {
@@ -187,6 +192,8 @@ interface Watched {
 	grace: ReturnType<typeof setTimeout> | undefined;
 	running: Promise<void> | null;
 	heard: Heard;
+	/** Whether the waiting hints include the full look after a watcher started (for `onArmLook`). */
+	armLook: boolean;
 }
 
 export function createProjectWatching(options: ProjectWatchingOptions): ProjectWatching {
@@ -201,6 +208,7 @@ export function createProjectWatching(options: ProjectWatchingOptions): ProjectW
 	const fastForMs = options.fastForMs ?? DEFAULT_FAST_FOR_MS;
 	const armFastForMs = options.armFastForMs ?? DEFAULT_ARM_FAST_FOR_MS;
 	const log = options.log ?? (() => undefined);
+	const onArmLook = options.onArmLook ?? (() => undefined);
 	const watched = new Map<string, Watched>();
 	let closed = false;
 	let chain: Promise<void> = Promise.resolve();
@@ -245,12 +253,18 @@ export function createProjectWatching(options: ProjectWatchingOptions): ProjectW
 		if (closed || w.running !== null || w.pending === null) return w.running ?? Promise.resolve();
 		const scope: WatchScope = w.pending === "all" ? "all" : [...w.pending];
 		const documents = w.pendingDocuments;
+		const armLook = w.armLook;
 		w.pending = null;
 		w.pendingDocuments = false;
+		w.armLook = false;
 		const running = (async () => {
 			try {
 				const result = await reconciler.reconcile(w.entry, scope, { documents });
-				if (result.kind === "locked") add(w, scope, documents);
+				if (result.kind === "locked") {
+					add(w, scope, documents);
+					w.armLook ||= armLook;
+					return;
+				}
 				if (result.kind === "failed") log(`watch: ${w.entry.path}: ${result.message}`);
 				if (
 					result.kind === "reconciled" &&
@@ -267,6 +281,7 @@ export function createProjectWatching(options: ProjectWatchingOptions): ProjectW
 			} catch (error) {
 				log(`watch: ${w.entry.path}: ${error instanceof Error ? error.message : String(error)}`);
 			}
+			if (armLook) onArmLook(w.entry.path);
 		})();
 		w.running = running.finally(() => {
 			w.running = null;
@@ -365,7 +380,9 @@ export function createProjectWatching(options: ProjectWatchingOptions): ProjectW
 		if (w.grace !== undefined) clearTimeout(w.grace);
 		w.grace = setTimeout(() => {
 			w.grace = undefined;
-			if (!closed && watched.get(w.entry.uid) === w) hint(w, "all");
+			if (closed || watched.get(w.entry.uid) !== w) return;
+			w.armLook = true;
+			hint(w, "all");
 		}, armGraceMs);
 		w.grace.unref?.();
 		// A late hint from a watcher that was replaced (or a project that moved) is ignored.
@@ -421,6 +438,7 @@ export function createProjectWatching(options: ProjectWatchingOptions): ProjectW
 		w.folders?.close();
 		w.folders = null;
 		w.pending = null;
+		w.armLook = false;
 	};
 
 	/** Makes the watched set the registry's; new and moved projects are reconciled before it resolves. */
@@ -449,6 +467,7 @@ export function createProjectWatching(options: ProjectWatchingOptions): ProjectW
 					heard: nothingHeard(),
 					pendingDocuments: false,
 					capLogged: false,
+					armLook: false,
 				};
 				watched.set(entry.uid, fresh);
 				arm(fresh);

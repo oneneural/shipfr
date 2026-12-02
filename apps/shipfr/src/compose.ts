@@ -80,12 +80,14 @@ export interface AppIo {
 	readonly service?: "off";
 	/**
 	 * Tests only: how the service watches the projects' files. `folders` replaces the store's watcher (to make it
-	 * fail), `hold` runs inside each reconcile's project lock (to make it slow), and `sweepMs` sets the sweep.
+	 * fail), `hold` runs inside each reconcile's project lock (to make it slow), `sweepMs` sets the sweep, and
+	 * `armLooked` hears when the full look after a project's watcher starts has run (to wait for it).
 	 */
 	readonly watch?: {
 		readonly folders?: WatchFolders;
 		readonly hold?: () => Promise<void>;
 		readonly sweepMs?: number;
+		readonly armLooked?: (path: string) => void;
 	};
 }
 
@@ -138,6 +140,7 @@ export function createServing(
 				watchFolders: io.watch?.folders ?? watchProjectFolders,
 				log: (line) => void log(`${new Date().toISOString()} ${line}`),
 				...(io.watch?.sweepMs === undefined ? {} : { sweepMs: io.watch.sweepMs }),
+				...(io.watch?.armLooked === undefined ? {} : { onArmLook: io.watch.armLooked }),
 			}),
 			close: ports.close,
 		};

@@ -1,8 +1,9 @@
 import { readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { Envelope, IssueShow, WebOpen } from "@shipfr/contracts";
 import type { Browser, Page } from "playwright-core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { witness } from "../../../test/file-events.ts";
 import { machine } from "./harness.ts";
 import { type Machine, shipfr, startService } from "./service-harness.ts";
 import { browser, js, mcpCall, PANE_COOKIE, shows, showsFileChange } from "./web-harness.ts";
@@ -11,7 +12,8 @@ import { browser, js, mcpCall, PANE_COOKIE, shows, showsFileChange } from "./web
 // following changes made by the CLI, MCP and an editor. These cover the pane beside the list, which the
 // `shipfr_issue_view` cookie switches on (SHIP-11.8); the full page is web-issue-page.test.ts.
 // Its live test waits for file events, so the file runs after the rest of the suite, one file at a time
-// (vitest.config.ts, project shipfr-watch). Every live wait is the 2 s speed budget (SHIP-11).
+// (vitest.config.ts, project shipfr-watch). Every live wait is the 2 s speed budget (SHIP-11); an editor's change may
+// take the documented 5 s when the system was late with it (web-harness `showsFileChange`).
 
 const ATLAS_UID = "019b3fa1-2ce8-7000-8000-000000000001";
 
@@ -211,6 +213,9 @@ describe.skipIf(browser === null)("the issue list and detail in a browser (SHIP-
 	it("follows changes from the CLI, MCP and an editor within two seconds, without a reload", async () => {
 		const { m, atlas, page } = await signedIn();
 		const issues = join(atlas, ".shipfr/issues");
+		// Started well before the editor's changes, so its stream is running by then.
+		const system = witness(issues);
+		onTestFinished(() => system.close());
 		await page.click('[data-issue="ATL-31"]');
 		await page.waitForSelector('aside[aria-label="Issue"] article');
 		await mark(page);
@@ -244,6 +249,7 @@ describe.skipIf(browser === null)("the issue list and detail in a browser (SHIP-
 
 		// An editor's save, then a rename that keeps the ID.
 		const file43 = join(issues, "ATL-43-show-trip-dates-in-the-header.md");
+		let wroteAt = Date.now();
 		writeFileSync(
 			file43,
 			readFileSync(file43, "utf8").replace(
@@ -251,19 +257,37 @@ describe.skipIf(browser === null)("the issue list and detail in a browser (SHIP-
 				"Show trip dates and times",
 			),
 		);
-		await showsFileChange(page, `${rowText("ATL-43")}.includes("Show trip dates and times")`);
+		await showsFileChange(
+			page,
+			m,
+			{ wroteAt, name: basename(file43), system },
+			`${rowText("ATL-43")}.includes("Show trip dates and times")`,
+		);
+		wroteAt = Date.now();
 		renameSync(file43, join(issues, "ATL-43-trip-dates.md"));
 		// The row stays under its ID once the rename is picked up (the old name is gone, the new one read).
 		await new Promise((resolve) => setTimeout(resolve, 500));
-		await showsFileChange(page, `${rowText("ATL-43")}.includes("Show trip dates and times")`);
+		await showsFileChange(
+			page,
+			m,
+			{ wroteAt, name: "ATL-43-trip-dates.md", system },
+			`${rowText("ATL-43")}.includes("Show trip dates and times")`,
+		);
 
 		// A delete with its detail open: the row goes, and the detail says so. The file is the one the CLI created above,
 		// which on macOS gave no watch event when deleted until SHIP-11.6 (its create left a once hard-linked file).
 		await page.click('[data-issue="ATL-52"]');
 		await page.waitForSelector('aside[aria-label="Issue"] article');
-		const created = readdirSync(issues).find((name) => name.startsWith("ATL-52-"));
-		rmSync(join(issues, created ?? "ATL-52 not found"));
-		await showsFileChange(page, `!document.querySelector('[data-issue="ATL-52"]')`);
+		const created =
+			readdirSync(issues).find((name) => name.startsWith("ATL-52-")) ?? "ATL-52 not found";
+		wroteAt = Date.now();
+		rmSync(join(issues, created));
+		await showsFileChange(
+			page,
+			m,
+			{ wroteAt, name: created, system },
+			`!document.querySelector('[data-issue="ATL-52"]')`,
+		);
 		await shows(
 			page,
 			`document.querySelector("aside")?.textContent.includes("ATL-52 is no longer in Atlas")`,

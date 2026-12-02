@@ -1,7 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import {
 	appendFileSync,
-	existsSync,
 	mkdirSync,
 	readFileSync,
 	renameSync,
@@ -22,12 +21,12 @@ import type {
 import type { WatchFolders } from "@shipfr/service";
 import { createServiceFiles, watchProjectFolders } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
-import { diagnosed } from "../../../test/file-events.ts";
+import { diagnosed, witness } from "../../../test/file-events.ts";
 import { testPorts } from "../../../test/ports.ts";
 import { createServing } from "../src/compose.ts";
 import { createServiceControl } from "../src/service-control.ts";
 import { machine, VERSION } from "./harness.ts";
-import { bin, serviceFiles, shipfr, startService, until } from "./service-harness.ts";
+import { bin, liveChange, serviceFiles, shipfr, startService, until } from "./service-harness.ts";
 
 // SHIP-11.3: while the service runs, files changed outside ShipFR (a plain write, mv, rm, git) reach every subscribed
 // client as one change marked external, and the service's own writes are never reported a second time. Most tests run
@@ -35,7 +34,10 @@ import { bin, serviceFiles, shipfr, startService, until } from "./service-harnes
 // test-only seams of `AppIo.watch`.
 // The file waits for file events, so it runs after the rest of the suite, one file at a time (vitest.config.ts, project
 // shipfr-watch). Each wait is an arrival check (service-harness `until`, 10 s) unless it is marked a speed budget: an
-// outside change reaches a client within 2 s (SHIP-11), which here also shows the watcher, not the 60 s sweep, found it.
+// outside change reaches a client within 2 s (SHIP-11), or within 5 s when the system was late with it: the service
+// logged that a stat check found it (its event was dropped; SHIP-13.11), or the test's own watcher heard it late and the
+// client had it within 2 s of that (service-harness `liveChange`). Either shows the watching, not the 60 s sweep,
+// found it.
 // SHIP-13.11: the tests at the end drop the watcher's events on purpose, as a busy macOS fseventsd does, and show the
 // service's stat checks find the changes within their bounds; their budgets are stat checks, not file events.
 
@@ -51,21 +53,6 @@ afterEach(async () => {
 });
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
-
-/**
- * What the machine's service logged about watching, for a missed budget: `a change came with no file event` means a
- * stat check found a change the system didn't announce in time (ADR 0006's 5 s bound, SHIP-13.11); no such line means
- * a file event announced it, so the time went to a late event or a slow service (the canary tells which is likelier).
- */
-function watchLog(m: M): string {
-	const { log } = serviceFiles(m);
-	const lines = existsSync(log)
-		? readFileSync(log, "utf8")
-				.split("\n")
-				.filter((line) => line.includes(" watch: "))
-		: [];
-	return lines.length === 0 ? "service log: no watch lines" : `service log: ${lines.join(" | ")}`;
-}
 
 /** Subscribes to the machine's running service, waits until the stream is live, and keeps each change's arrival. */
 async function follow(m: M) {
@@ -84,17 +71,27 @@ async function follow(m: M) {
 		signal: controller.signal,
 		retryMs: 50,
 	});
+	// When the system announced each change, as a watcher of the test's own heard it.
+	const system = witness(m.home);
+	cleanups.push(() => system.close());
 	await until(() => events.some((e) => e.type === "ready"));
 	const changes = (): ChangeEvent[] => events.filter((e): e is ChangeEvent => e.type === "change");
 	return {
 		changes,
 		arrived,
-		/** Speed budget: the change at `index` arrived within 2 s of the write at `wroteAt`. */
-		within2s: (index: number, wroteAt: number): Promise<void> =>
-			diagnosed(async () => {
-				const took = (arrived[index] ?? Number.POSITIVE_INFINITY) - wroteAt;
-				expect(took, watchLog(m)).toBeLessThan(2000);
-			}),
+		/**
+		 * Speed budget: the change at `index`, to the file `name`, arrived within 2 s of the write at `wroteAt`, or within
+		 * 5 s when the system was late with it (`liveChange`).
+		 */
+		live: (index: number, wroteAt: number, name: string): Promise<void> =>
+			diagnosed(async () =>
+				liveChange(
+					m,
+					wroteAt,
+					arrived[index] ?? Number.POSITIVE_INFINITY,
+					system.announced(name, wroteAt),
+				),
+			),
 		/** Waits for `count` changes in all, then long enough for any other to come (the watch's waits are 300 ms). */
 		settle: async (count: number, quiet = 700): Promise<ChangeEvent[]> => {
 			// Arrival check; the quiet wait then checks that nothing more comes.
@@ -200,7 +197,7 @@ async function serveHere(m: M, watch: NonNullable<Parameters<typeof createServin
 }
 
 describe("edits made outside ShipFR while the service runs", () => {
-	it("gives one external event within 2 s for a new, an edited, a renamed and a deleted issue file, and an edited descriptor", async () => {
+	it("gives one external event within 2 s (5 s when a stat check found it) for a new, an edited, a renamed and a deleted issue file, and an edited descriptor", async () => {
 		const m = machine();
 		const atlas = m.project("atlas");
 		expect(shipfr(["project", "add"], atlas, m).code).toBe(0);
@@ -212,7 +209,7 @@ describe("edits made outside ShipFR while the service runs", () => {
 		let wroteAt = Date.now();
 		writeFileSync(join(issues, "ATL-50-new.md"), issueText(atlas, 50));
 		let [created] = (await stream.settle(1)).slice(-1);
-		await stream.within2s(0, wroteAt);
+		await stream.live(0, wroteAt, "ATL-50-new.md");
 		expect(created).toMatchObject({
 			kind: "issue.created",
 			origin: "external",
@@ -225,7 +222,7 @@ describe("edits made outside ShipFR while the service runs", () => {
 		wroteAt = Date.now();
 		appendFileSync(join(issues, "ATL-42-add-email-sign-in.md"), "\nA line from an editor.\n");
 		[created] = (await stream.settle(2)).slice(-1);
-		await stream.within2s(1, wroteAt);
+		await stream.live(1, wroteAt, "ATL-42-add-email-sign-in.md");
 		expect(created).toMatchObject({
 			kind: "issue.edited",
 			origin: "external",
@@ -243,7 +240,7 @@ describe("edits made outside ShipFR while the service runs", () => {
 		wroteAt = Date.now();
 		renameSync(join(issues, "ATL-50-new.md"), join(issues, "ATL-50-renamed.md"));
 		[created] = (await stream.settle(3)).slice(-1);
-		await stream.within2s(2, wroteAt);
+		await stream.live(2, wroteAt, "ATL-50-renamed.md");
 		expect(created).toMatchObject({
 			kind: "issue.renamed",
 			origin: "external",
@@ -259,7 +256,7 @@ describe("edits made outside ShipFR while the service runs", () => {
 		wroteAt = Date.now();
 		rmSync(join(issues, "ATL-50-renamed.md"));
 		[created] = (await stream.settle(4)).slice(-1);
-		await stream.within2s(3, wroteAt);
+		await stream.live(3, wroteAt, "ATL-50-renamed.md");
 		expect(created).toMatchObject({
 			kind: "issue.deleted",
 			origin: "external",
@@ -271,7 +268,7 @@ describe("edits made outside ShipFR while the service runs", () => {
 		const descriptor = join(atlas, ".shipfr", "project.md");
 		writeFileSync(descriptor, readFileSync(descriptor, "utf8").replace("Atlas", "Atlas, renamed"));
 		[created] = (await stream.settle(5)).slice(-1);
-		await stream.within2s(4, wroteAt);
+		await stream.live(4, wroteAt, "project.md");
 		const shown = json<{ descriptor: { revision: string } }>(["project", "show"], atlas, m);
 		expect(created).toMatchObject({
 			kind: "project.edited",
@@ -284,7 +281,7 @@ describe("edits made outside ShipFR while the service runs", () => {
 
 	// SHIP-11.6: on macOS a file that was ever hard-linked gives no watch event when it is deleted; ShipFR's create
 	// leaves a file that never was, so deleting it shows like any other delete.
-	it("gives issue.deleted within 2 s for a file `issue create` made through the service, after exactly one issue.created", async () => {
+	it("gives issue.deleted within the live budget for a file `issue create` made through the service, after exactly one issue.created", async () => {
 		const m = machine();
 		const atlas = m.project("atlas");
 		expect(shipfr(["project", "add"], atlas, m).code).toBe(0);
@@ -311,7 +308,7 @@ describe("edits made outside ShipFR while the service runs", () => {
 		const wroteAt = Date.now();
 		rmSync(join(atlas, created.file));
 		const [deleted] = (await stream.settle(2)).slice(-1);
-		await stream.within2s(1, wroteAt);
+		await stream.live(1, wroteAt, basename(created.file));
 		expect(deleted).toMatchObject({
 			kind: "issue.deleted",
 			origin: "external",
@@ -320,7 +317,7 @@ describe("edits made outside ShipFR while the service runs", () => {
 		});
 	});
 
-	it("gives issue.deleted within 2 s for a file `issue create` made with no service running", async () => {
+	it("gives issue.deleted within the live budget for a file `issue create` made with no service running", async () => {
 		const m = machine();
 		const atlas = m.project("atlas");
 		expect(shipfr(["project", "add"], atlas, m).code).toBe(0);
@@ -336,7 +333,7 @@ describe("edits made outside ShipFR while the service runs", () => {
 		const wroteAt = Date.now();
 		rmSync(join(atlas, created.file));
 		const [deleted] = await stream.settle(1);
-		await stream.within2s(0, wroteAt);
+		await stream.live(0, wroteAt, basename(created.file));
 		expect(deleted).toMatchObject({
 			kind: "issue.deleted",
 			origin: "external",
@@ -501,12 +498,19 @@ describe("edits made outside ShipFR while the service runs", () => {
 			sends.push(onHint);
 			return { ...watchProjectFolders(root, () => undefined), check: () => null };
 		};
-		const { log } = await serveHere(m, { folders });
+		// The service's full look just after a watcher starts would find a round's writes before the failure does, so each
+		// round waits for it: the first watcher's, then the one started again after round 1's failure.
+		let looks = 0;
+		const { log } = await serveHere(m, {
+			folders,
+			armLooked: () => {
+				looks += 1;
+			},
+		});
 		const stream = await follow(m);
-		// Past the full look the service takes just after a watcher starts.
-		await sleep(500);
 
 		for (const round of [1, 2]) {
+			await until(() => looks >= round);
 			appendFileSync(join(issues, "ATL-9-write-the-readme.md"), `\nMissed ${round}.\n`);
 			appendFileSync(join(issues, "ATL-31-design-the-session-flow.md"), `\nMissed ${round}.\n`);
 			writeFileSync(join(issues, `ATL-${60 + round}.md`), issueText(atlas, 60 + round));

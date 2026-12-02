@@ -1,8 +1,9 @@
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { Envelope, IssueShow, WebOpen } from "@shipfr/contracts";
 import type { Browser, BrowserContext, Page } from "playwright-core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { witness } from "../../../test/file-events.ts";
 import { machine } from "./harness.ts";
 import { type Machine, shipfr, startService } from "./service-harness.ts";
 import { browser, js, mcpCall, shows, showsFileChange } from "./web-harness.ts";
@@ -11,7 +12,8 @@ import { browser, js, mcpCall, shows, showsFileChange } from "./web-harness.ts";
 // against the built binary and web build. Back, Esc, the button and the breadcrumb return to the list as it was;
 // the page follows changes from the CLI, MCP and an editor. The pane beside the list is web-issues.test.ts.
 // Its live test waits for file events, so the file runs after the rest of the suite, one file at a time
-// (vitest.config.ts, project shipfr-watch). Every live wait is the 2 s speed budget (SHIP-11).
+// (vitest.config.ts, project shipfr-watch). Every live wait is the 2 s speed budget (SHIP-11); an editor's change may
+// take the documented 5 s when the system was late with it (web-harness `showsFileChange`).
 
 const ATLAS_UID = "019b3fa1-2ce8-7000-8000-000000000001";
 
@@ -327,6 +329,9 @@ describe.skipIf(browser === null)("an issue as a full page (SHIP-11.8)", () => {
 	it("follows changes from the CLI, MCP and an editor on the open page within two seconds, and says when it is gone", async () => {
 		const { m, atlas, context, page, address, problems } = await signedIn();
 		const file = join(atlas, ".shipfr/issues/ATL-42-add-email-sign-in.md");
+		// Started well before the editor's changes, so its stream is running by then.
+		const system = witness(dirname(file));
+		onTestFinished(() => system.close());
 		await openByClick(page, address, "ATL-42");
 		await js(page, "window.__notReloaded = true");
 
@@ -367,18 +372,27 @@ describe.skipIf(browser === null)("an issue as a full page (SHIP-11.8)", () => {
 		await shows(page, `${pageTitle} === "Sign in with email"`);
 
 		// An editor's save to the body.
+		let wroteAt = Date.now();
 		writeFileSync(
 			file,
 			readFileSync(file, "utf8").replace("and a one-time code.", "and a magic link."),
 		);
 		await showsFileChange(
 			page,
+			m,
+			{ wroteAt, name: basename(file), system },
 			`${page$}.querySelector("article").textContent.includes("a magic link.")`,
 		);
 
 		// A delete: the page says the issue is gone, and Back to issues still works.
+		wroteAt = Date.now();
 		rmSync(file);
-		await showsFileChange(page, `${page$}?.textContent.includes("ATL-42 is no longer in Atlas")`);
+		await showsFileChange(
+			page,
+			m,
+			{ wroteAt, name: basename(file), system },
+			`${page$}?.textContent.includes("ATL-42 is no longer in Atlas")`,
+		);
 		expect(await js(page, "window.__notReloaded === true")).toBe(true);
 		await page.click('button:has-text("Back to issues")');
 		await page.waitForURL(`${address}/projects/ATL`);
