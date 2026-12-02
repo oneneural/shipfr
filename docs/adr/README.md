@@ -23,3 +23,4 @@ Lasting product and architecture choices for ShipFR, one record each (decision-6
 | [0009: Claims are leases in the runtime store](0009-claims-are-leases-in-the-runtime-store.md) | proposed |
 | [0010: Documents are mounted in place and linked by path](0010-documents-are-mounted-in-place-and-linked-by-path.md) | proposed |
 | [0011: Search through an index ShipFR can always rebuild](0011-search-through-a-rebuildable-index.md) | proposed |
+| [0012: Workflows, acceptance criteria and blocks in file format v1](0012-workflows-acceptance-criteria-and-blocks.md) | proposed |
