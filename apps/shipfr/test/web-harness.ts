@@ -1,5 +1,7 @@
+import { spawn } from "node:child_process";
 import { type Browser, chromium, type Page } from "playwright-core";
 import { afterAll } from "vitest";
+import { bin, type Machine } from "./service-harness.ts";
 
 // The browser tests (`*web*.test.ts`) drive the installed Google Chrome with playwright-core (no browser download)
 // against the built binary and web build; a Chrome elsewhere can be named with SHIPFR_TEST_CHROME. In CI (`CI` set)
@@ -30,6 +32,17 @@ afterAll(async () => {
 	await browser?.close();
 });
 
+/**
+ * Opens issues in the pane beside the list rather than as a full page (the `shipfr_issue_view` switch, SHIP-11.8),
+ * for the suites that cover the pane. Cookies belong to the host, so this holds for every service port.
+ */
+export const PANE_COOKIE = {
+	name: "shipfr_issue_view",
+	value: "pane",
+	domain: "127.0.0.1",
+	path: "/",
+} as const;
+
 /** Each live change must show within this, without a reload. */
 const LIVE_MS = 2_000;
 
@@ -47,5 +60,54 @@ export async function shows(page: Page, expression: string, ms = LIVE_MS): Promi
 	while ((await js(page, `Boolean(${expression})`)) !== true) {
 		if (Date.now() > deadline) throw new Error(`not shown within ${ms} ms: ${expression}`);
 		await new Promise((resolve) => setTimeout(resolve, 50));
+	}
+}
+
+/** `shipfr mcp start` in `cwd`, one `tools/call`, then closed: as an agent's client would. */
+export async function mcpCall(
+	m: Machine,
+	cwd: string,
+	name: string,
+	args: unknown,
+): Promise<unknown> {
+	const child = spawn(process.execPath, [bin, "mcp", "start"], {
+		cwd,
+		env: { PATH: process.env.PATH, HOME: m.home, SHIPFR_HOME: m.data },
+		stdio: ["pipe", "pipe", "inherit"],
+	});
+	const lines: string[] = [];
+	let buffer = "";
+	const answer = new Promise<unknown>((resolve, reject) => {
+		child.stdout.on("data", (chunk: Buffer) => {
+			buffer += chunk.toString("utf8");
+			for (let at = buffer.indexOf("\n"); at >= 0; at = buffer.indexOf("\n")) {
+				lines.push(buffer.slice(0, at));
+				buffer = buffer.slice(at + 1);
+				const message = JSON.parse(lines.at(-1) as string) as { id?: number; result?: unknown };
+				if (message.id === 2) resolve(message.result);
+			}
+		});
+		child.on("exit", () => reject(new Error(`mcp start exited: ${lines.join("\n")}`)));
+	});
+	const send = (message: unknown): void => {
+		child.stdin.write(`${JSON.stringify(message)}\n`);
+	};
+	send({
+		jsonrpc: "2.0",
+		id: 1,
+		method: "initialize",
+		params: {
+			protocolVersion: "2025-11-25",
+			capabilities: {},
+			clientInfo: { name: "test", version: "0" },
+		},
+	});
+	send({ jsonrpc: "2.0", method: "notifications/initialized" });
+	send({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name, arguments: args } });
+	try {
+		return await answer;
+	} finally {
+		child.stdin.end();
+		child.kill();
 	}
 }

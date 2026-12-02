@@ -1,0 +1,331 @@
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Envelope, IssueShow, WebOpen } from "@shipfr/contracts";
+import type { Browser, BrowserContext, Page } from "playwright-core";
+import { describe, expect, it } from "vitest";
+import { machine } from "./harness.ts";
+import { type Machine, shipfr, startService } from "./service-harness.ts";
+import { browser, js, mcpCall, shows } from "./web-harness.ts";
+
+// SHIP-11.8: opening an issue shows it as a full page (the default, decision-23), in a real browser (web-harness.ts)
+// against the built binary and web build. Back, Esc, the button and the breadcrumb return to the list as it was;
+// the page follows changes from the CLI, MCP and an editor. The pane beside the list is web-issues.test.ts.
+
+const ATLAS_UID = "019b3fa1-2ce8-7000-8000-000000000001";
+
+/** An issue file in Atlas, To Do, with `body`. */
+function issueFile(n: number, title: string, body: string): string {
+	return `---
+schema_version: 1
+uid: "019b3fa1-2ce8-7000-8000-000000000${n}"
+id: "ATL-${n}"
+project_uid: "${ATLAS_UID}"
+title: "${title}"
+status: todo
+created_at: "2026-11-29T10:05:00Z"
+---
+${body}
+`;
+}
+
+/** Long enough that the page's body scrolls at the test's window height. */
+const LONG_BODY = Array.from(
+	{ length: 60 },
+	(_, i) => `Paragraph ${i + 1} of a long description.`,
+).join("\n\n");
+
+const UNSAFE_BODY = `Raw HTML: <script>window.ran = 1</script> <img src="x" onerror="window.ran = 2">
+
+![tracker](https://example.com/pixel.png)
+
+[docs](https://shipfr.sh/docs) [bad](javascript:window.ran=3) [encoded](jav&#x61;script:window.ran=4)`;
+
+const page$ = "document.querySelector('[data-issue-page]')";
+const list$ = "document.querySelector('[data-issue-list]')";
+const pageTitle = `${page$}?.querySelector("h1")?.textContent`;
+
+/**
+ * A machine with Atlas plus 30 more issues (so the list scrolls), one of them long and one with an unsafe body, its
+ * service, and a page signed in with no `shipfr_issue_view` cookie: the default view.
+ */
+async function signedIn(): Promise<{
+	m: Machine;
+	atlas: string;
+	address: string;
+	context: BrowserContext;
+	page: Page;
+	requests: string[];
+	problems: string[];
+}> {
+	const m = machine();
+	const atlas = m.project("atlas");
+	const issues = join(atlas, ".shipfr/issues");
+	for (let n = 100; n < 130; n += 1) {
+		const body = n === 100 ? LONG_BODY : n === 101 ? UNSAFE_BODY : `Issue ${n}.`;
+		const title = n === 101 ? "Render untrusted Markdown safely" : `Extra issue ${n}`;
+		writeFileSync(join(issues, `ATL-${n}-extra.md`), issueFile(n, title, body));
+	}
+	expect(shipfr(["project", "add"], atlas, m).code).toBe(0);
+	const { address } = await startService(m);
+	const open = JSON.parse(
+		shipfr(["open", "--no-browser", "--json"], atlas, m).stdout,
+	) as Envelope<WebOpen>;
+	if (!open.ok) throw new Error(JSON.stringify(open.error));
+
+	const context = await (browser as Browser).newContext({ viewport: { width: 1440, height: 600 } });
+	const page = await context.newPage();
+	const requests: string[] = [];
+	const problems: string[] = [];
+	page.on("request", (request) => requests.push(request.url()));
+	page.on("console", (message) => {
+		if (/Content Security Policy|Refused to/i.test(message.text())) problems.push(message.text());
+	});
+	page.on("pageerror", (error) => problems.push(`pageerror: ${error.message}`));
+	await page.goto(open.data.url);
+	await page.waitForSelector('[data-issue="ATL-42"]');
+	return { m, atlas, address, context, page, requests, problems };
+}
+
+/** The list scrolled to its end; returns where it stopped. */
+async function scrollListToEnd(page: Page): Promise<number> {
+	expect(await js(page, `${list$}.scrollHeight > ${list$}.clientHeight + 200`)).toBe(true);
+	await js(page, `${list$}.scrollTop = ${list$}.scrollHeight`);
+	const top = await js<number>(page, `${list$}.scrollTop`);
+	expect(top).toBeGreaterThan(200);
+	return top;
+}
+
+/** Clicks `key`'s row and waits for its full page. */
+async function openByClick(page: Page, address: string, key: string): Promise<void> {
+	await page.click(`[data-issue="${key}"]`);
+	await page.waitForURL(`${address}/projects/ATL/issues/${key}`);
+	await page.waitForSelector("[data-issue-page] article");
+}
+
+/** Back on the list: no page, `key`'s row focused and selected, and the list where it was. */
+async function backOnList(page: Page, address: string, key: string, top: number): Promise<void> {
+	await page.waitForURL(`${address}/projects/ATL`);
+	await shows(page, `${page$} === null`);
+	await shows(page, `document.activeElement?.dataset.issue === "${key}"`);
+	expect(await js(page, `document.querySelector("[data-selected]")?.dataset.issue ?? null`)).toBe(
+		key,
+	);
+	expect(await js(page, `${list$}.scrollTop`)).toBe(top);
+	expect(await js(page, `getComputedStyle(${list$}).visibility`)).toBe("visible");
+	expect(await js(page, "document.title")).toBe("ShipFR");
+}
+
+describe.skipIf(browser === null)("an issue as a full page (SHIP-11.8)", () => {
+	it("opens an issue as a full page, and Esc, the button, Back and the breadcrumb return to the list as it was", async () => {
+		const { address, context, page, problems } = await signedIn();
+		const top = await scrollListToEnd(page);
+
+		// A click on a row far down the list opens the issue as a full page at its URL, over the list.
+		await openByClick(page, address, "ATL-41");
+		expect(await js(page, pageTitle)).toBe("Plan the trip page");
+		expect(await js(page, `${page$}.querySelector("[data-issue-id]").textContent`)).toBe("ATL-41");
+		const rail = await js<string>(
+			page,
+			`${page$}.querySelector('[aria-label="Properties"]').textContent`,
+		);
+		for (const part of ["Status", "Done", "Priority", "Assignee"]) expect(rail).toContain(part);
+		// At 1440 px the rail is beside the body, not in it.
+		expect(
+			await js(page, `${page$}.querySelector('article [aria-label="Properties"]')`),
+		).toBeNull();
+		expect(await js(page, `document.querySelector('aside[aria-label="Issue"]')`)).toBeNull();
+		expect(
+			await js(page, `document.querySelector("[data-issue-list-layer]").hasAttribute("inert")`),
+		).toBe(true);
+		expect(await js(page, `getComputedStyle(${list$}).visibility`)).toBe("hidden");
+		expect(await js(page, `document.activeElement?.closest("[data-issue-page]") !== null`)).toBe(
+			true,
+		);
+		expect(await js(page, "document.title")).toBe("ATL-41 Plan the trip page · ShipFR");
+		expect(
+			await js(
+				page,
+				`[...document.querySelectorAll('[data-issue-page] nav[aria-label="Breadcrumb"] li')].map((li) => li.textContent)`,
+			),
+		).toStrictEqual(["Atlas", "/Issues", "/ATL-41"]);
+
+		// Esc.
+		await page.keyboard.press("Escape");
+		await backOnList(page, address, "ATL-41", top);
+
+		// The button.
+		await openByClick(page, address, "ATL-41");
+		await page.click('button:has-text("Back to issues")');
+		await backOnList(page, address, "ATL-41", top);
+
+		// The browser's Back; then Forward opens the page again.
+		await openByClick(page, address, "ATL-41");
+		await page.goBack();
+		await backOnList(page, address, "ATL-41", top);
+		await page.goForward();
+		await page.waitForSelector("[data-issue-page] article");
+
+		// The breadcrumb, from the page Forward brought back.
+		await page.click('[data-issue-page] nav[aria-label="Breadcrumb"] a:has-text("Issues")');
+		await backOnList(page, address, "ATL-41", top);
+
+		// Another row, by keyboard from where the list is: the selection moves and Enter opens its page.
+		await page.keyboard.press("Home");
+		for (let presses = 0; presses < 3; presses += 1) await page.keyboard.press("ArrowDown");
+		await shows(page, `document.activeElement?.dataset.issue === "ATL-101"`);
+		const top101 = await js<number>(page, `${list$}.scrollTop`);
+		await page.keyboard.press("Enter");
+		await page.waitForURL(`${address}/projects/ATL/issues/ATL-101`);
+		await page.waitForSelector("[data-issue-page] article");
+		// Its body is rendered safely: nothing ran, no image loaded, only the https link is a link.
+		await shows(page, `${page$}.querySelector("article").textContent.includes("Raw HTML")`);
+		expect(await js(page, "window.ran ?? null")).toBeNull();
+		expect(await js(page, "document.images.length")).toBe(0);
+		expect(
+			await js(page, `[...${page$}.querySelectorAll("article a")].map((a) => [a.href, a.rel])`),
+		).toStrictEqual([["https://shipfr.sh/docs", "noopener noreferrer"]]);
+		await page.keyboard.press("Escape");
+		await backOnList(page, address, "ATL-101", top101);
+
+		// A reload on the page keeps it; Esc then still returns to the list, with the row selected.
+		await openByClick(page, address, "ATL-43");
+		await page.reload();
+		await page.waitForSelector("[data-issue-page] article");
+		expect(await js(page, pageTitle)).toBe("Show trip dates in the header");
+		await page.keyboard.press("Escape");
+		await page.waitForURL(`${address}/projects/ATL`);
+		await shows(page, `document.activeElement?.dataset.issue === "ATL-43"`);
+
+		// A link from elsewhere (no list before it): Esc goes to the list, with that issue selected.
+		await page.goto(`${address}/projects/ATL/issues/ATL-9`);
+		await page.waitForSelector("[data-issue-page] article");
+		await page.keyboard.press("Escape");
+		await page.waitForURL(`${address}/projects/ATL`);
+		await shows(page, `document.activeElement?.dataset.issue === "ATL-9"`);
+		expect(await js(page, `document.querySelector("[data-selected]")?.dataset.issue ?? null`)).toBe(
+			"ATL-9",
+		);
+
+		// Where the two don't fit side by side, the properties come under the title, before the body.
+		await page.setViewportSize({ width: 1000, height: 600 });
+		await page.goto(`${address}/projects/ATL/issues/ATL-42`);
+		await page.waitForSelector("[data-issue-page] article");
+		await shows(page, `${page$}.querySelector('article [aria-label="Properties"]') !== null`);
+		expect(
+			await js(
+				page,
+				`(() => { const a = ${page$}.querySelector("article"); const h = a.querySelector("h1"), r = a.querySelector('[aria-label="Properties"]'); return Boolean(h.compareDocumentPosition(r) & Node.DOCUMENT_POSITION_FOLLOWING) && a.textContent.indexOf("Properties") < a.textContent.indexOf("Goal"); })()`,
+			),
+		).toBe(true);
+
+		expect(problems).toStrictEqual([]);
+		await context.close();
+	}, 90_000);
+
+	it("works by keyboard: Enter opens, the keys scroll the page and leave the list, and Tab reaches Back to issues", async () => {
+		const { address, context, page, requests, problems } = await signedIn();
+
+		await page.keyboard.press("ArrowDown");
+		await shows(page, `document.activeElement?.dataset.issue === "ATL-42"`);
+		await page.keyboard.press("ArrowDown");
+		await page.keyboard.press("ArrowDown");
+		await shows(page, `document.activeElement?.dataset.issue === "ATL-100"`);
+		await page.keyboard.press("Enter");
+		await page.waitForURL(`${address}/projects/ATL/issues/ATL-100`);
+		await page.waitForSelector("[data-issue-page] article");
+		await shows(page, `${page$}.textContent.includes("Paragraph 60")`);
+
+		// The keys scroll the page's body, and the list's keys are off: the selection stays.
+		const body = `${page$}.querySelector("[data-issue-page-body]")`;
+		expect(await js(page, `${body}.scrollHeight > ${body}.clientHeight`)).toBe(true);
+		expect(await js(page, `document.activeElement === ${body}`)).toBe(true);
+		await page.keyboard.press("PageDown");
+		await shows(page, `${body}.scrollTop > 0`);
+		await page.keyboard.press("End");
+		await shows(page, `${body}.scrollTop + ${body}.clientHeight >= ${body}.scrollHeight - 2`);
+		await page.keyboard.press("ArrowDown");
+		await page.keyboard.press("j");
+		expect(await js(page, "location.pathname")).toBe("/projects/ATL/issues/ATL-100");
+		expect(await js(page, `document.querySelector("[data-selected]")?.dataset.issue ?? null`)).toBe(
+			"ATL-100",
+		);
+
+		// Shift+Tab from the body reaches Back to issues, with a visible focus ring; Enter on it returns.
+		await page.keyboard.press("Shift+Tab");
+		expect(await js(page, "document.activeElement.textContent")).toContain("Back to issues");
+		expect(
+			await js(
+				page,
+				`(() => { const s = getComputedStyle(document.activeElement); return s.outlineStyle + " " + s.outlineWidth; })()`,
+			),
+		).toBe("solid 2px");
+		await page.keyboard.press("Enter");
+		await page.waitForURL(`${address}/projects/ATL`);
+		await shows(page, `document.activeElement?.dataset.issue === "ATL-100"`);
+
+		expect(requests.filter((url) => !url.startsWith(`${address}/`))).toStrictEqual([]);
+		expect(problems).toStrictEqual([]);
+		await context.close();
+	}, 60_000);
+
+	it("follows changes from the CLI, MCP and an editor on the open page within two seconds, and says when it is gone", async () => {
+		const { m, atlas, context, page, address, problems } = await signedIn();
+		const file = join(atlas, ".shipfr/issues/ATL-42-add-email-sign-in.md");
+		await openByClick(page, address, "ATL-42");
+		await js(page, "window.__notReloaded = true");
+
+		// The CLI.
+		expect(
+			shipfr(
+				[
+					"issue",
+					"edit",
+					"ATL-42",
+					"--status",
+					"review",
+					"--title",
+					"Add email and passkey sign-in",
+				],
+				atlas,
+				m,
+			).code,
+		).toBe(0);
+		await shows(page, `${pageTitle} === "Add email and passkey sign-in"`);
+		await shows(
+			page,
+			`${page$}.querySelector('[aria-label="Properties"]').textContent.includes("Review")`,
+		);
+		expect(await js(page, "document.title")).toBe("ATL-42 Add email and passkey sign-in · ShipFR");
+
+		// MCP.
+		const shown = JSON.parse(
+			shipfr(["issue", "show", "ATL-42", "--json"], atlas, m).stdout,
+		) as Envelope<IssueShow>;
+		if (!shown.ok) throw new Error(JSON.stringify(shown.error));
+		const result = (await mcpCall(m, atlas, "issue_edit", {
+			ref: "ATL-42",
+			expected_revision: shown.data.issue.revision,
+			title: "Sign in with email",
+		})) as { isError?: boolean };
+		expect(result.isError).toBeUndefined();
+		await shows(page, `${pageTitle} === "Sign in with email"`);
+
+		// An editor's save to the body.
+		writeFileSync(
+			file,
+			readFileSync(file, "utf8").replace("and a one-time code.", "and a magic link."),
+		);
+		await shows(page, `${page$}.querySelector("article").textContent.includes("a magic link.")`);
+
+		// A delete: the page says the issue is gone, and Back to issues still works.
+		rmSync(file);
+		await shows(page, `${page$}?.textContent.includes("ATL-42 is no longer in Atlas")`);
+		expect(await js(page, "window.__notReloaded === true")).toBe(true);
+		await page.click('button:has-text("Back to issues")');
+		await page.waitForURL(`${address}/projects/ATL`);
+		await shows(page, `!document.querySelector('[data-issue="ATL-42"]')`);
+
+		expect(problems).toStrictEqual([]);
+		await context.close();
+	}, 60_000);
+});
