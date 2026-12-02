@@ -1,8 +1,9 @@
 import type { ProjectSummary } from "@shipfr/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { AlertTriangle, ChevronDown, Folder, FolderOpen, ListTodo } from "lucide-react";
+import { AlertTriangle, ChevronDown, Folder, FolderOpen, ListTodo, Search } from "lucide-react";
 import { type ReactElement, useEffect, useState } from "react";
 import { cn } from "../lib/cn.ts";
+import { focusSearchInput } from "../screens/search.tsx";
 import { projectName, projectRef, STATE_LABEL } from "../state.ts";
 import { Lockup } from "./brand.tsx";
 import { ThemeMenu } from "./theme-menu.tsx";
@@ -30,6 +31,10 @@ export function Sidebar({
 				<ProjectSwitcher projects={projects ?? []} current={current} />
 			</div>
 			<div className="mx-3 border-t max-md:mx-2" />
+			<div className="px-2 pt-2">
+				<SearchLink current={current} />
+			</div>
+			<div className="mx-3 mt-2 border-t max-md:mx-2" />
 			<div className="flex h-9 items-center px-4 pt-2 font-medium text-muted-foreground text-xs max-md:hidden">
 				Projects
 			</div>
@@ -110,6 +115,54 @@ function ProjectViews({ project }: { project: ProjectSummary }): ReactElement {
 				</Link>
 			</li>
 		</ul>
+	);
+}
+
+/** Keys that never open search: with a modifier, while typing, or inside a menu or dialog. */
+function typingOrInLayer(event: KeyboardEvent): boolean {
+	if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return true;
+	const target = event.target instanceof HTMLElement ? event.target : null;
+	if (target === null) return false;
+	if (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return true;
+	return target.closest('[role="menu"], [role="dialog"], [aria-expanded="true"]') !== null;
+}
+
+/**
+ * Search, as in wireframe 04: opens the search view in the current scope (the open project, else every project). `/`
+ * does the same from anywhere, except while typing; on the search view it selects what is typed.
+ */
+function SearchLink({ current }: { current: ProjectSummary | undefined }): ReactElement {
+	const navigate = useNavigate();
+	const project = current === undefined ? undefined : projectRef(current);
+	useEffect(() => {
+		const onKey = (event: KeyboardEvent): void => {
+			if (event.key !== "/" || typingOrInLayer(event)) return;
+			event.preventDefault();
+			if (focusSearchInput()) return;
+			void navigate({ to: "/search", search: { q: "", project } });
+		};
+		window.addEventListener("keydown", onKey);
+		return () => window.removeEventListener("keydown", onKey);
+	}, [navigate, project]);
+	return (
+		<Link
+			to="/search"
+			search={{ q: "", project }}
+			activeOptions={{ includeSearch: false }}
+			aria-keyshortcuts="/"
+			title="Search (/)"
+			className="flex h-8 items-center gap-2 rounded-sm px-2 text-foreground/85 text-sm transition-colors duration-100 ease-out hover:bg-muted/70 hover:text-foreground data-[status=active]:bg-muted data-[status=active]:font-medium data-[status=active]:text-foreground max-md:justify-center"
+		>
+			<Search
+				className="size-4 shrink-0 text-muted-foreground"
+				strokeWidth={1.5}
+				aria-hidden="true"
+			/>
+			<span className="flex-1 max-md:sr-only">Search</span>
+			<Kbd className="max-md:hidden" aria-hidden="true">
+				/
+			</Kbd>
+		</Link>
 	);
 }
 

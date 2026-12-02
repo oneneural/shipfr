@@ -1,0 +1,208 @@
+import {
+	type IndexFileState,
+	type IndexStatus,
+	SEARCH_QUERY_MAX,
+	type SearchHit,
+} from "@shipfr/contracts";
+import { fileName } from "./issues.ts";
+import { projectRef } from "./state.ts";
+
+/** The search view's URL: `/search?q=<query>&project=<ref>` (SHIP-13.5's URL contract). */
+export interface SearchParams {
+	/** What is typed; empty for none. */
+	readonly q: string;
+	/** The project searched, by key or UID; left out for every project. */
+	readonly project?: string | undefined;
+}
+
+/** The URL's `q` and `project`, whatever the address bar holds: anything else is dropped. */
+export function searchParams(raw: Record<string, unknown>): SearchParams {
+	// The router keeps search values as the plain strings in the URL (`plainSearch`), never JSON.
+	const q = typeof raw.q === "string" ? raw.q : "";
+	const project = typeof raw.project === "string" && raw.project !== "" ? raw.project : undefined;
+	return project === undefined ? { q } : { q, project };
+}
+
+/**
+ * The URL's search values as plain strings, both ways: `?q=42` is the text "42", never a number, and nothing is
+ * JSON-quoted (`?q=ATL-42`, not `?q=%22ATL-42%22`). The router's options `parseSearch` and `stringifySearch`.
+ */
+export const plainSearch = {
+	parseSearch: (text: string): Record<string, unknown> =>
+		Object.fromEntries(new URLSearchParams(text.startsWith("?") ? text.slice(1) : text)),
+	stringifySearch: (values: Record<string, unknown>): string => {
+		const params = new URLSearchParams();
+		for (const [key, value] of Object.entries(values)) {
+			if (typeof value === "string" && value !== "") params.set(key, value);
+		}
+		const text = params.toString();
+		return text === "" ? "" : `?${text}`;
+	},
+};
+
+/** The query as the service gets it: trimmed; null when there is nothing to search. */
+export function queryOf(q: string): string | null {
+	const trimmed = q.trim();
+	return trimmed === "" ? null : trimmed.slice(0, SEARCH_QUERY_MAX);
+}
+
+type HitGroupKind = "exact" | "issue" | "document";
+
+export interface HitGroup {
+	readonly kind: HitGroupKind;
+	readonly label: string;
+	readonly hits: readonly SearchHit[];
+}
+
+/**
+ * The results as the view shows them: the hits the query names exactly (an ID, a UID or a path) first, as "Go to",
+ * then issues, then documents, each in the service's order. Empty groups are left out.
+ */
+export function groupHits(hits: readonly SearchHit[]): HitGroup[] {
+	const exact = hits.filter((hit) => hit.match !== "text");
+	const text = hits.filter((hit) => hit.match === "text");
+	const groups: HitGroup[] = [
+		{ kind: "exact", label: "Go to", hits: exact },
+		{ kind: "issue", label: "Issues", hits: text.filter((hit) => hit.kind === "issue") },
+		{ kind: "document", label: "Documents", hits: text.filter((hit) => hit.kind === "document") },
+	];
+	return groups.filter((group) => group.hits.length > 0);
+}
+
+/** A hit's key, unique within one search's results. */
+export function hitKey(hit: SearchHit): string {
+	return hit.kind === "issue"
+		? `${hit.project.uid}:issue:${hit.file}`
+		: `${hit.project.uid}:doc:${hit.path}`;
+}
+
+/**
+ * Where a hit opens. An issue: its page (`/projects/<ref>/issues/<id, uid or file:name>`). A document: its page,
+ * `/projects/<ref>/docs/<stored path>` with each segment URL-encoded (the URL contract SHIP-13.5 serves).
+ */
+export function hitHref(hit: SearchHit): string {
+	const project = `/projects/${encodeURIComponent(projectRef(hit.project))}`;
+	if (hit.kind === "issue") {
+		const ref = hit.id ?? hit.uid ?? `file:${fileName(hit.file)}`;
+		return `${project}/issues/${encodeURIComponent(ref)}`;
+	}
+	return `${project}/docs/${hit.path.split("/").map(encodeURIComponent).join("/")}`;
+}
+
+/** A piece of a snippet, marked when it is a matched word. */
+export interface SnippetPart {
+	readonly text: string;
+	readonly marked: boolean;
+}
+
+/**
+ * A snippet cut at its highlights (`[start, end)` in UTF-16 code units). Ranges are clamped to the text, sorted, and
+ * merged where they touch or overlap, so a bad range can never drop or repeat text.
+ */
+export function snippetParts(
+	snippet: string,
+	highlights: readonly (readonly [number, number])[],
+): SnippetPart[] {
+	const ranges = highlights
+		.map(([start, end]): [number, number] => [
+			Math.max(0, Math.min(start, snippet.length)),
+			Math.max(0, Math.min(end, snippet.length)),
+		])
+		.filter(([start, end]) => end > start)
+		.sort((a, b) => a[0] - b[0]);
+	const merged: [number, number][] = [];
+	for (const range of ranges) {
+		const last = merged.at(-1);
+		if (last !== undefined && range[0] <= last[1]) last[1] = Math.max(last[1], range[1]);
+		else merged.push(range);
+	}
+	const parts: SnippetPart[] = [];
+	let at = 0;
+	for (const [start, end] of merged) {
+		if (start > at) parts.push({ text: snippet.slice(at, start), marked: false });
+		parts.push({ text: snippet.slice(start, end), marked: true });
+		at = end;
+	}
+	if (at < snippet.length) parts.push({ text: snippet.slice(at), marked: false });
+	return parts;
+}
+
+/** How the status bar draws the index: calm, worth a look (amber), or broken (destructive). */
+type IndexTone = "ok" | "warn" | "error";
+
+export interface IndexLabel {
+	readonly label: string;
+	/** What it means and what happens next, for the tooltip. */
+	readonly detail: string;
+	readonly tone: IndexTone;
+}
+
+/** Index files that searches leave alone and work around with an index in memory (ADR 0011). */
+const BYPASSED: ReadonlySet<IndexFileState> = new Set([
+	"newer",
+	"foreign",
+	"not_a_file",
+	"unreadable",
+]);
+
+/**
+ * The index's state in the status bar (wireframe 04, SHIP-69): built, behind, being built or updated while a search
+ * runs, kept in memory, or unavailable. `searching` is whether a search is running now: a search is what builds and
+ * updates the index.
+ */
+export function indexLabel(status: IndexStatus, searching: boolean): IndexLabel {
+	if (!status.fts5) {
+		return {
+			label: "Search unavailable",
+			detail: "This Node's SQLite has no full-text search (FTS5), so ShipFR can't search here.",
+			tone: "error",
+		};
+	}
+	if (BYPASSED.has(status.file.state)) {
+		return {
+			label: "Index in memory",
+			detail: `${status.file.path} is ${FILE_STATE[status.file.state]}, so it is left alone and each search builds an index in memory. Search still works.`,
+			tone: "warn",
+		};
+	}
+	// Built once some project is in it; a project not searched yet counts its files as behind.
+	const unbuilt =
+		status.file.state !== "ok" || status.projects.every((project) => project.state === "empty");
+	const behind = status.projects.reduce((sum, project) => sum + project.out_of_date, 0);
+	if (searching && unbuilt) {
+		return { label: "Building index…", detail: "A search is building the index.", tone: "ok" };
+	}
+	if (searching && behind > 0) {
+		return {
+			label: "Updating index…",
+			detail: "A search is reading the changed files.",
+			tone: "ok",
+		};
+	}
+	if (unbuilt) {
+		return { label: "Index not built", detail: "The first search builds it.", tone: "ok" };
+	}
+	if (behind > 0) {
+		return {
+			label: behind === 1 ? "Index 1 file behind" : `Index ${behind} files behind`,
+			detail: "Files changed since the last search. The next search reads them before it answers.",
+			tone: "ok",
+		};
+	}
+	return {
+		label: "Index up to date",
+		detail: "Every issue and document is indexed as it is now.",
+		tone: "ok",
+	};
+}
+
+const FILE_STATE: Readonly<Record<IndexFileState, string>> = {
+	ok: "ShipFR's index",
+	missing: "missing",
+	older: "from an earlier ShipFR",
+	newer: "from a later ShipFR",
+	damaged: "damaged",
+	foreign: "another program's database",
+	not_a_file: "not a plain file",
+	unreadable: "unreadable",
+};
