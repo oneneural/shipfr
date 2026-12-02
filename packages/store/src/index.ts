@@ -32,4 +32,11 @@ export {
 	serviceLockFor,
 	staleFiles,
 } from "./service-files.ts";
-export { type FolderHint, type FolderWatch, watchProjectFolders } from "./watch.ts";
+export {
+	type DocumentsHint,
+	type FolderHint,
+	type FolderWatch,
+	MOUNT_FOLDER_CAP,
+	type WatchOptions,
+	watchProjectFolders,
+} from "./watch.ts";

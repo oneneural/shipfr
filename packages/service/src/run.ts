@@ -136,6 +136,10 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 		stopping = true;
 		if (timer !== undefined) clearTimeout(timer);
 		void (async () => {
+			// After the stop request is answered (its answer is written within this turn): on macOS closing a file
+			// watcher blocks the event loop while the process's FSEvents stream is rebuilt, up to seconds each when
+			// fseventsd is busy (ADR 0006), and the answer mustn't wait for that.
+			await new Promise<void>((resolve) => setImmediate(resolve));
 			await watching?.close().catch(() => undefined);
 			await files.removeRecord(session).catch(() => undefined);
 			// Every open event stream gets `stopped` and ends; a client that doesn't read it is cut off after the grace.
@@ -223,8 +227,8 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 }
 
 /**
- * The api, with a project add or relocate answering only once the watching follows it, so a client that changes a
- * file right after can count on the event.
+ * The api, with a project add or relocate, and a mount or unmount, answering only once the watching follows it, so a
+ * client that changes a file right after can count on the event.
  */
 function followProjects(api: ShipfrApi, watching: ProjectWatching): ShipfrApi {
 	return {
@@ -236,6 +240,17 @@ function followProjects(api: ShipfrApi, watching: ProjectWatching): ShipfrApi {
 		},
 		relocateProject: async (input) => {
 			const result = await api.relocateProject(input);
+			await watching.settled();
+			return result;
+		},
+		// The new mounts are watched, and what they hold taken as seen, before the answer (SHIP-13.12).
+		mountDocs: async (input) => {
+			const result = await api.mountDocs(input);
+			await watching.settled();
+			return result;
+		},
+		unmountDocs: async (input) => {
+			const result = await api.unmountDocs(input);
 			await watching.settled();
 			return result;
 		},

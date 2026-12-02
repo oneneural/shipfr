@@ -45,6 +45,7 @@ Any refusal is `not_found.document` with `details.path` and `details.reason`: `p
 - **Unmount** finds the item by `key` in the list as written, so a mount ShipFR skipped as invalid can still be removed; an unknown key is `not_found.mount`. Removing the last item writes `documentation: null`.
 - A list written in a form ShipFR can't change item by item (a flow list, a comment inside it, anchors, tags) is `edit.refused` with the reason, and nothing is written.
 - A successful write publishes `project.edited` with `origin: "shipfr"` and `fields: ["documentation"]`. The reconciler records its revision, so the watcher never reports it again.
+- It also marks the project's mounts as changed, so the service's watching asks for a reconcile and follows the new mounts ([live changes](#live-changes)).
 
 ## Links
 
@@ -54,3 +55,12 @@ An issue links documents through its `documents` list (SHIP-13.4, decision-31): 
 - **Removing** (`--remove-doc`, `remove_documents`) matches entries in NFC without looking at the disk, so a link whose document is gone can always be removed. Removing the last writes `documents: null`.
 - **Resolving** (`issue show`): each entry resolves only when `findDocument` finds it and its listed path equals the entry in NFC, case included, so a link that works on a Mac works on Linux. Every other entry gets `resolved: false` with a reason and one `link.document_unresolved` warning on the issue; the issue stays valid and writable. `issue list` doesn't resolve links, so it never walks a mount.
 - **The reverse side** (`doc show`'s `linked_issues`): the search index keeps each issue's links (ADR 0011). `linkedIssues` reads them through `SearchIndex.issueLinks`, which opens the file read-only, trusts them only for an issue file whose stamp is still the one indexed, and reads every other issue file itself (changed, new, or all of them when there is no usable index). So it is always current, works without the index, and writes nothing, not even the index. Issues are sorted by readable number.
+
+## Live changes
+
+While the service runs, the reconciler (`createReconciler`, [ADR 0006](../../../docs/adr/0006-watching-project-files.md)) also compares each project's mounted documents (SHIP-13.12):
+
+- **What it compares** is exactly what `doc list` lists: the same `resolveMounts` and `collectDocuments` walk, with each mount's exclusions, first mount wins, links leaving the mount skipped. It keeps each listed file's stamp (its stats, opaque to core) and revision (null for a file that is listed but is not a document: too large, not UTF-8 text). A reconcile walks again, reads only the files whose stamp changed, and publishes one `document.changed` (`origin: "external"`) per difference, in path order: a new document, changed bytes, one gone (`revision: null`), and a rename (a gone path and a new path with the same revision, uniquely) as one change with `previous_path`. A stamp that moved with the same bytes (a `touch`) gives nothing.
+- **Mount changes.** When the descriptor's mounts differ from what was seen (`key`, `path`, `exclude`), documents that came into or left view give no change; one listed both before and after is still compared. The result carries the new mounts (`mounts`), each with the filter its walk follows (`watchMountOf`), for the store's watcher. A mount or unmount through ShipFR marks the mounts stale in the sink and calls `onMountsChanged(uid)`.
+- **No lock and no echo.** ShipFR writes no document in M1, so there is no write of its own to tell apart and nothing is taken under the project lock: every document change is outside ShipFR. A later task that writes documents records them through the sink, as issue writes are.
+- **Search doesn't depend on it:** every search compares stamps itself ([search](search.md)).

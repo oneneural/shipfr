@@ -27,6 +27,7 @@ const fileEvents = {
 		files: [
 			"test/events.test.ts",
 			"test/external-edits.test.ts",
+			"test/external-doc-edits.test.ts",
 			"test/web-issues.test.ts",
 			"test/web-issue-page.test.ts",
 		],

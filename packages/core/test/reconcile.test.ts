@@ -1,4 +1,4 @@
-import type { Change } from "@shipfr/contracts";
+import type { Change, RecordChange } from "@shipfr/contracts";
 import { revisionOf } from "@shipfr/markdown";
 import { describe, expect, it } from "vitest";
 import { createReconciler, createShipfr, PortFailure, type ProjectLocks } from "../src/index.ts";
@@ -36,7 +36,7 @@ function setup(files: Record<string, string> = { "ATL-1-one.md": issueText(1) })
 }
 
 const issue = (
-	kind: Change["kind"],
+	kind: RecordChange["kind"],
 	file: string,
 	n: number | null,
 	revision: string | null,

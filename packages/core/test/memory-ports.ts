@@ -116,6 +116,8 @@ export class MemoryContent implements ContentStore {
 	readonly outsideRoot = new Set<string>();
 	/** Document paths (absolute) that lead out of their mount, as a symbolic link would. */
 	readonly outsideMount = new Set<string>();
+	/** Stamps by absolute document path, in place of the bytes' revision: a `touch` that keeps the bytes. */
+	readonly stamps = new Map<string, string>();
 	/** Every call to a document reader method, in order: the method and its path. */
 	readonly documentCalls: string[] = [];
 	/** Every descriptor list edit that was written, with whether the project lock was held. */
@@ -200,7 +202,7 @@ export class MemoryContent implements ContentStore {
 			location: absolute,
 			size: bytes.length,
 			modifiedAt: MEMORY_MTIME,
-			stamp: stampOf(bytes),
+			stamp: this.stamps.get(absolute) ?? stampOf(bytes),
 		};
 	}
 

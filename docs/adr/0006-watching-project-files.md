@@ -1,6 +1,6 @@
 # ADR 0006: Watching project files
 
-- **Status:** accepted (decision-16, founder 2026-11-30; before that, the coordinator approved the plan in SHIP-11.3's review, 2026-11-30). Amended 2026-12-02 by SHIP-13.11 ([dropped events](#2026-12-02-dropped-events-ship-1311)), approved in the coordinator's plan review.
+- **Status:** accepted (decision-16, founder 2026-11-30; before that, the coordinator approved the plan in SHIP-11.3's review, 2026-11-30). Amended 2026-12-02 by SHIP-13.11 ([dropped events](#2026-12-02-dropped-events-ship-1311)) and 2026-12-03 by SHIP-13.12 ([mounted documents](#2026-12-03-mounted-documents-ship-1312)), each approved in the coordinator's plan review.
 - **Date:** 2026-11-30
 - **Task:** SHIP-11.3 (SHIP-66), the See slice (SHIP-11)
 - **Deciders:** drafted by the executor, reviewed by the coordinator
@@ -100,3 +100,60 @@ A check is synchronous (`lstatSync`; `fs.promises` costs three times the CPU for
 - The two-second live promise holds while `fseventsd` drops or delays events, except for the first change after a quiet spell (up to 5 s).
 - The service stats every watched file every 5 s while it runs. The log gets one line when a check first finds a change no event announced.
 - Every write sets a file's change time, so a check finds every edit the content sweep would; the sweep is still what restarts a watcher that went quiet and re-reads the registry.
+
+## 2026-12-03: Mounted documents (SHIP-13.12)
+
+### Context
+
+Mounted documents ([ADR 0010](0010-documents-are-mounted-in-place-and-linked-by-path.md)) live in the project's own folders, outside `.shipfr/`, and change with every editor save. The browser's docs view (SHIP-13.5) needs to stay live as issues do. Search was already correct without watching: it compares stamps before every answer ([ADR 0011](0011-search-through-a-rebuildable-index.md)). The watch had to see exactly the documents `doc list` lists, keep `.git`, `node_modules` and the mount's exclusions out, and stay cheap on a large docs tree.
+
+### Decision
+
+- **One walk.** The store's `scanMount` is the one synchronous walk of a mount (sorted, excluded folders never entered, links followed only while their real path stays inside the mount, `lstat` and `realpath` only), shared by `doc list`, the search refresh, the watcher and its check. The filter it applies (core's `watchMountOf`: ADR 0010's exclusions and the Markdown names) comes from core, so there is no second copy of the rules.
+- **Closing a watcher blocks, on macOS.** libuv keeps one FSEvents stream per process. Opening a watcher adds a path to it without waiting; closing one waits on a semaphore while libuv's FSEvents thread stops the stream and makes a new one with the remaining paths, a synchronous call to `fseventsd`. With `fseventsd` at 100% CPU (Node 26.13.1), closing 10 watchers blocked the event loop 0.9 to 4.8 s, 31 watchers 5.7 to 11.3 s and 256 watchers 34 to 61 s; opening 256 took about 8 ms. The service closes watchers on a stop, an unmount, a folder removed from a mount and a re-arm.
+- **So macOS watches each mount by one recursive watcher.** A folder mount is one recursive `fs.watch` on its own folder (FSEvents subscribes to the path: nothing below is walked or armed), so a mount costs one close. An event's path is checked against the mount's exclusions first (an excluded folder excludes everything under it), and dropped if excluded, before any other work; a Markdown name the mount wants is a hint for that path; a folder made, renamed or removed is a hint for every document (its documents moved with no event each). `fseventsd` still delivers the events under a mounted folder's `node_modules` or `.git` to the process, which drops them, so an `npm install` inside a mounted folder costs filtering, and a mount of the project root (`.`) receives the whole repository's events, filtered.
+- **Elsewhere, a watcher per folder.** On Linux a recursive watch arms an inotify watch on every folder below, excluded ones included (`node_modules`), and closing an inotify watch is cheap. So each folder the walk enters is watched by itself, not recursively, never an excluded one, each real folder once across overlapping mounts; an event naming a folder makes the store walk again and open and close the folders that differ (a folder made again at the same path is watched again). At most 256 mount folders per project are watched, the shallowest first; the rest are walked by the check, so a change there shows within 5 s, and the service logs once per project when it caps.
+- **A file mount** watches its folder, not recursively, for its own name only, on every platform.
+- **The check covers documents, on every platform.** `checkDocuments()` runs with `check()` at the same times (every 5 s, every 1 s after a miss): it walks the mounts again and compares each document's stats, and the folders watched, with the last check. A path beyond the cap, or a changed set of watched folders, is not a miss.
+- **The event.** The reconciler compares the listed documents by stamp, reads only those whose stamp moved, and publishes one `document.changed` (`origin: "external"`) per difference: `document` (`path`, `mount`, `previous_path`) and the revision now, null when the path is no longer a document. A gone path and a new path with the same revision, and no other path with it, are one rename. A `touch` gives nothing. `issue` is null; `Change` became a union, and a client tells the shapes apart by `kind`.
+- **Mount changes re-arm.** A mount or unmount through ShipFR, or a hand edit of `documentation`, makes the reconciler re-read the mounts; documents that come into or leave view that way give no event (the `project.edited` says the mounts changed), and the watcher follows the new mounts in place without closing the issue watchers. A mount or unmount through the service answers only once the watching has followed it and taken the documents as seen, as a project add or relocate does, so a document edited after the answer is reported (the smoke found the gap).
+- **No echo.** ShipFR writes no document in M1, so every document change is outside ShipFR and no lock is taken; a later task that writes documents records them through the reconciler's sink first, as issue writes are.
+- **Faster checks after a watcher starts.** A new folder watcher can miss its first moments on macOS (the first edit after a mount took about 2 s in the tests, found only by the 5 s check). So for 10 s after any watcher starts or stops the checks run every second, then go back to 5 s; what they find then is not a miss.
+- **The sweep** (60 s) compares documents by stamp, not by content: every write sets the change time.
+- **The service answers a stop before closing its watchers** (on the next turn of the event loop), so `service stop` gets its answer however long the closes block; the CLI then waits for the process to exit. This covers the issue watchers too, which had the same block (2 per project).
+- **A start doesn't wait for the documents.** The service writes its record once every project's issues are baselined; each project's documents are taken as seen by the full look 300 ms after its watcher starts, which nothing waits for (reading 1,000 documents took about as long as a `doc list`, and once pushed a start under load past its 10 s limit).
+
+### Bounds and cost
+
+The bounds are the issues' (above): about half a second when events arrive, within 5 s for the first dropped change, then about a second; a change in a folder beyond the cap, within 5 s.
+
+Measured on macOS with Node 26.13.1, `fseventsd` at 98 to 130% CPU throughout:
+
+- **Idle and lifecycle.** The installed binary's service with 5 projects of 500 issue files, one with a mount of 1,000 documents (about 1.2 KB each) in 20 folders, idle over 120 s, on the final build at load 3 to 4: 1.43% of one core, against 1.16% on main without document watching, so about 0.3% more. It started in 432 ms (431 ms) and `service stop` returned in 1.63 s (1.72 s). Earlier runs at load 7 to 140, before the macOS change, ranged 0.90 to 1.5% on main and 1.18 to 1.73% on the branch.
+- **The walk.** `scanMount` over those 1,000 documents, which `doc list` and the search refresh run on the service's loop, blocks it 19 ms cold and a median of 14 ms warm (9 to 96 ms over 10 runs). `checkDocuments()` takes a median of 14 ms for them, every 5 s; 170 ms for 1,000 folders of one document each.
+- **Arming, off macOS.** 21 folders took 39 ms; 1,011 folders capped at 256 took 141 ms.
+- **By hand.** On the final build, with the file-event canary at 3.6 s: an edit, a create, a rename (one event with `previous_path`) and a delete each arrived as one `document.changed` in 0.8 to 1.1 s. There were none for `drafts/` (excluded), `node_modules` or a rewrite with the same bytes, and the mounts were followed on `doc mount` and `doc unmount`.
+
+### Alternatives considered
+
+| Option | Trade-off | Outcome |
+| --- | --- | --- |
+| **One synchronous walk shared by listing, watching and checking** | One rule for what a document is; `doc list` and the search refresh block the loop for the walk | **Chosen** |
+| An async walk for listing, a second sync walk for the check | No block for `doc list`; two walks to keep in step | Rejected |
+| **A recursive watcher per mount on macOS, a watcher per folder elsewhere** | One close per mount where closes block; excluded folders never armed where every watch is a folder's; two code paths, and on macOS events under excluded folders reach the process and are dropped | **Chosen** (coordinator, 2026-12-03, after the close measurement) |
+| A watcher per folder everywhere, capped at 256 (the first plan) | Excluded folders never reach the process; a stop or unmount blocks the macOS service 10 to 60 s while `fseventsd` is busy | Rejected |
+| A watcher per folder everywhere, capped at 16 | Still blocks 1 to 10 s on a stop or unmount; lower folders wait 5 s | Rejected |
+| A recursive watcher everywhere | On Linux it arms every folder below, `node_modules` included | Rejected |
+| No cap on watched folders (off macOS) | A whole repository mounted could arm thousands of inotify watches | Rejected |
+| Two events for a rename | Simpler; the open document page couldn't follow a rename | Rejected |
+| A `document` field on every change | Every existing event and test gains `document: null` | Rejected |
+| Comparing every document's content at the sweep | About 150 ms of reading per 1,000 documents a minute, for a change no stamp would show | Rejected |
+
+### Consequences
+
+- A document edited in any editor shows live in clients, with the issues' bounds; a client built before `document.changed` reads it as "something in this project changed" and refreshes the project.
+- Off macOS, a docs tree of more than 256 folders shows changes in its lower folders within 5 s, not half a second. On macOS nothing is capped, and a mount holding a busy `node_modules` or the whole repository costs the filtering of its events.
+- `service stop` answers at once; the process still takes as long as its watchers' closes to exit (one per project's issue folder and one per mount on macOS).
+- `doc list` and the search refresh walk synchronously in the service; the block is measured above.
+- For 10 s after any watcher starts or stops, every project is checked every second.
+

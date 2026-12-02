@@ -1,9 +1,11 @@
+import { spawn } from "node:child_process";
 import { mkdtempSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { API_ROUTES, type ShipfrApi } from "@shipfr/contracts";
 import { createServiceFiles, type ServiceFiles } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
+import { spawns } from "../../../test/timeouts.ts";
 import { type RunServiceResult, runService } from "../src/index.ts";
 import { onTestPort } from "./listen.ts";
 
@@ -231,7 +233,55 @@ describe("running the service", () => {
 		expect(order).toStrictEqual(["start", "close, record there"]);
 	});
 
-	it("answers a project add or relocate only once watching has followed it", async () => {
+	// SHIP-13.12: on macOS closing a file watcher blocks the event loop (ADR 0006), so the stop is answered before the
+	// watchers close. The client runs in another process, since one here would wait for the same blocked loop.
+	it("answers a stop before closing watching, even when closing blocks", spawns, async () => {
+		const f = files();
+		const watching = {
+			start: async () => undefined,
+			settled: async () => undefined,
+			close: async () => {
+				const until = Date.now() + 2500;
+				while (Date.now() < until) {
+					// As macOS does while it rebuilds the process's FSEvents stream.
+				}
+			},
+		};
+		const result = await onTestPort({
+			api,
+			files: f,
+			idleMs: 60_000,
+			version: "0.2.0-pre.1",
+			pid: process.pid,
+			watching,
+		});
+		if (result.kind !== "started") throw new Error(result.kind);
+		const { record } = await f.read();
+		const client = [
+			"const r = await fetch(process.argv[1] + '/v1/service/stop', { method: 'POST',",
+			" headers: { authorization: 'Bearer ' + process.argv[2], 'content-type': 'application/json' },",
+			" body: '{}', signal: AbortSignal.timeout(1500) });",
+			"process.stdout.write(String(r.status) + ' ' + (await r.text()));",
+		].join("");
+		const asked = new Promise<{ code: number | null; out: string }>((resolve) => {
+			const child = spawn(
+				process.execPath,
+				["--input-type=module", "-e", client, record?.address ?? "", record?.token ?? ""],
+				{ stdio: ["ignore", "pipe", "pipe"] },
+			);
+			let out = "";
+			child.stdout.on("data", (chunk: Buffer) => {
+				out += chunk.toString();
+			});
+			child.once("exit", (code) => resolve({ code, out }));
+		});
+		const answered = await asked;
+		await result.stopped;
+		expect(answered.code).toBe(0);
+		expect(answered.out).toMatch(/^200 .*"outcome":"stopped"/);
+	});
+
+	it("answers a project add or relocate, and a mount or unmount, only once watching has followed it", async () => {
 		const f = files();
 		let settledAt = 0;
 		const watching = {
@@ -253,15 +303,22 @@ describe("running the service", () => {
 		if (result.kind !== "started") throw new Error(result.kind);
 		running.push(result);
 		const { token } = (await f.read()).record ?? { token: "" };
-		for (const route of ["/v1/addProject", "/v1/relocateProject"]) {
+		// SHIP-13.12: a mount or unmount too, so a document edited once it answers is compared with what was there.
+		const bodies: [string, unknown][] = [
+			["/v1/addProject", { cwd: "/" }],
+			["/v1/relocateProject", { cwd: "/" }],
+			["/v1/mountDocs", { scope: { cwd: "/" }, path: "docs" }],
+			["/v1/unmountDocs", { scope: { cwd: "/" }, key: "docs" }],
+		];
+		for (const [route, body] of bodies) {
 			settledAt = 0;
 			const response = await fetch(`${result.status.address}${route}`, {
 				method: "POST",
 				headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-				body: JSON.stringify({ cwd: "/" }),
+				body: JSON.stringify(body),
 			});
-			expect(response.status).toBe(200);
-			expect(settledAt).toBeGreaterThan(0);
+			expect(response.status, route).toBe(200);
+			expect(settledAt, route).toBeGreaterThan(0);
 		}
 		settledAt = 0;
 		expect((await post(result.status.address ?? "", token, "/v1/listProjects")).status).toBe(200);

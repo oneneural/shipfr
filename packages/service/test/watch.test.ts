@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	createProjectWatching,
+	type DocumentsWatchHint,
 	type ProjectWatching,
 	type WatchedProject,
 	type WatchHint,
+	type WatchMount,
 	type WatchReconciler,
 	type WatchResult,
 	type WatchScope,
@@ -42,10 +44,20 @@ class FakeReconciler implements WatchReconciler {
 		return [...this.entries];
 	}
 
-	async reconcile(entry: WatchedProject, scope: WatchScope): Promise<WatchResult> {
+	/** The paths of the reconciles that compared documents too, in order. */
+	readonly documentRuns: string[] = [];
+	readonly mounts = new Map<string, readonly WatchMount[]>();
+	readonly mountListeners: ((uid: string) => void)[] = [];
+
+	async reconcile(
+		entry: WatchedProject,
+		scope: WatchScope,
+		options?: { readonly documents?: boolean },
+	): Promise<WatchResult> {
 		this.running += 1;
 		this.most = Math.max(this.most, this.running);
 		this.calls.push({ path: entry.path, scope: scope === "all" ? "all" : [...scope].sort() });
+		if (options?.documents === true) this.documentRuns.push(entry.path);
 		try {
 			await this.gate;
 			return this.results.shift() ?? { kind: "reconciled", published: 0 };
@@ -61,6 +73,14 @@ class FakeReconciler implements WatchReconciler {
 	onProjectsChanged(listener: () => void): void {
 		this.listeners.push(listener);
 	}
+
+	watchMounts(uid: string): readonly WatchMount[] {
+		return this.mounts.get(uid) ?? [];
+	}
+
+	onMountsChanged(listener: (uid: string) => void): void {
+		this.mountListeners.push(listener);
+	}
 }
 
 interface FakeFolders {
@@ -71,6 +91,12 @@ interface FakeFolders {
 	/** What the next `check()` finds (then nothing), and how many checks ran. */
 	found: WatchHint | null;
 	checks: number;
+	/** What the next `checkDocuments()` finds (then nothing). */
+	foundDocuments: DocumentsWatchHint | null;
+	/** The mounts it was started with, then each set `mounts()` gave it. */
+	readonly mounts: (readonly WatchMount[])[];
+	/** The mount folders it reports, and how many of them it watches. */
+	count: { total: number; watched: number };
 }
 
 function setup(
@@ -80,6 +106,7 @@ function setup(
 		checkMs?: number;
 		fastCheckMs?: number;
 		fastForMs?: number;
+		armFastForMs?: number;
 	} = {},
 ) {
 	const reconciler = new FakeReconciler();
@@ -87,7 +114,7 @@ function setup(
 	const lines: string[] = [];
 	const watching = createProjectWatching({
 		reconciler,
-		watchFolders: (path, send) => {
+		watchFolders: (path, send, mounts) => {
 			const f: FakeFolders = {
 				path,
 				send,
@@ -95,6 +122,9 @@ function setup(
 				closed: false,
 				found: null,
 				checks: 0,
+				foundDocuments: null,
+				mounts: [mounts],
+				count: { total: 0, watched: 0 },
 			};
 			folders.push(f);
 			return {
@@ -105,6 +135,15 @@ function setup(
 					f.found = null;
 					return found;
 				},
+				checkDocuments: () => {
+					const found = f.foundDocuments;
+					f.foundDocuments = null;
+					return found;
+				},
+				mounts: (next) => {
+					f.mounts.push(next);
+				},
+				folders: () => f.count,
 				close: () => {
 					f.closed = true;
 				},
@@ -118,6 +157,7 @@ function setup(
 		checkMs: options.checkMs ?? 60_000,
 		fastCheckMs: options.fastCheckMs ?? 60_000,
 		fastForMs: options.fastForMs ?? 60_000,
+		armFastForMs: options.armFastForMs ?? 0,
 		log: (line) => lines.push(line),
 	});
 	opened.push(watching);
@@ -466,5 +506,170 @@ describe("checks for dropped file events", () => {
 		const counts = folders.map((f) => f.checks);
 		await sleep(100);
 		expect(folders.map((f) => f.checks)).toStrictEqual(counts);
+	});
+});
+
+// SHIP-13.12: the folders of each project's mounted documents, by the same rules.
+describe("watching mounted documents", () => {
+	const MOUNT: WatchMount = { path: "docs", filter: { excluded: () => false, wanted: () => true } };
+
+	it("starts a project's watcher with its mounts as last seen", async () => {
+		const { reconciler, watching, live } = setup();
+		reconciler.mounts.set("a", [MOUNT]);
+		await watching.start();
+		expect(live("/dev/a")?.mounts).toStrictEqual([[MOUNT]]);
+	});
+
+	it("starts without waiting for any project's documents, then compares them", async () => {
+		const { reconciler, watching } = setup({ armGraceMs: 30 });
+		reconciler.entries = [A, B];
+		await watching.start();
+		expect(reconciler.documentRuns).toStrictEqual([]);
+		await until(() => reconciler.documentRuns.length === 2);
+		expect([...reconciler.documentRuns].sort()).toStrictEqual(["/dev/a", "/dev/b"]);
+	});
+
+	it("reconciles documents for a document hint, merged with issue hints into one reconcile", async () => {
+		const { reconciler, watching, live } = setup();
+		await watching.start();
+		const a = live("/dev/a");
+		if (a === undefined) throw new Error("not watched");
+		const before = reconciler.calls.length;
+		a.send({ kind: "documents", paths: ["docs/guide.md"], unwatched: [] });
+		a.send({ kind: "names", names: ["ATL-1.md"] });
+		await until(() => reconciler.calls.length === before + 1);
+		await sleep(60);
+		expect(reconciler.calls.slice(before)).toStrictEqual([{ path: "/dev/a", scope: ["ATL-1.md"] }]);
+		expect(reconciler.documentRuns.at(-1)).toBe("/dev/a");
+	});
+
+	it("gives the folder watcher the mounts a reconcile returns, and checks every project after", async () => {
+		const { reconciler, watching, live } = setup({ armGraceMs: 30 });
+		await watching.start();
+		const a = live("/dev/a");
+		if (a === undefined) throw new Error("not watched");
+		await sleep(80);
+		const checks = a.checks;
+		reconciler.results.push({ kind: "reconciled", published: 0, mounts: [MOUNT] });
+		a.send({ kind: "documents", paths: ["docs/a.md"], unwatched: [] });
+		await until(() => a.mounts.length === 2);
+		expect(a.mounts[1]).toStrictEqual([MOUNT]);
+		await until(() => a.checks > checks, 1000);
+		// The same watcher: only its mount folders follow.
+		expect(live("/dev/a")).toBe(a);
+	});
+
+	it("settles only once a mount's documents are compared and its folders followed", async () => {
+		const { reconciler, watching, live } = setup();
+		await watching.start();
+		const a = live("/dev/a");
+		if (a === undefined) throw new Error("not watched");
+		reconciler.results.push({ kind: "reconciled", published: 0, mounts: [MOUNT] });
+		for (const listener of reconciler.mountListeners) listener("a");
+		await watching.settled();
+		expect(reconciler.documentRuns).toStrictEqual(["/dev/a"]);
+		expect(a.mounts.at(-1)).toStrictEqual([MOUNT]);
+	});
+
+	it("reconciles documents of a project the service mounted in, and only that one", async () => {
+		const { reconciler, watching } = setup({ armGraceMs: 30 });
+		reconciler.entries = [A, B];
+		await watching.start();
+		// The documents compared once each, at the full look after each watcher starts.
+		await until(() => reconciler.documentRuns.length === 2);
+		const runs = reconciler.documentRuns.length;
+		for (const listener of reconciler.mountListeners) listener("b");
+		await until(() => reconciler.documentRuns.length === runs + 1);
+		expect(reconciler.documentRuns.slice(runs)).toStrictEqual(["/dev/b"]);
+	});
+
+	it("checks faster after a document check finds a change no event announced", async () => {
+		const { watching, live, lines } = setup({ checkMs: 400, fastCheckMs: 40, fastForMs: 300 });
+		await watching.start();
+		const a = live("/dev/a");
+		if (a === undefined) throw new Error("not watched");
+		await until(() => a.checks === 1, 1000);
+		a.foundDocuments = { kind: "documents", paths: ["docs/guide.md"], unwatched: [] };
+		await until(() => a.checks === 2, 1000);
+		await sleep(200);
+		expect(a.checks).toBeGreaterThanOrEqual(4);
+		expect(lines).toStrictEqual(["watch: a change came with no file event; checking every 40 ms"]);
+	});
+
+	it("doesn't count a document the watcher announced, one beyond the cap, or a changed set of folders", async () => {
+		const { watching, live, lines } = setup({ checkMs: 100, fastCheckMs: 20, fastForMs: 300 });
+		await watching.start();
+		const a = live("/dev/a");
+		if (a === undefined) throw new Error("not watched");
+		await until(() => a.checks === 1, 1000);
+		a.send({ kind: "documents", paths: ["docs/heard.md"], unwatched: [] });
+		a.foundDocuments = { kind: "documents", paths: ["docs/heard.md"], unwatched: [] };
+		await until(() => a.checks === 2, 1000);
+		a.foundDocuments = { kind: "documents", paths: ["deep/x.md"], unwatched: ["deep/x.md"] };
+		await until(() => a.checks === 3, 1000);
+		a.foundDocuments = { kind: "documents", paths: "all", reason: "folders" };
+		await until(() => a.checks === 4, 1000);
+		await sleep(150);
+		// Still every 100 ms: about one more check, not seven at 20 ms.
+		expect(a.checks).toBeLessThanOrEqual(6);
+		expect(lines).toStrictEqual([]);
+	});
+
+	it("checks every project shortly after the store follows a mount's folders", async () => {
+		const { reconciler, watching, live } = setup({ armGraceMs: 30 });
+		reconciler.entries = [A, B];
+		await watching.start();
+		const a = live("/dev/a");
+		const b = live("/dev/b");
+		if (a === undefined || b === undefined) throw new Error("not watched");
+		await sleep(80);
+		const checks = b.checks;
+		a.send({ kind: "documents", paths: "all", reason: "folders" });
+		await until(() => b.checks > checks, 1000);
+	});
+
+	it("says once when a project's mounts hold more folders than are watched", async () => {
+		const { reconciler, watching, live, lines } = setup();
+		await watching.start();
+		const a = live("/dev/a");
+		if (a === undefined) throw new Error("not watched");
+		a.count = { total: 300, watched: 256 };
+		reconciler.results.push({ kind: "reconciled", published: 0, mounts: [MOUNT] });
+		a.send({ kind: "documents", paths: "all", reason: "unnamed" });
+		await until(() => a.mounts.length === 2);
+		reconciler.results.push({ kind: "reconciled", published: 0, mounts: [MOUNT] });
+		a.send({ kind: "documents", paths: "all", reason: "unnamed" });
+		await until(() => a.mounts.length === 3);
+		expect(lines).toStrictEqual([
+			"watch: /dev/a: 300 mount folders, watching 256; the rest are checked every 60000 ms",
+		]);
+	});
+
+	it("checks every fast interval for a while after any watcher starts or stops, then slows down", async () => {
+		const { reconciler, watching, live, lines } = setup({
+			checkMs: 400,
+			fastCheckMs: 40,
+			armFastForMs: 300,
+		});
+		await watching.start();
+		const a = live("/dev/a");
+		if (a === undefined) throw new Error("not watched");
+		// Started with its watcher: fast for 300 ms.
+		await sleep(250);
+		expect(a.checks).toBeGreaterThanOrEqual(3);
+		await sleep(200);
+		const slow = a.checks;
+		await sleep(300);
+		expect(a.checks - slow).toBeLessThanOrEqual(1);
+
+		// A mount folder's watcher started: fast again, at once, not after the slow wait.
+		reconciler.results.push({ kind: "reconciled", published: 0, mounts: [MOUNT] });
+		a.send({ kind: "documents", paths: "all", reason: "unnamed" });
+		await until(() => a.mounts.length === 2);
+		const before = a.checks;
+		await sleep(200);
+		expect(a.checks - before).toBeGreaterThanOrEqual(2);
+		// Not a dropped event: nothing logged.
+		expect(lines).toStrictEqual([]);
 	});
 });

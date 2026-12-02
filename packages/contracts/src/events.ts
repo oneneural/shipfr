@@ -6,7 +6,8 @@ import type { EditableField } from "./issue.ts";
  * `issue.claimed`, `issue.claim_renewed`, `issue.claim_released` and `issue.claim_revoked`, which change no file, and
  * `project.claims_reset` (issue null) when a project's claim epoch moves on and live claims end. Files changed outside
  * ShipFR while the service runs give `issue.created`, `issue.edited`, `issue.renamed`, `issue.deleted` and
- * `project.edited`.
+ * `project.edited`, and a mounted document's file `document.changed` (ShipFR writes no document, so its origin is
+ * always `external`). A client meeting a kind it doesn't know reads the project again.
  */
 export type ChangeKind =
 	| "issue.created"
@@ -20,7 +21,8 @@ export type ChangeKind =
 	| "project.added"
 	| "project.edited"
 	| "project.claims_reset"
-	| "project.relocated";
+	| "project.relocated"
+	| "document.changed";
 
 /** Who made a change: the service itself (through the CLI, MCP or the API), or something else (an editor, git). */
 export type ChangeOrigin = "shipfr" | "external";
@@ -37,12 +39,25 @@ export interface ChangedIssue {
 	readonly previous_file: string | null;
 }
 
+/** The document a `document.changed` is about (ADR 0010): paths relative to the project root, as `doc list` lists them. */
+export interface ChangedDocument {
+	readonly path: string;
+	/** The key of the mount that lists it (the one it was listed under, for a document that is gone). */
+	readonly mount: string;
+	/** The path it had before, when the change is a rename (the same bytes under a new path); null otherwise. */
+	readonly previous_path: string | null;
+}
+
 /**
- * What one write did, as core reports it to its `EventSink`. It names what changed and carries no values: a client
- * that shows the record reads it again through the API.
+ * What one write did, as core reports it to its `EventSink`, or one file changed outside ShipFR. It names what changed
+ * and carries no values: a client that shows the record reads it again through the API. A client tells the two shapes
+ * apart by `kind`: `document.changed` is a `DocumentChange`, every other kind a `RecordChange`.
  */
-export interface Change {
-	readonly kind: ChangeKind;
+export type Change = RecordChange | DocumentChange;
+
+/** A change to an issue or a project. */
+export interface RecordChange {
+	readonly kind: Exclude<ChangeKind, "document.changed">;
 	readonly origin: ChangeOrigin;
 	readonly project: {
 		readonly uid: string;
@@ -65,6 +80,24 @@ export interface Change {
 	 * edit says only that the file changed).
 	 */
 	readonly fields: readonly (EditableField | "documentation")[] | null;
+}
+
+/**
+ * A mounted document created, edited, renamed or deleted outside ShipFR while the service runs (SHIP-13.12). Mounting
+ * or unmounting gives `project.edited` only: documents that come into or leave view that way give none.
+ */
+export interface DocumentChange {
+	readonly kind: "document.changed";
+	readonly origin: ChangeOrigin;
+	readonly project: RecordChange["project"];
+	readonly issue: null;
+	readonly document: ChangedDocument;
+	/**
+	 * The document's revision now; null when it is no longer a document (deleted, moved away, excluded, too large or not
+	 * text).
+	 */
+	readonly revision: string | null;
+	readonly fields: null;
 }
 
 /** Why a stream got `resync` instead of the events after its cursor. */

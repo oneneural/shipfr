@@ -1431,6 +1431,31 @@ try {
 			evOutside.fields === null,
 		"an edit made outside ShipFR arrives as one external issue.edited event",
 	);
+	// SHIP-13.12: a mount through the service is one project.edited; then a document edited outside ShipFR arrives as
+	// one document.changed, as its folder is now watched.
+	json(["doc", "mount", "docs"], work, "doc.mount", true);
+	const evMounted = await evEvents.next();
+	check(
+		evMounted?.type === "change" &&
+			evMounted.kind === "project.edited" &&
+			evMounted.origin === "shipfr" &&
+			JSON.stringify(evMounted.fields) === '["documentation"]',
+		"a doc mount through the service arrives as one project.edited event",
+	);
+	appendFileSync(join(work, "docs", "guide.md"), "\nA line written outside ShipFR.\n");
+	const evDocument = await Promise.race([
+		evEvents.next(),
+		new Promise<null>((done) => setTimeout(() => done(null), 5000)),
+	]);
+	check(
+		evDocument?.type === "change" &&
+			evDocument.kind === "document.changed" &&
+			evDocument.origin === "external" &&
+			JSON.stringify(evDocument.document) ===
+				'{"path":"docs/guide.md","mount":"docs","previous_path":null}' &&
+			typeof evDocument.revision === "string",
+		"a mounted document edited outside ShipFR arrives as one document.changed event",
+	);
 	const stopped = json(["service", "stop"], work, "service.stop", true);
 	check(
 		stopped.data?.outcome === "stopped" && servicePid !== undefined && !isAlive(servicePid),

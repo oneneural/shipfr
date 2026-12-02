@@ -1,6 +1,16 @@
-import { type FSWatcher, lstatSync, readdirSync, statSync, watch } from "node:fs";
-import { join } from "node:path";
+import { type FSWatcher, lstatSync, readdirSync, realpathSync, statSync, watch } from "node:fs";
+import { platform } from "node:os";
+import { basename, dirname, join, sep } from "node:path";
+import type { WatchMount } from "@shipfr/core";
+import { scanMount } from "./documents.ts";
 import { errorCode } from "./io-failure.ts";
+
+/**
+ * The most folders of a project's mounts watched one by one with `fs.watch` (SHIP-13.12), shallowest first, where
+ * mounts aren't watched recursively (everywhere but macOS). The files of the rest are still compared by
+ * `checkDocuments()`, so a change there shows within a check's interval.
+ */
+export const MOUNT_FOLDER_CAP = 256;
 
 /**
  * What a project's folders report. A hint only says where to look; what changed is decided by reading the files.
@@ -11,7 +21,23 @@ import { errorCode } from "./io-failure.ts";
 export type FolderHint =
 	| { readonly kind: "names"; readonly names: readonly string[] }
 	| { readonly kind: "all"; readonly reason: "unnamed" | "issues_folder" }
-	| { readonly kind: "failed"; readonly message: string };
+	| { readonly kind: "failed"; readonly message: string }
+	| DocumentsHint;
+
+/**
+ * What a project's mount folders report (SHIP-13.12), with paths relative to the project root:
+ * - `paths` a list: these documents may have changed; `unwatched` lists those of them in folders beyond the cap,
+ *   which no file event could have named (only from `checkDocuments()`).
+ * - `paths` `all`: look at every document: the system gave no name (`unnamed`), or a folder of a mount appeared, went
+ *   or was replaced, or a mount itself did (`folders`); the watched folders have already followed.
+ */
+export type DocumentsHint =
+	| {
+			readonly kind: "documents";
+			readonly paths: readonly string[];
+			readonly unwatched: readonly string[];
+	  }
+	| { readonly kind: "documents"; readonly paths: "all"; readonly reason: "unnamed" | "folders" };
 
 export interface FolderWatch {
 	/**
@@ -28,7 +54,36 @@ export interface FolderWatch {
 	 * `close()` it gives null.
 	 */
 	check(): FolderHint | null;
+	/**
+	 * The same for the documents of the mounts (SHIP-13.12): walks each mount as `doc list` does (excluded folders
+	 * never entered, nothing opened) and compares each document's stats and the set of folders with the last check.
+	 * A changed folder set re-arms the folder watchers first and gives `all` (reason `folders`).
+	 */
+	checkDocuments(): DocumentsHint | null;
+	/** Watches these mounts from now on: only the folders that differ are opened or closed. */
+	mounts(next: readonly WatchMount[]): void;
+	/** How many folders the mounts hold, and how many of them are watched (at most the cap; all when recursive). */
+	folders(): { readonly total: number; readonly watched: number };
 	close(): void;
+}
+
+export interface WatchOptions {
+	/** The most mount folders watched one by one; default `MOUNT_FOLDER_CAP`. */
+	readonly mountFolderCap?: number;
+	/**
+	 * Whether each folder mount is watched by one recursive watcher on its own folder rather than folder by folder.
+	 * Default: on macOS only, where closing a watcher blocks the event loop while libuv rebuilds the process's one
+	 * FSEvents stream (up to seconds each while `fseventsd` is busy, ADR 0006), so a mount costs one close, not one
+	 * per folder. Elsewhere a recursive watch arms every folder below, excluded ones included (Linux), so folders are
+	 * watched one by one, never an excluded one.
+	 */
+	readonly recursive?: boolean;
+	/** Tests only: what opens a watcher, to see which folders are watched. */
+	readonly watch?: (
+		path: string,
+		listener: (type: string, name: string | null) => void,
+		recursive: boolean,
+	) => FSWatcher;
 }
 
 /**
@@ -36,8 +91,24 @@ export interface FolderWatch {
  * `.` (the store's temporary files) and names not ending in `.md` are not reported, as `listIssueFiles` doesn't list
  * them. A folder that doesn't exist yet isn't watched: `.shipfr/issues/` is picked up when `.shipfr/` reports it, and
  * `current()` turns false when either appears.
+ *
+ * With `mounts`, it also watches the mounts' documents (SHIP-13.12). On macOS (`recursive`), each folder mount by one
+ * recursive watcher on its folder, dropping any path under an excluded one before anything else; elsewhere each
+ * folder the walk of a mount enters (`scanMount`, so never an excluded one), one by one, up to the cap. A file mount
+ * watches its folder, not recursively, for its own name only.
  */
-export function watchProjectFolders(root: string, onHint: (hint: FolderHint) => void): FolderWatch {
+export function watchProjectFolders(
+	root: string,
+	onHint: (hint: FolderHint) => void,
+	mounts: readonly WatchMount[] = [],
+	options: WatchOptions = {},
+): FolderWatch {
+	const startWatch =
+		options.watch ??
+		((path: string, listener: (type: string, name: string | null) => void, recursive: boolean) =>
+			watch(path, { persistent: true, recursive }, listener));
+	const cap = options.mountFolderCap ?? MOUNT_FOLDER_CAP;
+	const recursive = options.recursive ?? platform() === "darwin";
 	const shipfr = join(root, ".shipfr");
 	const issues = join(shipfr, "issues");
 	let closed = false;
@@ -46,23 +117,38 @@ export function watchProjectFolders(root: string, onHint: (hint: FolderHint) => 
 	let topId = identity(shipfr);
 	let innerId = identity(issues);
 
+	let mountSet: readonly WatchMount[] = mounts;
+	/** The watched mount folders, by real path. */
+	const mountWatchers = new Map<string, { folder: MountFolder; watcher: FSWatcher | null }>();
+	let mountScan: MountsScan = emptyScan();
+
 	const closeAll = (): void => {
 		closed = true;
 		top?.close();
 		inner?.close();
 		top = null;
 		inner = null;
+		for (const { watcher } of mountWatchers.values()) watcher?.close();
+		mountWatchers.clear();
 	};
 	const fail = (error: unknown): void => {
 		if (closed) return;
 		closeAll();
 		onHint({ kind: "failed", message: error instanceof Error ? error.message : String(error) });
 	};
-	const open = (path: string, listener: (name: string | null) => void): FSWatcher | null => {
+	const open = (
+		path: string,
+		listener: (name: string | null) => void,
+		deep = false,
+	): FSWatcher | null => {
 		try {
-			const watcher = watch(path, { persistent: true }, (_type, name) => {
-				if (!closed) listener(name);
-			});
+			const watcher = startWatch(
+				path,
+				(_type, name) => {
+					if (!closed) listener(name);
+				},
+				deep,
+			);
 			watcher.on("error", fail);
 			return watcher;
 		} catch (error) {
@@ -99,8 +185,76 @@ export function watchProjectFolders(root: string, onHint: (hint: FolderHint) => 
 	if (top === null) topId = null;
 	armIssues();
 	if (inner === null) innerId = null;
-	// Taken after both watchers started: a change made from here on gives an event or is found by `check()`.
+
+	/** A watched mount folder reported `name`: a document to look at, or a folder that came or went. */
+	const onMountEvent = (folder: MountFolder, name: string | null): void => {
+		if (name === null) {
+			onHint({ kind: "documents", paths: "all", reason: "unnamed" });
+			return;
+		}
+		// A recursive watcher names a path below its folder (`a/b.md`); one folder's watcher, a name in it.
+		const listed = name.normalize("NFC").split(sep).join("/");
+		const path = folder.prefix === "" ? listed : `${folder.prefix}/${listed}`;
+		if (folder.only !== null) {
+			if (folder.only.has(listed)) onHint({ kind: "documents", paths: [path], unwatched: [] });
+			return;
+		}
+		const rel = folder.rel === "" ? listed : `${folder.rel}/${listed}`;
+		// An excluded folder excludes everything under it, so this drops any event below one (ADR 0010).
+		if (folder.filter.excluded(rel)) return;
+		let entry: ReturnType<typeof lstatSync> | null = null;
+		try {
+			entry = lstatSync(join(folder.location, name));
+		} catch {
+			entry = null;
+		}
+		const wasFolder = mountScan.prefixes.has(path);
+		if (entry?.isDirectory() || entry?.isSymbolicLink() || (entry === null && wasFolder)) {
+			if (folder.deep) {
+				// The recursive watcher already covers what is below; a folder renamed or removed moves its documents
+				// with no event for each.
+				onHint({ kind: "documents", paths: "all", reason: "unnamed" });
+				return;
+			}
+			follow(scanMounts(root, mountSet, cap, recursive));
+			onHint({ kind: "documents", paths: "all", reason: "folders" });
+		} else if (folder.filter.wanted(basename(listed))) {
+			onHint({ kind: "documents", paths: [path], unwatched: [] });
+		}
+	};
+
+	/** Makes the watched mount folders the scan's: opens the new ones, closes the gone ones. */
+	const follow = (scan: MountsScan): void => {
+		mountScan = scan;
+		if (closed) return;
+		const wanted = new Map(scan.watched.map((folder) => [folder.real, folder]));
+		for (const [real, { watcher }] of mountWatchers) {
+			if (wanted.has(real)) continue;
+			watcher?.close();
+			mountWatchers.delete(real);
+		}
+		for (const [real, folder] of wanted) {
+			const had = mountWatchers.get(real);
+			if (had !== undefined && sameFolder(had.folder, folder)) {
+				// The same folder: only its filter may be new (the mounts were read again).
+				had.folder = folder;
+				continue;
+			}
+			had?.watcher?.close();
+			const entry: { folder: MountFolder; watcher: FSWatcher | null } = { folder, watcher: null };
+			mountWatchers.set(real, entry);
+			entry.watcher = open(
+				folder.location,
+				(name) => onMountEvent(entry.folder, name),
+				folder.deep,
+			);
+		}
+	};
+
+	follow(scanMounts(root, mountSet, cap, recursive));
+	// Taken after every watcher started: a change made from here on gives an event or is found by a check.
 	let snapshot = statFiles(shipfr, issues);
+	let documents = mountScan.files;
 
 	return {
 		current: () =>
@@ -121,8 +275,225 @@ export function watchProjectFolders(root: string, onHint: (hint: FolderHint) => 
 			if (names.length > 0) return { kind: "names", names };
 			return now.descriptor === before.descriptor ? null : { kind: "names", names: [] };
 		},
+		checkDocuments: () => {
+			if (closed) return null;
+			const scan = scanMounts(root, mountSet, cap, recursive);
+			const before = documents;
+			documents = scan.files;
+			if (scan.signature !== mountScan.signature) {
+				follow(scan);
+				return { kind: "documents", paths: "all", reason: "folders" };
+			}
+			mountScan = scan;
+			const paths: string[] = [];
+			for (const [path, stamp] of scan.files) if (before.get(path) !== stamp) paths.push(path);
+			for (const path of before.keys()) if (!scan.files.has(path)) paths.push(path);
+			if (paths.length === 0) return null;
+			const unwatched = paths.filter((path) => scan.unwatched.has(folderOf(path)));
+			return { kind: "documents", paths, unwatched };
+		},
+		mounts: (next) => {
+			if (closed) return;
+			mountSet = next;
+			const scan = scanMounts(root, mountSet, cap, recursive);
+			follow(scan);
+			documents = scan.files;
+		},
+		folders: () =>
+			recursive
+				? { total: mountScan.total, watched: mountScan.total }
+				: { total: mountScan.total, watched: mountWatchers.size },
 		close: closeAll,
 	};
+}
+
+/** A mount folder to watch: where it is, its path relative to the project root and to its mount, and its filter. */
+interface MountFolder {
+	readonly location: string;
+	readonly real: string;
+	/** Relative to the project root, `/`-separated, NFC; "" for the root itself. */
+	readonly prefix: string;
+	/** Relative to its mount; "" for the mount's own folder. */
+	readonly rel: string;
+	readonly filter: WatchMount["filter"];
+	/** For the folder of a file mount: the only names reported. Null: every name the filter wants. */
+	readonly only: ReadonlySet<string> | null;
+	/** Watched recursively: the folder of a folder mount, on macOS. */
+	readonly deep: boolean;
+	/** Its device, inode and birth time when scanned: a folder made again at the same path is watched again. */
+	readonly id: string | null;
+}
+
+/** What the mounts hold now: their documents' stamps, the folders to watch and the rest, and one string for both. */
+interface MountsScan {
+	readonly files: ReadonlyMap<string, string>;
+	readonly watched: readonly MountFolder[];
+	/** The project-relative paths of the folders beyond the cap. */
+	readonly unwatched: ReadonlySet<string>;
+	/** The project-relative paths of every folder walked. */
+	readonly prefixes: ReadonlySet<string>;
+	readonly total: number;
+	/** Each mount's state and each folder's path and identity: when it changes, the watchers follow. */
+	readonly signature: string;
+}
+
+function emptyScan(): MountsScan {
+	return {
+		files: new Map(),
+		watched: [],
+		unwatched: new Set(),
+		prefixes: new Set(),
+		total: 0,
+		signature: "",
+	};
+}
+
+/**
+ * Walks every mount with its own filter (the walk `doc list` makes) and gathers the documents' stamps and the folders
+ * to watch: with `recursive`, each folder mount's own folder; otherwise each real folder once, the shallowest `cap` of
+ * them watched.
+ */
+function scanMounts(
+	root: string,
+	mounts: readonly WatchMount[],
+	cap: number,
+	recursive: boolean,
+): MountsScan {
+	const deep = new Map<string, MountFolder>();
+	const folderPrefixes = new Set<string>();
+	const files = new Map<string, string>();
+	const byReal = new Map<string, MountFolder>();
+	const signature: string[] = [];
+	for (const mount of mounts) {
+		const scan = scanMount(root, mount.path, mount.filter);
+		if (scan.kind !== "listed") {
+			signature.push(`${mount.path}:${scan.kind}`);
+			continue;
+		}
+		signature.push(`${mount.path}:${scan.mount}`);
+		for (const entry of scan.entries) {
+			if (entry.kind === "file" && !files.has(entry.file.path)) {
+				files.set(entry.file.path, entry.file.stamp);
+			}
+		}
+		if (scan.mount === "file") {
+			const location = dirname(scan.location);
+			const real = realOrNull(location);
+			if (real === null) continue;
+			const name = basename(mount.path);
+			const had = byReal.get(real);
+			if (had === undefined) {
+				const slash = mount.path.lastIndexOf("/");
+				const prefix = slash < 0 ? "" : mount.path.slice(0, slash);
+				byReal.set(real, {
+					location,
+					real,
+					prefix,
+					rel: "",
+					filter: mount.filter,
+					only: new Set([name]),
+					deep: false,
+					id: identity(location),
+				});
+			} else if (had.only !== null) {
+				byReal.set(real, { ...had, only: new Set([...had.only, name]) });
+			}
+			continue;
+		}
+		const prefixOf = (rel: string): string =>
+			mount.path === "." ? rel : rel === "" ? mount.path : `${mount.path}/${rel}`;
+		if (recursive) {
+			for (const folder of scan.folders) folderPrefixes.add(prefixOf(folder.rel));
+			const top = scan.folders.find((folder) => folder.rel === "");
+			if (top !== undefined && !deep.has(top.real)) {
+				deep.set(top.real, {
+					location: top.location,
+					real: top.real,
+					prefix: prefixOf(""),
+					rel: "",
+					filter: mount.filter,
+					only: null,
+					deep: true,
+					id: identity(top.location),
+				});
+			}
+			continue;
+		}
+		for (const folder of scan.folders) {
+			const prefix = prefixOf(folder.rel);
+			const had = byReal.get(folder.real);
+			// A folder that a file mount watches for one name is watched for every name of this mount.
+			if (had !== undefined && had.only === null) continue;
+			byReal.set(folder.real, {
+				location: folder.location,
+				real: folder.real,
+				prefix,
+				rel: folder.rel,
+				filter: mount.filter,
+				only: null,
+				deep: false,
+				id: identity(folder.location),
+			});
+		}
+	}
+	if (recursive) {
+		// One watcher per folder mount, and the folders of file mounts; every folder is covered, so nothing is capped.
+		const watched = [...deep.values(), ...[...byReal.values()].filter((f) => !deep.has(f.real))];
+		for (const folder of watched) signature.push(`${folder.prefix}=${folder.id ?? "-"}`);
+		for (const folder of byReal.values()) folderPrefixes.add(folder.prefix);
+		return {
+			files,
+			watched,
+			unwatched: new Set(),
+			prefixes: folderPrefixes,
+			total: folderPrefixes.size,
+			signature: signature.join("\n"),
+		};
+	}
+	const all = [...byReal.values()].sort(
+		(a, b) =>
+			depth(a.prefix) - depth(b.prefix) || (a.prefix < b.prefix ? -1 : a.prefix > b.prefix ? 1 : 0),
+	);
+	for (const folder of all) signature.push(`${folder.prefix}=${folder.id ?? "-"}`);
+	return {
+		files,
+		watched: all.slice(0, cap),
+		unwatched: new Set(all.slice(cap).map((folder) => folder.prefix)),
+		prefixes: new Set(all.map((folder) => folder.prefix)),
+		total: all.length,
+		signature: signature.join("\n"),
+	};
+}
+
+function sameFolder(a: MountFolder, b: MountFolder): boolean {
+	const names = (set: ReadonlySet<string> | null): string =>
+		set === null ? "*" : [...set].sort().join("/");
+	return (
+		a.location === b.location &&
+		a.prefix === b.prefix &&
+		a.rel === b.rel &&
+		a.deep === b.deep &&
+		a.id === b.id &&
+		names(a.only) === names(b.only)
+	);
+}
+
+/** The folder of a project-relative path ("" at the root). */
+function folderOf(path: string): string {
+	const slash = path.lastIndexOf("/");
+	return slash < 0 ? "" : path.slice(0, slash);
+}
+
+function depth(prefix: string): number {
+	return prefix === "" ? 0 : prefix.split("/").length;
+}
+
+function realOrNull(path: string): string | null {
+	try {
+		return realpathSync(path);
+	} catch {
+		return null;
+	}
 }
 
 /** What `check()` compares: the descriptor's and each issue file's stats, and the issues folder's identity. */

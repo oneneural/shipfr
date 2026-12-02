@@ -1,7 +1,8 @@
 /**
  * Watching the registered projects' files while the service runs (SHIP-11.3, ADR 0006). This holds only the
  * mechanics: one folder watcher per project, hints merged over a short wait, one reconcile at a time, retries, a
- * check of every watched file's stats for the events the system dropped (SHIP-13.11), and a sweep. What counts as a change is the reconciler's rule (core); the folder watcher is the store's. Both are typed
+ * check of every watched file's stats for the events the system dropped (SHIP-13.11), a sweep, and the same for the
+ * folders of each project's mounted documents, which follow its mounts (SHIP-13.12). What counts as a change is the reconciler's rule (core); the folder watcher is the store's. Both are typed
  * here by shape, so the service doesn't import core.
  */
 
@@ -15,34 +16,78 @@ export interface WatchedProject {
 /** Which issue files to look at: every file, or these names (none: only the descriptor). */
 export type WatchScope = "all" | readonly string[];
 
+/** A project's mount as the reconciler gives it and the folder watcher takes it: its path and its walk's filter. */
+export interface WatchMount {
+	readonly path: string;
+	readonly filter: {
+		excluded(path: string): boolean;
+		wanted(name: string): boolean;
+	};
+}
+
 export type WatchResult =
-	| { readonly kind: "reconciled"; readonly published: number }
+	| {
+			readonly kind: "reconciled";
+			readonly published: number;
+			/** The project's mounts, when they are new or changed: its folder watcher follows them. */
+			readonly mounts?: readonly WatchMount[];
+	  }
 	| { readonly kind: "locked" }
 	| { readonly kind: "failed"; readonly message: string };
 
 /** Core's reconciler, by shape. */
 export interface WatchReconciler {
 	projects(): Promise<readonly WatchedProject[]>;
-	reconcile(entry: WatchedProject, scope: WatchScope): Promise<WatchResult>;
+	/** `documents`: compare the mounted documents too (by default only for `all`). */
+	reconcile(
+		entry: WatchedProject,
+		scope: WatchScope,
+		options?: { readonly documents?: boolean },
+	): Promise<WatchResult>;
 	forget(projectUid: string): void;
 	onProjectsChanged(listener: () => void): void;
+	/** The project's mounts as last seen (none before its first reconcile). */
+	watchMounts(projectUid: string): readonly WatchMount[];
+	/** Called after the service mounted or unmounted documents in a project. */
+	onMountsChanged(listener: (projectUid: string) => void): void;
 }
 
 /** A folder watcher's hint, by shape (the store's `FolderHint`). */
 export type WatchHint =
 	| { readonly kind: "names"; readonly names: readonly string[] }
 	| { readonly kind: "all"; readonly reason: string }
-	| { readonly kind: "failed"; readonly message: string };
+	| { readonly kind: "failed"; readonly message: string }
+	| DocumentsWatchHint;
+
+/** What a project's mount folders report (the store's `DocumentsHint`): document paths, or every document. */
+export type DocumentsWatchHint =
+	| {
+			readonly kind: "documents";
+			readonly paths: readonly string[];
+			/** Paths in folders beyond the cap, which no file event could name. */
+			readonly unwatched: readonly string[];
+	  }
+	| { readonly kind: "documents"; readonly paths: "all"; readonly reason: string };
 
 export interface FolderWatcher {
 	current(): boolean;
 	/** Compares the files' stats with the last check: what differs, as a hint, or null (the store's `check`). */
 	check(): WatchHint | null;
+	/** The same for the mounted documents (the store's `checkDocuments`). */
+	checkDocuments(): DocumentsWatchHint | null;
+	/** Watches these mounts from now on. */
+	mounts(next: readonly WatchMount[]): void;
+	/** How many mount folders there are, and how many are watched (at most the store's cap). */
+	folders(): { readonly total: number; readonly watched: number };
 	close(): void;
 }
 
-/** Starts watching one project's folders (the store's `watchProjectFolders`). */
-export type WatchFolders = (root: string, onHint: (hint: WatchHint) => void) => FolderWatcher;
+/** Starts watching one project's folders and mounts (the store's `watchProjectFolders`). */
+export type WatchFolders = (
+	root: string,
+	onHint: (hint: WatchHint) => void,
+	mounts: readonly WatchMount[],
+) => FolderWatcher;
 
 export interface ProjectWatchingOptions {
 	readonly reconciler: WatchReconciler;
@@ -66,6 +111,11 @@ export interface ProjectWatchingOptions {
 	readonly fastCheckMs?: number;
 	/** How long the faster checks go on after the last such change. Default 60 s. */
 	readonly fastForMs?: number;
+	/**
+	 * How long the checks run every `fastCheckMs` after any watcher starts or stops, since a new watcher can miss its
+	 * first moments for longer than `armGraceMs` while the system is busy (SHIP-13.12). Default 10 s.
+	 */
+	readonly armFastForMs?: number;
 	/** One line for the service's log: a watcher that failed or was started again, never a file's content. */
 	readonly log?: (line: string) => void;
 }
@@ -83,22 +133,42 @@ export const DEFAULT_SWEEP_MS = 60_000;
 export const DEFAULT_CHECK_MS = 5_000;
 export const DEFAULT_FAST_CHECK_MS = 1_000;
 export const DEFAULT_FAST_FOR_MS = 60_000;
+const DEFAULT_ARM_FAST_FOR_MS = 10_000;
 
 /** What a project's watcher reported since its last check: a check finding anything else found a missed event. */
 interface Heard {
 	all: boolean;
 	descriptor: boolean;
 	readonly names: Set<string>;
+	/** A hint said to look at every document. */
+	documentsAll: boolean;
+	readonly documents: Set<string>;
 }
 
-const nothingHeard = (): Heard => ({ all: false, descriptor: false, names: new Set() });
+const nothingHeard = (): Heard => ({
+	all: false,
+	descriptor: false,
+	names: new Set(),
+	documentsAll: false,
+	documents: new Set(),
+});
 
 /** Whether a check's hint names a change the watcher didn't report (its event was dropped, or is late). */
 function missed(found: WatchHint, heard: Heard): boolean {
-	if (heard.all || found.kind === "failed") return false;
+	if (heard.all || found.kind === "failed" || found.kind === "documents") return false;
 	if (found.kind === "all") return true;
 	if (found.names.length === 0) return !heard.descriptor;
 	return found.names.some((name) => !heard.names.has(name));
+}
+
+/**
+ * Whether a document check names a change no watcher hint did. A path in a folder beyond the cap had no watcher, and a
+ * changed set of folders was followed already, so neither says events go missing.
+ */
+function missedDocuments(found: DocumentsWatchHint, heard: Heard): boolean {
+	if (heard.all || heard.documentsAll || found.paths === "all") return false;
+	const unwatched = "unwatched" in found ? new Set(found.unwatched) : new Set<string>();
+	return found.paths.some((path) => !heard.documents.has(path) && !unwatched.has(path));
 }
 
 interface Watched {
@@ -106,6 +176,10 @@ interface Watched {
 	folders: FolderWatcher | null;
 	/** The names to look at next, or every file; null when nothing is waiting. */
 	pending: Set<string> | "all" | null;
+	/** Whether the mounted documents are to be compared too. */
+	pendingDocuments: boolean;
+	/** Whether the log already said this project's mounts hold more folders than are watched. */
+	capLogged: boolean;
 	/** When the first of the waiting hints came. */
 	since: number;
 	timer: ReturnType<typeof setTimeout> | undefined;
@@ -125,6 +199,7 @@ export function createProjectWatching(options: ProjectWatchingOptions): ProjectW
 	const checkMs = options.checkMs ?? DEFAULT_CHECK_MS;
 	const fastCheckMs = options.fastCheckMs ?? DEFAULT_FAST_CHECK_MS;
 	const fastForMs = options.fastForMs ?? DEFAULT_FAST_FOR_MS;
+	const armFastForMs = options.armFastForMs ?? DEFAULT_ARM_FAST_FOR_MS;
 	const log = options.log ?? (() => undefined);
 	const watched = new Map<string, Watched>();
 	let closed = false;
@@ -134,11 +209,26 @@ export function createProjectWatching(options: ProjectWatchingOptions): ProjectW
 	let afterChange: ReturnType<typeof setTimeout> | undefined;
 	/** Until when the checks run every `fastCheckMs`: a minute after the last change no event announced. */
 	let fastUntil = 0;
+	/** Until when they run every `fastCheckMs` because a watcher started or stopped. */
+	let armedUntil = 0;
+	/** Whether a round of checks is running (it schedules the next itself). */
+	let checking = false;
 
-	const add = (w: Watched, scope: WatchScope): void => {
+	const add = (w: Watched, scope: WatchScope, documents = scope === "all"): void => {
 		if (w.pending === null) w.since = Date.now();
 		if (scope === "all" || w.pending === "all") w.pending = "all";
 		else w.pending = new Set([...(w.pending ?? []), ...scope]);
+		if (documents) w.pendingDocuments = true;
+	};
+
+	/** Says once per project when its mounts hold more folders than the store watches. */
+	const noteCap = (w: Watched): void => {
+		const count = w.folders?.folders();
+		if (count === undefined || w.capLogged || count.total <= count.watched) return;
+		w.capLogged = true;
+		log(
+			`watch: ${w.entry.path}: ${count.total} mount folders, watching ${count.watched}; the rest are checked every ${checkMs} ms`,
+		);
 	};
 
 	const schedule = (w: Watched): void => {
@@ -154,12 +244,26 @@ export function createProjectWatching(options: ProjectWatchingOptions): ProjectW
 		w.timer = undefined;
 		if (closed || w.running !== null || w.pending === null) return w.running ?? Promise.resolve();
 		const scope: WatchScope = w.pending === "all" ? "all" : [...w.pending];
+		const documents = w.pendingDocuments;
 		w.pending = null;
+		w.pendingDocuments = false;
 		const running = (async () => {
 			try {
-				const result = await reconciler.reconcile(w.entry, scope);
-				if (result.kind === "locked") add(w, scope);
+				const result = await reconciler.reconcile(w.entry, scope, { documents });
+				if (result.kind === "locked") add(w, scope, documents);
 				if (result.kind === "failed") log(`watch: ${w.entry.path}: ${result.message}`);
+				if (
+					result.kind === "reconciled" &&
+					result.mounts !== undefined &&
+					!closed &&
+					watched.get(w.entry.uid) === w &&
+					w.folders !== null
+				) {
+					// The mounts are new or changed: the folder watcher follows, and every project is checked after.
+					w.folders.mounts(result.mounts);
+					watchersChanged();
+					noteCap(w);
+				}
 			} catch (error) {
 				log(`watch: ${w.entry.path}: ${error instanceof Error ? error.message : String(error)}`);
 			}
@@ -177,8 +281,8 @@ export function createProjectWatching(options: ProjectWatchingOptions): ProjectW
 		await run(w);
 	};
 
-	const hint = (w: Watched, scope: WatchScope): void => {
-		add(w, scope);
+	const hint = (w: Watched, scope: WatchScope, documents = scope === "all"): void => {
+		add(w, scope, documents);
 		schedule(w);
 	};
 
@@ -194,7 +298,7 @@ export function createProjectWatching(options: ProjectWatchingOptions): ProjectW
 			const found = w.folders.check();
 			const heard = w.heard;
 			w.heard = nothingHeard();
-			if (found !== null && found.kind !== "failed") {
+			if (found !== null && found.kind !== "failed" && found.kind !== "documents") {
 				if (counted && missed(found, heard)) {
 					if (Date.now() >= fastUntil) {
 						log(`watch: a change came with no file event; checking every ${fastCheckMs} ms`);
@@ -202,6 +306,17 @@ export function createProjectWatching(options: ProjectWatchingOptions): ProjectW
 					fastUntil = Date.now() + fastForMs;
 				}
 				hint(w, found.kind === "all" ? "all" : found.names);
+			}
+			const documents = w.folders.checkDocuments();
+			if (documents !== null) {
+				if (documents.paths === "all") watchersChanged();
+				if (counted && missedDocuments(documents, heard)) {
+					if (Date.now() >= fastUntil) {
+						log(`watch: a change came with no file event; checking every ${fastCheckMs} ms`);
+					}
+					fastUntil = Date.now() + fastForMs;
+				}
+				hint(w, [], true);
 			}
 			await new Promise<void>((resolve) => setImmediate(resolve));
 		}
@@ -211,9 +326,14 @@ export function createProjectWatching(options: ProjectWatchingOptions): ProjectW
 		if (closed) return;
 		checks = setTimeout(
 			() => {
-				void checkAll(true).finally(nextCheck);
+				checks = undefined;
+				checking = true;
+				void checkAll(true).finally(() => {
+					checking = false;
+					nextCheck();
+				});
 			},
-			Date.now() < fastUntil ? fastCheckMs : checkMs,
+			Date.now() < Math.max(fastUntil, armedUntil) ? fastCheckMs : checkMs,
 		);
 		checks.unref?.();
 	};
@@ -224,6 +344,13 @@ export function createProjectWatching(options: ProjectWatchingOptions): ProjectW
 	 */
 	const watchersChanged = (): void => {
 		if (closed) return;
+		const wasFast = Date.now() < Math.max(fastUntil, armedUntil);
+		armedUntil = Math.max(armedUntil, Date.now() + armFastForMs);
+		// A check waiting at the slow interval comes sooner (only once the regular checks have started).
+		if (armFastForMs > 0 && !wasFast && !checking && checks !== undefined) {
+			clearTimeout(checks);
+			nextCheck();
+		}
 		if (afterChange !== undefined) clearTimeout(afterChange);
 		afterChange = setTimeout(() => {
 			afterChange = undefined;
@@ -243,31 +370,47 @@ export function createProjectWatching(options: ProjectWatchingOptions): ProjectW
 		w.grace.unref?.();
 		// A late hint from a watcher that was replaced (or a project that moved) is ignored.
 		let handle: FolderWatcher | null = null;
-		handle = watchFolders(w.entry.path, (h) => {
-			if (closed || watched.get(w.entry.uid) !== w || w.folders !== handle) return;
-			if (h.kind !== "failed") {
-				if (h.kind === "all") w.heard.all = true;
-				else if (h.names.length === 0) w.heard.descriptor = true;
-				else for (const name of h.names) w.heard.names.add(name);
-				// The store started `issues/`'s watcher again.
-				if (h.kind === "all" && h.reason === "issues_folder") watchersChanged();
-				hint(w, h.kind === "all" ? "all" : h.names);
-				return;
-			}
-			w.folders?.close();
-			w.folders = null;
-			watchersChanged();
-			log(`watch: ${w.entry.path}: ${h.message}; watching again in ${rearmMs} ms`);
-			if (w.rearm !== undefined) clearTimeout(w.rearm);
-			w.rearm = setTimeout(() => {
-				w.rearm = undefined;
-				if (closed || watched.get(w.entry.uid) !== w) return;
-				arm(w);
-				hint(w, "all");
-			}, rearmMs);
-			w.rearm.unref?.();
-		});
+		handle = watchFolders(
+			w.entry.path,
+			(h) => {
+				if (closed || watched.get(w.entry.uid) !== w || w.folders !== handle) return;
+				if (h.kind === "documents") {
+					if (h.paths === "all") {
+						w.heard.documentsAll = true;
+						// The store opened or closed mount folders' watchers.
+						if (h.reason === "folders") watchersChanged();
+					} else {
+						for (const path of h.paths) w.heard.documents.add(path);
+					}
+					hint(w, [], true);
+					return;
+				}
+				if (h.kind !== "failed") {
+					if (h.kind === "all") w.heard.all = true;
+					else if (h.names.length === 0) w.heard.descriptor = true;
+					else for (const name of h.names) w.heard.names.add(name);
+					// The store started `issues/`'s watcher again.
+					if (h.kind === "all" && h.reason === "issues_folder") watchersChanged();
+					hint(w, h.kind === "all" ? "all" : h.names);
+					return;
+				}
+				w.folders?.close();
+				w.folders = null;
+				watchersChanged();
+				log(`watch: ${w.entry.path}: ${h.message}; watching again in ${rearmMs} ms`);
+				if (w.rearm !== undefined) clearTimeout(w.rearm);
+				w.rearm = setTimeout(() => {
+					w.rearm = undefined;
+					if (closed || watched.get(w.entry.uid) !== w) return;
+					arm(w);
+					hint(w, "all");
+				}, rearmMs);
+				w.rearm.unref?.();
+			},
+			reconciler.watchMounts(w.entry.uid),
+		);
 		w.folders = handle;
+		noteCap(w);
 	};
 
 	const drop = (w: Watched): void => {
@@ -304,10 +447,14 @@ export function createProjectWatching(options: ProjectWatchingOptions): ProjectW
 					grace: undefined,
 					running: null,
 					heard: nothingHeard(),
+					pendingDocuments: false,
+					capLogged: false,
 				};
 				watched.set(entry.uid, fresh);
 				arm(fresh);
-				add(fresh, "all");
+				// Only the issues, which a start or a project add waits for. The documents (a first look reads every one, and
+				// they can be many) are taken by the full look `arm` schedules just after, which nothing waits for.
+				add(fresh, "all", false);
 				now.push(flush(fresh));
 			} else if (w.entry.path !== entry.path) {
 				// Relocated: the old folder is no longer watched, and the new one is compared with what was seen.
@@ -344,6 +491,16 @@ export function createProjectWatching(options: ProjectWatchingOptions): ProjectW
 		async start() {
 			reconciler.onProjectsChanged(() => {
 				void queue(sync);
+			});
+			// On the queue, so `settled()` (which a mount or unmount through the service waits for) covers comparing the
+			// documents and following the new mounts: a document edited once the command answered is reported.
+			reconciler.onMountsChanged((uid) => {
+				void queue(async () => {
+					const w = watched.get(uid);
+					if (w === undefined || closed) return;
+					add(w, [], true);
+					await flush(w);
+				});
 			});
 			await queue(sync);
 			if (closed) return;

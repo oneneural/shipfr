@@ -140,6 +140,38 @@ describe("subscribe", () => {
 		expect(end).toStrictEqual({ reason: "stopped", cursor: `${RUN}.2`, event: stopped(2) });
 	});
 
+	// SHIP-13.12: a client reads `document.changed`, and one built before a kind existed passes it on all the same, as
+	// the client checks only an event's type and cursor; what a kind means is the caller's (the web refreshes the project).
+	it("passes on a document change, and a change of a kind it doesn't know, without dropping the stream", async () => {
+		const stream = scriptedStream();
+		const { fetch } = connections(() => sse(stream.body));
+		const client = createServiceClient({ address: ADDRESS, token: "tk", fetch });
+		const seen: ServiceEvent[] = [];
+		const done = client.subscribe({
+			onEvent: (e) => seen.push(e),
+			onDrop: () => seen.push(ready(-1)),
+		});
+		await tick();
+		const document: ServiceEvent = {
+			type: "change",
+			cursor: `${RUN}.1`,
+			at: "2026-12-03T10:00:00Z",
+			kind: "document.changed",
+			origin: "external",
+			project: { uid: "p", key: "ATL", path: "/a" },
+			issue: null,
+			document: { path: "docs/guide.md", mount: "docs", previous_path: null },
+			revision: "sha256:1",
+			fields: null,
+		};
+		const future = { ...change(2), kind: "something.newer", issue: null, extra: { any: true } };
+		stream.send(document);
+		stream.raw(`id: ${RUN}.2\nevent: change\ndata: ${JSON.stringify(future)}\n\n`);
+		stream.send(stopped(2));
+		await done;
+		expect(seen).toStrictEqual([document, future, stopped(2)]);
+	});
+
 	it("starts from the cursor it is given, and reconnects when the body simply ends", async () => {
 		const first = scriptedStream();
 		const second = scriptedStream();

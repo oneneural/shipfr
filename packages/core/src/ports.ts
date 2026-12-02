@@ -48,6 +48,12 @@ export interface MountFilter {
 	wanted(name: string): boolean;
 }
 
+/** A mount as the service's watching of its folders is given it: its path relative to the root, and its walk's filter. */
+export interface WatchMount {
+	readonly path: string;
+	readonly filter: MountFilter;
+}
+
 /** A Markdown-named file found in a mount. */
 export interface DocumentFile {
 	/** Relative to the project root, `/`-separated, NFC: the listed spelling, built from the folder listings. */

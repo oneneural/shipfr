@@ -18,7 +18,7 @@ import { checkPathForm, isMarkdownName, isWithin, joinPath, relativeTo } from ".
 import { type Exclusions, exclusionsOf, isDefaultExcluded } from "./exclusions.ts";
 import { refOf } from "./issues.ts";
 import { failure, success } from "./outcome.ts";
-import type { ContentReader, DocumentFile, MountRead } from "./ports.ts";
+import type { ContentReader, DocumentFile, MountFilter, MountRead, WatchMount } from "./ports.ts";
 import { checkProjectReadable } from "./writable.ts";
 
 /** A mount with what its path holds on disk now. */
@@ -236,10 +236,11 @@ export async function collectDocuments(
 	const skipped: SkippedFile[] = [];
 	for (const mount of resolved) {
 		if (mount.held !== "folder" && mount.held !== "file") continue;
-		const listing = await content.listMount(project.path, mount.mount.path, {
-			excluded: (path) => mount.exclusions.excludes(path),
-			wanted: isMarkdownName,
-		});
+		const listing = await content.listMount(
+			project.path,
+			mount.mount.path,
+			mountFilter(mount.exclusions),
+		);
 		if (listing.kind !== "listed") continue;
 		for (const entry of listing.entries) {
 			const path = entry.kind === "file" ? entry.file.path : entry.path;
@@ -252,6 +253,19 @@ export async function collectDocuments(
 		}
 	}
 	return { owner, skipped };
+}
+
+/**
+ * What a walk of a mount follows: its exclusions (the defaults and its patterns) and Markdown names. `doc list`, the
+ * search index and the service's watching of mount folders all walk with this one filter.
+ */
+function mountFilter(exclusions: Exclusions): MountFilter {
+	return { excluded: (path) => exclusions.excludes(path), wanted: isMarkdownName };
+}
+
+/** A mount as the service's watching of its folders takes it: its path and the filter its walk follows. */
+export function watchMountOf(mount: DocMount): WatchMount {
+	return { path: mount.path, filter: mountFilter(exclusionsOf(mount.exclude)) };
 }
 
 type ReadOne =

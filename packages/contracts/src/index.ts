@@ -72,10 +72,13 @@ export {
 } from "./errors.ts";
 export {
 	type Change,
+	type ChangedDocument,
 	type ChangedIssue,
 	type ChangeKind,
 	type ChangeOrigin,
+	type DocumentChange,
 	EVENTS_ROUTE,
+	type RecordChange,
 	type ResyncReason,
 	SERVICE_EVENT_TYPES,
 	type ServiceEvent,
