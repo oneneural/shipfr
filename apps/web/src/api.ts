@@ -1,5 +1,7 @@
 import { createServiceClient, type ServiceClient } from "@shipfr/client";
 import type {
+	DocList,
+	DocShow,
 	IndexStatus,
 	IssueList,
 	IssueShow,
@@ -40,6 +42,27 @@ export const issueQuery = (projectUid: string, ref: string) =>
 		queryFn: (): Promise<IssueShow> =>
 			unwrap(service.showIssue({ scope: { cwd: NO_FOLDER, project: projectUid }, ref })),
 		// An issue that is gone stays gone: say so at once rather than after retries.
+		retry: false,
+	});
+
+/** A project's mounts and documents (`listDocs`): the docs view's tree. */
+export const docsQuery = (projectUid: string) =>
+	queryOptions({
+		queryKey: ["project", projectUid, "docs"],
+		queryFn: (): Promise<DocList> =>
+			unwrap(service.listDocs({ scope: { cwd: NO_FOLDER, project: projectUid } })),
+	});
+
+/**
+ * One document by its stored path (`showDoc`), with the issues that link to it. Under the project's key, so any change
+ * in the project (a `document.changed` included) reads it again.
+ */
+export const docQuery = (projectUid: string, path: string) =>
+	queryOptions({
+		queryKey: ["project", projectUid, "doc", path],
+		queryFn: (): Promise<DocShow> =>
+			unwrap(service.showDoc({ scope: { cwd: NO_FOLDER, project: projectUid }, path })),
+		// A path that isn't a document stays one: say so at once rather than after retries.
 		retry: false,
 	});
 

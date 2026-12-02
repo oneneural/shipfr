@@ -1,6 +1,14 @@
 import type { ProjectSummary } from "@shipfr/contracts";
-import { Link, useNavigate } from "@tanstack/react-router";
-import { AlertTriangle, ChevronDown, Folder, FolderOpen, ListTodo, Search } from "lucide-react";
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
+import {
+	AlertTriangle,
+	ChevronDown,
+	FileText,
+	Folder,
+	FolderOpen,
+	ListTodo,
+	Search,
+} from "lucide-react";
 import { type ReactElement, useEffect, useState } from "react";
 import { cn } from "../lib/cn.ts";
 import { focusSearchInput } from "../screens/search.tsx";
@@ -18,6 +26,7 @@ export function Sidebar({
 	projects: readonly ProjectSummary[] | undefined;
 	current: ProjectSummary | undefined;
 }): ReactElement {
+	useGoKeys(current);
 	return (
 		<nav
 			aria-label="Workspace"
@@ -99,23 +108,92 @@ function ProjectLink({
 	);
 }
 
-/** The current project's views, nested under it as in wireframe 01. Docs join Issues with SHIP-13. */
+/** Which of a project's views a path shows: its docs, its issues (the list or an issue), or neither (search). */
+function projectViewOf(pathname: string): "docs" | "issues" | null {
+	if (/^\/projects\/[^/]+\/docs(?:\/|$)/.test(pathname)) return "docs";
+	if (/^\/projects\/[^/]+(?:\/|$)/.test(pathname)) return "issues";
+	return null;
+}
+
+const VIEW_LINK =
+	"flex h-8 items-center gap-2 rounded-sm px-2 text-sm transition-colors duration-100 ease-out hover:bg-muted/70 hover:text-foreground";
+
+/** The current project's views, nested under it as in wireframes 01 and 04: Issues, then Docs. */
 function ProjectViews({ project }: { project: ProjectSummary }): ReactElement {
+	const view = useRouterState({ select: (state) => projectViewOf(state.location.pathname) });
+	const ref = projectRef(project);
+	const style = (active: boolean): string =>
+		cn(VIEW_LINK, active ? "bg-muted font-medium text-foreground" : "text-foreground/85");
 	return (
-		<ul className="mt-px pl-5 max-md:hidden">
+		<ul className="mt-px flex flex-col gap-px pl-5 max-md:hidden">
 			<li>
 				<Link
 					to="/projects/$ref"
-					params={{ ref: projectRef(project) }}
+					params={{ ref }}
 					activeOptions={{ exact: false }}
-					className="flex h-8 items-center gap-2 rounded-sm px-2 text-foreground/85 text-sm transition-colors duration-100 ease-out hover:bg-muted/70 hover:text-foreground data-[status=active]:bg-muted data-[status=active]:font-medium data-[status=active]:text-foreground"
+					aria-current={view === "issues" ? "page" : undefined}
+					aria-keyshortcuts="G I"
+					title="Issues (G then I)"
+					className={style(view === "issues")}
 				>
 					<ListTodo className="size-4 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
 					Issues
 				</Link>
 			</li>
+			<li>
+				<Link
+					to="/projects/$ref/docs"
+					params={{ ref }}
+					data-view="docs"
+					aria-current={view === "docs" ? "page" : undefined}
+					aria-keyshortcuts="G D"
+					title="Docs (G then D)"
+					className={style(view === "docs")}
+				>
+					<FileText className="size-4 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
+					Docs
+				</Link>
+			</li>
 		</ul>
 	);
+}
+
+/** How long after G the second key of a chord counts (G then D). */
+const CHORD_MS = 1000;
+
+/**
+ * The design guide's G chords for the project in view: G then I opens its issues, G then D its docs. Never while
+ * typing, with a modifier, or in a menu or dialog.
+ */
+function useGoKeys(current: ProjectSummary | undefined): void {
+	const navigate = useNavigate();
+	const ref = current === undefined ? undefined : projectRef(current);
+	useEffect(() => {
+		let pressedG = 0;
+		const onKey = (event: KeyboardEvent): void => {
+			if (typingOrInLayer(event) || event.shiftKey) {
+				pressedG = 0;
+				return;
+			}
+			const key = event.key.toLowerCase();
+			const chord = Date.now() - pressedG <= CHORD_MS;
+			pressedG = 0;
+			if (key === "g") {
+				pressedG = Date.now();
+				return;
+			}
+			if (!chord || ref === undefined) return;
+			if (key === "d") {
+				event.preventDefault();
+				void navigate({ to: "/projects/$ref/docs", params: { ref } });
+			} else if (key === "i") {
+				event.preventDefault();
+				void navigate({ to: "/projects/$ref", params: { ref } });
+			}
+		};
+		window.addEventListener("keydown", onKey);
+		return () => window.removeEventListener("keydown", onKey);
+	}, [navigate, ref]);
 }
 
 /** Keys that never open search: with a modifier, while typing, or inside a menu or dialog. */
@@ -124,6 +202,8 @@ function typingOrInLayer(event: KeyboardEvent): boolean {
 	const target = event.target instanceof HTMLElement ? event.target : null;
 	if (target === null) return false;
 	if (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return true;
+	// An open folder in the docs tree says aria-expanded too, but it is a row, not a layer.
+	if (target.closest("[data-tree-row]") !== null) return false;
 	return target.closest('[role="menu"], [role="dialog"], [aria-expanded="true"]') !== null;
 }
 

@@ -1,0 +1,190 @@
+import type { DocList, DocumentRefusal, DocumentSummary } from "@shipfr/contracts";
+import { ApiError } from "./state.ts";
+
+/**
+ * A document's page in the app: `/projects/<ref>/docs/<stored path>`, each segment URL-encoded (the URL contract
+ * shared with search, SHIP-13.6).
+ */
+export function docHref(projectRef: string, path: string): string {
+	return `/projects/${encodeURIComponent(projectRef)}/docs/${path.split("/").map(encodeURIComponent).join("/")}`;
+}
+
+/** A row of the mounted-files tree: a folder with what it holds, or a document. */
+export type DocNode =
+	| {
+			readonly kind: "folder";
+			readonly name: string;
+			/** The folder's path from the project root. */
+			readonly path: string;
+			readonly children: readonly DocNode[];
+	  }
+	| {
+			readonly kind: "document";
+			readonly name: string;
+			readonly path: string;
+			readonly title: string;
+	  };
+
+interface Folder {
+	readonly folders: Map<string, Folder>;
+	readonly documents: DocumentSummary[];
+}
+
+const byName = (a: { name: string }, b: { name: string }): number =>
+	a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+
+/**
+ * The tree of a project's documents, from their stored paths: folders first, then documents, each by name, so it reads
+ * like the folders on disk. Only folders that hold a document appear.
+ */
+export function docTree(documents: readonly DocumentSummary[]): DocNode[] {
+	const root: Folder = { folders: new Map(), documents: [] };
+	for (const document of documents) {
+		const parts = document.path.split("/");
+		let folder = root;
+		for (const part of parts.slice(0, -1)) {
+			let next = folder.folders.get(part);
+			if (next === undefined) {
+				next = { folders: new Map(), documents: [] };
+				folder.folders.set(part, next);
+			}
+			folder = next;
+		}
+		folder.documents.push(document);
+	}
+	const nodes = (folder: Folder, prefix: string): DocNode[] => [
+		...[...folder.folders.entries()]
+			.map(([name, inner]): DocNode => {
+				const path = prefix === "" ? name : `${prefix}/${name}`;
+				return { kind: "folder", name, path, children: nodes(inner, path) };
+			})
+			.sort(byName),
+		...folder.documents
+			.map(
+				(document): DocNode => ({
+					kind: "document",
+					name: document.path.slice(document.path.lastIndexOf("/") + 1),
+					path: document.path,
+					title: document.title,
+				}),
+			)
+			.sort(byName),
+	];
+	return nodes(root, "");
+}
+
+/** The folders that hold `path`, outermost first: `docs/a/b.md` is in `docs` and `docs/a`. */
+export function foldersOf(path: string): string[] {
+	const parts = path.split("/").slice(0, -1);
+	return parts.map((_, i) => parts.slice(0, i + 1).join("/"));
+}
+
+/**
+ * Where a link in the document at `from` leads, when it leads to one of the project's documents: a relative address
+ * (`b.md`, `./b.md`, `../guides/b.md`, percent-encoded or not, with any `?` or `#` part dropped) resolved against the
+ * document's folder. Null for anything else: an address with a scheme, `/` or `//` first, a backslash, a climb past
+ * the project root, or a path that is not a listed document. The page then never asks for a path that isn't one.
+ */
+export function resolveDocLink(
+	from: string,
+	href: string | undefined,
+	listed: ReadonlySet<string>,
+): string | null {
+	if (href === undefined) return null;
+	const address = href.trim().replace(/[?#].*$/s, "");
+	if (address === "" || /^[a-z][a-z0-9+.-]*:/i.test(address) || address.startsWith("/")) {
+		return null;
+	}
+	if (address.includes("\\")) return null;
+	const parts = from.split("/").slice(0, -1);
+	for (const raw of address.split("/")) {
+		let segment: string;
+		try {
+			segment = decodeURIComponent(raw);
+		} catch {
+			return null;
+		}
+		if (segment.includes("/") || segment.includes("\\")) return null;
+		if (segment === "" || segment === ".") continue;
+		if (segment === "..") {
+			if (parts.length === 0) return null;
+			parts.pop();
+			continue;
+		}
+		parts.push(segment);
+	}
+	const path = parts.join("/").normalize("NFC");
+	return listed.has(path) ? path : null;
+}
+
+/** How a frontmatter value shows in the properties rail. */
+export type FrontmatterValue =
+	| { readonly kind: "text"; readonly text: string }
+	| { readonly kind: "list"; readonly items: readonly string[] }
+	| { readonly kind: "empty" };
+
+const scalar = (value: unknown): string | null =>
+	typeof value === "string"
+		? value
+		: typeof value === "number" || typeof value === "boolean"
+			? String(value)
+			: null;
+
+/**
+ * A document's frontmatter as properties, in file order: text for a scalar, chips for a list of scalars, "None" for an
+ * empty value, and anything nested as compact JSON text. Nothing in it is ever rendered as Markdown or HTML.
+ */
+export function frontmatterEntries(
+	frontmatter: Readonly<Record<string, unknown>> | null,
+): { readonly key: string; readonly value: FrontmatterValue }[] {
+	if (frontmatter === null) return [];
+	return Object.entries(frontmatter).map(([key, value]) => {
+		if (value === null || value === undefined || value === "") {
+			return { key, value: { kind: "empty" } };
+		}
+		const text = scalar(value);
+		if (text !== null) return { key, value: { kind: "text", text } };
+		if (Array.isArray(value)) {
+			if (value.length === 0) return { key, value: { kind: "empty" } };
+			const items = value.map(scalar);
+			if (items.every((item): item is string => item !== null)) {
+				return { key, value: { kind: "list", items } };
+			}
+		}
+		return { key, value: { kind: "text", text: JSON.stringify(value) } };
+	});
+}
+
+/** The document a project's docs view opens first: the first mount's landing page, else its README or index. */
+export function firstDocument(list: DocList): string | null {
+	const listed = new Set(list.documents.map((document) => document.path));
+	for (const mount of list.mounts) {
+		if (mount.state !== "ok") continue;
+		const inMount = (name: string): string => (mount.path === "." ? name : `${mount.path}/${name}`);
+		const candidates = [
+			...(mount.landing === null ? [] : [inMount(mount.landing)]),
+			...["README.md", "readme.md", "index.md"].map(inMount),
+		];
+		const found = candidates.find((path) => listed.has(path));
+		if (found !== undefined) return found;
+		// A mount of one file is that document.
+		if (listed.has(mount.path)) return mount.path;
+	}
+	return null;
+}
+
+/** Whether a failed read means there is no such document (deleted, moved, or never one). */
+export function isMissingDocument(error: unknown): boolean {
+	return error instanceof ApiError && error.error.code === "not_found.document";
+}
+
+/** What a refusal's reason means to a person, for a link or a path that isn't a document. */
+export const REFUSAL_TEXT: Readonly<Record<DocumentRefusal, string>> = {
+	path_form: "not a document path",
+	outside_root: "outside the project",
+	outside_mount: "outside the mounted folders",
+	excluded: "excluded from its mount",
+	not_markdown: "not Markdown text",
+	missing: "no such file",
+	too_large: "larger than 1 MiB",
+};

@@ -16,7 +16,7 @@ export function ViewHeader({
 				<nav aria-label="Breadcrumb">
 					<ol className="flex items-center gap-1.5 text-muted-foreground text-sm">
 						{trail.map((part, i) => (
-							<li key={part} className="flex items-center gap-1.5">
+							<li key={trail.slice(0, i + 1).join("\n")} className="flex items-center gap-1.5">
 								{i === 0 ? null : <span aria-hidden="true">/</span>}
 								<span aria-current={i === trail.length - 1 ? "page" : undefined}>{part}</span>
 							</li>

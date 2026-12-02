@@ -1,6 +1,6 @@
 # @shipfr/web
 
-The ShipFR web app: every registered project in a sidebar, each project's issues grouped by status, an opened issue as a full page (its body rendered as Markdown, safely, and who has claimed it; the pane beside the list is behind a switch), search across issues and documents (`/`) with the index's state in the status bar, and the first-run screen when there are none, all updated live from the local service. The service serves it and `shipfr open` opens it, signed in ([ADR 0007](../../docs/adr/0007-the-web-app-packaging-and-sign-in.md)). It follows the [design guide](../../docs/design/README.md) and wireframes 01, 03, 04 (the sidebar's Search and the status bar) and 08 (in the workspace's `docs/design/wireframes/`).
+The ShipFR web app: every registered project in a sidebar, each project's issues grouped by status, an opened issue as a full page (its body rendered as Markdown, safely, who has claimed it and its linked docs; the pane beside the list is behind a switch), each project's docs (the mounted files as a tree, a document rendered safely with highlighted code, its frontmatter and the issues that link to it), search across issues and documents (`/`) with the index's state in the status bar, and the first-run screen when there are none, all updated live from the local service. The service serves it and `shipfr open` opens it, signed in ([ADR 0007](../../docs/adr/0007-the-web-app-packaging-and-sign-in.md)). It follows the [design guide](../../docs/design/README.md) and wireframes 01, 03, 04 (docs, the sidebar's Search and the status bar) and 08 (in the workspace's `docs/design/wireframes/`).
 
 Private: it is never published on its own. `vite build` writes the app into `apps/shipfr/web/`, which the `shipfr` package ships and the service serves from beside its code.
 
@@ -21,13 +21,13 @@ A service restart signs the browser out: run `shipfr open` again. Use a temporar
 
 ## Test
 
-`pnpm exec vitest run --project web` from the repo root covers the pure parts (`src/state.ts`, `src/issues.ts`, `src/issue-view.ts`, `src/search.ts`, `src/theme.ts` and the first-paint script `public/theme.js`) and the Markdown rendering's safety (`src/components/markdown.tsx`). `pnpm typecheck` checks the app with its own `tsconfig.json`.
+`pnpm exec vitest run --project web` from the repo root covers the pure parts (`src/state.ts`, `src/issues.ts`, `src/issue-view.ts`, `src/search.ts`, `src/docs.ts`, `src/theme.ts` and the first-paint script `public/theme.js`) and the Markdown rendering's safety and highlighting (`src/components/markdown.tsx`, `src/components/highlight.ts`). `pnpm typecheck` checks the app with its own `tsconfig.json`.
 
-The browser tests are `apps/shipfr/test/web-*.test.ts` (the issue list with the pane, the full issue page, the theme and scrolling, a claim's owner shown live, and search with its keys and the index's state): playwright-core drives the installed Google Chrome against the built binary and this app's build, so run `pnpm build && pnpm build:web` first (`pnpm check` does). Without Chrome they are skipped with the reason, except in CI, where they fail; `SHIPFR_TEST_CHROME` names another Chrome. Screens are also checked by hand, with screenshots in both themes, in each UI task.
+The browser tests are `apps/shipfr/test/web-*.test.ts` (the issue list with the pane, the full issue page, the theme and scrolling, a claim's owner shown live, search with its keys and the index's state, and docs: the tree and its keys, a document and its links, a hostile document and paths outside a mount; `web-doc-live` follows a document's file on disk): playwright-core drives the installed Google Chrome against the built binary and this app's build, so run `pnpm build && pnpm build:web` first (`pnpm check` does). Without Chrome they are skipped with the reason, except in CI, where they fail; `SHIPFR_TEST_CHROME` names another Chrome. Screens are also checked by hand, with screenshots in both themes, in each UI task.
 
 ## Owns, and never
 
 - **Owns:** screens, routes, the query cache, live updates from the event stream, the design tokens (`src/styles.css`) and the shadcn components (`src/components/ui/`).
 - **Never:** imports core, the store, the service or `node:*`; sees the service token; talks to the service other than through `@shipfr/client`.
 
-How it is built: [docs/structure.md](docs/structure.md). How issue bodies are rendered: [docs/markdown.md](docs/markdown.md).
+How it is built: [docs/structure.md](docs/structure.md). How issue bodies and documents are rendered: [docs/markdown.md](docs/markdown.md).

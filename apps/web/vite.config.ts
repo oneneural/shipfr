@@ -59,7 +59,8 @@ export default defineConfig({
 		emptyOutDir: true,
 		assetsInlineLimit: 0,
 		sourcemap: false,
-		// One bundle is right for an app served from this machine: nothing to gain from splitting it.
-		chunkSizeWarningLimit: 800,
+		// One bundle is right for an app served from this machine: nothing to gain from splitting it. About 835 kB
+		// since the code highlighter's pinned grammars (SHIP-13.5, about 73 kB).
+		chunkSizeWarningLimit: 900,
 	},
 });

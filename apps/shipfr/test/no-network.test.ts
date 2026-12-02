@@ -224,7 +224,7 @@ describe("no outbound requests (SHIP-13.7)", () => {
 describe.skipIf(browser === null)(
 	"the web app makes no request beyond the service (SHIP-13.7)",
 	() => {
-		it("every request from the issue list, an issue with remote content and the search view goes to the service", async () => {
+		it("every request from the issue list, an issue with remote content, the search view and a document page goes to the service", async () => {
 			const { m, atlas, env, log } = remoteAtlas();
 			ok(shipfr(["project", "add"], atlas, m, env), "project add");
 			ok(shipfr(["doc", "mount", "docs"], atlas, m, env), "doc mount");
@@ -276,6 +276,26 @@ describe.skipIf(browser === null)(
 			await page.goto(`${address}/search?q=remote&project=ATL`);
 			await page.waitForSelector('[data-hit="docs/remote.md"]');
 			await page.waitForSelector('[data-hit="ATL-101"]');
+			seen.push(...(await violations()));
+
+			// SHIP-13.5: the document page, its text full of remote content, and the issue that links it.
+			await page.goto(`${address}/projects/ATL/docs/docs/remote.md`);
+			await page.waitForSelector('[data-linked-issue="ATL-101"]');
+			expect(
+				await js(page, `document.querySelector("[data-doc-body] article")?.textContent`),
+			).toContain("How the remote content guide reads.");
+			expect(
+				await js(
+					page,
+					`document.querySelectorAll("[data-doc-page] :is(img, script, iframe, link, video, audio, style, object, embed)").length`,
+				),
+			).toBe(0);
+			expect(
+				await js(
+					page,
+					`[...document.querySelectorAll("[data-linked-issue]")].map((a) => a.dataset.linkedIssue)`,
+				),
+			).toContain("ATL-101");
 			seen.push(...(await violations()));
 			await context.close();
 

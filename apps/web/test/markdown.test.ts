@@ -1,9 +1,24 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { Markdown, safeHref } from "../src/components/markdown.tsx";
+import { highlightedLanguages } from "../src/components/highlight.ts";
+import { type DocLinks, Markdown, safeHref } from "../src/components/markdown.tsx";
+import { docHref, resolveDocLink } from "../src/docs.ts";
 
 const render = (text: string): string => renderToStaticMarkup(createElement(Markdown, { text }));
+
+/** A document at `docs/guides/b.md` in a project with these documents, as the document page renders it. */
+function renderDocument(text: string): string {
+	const listed = new Set(["docs/guide.md", "docs/guides/b.md", "docs/guides/c d.md"]);
+	const docLinks: DocLinks = {
+		resolve: (href) => {
+			const path = resolveDocLink("docs/guides/b.md", href, listed);
+			return path === null ? null : docHref("ATL", path);
+		},
+		open: () => {},
+	};
+	return renderToStaticMarkup(createElement(Markdown, { text, variant: "document", docLinks }));
+}
 
 /** Every `href` and `src` value in rendered HTML. */
 function urls(html: string): string[] {
@@ -40,7 +55,8 @@ describe("Markdown", () => {
 		expect(html).toMatch(/<input[^>]*type="checkbox"[^>]*disabled=""[^>]*checked=""/);
 		expect(html).toMatch(/<input[^>]*type="checkbox"[^>]*disabled=""/);
 		expect(html).toContain("<table");
-		expect(html).toContain("const x = 1;");
+		// Highlighted, so the code's words are split into token spans.
+		expect(html.replace(/<[^>]+>/g, "")).toContain("const x = 1;");
 		expect(html).toContain("<del");
 	});
 
@@ -130,6 +146,101 @@ describe("Markdown", () => {
 		for (const label of ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"]) {
 			expect(html).toContain(`>${label}</span>`);
 		}
+	});
+});
+
+describe("Markdown code highlighting", () => {
+	it("highlights a fence in a pinned language with highlight.js classes, offline", () => {
+		const html = render(["```ts", 'const answer: number = 42; // the "answer"', "```"].join("\n"));
+		expect(html).toContain("hljs language-ts");
+		expect(html).toMatch(/<span class="hljs-keyword">const<\/span>/);
+		expect(html).toMatch(/<span class="hljs-number">42<\/span>/);
+		expect(html).toMatch(/<span class="hljs-comment">/);
+		expect(html).not.toMatch(/style=/);
+	});
+
+	it("knows the pinned languages and their aliases", () => {
+		const names = highlightedLanguages();
+		for (const name of ["typescript", "javascript", "bash", "json", "yaml", "python", "rust"]) {
+			expect(names).toContain(name);
+		}
+		for (const alias of [
+			"ts",
+			"tsx",
+			"js",
+			"sh",
+			"shell",
+			"html",
+			"yml",
+			"toml",
+			"py",
+			"rs",
+			"md",
+		]) {
+			expect(render([`~~~${alias}`, "x", "~~~"].join("\n")), alias).toContain("hljs");
+		}
+	});
+
+	it("leaves a fence in another language, or none, as plain text and never guesses", () => {
+		for (const fence of ["```cobol", "```", "```<script>"]) {
+			const html = render([fence, "IDENTIFICATION DIVISION. const x = 1;", "```"].join("\n"));
+			expect(html, fence).not.toContain("hljs");
+			expect(html).toContain("IDENTIFICATION DIVISION. const x = 1;");
+		}
+	});
+
+	it("keeps HTML inside highlighted code as text", () => {
+		const html = render(
+			["```html", '<script>window.ran = true</script><img src="x" onerror="y">', "```"].join("\n"),
+		);
+		expect(html).not.toMatch(/<(script|img)[\s>]/);
+		expect(urls(html)).toStrictEqual([]);
+	});
+});
+
+describe("Markdown documents", () => {
+	it("opens a relative link to another listed document in the app", () => {
+		const html = renderDocument(
+			"See [the guide](../guide.md#setup), [c](c%20d.md) and [self](./b.md).",
+		);
+		expect(urls(html)).toStrictEqual([
+			"/projects/ATL/docs/docs/guide.md",
+			"/projects/ATL/docs/docs/guides/c%20d.md",
+			"/projects/ATL/docs/docs/guides/b.md",
+		]);
+		for (const link of html.match(/<a [^>]*>/g) ?? []) {
+			expect(link).toContain("data-doc-link");
+			expect(link).not.toContain("target=");
+		}
+	});
+
+	it("keeps any other relative link as text, and the issue rules for the rest", () => {
+		const html = renderDocument(
+			[
+				"[missing](missing.md)",
+				"[up](../../../etc/passwd)",
+				"[code](../src/index.ts)",
+				"[abs](/docs/guide.md)",
+				"[js](javascript:alert(1))",
+				"[web](https://shipfr.sh)",
+			].join("\n\n"),
+		);
+		expect(urls(html)).toStrictEqual(["https://shipfr.sh/"]);
+		for (const label of ["missing", "up", "code", "abs", "js"])
+			expect(html).toContain(`>${label}</span>`);
+	});
+
+	it("renders images as chips and raw HTML as text in a document too", () => {
+		const html = renderDocument(
+			'![Diagram](../img/a.png)\n\n<img src="https://evil.example/x.png">\n\n<iframe src="https://evil.example"></iframe>',
+		);
+		expect(html).not.toMatch(/<(img|iframe)[\s>]/);
+		expect(urls(html)).toStrictEqual([]);
+	});
+
+	it("sets a document at the reading size and an issue body at the UI size", () => {
+		expect(renderDocument("# Title")).toContain("max-w-[72ch] text-[15px]");
+		expect(render("# Title")).not.toContain("72ch");
 	});
 });
 

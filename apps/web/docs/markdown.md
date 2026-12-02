@@ -1,10 +1,10 @@
-# How issue bodies are rendered
+# How issue bodies and documents are rendered
 
-An issue's body is text from a file anyone can write, so the app renders it as GitHub-flavoured Markdown without letting anything in it run or reach the network. This is how the app applies doc-3's "remark with a sanitiser" ([ADR 0007](../../../docs/adr/0007-the-web-app-packaging-and-sign-in.md) points here). The code is `src/components/markdown.tsx`; its tests are `test/markdown.test.ts` and the browser test in `apps/shipfr/test/web-issues.test.ts`.
+An issue's body and a mounted document are text from files anyone can write, so the app renders them as GitHub-flavoured Markdown without letting anything in it run or reach the network. This is how the app applies doc-3's "remark with a sanitiser" ([ADR 0007](../../../docs/adr/0007-the-web-app-packaging-and-sign-in.md) points here). The code is `src/components/markdown.tsx`; its tests are `test/markdown.test.ts` and the browser tests in `apps/shipfr/test/web-issues.test.ts` and `web-docs.test.ts` (a hostile document, with every request the page makes checked against the service's origin).
 
 ## What is rendered
 
-react-markdown with remark-gfm turns the text into React elements: headings, paragraphs, emphasis, lists, task lists (as disabled checkboxes), block quotes, code (Geist Mono, no highlighting yet), tables, strikethrough, and links written as `[text](url)`, `<url>` or a bare `https://` address. Each element is styled with the app's tokens; there is no typography plugin.
+react-markdown with remark-gfm turns the text into React elements: headings, paragraphs, emphasis, lists, task lists (as disabled checkboxes), block quotes, code (Geist Mono, fenced code highlighted, below), tables, strikethrough, and links written as `[text](url)`, `<url>` or a bare `https://` address. Each element is styled with the app's tokens; there is no typography plugin.
 
 ## What never is
 
@@ -15,6 +15,14 @@ react-markdown with remark-gfm turns the text into React elements: headings, par
 
 The content security policy (`default-src 'self'; img-src 'self' data:`, no `unsafe-eval` or inline script) is the second line behind these rules, not the first.
 
+## Highlighted code
+
+A fenced block whose info string names one of a pinned set of languages is highlighted offline by lowlight (highlight.js's grammars as data, `src/components/highlight.ts`): bash (`sh`, `shell`, `console`, `zsh`), css, diff, go, ini (`toml`), javascript (`js`, `jsx`), json, markdown (`md`), python (`py`), rust (`rs`), sql, typescript (`ts`, `tsx`), xml (`html`, `svg`) and yaml (`yml`). Any other language, or none, stays plain text: nothing guesses. The grammars only split the text into `span`s with `hljs-*` classes, which `styles.css` colours from the theme's tokens, so there is no inline style, no WASM and no script, inside the CSP as it is. The set adds about 73 kB to the bundle (24 kB gzipped); a language joins it by importing its grammar there.
+
+## Documents
+
+A document renders with the same components at the document size (15 / 26, at most 72ch). One rule more: a relative link (`b.md`, `./b.md`, `../guides/b.md`, percent-encoded or not, with any `?` or `#` part dropped) is resolved against the document's folder (`resolveDocLink`), and when it lands on one of the project's listed documents it is a link to that document's page, opened inside the app. Anything else relative (a missing file, a code file, an image, a climb past the project root, `/` or `\` first) stays plain text with its address in the tooltip, so the page never asks the service for a path that isn't a document. Links to other projects' documents and anchors inside a page are not links yet.
+
 ## Later
 
-Syntax highlighting (Shiki) and diagrams (Mermaid) come with the Know slice's documents. Links between issues and documents get their own rules then.
+Diagrams (Mermaid) and local images (SHIP-120, M3).

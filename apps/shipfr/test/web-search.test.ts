@@ -184,14 +184,18 @@ describe.skipIf(browser === null)("search in a browser (SHIP-13.6)", () => {
 		await page.keyboard.press("Enter");
 		await shows(page, `location.pathname === "/projects/ATL/issues/ATL-9"`);
 
-		// A document path is first too, and opens at its document URL (SHIP-13.5's page).
+		// A document path is first too, and opens its page (SHIP-13.5).
 		await page.keyboard.press("/");
 		await searchFor(page, "docs/guides/recovery notes.md", "docs/guides/recovery notes.md");
 		expect((await groups(page))[0]).toBe("exact");
 		const href = "/projects/ATL/docs/docs/guides/recovery%20notes.md";
 		expect(await js(page, `document.querySelector("[data-hit]").getAttribute("href")`)).toBe(href);
 		await page.keyboard.press("Enter");
-		await shows(page, `location.pathname !== "/search"`);
+		await shows(page, `location.pathname === ${JSON.stringify(href)}`);
+		await shows(
+			page,
+			`document.querySelector("[data-doc-page]")?.dataset.docPage === "docs/guides/recovery notes.md"`,
+		);
 		expect(seen).toContain(href);
 
 		// ↑ and ↓ move through the results from the box; Enter opens the one chosen.

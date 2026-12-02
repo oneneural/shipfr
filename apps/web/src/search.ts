@@ -4,6 +4,7 @@ import {
 	SEARCH_QUERY_MAX,
 	type SearchHit,
 } from "@shipfr/contracts";
+import { docHref } from "./docs.ts";
 import { fileName } from "./issues.ts";
 import { projectRef } from "./state.ts";
 
@@ -86,7 +87,7 @@ export function hitHref(hit: SearchHit): string {
 		const ref = hit.id ?? hit.uid ?? `file:${fileName(hit.file)}`;
 		return `${project}/issues/${encodeURIComponent(ref)}`;
 	}
-	return `${project}/docs/${hit.path.split("/").map(encodeURIComponent).join("/")}`;
+	return docHref(projectRef(hit.project), hit.path);
 }
 
 /** A piece of a snippet, marked when it is a matched word. */
