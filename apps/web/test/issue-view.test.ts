@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
 	ISSUE_VIEW_COOKIE,
 	issueViewFromCookie,
+	keepsListMounted,
 	opensAnIssue,
 	opensFromList,
 } from "../src/issue-view.ts";
@@ -36,5 +37,23 @@ describe("returning to the list", () => {
 		expect(opensFromList({ fromList: "STU" }, "ATL")).toBe(false);
 		expect(opensFromList({}, "ATL")).toBe(false);
 		expect(opensFromList(undefined, "ATL")).toBe(false);
+	});
+});
+
+describe("the list's own scroll", () => {
+	it("holds between one project's list and its issues, and nowhere else", () => {
+		expect(keepsListMounted("/projects/ATL", "/projects/ATL/issues/ATL-9")).toBe(true);
+		expect(keepsListMounted("/projects/ATL/issues/ATL-9", "/projects/ATL")).toBe(true);
+		expect(keepsListMounted("/projects/ATL/issues/ATL-9", "/projects/ATL/issues/ATL-43")).toBe(
+			true,
+		);
+		expect(keepsListMounted("/projects/ATL/", "/projects/ATL/issues/file:ATL-50-broken.md")).toBe(
+			true,
+		);
+		expect(keepsListMounted("/projects/ATL", "/projects/STU/issues/STU-1")).toBe(false);
+		expect(keepsListMounted("/projects/ATL", "/projects/ATL/docs")).toBe(false);
+		expect(keepsListMounted("/projects/ATL/docs/guide.md", "/projects/ATL")).toBe(false);
+		expect(keepsListMounted("/search", "/projects/ATL")).toBe(false);
+		expect(keepsListMounted("/projects/ATL", "/projects/ATL/issues")).toBe(false);
 	});
 });

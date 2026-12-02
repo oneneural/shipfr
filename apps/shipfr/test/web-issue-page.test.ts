@@ -241,6 +241,41 @@ describe.skipIf(browser === null)("an issue as a full page (SHIP-11.8)", () => {
 		await context.close();
 	}, 90_000);
 
+	it("keeps the list where it is when it moves and a row opens before the next frame (SHIP-13.13)", async () => {
+		const { address, context, page, problems } = await signedIn();
+		const end = await scrollListToEnd(page);
+		// The router hears that scroll (its event comes with the next frame), then a visit to ATL-41 and back.
+		const frame = "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))";
+		await js(page, frame);
+		await openByClick(page, address, "ATL-41");
+		await page.keyboard.press("Escape");
+		await backOnList(page, address, "ATL-41", end);
+
+		// Home moves the list to its top rows, and a row opens in the same task, before any scroll event: fast keys.
+		const moved = await js<number>(
+			page,
+			`(() => {
+				document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
+				const top = ${list$}.scrollTop;
+				document.querySelector('[data-issue="ATL-101"]').click();
+				return top;
+			})()`,
+		);
+		expect(moved).toBeLessThan(end);
+		await page.waitForURL(`${address}/projects/ATL/issues/ATL-101`);
+		await page.waitForSelector("[data-issue-page] article");
+		await js(page, frame);
+		// Under the page the list stays where it was left, and it is there again on return.
+		expect(await js(page, `${list$}.scrollTop`)).toBe(moved);
+		await page.keyboard.press("Escape");
+		await backOnList(page, address, "ATL-101", moved);
+		await js(page, frame);
+		expect(await js(page, `${list$}.scrollTop`)).toBe(moved);
+
+		expect(problems).toStrictEqual([]);
+		await context.close();
+	});
+
 	it("works by keyboard: Enter opens, the keys scroll the page and leave the list, and Tab reaches Back to issues", async () => {
 		const { address, context, page, requests, problems } = await signedIn();
 
