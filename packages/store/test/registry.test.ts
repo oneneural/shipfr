@@ -39,6 +39,18 @@ describe("reading the registry", () => {
 			"a relative path",
 			'{"schema_version":1,"projects":[{"uid":"019b3fa1-2ce8-7000-8000-000000000001","path":"a","added_at":"t"}]}',
 		],
+		[
+			"a git value that is not an object",
+			'{"schema_version":1,"projects":[{"uid":"019b3fa1-2ce8-7000-8000-000000000001","path":"/a","added_at":"t","git":"main"}]}',
+		],
+		[
+			"a git value with a relative common_dir",
+			'{"schema_version":1,"projects":[{"uid":"019b3fa1-2ce8-7000-8000-000000000001","path":"/a","added_at":"t","git":{"common_dir":".git","branch":"refs/heads/main"}}]}',
+		],
+		[
+			"a git value with a short branch name",
+			'{"schema_version":1,"projects":[{"uid":"019b3fa1-2ce8-7000-8000-000000000001","path":"/a","added_at":"t","git":{"common_dir":"/a/.git","branch":"main"}}]}',
+		],
 	])("reports %s as registry_invalid and never overwrites it", async (_why, text) => {
 		const data = tempFolder();
 		writeFileSync(join(data, "config.json"), text);
@@ -203,6 +215,42 @@ describe("moving a registry entry", () => {
 			projects: [entry(1), { ...entry(2), note: "x", path: "/work/p2" }, entry(3)],
 		});
 		expect(Object.keys(snapshot(data)).sort()).toStrictEqual([".", "./config.json"]);
+	});
+
+	it("reads, adds and moves the Git record (ADR 0008), keeping the entry's other keys", async () => {
+		const data = tempFolder();
+		const git = { common_dir: "/dev/p2/.git", branch: "refs/heads/main" };
+		writeFileSync(
+			join(data, "config.json"),
+			JSON.stringify({ schema_version: 1, projects: [entry(1), { ...entry(2), git, note: "x" }] }),
+		);
+		const registry = createFileRegistry(data);
+		expect((await registry.read()).entries).toStrictEqual([entry(1), { ...entry(2), git }]);
+
+		// Record a branch on an entry that had none, at the same path.
+		const recorded = {
+			...entry(1),
+			git: { common_dir: "/dev/p1/.git", branch: "refs/heads/trunk" },
+		};
+		await registry.update(move(recorded));
+		// Move the other to a worktree on another branch, then out of Git (the record is removed).
+		const other = { ...entry(2), path: "/wt/p2", git: { ...git, branch: "refs/heads/queue" } };
+		await registry.update(move(other));
+		expect(JSON.parse(readFileSync(join(data, "config.json"), "utf8"))).toStrictEqual({
+			schema_version: 1,
+			projects: [recorded, { ...entry(2), path: "/wt/p2", git: other.git, note: "x" }],
+		});
+		await registry.update(move({ ...entry(2), path: "/plain/p2" }));
+		expect(JSON.parse(readFileSync(join(data, "config.json"), "utf8")).projects[1]).toStrictEqual({
+			...entry(2),
+			path: "/plain/p2",
+			note: "x",
+		});
+
+		// An add writes it as given.
+		const added = { ...entry(3), git: { common_dir: "/dev/p3/.git", branch: "refs/heads/main" } };
+		await registry.update(add(added));
+		expect((await registry.read()).entries.at(-1)).toStrictEqual(added);
 	});
 
 	it("keeps an add and a move that race", async () => {

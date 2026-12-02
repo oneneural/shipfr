@@ -127,7 +127,7 @@ export const TOOLS: readonly Tool[] = [
 				issues: page.value.rows,
 				next_cursor: page.value.next_cursor,
 			};
-			return { ok: true, value, warnings: listed.warnings };
+			return { ...listed, value };
 		},
 	}),
 	tool<IssueShowArgs>({

@@ -20,6 +20,19 @@ export interface ProjectSummary {
 	readonly diagnostics: readonly Diagnostic[];
 	/** The issue files in `.shipfr/issues/`, valid or not; null when the project or the folder can't be read. */
 	readonly issue_count: number | null;
+	/**
+	 * The Git repository and home branch the registry records for the project's checkout (ADR 0008); null when it
+	 * records none (outside Git, or registered before ShipFR recorded it).
+	 */
+	readonly git: ProjectGit | null;
+}
+
+/** What the registry records about a project's checkout in Git (ADR 0008). */
+export interface ProjectGit {
+	/** The real absolute path of the repository's common Git directory. */
+	readonly common_dir: string;
+	/** The full ref of the branch the registered checkout works on, such as `refs/heads/main`. */
+	readonly home_branch: string;
 }
 
 export interface ProjectDetail extends ProjectSummary {
@@ -63,21 +76,27 @@ export interface AddProjectResult {
  * - `missing`: no `.shipfr/project.md` there (the folder was moved, deleted or is not mounted).
  * - `other_project`: the descriptor there belongs to another project.
  * - `same_folder`: the old path now leads to the new folder (a symbolic link, or a case-only rename).
+ * - `other_worktree`: the old path still holds the project, in another Git worktree of the same repository; the queue
+ *   moves here (ADR 0008).
  */
-export type PreviousPathState = "missing" | "other_project" | "same_folder";
+export type PreviousPathState = "missing" | "other_project" | "same_folder" | "other_worktree";
 
 /**
  * - `relocated`: the registered path now points to the new folder.
- * - `already_registered`: the project is already registered at this folder; nothing changed.
+ * - `branch_accepted`: the project stays at this folder, and its home branch is now the one checked out here (or
+ *   the registry's Git record changed: recorded for the first time, or removed when the folder left Git).
+ * - `already_registered`: the project is already registered at this folder, as it is; nothing changed.
  */
-export type RelocateOutcome = "relocated" | "already_registered";
+export type RelocateOutcome = "relocated" | "branch_accepted" | "already_registered";
 
 export interface RelocateProjectResult {
 	readonly outcome: RelocateOutcome;
 	/** The path the project was registered at before; the same as `project.path` when nothing changed. */
 	readonly previous_path: string;
-	/** What the old path held; null when nothing changed. */
+	/** What the old path held; null when the path didn't change. */
 	readonly previous_state: PreviousPathState | null;
+	/** The home branch the registry recorded before, when it changed (null when there was none); else null. */
+	readonly previous_home_branch: string | null;
 	/** The project at its new path. */
 	readonly project: ProjectDetail;
 }

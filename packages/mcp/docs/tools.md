@@ -4,7 +4,7 @@
 
 ## The tools
 
-Every tool takes an optional `project`: a key (`ATL`), a UID or a folder path, as `--project`. Without it, the scope is the project the server's working folder is in (MCP clients start the server in their own folder).
+Every tool takes an optional `project`: a key (`ATL`), a UID or a folder path, as `--project`. Without it, the scope is the project the server's working folder is in (MCP clients start the server in their own folder). An agent in another Git worktree of a registered checkout's repository works on the registered checkout's queue, and each result's `meta.worktree` names its worktree; while the registered checkout is off its home branch, `issue_create`, `issue_edit`, `issue_claim` and `issue_renew` fail with `conflict.branch_switched` and reads carry a warning ([ADR 0008](../../../docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md), [output](../../cli/docs/output.md#from-another-git-worktree)).
 
 | Tool | As | Arguments beyond `project` | `data` |
 | --- | --- | --- | --- |

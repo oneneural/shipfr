@@ -98,6 +98,14 @@ These compare a registry entry with the disk, in `src/project-view.ts`:
 The `registry.project_missing` and `registry.uid_mismatch` messages end with "If it moved, run `shipfr project relocate` in its new folder."
 | `registry.duplicate_key` | warning | Another registered project uses the same key | unchanged |
 
+The branch checks of [ADR 0008](../../../docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md), in `src/worktree.ts`, add these warnings to a command's result, never to a file:
+
+| Code | Severity | When |
+| --- | --- | --- |
+| `project.branch_switched` | warning | A read while the registered checkout is off its home branch: what it shows is that branch's files |
+| `project.git_unavailable` | warning | A read of a project whose entry records a repository, when Git can't be run or the checkout left it |
+| `project.home_branch_recorded` | warning | The first write or claim on a project registered before ADR 0008 recorded its home branch |
+
 ## What blocks a write
 
 `issue edit` checks, under the project lock, the project and every issue file again, then refuses to write (`issue create` refuses on the same project rows, and never on the other issue files, whose numbers it counts):
@@ -107,6 +115,8 @@ The `registry.project_missing` and `registry.uid_mismatch` messages end with "If
 | A descriptor that is `invalid` (any error) | `validation.failed`, the descriptor's diagnostics | 5 |
 | A descriptor with a newer `schema_version` (the project is read-only) | `schema.unsupported` | 5 |
 | A project `missing` on disk | `not_found.project` | 3 |
+| A project whose registered checkout is off its home branch (`issue create`, `issue edit`; [ADR 0008](../../../docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md)) | `conflict.branch_switched` | 4 |
+| A project whose registry entry records a repository, when Git can't be run or the checkout left it | `store.git_unavailable` | 6 |
 | An issue with any error, from its own checks or the cross-file ones (`malformed.*`, `refused.no_frontmatter`, `validation.*`, `identity.duplicate_uid`, `file.unreadable`) | `validation.failed`, the file's diagnostics | 5 |
 | An issue with a newer `schema_version` | `schema.unsupported` | 5 |
 | A valid issue with a field to change that the splice can't change (an alias, anchor, tag or folded value, or a comment inside a list or estimate: the editing profile's `refused.value_*`, naming the key) | `edit.refused`, that diagnostic | 5 |

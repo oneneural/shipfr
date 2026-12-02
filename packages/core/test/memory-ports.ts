@@ -12,6 +12,8 @@ import type {
 	EventSink,
 	FieldEdit,
 	FieldsEdit,
+	GitRead,
+	GitReader,
 	InterruptedWrite,
 	IssueCreateWrite,
 	IssueFolderRead,
@@ -301,6 +303,52 @@ export class MemoryRegistry implements Registry {
 	}
 }
 
+/** One work tree the fake Git knows: its root, its repository and what its HEAD is on. */
+export interface MemoryWorktree {
+	root: string;
+	commonDir: string;
+	branch: string | null;
+	head: string | null;
+}
+
+/**
+ * Git in memory: work trees by root. A folder inside one (the deepest) reads as that work tree; any other folder as
+ * no repository, or every folder as `unavailable` when `unavailable` is set. Counts the calls.
+ */
+export class MemoryGit implements GitReader {
+	readonly worktrees: MemoryWorktree[] = [];
+	unavailable: string | undefined;
+	calls = 0;
+
+	/** Adds a work tree on `branch` (a short name; null for a detached HEAD) and returns it, to switch it later. */
+	add(root: string, commonDir: string, branch: string | null = "main"): MemoryWorktree {
+		const tree: MemoryWorktree = {
+			root,
+			commonDir,
+			branch: branch === null ? null : `refs/heads/${branch}`,
+			head: branch === null ? "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b" : null,
+		};
+		this.worktrees.push(tree);
+		return tree;
+	}
+
+	/** Moves a work tree's HEAD to `branch`, or detaches it (null). */
+	static switch(tree: MemoryWorktree, branch: string | null): void {
+		tree.branch = branch === null ? null : `refs/heads/${branch}`;
+		tree.head = branch === null ? "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b" : null;
+	}
+
+	async inspect(folder: string): Promise<GitRead> {
+		this.calls += 1;
+		if (this.unavailable !== undefined) return { kind: "unavailable", message: this.unavailable };
+		const tree = this.worktrees
+			.filter((t) => folder === t.root || folder.startsWith(`${t.root}/`))
+			.sort((a, b) => b.root.length - a.root.length)[0];
+		if (tree === undefined) return { kind: "none" };
+		return { kind: "worktree", ...tree };
+	}
+}
+
 /** Project locks in memory: records which projects are held and every lock taken. */
 export class MemoryLocks implements ProjectLocks {
 	readonly held = new Set<string>();
@@ -522,9 +570,11 @@ export function memoryPorts(
 	locks = new MemoryLocks(),
 	events = new MemoryEvents(),
 	runtime = new MemoryRuntime(),
+	git = new MemoryGit(),
 ): Ports & {
 	content: MemoryContent;
 	registry: MemoryRegistry;
+	git: MemoryGit;
 	locks: MemoryLocks;
 	events: MemoryEvents;
 	runtime: MemoryRuntime;
@@ -536,6 +586,7 @@ export function memoryPorts(
 	return {
 		content,
 		registry,
+		git,
 		locks,
 		events,
 		runtime,

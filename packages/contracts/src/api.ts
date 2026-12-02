@@ -16,9 +16,18 @@ import type {
 	WorkspaceInfo,
 } from "./records.ts";
 
-/** The result of every operation: a value with any warnings, or one typed error. */
+/**
+ * The result of every operation: a value with any warnings, or one typed error. `worktree` is set when the command
+ * ran in another Git worktree of the project's repository and reached the registered checkout's queue from there
+ * (ADR 0008): the root of the worktree it ran in. Envelopes print it as `meta.worktree`.
+ */
 export type Outcome<T> =
-	| { readonly ok: true; readonly value: T; readonly warnings: readonly Diagnostic[] }
+	| {
+			readonly ok: true;
+			readonly value: T;
+			readonly warnings: readonly Diagnostic[];
+			readonly worktree?: string;
+	  }
 	| { readonly ok: false; readonly error: ShipfrError };
 
 /** Where a command runs, and the project the caller named, if any (`--project`: a key, a UID or a path). */

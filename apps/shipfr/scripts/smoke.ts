@@ -592,6 +592,69 @@ try {
 		"relocating changed no byte or mtime in the project",
 	);
 
+	// Git worktrees (ADR 0008): a second worktree reaches the registered checkout's queue, and a branch switch there
+	// pauses writes until it switches back. Proves the installed file can ask Git.
+	const gitEnv = { ...shipfrEnv, GIT_CONFIG_NOSYSTEM: "1" };
+	const git = (cwd: string, ...args: string[]): Run => {
+		const result = spawnSync(
+			"git",
+			[
+				"-c",
+				"user.name=smoke",
+				"-c",
+				"user.email=smoke@example.invalid",
+				"-c",
+				"commit.gpgsign=false",
+				...args,
+			],
+			{ cwd, env: gitEnv, encoding: "utf8" },
+		);
+		return {
+			label: `git ${args.join(" ")}`,
+			code: result.status,
+			stdout: result.stdout,
+			stderr: result.stderr,
+		};
+	};
+	const repo = join(home, "dev", "worktrees");
+	mkdirSync(repo, { recursive: true });
+	check(
+		git(repo, "init", "-q", "-b", "main").code === 0,
+		"git init a repository for the worktree journey",
+	);
+	const addRepo = shipfr(["project", "add", "--init", "--key", "WTS", "--name", "Worktrees"], repo);
+	check(addRepo.code === 0, "project add --init in the repository", addRepo);
+	check(
+		shipfr(["issue", "create", "--title", "Shared queue"], repo).code === 0,
+		"issue create there",
+	);
+	check(
+		git(repo, "add", "-A").code === 0 && git(repo, "commit", "-q", "-m", "wts").code === 0,
+		"commit it",
+	);
+	const linked = join(home, "dev", "worktrees-b");
+	check(git(repo, "worktree", "add", "-q", linked, "-b", "feat-b").code === 0, "git worktree add");
+	const fromLinked = json(["issue", "list"], linked, "issue.list", true);
+	check(
+		(fromLinked.data?.project as { path?: string } | undefined)?.path === repo &&
+			JSON.stringify(fromLinked).includes(`"worktree":"${linked}"`),
+		"issue list in the second worktree reads the registered checkout's queue and names the worktree",
+	);
+	check(
+		git(repo, "switch", "-q", "-c", "feature-x").code === 0,
+		"git switch on the registered checkout",
+	);
+	const paused = shipfr(["issue", "edit", "WTS-1", "--status", "done", "--json"], linked);
+	check(
+		paused.code === 4 &&
+			(JSON.parse(paused.stdout) as Envelope).error?.code === "conflict.branch_switched",
+		"an edit while it is on another branch: conflict.branch_switched, exit 4",
+		paused,
+	);
+	check(git(repo, "switch", "-q", "main").code === 0, "git switch back");
+	const resumed = shipfr(["issue", "edit", "WTS-1", "--status", "done"], linked);
+	check(resumed.code === 0, "the edit works again from the second worktree", resumed);
+
 	// A reader that stops at once (`| :`): no stack trace, and the command's own exit code.
 	const piped = spawnSync(
 		"sh",

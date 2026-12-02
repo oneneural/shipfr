@@ -2,7 +2,8 @@ import type { Outcome, ProjectDetail, Scope, ShipfrError } from "@shipfr/contrac
 import { failure, success } from "./outcome.ts";
 import { isInside } from "./paths.ts";
 import { checkOldPath, folderProject, movedError } from "./placement.ts";
-import type { ContentReader } from "./ports.ts";
+import type { ContentReader, GitReader } from "./ports.ts";
+import { copyIn, otherWorktree } from "./worktree.ts";
 
 const UID_ANY_CASE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const KEY_ANY_CASE = /^[A-Za-z][A-Za-z0-9]{1,9}$/;
@@ -14,11 +15,14 @@ const KEY_ANY_CASE = /^[A-Za-z][A-Za-z0-9]{1,9}$/;
  * - Without it, the project the current directory is in: the nearest folder at or above it holding
  *   `.shipfr/project.md`, when that folder is registered. A project registered at another path (moved or copied) is
  *   `conflict.project_moved`.
+ * - A folder in another Git worktree of a registered checkout's repository is that project (ADR 0008); the outcome's
+ *   `worktree` is the root of the worktree it ran in.
  */
 export async function resolveProject(
 	scope: Scope,
 	projects: readonly ProjectDetail[],
 	content: ContentReader,
+	git: GitReader,
 ): Promise<Outcome<ProjectDetail>> {
 	const { cwd, project: ref } = scope;
 	if (ref !== undefined) {
@@ -47,8 +51,8 @@ export async function resolveProject(
 			}
 		}
 		const folder = await content.resolveDirectory(cwd, ref);
-		const found = folder === null ? null : await inFolder(projects, folder, content);
-		if (found?.kind === "project") return success(found.project);
+		const found = folder === null ? null : await inFolder(projects, folder, content, git);
+		if (found?.kind === "project") return reached(found);
 		if (found?.kind === "moved") return { ok: false, error: found.error };
 		return failure(
 			"not_found.project",
@@ -64,8 +68,8 @@ export async function resolveProject(
 	}
 
 	const folder = await content.resolveDirectory(cwd, ".");
-	const found = folder === null ? null : await inFolder(projects, folder, content);
-	if (found?.kind === "project") return success(found.project);
+	const found = folder === null ? null : await inFolder(projects, folder, content, git);
+	if (found?.kind === "project") return reached(found);
 	if (found?.kind === "moved") return { ok: false, error: found.error };
 	if (found?.kind === "unregistered" && found.inside !== undefined) {
 		return failure(
@@ -86,9 +90,18 @@ export async function resolveProject(
 	});
 }
 
-/** What a folder is in: a registered project, a project registered elsewhere, an unregistered project, or none (null). */
+function reached(found: Extract<InFolder, { kind: "project" }>): Outcome<ProjectDetail> {
+	return found.worktree === undefined
+		? success(found.project)
+		: { ok: true, value: found.project, warnings: [], worktree: found.worktree };
+}
+
+/**
+ * What a folder is in: a registered project (reached from another worktree when `worktree` is set), a project
+ * registered elsewhere, an unregistered project, or none (null).
+ */
 type InFolder =
-	| { readonly kind: "project"; readonly project: ProjectDetail }
+	| { readonly kind: "project"; readonly project: ProjectDetail; readonly worktree?: string }
 	| { readonly kind: "moved"; readonly error: ShipfrError }
 	| {
 			readonly kind: "unregistered";
@@ -100,12 +113,14 @@ type InFolder =
 /**
  * The project a folder is in. The nearest `.shipfr/project.md` at or above it wins, like Git: when that root is a
  * registered project's, that project; when its UID is registered at another path, `conflict.project_moved` (moved,
- * a copy, or can't tell); otherwise it is unregistered, even inside another registered project's folder.
+ * a copy, or can't tell); otherwise it is unregistered, even inside another registered project's folder. When none
+ * of that finds a registered project, the worktree rules can (`inWorktree`).
  */
 async function inFolder(
 	projects: readonly ProjectDetail[],
 	folder: string,
 	content: ContentReader,
+	git: GitReader,
 ): Promise<InFolder | null> {
 	const registered = deepestContaining(projects, folder);
 	const root = await content.findProjectRoot(folder);
@@ -114,9 +129,11 @@ async function inFolder(
 	if (registered !== undefined && (root === null || isInside(root, registered.path))) {
 		return { kind: "project", project: registered };
 	}
-	if (root === null) return null;
-	const project = await folderProject(content, root);
+	const project = root === null ? null : await folderProject(content, root);
 	const entry = project === null ? undefined : projects.find((p) => p.uid === project.uid);
+	const other = await inWorktree(projects, folder, root, entry, git);
+	if (other !== null) return other;
+	if (root === null) return null;
 	if (project !== null && entry !== undefined) {
 		const old = await checkOldPath(content, entry, root);
 		return { kind: "moved", error: movedError(project, entry, root, old) };
@@ -124,6 +141,45 @@ async function inFolder(
 	return registered === undefined
 		? { kind: "unregistered", root }
 		: { kind: "unregistered", root, inside: registered };
+}
+
+/**
+ * ADR 0008's two rules, for a folder no registered path holds. The folder is a registered project's when it is in
+ * another worktree of the same repository and either (1) inside that worktree's copy of the project folder, with no
+ * other project's descriptor nearer, or (2) its nearest descriptor (`root`) has the project's UID (the project
+ * folder moved within the repository on that branch). Rule 1 needs the repository the registry records; rule 2 also
+ * works for an entry that records none, by asking Git about the registered path. Git is asked only when a rule can
+ * apply.
+ */
+async function inWorktree(
+	projects: readonly ProjectDetail[],
+	folder: string,
+	root: string | null,
+	byUid: ProjectDetail | undefined,
+	git: GitReader,
+): Promise<InFolder | null> {
+	const recorded = projects.filter((p) => p.git !== null);
+	if (byUid === undefined && recorded.length === 0) return null;
+	const here = await git.inspect(folder);
+	if (here.kind !== "worktree") return null;
+
+	if (byUid !== undefined) {
+		const registered = await otherWorktree(git, byUid, here);
+		return registered === null ? null : { kind: "project", project: byUid, worktree: here.root };
+	}
+
+	let best: { project: ProjectDetail; copy: string } | null = null;
+	for (const project of recorded) {
+		if (project.git?.common_dir !== here.commonDir) continue;
+		const registered = await otherWorktree(git, project, here);
+		const copy = registered === null ? null : copyIn(project, registered, here);
+		if (copy === null || !isInside(copy, folder)) continue;
+		if (best === null || copy.length > best.copy.length) best = { project, copy };
+	}
+	if (best === null) return null;
+	// Another project's descriptor nearer the folder wins, as the nearest descriptor always does.
+	if (root !== null && root !== best.copy && isInside(best.copy, root)) return null;
+	return { kind: "project", project: best.project, worktree: here.root };
 }
 
 function deepestContaining(

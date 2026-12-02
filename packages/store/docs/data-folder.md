@@ -19,15 +19,21 @@ ShipFR keeps machine-local state in one user data folder. Project files never ho
 {
   "schema_version": 1,
   "projects": [
-    { "uid": "019b3fa1-2ce8-7000-8000-000000000001", "path": "/Users/dana/dev/atlas", "added_at": "2026-11-29T12:00:00Z" }
+    {
+      "uid": "019b3fa1-2ce8-7000-8000-000000000001",
+      "path": "/Users/dana/dev/atlas",
+      "added_at": "2026-11-29T12:00:00Z",
+      "git": { "common_dir": "/Users/dana/dev/atlas/.git", "branch": "refs/heads/main" }
+    }
   ]
 }
 ```
 
-- Only machine-local facts: the project's UID, its root as a real path, and when it was added. Key and name always come from the project's descriptor.
+- Only machine-local facts: the project's UID, its root as a real path, when it was added and, for a checkout in Git, its repository and home branch. Key and name always come from the project's descriptor.
+- **`git`** (optional, [ADR 0008](../../../docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md)): `common_dir` is the real path of the repository's common Git directory, `branch` the full ref of the home branch. `project add` writes it from the branch checked out (none outside Git or on a detached HEAD); `project relocate` rewrites it, or removes it when the folder is no longer in a repository; the first write or claim on an entry without it records it. `schema_version` stays 1: an older ShipFR keeps the key but doesn't pause. A `git` that isn't an object with an absolute `common_dir` and a `refs/` branch is `store.registry_invalid`.
 - A missing file is an empty registry. A file that isn't valid JSON, has no valid `schema_version`, a newer one, or a malformed entry is `store.registry_invalid` and is never overwritten.
 - Keys this version doesn't know, at the top level or in an entry, are kept when ShipFR writes the file, so preferences can join later.
-- **Moving an entry** (`project relocate`): only that entry's `path` changes, to the project's new real path; its `uid`, `added_at`, unknown keys and position in the list stay. Core holds the project's lock (below) and then the registry lock while it decides, so a relocation waits for an edit in flight; edits never take the registry lock and `project add` never takes a project lock, so the two can't deadlock.
+- **Moving an entry** (`project relocate`, or recording a home branch): only that entry's `path` and `git` change, to the project's new real path and Git record; its `uid`, `added_at`, unknown keys and position in the list stay. Core holds the project's lock (below) and then the registry lock while it decides, so a relocation waits for an edit in flight; edits never take the registry lock and `project add` never takes a project lock, so the two can't deadlock.
 
 ## Writing safely
 
@@ -153,6 +159,10 @@ The local service ([ADR 0003](../../../docs/adr/0003-one-local-service-per-user.
 - **Stale files:** a lock whose pid is dead on this host, one that can't be parsed and is over 5 s old, or a lock and record whose address nothing answers (the pid was reused) are left by a stopped service. `service start` and `service stop` remove them, only after re-reading that they are still the same session's; a record without its session's lock goes too.
 - **One service per data folder:** a second start finds the lock held by a live service and reports that service.
 - The service writes project files through the same project locks (above) as an in-process CLI, so the two never write at once.
+
+## Asking Git
+
+`createGitReader` answers which work tree, repository and branch a folder is in, for [ADR 0008](../../../docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md): one `git --no-optional-locks -c core.fsmonitor=false rev-parse --path-format=absolute --git-common-dir --show-toplevel --symbolic-full-name HEAD` in the folder, with every `GIT_*` variable removed from the environment and a 5-second limit. A detached HEAD asks once more for its commit, an unborn branch for its ref (`git symbolic-ref -q HEAD`). Paths come back as real paths. A folder outside a work tree (or a bare repository, or a folder that doesn't exist) is `none`; no `git` binary, a timeout or any other failure is `unavailable`. It only reads: no lock, no index refresh, no hook.
 
 ## Reading project files
 

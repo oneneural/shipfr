@@ -12,7 +12,7 @@ import type {
 	WriteJournal,
 	WritePlan,
 } from "./ports.ts";
-import { viewProject } from "./project-view.ts";
+import { entryOf, viewProject } from "./project-view.ts";
 
 interface JournalPorts {
 	readonly content: ContentStore;
@@ -216,7 +216,7 @@ async function receiptOf(
 		return success({ ...planned, issue: { ...planned.issue, updated_at: modifiedAt } });
 	}
 	// A create: read back as `issue create` does.
-	const current = await viewProject(content, project);
+	const current = await viewProject(content, entryOf(project));
 	const loaded = await loadIssues(content, current);
 	if (!loaded.ok) return loaded;
 	const created = loaded.value.find((file) => file.name === entry.file);

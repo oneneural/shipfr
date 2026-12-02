@@ -378,7 +378,7 @@ describe("a copy put back at the old path after relocating", () => {
 		const list = success<ProjectList>(await m.run(["project", "list", "--json"]));
 		expect(list.data.projects).toMatchObject([{ uid: ATLAS_UID, path: work, state: "ok" }]);
 
-		const copyHint = `ShipFR works with one checkout per project for now: use ${work}, or remove this copy.`;
+		const copyHint = `ShipFR works with one checkout per project, and with Git worktrees of its repository: use ${work}, or remove this copy.`;
 		const inside = await m.run(["issue", "list"], atlas);
 		expect(inside).toStrictEqual({
 			code: 4,

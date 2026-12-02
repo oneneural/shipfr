@@ -22,11 +22,14 @@ import type {
 	ContentStore,
 	EventSink,
 	FieldEdit,
+	GitReader,
 	InterruptedWrite,
 	ProjectLocks,
+	Registry,
 	RuntimeStore,
 } from "./ports.ts";
-import { viewProject } from "./project-view.ts";
+import { entryOf, viewProject } from "./project-view.ts";
+import { decorate, gateWrite } from "./worktree.ts";
 import { checkProjectWritable } from "./writable.ts";
 
 /** A full revision, or `sha256:` and at least the first 12 hex digits of one, as `issue show` prints it. */
@@ -35,6 +38,8 @@ const FULL_REVISION_LENGTH = "sha256:".length + 64;
 
 interface EditPorts {
 	readonly content: ContentStore;
+	readonly registry: Registry;
+	readonly git: GitReader;
 	readonly locks: ProjectLocks;
 	readonly clock: Clock;
 	readonly runtime: RuntimeStore;
@@ -69,138 +74,153 @@ export async function editIssue(
 			? null
 			: { key: key.value, operation: "issue.edit" as const, projectUid: project.uid, input };
 
-	return ports.locks.withProjectLock(project.uid, () =>
-		journaledWrite(ports, project, "issue.edit", keyed, async (session) => {
-			// Read again under the lock: another writer may have changed the project since it was resolved.
-			const current = await viewProject(ports.content, project);
-			const writable = checkProjectWritable(current);
-			if (!writable.ok) return writable;
-			const loaded = await loadIssues(ports.content, current);
-			if (!loaded.ok) return loaded;
-			const found = findIssue(loaded.value, ref.value, current, "Edit");
-			if (!found.ok) return found;
-			const { name, detail } = found.value;
-			// A file without a readable `id` is named by the ID its file name starts with, as `issue show` finds it.
-			const shown = detail.id ?? fileNameId(name) ?? detail.uid ?? name;
+	return ports.locks.withProjectLock(project.uid, async () => {
+		// A paused project writes nothing and settles no journal entry (ADR 0008).
+		const gate = await gateWrite(ports, project);
+		if (!gate.ok) return gate;
+		const written = await journaledWrite<IssueEdit>(
+			ports,
+			project,
+			"issue.edit",
+			keyed,
+			async (session) => {
+				// Read again under the lock: another writer may have changed the project since it was resolved.
+				const current = await viewProject(ports.content, entryOf(project));
+				const writable = checkProjectWritable(current);
+				if (!writable.ok) return writable;
+				const loaded = await loadIssues(ports.content, current);
+				if (!loaded.ok) return loaded;
+				const found = findIssue(loaded.value, ref.value, current, "Edit");
+				if (!found.ok) return found;
+				const { name, detail } = found.value;
+				// A file without a readable `id` is named by the ID its file name starts with, as `issue show` finds it.
+				const shown = detail.id ?? fileNameId(name) ?? detail.uid ?? name;
 
-			const blocks = session.blocked.filter(
-				(entry) =>
-					entry.file === name || (entry.issueUid !== null && entry.issueUid === detail.uid),
-			);
-			if (blocks.length > 0) {
-				const acknowledged =
-					expected.value !== null && (detail.revision?.startsWith(expected.value) ?? false);
-				const first = blocks[0] as InterruptedWrite;
-				if (!acknowledged) return interrupted(shown, detail.file, detail.revision, first);
-				for (const entry of blocks) await ports.runtime.dropWrite(entry.id);
-			}
-
-			if (detail.state === "read_only") {
-				return failure(
-					"schema.unsupported",
-					`${shown} (${detail.file}) uses a newer file format than this ShipFR supports, so it is never written.`,
-					{
-						hint: "Update ShipFR to edit it.",
-						details: { file: detail.file, diagnostics: detail.diagnostics },
-					},
+				const blocks = session.blocked.filter(
+					(entry) =>
+						entry.file === name || (entry.issueUid !== null && entry.issueUid === detail.uid),
 				);
-			}
-			if (detail.state === "invalid" || detail.revision === null || detail.status === null) {
-				return failure(
-					"validation.failed",
-					`${shown} (${detail.file}) has problems, so ShipFR won't write it until they are fixed.`,
-					{
-						hint: `Fix the errors below in an editor; \`shipfr issue show ${shown}\` lists them.`,
-						details: { file: detail.file, diagnostics: detail.diagnostics },
-					},
-				);
-			}
+				if (blocks.length > 0) {
+					const acknowledged =
+						expected.value !== null && (detail.revision?.startsWith(expected.value) ?? false);
+					const first = blocks[0] as InterruptedWrite;
+					if (!acknowledged) return interrupted(shown, detail.file, detail.revision, first);
+					for (const entry of blocks) await ports.runtime.dropWrite(entry.id);
+				}
 
-			// The revision is checked before deciding whether anything changes, so a stale caller always hears of it.
-			const revision = detail.revision;
-			const previousStatus: IssueStatus = detail.status;
-			if (expected.value !== null && !revision.startsWith(expected.value)) {
-				return stale(shown, detail.file, expected.value, revision);
-			}
-			const changes = changesOf(asked.value, detail);
-			const result = (
-				changed: readonly FieldChange[],
-				now: string,
-				updatedAt: string | null = detail.updated_at,
-			): IssueEdit => ({
-				project: refOf(current),
-				issue: {
-					...applied(summarizeIssue(detail), changed),
+				if (detail.state === "read_only") {
+					return failure(
+						"schema.unsupported",
+						`${shown} (${detail.file}) uses a newer file format than this ShipFR supports, so it is never written.`,
+						{
+							hint: "Update ShipFR to edit it.",
+							details: { file: detail.file, diagnostics: detail.diagnostics },
+						},
+					);
+				}
+				if (detail.state === "invalid" || detail.revision === null || detail.status === null) {
+					return failure(
+						"validation.failed",
+						`${shown} (${detail.file}) has problems, so ShipFR won't write it until they are fixed.`,
+						{
+							hint: `Fix the errors below in an editor; \`shipfr issue show ${shown}\` lists them.`,
+							details: { file: detail.file, diagnostics: detail.diagnostics },
+						},
+					);
+				}
+
+				// The revision is checked before deciding whether anything changes, so a stale caller always hears of it.
+				const revision = detail.revision;
+				const previousStatus: IssueStatus = detail.status;
+				if (expected.value !== null && !revision.startsWith(expected.value)) {
+					return stale(shown, detail.file, expected.value, revision);
+				}
+				const changes = changesOf(asked.value, detail);
+				const result = (
+					changed: readonly FieldChange[],
+					now: string,
+					updatedAt: string | null = detail.updated_at,
+				): IssueEdit => ({
+					project: refOf(current),
+					issue: {
+						...applied(summarizeIssue(detail), changed),
+						revision: now,
+						updated_at: updatedAt,
+					},
+					change: changed.length === 0 ? "unchanged" : "replaced",
+					changes: changed,
+					previous_status: previousStatus,
+					previous_revision: revision,
 					revision: now,
-					updated_at: updatedAt,
-				},
-				change: changed.length === 0 ? "unchanged" : "replaced",
-				changes: changed,
-				previous_status: previousStatus,
-				previous_revision: revision,
-				revision: now,
-			});
-			if (changes.length === 0) return success(result([], revision));
+				});
+				if (changes.length === 0) return success(result([], revision));
 
-			const body = changes.find((change) => change.field === "body");
-			const write = await ports.content.editIssueFields(
-				current.path,
-				name,
-				{
-					fields: changes.flatMap(fieldEdit),
-					...(body === undefined ? {} : { body: body.value }),
-					expectedRevision: revision,
-				},
-				session.attempt({
-					issueUid: detail.uid,
-					issueId: detail.id,
-					expectedRevision: revision,
-					// What the receipt will hold, but `updated_at`, which is read from the file if it is settled later.
-					planned: (plan) =>
-						result(writtenChanges(changes, plan.edited, plan.body), plan.newRevision, null),
-				}),
-			);
-			switch (write.kind) {
-				case "written": {
-					session.wrote();
-					const edited = result(
-						writtenChanges(changes, write.edited, write.body),
-						write.revision,
-						write.modifiedAt,
-					);
-					publish(ports.events, {
-						kind: "issue.edited",
-						origin: "shipfr",
-						project: { uid: current.uid, key: current.key, path: current.path },
-						issue: { uid: edited.issue.uid, id: edited.issue.id, file: name, previous_file: null },
-						revision: edited.revision,
-						fields: edited.changes.map((change) => change.field),
-					});
-					return success(edited);
+				const body = changes.find((change) => change.field === "body");
+				const write = await ports.content.editIssueFields(
+					current.path,
+					name,
+					{
+						fields: changes.flatMap(fieldEdit),
+						...(body === undefined ? {} : { body: body.value }),
+						expectedRevision: revision,
+					},
+					session.attempt({
+						issueUid: detail.uid,
+						issueId: detail.id,
+						expectedRevision: revision,
+						// What the receipt will hold, but `updated_at`, which is read from the file if it is settled later.
+						planned: (plan) =>
+							result(writtenChanges(changes, plan.edited, plan.body), plan.newRevision, null),
+					}),
+				);
+				switch (write.kind) {
+					case "written": {
+						session.wrote();
+						const edited = result(
+							writtenChanges(changes, write.edited, write.body),
+							write.revision,
+							write.modifiedAt,
+						);
+						publish(ports.events, {
+							kind: "issue.edited",
+							origin: "shipfr",
+							project: { uid: current.uid, key: current.key, path: current.path },
+							issue: {
+								uid: edited.issue.uid,
+								id: edited.issue.id,
+								file: name,
+								previous_file: null,
+							},
+							revision: edited.revision,
+							fields: edited.changes.map((change) => change.field),
+						});
+						return success(edited);
+					}
+					case "unchanged":
+						return success(result([], revision));
+					case "stale":
+						// Changed by another program between core's read and the write.
+						return stale(shown, detail.file, expected.value ?? revision, write.currentRevision);
+					case "missing":
+						return failure(
+							"not_found.issue",
+							`${detail.file} was removed while ShipFR was editing it.`,
+							{ details: { ref: input.ref, file: detail.file } },
+						);
+					case "refused": {
+						const problem = write.diagnostics.find((d) => d.key !== undefined);
+						const hint = refusedHint(problem?.key, problem?.code);
+						return failure(
+							"edit.refused",
+							`${shown} (${detail.file}) is written in a way ShipFR can't change by replacing one value, so it was not edited.`,
+							{ hint, details: { file: detail.file, diagnostics: write.diagnostics } },
+						);
+					}
 				}
-				case "unchanged":
-					return success(result([], revision));
-				case "stale":
-					// Changed by another program between core's read and the write.
-					return stale(shown, detail.file, expected.value ?? revision, write.currentRevision);
-				case "missing":
-					return failure(
-						"not_found.issue",
-						`${detail.file} was removed while ShipFR was editing it.`,
-						{ details: { ref: input.ref, file: detail.file } },
-					);
-				case "refused": {
-					const problem = write.diagnostics.find((d) => d.key !== undefined);
-					const hint = refusedHint(problem?.key, problem?.code);
-					return failure(
-						"edit.refused",
-						`${shown} (${detail.file}) is written in a way ShipFR can't change by replacing one value, so it was not edited.`,
-						{ hint, details: { file: detail.file, diagnostics: write.diagnostics } },
-					);
-				}
-			}
-		}),
-	);
+			},
+		);
+		return decorate(written, gate.value, undefined);
+	});
 }
 
 /**

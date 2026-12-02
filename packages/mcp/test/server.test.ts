@@ -441,6 +441,7 @@ describe("pagination", () => {
 			name: null,
 			path: `/p${n}`,
 			added_at: "2026-11-30T00:00:00Z",
+			git: null,
 			state: "ok",
 			diagnostics: [],
 			issue_count: 0,

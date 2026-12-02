@@ -32,6 +32,10 @@ async function readProject(
 		name: null,
 		path: entry.path,
 		added_at: entry.added_at,
+		git:
+			entry.git === undefined
+				? null
+				: { common_dir: entry.git.common_dir, home_branch: entry.git.branch },
 		description: null,
 		created_at: null,
 		overview: null,
@@ -114,6 +118,14 @@ async function readProject(
 	};
 }
 
+/** The registry entry a project was viewed from, to view it again. */
+export function entryOf(project: ProjectSummary): RegistryEntry {
+	const { uid, path, added_at, git } = project;
+	return git === null
+		? { uid, path, added_at }
+		: { uid, path, added_at, git: { common_dir: git.common_dir, branch: git.home_branch } };
+}
+
 /** Adds a warning to every project whose key another registered project also uses. */
 export function markDuplicateKeys<T extends ProjectSummary>(projects: readonly T[]): T[] {
 	const byKey = new Map<string, T[]>();
@@ -139,8 +151,8 @@ export function markDuplicateKeys<T extends ProjectSummary>(projects: readonly T
 
 /** The summary fields of a detail, for lists. */
 export function summarize(detail: ProjectDetail): ProjectSummary {
-	const { uid, key, name, path, added_at, state, diagnostics, issue_count } = detail;
-	return { uid, key, name, path, added_at, state, diagnostics, issue_count };
+	const { uid, key, name, path, added_at, git, state, diagnostics, issue_count } = detail;
+	return { uid, key, name, path, added_at, git, state, diagnostics, issue_count };
 }
 
 function text(value: unknown): string | null {

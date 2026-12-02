@@ -22,12 +22,14 @@ export type ErrorCode =
 	| "conflict.write_interrupted"
 	| "conflict.claim_held"
 	| "conflict.claim_lost"
+	| "conflict.branch_switched"
 	| "validation.failed"
 	| "edit.refused"
 	| "schema.unsupported"
 	| "store.registry_invalid"
 	| "store.locked"
 	| "store.runtime_invalid"
+	| "store.git_unavailable"
 	| "io.failure"
 	| "service.unavailable"
 	| "service.refused"
@@ -68,12 +70,14 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"conflict.write_interrupted": "recovery_required",
 	"conflict.claim_held": "conflict",
 	"conflict.claim_lost": "conflict",
+	"conflict.branch_switched": "recovery_required",
 	"validation.failed": "validation_failed",
 	"edit.refused": "validation_failed",
 	"schema.unsupported": "schema_unsupported",
 	"store.registry_invalid": "store_unavailable",
 	"store.locked": "store_unavailable",
 	"store.runtime_invalid": "store_unavailable",
+	"store.git_unavailable": "store_unavailable",
 	"io.failure": "io_failure",
 	"service.unavailable": "store_unavailable",
 	"service.refused": "store_unavailable",

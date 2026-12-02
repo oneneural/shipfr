@@ -1,6 +1,7 @@
 export { type ContentStoreOptions, createFileContentStore } from "./content-store.ts";
 export { type DataFolderInput, resolveDataFolder } from "./data-folder.ts";
 export type { FileOps, WriteHandle } from "./file-ops.ts";
+export { createGitReader, type GitReaderOptions } from "./git.ts";
 export { createHolderTokens, HOLDERS_FOLDER, type HolderTokens } from "./holder-tokens.ts";
 export { isProcessAlive } from "./lock.ts";
 export { createFileProjectLocks } from "./project-locks.ts";

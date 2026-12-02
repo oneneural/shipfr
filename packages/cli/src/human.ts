@@ -38,6 +38,8 @@ export interface HumanContext {
 	readonly home: string | undefined;
 	/** Set only on a TTY: long titles are cut to fit. */
 	readonly width?: number;
+	/** The Git worktree the command ran in, when it reached the project's registered checkout from another one. */
+	readonly worktree?: string;
 }
 
 const STATE_LABEL: Readonly<Record<ProjectState, string>> = {
@@ -87,6 +89,17 @@ export function projectDetail(project: ProjectDetail, ctx: HumanContext): string
 		["State", project.state === "ok" ? "ok" : STATE_LABEL[project.state]],
 		["Issues", issueCount(project.issue_count)],
 		["Added", project.added_at],
+		...(project.git === null
+			? []
+			: [["Home branch", shortRef(project.git.home_branch)] as [string, string]]),
+		...(ctx.worktree === undefined
+			? []
+			: [
+					["Worktree", `${tilde(ctx.worktree, ctx.home)} (reaches the queue at Path)`] as [
+						string,
+						string,
+					],
+				]),
 		...(project.created_at === null ? [] : [["Created", project.created_at] as [string, string]]),
 		...(project.description === null
 			? []
@@ -124,7 +137,9 @@ export function addResult({ outcome, project }: AddProjectResult, ctx: HumanCont
 				style,
 			).join("\n")}\n`;
 		case "already_registered":
-			return `${name} is already registered at ${path}. Nothing changed.\n`;
+			return ctx.worktree === undefined
+				? `${name} is already registered at ${path}. Nothing changed.\n`
+				: `${name} is registered at ${path}. ${tilde(ctx.worktree, ctx.home)} is another Git worktree of its repository, so commands here use that queue. Nothing changed.\n`;
 	}
 }
 
@@ -136,16 +151,23 @@ export function relocateResult(result: RelocateProjectResult, ctx: HumanContext)
 	if (result.outcome === "already_registered") {
 		return `${name} is already registered at ${path}. Nothing changed.\n`;
 	}
+	const branch = branchChange(result);
+	if (result.outcome === "branch_accepted") {
+		return `${style.ok("Updated")} ${name} at ${path}\n${labelled(branch, style).join("\n")}\n`;
+	}
 	const previous = tilde(result.previous_path, ctx.home);
 	const checked =
 		result.previous_state === "same_folder"
 			? `The old path ${previous} now leads to this folder.`
-			: `The old folder ${previous} no longer holds this project.`;
+			: result.previous_state === "other_worktree"
+				? `${previous} is another Git worktree of the same repository: the queue now lives here.`
+				: `The old folder ${previous} no longer holds this project.`;
 	return `${style.ok("Relocated")} ${name}\n${labelled(
 		[
 			["From", previous],
 			["To", path],
 			["UID", project.uid],
+			...branch,
 			...(project.state === "read_only"
 				? [["State", "read-only: a newer schema, never written by this ShipFR"] as const]
 				: []),
@@ -508,7 +530,30 @@ function diagnosticLines(diagnostics: readonly Diagnostic[], ctx: HumanContext):
 
 function projectLine(project: ProjectRef, ctx: HumanContext): string {
 	const state = project.state === "ok" ? "" : `  ${STATE_LABEL[project.state]}`;
-	return `${title(project)}  ${tilde(project.path, ctx.home)}${state}`;
+	const from =
+		ctx.worktree === undefined ? "" : `  (from worktree ${tilde(ctx.worktree, ctx.home)})`;
+	return `${title(project)}  ${tilde(project.path, ctx.home)}${state}${from}`;
+}
+
+/** `refs/heads/main` as people say it: `main`. */
+function shortRef(ref: string): string {
+	return ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : ref;
+}
+
+/** The home-branch lines of a relocation: the branch it records now, and the one before when it changed. */
+function branchChange(result: RelocateProjectResult): (readonly [string, string])[] {
+	const now = result.project.git;
+	if (now === null && result.previous_home_branch === null) return [];
+	const lines: (readonly [string, string])[] = [
+		[
+			"Home branch",
+			now === null ? "none (no longer in a Git repository)" : shortRef(now.home_branch),
+		],
+	];
+	if (result.previous_home_branch !== null) {
+		lines.push(["Was", shortRef(result.previous_home_branch)]);
+	}
+	return lines;
 }
 
 function issueMarkers(issue: IssueSummary): string[] {

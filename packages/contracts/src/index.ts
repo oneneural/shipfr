@@ -88,6 +88,7 @@ export type {
 	AddProjectResult,
 	PreviousPathState,
 	ProjectDetail,
+	ProjectGit,
 	ProjectList,
 	ProjectState,
 	ProjectSummary,

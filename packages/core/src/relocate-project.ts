@@ -1,5 +1,7 @@
 import type {
 	Outcome,
+	PreviousPathState,
+	ProjectGit,
 	RelocateProjectInput,
 	RelocateProjectResult,
 	ShipfrError,
@@ -8,22 +10,25 @@ import { pathRegistered, registrableDescriptor, viewRegistered } from "./add-pro
 import { publish } from "./events.ts";
 import { failure, success } from "./outcome.ts";
 import { checkOldPath } from "./placement.ts";
-import type { Ports, RegistryDecision, RegistryEntry } from "./ports.ts";
+import type { Ports, RegistryDecision, RegistryEntry, RegistryGit } from "./ports.ts";
 import { DESCRIPTOR_FILE } from "./project-view.ts";
+import { branchSwitched, otherWorktree } from "./worktree.ts";
 
 /**
  * Points a registered project at the folder it now lives in (SHIP-19). The project is the one whose descriptor is at
- * or above the path; its UID picks the registry entry. Only that entry's path changes, so the UID, key, issues and
- * project lock (keyed by UID) carry over. Writes only the registry, never a project file (ADR 0001).
+ * or above the path; its UID picks the registry entry. Only that entry's path and Git record change, so the UID, key,
+ * issues and project lock (keyed by UID) carry over. Writes only the registry, never a project file (ADR 0001).
  *
  * Refused, with nothing written, unless the old path shows the project left it: no descriptor there, another
- * project's, or the old path now leads here.
+ * project's, or the old path now leads here; or the folder is another Git worktree of the same repository, which
+ * moves the queue there (ADR 0008). Run in the registered checkout itself, it records the branch checked out there
+ * as the home branch, which ends a pause (`branch_accepted`); a detached HEAD is refused.
  */
 export async function relocateProject(
 	ports: Ports,
 	input: RelocateProjectInput,
 ): Promise<Outcome<RelocateProjectResult>> {
-	const { content, registry, locks } = ports;
+	const { content, registry, locks, git } = ports;
 	const folder = await content.resolveDirectory(input.cwd, input.path ?? ".");
 	if (folder === null) {
 		return failure("invalid_input", `There is no folder at ${input.path ?? input.cwd}.`, {
@@ -45,54 +50,124 @@ export async function relocateProject(
 	return locks.withProjectLock(uid, async () => {
 		const entry = (await registry.read()).entries.find((e) => e.uid === uid);
 		if (entry === undefined) return { ok: false, error: notRegistered(uid, root) };
-		if (entry.path === root) return unchanged(ports, entry);
+		const here = await git.inspect(root);
+		const project = { uid, key: null, path: root, git: null };
+		if (here.kind === "worktree" && here.branch === null) {
+			return { ok: false, error: branchSwitched(project, entry.git?.branch ?? null, here) };
+		}
+		// What to record: the repository and branch here; none outside Git; as it was when Git can't be asked.
+		const recorded: RegistryGit | undefined =
+			here.kind === "worktree" && here.branch !== null
+				? { common_dir: here.commonDir, branch: here.branch }
+				: here.kind === "none"
+					? undefined
+					: entry.git;
+		if (entry.path === root) {
+			if (sameGit(entry.git, recorded)) return unchanged(ports, entry);
+			return record(ports, entry, root, recorded, null);
+		}
 
 		const old = await checkOldPath(content, entry, root);
-		if (old.kind !== "moved") {
+		let state: PreviousPathState;
+		if (old.kind === "moved") {
+			state = old.state;
+		} else if (
+			old.kind === "copied" &&
+			here.kind === "worktree" &&
+			(await otherWorktree(git, viewOf(entry), here)) !== null
+		) {
+			state = "other_worktree";
+		} else {
 			return {
 				ok: false,
 				error: present(uid, entry, root, old.kind === "unclear" ? old.reason : null),
 			};
 		}
-
-		const decision = await registry.update((current): RegistryDecision => {
-			const now = current.entries.find((e) => e.uid === uid);
-			if (now === undefined) return { kind: "refuse", error: notRegistered(uid, root) };
-			if (now.path === root) return { kind: "keep", entry: now };
-			// Only a ShipFR holding this project's lock changes its path, so this is another program's edit.
-			if (now.path !== entry.path) {
-				return {
-					kind: "refuse",
-					error: {
-						code: "store.locked",
-						message: `The registration of uid ${uid} changed while relocating it (now ${now.path}).`,
-						hint: "Run `shipfr project relocate` again.",
-						details: { uid, registered_path: now.path, path: root },
-					},
-				};
-			}
-			const holder = current.entries.find((e) => e.path === root && e.uid !== uid);
-			if (holder !== undefined)
-				return { kind: "refuse", error: pathRegistered(root, holder).error };
-			return { kind: "move", entry: { ...now, path: root } };
-		});
-		if (decision.kind === "refuse") return { ok: false, error: decision.error };
-		if (decision.kind === "keep") return unchanged(ports, decision.entry);
-
-		const { project, warnings } = await viewRegistered(ports, decision.entry);
-		publish(ports.events, {
-			kind: "project.relocated",
-			origin: "shipfr",
-			project: { uid: project.uid, key: project.key, path: project.path },
-			issue: null,
-			revision: null,
-			fields: null,
-		});
-		return success(
-			{ outcome: "relocated", previous_path: entry.path, previous_state: old.state, project },
-			warnings,
-		);
+		return record(ports, entry, root, recorded, state);
 	});
+}
+
+/**
+ * Writes the entry's new path and Git record, if the registry still holds it as read, and answers: `relocated` when
+ * the path changed (`state` says what the old path held), else `branch_accepted`.
+ */
+async function record(
+	ports: Ports,
+	entry: RegistryEntry,
+	root: string,
+	git: RegistryGit | undefined,
+	state: PreviousPathState | null,
+): Promise<Outcome<RelocateProjectResult>> {
+	const { uid } = entry;
+	const decision = await ports.registry.update((current): RegistryDecision => {
+		const now = current.entries.find((e) => e.uid === uid);
+		if (now === undefined) return { kind: "refuse", error: notRegistered(uid, root) };
+		if (now.path === root && sameGit(now.git, git)) return { kind: "keep", entry: now };
+		// Only a ShipFR holding this project's lock changes its path, so this is another program's edit.
+		if (now.path !== entry.path || !sameGit(now.git, entry.git)) {
+			return {
+				kind: "refuse",
+				error: {
+					code: "store.locked",
+					message: `The registration of uid ${uid} changed while relocating it (now ${now.path}).`,
+					hint: "Run `shipfr project relocate` again.",
+					details: { uid, registered_path: now.path, path: root },
+				},
+			};
+		}
+		const holder = current.entries.find((e) => e.path === root && e.uid !== uid);
+		if (holder !== undefined) return { kind: "refuse", error: pathRegistered(root, holder).error };
+		const { git: _old, ...rest } = now;
+		return {
+			kind: "move",
+			entry: git === undefined ? { ...rest, path: root } : { ...rest, path: root, git },
+		};
+	});
+	if (decision.kind === "refuse") return { ok: false, error: decision.error };
+	if (decision.kind === "keep") return unchanged(ports, decision.entry);
+
+	const { project, warnings } = await viewRegistered(ports, decision.entry);
+	publish(ports.events, {
+		kind: "project.relocated",
+		origin: "shipfr",
+		project: { uid: project.uid, key: project.key, path: project.path },
+		issue: null,
+		revision: null,
+		fields: null,
+	});
+	const branchChanged = entry.git?.branch !== git?.branch;
+	return success(
+		{
+			outcome: state === null ? "branch_accepted" : "relocated",
+			previous_path: entry.path,
+			previous_state: state,
+			previous_home_branch: branchChanged ? (entry.git?.branch ?? null) : null,
+			project,
+		},
+		warnings,
+	);
+}
+
+function sameGit(a: RegistryGit | undefined, b: RegistryGit | undefined): boolean {
+	return a?.common_dir === b?.common_dir && a?.branch === b?.branch;
+}
+
+/** An entry as the worktree rules read it. */
+function viewOf(entry: RegistryEntry): {
+	uid: string;
+	key: null;
+	path: string;
+	git: ProjectGit | null;
+} {
+	return {
+		uid: entry.uid,
+		key: null,
+		path: entry.path,
+		git:
+			entry.git === undefined
+				? null
+				: { common_dir: entry.git.common_dir, home_branch: entry.git.branch },
+	};
 }
 
 async function unchanged(
@@ -105,6 +180,7 @@ async function unchanged(
 			outcome: "already_registered",
 			previous_path: entry.path,
 			previous_state: null,
+			previous_home_branch: null,
 			project,
 		},
 		warnings,
@@ -132,7 +208,7 @@ function present(
 		? {
 				code: "conflict.project_present",
 				message: `${entry.path} still holds this project (uid ${uid}), so ${root} is a copy, not a move. Nothing was changed.`,
-				hint: `ShipFR works with one checkout per project for now: keep working in ${entry.path}, or remove one of the two folders, then run \`shipfr project relocate\` in the one you keep.`,
+				hint: `ShipFR works with one checkout per project, and with Git worktrees of its repository: keep working in ${entry.path}, or remove one of the two folders, then run \`shipfr project relocate\` in the one you keep.`,
 				details,
 			}
 		: {
