@@ -15,6 +15,7 @@ Vite (Rolldown) with the React plugin, React 19, TanStack Router (routes in code
 | `src/api.ts` | The one `@shipfr/client` client (`address: ""`, the page's own origin, no token) and the queries: `["projects"]`, `["project", uid, "issues"]` and `["project", uid, "issue", ref]` |
 | `src/live.ts` | Follows the event stream: what each event makes stale is `invalidationsFor` (`src/issues.ts`); it says when the connection drops, stops or is refused |
 | `src/issues.ts` | Pure helpers for the issue list: groups and their order, issue refs in URLs, relative times, the selection's moves, what an event makes stale, the detail panel's width |
+| `src/issue-view.ts` | The switch: whether an opened issue shows as a full page or in the pane, from its cookie; and whether the list opened the page (for Esc) |
 | `src/theme.ts` | The theme choice: read from and kept in its cookie, applied at once, System following the OS |
 | `src/lib/cookies.ts` | Reading and writing the page's preference cookies (see Themes for why not `localStorage`) |
 | `src/lib/hooks.ts` | `useNow` (a clock for relative times), `useDelayed` (skeletons only after 150 ms), `useWidth` |
@@ -23,7 +24,7 @@ Vite (Rolldown) with the React plugin, React 19, TanStack Router (routes in code
 | `src/fonts.css` | The font faces |
 | `src/components/` | The sidebar (projects, the `⌘⇧P` switcher, the current project's Issues, the theme menu at its foot), the view header, the status bar, the brand, copyable commands, the issue list, status and priority icons, problems, Markdown |
 | `src/components/ui/` | shadcn components (Button, Kbd, Menu with radio items, Tooltip) |
-| `src/screens/` | A project's issues with the detail panel, the first-run screen and the signed-out page |
+| `src/screens/` | A project's issues, an issue as a full page (`issue-page.tsx`) or in the pane (`issue-detail.tsx`, which also holds the parts both share), the first-run screen and the signed-out page |
 | `vite.config.ts` | Builds into `apps/shipfr/web/`, assets never inlined (the CSP allows only files from the service), and writes `.vite/bundled.json` for the pack's license check |
 
 ## Signed in, signed out
@@ -34,13 +35,30 @@ The app never sees the token. `shipfr open` signs the browser in with a one-time
 
 - **Groups** in workflow order (To Do, In Progress, Review, Done), then "No status" for files whose status can't be read; empty groups are hidden. Rows inside are in the CLI's order. Invalid and read-only files are shown with their label, never hidden.
 - **Columns:** status (with the blocked badge), ID, title, priority, labels (two, then `+n`; hidden when the list is under 600 px), assignee, updated. "Updated" is `updated_at`: when the file last changed on this machine.
-- **The open issue** is in the URL: the readable ID, else the UID, else `file:<name>` for a file with neither (shown from the list's row, since `showIssue` can't address it). It opens beside the list, showing the row's values until its full read arrives. Two columns (body, properties) when the panel is at least 520 px wide, otherwise the properties first.
+- **The open issue** is in the URL: the readable ID, else the UID, else `file:<name>` for a file with neither (shown from the list's row, since `showIssue` can't address it). It shows the row's values until its full read arrives. It opens as a full page (below) unless the switch says pane.
+- **Keys on the list:** ↑ ↓ (or J K), Home and End move the selection and focus; Enter opens the selected issue. No key acts while typing, in a menu or in a dialog. Rows are links, so a click, a middle-click or "open in a new tab" work too.
+
+### The full page
+
+Wireframe 03 as far as M1 goes (no activity, evidence, claims, milestone, linked docs, branch or Commands yet), drawn over the project's list (`src/screens/issue-page.tsx`):
+
+- **Top bar:** the breadcrumb (project / Issues / the ID; the first two link to the list) and "Back to issues" with its `Esc` chip.
+- **Body column:** the ID, the title, then the problems and the body as Markdown, at most 760 px wide. **Properties rail** beside it, 280 px. The two scroll apart, so the properties stay in view however long the body grows (wireframe 03's question). When the page is under 840 px wide, the properties sit above the body as a compact grid and the page scrolls as one.
+- **Keys:** the page's body has focus when it opens, so ↑ ↓, Page Up and Down, Space, Home and End scroll it; the list's keys are off. Esc returns to the list; Tab reaches the breadcrumb and Back to issues.
+- **Returning:** Esc and Back to issues go back in history when this list opened the page (the row's link and Enter put `fromList` in the history entry's state, which the browser keeps across a reload), so Back and Forward stay tidy; from a shared link or another issue's link they go to the list. The breadcrumb is a plain link, and the browser's Back works as usual. However the page closes, focus returns to the issue's row and the selection stays on it.
+- **Scroll kept:** the list stays mounted under the page, `invisible` and `inert` (out of Tab order, find in page and screen readers), so its scroll position, selection and live data are as they were when the page closes. Nothing is saved or restored.
+- **Live:** the page refetches on each change like the list; an issue that is deleted, or renamed to another ID, says it is gone and keeps Back to issues. The tab's title is the ID and title while the page is open (`ATL-42 Add email sign-in · ShipFR`).
+- **Motion:** a 150 ms fade in; no slide, since it is a page, not a panel.
+
+### The pane, and the switch
+
+- **The switch** is the `shipfr_issue_view` cookie (`src/issue-view.ts`): `pane` opens issues in the pane beside the list; anything else, or none, opens the full page (decision-23). Nothing in the app writes it yet: the setting is SHIP-258, a menu item that writes or clears it with `src/lib/cookies.ts` as the theme menu does. The browser tests set it to keep the pane covered.
+- **The pane** (SHIP-11.5, wireframe 01): the issue beside the list, two columns (body, properties) when the panel is at least 520 px wide, otherwise the properties first. Esc closes it and puts focus back on its row. With the issue open, moving the selection opens the next one in its place (replacing the history entry).
 - **Width:** the panel opens at 44 % of the main view, and its edge can be dragged or moved with ← and → (16 px a press); the list keeps at least 480 px and the panel at least 360 px. A dragged width is kept in the `shipfr_detail_width` cookie, so it survives a service restart (see Themes). When the main view is under 840 px, the panel is a sheet over the list. This answers wireframe 01's open question.
-- **Keys:** ↑ ↓ (or J K), Home and End move the selection and focus; Enter opens the selected issue; Esc closes it and puts focus back on its row. With the issue open, moving the selection opens the next one in its place (replacing the history entry). No key acts while typing, in a menu or in a dialog. Rows are links, so a click, a middle-click or "open in a new tab" work too.
 
 ## Live
 
-The status bar shows the connection: Live, Reconnecting (the stream dropped and the client is opening it again with its last cursor) or stopped. Queries never refetch on a timer or on focus; the event stream is what makes the app current. A change to an issue refetches its project's list and any of its issues that are open; a project change also refetches the project list; `resync` refetches everything. A row that changes updates in place without motion; a new one fades in. An open issue that was deleted, or renamed to another ID, says so.
+The status bar shows the connection: Live, Reconnecting (the stream dropped and the client is opening it again with its last cursor) or stopped. Queries never refetch on a timer or on focus; the event stream is what makes the app current. A change to an issue refetches its project's list and any of its issues that are open (on the page or in the pane); a project change also refetches the project list; `resync` refetches everything. A row that changes updates in place without motion; a new one fades in. An open issue that was deleted, or renamed to another ID, says so.
 
 ## Themes, motion and size
 
