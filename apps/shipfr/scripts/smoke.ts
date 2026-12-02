@@ -881,13 +881,11 @@ try {
 		existsSync(indexFile) && (statSync(indexFile).mode & 0o777) === 0o600,
 		"search made index.sqlite with mode 0600",
 	);
-	const indexStatus = json(["index", "status"], work, "index.status", true);
+	const indexStatus = json(["index", "status", "--project", work], work, "index.status", true);
+	const searched = (indexStatus.data?.projects as { state: string }[] | undefined) ?? [];
 	check(
-		indexStatus.data?.fts5 === true &&
-			(indexStatus.data?.projects as { state: string }[] | undefined)?.every(
-				(p) => p.state === "fresh",
-			) === true,
-		"index status: FTS5 present, every project fresh",
+		indexStatus.data?.fts5 === true && searched.length === 1 && searched[0]?.state === "fresh",
+		"index status: FTS5 present, the searched project fresh",
 	);
 	rmSync(indexFile);
 	check(
