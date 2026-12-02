@@ -36,6 +36,7 @@ function entry(path: string, body: string, extra: Partial<IndexEntry> = {}): Ind
 		mount: issue ? null : "docs",
 		title: extra.title ?? path,
 		searchable: true,
+		links: [],
 		text: { ref: path, title: extra.title ?? path, labels: "", body },
 		...extra,
 	};
@@ -425,6 +426,93 @@ describe("writes and queries", () => {
 		await session.commit({ clear: "all", updates: [] });
 		expect((await index.inspect()).projects.size).toBe(0);
 		index.close();
+	});
+});
+
+describe("links (SHIP-13.4)", () => {
+	it("keeps each issue's links with it: replaced with the entry, dropped with it, cleared with its project", async () => {
+		const folder = tempFolder();
+		const index = createFileSearchIndex(folder);
+		const session = await index.open();
+		await put(
+			session,
+			entry("ATL1-one.md", "x", { links: ["docs/a.md", "docs/cafe\u0301.md"], uid: "u1" }),
+			entry("ATL2-two.md", "y", { links: ["docs/a.md"] }),
+			entry("docs/a.md", "z"),
+		);
+		const links = await index.issueLinks(P);
+		expect(links?.get("ATL1-one.md")).toStrictEqual({
+			stamp: "s-1",
+			id: "ATL-1",
+			uid: "u1",
+			title: "ATL1-one.md",
+			status: "todo",
+			links: ["docs/a.md", "docs/café.md"],
+		});
+		expect(links?.get("ATL2-two.md")?.links).toStrictEqual(["docs/a.md"]);
+		expect(links?.has("docs/a.md")).toBe(false);
+
+		await session.commit({
+			updates: [
+				{
+					projectUid: P,
+					indexedAt: "2026-12-03T00:00:00.000Z",
+					put: [{ entry: entry("ATL1-one.md", "xx", { links: [] }), expected: "s-1" }],
+					drop: [{ key: "issue:ATL2-two.md", expected: "s-1" }],
+				},
+			],
+		});
+		const after = await index.issueLinks(P);
+		expect([...(after?.keys() ?? [])]).toStrictEqual(["ATL1-one.md"]);
+		expect(after?.get("ATL1-one.md")?.links).toStrictEqual([]);
+		const db = new DatabaseSync(join(folder, INDEX_FILE), { readOnly: true });
+		const count = (): number =>
+			Number((db.prepare("SELECT count(*) AS n FROM links").get() as { n: number }).n);
+		expect(count()).toBe(0);
+		await put(session, entry("ATL3-three.md", "x", { links: ["docs/a.md"] }));
+		expect(count()).toBe(1);
+		await session.commit({ clear: [P], updates: [] });
+		expect(count()).toBe(0);
+		db.close();
+		index.close();
+	});
+
+	it("reads links without creating, changing or repairing anything; null with no usable file", async () => {
+		const folder = tempFolder();
+		expect(await createFileSearchIndex(folder).issueLinks(P)).toBeNull();
+		expect(readdirSync(folder)).toStrictEqual([]);
+
+		const index = createFileSearchIndex(folder);
+		await put(await index.open(), entry("ATL1-one.md", "x", { links: ["docs/a.md"] }));
+		index.close();
+		const before = snapshot(folder);
+		expect((await createFileSearchIndex(folder).issueLinks(P))?.size).toBe(1);
+		expect(await createFileSearchIndex(folder).issueLinks(Q)).toStrictEqual(new Map());
+		expect(snapshot(folder)).toStrictEqual(before);
+
+		writeFileSync(join(folder, INDEX_FILE), "garbage".repeat(200));
+		const damaged = snapshot(folder);
+		expect(await createFileSearchIndex(folder).issueLinks(P)).toBeNull();
+		expect(snapshot(folder)).toStrictEqual(damaged);
+	});
+
+	it("takes a version 1 index (no links) for an older one: emptied and built again", async () => {
+		const folder = tempFolder();
+		const path = join(folder, INDEX_FILE);
+		const v1 = new DatabaseSync(path);
+		v1.exec(
+			"CREATE TABLE projects (uid TEXT PRIMARY KEY, indexed_at TEXT NOT NULL); CREATE TABLE entries (id INTEGER PRIMARY KEY); PRAGMA application_id = 1397248073; PRAGMA user_version = 1;",
+		);
+		v1.close();
+		expect(INDEX_SCHEMA_VERSION).toBe(2);
+		expect(await createFileSearchIndex(folder).issueLinks(P)).toBeNull();
+		const index = createFileSearchIndex(folder);
+		const session = await index.open();
+		expect(session.notes).toMatchObject([{ kind: "rebuilt", reason: "older" }]);
+		await put(session, entry("ATL1-one.md", "x", { links: ["docs/a.md"] }));
+		expect((await index.issueLinks(P))?.get("ATL1-one.md")?.links).toStrictEqual(["docs/a.md"]);
+		index.close();
+		expect(header(path).version).toBe(2);
 	});
 });
 
