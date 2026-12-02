@@ -186,7 +186,10 @@ describe("the runtime store", () => {
 				(path) => {
 					const db = new DatabaseSync(path);
 					db.exec("PRAGMA application_id = 1397248082; PRAGMA user_version = 1; CREATE TABLE t(x)");
+					// One transaction: 500 separate ones sync the disk 500 times, which took over 5 s on a busy machine.
+					db.exec("BEGIN");
 					for (let i = 0; i < 500; i += 1) db.exec(`INSERT INTO t VALUES ('${"x".repeat(100)}')`);
+					db.exec("COMMIT");
 					db.close();
 					const bytes = readFileSync(path);
 					bytes.fill(0xff, 4096 * 2, 4096 * 3);
