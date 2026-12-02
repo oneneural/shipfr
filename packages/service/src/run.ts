@@ -136,6 +136,10 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 		stopping = true;
 		if (timer !== undefined) clearTimeout(timer);
 		void (async () => {
+			// After the stop request is answered (its answer is written within this turn): on macOS closing a file
+			// watcher blocks the event loop while the process's FSEvents stream is rebuilt, up to seconds each when
+			// fseventsd is busy (ADR 0006), and the answer mustn't wait for that.
+			await new Promise<void>((resolve) => setImmediate(resolve));
 			await watching?.close().catch(() => undefined);
 			await files.removeRecord(session).catch(() => undefined);
 			// Every open event stream gets `stopped` and ends; a client that doesn't read it is cut off after the grace.
