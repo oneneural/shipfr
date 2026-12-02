@@ -90,11 +90,12 @@ Start here:
   shipfr issue edit ATL-42 --clear assignee,due
   shipfr issue edit ATL-42 --add-label ux --remove-label backend --estimate "2 days"
   shipfr issue edit ATL-42 --body-file notes.md      or --body-file - < notes.md
+  shipfr issue edit ATL-42 --add-doc docs/import/recovery.md   link a document; issue show lists it
   shipfr issue claim ATL-42 --actor ship-cl   claim it for an hour; others get a conflict
   shipfr issue renew ATL-42 --for 2h    renew your claim; release ends it, revoke takes it back
   shipfr doc mount docs                 mount the docs folder where it is (also . or README.md)
   shipfr doc list                       the project's documents, by path
-  shipfr doc show docs/guide.md         one document: title and body
+  shipfr doc show docs/guide.md         one document: title, linked issues and body
   shipfr search import recovery         issues and documents with those words (or ATL-42, or a path)
   shipfr search login --all             in every project
   shipfr index status                   how current the search index is; index rebuild builds it again
@@ -442,6 +443,18 @@ export async function runCli(io: CliIo): Promise<number> {
 		)
 		.option("--labels <labels>", "replace the whole list of labels, separated with commas")
 		.option(
+			"--add-doc <path>",
+			"link a document by its path from doc list (relative to the project root); repeat for more",
+			collect,
+			[] as string[],
+		)
+		.option(
+			"--remove-doc <path>",
+			"remove a link to a document, even one that no longer resolves; repeat for more",
+			collect,
+			[] as string[],
+		)
+		.option(
 			"--estimate <estimate>",
 			'a number and a unit: points, hours or days, such as "3 points"',
 		)
@@ -452,7 +465,7 @@ export async function runCli(io: CliIo): Promise<number> {
 		)
 		.option(
 			"--clear <fields>",
-			"clear priority, assignee, labels, estimate or due (the file gets null); repeat or separate with commas",
+			"clear priority, assignee, labels, documents, estimate or due (the file gets null); repeat or separate with commas",
 			collect,
 			[] as string[],
 		)
@@ -484,7 +497,7 @@ export async function runCli(io: CliIo): Promise<number> {
 			const none = Object.keys(fields).length === 0 && body === undefined;
 			if (none && options.expectedRevision === undefined) {
 				return usage(
-					"issue edit needs a change: --title, --status, --priority, --assignee, --add-label, --remove-label, --labels, --estimate, --due, --body-file or --clear, such as --status in_progress; or only --expected-revision to check it.",
+					"issue edit needs a change: --title, --status, --priority, --assignee, --add-label, --remove-label, --labels, --add-doc, --remove-doc, --estimate, --due, --body-file or --clear, such as --status in_progress; or only --expected-revision to check it.",
 				);
 			}
 			const holder = await editHolder(fields, options);
@@ -942,6 +955,8 @@ interface EditOptions {
 	readonly addLabel: string[];
 	readonly removeLabel: string[];
 	readonly labels?: string;
+	readonly addDoc: string[];
+	readonly removeDoc: string[];
 	readonly estimate?: string;
 	readonly due?: string;
 	readonly bodyFile?: string;
@@ -1011,13 +1026,21 @@ type EditFields = Omit<EditIssueInput, "scope" | "ref" | "expected_revision" | "
 
 /** The fields `--clear` may name. The title and status are required, so they can only be changed. */
 type Clearable = Exclude<EditableField, "title" | "status" | "body">;
-const CLEARABLE: readonly Clearable[] = ["priority", "assignee", "labels", "estimate", "due"];
+const CLEARABLE: readonly Clearable[] = [
+	"priority",
+	"assignee",
+	"labels",
+	"documents",
+	"estimate",
+	"due",
+];
 
 /** The options that set each clearable field, for the set-and-clear usage error. */
 const SETS: Readonly<Record<Clearable, (options: EditOptions) => boolean>> = {
 	priority: (o) => o.priority !== undefined,
 	assignee: (o) => o.assignee !== undefined,
 	labels: (o) => o.labels !== undefined || o.addLabel.length > 0 || o.removeLabel.length > 0,
+	documents: (o) => o.addDoc.length > 0 || o.removeDoc.length > 0,
 	estimate: (o) => o.estimate !== undefined,
 	due: (o) => o.due !== undefined,
 };
@@ -1033,7 +1056,9 @@ function editFields(options: EditOptions): EditFields | string {
 	if (both !== undefined) {
 		return both === "labels"
 			? "Set the labels or clear them, not both."
-			: `Set --${both} or clear it, not both.`;
+			: both === "documents"
+				? "Link or unlink documents, or clear them, not both."
+				: `Set --${both} or clear it, not both.`;
 	}
 	const add = labelList(options.addLabel, "--add-label");
 	if (typeof add === "string") return add;
@@ -1062,6 +1087,9 @@ function editFields(options: EditOptions): EditFields | string {
 	if (labels !== undefined) fields.labels = labels;
 	if (add.length > 0) fields.add_labels = add;
 	if (remove.length > 0) fields.remove_labels = remove;
+	// Paths are passed as given (a file name may hold a comma); core checks each.
+	if (options.addDoc.length > 0) fields.add_documents = options.addDoc;
+	if (options.removeDoc.length > 0) fields.remove_documents = options.removeDoc;
 	if (estimate !== undefined) fields.estimate = estimate;
 	if (options.due !== undefined) fields.due = options.due;
 	for (const field of cleared) fields[field] = null;

@@ -6,6 +6,7 @@ import {
 	type DocList,
 	type DocMountResult,
 	type DocShow,
+	type DocumentRefusal,
 	type EditableField,
 	type Estimate,
 	type FieldChange,
@@ -309,7 +310,7 @@ No issues match${filterText}; the project has ${count(total, "issue")}.
 }
 
 export function issueShow(
-	{ project, issue, blockers, claim }: IssueShow,
+	{ project, issue, blockers, documents, claim }: IssueShow,
 	ctx: HumanContext,
 ): string {
 	const { style } = ctx;
@@ -334,6 +335,12 @@ export function issueShow(
 			b.resolved
 				? `${shown(b.id, b.uid)}  ${shown(b.title, "(no title)")}  ${style.dim(`(${statusLabel(b.status)})`)}`
 				: `${b.uid}  ${style.dim("(no such issue in this project)")}`,
+		]),
+		...documents.map((d, i): [string, string] => [
+			i === 0 ? "Documents" : "",
+			d.resolved
+				? `${d.path}  ${shown(d.title, "")}`
+				: `${d.path}  ${style.dim(`(not a document: ${REFUSAL_TEXT[d.reason ?? "missing"]})`)}`,
 		]),
 		...optional("Created", issue.created_at),
 		...optional("UID", issue.uid),
@@ -554,14 +561,31 @@ function marked(
 	return out + text.slice(at);
 }
 
-/** `doc show`: the title, where it is, then the body as written. */
-export function docShow({ project, document }: DocShow, ctx: HumanContext): string {
+/** Why a link is not a document, in a few words. */
+const REFUSAL_TEXT: Readonly<Record<DocumentRefusal, string>> = {
+	path_form: "its form is refused",
+	outside_root: "it leaves the project root",
+	outside_mount: "no mount holds it",
+	excluded: "excluded",
+	not_markdown: "not Markdown",
+	missing: "no such document",
+	too_large: "too large",
+};
+
+/** `doc show`: the title, where it is, the issues that link to it, then the body as written. */
+export function docShow({ project, document, linked_issues }: DocShow, ctx: HumanContext): string {
 	const { style } = ctx;
 	const fields: [string, string][] = [
 		["Path", `${document.path}  ${shortRevision(document.revision)}`],
 		["Mount", document.mount],
 		["Project", projectLine(project, ctx)],
 		["Modified", document.modified_at],
+		...(linked_issues.length === 0
+			? [["Linked issues", style.dim("(none)")] as [string, string]]
+			: linked_issues.map((issue, i): [string, string] => [
+					i === 0 ? "Linked issues" : "",
+					`${shown(issue.id, issue.uid ?? fileName(issue.file))}  ${shown(issue.title, "(no title)")}  ${style.dim(`(${statusLabel(issue.status)})`)}`,
+				])),
 	];
 	const lines = [style.bold(document.title), ...labelled(fields, style)];
 	if (document.diagnostics.length > 0) {
@@ -699,6 +723,7 @@ const FIELD_LABEL: Readonly<Record<EditableField, string>> = {
 	labels: "Labels",
 	estimate: "Estimate",
 	due: "Due",
+	documents: "Documents",
 	body: "Body",
 };
 
@@ -706,6 +731,7 @@ const FIELD_LABEL: Readonly<Record<EditableField, string>> = {
 function changeValues(change: FieldChange): [string, string] {
 	switch (change.field) {
 		case "labels":
+		case "documents":
 			return [labelsText(change.previous), labelsText(change.value)];
 		case "estimate":
 			return [estimateValue(change.previous), estimateValue(change.value)];
