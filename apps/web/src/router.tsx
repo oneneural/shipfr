@@ -15,7 +15,7 @@ import { projectsQuery } from "./api.ts";
 import { Sidebar } from "./components/sidebar.tsx";
 import { StatusBar } from "./components/status-bar.tsx";
 import { ViewHeader } from "./components/view-header.tsx";
-import { type FromList, issueViewFromCookie } from "./issue-view.ts";
+import { type FromList, issueViewFromCookie, keepsListMounted } from "./issue-view.ts";
 import { useLive } from "./live.ts";
 import { FirstRun } from "./screens/first-run.tsx";
 import { ProjectDocs } from "./screens/project-docs.tsx";
@@ -173,7 +173,10 @@ const docRoute = createRoute({
 });
 
 export function createAppRouter(queryClient: QueryClient) {
-	return createRouter({
+	// Whether the navigation under way goes between a project's list and its issues, where the list keeps its own
+	// scroll (`keepsListMounted`): the router restores scroll positions on every other navigation.
+	let listKeepsScroll = false;
+	const router = createRouter({
 		routeTree: rootRoute.addChildren([
 			homeRoute,
 			searchRoute,
@@ -183,8 +186,13 @@ export function createAppRouter(queryClient: QueryClient) {
 		defaultPreload: "intent",
 		// Search values stay the plain text in the URL (`?q=ATL-42`), never JSON.
 		...plainSearch,
-		scrollRestoration: true,
+		scrollRestoration: () => !listKeepsScroll,
 	});
+	router.subscribe("onBeforeLoad", ({ fromLocation, toLocation }) => {
+		listKeepsScroll =
+			fromLocation !== undefined && keepsListMounted(fromLocation.pathname, toLocation.pathname);
+	});
+	return router;
 }
 
 declare module "@tanstack/react-router" {
