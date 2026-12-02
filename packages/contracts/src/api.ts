@@ -97,6 +97,13 @@ export interface EditIssueInput {
 	 * the bytes ShipFR reads under the project lock.
 	 */
 	readonly expected_revision?: string;
+	/**
+	 * A key that makes the write safe to send again (SHIP-36): 1 to 128 letters, digits, `.`, `_`, `:` or `-`, such
+	 * as a new UUID for each intended change. A second call with the same key and the same input returns the first
+	 * call's result and writes nothing; with other input it fails with `conflict.idempotency_reused`. Receipts are
+	 * kept for 7 days.
+	 */
+	readonly idempotency_key?: string;
 }
 
 /**
@@ -122,6 +129,13 @@ export interface CreateIssueInput {
 	readonly due?: string;
 	/** Markdown text without NUL, at most 1 MiB in UTF-8, written after the closing `---` line with LF newlines. */
 	readonly body?: string;
+	/**
+	 * A key that makes the write safe to send again (SHIP-36): 1 to 128 letters, digits, `.`, `_`, `:` or `-`, such
+	 * as a new UUID for each intended change. A second call with the same key and the same input returns the first
+	 * call's result and writes nothing; with other input it fails with `conflict.idempotency_reused`. Receipts are
+	 * kept for 7 days.
+	 */
+	readonly idempotency_key?: string;
 }
 
 /**

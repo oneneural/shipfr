@@ -47,4 +47,5 @@ Coding agents are ShipFR's other users (decision-5). Doc-3 asks for the official
 - Two agents at once share one service pid; racing edits of one issue with one revision give one success and one `conflict.stale_revision`.
 - The bundle grows by about 770 kB unminified (818.6 kB to 1588.7 kB), most of it the SDK and its ajv validator; the tarball still installs offline with no dependencies.
 - A paged list can shift by one row when an issue is deleted between pages.
+- **Since SHIP-12.2 (2026-12-02):** `issue_create` and `issue_edit` take an optional `idempotency_key`, and a keyed call whose answer was lost is sent once more (starting the service again if it is gone); the key applies it at most once, so the agent gets the first result. An unkeyed write is still never resent ([tools](../../packages/mcp/docs/tools.md#the-service)).
 - No claims, docs, search, resources or prompts yet (SHIP-12, SHIP-13). macOS and Linux only; Windows is untested.

@@ -22,6 +22,7 @@ export interface McpServerOptions {
 const INSTRUCTIONS = `ShipFR keeps a developer's projects and issues as Markdown files. Every result is the JSON envelope \`shipfr --json\` prints: ok, data and meta.warnings, or error with a stable code to branch on.
 - Read before you write: issue_show (or issue_list) gives each issue's revision; pass it to issue_edit as expected_revision.
 - On conflict.stale_revision someone changed the issue since you read it: show it again, then decide whether to retry.
+- Give issue_create and issue_edit a new idempotency_key (a UUID) per change. If a call's answer is lost (service.unavailable), send the same call with the same key: it is applied at most once.
 - Calls without project use the project the server's folder is in; name one by key, UID or path.`;
 
 /** ShipFR's MCP server with its six tools, not yet connected. */

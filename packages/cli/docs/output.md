@@ -124,12 +124,22 @@ An invalid or newer-schema issue is shown with exit 0 and `valid: false`: reads 
 - Without `--expected-revision`, ShipFR edits the bytes it reads under the project lock, and still never overwrites a change made after that read.
 - A version 1 reader can rely on these fields; new fields may be added without a new version.
 
+## Running a write again safely
+
+`issue create` and `issue edit` take `--idempotency-key <key>` (SHIP-36): 1 to 128 letters, digits, `.`, `_`, `:` or `-`, such as a new UUID for each intended change (`--idempotency-key "$(uuidgen)"`). Any other key is `invalid_input` (exit 2).
+
+- The same key with the same command and values (from any folder of the same project, in-process or through the service) is applied at most once. Running it again prints the first run's result, exit 0, with the warning `idempotency.replayed` (`meta.warnings`, or a `warning:` line on stderr), and writes nothing, even if the issue has changed since.
+- The same key with other values, another project or the other command is `conflict.idempotency_reused` (exit 4); `details` has the `idempotency_key`, the `operation` it was used for and when (`created_at`). Nothing is written.
+- A run that wrote nothing (a stale revision, a refused or invalid file, a bad value) leaves the key free, so read again and retry with the same key.
+- A run that stopped mid-write (its process was killed) leaves the key `conflict.idempotency_pending` (exit 4): ShipFR can't yet tell whether it was applied. Check the issue, then use a new key. The write journal (SHIP-12.3) will settle these.
+- Keys and their results are kept for 7 days in `runtime.sqlite` in the data folder ([the runtime store](../../store/docs/data-folder.md#the-runtime-store-runtimesqlite)); after that the same key counts as new. A runtime store that can't be used stops keyed writes with `store.runtime_invalid` (exit 6); writes without a key don't use it.
+
 ## Through the service
 
 While `shipfr service start` has a service running, every command goes through it and prints the same text, envelope and exit code, and writes the same bytes, as in-process (the tests compare each command both ways). Only these differ:
 
 - **Nothing listening** at the service's address before a request is sent: the command runs in-process, with no warning.
-- **A lost answer** after a request was sent (a reset, a 30 s timeout, an answer that isn't ShipFR's): `service.unavailable` (exit 6). The request may have been applied, so it isn't sent again; check with `issue show`.
+- **A lost answer** after a request was sent (a reset, a 30 s timeout, an answer that isn't ShipFR's): `service.unavailable` (exit 6). The request may have been applied, so the CLI doesn't send it again; check with `issue show`. A write run with `--idempotency-key` can simply be run again with the same key, and the hint says so.
 
 ## Over MCP
 
@@ -138,6 +148,7 @@ While `shipfr service start` has a service running, every command goes through i
 - `project_list` and `issue_list` are paged: `data` adds `next_cursor` (null on the last page), and `project_list` adds `total`.
 - `issue_edit` requires `expected_revision`.
 - MCP never runs in-process: a running service of another version is the error `service.version_mismatch`, not a warning, and nothing is written.
+- A keyed `issue_create` or `issue_edit` (`idempotency_key`) whose answer was lost is sent once more; an unkeyed one never is.
 
 `mcp start` itself prints nothing to stdout but protocol messages, and takes no `--json` or `--project` (exit 2).
 
@@ -184,19 +195,24 @@ The exit code comes from the error's category, so scripts can branch without par
 | 4 | `ambiguous_issue` | `identity.ambiguous_id` | Several issue files have the ID or UID `issue show` was given; `details.candidates` lists each UID, ID, title and file |
 | 4 | `recovery_required` | `conflict.project_moved` | A command (or `project add`) ran in a project folder whose UID is registered at another path. The hint says `shipfr project relocate` when the old path no longer holds it, that this folder is a copy when it does, or to fix the old descriptor when it can't be read |
 | 4 | `recovery_required` | `conflict.path_registered` | The folder is registered to another project |
+| 4 | `recovery_required` | `conflict.idempotency_pending` | `issue create` or `issue edit` with an `--idempotency-key` whose first run stopped mid-write, so ShipFR can't tell whether it was applied; nothing was written. Check the issue, then retry with a new key |
 | 4 | `recovery_required` | `conflict.project_present` | `project relocate`: the registered path still holds the project (this folder is a copy, not a move), or its descriptor can't be read or parsed, so a move can't be told from a copy; nothing was written |
 | 4 | `conflict` | `conflict.issue_exists` | `issue create`: a file kept appearing with the chosen name while ShipFR numbered it (3 tries); nothing was written. Retry once the other program has finished |
 | 4 | `conflict` | `conflict.stale_revision` | `issue edit`: the file no longer has the expected revision, or changed while ShipFR was writing; nothing was written. `details.current_revision` is the revision now |
+| 4 | `conflict` | `conflict.idempotency_reused` | The `--idempotency-key` was already used for other values, another project or the other command; nothing was written. `details` has the `idempotency_key`, `operation` and `created_at` |
 | 5 | `validation_failed` | `validation.failed` | The descriptor breaks file format v1 (`project add`, `project relocate`, or any write to the project, `issue create` included), or `issue edit` was asked to write an issue with errors; `details.diagnostics` lists every problem |
 | 5 | `validation_failed` | `edit.refused` | `issue edit`: a field is written so that ShipFR can't change it without touching other bytes (an alias, anchor, tag, a value over several lines, or a comment inside a list or estimate, `refused.value_comment`); `details.diagnostics` has the `refused.*` diagnostic, with the field in `key` |
 | 5 | `schema_unsupported` | `schema.unsupported` | `issue edit` on an issue, or `issue create` or `issue edit` in a project, with a newer schema. Reads and `project add` show such a project read-only with a `schema.unsupported` warning instead |
 | 6 | `store_unavailable` | `store.registry_invalid` | `config.json` can't be read; it is never overwritten |
 | 6 | `store_unavailable` | `store.locked` | Another ShipFR process holds the registry lock or the project's lock, or (`project relocate`) the registration changed while relocating; retryable |
+| 6 | `store_unavailable` | `store.runtime_invalid` | A write with `--idempotency-key` found `runtime.sqlite` unusable: `details.reason` is `unreadable`, `not_a_file`, `not_a_database`, `damaged`, `foreign` (another program's database) or `newer_schema` (with `schema_version`). It is never recreated or written; nothing was written. Writes without a key still work |
 | 6 | `store_unavailable` | `service.unavailable` | A request to the running service got no answer (a reset, a 30 s timeout, or an answer that isn't ShipFR's), so it may have been applied; or a `service` command found a live process holding the service lock that doesn't answer (ShipFR never kills it). Retryable once checked; `details.sent` says whether the request left |
 | 6 | `store_unavailable` | `service.refused` | The service refused the request: no or a wrong token (or, from a browser, no valid session), or a foreign Host or Origin; `details.reason` is `token`, `host` or `origin`. The CLI reads the token from the service's own record, so this means another program's request or a record replaced by hand |
 | 6 | `store_unavailable` | `service.version_mismatch` | MCP only: the running service is another version of ShipFR, so the call was not sent and nothing was written. Run `shipfr service stop`; the next call starts this version. (For CLI commands it is a warning and the command runs in-process) |
 | 6 | `io_failure` | `service.start_failed` | `service start`: the service couldn't start (the `--port` is taken, the data folder can't be written); `details.log_tail` has the log's last lines. Nothing is left running, and no lock or record |
 | 6 | `io_failure` | `io.failure` | A filesystem operation failed, such as listing `.shipfr/issues/` or writing or creating an issue (a read-only folder, a full disk, `.shipfr/issues` that is a file; the old file is left complete, and a failed create leaves no file), or `issue edit` refused a symbolic link, a hard-linked or a read-only file, or an edit that would make the file larger than 1 MiB |
+
+**New after v0.3.0-pre.1:** `--idempotency-key` on `issue create` and `issue edit` (`idempotency_key` over MCP and HTTP), the error codes `conflict.idempotency_reused`, `conflict.idempotency_pending` and `store.runtime_invalid`, and the warning `idempotency.replayed`.
 
 **New after v0.2.0-pre.1:** `shipfr open` (`open`, `WebOpen`) and the warning `browser.open_failed`; `service.refused` carries `details.reason`.
 

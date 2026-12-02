@@ -42,6 +42,26 @@ ShipFR keeps machine-local state in one user data folder. Project files never ho
 - The lock keeps ShipFR processes that share a data folder from interleaving. It can't stop an editor or another program; the revision checks below cover them.
 - While the service runs, its reconcile of outside changes (ADR 0006) takes the same lock, only when it found a file that differs, while it reads those files again; a write waits for it. Watching itself (`watchProjectFolders`) writes nothing, in the project or the data folder.
 
+## The runtime store, `runtime.sqlite`
+
+ShipFR's own operational records, which are not project content (doc-3): for now the receipts of writes made with an idempotency key (SHIP-36, `--idempotency-key`, MCP's `idempotency_key`). The write journal (SHIP-12.3) and claims (SHIP-12.5) join it later. It is authoritative and never disposable: back it up with the data folder.
+
+- **Opened only by a keyed write.** Reads, and writes without a key, never open or create it (until the write journal, every write will). The first keyed write creates the data folder (0700) and `runtime.sqlite` with mode 0600, before SQLite opens it; SQLite gives its `-wal` and `-shm` files the same mode. A looser mode on an existing file is set back to 0600 once the file is known to be ShipFR's.
+- **Format:** SQLite through Node's built-in `node:sqlite`, in WAL mode with `synchronous=FULL`. `PRAGMA application_id` is `0x53485052` ("SHPR") and `PRAGMA user_version` is the schema version, 1. Each version is one migration step applied in a transaction; a step already shipped never changes.
+- **Never recreated.** On first use in each process ShipFR checks that the file is a regular file (not a link), that this user can read and write it, that it is an SQLite database, ShipFR's (or empty), not newer than this ShipFR and sound (`PRAGMA quick_check`). Otherwise keyed writes stop with `store.runtime_invalid` (`details.reason`: `unreadable`, `not_a_file`, `not_a_database`, `foreign`, `newer_schema` or `damaged`), and the file is left exactly as it was: not recreated, moved, migrated or written. The next keyed write checks again, so fixing or restoring the file is enough. Moving it aside starts with no receipts.
+- **Local disks only.** WAL needs every process on one host and a filesystem with working shared memory: a data folder on a network share is not supported.
+
+### Receipts
+
+One row per key: the key, the operation (`issue.create` or `issue.edit`), the project UID, a SHA-256 of the request (the operation, the project and every value as given, as canonical JSON), the state (`pending` or `done`), the result as JSON, and when it was taken and completed.
+
+1. Core takes the project lock, then asks for the key in one `BEGIN IMMEDIATE` transaction, before it reads anything: expired receipts are deleted, then a new key is stored as `pending`; a `done` key with the same request returns its result (with the warning `idempotency.replayed`); one with another request is `conflict.idempotency_reused`; a `pending` one with the same request is `conflict.idempotency_pending`.
+2. The write runs as usual. Once it has written the file, its result (a success, or a failure after the file was written) completes the key as `done` in a second transaction. A write that wrote nothing deletes the pending row, so the key can be used again.
+3. **Lock order** is always the project lock, then the database, and a transaction is never held across file I/O or with the registry lock, so the two can't deadlock. Two keyed writes to different projects that use the same key are settled by SQLite: one takes it, the other gets `conflict.idempotency_reused`. A transaction that waits more than 5 s for another process is `store.locked` (retryable).
+4. **Retention:** a receipt is kept for 7 days from when its key was taken (`RECEIPT_RETENTION_MS`), then deleted the next time any key is taken. The same key then counts as new. A receipt is a few kB, up to about 2 MB for an edit that replaces a 1 MiB body.
+
+**A keyed write that stopped mid-way** (its process was killed after step 1) leaves its key `pending`. Whether the file was written can't be told yet, so that key answers `conflict.idempotency_pending` and never writes a second time; the person checks the issue and uses a new key. The write journal (SHIP-12.3) records each write before it touches the file and will settle such keys when ShipFR starts.
+
 ## Replacing an issue file
 
 `editIssueFields(root, name, { fields, body?, expectedRevision })`, called by core under the project lock with the values that differ and the body, if asked (one write for everything):

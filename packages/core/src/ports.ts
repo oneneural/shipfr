@@ -2,6 +2,7 @@ import type {
 	Change,
 	Diagnostic,
 	EditableField,
+	Outcome,
 	ParsedSource,
 	ShipfrError,
 } from "@shipfr/contracts";
@@ -174,6 +175,49 @@ export interface ProjectLocks {
 	withProjectLock<T>(projectUid: string, work: () => Promise<T>): Promise<T>;
 }
 
+/** The writes an idempotency key can name. */
+export type KeyedOperation = "issue.create" | "issue.edit";
+
+/** A write asking to take an idempotency key. */
+export interface KeyRequest {
+	readonly key: string;
+	readonly operation: KeyedOperation;
+	readonly projectUid: string;
+	/**
+	 * The write's input as canonical JSON (the operation, the project and every value given), compared with the
+	 * request that took the key first. The adapter may keep only a digest of it.
+	 */
+	readonly request: string;
+	readonly now: Date;
+}
+
+/**
+ * What a key held when a write asked for it:
+ * - `new`: no one had it; it is now held as pending for this write, which must complete or release it.
+ * - `done`: the same request finished with this key, and this is its result.
+ * - `pending`: the same request took the key and never finished (its process stopped mid-write).
+ * - `reused`: another request (operation, project or values) has the key.
+ */
+export type KeyState =
+	| { readonly kind: "new" }
+	| { readonly kind: "done"; readonly receipt: Outcome<unknown> }
+	| { readonly kind: "pending"; readonly createdAt: string }
+	| { readonly kind: "reused"; readonly operation: string; readonly createdAt: string };
+
+/**
+ * ShipFR's own operational records, which are not project content (doc-3's `runtime.sqlite`): for now the receipts
+ * of keyed writes. Called by core under the project lock. A store that can't be used throws `PortFailure`
+ * (`store.runtime_invalid`, or `store.locked` when another process holds it too long).
+ */
+export interface RuntimeStore {
+	/** Takes `key` for this request, or says who has it; expired receipts are dropped first. */
+	reserveKey(request: KeyRequest): Promise<KeyState>;
+	/** Records the result of the write that took `key`, so the same request gets it again. */
+	completeKey(key: string, receipt: Outcome<unknown>, now: Date): Promise<void>;
+	/** Frees a key whose write wrote nothing, so the caller can try again with it. */
+	releaseKey(key: string): Promise<void>;
+}
+
 export interface Clock {
 	now(): Date;
 }
@@ -199,6 +243,8 @@ export interface Ports {
 	readonly locks: ProjectLocks;
 	readonly clock: Clock;
 	readonly ids: IdGenerator;
+	/** Receipts of keyed writes; opened by the first write that carries a key. */
+	readonly runtime: RuntimeStore;
 	/** None: no one to tell (the CLI in-process). */
 	readonly events?: EventSink;
 }

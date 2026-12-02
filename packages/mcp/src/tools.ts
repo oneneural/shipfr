@@ -127,7 +127,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "issue_create",
 		title: "Create an issue",
 		description:
-			"Creates an issue with the next readable ID in .shipfr/issues/ (as `shipfr issue create --json`); status todo unless given. Answers the new issue with its revision.",
+			"Creates an issue with the next readable ID in .shipfr/issues/ (as `shipfr issue create --json`); status todo unless given. Answers the new issue with its revision. Pass a new idempotency_key (a UUID) so the call can be sent again safely if its answer is lost.",
 		schema: issueCreateSchema,
 		command: "issue.create",
 		readOnly: false,
@@ -137,7 +137,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "issue_edit",
 		title: "Edit an issue",
 		description:
-			"Changes one issue's fields in one write, rewriting only those values in the file (as `shipfr issue edit --json`). expected_revision is required: the revision from issue_show or issue_list. A field left out is not touched; null clears priority, assignee, labels, estimate or due. A stale revision is conflict.stale_revision with details.current_revision: show the issue again before retrying.",
+			"Changes one issue's fields in one write, rewriting only those values in the file (as `shipfr issue edit --json`). expected_revision is required: the revision from issue_show or issue_list. A field left out is not touched; null clears priority, assignee, labels, estimate or due. A stale revision is conflict.stale_revision with details.current_revision: show the issue again before retrying. Pass a new idempotency_key (a UUID) so the call can be sent again safely if its answer is lost.",
 		schema: issueEditSchema,
 		command: "issue.edit",
 		readOnly: false,

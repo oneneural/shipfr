@@ -1,0 +1,365 @@
+import { createHash } from "node:crypto";
+import { chmodSync, closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
+import { join } from "node:path";
+import type { DatabaseSync, StatementSync } from "node:sqlite";
+import { type KeyRequest, type KeyState, PortFailure, type RuntimeStore } from "@shipfr/core";
+import { errorCode, ioFailure } from "./io-failure.ts";
+
+/** A keyed write's result, as core hands it over and gets it back. */
+type Receipt = Extract<KeyState, { kind: "done" }>["receipt"];
+
+/** The runtime store's file name in the data folder. */
+export const RUNTIME_FILE = "runtime.sqlite";
+
+/** How long a keyed write's receipt is kept: retries come within minutes, a reconnect within a day or two. */
+export const RECEIPT_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** `PRAGMA application_id`, "SHPR": tells ShipFR's file from any other SQLite database. */
+const APPLICATION_ID = 0x53485052;
+
+/**
+ * The schema, one step per version: step n takes `user_version` from n to n + 1. A later task appends a step
+ * (the write journal, then claims); a step already shipped never changes.
+ */
+const MIGRATIONS: readonly string[] = [
+	`CREATE TABLE receipts (
+		key TEXT PRIMARY KEY,
+		operation TEXT NOT NULL,
+		project_uid TEXT NOT NULL,
+		fingerprint TEXT NOT NULL,
+		state TEXT NOT NULL CHECK (state IN ('pending', 'done')),
+		receipt TEXT,
+		created_at TEXT NOT NULL,
+		completed_at TEXT
+	) STRICT;
+	CREATE INDEX receipts_by_created_at ON receipts (created_at);`,
+];
+
+/** The schema version this ShipFR writes; a newer file is never written. */
+export const RUNTIME_SCHEMA_VERSION = MIGRATIONS.length;
+
+export interface RuntimeStoreOptions {
+	/** How long a receipt is kept; default `RECEIPT_RETENTION_MS`. */
+	readonly retentionMs?: number;
+	/** How long to wait for another process's transaction before `store.locked`; default 5 s. */
+	readonly busyTimeoutMs?: number;
+}
+
+/** The runtime store in `runtime.sqlite`, opened by its first use. */
+export interface FileRuntimeStore extends RuntimeStore {
+	readonly path: string;
+	/** Closes the database, if it was opened; the next use opens it again. */
+	close(): void;
+}
+
+type InvalidReason =
+	| "unreadable"
+	| "not_a_file"
+	| "not_a_database"
+	| "damaged"
+	| "foreign"
+	| "newer_schema";
+
+interface Statements {
+	readonly prune: StatementSync;
+	readonly find: StatementSync;
+	readonly insert: StatementSync;
+	readonly complete: StatementSync;
+	readonly release: StatementSync;
+}
+
+interface Open {
+	readonly db: DatabaseSync;
+	readonly statements: Statements;
+}
+
+interface ReceiptRow {
+	readonly operation: string;
+	readonly fingerprint: string;
+	readonly state: string;
+	readonly receipt: string | null;
+	readonly created_at: string;
+}
+
+/**
+ * ShipFR's operational records in `<data folder>/runtime.sqlite` (doc-3), through `node:sqlite`: for now the
+ * receipts of keyed writes (SHIP-36). Nothing opens the file until the first keyed write, so reads never create it.
+ * The file is created 0600 in a 0700 data folder, in WAL mode with `synchronous=FULL`. It is authoritative, never
+ * disposable: a file that can't be read, isn't a database, is damaged, belongs to another program or has a newer
+ * schema stops keyed writes with `store.runtime_invalid` and is left exactly as it is.
+ *
+ * Every call is one short `BEGIN IMMEDIATE` transaction, taken while core holds the project lock and never across
+ * file I/O, so the lock order is always project lock, then the database.
+ */
+export function createFileRuntimeStore(
+	dataFolder: string,
+	options: RuntimeStoreOptions = {},
+): FileRuntimeStore {
+	const path = join(dataFolder, RUNTIME_FILE);
+	const retentionMs = options.retentionMs ?? RECEIPT_RETENTION_MS;
+	const busyTimeoutMs = options.busyTimeoutMs ?? 5000;
+	let opening: Promise<Open> | undefined;
+
+	const use = async <T>(work: (open: Open) => T): Promise<T> => {
+		opening ??= openRuntime(dataFolder, path, busyTimeoutMs);
+		let open: Open;
+		try {
+			open = await opening;
+		} catch (error) {
+			// Not kept: the next write tries again, once the file is fixed.
+			opening = undefined;
+			throw error;
+		}
+		try {
+			return immediate(open.db, () => work(open));
+		} catch (error) {
+			throw asPortFailure(error, path);
+		}
+	};
+
+	return {
+		path,
+		async reserveKey(request: KeyRequest): Promise<KeyState> {
+			const fingerprint = createHash("sha256").update(request.request).digest("hex");
+			const now = request.now.toISOString();
+			const cutoff = new Date(request.now.getTime() - retentionMs).toISOString();
+			return use(({ statements }) => {
+				statements.prune.run(cutoff);
+				const row = statements.find.get(request.key) as ReceiptRow | undefined;
+				if (row === undefined) {
+					statements.insert.run(
+						request.key,
+						request.operation,
+						request.projectUid,
+						fingerprint,
+						now,
+					);
+					return { kind: "new" };
+				}
+				if (row.fingerprint !== fingerprint) {
+					return { kind: "reused", operation: row.operation, createdAt: row.created_at };
+				}
+				if (row.state !== "done" || row.receipt === null) {
+					return { kind: "pending", createdAt: row.created_at };
+				}
+				return { kind: "done", receipt: parseReceipt(row.receipt, path) };
+			});
+		},
+		async completeKey(key: string, receipt: Receipt, now: Date): Promise<void> {
+			const json = JSON.stringify(receipt);
+			await use(({ statements }) => statements.complete.run(json, now.toISOString(), key));
+		},
+		async releaseKey(key: string): Promise<void> {
+			await use(({ statements }) => statements.release.run(key));
+		},
+		close() {
+			const closing = opening;
+			opening = undefined;
+			void closing?.then(
+				(open) => open.db.close(),
+				() => undefined,
+			);
+		},
+	};
+}
+
+/** Opens the file, creating it when missing, checks it is ShipFR's, sound and not newer, and brings its schema up. */
+async function openRuntime(dataFolder: string, path: string, busyTimeoutMs: number): Promise<Open> {
+	// Loaded here, not at the top: only a keyed write needs SQLite, so other commands never load it.
+	const { DatabaseSync } = await import("node:sqlite");
+	try {
+		mkdirSync(dataFolder, { recursive: true, mode: 0o700 });
+	} catch (error) {
+		throw ioFailure("create the data folder", dataFolder, error);
+	}
+	try {
+		// Created by ShipFR with 0600 before SQLite sees it, so the umask can't widen it; SQLite gives the -wal and
+		// -shm files the same mode.
+		closeSync(openSync(path, "wx", 0o600));
+	} catch (error) {
+		if (errorCode(error) !== "EEXIST") throw ioFailure("create", path, error);
+	}
+	const fileMode = checkFile(path);
+
+	let db: DatabaseSync | undefined;
+	try {
+		db = new DatabaseSync(path, { timeout: busyTimeoutMs });
+		const applicationId = pragma(db, "application_id");
+		const version = pragma(db, "user_version");
+		const objects = Number(
+			(db.prepare("SELECT count(*) AS n FROM sqlite_schema").get() as { n: number }).n,
+		);
+		const blank = applicationId === 0 && version === 0 && objects === 0;
+		if (applicationId !== APPLICATION_ID && !blank) {
+			throw invalid(
+				path,
+				"foreign",
+				`${path} is an SQLite database, but not ShipFR's runtime store, so ShipFR won't use it.`,
+			);
+		}
+		if (version > RUNTIME_SCHEMA_VERSION) {
+			throw invalid(
+				path,
+				"newer_schema",
+				`${path} has schema version ${version}, newer than this ShipFR understands (${RUNTIME_SCHEMA_VERSION}), so it is never written.`,
+				{ schema_version: version, hint: "Update ShipFR." },
+			);
+		}
+		const check = db.prepare("PRAGMA quick_check").all() as { quick_check: string }[];
+		if (check.length !== 1 || check[0]?.quick_check !== "ok") {
+			throw invalid(
+				path,
+				"damaged",
+				`${path} is damaged: ${check[0]?.quick_check ?? "no answer"}.`,
+			);
+		}
+		// Only now that the file is known to be ShipFR's: a looser mode is set back to 0600.
+		if ((fileMode & 0o077) !== 0) chmodSync(path, 0o600);
+		db.exec("PRAGMA journal_mode = WAL");
+		db.exec("PRAGMA synchronous = FULL");
+		migrate(db);
+		return { db, statements: prepare(db) };
+	} catch (error) {
+		db?.close();
+		throw asPortFailure(error, path);
+	}
+}
+
+/** The file must be a regular file, not a link, that this user can read and write. Returns its mode. */
+function checkFile(path: string): number {
+	let info: ReturnType<typeof lstatSync>;
+	try {
+		info = lstatSync(path);
+	} catch (error) {
+		throw invalid(path, "unreadable", `${path} can't be read: ${reasonOf(error)}.`);
+	}
+	if (!info.isFile()) {
+		throw invalid(
+			path,
+			"not_a_file",
+			`${path} is not a regular file (it is a ${info.isSymbolicLink() ? "symbolic link" : "folder or device"}), so ShipFR won't use it.`,
+		);
+	}
+	try {
+		closeSync(openSync(path, "r+"));
+	} catch (error) {
+		throw invalid(path, "unreadable", `${path} can't be read and written: ${reasonOf(error)}.`);
+	}
+	return info.mode;
+}
+
+function migrate(db: DatabaseSync): void {
+	immediate(db, () => {
+		// Read again inside the transaction: another process may have brought it up meanwhile.
+		const from = pragma(db, "user_version");
+		if (from >= RUNTIME_SCHEMA_VERSION) return;
+		for (const step of MIGRATIONS.slice(from)) db.exec(step);
+		db.exec(`PRAGMA application_id = ${APPLICATION_ID}`);
+		db.exec(`PRAGMA user_version = ${RUNTIME_SCHEMA_VERSION}`);
+	});
+}
+
+function prepare(db: DatabaseSync): Statements {
+	return {
+		prune: db.prepare("DELETE FROM receipts WHERE created_at < ?"),
+		find: db.prepare(
+			"SELECT operation, fingerprint, state, receipt, created_at FROM receipts WHERE key = ?",
+		),
+		insert: db.prepare(
+			"INSERT INTO receipts (key, operation, project_uid, fingerprint, state, created_at) VALUES (?, ?, ?, ?, 'pending', ?)",
+		),
+		// Only the pending row this write took; a row someone removed meanwhile stays removed.
+		complete: db.prepare(
+			"UPDATE receipts SET state = 'done', receipt = ?, completed_at = ? WHERE key = ? AND state = 'pending'",
+		),
+		release: db.prepare("DELETE FROM receipts WHERE key = ? AND state = 'pending'"),
+	};
+}
+
+function immediate<T>(db: DatabaseSync, work: () => T): T {
+	db.exec("BEGIN IMMEDIATE");
+	try {
+		const result = work();
+		db.exec("COMMIT");
+		return result;
+	} catch (error) {
+		if (db.isTransaction) db.exec("ROLLBACK");
+		throw error;
+	}
+}
+
+function pragma(db: DatabaseSync, name: "application_id" | "user_version"): number {
+	const row = db.prepare(`PRAGMA ${name}`).get() as Record<string, number | bigint>;
+	return Number(row[name]);
+}
+
+function parseReceipt(json: string, path: string): Receipt {
+	try {
+		return JSON.parse(json) as Receipt;
+	} catch {
+		throw invalid(path, "damaged", `${path} holds a receipt that isn't valid JSON.`);
+	}
+}
+
+/** SQLite's primary result codes that say what is wrong with the file. */
+const SQLITE_BUSY = 5;
+const SQLITE_LOCKED = 6;
+const SQLITE_READONLY = 8;
+const SQLITE_CORRUPT = 11;
+const SQLITE_CANTOPEN = 14;
+const SQLITE_NOTADB = 26;
+
+/** An SQLite error as the typed failure it means; a `PortFailure` is passed through. */
+function asPortFailure(error: unknown, path: string): PortFailure {
+	if (error instanceof PortFailure) return error;
+	const errcode =
+		typeof error === "object" && error !== null && "errcode" in error
+			? Number(error.errcode) & 0xff
+			: undefined;
+	const reason = reasonOf(error);
+	switch (errcode) {
+		case SQLITE_BUSY:
+		case SQLITE_LOCKED:
+			return new PortFailure({
+				code: "store.locked",
+				message: `${path} is busy: another ShipFR process held it too long (${reason}).`,
+				hint: "Try again in a moment.",
+				details: { path },
+			});
+		case SQLITE_NOTADB:
+			return invalid(path, "not_a_database", `${path} is not an SQLite database (${reason}).`);
+		case SQLITE_CORRUPT:
+			return invalid(path, "damaged", `${path} is damaged (${reason}).`);
+		case SQLITE_CANTOPEN:
+		case SQLITE_READONLY:
+			return invalid(path, "unreadable", `${path} can't be opened for writing (${reason}).`);
+		default:
+			return invalid(path, "unreadable", `${path} can't be used (${reason}).`);
+	}
+}
+
+function invalid(
+	path: string,
+	reason: InvalidReason,
+	message: string,
+	extra: { readonly schema_version?: number; readonly hint?: string } = {},
+): PortFailure {
+	return new PortFailure({
+		code: "store.runtime_invalid",
+		message: `${message} Nothing was written.`,
+		hint:
+			extra.hint ??
+			"ShipFR never recreates it. Restore it from a backup, or move it aside to start with no receipts; writes without an idempotency key still work.",
+		details: {
+			path,
+			reason,
+			...(extra.schema_version === undefined ? {} : { schema_version: extra.schema_version }),
+		},
+	});
+}
+
+function reasonOf(error: unknown): string {
+	const code = errorCode(error);
+	const message = error instanceof Error ? error.message : String(error);
+	return code === undefined || message.includes(code) ? message : `${code}: ${message}`;
+}

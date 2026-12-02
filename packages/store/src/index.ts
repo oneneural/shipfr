@@ -5,6 +5,14 @@ export { isProcessAlive } from "./lock.ts";
 export { createFileProjectLocks } from "./project-locks.ts";
 export { createFileRegistry, type RegistryOptions } from "./registry.ts";
 export {
+	createFileRuntimeStore,
+	type FileRuntimeStore,
+	RECEIPT_RETENTION_MS,
+	RUNTIME_FILE,
+	RUNTIME_SCHEMA_VERSION,
+	type RuntimeStoreOptions,
+} from "./runtime-store.ts";
+export {
 	createServiceFiles,
 	type ServiceClaim,
 	type ServiceFiles,

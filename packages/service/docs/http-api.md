@@ -15,7 +15,7 @@ Version 1, on `http://127.0.0.1:<port>` only. The route table and the statuses a
 | `GET /signin?code=<code>&to=<path>` | none | `303` to `to`, with the session cookie when the code was good ([sign-in](#sign-in)) |
 | `GET` anything else outside `/v1/` | none | The web app ([below](#the-web-app)) |
 
-The answer is the same `Outcome` the in-process API returns, warnings included, so a client sees the same contract either way. A body that isn't JSON, or doesn't fit the method's input exactly (a missing or unknown key, a wrong type, `null` for a key that is absent when unset), is `invalid_input` with the paths in `details.issues`, and the method isn't called. Core still checks every value.
+The answer is the same `Outcome` the in-process API returns, warnings included, so a client sees the same contract either way. `editIssue` and `createIssue` take an optional `idempotency_key`: a request sent again with the same key and body is applied at most once and answers the first `Outcome` (with the warning `idempotency.replayed`), so a client whose answer was lost may send it again ([MCP does once](../../mcp/docs/tools.md#the-service)). A body that isn't JSON, or doesn't fit the method's input exactly (a missing or unknown key, a wrong type, `null` for a key that is absent when unset), is `invalid_input` with the paths in `details.issues`, and the method isn't called. Core still checks every value.
 
 ## Statuses
 

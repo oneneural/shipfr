@@ -657,6 +657,19 @@ try {
 		"issue create with an invalid --due exits 2 and creates nothing",
 		badCreate,
 	);
+	// SHIP-12.2: a keyed create run twice makes one issue; node:sqlite loads from the bundle with nothing on stderr.
+	const keyedArgs = ["issue", "create", "--title", "Fold the map", "--idempotency-key", "smoke-1"];
+	const keyedFirst = json(keyedArgs, work, "issue.create", true);
+	const keyedAgain = json(keyedArgs, work, "issue.create", true);
+	const keyedIssues = readdirSync(join(work, ".shipfr", "issues")).filter((name) =>
+		name.endsWith("-fold-the-map.md"),
+	);
+	check(
+		keyedIssues.length === 1 &&
+			JSON.stringify(keyedAgain.data) === JSON.stringify(keyedFirst.data) &&
+			(statSync(join(data, "runtime.sqlite")).mode & 0o777) === 0o600,
+		"issue create with the same --idempotency-key twice makes one issue and the same result; runtime.sqlite is 0600",
+	);
 
 	// The local service: started from the installed binary, a read and an edit through it, then stopped.
 	const serviceFolder = join(data, "service");
