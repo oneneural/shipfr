@@ -35,6 +35,8 @@ import { bin, serviceFiles, shipfr, startService, until } from "./service-harnes
 // The file waits for file events, so it runs after the rest of the suite, one file at a time (vitest.config.ts, project
 // shipfr-watch). Each wait is an arrival check (service-harness `until`, 10 s) unless it is marked a speed budget: an
 // outside change reaches a client within 2 s (SHIP-11), which here also shows the watcher, not the 60 s sweep, found it.
+// SHIP-13.11: the tests at the end drop the watcher's events on purpose, as a busy macOS fseventsd does, and show the
+// service's stat checks find the changes within their bounds; their budgets are stat checks, not file events.
 
 type M = ReturnType<typeof machine>;
 type ChangeEvent = Extract<ServiceEvent, { type: "change" }>;
@@ -108,6 +110,35 @@ function issueText(atlas: string, n: number, extra = ""): string {
 		.replace('id: "ATL-42"', `id: "ATL-${n}"`)
 		.concat(extra);
 }
+
+/** Runs git in `cwd` with the machine's HOME and no signing, and fails on an error. */
+function gitIn(m: M, cwd: string): (...args: string[]) => void {
+	return (...args) => {
+		const run = spawnSync(
+			"git",
+			[
+				"-c",
+				"user.name=t",
+				"-c",
+				"user.email=t@example.invalid",
+				"-c",
+				"commit.gpgsign=false",
+				...args,
+			],
+			{ cwd, env: { PATH: process.env.PATH, HOME: m.home }, encoding: "utf8" },
+		);
+		if (run.status !== 0) throw new Error(run.stderr);
+	};
+}
+
+/**
+ * The store's real watcher with every file event dropped, as a busy macOS fseventsd drops them: only a failure and
+ * the stat checks reach the service.
+ */
+const deaf: WatchFolders = (root, onHint) =>
+	watchProjectFolders(root, (hint) => {
+		if (hint.kind === "failed") onHint(hint);
+	});
 
 const uidOf = (n: number): string => `019b3fa1-2ce8-7000-8000-${String(n).padStart(12, "0")}`;
 
@@ -350,22 +381,7 @@ describe("edits made outside ShipFR while the service runs", () => {
 		const m = machine();
 		const atlas = m.project("atlas");
 		const issues = join(atlas, ...ISSUES);
-		const git = (...args: string[]) => {
-			const run = spawnSync(
-				"git",
-				[
-					"-c",
-					"user.name=t",
-					"-c",
-					"user.email=t@example.invalid",
-					"-c",
-					"commit.gpgsign=false",
-					...args,
-				],
-				{ cwd: atlas, env: { PATH: process.env.PATH, HOME: m.home }, encoding: "utf8" },
-			);
-			if (run.status !== 0) throw new Error(run.stderr);
-		};
+		const git = gitIn(m, atlas);
 		for (let n = 100; n < 150; n += 1)
 			writeFileSync(join(issues, `ATL-${n}.md`), issueText(atlas, n));
 		git("init", "-q", "-b", "main");
@@ -449,9 +465,10 @@ describe("edits made outside ShipFR while the service runs", () => {
 		// only by comparing files. Its events never reach the service, so a late one (a busy fseventsd delivers the
 		// setup's own a second or more late) can't make it compare early.
 		const sends: ((hint: Parameters<Parameters<WatchFolders>[1]>[0]) => void)[] = [];
+		// Its stat checks find nothing either, so only the failure makes the service compare.
 		const folders: WatchFolders = (root, onHint) => {
 			sends.push(onHint);
-			return watchProjectFolders(root, () => undefined);
+			return { ...watchProjectFolders(root, () => undefined), check: () => null };
 		};
 		const { log } = await serveHere(m, { folders });
 		const stream = await follow(m);
@@ -487,9 +504,10 @@ describe("edits made outside ShipFR while the service runs", () => {
 		const atlas = m.project("atlas");
 		expect(shipfr(["project", "add"], atlas, m).code).toBe(0);
 		const folders: WatchFolders = (root) => {
-			// Reports nothing, ever, as a watcher does on macOS after its folder moved.
+			// Reports nothing, ever, as a watcher does on macOS after its folder moved; and no stat check finds anything,
+			// so only the sweep can.
 			const real = watchProjectFolders(root, () => undefined);
-			return real;
+			return { ...real, check: () => null };
 		};
 		await serveHere(m, { folders, sweepMs: 500 });
 		const stream = await follow(m);
@@ -559,5 +577,118 @@ describe("edits made outside ShipFR while the service runs", () => {
 			["shipfr", "ATL-9"],
 		]);
 		expect(log.some((line) => line.includes("locked"))).toBe(false);
+	});
+});
+
+describe("changes whose file events were dropped (SHIP-13.11)", () => {
+	/** Speed budget of the stat checks: the change at `index` arrived within `ms` of the write at `wroteAt`. */
+	const within = (arrived: readonly number[], index: number, wroteAt: number, ms: number): void => {
+		expect((arrived[index] ?? Number.POSITIVE_INFINITY) - wroteAt).toBeLessThan(ms);
+	};
+
+	it("finds the first within 5.5 s and each after it within 2 s, once each", async () => {
+		const m = machine();
+		const atlas = m.project("atlas");
+		const issues = join(atlas, ...ISSUES);
+		expect(shipfr(["project", "add"], atlas, m).code).toBe(0);
+		await serveHere(m, { folders: deaf });
+		const stream = await follow(m);
+		// Past the full look and the check the service takes just after a watcher starts.
+		await sleep(500);
+
+		// While file events come, the checks run every 5 s: the first dropped change waits for the next one.
+		let wroteAt = Date.now();
+		appendFileSync(join(issues, "ATL-9-write-the-readme.md"), "\nDropped.\n");
+		await stream.settle(1, 0);
+		within(stream.arrived, 0, wroteAt, 5500);
+
+		// Then every second, for as long as changes keep coming without their events.
+		const steps: [string, () => void][] = [
+			["create", () => writeFileSync(join(issues, "ATL-70.md"), issueText(atlas, 70))],
+			[
+				"edit",
+				() => appendFileSync(join(issues, "ATL-42-add-email-sign-in.md"), "\nDropped too.\n"),
+			],
+			["rename", () => renameSync(join(issues, "ATL-70.md"), join(issues, "ATL-70-renamed.md"))],
+			["delete", () => rmSync(join(issues, "ATL-70-renamed.md"))],
+		];
+		for (const [index, [, step]] of steps.entries()) {
+			wroteAt = Date.now();
+			step();
+			await stream.settle(index + 2, 0);
+			within(stream.arrived, index + 1, wroteAt, 2000);
+		}
+		await sleep(1500);
+		expect(
+			stream.changes().map((c) => [c.kind, c.origin, c.issue?.file, c.issue?.previous_file]),
+		).toStrictEqual([
+			["issue.edited", "external", "ATL-9-write-the-readme.md", null],
+			["issue.created", "external", "ATL-70.md", null],
+			["issue.edited", "external", "ATL-42-add-email-sign-in.md", null],
+			["issue.renamed", "external", "ATL-70-renamed.md", "ATL-70.md"],
+			["issue.deleted", "external", "ATL-70-renamed.md", null],
+		]);
+	});
+
+	it("still finds them in a project paused by a branch switch, which only reads", async () => {
+		const m = machine();
+		const atlas = m.project("atlas");
+		const git = gitIn(m, atlas);
+		git("init", "-q", "-b", "main");
+		git("add", "-A");
+		git("commit", "-q", "-m", "one");
+		expect(shipfr(["project", "add"], atlas, m).code).toBe(0);
+		git("switch", "-q", "-c", "feature-x");
+		await serveHere(m, { folders: deaf });
+		const stream = await follow(m);
+		// Paused (ADR 0008): a write is refused.
+		expect(
+			(await shipfrAsync(["issue", "edit", "ATL-9", "--priority", "low"], atlas, m)).code,
+		).not.toBe(0);
+		await sleep(500);
+
+		const wroteAt = Date.now();
+		appendFileSync(join(atlas, ...ISSUES, "ATL-9-write-the-readme.md"), "\nOn feature-x.\n");
+		const [found] = await stream.settle(1);
+		within(stream.arrived, 0, wroteAt, 5500);
+		expect(found).toMatchObject({
+			kind: "issue.edited",
+			origin: "external",
+			issue: { id: "ATL-9" },
+		});
+	});
+
+	it("finds a change lost while another project's watcher starts, within a second", async () => {
+		const m = machine();
+		const atlas = m.project("atlas");
+		const plain = m.project("plain");
+		const edited = join(atlas, ...ISSUES, "ATL-9-write-the-readme.md");
+		expect(shipfr(["project", "add"], atlas, m).code).toBe(0);
+		// On macOS, while a watcher in the process starts or stops, the others lose their events for a moment. Here the
+		// moment the plain project's watcher starts, ATL-9 is edited and its events are dropped for good.
+		let wroteAt = 0;
+		const folders: WatchFolders = (root, onHint) => {
+			if (root === plain && wroteAt === 0) {
+				wroteAt = Date.now();
+				appendFileSync(edited, "\nIn the window.\n");
+			}
+			return watchProjectFolders(root, (hint) => {
+				if (hint.kind === "names" && hint.names.includes(basename(edited))) return;
+				onHint(hint);
+			});
+		};
+		await serveHere(m, { folders });
+		const stream = await follow(m);
+		await sleep(500);
+
+		expect((await shipfrAsync(["project", "add", "--init", "--key", "PLN"], plain, m)).code).toBe(
+			0,
+		);
+		const all = await stream.settle(2, 0);
+		expect(wroteAt).toBeGreaterThan(0);
+		const found = all.findIndex((c) => c.kind === "issue.edited");
+		expect(all[found]).toMatchObject({ origin: "external", issue: { id: "ATL-9" } });
+		// Well before the next regular check (5 s after the start), so the check after the watcher started found it.
+		within(stream.arrived, found, wroteAt, 1000);
 	});
 });

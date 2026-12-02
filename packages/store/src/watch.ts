@@ -1,4 +1,4 @@
-import { type FSWatcher, statSync, watch } from "node:fs";
+import { type FSWatcher, lstatSync, readdirSync, statSync, watch } from "node:fs";
 import { join } from "node:path";
 import { errorCode } from "./io-failure.ts";
 
@@ -20,6 +20,14 @@ export interface FolderWatch {
 	 * gone quiet without an error (macOS does that after a move), so the caller should watch again.
 	 */
 	current(): boolean;
+	/**
+	 * Compares the watched files' stats (inode, size, modification and change time) with the last check, or with the
+	 * moment the watch started, and keeps the new ones: the names that differ (none: only `.shipfr/project.md`), `all`
+	 * when `.shipfr/issues/` appeared, went or was replaced, or null when nothing differs. It finds a change whose
+	 * file event the system dropped (macOS, a busy fseventsd). It reads no file's content and writes nothing. After
+	 * `close()` it gives null.
+	 */
+	check(): FolderHint | null;
 	close(): void;
 }
 
@@ -91,6 +99,8 @@ export function watchProjectFolders(root: string, onHint: (hint: FolderHint) => 
 	if (top === null) topId = null;
 	armIssues();
 	if (inner === null) innerId = null;
+	// Taken after both watchers started: a change made from here on gives an event or is found by `check()`.
+	let snapshot = statFiles(shipfr, issues);
 
 	return {
 		current: () =>
@@ -99,8 +109,61 @@ export function watchProjectFolders(root: string, onHint: (hint: FolderHint) => 
 			identity(issues) === innerId &&
 			(topId === null) === (top === null) &&
 			(innerId === null) === (inner === null),
+		check: () => {
+			if (closed) return null;
+			const now = statFiles(shipfr, issues);
+			const before = snapshot;
+			snapshot = now;
+			if (now.folder !== before.folder) return { kind: "all", reason: "issues_folder" };
+			const names: string[] = [];
+			for (const [name, key] of now.files) if (before.files.get(name) !== key) names.push(name);
+			for (const name of before.files.keys()) if (!now.files.has(name)) names.push(name);
+			if (names.length > 0) return { kind: "names", names };
+			return now.descriptor === before.descriptor ? null : { kind: "names", names: [] };
+		},
 		close: closeAll,
 	};
+}
+
+/** What `check()` compares: the descriptor's and each issue file's stats, and the issues folder's identity. */
+interface FileStats {
+	readonly descriptor: string | null;
+	readonly folder: string | null;
+	readonly files: ReadonlyMap<string, string>;
+}
+
+/**
+ * The stats of `.shipfr/project.md` and of each `.shipfr/issues/` entry the watcher would report (not a dot-file,
+ * ending in `.md`), with `lstat`, so nothing is opened or followed. The change time is in the key because no tool
+ * can set it: an edit that keeps the size and the modification time is still seen. About 10 µs a file on a laptop
+ * when run every few seconds.
+ */
+function statFiles(shipfr: string, issues: string): FileStats {
+	const files = new Map<string, string>();
+	const folder = identity(issues);
+	if (folder !== null) {
+		let names: string[] = [];
+		try {
+			names = readdirSync(issues);
+		} catch {
+			// Unreadable now: every name looks gone, so the reconcile looks and reports what it finds.
+		}
+		for (const name of names) {
+			if (name.startsWith(".") || !name.endsWith(".md")) continue;
+			const key = statKey(join(issues, name));
+			if (key !== null) files.set(name, key);
+		}
+	}
+	return { descriptor: statKey(join(shipfr, "project.md")), folder, files };
+}
+
+function statKey(path: string): string | null {
+	try {
+		const stats = lstatSync(path, { bigint: true });
+		return `${stats.ino}:${stats.size}:${stats.mtimeNs}:${stats.ctimeNs}`;
+	} catch {
+		return null;
+	}
 }
 
 /**
