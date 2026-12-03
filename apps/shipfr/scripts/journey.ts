@@ -10,7 +10,10 @@
 //   2. both read another issue, one edits it, and the other's edit with the revision it read is refused;
 //   3. one agent runs a loop of keyed edits, and the service is SIGKILLed the moment its temporary file appears (in
 //      the middle of a write); the agent's MCP server starts the service again and resends the call with its key;
-//   4. with a claim held, the search index is deleted and rebuilt: same hits, same links, same owner, no file changed.
+//   4. with a claim held, the search index is deleted and rebuilt: same hits, same links, same owner, no file changed;
+//   5. a person puts the project on the software preset, and an agent that adds acceptance criteria to its issue is
+//      refused moving it to Review with every unchecked criterion as a reason (a check-only move says the same, and
+//      another agent can't tick them under its claim), checks them, and then moves it, writing only the status line.
 // It prints Markdown to paste into the task, and exits 0 when every step passed. The project stays for a look in the
 // browser; the service is stopped at the end if none was running before.
 import { type ChildProcessWithoutNullStreams, spawn, spawnSync } from "node:child_process";
@@ -455,6 +458,127 @@ try {
 		return `index.sqlite deleted, then index rebuild: the same hits for "recovery" (${shown.hits.join(", ")}), docs/recovery.md still linked from ${shown.linked.join(", ")}, ${raceRef} still claimed by ${shown.owner}, no project file changed`;
 	});
 
+	ok &&= await step("Workflow gates", async () => {
+		// A person's call: the software preset, its To Do issues mapped to Ready (ADR 0012). Claims fence the map, so
+		// agent-b lets go of its issue first.
+		check(
+			(await b.tool("issue_release", { ref: raceRef })).ok,
+			"agent-b releases before the switch",
+		);
+		const used = must(["workflow", "use", "software", "--map", "todo=ready"], folder);
+		check(used.change === "switched", `workflow use software: ${JSON.stringify(used.change)}`);
+		const workflow = await a.tool("workflow_show", {});
+		const review = (
+			(workflow.data?.states ?? []) as { slug: string; requires?: readonly string[] }[]
+		).find((state) => state.slug === "review");
+		check(
+			workflow.ok &&
+				workflow.data?.name === "Software" &&
+				review?.requires?.includes("acceptance_criteria") === true,
+			`workflow_show: ${JSON.stringify(workflow.error ?? workflow.data?.name)}`,
+		);
+		const revisionOf = async (agent: Agent): Promise<unknown> =>
+			issueOf(await agent.tool("issue_show", { ref: loopRef })).revision;
+
+		// agent-a writes its acceptance criteria, claims the issue and starts it.
+		const added = await a.tool("issue_criteria", {
+			ref: loopRef,
+			section: "acceptance_criteria",
+			action: "add",
+			texts: ["The loop's last title is kept", "No temporary file is left"],
+			expected_revision: await revisionOf(a),
+		});
+		check(added.ok, `agent-a adds two criteria: ${JSON.stringify(added.error)}`);
+		check((await a.tool("issue_claim", { ref: loopRef })).ok, "agent-a claims the issue");
+		const inProgress = await a.tool("issue_move", {
+			ref: loopRef,
+			to: "in_progress",
+			expected_revision: await revisionOf(a),
+		});
+		check(inProgress.ok, `agent-a moves it to In Progress: ${JSON.stringify(inProgress.error)}`);
+
+		// Review needs every criterion checked: refused with each as a reason, and nothing written.
+		const file = join(folder, String(issueOf(await a.tool("issue_show", { ref: loopRef })).file));
+		const before = readFileSync(file);
+		const unchecked = (envelope: Envelope): string => {
+			const reasons = (envelope.error?.details?.reasons ?? []) as { code: string; id?: string }[];
+			return reasons.map((reason) => `${reason.code}:${reason.id ?? ""}`).join(", ");
+		};
+		const expected = "acceptance_criteria:AC-1, acceptance_criteria:AC-2";
+		const refused = await a.tool("issue_move", {
+			ref: loopRef,
+			to: "review",
+			expected_revision: await revisionOf(a),
+		});
+		check(
+			!refused.ok &&
+				refused.error?.code === "workflow.transition_refused" &&
+				unchecked(refused) === expected,
+			`the move to Review: ${JSON.stringify(refused.error ?? refused.data)}`,
+		);
+		const asked = await a.tool("issue_move", {
+			ref: loopRef,
+			to: "review",
+			check: true,
+			expected_revision: await revisionOf(a),
+		});
+		check(
+			!asked.ok &&
+				asked.error?.code === "workflow.transition_refused" &&
+				unchecked(asked) === expected,
+			`the check-only move: ${JSON.stringify(asked.error ?? asked.data)}`,
+		);
+		const ticked = await b.tool("issue_criteria", {
+			ref: loopRef,
+			section: "acceptance_criteria",
+			action: "check",
+			ids: ["AC-1"],
+			expected_revision: await revisionOf(b),
+		});
+		check(
+			!ticked.ok && ticked.error?.code === "conflict.claim_held",
+			`agent-b ticks AC-1 under agent-a's claim: ${JSON.stringify(ticked.error ?? ticked.data)}`,
+		);
+		check(readFileSync(file).equals(before), "the refusals wrote nothing");
+
+		// agent-a checks them, asks again, and moves.
+		const checked = await a.tool("issue_criteria", {
+			ref: loopRef,
+			section: "acceptance_criteria",
+			action: "check",
+			ids: ["AC-1", "AC-2"],
+			expected_revision: await revisionOf(a),
+		});
+		check(checked.ok, `agent-a checks AC-1 and AC-2: ${JSON.stringify(checked.error)}`);
+		const allowed = await a.tool("issue_move", {
+			ref: loopRef,
+			to: "review",
+			check: true,
+			expected_revision: await revisionOf(a),
+		});
+		check(
+			allowed.ok && allowed.data?.change === "unchanged",
+			`the check-only move after the ticks: ${JSON.stringify(allowed.error ?? allowed.data?.change)}`,
+		);
+		const beforeMove = readFileSync(file, "utf8").split("\n");
+		const moved = await a.tool("issue_move", {
+			ref: loopRef,
+			to: "review",
+			expected_revision: await revisionOf(a),
+		});
+		check(moved.ok, `agent-a moves it to Review: ${JSON.stringify(moved.error)}`);
+		const afterMove = readFileSync(file, "utf8").split("\n");
+		const changed = afterMove.filter((line, at) => line !== beforeMove[at]);
+		check(
+			afterMove.length === beforeMove.length &&
+				changed.length === 1 &&
+				changed[0] === "status: review",
+			`the move changed ${JSON.stringify(changed)}`,
+		);
+		check((await a.tool("issue_release", { ref: loopRef })).ok, "agent-a releases the issue");
+		return `the project on the software preset (todo mapped to ready); agent-a added AC-1 and AC-2 to ${loopRef}, claimed it and moved it to In Progress; its move to Review was workflow.transition_refused with both unchecked criteria as reasons, as was the check-only move, agent-b's tick under agent-a's claim was conflict.claim_held, and the file was unchanged; after agent-a checked both, the check-only move passed and the move wrote only "status: review"`;
+	});
+
 	await Promise.all([a.close(), b.close()]);
 } catch (error) {
 	if (!(error instanceof StepFailed)) throw error;
@@ -477,7 +601,7 @@ process.stdout.write(
 		"| --- | --- | --- |",
 		...rows.map(([name, result, evidence]) => `| ${name} | ${result} | ${cell(evidence)} |`),
 		"",
-		`${ok ? "PASS" : "FAIL"}: ${rows.filter((r) => r[1] === "PASS").length} of 4 steps, ${checks} checks`,
+		`${ok ? "PASS" : "FAIL"}: ${rows.filter((r) => r[1] === "PASS").length} of 5 steps, ${checks} checks`,
 		"",
 	].join("\n"),
 );

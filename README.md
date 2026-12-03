@@ -2,7 +2,7 @@
 
 ShipFR is a local-first work-management tool for developers and coding agents. The first milestone brings two projects, Markdown issues and linked documentation into one offline workflow across the CLI, MCP and web UI.
 
-Product domain: shipfr.sh. Maintainer: OneNeural. This checkout is early: the `shipfr` command registers projects, keeps them when their folders move, lists and shows them and their issues, creates issues with the next readable ID, and changes an issue's title, status, priority, assignee, labels, estimate, due date and body, rewriting only those values in the file. `shipfr service start` runs one local service that every command then goes through, `shipfr mcp start` gives coding agents the same projects and issues over MCP, through that service, and `shipfr open` opens the web app, which shows your projects and their issues and follows changes live. Agents claim an issue so two never own it, retry a write safely (a write killed mid-way is recovered), and work from any Git worktree of a project on one shared queue. A project's docs are mounted where they are, never copied or written, linked from its issues, and searched with its issues offline through an index ShipFR can delete and rebuild. Issues are Markdown files in file format v1 ([ADR 0001](docs/adr/0001-file-format-v1.md)), so they can also be written by hand.
+Product domain: shipfr.sh. Maintainer: OneNeural. This checkout is early: the `shipfr` command registers projects, keeps them when their folders move, lists and shows them and their issues, creates issues with the next readable ID, and changes an issue's title, status, priority, assignee, labels, estimate, due date and body, rewriting only those values in the file. `shipfr service start` runs one local service that every command then goes through, `shipfr mcp start` gives coding agents the same projects and issues over MCP, through that service, and `shipfr open` opens the web app, which shows your projects and their issues and follows changes live. Agents claim an issue so two never own it, retry a write safely (a write killed mid-way is recovered), and work from any Git worktree of a project on one shared queue. A project's docs are mounted where they are, never copied or written, linked from its issues, and searched with its issues offline through an index ShipFR can delete and rebuild. Each project follows a workflow (the simple or software preset, or its own file): an issue moves only along it, and a refused move says every reason, such as an acceptance criterion not yet checked. Issues carry acceptance criteria and the project's Definition of Done as checklists, ticked from the CLI, MCP or the browser, wait on other issues, and can be blocked with a reason while keeping their state. Issues are Markdown files in file format v1 ([ADR 0001](docs/adr/0001-file-format-v1.md)), so they can also be written by hand.
 
 **License:** not chosen yet. The repo has no LICENSE file until the founder decides; the decision is tracked in the workspace (doc-2).
 
@@ -12,9 +12,9 @@ Pre-releases are tarballs on [GitHub releases](https://github.com/oneneural/ship
 
 ```bash
 cd "$(mktemp -d)"
-gh release download v0.5.0-pre.1 --repo oneneural/shipfr --pattern 'shipfr-*'
-shasum -a 256 -c shipfr-0.5.0-pre.1.tgz.sha256
-npm install -g ./shipfr-0.5.0-pre.1.tgz
+gh release download v0.6.0-pre.1 --repo oneneural/shipfr --pattern 'shipfr-*'
+shasum -a 256 -c shipfr-0.6.0-pre.1.tgz.sha256
+npm install -g ./shipfr-0.6.0-pre.1.tgz
 shipfr --version
 ```
 
