@@ -90,6 +90,7 @@ export {
 	BLOCKED_TYPES,
 	type BlockedType,
 	type Blocker,
+	type DependencyEdit,
 	EDITABLE_FIELDS,
 	type EditableField,
 	ESTIMATE_UNITS,

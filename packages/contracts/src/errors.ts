@@ -26,6 +26,8 @@ export type ErrorCode =
 	| "conflict.claim_lost"
 	| "conflict.branch_switched"
 	| "conflict.mount_exists"
+	| "dependency.cycle"
+	| "dependency.cross_project"
 	| "validation.failed"
 	| "edit.refused"
 	| "schema.unsupported"
@@ -78,6 +80,8 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"conflict.claim_lost": "conflict",
 	"conflict.branch_switched": "recovery_required",
 	"conflict.mount_exists": "conflict",
+	"dependency.cycle": "conflict",
+	"dependency.cross_project": "invalid_argument",
 	"validation.failed": "validation_failed",
 	"edit.refused": "validation_failed",
 	"schema.unsupported": "schema_unsupported",

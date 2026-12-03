@@ -170,8 +170,13 @@ export interface LinkedDocument {
 export interface IssueShow {
 	readonly project: ProjectRef;
 	readonly issue: IssueDetail;
-	/** One per `blocked_by` entry, in file order. */
+	/** One per `blocked_by` entry, in file order: what the issue waits on. */
 	readonly blockers: readonly Blocker[];
+	/**
+	 * The issues whose `blocked_by` names this one, by readable number: what it blocks (ADR 0001, derived, never
+	 * stored). Read from the same scan of the project's issue files, so always current.
+	 */
+	readonly blocks: readonly Blocker[];
 	/** One per `documents` entry, in file order. */
 	readonly documents: readonly LinkedDocument[];
 	/**
@@ -195,6 +200,7 @@ export type EditableField =
 	| "labels"
 	| "estimate"
 	| "due"
+	| "blocked_by"
 	| "documents"
 	| "body";
 
@@ -211,6 +217,7 @@ export const EDITABLE_FIELDS: readonly EditableField[] = [
 	"labels",
 	"estimate",
 	"due",
+	"blocked_by",
 	"documents",
 	"body",
 ];
@@ -229,13 +236,13 @@ export type TextField =
 
 /**
  * One field `issue edit` changed: its value before and after. A text field or the estimate is null for no value;
- * labels and documents are `[]` for none; the body is its full text; `blocked` is a boolean, false for none.
+ * labels, documents and blocked_by (UIDs) are `[]` for none; the body is its full text; `blocked` is a boolean, false for none.
  */
 export type FieldChange =
 	| { readonly field: TextField; readonly previous: string | null; readonly value: string | null }
 	| { readonly field: "blocked"; readonly previous: boolean; readonly value: boolean }
 	| {
-			readonly field: "labels" | "documents";
+			readonly field: "labels" | "documents" | "blocked_by";
 			readonly previous: readonly string[];
 			readonly value: readonly string[];
 	  }
@@ -246,6 +253,16 @@ export type FieldChange =
 	  }
 	| { readonly field: "body"; readonly previous: string; readonly value: string };
 
+/** The issues an edit of `blocked_by` named, by what happened to each, and what the issue waits on after it. */
+export interface DependencyEdit {
+	/** Added to `blocked_by` (add) or removed from it (remove), in the order given. */
+	readonly changed: readonly Blocker[];
+	/** Already listed (add) or not listed (remove): nothing to do for them. */
+	readonly already: readonly Blocker[];
+	/** What the issue waits on after the edit, in file order. */
+	readonly blockers: readonly Blocker[];
+}
+
 /** The result of `issue edit`: the issue after the edit, and what changed. */
 export interface IssueEdit {
 	readonly project: ProjectRef;
@@ -255,6 +272,10 @@ export interface IssueEdit {
 	readonly change: "replaced" | "unchanged";
 	/** The fields whose value changed, in `EDITABLE_FIELDS` order; empty when unchanged. */
 	readonly changes: readonly FieldChange[];
+	/**
+	 * What an edit that adds or removes dependencies did with each issue it named (ADR 0001); absent for other edits.
+	 */
+	readonly dependencies?: DependencyEdit;
 	/** The status before the edit, whether or not it was edited. */
 	readonly previous_status: IssueStatus;
 	readonly previous_revision: string;

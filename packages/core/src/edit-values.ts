@@ -13,7 +13,7 @@ import {
 	type Priority,
 	type TextField,
 } from "@shipfr/contracts";
-import { parseStatus } from "./issues.ts";
+import { type IssueRef, parseIssueRef, parseStatus } from "./issues.ts";
 import { failure, success } from "./outcome.ts";
 import { date, isSingleLine } from "./values.ts";
 
@@ -32,6 +32,16 @@ export type LabelEdit =
  */
 export type DocumentEdit = LabelEdit;
 
+/**
+ * How an edit changes `blocked_by` (ADR 0001): issues added or removed, as references. They are resolved against the
+ * project's issues under the lock, where cycles are checked and the UIDs written.
+ */
+export interface BlockedByEdit {
+	readonly kind: "add" | "remove";
+	/** Each once, in the order given. */
+	readonly refs: readonly IssueRef[];
+}
+
 /** The values an edit asks for, as the file will hold them. A field left out is not asked for. */
 export interface AskedValues {
 	/** The text fields, in `EDITABLE_FIELDS` order; null clears. */
@@ -39,6 +49,7 @@ export interface AskedValues {
 	readonly blocked?: boolean;
 	readonly labels?: LabelEdit;
 	readonly documents?: DocumentEdit;
+	readonly blockedBy?: BlockedByEdit;
 	/** Null clears. */
 	readonly estimate?: Estimate | null;
 	readonly body?: string;
@@ -103,6 +114,8 @@ export function parseAskedValues(
 	if (estimate !== undefined && !estimate.ok) return estimate;
 	const documents = parseDocuments(input);
 	if (!documents.ok) return documents;
+	const blockedBy = parseBlockedBy(input);
+	if (!blockedBy.ok) return blockedBy;
 	const body = input.body === undefined ? undefined : parseBody(input.body);
 	if (body !== undefined && !body.ok) return body;
 
@@ -112,6 +125,7 @@ export function parseAskedValues(
 		labels.value === null &&
 		estimate === undefined &&
 		documents.value === null &&
+		blockedBy.value === null &&
 		body === undefined;
 	if (none && !noneAllowed) {
 		return failure(
@@ -125,8 +139,52 @@ export function parseAskedValues(
 		...(labels.value === null ? {} : { labels: labels.value }),
 		...(estimate === undefined ? {} : { estimate: estimate.value }),
 		...(documents.value === null ? {} : { documents: documents.value }),
+		...(blockedBy.value === null ? {} : { blockedBy: blockedBy.value }),
 		...(body === undefined ? {} : { body: body.value }),
 	});
+}
+
+/**
+ * The issues an edit adds to or removes from `blocked_by`, as references: readable IDs or UIDs, never both lists,
+ * each once. Only their form is checked here.
+ */
+function parseBlockedBy(
+	input: Pick<FieldInput, "add_blocked_by" | "remove_blocked_by">,
+): Outcome<BlockedByEdit | null> {
+	const { add_blocked_by: added, remove_blocked_by: removed } = input;
+	for (const [field, list] of [
+		["add_blocked_by", added],
+		["remove_blocked_by", removed],
+	] as const) {
+		if (list !== undefined && (!Array.isArray(list) || list.length === 0)) {
+			return failure("invalid_input", `\`${field}\` must list at least one issue.`, {
+				details: { field },
+			});
+		}
+	}
+	if (added !== undefined && removed !== undefined) {
+		return failure("invalid_input", "Add dependencies or remove them, not both in one edit.", {
+			details: { field: "blocked_by" },
+		});
+	}
+	const list = added ?? removed;
+	if (list === undefined) return success(null);
+	const refs: IssueRef[] = [];
+	for (const given of list) {
+		if (typeof given !== "string") {
+			return failure("invalid_input", "A dependency must be an issue's readable ID or UID.", {
+				details: { field: "blocked_by", value: given },
+			});
+		}
+		const ref = parseIssueRef(given);
+		if (!ref.ok) return ref;
+		const same = (other: IssueRef): boolean =>
+			other.kind === ref.value.kind &&
+			(other.kind === "uid" ? other.uid : other.id) ===
+				(ref.value.kind === "uid" ? ref.value.uid : ref.value.id);
+		if (!refs.some(same)) refs.push(ref.value);
+	}
+	return success({ kind: added === undefined ? "remove" : "add", refs });
 }
 
 /**

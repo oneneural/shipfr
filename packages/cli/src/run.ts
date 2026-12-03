@@ -94,6 +94,8 @@ Start here:
   shipfr issue block ATL-42 --type decision --reason "Which provider?" --next "Dana picks one" --owner dana
   shipfr issue unblock ATL-42
   shipfr issue list --blocked
+  shipfr issue dep add ATL-42 ATL-31    ATL-42 waits on ATL-31; issue show lists both ways
+  shipfr issue dep remove ATL-42 ATL-31
   shipfr issue claim ATL-42 --actor ship-cl   claim it for an hour; others get a conflict
   shipfr issue renew ATL-42 --for 2h    renew your claim; release ends it, revoke takes it back
   shipfr doc mount docs                 mount the docs folder where it is (also . or README.md)
@@ -612,6 +614,50 @@ export async function runCli(io: CliIo): Promise<number> {
 		const options = command.optsWithGlobals<BlockOptions>();
 		await writeBlock("issue.unblock", ref, { blocked: false }, options);
 	});
+	// Dependencies (SHIP-76, SHIP-77, ADR 0001): only `blocked_by`, through the same edit; not claim-protected.
+	const dep = issue
+		.command("dep")
+		.description("say which issues an issue waits on, in the same project (blocked_by)");
+	const writeDep = async (
+		name: "issue.dep.add" | "issue.dep.remove",
+		ref: string,
+		on: readonly string[],
+		options: DepOptions,
+	): Promise<void> => {
+		const outcome = await io.api.editIssue({
+			scope: scopeOf(io.cwd, options.project),
+			ref,
+			...(name === "issue.dep.add" ? { add_blocked_by: on } : { remove_blocked_by: on }),
+			...(options.expectedRevision === undefined
+				? {}
+				: { expected_revision: options.expectedRevision }),
+			...keyOf(options),
+		});
+		report(name, keyedHint(outcome, options), (value, here) =>
+			human.issueDep(value, name === "issue.dep.add", here),
+		);
+	};
+	const DEP_WRITE_OPTIONS = BLOCK_WRITE_OPTIONS.slice(0, 2);
+	const depAdd = dep
+		.command("add <ref> <on...>")
+		.description(
+			"record that <ref> waits on each issue named (readable IDs or UIDs); a cycle or another project's issue is refused",
+		);
+	for (const [flags, text] of DEP_WRITE_OPTIONS) depAdd.option(flags, text);
+	depAdd.action(async (ref: string, on: string[], _options: unknown, command: Command) => {
+		ran = "issue.dep.add";
+		await writeDep("issue.dep.add", ref, on, command.optsWithGlobals<DepOptions>());
+	});
+	const depRemove = dep
+		.command("remove <ref> <on...>")
+		.description(
+			"<ref> no longer waits on each issue named (readable IDs, or UIDs as stored, so a broken entry can go)",
+		);
+	for (const [flags, text] of DEP_WRITE_OPTIONS) depRemove.option(flags, text);
+	depRemove.action(async (ref: string, on: string[], _options: unknown, command: Command) => {
+		ran = "issue.dep.remove";
+		await writeDep("issue.dep.remove", ref, on, command.optsWithGlobals<DepOptions>());
+	});
 	// Documentation (SHIP-13.2, ADR 0010): mounts in the descriptor; documents stay where they are and are only read.
 	const doc = program
 		.command("doc")
@@ -1071,6 +1117,12 @@ interface BlockOptions {
 	readonly actor?: string;
 }
 
+interface DepOptions {
+	readonly project?: string;
+	readonly expectedRevision?: string;
+	readonly idempotencyKey?: string;
+}
+
 interface MountOptions {
 	readonly project?: string;
 	readonly key?: string;
@@ -1131,13 +1183,14 @@ type EditFields = Omit<EditIssueInput, "scope" | "ref" | "expected_revision" | "
 
 /**
  * The fields `--clear` may name. The title and status are required, so they can only be changed; the blocked keys
- * change only with `issue block` and `unblock`.
+ * change only with `issue block` and `unblock`, and dependencies only with `issue dep`.
  */
 type Clearable = Exclude<
 	EditableField,
 	| "title"
 	| "status"
 	| "body"
+	| "blocked_by"
 	| "blocked"
 	| "blocked_type"
 	| "blocked_reason"
@@ -1385,6 +1438,8 @@ function commandOf(argv: readonly string[]): CommandName {
 		if (words[1] === "edit") return "issue.edit";
 		if (words[1] === "block") return "issue.block";
 		if (words[1] === "unblock") return "issue.unblock";
+		if (words[1] === "dep" && words[2] === "add") return "issue.dep.add";
+		if (words[1] === "dep" && words[2] === "remove") return "issue.dep.remove";
 		if (words[1] === "create") return "issue.create";
 		if (words[1] === "claim") return "issue.claim";
 		if (words[1] === "renew") return "issue.renew";

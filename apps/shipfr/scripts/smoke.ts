@@ -102,7 +102,11 @@ interface Envelope {
 	readonly ok: boolean;
 	readonly command: string;
 	readonly data?: Record<string, unknown>;
-	readonly error?: { readonly code: string; readonly details?: Record<string, unknown> };
+	readonly error?: {
+		readonly code: string;
+		readonly message?: string;
+		readonly details?: Record<string, unknown>;
+	};
 	readonly meta?: {
 		readonly warnings?: readonly { readonly code: string }[];
 		readonly worktree?: string;
@@ -690,6 +694,49 @@ try {
 	check(
 		unchanged.bytes === changed.bytes && unchanged.mtime === changed.mtime,
 		"the stale edit left the file untouched",
+	);
+
+	// Dependencies (SHIP-271.3, ADR 0001): only blocked_by changes, a cycle is refused, and the entry comes off again.
+	const beforeDep = fileState(file41);
+	const depAdded = shipfr(["issue", "dep", "add", "ATL-41", "ATL-43"], atlas);
+	check(
+		depAdded.code === 0 && depAdded.stdout.includes("ATL-41 now waits on ATL-43."),
+		"issue dep add records that ATL-41 waits on ATL-43",
+		depAdded,
+	);
+	const close41 = beforeDep.bytes.indexOf("\n---\n", 4) + 1;
+	check(
+		fileState(file41).bytes ===
+			`${beforeDep.bytes.slice(0, close41)}blocked_by: [019b3fa1-2ce8-7000-8000-000000000043]\n${beforeDep.bytes.slice(close41)}`,
+		"only a blocked_by line with ATL-43's UID was added",
+	);
+	const blocks = shipfr(["issue", "show", "ATL-43"], atlas);
+	check(
+		blocks.code === 0 && /\nBlocks +ATL-41 {2}/.test(blocks.stdout),
+		"issue show ATL-43 lists ATL-41 under Blocks",
+		blocks,
+	);
+	const beforeCycle = fileState(file43);
+	const cycle = shipfr(["issue", "dep", "add", "ATL-43", "ATL-41", "--json"], atlas);
+	const cycleEnvelope = JSON.parse(cycle.stdout) as Envelope;
+	check(
+		cycle.code === 4 &&
+			cycleEnvelope.error?.code === "dependency.cycle" &&
+			(cycleEnvelope.error?.message ?? "").includes("ATL-43 → ATL-41 → ATL-43"),
+		"a dependency that would close a cycle is refused with its path, exit 4",
+		cycle,
+	);
+	check(fileState(file43).bytes === beforeCycle.bytes, "the refused cycle wrote nothing");
+	const depRemoved = shipfr(["issue", "dep", "remove", "ATL-41", "ATL-43"], atlas);
+	check(
+		depRemoved.code === 0 && depRemoved.stdout.includes("ATL-41 no longer waits on ATL-43."),
+		"issue dep remove takes the dependency off",
+		depRemoved,
+	);
+	check(
+		fileState(file41).bytes ===
+			`${beforeDep.bytes.slice(0, close41)}blocked_by: null\n${beforeDep.bytes.slice(close41)}`,
+		"the last entry's removal left blocked_by: null",
 	);
 
 	// Claims (SHIP-12.5): one owner, a conflict naming them for a second actor, shown, then released.
@@ -1577,6 +1624,8 @@ try {
 				"issue_block",
 				"issue_claim",
 				"issue_create",
+				"issue_dep_add",
+				"issue_dep_remove",
 				"issue_edit",
 				"issue_list",
 				"issue_release",
@@ -1587,7 +1636,7 @@ try {
 				"project_show",
 				"search",
 			]),
-		`tools/list gives the fourteen tools (${toolNames.join(", ")})`,
+		`tools/list gives the sixteen tools (${toolNames.join(", ")})`,
 	);
 	const mcpList = await tool("issue_list", {});
 	const mcpRows = (mcpList.data?.issues as { id: string; revision: string }[] | undefined) ?? [];

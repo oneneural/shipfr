@@ -20,6 +20,7 @@ import {
 	type IssueBlockArgs,
 	type IssueClaimArgs,
 	type IssueCreateArgs,
+	type IssueDepArgs,
 	type IssueEditArgs,
 	type IssueListArgs,
 	type IssueReleaseArgs,
@@ -28,6 +29,8 @@ import {
 	issueBlockSchema,
 	issueClaimSchema,
 	issueCreateSchema,
+	issueDepAddSchema,
+	issueDepRemoveSchema,
 	issueEditSchema,
 	issueListSchema,
 	issueReleaseSchema,
@@ -151,7 +154,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "issue_show",
 		title: "Show an issue",
 		description:
-			"One issue by readable ID or UID: every field, the body, blockers, linked documents (each with its title, or why it doesn't resolve), problems and the revision to pass to issue_edit (as `shipfr issue show --json`).",
+			"One issue by readable ID or UID: every field, the body, blockers (what it waits on) and blocks (what waits on it), each with ID, title and status, linked documents (each with its title, or why it doesn't resolve), problems and the revision to pass to issue_edit (as `shipfr issue show --json`).",
 		schema: issueShowSchema,
 		command: "issue.show",
 		readOnly: true,
@@ -293,6 +296,40 @@ export const TOOLS: readonly Tool[] = [
 				blocked: false,
 				...(args.idempotency_key === undefined ? {} : { idempotency_key: args.idempotency_key }),
 				holder: session.holder(),
+			}),
+	}),
+	tool<IssueDepArgs>({
+		name: "issue_dep_add",
+		title: "Say what an issue waits on",
+		description:
+			"Records that an issue waits on other issues of the same project (as `shipfr issue dep add --json`): their UIDs are added to its blocked_by, nothing else in the file changes. expected_revision is required, as for issue_edit. One already listed changes nothing: it is in dependencies.already, and change is unchanged when every one was. Waiting on itself, or on an issue that already waits on it directly or through others, is dependency.cycle with details.cycle (the path); an issue of another project is dependency.cross_project. No claim is needed. Pass a new idempotency_key (a UUID) so the call can be sent again safely.",
+		schema: issueDepAddSchema,
+		command: "issue.dep.add",
+		readOnly: false,
+		call: (api, args, cwd) =>
+			api.editIssue({
+				scope: scopeOf(cwd, args.project),
+				ref: args.ref,
+				expected_revision: args.expected_revision,
+				add_blocked_by: args.on,
+				...(args.idempotency_key === undefined ? {} : { idempotency_key: args.idempotency_key }),
+			}),
+	}),
+	tool<IssueDepArgs>({
+		name: "issue_dep_remove",
+		title: "Stop an issue waiting on others",
+		description:
+			"Removes issues from what an issue waits on (as `shipfr issue dep remove --json`), changing only its blocked_by. expected_revision is required. One not listed changes nothing: it is in dependencies.already. An entry that matches no issue (link.unresolved) can be removed by its UID.",
+		schema: issueDepRemoveSchema,
+		command: "issue.dep.remove",
+		readOnly: false,
+		call: (api, args, cwd) =>
+			api.editIssue({
+				scope: scopeOf(cwd, args.project),
+				ref: args.ref,
+				expected_revision: args.expected_revision,
+				remove_blocked_by: args.on,
+				...(args.idempotency_key === undefined ? {} : { idempotency_key: args.idempotency_key }),
 			}),
 	}),
 	tool<IssueClaimArgs>({

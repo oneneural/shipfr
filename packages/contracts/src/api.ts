@@ -147,6 +147,19 @@ export interface EditIssueInput {
 	 */
 	readonly remove_documents?: readonly string[];
 	/**
+	 * Issues this one waits on, appended to `blocked_by` in this order (ADR 0001): readable IDs (any case) or UIDs of
+	 * issues in the same project; the file gets their UIDs. One already listed is left where it is. Refused when it
+	 * names the issue itself or would close a cycle (`dependency.cycle`, with the path), or names an issue in another
+	 * project (`dependency.cross_project`). Not with `remove_blocked_by`.
+	 */
+	readonly add_blocked_by?: readonly string[];
+	/**
+	 * Issues this one no longer waits on: readable IDs, resolved in the project, or UIDs, removed as written without
+	 * looking them up, so an entry that matches no issue can always be removed; one not listed is ignored. Not with
+	 * `add_blocked_by`.
+	 */
+	readonly remove_blocked_by?: readonly string[];
+	/**
 	 * A positive, finite number and a unit: `points`, `hours` or `days`, any case, singular or plural (the file gets
 	 * the plural). Null clears it.
 	 */

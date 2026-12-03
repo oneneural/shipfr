@@ -59,6 +59,8 @@ shipfr issue claim MYP-1 --actor dana  # a 60-minute lease: anyone else claiming
 shipfr issue edit MYP-1 --status done --actor dana   # on a claimed issue only the holder changes the status
 shipfr issue block MYP-1 --type decision --reason "Which provider?" --next "Dana picks one"   # keeps its status
 shipfr issue unblock MYP-1 && shipfr issue list --blocked
+shipfr issue dep add MYP-2 MYP-1      # MYP-2 waits on MYP-1; a cycle or another project's issue is refused
+shipfr issue dep remove MYP-2 MYP-1
 shipfr issue release MYP-1 --actor dana
 shipfr project reset-claims --actor dana   # ends every live claim in the project, when the agents that held them are gone
 shipfr doc mount docs --exclude drafts   # mount your docs folder where it is: one item in .shipfr/project.md
@@ -128,7 +130,7 @@ args = ["mcp", "start"]
 { "mcpServers": { "shipfr": { "command": "shipfr", "args": ["mcp", "start"] } } }
 ```
 
-The last form fits most other clients. The agent gets fourteen tools: `project_list`, `project_show`, `issue_list`, `issue_show`, `doc_list` and `doc_show` (the project's mounted documentation, read-only), `search` (issues and documents by words, ID or path), `issue_create`, `issue_edit`, `issue_block` and `issue_unblock` (blocked with a reason, keeping its status), and `issue_claim`, `issue_renew` and `issue_release`, so two agents never work on one issue: a claim by another session is told who holds it and until when. Pass `--actor <name>` in `args` to name who the agent claims as. Each answers with the envelope `shipfr --json` prints, so it can branch on `error.code`. An edit needs the `revision` the agent read, so it never overwrites a change it hasn't seen. Every call goes through the local service, which `mcp start` starts when none runs, so several agents share one writer. The tools: [packages/mcp/docs/tools.md](packages/mcp/docs/tools.md); why: [ADR 0004](docs/adr/0004-mcp-through-the-local-service.md).
+The last form fits most other clients. The agent gets sixteen tools: `project_list`, `project_show`, `issue_list`, `issue_show`, `doc_list` and `doc_show` (the project's mounted documentation, read-only), `search` (issues and documents by words, ID or path), `issue_create`, `issue_edit`, `issue_block` and `issue_unblock` (blocked with a reason, keeping its status), `issue_dep_add` and `issue_dep_remove` (which issues it waits on), and `issue_claim`, `issue_renew` and `issue_release`, so two agents never work on one issue: a claim by another session is told who holds it and until when. Pass `--actor <name>` in `args` to name who the agent claims as. Each answers with the envelope `shipfr --json` prints, so it can branch on `error.code`. An edit needs the `revision` the agent read, so it never overwrites a change it hasn't seen. Every call goes through the local service, which `mcp start` starts when none runs, so several agents share one writer. The tools: [packages/mcp/docs/tools.md](packages/mcp/docs/tools.md); why: [ADR 0004](docs/adr/0004-mcp-through-the-local-service.md).
 
 `shipfr --help` lists every command. Set `SHIPFR_HOME` to keep the registry somewhere other than the platform's user data folder, for example a temporary folder while trying it.
 
@@ -146,7 +148,7 @@ shipfr/
 │   ├── store/      the data folder, the registry, project locks, the runtime store, the search index, the service's files and project files on disk
 │   ├── service/    the local service: the HTTP API over ShipfrApi, its checks, the browser sign-in and its lifecycle
 │   ├── client/     the typed client for the service
-│   ├── mcp/        the MCP server: fourteen tools for coding agents over ShipfrApi
+│   ├── mcp/        the MCP server: sixteen tools for coding agents over ShipfrApi
 │   └── cli/        commands, human output, --json and exit codes
 ├── docs/
 │   ├── adr/        architecture decision records: file format v1, the bundled package, the local service, MCP, live changes, watching, the web app, worktrees, claims, documents, search
