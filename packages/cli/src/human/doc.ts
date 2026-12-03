@@ -1,4 +1,4 @@
-import type { DocList, DocMountResult, DocShow } from "@shipfr/contracts";
+import type { DocList, DocMountResult, DocShow, DocWriteResult } from "@shipfr/contracts";
 import {
 	columns,
 	count,
@@ -49,8 +49,14 @@ Nothing is mounted. Mount a folder or a Markdown file with \`shipfr doc mount <p
 	if (list.documents.length === 0) {
 		lines.push("", "No documents.");
 	} else {
-		const cells = list.documents.map((document) => [document.path, document.title]);
-		const head = ["PATH", "TITLE"];
+		// Records (ADR 0017) show their ID and status, when the list has any.
+		const records = list.documents.some((document) => document.id !== null);
+		const cells = list.documents.map((document) =>
+			records
+				? [document.path, document.id ?? "", document.status ?? "", document.title]
+				: [document.path, document.title],
+		);
+		const head = records ? ["PATH", "ID", "STATUS", "TITLE"] : ["PATH", "TITLE"];
 		lines.push(
 			"",
 			...columns([head, ...cells]).map((line, i) => (i === 0 ? style.dim(line) : line)),
@@ -76,6 +82,8 @@ export function docShow({ project, document, linked_issues }: DocShow, ctx: Huma
 	const { style } = ctx;
 	const fields: [string, string][] = [
 		["Path", `${document.path}  ${shortRevision(document.revision)}`],
+		...optional("ID", document.id),
+		...optional("Status", document.status),
 		["Mount", document.mount],
 		["Project", projectLine(project, ctx)],
 		["Modified", document.modified_at],
@@ -113,6 +121,35 @@ export function docMount(result: DocMountResult, ctx: HumanContext): string {
 		result.change === "mounted"
 			? `Mounted ${mount.path} as \`${mount.key}\` in .shipfr/project.md.`
 			: `Unmounted \`${mount.key}\` from .shipfr/project.md; ${mount.path} is untouched.`;
+	return `${style.bold(projectLine(result.project, ctx))}
+
+${style.ok(what)}
+${labelled(fields, style).join("\n")}
+`;
+}
+
+/** `doc create` and `doc update`: what was written, and the revision to pass next. */
+export function docWrite(result: DocWriteResult, ctx: HumanContext): string {
+	const { style } = ctx;
+	const { document } = result;
+	const what =
+		result.change === "created"
+			? `Created ${document.path}.`
+			: result.change === "updated"
+				? `Updated ${document.path}.`
+				: `${document.path} already had these values; nothing was written.`;
+	const fields: [string, string][] = [
+		["Title", document.title],
+		...optional("ID", document.id),
+		...optional("Status", document.status),
+		["Mount", document.mount],
+		[
+			"Revision",
+			result.previous_revision === null || result.change === "unchanged"
+				? shortRevision(document.revision)
+				: `${shortRevision(document.revision)} ${style.dim(`(was ${shortRevision(result.previous_revision)})`)}`,
+		],
+	];
 	return `${style.bold(projectLine(result.project, ctx))}
 
 ${style.ok(what)}

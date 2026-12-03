@@ -16,6 +16,7 @@ export {
 	fenceFor,
 	renderContextPack,
 } from "./context-pack.ts";
+export { type EditDocumentInput, type EditDocumentResult, editDocument } from "./edit-document.ts";
 export {
 	type EditListItemsInput,
 	editListItems,

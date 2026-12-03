@@ -5,6 +5,7 @@ import {
 	type ProjectDetail,
 } from "@shipfr/contracts";
 import { claimsReset } from "./claims.ts";
+import { findDocument } from "./docs.ts";
 import { type KeyedWrite, takeKey } from "./idempotency.ts";
 import { ISSUES_FOLDER } from "./issue-view.ts";
 import { loadIssues, refOf } from "./issues.ts";
@@ -281,6 +282,33 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 			continue;
 		}
 		settled += 1;
+		if (isDocumentWrite(entry)) {
+			// A document write (ADR 0017): the file is the path relative to the root.
+			const read = await content.documentRevision(project.path, entry.file);
+			const now = read.kind === "read" ? read.revision : read.kind === "missing" ? null : undefined;
+			const before =
+				now !== undefined &&
+				(entry.expectedRevision === null ? now === null : now === entry.expectedRevision);
+			if (now === entry.newRevision) {
+				await content.settleDocumentWrite(project.path, entry, "forward");
+				const receipt = entry.key === null ? null : await documentReceipt(ports, project, entry);
+				await runtime.endWrite(entry.id, { key: entry.key, receipt }, clock.now());
+			} else if (before) {
+				await content.settleDocumentWrite(project.path, entry, "back");
+				await runtime.endWrite(entry.id, { key: entry.key, receipt: null }, clock.now());
+			} else {
+				await content.settleDocumentWrite(project.path, entry, "back");
+				const at = clock.now();
+				await runtime.blockWrite(entry.id, now ?? null, at);
+				blocked.push({
+					...entry,
+					state: "blocked",
+					currentRevision: now ?? null,
+					blockedAt: at.toISOString(),
+				});
+			}
+			continue;
+		}
 		const descriptor = isDescriptorWrite(entry);
 		const execution = isExecutionWrite(entry);
 		const read = descriptor
@@ -364,6 +392,29 @@ async function receiptOf(
 	return success({ project: refOf(current), issue: created.detail });
 }
 
+/** The result a document write that landed would have returned, for its key: the document read back. */
+async function documentReceipt(
+	{ content }: JournalPorts,
+	project: ProjectDetail,
+	entry: InterruptedWrite,
+): Promise<Outcome<unknown>> {
+	const current = await viewProject(content, entryOf(project));
+	const found = await findDocument(content, current, entry.file);
+	if (found.kind === "refused") {
+		return failure(
+			"not_found.document",
+			`${entry.file} was changed or removed just after ShipFR wrote it.`,
+			{ details: { path: entry.file, reason: found.reason } },
+		);
+	}
+	return success({
+		project: refOf(current),
+		change: entry.operation === "doc.create" ? "created" : "updated",
+		document: found.document,
+		previous_revision: entry.expectedRevision,
+	});
+}
+
 /** An issue whose interrupted write found it changed meanwhile: what happened, and how to go on. */
 export function interrupted<T>(
 	shown: string,
@@ -372,7 +423,7 @@ export function interrupted<T>(
 	entry: InterruptedWrite,
 ): Outcome<T> {
 	const what =
-		entry.operation === "issue.create"
+		entry.operation === "issue.create" || entry.operation === "doc.create"
 			? "creating"
 			: entry.operation === "doc.mount"
 				? "mounting documents in"
@@ -397,13 +448,17 @@ export function interrupted<T>(
 		"conflict.write_interrupted",
 		`ShipFR stopped while ${what} ${shown} (${file}) at ${entry.startedAt}, and the file was changed before ShipFR could finish: ${revisions}. ShipFR left it as it is; nothing was written.`,
 		{
-			hint: isDescriptorWrite(entry)
+			hint: isDocumentWrite(entry)
 				? current === null
-					? `Fix ${file} in an editor so \`shipfr project show\` reads it, then ${entry.operation === "workflow.use" ? "choose the workflow" : "mount or unmount"} again with \`--expected-revision\` set to the revision it shows.`
-					: `Check it with \`shipfr project show\`, then run ${entry.operation === "workflow.use" ? "`shipfr workflow use`" : "`shipfr doc mount` or `shipfr doc unmount`"} again with \`--expected-revision ${short(current)}\` to go on from the file as it is.`
-				: current === null
-					? `Fix ${file} in an editor so \`shipfr issue show ${shown}\` reads it, then edit it with \`--expected-revision\` set to the revision it shows.`
-					: `Check it with \`shipfr issue show ${shown}\`, then run \`shipfr issue edit ${shown} --expected-revision ${short(current)}\` (with the change you want, or none) to go on from the file as it is.`,
+					? `Look at ${file}, then run the write again.`
+					: `Check it with \`shipfr doc show ${file}\`, then run \`shipfr doc update ${file} --expected-revision ${short(current)}\` with the change you want.`
+				: isDescriptorWrite(entry)
+					? current === null
+						? `Fix ${file} in an editor so \`shipfr project show\` reads it, then ${entry.operation === "workflow.use" ? "choose the workflow" : "mount or unmount"} again with \`--expected-revision\` set to the revision it shows.`
+						: `Check it with \`shipfr project show\`, then run ${entry.operation === "workflow.use" ? "`shipfr workflow use`" : "`shipfr doc mount` or `shipfr doc unmount`"} again with \`--expected-revision ${short(current)}\` to go on from the file as it is.`
+					: current === null
+						? `Fix ${file} in an editor so \`shipfr issue show ${shown}\` reads it, then edit it with \`--expected-revision\` set to the revision it shows.`
+						: `Check it with \`shipfr issue show ${shown}\`, then run \`shipfr issue edit ${shown} --expected-revision ${short(current)}\` (with the change you want, or none) to go on from the file as it is.`,
 			details: {
 				file,
 				issue_uid: entry.issueUid,
@@ -432,6 +487,11 @@ export function isDescriptorWrite(entry: Pick<WriteEntry, "operation">): boolean
 	);
 }
 
+/** True for an entry of a write to a mounted document (ADR 0017); its `file` is the path relative to the root. */
+export function isDocumentWrite(entry: Pick<WriteEntry, "operation">): boolean {
+	return entry.operation === "doc.create" || entry.operation === "doc.update";
+}
+
 /** True for an entry of a write to an execution file in `.shipfr/executions/` (ADR 0014). */
 export function isExecutionWrite(entry: Pick<WriteEntry, "operation">): boolean {
 	return entry.operation === "execution.start" || entry.operation === "execution.append";
@@ -440,6 +500,7 @@ export function isExecutionWrite(entry: Pick<WriteEntry, "operation">): boolean 
 /** The file an entry writes, relative to the project root. */
 function journaledFile(entry: Pick<WriteEntry, "operation" | "file">): string {
 	if (isDescriptorWrite(entry)) return DESCRIPTOR_FILE;
+	if (isDocumentWrite(entry)) return entry.file;
 	return `${isExecutionWrite(entry) ? EXECUTIONS_FOLDER : ISSUES_FOLDER}/${entry.file}`;
 }
 

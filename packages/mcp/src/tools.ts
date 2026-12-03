@@ -13,10 +13,14 @@ import {
 import type { z } from "zod";
 import { decode, encode, pageOf } from "./page.ts";
 import {
+	type DocCreateArgs,
 	type DocListArgs,
 	type DocShowArgs,
+	type DocUpdateArgs,
+	docCreateSchema,
 	docListSchema,
 	docShowSchema,
+	docUpdateSchema,
 	type ExecutionHandoffArgs,
 	type ExecutionListArgs,
 	type ExecutionProgressArgs,
@@ -269,7 +273,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "doc_list",
 		title: "List documents",
 		description:
-			"A project's documentation: its mounts (key, path, state, document count) and every Markdown document under them, by path relative to the project root, with its title, size and revision (as `shipfr doc list --json`). Filter by mount. Files a person might expect but ShipFR can't show are in skipped with a reason. Paged: pass next_cursor back as cursor; total counts every document.",
+			"A project's documentation: its mounts (key, path, state, document count) and every Markdown document under them, by path relative to the project root, with its title, size, revision, and record id and status when it is a record such as decision-42 (as `shipfr doc list --json`). Filter by mount, by series (decision) and by status (proposed). Files a person might expect but ShipFR can't show are in skipped with a reason. Paged: pass next_cursor back as cursor; total counts every document.",
 		schema: docListSchema,
 		command: "doc.list",
 		readOnly: true,
@@ -285,7 +289,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "doc_show",
 		title: "Show a document",
 		description:
-			"One document by its path from doc_list: its frontmatter, Markdown body, title, revision and the issues that link to it (linked_issues; as `shipfr doc show --json`). A path outside the project's mounts, excluded, too large or not Markdown is not_found.document with details.reason; ShipFR never reads such a file.",
+			"One document by its path from doc_list, or by its record ID (decision-42): its frontmatter, Markdown body, title, revision and the issues that link to it (linked_issues; as `shipfr doc show --json`). A path outside the project's mounts, excluded, too large or not Markdown is not_found.document with details.reason; ShipFR never reads such a file. A record ID no document has is details.reason no_record; one that several have is duplicate, with details.paths.",
 		schema: docShowSchema,
 		command: "doc.show",
 		readOnly: true,
@@ -639,6 +643,26 @@ export const TOOLS: readonly Tool[] = [
 			}
 			return outcome;
 		},
+	}),
+	tool<DocCreateArgs>({
+		name: "doc_create",
+		title: "Create a document",
+		description:
+			"Creates a Markdown document inside one of the project's writable mounts (as `shipfr doc create --json`), never over an existing file (conflict.document_exists). With series and title it numbers a new record: the next decision-<n> in the folder given as path, with frontmatter id, title, date and status. A path outside every mount, excluded, hidden or in a mount marked editable: false is invalid_input with details.reason. Answers the new document with its revision. Pass a new idempotency_key (a UUID) so the call can be sent again safely if its answer is lost.",
+		schema: docCreateSchema,
+		command: "doc.create",
+		readOnly: false,
+		call: (api, args, cwd) => api.createDoc({ scope: scopeOf(cwd, args.project), ...rest(args) }),
+	}),
+	tool<DocUpdateArgs>({
+		name: "doc_update",
+		title: "Update a document",
+		description:
+			"Replaces a document's body, keeping its frontmatter byte for byte, and sets or clears its title, status, date or superseded_by, one value each (as `shipfr doc update --json`). expected_revision is required: the revision from doc_show. A document changed since, by anyone, is conflict.stale_revision with details.current_revision and nothing is written: show it again before retrying. Setting a key on a document without frontmatter is edit.refused. Pass a new idempotency_key (a UUID) so the call can be sent again safely if its answer is lost.",
+		schema: docUpdateSchema,
+		command: "doc.update",
+		readOnly: false,
+		call: (api, args, cwd) => api.updateDoc({ scope: scopeOf(cwd, args.project), ...rest(args) }),
 	}),
 	tool<ServerInfoArgs>({
 		name: "server_info",

@@ -25,13 +25,16 @@ import type {
 import type { IssueContext, IssueContextInput } from "./context.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 import type {
+	CreateDocInput,
 	DocList,
 	DocMountResult,
 	DocShow,
+	DocWriteResult,
 	ListDocsInput,
 	MountDocsInput,
 	ShowDocInput,
 	UnmountDocsInput,
+	UpdateDocInput,
 } from "./docs.ts";
 import type { ShipfrError } from "./errors.ts";
 import type {
@@ -403,8 +406,15 @@ export interface ShipfrApi {
 	resetClaims(input: ResetClaimsInput): Promise<Outcome<ClaimsReset>>;
 	/** The documents of the project's mounts (ADR 0010); reads only, never writes (SHIP-45). */
 	listDocs(input: ListDocsInput): Promise<Outcome<DocList>>;
-	/** One document by its path relative to the project root; any refused path is `not_found.document`. */
+	/**
+	 * One document by its path relative to the project root, or by its record ID (ADR 0017); any refused path is
+	 * `not_found.document`.
+	 */
 	showDoc(input: ShowDocInput): Promise<Outcome<DocShow>>;
+	/** Creates a document inside a writable mount, or numbers a new record of a series (ADR 0017). */
+	createDoc(input: CreateDocInput): Promise<Outcome<DocWriteResult>>;
+	/** Replaces a document's body or sets its record keys, guarded by the revision read (ADR 0017). */
+	updateDoc(input: UpdateDocInput): Promise<Outcome<DocWriteResult>>;
 	/** Adds a mount to the descriptor's `documentation` list (SHIP-28). */
 	mountDocs(input: MountDocsInput): Promise<Outcome<DocMountResult>>;
 	/** Removes a mount from the descriptor's `documentation` list. */

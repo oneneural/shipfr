@@ -57,6 +57,10 @@ const inputs: { [K in keyof ShipfrApi]: Parameters<ShipfrApi[K]> } = {
 	resetClaims: [{ scope: { cwd: "/a" }, actor: "dana" }],
 	listDocs: [{ scope: { cwd: "/a" }, mount: "docs" }],
 	showDoc: [{ scope: { cwd: "/a" }, path: "docs/a.md" }],
+	createDoc: [{ scope: { cwd: "/a" }, path: "docs/new.md", body: "# New\n" }],
+	updateDoc: [
+		{ scope: { cwd: "/a" }, path: "decision-1", expected_revision: "sha256:abc", status: null },
+	],
 	mountDocs: [{ scope: { cwd: "/a" }, path: "docs", exclude: ["drafts"] }],
 	unmountDocs: [{ scope: { cwd: "/a" }, key: "docs" }],
 	search: [{ scope: { cwd: "/a" }, query: "import", all: true, limit: 5, offset: 10 }],

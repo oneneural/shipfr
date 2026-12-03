@@ -92,6 +92,8 @@ export type {
 	ValidationCode,
 } from "./diagnostic.ts";
 export {
+	type CreateDocInput,
+	DECISION_STATUSES,
 	type DocList,
 	type DocMount,
 	type DocMountResult,
@@ -99,16 +101,19 @@ export {
 	type DocumentDetail,
 	type DocumentRefusal,
 	type DocumentSummary,
+	type DocWriteResult,
 	type LinkedIssue,
 	type ListDocsInput,
 	MAX_DOCUMENT_BYTES,
 	type MountDocsInput,
 	type MountState,
 	type MountView,
+	RECORD_ID_PATTERN,
 	type ShowDocInput,
 	type SkippedFile,
 	type TitleSource,
 	type UnmountDocsInput,
+	type UpdateDocInput,
 } from "./docs.ts";
 export {
 	type CommandName,

@@ -10,7 +10,7 @@ export const MAX_DOCUMENT_BYTES = 1024 * 1024;
 
 /**
  * One mount of the descriptor's `documentation` list (ADR 0010): a folder, the project root (`.`) or one Markdown
- * file inside the project root, read-only in M1.
+ * file inside the project root. ShipFR creates and updates documents in it unless it says `editable: false` (ADR 0017).
  */
 export interface DocMount {
 	/** 2 to 32 characters: a lowercase letter, then lowercase letters, digits and hyphens. Unique in the project. */
@@ -21,7 +21,21 @@ export interface DocMount {
 	readonly exclude: readonly string[];
 	/** A document path relative to the mount, opened first by the web app; null when none. */
 	readonly landing: string | null;
+	/**
+	 * Whether ShipFR may create and update documents in it (ADR 0017): `editable: false` opts out, and a value other
+	 * than `true` or `false` makes it read-only with a warning. Absent means true.
+	 */
+	readonly editable?: boolean;
 }
+
+/**
+ * A record ID (ADR 0017): a series (a lowercase letter, then lowercase letters and digits), `-`, and a positive integer
+ * without leading zeros: `decision-42`, `doc-1`, `rfc-3`.
+ */
+export const RECORD_ID_PATTERN = /^([a-z][a-z0-9]*)-([1-9][0-9]*)$/;
+
+/** The statuses a `decision` record may have (ADR 0017); a record of any other series takes any single line. */
+export const DECISION_STATUSES = ["proposed", "accepted", "rejected", "superseded"] as const;
 
 /**
  * What a mount holds on disk now:
@@ -39,7 +53,8 @@ export interface MountView extends DocMount {
 
 /**
  * Why a path is not a document (`not_found.document`, ADR 0010): its form is refused, it leaves the project root
- * or its mount, an exclusion matches it, it is not Markdown text, there is no such file, or it is too large.
+ * or its mount, an exclusion matches it, it is not Markdown text, there is no such file, or it is too large. A record
+ * ID (ADR 0017) that no document has is `no_record`, and one that more than one has is `duplicate`.
  */
 export type DocumentRefusal =
 	| "path_form"
@@ -48,7 +63,9 @@ export type DocumentRefusal =
 	| "excluded"
 	| "not_markdown"
 	| "missing"
-	| "too_large";
+	| "too_large"
+	| "no_record"
+	| "duplicate";
 
 /** Where a document's title comes from: its frontmatter `title`, its first H1, or its file name. */
 export type TitleSource = "frontmatter" | "heading" | "file_name";
@@ -66,6 +83,10 @@ export interface DocumentSummary {
 	readonly size: number;
 	/** ISO 8601 in UTC. */
 	readonly modified_at: string;
+	/** Its record ID (`decision-42`, ADR 0017) when its frontmatter has a valid `id`; null otherwise. */
+	readonly id: string | null;
+	/** Its frontmatter `status` when the document has a record ID and a valid status; null otherwise. */
+	readonly status: string | null;
 }
 
 export interface DocumentDetail extends DocumentSummary {
@@ -128,6 +149,10 @@ export interface ListDocsInput {
 	readonly scope: Scope;
 	/** Only this mount's documents. */
 	readonly mount?: string;
+	/** Only records of this series: documents whose record ID is `<series>-<n>` (ADR 0017). */
+	readonly series?: string;
+	/** Only records with this frontmatter `status`. */
+	readonly status?: string;
 	/** How many documents to return, 1 to `LIST_PAGE_MAX`; every document from the cursor on when left out. */
 	readonly limit?: number;
 	/** `next_cursor` from the previous page of the same list (same project and mount); the start when left out. */
@@ -136,8 +161,64 @@ export interface ListDocsInput {
 
 export interface ShowDocInput {
 	readonly scope: Scope;
-	/** A document path, relative to the project root. */
+	/**
+	 * A document path, relative to the project root, or a record ID (`decision-42`, ADR 0017): a string of a record
+	 * ID's form is looked up as one first.
+	 */
 	readonly path: string;
+}
+
+/**
+ * Creates a document inside a writable mount (ADR 0017), never over an existing file. With `series`, `path` is the
+ * folder and ShipFR numbers the record: `<path>/<series>-<n>-<slug>.md`, with frontmatter `id`, `title`, `date` and
+ * `status`; without it, `path` is the new document's path and `body` its whole text.
+ */
+export interface CreateDocInput {
+	readonly scope: Scope;
+	/** The new document's path, or the folder of a new record, relative to the project root. */
+	readonly path: string;
+	/** Number a new record of this series (`decision`, `doc`). */
+	readonly series?: string;
+	/** A new record's title; required with `series`, and only with it. */
+	readonly title?: string;
+	/** A new record's status; `proposed` for a decision when left out. Only with `series`. */
+	readonly status?: string;
+	/** The text: a new record's body after its frontmatter, else the whole file. Empty when left out. */
+	readonly body?: string;
+	/** As for `issue create`: a repeat with the same key and input creates once and answers the first result. */
+	readonly idempotency_key?: string;
+}
+
+/**
+ * Updates a document (ADR 0017): replaces its body, keeping its frontmatter byte for byte, and sets or clears record
+ * keys, each one value splice. Only if it still has the revision the caller read.
+ */
+export interface UpdateDocInput {
+	readonly scope: Scope;
+	/** The document's path relative to the project root, or its record ID. */
+	readonly path: string;
+	/** The revision the caller read (`sha256:` and at least 12 hex digits). */
+	readonly expected_revision: string;
+	/** The new body: the text after the frontmatter, or the whole text of a document without one. */
+	readonly body?: string;
+	/** A single line; null clears the key. */
+	readonly title?: string | null;
+	readonly status?: string | null;
+	/** A date (`2026-12-03`) or an RFC 3339 timestamp. */
+	readonly date?: string | null;
+	/** A record ID. */
+	readonly superseded_by?: string | null;
+	readonly idempotency_key?: string;
+}
+
+/** What `doc create` or `doc update` did. */
+export interface DocWriteResult {
+	readonly project: ProjectRef;
+	/** `unchanged`: an update whose values and body the document already had; nothing was written. */
+	readonly change: "created" | "updated" | "unchanged";
+	readonly document: DocumentDetail;
+	/** The document's revision before an update; null for a create. */
+	readonly previous_revision: string | null;
 }
 
 /** Adds a mount to the descriptor's `documentation` list, as one source-preserving, revision-checked write. */

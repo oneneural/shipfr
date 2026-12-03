@@ -21,6 +21,7 @@ import { refOf } from "./issues.ts";
 import { failure, success } from "./outcome.ts";
 import { checkPage, pageOf } from "./page.ts";
 import type { ContentReader, DocumentFile, MountFilter, MountRead, WatchMount } from "./ports.ts";
+import { isSeries, parseRecordId, readRecordKeys } from "./record-ids.ts";
 import { checkProjectReadable } from "./writable.ts";
 
 /** A mount with what its path holds on disk now. */
@@ -49,6 +50,17 @@ export async function listDocs(
 	if (!readable.ok) return readable;
 	const checked = checkPage(ask);
 	if (!checked.ok) return checked;
+	if (ask.series !== undefined && !isSeries(ask.series)) {
+		return failure("invalid_input", `${JSON.stringify(ask.series)} is not a series.`, {
+			hint: "A series is a lowercase letter, then lowercase letters and digits, such as `decision` or `doc`.",
+			details: { field: "series", series: ask.series },
+		});
+	}
+	if (ask.status !== undefined && ask.status.trim() === "") {
+		return failure("invalid_input", "The status to filter by is empty.", {
+			details: { field: "status" },
+		});
+	}
 	if (only !== undefined && !project.documentation.some((mount) => mount.key === only)) {
 		return noMount(project, only);
 	}
@@ -64,24 +76,36 @@ export async function listDocs(
 
 	const documents: DocumentSummary[] = [];
 	const counts = new Map<string, number>();
+	const records = new Map<string, string[]>();
+	const supersededBy: [string, string][] = [];
 	for (const [path, { mount, file }] of owner) {
-		if (only !== undefined && mount.mount.key !== only) continue;
+		const shownMount = only === undefined || mount.mount.key === only;
+		// Records are read in every mount: an ID is unique in the project, not in one mount.
 		const read = await readDocumentFile(content, project, mount.mount, file);
 		if (read.kind === "skipped") {
-			if (read.reason !== "missing")
+			if (read.reason !== "missing" && shownMount)
 				skipped.push({ path, mount: mount.mount.key, reason: read.reason });
 			continue;
 		}
+		const document = read.document;
+		if (document.id !== null) records.set(document.id, [...(records.get(document.id) ?? []), path]);
+		if (!shownMount) continue;
+		const later = readRecordKeys(document.frontmatter).supersededBy;
+		if (later !== null) supersededBy.push([path, later]);
 		const {
 			body: _body,
 			frontmatter: _frontmatter,
 			diagnostics: _diagnostics,
 			...summary
-		} = read.document;
-		documents.push(summary);
+		} = document;
 		counts.set(mount.mount.key, (counts.get(mount.mount.key) ?? 0) + 1);
+		if (ask.series !== undefined && parseRecordId(summary.id ?? "")?.series !== ask.series)
+			continue;
+		if (ask.status !== undefined && summary.status !== ask.status) continue;
+		documents.push(summary);
 	}
 	documents.sort((a, b) => compare(a.path, b.path));
+	warnings.push(...recordWarnings(records, supersededBy, new Set(documents.map((d) => d.path))));
 	const kept = skipped.filter((file) => shown(file.mount));
 	kept.sort((a, b) => compare(a.path, b.path));
 
@@ -105,8 +129,12 @@ export async function listDocs(
 			state: held === "folder" || held === "file" ? "ok" : held,
 			document_count: counts.get(mount.key) ?? 0,
 		}));
-	// Paged by path; the cursor is bound to the project and the mount filter.
-	const page = pageOf(documents, JSON.stringify(["docs", project.uid, only ?? null]), ask);
+	// Paged by path; the cursor is bound to the project and the filters.
+	const page = pageOf(
+		documents,
+		JSON.stringify(["docs", project.uid, only ?? null, ask.series ?? null, ask.status ?? null]),
+		ask,
+	);
 	if (!page.ok) return page;
 	return success(
 		{
@@ -134,14 +162,128 @@ export async function showDoc(
 ): Promise<Outcome<DocShow>> {
 	const readable = checkProjectReadable(project);
 	if (!readable.ok) return readable;
-	const found = await findDocument(ports.content, project, asked);
+	const found = await findDocumentOrRecord(ports.content, project, asked);
 	if (found.kind === "refused") return refusedDocument(project, asked, found);
-	const linked = await linkedIssues(ports, project, found.document.path);
+	const document = await withRecordWarnings(ports.content, project, found.document);
+	const linked = await linkedIssues(ports, project, document.path);
 	return success({
 		project: refOf(project),
-		document: found.document,
+		document,
 		linked_issues: linked.issues,
 	});
+}
+
+/**
+ * Finds a document by a record ID (ADR 0017) when `asked` has that form, else by its path (`findDocument`). An ID
+ * that no document has is refused as `no_record`, and one that several have as `duplicate`, naming their paths.
+ */
+export async function findDocumentOrRecord(
+	content: ContentReader,
+	project: ProjectDetail,
+	asked: string,
+): Promise<FoundDocument> {
+	if (parseRecordId(asked) === null) return findDocument(content, project, asked);
+	const records = await readRecords(content, project);
+	const paths = records.ids.get(asked) ?? [];
+	if (paths.length === 0) {
+		return { kind: "refused", reason: "no_record", why: "no document has that record ID" };
+	}
+	if (paths.length > 1) {
+		return {
+			kind: "refused",
+			reason: "duplicate",
+			why: `more than one document has that record ID: ${paths.join(", ")}`,
+			paths,
+		};
+	}
+	const path = paths[0] as string;
+	return findDocument(content, project, path);
+}
+
+/** Every record ID of the project's documents, with the paths that have it, and the highest number of each series. */
+export interface Records {
+	readonly ids: ReadonlyMap<string, readonly string[]>;
+	/** Each record's `superseded_by`, by path. */
+	readonly supersededBy: readonly (readonly [string, string])[];
+	/** Every document's path, so a series' numbers in file names count too. */
+	readonly paths: readonly string[];
+}
+
+/**
+ * Reads the record keys of every document the project's mounts list (the walk `doc list` makes), each read as
+ * `doc list` reads it.
+ */
+export async function readRecords(
+	content: ContentReader,
+	project: ProjectDetail,
+): Promise<Records> {
+	const resolved = await resolveMounts(content, project);
+	const { owner } = await collectDocuments(content, project, resolved);
+	const ids = new Map<string, string[]>();
+	const supersededBy: [string, string][] = [];
+	const paths: string[] = [];
+	for (const [path, { mount, file }] of owner) {
+		paths.push(path);
+		const read = await readDocumentFile(content, project, mount.mount, file);
+		if (read.kind === "skipped") continue;
+		const { id } = read.document;
+		if (id !== null) ids.set(id, [...(ids.get(id) ?? []), path]);
+		const later = readRecordKeys(read.document.frontmatter).supersededBy;
+		if (later !== null) supersededBy.push([path, later]);
+	}
+	for (const list of ids.values()) list.sort(compare);
+	return { ids, supersededBy, paths };
+}
+
+/** A document shown with the warnings only the whole project tells: a record ID another has, a `superseded_by` none has. */
+async function withRecordWarnings(
+	content: ContentReader,
+	project: ProjectDetail,
+	document: DocumentDetail,
+): Promise<DocumentDetail> {
+	const later = readRecordKeys(document.frontmatter).supersededBy;
+	if (document.id === null && later === null) return document;
+	const records = await readRecords(content, project);
+	const found = recordWarnings(
+		records.ids,
+		later === null ? [] : [[document.path, later]],
+		new Set([document.path]),
+	);
+	return found.length === 0
+		? document
+		: { ...document, diagnostics: [...document.diagnostics, ...found] };
+}
+
+/**
+ * `document.duplicate_id` for each record ID that more than one document has, naming every path, and
+ * `link.document_unresolved` for each `superseded_by` that names no record: those about the documents in `shown`.
+ */
+function recordWarnings(
+	ids: ReadonlyMap<string, readonly string[]>,
+	supersededBy: readonly (readonly [string, string])[],
+	shown: ReadonlySet<string>,
+): Diagnostic[] {
+	const warnings: Diagnostic[] = [];
+	for (const [id, paths] of [...ids].sort(([a], [b]) => compare(a, b))) {
+		if (paths.length < 2 || !paths.some((path) => shown.has(path))) continue;
+		const sorted = [...paths].sort(compare);
+		warnings.push({
+			code: "document.duplicate_id",
+			severity: "warning",
+			message: `The record ID ${id} is on more than one document: ${sorted.join(", ")}. Looking it up fails until one is changed.`,
+			key: "id",
+		});
+	}
+	for (const [path, later] of supersededBy) {
+		if (!shown.has(path) || ids.has(later)) continue;
+		warnings.push({
+			code: "link.document_unresolved",
+			severity: "warning",
+			message: `${path} is superseded by ${later}, which no document of the project is.`,
+			key: "superseded_by",
+		});
+	}
+	return warnings;
 }
 
 /** A document found by a path as given, or why that path is not one. */
@@ -154,6 +296,8 @@ export type FoundDocument =
 			readonly why: string;
 			/** The listed spelling, when the path differs from it only in case on a case-sensitive volume. */
 			readonly near?: string;
+			/** The documents that share a record ID, for `duplicate`. */
+			readonly paths?: readonly string[];
 	  };
 
 /**
@@ -229,6 +373,19 @@ export function refusedDocument<T>(
 	asked: string,
 	found: Extract<FoundDocument, { kind: "refused" }>,
 ): Outcome<T> {
+	if (found.reason === "no_record" || found.reason === "duplicate") {
+		const shown = project.key ?? project.path;
+		return failure("not_found.document", `${asked} is not a document of ${shown}: ${found.why}.`, {
+			hint:
+				found.reason === "duplicate"
+					? "Show one by its path, and give the other a new `id`."
+					: "Run `shipfr doc list --series <series>` to see the project's records.",
+			details:
+				found.reason === "duplicate"
+					? { id: asked, reason: found.reason, paths: found.paths ?? [] }
+					: { id: asked, reason: found.reason },
+		});
+	}
 	return notDocument(project, asked, found.reason, found.why, found.near);
 }
 
@@ -307,6 +464,7 @@ export async function readDocumentFile(
 	const name = file.path.slice(file.path.lastIndexOf("/") + 1);
 	const parsed = parseDocument(read.bytes, name);
 	if (!parsed.ok) return { kind: "skipped", reason: "not_markdown" };
+	const record = readRecordKeys(parsed.frontmatter);
 	return {
 		kind: "read",
 		document: {
@@ -317,9 +475,11 @@ export async function readDocumentFile(
 			revision: parsed.revision,
 			size: read.size,
 			modified_at: read.modifiedAt,
+			id: record.id?.id ?? null,
+			status: record.status,
 			frontmatter: parsed.frontmatter,
 			body: parsed.body,
-			diagnostics: parsed.diagnostics,
+			diagnostics: [...parsed.diagnostics, ...record.diagnostics],
 		},
 	};
 }

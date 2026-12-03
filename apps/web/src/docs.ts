@@ -187,4 +187,6 @@ export const REFUSAL_TEXT: Readonly<Record<DocumentRefusal, string>> = {
 	not_markdown: "not Markdown text",
 	missing: "no such file",
 	too_large: "larger than 1 MiB",
+	no_record: "no document has that record ID",
+	duplicate: "more than one document has that record ID",
 };

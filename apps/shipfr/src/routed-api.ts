@@ -70,6 +70,8 @@ export function routedApi(
 		resetClaims: through("resetClaims"),
 		listDocs: through("listDocs"),
 		showDoc: through("showDoc"),
+		createDoc: through("createDoc"),
+		updateDoc: through("updateDoc"),
 		mountDocs: through("mountDocs"),
 		unmountDocs: through("unmountDocs"),
 		search: through("search"),

@@ -1,10 +1,10 @@
 # @shipfr/mcp
 
-ShipFR's MCP server: twenty-nine tools over `ShipfrApi` for coding agents, on the official MCP TypeScript SDK (v2) and its stdio transport. `shipfr mcp start` runs it ([ADR 0004](../../docs/adr/0004-mcp-through-the-local-service.md)).
+ShipFR's MCP server: thirty-one tools over `ShipfrApi` for coding agents, on the official MCP TypeScript SDK (v2) and its stdio transport. `shipfr mcp start` runs it ([ADR 0004](../../docs/adr/0004-mcp-through-the-local-service.md)).
 
 ## Interface
 
-- `createMcpServer({ api, cwd, version, holder, serviceVersion?, log? })`: an `McpServer` with the twenty-nine tools, the server instructions and the pinned protocol versions, not yet connected. `cwd` is the scope of a call that names no project. `holder` (`token`, `actor`) is who this session's claims belong to: the app makes a random token per process, and no tool takes or returns it. `serviceVersion()` gives `server_info` the running service's version (null when none runs; none given reads as null). `runMcpServer` settles the session's claims when the connection closes: one with a live execution is kept until its lease ends, so a new session can resume it with `execution_resume`, and `log` (one line for stderr) says so; the others are released.
+- `createMcpServer({ api, cwd, version, holder, serviceVersion?, log? })`: an `McpServer` with the thirty-one tools, the server instructions and the pinned protocol versions, not yet connected. `cwd` is the scope of a call that names no project. `holder` (`token`, `actor`) is who this session's claims belong to: the app makes a random token per process, and no tool takes or returns it. `serviceVersion()` gives `server_info` the running service's version (null when none runs; none given reads as null). `runMcpServer` settles the session's claims when the connection closes: one with a live execution is kept until its lease ends, so a new session can resume it with `execution_resume`, and `log` (one line for stderr) says so; the others are released.
 - `runMcpServer({ api, cwd, version, transport, onError? })`: serves both protocol eras on the transport until it closes. Returns `closed` (resolves when the client went away or `close()` was called) and `close()`.
 - `stdioTransport(input, output)`: the SDK's stdio transport over the given streams; nothing but newline-delimited JSON-RPC goes to `output`.
 - `TOOLS`, `MCP_PROTOCOL_VERSIONS` (`2026-07-28`, `2025-11-25`, `2025-06-18`), `envelopeOf(command, outcome)`.

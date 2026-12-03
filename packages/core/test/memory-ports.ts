@@ -2,6 +2,7 @@ import { posix } from "node:path";
 import type { AgentProfile, Change, HomeGit, Outcome } from "@shipfr/contracts";
 import {
 	appendExecutionEntry,
+	editDocument,
 	editListItems,
 	editSource,
 	formatNewFile,
@@ -25,9 +26,14 @@ import type {
 	DescriptorFieldsWrite,
 	DescriptorListEdit,
 	DescriptorWrite,
+	DocumentCreateWrite,
+	DocumentEdit,
 	DocumentFile,
 	DocumentLocation,
 	DocumentRead,
+	DocumentRevisionRead,
+	DocumentTarget,
+	DocumentWrite,
 	EpochReason,
 	EpochRotation,
 	EventSink,
@@ -63,6 +69,7 @@ import type {
 	MountFilter,
 	MountListing,
 	MountRead,
+	NewDocument,
 	NewIssueFile,
 	Ports,
 	ProjectLocks,
@@ -488,6 +495,100 @@ export class MemoryContent implements ContentStore {
 		this.issue(root, name, bytes);
 		this.modified(root, name, MEMORY_WRITTEN_MTIME);
 		return { kind: "created", revision: revisionOf(bytes) };
+	}
+
+	/** Every document write, in order, with whether the project lock was held (ADR 0017). */
+	readonly documentWrites: { path: string; kind: "create" | "edit"; locked: boolean }[] = [];
+	/** Runs just before a document edit reads the file, as if another program changed it in between. */
+	beforeDocumentWrite: ((root: string, path: string) => void) | undefined;
+	/** Every `settleDocumentWrite`, in order. */
+	readonly settledDocuments: { file: string; direction: string }[] = [];
+
+	async createDocument(
+		root: string,
+		target: DocumentTarget,
+		document: NewDocument,
+		journal?: WriteJournal,
+	): Promise<DocumentCreateWrite> {
+		const absolute = posix.join(root, target.path);
+		if (this.outsideMount.has(posix.dirname(absolute))) {
+			return { kind: "refused", reason: "outside_mount" };
+		}
+		const bytes =
+			document.fields === null
+				? encoder.encode(document.body)
+				: formatNewFile(document.fields, document.body);
+		const name = posix.basename(target.path);
+		await this.begin(journal, {
+			file: target.path,
+			newRevision: revisionOf(bytes),
+			temps: [`.${name}.1.0000000a.tmp`, `.${name}.1.0000000b.tmp`],
+			edited: document.fields?.map(({ key }) => key) ?? [],
+			body: null,
+		});
+		if (this.documents.has(absolute) || this.folders.has(absolute)) return { kind: "exists" };
+		this.documentWrites.push({
+			path: target.path,
+			kind: "create",
+			locked: (this.locks?.held.size ?? 0) > 0,
+		});
+		this.document(root, target.path, bytes);
+		return { kind: "created", revision: revisionOf(bytes) };
+	}
+
+	async editDocument(
+		root: string,
+		target: DocumentTarget,
+		edit: DocumentEdit,
+		journal?: WriteJournal,
+	): Promise<DocumentWrite> {
+		this.beforeDocumentWrite?.(root, target.path);
+		const absolute = posix.join(root, target.path);
+		const bytes = this.documents.get(absolute);
+		if (bytes === undefined || this.outsideMount.has(absolute)) return { kind: "missing" };
+		const result = editDocument(bytes, {
+			fields: edit.fields,
+			...(edit.body === undefined ? {} : { body: edit.body }),
+			expectedRevision: edit.expectedRevision,
+		});
+		if (!result.ok) {
+			const { error } = result;
+			if (error.code === "conflict.stale_revision") {
+				return { kind: "stale", currentRevision: error.currentRevision };
+			}
+			if (error.code === "invalid_input") throw new Error(error.message);
+			return { kind: "refused", diagnostics: error.diagnostics };
+		}
+		if (result.change === "unchanged") return { kind: "unchanged" };
+		await this.begin(journal, {
+			file: target.path,
+			newRevision: result.revision,
+			temps: [`.${posix.basename(target.path)}.1.0000000a.tmp`],
+			edited: result.edited.map(({ key }) => key),
+			body: result.body,
+		});
+		this.documentWrites.push({
+			path: target.path,
+			kind: "edit",
+			locked: (this.locks?.held.size ?? 0) > 0,
+		});
+		this.documents.set(absolute, result.bytes);
+		return { kind: "written", revision: result.revision };
+	}
+
+	async documentRevision(root: string, path: string): Promise<DocumentRevisionRead> {
+		const bytes = this.documents.get(posix.join(root, path));
+		return bytes === undefined
+			? { kind: "missing" }
+			: { kind: "read", revision: revisionOf(bytes) };
+	}
+
+	async settleDocumentWrite(
+		_root: string,
+		write: Pick<WritePlan, "file" | "temps">,
+		direction: "back" | "forward",
+	): Promise<void> {
+		this.settledDocuments.push({ file: write.file, direction });
 	}
 
 	/** Execution files by project root, then file name (ADR 0014). */

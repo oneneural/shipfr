@@ -72,6 +72,8 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 		resetClaims: answer,
 		listDocs: answer,
 		showDoc: answer,
+		createDoc: answer,
+		updateDoc: answer,
 		mountDocs: answer,
 		unmountDocs: answer,
 		search: answer,
@@ -2790,6 +2792,8 @@ describe("shipfr doc", () => {
 				revision: REV,
 				size: 10,
 				modified_at: "2026-12-01T00:00:00.000Z",
+				id: null,
+				status: null,
 			},
 			{
 				path: "docs/guide.md",
@@ -2799,6 +2803,8 @@ describe("shipfr doc", () => {
 				revision: REV,
 				size: 20,
 				modified_at: "2026-12-01T00:00:00.000Z",
+				id: null,
+				status: null,
 			},
 		],
 		total: 2,
@@ -2876,6 +2882,84 @@ describe("shipfr doc", () => {
 			["mountDocs", { scope, path: "." }],
 			["unmountDocs", { scope, key: "docs", idempotency_key: "k-2" }],
 		]);
+	});
+
+	it("creates and updates documents, reading the revision first when none is given (ADR 0017)", async () => {
+		const calls: [string, unknown][] = [];
+		const document = {
+			path: "decisions/decision-4-x.md",
+			mount: "decisions",
+			title: "X",
+			title_from: "frontmatter",
+			revision: `sha256:${"a".repeat(64)}`,
+			size: 10,
+			modified_at: "2026-12-03T10:00:00.000Z",
+			id: "decision-4",
+			status: "proposed",
+			frontmatter: { id: "decision-4", title: "X", status: "proposed" },
+			body: "",
+			diagnostics: [],
+		};
+		const project = { uid: "u", key: "ATL", name: "Atlas", path: "/home/dana/dev/atlas" };
+		const written = { project, change: "created", document, previous_revision: null };
+		const api: ShipfrApi = {
+			...fakeApi({ ok: true, value: written, warnings: [] }),
+			showDoc: async (input) => {
+				calls.push(["showDoc", input]);
+				return { ok: true, value: { project, document, linked_issues: [] }, warnings: [] } as never;
+			},
+			createDoc: async (input) => {
+				calls.push(["createDoc", input]);
+				return { ok: true, value: written, warnings: [] } as never;
+			},
+			updateDoc: async (input) => {
+				calls.push(["updateDoc", input]);
+				return { ok: true, value: { ...written, change: "updated" }, warnings: [] } as never;
+			},
+		};
+		const created = await run(
+			["doc", "create", "decisions", "--series", "decision", "--title", "X", "--body-file", "-"],
+			api,
+			{ stdin: new TextEncoder().encode("## Context\n") },
+		);
+		expect(created.code).toBe(0);
+		expect(created.stdout).toContain("Created decisions/decision-4-x.md.");
+		expect(created.stdout).toMatch(/ID\s+decision-4/);
+		const updated = await run(
+			["doc", "edit", "decision-4", "--status", "accepted", "--clear", "superseded-by"],
+			api,
+		);
+		expect(updated.code).toBe(0);
+		expect(updated.stdout).toContain("Updated decisions/decision-4-x.md.");
+		await run(
+			["doc", "update", "docs/a.md", "--body-file", "a.md", "--expected-revision", "sha256:abc"],
+			api,
+			{ files: { "a.md": new TextEncoder().encode("New\n") } },
+		);
+		const scope = { cwd: "/home/dana/dev/atlas" };
+		expect(calls).toStrictEqual([
+			[
+				"createDoc",
+				{ scope, path: "decisions", series: "decision", title: "X", body: "## Context\n" },
+			],
+			["showDoc", { scope, path: "decision-4" }],
+			[
+				"updateDoc",
+				{
+					scope,
+					path: "decision-4",
+					expected_revision: document.revision,
+					status: "accepted",
+					superseded_by: null,
+				},
+			],
+			["updateDoc", { scope, path: "docs/a.md", expected_revision: "sha256:abc", body: "New\n" }],
+		]);
+		const none = await run(["doc", "update", "docs/a.md"], api);
+		expect(none.code).toBe(2);
+		expect(none.stderr).toContain("doc update needs a change");
+		const bad = await run(["doc", "update", "docs/a.md", "--clear", "body"], api);
+		expect(bad.code).toBe(2);
 	});
 
 	it("lists mounts, documents by path and skipped files", async () => {

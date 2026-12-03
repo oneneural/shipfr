@@ -32,6 +32,7 @@ export type ErrorCode =
 	| "conflict.claim_lost"
 	| "conflict.branch_switched"
 	| "conflict.mount_exists"
+	| "conflict.document_exists"
 	| "conflict.binding_taken"
 	| "conflict.agent_exists"
 	| "conflict.key_taken"
@@ -110,6 +111,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"conflict.claim_lost": "conflict",
 	"conflict.branch_switched": "recovery_required",
 	"conflict.mount_exists": "conflict",
+	"conflict.document_exists": "conflict",
 	"conflict.binding_taken": "conflict",
 	"conflict.agent_exists": "conflict",
 	"conflict.key_taken": "conflict",

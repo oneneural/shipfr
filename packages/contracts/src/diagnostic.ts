@@ -56,7 +56,9 @@ export type DocumentationCode =
 	| "documentation.outside_root"
 	| "documentation.missing"
 	| "documentation.landing_unresolved"
-	| "document.malformed_frontmatter";
+	| "document.malformed_frontmatter"
+	| "document.duplicate_id"
+	| "document.bad_value";
 
 /**
  * An acceptance criteria or Definition of Done item without a valid ID (a note), or two items sharing one (a warning;

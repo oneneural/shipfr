@@ -1,0 +1,618 @@
+import {
+	type ChangedDocument,
+	type CreateDocInput,
+	DECISION_STATUSES,
+	type DocMount,
+	type DocumentDetail,
+	type DocWriteResult,
+	MAX_DOCUMENT_BYTES,
+	type Outcome,
+	type ProjectDetail,
+	type UpdateDocInput,
+} from "@shipfr/contracts";
+import { slugOf } from "./create-issue.ts";
+import { checkPathForm, isMarkdownName, isWithin, joinPath, relativeTo } from "./doc-paths.ts";
+import { findDocument, findDocumentOrRecord, readRecords, refusedDocument } from "./docs.ts";
+import { parseExpectedRevision, short } from "./edit-issue.ts";
+import { publish } from "./events.ts";
+import { exclusionsOf, isDefaultExcluded } from "./exclusions.ts";
+import { parseIdempotencyKey } from "./idempotency.ts";
+import { refOf } from "./issues.ts";
+import { interrupted, isDocumentWrite, journaledWrite } from "./journal.ts";
+import { failure, success } from "./outcome.ts";
+import type {
+	Clock,
+	ContentStore,
+	DocumentEdit,
+	EventSink,
+	GitReader,
+	NewIssueField,
+	ProjectLocks,
+	Registry,
+	RuntimeStore,
+} from "./ports.ts";
+import { entryOf, viewProject } from "./project-view.ts";
+import {
+	isRecordDate,
+	isRecordStatus,
+	isSeries,
+	numberInName,
+	parseRecordId,
+} from "./record-ids.ts";
+import { decorate, gateWrite } from "./worktree.ts";
+import { checkProjectWritable } from "./writable.ts";
+
+export interface DocWritePorts {
+	readonly content: ContentStore;
+	readonly registry: Registry;
+	readonly git: GitReader;
+	readonly locks: ProjectLocks;
+	readonly clock: Clock;
+	readonly runtime: RuntimeStore;
+	readonly events?: EventSink;
+}
+
+// Control characters and the Unicode line and paragraph separators: never in a frontmatter value ShipFR writes.
+const UNSAFE_VALUE = /[\p{Cc}\u2028\u2029]/u;
+const encoder = new TextEncoder();
+
+/**
+ * Creates a document inside a writable mount (ADR 0017), never over anything: under the project lock, the branch
+ * gate and the write journal, as `issue create` is. With `series`, `path` is a folder and the record is numbered under
+ * the lock: one more than the highest number of the series in any document's `id` or file name in the project, as
+ * `<folder>/<series>-<n>-<slug>.md` with frontmatter `id`, `title`, `date` (today) and `status`.
+ */
+export async function createDoc(
+	ports: DocWritePorts,
+	project: ProjectDetail,
+	input: Omit<CreateDocInput, "scope">,
+): Promise<Outcome<DocWriteResult>> {
+	const checked = checkCreate(input);
+	if (!checked.ok) return checked;
+	const values = checked.value;
+	const idempotency = parseIdempotencyKey(input.idempotency_key);
+	if (!idempotency.ok) return idempotency;
+	const { idempotency_key: _key, ...submitted } = input;
+	const keyed =
+		idempotency.value === null
+			? null
+			: {
+					key: idempotency.value,
+					operation: "doc.create" as const,
+					projectUid: project.uid,
+					input: { ...submitted, idempotency_key: idempotency.value },
+				};
+
+	return ports.locks.withProjectLock(project.uid, async () => {
+		const gate = await gateWrite(ports, project);
+		if (!gate.ok) return gate;
+		const written = await journaledWrite<DocWriteResult>(
+			ports,
+			project,
+			"doc.create",
+			keyed,
+			async (session) => {
+				const current = await viewProject(ports.content, entryOf(project));
+				const writable = checkProjectWritable(current);
+				if (!writable.ok) return writable;
+				let path = values.path;
+				let fields: NewIssueField[] | null = null;
+				let body = values.body;
+				if (values.record !== null) {
+					const { series, title, status } = values.record;
+					const records = await readRecords(ports.content, current);
+					let highest = 0;
+					for (const id of records.ids.keys()) {
+						const record = parseRecordId(id);
+						if (record?.series === series) highest = Math.max(highest, record.number);
+					}
+					for (const listed of records.paths) {
+						const number = numberInName(listed.slice(listed.lastIndexOf("/") + 1), series);
+						if (number !== null) highest = Math.max(highest, number);
+					}
+					const id = `${series}-${highest + 1}`;
+					const slug = slugOf(title);
+					path = joinPath(values.path, slug === "" ? `${id}.md` : `${id}-${slug}.md`);
+					fields = [
+						{ key: "id", value: id },
+						{ key: "title", value: title, quote: true },
+						{ key: "date", value: ports.clock.now().toISOString().slice(0, 10), quote: true },
+						{ key: "status", value: status },
+					];
+					body = body === "" ? "" : `\n${body}`;
+				}
+				const place = writableMount(current, path);
+				if (!place.ok) return place;
+				const mount = place.value;
+				const blocks = session.blocked.filter(
+					(entry) => isDocumentWrite(entry) && entry.file === path,
+				);
+				if (blocks[0] !== undefined) {
+					return interrupted(path, path, blocks[0].currentRevision, blocks[0]);
+				}
+				const write = await ports.content.createDocument(
+					current.path,
+					{ mount: mount.path, path },
+					{ fields, body },
+					session.attempt({ issueUid: null, issueId: null, expectedRevision: null }),
+				);
+				switch (write.kind) {
+					case "created": {
+						session.wrote();
+						return answer(ports, current, mount, path, "created", null, write.revision);
+					}
+					case "exists":
+						return failure(
+							"conflict.document_exists",
+							`${path} already exists in ${shownOf(current)}, so nothing was written.`,
+							{
+								hint: "Choose another path, or change the document with `shipfr doc update`.",
+								details: { path },
+							},
+						);
+					case "too_large":
+						return tooLarge(path, write.size);
+					case "refused":
+						return invalid(
+							`${path} can't be created: ${
+								write.reason === "not_folder"
+									? "a file stands where one of its folders must be"
+									: write.reason === "outside_root"
+										? "a folder on its way leads out of the project root through a symbolic link"
+										: `a folder on its way leads out of its mount \`${mount.key}\` through a symbolic link`
+							}.`,
+							write.reason,
+							{ path },
+						);
+				}
+			},
+		);
+		return decorate(written, gate.value, undefined);
+	});
+}
+
+/**
+ * Updates a document (ADR 0017): replaces its body, keeping its frontmatter byte for byte, and sets or clears `title`,
+ * `status`, `date` and `superseded_by`, one value splice each. Only if the document still has the revision the
+ * caller read: a change since, by ShipFR or anything else, is `conflict.stale_revision`, and nothing is written.
+ */
+export async function updateDoc(
+	ports: DocWritePorts,
+	project: ProjectDetail,
+	input: Omit<UpdateDocInput, "scope">,
+): Promise<Outcome<DocWriteResult>> {
+	if (typeof input.path !== "string" || input.path === "") {
+		return invalid("Name the document to update by its path or record ID.", "path", {
+			path: input.path ?? null,
+		});
+	}
+	if (input.expected_revision === undefined) {
+		return failure("invalid_input", "An update needs the revision you read.", {
+			hint: "Show the document with `shipfr doc show`, and pass its revision as `expected_revision`.",
+			details: { field: "expected_revision" },
+		});
+	}
+	const expected = parseExpectedRevision(input.expected_revision);
+	if (!expected.ok) return expected;
+	const changes = checkUpdate(input);
+	if (!changes.ok) return changes;
+	const idempotency = parseIdempotencyKey(input.idempotency_key);
+	if (!idempotency.ok) return idempotency;
+	const { idempotency_key: _key, ...submitted } = input;
+	const keyed =
+		idempotency.value === null
+			? null
+			: {
+					key: idempotency.value,
+					operation: "doc.update" as const,
+					projectUid: project.uid,
+					input: { ...submitted, idempotency_key: idempotency.value },
+				};
+	const wanted = expected.value ?? "";
+
+	return ports.locks.withProjectLock(project.uid, async () => {
+		const gate = await gateWrite(ports, project);
+		if (!gate.ok) return gate;
+		const written = await journaledWrite<DocWriteResult>(
+			ports,
+			project,
+			"doc.update",
+			keyed,
+			async (session) => {
+				const current = await viewProject(ports.content, entryOf(project));
+				const writable = checkProjectWritable(current);
+				if (!writable.ok) return writable;
+				const found = await findDocumentOrRecord(ports.content, current, input.path);
+				if (found.kind === "refused") return refusedDocument(current, input.path, found);
+				const { document, mount } = found;
+				if (mount.editable === false) return readOnly(document.path, mount);
+				const revision = document.revision;
+				// A write to it that stopped mid-way and found it changed: go on only from the file as it is now.
+				const blocks = session.blocked.filter(
+					(entry) => isDocumentWrite(entry) && entry.file === document.path,
+				);
+				const block = blocks[0];
+				if (block !== undefined) {
+					if (!revision.startsWith(wanted)) {
+						return interrupted(document.path, document.path, revision, block);
+					}
+					for (const entry of blocks) await ports.runtime.dropWrite(entry.id);
+				}
+				if (!revision.startsWith(wanted)) return stale(document.path, wanted, revision);
+				const series = document.id === null ? null : (parseRecordId(document.id)?.series ?? null);
+				if (
+					changes.value.status !== undefined &&
+					changes.value.status !== null &&
+					series !== null &&
+					!isRecordStatus(series, changes.value.status)
+				) {
+					return invalid(
+						`${JSON.stringify(changes.value.status)} is not a ${series} status: use ${DECISION_STATUSES.join(", ")}.`,
+						"status",
+						{ status: changes.value.status },
+					);
+				}
+				const edit: DocumentEdit = {
+					fields: fieldsOf(changes.value),
+					...(changes.value.body === undefined ? {} : { body: changes.value.body }),
+					expectedRevision: revision,
+				};
+				const write = await ports.content.editDocument(
+					current.path,
+					{ mount: mount.path, path: document.path },
+					edit,
+					session.attempt({ issueUid: null, issueId: null, expectedRevision: revision }),
+				);
+				switch (write.kind) {
+					case "written":
+						session.wrote();
+						return answer(
+							ports,
+							current,
+							mount,
+							document.path,
+							"updated",
+							revision,
+							write.revision,
+						);
+					case "unchanged":
+						return success({
+							project: refOf(current),
+							change: "unchanged",
+							document,
+							previous_revision: revision,
+						});
+					case "stale":
+						return stale(document.path, wanted, write.currentRevision);
+					case "too_large":
+						return tooLarge(document.path, write.size);
+					case "missing":
+						return failure(
+							"not_found.document",
+							`${document.path} was removed or moved while ShipFR was editing it; nothing was written.`,
+							{ details: { path: document.path, reason: "missing" } },
+						);
+					case "refused":
+						return failure(
+							"edit.refused",
+							`${document.path} has no frontmatter ShipFR can edit key by key, so it was not edited.`,
+							{
+								hint: "ShipFR never adds or fixes a document's frontmatter: edit it by hand, or replace only the body.",
+								details: { path: document.path, diagnostics: write.diagnostics },
+							},
+						);
+				}
+			},
+		);
+		return decorate(written, gate.value, undefined);
+	});
+}
+
+/** Reads a document ShipFR just wrote back as `doc show` does, publishes its change, and answers the write. */
+async function answer(
+	ports: DocWritePorts,
+	project: ProjectDetail,
+	mount: DocMount,
+	path: string,
+	change: "created" | "updated",
+	previous: string | null,
+	revision: string,
+): Promise<Outcome<DocWriteResult>> {
+	const document: ChangedDocument = { path, mount: mount.key, previous_path: null };
+	publish(ports.events, {
+		kind: "document.changed",
+		origin: "shipfr",
+		project: { uid: project.uid, key: project.key, path: project.path },
+		issue: null,
+		document,
+		revision,
+		fields: null,
+	});
+	const read = await readBack(ports.content, project, path);
+	if (!read.ok) return read;
+	return success({
+		project: refOf(project),
+		change,
+		document: read.value,
+		previous_revision: previous,
+	});
+}
+
+/** A document as `doc show` reads it, after a write; `not_found.document` when something took it away meanwhile. */
+async function readBack(
+	content: ContentStore,
+	project: ProjectDetail,
+	path: string,
+): Promise<Outcome<DocumentDetail>> {
+	const found = await findDocument(content, project, path);
+	if (found.kind === "refused") {
+		return failure(
+			"not_found.document",
+			`${path} was written, then changed or removed before ShipFR could read it back.`,
+			{ details: { path, reason: found.reason } },
+		);
+	}
+	return success(found.document);
+}
+
+/** What a create was asked for, checked. */
+interface CreateValues {
+	/** The new document's path, or a new record's folder. */
+	readonly path: string;
+	readonly body: string;
+	readonly record: {
+		readonly series: string;
+		readonly title: string;
+		readonly status: string;
+	} | null;
+}
+
+function checkCreate(input: Omit<CreateDocInput, "scope">): Outcome<CreateValues> {
+	const series = input.series;
+	const record = series !== undefined;
+	const form = checkPathForm(input.path, { root: record });
+	if (!form.ok) {
+		return invalid(`${JSON.stringify(input.path)} can't be created: ${form.why}.`, "path_form", {
+			hint: "Give the path relative to the project root, with `/` between folders.",
+			path: input.path,
+		});
+	}
+	const path = form.path;
+	if (isDefaultExcluded(path)) {
+		return invalid(
+			`${path} can't be created: it is inside \`.shipfr\`, a hidden folder or \`node_modules\`.`,
+			"excluded",
+			{ path },
+		);
+	}
+	const body = input.body ?? "";
+	if (typeof body !== "string" || body.includes("\0")) {
+		return invalid("The text must not contain a NUL character.", "body", {});
+	}
+	if (encoder.encode(body).length > MAX_DOCUMENT_BYTES) {
+		return tooLarge(path, encoder.encode(body).length);
+	}
+	if (!record) {
+		if (input.title !== undefined || input.status !== undefined) {
+			return invalid(
+				"A title or a status is given only with a series, for a new record.",
+				input.title !== undefined ? "title" : "status",
+				{ hint: "Pass `--series` with them, or put the frontmatter in the text." },
+			);
+		}
+		if (!isMarkdownName(path)) {
+			return invalid(
+				`${path} can't be created: it is not a .md or .markdown file.`,
+				"not_markdown",
+				{
+					path,
+				},
+			);
+		}
+		return success({ path, body, record: null });
+	}
+	if (!isSeries(series)) {
+		return invalid(`${JSON.stringify(series)} is not a series.`, "series", {
+			hint: "A series is a lowercase letter, then lowercase letters and digits, such as `decision` or `doc`.",
+			series,
+		});
+	}
+	if (isMarkdownName(path)) {
+		return invalid(
+			`With a series, ${path} must be a folder: ShipFR names the new record's file.`,
+			"path_form",
+			{ hint: "Give the folder, such as `decisions`.", path },
+		);
+	}
+	const title = input.title?.trim();
+	if (title === undefined || title === "" || UNSAFE_VALUE.test(title)) {
+		return invalid(
+			"A new record needs a title: one line, without control characters.",
+			"title",
+			{},
+		);
+	}
+	const status = input.status ?? (series === "decision" ? "proposed" : undefined);
+	if (status !== undefined && (!isRecordStatus(series, status) || UNSAFE_VALUE.test(status))) {
+		return invalid(
+			series === "decision"
+				? `${JSON.stringify(status)} is not a decision status: use ${DECISION_STATUSES.join(", ")}.`
+				: "A status is one line.",
+			"status",
+			{ status },
+		);
+	}
+	if (status === undefined) {
+		return invalid("A new record needs a status: pass one.", "status", {});
+	}
+	return success({ path, body, record: { series, title, status: status.trim() } });
+}
+
+/** The changes an update asks for, checked. */
+interface UpdateValues {
+	readonly body?: string;
+	readonly title?: string | null;
+	readonly status?: string | null;
+	readonly date?: string | null;
+	readonly superseded_by?: string | null;
+}
+
+function checkUpdate(input: Omit<UpdateDocInput, "scope">): Outcome<UpdateValues> {
+	const { body, title, status, date, superseded_by } = input;
+	if (
+		body === undefined &&
+		title === undefined &&
+		status === undefined &&
+		date === undefined &&
+		superseded_by === undefined
+	) {
+		return invalid(
+			"Give a new body, or a key to set or clear (title, status, date, superseded_by).",
+			"empty",
+			{},
+		);
+	}
+	if (body?.includes("\0")) {
+		return invalid("The text must not contain a NUL character.", "body", {});
+	}
+	if (body !== undefined && encoder.encode(body).length > MAX_DOCUMENT_BYTES) {
+		return tooLarge(input.path, encoder.encode(body).length);
+	}
+	const line = (key: string, value: string | null | undefined): Outcome<never> | null =>
+		value === undefined ||
+		value === null ||
+		(value === value.trim() && value !== "" && !UNSAFE_VALUE.test(value))
+			? null
+			: invalid(
+					`\`${key}\` must be one line, without surrounding spaces or control characters.`,
+					key,
+					{},
+				);
+	for (const [key, value] of [
+		["title", title],
+		["status", status],
+		["date", date],
+		["superseded_by", superseded_by],
+	] as const) {
+		const problem = line(key, value);
+		if (problem !== null) return problem;
+	}
+	if (typeof date === "string" && !isRecordDate(date)) {
+		return invalid(
+			`${JSON.stringify(date)} is neither a date (2026-12-03) nor a timestamp.`,
+			"date",
+			{
+				date,
+			},
+		);
+	}
+	if (typeof superseded_by === "string" && parseRecordId(superseded_by) === null) {
+		return invalid(
+			`${JSON.stringify(superseded_by)} is not a record ID such as decision-42.`,
+			"superseded_by",
+			{
+				superseded_by,
+			},
+		);
+	}
+	return success({
+		...(body === undefined ? {} : { body }),
+		...(title === undefined ? {} : { title }),
+		...(status === undefined ? {} : { status }),
+		...(date === undefined ? {} : { date }),
+		...(superseded_by === undefined ? {} : { superseded_by }),
+	});
+}
+
+/** The frontmatter values an update splices, in the order a missing one is inserted. */
+function fieldsOf(values: UpdateValues): DocumentEdit["fields"] {
+	const fields: { key: string; value: string | null; quote?: boolean }[] = [];
+	if (values.title !== undefined) fields.push({ key: "title", value: values.title, quote: true });
+	if (values.date !== undefined) fields.push({ key: "date", value: values.date, quote: true });
+	if (values.status !== undefined) fields.push({ key: "status", value: values.status });
+	if (values.superseded_by !== undefined) {
+		fields.push({ key: "superseded_by", value: values.superseded_by });
+	}
+	return fields;
+}
+
+/**
+ * The mount a new document at `path` goes in (ADR 0010's rule: the first mount that holds it and doesn't exclude it),
+ * which must be writable; a file mount holds only its own path.
+ */
+function writableMount(project: ProjectDetail, path: string): Outcome<DocMount> {
+	const holding = project.documentation.filter((mount) => isWithin(mount.path, path));
+	if (holding.length === 0) {
+		const keys = project.documentation.map((mount) => `\`${mount.key}\` (${mount.path})`);
+		return invalid(`${path} can't be created: no mount holds it.`, "outside_mount", {
+			hint:
+				keys.length === 0
+					? "Nothing is mounted; mount a folder with `shipfr doc mount <path>`."
+					: `ShipFR writes only inside a mount: ${keys.join(", ")}.`,
+			path,
+		});
+	}
+	const mount = holding.find((m) => !exclusionsOf(m.exclude).excludes(relativeTo(m.path, path)));
+	if (mount === undefined) {
+		return invalid(`${path} can't be created: its mount's exclusions leave it out.`, "excluded", {
+			path,
+		});
+	}
+	if (isMarkdownName(mount.path) && mount.path !== path) {
+		return invalid(
+			`${path} can't be created: its mount \`${mount.key}\` is one file.`,
+			"outside_mount",
+			{
+				path,
+			},
+		);
+	}
+	if (mount.editable === false) return readOnly(path, mount);
+	return success(mount);
+}
+
+function readOnly<T>(path: string, mount: DocMount): Outcome<T> {
+	return invalid(
+		`${path} is in mount \`${mount.key}\`, which says \`editable: false\`, so ShipFR doesn't write it.`,
+		"read_only",
+		{
+			hint: "Edit it by hand, or remove `editable: false` from the mount in .shipfr/project.md.",
+			path,
+			mount: mount.key,
+		},
+	);
+}
+
+function stale<T>(path: string, expected: string, current: string): Outcome<T> {
+	return failure(
+		"conflict.stale_revision",
+		`${path} changed since revision ${short(expected)}: it is now ${short(current)}. Nothing was written.`,
+		{
+			hint: `Run \`shipfr doc show ${path}\` to see the change, then try again with its revision.`,
+			details: { path, expected_revision: expected, current_revision: current },
+		},
+	);
+}
+
+function tooLarge<T>(path: string, size: number): Outcome<T> {
+	return invalid(
+		`${path} would be ${size} bytes, more than the ${MAX_DOCUMENT_BYTES} ShipFR reads, so nothing was written.`,
+		"too_large",
+		{ path, size },
+	);
+}
+
+function shownOf(project: ProjectDetail): string {
+	return project.key ?? project.path;
+}
+
+function invalid<T>(
+	message: string,
+	reason: string,
+	{ hint, ...details }: { readonly hint?: string } & Readonly<Record<string, unknown>>,
+): Outcome<T> {
+	return failure("invalid_input", message, {
+		...(hint === undefined ? {} : { hint }),
+		details: { reason, ...details },
+	});
+}

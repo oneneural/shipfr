@@ -1,18 +1,31 @@
-import { LIST_PAGE_MAX } from "@shipfr/contracts";
+import { LIST_PAGE_MAX, type UpdateDocInput } from "@shipfr/contracts";
 import type { Command } from "commander";
 import * as human from "../human.ts";
 import { collect, keyedHint, keyOf, type Runner, scopeOf } from "../runner.ts";
+import { readBody } from "./issue-input.ts";
 
-// `doc`. Documentation (SHIP-13.2, ADR 0010): mounts in the descriptor; documents stay where they are and are only read.
+/** The frontmatter keys `doc update --clear` takes, as the API names them. */
+const CLEARABLE: Readonly<Record<string, keyof UpdateDocInput>> = {
+	title: "title",
+	status: "status",
+	date: "date",
+	"superseded-by": "superseded_by",
+	superseded_by: "superseded_by",
+};
+
+// `doc`. Documentation (SHIP-13.2, ADR 0010): mounts in the descriptor; documents stay where they are. ShipFR creates
+// and updates documents inside writable mounts, and numbers records such as decisions (ADR 0017).
 export function registerDoc(cli: Runner, program: Command): void {
 	const doc = program
 		.command("doc")
-		.description("mount a project's documentation where it is, and read it");
+		.description("mount a project's documentation where it is, read it, and write documents in it");
 
 	doc
 		.command("list")
 		.description("the project's mounts and every document under them, by path")
 		.option("--mount <key>", "only this mount's documents")
+		.option("--series <series>", "only records of this series, such as decision or doc")
+		.option("--status <status>", "only records with this status, such as proposed")
 		.option("--limit <n>", `show at most this many documents (1 to ${LIST_PAGE_MAX}); default all`)
 		.option("--cursor <c>", "go on from an earlier page: its next cursor, with the same mount")
 		.action(async (_options: unknown, command: Command) => {
@@ -20,10 +33,14 @@ export function registerDoc(cli: Runner, program: Command): void {
 			const {
 				project: chosen,
 				mount,
+				series,
+				status,
 				...paging
 			} = command.optsWithGlobals<{
 				project?: string;
 				mount?: string;
+				series?: string;
+				status?: string;
 				limit?: string;
 				cursor?: string;
 			}>();
@@ -32,6 +49,8 @@ export function registerDoc(cli: Runner, program: Command): void {
 			const outcome = await cli.io.api.listDocs({
 				scope: scopeOf(cli.io.cwd, chosen),
 				...(mount === undefined ? {} : { mount }),
+				...(series === undefined ? {} : { series }),
+				...(status === undefined ? {} : { status }),
 				...page,
 			});
 			cli.report("doc.list", outcome, (value, here) => human.docList(value, here));
@@ -39,12 +58,133 @@ export function registerDoc(cli: Runner, program: Command): void {
 
 	doc
 		.command("show <path>")
-		.description("one document by its path from the project root, as doc list shows it")
+		.description(
+			"one document by its path from the project root, as doc list shows it, or by its record ID (decision-42)",
+		)
 		.action(async (path: string, _options: unknown, command: Command) => {
 			cli.ran = "doc.show";
 			const { project: chosen } = command.optsWithGlobals<{ project?: string }>();
 			const outcome = await cli.io.api.showDoc({ scope: scopeOf(cli.io.cwd, chosen), path });
 			cli.report("doc.show", outcome, (value, here) => human.docShow(value, here));
+		});
+
+	doc
+		.command("create <path>")
+		.description(
+			"create a document inside a writable mount, never over a file; with --series, number a new record in the folder <path>",
+		)
+		.option("--series <series>", "number a new record of this series, such as decision")
+		.option("--title <title>", "the new record's title (with --series)")
+		.option(
+			"--status <status>",
+			"the new record's status (with --series; a decision starts proposed)",
+		)
+		.option("--body-file <path>", "the text, from a file, or - for standard input")
+		.option(
+			"--idempotency-key <key>",
+			"run it again safely with the same key: it is applied at most once",
+		)
+		.action(async (path: string, _options: unknown, command: Command) => {
+			cli.ran = "doc.create";
+			const options = command.optsWithGlobals<CreateOptions>();
+			let body: string | undefined;
+			if (options.bodyFile !== undefined) {
+				const read = await readBody(cli.io, `doc create ${path}`, options.bodyFile);
+				if (!read.ok) return cli.fail("doc.create", read.error);
+				body = read.body;
+			}
+			const outcome = await cli.io.api.createDoc({
+				scope: scopeOf(cli.io.cwd, options.project),
+				path,
+				...(options.series === undefined ? {} : { series: options.series }),
+				...(options.title === undefined ? {} : { title: options.title }),
+				...(options.status === undefined ? {} : { status: options.status }),
+				...(body === undefined ? {} : { body }),
+				...keyOf(options),
+			});
+			cli.report("doc.create", keyedHint(outcome, options), (value, here) =>
+				human.docWrite(value, here),
+			);
+		});
+
+	doc
+		.command("update <path>")
+		.alias("edit")
+		.description(
+			"replace a document's body (its frontmatter is kept) or set its record keys, by path or record ID",
+		)
+		.option("--body-file <path>", "the new body, from a file, or - for standard input")
+		.option("--title <title>", "set the frontmatter title")
+		.option("--status <status>", "set the frontmatter status, such as accepted")
+		.option("--date <date>", "set the frontmatter date (2026-12-03 or a timestamp)")
+		.option("--superseded-by <id>", "set superseded_by to a record ID")
+		.option(
+			"--clear <key>",
+			"clear a frontmatter key: title, status, date or superseded-by; repeat for more",
+			collect,
+			[] as string[],
+		)
+		.option(
+			"--expected-revision <revision>",
+			"write only if the document still has this revision (default: the one ShipFR reads first)",
+		)
+		.option(
+			"--idempotency-key <key>",
+			"run it again safely with the same key: it is applied at most once",
+		)
+		.action(async (path: string, _options: unknown, command: Command) => {
+			cli.ran = "doc.update";
+			const options = command.optsWithGlobals<UpdateOptions>();
+			const fields: {
+				title?: string | null;
+				status?: string | null;
+				date?: string | null;
+				superseded_by?: string | null;
+			} = {};
+			if (options.title !== undefined) fields.title = options.title;
+			if (options.status !== undefined) fields.status = options.status;
+			if (options.date !== undefined) fields.date = options.date;
+			if (options.supersededBy !== undefined) fields.superseded_by = options.supersededBy;
+			for (const key of options.clear) {
+				const field = CLEARABLE[key];
+				if (field === undefined) {
+					return cli.usage(
+						`--clear takes title, status, date or superseded-by, not ${JSON.stringify(key)}.`,
+					);
+				}
+				if (field in fields) return cli.usage(`--clear ${key} can't go with a value for it.`);
+				(fields as Record<string, null>)[field] = null;
+			}
+			let body: string | undefined;
+			if (options.bodyFile !== undefined) {
+				const read = await readBody(cli.io, `doc update ${path}`, options.bodyFile);
+				if (!read.ok) return cli.fail("doc.update", read.error);
+				body = read.body;
+			}
+			if (Object.keys(fields).length === 0 && body === undefined) {
+				return cli.usage(
+					"doc update needs a change: --body-file, --title, --status, --date, --superseded-by or --clear.",
+				);
+			}
+			const scope = scopeOf(cli.io.cwd, options.project);
+			let expected = options.expectedRevision;
+			if (expected === undefined) {
+				// Without one, the revision is the one read now: a change made after this read is still refused.
+				const shown = await cli.io.api.showDoc({ scope, path });
+				if (!shown.ok) return cli.report("doc.update", shown, () => "");
+				expected = shown.value.document.revision;
+			}
+			const outcome = await cli.io.api.updateDoc({
+				scope,
+				path,
+				expected_revision: expected,
+				...fields,
+				...(body === undefined ? {} : { body }),
+				...keyOf(options),
+			});
+			cli.report("doc.update", keyedHint(outcome, options), (value, here) =>
+				human.docWrite(value, here),
+			);
 		});
 
 	doc
@@ -113,6 +253,27 @@ export function registerDoc(cli: Runner, program: Command): void {
 				human.docMount(value, here),
 			);
 		});
+}
+
+interface CreateOptions {
+	readonly project?: string;
+	readonly series?: string;
+	readonly title?: string;
+	readonly status?: string;
+	readonly bodyFile?: string;
+	readonly idempotencyKey?: string;
+}
+
+interface UpdateOptions {
+	readonly project?: string;
+	readonly bodyFile?: string;
+	readonly title?: string;
+	readonly status?: string;
+	readonly date?: string;
+	readonly supersededBy?: string;
+	readonly clear: string[];
+	readonly expectedRevision?: string;
+	readonly idempotencyKey?: string;
 }
 
 interface MountOptions {

@@ -10,7 +10,7 @@ import {
 	rmdir,
 	stat,
 } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import {
 	type ContentStore,
 	type DescriptorField,
@@ -18,6 +18,11 @@ import {
 	type DescriptorFieldsWrite,
 	type DescriptorListEdit,
 	type DescriptorWrite,
+	type DocumentCreateWrite,
+	type DocumentEdit,
+	type DocumentRevisionRead,
+	type DocumentTarget,
+	type DocumentWrite,
 	type ExecutionAppend,
 	type ExecutionWrite,
 	type FieldsEdit,
@@ -25,6 +30,7 @@ import {
 	type IssueFolderRead,
 	type IssueStampsRead,
 	type IssueWrite,
+	type NewDocument,
 	type NewIssueFile,
 	PortFailure,
 	type SourceRead,
@@ -33,6 +39,7 @@ import {
 } from "@shipfr/core";
 import {
 	appendExecutionEntry,
+	editDocument,
 	editListItems,
 	editSource,
 	formatNewFile,
@@ -47,6 +54,7 @@ import { errorCode, ioFailure } from "./io-failure.ts";
 /** A file larger than this is not read: it is not a hand-written project file. */
 const MAX_FILE_BYTES = 1024 * 1024;
 const NOT_THERE = new Set(["ENOENT", "ENOTDIR"]);
+const encoder = new TextEncoder();
 
 export interface ContentStoreOptions {
 	/** The calls an issue write makes; tests pass failing ones. */
@@ -342,6 +350,175 @@ export function createFileContentStore({
 
 		settleWrite(root, write: Pick<WritePlan, "file" | "temps">, direction: "back" | "forward") {
 			return settleIn(issuesPath(root), write, direction);
+		},
+
+		async createDocument(
+			root,
+			target: DocumentTarget,
+			document: NewDocument,
+			journal?: WriteJournal,
+		): Promise<DocumentCreateWrite> {
+			const segments = documentSegments(target.path);
+			const mountSegments = target.mount === "." ? [] : documentSegments(target.mount);
+			const path = join(root, ...segments);
+			const bytes =
+				document.fields === null
+					? encoder.encode(document.body)
+					: formatNewFile(document.fields, document.body);
+			if (bytes.length > MAX_FILE_BYTES) return { kind: "too_large", size: bytes.length };
+			const folder = dirname(path);
+			const mountLocation = join(root, ...mountSegments);
+			// A file mount holds only its own path: the folder it sits in is the one to stay inside.
+			const fileMount = target.mount === target.path;
+			const within = fileMount ? dirname(mountLocation) : mountLocation;
+			const rootReal = await realpath(root);
+			const mountReal = await projectedReal(within);
+			if (mountReal === "not_folder") return { kind: "refused", reason: "not_folder" };
+			if (!inside(rootReal, mountReal)) return { kind: "refused", reason: "outside_root" };
+			const folderReal = await projectedReal(folder);
+			if (folderReal === "not_folder") return { kind: "refused", reason: "not_folder" };
+			if (!inside(mountReal, folderReal)) return { kind: "refused", reason: "outside_mount" };
+
+			const revision = revisionOf(bytes);
+			const temps = [tempPath(path), tempPath(path)] as const;
+			await journal?.begin({
+				file: target.path,
+				newRevision: revision,
+				temps: temps.map((temp) => basename(temp)),
+				edited: document.fields?.map(({ key }) => key) ?? [],
+				body: null,
+			});
+			// The missing folders, one at a time from the root down, so none is made through a link that appeared since.
+			const made: string[] = [];
+			try {
+				for (let i = 1; i < segments.length; i++) {
+					const at = join(root, ...segments.slice(0, i));
+					try {
+						await mkdir(at);
+						made.push(at);
+					} catch (error) {
+						if (errorCode(error) !== "EEXIST") throw error;
+					}
+				}
+				const now = await realpath(folder);
+				if (!inside(mountReal, now) || !inside(rootReal, now)) {
+					throw refusal(
+						folder,
+						"leads out of its mount through a symbolic link that appeared meanwhile",
+					);
+				}
+				return (await createFile(path, bytes, fileOps, temps))
+					? { kind: "created", revision }
+					: { kind: "exists" };
+			} catch (error) {
+				for (const at of made.reverse()) await rmdir(at).catch(() => undefined);
+				if (error instanceof PortFailure) throw error;
+				throw ioFailure("write", path, error);
+			}
+		},
+
+		async editDocument(
+			root,
+			target: DocumentTarget,
+			edit: DocumentEdit,
+			journal?: WriteJournal,
+		): Promise<DocumentWrite> {
+			const segments = documentSegments(target.path);
+			const mountSegments = target.mount === "." ? [] : documentSegments(target.mount);
+			const path = join(root, ...segments);
+			const mountLocation = join(root, ...mountSegments);
+			const within = target.mount === target.path ? dirname(mountLocation) : mountLocation;
+			const rootReal = await realpath(root);
+			const mountReal = await realOrNull(within);
+			const folderReal = await realOrNull(dirname(path));
+			if (
+				mountReal === null ||
+				folderReal === null ||
+				!inside(rootReal, mountReal) ||
+				!inside(mountReal, folderReal)
+			) {
+				return { kind: "missing" };
+			}
+			const current = await readForWrite(path);
+			if (current === null) return { kind: "missing" };
+			const result = editDocument(current.bytes, {
+				fields: edit.fields,
+				...(edit.body === undefined ? {} : { body: edit.body }),
+				expectedRevision: edit.expectedRevision,
+			});
+			if (!result.ok) {
+				const { error } = result;
+				if (error.code === "conflict.stale_revision") {
+					return { kind: "stale", currentRevision: error.currentRevision };
+				}
+				// Core checked the values; reaching this is a bug, reported as `internal`.
+				if (error.code === "invalid_input") throw new Error(error.message);
+				return { kind: "refused", diagnostics: error.diagnostics };
+			}
+			if (result.change === "unchanged") return { kind: "unchanged" };
+			if (result.bytes.length > MAX_FILE_BYTES) {
+				return { kind: "too_large", size: result.bytes.length };
+			}
+			const temp = tempPath(path);
+			await journal?.begin({
+				file: target.path,
+				newRevision: result.revision,
+				temps: [basename(temp)],
+				edited: result.edited.map(({ key }) => key),
+				body: result.body,
+			});
+			let latest = edit.expectedRevision;
+			let replaced: boolean;
+			try {
+				replaced = await replaceFile(path, result.bytes, {
+					mode: current.mode,
+					temp,
+					ops: fileOps,
+					// The lock keeps ShipFR writers out, but not an editor: look once more just before the rename.
+					beforeRename: async () => {
+						latest = await revisionNow(path);
+						return latest === edit.expectedRevision;
+					},
+				});
+			} catch (error) {
+				if (error instanceof PortFailure) throw error;
+				throw ioFailure("write", path, error);
+			}
+			return replaced
+				? { kind: "written", revision: result.revision }
+				: { kind: "stale", currentRevision: latest };
+		},
+
+		async documentRevision(root, path): Promise<DocumentRevisionRead> {
+			let at: string;
+			try {
+				at = join(root, ...documentSegments(path));
+			} catch {
+				return { kind: "unreadable" };
+			}
+			try {
+				const info = await lstat(at);
+				if (!info.isFile() || info.size > MAX_FILE_BYTES) return { kind: "unreadable" };
+				return { kind: "read", revision: revisionOf(new Uint8Array(await readFile(at))) };
+			} catch (error) {
+				if (NOT_THERE.has(errorCode(error) ?? "")) return { kind: "missing" };
+				return { kind: "unreadable" };
+			}
+		},
+
+		async settleDocumentWrite(
+			root,
+			write: Pick<WritePlan, "file" | "temps">,
+			direction: "back" | "forward",
+		): Promise<void> {
+			let segments: string[];
+			try {
+				segments = documentSegments(write.file);
+			} catch {
+				return;
+			}
+			const name = segments.pop() as string;
+			await settleIn(join(root, ...segments), { file: name, temps: write.temps }, direction);
 		},
 
 		settleExecutionWrite(
@@ -650,6 +827,61 @@ async function regularFile(path: string): Promise<{ ino: number; bytes: Uint8Arr
 
 function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
 	return a.length === b.length && a.every((byte, i) => byte === b[i]);
+}
+
+/**
+ * The segments of a document path relative to the root, as core checked it: never empty, `.`, `..`, or with a
+ * backslash. Anything else is a bug in the caller, refused before it touches the disk.
+ */
+function documentSegments(path: string): string[] {
+	const segments = path.split("/");
+	if (
+		path === "" ||
+		path.includes("\\") ||
+		path.includes("\0") ||
+		segments.some((s) => s === "" || s === "." || s === "..")
+	) {
+		throw refusal(path, "is not a document path relative to the project root");
+	}
+	return segments;
+}
+
+/**
+ * The real path `location` has, or will have once its missing folders are made: the real path of its nearest
+ * existing ancestor, with the missing names after it. `not_folder` when that ancestor (or `location` itself) is not a
+ * folder, such as a file or a link that leads nowhere.
+ */
+async function projectedReal(location: string): Promise<string | "not_folder"> {
+	const missing: string[] = [];
+	for (let at = location; ; at = dirname(at)) {
+		let info: Awaited<ReturnType<typeof lstat>> | null = null;
+		try {
+			info = await lstat(at);
+		} catch (error) {
+			if (!NOT_THERE.has(errorCode(error) ?? "")) throw ioFailure("open the folder", at, error);
+		}
+		if (info !== null) {
+			const real = await realOrNull(at);
+			if (real === null) return "not_folder";
+			const held = await stat(real);
+			if (!held.isDirectory()) return "not_folder";
+			return join(real, ...missing.reverse());
+		}
+		if (dirname(at) === at) return "not_folder";
+		missing.push(basename(at));
+	}
+}
+
+async function realOrNull(path: string): Promise<string | null> {
+	try {
+		return await realpath(path);
+	} catch {
+		return null;
+	}
+}
+
+function inside(folder: string, path: string): boolean {
+	return path === folder || path.startsWith(folder.endsWith(sep) ? folder : `${folder}${sep}`);
 }
 
 /** A file ShipFR won't write, reported as `io.failure` with the reason, and left untouched. */

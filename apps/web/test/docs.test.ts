@@ -20,6 +20,8 @@ function doc(path: string, title = path): DocumentSummary {
 		revision: "sha256:00",
 		size: 1,
 		modified_at: "2026-12-03T00:00:00Z",
+		id: null,
+		status: null,
 	};
 }
 

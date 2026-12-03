@@ -6,8 +6,8 @@ import type { EditableField, MoveOverride } from "./issue.ts";
  * `issue.claimed`, `issue.claim_renewed`, `issue.claim_released` and `issue.claim_revoked`, which change no file, and
  * `project.claims_reset` (issue null) when a project's claim epoch moves on and live claims end. Files changed outside
  * ShipFR while the service runs give `issue.created`, `issue.edited`, `issue.renamed`, `issue.deleted` and
- * `project.edited`, and a mounted document's file `document.changed` (ShipFR writes no document, so its origin is
- * always `external`). Opening an execution, appending an entry to it (a progress report, a handoff or a resume)
+ * `project.edited`, and a mounted document's file `document.changed`; `doc create` and `doc update` give
+ * `document.changed` with origin `shipfr` (ADR 0017). Opening an execution, appending an entry to it (a progress report, a handoff or a resume)
  * and ending it give `execution.started`, `execution.updated` and `execution.ended` (ADR 0014), naming the execution
  * and its issue. A client meeting a kind it doesn't know reads the project again.
  */
@@ -116,8 +116,9 @@ export interface RecordChange {
 }
 
 /**
- * A mounted document created, edited, renamed or deleted outside ShipFR while the service runs (SHIP-13.12). Mounting
- * or unmounting gives `project.edited` only: documents that come into or leave view that way give none.
+ * A mounted document created, edited, renamed or deleted outside ShipFR while the service runs (SHIP-13.12), or
+ * created or updated by ShipFR (ADR 0017). Mounting or unmounting gives `project.edited` only: documents that come
+ * into or leave view that way give none.
  */
 export interface DocumentChange {
 	readonly kind: "document.changed";

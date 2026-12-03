@@ -1,4 +1,5 @@
 import {
+	type CreateDocInput,
 	type CreateIssueInput,
 	type CriteriaAction,
 	type CriteriaSection,
@@ -23,6 +24,7 @@ import {
 	SEARCH_LIMIT_MAX,
 	SEARCH_QUERY_MAX,
 	type SubmitIssueInput,
+	type UpdateDocInput,
 } from "@shipfr/contracts";
 import { z } from "zod";
 
@@ -83,6 +85,8 @@ export type IssueContextArgs = Project & {
 };
 export type DocListArgs = Project & Omit<ListDocsInput, "scope"> & Paging;
 export type DocShowArgs = Project & { readonly path: string };
+export type DocCreateArgs = Project & Omit<CreateDocInput, "scope">;
+export type DocUpdateArgs = Project & Omit<UpdateDocInput, "scope">;
 export type SearchArgs = Project & {
 	readonly query: string;
 	readonly all?: boolean;
@@ -330,6 +334,14 @@ export const docListSchema = exact<DocListArgs>()(
 		mount: text
 			.describe("Keep only this mount's documents, by its key (as doc_list's mounts name it).")
 			.exactOptional(),
+		series: text
+			.describe(
+				"Keep only records of this series: documents whose frontmatter id is <series>-<n>, such as decision or doc.",
+			)
+			.exactOptional(),
+		status: text
+			.describe("Keep only records with this frontmatter status, such as proposed or accepted.")
+			.exactOptional(),
 		limit,
 		cursor,
 	}),
@@ -339,8 +351,65 @@ export const docShowSchema = exact<DocShowArgs>()(
 	z.strictObject({
 		project,
 		path: text.describe(
-			"The document's path relative to the project root, with `/` between folders, exactly as doc_list gives it (docs/guide.md).",
+			"The document's path relative to the project root, with `/` between folders, exactly as doc_list gives it (docs/guide.md), or its record ID (decision-42).",
 		),
+	}),
+);
+
+export const docCreateSchema = exact<DocCreateArgs>()(
+	z.strictObject({
+		project,
+		path: text.describe(
+			"Relative to the project root, inside a writable mount: the new document's path (docs/guide.md), or with series the folder the record goes in (decisions).",
+		),
+		series: text
+			.describe(
+				"Number a new record of this series (decision, doc): ShipFR takes the next number and writes <path>/<series>-<n>-<slug>.md with frontmatter id, title, date (today) and status.",
+			)
+			.exactOptional(),
+		title: text.describe("A new record's title, one line; required with series.").exactOptional(),
+		status: text
+			.describe(
+				"A new record's status; proposed for a decision when left out (decisions take proposed, accepted, rejected or superseded).",
+			)
+			.exactOptional(),
+		body: z
+			.string()
+			.describe(
+				"The Markdown: a record's text after its frontmatter, else the whole file. At most 1 MiB; empty when left out.",
+			)
+			.exactOptional(),
+		idempotency_key: idempotencyKey,
+	}),
+);
+
+export const docUpdateSchema = exact<DocUpdateArgs>()(
+	z.strictObject({
+		project,
+		path: text.describe("The document's path from doc_list, or its record ID (decision-42)."),
+		expected_revision: text.describe(
+			"The revision you read (from doc_show or doc_list): sha256: and the hex digest, or at least its first 12 digits. The change applies only if the file still has it.",
+		),
+		body: z
+			.string()
+			.describe(
+				"The new Markdown after the frontmatter (the whole text of a document without one); the frontmatter is kept byte for byte. Left out: the body is not touched.",
+			)
+			.exactOptional(),
+		title: text.nullable().describe("Sets the frontmatter title; null clears it.").exactOptional(),
+		status: text
+			.nullable()
+			.describe("Sets the frontmatter status; null clears it.")
+			.exactOptional(),
+		date: text
+			.nullable()
+			.describe("Sets the frontmatter date: a date (2026-12-03) or a timestamp; null clears it.")
+			.exactOptional(),
+		superseded_by: text
+			.nullable()
+			.describe("Sets superseded_by to a record ID (decision-43); null clears it.")
+			.exactOptional(),
+		idempotency_key: idempotencyKey,
 	}),
 );
 

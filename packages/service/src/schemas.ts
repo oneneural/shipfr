@@ -3,6 +3,7 @@ import type {
 	AddProjectInput,
 	BindRepositoryInput,
 	ClaimIssueInput,
+	CreateDocInput,
 	CreateIssueInput,
 	CreateProjectInput,
 	EditIssueInput,
@@ -36,6 +37,7 @@ import type {
 	SubmitIssueInput,
 	UnbindRepositoryInput,
 	UnmountDocsInput,
+	UpdateDocInput,
 	UseWorkflowInput,
 	ValidateWorkflowInput,
 } from "@shipfr/contracts";
@@ -269,12 +271,41 @@ const listDocs = exact<ListDocsInput>()(
 	z.strictObject({
 		scope: scope.readonly(),
 		mount: text.exactOptional(),
+		series: text.exactOptional(),
+		status: text.exactOptional(),
 		limit: z.number().exactOptional(),
 		cursor: text.exactOptional(),
 	}),
 );
 
 const showDoc = exact<ShowDocInput>()(z.strictObject({ scope: scope.readonly(), path: text }));
+
+const createDoc = exact<CreateDocInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		path: text,
+		series: text.exactOptional(),
+		title: text.exactOptional(),
+		status: text.exactOptional(),
+		body: z.string().exactOptional(),
+		idempotency_key: text.exactOptional(),
+	}),
+);
+
+// The revision read is required: a write to a document is always guarded (ADR 0017).
+const updateDoc = exact<UpdateDocInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		path: text,
+		expected_revision: text,
+		body: z.string().exactOptional(),
+		title: text.nullable().exactOptional(),
+		status: text.nullable().exactOptional(),
+		date: text.nullable().exactOptional(),
+		superseded_by: text.nullable().exactOptional(),
+		idempotency_key: text.exactOptional(),
+	}),
+);
 
 const mountDocs = exact<MountDocsInput>()(
 	z.strictObject({
@@ -452,6 +483,8 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	resetClaims,
 	listDocs,
 	showDoc,
+	createDoc,
+	updateDoc,
 	mountDocs,
 	unmountDocs,
 	search,

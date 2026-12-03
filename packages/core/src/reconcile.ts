@@ -145,6 +145,11 @@ interface Seen {
 	workflow: string | null;
 	/** The service changed the descriptor's `workflow` since: take the workflow as it is now as seen, unreported. */
 	workflowStale: boolean;
+	/**
+	 * Documents the service wrote since the mounts were last compared (ADR 0017), with the revision it wrote: a
+	 * document found with that revision is its own write, not reported again.
+	 */
+	ownDocuments: Map<string, string>;
 }
 
 /** A file read during a reconcile: what it is now, or gone. */
@@ -192,6 +197,7 @@ export function createReconciler(
 			mountsStale: false,
 			workflow: null,
 			workflowStale: false,
+			ownDocuments: new Map(),
 		};
 		seen.set(entry.uid, state);
 		try {
@@ -231,8 +237,9 @@ export function createReconciler(
 	 * Compares the project's mounted documents with what was seen and publishes one `document.changed` per difference
 	 * (SHIP-13.12), or, when the descriptor's mounts are new or changed, takes what they list now as seen: a document
 	 * that comes into or leaves view by a mount change gives no event (the `project.edited` says the mounts changed),
-	 * while one listed both before and after is still compared. No lock: ShipFR writes no document in M1, so there is
-	 * no write of its own to tell apart; every change is `external`. Returns the mounts to watch when they changed.
+	 * while one listed both before and after is still compared. No lock: ShipFR's own document writes (ADR 0017) reach
+	 * the sink first, which records them as seen, so every change found here is `external`. Returns the mounts to watch
+	 * when they changed.
 	 */
 	const documentsOf = async (
 		entry: RegistryEntry,
@@ -271,6 +278,10 @@ export function createReconciler(
 				revision: read.kind === "read" ? read.document.revision : null,
 			};
 			documents.set(path, now);
+			const own = state.ownDocuments.get(path);
+			state.ownDocuments.delete(path);
+			// The service's own write, which its clients heard of from the write itself.
+			if (own !== undefined && own === now.revision) continue;
 			if (!publishing || (remount && was === undefined)) continue;
 			const wasDocument = was !== undefined && was.revision !== null;
 			if (now.revision === null) {
@@ -554,6 +565,16 @@ export function createReconciler(
 					state.descriptor = change.revision;
 					if (change.fields?.includes("documentation")) state.mountsStale = true;
 					if (change.fields?.includes("workflow")) state.workflowStale = true;
+				}
+				// The service's own document write (ADR 0017): seen with its revision, so the next look at the mounts reads
+				// it again (its stamp is new) and finds nothing to report.
+				if (
+					state !== undefined &&
+					change.kind === "document.changed" &&
+					change.origin === "shipfr" &&
+					change.revision !== null
+				) {
+					state.ownDocuments.set(change.document.path, change.revision);
 				}
 				if (state !== undefined && state.files !== null && change.issue !== null && wroteFile) {
 					state.files.set(change.issue.file, {

@@ -150,6 +150,8 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
 		resetClaims: call("resetClaims"),
 		listDocs: call("listDocs"),
 		showDoc: call("showDoc"),
+		createDoc: call("createDoc"),
+		updateDoc: call("updateDoc"),
 		search: call("search"),
 		indexStatus: call("indexStatus"),
 		rebuildIndex: call("rebuildIndex"),

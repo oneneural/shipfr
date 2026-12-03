@@ -29,6 +29,8 @@ function docs(n: number): DocList {
 		revision: `sha256:${String(i).padStart(64, "0")}`,
 		size: 10,
 		modified_at: "2026-12-01T00:00:00.000Z",
+		id: null,
+		status: null,
 	}));
 	return {
 		project: { uid: "u", key: "ATL", name: "Atlas", path: CWD, state: "ok" },
@@ -76,6 +78,8 @@ function fakeApi(
 		revokeClaim: answer("revokeClaim"),
 		resetClaims: answer("resetClaims"),
 		listDocs: answer("listDocs"),
+		createDoc: answer("createDoc"),
+		updateDoc: answer("updateDoc"),
 		showDoc: answer("showDoc"),
 		mountDocs: answer("mountDocs"),
 		unmountDocs: answer("unmountDocs"),
@@ -141,7 +145,7 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("tools/list", () => {
-	it("lists the twenty-nine tools with titles, annotations and object input schemas", async () => {
+	it("lists the thirty-one tools with titles, annotations and object input schemas", async () => {
 		const client = await connect(fakeApi());
 		const { tools } = await client.listTools();
 		expect(tools.map((t) => t.name)).toStrictEqual([
@@ -173,6 +177,8 @@ describe("tools/list", () => {
 			"execution_progress",
 			"execution_handoff",
 			"issue_submit",
+			"doc_create",
+			"doc_update",
 			"server_info",
 		]);
 		for (const t of tools) {
@@ -555,6 +561,36 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 			{ scope: { cwd: CWD, project: "ATL" }, lease_minutes: 30 },
 		],
 		["doc_show", { path: "docs/a.md" }, "showDoc", { scope: { cwd: CWD }, path: "docs/a.md" }],
+		[
+			"doc_create",
+			{ project: "ATL", path: "decisions", series: "decision", title: "T", body: "B\n" },
+			"createDoc",
+			{
+				scope: { cwd: CWD, project: "ATL" },
+				path: "decisions",
+				series: "decision",
+				title: "T",
+				body: "B\n",
+			},
+		],
+		[
+			"doc_update",
+			{ path: "decision-3", expected_revision: "sha256:abc", status: "accepted", date: null },
+			"updateDoc",
+			{
+				scope: { cwd: CWD },
+				path: "decision-3",
+				expected_revision: "sha256:abc",
+				status: "accepted",
+				date: null,
+			},
+		],
+		[
+			"doc_list",
+			{ series: "decision", status: "proposed" },
+			"listDocs",
+			{ scope: { cwd: CWD }, series: "decision", status: "proposed", limit: 50 },
+		],
 		[
 			"doc_list",
 			{ project: "ATL", mount: "docs" },
@@ -1701,7 +1737,7 @@ describe("server_info", () => {
 			service: { version: "1.2.3", current: true },
 			tools: { count: TOOLS.length, names: TOOLS.map((t) => t.name) },
 		});
-		expect(data.tools.count).toBe(29);
+		expect(data.tools.count).toBe(31);
 		expect(JSON.stringify(envelope)).not.toContain(TOKEN);
 		expect(calls).toContainEqual(["showProject", { cwd: CWD }]);
 	});

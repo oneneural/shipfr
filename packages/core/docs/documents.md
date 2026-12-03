@@ -1,10 +1,10 @@
 # Documents
 
-How core mounts a project's documentation where it is and reads it (SHIP-13.2, [ADR 0010](../../../docs/adr/0010-documents-are-mounted-in-place-and-linked-by-path.md)). Code: `src/doc-paths.ts` (path form), `src/exclusions.ts`, `src/mounts.ts` (the `documentation` value), `src/docs.ts` (`listDocs`, `showDoc`, `findDocument`), `src/mount-docs.ts` (`mountDocs`, `unmountDocs`), and for links `src/links.ts` (`resolveLinks`) and `src/backlinks.ts` (`linkedIssues`).
+How core mounts a project's documentation where it is, reads it and writes it (SHIP-13.2, [ADR 0010](../../../docs/adr/0010-documents-are-mounted-in-place-and-linked-by-path.md); writes and record IDs SHIP-282.7, [ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#writable-documents)). Code: `src/doc-paths.ts` (path form), `src/exclusions.ts`, `src/mounts.ts` (the `documentation` value), `src/docs.ts` (`listDocs`, `showDoc`, `findDocument`, `findDocumentOrRecord`), `src/record-ids.ts` (record IDs and their keys), `src/write-docs.ts` (`createDoc`, `updateDoc`), `src/mount-docs.ts` (`mountDocs`, `unmountDocs`), and for links `src/links.ts` (`resolveLinks`) and `src/backlinks.ts` (`linkedIssues`).
 
 ## Mounts
 
-A mount is one item of the descriptor's `documentation` list: `key`, `path`, and optionally `exclude` and `landing`. `readMounts` reads the list for every project read. Every problem is a warning, never an error, and `schema_version` stays 1:
+A mount is one item of the descriptor's `documentation` list: `key`, `path`, and optionally `exclude`, `landing` and `editable`. A mount is writable unless `editable: false`, which `doc list` shows on the mount; any other value but `true` is a `documentation.invalid_mount` warning and the mount is read-only, so a typo never opens a folder to writes. `readMounts` reads the list for every project read. Every problem is a warning, never an error, and `schema_version` stays 1:
 
 | Code | When |
 | --- | --- |
@@ -13,6 +13,8 @@ A mount is one item of the descriptor's `documentation` list: `key`, `path`, and
 | `documentation.outside_root` | The path leads out of the project root through a symbolic link (the same three reads) |
 | `documentation.landing_unresolved` | The landing page is not one of the mount's documents (doc list) |
 | `document.malformed_frontmatter` | A document's frontmatter doesn't parse: the whole file is its body (doc show) |
+| `document.duplicate_id` | Two or more documents of the project have the same record ID; the message names every path (doc list, doc show) |
+| `document.bad_value` | A record key of the wrong form: an `id` that isn't one line, a `date` that is neither a date nor an RFC 3339 timestamp, a decision `status` outside `proposed`, `accepted`, `rejected`, `superseded`, or a `superseded_by` that isn't a record ID (doc list, doc show) |
 
 Unknown keys inside a mount are kept and noted (`metadata.unknown_key`). The checks on disk run only in those three reads, so listing projects never walks a mount.
 
@@ -36,9 +38,26 @@ Any refusal is `not_found.document` with `details.path` and `details.reason`: `p
 
 `listDocs` walks every mount (the store follows a link to a folder once, so a cycle ends), gives each document to the first mount that lists it, and reads each document once to title it: the frontmatter `title` (a non-empty single line), else the first top-level `#` heading as plain text, else the file name without its extension (`title_from`). Documents are sorted by path in code-unit order. Files with a Markdown name that are not documents are in `skipped` with a reason (`too_large`, `not_markdown`, `outside_mount`), so a person sees why a file is missing; excluded files are not listed at all. `--mount <key>` keeps one mount's documents; an unknown key is `not_found.mount`. A mount that lists nothing has `state` `missing` or `outside_root` and a warning.
 
+## Record IDs
+
+A document whose frontmatter `id` is `<series>-<n>` (a lowercase letter, then lowercase letters and digits, a hyphen and a number from 1: `decision-42`, `doc-1`) is a record (`readRecordKeys`). Its summary carries `id` and `status`; every other document has both null.
+
+- **By ID:** `doc show` and `doc update` take a record ID where a path goes (`findDocumentOrRecord`). `readRecords` reads every document of every mount, so an ID is found, and a duplicate seen, across the project. No document with it is `not_found.document` with `reason: "no_record"`, two or more is `duplicate` with `details.paths` sorted. A string of a record ID's form is looked up as an ID (it can't be a document path, which ends in `.md` or `.markdown`); anything else as a path.
+- **Filtering:** `doc list --series decision --status proposed` keeps the records of that series with that status. Both are checked for form, and the page cursor is bound to them.
+- **`superseded_by`** naming an ID no document has is `link.document_unresolved` on that document.
+
+## Writing documents
+
+`createDoc` and `updateDoc` write a document inside a mount (ADR 0017 amends ADR 0010's "never written"). Each runs as an issue write does: the form checked before the lock, then under the project lock the branch gate (ADR 0008), the write journal (`doc.create`, `doc.update`, with the document's path as `file`), the idempotency key, and the write, which publishes one `document.changed` with `origin: "shipfr"`.
+
+- **Where:** the path follows the form rules and default exclusions above, then goes to the first mount that holds it and doesn't exclude it (a file mount holds only itself). None is `invalid_input` with `outside_mount`; an `editable: false` mount is `read_only`. The store then refuses a folder on the way that links out of the mount (`outside_mount`) or the root (`outside_root`), or a file where a folder must be (`not_folder`), and makes the missing folders, the mount's own included.
+- **Create** never writes over a file or a link (`conflict.document_exists`). Plain, it writes the given text as it is; the path must be Markdown. With a series, the path is a folder and ShipFR names the file `<id>-<slug>.md`, numbering one past the highest of the series in the project by `id` or by a number in a file name (`decision-7-x.md` counts), and writes `id`, `title`, `date` (today, from the clock) and `status`, then the body after a blank line. A decision starts `proposed`.
+- **Update** needs the revision the caller read (`expected_revision`; the CLI reads it when not given). It replaces the body and keeps the frontmatter byte for byte (`editDocument` in markdown), and sets or clears `title`, `status`, `date` and `superseded_by`, one splice each. A file without frontmatter can change only its body. A revision that no longer matches is `conflict.stale_revision` with `details.current_revision`, checked under the lock and again just before the rename, so a change made by anything since the read is never overwritten.
+- **Interrupted writes** settle as issue writes do ([the journal](../src/journal.ts)): forward when the file has the new revision, back when it still has the old, and otherwise the document is blocked (`conflict.write_interrupted`) until a write names its revision now.
+
 ## Mounting and unmounting
 
-`mountDocs` and `unmountDocs` are the only writes, and they write only the descriptor, one whole item of `documentation` each, through `editListItems` in the markdown package ([editing profile](../../markdown/docs/editing-profile.md#lists-of-mappings)). Nothing under a mount is ever written.
+`mountDocs` and `unmountDocs` write only the descriptor, one whole item of `documentation` each, through `editListItems` in the markdown package ([editing profile](../../markdown/docs/editing-profile.md#lists-of-mappings)). They write nothing under a mount.
 
 - **Checked before the lock:** the path form (`.` allowed), the default exclusions, the key (2 to 32 lowercase letters, digits and hyphens, starting with a letter; when not given it is made from the path's last segment: `docs`, `readme` for `README.md`, `root` for `.`), each exclusion pattern, the landing page's form, the expected revision and the idempotency key. Each failure is `invalid_input` with `details.reason` (`path_form`, `excluded`, `key`, `exclude`, `landing`).
 - **Under the project lock**, as `editIssue` is: the branch gate (ADR 0008), the write journal with the operation `doc.mount` or `doc.unmount` and the file `project.md`, the idempotency key, a descriptor ShipFR must not write, and the expected revision of the descriptor (`conflict.stale_revision`). Then a key, path or overlap another mount has is `conflict.mount_exists`; a path that is missing, leaves the root or is a file that isn't Markdown is `invalid_input` (`missing`, `outside_root`, `not_markdown`); a landing page must be a document of the folder mount (`landing`).
@@ -62,5 +81,5 @@ While the service runs, the reconciler (`createReconciler`, [ADR 0006](../../../
 
 - **What it compares** is exactly what `doc list` lists: the same `resolveMounts` and `collectDocuments` walk, with each mount's exclusions, first mount wins, links leaving the mount skipped. It keeps each listed file's stamp (its stats, opaque to core) and revision (null for a file that is listed but is not a document: too large, not UTF-8 text). A reconcile walks again, reads only the files whose stamp changed, and publishes one `document.changed` (`origin: "external"`) per difference, in path order: a new document, changed bytes, one gone (`revision: null`), and a rename (a gone path and a new path with the same revision, uniquely) as one change with `previous_path`. A stamp that moved with the same bytes (a `touch`) gives nothing.
 - **Mount changes.** When the descriptor's mounts differ from what was seen (`key`, `path`, `exclude`), documents that came into or left view give no change; one listed both before and after is still compared. The result carries the new mounts (`mounts`), each with the filter its walk follows (`watchMountOf`), for the store's watcher. A mount or unmount through ShipFR marks the mounts stale in the sink and calls `onMountsChanged(uid)`.
-- **No lock and no echo.** ShipFR writes no document in M1, so there is no write of its own to tell apart and nothing is taken under the project lock: every document change is outside ShipFR. A later task that writes documents records them through the sink, as issue writes are.
+- **No echo.** A document ShipFR writes is published as `document.changed` from `shipfr` at once. The reconciler's sink records its revision, and its next walk skips that path while it still has that revision, so the write is never reported again as `external`; an edit after it is. The reconciler takes no lock.
 - **Search doesn't depend on it:** every search compares stamps itself ([search](search.md)).
