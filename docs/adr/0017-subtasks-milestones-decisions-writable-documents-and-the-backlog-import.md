@@ -822,3 +822,15 @@ For the next tasks:
 - **SHIP-282.8** adds `issue section append` and `set`, and list filters.
 - **SHIP-282.9 and SHIP-282.10** build the import from these tables, with the fixtures as their golden output and a synthetic Backlog.md project in the smoke (SHIP-282's AC 2).
 - **Limits accepted for M2.1:** no delete or move of documents; body sections on issues only; a moved child keeps an ID that names its first parent; a v0.9 build can't use subtasks.
+
+## 2026-12-03: Body sections and list filters as built (SHIP-282.8)
+
+The decision stands; SHIP-282.8 refined the names, as [Issue body sections](#issue-body-sections) allowed, and added two rules:
+
+- **One command, `issue note`,** in place of `issue section append` and `set`: `shipfr issue note <ref> [--section <name>] --body-file <path>|- [--set]`, appending unless `--set`, with `notes` as the default section. MCP's tool is `issue_section` (`mode` `append` or `set`), as proposed. Both are `issue.note` in the envelope.
+- **Short names.** `plan`, `notes` and `summary` try ShipFR's heading, then Backlog.md's: `Plan` or `Implementation Plan`, `Notes` or `Implementation Notes`, `Summary` or `Final Summary`. A missing one is written as `## Plan`, `## Notes` or `## Summary`, ATL-42.1's form. So `issue note SHIP-13.7` appends to an imported task's Implementation Notes without naming it. Other names match as the rule above says.
+- **Text that would move a section's end is refused:** a level-1 or level-2 heading outside fenced code (`invalid_input`, `details.reason` `heading_in_text`), or a fence it leaves open (`unclosed_fence`), each with `details.line`. Use `###` inside a section, as the import's demotion does (call 6).
+- **MCP needs the revision for a set only,** as this record's revision rule says; an append without one is made on the file as read under the lock.
+- **List filters:** `issue list` and `issue_list` take `label`, `assignee` and `type` lists beside `status`, `blocked`, `parent` and `milestone` (SHIP-282.6); each keeps an issue with any of its values, ignoring case, and every filter combines. The paging cursor is bound to all of them.
+
+The rules as built: [packages/core/docs/sections.md](../../packages/core/docs/sections.md).

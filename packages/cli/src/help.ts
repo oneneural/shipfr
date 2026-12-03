@@ -29,6 +29,8 @@ Start here:
   shipfr issue create --title "Share a trip" --ac "The link opens it" --ac "Revoking works"
   shipfr issue ac check ATL-42 AC-2     check acceptance criterion AC-2 (issue show lists them)
   shipfr issue ac add ATL-42 "A revoked link says so"   also uncheck, remove; issue dod for Definition of Done
+  shipfr issue note ATL-42 --body-file - < note.md   append "2026-12-03 dana: ..." to ## Notes
+  shipfr issue note ATL-42 --section plan --set --body-file plan.md   replace ## Plan (or summary)
   shipfr issue claim ATL-42 --actor ship-cl   claim it for an hour; others get a conflict
   shipfr issue renew ATL-42 --for 2h    renew your claim; release ends it, revoke takes it back
   shipfr execution start ATL-42 --actor ship-cl   claim it and open an execution, a record of the work

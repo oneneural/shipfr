@@ -18,6 +18,7 @@ import { type CriteriaAsk, parseCriteriaAsk } from "./criteria.ts";
 import { type IssueRef, parseIssueRef } from "./issues.ts";
 import { type MilestoneRef, parseMilestoneRef } from "./milestones.ts";
 import { failure, success } from "./outcome.ts";
+import { parseSectionAsk, type SectionAsk } from "./sections.ts";
 import { parseTaskItemAsk, type TaskItemAsk } from "./task-items.ts";
 import { date, isIssueType, isSingleLine } from "./values.ts";
 import { parseState } from "./workflow.ts";
@@ -62,6 +63,8 @@ export interface AskedValues {
 	readonly criteria?: CriteriaAsk;
 	/** One task item's box (SHIP-271.8), planned against the body under the lock. Never with `body` or `criteria`. */
 	readonly taskItem?: TaskItemAsk;
+	/** A section write (ADR 0017), planned against the body under the lock. Never with `body`, `criteria` or `taskItem`. */
+	readonly section?: SectionAsk;
 	/**
 	 * The new parent (ADR 0017), as a reference resolved under the lock, where a cycle is checked and its UID set as
 	 * `parent_uid`; null clears it.
@@ -167,6 +170,26 @@ export function parseAskedValues(
 			{ details: { field: "task_item" } },
 		);
 	}
+	const section = input.section === undefined ? undefined : parseSectionAsk(input.section);
+	if (section !== undefined && !section.ok) return section;
+	if (
+		section !== undefined &&
+		(body !== undefined || criteria !== undefined || taskItem !== undefined)
+	) {
+		const other =
+			body !== undefined
+				? "a new body"
+				: criteria !== undefined
+					? "a criteria command"
+					: "a task item's box";
+		return failure(
+			"invalid_input",
+			`Write a section on its own, not with ${other} in the same edit.`,
+			{
+				details: { field: "section" },
+			},
+		);
+	}
 
 	const none =
 		text.size === 0 &&
@@ -179,6 +202,7 @@ export function parseAskedValues(
 		criteria === undefined &&
 		taskItem === undefined &&
 		parent === undefined &&
+		section === undefined &&
 		milestone === undefined;
 	if (none && !noneAllowed) {
 		return failure(
@@ -196,6 +220,7 @@ export function parseAskedValues(
 		...(body === undefined ? {} : { body: body.value }),
 		...(criteria === undefined ? {} : { criteria: criteria.value }),
 		...(taskItem === undefined ? {} : { taskItem: taskItem.value }),
+		...(section === undefined ? {} : { section: section.value }),
 		...(parent === undefined ? {} : { parent: parent.value }),
 		...(milestone === undefined ? {} : { milestone: milestone.value }),
 	});

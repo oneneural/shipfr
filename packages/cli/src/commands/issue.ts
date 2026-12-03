@@ -34,6 +34,24 @@ export function registerIssue(cli: Runner, program: Command): Command {
 			"--milestone <ref>",
 			"keep only the issues filed under this milestone (m-1, or its UID)",
 		)
+		.option(
+			"--label <label>",
+			"keep issues with any of these labels, any case; repeat or separate with commas",
+			collect,
+			[] as string[],
+		)
+		.option(
+			"--assignee <name>",
+			"keep issues assigned to any of these people or agents, any case; repeat or separate with commas",
+			collect,
+			[] as string[],
+		)
+		.option(
+			"--type <type>",
+			"keep issues of any of these types (feature, bug); repeat or separate with commas",
+			collect,
+			[] as string[],
+		)
 		.option("--limit <n>", `show at most this many issues (1 to ${LIST_PAGE_MAX}); default all`)
 		.option("--cursor <c>", "go on from an earlier page: its next cursor, with the same filters")
 		.action(async (_options: unknown, command: Command) => {
@@ -44,6 +62,9 @@ export function registerIssue(cli: Runner, program: Command): Command {
 				blocked,
 				parent,
 				milestone,
+				label,
+				assignee,
+				type,
 				...paging
 			} = command.optsWithGlobals<{
 				project?: string;
@@ -51,6 +72,9 @@ export function registerIssue(cli: Runner, program: Command): Command {
 				blocked?: true;
 				parent?: string;
 				milestone?: string;
+				label: string[];
+				assignee: string[];
+				type: string[];
 				limit?: string;
 				cursor?: string;
 			}>();
@@ -62,6 +86,9 @@ export function registerIssue(cli: Runner, program: Command): Command {
 				...(blocked === true ? { blocked: true } : {}),
 				...(parent === undefined ? {} : { parent }),
 				...(milestone === undefined ? {} : { milestone }),
+				...(label.length === 0 ? {} : { label }),
+				...(assignee.length === 0 ? {} : { assignee }),
+				...(type.length === 0 ? {} : { type }),
 				...page,
 			});
 			cli.report("issue.list", outcome, (value, here) => human.issueList(value, here));

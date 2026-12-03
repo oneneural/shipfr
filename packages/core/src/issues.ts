@@ -59,6 +59,12 @@ export async function listIssues(
 	const milestoneRef =
 		ask.milestone === undefined ? null : parseMilestoneRef(ask.milestone, "milestone");
 	if (milestoneRef !== null && !milestoneRef.ok) return milestoneRef;
+	const labels = parseValueFilter("label", ask.label);
+	if (!labels.ok) return labels;
+	const assignees = parseValueFilter("assignee", ask.assignee);
+	if (!assignees.ok) return assignees;
+	const types = parseValueFilter("type", ask.type);
+	if (!types.ok) return types;
 	const read = await loadProjectIssues(content, project);
 	if (!read.ok) return read;
 	const milestones = await loadMilestones(content, project);
@@ -89,7 +95,14 @@ export async function listIssues(
 			(wanted === null || detail.status === null || wanted.includes(detail.status)) &&
 			(blocked === undefined || detail.blocked === blocked || blockedUnknown(detail)) &&
 			(parent === null || (detail.parent_uid === parent.uid && detail.uid !== parent.uid)) &&
-			(milestone === null || detail.milestone_uid === milestone.uid),
+			(milestone === null || detail.milestone_uid === milestone.uid) &&
+			matches(labels.value, detail.labels, unreadable(detail, "labels")) &&
+			matches(
+				assignees.value,
+				detail.assignee === null ? [] : [detail.assignee],
+				unreadable(detail, "assignee"),
+			) &&
+			matches(types.value, detail.type == null ? [] : [detail.type], unreadable(detail, "type")),
 	);
 	// The order is the readable number's; the cursor is bound to the project and the filters as resolved.
 	const page = pageOf(
@@ -101,6 +114,9 @@ export async function listIssues(
 			blocked ?? null,
 			...(parent === null ? [] : [parent.uid]),
 			...(milestone === null ? [] : [`milestone:${milestone.uid}`]),
+			...(labels.value === null && assignees.value === null && types.value === null
+				? []
+				: [{ label: labels.value, assignee: assignees.value, type: types.value }]),
 		]),
 		ask,
 	);
@@ -117,6 +133,11 @@ export async function listIssues(
 			blocked_filter: blocked ?? null,
 			...(parent === null ? {} : { parent_filter: parent }),
 			...(milestone === null ? {} : { milestone_filter: milestone }),
+			...(labels.value === null ? {} : { label_filter: labels.value }),
+			...(assignees.value === null ? {} : { assignee_filter: assignees.value }),
+			...(types.value === null
+				? {}
+				: { type_filter: types.value.map((type) => type.toLowerCase()) }),
 			issues: rows.map(({ detail }) => ({
 				...summarizeIssue(detail),
 				claim: (detail.uid === null ? undefined : live.claims.get(detail.uid)) ?? null,
@@ -127,6 +148,53 @@ export async function listIssues(
 		},
 		live.warnings,
 	);
+}
+
+/**
+ * The values a list filter asks for (SHIP-282.8): each entry may hold several, comma-separated; trimmed, each once,
+ * in the order given. Null when not asked; an entry with no value is `invalid_input`.
+ */
+function parseValueFilter(
+	field: "label" | "assignee" | "type",
+	given: readonly string[] | undefined,
+): Outcome<readonly string[] | null> {
+	if (given === undefined) return success(null);
+	if (!Array.isArray(given) || given.some((value) => typeof value !== "string")) {
+		return failure("invalid_input", `The ${field} filter must be a list of texts.`, {
+			details: { field },
+		});
+	}
+	const values: string[] = [];
+	for (const entry of given as readonly string[]) {
+		const parts = entry.split(",").map((part: string) => part.trim());
+		if (parts.some((part) => part === "")) {
+			return failure(
+				"invalid_input",
+				`${JSON.stringify(entry)} is not a ${field} filter: give one or more values, separated with commas.`,
+				{ details: { field, value: entry } },
+			);
+		}
+		for (const part of parts) {
+			if (!values.some((value) => value.toLowerCase() === part.toLowerCase())) values.push(part);
+		}
+	}
+	return values.length === 0 ? success(null) : success(values);
+}
+
+/** Whether an issue's values hold any of the wanted ones, ignoring case; a value that can't be read is kept. */
+function matches(
+	wanted: readonly string[] | null,
+	values: readonly string[],
+	unknown: boolean,
+): boolean {
+	if (wanted === null || unknown) return true;
+	const held = new Set(values.map((value) => value.toLowerCase()));
+	return wanted.some((value) => held.has(value.toLowerCase()));
+}
+
+/** The file can't be parsed, or the key breaks its rule: a filter on it keeps the file, so a problem never hides. */
+function unreadable(detail: IssueDetail, key: string): boolean {
+	return detail.body === null || detail.diagnostics.some((d) => d.key === key);
 }
 
 /** The file can't be parsed, or its `blocked` breaks its rule: either filter keeps it. */

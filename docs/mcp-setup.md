@@ -42,9 +42,9 @@ shipfr mcp doctor --client claude-code # also checks Claude Code has the entry
 ok    shipfr   shipfr 0.9.0 is on PATH at /usr/local/bin/shipfr.
 ok    project  ~/dev/atlas resolves to ATL (Atlas) at ~/dev/atlas.
 ok    service  The ShipFR service runs at http://127.0.0.1:52817 (version 0.9.0).
-ok    mcp      mcp start answered over protocol 2025-11-25 with 35 tools, for ATL.
+ok    mcp      mcp start answered over protocol 2025-11-25 with 36 tools, for ATL.
 ok    client   claude-code has the entry shipfr in ~/dev/atlas/.mcp.json.
-Ready: a client started here gets ShipFR's 35 tools for ATL over MCP 2025-11-25.
+Ready: a client started here gets ShipFR's 36 tools for ATL over MCP 2025-11-25.
 ```
 
 The doctor starts `shipfr mcp start` from `PATH`, as the client would, and talks to it with the MCP SDK's client. The first failed check is the command's error, with its fix:

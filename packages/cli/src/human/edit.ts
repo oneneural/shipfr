@@ -60,6 +60,41 @@ ${labelled(fields, style).join("\n")}
 `;
 }
 
+/** `issue note`: which section got what, where it is, and the revision. */
+export function issueNote(result: IssueEdit, ctx: HumanContext): string {
+	const { style } = ctx;
+	const { issue } = result;
+	const name = shown(issue.id, issue.uid ?? fileName(issue.file));
+	const edit = result.section;
+	const lines: string[] = [];
+	if (edit !== undefined) {
+		const where = `${edit.created ? "new section" : "section"} ## ${edit.section}, line ${edit.line}`;
+		if (result.change === "unchanged") {
+			lines.push(`${name}'s ${edit.section} already has this text. Nothing written.`);
+		} else if (edit.mode === "append") {
+			const first = (edit.entry ?? "").split("\n")[0] ?? "";
+			lines.push(`${name}: entry appended to ${where}.`, "", `  ${style.dim(first)}`);
+		} else {
+			lines.push(`${name}: text set in ${where}.`);
+		}
+	}
+	const fields: [string, string][] = [
+		[
+			"Revision",
+			result.change === "unchanged"
+				? shortRevision(result.revision)
+				: `${shortRevision(result.revision)} ${style.dim(`(was ${shortRevision(result.previous_revision)})`)}`,
+		],
+		["File", issue.file],
+	];
+	return `${style.bold(projectLine(result.project, ctx))}
+
+${lines.join("\n")}
+
+${labelled(fields, style).join("\n")}
+`;
+}
+
 /**
  * `issue dep add` and `issue dep remove`: what changed for each issue named, what was already so, and what the issue
  * waits on now.

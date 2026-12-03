@@ -134,6 +134,9 @@ const listIssues = exact<ListIssuesInput>()(
 		blocked: z.boolean().exactOptional(),
 		parent: text.exactOptional(),
 		milestone: text.exactOptional(),
+		label: list.exactOptional(),
+		assignee: list.exactOptional(),
+		type: list.exactOptional(),
 		limit: z.number().exactOptional(),
 		cursor: text.exactOptional(),
 	}),
@@ -214,6 +217,10 @@ const editIssue = exact<EditIssueInput>()(
 		override: z.strictObject({ reason: text }).readonly().exactOptional(),
 		task_item: z
 			.strictObject({ line: z.number(), checked: z.boolean() })
+			.readonly()
+			.exactOptional(),
+		section: z
+			.strictObject({ name: text, mode: z.enum(["append", "set"]), text: text })
 			.readonly()
 			.exactOptional(),
 		expected_revision: text.exactOptional(),

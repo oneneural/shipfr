@@ -243,6 +243,55 @@ export interface TaskItemInput {
 	readonly checked: boolean;
 }
 
+/**
+ * A write to one `##` section of an issue's body (ADR 0017): append a dated, attributed entry, or set the section's
+ * whole text. Every other byte of the file stays.
+ */
+export interface SectionEditInput {
+	/**
+	 * The section's heading text, compared trimmed and ignoring case: a non-empty single line without `#`. The short
+	 * names in `SECTION_SHORT_NAMES` (`plan`, `notes`, `summary`) also match Backlog.md's headings. Acceptance criteria
+	 * and Definition of Done are refused: their commands keep their IDs and claim fence.
+	 */
+	readonly name: string;
+	/**
+	 * `append` adds `<date> <who>: <text>` after the section's text (today in UTC; the session's agent profile, else
+	 * the actor); `set` replaces every line under the heading with the text. A missing section is added at the end of
+	 * the body either way.
+	 */
+	readonly mode: SectionMode;
+	/**
+	 * Markdown, at most 1 MiB in UTF-8, without NUL; blank lines before it and line breaks after it are trimmed, and it must not be blank. It must
+	 * not end the section early: no level-1 or level-2 heading outside fenced code (use `###`), no fence left open.
+	 */
+	readonly text: string;
+}
+
+export type SectionMode = "append" | "set";
+
+/**
+ * The short section names (ADR 0017, SHIP-282.8): each matches, in this order, ShipFR's heading and Backlog.md's, and a
+ * missing section is written with the first.
+ */
+export const SECTION_SHORT_NAMES: Readonly<Record<string, readonly string[]>> = {
+	plan: ["Plan", "Implementation Plan"],
+	notes: ["Notes", "Implementation Notes"],
+	summary: ["Summary", "Final Summary"],
+};
+
+/** What a section write did. */
+export interface SectionEdit {
+	/** The section's heading text as the file has it now (closing `#`s and spaces left out). */
+	readonly section: string;
+	readonly mode: SectionMode;
+	/** True when the section was missing and was added at the end of the body. */
+	readonly created: boolean;
+	/** An append's entry as written, its first line starting with the date and who wrote it; null for a set. */
+	readonly entry: string | null;
+	/** The heading's line in the file now, 1-based. */
+	readonly line: number;
+}
+
 /** What a criteria command did with each item, and the section after it. */
 export interface CriteriaEdit {
 	readonly section: CriteriaSection;
@@ -277,6 +326,12 @@ export interface IssueList {
 	readonly parent_filter?: { readonly uid: string; readonly id: string };
 	/** The milestone asked for (`milestone`), with its UID and ID: only its issues are listed. Absent when not asked. */
 	readonly milestone_filter?: { readonly uid: string; readonly id: string };
+	/** The labels asked for (`label`), trimmed, each once, in the order given. Absent when not asked. */
+	readonly label_filter?: readonly string[];
+	/** The assignees asked for (`assignee`), as for `label_filter`. Absent when not asked. */
+	readonly assignee_filter?: readonly string[];
+	/** The types asked for (`type`), in lowercase, as for `label_filter`. Absent when not asked. */
+	readonly type_filter?: readonly string[];
 	/**
 	 * Sorted by readable number: this page's issues (every one when no limit was asked). A file whose status can't be
 	 * read is kept by any status filter.
@@ -472,6 +527,8 @@ export interface IssueEdit {
 	readonly dependencies?: DependencyEdit;
 	/** What a criteria command did with each item it named (ADR 0012); absent for other edits. */
 	readonly criteria?: CriteriaEdit;
+	/** What a section write did (ADR 0017); absent for other edits. */
+	readonly section?: SectionEdit;
 	/**
 	 * What a status change did under the project's workflow (ADR 0012, Moves and gates); absent when the status was not
 	 * asked for or already had the value asked.

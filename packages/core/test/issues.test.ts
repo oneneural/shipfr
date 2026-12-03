@@ -550,3 +550,80 @@ describe("issue counts", () => {
 		});
 	});
 });
+
+describe("listing by label, assignee and type (SHIP-282.8)", () => {
+	const files = {
+		"ATL-1-one.md": issueText(1, { labels: "[ux, API]", assignee: "dana", type: "bug" }),
+		"ATL-2-two.md": issueText(2, { labels: "[api]", assignee: "ship-cl", status: "done" }),
+		"ATL-3-three.md": issueText(3, { labels: "[docs]", assignee: "Dana", type: "feature" }),
+		"ATL-4-four.md": issueText(4),
+		// Its labels break their rule, so a label filter keeps it, as a status filter keeps an unreadable status.
+		"ATL-5-five.md": issueText(5, { labels: "7" }),
+	};
+	const ids = (result: IssueList): (string | null)[] => result.issues.map((issue) => issue.id);
+
+	it("keeps issues with any of the values, ignoring case, each value list comma-separated", async () => {
+		const { api } = atlas(files);
+		expect(ids(value(await api.listIssues({ scope, label: ["Api"] })))).toEqual([
+			"ATL-1",
+			"ATL-2",
+			"ATL-5",
+		]);
+		expect(ids(value(await api.listIssues({ scope, label: ["docs,ux"] })))).toEqual([
+			"ATL-1",
+			"ATL-3",
+			"ATL-5",
+		]);
+		expect(ids(value(await api.listIssues({ scope, assignee: ["DANA"] })))).toEqual([
+			"ATL-1",
+			"ATL-3",
+		]);
+		expect(ids(value(await api.listIssues({ scope, type: ["Bug", "feature"] })))).toEqual([
+			"ATL-1",
+			"ATL-3",
+		]);
+	});
+
+	it("combines every filter, status included, and names them in the result", async () => {
+		const { api } = atlas(files);
+		const result = value(
+			await api.listIssues({
+				scope,
+				label: ["api", "API"],
+				assignee: ["dana", "ship-cl"],
+				status: ["todo"],
+				type: ["BUG"],
+			}),
+		);
+		expect(ids(result)).toEqual(["ATL-1"]);
+		expect(result).toMatchObject({
+			status_filter: ["todo"],
+			label_filter: ["api"],
+			assignee_filter: ["dana", "ship-cl"],
+			type_filter: ["bug"],
+		});
+		const none = value(await api.listIssues({ scope }));
+		expect(none).not.toHaveProperty("label_filter");
+	});
+
+	it("binds the filters into the cursor", async () => {
+		const { api } = atlas(files);
+		const first = value(await api.listIssues({ scope, label: ["api"], limit: 1 }));
+		expect(ids(first)).toEqual(["ATL-1"]);
+		const cursor = first.next_cursor ?? "";
+		expect(ids(value(await api.listIssues({ scope, label: ["api"], limit: 1, cursor })))).toEqual([
+			"ATL-2",
+		]);
+		const other = await api.listIssues({ scope, label: ["docs"], limit: 1, cursor });
+		expect(other.ok).toBe(false);
+	});
+
+	it("refuses an empty value", async () => {
+		const { api } = atlas(files);
+		const refused = await api.listIssues({ scope, label: ["ux,"] });
+		expect(refused.ok ? null : refused.error).toMatchObject({
+			code: "invalid_input",
+			details: { field: "label" },
+		});
+	});
+});

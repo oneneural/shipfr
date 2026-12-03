@@ -25,6 +25,7 @@ import {
 	SEARCH_LIMIT_DEFAULT,
 	SEARCH_LIMIT_MAX,
 	SEARCH_QUERY_MAX,
+	type SectionMode,
 	type SubmitIssueInput,
 	type UpdateDocInput,
 } from "@shipfr/contracts";
@@ -156,8 +157,11 @@ type BlockedKeys =
 	| "blocked_next_action";
 /** The keys `issue_dep_add` and `issue_dep_remove` set: `issue_edit` leaves them to those tools. */
 type DependencyKeys = "add_blocked_by" | "remove_blocked_by";
-/** `issue_criteria` changes criteria items: `issue_edit` leaves them to it, and a box by line to the web page. */
-type CriteriaKeys = "criteria" | "task_item";
+/**
+ * `issue_criteria` changes criteria items and `issue_section` a body section: `issue_edit` leaves them to those, and a
+ * box by line to the web page.
+ */
+type CriteriaKeys = "criteria" | "task_item" | "section";
 /** `issue_move` checks a move; nothing over MCP overrides one (ADR 0012). */
 type MoveKeys = "check" | "override";
 /** As `EditIssueInput`, but the revision the agent read is required; the holder is the session's, never an argument. */
@@ -208,6 +212,15 @@ export type IssueCriteriaArgs = Project & {
 	readonly ids?: readonly string[];
 	readonly texts?: readonly string[];
 	readonly expected_revision: string;
+	readonly idempotency_key?: string;
+};
+/** Appends to or sets one body section (ADR 0017); the entry names this session's agent profile, else its actor. */
+export type IssueSectionArgs = Project & {
+	readonly ref: string;
+	readonly section: string;
+	readonly mode: SectionMode;
+	readonly text: string;
+	readonly expected_revision?: string;
 	readonly idempotency_key?: string;
 };
 export type IssueUnblockArgs = Project & {
@@ -296,6 +309,17 @@ export const issueListSchema = exact<IssueListArgs>()(
 			.describe(
 				"Keep only the issues filed under this milestone: its ID (m-1) or UID. data.milestone_filter names it.",
 			)
+			.exactOptional(),
+		label: list
+			.describe(
+				"Keep only issues with any of these labels, any case. data.label_filter names them.",
+			)
+			.exactOptional(),
+		assignee: list
+			.describe("Keep only issues assigned to any of these people or agents, any case.")
+			.exactOptional(),
+		type: list
+			.describe("Keep only issues of any of these type slugs (feature, bug), any case.")
 			.exactOptional(),
 		limit,
 		cursor,
@@ -642,6 +666,30 @@ export const issueCriteriaSchema = exact<IssueCriteriaArgs>()(
 			.describe("add: the new items' texts, each one line, in order; they get the next free IDs.")
 			.exactOptional(),
 		expected_revision: expectedRevision,
+		idempotency_key: idempotencyKey,
+	}),
+);
+
+export const issueSectionSchema = exact<IssueSectionArgs>()(
+	z.strictObject({
+		project,
+		ref,
+		section: text.describe(
+			"The section's heading text, any case, such as Notes or Implementation Plan. plan, notes and summary also match Backlog.md's Implementation Plan, Implementation Notes and Final Summary; a missing one is added as ## Plan, ## Notes or ## Summary. Acceptance criteria and Definition of Done are refused: use issue_criteria.",
+		),
+		mode: z
+			.enum(["append", "set"])
+			.describe(
+				"append adds a dated entry, \"YYYY-MM-DD <your agent profile>: <text>\", after the section's text; set replaces the section's whole text. A missing section is added at the end of the body either way.",
+			),
+		text: text.describe(
+			"Markdown. Use ### or lower for headings inside it; a level-1 or level-2 heading, or a code fence left open, is invalid_input (details.reason heading_in_text or unclosed_fence).",
+		),
+		expected_revision: text
+			.describe(
+				"The revision you read (from issue_show or issue_list): required for set. An append is made on the file as it is, so it needs none; given, it applies only if the file still has it.",
+			)
+			.exactOptional(),
 		idempotency_key: idempotencyKey,
 	}),
 );

@@ -63,3 +63,12 @@ export { type ParsedDocument, parseDocument } from "./parse-document.ts";
 export { type ParseIssueResult, parseIssue, parseSource } from "./parse-issue.ts";
 export { type ParsedYamlFile, parseYamlFile } from "./parse-yaml-file.ts";
 export { revisionOf } from "./revision.ts";
+export {
+	type BodySection,
+	type PlannedSection,
+	planSection,
+	readSections,
+	type SectionWrite,
+	sectionKey,
+	sectionTextProblem,
+} from "./sections.ts";
