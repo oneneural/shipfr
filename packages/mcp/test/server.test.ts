@@ -59,6 +59,7 @@ function fakeApi(
 		showProject: answer("showProject"),
 		workspace: answer("workspace"),
 		listIssues: answer("listIssues"),
+		readyIssues: answer("readyIssues"),
 		showIssue: answer("showIssue"),
 		editIssue: answer("editIssue"),
 		createIssue: answer("createIssue"),
@@ -118,7 +119,7 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("tools/list", () => {
-	it("lists the nineteen tools with titles, annotations and object input schemas", async () => {
+	it("lists the twenty tools with titles, annotations and object input schemas", async () => {
 		const client = await connect(fakeApi());
 		const { tools } = await client.listTools();
 		expect(tools.map((t) => t.name)).toStrictEqual([
@@ -126,6 +127,7 @@ describe("tools/list", () => {
 			"project_show",
 			"workflow_show",
 			"issue_list",
+			"issue_ready",
 			"issue_show",
 			"doc_list",
 			"doc_show",
@@ -150,6 +152,12 @@ describe("tools/list", () => {
 		}
 		const byName = Object.fromEntries(tools.map((t) => [t.name, t]));
 		expect(byName.issue_list?.annotations?.readOnlyHint).toBe(true);
+		expect(byName.issue_ready?.annotations?.readOnlyHint).toBe(true);
+		expect(Object.keys(byName.issue_ready?.inputSchema.properties ?? {})).toStrictEqual([
+			"project",
+			"limit",
+			"cursor",
+		]);
 		expect(byName.workflow_show?.annotations?.readOnlyHint).toBe(true);
 		expect(byName.doc_list?.annotations?.readOnlyHint).toBe(true);
 		expect(byName.doc_show?.annotations?.readOnlyHint).toBe(true);
@@ -252,6 +260,7 @@ describe("tools/list", () => {
 		expect(client.getInstructions()).toContain("conflict.stale_revision");
 		expect(client.getInstructions()).toContain("idempotency_key");
 		expect(client.getInstructions()).toContain("issue_claim");
+		expect(client.getInstructions()).toContain("issue_ready");
 		expect(client.getInstructions()).toContain("issue_block");
 		expect(client.getInstructions()).toContain("search");
 		expect(client.getServerVersion()).toMatchObject({ name: "shipfr", version: "1.2.3" });
@@ -266,6 +275,13 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 		["workflow_show", {}, "showWorkflow", { scope: { cwd: CWD } }],
 		["workflow_show", { project: "ATL" }, "showWorkflow", { scope: { cwd: CWD, project: "ATL" } }],
 		["issue_show", { ref: "atl-1" }, "showIssue", { scope: { cwd: CWD }, ref: "atl-1" }],
+		["issue_ready", {}, "readyIssues", { scope: { cwd: CWD } }],
+		[
+			"issue_ready",
+			{ project: "ATL", limit: 5, cursor: "c1" },
+			"readyIssues",
+			{ scope: { cwd: CWD, project: "ATL" }, limit: 5, cursor: "c1" },
+		],
 		["doc_show", { path: "docs/a.md" }, "showDoc", { scope: { cwd: CWD }, path: "docs/a.md" }],
 		[
 			"doc_list",

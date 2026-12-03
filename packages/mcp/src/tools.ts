@@ -24,6 +24,7 @@ import {
 	type IssueEditArgs,
 	type IssueListArgs,
 	type IssueMoveArgs,
+	type IssueReadyArgs,
 	type IssueReleaseArgs,
 	type IssueShowArgs,
 	type IssueUnblockArgs,
@@ -36,6 +37,7 @@ import {
 	issueEditSchema,
 	issueListSchema,
 	issueMoveSchema,
+	issueReadySchema,
 	issueReleaseSchema,
 	issueShowSchema,
 	issueUnblockSchema,
@@ -154,6 +156,21 @@ export const TOOLS: readonly Tool[] = [
 				scope: scopeOf(cwd, args.project),
 				...rest(args),
 				limit: args.limit ?? LIST_PAGE_DEFAULT,
+				...(args.cursor === undefined ? {} : { cursor: args.cursor }),
+			}),
+	}),
+	tool<IssueReadyArgs>({
+		name: "issue_ready",
+		title: "List ready work",
+		description:
+			"What you can start now: the project's issues that are valid, in a state of the unstarted category (todo, or ready in the software workflow), not blocked, waiting on no unfinished prerequisite and claimed by no one, you included (as `shipfr issue ready --json`). Ordered by priority (urgent first, none last), then readable number. Each row is short (no body): ID, title, status, priority, labels, criteria progress, revision and how many prerequisites it has; issue_show gives the rest. ready counts every ready issue; excluded counts the others once each under their first reason: invalid, state, blocked, waiting, claimed. Take one with issue_claim; if someone got there first, ask again. Paged: pass next_cursor back as cursor; an issue claimed between pages shifts nothing.",
+		schema: issueReadySchema,
+		command: "issue.ready",
+		readOnly: true,
+		call: (api, args, cwd) =>
+			api.readyIssues({
+				scope: scopeOf(cwd, args.project),
+				...(args.limit === undefined ? {} : { limit: args.limit }),
 				...(args.cursor === undefined ? {} : { cursor: args.cursor }),
 			}),
 	}),

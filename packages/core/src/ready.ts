@@ -1,0 +1,210 @@
+import {
+	type Diagnostic,
+	type IssueDetail,
+	type Outcome,
+	PRIORITIES,
+	type ProjectDetail,
+	READY_PAGE_DEFAULT,
+	READY_PAGE_MAX,
+	type ReadyExclusion,
+	type ReadyIssue,
+	type ReadyIssuesInput,
+	type ReadyList,
+	stateLabel,
+	type WorkflowState,
+} from "@shipfr/contracts";
+import { liveClaims } from "./claims.ts";
+import { loadProjectIssues, refOf } from "./issues.ts";
+import { failure, success } from "./outcome.ts";
+import type { ClaimReader, Clock, ContentReader } from "./ports.ts";
+import { type IssuesByUid, issuesByUid, resolvePrerequisite } from "./prerequisites.ts";
+import { checkWorkflowValid, statesOf } from "./workflow.ts";
+
+/**
+ * Where a ready issue sorts (ADR 0013, Order): its priority's place (urgent 0 to low 3, none 4), the manual rank (0
+ * until manual ordering lands, SHIP-131), its readable number (digits, no leading zeros) and its UID.
+ */
+type SortKey = readonly [priority: number, rank: number, number: string, uid: string];
+
+/**
+ * A project's ready work (ADR 0013, SHIP-273.3): every issue that is valid, in an `unstarted` state, not blocked,
+ * waiting on no open prerequisite and held by no live claim, in order, one page after the cursor's key. The other
+ * issues are counted under their first reason. Reads only: the issue files, and the live claims in one read that
+ * never creates or migrates the runtime store.
+ */
+export async function readyIssues(
+	content: ContentReader,
+	claims: { readonly reader: ClaimReader; readonly clock: Clock },
+	project: ProjectDetail,
+	ask: Omit<ReadyIssuesInput, "scope">,
+): Promise<Outcome<ReadyList>> {
+	const limit = ask.limit ?? READY_PAGE_DEFAULT;
+	if (!(Number.isSafeInteger(limit) && limit >= 1 && limit <= READY_PAGE_MAX)) {
+		return failure(
+			"invalid_input",
+			`The limit must be a whole number from 1 to ${READY_PAGE_MAX}.`,
+			{ details: { field: "limit", value: ask.limit } },
+		);
+	}
+	let after: SortKey | null = null;
+	if (ask.cursor !== undefined) {
+		after = typeof ask.cursor === "string" ? decodeCursor(ask.cursor, project.uid) : null;
+		if (after === null) {
+			return failure("invalid_input", "The cursor isn't one this project's ready work gave.", {
+				hint: "Leave out the cursor to start the ready work again.",
+				details: { field: "cursor" },
+			});
+		}
+	}
+
+	const loaded = await loadProjectIssues(content, project);
+	if (!loaded.ok) return loaded;
+	const { files, workflow } = loaded.value;
+	// With no categories, nothing can be judged ready (ADR 0013).
+	const valid = checkWorkflowValid(project, workflow);
+	if (!valid.ok) return valid;
+	const states = statesOf(workflow);
+	const live = await liveClaims(claims.reader, claims.clock, project.uid);
+	const issues = issuesByUid(files);
+
+	const excluded: Record<ReadyExclusion, number> = {
+		invalid: 0,
+		state: 0,
+		blocked: 0,
+		waiting: 0,
+		claimed: 0,
+	};
+	const ready: { key: SortKey; row: ReadyIssue }[] = [];
+	for (const { detail } of files) {
+		const judged = judge(detail, states, issues, live.claims);
+		if (judged.ok) ready.push(judged);
+		else excluded[judged.reason] += 1;
+	}
+	ready.sort((a, b) => compareKeys(a.key, b.key));
+
+	const rest = after === null ? ready : ready.filter(({ key }) => compareKeys(key, after) > 0);
+	const page = rest.slice(0, limit);
+	const last = page.at(-1);
+	return success(
+		{
+			project: refOf(project),
+			issues: page.map(({ row }) => row),
+			ready: ready.length,
+			excluded,
+			next_cursor:
+				rest.length > page.length && last !== undefined
+					? encodeCursor(project.uid, last.key)
+					: null,
+			states,
+		},
+		live.warnings.map(readyWarning),
+	);
+}
+
+type Judged =
+	| { readonly ok: true; readonly key: SortKey; readonly row: ReadyIssue }
+	| { readonly ok: false; readonly reason: ReadyExclusion };
+
+/** The first reason an issue isn't ready, in the order of ADR 0013 (call 5), or its row and sort key. */
+function judge(
+	detail: IssueDetail,
+	states: readonly WorkflowState[],
+	issues: IssuesByUid,
+	claims: ReadonlyMap<string, unknown>,
+): Judged {
+	const { uid, id, title, status, revision } = detail;
+	if (
+		!detail.valid ||
+		uid === null ||
+		id === null ||
+		title === null ||
+		status === null ||
+		revision === null
+	) {
+		return { ok: false, reason: "invalid" };
+	}
+	const state = states.find((s) => s.slug === status);
+	if (state?.category !== "unstarted") return { ok: false, reason: "state" };
+	if (detail.blocked) return { ok: false, reason: "blocked" };
+	if (detail.blocked_by.some((entry) => !resolvePrerequisite(entry, issues, states).done)) {
+		return { ok: false, reason: "waiting" };
+	}
+	if (claims.has(uid)) return { ok: false, reason: "claimed" };
+	const priority =
+		detail.priority === null ? PRIORITIES.length : PRIORITIES.indexOf(detail.priority);
+	return {
+		ok: true,
+		key: [priority, 0, id.slice(id.lastIndexOf("-") + 1), uid],
+		row: {
+			uid,
+			id,
+			title,
+			status,
+			status_label: stateLabel(states, status),
+			priority: detail.priority,
+			labels: detail.labels,
+			criteria_progress: detail.criteria_progress,
+			revision,
+			prerequisites: detail.blocked_by.length,
+		},
+	};
+}
+
+function compareKeys(a: SortKey, b: SortKey): number {
+	if (a[0] !== b[0]) return a[0] - b[0];
+	if (a[1] !== b[1]) return a[1] - b[1];
+	// Digit strings without leading zeros: a longer one is larger, so no number is too big to compare.
+	if (a[2] !== b[2]) {
+		if (a[2].length !== b[2].length) return a[2].length - b[2].length;
+		return a[2] < b[2] ? -1 : 1;
+	}
+	if (a[3] === b[3]) return 0;
+	return a[3] < b[3] ? -1 : 1;
+}
+
+/** The runtime store couldn't be read: say what that means for ready work, which then can't see claims. */
+function readyWarning(warning: Diagnostic): Diagnostic {
+	if (warning.code !== "claims.unavailable") return warning;
+	const cause = warning.message.slice(warning.message.indexOf(": ") + 2);
+	return {
+		...warning,
+		message: `Claims can't be read, so an issue someone holds may be listed as ready: ${cause}`,
+	};
+}
+
+/** The cursor: the project's UID and the last row's key, as base64url JSON. Opaque to callers. */
+function encodeCursor(projectUid: string, key: SortKey): string {
+	const bytes = new TextEncoder().encode(JSON.stringify({ p: projectUid, k: key }));
+	return btoa(String.fromCharCode(...bytes))
+		.replaceAll("+", "-")
+		.replaceAll("/", "_")
+		.replace(/=+$/, "");
+}
+
+/** The key a cursor resumes after, or null when it doesn't parse or was made for another project. */
+function decodeCursor(cursor: string, projectUid: string): SortKey | null {
+	if (!/^[A-Za-z0-9_-]{1,1024}$/.test(cursor)) return null;
+	try {
+		const binary = atob(cursor.replaceAll("-", "+").replaceAll("_", "/"));
+		const text = new TextDecoder("utf-8", { fatal: true }).decode(
+			Uint8Array.from(binary, (c) => c.charCodeAt(0)),
+		);
+		const parsed: unknown = JSON.parse(text);
+		if (typeof parsed !== "object" || parsed === null) return null;
+		const { p, k } = parsed as { p?: unknown; k?: unknown };
+		if (p !== projectUid || !Array.isArray(k) || k.length !== 4) return null;
+		const [priority, rank, number, uid] = k as unknown[];
+		if (
+			!(Number.isSafeInteger(priority) && (priority as number) >= 0) ||
+			!(Number.isSafeInteger(rank) && (rank as number) >= 0) ||
+			typeof number !== "string" ||
+			!/^[1-9][0-9]*$/.test(number) ||
+			typeof uid !== "string"
+		) {
+			return null;
+		}
+		return [priority as number, rank as number, number, uid];
+	} catch {
+		return null;
+	}
+}

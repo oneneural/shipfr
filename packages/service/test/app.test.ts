@@ -75,6 +75,7 @@ const validInputs: Record<keyof ShipfrApi, unknown> = {
 	showProject: { cwd: "/a", project: "ATL" },
 	workspace: {},
 	listIssues: { scope, status: ["todo", "review"] },
+	readyIssues: { scope, limit: 5, cursor: "c" },
 	showIssue: { scope, ref: "ATL-42" },
 	editIssue: {
 		scope,

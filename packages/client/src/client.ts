@@ -132,6 +132,7 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
 		showProject: call("showProject"),
 		workspace: () => call("workspace")(),
 		listIssues: call("listIssues"),
+		readyIssues: call("readyIssues"),
 		showIssue: call("showIssue"),
 		editIssue: call("editIssue"),
 		createIssue: call("createIssue"),

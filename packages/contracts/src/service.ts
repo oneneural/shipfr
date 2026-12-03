@@ -107,6 +107,7 @@ export const API_ROUTES: Readonly<Record<keyof ShipfrApi, string>> = {
 	workspace: "/v1/workspace",
 	listIssues: "/v1/listIssues",
 	showIssue: "/v1/showIssue",
+	readyIssues: "/v1/readyIssues",
 	editIssue: "/v1/editIssue",
 	createIssue: "/v1/createIssue",
 	claimIssue: "/v1/claimIssue",

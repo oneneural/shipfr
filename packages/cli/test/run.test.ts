@@ -12,6 +12,7 @@ import {
 	type McpControl,
 	type Outcome,
 	type ProjectDetail,
+	type ReadyList,
 	type ServiceControl,
 	type ServiceStatus,
 	type ShipfrApi,
@@ -52,6 +53,7 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 		showProject: answer,
 		workspace: answer,
 		listIssues: answer,
+		readyIssues: answer,
 		showIssue: answer,
 		editIssue: answer,
 		createIssue: answer,
@@ -2533,5 +2535,153 @@ describe("shipfr doc", () => {
 			fakeApi({ ok: false, error: { code: "conflict.mount_exists", message: "no" } }),
 		);
 		expect(conflict.code).toBe(4);
+	});
+});
+
+describe("shipfr issue ready", () => {
+	const PROJECT = {
+		uid: "019b3fa1-2ce8-7000-8000-000000000001",
+		key: "ATL",
+		name: "Atlas",
+		path: "/home/dana/dev/atlas",
+		state: "ok" as const,
+	};
+	const READY: ReadyList = {
+		project: PROJECT,
+		issues: [
+			{
+				uid: "019b3fa1-2ce8-7000-8000-000000000046",
+				id: "ATL-46",
+				title: "Open a shared trip in the web app",
+				status: "todo",
+				status_label: "To Do",
+				priority: "high",
+				labels: ["web"],
+				criteria_progress: {
+					acceptance_criteria: { checked: 0, total: 2 },
+					definition_of_done: { checked: 0, total: 0 },
+				},
+				revision: `sha256:${"a".repeat(64)}`,
+				prerequisites: 1,
+			},
+			{
+				uid: "019b3fa1-2ce8-7000-8000-000000000003",
+				id: "ATL-3",
+				title: "Write the import guide",
+				status: "todo",
+				status_label: "To Do",
+				priority: null,
+				labels: [],
+				criteria_progress: null,
+				revision: `sha256:${"b".repeat(64)}`,
+				prerequisites: 0,
+			},
+		],
+		ready: 2,
+		excluded: { invalid: 1, state: 4, blocked: 0, waiting: 2, claimed: 3 },
+		next_cursor: null,
+		states: SIMPLE_WORKFLOW.states,
+	};
+
+	function recording(outcome: Outcome<unknown>): { api: ShipfrApi; calls: unknown[] } {
+		const calls: unknown[] = [];
+		return {
+			calls,
+			api: {
+				...fakeApi(outcome),
+				readyIssues: async (input) => {
+					calls.push(input);
+					return outcome as never;
+				},
+			},
+		};
+	}
+
+	it("sends the scope, limit and cursor", async () => {
+		const { api, calls } = recording({ ok: true, value: READY, warnings: [] });
+		await run(["issue", "ready"], api);
+		await run(["issue", "ready", "--limit", "5", "--cursor", "abc", "--project", "ATL"], api);
+		const scope = { cwd: "/home/dana/dev/atlas" };
+		expect(calls).toStrictEqual([
+			{ scope },
+			{ scope: { ...scope, project: "ATL" }, limit: 5, cursor: "abc" },
+		]);
+		const bad = await run(["issue", "ready", "--limit", "x", "--json"], api);
+		expect(bad.code).toBe(2);
+		expect(JSON.parse(bad.stdout)).toMatchObject({
+			command: "issue.ready",
+			error: { code: "invalid_input" },
+		});
+		expect(calls).toHaveLength(2);
+	});
+
+	it("prints the ready issues in order, the count and what was left out", async () => {
+		const shown = await run(["issue", "ready"], fakeApi({ ok: true, value: READY, warnings: [] }));
+		expect(shown.code).toBe(0);
+		expect(shown.stdout).toBe(
+			[
+				"ATL  Atlas  ~/dev/atlas",
+				"",
+				"ID      STATUS  PRIORITY  TITLE",
+				"ATL-46  To Do   High      Open a shared trip in the web app",
+				"ATL-3   To Do   -         Write the import guide",
+				"",
+				"2 ready. Left out: 1 invalid, 4 not in a ready state, 2 waiting on a prerequisite, 3 claimed",
+				"",
+			].join("\n"),
+		);
+		const paged = await run(
+			["issue", "ready", "--limit", "2"],
+			fakeApi({ ok: true, value: { ...READY, ready: 5, next_cursor: "eyJrIjoxfQ" }, warnings: [] }),
+		);
+		expect(paged.stdout).toContain(
+			"2 shown. For the next page, run the same command with --cursor eyJrIjoxfQ\n",
+		);
+	});
+
+	it("says nothing is ready, with what was left out", async () => {
+		const none = await run(
+			["issue", "ready"],
+			fakeApi({
+				ok: true,
+				value: {
+					...READY,
+					issues: [],
+					ready: 0,
+					excluded: { invalid: 0, state: 2, blocked: 1, waiting: 0, claimed: 0 },
+				},
+				warnings: [],
+			}),
+		);
+		expect(none.stdout).toContain(
+			"Nothing is ready to start. Left out: 2 not in a ready state, 1 blocked.\n",
+		);
+	});
+
+	it("prints the issue.ready envelope with --json, and a failure's exit code", async () => {
+		const listed = await run(
+			["issue", "ready", "--json"],
+			fakeApi({ ok: true, value: READY, warnings: [] }),
+		);
+		expect(JSON.parse(listed.stdout)).toStrictEqual({
+			schema_version: 1,
+			ok: true,
+			command: "issue.ready",
+			data: READY,
+			meta: { warnings: [] },
+		});
+		const invalid = await run(
+			["issue", "ready", "--json"],
+			fakeApi({
+				ok: false,
+				error: { code: "workflow.invalid", message: "The workflow is invalid." },
+			}),
+		);
+		expect(invalid.code).toBe(5);
+		expect(JSON.parse(invalid.stdout)).toMatchObject({
+			ok: false,
+			command: "issue.ready",
+			error: { code: "workflow.invalid" },
+		});
 	});
 });

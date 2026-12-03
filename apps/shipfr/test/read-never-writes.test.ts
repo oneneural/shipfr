@@ -20,6 +20,10 @@ const READS: readonly (readonly string[])[] = [
 	["issue", "list", "--status", "in_progress,review"],
 	["issue", "list", "--status", "nope"],
 	["issue", "list", "--project", "MSY"],
+	// SHIP-273.3: ready work reads the issues and the live claims, and never creates runtime.sqlite.
+	["issue", "ready"],
+	["issue", "ready", "--project", "MSY"],
+	["issue", "ready", "--limit", "1", "--json"],
 	["issue", "show", "ATL-42"],
 	["issue", "show", "019b3fa1-2ce8-7000-8000-000000000031"],
 	["issue", "show", "MSY-2", "--project", "MSY"],

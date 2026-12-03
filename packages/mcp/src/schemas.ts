@@ -7,6 +7,9 @@ import {
 	LIST_PAGE_MAX,
 	type ListDocsInput,
 	type ListIssuesInput,
+	READY_PAGE_DEFAULT,
+	READY_PAGE_MAX,
+	type ReadyIssuesInput,
 	SEARCH_LIMIT_DEFAULT,
 	SEARCH_LIMIT_MAX,
 	SEARCH_QUERY_MAX,
@@ -60,6 +63,7 @@ export type ProjectListArgs = Paging;
 export type ProjectShowArgs = Project;
 export type WorkflowShowArgs = Project;
 export type IssueListArgs = Project & Omit<ListIssuesInput, "scope"> & Paging;
+export type IssueReadyArgs = Project & Omit<ReadyIssuesInput, "scope">;
 export type IssueShowArgs = Project & { readonly ref: string };
 export type DocListArgs = Project & Omit<ListDocsInput, "scope"> & Paging;
 export type DocShowArgs = Project & { readonly path: string };
@@ -209,6 +213,24 @@ export const issueListSchema = exact<IssueListArgs>()(
 			.exactOptional(),
 		limit,
 		cursor,
+	}),
+);
+
+export const issueReadySchema = exact<IssueReadyArgs>()(
+	z.strictObject({
+		project,
+		limit: z
+			.number()
+			.int()
+			.min(1)
+			.max(READY_PAGE_MAX)
+			.describe(`How many issues to return, 1 to ${READY_PAGE_MAX}; default ${READY_PAGE_DEFAULT}.`)
+			.exactOptional(),
+		cursor: text
+			.describe(
+				"`next_cursor` from the previous page of the project's ready work; leave it out for the first page.",
+			)
+			.exactOptional(),
 	}),
 );
 
