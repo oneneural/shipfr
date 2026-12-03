@@ -804,3 +804,11 @@ Limits accepted for M2: the token count is an estimate; a pack shows document te
 ## 2026-12-03: A wrapper on PATH is this ShipFR (SHIP-278.4)
 
 The doctor's `shipfr` check compared the `shipfr` on `PATH` with its own script by real path only, so an install whose `PATH` entry is a wrapper script (pnpm's and npm's shims on some systems, version managers) got `mcp.path_mismatch` while running this same ShipFR. Now a `shipfr` on `PATH` that is a text script starting with `#!`, at most 64 KiB, and that names this ShipFR's script (by an absolute path, or one relative to its own folder written `$basedir/...`, symlinks resolved) counts as this one: the check is `ok`, with no warning. Any other file that isn't this one is still the warning. The decision stands: the doctor warns only when clients would start another ShipFR.
+
+## 2026-12-03: Bound repositories and the home (SHIP-282.1)
+
+[ADR 0016](0016-the-shipfr-home-and-repository-bindings.md) decides the M2.1 rows of [left for later milestones](#consequences):
+
+- **Call 8, refined:** `mcp setup claude-code` in a folder resolved through a repository binding prints, and with `--write` writes, `.mcp.json` at the bound checkout's root (the binding's `path` on this machine), not the home project's root. The entry is unchanged and serves every project bound in that repository. Elsewhere it is still the project root.
+- **`mcp doctor` and `server_info`** report the route: `server_info`'s `project` gains `route` (`option`, `descriptor`, `worktree` or `binding`) and `binding`, and the doctor's `project` check shows both.
+- **The pack's reserved repository place** becomes a `## Repositories` section after the documents, present only when the descriptor lists a valid repository, so every pack of a project without one (both examples above included) keeps its bytes. Its source is the descriptor (`kind: "descriptor"`); one line per repository with its key, remote, `path_base` and where it is bound on this machine. It is filled after the documents' rows and before the issue body, whole or not at all, at most 50 repositories; left out, its `omitted` entry has `section: "repositories"`. This machine's bindings join the pack's determinism inputs.
