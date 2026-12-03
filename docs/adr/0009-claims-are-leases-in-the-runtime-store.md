@@ -1,6 +1,6 @@
 # ADR 0009: Claims are leases in the runtime store
 
-- **Status:** proposed (the coordinator approved the plan in SHIP-12.5's review, 2026-12-02; the founder's review is pending)
+- **Status:** accepted (founder, 2026-12-03, decision-37 in the workspace tracker)
 - **Date:** 2026-12-02
 - **Task:** SHIP-12.5 (SHIP-37, SHIP-38, SHIP-41, the claim part of SHIP-49), the Coordinate slice (SHIP-12)
 - **Deciders:** drafted by the executor, reviewed by the coordinator

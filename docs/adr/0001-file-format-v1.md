@@ -77,7 +77,7 @@ Every file is UTF-8 text: a frontmatter block, then a Markdown body.
 | `created_at` | no | Timestamp |
 | `extensions` | no | Mapping of namespaces (see [Extensions](#unknown-keys-and-extensions)) |
 
-Reserved, preserved and not interpreted in v1: `workflow`, `path_base`, `repositories`, `documentation`, `aliases`. The body is the project overview. [ADR 0012](0012-workflows-acceptance-criteria-and-blocks.md) (proposed) defines `workflow`, and [ADR 0010](0010-documents-are-mounted-in-place-and-linked-by-path.md) `documentation`.
+Reserved, preserved and not interpreted in v1: `workflow`, `path_base`, `repositories`, `documentation`, `aliases`. The body is the project overview. [ADR 0012](0012-workflows-acceptance-criteria-and-blocks.md) defines `workflow`, and [ADR 0010](0010-documents-are-mounted-in-place-and-linked-by-path.md) `documentation`.
 
 ### Issue keys
 
@@ -268,7 +268,7 @@ created_at: "2026-11-29T10:06:00Z"
 | --- | --- | --- |
 | Docs mounts and issue-to-doc links | Know slice, SHIP-13 (feature SHIP-28) | `documentation` (descriptor), `documents` (issue) |
 | Store across branches and worktrees | Coordinate slice, SHIP-12, by its own ADR | Nothing in files: the registry records each project's store path |
-| Workflows and transitions | M2, from SHIP-79: [ADR 0012](0012-workflows-acceptance-criteria-and-blocks.md) (proposed), which also adds states to `status`, criteria sections in the body and blocked keys | `workflow`, `.shipfr/workflows/` |
+| Workflows and transitions | M2, from SHIP-79: [ADR 0012](0012-workflows-acceptance-criteria-and-blocks.md), which also adds states to `status`, criteria sections in the body and blocked keys | `workflow`, `.shipfr/workflows/` |
 | Repository bindings | M2, SHIP-74 | `repositories`, `path_base` |
 | Agent and actor identities | M2, from SHIP-89 | The form of `assignee` |
 | Parent and subtasks, issue types | M3, SHIP-114 | `parent_uid`, `type` |

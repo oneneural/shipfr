@@ -1,6 +1,6 @@
 # ADR 0011: Search through an index ShipFR can always rebuild
 
-- **Status:** proposed (the coordinator approved the plan in SHIP-13.3's review, 2026-12-02, open points 1 to 9 at their recommendations with point 5 changed for a foreign file; the founder accepts this record)
+- **Status:** accepted (founder, 2026-12-03, decision-37 in the workspace tracker)
 - **Date:** 2026-12-03
 - **Task:** SHIP-13.3 (SHIP-31, SHIP-32, SHIP-69), the Know slice (SHIP-13)
 - **Deciders:** drafted by the executor, reviewed by the coordinator

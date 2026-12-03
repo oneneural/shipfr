@@ -1,6 +1,6 @@
 # ADR 0008: Worktrees share the registered checkout's issue queue
 
-- **Status:** proposed (the policy is the founder's, decision-26, 2026-12-02; the coordinator approved the plan in SHIP-12.1's review, 2026-12-02; the founder accepts this record with ADRs 0009 and 0010 before v0.4.0-pre.1 is tagged)
+- **Status:** accepted (founder, 2026-12-03, decision-37 in the workspace tracker)
 - **Date:** 2026-12-02
 - **Task:** SHIP-12.1 (the decision for SHIP-20 and SHIP-21), the Coordinate slice (SHIP-12); SHIP-12.4 builds it
 - **Deciders:** the founder chose the policy; drafted by the executor, reviewed by the coordinator

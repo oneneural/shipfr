@@ -1,6 +1,6 @@
 # ADR 0012: Workflows, acceptance criteria and blocks in file format v1
 
-- **Status:** proposed (drafted on the M2 plan's recommended answers 2-A, 3-A, 4-A and 5-A, which the founder has not given yet; redrafted if the answers differ)
+- **Status:** accepted (founder, 2026-12-03, decision-35 and decision-37 in the workspace tracker: answers 2 to 5 A, with this draft's call 1)
 - **Date:** 2026-12-03
 - **Task:** SHIP-271.1, in the Follow the workflow slice (SHIP-271); the format for SHIP-79 to SHIP-84, SHIP-103 and SHIP-106
 - **Deciders:** the founder approves; drafted by the executor, reviewed by the coordinator
@@ -389,9 +389,9 @@ blocked_next_action: "Dana picks a provider; the agent then resumes."
 Each traveller gets an email the day before a trip starts.
 ````
 
-## Choices that wait for the founder
+## Choices that waited for the founder
 
-This record follows the M2 plan's recommended answers. If the founder answers otherwise, it is redrafted as shown.
+The founder answered all four as drafted (2026-12-03). The table keeps the alternatives for the record.
 
 | Question (M2 plan, section 5) | This draft | The alternative, and what would change here |
 | --- | --- | --- |
