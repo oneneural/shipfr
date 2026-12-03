@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { createServiceClient } from "@shipfr/client";
-import type { Envelope, IssueClaim, IssueShow, ServiceEvent } from "@shipfr/contracts";
+import type { Envelope, IssueClaim, IssueList, IssueShow, ServiceEvent } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { main } from "../src/compose.ts";
 import { machine, snapshot } from "./harness.ts";
@@ -487,6 +487,47 @@ describe("claims outlive the service (AC5)", () => {
 		expect(data(json<IssueClaim>(["issue", "renew", "ATL-42"], atlas, m, "ship-cl")).change).toBe(
 			"renewed",
 		);
+	});
+});
+
+describe("who holds each issue in a list (SHIP-260)", () => {
+	it("shows in issue list's text and --json and in MCP issue_list, and goes on release", async () => {
+		const { m, atlas } = await registered();
+		await startService(m);
+		const agent = await mcp(m, atlas, "ship-cx", "agent-one");
+		const mine = data(json<IssueClaim>(["issue", "claim", "ATL-42"], atlas, m, "ship-cl")).claim;
+		const theirs = data(
+			await tool(agent, "issue_claim", { ref: "ATL-43", lease_minutes: 30 }),
+		).claim;
+		if (mine === null || theirs === null) throw new Error("no claim");
+
+		const owners = (list: IssueList) =>
+			Object.fromEntries(list.issues.map((issue) => [issue.id, issue.claim]));
+		const expected = {
+			"ATL-9": null,
+			"ATL-31": null,
+			"ATL-41": null,
+			"ATL-42": mine,
+			"ATL-43": theirs,
+		};
+		expect(owners(data(json<IssueList>(["issue", "list"], atlas, m)))).toStrictEqual(expected);
+		expect(owners(data(await tool<IssueList>(agent, "issue_list", {})))).toStrictEqual(expected);
+		expect(theirs).toMatchObject({ actor: "ship-cx", via: "mcp agent-one" });
+
+		const text = shipfr(["issue", "list"], atlas, m);
+		seen.push(text.stdout);
+		expect(text.stdout).toMatch(/\nATL-42 .* claimed by ship-cl\n/);
+		expect(text.stdout).toMatch(/\nATL-43 .* claimed by ship-cx\n/);
+		expect(text.stdout).toContain(
+			`\nClaimed\nATL-42  ship-cl (cli) until ${mine.expires_at}\nATL-43  ship-cx (mcp agent-one) until ${theirs.expires_at}\n`,
+		);
+
+		data(json<IssueClaim>(["issue", "release", "ATL-42"], atlas, m, "ship-cl"));
+		expect(owners(data(await tool<IssueList>(agent, "issue_list", {})))).toStrictEqual({
+			...expected,
+			"ATL-42": null,
+		});
+		expectNoToken(m, seen);
 	});
 });
 

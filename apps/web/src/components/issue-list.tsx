@@ -1,4 +1,4 @@
-import type { IssueSummary } from "@shipfr/contracts";
+import type { IssueListItem } from "@shipfr/contracts";
 import { Link } from "@tanstack/react-router";
 import { AlertTriangle } from "lucide-react";
 import type { ReactElement } from "react";
@@ -7,12 +7,14 @@ import {
 	fullTime,
 	type IssueGroup,
 	issueRef,
+	liveClaim,
 	progressText,
 	relativeTime,
 	visibleLabels,
 } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { BlockedBadge } from "./blocked-badge.tsx";
+import { ClaimBadge } from "./claim-badge.tsx";
 import { PriorityIcon } from "./priority-icon.tsx";
 import { Progress } from "./progress.tsx";
 import { StatusIcon } from "./status-icon.tsx";
@@ -116,7 +118,7 @@ function IssueRow({
 	rowRef,
 	onFocusRow,
 }: {
-	issue: IssueSummary;
+	issue: IssueListItem;
 	project: string;
 	issueRef: string;
 	selected: boolean;
@@ -130,6 +132,7 @@ function IssueRow({
 	const progress = progressText(issue.criteria_progress);
 	const stateText = STATE_TEXT[issue.state];
 	const troubled = issue.diagnostics.some((d) => d.severity !== "note");
+	const claim = liveClaim(issue, now);
 	return (
 		<Link
 			to="/projects/$ref/issues/$issue"
@@ -173,6 +176,7 @@ function IssueRow({
 						nextAction={issue.blocked_next_action}
 					/>
 				) : null}
+				{claim === null ? null : <ClaimBadge claim={claim} />}
 				{progress === null ? null : (
 					<Progress checked={progress.checked} total={progress.total} label={progress.full} />
 				)}

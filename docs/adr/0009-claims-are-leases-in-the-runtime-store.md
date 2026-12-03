@@ -40,7 +40,7 @@ SHIP-12 asks that two agents never own one issue. Claims must work in-process an
 - CLI commands by one actor share that actor's claims. Two agents on the CLI need different actors (`--actor` or `SHIPFR_ACTOR`), or MCP, where each session is its own holder; the conflict hint says so.
 - A lease ends without an event: clients judge expiry from `expires_at` (the web hides an expired owner by its own clock).
 - `conflict.claim_lost` names `expired`, `released`, `revoked` or `never`. Only the latest claim of an issue is kept, so a holder whose claim was taken over after expiry hears `never` (until SHIP-12.6, which adds `superseded` and `reset`, below).
-- `issue show` loads `node:sqlite` when `runtime.sqlite` exists. `issue list` doesn't show owners yet, so a list never opens the store.
+- `issue show` loads `node:sqlite` when `runtime.sqlite` exists. `issue list` doesn't show owners yet, so a list never opens the store. (Since SHIP-260, 2026-12-03, it does: a list reads the project's live claims once, read-only, and still never creates or migrates the store.)
 - SHIP-12.6 adds the epoch and checks the holder's live claim on fenced edits; `conflict.claim_lost` and the generation are already in place.
 
 ## Since SHIP-12.6: the fence and the claim epoch

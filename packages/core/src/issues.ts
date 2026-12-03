@@ -9,7 +9,7 @@ import type {
 	ProjectRef,
 	WorkflowState,
 } from "@shipfr/contracts";
-import { shownClaim } from "./claims.ts";
+import { type LiveClaims, liveClaims, shownClaim } from "./claims.ts";
 import { blockerOf, blocksOf } from "./dependencies.ts";
 import { checkIssueSet } from "./issue-set.ts";
 import {
@@ -28,10 +28,12 @@ import { type ProjectWorkflow, parseState, readWorkflow, statesOf } from "./work
 
 /**
  * A project's issues, sorted by readable number, optionally kept to some statuses (SHIP-26) and to blocked issues or
- * the others (SHIP-83), one page at a time when asked (SHIP-273.2).
+ * the others (SHIP-83), one page at a time when asked (SHIP-273.2), each with its live claim (SHIP-260): the page's
+ * claims come from one read-only pass over the runtime store, never creating or migrating it.
  */
 export async function listIssues(
 	content: ContentReader,
+	claims: { readonly reader: ClaimReader; readonly clock: Clock },
 	project: ProjectDetail,
 	ask: Omit<ListIssuesInput, "scope">,
 ): Promise<Outcome<IssueList>> {
@@ -59,15 +61,26 @@ export async function listIssues(
 	// The order is the readable number's; the cursor is bound to the project and the filters as resolved.
 	const page = pageOf(kept, JSON.stringify(["issues", project.uid, wanted, blocked ?? null]), ask);
 	if (!page.ok) return page;
-	return success({
-		project: refOf(project),
-		status_filter: wanted,
-		blocked_filter: blocked ?? null,
-		issues: page.value.rows.map(({ detail }) => summarizeIssue(detail)),
-		total: files.length,
-		next_cursor: page.value.next_cursor,
-		states,
-	});
+	const { rows } = page.value;
+	// No row a claim could be on: the runtime store isn't read.
+	const live: LiveClaims = rows.some(({ detail }) => detail.uid !== null)
+		? await liveClaims(claims.reader, claims.clock, project.uid)
+		: { claims: new Map(), warnings: [] };
+	return success(
+		{
+			project: refOf(project),
+			status_filter: wanted,
+			blocked_filter: blocked ?? null,
+			issues: rows.map(({ detail }) => ({
+				...summarizeIssue(detail),
+				claim: (detail.uid === null ? undefined : live.claims.get(detail.uid)) ?? null,
+			})),
+			total: files.length,
+			next_cursor: page.value.next_cursor,
+			states,
+		},
+		live.warnings,
+	);
 }
 
 /** The file can't be parsed, or its `blocked` breaks its rule: either filter keeps it. */

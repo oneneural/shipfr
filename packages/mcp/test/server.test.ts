@@ -3,7 +3,7 @@ import type {
 	DocList,
 	DocumentSummary,
 	IssueList,
-	IssueSummary,
+	IssueListItem,
 	Outcome,
 	ProjectList,
 	ProjectSummary,
@@ -660,7 +660,7 @@ describe("a wrong shape is invalid_input with its paths, and the API isn't calle
 	});
 });
 
-function issue(n: number): IssueSummary {
+function issue(n: number): IssueListItem {
 	return {
 		uid: `uid-${n}`,
 		id: `ATL-${n}`,
@@ -681,6 +681,7 @@ function issue(n: number): IssueSummary {
 		diagnostics: [],
 		revision: `sha256:${String(n).padStart(64, "0")}`,
 		updated_at: "2026-11-30T08:00:00.000Z",
+		claim: null,
 	};
 }
 

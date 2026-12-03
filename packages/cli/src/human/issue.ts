@@ -61,7 +61,12 @@ No issues match${filterText}${list.blocked_filter === true ? " (blocked)" : list
 `;
 	}
 
-	const markers = issues.map((issue) => issueMarkers(issue).join(", "));
+	const markers = issues.map((issue) =>
+		[
+			...issueMarkers(issue),
+			...(issue.claim === null ? [] : [`claimed by ${issue.claim.actor}`]),
+		].join(", "),
+	);
 	const cells = issues.map((issue, i) => [
 		shown(issue.id, "-"),
 		label(issue.status),
@@ -94,6 +99,10 @@ No issues match${filterText}${list.blocked_filter === true ? " (blocked)" : list
 			].join(" ");
 			return `${style.bold(id)}  ${why}${next === "" ? "" : `\n${" ".repeat(id.length + 2)}${style.dim(next)}`}`;
 		});
+	// Who holds each claimed issue and until when (SHIP-260), as `issue show` says it.
+	const claimed = issues.flatMap(({ id, file, claim }) =>
+		claim === null ? [] : [`${style.bold(shown(id, fileName(file)))}  ${claimLine(claim)}`],
+	);
 	const summary = `${counted}${troubled.length > 0 ? `, ${troubled.length} with problems` : ""}`;
 	const problems = issues
 		.filter((issue) => issue.diagnostics.length > 0)
@@ -108,6 +117,7 @@ No issues match${filterText}${list.blocked_filter === true ? " (blocked)" : list
 		"",
 		style.dim(summary),
 		...moreLines(list.next_cursor, issues.length, ctx),
+		...(claimed.length > 0 ? ["", style.bold("Claimed"), ...claimed] : []),
 		...(blocked.length > 0 ? ["", style.bold("Blocked"), ...blocked] : []),
 		...(problems.length > 0 ? ["", ...problems] : []),
 		"",

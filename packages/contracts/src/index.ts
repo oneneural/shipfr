@@ -116,6 +116,7 @@ export {
 	type IssueDetail,
 	type IssueEdit,
 	type IssueList,
+	type IssueListItem,
 	type IssueMove,
 	type IssueShow,
 	type IssueState,

@@ -129,7 +129,9 @@ export function createShipfr(ports: Ports): ShipfrApi {
 				});
 			}),
 		listIssues: ({ scope, ...ask }) =>
-			guard(() => inProject(scope, "read", (project) => listIssues(reader.content, project, ask))),
+			guard(() =>
+				inProject(scope, "read", (project) => listIssues(reader.content, claims, project, ask)),
+			),
 		showIssue: ({ scope, ref }) =>
 			guard(() =>
 				inProject(scope, "read", (project) => showIssue(reader.content, claims, project, ref)),
