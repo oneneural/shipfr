@@ -2214,6 +2214,162 @@ try {
 			JSON.stringify(placed.data).includes('"location":"folder"'),
 		"project list places HOM in the home and Atlas in a folder",
 	);
+
+	// SHIP-282.4: HOM binds a code repository outside the home, so a command in a second worktree of that repository
+	// reaches HOM with no --project, naming the route.
+	const code = join(home, "dev", "home-code");
+	mkdirSync(code, { recursive: true });
+	writeFileSync(join(code, "README.md"), "# Code\n");
+	check(
+		git(code, "init", "-q", "-b", "main").code === 0 &&
+			git(code, "remote", "add", "origin", "git@github.com:example/home-code.git").code === 0 &&
+			git(code, "add", "-A").code === 0 &&
+			git(code, "commit", "-q", "-m", "code").code === 0,
+		"git init a code repository with an origin for the binding",
+	);
+	const descriptor = join(homeProject, ".shipfr", "project.md");
+	const bound = json(["project", "bind", "--project", "HOM"], code, "project.bind", true);
+	check(
+		bound.data?.change === "bound" &&
+			readFileSync(descriptor, "utf8").includes(
+				"repositories:\n  - key: home-code\n    remote: github.com/example/home-code\n",
+			),
+		"project bind records the repository in HOM's descriptor, its remote normalized",
+	);
+	const codeWt = join(home, "dev", "home-code-wt");
+	check(
+		git(code, "worktree", "add", "-q", codeWt, "-b", "feat-home").code === 0,
+		"git worktree add a second worktree of the bound repository",
+	);
+	const fromCodeWt = json(["issue", "list"], codeWt, "issue.list", true);
+	const binding = (fromCodeWt.meta as { binding?: { key?: string; root?: string } } | undefined)
+		?.binding;
+	check(
+		(fromCodeWt.data?.project as { key?: string } | undefined)?.key === "HOM" &&
+			binding?.key === "home-code" &&
+			binding.root === codeWt &&
+			JSON.stringify(fromCodeWt.data).includes('"id":"HOM-1"'),
+		"issue list in the bound repository's worktree reaches HOM through the binding (meta.binding names it)",
+	);
+	const shownBound = shipfr(["project", "show"], codeWt);
+	check(
+		shownBound.code === 0 &&
+			shownBound.stdout.includes(
+				"Reached     through bound repository home-code, ~/dev/home-code-wt\n",
+			) &&
+			shownBound.stdout.includes(
+				"home-code  github.com/example/home-code  whole repository  bound here, ~/dev/home-code\n",
+			),
+		"project show from the worktree says how it was reached and lists the repository, bound here",
+		shownBound,
+	);
+
+	// SHIP-282.5, SHIP-282.6, SHIP-282.8: a child with a dotted ID, a milestone with its progress, a note on an issue.
+	const child = shipfr(["issue", "create", "--title", "A part", "--parent", "HOM-1"], codeWt);
+	check(
+		child.code === 0 && child.stdout.includes("Created HOM-1.1  A part"),
+		"issue create --parent HOM-1 makes HOM-1.1",
+		child,
+	);
+	const children = json(["issue", "list", "--parent", "HOM-1"], homeProject, "issue.list", true);
+	check(
+		JSON.stringify(children.data).includes('"id":"HOM-1.1"') &&
+			!JSON.stringify(children.data).includes('"id":"HOM-1"'),
+		"issue list --parent HOM-1 keeps HOM-1.1 alone",
+	);
+	json(["milestone", "create", "--title", "First release"], homeProject, "milestone.create", true);
+	json(
+		["issue", "edit", "HOM-1.1", "--milestone", "m-1", "--status", "done"],
+		homeProject,
+		"issue.edit",
+		true,
+	);
+	json(["issue", "edit", "HOM-1", "--milestone", "m-1"], homeProject, "issue.edit", true);
+	const milestones = shipfr(["milestone", "list"], homeProject);
+	check(
+		milestones.code === 0 && /m-1\s+open\s+1\/2 done\s+.*First release/.test(milestones.stdout),
+		"milestone list shows m-1 with 1/2 done",
+		milestones,
+	);
+	const noted = shipfr(
+		["issue", "note", "HOM-1", "--body-file", "-", "--actor", "smoke"],
+		homeProject,
+		"Bound and split.\n",
+	);
+	const hom1 = readFileSync(
+		join(
+			homeProject,
+			".shipfr",
+			"issues",
+			readdirSync(join(homeProject, ".shipfr", "issues")).find((f) => f.startsWith("HOM-1-")) ??
+				"HOM-1",
+		),
+		"utf8",
+	);
+	check(
+		noted.code === 0 && /\n## Notes\n+\d{4}-\d{2}-\d{2} smoke: Bound and split\.\n/.test(hom1),
+		"issue note appends a dated entry under a new ## Notes section",
+		noted,
+	);
+
+	// SHIP-282.9, SHIP-282.10: the synthetic Backlog.md fixture imported into a new home project: a dry run, the import
+	// of what it reported, and a check that finds no difference; the source is never written.
+	const madeImp = shipfr(["project", "create", "IMP", "--name", "Imported"], home);
+	check(madeImp.code === 0, "project create IMP in the home for the import", madeImp);
+	const impProject = join(home, "ShipFR", "imported");
+	const backlog = join(home, "backlog");
+	cpSync(join(app, "test", "fixtures", "backlog-project"), backlog, { recursive: true });
+	const sourceBefore = treeState(backlog);
+	const importArgs = ["import", "backlog", backlog, "--project", "IMP"];
+	const dry = json([...importArgs, "--dry-run"], home, "import.backlog", true);
+	const dryReport = dry.data as {
+		source?: { revision?: string };
+		files?: readonly unknown[];
+		valid?: boolean;
+		empty_target?: boolean;
+	};
+	check(
+		dryReport.valid === true &&
+			dryReport.empty_target === true &&
+			typeof dryReport.source?.revision === "string" &&
+			(dryReport.files?.length ?? 0) > 0,
+		`import backlog --dry-run plans ${dryReport.files?.length} files for the empty IMP, every record valid`,
+	);
+	const applied = json(
+		[...importArgs, "--apply", "--source-revision", dryReport.source?.revision ?? ""],
+		home,
+		"import.backlog",
+		true,
+	);
+	check(
+		applied.data?.written === dryReport.files?.length && applied.data?.resumed === false,
+		`import backlog --apply writes the ${dryReport.files?.length} planned files`,
+	);
+	const imported = shipfr(["issue", "list"], impProject);
+	check(
+		imported.code === 0 &&
+			imported.stdout.includes("IMP-1.1") &&
+			imported.stdout.includes("8 issues"),
+		"the imported project lists its 8 issues, a dotted subtask among them",
+		imported,
+	);
+	const verified = json([...importArgs, "--verify"], home, "import.backlog", true);
+	const verify = verified.data as {
+		equal?: boolean;
+		differences?: readonly unknown[];
+		counts?: readonly { kind: string; compared: number; differing: number }[];
+	};
+	check(
+		verify.equal === true &&
+			verify.differences?.length === 0 &&
+			(verify.counts ?? []).every((count) => count.differing === 0) &&
+			(verify.counts ?? []).reduce((sum, count) => sum + count.compared, 0) === 16,
+		"import backlog --verify compares 16 records with zero differences",
+	);
+	check(
+		JSON.stringify(treeState(backlog)) === JSON.stringify(sourceBefore),
+		"the Backlog.md source is byte for byte as it was",
+	);
 } finally {
 	rmSync(root, { recursive: true, force: true });
 }

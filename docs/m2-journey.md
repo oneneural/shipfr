@@ -17,12 +17,12 @@ Each step lists what to do, what you should see, and about how long it takes. Co
 
 ```bash
 cd "$(mktemp -d)" && export DL=$PWD
-gh release download v0.9.0-pre.1 --repo oneneural/shipfr --pattern 'shipfr-*'
-shasum -a 256 -c shipfr-0.9.0-pre.1.tgz.sha256
-git -C <checkout> switch --detach v0.9.0-pre.1
+gh release download v0.10.0-pre.1 --repo oneneural/shipfr --pattern 'shipfr-*'
+shasum -a 256 -c shipfr-0.10.0-pre.1.tgz.sha256
+git -C <checkout> switch --detach v0.10.0-pre.1
 ```
 
-Expect `shipfr-0.9.0-pre.1.tgz: OK`.
+Expect `shipfr-0.10.0-pre.1.tgz: OK`.
 
 ### 2. Turn the network off and show it is off (2 min)
 
@@ -41,11 +41,11 @@ Expect both errors. For a stricter run, start the shell inside the smoke test's 
 export J="$(mktemp -d)"
 export HOME="$J/home" SHIPFR_HOME="$J/data" PATH="$J/prefix/bin:$PATH"
 mkdir -p "$HOME"
-npm install --global --prefix "$J/prefix" --cache "$J/npm-cache" --offline --no-audit --no-fund "$DL/shipfr-0.9.0-pre.1.tgz"
+npm install --global --prefix "$J/prefix" --cache "$J/npm-cache" --offline --no-audit --no-fund "$DL/shipfr-0.10.0-pre.1.tgz"
 shipfr --version
 ```
 
-Expect `added 1 package` and `0.9.0-pre.1`. Nothing outside `$J` is written from here on.
+Expect `added 1 package` and `0.10.0-pre.1`. Nothing outside `$J` is written from here on.
 
 ### 4. A project ready for an agent (5 min)
 
