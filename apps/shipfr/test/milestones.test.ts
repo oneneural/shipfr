@@ -102,6 +102,15 @@ describe("shipfr milestone create, list, show and edit", () => {
 		]);
 		const after = await json<IssueList>("issue", "list", "--milestone", "m-1");
 		expect(after.issues.map((i) => i.id)).toStrictEqual(["ATL-31", "ATL-41"]);
+		// As --parent: the footer counts the issues kept out of every issue file, and names the filter.
+		expect(after.total).toBe(5);
+		expect(after.milestone_filter).toStrictEqual({ uid: shown.milestone.uid, id: "m-1" });
+		expect(await text("issue", "list", "--milestone", "m-1")).toContain(
+			"2 of 5 issues (milestone m-1)",
+		);
+		expect(await text("issue", "list", "--milestone", "m-1", "--status", "todo")).toContain(
+			"No issues match (To Do) (milestone m-1); the project has 5 issues.",
+		);
 
 		const missing = failed(
 			await m.run(["issue", "edit", "ATL-9", "--milestone", "m-7", "--json"], project),

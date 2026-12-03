@@ -181,7 +181,7 @@ Milestones group a project's issues (ADR 0017, SHIP-282.6): files in `.shipfr/mi
 - `milestone show` (`MilestoneShow`): `project`, `milestone` (the summary with `project_uid`, `created_at` and `body`), `issues` (`issue list` rows, by state in workflow order, then readable ID) and `states`. Text output groups the issues under each state's label with its count.
 - `milestone create` (`MilestoneCreate`): `project` and the new `milestone`.
 - `milestone edit` (`MilestoneEdit`): `project`, `milestone` after it, `change` (`replaced` or `unchanged`), `changes` (`{ "field", "previous", "value" }` for `title`, `status`, `due` and `body`), `previous_revision` and `revision`.
-- `issue list --milestone m-1` keeps the issues filed under it, and `data.milestone_filter` is `{ "uid", "id" }`. `issue edit --milestone` and `--no-milestone` change `milestone_uid`, shown in `changes` as that field.
+- `issue list --milestone m-1` keeps the issues filed under it, and `data.milestone_filter` is `{ "uid", "id" }`; `issues` holds the issues kept and `total` every issue file, so text output ends with `2 of 5 issues (milestone m-1)`, as `--parent` does. `issue edit --milestone` and `--no-milestone` change `milestone_uid`, shown in `changes` as that field.
 
 ## Workflows
 
