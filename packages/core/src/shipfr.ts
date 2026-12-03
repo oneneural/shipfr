@@ -8,15 +8,17 @@ import type {
 } from "@shipfr/contracts";
 import { addProject } from "./add-project.ts";
 import { addAgent, listAgents, removeAgent, showAgent } from "./agents.ts";
-import { type ClaimOperation, type ClaimRequest, resetClaims, runClaim } from "./claims.ts";
+import { type ClaimOperation, type ClaimRequest, parseRequest, resetClaims } from "./claims.ts";
 import { createIssue } from "./create-issue.ts";
 import { listDocs, resolveMounts, showDoc } from "./docs.ts";
 import { editIssue } from "./edit-issue.ts";
+import { listExecutions, showExecution } from "./execution-reads.ts";
+import { claimAndRecord, findTarget, startExecution } from "./execution-writes.ts";
 import { indexStatus, rebuildIndex } from "./index-admin.ts";
 import { listIssues, showIssue } from "./issues.ts";
 import { mountDocs, unmountDocs } from "./mount-docs.ts";
 import { claimNext, peekNext } from "./next.ts";
-import { caught, success } from "./outcome.ts";
+import { caught, failure, success } from "./outcome.ts";
 import type {
 	ClaimReader,
 	Clock,
@@ -65,25 +67,62 @@ export function createShipfr(ports: Ports): ShipfrApi {
 
 	const claim =
 		(operation: ClaimOperation) =>
-		({ scope, ...request }: ClaimRequest): Promise<Outcome<IssueClaim>> =>
+		({
+			scope,
+			...request
+		}: ClaimRequest & { readonly start?: boolean }): Promise<Outcome<IssueClaim>> =>
 			guard(() => {
-				const run = (project: ProjectDetail): Promise<Outcome<IssueClaim>> =>
-					runClaim(ports, project, operation, { scope, ...request });
+				if (request.start !== undefined && typeof request.start !== "boolean") {
+					return Promise.resolve(
+						failure("invalid_input", "start must be true or false.", {
+							details: { field: "start" },
+						}),
+					);
+				}
+				const start = request.start === true;
+				if (start && operation !== "claim") {
+					return Promise.resolve(
+						failure(
+							"invalid_input",
+							"start goes with a claim: renew, release and revoke open no execution.",
+							{
+								details: { field: "start" },
+							},
+						),
+					);
+				}
+				// The call, and with `files` the execution files it ends or opens (ADR 0014), under the journal.
+				const run = async (
+					project: ProjectDetail,
+					files: boolean,
+				): Promise<Outcome<IssueClaim>> => {
+					const asked = parseRequest(operation, request);
+					if (!asked.ok) return asked;
+					const target = await findTarget(ports.content, project, request.ref, "Claim");
+					if (!target.ok) return target;
+					return claimAndRecord(ports, project, operation, asked.value, target.value, {
+						start,
+						files,
+					});
+				};
 				switch (operation) {
-					// Releasing only ends the caller's own claim: no lock, and a paused project allows it (ADR 0008).
-					case "release":
-						return inProject(scope, "read", run);
+					// Releasing only ends the caller's own claim, and a paused project allows it (ADR 0008); under the project
+					// lock, since it writes the `## Ended` entry of the execution it ends, when the project can be written.
 					// Revoking ends anyone's claim: under the project lock, so a fenced write in flight lands first (SHIP-39).
+					case "release":
 					case "revoke":
 						return inProject(scope, "read", (project) =>
-							ports.locks.withProjectLock(project.uid, () => run(project)),
+							ports.locks.withProjectLock(project.uid, async () => {
+								const gate = await gateWrite(ports, project);
+								return decorate(await run(project, gate.ok), gate.ok ? gate.value : [], undefined);
+							}),
 						);
 					// A renewal keeps the caller's own claim: no owner changes, so no lock beyond recording a home branch.
 					case "renew":
 						return inProject(scope, "write", async (project) => {
 							const gate = await gateWrite(ports, project, ports.locks);
 							if (!gate.ok) return gate;
-							return decorate(await run(project), gate.value, undefined);
+							return decorate(await run(project, false), gate.value, undefined);
 						});
 					// A claim may grant the issue to a new owner: under the project lock, like a write, so a fenced write's
 					// check and its rename never interleave with a change of owner (SHIP-39).
@@ -92,7 +131,7 @@ export function createShipfr(ports: Ports): ShipfrApi {
 							ports.locks.withProjectLock(project.uid, async () => {
 								const gate = await gateWrite(ports, project);
 								if (!gate.ok) return gate;
-								return decorate(await run(project), gate.value, undefined);
+								return decorate(await run(project, true), gate.value, undefined);
 							}),
 						);
 				}
@@ -264,6 +303,30 @@ export function createShipfr(ports: Ports): ShipfrApi {
 		showAgent: (input) => guard(() => showAgent(ports.agents, input)),
 		addAgent: (input) => guard(() => addAgent(ports, input)),
 		removeAgent: (input) => guard(() => removeAgent(ports.agents, input)),
+		// Claims (or renews) and opens an execution under the project lock, like `issue claim` (ADR 0014).
+		startExecution: ({ scope, ...input }) =>
+			guard(() =>
+				inProject(scope, "write", (project) =>
+					ports.locks.withProjectLock(project.uid, async () => {
+						const gate = await gateWrite(ports, project);
+						if (!gate.ok) return gate;
+						return decorate(await startExecution(ports, project, input), gate.value, undefined);
+					}),
+				),
+			),
+		// Execution files and one read-only pass over the runtime store; nothing is written (SHIP-45).
+		listExecutions: ({ scope, ...ask }) =>
+			guard(() =>
+				inProject(scope, "read", (project) =>
+					listExecutions({ content: reader.content, claims }, project, ask),
+				),
+			),
+		showExecution: ({ scope, ...ask }) =>
+			guard(() =>
+				inProject(scope, "read", (project) =>
+					showExecution({ content: reader.content, claims }, project, ask),
+				),
+			),
 	};
 
 	/** The project `--project` names, or every registered project. */

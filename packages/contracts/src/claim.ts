@@ -1,4 +1,5 @@
 import type { Scope } from "./api.ts";
+import type { ExecutionChange } from "./execution.ts";
 import type { ProjectRef } from "./issue.ts";
 
 /**
@@ -30,6 +31,8 @@ export interface ClaimIssueInput {
 	readonly holder: ClaimHolder;
 	/** How long the lease lasts from now: 1 to 1440 minutes; 60 when left out. */
 	readonly lease_minutes?: number;
+	/** Also open an execution under the claim, as `execution start` does (ADR 0014). Only on a claim, not a renewal. */
+	readonly start?: boolean;
 }
 
 /** Renews the caller's live claim for its length (or `lease_minutes`) from now. */
@@ -89,6 +92,11 @@ export interface IssueClaim {
 	readonly change: ClaimChange;
 	/** The claim now: the caller's after a claim or renew; null after a release or revoke. */
 	readonly claim: ClaimView | null;
+	/**
+	 * The execution a claim with `start` opened or returned, or the live one a release or revoke ended (ADR 0014);
+	 * absent otherwise.
+	 */
+	readonly execution?: ExecutionChange;
 }
 
 /**

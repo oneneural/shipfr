@@ -3,13 +3,14 @@ import type {
 	Change,
 	Diagnostic,
 	EditableField,
+	ExecutionOutcome,
 	IndexFileView,
 	IndexMode,
 	Outcome,
 	ParsedSource,
 	ShipfrError,
 } from "@shipfr/contracts";
-import type { BodyLineEdit } from "@shipfr/markdown";
+import type { BodyLineEdit, NewExecutionEntry } from "@shipfr/markdown";
 
 /**
  * The interfaces core needs from the outside world. Adapters implement them (the store for files, the app for the
@@ -162,6 +163,10 @@ export interface ContentReader {
 		file: DocumentFile,
 		limit: number,
 	): Promise<DocumentRead>;
+	/** The names of the `*.md` entries directly in `.shipfr/executions/`, except names starting with `.` (ADR 0014). */
+	listExecutionFiles(root: string): Promise<IssueFolderRead>;
+	/** One entry of `.shipfr/executions/`, by name; symbolic links are not followed. */
+	readExecutionFile(root: string, name: string): Promise<SourceRead>;
 }
 
 /** One frontmatter key of a new descriptor, in the order core chose. */
@@ -228,6 +233,23 @@ export interface NewIssueFile {
 	readonly fields: readonly NewIssueField[];
 	readonly body: string;
 }
+
+/** One entry appended to an execution file (ADR 0014), and the revision the file must still have. */
+export interface ExecutionAppend {
+	readonly entry: NewExecutionEntry;
+	/** Set once, with the last entry: `ended_at` and `outcome`, inserted before the closing `---`. */
+	readonly end?: { readonly ended_at: string; readonly outcome: ExecutionOutcome };
+	readonly expectedRevision: string;
+}
+
+/** What happened to an execution file an entry was appended to. Nothing is written unless it is `written`. */
+export type ExecutionWrite =
+	| { readonly kind: "written"; readonly revision: string }
+	| { readonly kind: "stale"; readonly currentRevision: string }
+	| { readonly kind: "missing" }
+	/** The file would pass `MAX_EXECUTION_BYTES`. */
+	| { readonly kind: "too_large"; readonly size: number }
+	| { readonly kind: "refused"; readonly message: string };
 
 /** What happened to a new issue file: created, with the revision of its bytes, or a file already had the name. */
 export type IssueCreateWrite =
@@ -325,6 +347,32 @@ export interface ContentWriter {
 	): Promise<DescriptorFieldsWrite>;
 	/** Removes the temporary files a descriptor write that stopped mid-way left in `.shipfr/`; only its own. */
 	settleDescriptorWrite(root: string, temps: readonly string[]): Promise<void>;
+	/**
+	 * Writes a new entry of `.shipfr/executions/` (creating the folder when missing) as `createIssueFile` writes an issue:
+	 * atomically, never over an existing file.
+	 */
+	createExecutionFile(
+		root: string,
+		name: string,
+		file: NewIssueFile,
+		journal?: WriteJournal,
+	): Promise<IssueCreateWrite>;
+	/**
+	 * Appends one entry to an entry of `.shipfr/executions/` (and, with `end`, inserts the end keys) in one atomic write,
+	 * only if its bytes still have `expectedRevision`: checked against the bytes read, and again just before the rename.
+	 */
+	appendExecutionFile(
+		root: string,
+		name: string,
+		append: ExecutionAppend,
+		journal?: WriteJournal,
+	): Promise<ExecutionWrite>;
+	/** `settleWrite` for a write to `.shipfr/executions/`. */
+	settleExecutionWrite(
+		root: string,
+		write: Pick<WritePlan, "file" | "temps">,
+		direction: "back" | "forward",
+	): Promise<void>;
 }
 
 /** What a write is about to do to an issue file: what the writer tells the journal before it touches anything. */
@@ -470,7 +518,11 @@ export type KeyedOperation =
 	| "issue.next"
 	| "doc.mount"
 	| "doc.unmount"
-	| "workflow.use";
+	| "workflow.use"
+	/** Opening an execution (ADR 0014): its key, and the journal entry of its new file. */
+	| "execution.start"
+	/** An entry appended to an execution file: a journal entry only. */
+	| "execution.append";
 
 /** A write asking to take an idempotency key. */
 export interface KeyRequest {
@@ -586,6 +638,41 @@ export interface ClaimState {
 	readonly epoch: ClaimEpoch;
 	/** The last generation the token given was granted on this issue; null if never (or no token). */
 	readonly heldGeneration: number | null;
+	/** The issue's executions this machine started (ADR 0014), every one, ended or not. */
+	readonly executions: readonly ExecutionRecord[];
+}
+
+/** An execution as the runtime store keeps it (ADR 0014): one row per execution started on this machine. */
+export interface ExecutionRecord {
+	readonly uid: string;
+	readonly issueUid: string;
+	/** `<issue id>-e<n>`. */
+	readonly id: string;
+	/** Relative to the project root. */
+	readonly file: string;
+	/** The claim generation it holds now. */
+	readonly generation: number;
+	readonly agent: string | null;
+	readonly session: string | null;
+	readonly startedAt: string;
+	/** The holding session's last call on the issue. */
+	readonly lastSeenAt: string;
+	readonly endedAt: string | null;
+	readonly outcome: ExecutionOutcome | null;
+}
+
+/** What a claim call decided about the issue's executions, kept in the same transaction as the claim. */
+export interface ExecutionDecision {
+	/** A new execution to record. */
+	readonly start: ExecutionRecord | null;
+	/** Executions that ended, by UID. */
+	readonly end: readonly {
+		readonly uid: string;
+		readonly endedAt: string;
+		readonly outcome: ExecutionOutcome;
+	}[];
+	/** Executions whose `lastSeenAt` becomes the decision's `seen`. */
+	readonly touch: readonly string[];
 }
 
 /** What moving a project to its next claim epoch did. */
@@ -606,6 +693,8 @@ export interface ClaimDecision<T> {
 	readonly seen: string;
 	/** The clock stepped back: every lease still running ends at this instant, before `put`. */
 	readonly endLeasesAt: string | null;
+	/** What changes for the issue's executions; none when left out. */
+	readonly executions?: ExecutionDecision;
 	readonly result: T;
 }
 
@@ -617,6 +706,8 @@ export type ClaimRead =
 			readonly highWater: string | null;
 			/** The project's current claim epoch: a record from an earlier one is over. */
 			readonly epoch: number;
+			/** The issue's executions, ended or not; none in a store from before them. */
+			readonly executions: readonly ExecutionRecord[];
 	  }
 	| { readonly kind: "unavailable"; readonly message: string };
 
@@ -633,11 +724,28 @@ export type ClaimsRead =
 	  }
 	| { readonly kind: "unavailable"; readonly message: string };
 
+/**
+ * What reading a project's executions found (ADR 0014): every execution row and every claim row (any state) of the
+ * project, the latest time seen and the project's epoch, read in one snapshot; or why the store can't say.
+ */
+export type ExecutionsRead =
+	| {
+			readonly kind: "read";
+			readonly executions: readonly ExecutionRecord[];
+			/** By issue UID. */
+			readonly claims: ReadonlyMap<string, ClaimRecord>;
+			readonly highWater: string | null;
+			readonly epoch: ClaimEpoch;
+	  }
+	| { readonly kind: "unavailable"; readonly message: string };
+
 /** Reading claims. Reads get only this: it never creates, migrates or writes the runtime store (SHIP-45). */
 export interface ClaimReader {
 	readClaim(key: ClaimKey): Promise<ClaimRead>;
 	/** Every held claim of a project in one read (SHIP-273.2): one transaction, on one handle. */
 	readClaims(projectUid: string): Promise<ClaimsRead>;
+	/** Every execution of a project and the claims they run under, in one read. */
+	readExecutions(projectUid: string): Promise<ExecutionsRead>;
 }
 
 /**
@@ -696,6 +804,8 @@ export interface RuntimeStore extends ClaimReader {
 		projectUid: string,
 		rotation: { readonly reason: EpochReason; readonly by: string | null; readonly at: string },
 	): Promise<EpochRotation>;
+	/** Records the holding session's latest call on an execution's issue (ADR 0014's `last_update`). */
+	touchExecution(uid: string, at: string): Promise<void>;
 }
 
 /** One file as the search index keeps it (ADR 0011): what is searched, and what a hit shows. */

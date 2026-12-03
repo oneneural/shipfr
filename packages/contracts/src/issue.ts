@@ -1,6 +1,7 @@
 import type { ClaimView } from "./claim.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 import type { DocumentRefusal } from "./docs.ts";
+import type { ExecutionView } from "./execution.ts";
 import type { ProjectSummary } from "./records.ts";
 import type { WorkflowState } from "./workflow.ts";
 
@@ -312,6 +313,11 @@ export interface IssueShow {
 	 * store can't be read (then with a `claims.unavailable` warning).
 	 */
 	readonly claim: ClaimView | null;
+	/**
+	 * The live execution under that claim (ADR 0014): its ID, state, profile, actor, session and last update; null when
+	 * there is none or the runtime store can't be read.
+	 */
+	readonly execution: ExecutionView | null;
 	/** The project's workflow states, in workflow order, to show each status by its label; empty while invalid. */
 	readonly states: readonly WorkflowState[];
 }

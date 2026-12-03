@@ -10,6 +10,7 @@ export type ErrorCode =
 	| "not_found.mount"
 	| "not_found.criterion"
 	| "not_found.agent"
+	| "not_found.execution"
 	| "scope.no_project"
 	| "scope.ambiguous"
 	| "identity.ambiguous_id"
@@ -30,6 +31,8 @@ export type ErrorCode =
 	| "conflict.branch_switched"
 	| "conflict.mount_exists"
 	| "conflict.agent_exists"
+	| "execution.ended"
+	| "execution.full"
 	| "dependency.cycle"
 	| "dependency.cross_project"
 	| "validation.failed"
@@ -78,6 +81,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"not_found.mount": "not_found",
 	"not_found.criterion": "not_found",
 	"not_found.agent": "not_found",
+	"not_found.execution": "not_found",
 	"scope.no_project": "not_found",
 	"scope.ambiguous": "ambiguous_project",
 	"identity.ambiguous_id": "ambiguous_issue",
@@ -98,6 +102,8 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"conflict.branch_switched": "recovery_required",
 	"conflict.mount_exists": "conflict",
 	"conflict.agent_exists": "conflict",
+	"execution.ended": "conflict",
+	"execution.full": "conflict",
 	"dependency.cycle": "conflict",
 	"dependency.cross_project": "invalid_argument",
 	"validation.failed": "validation_failed",

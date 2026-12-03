@@ -14,7 +14,8 @@ import {
 } from "@shipfr/contracts";
 import { AGENT_NAME } from "./agents.ts";
 import { text } from "./edit-values.ts";
-import { findIssue, loadIssues, parseIssueRef, refOf } from "./issues.ts";
+import { derivedEnd, type ExecutionEnd } from "./executions.ts";
+import { refOf } from "./issues.ts";
 import { failure, success } from "./outcome.ts";
 import type {
 	ClaimDecision,
@@ -25,6 +26,8 @@ import type {
 	Clock,
 	ContentReader,
 	EventSink,
+	ExecutionDecision,
+	ExecutionRecord,
 	RuntimeStore,
 } from "./ports.ts";
 
@@ -56,47 +59,6 @@ const TOKEN = /^[A-Za-z0-9_-]{32,256}$/;
 /** At most this many characters in an actor or `via`, so a conflict message stays one line. */
 const NAME_MAX = 100;
 
-/**
- * Claims, renews, releases or revokes an issue's claim (SHIP-37, SHIP-38). The issue is found by its reference and
- * keyed by its UID; the decision is one transaction of the runtime store, so two callers racing for one issue get one
- * owner. No project lock is taken: a claim changes no file. A change is published after it is kept.
- */
-export async function runClaim(
-	ports: ClaimPorts,
-	project: ProjectDetail,
-	operation: ClaimOperation,
-	request: ClaimRequest,
-): Promise<Outcome<IssueClaim>> {
-	const asked = parseRequest(operation, request);
-	if (!asked.ok) return asked;
-	const wanted = parseIssueRef(request.ref);
-	if (!wanted.ok) return wanted;
-	const loaded = await loadIssues(ports.content, project);
-	if (!loaded.ok) return loaded;
-	const found = findIssue(loaded.value, wanted.value, project, "Claim");
-	if (!found.ok) return found;
-	const { name, detail } = found.value;
-	const shown = detail.id ?? detail.file;
-	if (detail.uid === null) {
-		return failure(
-			"validation.failed",
-			`${detail.file} has no valid uid, so it can't be claimed: claims are kept by the issue's UID.`,
-			{
-				hint: `Fix its frontmatter so \`shipfr issue show ${shown}\` shows a uid.`,
-				details: { file: detail.file },
-			},
-		);
-	}
-
-	return applyClaim(ports, project, operation, asked.value, {
-		uid: detail.uid,
-		id: detail.id,
-		title: detail.title,
-		file: detail.file,
-		name,
-	});
-}
-
 /** The issue a claim call is on, as found: its UID (claims key on it) and how answers and events name it. */
 export interface ClaimTarget {
 	readonly uid: string;
@@ -108,25 +70,59 @@ export interface ClaimTarget {
 	readonly name: string;
 }
 
+/** What a claim call changed for the issue's executions (ADR 0014), in the claim's own transaction. */
+export interface ExecutionChanges {
+	/** The execution the call opened, with `start`. */
+	readonly started: ExecutionRecord | null;
+	/** The live execution under the caller's claim that was already there. */
+	readonly live: ExecutionRecord | null;
+	/** Executions that ended now: the live one a release or revoke ended, and ends found on the way. */
+	readonly ended: readonly EndedExecution[];
+}
+
+export interface EndedExecution {
+	readonly record: ExecutionRecord;
+	readonly end: ExecutionEnd & { readonly at: string };
+}
+
+/** An execution to open if the call leaves the caller holding the claim without a live one. */
+export interface NewExecution {
+	readonly uid: string;
+	readonly id: string;
+	/** Relative to the project root. */
+	readonly file: string;
+}
+
 /**
- * One claim call on a found issue: the rule decided in one transaction of the runtime store, then the change
- * published once it is kept. `runClaim` and `issue next --claim` (ADR 0013) both end here.
+ * One claim call on a found issue (SHIP-37, SHIP-38): the rule decided in one transaction of the runtime store, so
+ * two callers racing for one issue get one owner, then the change published once it is kept. It also decides the
+ * issue's executions in the same transaction (ADR 0014): a release or revoke ends the live one,
+ * an end the claim already had (an expiry, a reset) is recorded, a renewal counts as the holder's last call, and with
+ * `start` a new execution is opened unless one is live under the caller's claim. The files are the caller's to write.
  */
-export async function applyClaim(
+export async function claimWithExecutions(
 	ports: ClaimPorts,
 	project: ProjectDetail,
 	operation: ClaimOperation,
 	asked: Asked,
 	target: ClaimTarget,
-): Promise<Outcome<IssueClaim>> {
+	start: NewExecution | null,
+): Promise<Outcome<{ readonly claim: IssueClaim; readonly executions: ExecutionChanges }>> {
 	const shown = target.id ?? target.file;
 	const decided = await ports.runtime.updateClaim(
 		{ projectUid: project.uid, issueUid: target.uid },
 		operation === "revoke" ? null : (asked.holder?.token ?? null),
-		(state) => decide(operation, state, ports.clock.now(), asked, shown),
+		(state) =>
+			withExecutions(
+				decide(operation, state, ports.clock.now(), asked, shown),
+				state,
+				operation,
+				asked,
+				start === null ? null : { ...start, issueUid: target.uid },
+			),
 	);
 	if (!decided.ok) return decided;
-	const { change, claim } = decided.value;
+	const { change, claim, executions } = decided.value;
 	if (change !== "none") {
 		try {
 			ports.events?.publish({
@@ -143,11 +139,98 @@ export async function applyClaim(
 		}
 	}
 	return success({
-		project: refOf(project),
-		issue: { uid: target.uid, id: target.id, title: target.title, file: target.file },
-		change,
-		claim,
+		claim: {
+			project: refOf(project),
+			issue: { uid: target.uid, id: target.id, title: target.title, file: target.file },
+			change,
+			claim,
+		},
+		executions,
 	});
+}
+
+const NO_CHANGES: ExecutionChanges = { started: null, live: null, ended: [] };
+
+/**
+ * Adds to a claim decision what it means for the issue's executions (ADR 0014: the claim and the execution change
+ * together). Only a call that succeeds changes them. Each unended execution is then: the live one under the caller's
+ * claim after the call (kept, its last call now); the one a release or revoke ends; or one whose claim already ended
+ * (recorded now, with that end). With `start` and no live one, the new execution takes the claim's generation.
+ */
+function withExecutions(
+	decision: ClaimDecision<Outcome<Decided>>,
+	state: ClaimState,
+	operation: ClaimOperation,
+	asked: Asked,
+	start: (NewExecution & { readonly issueUid: string }) | null,
+): ClaimDecision<Outcome<Decided>> {
+	if (!decision.result.ok) return decision;
+	const after = decision.put ?? state.record;
+	// The time the decision went by: a clock that stepped back ended every lease.
+	const time: ClaimTime = {
+		now: Date.parse(decision.seen),
+		stepped: decision.endLeasesAt !== null,
+	};
+	const ended: EndedExecution[] = [];
+	const touch: string[] = [];
+	let live: ExecutionRecord | null = null;
+	for (const row of state.executions) {
+		if (row.endedAt !== null) continue;
+		const heldNow =
+			after !== null &&
+			after.state === "held" &&
+			(operation === "claim" || operation === "renew") &&
+			after.generation === row.generation;
+		if (heldNow && live === null) {
+			live = row;
+			touch.push(row.uid);
+			continue;
+		}
+		const endsNow =
+			decision.put !== null &&
+			decision.put.state !== "held" &&
+			decision.put.generation === row.generation;
+		const end: ExecutionEnd | null = endsNow
+			? {
+					outcome: operation === "revoke" ? "revoked" : "released",
+					at: decision.put?.endedAt ?? decision.seen,
+					by: operation === "revoke" ? asked.actor : null,
+				}
+			: derivedEnd(row, state.record, time, state.epoch);
+		if (end !== null) ended.push({ record: row, end: { ...end, at: end.at ?? decision.seen } });
+	}
+	const wantsNew = start !== null && live === null && after !== null && after.state === "held";
+	const started: ExecutionRecord | null = wantsNew
+		? {
+				uid: start.uid,
+				issueUid: start.issueUid,
+				id: start.id,
+				file: start.file,
+				generation: after.generation,
+				agent: asked.holder?.agent ?? null,
+				session: asked.holder?.session ?? null,
+				startedAt: decision.seen,
+				lastSeenAt: decision.seen,
+				endedAt: null,
+				outcome: null,
+			}
+		: null;
+	const executions: ExecutionDecision = {
+		start: started,
+		end: ended.map(({ record, end }) => ({
+			uid: record.uid,
+			endedAt: end.at,
+			outcome: end.outcome,
+		})),
+		touch,
+	};
+	const changes: ExecutionChanges =
+		started === null && live === null && ended.length === 0 ? NO_CHANGES : { started, live, ended };
+	return {
+		...decision,
+		executions,
+		result: success({ ...decision.result.value, executions: changes }, decision.result.warnings),
+	};
 }
 
 /**
@@ -295,6 +378,7 @@ export interface Asked {
 interface Decided {
 	readonly change: ClaimChange;
 	readonly claim: ClaimView | null;
+	readonly executions: ExecutionChanges;
 }
 
 /** The rule, inside the runtime store's transaction. */
@@ -322,7 +406,11 @@ function decide(
 		...base,
 		put,
 		grant,
-		result: success({ change, claim: put.state === "held" ? viewOf(put) : null }),
+		result: success({
+			change,
+			claim: put.state === "held" ? viewOf(put) : null,
+			executions: NO_CHANGES,
+		}),
 	});
 
 	const { record, holds } = state;
@@ -377,7 +465,9 @@ function decide(
 		}
 		case "release":
 		case "revoke": {
-			if (live === null) return answer(success({ change: "none", claim: null }));
+			if (live === null) {
+				return answer(success({ change: "none", claim: null, executions: NO_CHANGES }));
+			}
 			return keep(
 				{
 					...live,

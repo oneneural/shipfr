@@ -18,6 +18,7 @@ import {
 	type ReadyList,
 	type WorkflowState,
 } from "@shipfr/contracts";
+import { liveExecutionLine } from "./execution.ts";
 import {
 	blockedTypeText,
 	columns,
@@ -173,7 +174,7 @@ Nothing is ready to start${leftOut}.
 }
 
 export function issueShow(
-	{ project, issue, blockers, blocks, documents, claim, states }: IssueShow,
+	{ project, issue, blockers, blocks, documents, claim, execution, states }: IssueShow,
 	ctx: HumanContext,
 ): string {
 	const { style } = ctx;
@@ -183,6 +184,7 @@ export function issueShow(
 		...blockedFields(issue),
 		...optional("Assignee", issue.assignee),
 		...optional("Claimed by", claim === null ? null : claimLine(claim)),
+		...optional("Execution", execution === null ? null : liveExecutionLine(execution)),
 		...optional("Labels", issue.labels.length === 0 ? null : issue.labels.join(", ")),
 		...optional("Estimate", estimateText(issue)),
 		...optional("Due", issue.due),

@@ -114,6 +114,14 @@ Refused, with the codes above: a flow list or a flow item (`refused.value_shape`
 
 `parseDocument(bytes, fileName)` reads any Markdown file for `doc list` and `doc show`. NUL or invalid UTF-8 is `not_markdown`. Frontmatter is optional; when it doesn't parse, the warning `document.malformed_frontmatter` is given and the whole text (without a BOM) is the body. The title is the frontmatter's `title` (a non-empty single line), else the first top-level `#` heading (ATX or Setext) as plain text with whitespace collapsed, else the file name without `.md` or `.markdown`. The revision is that of the exact bytes.
 
+## Execution files
+
+An execution file (ADR 0014) is a frontmatter written once by `formatNewFile` and entries appended after it; nothing above the last byte is ever changed, except `ended_at` and `outcome`, inserted once before the closing `---` with the last entry.
+
+- **Reading** (`readExecutionBody`): level-2 ATX headings outside code fences start entries: `Progress <n>`, `Handoff <n>`, `Resumed <n>`, `Submitted`, `Ended`. Each entry's leading `- Label: value` lines are its facts, then its text up to the first level-3 heading, then one field per level-3 heading. Text before the first entry is the preamble. Any other level-1 or level-2 heading ends the entry and is listed as unknown (core reports it as `execution.unknown_entry`); its text belongs to no entry.
+- **Formatting** (`formatExecutionEntry`): `## Heading`, a blank line, the facts as `- Label: value`, a blank line, the text, then each field as `### Name`, a blank line and its value; every part ends with one newline.
+- **Appending** (`appendExecutionEntry`): a newline first when the file doesn't end with one, then a blank line, then the entry, in the file's own newline (the one ending its first line). With `end`, `ended_at` (quoted) and `outcome` are inserted before the closing `---` by the same splice as an edit, before the append. The result's revision is the new bytes'; the store checks the old one.
+
 ## Not covered yet
 
 - Lines ending in a lone CR (classic Mac) are not recognised as line breaks.

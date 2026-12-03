@@ -28,6 +28,14 @@ import type {
 } from "./docs.ts";
 import type { ShipfrError } from "./errors.ts";
 import type {
+	ExecutionList,
+	ExecutionShow,
+	ExecutionStart,
+	ListExecutionsInput,
+	ShowExecutionInput,
+	StartExecutionInput,
+} from "./execution.ts";
+import type {
 	CriteriaEditInput,
 	IssueCreate,
 	IssueEdit,
@@ -358,4 +366,13 @@ export interface ShipfrApi {
 	showAgent(input: ShowAgentInput): Promise<Outcome<AgentProfile>>;
 	/** Removes a profile and changes nothing else; an unknown name is `not_found.agent`. */
 	removeAgent(input: RemoveAgentInput): Promise<Outcome<AgentChange>>;
+	/**
+	 * Starts work on an issue (ADR 0014): claims it, or renews the caller's live claim, and opens an execution under the
+	 * claim, one file in `.shipfr/executions/`. The caller's live execution is returned as it is.
+	 */
+	startExecution(input: StartExecutionInput): Promise<Outcome<ExecutionStart>>;
+	/** A project's executions, newest first, with their state now; reads only. */
+	listExecutions(input: ListExecutionsInput): Promise<Outcome<ExecutionList>>;
+	/** One execution, its last handoff and its entries, newest first; reads only. */
+	showExecution(input: ShowExecutionInput): Promise<Outcome<ExecutionShow>>;
 }

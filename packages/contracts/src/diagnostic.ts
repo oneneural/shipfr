@@ -57,8 +57,15 @@ export type DocumentationCode =
  */
 export type CriteriaCode = "criteria.missing_id" | "criteria.duplicate_id";
 
+/** An execution file's entries as ADR 0014 reads them: notes and warnings, never errors. */
+export type ExecutionCode =
+	| "execution.unknown_entry"
+	| "execution.entry_order"
+	| "execution.end_mismatch";
+
 export type DiagnosticCode =
 	| MalformedCode
+	| ExecutionCode
 	| CriteriaCode
 	| RefusedCode
 	| ValidationCode

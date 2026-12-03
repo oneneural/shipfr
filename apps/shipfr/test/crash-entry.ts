@@ -46,6 +46,8 @@ const runtime = (store: RuntimeStore): RuntimeStore => ({
 	updateClaim: (key, token, decide) => store.updateClaim(key, token, decide),
 	readFence: (key, token) => store.readFence(key, token),
 	rotateEpoch: (projectUid, rotation) => store.rotateEpoch(projectUid, rotation),
+	readExecutions: (projectUid) => store.readExecutions(projectUid),
+	touchExecution: (uid, at) => store.touchExecution(uid, at),
 	beginWrite: async (entry) => {
 		const id = await store.beginWrite(entry);
 		if (at === "journaled") die();

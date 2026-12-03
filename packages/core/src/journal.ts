@@ -1,4 +1,9 @@
-import type { IssueEdit, Outcome, ProjectDetail } from "@shipfr/contracts";
+import {
+	EXECUTIONS_FOLDER,
+	type IssueEdit,
+	type Outcome,
+	type ProjectDetail,
+} from "@shipfr/contracts";
 import { claimsReset } from "./claims.ts";
 import { type KeyedWrite, takeKey } from "./idempotency.ts";
 import { ISSUES_FOLDER } from "./issue-view.ts";
@@ -47,6 +52,11 @@ export interface WriteSession {
 	wrote(): void;
 	/** Ends an attempt that wrote nothing, before trying again (a create numbering again). */
 	discard(): Promise<void>;
+	/**
+	 * Ends an attempt whose write is in place, so the same write can go on to another file (an execution's entries,
+	 * ADR 0014); its key stays pending until the whole write ends.
+	 */
+	finish(): Promise<void>;
 }
 
 /**
@@ -89,6 +99,12 @@ export async function journaledWrite<T>(
 
 	let open: string | null = null;
 	let wrote = false;
+	const end = async (): Promise<void> => {
+		if (open === null) return;
+		const id = open;
+		open = null;
+		await runtime.endWrite(id, { key: null, receipt: null }, clock.now());
+	};
 	const session: WriteSession = {
 		blocked,
 		attempt: (target) => ({
@@ -112,12 +128,8 @@ export async function journaledWrite<T>(
 		wrote: () => {
 			wrote = true;
 		},
-		discard: async () => {
-			if (open === null) return;
-			const id = open;
-			open = null;
-			await runtime.endWrite(id, { key: null, receipt: null }, clock.now());
-		},
+		discard: end,
+		finish: end,
 	};
 
 	let outcome: Outcome<T>;
@@ -265,14 +277,19 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 		}
 		settled += 1;
 		const descriptor = isDescriptorWrite(entry);
+		const execution = isExecutionWrite(entry);
 		const read = descriptor
 			? await content.readDescriptor(project.path)
-			: await content.readIssueFile(project.path, entry.file);
+			: execution
+				? await content.readExecutionFile(project.path, entry.file)
+				: await content.readIssueFile(project.path, entry.file);
 		// Only temporary files remain to settle for a descriptor write: it replaces the file by one rename.
 		const settle = (direction: "back" | "forward"): Promise<void> =>
 			descriptor
 				? content.settleDescriptorWrite(project.path, entry.temps)
-				: content.settleWrite(project.path, entry, direction);
+				: execution
+					? content.settleExecutionWrite(project.path, entry, direction)
+					: content.settleWrite(project.path, entry, direction);
 		const now =
 			read.kind === "read" ? read.source.revision : read.kind === "missing" ? null : undefined;
 		const before =
@@ -280,8 +297,9 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 			(entry.expectedRevision === null ? now === null : now === entry.expectedRevision);
 		if (now === entry.newRevision) {
 			await settle("forward");
+			// An execution write's key is freed: sent again, it opens or appends from the claim as it is now.
 			const receipt =
-				entry.key === null
+				entry.key === null || execution
 					? null
 					: await receiptOf(ports, project, entry, read.kind === "read" ? read.modifiedAt : null);
 			await runtime.endWrite(entry.id, { key: entry.key, receipt }, clock.now());
@@ -351,7 +369,9 @@ export function interrupted<T>(
 					? "unmounting documents from"
 					: entry.operation === "workflow.use"
 						? "choosing the workflow of"
-						: "editing";
+						: isExecutionWrite(entry)
+							? "writing the execution of"
+							: "editing";
 	const revisions =
 		entry.expectedRevision === null
 			? `it now holds other bytes than ShipFR was writing (${short(entry.newRevision)})`
@@ -393,9 +413,15 @@ export function isDescriptorWrite(entry: Pick<WriteEntry, "operation">): boolean
 	);
 }
 
+/** True for an entry of a write to an execution file in `.shipfr/executions/` (ADR 0014). */
+export function isExecutionWrite(entry: Pick<WriteEntry, "operation">): boolean {
+	return entry.operation === "execution.start" || entry.operation === "execution.append";
+}
+
 /** The file an entry writes, relative to the project root. */
 function journaledFile(entry: Pick<WriteEntry, "operation" | "file">): string {
-	return isDescriptorWrite(entry) ? DESCRIPTOR_FILE : `${ISSUES_FOLDER}/${entry.file}`;
+	if (isDescriptorWrite(entry)) return DESCRIPTOR_FILE;
+	return `${isExecutionWrite(entry) ? EXECUTIONS_FOLDER : ISSUES_FOLDER}/${entry.file}`;
 }
 
 /** A revision as `issue show` prints it: `sha256:` and the first 12 hex digits. */

@@ -1,6 +1,7 @@
 import { posix } from "node:path";
 import type { AgentProfile, Change, Outcome } from "@shipfr/contracts";
 import {
+	appendExecutionEntry,
 	editListItems,
 	editSource,
 	formatNewFile,
@@ -30,6 +31,10 @@ import type {
 	EpochReason,
 	EpochRotation,
 	EventSink,
+	ExecutionAppend,
+	ExecutionRecord,
+	ExecutionsRead,
+	ExecutionWrite,
 	FieldEdit,
 	FieldsEdit,
 	GitRead,
@@ -482,6 +487,101 @@ export class MemoryContent implements ContentStore {
 		return { kind: "created", revision: revisionOf(bytes) };
 	}
 
+	/** Execution files by project root, then file name (ADR 0014). */
+	readonly executions = new Map<string, Map<string, Uint8Array>>();
+	/** Every execution write, in order, with whether the project lock was held. */
+	readonly executionWrites: { name: string; kind: "create" | "append"; locked: boolean }[] = [];
+	/** Runs between an append's read and its write, as another program (or a writer without the lock) would. */
+	duringAppend: ((root: string, name: string) => Promise<void> | void) | undefined;
+
+	execution(root: string, name: string, text: string | Uint8Array): this {
+		let files = this.executions.get(root);
+		if (files === undefined) {
+			files = new Map();
+			this.executions.set(root, files);
+		}
+		files.set(name, typeof text === "string" ? encoder.encode(text) : text);
+		return this;
+	}
+
+	/** The bytes of an execution file, as written now. */
+	executionText(root: string, name: string): string {
+		const bytes = this.executions.get(root)?.get(name);
+		if (bytes === undefined) throw new Error(`no execution file ${name}`);
+		return new TextDecoder().decode(bytes);
+	}
+
+	async listExecutionFiles(root: string): Promise<IssueFolderRead> {
+		return { kind: "read", names: [...(this.executions.get(root)?.keys() ?? [])].sort() };
+	}
+
+	async readExecutionFile(root: string, name: string): Promise<SourceRead> {
+		const bytes = this.executions.get(root)?.get(name);
+		if (bytes === undefined) return { kind: "missing" };
+		return { kind: "read", source: parseSource(bytes), modifiedAt: MEMORY_MTIME };
+	}
+
+	async createExecutionFile(
+		root: string,
+		name: string,
+		file: NewIssueFile,
+		journal?: WriteJournal,
+	): Promise<IssueCreateWrite> {
+		const bytes = formatNewFile(file.fields, file.body);
+		await this.begin(journal, {
+			file: name,
+			newRevision: revisionOf(bytes),
+			temps: [`.${name}.1.0000000a.tmp`, `.${name}.1.0000000b.tmp`],
+			edited: file.fields.map(({ key }) => key),
+			body: null,
+		});
+		if (this.executions.get(root)?.has(name) === true) return { kind: "exists" };
+		this.executionWrites.push({ name, kind: "create", locked: (this.locks?.held.size ?? 0) > 0 });
+		this.execution(root, name, bytes);
+		return { kind: "created", revision: revisionOf(bytes) };
+	}
+
+	async appendExecutionFile(
+		root: string,
+		name: string,
+		append: ExecutionAppend,
+		journal?: WriteJournal,
+	): Promise<ExecutionWrite> {
+		const before = this.executions.get(root)?.get(name);
+		if (before === undefined) return { kind: "missing" };
+		// Another writer may run here: only the project lock keeps it out.
+		await this.duringAppend?.(root, name);
+		const current = this.executions.get(root)?.get(name);
+		if (current === undefined) return { kind: "missing" };
+		if (revisionOf(current) !== append.expectedRevision) {
+			return { kind: "stale", currentRevision: revisionOf(current) };
+		}
+		const result = appendExecutionEntry(current, {
+			entry: append.entry,
+			...(append.end === undefined ? {} : { end: append.end }),
+		});
+		if (!result.ok) return { kind: "refused", message: result.message };
+		if (result.bytes.length > 1024 * 1024) return { kind: "too_large", size: result.bytes.length };
+		await this.begin(journal, {
+			file: name,
+			newRevision: result.revision,
+			temps: [`.${name}.1.0000000c.tmp`],
+			edited: [],
+			body: null,
+		});
+		this.executionWrites.push({ name, kind: "append", locked: (this.locks?.held.size ?? 0) > 0 });
+		this.execution(root, name, result.bytes);
+		return { kind: "written", revision: result.revision };
+	}
+
+	async settleExecutionWrite(
+		root: string,
+		write: Pick<WritePlan, "file" | "temps">,
+		direction: "back" | "forward",
+	): Promise<void> {
+		this.settled.push({ root, file: write.file, temps: write.temps, direction });
+	}
+
 	async readDescriptor(root: string): Promise<SourceRead> {
 		const unreadable = this.unreadableDescriptors.get(root);
 		if (unreadable !== undefined) return { kind: "unreadable", message: unreadable };
@@ -611,8 +711,20 @@ export class MemoryGit implements GitReader {
 export class MemoryLocks implements ProjectLocks {
 	readonly held = new Set<string>();
 	readonly taken: string[] = [];
+	/** True: a second taker waits its turn, as two processes do, instead of failing the test. */
+	queue = false;
+	private last: Promise<unknown> = Promise.resolve();
 
 	async withProjectLock<T>(projectUid: string, work: () => Promise<T>): Promise<T> {
+		if (this.queue) {
+			const turn = this.last.then(() => this.hold(projectUid, work));
+			this.last = turn.catch(() => undefined);
+			return turn;
+		}
+		return this.hold(projectUid, work);
+	}
+
+	private async hold<T>(projectUid: string, work: () => Promise<T>): Promise<T> {
 		if (this.held.has(projectUid)) throw new Error(`lock ${projectUid} taken twice`);
 		this.held.add(projectUid);
 		this.taken.push(projectUid);
@@ -798,7 +910,43 @@ export class MemoryRuntime implements RuntimeStore {
 			record: row === undefined ? null : structuredClone(row.record),
 			highWater: this.highWater,
 			epoch: this.epochOf(key.projectUid).epoch,
+			executions: this.executionsOf(key),
 		};
+	}
+
+	/** Execution rows by UID, with their project (ADR 0014). */
+	readonly executions = new Map<string, ExecutionRecord & { projectUid: string }>();
+
+	private executionsOf(key: ClaimKey): ExecutionRecord[] {
+		return [...this.executions.values()]
+			.filter((row) => row.projectUid === key.projectUid && row.issueUid === key.issueUid)
+			.map(({ projectUid: _project, ...row }) => structuredClone(row));
+	}
+
+	async readExecutions(projectUid: string): Promise<ExecutionsRead> {
+		this.calls.push(`read executions ${projectUid}`);
+		if (this.unreadable !== undefined) return { kind: "unavailable", message: this.unreadable };
+		const claims = new Map<string, ClaimRecord>();
+		for (const [key, row] of this.claims) {
+			const [project, issue] = key.split(" ");
+			if (project === projectUid && issue !== undefined)
+				claims.set(issue, structuredClone(row.record));
+		}
+		return {
+			kind: "read",
+			executions: [...this.executions.values()]
+				.filter((row) => row.projectUid === projectUid)
+				.map(({ projectUid: _project, ...row }) => structuredClone(row)),
+			claims,
+			highWater: this.highWater,
+			epoch: this.epochOf(projectUid),
+		};
+	}
+
+	async touchExecution(uid: string, at: string): Promise<void> {
+		this.calls.push(`touch ${uid}`);
+		const row = this.executions.get(uid);
+		if (row !== undefined) this.executions.set(uid, { ...row, lastSeenAt: at });
 	}
 
 	async readClaims(projectUid: string): Promise<ClaimsRead> {
@@ -833,6 +981,7 @@ export class MemoryRuntime implements RuntimeStore {
 			highWater: this.highWater,
 			epoch: this.epochOf(key.projectUid),
 			heldGeneration: held ?? null,
+			executions: this.executionsOf(key),
 		};
 	}
 
@@ -895,6 +1044,25 @@ export class MemoryRuntime implements RuntimeStore {
 				record: structuredClone(decision.put),
 				holder: decision.grant ? token : (this.claims.get(id)?.holder ?? null),
 			});
+		}
+		const executions = decision.executions;
+		if (executions !== undefined) {
+			if (executions.start !== null) {
+				this.executions.set(executions.start.uid, {
+					...structuredClone(executions.start),
+					projectUid: key.projectUid,
+				});
+			}
+			for (const end of executions.end) {
+				const row = this.executions.get(end.uid);
+				if (row !== undefined) {
+					this.executions.set(end.uid, { ...row, endedAt: end.endedAt, outcome: end.outcome });
+				}
+			}
+			for (const uid of executions.touch) {
+				const row = this.executions.get(uid);
+				if (row !== undefined) this.executions.set(uid, { ...row, lastSeenAt: decision.seen });
+			}
 		}
 		this.highWater = decision.seen;
 		return decision.result;

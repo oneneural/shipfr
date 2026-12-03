@@ -11,6 +11,7 @@ import type {
 } from "@shipfr/contracts";
 import { type LiveClaims, liveClaims, shownClaim } from "./claims.ts";
 import { blockerOf, blocksOf } from "./dependencies.ts";
+import { liveExecutionOf } from "./execution-reads.ts";
 import { checkIssueSet } from "./issue-set.ts";
 import {
 	fileNameId,
@@ -115,13 +116,17 @@ export async function showIssue(
 	const match = withDiagnostics(found.value, links.warnings);
 
 	const blockers = match.detail.blocked_by.map((uid) => blockerOf(files, uid));
-	const shown =
+	const read =
 		match.detail.uid === null
-			? { claim: null, warnings: [] }
-			: shownClaim(
-					await claims.reader.readClaim({ projectUid: project.uid, issueUid: match.detail.uid }),
-					claims.clock.now(),
-				);
+			? null
+			: await claims.reader.readClaim({ projectUid: project.uid, issueUid: match.detail.uid });
+	const now = claims.clock.now();
+	const shown = read === null ? { claim: null, warnings: [] } : shownClaim(read, now);
+	// One execution file at most: the live one under the live claim (ADR 0014).
+	const execution =
+		read === null
+			? null
+			: await liveExecutionOf(content, project, match.detail.id, read, shown.claim, now);
 	return success(
 		{
 			project: refOf(project),
@@ -130,6 +135,7 @@ export async function showIssue(
 			blocks: blocksOf(files, match.detail.uid),
 			documents: links.documents,
 			claim: shown.claim,
+			execution,
 			states: statesOf(workflow),
 		},
 		shown.warnings,

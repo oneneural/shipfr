@@ -1,5 +1,6 @@
 export { AGENT_NAME } from "./agents.ts";
 export { watchMountOf } from "./docs.ts";
+export { appendEntry, type PostedEntry } from "./execution-writes.ts";
 export { type StartSettle, settleOnStart } from "./journal.ts";
 export type {
 	AgentStore,
@@ -28,6 +29,11 @@ export type {
 	EpochReason,
 	EpochRotation,
 	EventSink,
+	ExecutionAppend,
+	ExecutionDecision,
+	ExecutionRecord,
+	ExecutionsRead,
+	ExecutionWrite,
 	FieldEdit,
 	FieldsEdit,
 	GitRead,

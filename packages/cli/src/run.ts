@@ -3,6 +3,7 @@ import { commandOf, isMcp, usageMessage, wantsJson } from "./argv.ts";
 import { registerAgent } from "./commands/agent.ts";
 import { registerClaims, registerNext } from "./commands/claim.ts";
 import { registerDoc } from "./commands/doc.ts";
+import { registerExecution } from "./commands/execution.ts";
 import { registerIssue } from "./commands/issue.ts";
 import { registerBlock } from "./commands/issue-block.ts";
 import { registerCriteria } from "./commands/issue-criteria.ts";
@@ -48,6 +49,7 @@ export async function runCli(io: CliIo): Promise<number> {
 	registerClaims(cli, issue);
 	registerNext(cli, issue, "next");
 	registerNext(cli, program, "next");
+	registerExecution(cli, program);
 	registerSearch(cli, program);
 	registerWorkspace(cli, program);
 	registerAgent(cli, program);

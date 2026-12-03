@@ -31,7 +31,7 @@ import { publish } from "./events.ts";
 import { parseIdempotencyKey } from "./idempotency.ts";
 import { fileNameId, summarizeIssue } from "./issue-view.ts";
 import { findIssue, loadProjectIssues, parseIssueRef, refOf } from "./issues.ts";
-import { interrupted, isDescriptorWrite, journaledWrite } from "./journal.ts";
+import { interrupted, isDescriptorWrite, isExecutionWrite, journaledWrite } from "./journal.ts";
 import { moveReasons, overrideOf, parseMoveOptions, refusedMove } from "./move.ts";
 import { failure, success } from "./outcome.ts";
 import type {
@@ -222,6 +222,7 @@ export async function editIssue(
 				const blocks = session.blocked.filter(
 					(entry) =>
 						!isDescriptorWrite(entry) &&
+						!isExecutionWrite(entry) &&
 						(entry.file === name || (entry.issueUid !== null && entry.issueUid === detail.uid)),
 				);
 				if (blocks.length > 0) {

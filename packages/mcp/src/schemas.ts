@@ -3,6 +3,10 @@ import {
 	type CriteriaAction,
 	type CriteriaSection,
 	type EditIssueInput,
+	EXECUTION_ENTRIES_DEFAULT,
+	EXECUTION_ENTRIES_MAX,
+	EXECUTION_LIST_DEFAULT,
+	EXECUTION_LIST_MAX,
 	LIST_PAGE_DEFAULT,
 	LIST_PAGE_MAX,
 	type ListDocsInput,
@@ -76,12 +80,30 @@ export type SearchArgs = Project & {
 };
 export type IssueCreateArgs = Project & Omit<CreateIssueInput, "scope">;
 /** The holder and actor come from the server's session, never from the agent. */
-export type IssueClaimArgs = Project & { readonly ref: string; readonly lease_minutes?: number };
+export type IssueClaimArgs = Project & {
+	readonly ref: string;
+	readonly lease_minutes?: number;
+	readonly start?: boolean;
+};
+export type IssueRenewArgs = Project & { readonly ref: string; readonly lease_minutes?: number };
+export type ExecutionListArgs = Project & {
+	readonly issue?: string;
+	readonly agent?: string;
+	readonly live?: boolean;
+	readonly limit?: number;
+	readonly cursor?: string;
+};
+export type ExecutionShowArgs = Project & {
+	readonly ref: string;
+	readonly limit?: number;
+	readonly cursor?: string;
+};
 export type IssueReleaseArgs = Project & { readonly ref: string };
 /** Takes the next ready issue; with claim, for this session (the holder is the session's, never an argument). */
 export type IssueNextArgs = Project & {
 	readonly claim?: boolean;
 	readonly lease_minutes?: number;
+	readonly start?: boolean;
 	readonly idempotency_key?: string;
 };
 /** The keys `issue_block` and `issue_unblock` set: `issue_edit` leaves them to those tools. */
@@ -470,8 +492,64 @@ const leaseMinutes = z
 	.describe("How long the lease lasts from now, in minutes: 1 to 1440; default 60.")
 	.exactOptional();
 
+const start = z
+	.boolean()
+	.describe(
+		"true: also open an execution under the claim, a file in .shipfr/executions/ where your progress and handoffs are kept (ADR 0014). Claiming again returns your live execution as it is.",
+	)
+	.exactOptional();
+
 export const issueClaimSchema = exact<IssueClaimArgs>()(
+	z.strictObject({ project, ref, lease_minutes: leaseMinutes, start }),
+);
+
+export const issueRenewSchema = exact<IssueRenewArgs>()(
 	z.strictObject({ project, ref, lease_minutes: leaseMinutes }),
+);
+
+export const executionListSchema = exact<ExecutionListArgs>()(
+	z.strictObject({
+		project,
+		issue: text
+			.describe("Keep only this issue's executions: its readable ID (ATL-42) or its UID.")
+			.exactOptional(),
+		agent: text
+			.describe("Keep only executions started under this agent profile (agent_list names them).")
+			.exactOptional(),
+		live: z
+			.boolean()
+			.describe("true: only running or waiting executions; false: only ended or orphaned ones.")
+			.exactOptional(),
+		limit: z
+			.number()
+			.int()
+			.min(1)
+			.max(EXECUTION_LIST_MAX)
+			.describe(
+				`How many rows to return, 1 to ${EXECUTION_LIST_MAX}; default ${EXECUTION_LIST_DEFAULT}.`,
+			)
+			.exactOptional(),
+		cursor,
+	}),
+);
+
+export const executionShowSchema = exact<ExecutionShowArgs>()(
+	z.strictObject({
+		project,
+		ref: text.describe(
+			"The execution's ID (ATL-44-e1, any case) or UID; or an issue's readable ID or UID, for its live execution, else its latest.",
+		),
+		limit: z
+			.number()
+			.int()
+			.min(1)
+			.max(EXECUTION_ENTRIES_MAX)
+			.describe(
+				`How many entries to return, newest first: 1 to ${EXECUTION_ENTRIES_MAX}; default ${EXECUTION_ENTRIES_DEFAULT}.`,
+			)
+			.exactOptional(),
+		cursor,
+	}),
 );
 
 export const issueReleaseSchema = exact<IssueReleaseArgs>()(z.strictObject({ project, ref }));
@@ -491,6 +569,12 @@ export const issueNextSchema = exact<IssueNextArgs>()(
 			.min(1)
 			.max(1440)
 			.describe("With claim: how long the lease lasts from now, in minutes: 1 to 1440; default 60.")
+			.exactOptional(),
+		start: z
+			.boolean()
+			.describe(
+				"With claim: true also opens an execution under the claim (as issue_claim with start), for your progress and handoffs.",
+			)
 			.exactOptional(),
 		idempotency_key: text
 			.describe(

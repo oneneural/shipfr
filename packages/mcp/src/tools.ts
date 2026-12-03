@@ -17,6 +17,10 @@ import {
 	type DocShowArgs,
 	docListSchema,
 	docShowSchema,
+	type ExecutionListArgs,
+	type ExecutionShowArgs,
+	executionListSchema,
+	executionShowSchema,
 	type IssueBlockArgs,
 	type IssueClaimArgs,
 	type IssueCreateArgs,
@@ -28,6 +32,7 @@ import {
 	type IssueNextArgs,
 	type IssueReadyArgs,
 	type IssueReleaseArgs,
+	type IssueRenewArgs,
 	type IssueShowArgs,
 	type IssueUnblockArgs,
 	issueBlockSchema,
@@ -42,6 +47,7 @@ import {
 	issueNextSchema,
 	issueReadySchema,
 	issueReleaseSchema,
+	issueRenewSchema,
 	issueShowSchema,
 	issueUnblockSchema,
 	type ProjectListArgs,
@@ -193,7 +199,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "issue_next",
 		title: "Take the next ready issue",
 		description:
-			"The first issue of issue_ready, the one to start next (as `shipfr issue next --json`). With claim: true it is picked and claimed for this session in one step, so two agents asking at once never get the same issue: one gets the next one, or ready.none. The answer has the issue's row (ID, title, status, revision and the rest of an issue_ready row), and the claim with its expires_at; the status is not changed, so move it yourself with issue_move. Nothing ready is the error ready.none, with details.excluded counting what was left out and why (invalid, state, blocked, waiting, claimed): stop, or ask again later. lease_minutes sets the lease (default 60). Pass a new idempotency_key (a UUID) with claim so the call can be sent again safely if its answer is lost. Renew with issue_renew, release with issue_release; this session's claims are released when it ends.",
+			"The first issue of issue_ready, the one to start next (as `shipfr issue next --json`). With claim: true it is picked and claimed for this session in one step, so two agents asking at once never get the same issue: one gets the next one, or ready.none. With claim and start: true, an execution is opened under the claim too (as issue_claim with start). The answer has the issue's row (ID, title, status, revision and the rest of an issue_ready row), and the claim with its expires_at; the status is not changed, so move it yourself with issue_move. Nothing ready is the error ready.none, with details.excluded counting what was left out and why (invalid, state, blocked, waiting, claimed): stop, or ask again later. lease_minutes sets the lease (default 60). Pass a new idempotency_key (a UUID) with claim so the call can be sent again safely if its answer is lost. Renew with issue_renew, release with issue_release; this session's claims are released when it ends.",
 		schema: issueNextSchema,
 		command: "issue.next",
 		readOnly: false,
@@ -436,7 +442,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "issue_claim",
 		title: "Claim an issue",
 		description:
-			"Claims an issue for this session before you work on it (as `shipfr issue claim --json`): a lease of lease_minutes (default 60) that tells other agents and people you hold it. Claiming one you already hold renews it. If someone else holds it, conflict.claim_held names them and details.expires_at says when the lease ends: pick other work. Renew with issue_renew before expires_at; release with issue_release when done. This session's claims are released when it ends.",
+			"Claims an issue for this session before you work on it (as `shipfr issue claim --json`): a lease of lease_minutes (default 60) that tells other agents and people you hold it. Claiming one you already hold renews it. If someone else holds it, conflict.claim_held names them and details.expires_at says when the lease ends: pick other work. With start: true it also opens an execution under the claim (as `shipfr execution start --json`), named like ATL-42-e1, and the answer's execution says started, or unchanged for your live one; execution_show reads it. Renew with issue_renew before expires_at; release with issue_release when done, which ends the execution as released. This session's claims are released when it ends.",
 		schema: issueClaimSchema,
 		command: "issue.claim",
 		readOnly: false,
@@ -449,15 +455,16 @@ export const TOOLS: readonly Tool[] = [
 					ref: args.ref,
 					holder: session.holder(),
 					...(args.lease_minutes === undefined ? {} : { lease_minutes: args.lease_minutes }),
+					...(args.start === undefined ? {} : { start: args.start }),
 				}),
 			),
 	}),
-	tool<IssueClaimArgs>({
+	tool<IssueRenewArgs>({
 		name: "issue_renew",
 		title: "Renew a claim",
 		description:
 			"Renews this session's claim on an issue for lease_minutes from now (default: the claim's own length), as `shipfr issue renew --json`. If the lease already ended, conflict.claim_lost says why: claim it again with issue_claim if it is still free.",
-		schema: issueClaimSchema,
+		schema: issueRenewSchema,
 		command: "issue.renew",
 		readOnly: false,
 		call: (api, args, cwd, session) =>
@@ -490,6 +497,38 @@ export const TOOLS: readonly Tool[] = [
 					holder: session.holder(),
 				}),
 			),
+	}),
+	tool<ExecutionListArgs>({
+		name: "execution_list",
+		title: "List executions",
+		description:
+			"A project's executions, newest first (as `shipfr execution list --json`): each one's ID (ATL-44-e1), issue, agent profile, actor, state (running, waiting, submitted, released, revoked, expired, reset or orphaned), start and end, last update and entry count, without text. Filter by issue, agent or live. Paged: pass next_cursor back as cursor; total counts every match.",
+		schema: executionListSchema,
+		command: "execution.list",
+		readOnly: true,
+		call: (api, args, cwd) =>
+			api.listExecutions({
+				scope: scopeOf(cwd, args.project),
+				...rest(args),
+				...(args.limit === undefined ? {} : { limit: args.limit }),
+				...(args.cursor === undefined ? {} : { cursor: args.cursor }),
+			}),
+	}),
+	tool<ExecutionShowArgs>({
+		name: "execution_show",
+		title: "Show an execution",
+		description:
+			"One execution by its ID or UID, or an issue's live execution (else its latest) by the issue's ID (as `shipfr execution show --json`): its state and last update, the last handoff in full, and its entries newest first (progress, handoffs, resumes, the submission and the end), each with its facts, text and fields. Paged: pass next_cursor back as cursor for older entries. Reads only.",
+		schema: executionShowSchema,
+		command: "execution.show",
+		readOnly: true,
+		call: (api, args, cwd) =>
+			api.showExecution({
+				scope: scopeOf(cwd, args.project),
+				ref: args.ref,
+				...(args.limit === undefined ? {} : { limit: args.limit }),
+				...(args.cursor === undefined ? {} : { cursor: args.cursor }),
+			}),
 	}),
 	tool<ServerInfoArgs>({
 		name: "server_info",
