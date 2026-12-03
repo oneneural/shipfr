@@ -1,0 +1,185 @@
+import { execFile } from "node:child_process";
+import type { Dirent } from "node:fs";
+import { mkdir, readdir, realpath, rmdir, stat } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
+import type { HomeGit } from "@shipfr/contracts";
+import type { HomeFolders, HomeListing, HomeTarget } from "@shipfr/core";
+import { errorCode, ioFailure } from "./io-failure.ts";
+
+export interface HomeFoldersOptions {
+	/** The environment: `SHIPFR_PROJECTS_HOME`, and what Git runs with (every `GIT_*` variable removed). */
+	readonly env: Readonly<Record<string, string | undefined>>;
+	/** The user's home folder: the default home is `ShipFR` in it. */
+	readonly home: string;
+	/** How long `git status` may take before the state is `unavailable`. */
+	readonly timeoutMs?: number;
+	/** The program to run; tests pass another. */
+	readonly command?: string;
+}
+
+/**
+ * The home on this machine (ADR 0016). Reads never create it; `makeProjectFolder` makes folders with the person's
+ * umask, since the home is their content to share, not private state like the data folder. Git is only read: one
+ * `git status` without optional locks or the fsmonitor, and without any `GIT_*` variable, as ADR 0008 runs Git.
+ */
+export function createHomeFolders({
+	env,
+	home,
+	timeoutMs = 5000,
+	command = "git",
+}: HomeFoldersOptions): HomeFolders {
+	const override = env.SHIPFR_PROJECTS_HOME;
+	const clean: Record<string, string> = {};
+	for (const [name, value] of Object.entries(env)) {
+		if (value !== undefined && !name.startsWith("GIT_")) clean[name] = value;
+	}
+
+	return {
+		override: override === undefined || override === "" ? null : override,
+		fallback: join(home, "ShipFR"),
+
+		async list(path): Promise<HomeListing> {
+			const real = await realOr(path);
+			let entries: Dirent[];
+			try {
+				entries = await readdir(real, { withFileTypes: true });
+			} catch (error) {
+				const code = errorCode(error);
+				if (code === "ENOENT") return { kind: "missing", real };
+				if (code === "ENOTDIR") return { kind: "not_a_folder", real };
+				return { kind: "unreadable", real, message: (error as Error).message };
+			}
+			const folders: string[] = [];
+			for (const entry of entries) {
+				if (entry.name.startsWith(".")) continue;
+				if (
+					entry.isDirectory() ||
+					(entry.isSymbolicLink() && (await isFolder(join(real, entry.name))))
+				) {
+					folders.push(entry.name);
+				}
+			}
+			return { kind: "read", real, folders: folders.sort() };
+		},
+
+		status(path): Promise<HomeGit> {
+			return new Promise((done) => {
+				execFile(
+					command,
+					[
+						"--no-optional-locks",
+						"-c",
+						"core.fsmonitor=false",
+						"status",
+						"--porcelain=v2",
+						"--branch",
+						"-z",
+						"--",
+						".",
+					],
+					{ cwd: path, env: clean, timeout: timeoutMs, encoding: "utf8", windowsHide: true },
+					(error, stdout, stderr) => {
+						if (error === null) {
+							done(parseStatus(stdout));
+							return;
+						}
+						if (/not a git repository/i.test(String(stderr))) {
+							done({ state: "none", branch: null, uncommitted: null });
+							return;
+						}
+						// A missing program, a timeout, or Git refusing the folder (`safe.directory`): Git can't say.
+						void isFolder(path).then((there) =>
+							done(
+								there
+									? { state: "unavailable", branch: null, uncommitted: null }
+									: { state: "none", branch: null, uncommitted: null },
+							),
+						);
+					},
+				);
+			});
+		},
+
+		async locate(cwd, path): Promise<HomeTarget> {
+			const absolute = resolve(cwd, path);
+			const parent = dirname(absolute);
+			const located =
+				parent === absolute ? absolute : join(await realOr(parent), basename(absolute));
+			try {
+				const info = await stat(located);
+				return { path: located, kind: info.isDirectory() ? "folder" : "not_a_folder" };
+			} catch (error) {
+				if (errorCode(error) === "ENOENT") return { path: located, kind: "missing" };
+				if (errorCode(error) === "ENOTDIR") return { path: located, kind: "not_a_folder" };
+				throw ioFailure("read", located, error);
+			}
+		},
+
+		async makeProjectFolder(path, folder, inside) {
+			try {
+				await mkdir(path, { recursive: true });
+			} catch (error) {
+				throw ioFailure("create the home", path, error);
+			}
+			const root = join(path, folder);
+			try {
+				await mkdir(root);
+			} catch (error) {
+				if (errorCode(error) === "EEXIST") return "exists";
+				throw ioFailure("create", root, error);
+			}
+			for (const name of inside) {
+				try {
+					await mkdir(join(root, name));
+				} catch (error) {
+					throw ioFailure("create", join(root, name), error);
+				}
+			}
+			return "created";
+		},
+
+		async discardProjectFolder(path, folder, inside) {
+			const root = join(path, folder);
+			for (const name of inside) await rmdir(join(root, name)).catch(() => undefined);
+			await rmdir(root).catch(() => undefined);
+		},
+	};
+}
+
+/**
+ * `git status --porcelain=v2 --branch -z`: the `# branch.head` header gives the branch, and every other record is one
+ * uncommitted path (a rename's second, NUL-separated field is its old path, not another one).
+ */
+function parseStatus(stdout: string): HomeGit {
+	let branch: string | null = null;
+	let uncommitted = 0;
+	const fields = stdout.split("\0");
+	for (let i = 0; i < fields.length; i += 1) {
+		const field = fields[i] ?? "";
+		if (field === "") continue;
+		if (field.startsWith("# ")) {
+			const head = /^# branch\.head (.+)$/.exec(field)?.[1];
+			if (head !== undefined && head !== "(detached)") branch = `refs/heads/${head}`;
+			continue;
+		}
+		uncommitted += 1;
+		if (field.startsWith("2 ")) i += 1;
+	}
+	return { state: "repository", branch, uncommitted };
+}
+
+async function realOr(path: string): Promise<string> {
+	try {
+		return await realpath(path);
+	} catch {
+		return path;
+	}
+}
+
+async function isFolder(path: string): Promise<boolean> {
+	try {
+		return (await stat(path)).isDirectory();
+	} catch {
+		return false;
+	}
+}

@@ -31,6 +31,7 @@ import {
 	createFileSearchIndex,
 	createGitReader,
 	createHolderTokens,
+	createHomeFolders,
 	createServiceFiles,
 	type FileOps,
 	type FileRuntimeStore,
@@ -117,6 +118,8 @@ function realPorts(io: ApiIo): Ports & { readonly close: () => void } {
 		registry: createFileRegistry(dataFolder),
 		agents: createFileAgents(dataFolder),
 		git: createGitReader({ env: io.env }),
+		// SHIPFR_PROJECTS_HOME and ~/ShipFR (ADR 0016): the home, from the environment bin.ts passes.
+		home: createHomeFolders({ env: io.env, home: io.home }),
 		locks: createFileProjectLocks(dataFolder),
 		clock: io.clock ?? { now: () => new Date() },
 		ids: io.ids ?? { uuid: () => randomUUIDv7() },
@@ -194,7 +197,10 @@ export function main(io: AppIo): Promise<number> {
 		...(io.entry === undefined ? {} : { entry: io.entry }),
 		...(io.onShutdownSignal === undefined ? {} : { onShutdownSignal: io.onShutdownSignal }),
 	});
-	const api = io.service === "off" ? inProcess : routedApi(inProcess, files, VERSION);
+	const api =
+		io.service === "off"
+			? inProcess
+			: ownHome(routedApi(inProcess, files, VERSION), inProcess, io.env);
 	const run = runCli({
 		...io,
 		stdout,
@@ -231,6 +237,23 @@ export function main(io: AppIo): Promise<number> {
 	});
 	// The command has finished with this process's runtime store (a service started here has its own).
 	return run.finally(ports.close);
+}
+
+/**
+ * With SHIPFR_PROJECTS_HOME set, the calls that resolve the home run in this process, so the variable is always the
+ * command's own: a running service resolves the home with the environment it was started with (ADR 0016). They take
+ * the same locks as the service; a project made here is followed by the service's next sweep of the registry.
+ */
+function ownHome(api: ShipfrApi, inProcess: ShipfrApi, env: AppIo["env"]): ShipfrApi {
+	if ((env.SHIPFR_PROJECTS_HOME ?? "") === "") return api;
+	return {
+		...api,
+		home: inProcess.home,
+		setHome: inProcess.setHome,
+		createProject: inProcess.createProject,
+		listProjects: inProcess.listProjects,
+		workspace: inProcess.workspace,
+	};
 }
 
 /**

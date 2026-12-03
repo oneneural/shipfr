@@ -122,6 +122,31 @@ describe("formatNewFile", () => {
 		expect(result.ok && result.data.estimate).toStrictEqual({ value: 2.5, unit: "days" });
 	});
 
+	it("writes a list of mappings as `doc mount` appends one, each item's keys in order", () => {
+		const bytes = formatNewFile([
+			{
+				key: "documentation",
+				value: [
+					{ key: "docs", path: "docs" },
+					{ key: "decisions", path: "decisions" },
+				],
+			},
+		]);
+		expect(decode(bytes)).toBe(
+			"---\ndocumentation:\n  - key: docs\n    path: docs\n  - key: decisions\n    path: decisions\n---\n",
+		);
+		const result = parseSource(bytes);
+		expect(result.ok && result.data.documentation).toStrictEqual([
+			{ key: "docs", path: "docs" },
+			{ key: "decisions", path: "decisions" },
+		]);
+		expect(decode(formatNewFile([{ key: "a", value: [{ path: "x: y" }] }]))).toBe(
+			'---\na:\n  - path: "x: y"\n---\n',
+		);
+		expect(() => formatNewFile([{ key: "a", value: [{}] }])).toThrow(/empty/);
+		expect(() => formatNewFile([{ key: "a", value: [{ "a b": "x" }] }])).toThrow(/not a plain key/);
+	});
+
 	it("refuses an empty list or mapping and mapping keys that are not plain", () => {
 		expect(() => formatNewFile([{ key: "labels", value: [] }])).toThrow(/empty/);
 		expect(() => formatNewFile([{ key: "estimate", value: {} }])).toThrow(/empty/);

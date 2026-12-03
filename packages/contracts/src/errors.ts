@@ -34,6 +34,8 @@ export type ErrorCode =
 	| "conflict.mount_exists"
 	| "conflict.binding_taken"
 	| "conflict.agent_exists"
+	| "conflict.key_taken"
+	| "conflict.folder_exists"
 	| "execution.ended"
 	| "execution.full"
 	| "execution.wrong_agent"
@@ -110,6 +112,8 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"conflict.mount_exists": "conflict",
 	"conflict.binding_taken": "conflict",
 	"conflict.agent_exists": "conflict",
+	"conflict.key_taken": "conflict",
+	"conflict.folder_exists": "conflict",
 	"execution.ended": "conflict",
 	"execution.full": "conflict",
 	"execution.wrong_agent": "conflict",

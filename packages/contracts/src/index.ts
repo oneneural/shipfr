@@ -170,6 +170,18 @@ export {
 	type StartExecutionInput,
 	type SubmitIssueInput,
 } from "./execution.ts";
+export type {
+	CreateProjectInput,
+	CreateProjectResult,
+	HomeGit,
+	HomeInfo,
+	HomeLocation,
+	HomeProject,
+	HomeProjectState,
+	HomeSource,
+	SetHomeInput,
+	SetHomeResult,
+} from "./home.ts";
 export {
 	BLOCKED_TYPE_LABEL,
 	BLOCKED_TYPES,
@@ -258,6 +270,8 @@ export type {
 	ProjectDetail,
 	ProjectGit,
 	ProjectList,
+	ProjectListItem,
+	ProjectLocation,
 	ProjectState,
 	ProjectSummary,
 	RelocateOutcome,

@@ -2175,6 +2175,38 @@ try {
 		},
 		1,
 	);
+
+	// SHIP-282.3: a project in the ShipFR home (ADR 0016), here the temporary HOME's ShipFR: made with its mounts,
+	// working at once, listed by `home` and placed by `project list`.
+	const homeProject = join(home, "ShipFR", "home-project");
+	const made = shipfr(["project", "create", "HOM", "--name", "Home project"], home);
+	check(
+		made.code === 0 &&
+			made.stdout.startsWith("Created HOM  Home project in ~/ShipFR/home-project") &&
+			existsSync(join(homeProject, "docs")) &&
+			existsSync(join(homeProject, "decisions")),
+		"project create makes HOM in the home with its docs and decisions folders",
+		made,
+	);
+	const homeIssue = shipfr(["issue", "create", "--title", "First"], homeProject);
+	check(
+		homeIssue.code === 0 && homeIssue.stdout.includes("\nCreated HOM-1  First\n"),
+		"issue create works in the new home project at once",
+		homeIssue,
+	);
+	const shownHome = json(["home"], home, "home.show", true);
+	check(
+		JSON.stringify(shownHome.data).includes('"folder":"home-project"') &&
+			JSON.stringify(shownHome.data).includes('"state":"registered"'),
+		"home lists HOM as registered",
+	);
+	const placed = json(["project", "list"], home, "project.list", true);
+	check(
+		JSON.stringify(placed.data).includes('"key":"HOM"') &&
+			JSON.stringify(placed.data).includes('"location":"home"') &&
+			JSON.stringify(placed.data).includes('"location":"folder"'),
+		"project list places HOM in the home and Atlas in a folder",
+	);
 } finally {
 	rmSync(root, { recursive: true, force: true });
 }

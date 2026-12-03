@@ -329,3 +329,86 @@ describe("moving a registry entry", () => {
 		},
 	);
 });
+
+describe("the home in the registry (ADR 0016)", () => {
+	it("records the home beside the projects, keeping every entry and unknown key, and returns the one before", async () => {
+		const data = tempFolder();
+		writeFileSync(
+			join(data, "config.json"),
+			JSON.stringify({ schema_version: 1, preferences: { theme: "dark" }, projects: [entry(1)] }),
+		);
+		const registry = createFileRegistry(data);
+		expect(await registry.setHome("/Users/dana/ShipFR")).toStrictEqual({ previous: undefined });
+		expect(await registry.setHome("/Users/dana/Projects")).toStrictEqual({
+			previous: "/Users/dana/ShipFR",
+		});
+		expect(await registry.read()).toStrictEqual({
+			exists: true,
+			entries: [entry(1)],
+			home: "/Users/dana/Projects",
+		});
+		await registry.update(add(entry(2)));
+		expect(JSON.parse(readFileSync(join(data, "config.json"), "utf8"))).toStrictEqual({
+			schema_version: 1,
+			preferences: { theme: "dark" },
+			projects: [entry(1), entry(2)],
+			home: "/Users/dana/Projects",
+		});
+	});
+
+	it("creates the data folder and the registry for a first home set", async () => {
+		const data = join(tempFolder(), "data");
+		await createFileRegistry(data).setHome("/home/dana/ShipFR");
+		expect(JSON.parse(readFileSync(join(data, "config.json"), "utf8"))).toStrictEqual({
+			schema_version: 1,
+			home: "/home/dana/ShipFR",
+		});
+		expect(await createFileRegistry(data).read()).toStrictEqual({
+			exists: true,
+			entries: [],
+			home: "/home/dana/ShipFR",
+		});
+	});
+
+	it.each([["relative/home"], [42], [null]])(
+		"reports a home of %j as store.registry_invalid, and never overwrites it",
+		async (home) => {
+			const data = tempFolder();
+			const text = JSON.stringify({ schema_version: 1, home, projects: [] });
+			writeFileSync(join(data, "config.json"), text);
+			const registry = createFileRegistry(data);
+			await expect(registry.read()).rejects.toMatchObject({
+				error: { code: "store.registry_invalid" },
+			});
+			await expect(registry.setHome("/home/dana/ShipFR")).rejects.toMatchObject({
+				error: { code: "store.registry_invalid" },
+			});
+			expect(readFileSync(join(data, "config.json"), "utf8")).toBe(text);
+		},
+	);
+});
+
+describe("ADR 0016's example registry", () => {
+	it("reads as written: the home, and every entry with keys this version keeps but doesn't read", async () => {
+		const adr = readFileSync(
+			new URL("../../../docs/adr/0016-the-shipfr-home-and-repository-bindings.md", import.meta.url),
+			"utf8",
+		);
+		const from = adr.indexOf("\n```json\n", adr.indexOf("**The registry,**"));
+		const text = adr.slice(from + "\n```json\n".length, adr.indexOf("\n```\n", from + 1) + 1);
+		const data = tempFolder();
+		writeFileSync(join(data, "config.json"), text);
+		const registry = createFileRegistry(data);
+		const read = await registry.read();
+		expect(read.home).toBe("/Users/dana/ShipFR");
+		expect(read.entries.map((e) => e.path)).toStrictEqual([
+			"/Users/dana/ShipFR/shipfr",
+			"/Users/dana/ShipFR/atlas",
+			"/Users/dana/ShipFR/atlas-web",
+			"/Users/dana/dev/shipfr/examples/demo",
+		]);
+		await registry.setHome("/Users/dana/Projects");
+		const written = JSON.parse(readFileSync(join(data, "config.json"), "utf8"));
+		expect(written).toStrictEqual({ ...JSON.parse(text), home: "/Users/dana/Projects" });
+	});
+});

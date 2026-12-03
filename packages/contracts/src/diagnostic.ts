@@ -95,6 +95,7 @@ export type DiagnosticCode =
 	| "project.home_branch_recorded"
 	| "project.binding_stale"
 	| "repositories.invalid"
+	| "home.overridden"
 	| "index.bypassed"
 	| "index.rebuilt"
 	| "setup.agent_shared"

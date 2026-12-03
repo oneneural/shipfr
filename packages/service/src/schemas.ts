@@ -4,6 +4,7 @@ import type {
 	BindRepositoryInput,
 	ClaimIssueInput,
 	CreateIssueInput,
+	CreateProjectInput,
 	EditIssueInput,
 	IndexStatusInput,
 	IssueContextInput,
@@ -24,6 +25,7 @@ import type {
 	RevokeClaimInput,
 	Scope,
 	SearchInput,
+	SetHomeInput,
 	ShipfrApi,
 	ShowAgentInput,
 	ShowDocInput,
@@ -81,6 +83,17 @@ const addProject = exact<AddProjectInput>()(
 		init: z.strictObject({ key: text, name: text.exactOptional() }).readonly().exactOptional(),
 	}),
 );
+
+const createProject = exact<CreateProjectInput>()(
+	z.strictObject({
+		key: text,
+		name: text.exactOptional(),
+		folder: text.exactOptional(),
+		description: text.exactOptional(),
+	}),
+);
+
+const setHome = exact<SetHomeInput>()(z.strictObject({ cwd: text, path: text }));
 
 const relocateProject = exact<RelocateProjectInput>()(
 	z.strictObject({ cwd: text, path: text.exactOptional() }),
@@ -419,6 +432,9 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	relocateProject,
 	bindRepository,
 	unbindRepository,
+	createProject,
+	home: none,
+	setHome,
 	listProjects: none,
 	showProject: scope,
 	workspace: none,

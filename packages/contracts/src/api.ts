@@ -50,6 +50,13 @@ import type {
 	SubmitIssueInput,
 } from "./execution.ts";
 import type {
+	CreateProjectInput,
+	CreateProjectResult,
+	HomeInfo,
+	SetHomeInput,
+	SetHomeResult,
+} from "./home.ts";
+import type {
 	CriteriaEditInput,
 	IssueCreate,
 	IssueEdit,
@@ -353,6 +360,15 @@ export interface ShipfrApi {
 	bindRepository(input: BindRepositoryInput): Promise<Outcome<BindingResult>>;
 	/** Removes a repository binding, both halves or (`local`) only this machine's. */
 	unbindRepository(input: UnbindRepositoryInput): Promise<Outcome<BindingResult>>;
+	/**
+	 * Makes a project folder in the home, with its `docs` and `decisions` mounts, and registers it (ADR 0016). Refuses
+	 * a key a registered project has and a folder that exists, before writing anything.
+	 */
+	createProject(input: CreateProjectInput): Promise<Outcome<CreateProjectResult>>;
+	/** The home, its Git state and its projects (ADR 0016). Reads only; never creates the home. */
+	home(): Promise<Outcome<HomeInfo>>;
+	/** Records the home in the data folder's `config.json`; nothing moves (ADR 0016). */
+	setHome(input: SetHomeInput): Promise<Outcome<SetHomeResult>>;
 	listProjects(): Promise<Outcome<ProjectList>>;
 	showProject(scope: Scope): Promise<Outcome<ProjectDetail>>;
 	workspace(): Promise<Outcome<WorkspaceInfo>>;

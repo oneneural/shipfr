@@ -7,7 +7,7 @@ import type {
 	Outcome,
 	ProjectDetail,
 	ProjectList,
-	ProjectSummary,
+	ProjectListItem,
 	ServerInfo,
 	ShipfrApi,
 } from "@shipfr/contracts";
@@ -57,6 +57,9 @@ function fakeApi(
 	return {
 		addProject: answer("addProject"),
 		relocateProject: answer("relocateProject"),
+		createProject: answer("createProject"),
+		home: answer("home"),
+		setHome: answer("setHome"),
 		listProjects: answer("listProjects"),
 		showProject: answer("showProject"),
 		workspace: answer("workspace"),
@@ -745,7 +748,10 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 	])("%s %j", async (name, args, method, input) => {
 		const calls: Calls = [];
 		const lists = {
-			listProjects: ok({ projects: [] }),
+			listProjects: ok({
+				projects: [],
+				home: { path: "/home/dana/ShipFR", source: "default" },
+			}),
 			listIssues: ok(issues(0)),
 			listDocs: ok(docs(0)),
 		};
@@ -1335,7 +1341,8 @@ describe("pagination", () => {
 	});
 
 	it("refuses a broken project_list cursor, one from search, and one past the end", async () => {
-		const project: ProjectSummary = {
+		const project: ProjectListItem = {
+			location: "folder",
 			uid: "p1",
 			key: "P1",
 			name: null,
@@ -1348,7 +1355,10 @@ describe("pagination", () => {
 		};
 		const client = await connect(
 			fakeApi({
-				listProjects: ok({ projects: [project] } satisfies ProjectList),
+				listProjects: ok({
+					projects: [project],
+					home: { path: "/home/dana/ShipFR", source: "default" },
+				} satisfies ProjectList),
 				search: ok({
 					query: "x",
 					scope: "project",
@@ -1375,7 +1385,8 @@ describe("pagination", () => {
 	});
 
 	it("pages project_list with its own total", async () => {
-		const project = (n: number): ProjectSummary => ({
+		const project = (n: number): ProjectListItem => ({
+			location: "home",
 			uid: `p${n}`,
 			key: `P${n}`,
 			name: null,
@@ -1387,17 +1398,27 @@ describe("pagination", () => {
 			issue_count: 0,
 		});
 		const client = await connect(
-			fakeApi({ listProjects: ok({ projects: [project(1), project(2), project(3)] }) }),
+			fakeApi({
+				listProjects: ok({
+					projects: [project(1), project(2), project(3)],
+					home: { path: "/home/dana/ShipFR", source: "default" },
+				}),
+			}),
 		);
 		const page = (await call(client, "project_list", { limit: 2 })).envelope.data as {
-			projects: ProjectSummary[];
+			projects: ProjectListItem[];
 			total: number;
 			next_cursor: string;
 		};
 		expect(page.projects.map((p) => p.key)).toStrictEqual(["P1", "P2"]);
 		expect(page.total).toBe(3);
 		const rest = (await call(client, "project_list", { cursor: page.next_cursor })).envelope.data;
-		expect(rest).toStrictEqual({ projects: [project(3)], total: 3, next_cursor: null });
+		expect(rest).toStrictEqual({
+			projects: [project(3)],
+			home: { path: "/home/dana/ShipFR", source: "default" },
+			total: 3,
+			next_cursor: null,
+		});
 	});
 
 	it("passes a failed list through", async () => {

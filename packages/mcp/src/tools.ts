@@ -151,6 +151,7 @@ export const TOOLS: readonly Tool[] = [
 			if (!page.ok) return page;
 			const value: ProjectPage = {
 				projects: page.value.rows,
+				home: listed.value.home,
 				total: listed.value.projects.length,
 				next_cursor: page.value.next_cursor,
 			};

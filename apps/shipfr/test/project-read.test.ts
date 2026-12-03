@@ -37,11 +37,11 @@ describe("shipfr project list", () => {
 		expect(run).toStrictEqual({
 			code: 0,
 			stdout: [
-				"KEY  NAME      ISSUES  PATH",
-				"ATL  Atlas     5       ~/dev/atlas",
-				"RES  Research  0       ~/dev/research",
+				"KEY  NAME      ISSUES  IN      PATH",
+				"ATL  Atlas     5       folder  ~/dev/atlas",
+				"RES  Research  0       folder  ~/dev/research",
 				"",
-				"2 projects",
+				"2 projects, 0 in the home (~/ShipFR)",
 				"",
 			].join("\n"),
 			stderr: "",
@@ -67,6 +67,7 @@ describe("shipfr project list", () => {
 			state: "ok",
 			diagnostics: [],
 			issue_count: 5,
+			location: "folder",
 		});
 	});
 
@@ -86,14 +87,14 @@ describe("shipfr project list", () => {
 		expect(run.code).toBe(0);
 		expect(run.stdout).toBe(
 			[
-				"KEY  NAME      ISSUES  PATH",
-				"ATL  Atlas     5       ~/dev/atlas",
-				"inv  -         0       ~/dev/invalid   invalid",
-				"NEW  Newer     0       ~/dev/newer     read-only",
-				"RES  Research  0       ~/dev/research",
-				"-    -         -       ~/dev/gone      missing",
+				"KEY  NAME      ISSUES  IN      PATH",
+				"ATL  Atlas     5       folder  ~/dev/atlas",
+				"inv  -         0       folder  ~/dev/invalid   invalid",
+				"NEW  Newer     0       folder  ~/dev/newer     read-only",
+				"RES  Research  0       folder  ~/dev/research",
+				"-    -         -       folder  ~/dev/gone      missing",
 				"",
-				"5 projects, 3 with problems",
+				"5 projects, 0 in the home (~/ShipFR), 3 with problems",
 				"",
 				"inv  ~/dev/invalid",
 				'  error   line 4   `key` must be 2 to 10 characters: an uppercase letter, then uppercase letters or digits (ATL); found "inv". (validation.bad_value)',
@@ -115,7 +116,7 @@ describe("shipfr project list", () => {
 		expect(await m.run(["project", "list"])).toStrictEqual({
 			code: 0,
 			stdout:
-				"No projects registered yet.\nRun `shipfr project add` in a project folder to register it.\n",
+				"No projects registered yet.\nRun `shipfr project create KEY` to make one in the home, or `shipfr project add` in a project folder to register it.\n",
 			stderr: "",
 		});
 	});
@@ -266,6 +267,7 @@ describe("shipfr workspace", () => {
 				"Data folder  ~/shipfr-data",
 				"Registry     ~/shipfr-data/config.json (not created yet: the first `shipfr project add` creates it)",
 				"Projects     0",
+				"Home         ~/ShipFR (the default)",
 				"",
 			].join("\n"),
 			stderr: "",
@@ -284,6 +286,7 @@ describe("shipfr workspace", () => {
 				registry_path: m.registryPath,
 				registry_exists: true,
 				project_count: 2,
+				home: { path: join(m.home, "ShipFR"), source: "default" },
 			},
 			meta: { warnings: [] },
 		});

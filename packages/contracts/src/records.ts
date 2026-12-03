@@ -1,6 +1,7 @@
 import type { ProjectRepository } from "./bindings.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 import type { DocMount } from "./docs.ts";
+import type { HomeLocation } from "./home.ts";
 
 /**
  * - `ok`: the descriptor is valid v1.
@@ -56,8 +57,20 @@ export interface ProjectDetail extends ProjectSummary {
 	};
 }
 
+/**
+ * Where a registered project lives (ADR 0016): `home`, a folder directly in the home (made by `project create`, or
+ * added there), or `folder`, anywhere else (a repository with its own `.shipfr/`, registered with `project add`).
+ */
+export type ProjectLocation = "home" | "folder";
+
+export interface ProjectListItem extends ProjectSummary {
+	readonly location: ProjectLocation;
+}
+
 export interface ProjectList {
-	readonly projects: readonly ProjectSummary[];
+	readonly projects: readonly ProjectListItem[];
+	/** The home the locations were judged against. */
+	readonly home: HomeLocation;
 }
 
 export interface WorkspaceInfo {
@@ -66,6 +79,8 @@ export interface WorkspaceInfo {
 	/** False until the first `project add`: read commands never create the registry. */
 	readonly registry_exists: boolean;
 	readonly project_count: number;
+	/** The home (ADR 0016): where `project create` makes projects. */
+	readonly home: HomeLocation;
 }
 
 /**

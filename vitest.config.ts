@@ -42,8 +42,10 @@ const processes = { testTimeout: PROCESS_TIMEOUT, hookTimeout: PROCESS_TIMEOUT }
 
 export default defineConfig({
 	test: {
-		// At the end of the run: fails it, naming the test, if a ShipFR service it started still runs (SHIP-280).
-		globalSetup: [here("test/services.ts")],
+		// At the end of the run: fails it, naming the test, if a ShipFR service it started still runs (SHIP-280), or if a
+		// test reached the real ShipFR home, which the setup file refuses in every worker (SHIP-282.3).
+		globalSetup: [here("test/services.ts"), here("test/real-home.ts")],
+		setupFiles: [here("test/real-home-guard.ts")],
 		projects: [
 			...Object.entries(projects).map(([name, root]) => ({
 				extends: true,

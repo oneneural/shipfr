@@ -52,6 +52,9 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 	return {
 		addProject: answer,
 		relocateProject: answer,
+		createProject: answer,
+		home: answer,
+		setHome: answer,
 		listProjects: answer,
 		showProject: answer,
 		workspace: answer,
@@ -217,7 +220,14 @@ describe("exit codes follow the error's category", () => {
 
 describe("output", () => {
 	it("uses colour only on a TTY without NO_COLOR and without --json", async () => {
-		const api = fakeApi({ ok: true, value: { projects: [detail] }, warnings: [] });
+		const api = fakeApi({
+			ok: true,
+			value: {
+				projects: [{ ...detail, location: "folder" }],
+				home: { path: "/home/dana/ShipFR", source: "default" },
+			},
+			warnings: [],
+		});
 		expect((await run(["project", "list"], api, { tty: true })).stdout).toContain("\u001b[");
 		expect(
 			(await run(["project", "list"], api, { tty: true, env: { NO_COLOR: "1" } })).stdout,

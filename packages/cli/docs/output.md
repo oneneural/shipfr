@@ -44,8 +44,8 @@ Failure:
 }
 ```
 
-- `command` is `project.add`, `project.relocate`, `project.list`, `project.show`, `issue.list`, `issue.show`, `issue.create`, `issue.edit`, `workspace`, `service.start`, `service.status`, `service.stop`, `open`, or `shipfr` for a usage error before a command is known.
-- `data` is the record from `@shipfr/contracts`: `AddProjectResult`, `RelocateProjectResult`, `ProjectList`, `ProjectDetail`, `IssueList`, `IssueShow`, `IssueCreate`, `IssueEdit`, `WorkspaceInfo`, `ServiceStart`, `ServiceStatus`, `ServiceStop` or `WebOpen`. Field names are snake_case.
+- `command` is `project.add`, `project.create`, `project.relocate`, `home.show`, `home.set`, `project.list`, `project.show`, `issue.list`, `issue.show`, `issue.create`, `issue.edit`, `workspace`, `service.start`, `service.status`, `service.stop`, `open`, or `shipfr` for a usage error before a command is known.
+- `data` is the record from `@shipfr/contracts`: `AddProjectResult`, `CreateProjectResult`, `HomeInfo`, `SetHomeResult`, `RelocateProjectResult`, `ProjectList`, `ProjectDetail`, `IssueList`, `IssueShow`, `IssueCreate`, `IssueEdit`, `WorkspaceInfo`, `ServiceStart`, `ServiceStatus`, `ServiceStop` or `WebOpen`. Field names are snake_case.
 - `issue_count` on a project counts its issue files, valid or not (the rows `issue list` shows without a filter); null when the project or its `.shipfr/issues/` can't be read. Text output shows it as the ISSUES column and the Issues line, `-` for null.
 - `RelocateProjectResult` (`project relocate`): `outcome` (`relocated`; `branch_accepted` when the folder stays and its Git record changed: a new home branch, recorded for the first time, or removed when the folder left Git; or `already_registered` when nothing changed), `previous_path`, `previous_state` (what the old path holds now: `missing`, `other_project`, `same_folder` when it is a symbolic link to the folder or another spelling of it, or `other_worktree` when it still holds the project in another Git worktree of the same repository; null when the path didn't change), `previous_home_branch` (the home branch before, when it changed; else null) and `project`, the project at its new path.
 - Every project record (`ProjectSummary`, `ProjectDetail`) has `git`: `{ "common_dir", "home_branch" }` as the registry records them for a checkout in Git, or null.
@@ -355,6 +355,15 @@ Only the holder of a live claim changes a claimed issue's `status` (SHIP-12.6) o
 
 Text output: `Reset the claims: 2 live claims ended` (or `none was live`), `Epoch` and `At`. Every earlier holder's renew or status change then fails with `claim_lost`, reason `reset`, until it claims again.
 
+## The ShipFR home
+
+[ADR 0016](../../../docs/adr/0016-the-shipfr-home-and-repository-bindings.md): the folder of project folders, `~/ShipFR` unless `shipfr home set` chose another; `SHIPFR_PROJECTS_HOME` (absolute; relative is `invalid_input`, exit 2, for every command that uses the home) overrides both.
+
+- `project create <KEY> [--name] [--folder] [--description]` (`CreateProjectResult`): `change` (`created`), the `project` (as `project show`), and `home`: its `path`, `source` (`env`, `config` or `default`) and `git` after the write. The text form prints the project, its UID, its mounts (`docs, decisions`) and the home's Git state with what to commit (ShipFR never commits). Refused before any write: an invalid key, name, description or folder (`invalid_input`), a home that is not a folder, a key a registered project has (`conflict.key_taken`), or an existing `<home>/<folder>` (`conflict.folder_exists`).
+- `home` (`HomeInfo`): `path`, `source`, `exists`, `git` (`state`: `none`, `unavailable` or `repository`; `branch`, a full ref or null; `uncommitted`, a count or null) and `projects`: each folder directly in the home holding `.shipfr/project.md` (`folder`, `path`, `uid`, `key`, `name`, `state` and `hint`), then each registered project whose folder in the home is gone. `state` is `registered`, `unregistered` (`hint` is its `shipfr project add` command), `registered_elsewhere` (its UID is registered at another path; `hint` says what to run) or `missing`. Writes nothing and never creates the home.
+- `home set <path>` (`SetHomeResult`): `previous` (the home the setting gave before) and `path` (absolute, with its parent's real path; the folder need not exist). Refused (`invalid_input`, `details.reason`): inside the data folder (`inside_data_folder`), or onto something that is not a folder (`not_a_folder`). With `SHIPFR_PROJECTS_HOME` set it is still written, with the warning `home.overridden`.
+- `project list` (`ProjectList`) gives each project's `location`, `home` (directly in the home) or `folder` (anywhere else), and the `home` it was judged against; the text form's `IN` column. `workspace` (`WorkspaceInfo`) adds `home` (`path` and `source`).
+
 ## From another Git worktree
 
 A command run in another Git worktree of a registered checkout's repository works on the registered checkout's queue ([ADR 0008](../../../docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md)): `data`'s project path is the registered checkout, and `meta.worktree` is the root of the worktree the command ran in (absent when it ran in the registered checkout, or with `--project` from elsewhere). Text output adds `(from worktree <root>)` to the project line, and `project show` a `Worktree` line. `project add` there answers `already_registered` with the registered project.
@@ -499,6 +508,8 @@ The exit code comes from the error's category, so scripts can branch without par
 | 4 | `conflict` | `execution.ended` | A write to, or a resume of, an execution that ended (`details.outcome`, `details.ended_at`); start a new one. Nothing was written but the end of one whose lease ran out |
 | 4 | `conflict` | `execution.wrong_agent` | `execution resume` of an execution under another profile, or started without one by another actor (`details.agent`, `details.actor`). Nothing was written |
 | 4 | `conflict` | `execution.full` | An entry would take the execution file past 1 MiB; hand off, release and start a new one. Nothing was written |
+| 4 | `conflict` | `conflict.key_taken` | `project create` with a key a registered project has; `details.project` names it. Nothing was written |
+| 4 | `conflict` | `conflict.folder_exists` | `project create` where `<home>/<folder>` exists, whatever it is; `details.path`. Nothing was written |
 | 4 | `conflict` | `conflict.agent_exists` | `agent add` with a name in use; `details.agent` is the existing profile. Nothing was written |
 | 4 | `conflict` | `conflict.mount_exists` | `doc mount`: another mount has the key or the path, or one mount would be inside the other; `details` names it. Nothing was written |
 | 4 | `conflict` | `conflict.binding_taken` | `project bind`: the repository and `path_base` are bound here already (`details.reason` `repository`), the descriptor lists the key with another remote or `path_base` (`key`), or the folder is inside a registered project's folder (`inside_project`); `details.project` names the holder. Nothing was written |
