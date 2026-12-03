@@ -305,6 +305,8 @@ const REFUSAL_TEXT: Readonly<Record<DocumentRefusal, string>> = {
 	not_markdown: "not Markdown",
 	missing: "no such document",
 	too_large: "too large",
+	no_record: "no such record",
+	duplicate: "a record ID on more than one document",
 };
 
 function claimLine(claim: ClaimView): string {

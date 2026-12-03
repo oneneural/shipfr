@@ -107,6 +107,8 @@ describe("listDocs", () => {
 			revision: revisionOf(encoder.encode("# Atlas\n\nRead me.\n")),
 			size: 18,
 			modified_at: MEMORY_MTIME,
+			id: null,
+			status: null,
 		});
 		expect(list.skipped).toStrictEqual([]);
 		expect(content.descriptorWrites).toStrictEqual([]);
@@ -205,6 +207,8 @@ describe("showDoc", () => {
 			revision: revisionOf(encoder.encode("---\ntitle: The guide\n---\nBody.\n")),
 			size: 31,
 			modified_at: MEMORY_MTIME,
+			id: null,
+			status: null,
 			frontmatter: { title: "The guide" },
 			body: "Body.\n",
 			diagnostics: [],

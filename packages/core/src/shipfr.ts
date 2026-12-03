@@ -45,6 +45,7 @@ import { submitIssue } from "./submit.ts";
 import { showWorkflow, useWorkflow, validateWorkflow } from "./use-workflow.ts";
 import { decorate, gateWrite, readWarnings } from "./worktree.ts";
 import { checkProjectReadable } from "./writable.ts";
+import { createDoc, updateDoc } from "./write-docs.ts";
 
 /** ShipFR in-process: every operation over the given ports, with the same results a remote client will return. */
 export function createShipfr(ports: Ports): ShipfrApi {
@@ -312,6 +313,11 @@ export function createShipfr(ports: Ports): ShipfrApi {
 					showDoc({ content: reader.content, index: ports.index }, project, path),
 				),
 			),
+		// Writing documents (ADR 0017): the writer, the project lock, the branch gate and the journal, as an issue write.
+		createDoc: ({ scope, ...input }) =>
+			guard(() => inProject(scope, "write", (project) => createDoc(ports, project, input))),
+		updateDoc: ({ scope, ...input }) =>
+			guard(() => inProject(scope, "write", (project) => updateDoc(ports, project, input))),
 		// The two writes to the descriptor: the writer, the project lock, the branch gate and the journal.
 		mountDocs: ({ scope, ...input }) =>
 			guard(() => inProject(scope, "write", (project) => mountDocs(ports, project, input))),

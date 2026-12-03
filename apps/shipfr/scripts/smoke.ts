@@ -1837,8 +1837,10 @@ try {
 	check(
 		JSON.stringify(toolNames.sort()) ===
 			JSON.stringify([
+				"doc_create",
 				"doc_list",
 				"doc_show",
+				"doc_update",
 				"execution_handoff",
 				"execution_list",
 				"execution_progress",
@@ -1867,7 +1869,7 @@ try {
 				"server_info",
 				"workflow_show",
 			]),
-		`tools/list gives the twenty-nine tools (${toolNames.join(", ")})`,
+		`tools/list gives the thirty-one tools (${toolNames.join(", ")})`,
 	);
 	const mcpList = await tool("issue_list", {});
 	const mcpRows = (mcpList.data?.issues as { id: string; revision: string }[] | undefined) ?? [];

@@ -44,6 +44,8 @@ export type CommandName =
 	| "issue.revoke"
 	| "doc.list"
 	| "doc.show"
+	| "doc.create"
+	| "doc.update"
 	| "doc.mount"
 	| "doc.unmount"
 	| "workflow.show"

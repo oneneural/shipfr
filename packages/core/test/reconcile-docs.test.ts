@@ -68,6 +68,33 @@ const doc = (
 const abs = (path: string): string => `${ROOT}/${path}`;
 
 describe("the reconciler's documents", () => {
+	it("reports ShipFR's own document writes once, as shipfr, and an edit after them as external (ADR 0017)", async () => {
+		const { reconciler, api, documents } = setup();
+		await reconciler.reconcile(ENTRY, "all");
+		const created = await api.createDoc({
+			scope: { cwd: ROOT },
+			path: "docs/new.md",
+			body: "# New\n",
+		});
+		if (!created.ok) throw new Error(JSON.stringify(created.error));
+		const guide = await api.showDoc({ scope: { cwd: ROOT }, path: "docs/guide.md" });
+		if (!guide.ok) throw new Error(JSON.stringify(guide.error));
+		const updated = await api.updateDoc({
+			scope: { cwd: ROOT },
+			path: "docs/guide.md",
+			expected_revision: guide.value.document.revision,
+			body: "# Guide\n\nMore.\n",
+		});
+		if (!updated.ok) throw new Error(JSON.stringify(updated.error));
+		expect(await reconciler.reconcile(ENTRY, "all")).toMatchObject({ published: 0 });
+		expect(
+			documents().map((c) => [c.origin, c.kind === "document.changed" && c.document.path]),
+		).toStrictEqual([
+			["shipfr", "docs/new.md"],
+			["shipfr", "docs/guide.md"],
+		]);
+	});
+
 	it("publishes nothing for the baseline, and gives the mounts to watch with the walk's own filter", async () => {
 		const { reconciler, changes } = setup();
 		const result = await reconciler.reconcile(ENTRY, "all");

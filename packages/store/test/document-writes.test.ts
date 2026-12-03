@@ -1,0 +1,221 @@
+import {
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import type { WritePlan } from "@shipfr/core";
+import { revisionOf } from "@shipfr/markdown";
+import { describe, expect, it } from "vitest";
+import { createFileContentStore } from "../src/index.ts";
+import { tempFolder } from "./temp.ts";
+
+// ADR 0017: the store creates and edits documents inside their mount, never through a link out of it, never over an
+// existing file, and settles a write that stopped mid-way.
+
+const encoder = new TextEncoder();
+
+function project(): string {
+	const root = tempFolder();
+	mkdirSync(join(root, "docs"), { recursive: true });
+	writeFileSync(join(root, "docs", "guide.md"), "---\ntitle: Guide\n---\nOld body.\n");
+	return root;
+}
+
+function journal(plans: WritePlan[]) {
+	return { begin: async (plan: WritePlan) => void plans.push(plan) };
+}
+
+const read = (path: string): string => readFileSync(path, "utf8");
+
+describe("createDocument", () => {
+	it("creates the missing folders, the mount's own included, and journals the plan first", async () => {
+		const root = project();
+		const store = createFileContentStore();
+		const plans: WritePlan[] = [];
+		const created = await store.createDocument(
+			root,
+			{ mount: "decisions", path: "decisions/2026/decision-1-x.md" },
+			{
+				fields: [
+					{ key: "id", value: "decision-1" },
+					{ key: "title", value: "X", quote: true },
+				],
+				body: "\nWhy.\n",
+			},
+			journal(plans),
+		);
+		const text = '---\nid: decision-1\ntitle: "X"\n---\n\nWhy.\n';
+		expect(created).toStrictEqual({ kind: "created", revision: revisionOf(encoder.encode(text)) });
+		expect(read(join(root, "decisions", "2026", "decision-1-x.md"))).toBe(text);
+		expect(plans.map((p) => [p.file, p.temps.length])).toStrictEqual([
+			["decisions/2026/decision-1-x.md", 2],
+		]);
+		// No temporary file is left behind.
+		expect(readdirSync(join(root, "decisions", "2026"))).toStrictEqual(["decision-1-x.md"]);
+	});
+
+	it("writes a plain document's text as given, and never over anything", async () => {
+		const root = project();
+		const store = createFileContentStore();
+		const target = { mount: "docs", path: "docs/guide.md" };
+		expect(await store.createDocument(root, target, { fields: null, body: "New\n" })).toStrictEqual(
+			{
+				kind: "exists",
+			},
+		);
+		expect(read(join(root, "docs", "guide.md"))).toBe("---\ntitle: Guide\n---\nOld body.\n");
+		symlinkSync(join(root, "nowhere.md"), join(root, "docs", "dangling.md"));
+		expect(
+			(
+				await store.createDocument(
+					root,
+					{ mount: "docs", path: "docs/dangling.md" },
+					{ fields: null, body: "x" },
+				)
+			).kind,
+		).toBe("exists");
+		expect(existsSync(join(root, "nowhere.md"))).toBe(false);
+	});
+
+	it("refuses a folder that leads out of its mount or the root through a link, and makes nothing", async () => {
+		const root = project();
+		const outside = tempFolder();
+		symlinkSync(outside, join(root, "docs", "away"));
+		mkdirSync(join(root, "shared"));
+		symlinkSync(join(root, "shared"), join(root, "docs", "sideways"));
+		symlinkSync(outside, join(root, "linked-mount"));
+		const store = createFileContentStore();
+		const body = { fields: null, body: "x\n" };
+		expect(
+			await store.createDocument(root, { mount: "docs", path: "docs/away/new/a.md" }, body),
+		).toStrictEqual({
+			kind: "refused",
+			reason: "outside_mount",
+		});
+		expect(
+			await store.createDocument(root, { mount: "docs", path: "docs/sideways/a.md" }, body),
+		).toStrictEqual({
+			kind: "refused",
+			reason: "outside_mount",
+		});
+		expect(
+			await store.createDocument(root, { mount: "linked-mount", path: "linked-mount/a.md" }, body),
+		).toStrictEqual({ kind: "refused", reason: "outside_root" });
+		writeFileSync(join(root, "docs", "file"), "x");
+		expect(
+			await store.createDocument(root, { mount: "docs", path: "docs/file/a.md" }, body),
+		).toStrictEqual({
+			kind: "refused",
+			reason: "not_folder",
+		});
+		expect(readdirSync(outside)).toStrictEqual([]);
+		expect(readdirSync(join(root, "shared"))).toStrictEqual([]);
+	});
+
+	it("follows a link to a folder that stays inside the mount", async () => {
+		const root = project();
+		mkdirSync(join(root, "docs", "real"));
+		symlinkSync(join(root, "docs", "real"), join(root, "docs", "alias"));
+		const store = createFileContentStore();
+		const created = await store.createDocument(
+			root,
+			{ mount: "docs", path: "docs/alias/a.md" },
+			{ fields: null, body: "A\n" },
+		);
+		expect(created.kind).toBe("created");
+		expect(read(join(root, "docs", "real", "a.md"))).toBe("A\n");
+	});
+});
+
+describe("editDocument", () => {
+	it("replaces the body and keeps the frontmatter and the file's mode", async () => {
+		const root = project();
+		const store = createFileContentStore();
+		const path = join(root, "docs", "guide.md");
+		const before = revisionOf(readFileSync(path));
+		const plans: WritePlan[] = [];
+		const written = await store.editDocument(
+			root,
+			{ mount: "docs", path: "docs/guide.md" },
+			{
+				fields: [{ key: "status", value: "draft" }],
+				body: "New body.\n",
+				expectedRevision: before,
+			},
+			journal(plans),
+		);
+		expect(written.kind).toBe("written");
+		expect(read(path)).toBe("---\ntitle: Guide\nstatus: draft\n---\nNew body.\n");
+		expect(plans[0]?.file).toBe("docs/guide.md");
+		expect(readdirSync(join(root, "docs"))).toStrictEqual(["guide.md"]);
+	});
+
+	it("is stale when the bytes changed, and writes nothing", async () => {
+		const root = project();
+		const store = createFileContentStore();
+		const path = join(root, "docs", "guide.md");
+		const stale = await store.editDocument(
+			root,
+			{ mount: "docs", path: "docs/guide.md" },
+			{ fields: [], body: "Mine.\n", expectedRevision: `sha256:${"0".repeat(64)}` },
+		);
+		expect(stale).toStrictEqual({ kind: "stale", currentRevision: revisionOf(readFileSync(path)) });
+		expect(read(path)).toContain("Old body.");
+	});
+
+	it("never writes through a link: a document link and a folder out of the mount", async () => {
+		const root = project();
+		const outside = tempFolder();
+		writeFileSync(join(outside, "secret.md"), "secret\n");
+		symlinkSync(outside, join(root, "docs", "away"));
+		symlinkSync(join(root, "docs", "guide.md"), join(root, "docs", "alias.md"));
+		const store = createFileContentStore();
+		const revision = revisionOf(encoder.encode("secret\n"));
+		expect(
+			await store.editDocument(
+				root,
+				{ mount: "docs", path: "docs/away/secret.md" },
+				{ fields: [], body: "x\n", expectedRevision: revision },
+			),
+		).toStrictEqual({ kind: "missing" });
+		await expect(
+			store.editDocument(
+				root,
+				{ mount: "docs", path: "docs/alias.md" },
+				{
+					fields: [],
+					body: "x\n",
+					expectedRevision: revisionOf(readFileSync(join(root, "docs", "guide.md"))),
+				},
+			),
+		).rejects.toThrow(/symbolic link/);
+		expect(read(join(outside, "secret.md"))).toBe("secret\n");
+		expect(lstatSync(join(root, "docs", "alias.md")).isSymbolicLink()).toBe(true);
+	});
+});
+
+describe("settling a document write", () => {
+	it("reads the revision by path and removes only the write's own temporary files", async () => {
+		const root = project();
+		const store = createFileContentStore();
+		const temp = `.guide.md.${process.pid}.0000000a.tmp`;
+		writeFileSync(join(root, "docs", temp), "half");
+		writeFileSync(join(root, "docs", ".other.tmp"), "keep");
+		expect(await store.documentRevision(root, "docs/guide.md")).toStrictEqual({
+			kind: "read",
+			revision: revisionOf(readFileSync(join(root, "docs", "guide.md"))),
+		});
+		expect(await store.documentRevision(root, "docs/none.md")).toStrictEqual({ kind: "missing" });
+		await store.settleDocumentWrite(
+			root,
+			{ file: "docs/guide.md", temps: [temp, "../escape"] },
+			"back",
+		);
+		expect(readdirSync(join(root, "docs")).sort()).toStrictEqual([".other.tmp", "guide.md"]);
+	});
+});

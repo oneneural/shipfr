@@ -6,7 +6,7 @@ import { isDefaultExcluded, patternProblem } from "./exclusions.ts";
 const MOUNT_KEY = /^[a-z][a-z0-9-]{1,31}$/;
 
 /** The keys a mount defines; any other is kept as written and noted. */
-const MOUNT_KEYS = new Set(["key", "path", "exclude", "landing"]);
+const MOUNT_KEYS = new Set(["key", "path", "exclude", "landing", "editable"]);
 
 export function isMountKey(value: string): boolean {
 	return MOUNT_KEY.test(value);
@@ -45,10 +45,20 @@ export function readMounts(value: unknown, line: number | undefined): Mounts {
 			return;
 		}
 		const entries = item as Readonly<Record<string, unknown>>;
-		const mount = readMount(entries);
-		if (typeof mount === "string") {
-			warn(`${name} ${mount}, so it is skipped.`);
+		const read = readMount(entries);
+		if (typeof read === "string") {
+			warn(`${name} ${read}, so it is skipped.`);
 			return;
+		}
+		let mount = read;
+		// ADR 0017: writable unless it says `editable: false`; any other value is read-only, with a warning.
+		const { editable } = entries;
+		if (editable === false) mount = { ...mount, editable: false };
+		else if (editable !== undefined && editable !== true) {
+			warn(
+				`Mount \`${mount.key}\` has an \`editable\` that is neither true nor false, so ShipFR writes no document in it.`,
+			);
+			mount = { ...mount, editable: false };
 		}
 		for (const key of Object.keys(entries)) {
 			if (MOUNT_KEYS.has(key)) continue;

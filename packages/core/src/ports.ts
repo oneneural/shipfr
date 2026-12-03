@@ -253,6 +253,63 @@ export type ExecutionWrite =
 	| { readonly kind: "too_large"; readonly size: number }
 	| { readonly kind: "refused"; readonly message: string };
 
+/**
+ * A new document core decided on (ADR 0017): a record's frontmatter keys in order and its body, or, with no fields,
+ * the whole text as given.
+ */
+export interface NewDocument {
+	/** Null: the file is `body`'s text alone. */
+	readonly fields: readonly NewIssueField[] | null;
+	readonly body: string;
+}
+
+/** Where a document write goes: the mount that holds it and the document's path, both relative to the project root. */
+export interface DocumentTarget {
+	readonly mount: string;
+	readonly path: string;
+}
+
+/** What happened to a new document. Nothing is written unless it is `created`. */
+export type DocumentCreateWrite =
+	| { readonly kind: "created"; readonly revision: string }
+	/** Something (a file, a folder, a link) already has the name. */
+	| { readonly kind: "exists" }
+	/** The file would pass `MAX_DOCUMENT_BYTES`. */
+	| { readonly kind: "too_large"; readonly size: number }
+	/**
+	 * Its folder can't hold it: a symbolic link along the way leads out of the mount (`outside_mount`) or the project
+	 * root (`outside_root`), or a file stands where a folder must be (`not_folder`).
+	 */
+	| { readonly kind: "refused"; readonly reason: "outside_mount" | "outside_root" | "not_folder" };
+
+/** A document edit core decided on (ADR 0017): keys to splice, a new body, and the revision it must still have. */
+export interface DocumentEdit {
+	readonly fields: readonly {
+		readonly key: string;
+		readonly value: string | null;
+		readonly quote?: boolean;
+	}[];
+	readonly body?: string;
+	readonly expectedRevision: string;
+}
+
+/** What happened to a document the writer was asked to edit. Nothing is written unless it is `written`. */
+export type DocumentWrite =
+	| { readonly kind: "written"; readonly revision: string }
+	| { readonly kind: "unchanged" }
+	| { readonly kind: "stale"; readonly currentRevision: string }
+	/** The splice can't set a key there (no frontmatter, or one it can't edit). */
+	| { readonly kind: "refused"; readonly diagnostics: readonly Diagnostic[] }
+	/** Not a regular file inside its mount any more: gone, or a link out of it. */
+	| { readonly kind: "missing" }
+	| { readonly kind: "too_large"; readonly size: number };
+
+/** A document's revision now, for settling a write to it that stopped mid-way. */
+export type DocumentRevisionRead =
+	| { readonly kind: "read"; readonly revision: string }
+	| { readonly kind: "missing" }
+	| { readonly kind: "unreadable" };
+
 /** What happened to a new issue file: created, with the revision of its bytes, or a file already had the name. */
 export type IssueCreateWrite =
 	| { readonly kind: "created"; readonly revision: string }
@@ -375,11 +432,44 @@ export interface ContentWriter {
 		write: Pick<WritePlan, "file" | "temps">,
 		direction: "back" | "forward",
 	): Promise<void>;
+	/**
+	 * Creates a document (ADR 0017) atomically, never over anything that has the name: the mount's real path must be
+	 * inside the root and the new file's folder inside the mount's real path; the missing folders between them, the
+	 * mount's own included, are made one by one. The journal gets the plan first, with `file` set to the path.
+	 */
+	createDocument(
+		root: string,
+		target: DocumentTarget,
+		document: NewDocument,
+		journal?: WriteJournal,
+	): Promise<DocumentCreateWrite>;
+	/**
+	 * Splices an edit into a document (`editDocument`) in one atomic write, only if its real path is still inside its
+	 * mount and its bytes still have `expectedRevision` (checked against the bytes read and again just before the
+	 * rename). The journal gets the plan first, with `file` set to the path.
+	 */
+	editDocument(
+		root: string,
+		target: DocumentTarget,
+		edit: DocumentEdit,
+		journal?: WriteJournal,
+	): Promise<DocumentWrite>;
+	/** The revision of the document at `path` (relative to the root) now; links are not followed. */
+	documentRevision(root: string, path: string): Promise<DocumentRevisionRead>;
+	/** `settleWrite` for a write to a document: `write.file` is its path relative to the root. */
+	settleDocumentWrite(
+		root: string,
+		write: Pick<WritePlan, "file" | "temps">,
+		direction: "back" | "forward",
+	): Promise<void>;
 }
 
 /** What a write is about to do to an issue file: what the writer tells the journal before it touches anything. */
 export interface WritePlan {
-	/** The entry of `.shipfr/issues/` it writes; `project.md` for a descriptor write (`doc.mount`, `doc.unmount`). */
+	/**
+	 * The entry of `.shipfr/issues/` it writes; `project.md` for a descriptor write (`doc.mount`, `doc.unmount`); the
+	 * path relative to the root for a document write (`doc.create`, `doc.update`).
+	 */
 	readonly file: string;
 	/** The revision of the bytes it will write. */
 	readonly newRevision: string;
@@ -593,6 +683,9 @@ export type KeyedOperation =
 	| "issue.next"
 	| "doc.mount"
 	| "doc.unmount"
+	/** A document created or updated (ADR 0017): its key, and the journal entry of its file. */
+	| "doc.create"
+	| "doc.update"
 	| "workflow.use"
 	/** The descriptor's half of a repository binding (ADR 0016): added, or removed. Journal entries only. */
 	| "project.bind"
