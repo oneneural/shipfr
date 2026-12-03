@@ -49,7 +49,7 @@ describe("Markdown", () => {
 				"~~old~~",
 			].join("\n"),
 		);
-		expect(html).toContain(">Objective</h2>");
+		expect(html).toMatch(/<h2 id="md-objective"[^>]*>Objective<a href="#md-objective"/);
 		expect(html).toContain("<strong");
 		expect(html).toContain(">--resume</code>");
 		expect(html).toMatch(/<input[^>]*type="checkbox"[^>]*disabled=""[^>]*checked=""/);

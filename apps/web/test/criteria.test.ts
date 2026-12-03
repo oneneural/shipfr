@@ -89,13 +89,13 @@ describe("criteria in the body", () => {
 	it("puts each section's progress on its heading, and leaves other task lists as they were", () => {
 		const html = render(CRITERIA, 10);
 		expect(html).toMatch(
-			/<h2[^>]*>Acceptance criteria<span[^>]*title="Acceptance criteria: 1 of 3 checked"/,
+			/<h2[^>]*>Acceptance criteria<a [^>]*data-heading-anchor.*?<\/a><span[^>]*title="Acceptance criteria: 1 of 3 checked"/,
 		);
 		expect(html).toMatch(
-			/<h2[^>]*>Definition of Done<span[^>]*title="Definition of Done: 1 of 2 checked"/,
+			/<h2[^>]*>Definition of Done<a [^>]*data-heading-anchor.*?<\/a><span[^>]*title="Definition of Done: 1 of 2 checked"/,
 		);
-		expect(html).toMatch(/<h2[^>]*>Goal<\/h2>/);
-		expect(html).toMatch(/<h2[^>]*>Notes<\/h2>/);
+		expect(html).toMatch(/<h2[^>]*>Goal<a [^>]*data-heading-anchor.*?<\/a><\/h2>/);
+		expect(html).toMatch(/<h2[^>]*>Notes<a [^>]*data-heading-anchor.*?<\/a><\/h2>/);
 		expect(html).toMatch(
 			/<li class="relative pl-6[^"]*"><input type="checkbox" disabled=""[^>]*\/> Ask Dana/,
 		);
