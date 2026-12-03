@@ -191,6 +191,9 @@ describe.skipIf(browser === null)("workflows, blocks and criteria in the web (SH
 		expect(railText).toContain("BlockedExternalWaiting for the mail vendor");
 		expect(railText).toContain("Next actionVendor enables the account");
 		expect(railText).toContain("Next bydana");
+		// The CLI's word for blocked_by (SHIP-271.3): the blocked flag above is a separate fact (ADR 0012).
+		expect(railText).toContain("Waits onATL-31");
+		expect(railText).not.toContain("Blocked by");
 		expect(
 			await js<string>(
 				page,

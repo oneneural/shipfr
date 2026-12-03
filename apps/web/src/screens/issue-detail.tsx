@@ -411,7 +411,7 @@ export function Properties({
 				</Property>
 			) : null}
 			{shown.kind === "full" && shown.blockers.length > 0 ? (
-				<Property label="Blocked by">
+				<Property label="Waits on">
 					<IssueLinks issues={shown.blockers} project={project} kind="blocked-by" />
 				</Property>
 			) : null}
