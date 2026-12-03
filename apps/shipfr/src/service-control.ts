@@ -51,6 +51,8 @@ export interface ServiceControlDeps {
 	readonly onShutdownSignal?: (stop: () => void) => void;
 	/** The built web app the service serves. */
 	readonly web?: WebApp;
+	/** The OS user's name: who a signed-in browser's edits are by (SHIP-271.8). */
+	readonly user?: string;
 	/** Where the foreground service writes its log lines (the log file, when started in the background). */
 	readonly log: (line: string) => void;
 	/** Whether a pid still runs; the store's check by default (tests slow it down). */
@@ -233,6 +235,7 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 					pid: deps.pid,
 					log: deps.log,
 					...(deps.web === undefined ? {} : { web: deps.web }),
+					...(deps.user === undefined ? {} : { user: deps.user }),
 					...(deps.onShutdownSignal === undefined
 						? {}
 						: { onShutdownSignal: deps.onShutdownSignal }),

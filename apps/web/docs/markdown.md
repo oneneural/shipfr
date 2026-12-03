@@ -4,7 +4,7 @@ An issue's body and a mounted document are text from files anyone can write, so 
 
 ## What is rendered
 
-react-markdown with remark-gfm turns the text into React elements: headings, paragraphs, emphasis, lists, task lists (as disabled checkboxes), block quotes, code (Geist Mono, fenced code highlighted, below), tables, strikethrough, and links written as `[text](url)`, `<url>` or a bare `https://` address. Each element is styled with the app's tokens; there is no typography plugin.
+react-markdown with remark-gfm turns the text into React elements: headings, paragraphs, emphasis, lists, task lists (boxes that tick on an issue page, [below](#ticking-a-box); read-only in documents), block quotes, code (Geist Mono, fenced code highlighted, below), tables, strikethrough, and links written as `[text](url)`, `<url>` or a bare `https://` address. Each element is styled with the app's tokens; there is no typography plugin.
 
 ## What never is
 
@@ -25,8 +25,15 @@ A document renders with the same components at the document size (15 / 26, at mo
 
 ## Acceptance criteria and Definition of Done
 
-An issue's criteria render in place, where the body has them (ADR 0012), not as a second list. Core decides which lines are items: `IssueDetail.criteria` gives each item's file line, and `body_line` the file line the body starts on, so `bodyCriteria` (`src/criteria.ts`) places each on its body line, and the renderer swaps that task item for a criterion: its box (a real `<input type="checkbox">`, drawn by hand and read-only until SHIP-271.8 makes it tick), its ID in Geist Mono apart from the text, then the text as rendered; a removed item is struck through with a Removed tag. Each `li` carries `data-criterion` (the ID, empty for an item without one), `data-section`, `data-line`, `data-checked` and `data-removed`. The level-2 heading above a section's items shows the section's progress (`1/3`). Other task lists, such as one under `## Notes`, render as ordinary task lists.
+An issue's criteria render in place, where the body has them (ADR 0012), not as a second list. Core decides which lines are items: `IssueDetail.criteria` gives each item's file line, and `body_line` the file line the body starts on, so `bodyCriteria` (`src/criteria.ts`) places each on its body line, and the renderer swaps that task item for a criterion: its box (a real `<input type="checkbox">`, drawn by hand; it ticks, [below](#ticking-a-box), unless the item was removed), its ID in Geist Mono apart from the text, then the text as rendered; a removed item is struck through with a Removed tag. Each `li` carries `data-criterion` (the ID, empty for an item without one), `data-section`, `data-line`, `data-checked` and `data-removed`. The level-2 heading above a section's items shows the section's progress (`1/3`). Other task lists, such as one under `## Notes`, render as ordinary task lists.
 
 ## Later
 
 Diagrams (Mermaid) and local images (SHIP-120, M3).
+
+## Ticking a box
+
+On an issue (the full page and the pane), every task-list box ticks, as in Linear (SHIP-271.8): a click or Space on the focused box. `Markdown` takes `ticking` (`BoxTicking`: the body's first file line and a `tick(line, checked, id)` callback); without it the boxes stay read-only, as in documents. A criterion's box gives its `Criterion.line`; any other task item's `li` gets `data-task-line` (its file line) and `data-checked`. The components read the criteria and ticking from a context, so their identity holds as the issue changes and a box ticked from the keyboard keeps its focus.
+
+`useTicking` (`src/ticking.ts`) shows the tick at once: `tickedShow` (`src/checklist.ts`, pure) flips the one character in the cached issue, its criterion and the progress. Then it sends `editIssue` with `task_item` and the revision the page shows, one box at a time, each under the revision the last one left. A refusal puts the box back and says why above the body (`data-tick-notice`): the file changed since the page read it (`stale`: the issue is read again), another agent holds the claim and so its criteria (`claimed`: who, by core's `details.actor` and `via`), or the error's message. The service writes as the signed-in local user. Core decides what a line is and the fence ([criteria](../../../packages/core/docs/criteria.md#one-box-by-its-line)).
+

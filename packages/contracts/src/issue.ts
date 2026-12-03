@@ -213,6 +213,19 @@ export interface CriteriaEditInput {
 	readonly texts?: readonly string[];
 }
 
+/**
+ * Sets the box of one task-list item in the body (SHIP-271.8): the line `- [ ] text` (any bullet, `1.` or `1)`, any
+ * indent, inside a block quote too) on file line `line`, changing only the character between the brackets. An
+ * acceptance criterion or Definition of Done item is fenced on a claimed issue like a criteria check (ADR 0012); any
+ * other task item is open, under the revision check.
+ */
+export interface TaskItemInput {
+	/** The item's line in the file, 1-based, as `Criterion.line` and diagnostics count it. */
+	readonly line: number;
+	/** `true` checks it (`x`), `false` unchecks it (a space). Already so: nothing changes. */
+	readonly checked: boolean;
+}
+
 /** What a criteria command did with each item, and the section after it. */
 export interface CriteriaEdit {
 	readonly section: CriteriaSection;

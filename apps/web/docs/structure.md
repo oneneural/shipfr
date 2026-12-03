@@ -16,6 +16,8 @@ Vite (Rolldown) with the React plugin, React 19, TanStack Router (routes in code
 | `src/live.ts` | Follows the event stream: what each event makes stale is `invalidationsFor` (`src/issues.ts`); it says when the connection drops, stops or is refused |
 | `src/statuses.ts` | A status's label and category: the project's own states (`StatesContext`, from `IssueList.states` and `IssueShow.states`), then the presets', then the slug |
 | `src/criteria.ts` | Places an issue's acceptance criteria and Definition of Done (as core read them) on the body's lines, for the Markdown rendering |
+| `src/checklist.ts` | A ticked box as the page shows it at once (the body's character, the criterion and progress), and what a refused tick says |
+| `src/ticking.ts` | Ticking the body's boxes on an issue: the optimistic update, the write under the shown revision, one at a time, and the refusal notice |
 | `src/issues.ts` | Pure helpers for the issue list: groups and their order, the filter, criteria progress text, issue refs in URLs, relative times, the selection's moves, what an event makes stale, the detail panel's width |
 | `src/docs.ts` | Pure helpers for docs: a document's URL, the mounted-files tree, where a relative link in a document leads, frontmatter as properties, the document a project's docs open on |
 | `src/search.ts` | Pure helpers for search: the URL's values, the result groups, where a hit opens, a snippet's marked words, the index's label in the status bar |

@@ -84,6 +84,11 @@ export interface RecordChange {
 	 * For an `issue.edited` whose move a person overrode (ADR 0012): the reason and who overrode. Absent otherwise.
 	 */
 	readonly override?: MoveOverride;
+	/**
+	 * Who made an `issue.edited` the service wrote, when the edit named someone: the claim holder's actor, else the
+	 * edit's `actor` (for a signed-in browser, the local user the service runs as). Absent otherwise.
+	 */
+	readonly actor?: string;
 }
 
 /**

@@ -47,14 +47,16 @@ writeFileSync(join(root, "favicon-32.png"), "png");
 writeFileSync(join(root, ".secret.html"), "no");
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-function setup() {
+function setup(user?: string) {
 	let clock = new Date("2026-11-30T10:00:00Z");
 	const calls: string[] = [];
+	const inputs: unknown[] = [];
 	const api = Object.fromEntries(
 		Object.keys(API_ROUTES).map((name) => [
 			name,
-			async () => {
+			async (input: unknown) => {
 				calls.push(name);
+				inputs.push(input);
 				return { ok: true, value: name, warnings: [] };
 			},
 		]),
@@ -71,6 +73,7 @@ function setup() {
 		heartbeatMs: 60_000,
 		sessions: createWebSessions({ now }),
 		web: createWebApp(root),
+		...(user === undefined ? {} : { user }),
 	});
 	const request = (path: string, init: RequestInit = {}) => app.request(`${BASE}${path}`, init);
 	const mint = async (): Promise<WebCode> => {
@@ -113,6 +116,7 @@ function setup() {
 		signIn,
 		fromPage,
 		calls,
+		inputs,
 		onStop,
 		advance: (ms: number) => {
 			clock = new Date(clock.getTime() + ms);
@@ -199,8 +203,8 @@ describe("the browser's sign-in", () => {
 });
 
 describe("a signed-in browser's calls", () => {
-	async function signedIn() {
-		const context = setup();
+	async function signedIn(user?: string) {
+		const context = setup(user);
 		const { code } = await context.mint();
 		const { cookie } = await context.signIn(`${BASE}${WEB_SIGN_IN_ROUTE}?code=${code}`);
 		if (cookie === undefined) throw new Error("no cookie");
@@ -286,6 +290,41 @@ describe("a signed-in browser's calls", () => {
 		const rebuild = await fromPage(API_ROUTES.rebuildIndex, cookie);
 		expect(rebuild.status).toBe(403);
 		expect(calls).not.toContain("rebuildIndex");
+	});
+
+	it("edits as the local user the service runs as, whatever actor the page sent (SHIP-271.8)", async () => {
+		const edit = {
+			scope: { cwd: "/" },
+			ref: "ATL-1",
+			task_item: { line: 12, checked: true },
+			actor: "mallory",
+		};
+		const send = (cookie: string | undefined, headers: Record<string, string>) =>
+			context.request(API_ROUTES.editIssue, {
+				method: "POST",
+				headers: { "content-type": "application/json", ...headers, ...(cookie ? { cookie } : {}) },
+				body: JSON.stringify(edit),
+			});
+		const context = await signedIn("dana");
+		expect(
+			(await send(context.cookie, { origin: BASE, "sec-fetch-site": "same-origin" })).status,
+		).toBe(200);
+		// The token's callers name themselves: the CLI and MCP send their own actor.
+		expect((await send(undefined, { authorization: `Bearer ${TOKEN}` })).status).toBe(200);
+		expect(context.inputs).toStrictEqual([{ ...edit, actor: "dana" }, edit]);
+		// With no local user known, the page's actor is dropped rather than believed.
+		const unnamed = await signedIn();
+		await unnamed.request(API_ROUTES.editIssue, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				cookie: unnamed.cookie,
+				origin: BASE,
+			},
+			body: JSON.stringify(edit),
+		});
+		const { actor: _actor, ...withoutActor } = edit;
+		expect(unnamed.inputs).toStrictEqual([withoutActor]);
 	});
 
 	it("never lets the cookie stand in for a wrong token", async () => {

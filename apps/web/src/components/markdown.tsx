@@ -4,10 +4,13 @@ import {
 	Children,
 	type ComponentProps,
 	cloneElement,
+	createContext,
 	isValidElement,
 	type MouseEvent,
 	type ReactElement,
 	type ReactNode,
+	useContext,
+	useId,
 	useMemo,
 } from "react";
 import ReactMarkdown, { type Components, type Options } from "react-markdown";
@@ -105,6 +108,15 @@ function ImageChip({ src, alt }: ComponentProps<"img">): ReactElement {
 	);
 }
 
+/**
+ * Ticking a task-list box in an issue's body (SHIP-271.8): `bodyLine` is the file line the body starts on, and `tick`
+ * is told the box's file line, what it should say, and the criterion's ID (null for any other item).
+ */
+export interface BoxTicking {
+	readonly bodyLine: number;
+	tick(line: number, checked: boolean, id: string | null): void;
+}
+
 /** How text is set: an issue body in the app's dense UI size, or a document at the guide's reading size (15 / 26). */
 export type MarkdownVariant = "issue" | "document";
 
@@ -132,17 +144,23 @@ const HEADINGS: Readonly<Record<MarkdownVariant, readonly string[]>> = {
  * Each element with the app's tokens; no typography plugin. `node` is react-markdown's, never passed to the DOM.
  * Built per variant and per set of document links.
  */
-function markdownComponents(
-	variant: MarkdownVariant,
-	docLinks: DocLinks | undefined,
-	criteria: BodyCriteria | undefined,
-): Components {
+/**
+ * The body's criteria and ticking, read by the components through context so they keep their identity as these change:
+ * new components would remount the body, and a box ticked from the keyboard would lose its focus.
+ */
+const BodyContext = createContext<{
+	readonly criteria: BodyCriteria | undefined;
+	readonly ticking: BoxTicking | undefined;
+}>({ criteria: undefined, ticking: undefined });
+
+function markdownComponents(variant: MarkdownVariant, docLinks: DocLinks | undefined): Components {
 	const h = HEADINGS[variant];
 	return {
 		...SHARED,
 		a: ({ node: _node, ...props }) => <SafeLink {...props} docLinks={docLinks} />,
 		h1: ({ node: _node, ...props }) => <h1 className={h[0]} {...props} />,
 		h2: ({ node, children, ...props }) => {
+			const { criteria } = useContext(BodyContext);
 			const section = sectionOf(node?.properties?.[SECTION_PROPERTY]);
 			const progress = section === null ? undefined : criteria?.progress[section];
 			return (
@@ -160,9 +178,24 @@ function markdownComponents(
 			);
 		},
 		li: ({ node, className, children, ...props }) => {
+			const { criteria, ticking } = useContext(BodyContext);
 			const line = node?.position?.start.line;
 			const item = line === undefined ? undefined : criteria?.items.get(line);
-			if (item !== undefined) return <CriterionItem item={item}>{children}</CriterionItem>;
+			if (item !== undefined) {
+				return (
+					<CriterionItem item={item} ticking={ticking}>
+						{children}
+					</CriterionItem>
+				);
+			}
+			const checked = className === "task-list-item" ? boxOf(children) : null;
+			if (ticking !== undefined && line !== undefined && checked !== null) {
+				return (
+					<TaskItem line={ticking.bodyLine + line - 1} checked={checked} ticking={ticking}>
+						{children}
+					</TaskItem>
+				);
+			}
 			return (
 				<li
 					className={className === "task-list-item" ? "relative pl-6 [&>p]:my-0" : "pl-0.5"}
@@ -291,7 +324,7 @@ function markCriteriaHeadings(criteria: BodyCriteria) {
  */
 function withoutBoxAndId(
 	children: ReactNode,
-	item: BodyCriterion,
+	item: { readonly id: string | null },
 	state: { leading: boolean },
 ): ReactNode[] {
 	return Children.toArray(children).flatMap((child): ReactNode[] => {
@@ -318,16 +351,100 @@ function withoutBoxAndId(
 	});
 }
 
+/** Whether GFM's own box among an item's leading children is checked; null when it has none. */
+function boxOf(children: ReactNode): boolean | null {
+	for (const child of Children.toArray(children)) {
+		if (typeof child === "string") {
+			if (child.trim() === "") continue;
+			return null;
+		}
+		if (!isValidElement<{ type?: unknown; checked?: unknown; children?: ReactNode }>(child)) {
+			return null;
+		}
+		if (child.props.type === "checkbox") return child.props.checked === true;
+		return child.type === "p" ? boxOf(child.props.children) : null;
+	}
+	return null;
+}
+
 /**
- * One acceptance criterion or Definition of Done item, from core's reading of the body (ADR 0012): its box (read-only
- * here; SHIP-271.8 makes it tick), its ID apart, then its text as rendered. A removed item is struck through and says
- * so. The `data-*` attributes name the item for tests and for the box's later handler.
+ * A task-list box drawn by hand (a disabled native box greys out its check). With `onTick` it is a real control:
+ * focusable, Space or a click sets it (SHIP-271.8); without, it is read-only.
+ */
+function TaskBox({
+	checked,
+	onTick,
+	dim,
+	...label
+}: {
+	checked: boolean;
+	onTick: ((checked: boolean) => void) | undefined;
+	dim?: boolean;
+	"aria-label"?: string;
+	"aria-labelledby"?: string;
+}): ReactElement {
+	return (
+		<span className={cn("absolute top-[4px] left-0 flex size-3.5", dim && "opacity-50")}>
+			<input
+				type="checkbox"
+				checked={checked}
+				disabled={onTick === undefined}
+				readOnly={onTick === undefined}
+				onChange={onTick === undefined ? undefined : (event) => onTick(event.currentTarget.checked)}
+				{...label}
+				className="peer size-3.5 appearance-none rounded-[3px] border border-muted-foreground/60 bg-background transition-colors duration-100 checked:border-status-done checked:bg-status-done focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 focus-visible:outline-solid enabled:cursor-pointer enabled:hover:border-foreground"
+			/>
+			<Check
+				className="pointer-events-none absolute inset-0 hidden size-3.5 p-0.5 text-background peer-checked:block"
+				strokeWidth={3}
+				aria-hidden="true"
+			/>
+		</span>
+	);
+}
+
+/** A task-list item that is no criterion: its box ticks when the page allows it (SHIP-271.8). */
+function TaskItem({
+	line,
+	checked,
+	ticking,
+	children,
+}: {
+	line: number;
+	checked: boolean;
+	ticking: BoxTicking;
+	children: ReactNode;
+}): ReactElement {
+	const id = useId();
+	const rest = withoutBoxAndId(children, { id: null }, { leading: true });
+	return (
+		<li
+			data-task-line={line}
+			data-checked={checked ? "true" : "false"}
+			className="relative pl-6 [&>p]:my-0"
+		>
+			<TaskBox
+				checked={checked}
+				aria-labelledby={id}
+				onTick={(next) => ticking.tick(line, next, null)}
+			/>
+			<span id={id}>{rest}</span>
+		</li>
+	);
+}
+
+/**
+ * One acceptance criterion or Definition of Done item, from core's reading of the body (ADR 0012): its box, its ID
+ * apart, then its text as rendered. A removed item is struck through, says so, and its box can't be ticked. The
+ * `data-*` attributes name the item for tests.
  */
 function CriterionItem({
 	item,
+	ticking,
 	children,
 }: {
 	item: BodyCriterion;
+	ticking: BoxTicking | undefined;
 	children: ReactNode;
 }): ReactElement {
 	const rest = withoutBoxAndId(children, item, { leading: true });
@@ -340,22 +457,16 @@ function CriterionItem({
 			data-removed={item.removed ? "true" : "false"}
 			className="relative flex items-baseline gap-2 pl-6 [&>p]:my-0"
 		>
-			{/* A real checkbox, read-only for now, drawn by hand: a disabled native box greys out its check. */}
-			<span className={cn("absolute top-[4px] left-0 flex size-3.5", item.removed && "opacity-50")}>
-				<input
-					type="checkbox"
-					checked={item.checked}
-					disabled
-					readOnly
-					aria-label={criterionLabel(item)}
-					className="peer size-3.5 appearance-none rounded-[3px] border border-muted-foreground/60 bg-background checked:border-status-done checked:bg-status-done"
-				/>
-				<Check
-					className="pointer-events-none absolute inset-0 hidden size-3.5 p-0.5 text-background peer-checked:block"
-					strokeWidth={3}
-					aria-hidden="true"
-				/>
-			</span>
+			<TaskBox
+				checked={item.checked}
+				dim={item.removed}
+				aria-label={criterionLabel(item)}
+				onTick={
+					ticking === undefined || item.removed
+						? undefined
+						: (next) => ticking.tick(item.line, next, item.id)
+				}
+			/>
 			{item.id === null ? null : (
 				<span className="shrink-0 font-mono text-[12px] text-muted-foreground">{item.id}</span>
 			)}
@@ -382,18 +493,19 @@ export function Markdown({
 	variant = "issue",
 	docLinks,
 	criteria,
+	ticking,
 }: {
 	text: string;
 	variant?: MarkdownVariant;
 	docLinks?: DocLinks;
 	/** An issue's criteria, placed on their body lines: each item shows as a criterion (ADR 0012). */
 	criteria?: BodyCriteria | null;
+	/** Lets the reader tick the body's task-list boxes (SHIP-271.8); without it they are read-only. */
+	ticking?: BoxTicking;
 }): ReactElement {
 	const placed = criteria ?? undefined;
-	const components = useMemo(
-		() => markdownComponents(variant, docLinks, placed),
-		[variant, docLinks, placed],
-	);
+	const components = useMemo(() => markdownComponents(variant, docLinks), [variant, docLinks]);
+	const body = useMemo(() => ({ criteria: placed, ticking }), [placed, ticking]);
 	const remark = useMemo<Options["remarkPlugins"]>(
 		() => (placed === undefined ? REMARK : [remarkGfm, [markCriteriaHeadings, placed]]),
 		[placed],
@@ -405,14 +517,16 @@ export function Markdown({
 				variant === "document" ? "max-w-[72ch] text-[15px] leading-[26px]" : "text-sm",
 			)}
 		>
-			<ReactMarkdown
-				remarkPlugins={remark}
-				rehypePlugins={REHYPE}
-				components={components}
-				urlTransform={keepUrl}
-			>
-				{text}
-			</ReactMarkdown>
+			<BodyContext.Provider value={body}>
+				<ReactMarkdown
+					remarkPlugins={remark}
+					rehypePlugins={REHYPE}
+					components={components}
+					urlTransform={keepUrl}
+				>
+					{text}
+				</ReactMarkdown>
+			</BodyContext.Provider>
 		</div>
 	);
 }

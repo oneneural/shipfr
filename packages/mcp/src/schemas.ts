@@ -80,8 +80,8 @@ type BlockedKeys =
 	| "blocked_next_action";
 /** The keys `issue_dep_add` and `issue_dep_remove` set: `issue_edit` leaves them to those tools. */
 type DependencyKeys = "add_blocked_by" | "remove_blocked_by";
-/** `issue_criteria` changes criteria items: `issue_edit` leaves them to it. */
-type CriteriaKeys = "criteria";
+/** `issue_criteria` changes criteria items: `issue_edit` leaves them to it, and a box by line to the web page. */
+type CriteriaKeys = "criteria" | "task_item";
 /** `issue_move` checks a move; nothing over MCP overrides one (ADR 0012). */
 type MoveKeys = "check" | "override";
 /** As `EditIssueInput`, but the revision the agent read is required; the holder is the session's, never an argument. */

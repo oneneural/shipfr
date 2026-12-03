@@ -19,7 +19,14 @@ import type {
 	UnmountDocsInput,
 } from "./docs.ts";
 import type { ShipfrError } from "./errors.ts";
-import type { CriteriaEditInput, IssueCreate, IssueEdit, IssueList, IssueShow } from "./issue.ts";
+import type {
+	CriteriaEditInput,
+	IssueCreate,
+	IssueEdit,
+	IssueList,
+	IssueShow,
+	TaskItemInput,
+} from "./issue.ts";
 import type {
 	AddProjectResult,
 	ProjectDetail,
@@ -201,6 +208,12 @@ export interface EditIssueInput {
 	 * service's event, not in the file. Needs `status`. The CLI sends it (`--override --reason`); MCP has no override.
 	 */
 	readonly override?: { readonly reason: string };
+	/**
+	 * Checks or unchecks one task-list item in the body by its file line (SHIP-271.8), changing only its box. Not with
+	 * `body` or `criteria`. A box under Acceptance criteria or Definition of Done on an issue someone holds needs the
+	 * holder's live claim, as `criteria` check does; any other task item is open.
+	 */
+	readonly task_item?: TaskItemInput;
 	/**
 	 * The revision the caller read: `sha256:` and the full hex digest, or at least its first 12 digits (as
 	 * `issue show` prints it). The edit applies only to a file that still has it. Without it, the edit applies to

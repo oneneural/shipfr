@@ -17,6 +17,7 @@ import {
 import { type CriteriaAsk, parseCriteriaAsk } from "./criteria.ts";
 import { type IssueRef, parseIssueRef } from "./issues.ts";
 import { failure, success } from "./outcome.ts";
+import { parseTaskItemAsk, type TaskItemAsk } from "./task-items.ts";
 import { date, isSingleLine } from "./values.ts";
 import { parseState } from "./workflow.ts";
 
@@ -58,6 +59,8 @@ export interface AskedValues {
 	readonly body?: string;
 	/** A criteria command (ADR 0012), planned against the body under the lock. Never with `body`. */
 	readonly criteria?: CriteriaAsk;
+	/** One task item's box (SHIP-271.8), planned against the body under the lock. Never with `body` or `criteria`. */
+	readonly taskItem?: TaskItemAsk;
 }
 
 type FieldInput = Omit<EditIssueInput, "scope" | "ref" | "expected_revision">;
@@ -139,6 +142,15 @@ export function parseAskedValues(
 			{ details: { field: "criteria" } },
 		);
 	}
+	const taskItem = input.task_item === undefined ? undefined : parseTaskItemAsk(input.task_item);
+	if (taskItem !== undefined && !taskItem.ok) return taskItem;
+	if (taskItem !== undefined && (body !== undefined || criteria !== undefined)) {
+		return failure(
+			"invalid_input",
+			`Set a task item's box on its own, not with ${body === undefined ? "a criteria command" : "a new body"} in the same edit.`,
+			{ details: { field: "task_item" } },
+		);
+	}
 
 	const none =
 		text.size === 0 &&
@@ -148,7 +160,8 @@ export function parseAskedValues(
 		documents.value === null &&
 		blockedBy.value === null &&
 		body === undefined &&
-		criteria === undefined;
+		criteria === undefined &&
+		taskItem === undefined;
 	if (none && !noneAllowed) {
 		return failure(
 			"invalid_input",
@@ -164,6 +177,7 @@ export function parseAskedValues(
 		...(blockedBy.value === null ? {} : { blockedBy: blockedBy.value }),
 		...(body === undefined ? {} : { body: body.value }),
 		...(criteria === undefined ? {} : { criteria: criteria.value }),
+		...(taskItem === undefined ? {} : { taskItem: taskItem.value }),
 	});
 }
 

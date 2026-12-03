@@ -128,6 +128,7 @@ export {
 	type Priority,
 	type ProjectRef,
 	type SectionProgress,
+	type TaskItemInput,
 	type TextField,
 } from "./issue.ts";
 export type { DocPage, IssuePage, McpControl, ProjectPage, SearchPage } from "./mcp.ts";
