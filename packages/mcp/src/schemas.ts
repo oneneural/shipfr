@@ -61,6 +61,7 @@ interface Paging {
 
 export type ProjectListArgs = Paging;
 export type ProjectShowArgs = Project;
+export type ServerInfoArgs = Project;
 export type WorkflowShowArgs = Project;
 export type IssueListArgs = Project & Omit<ListIssuesInput, "scope"> & Paging;
 export type IssueReadyArgs = Project & Omit<ReadyIssuesInput, "scope">;
@@ -200,6 +201,8 @@ const estimate = z
 export const projectListSchema = exact<ProjectListArgs>()(z.strictObject({ limit, cursor }));
 
 export const projectShowSchema = exact<ProjectShowArgs>()(z.strictObject({ project }));
+
+export const serverInfoSchema = exact<ServerInfoArgs>()(z.strictObject({ project }));
 
 export const workflowShowSchema = exact<WorkflowShowArgs>()(z.strictObject({ project }));
 

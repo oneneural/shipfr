@@ -1,0 +1,296 @@
+import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type {
+	McpDoctor,
+	Outcome,
+	ProjectDetail,
+	ServiceControl,
+	ShipfrApi,
+	ShipfrError,
+} from "@shipfr/contracts";
+import { describe, expect, it } from "vitest";
+import { type McpDoctorDeps, mcpDoctor } from "../src/mcp-doctor.ts";
+import { machine, snapshot } from "./harness.ts";
+
+// `mcp doctor`'s checks (ADR 0015), each failure on its own, with `shipfr` on a temporary PATH: a shim that runs a
+// scripted MCP server (`fake-mcp-entry.ts`), or one that exits or hangs. The real binary's run is in mcp-setup.test.
+
+const fake = fileURLToPath(new URL("./fake-mcp-entry.ts", import.meta.url));
+const UID = "019b3fa1-2ce8-7000-8000-000000000001";
+
+const project: ProjectDetail = {
+	uid: UID,
+	key: "ATL",
+	name: "Atlas",
+	path: "/home/dana/dev/atlas",
+	added_at: "2026-12-01T00:00:00.000Z",
+	state: "ok",
+	diagnostics: [],
+	issue_count: 0,
+	git: null,
+	description: null,
+	created_at: null,
+	overview: null,
+	documentation: [],
+	descriptor: { file: ".shipfr/project.md", revision: null },
+};
+
+const ok = <T>(value: T): Outcome<T> => ({ ok: true, value, warnings: [] });
+
+function api(shown: Outcome<ProjectDetail> = ok(project)): ShipfrApi {
+	return {
+		showProject: async () => shown,
+		showWorkflow: async () => ok({ workflow: "software" }),
+	} as unknown as ShipfrApi;
+}
+
+const running: ServiceControl = {
+	start: async () =>
+		ok({
+			outcome: "already_running",
+			status: {
+				running: true,
+				stale: false,
+				data_folder: "/d",
+				pid: 1,
+				address: "http://127.0.0.1:5600",
+				version: "1.0.0",
+				started_at: null,
+				uptime_seconds: null,
+				requests: null,
+			},
+		}),
+} as unknown as ServiceControl;
+
+/** A machine whose PATH folder holds `shipfr`: a shell script with this body. */
+function withShim(body: string | null) {
+	const m = machine();
+	const bin = m.folder("bin");
+	if (body !== null) {
+		writeFileSync(join(bin, "shipfr"), `#!/bin/sh\n${body}\n`);
+		chmodSync(join(bin, "shipfr"), 0o755);
+	}
+	const deps = (extra: Partial<McpDoctorDeps> = {}): McpDoctorDeps => ({
+		cwd: m.home,
+		env: { PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`, HOME: m.home },
+		home: m.home,
+		version: "1.0.0",
+		api: api(),
+		service: running,
+		...extra,
+	});
+	return { m, bin, deps };
+}
+
+const fakeServer = (mode: string): string =>
+	`FAKE_MCP=${mode} FAKE_MCP_UID=${UID} exec "${process.execPath}" "${fake}" "$@"`;
+
+function failed(
+	outcome: Outcome<McpDoctor>,
+): ShipfrError & { details: { checks: { name: string; status: string }[] } } {
+	if (outcome.ok) throw new Error("the doctor passed");
+	return outcome.error as ShipfrError & { details: { checks: { name: string; status: string }[] } };
+}
+
+describe("mcp doctor", () => {
+	it("passes when mcp start from PATH answers with tools and server_info names the project", async () => {
+		const { bin, deps } = withShim(fakeServer("ok"));
+		// The entry this doctor runs from is the one on PATH: no mismatch.
+		const outcome = await mcpDoctor(deps({ entry: join(bin, "shipfr") }), {});
+		expect(outcome.ok).toBe(true);
+		if (!outcome.ok) return;
+		expect(outcome.value.checks.map((c) => [c.name, c.status])).toStrictEqual([
+			["shipfr", "ok"],
+			["project", "ok"],
+			["service", "ok"],
+			["mcp", "ok"],
+		]);
+		expect(outcome.value.project).toMatchObject({
+			uid: UID,
+			key: "ATL",
+			workflow: "software",
+			worktree: null,
+		});
+		expect(outcome.value.tools).toStrictEqual({ count: 2, names: ["project_show", "server_info"] });
+		expect(outcome.value.protocol_version).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+		expect(outcome.warnings).toStrictEqual([]);
+	});
+
+	it("warns when the shipfr on PATH isn't the one running the doctor", async () => {
+		const { deps } = withShim(fakeServer("ok"));
+		const outcome = await mcpDoctor(deps({ entry: fake }), {});
+		expect(outcome).toMatchObject({ ok: true, warnings: [{ code: "mcp.path_mismatch" }] });
+		expect(outcome.ok && outcome.value.checks[0]).toMatchObject({ name: "shipfr", status: "warn" });
+	});
+
+	it("fails with mcp.not_on_path when no shipfr is on PATH, and skips the server", async () => {
+		const { deps } = withShim(null);
+		const error = failed(await mcpDoctor(deps(), {}));
+		expect(error).toMatchObject({ code: "mcp.not_on_path", details: { on_path: null } });
+		expect(error.details.checks.map((c) => [c.name, c.status])).toStrictEqual([
+			["shipfr", "fail"],
+			["project", "ok"],
+			["service", "ok"],
+			["mcp", "skipped"],
+		]);
+	});
+
+	it.each([
+		["scope.no_project", "Run the doctor in the folder your client starts the server in"],
+		["scope.ambiguous", "Pass --project"],
+	] as const)("fails with %s, with a fix, and skips the server", async (code, hint) => {
+		const { deps } = withShim(fakeServer("ok"));
+		const shown: Outcome<ProjectDetail> = {
+			ok: false,
+			error: { code, message: "No single project here.", hint: "Pass --project." },
+		};
+		const error = failed(await mcpDoctor(deps({ api: api(shown) }), {}));
+		expect(error.code).toBe(code);
+		expect(error.hint).toContain(hint);
+		expect(error.details.checks.find((c) => c.name === "mcp")?.status).toBe("skipped");
+	});
+
+	it("fails with validation.failed for an invalid descriptor", async () => {
+		const { deps } = withShim(fakeServer("ok"));
+		const outcome = await mcpDoctor(deps({ api: api(ok({ ...project, state: "invalid" })) }), {});
+		expect(failed(outcome).code).toBe("validation.failed");
+	});
+
+	it("fails with mcp.no_tools when the server lists none", async () => {
+		const { deps } = withShim(fakeServer("none"));
+		const error = failed(await mcpDoctor(deps(), {}));
+		expect(error.code).toBe("mcp.no_tools");
+		expect(error.details.checks.at(-1)).toMatchObject({ name: "mcp", status: "fail" });
+	});
+
+	it("fails when the server resolves another project", async () => {
+		const { deps } = withShim(fakeServer("other"));
+		expect(failed(await mcpDoctor(deps(), {}))).toMatchObject({
+			code: "mcp.handshake_failed",
+			details: { reason: "project" },
+		});
+	});
+
+	it("fails with the server's stderr when it exits", async () => {
+		const { deps } = withShim('echo "shipfr: something broke" >&2\nexit 3');
+		expect(failed(await mcpDoctor(deps(), {}))).toMatchObject({
+			code: "mcp.handshake_failed",
+			details: { reason: "exited", stderr: expect.stringContaining("something broke") },
+		});
+	});
+
+	it("fails with a timeout when the server never answers, and stops it", async () => {
+		const { deps } = withShim("exec sleep 30");
+		const started = Date.now();
+		const error = failed(await mcpDoctor(deps({ handshakeMs: 500, exitMs: 500 }), {}));
+		expect(error).toMatchObject({ code: "mcp.handshake_failed", details: { reason: "timeout" } });
+		expect(Date.now() - started).toBeLessThan(10_000);
+	});
+
+	it("passes --agent, or SHIPFR_AGENT, to mcp start", async () => {
+		const { m, deps } = withShim(`echo "$@" > "${"$HOME"}/args"\n${fakeServer("ok")}`);
+		await mcpDoctor(deps(), { agent: "ship-cl" });
+		expect(readFileSync(join(m.home, "args"), "utf8")).toBe("mcp start --agent ship-cl\n");
+		const base = deps();
+		const outcome = await mcpDoctor({ ...base, env: { ...base.env, SHIPFR_AGENT: "ship-cx" } }, {});
+		expect(readFileSync(join(m.home, "args"), "utf8")).toBe("mcp start --agent ship-cx\n");
+		expect(outcome.ok && outcome.value.checks.find((c) => c.name === "agent")).toMatchObject({
+			status: "ok",
+		});
+	});
+});
+
+describe("mcp doctor --client", () => {
+	it("warns when the client has no entry, with the setup command as the fix", async () => {
+		const { deps } = withShim(fakeServer("ok"));
+		const outcome = await mcpDoctor(deps(), { client: "codex" });
+		expect(outcome).toMatchObject({ ok: true, warnings: [{ code: "mcp.client_not_configured" }] });
+		expect(outcome.ok && outcome.value.checks.at(-1)).toMatchObject({
+			name: "client",
+			status: "warn",
+			hint: "Run `shipfr mcp setup codex --write`.",
+		});
+	});
+
+	it("finds Codex's entry in CODEX_HOME, and one that runs another command", async () => {
+		const { m, deps } = withShim(fakeServer("ok"));
+		const codexHome = m.folder("codex");
+		const base = deps();
+		const env = { ...base.env, CODEX_HOME: codexHome };
+		writeFileSync(
+			join(codexHome, "config.toml"),
+			'[mcp_servers.sf]\ncommand = "/opt/other/shipfr"\nargs = ["mcp", "start"]\n',
+		);
+		expect(await mcpDoctor({ ...base, env }, { client: "codex" })).toMatchObject({
+			ok: true,
+			warnings: [],
+		});
+		writeFileSync(
+			join(codexHome, "config.toml"),
+			'[mcp_servers.sf]\ncommand = "npx"\nargs = ["shipfr", "mcp", "start"]\n',
+		);
+		expect(await mcpDoctor({ ...base, env }, { client: "codex" })).toMatchObject({
+			ok: true,
+			warnings: [{ code: "mcp.client_entry_differs" }],
+		});
+	});
+
+	it("finds Claude Code's entry in .mcp.json, or in ~/.claude.json under the project, reading it only", async () => {
+		const { m, deps } = withShim(fakeServer("ok"));
+		const root = m.folder("dev/atlas");
+		const shown = ok({ ...project, path: root });
+		writeFileSync(
+			join(m.home, ".claude.json"),
+			JSON.stringify({
+				projects: {
+					[root]: {
+						mcpServers: { shipfr: { type: "stdio", command: "shipfr", args: ["mcp", "start"] } },
+					},
+				},
+			}),
+		);
+		const before = snapshot(m.home);
+		const outcome = await mcpDoctor(deps({ cwd: root, api: api(shown) }), {
+			client: "claude-code",
+		});
+		expect(outcome).toMatchObject({ ok: true, warnings: [] });
+		expect(outcome.ok && outcome.value.checks.at(-1)?.details).toMatchObject({
+			path: join(m.home, ".claude.json"),
+		});
+		// Read only: nothing in HOME changed.
+		const after = snapshot(m.home);
+		delete after["./args"];
+		expect(after).toStrictEqual(before);
+	});
+
+	it("skips the client check for Claude Code without a project", async () => {
+		const { deps } = withShim(fakeServer("ok"));
+		const shown: Outcome<ProjectDetail> = {
+			ok: false,
+			error: { code: "scope.no_project", message: "No project." },
+		};
+		const error = failed(await mcpDoctor(deps({ api: api(shown) }), { client: "claude-code" }));
+		expect(error.details.checks.at(-1)).toMatchObject({ name: "client", status: "skipped" });
+	});
+
+	it("a broken client file is no entry, never an error", async () => {
+		const { m, deps } = withShim(fakeServer("ok"));
+		mkdirSync(join(m.home, ".codex"));
+		writeFileSync(join(m.home, ".codex", "config.toml"), "[[[ not toml");
+		expect(await mcpDoctor(deps(), { client: "codex" })).toMatchObject({
+			ok: true,
+			warnings: [{ code: "mcp.client_not_configured" }],
+		});
+	});
+
+	it("follows a symbolic link to shipfr when comparing it with this one", async () => {
+		const { m, bin, deps } = withShim(null);
+		const real = join(m.folder("real"), "shipfr");
+		writeFileSync(real, `#!/bin/sh\n${fakeServer("ok")}\n`);
+		chmodSync(real, 0o755);
+		symlinkSync(real, join(bin, "shipfr"));
+		const outcome = await mcpDoctor(deps({ entry: real }), {});
+		expect(outcome).toMatchObject({ ok: true, warnings: [] });
+	});
+});

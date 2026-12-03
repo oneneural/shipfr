@@ -7,6 +7,7 @@ import {
 	type ProjectPage,
 	type Scope,
 	type SearchPage,
+	type ServerInfo,
 	type ShipfrApi,
 } from "@shipfr/contracts";
 import type { z } from "zod";
@@ -48,10 +49,13 @@ import {
 	projectListSchema,
 	projectShowSchema,
 	type SearchArgs,
+	type ServerInfoArgs,
 	searchSchema,
+	serverInfoSchema,
 	type WorkflowShowArgs,
 	workflowShowSchema,
 } from "./schemas.ts";
+import { MCP_PROTOCOL_VERSIONS } from "./versions.ts";
 
 /**
  * One MCP connection's claims (SHIP-49): the holder it claims as, with a token the agent never sees, and the issues
@@ -62,6 +66,15 @@ export interface McpSession {
 	holder(): ClaimHolder;
 	/** The issues this session holds, by UID: the scope and reference to release each with. */
 	readonly held: Map<string, { readonly project: string; readonly ref: string }>;
+	/** The connection as `server_info` reports it: what the client said in its `initialize`, and what was agreed. */
+	connection(): {
+		readonly protocol_version: string | null;
+		readonly client: { readonly name: string; readonly version: string } | null;
+	};
+	/** This ShipFR's version. */
+	readonly version: string;
+	/** The version of the service the session's calls go through; null when none answers. */
+	serviceVersion(): Promise<string | null>;
 }
 
 /** One MCP tool: its name and schema, the CLI command whose envelope it answers with, and the `ShipfrApi` call. */
@@ -478,6 +491,16 @@ export const TOOLS: readonly Tool[] = [
 				}),
 			),
 	}),
+	tool<ServerInfoArgs>({
+		name: "server_info",
+		title: "Check this connection",
+		description:
+			"This connection as ShipFR sees it (ADR 0015): ShipFR's version, the protocol version agreed and every version ShipFR pins, your client, your session (agent profile, actor, via; never a token), the server's folder (cwd), the project calls without project use (uid, key, name, path, state, workflow, worktree) or project_problem saying why there is none and how to fix it, the service's version and the tools. It never fails for a missing project. Call it first when a call fails for its project.",
+		schema: serverInfoSchema,
+		command: "server.info",
+		readOnly: true,
+		call: (api, args, cwd, session) => serverInfo(api, args, cwd, session),
+	}),
 ];
 
 /** Keeps the session's list of held issues up to date with a claim call's outcome. */
@@ -498,4 +521,63 @@ async function tracked(
 		}
 	}
 	return outcome;
+}
+
+/** `server_info`: the connection, the project the server's folder resolves to (or why none) and the tools. */
+async function serverInfo(
+	api: ShipfrApi,
+	args: ServerInfoArgs,
+	cwd: string,
+	session: McpSession,
+): Promise<Outcome<ServerInfo>> {
+	const scope = scopeOf(cwd, args.project);
+	const [project, workflow, service] = await Promise.all([
+		api.showProject(scope),
+		api.showWorkflow({ scope }),
+		session.serviceVersion().catch(() => null),
+	]);
+	const { actor, via, ...holder } = session.holder();
+	const attribution = holder as { readonly agent?: string; readonly session?: string };
+	const names = TOOLS.map((t) => t.name);
+	const value: ServerInfo = {
+		shipfr_version: session.version,
+		...session.connection(),
+		protocol_versions: [...MCP_PROTOCOL_VERSIONS],
+		session: { id: attribution.session ?? null, agent: attribution.agent ?? null, actor, via },
+		cwd,
+		project: project.ok
+			? {
+					uid: project.value.uid,
+					key: project.value.key,
+					name: project.value.name,
+					path: project.value.path,
+					state: project.value.state,
+					workflow: workflow.ok ? (workflow.value.workflow ?? "simple") : null,
+					worktree: project.worktree ?? null,
+				}
+			: null,
+		project_problem: project.ok
+			? null
+			: {
+					code: project.error.code,
+					message: project.error.message,
+					hint: project.error.hint ?? null,
+					details: project.error.details ?? {},
+				},
+		service: { version: service, current: service === session.version },
+		tools: { count: names.length, names },
+	};
+	return {
+		ok: true,
+		value,
+		warnings: project.ok
+			? project.warnings
+			: [
+					{
+						code: "scope.unresolved",
+						severity: "warning",
+						message: `${project.error.message} Calls without project fail until this is fixed (${project.error.code}).`,
+					},
+				],
+	};
 }

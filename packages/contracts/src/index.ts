@@ -144,7 +144,29 @@ export {
 	type TaskItemInput,
 	type TextField,
 } from "./issue.ts";
-export type { McpControl, ProjectPage, SearchPage } from "./mcp.ts";
+export {
+	MCP_CLIENTS,
+	MCP_ENTRY_NAME,
+	MCP_ENTRY_NAME_PATTERN,
+	type McpCheck,
+	type McpCheckName,
+	type McpCheckStatus,
+	type McpClientName,
+	type McpConfigScope,
+	type McpConfigState,
+	type McpControl,
+	type McpDoctor,
+	type McpDoctorInput,
+	type McpEntry,
+	type McpProject,
+	type McpSetup,
+	type McpSetupInput,
+	type McpSetupWrite,
+	type McpTools,
+	type ProjectPage,
+	type SearchPage,
+	type ServerInfo,
+} from "./mcp.ts";
 export {
 	type NextIssue,
 	type NextIssueInput,

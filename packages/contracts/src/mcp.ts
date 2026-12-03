@@ -1,5 +1,6 @@
-import type { Outcome } from "./api.ts";
-import type { ProjectList } from "./records.ts";
+import type { Outcome, Scope } from "./api.ts";
+import type { ErrorCode } from "./errors.ts";
+import type { ProjectList, ProjectSummary } from "./records.ts";
 import type { SearchResult } from "./search.ts";
 
 /** One page of a list an MCP tool returns: the page's rows, and the cursor for the next page (null on the last). */
@@ -25,4 +26,161 @@ export interface McpControl {
 		/** The agent profile the session works under (`--agent`, ADR 0014), already looked up; none without it. */
 		readonly agent?: string;
 	}): Promise<Outcome<null>>;
+	/** `shipfr mcp setup`: prints a client's configuration, and with `write` adds ShipFR's entry to its file. */
+	setup(input: McpSetupInput): Promise<Outcome<McpSetup>>;
+	/** `shipfr mcp doctor`: the checks a client depends on, in order; the first failed one is the error. */
+	doctor(input: McpDoctorInput): Promise<Outcome<McpDoctor>>;
+}
+
+/** The MCP clients `shipfr mcp setup` and `mcp doctor --client` know (ADR 0015). */
+export const MCP_CLIENTS = ["claude-code", "codex"] as const;
+export type McpClientName = (typeof MCP_CLIENTS)[number];
+
+/** The entry's name when `--name` is left out. */
+export const MCP_ENTRY_NAME = "shipfr";
+/** A valid `--name`: 1 to 64 letters, digits, `-` or `_`. */
+export const MCP_ENTRY_NAME_PATTERN: RegExp = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** What a client's configuration entry runs: `shipfr mcp start`, and `--agent <name>` when given. */
+export interface McpEntry {
+	readonly command: string;
+	readonly args: readonly string[];
+}
+
+/**
+ * What the client's file holds now: no file, no entry of that name, the same `command` and `args`, or another entry
+ * of that name.
+ */
+export type McpConfigState = "absent" | "missing_entry" | "same" | "differs";
+
+/** `project`: Claude Code's `.mcp.json`, shared through the project's repository; `user`: Codex's own file. */
+export type McpConfigScope = "project" | "user";
+
+export interface McpSetupInput {
+	/** Claude Code's entry goes in this scope's project; Codex's needs none. */
+	readonly scope: Scope;
+	readonly client: McpClientName;
+	/** The entry's name: `shipfr` when left out. */
+	readonly name?: string;
+	readonly agent?: string;
+	/** Writes the entry; without it nothing is written. */
+	readonly write?: boolean;
+	/** With `write`: an entry of that name with another `command` or `args` gets ShipFR's two values. */
+	readonly replace?: boolean;
+}
+
+/** `shipfr mcp setup`: the entry, the client's own command, the file and what it holds, and what a write did. */
+export interface McpSetup {
+	readonly client: McpClientName;
+	readonly name: string;
+	readonly entry: McpEntry;
+	/** The client's own command that adds the entry, as its words, for a person to run. */
+	readonly client_command: readonly string[];
+	readonly config: {
+		/** The file `--write` edits, absolute. */
+		readonly path: string;
+		readonly scope: McpConfigScope;
+		readonly state: McpConfigState;
+		/** The file's revision before any write; null when there is no file. */
+		readonly revision: string | null;
+		/** The entry of that name the file holds now (its `command` and `args`); null when it holds none. */
+		readonly current: McpEntry | null;
+	};
+	/** The text `--write` adds to the file. */
+	readonly snippet: string;
+	/** What `--write` did; null without it. */
+	readonly write: McpSetupWrite | null;
+}
+
+export interface McpSetupWrite {
+	readonly change: "added" | "replaced" | "unchanged";
+	/** The file's revision before the write; null when there was no file. */
+	readonly previous_revision: string | null;
+	readonly revision: string;
+	/** The lines the write added or changed, as they now read; empty when unchanged. */
+	readonly lines: readonly string[];
+}
+
+export type McpCheckName = "shipfr" | "project" | "agent" | "service" | "mcp" | "client";
+export type McpCheckStatus = "ok" | "warn" | "fail" | "skipped";
+
+/** One check of `shipfr mcp doctor`, in the order they run. */
+export interface McpCheck {
+	readonly name: McpCheckName;
+	readonly status: McpCheckStatus;
+	readonly message: string;
+	/** The fix, when the check failed or warned. */
+	readonly hint: string | null;
+	readonly details: Readonly<Record<string, unknown>>;
+}
+
+/** Run in the folder the client will start the server in. */
+export interface McpDoctorInput {
+	/** Also checks that client's configuration holds an entry for ShipFR. */
+	readonly client?: McpClientName;
+	readonly agent?: string;
+}
+
+/** The project a server resolves from its folder, as `server_info` and `mcp doctor` report it. */
+export interface McpProject {
+	readonly uid: string;
+	readonly key: string | null;
+	readonly name: string | null;
+	readonly path: string;
+	readonly state: ProjectSummary["state"];
+	/** The descriptor's `workflow` value (`simple` when it names none); null when the workflow can't be read. */
+	readonly workflow: string | null;
+	/** The Git worktree the server's folder is in, when it isn't the registered checkout. */
+	readonly worktree: string | null;
+}
+
+/** The tools a server lists, in its order. */
+export interface McpTools {
+	readonly count: number;
+	readonly names: readonly string[];
+}
+
+/** `shipfr mcp doctor` when every check passed (warnings in `meta.warnings`). */
+export interface McpDoctor {
+	readonly checks: readonly McpCheck[];
+	readonly project: McpProject | null;
+	/** The protocol version the doctor's handshake agreed. */
+	readonly protocol_version: string | null;
+	/** Every version ShipFR pins. */
+	readonly protocol_versions: readonly string[];
+	readonly tools: McpTools;
+}
+
+/** MCP `server_info`: the connection as the server sees it (ADR 0015). */
+export interface ServerInfo {
+	readonly shipfr_version: string;
+	/** The version this connection agreed; null before it agreed one. */
+	readonly protocol_version: string | null;
+	readonly protocol_versions: readonly string[];
+	/** The client's `name` and `version` from its `initialize`; null when it gave none. */
+	readonly client: { readonly name: string; readonly version: string } | null;
+	/** Who this session's writes and claims are by. No token. */
+	readonly session: {
+		readonly id: string | null;
+		readonly agent: string | null;
+		readonly actor: string;
+		readonly via: string;
+	};
+	/** The server's folder: the scope of calls without `project`. */
+	readonly cwd: string;
+	readonly project: McpProject | null;
+	/** Why there is no project: the error its resolution gave. Null when there is one. */
+	readonly project_problem: {
+		readonly code: ErrorCode;
+		readonly message: string;
+		readonly hint: string | null;
+		readonly details: Readonly<Record<string, unknown>>;
+	} | null;
+	readonly service: {
+		/** The version of the service its calls go through; null when none answers. */
+		readonly version: string | null;
+		/** Whether it is this ShipFR's version. */
+		readonly current: boolean;
+	};
+	readonly tools: McpTools;
 }

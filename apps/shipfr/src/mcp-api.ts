@@ -18,6 +18,8 @@ export interface McpApi {
 	readonly api: ShipfrApi;
 	/** Makes sure a service of this version runs, starting one when none does. */
 	ensure(): Promise<Outcome<null>>;
+	/** The version of the running service, from its record; null when none runs. Starts nothing. */
+	serviceVersion(): Promise<string | null>;
 }
 
 /**
@@ -138,6 +140,12 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 		async ensure() {
 			const api = await client();
 			return api.ok ? { ok: true, value: null, warnings: [] } : api;
+		},
+		async serviceVersion() {
+			const { record, lock, lockDead } = await deps.files.read();
+			return record !== null && lock !== null && !lockDead && lock.session === record.session
+				? record.version
+				: null;
 		},
 	};
 }

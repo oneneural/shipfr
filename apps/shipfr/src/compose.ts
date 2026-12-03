@@ -40,6 +40,8 @@ import {
 import { systemBrowser } from "./browser.ts";
 import { mcpApi } from "./mcp-api.ts";
 import { createMcpControl } from "./mcp-control.ts";
+import { mcpDoctor } from "./mcp-doctor.ts";
+import { mcpSetup } from "./mcp-setup.ts";
 import { routedApi } from "./routed-api.ts";
 import { createServiceControl } from "./service-control.ts";
 
@@ -192,13 +194,14 @@ export function main(io: AppIo): Promise<number> {
 		...(io.entry === undefined ? {} : { entry: io.entry }),
 		...(io.onShutdownSignal === undefined ? {} : { onShutdownSignal: io.onShutdownSignal }),
 	});
+	const api = io.service === "off" ? inProcess : routedApi(inProcess, files, VERSION);
 	const run = runCli({
 		...io,
 		stdout,
 		stderr,
 		stdin: inputOf(io.stdin),
 		readFile: async (path) => new Uint8Array(await readFile(resolve(io.cwd, path))),
-		api: io.service === "off" ? inProcess : routedApi(inProcess, files, VERSION),
+		api,
 		service,
 		mcp: createMcpControl({
 			cwd: io.cwd,
@@ -207,6 +210,20 @@ export function main(io: AppIo): Promise<number> {
 			log,
 			...(io.stdio === undefined ? {} : { stdio: io.stdio }),
 			...(io.onShutdownSignal === undefined ? {} : { onShutdownSignal: io.onShutdownSignal }),
+			setup: (input) => mcpSetup({ api, env: io.env, home: io.home }, input),
+			doctor: (input) =>
+				mcpDoctor(
+					{
+						cwd: io.cwd,
+						env: io.env,
+						home: io.home,
+						version: VERSION,
+						api,
+						service,
+						...(io.entry === undefined ? {} : { entry: io.entry }),
+					},
+					input,
+				),
 		}),
 		browser: io.browser ?? systemBrowser(io.platform, io.env),
 		holders: createHolderTokens(resolveDataFolder(io)),

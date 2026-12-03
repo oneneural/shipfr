@@ -1856,9 +1856,10 @@ try {
 				"project_list",
 				"project_show",
 				"search",
+				"server_info",
 				"workflow_show",
 			]),
-		`tools/list gives the twenty-one tools (${toolNames.join(", ")})`,
+		`tools/list gives the twenty-two tools (${toolNames.join(", ")})`,
 	);
 	const mcpList = await tool("issue_list", {});
 	const mcpRows = (mcpList.data?.issues as { id: string; revision: string }[] | undefined) ?? [];

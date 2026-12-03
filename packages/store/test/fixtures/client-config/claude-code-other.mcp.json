@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "other": {
+      "type": "stdio",
+      "command": "npx",
+      "args": [
+        "other-server",
+        "--flag"
+      ],
+      "env": {}
+    }
+  }
+}

@@ -52,6 +52,9 @@ export type CommandName =
 	| "service.start"
 	| "service.status"
 	| "service.stop"
+	| "mcp.setup"
+	| "mcp.doctor"
+	| "server.info"
 	| "workspace"
 	| "open"
 	| "shipfr";

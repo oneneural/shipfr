@@ -121,24 +121,21 @@ The web app lists every registered project and its issues, grouped by status, an
 
 ## Use ShipFR from a coding agent
 
-`shipfr mcp start` is an MCP server on stdio. Add it to your agent's MCP configuration; the agent starts it in its own folder, so calls use the project that folder is in unless they name another, also from another Git worktree of it ([above](#work-from-git-worktrees)).
+`shipfr mcp start` is an MCP server on stdio. Set up Claude Code or Codex in one step from the project's folder, then check it:
 
 ```bash
-claude mcp add shipfr -- shipfr mcp start   # Claude Code
+shipfr mcp setup claude-code --write   # adds ShipFR to the project's .mcp.json (without --write it only prints)
+shipfr mcp setup codex --write         # adds ShipFR to Codex's config.toml
+shipfr mcp doctor --client claude-code # shipfr on PATH, the project, the service, mcp start and its tools
 ```
 
-```toml
-# Codex: ~/.codex/config.toml
-[mcp_servers.shipfr]
-command = "shipfr"
-args = ["mcp", "start"]
-```
+Setup adds one entry and keeps every other byte of the client's file; a second run changes nothing. The agent starts the server in its own folder, so calls use the project that folder is in unless they name another, also from another Git worktree of it ([above](#work-from-git-worktrees)). The guide, the tested clients and versions, and every error with its fix: [docs/mcp-setup.md](docs/mcp-setup.md). Other clients take the same entry by hand:
 
 ```json
 { "mcpServers": { "shipfr": { "command": "shipfr", "args": ["mcp", "start"] } } }
 ```
 
-The last form fits most other clients. The agent gets twenty-one tools: `project_list`, `project_show`, `issue_list`, `issue_ready` (what it can start now: ready issues in order, with what was left out), `issue_next` (the first of them, and with `claim: true` claimed for it in the same step, so two agents never start the same issue), `issue_show`, `doc_list` and `doc_show` (the project's mounted documentation, read-only), `search` (issues and documents by words, ID or path), `workflow_show` (the project's workflow: its states and Definition of Done), `issue_create`, `issue_edit`, `issue_move` (along the workflow: a refused move lists every reason), `issue_block` and `issue_unblock` (blocked with a reason, keeping its status), `issue_dep_add` and `issue_dep_remove` (which issues it waits on), `issue_criteria` (add, check, uncheck or remove acceptance criteria and Definition of Done items), and `issue_claim`, `issue_renew` and `issue_release`, so two agents never work on one issue: a claim by another session is told who holds it and until when. Pass `--actor <name>` in `args` to name who the agent claims as. Each answers with the envelope `shipfr --json` prints, so it can branch on `error.code`. An edit needs the `revision` the agent read, so it never overwrites a change it hasn't seen. Every call goes through the local service, which `mcp start` starts when none runs, so several agents share one writer. Starting agents on ready work: claim first (`issue_next` with `claim: true`, or `shipfr issue next --claim`), then make the worktree and start the agent only if the claim is yours ([the launch recipe](packages/mcp/docs/launch-recipe.md)). The tools: [packages/mcp/docs/tools.md](packages/mcp/docs/tools.md); why: [ADR 0004](docs/adr/0004-mcp-through-the-local-service.md).
+The agent gets twenty-two tools: `project_list`, `project_show`, `issue_list`, `issue_ready` (what it can start now: ready issues in order, with what was left out), `issue_next` (the first of them, and with `claim: true` claimed for it in the same step, so two agents never start the same issue), `issue_show`, `doc_list` and `doc_show` (the project's mounted documentation, read-only), `search` (issues and documents by words, ID or path), `workflow_show` (the project's workflow: its states and Definition of Done), `issue_create`, `issue_edit`, `issue_move` (along the workflow: a refused move lists every reason), `issue_block` and `issue_unblock` (blocked with a reason, keeping its status), `issue_dep_add` and `issue_dep_remove` (which issues it waits on), `issue_criteria` (add, check, uncheck or remove acceptance criteria and Definition of Done items), `issue_claim`, `issue_renew` and `issue_release`, so two agents never work on one issue: a claim by another session is told who holds it and until when, and `server_info` (this connection: the project its calls use, or why there is none, the protocol and the tools). Pass `--actor <name>` in `args` to name who the agent claims as. Each answers with the envelope `shipfr --json` prints, so it can branch on `error.code`. An edit needs the `revision` the agent read, so it never overwrites a change it hasn't seen. Every call goes through the local service, which `mcp start` starts when none runs, so several agents share one writer. Starting agents on ready work: claim first (`issue_next` with `claim: true`, or `shipfr issue next --claim`), then make the worktree and start the agent only if the claim is yours ([the launch recipe](packages/mcp/docs/launch-recipe.md)). The tools: [packages/mcp/docs/tools.md](packages/mcp/docs/tools.md); why: [ADR 0004](docs/adr/0004-mcp-through-the-local-service.md).
 
 Name each agent with a profile, so everything it does is attributed to it ([ADR 0014](docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md)): `shipfr agent add ship-cl --client claude-code` once, then `shipfr mcp start --agent ship-cl` in its configuration. Its claims, every write's result (`meta.attribution`) and the service's change events then name the profile, the actor and the session. A profile is a label, not proof.
 
@@ -158,12 +155,13 @@ shipfr/
 │   ├── store/      the data folder, the registry, project locks, the runtime store, the search index, the service's files and project files on disk
 │   ├── service/    the local service: the HTTP API over ShipfrApi, its checks, the browser sign-in and its lifecycle
 │   ├── client/     the typed client for the service
-│   ├── mcp/        the MCP server: twenty-one tools for coding agents over ShipfrApi
+│   ├── mcp/        the MCP server: twenty-two tools for coding agents over ShipfrApi
 │   └── cli/        commands, human output, --json and exit codes
 ├── docs/
 │   ├── adr/        architecture decision records: file format v1, the bundled package, the local service, MCP, live changes, watching, the web app, worktrees, claims, documents, search
 │   ├── design/     the design language: principles, tokens, layout, motion, voice
 │   ├── m1-journey.md  the M1 journey, run offline on a packaged build
+│   ├── mcp-setup.md  connecting Claude Code or Codex: mcp setup, mcp doctor and the tested clients
 │   └── releasing.md  how to cut a pre-release
 ├── .github/        CI and the release workflow
 └── AGENTS.md       rules for agents and people working in this repo

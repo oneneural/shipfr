@@ -21,6 +21,7 @@
 	"dependencies": {
 		"@shipfr/contracts": "workspace:*",
 		"@shipfr/core": "workspace:*",
-		"@shipfr/markdown": "workspace:*"
+		"@shipfr/markdown": "workspace:*",
+		"smol-toml": "1.9.1"
 	}
 }

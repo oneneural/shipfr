@@ -49,6 +49,12 @@ export type ErrorCode =
 	| "service.refused"
 	| "service.start_failed"
 	| "service.version_mismatch"
+	| "setup.config_invalid"
+	| "setup.config_unsupported"
+	| "setup.entry_exists"
+	| "mcp.not_on_path"
+	| "mcp.handshake_failed"
+	| "mcp.no_tools"
 	| "internal";
 
 export type ErrorCategory =
@@ -111,6 +117,12 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"service.refused": "store_unavailable",
 	"service.start_failed": "io_failure",
 	"service.version_mismatch": "store_unavailable",
+	"setup.config_invalid": "validation_failed",
+	"setup.config_unsupported": "validation_failed",
+	"setup.entry_exists": "conflict",
+	"mcp.not_on_path": "not_found",
+	"mcp.handshake_failed": "io_failure",
+	"mcp.no_tools": "internal",
 	internal: "internal",
 };
 

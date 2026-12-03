@@ -1,0 +1,22 @@
+{
+  "mcpServers": {
+    "other": {
+      "type": "stdio",
+      "command": "npx",
+      "args": [
+        "other-server",
+        "--flag"
+      ],
+      "env": {}
+    },
+    "shipfr": {
+      "type": "stdio",
+      "command": "shipfr",
+      "args": [
+        "mcp",
+        "start"
+      ],
+      "env": {}
+    }
+  }
+}

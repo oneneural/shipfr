@@ -22,6 +22,8 @@ export interface McpServerOptions {
 	 * actor they are shown as, and the agent profile and session ID (ADR 0014) that every write is attributed to.
 	 */
 	readonly holder: Pick<ClaimHolder, "token" | "actor" | "agent" | "session">;
+	/** The version of the service calls go through, for `server_info`; null when none answers. */
+	readonly serviceVersion?: () => Promise<string | null>;
 }
 
 const INSTRUCTIONS = `ShipFR keeps a developer's projects and issues as Markdown files. Every result is the JSON envelope \`shipfr --json\` prints: ok, data and meta.warnings, or error with a stable code to branch on.
@@ -36,7 +38,8 @@ const INSTRUCTIONS = `ShipFR keeps a developer's projects and issues as Markdown
 - Only the holder of a live claim changes a claimed issue's status, blocks and unblocks it, or checks and unchecks its criteria. If issue_edit, issue_move, issue_block, issue_unblock or issue_renew answers conflict.claim_lost, your claim ended and another agent may own the work: stop, show the issue, then claim it again or pick other work. details.submitted has the values you sent.
 - doc_list lists the project's documentation by path relative to the project root; pass a path from it to doc_show. A path outside the mounts is not_found.document: ShipFR never reads it.
 - search finds issues and documents by words, an ID or a path, always current; open a hit with issue_show (its id) or doc_show (its path).
-- Calls without project use the project the server's folder is in; name one by key, UID or path.`;
+- Calls without project use the project the server's folder is in; name one by key, UID or path.
+- When a call fails for its project (scope.no_project, not_found.project, scope.ambiguous), call server_info: it shows the folder, the project it resolves (or project_problem with the fix) and this connection.`;
 
 /** ShipFR's MCP server with its tools, not yet connected. `session` holds the connection's claims. */
 export function createMcpServer(
@@ -81,6 +84,15 @@ function newSession(): SessionState {
 function mcpSession(options: McpServerOptions, state: SessionState, server: McpServer): McpSession {
 	return {
 		held: state.held,
+		version: options.version,
+		serviceVersion: options.serviceVersion ?? (async () => null),
+		connection: () => {
+			const client = server.server.getClientVersion();
+			return {
+				protocol_version: server.server.getNegotiatedProtocolVersion() ?? null,
+				client: client === undefined ? null : { name: client.name, version: client.version },
+			};
+		},
 		holder: () => {
 			const client = server.server.getClientVersion()?.name.trim().replace(/\s+/g, " ") ?? "";
 			const via = client === "" ? "mcp" : `mcp ${client}`.slice(0, 100);

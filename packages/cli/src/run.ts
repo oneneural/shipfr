@@ -6,6 +6,7 @@ import { registerDoc } from "./commands/doc.ts";
 import { registerIssue } from "./commands/issue.ts";
 import { registerBlock } from "./commands/issue-block.ts";
 import { registerCriteria } from "./commands/issue-criteria.ts";
+import { registerMcp } from "./commands/mcp.ts";
 import { registerProject, registerWorkspace } from "./commands/project.ts";
 import { registerSearch } from "./commands/search.ts";
 import { registerService } from "./commands/service.ts";
@@ -51,6 +52,7 @@ export async function runCli(io: CliIo): Promise<number> {
 	registerWorkspace(cli, program);
 	registerAgent(cli, program);
 	registerService(cli, program);
+	registerMcp(cli, program);
 
 	try {
 		await program.parseAsync([...io.argv], { from: "user" });
