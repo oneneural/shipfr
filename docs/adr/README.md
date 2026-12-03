@@ -26,3 +26,4 @@ Lasting product and architecture choices for ShipFR, one record each (decision-6
 | [0012: Workflows, acceptance criteria and blocks in file format v1](0012-workflows-acceptance-criteria-and-blocks.md) | accepted |
 | [0013: Ready work, next, cross-project dependencies and archived projects](0013-ready-work-next-cross-project-dependencies-and-archived-projects.md) | accepted |
 | [0014: Agent profiles, executions, handoffs and reconnects](0014-agent-profiles-executions-handoffs-and-reconnects.md) | accepted by the coordinator (decision-40, 3-A); for the founder's later review |
+| [0015: The context pack, and MCP setup and preflight](0015-the-context-pack-and-mcp-setup-and-preflight.md) | accepted by the coordinator (decision-40, 3-A); for the founder's later review |
