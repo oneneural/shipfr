@@ -25,9 +25,13 @@ An edit takes `criteria: { section, action, ids | texts }` (never with `body`). 
 
 The markdown package applies the line edits (`applyBodyLines`): a new line takes the newline of the line beside it, nothing else moves, and the result is read back. If the read-back doesn't show exactly the planned change (an unclosed code fence above the section, say), the edit is `edit.refused` and nothing is written. The rest is an ordinary edit: revision, journal, idempotency key, event, `changes` with `body`.
 
+## One box by its line
+
+The web page ticks any task-list box in the body, criterion or not (SHIP-271.8), with `task_item: { line, checked }` (never with `body` or `criteria`). `line` is the file line, as `Criterion.line` counts. Under the lock, `planTaskItem` (`src/task-items.ts`) finds that body line: it must be a GFM task item outside fenced code (a `-`, `*` or `+` bullet or `1.`/`1)`, any indent, inside a block quote too, then `[ ]`, `[x]` or `[X]` and a space), else `invalid_input` (`details.field: "task_item.line"`); a removed criterion is `not_found.criterion` (`removed`). The edit is the one character between the brackets, written through the same line edits as a criteria check; a box already in that state writes nothing. The plan is made before the fence but a refusal waits for the revision check, so a stale page hears `conflict.stale_revision`, not that its line moved.
+
 ## The fence
 
-Checking and unchecking are claim-protected (decision-28, ADR 0012): on a claimed issue only the live holder may, as for the status. `details.fields` names the section (`acceptance_criteria`, `definition_of_done`). A `body` edit is fenced the same way when `flipsABox(before, after)` finds an item whose box changed (items matched by section and ID, ID-less ones by text; a new item that arrives checked counts). Adding and removing stay open.
+Checking and unchecking are claim-protected (decision-28, ADR 0012): on a claimed issue only the live holder may, as for the status. `details.fields` names the section (`acceptance_criteria`, `definition_of_done`). A `body` edit is fenced the same way when `flipsABox(before, after)` finds an item whose box changed (items matched by section and ID, ID-less ones by text; a new item that arrives checked counts). Adding and removing stay open. A `task_item` goes through the same `flipsABox` check on its planned body, so a box under Acceptance criteria or Definition of Done is fenced exactly like a criteria check, and any other task item never is: the rule for every box is this one place in `editIssue` (whether a person in the browser may override it is the founder's open question).
 
 ## A new issue
 

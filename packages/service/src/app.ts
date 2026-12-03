@@ -50,6 +50,11 @@ export interface ServiceAppOptions {
 	readonly sessions?: WebSessions;
 	/** The clock the codes expire by. */
 	readonly now?: () => Date;
+	/**
+	 * The local user the service runs as. A signed-in browser is that user (`shipfr open` signed it in), so an edit
+	 * it sends is made as them: its `actor` is this name, whatever the request said (SHIP-271.8). None: no actor.
+	 */
+	readonly user?: string;
 }
 
 type Method = keyof ShipfrApi;
@@ -79,6 +84,8 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 	const sessions =
 		options.sessions ?? createWebSessions({ now: options.now ?? (() => new Date()) });
 	const app = new Hono();
+	// How each request proved itself, for the routes: a browser's edit is the local user's.
+	const vias = new WeakMap<Context, Via>();
 
 	/**
 	 * The service token in `Authorization` works everywhere under `/v1/`. Without one, a signed-in browser's cookie
@@ -146,6 +153,7 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 	app.use("/v1/*", async (c, next) => {
 		const via = authenticate(c);
 		if (typeof via !== "string") return via;
+		vias.set(c, via);
 		await next();
 		requests += 1;
 	});
@@ -181,7 +189,9 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 					}),
 				);
 			}
-			return answer(c, await call(api, method, parsed.data));
+			const input =
+				vias.get(c) === "cookie" ? asBrowser(method, parsed.data, options.user) : parsed.data;
+			return answer(c, await call(api, method, input));
 		});
 	}
 
@@ -305,6 +315,16 @@ const BROWSER_ROUTES: ReadonlySet<string> = new Set([
 	`GET ${EVENTS_ROUTE}`,
 	`GET ${SERVICE_STATUS_ROUTE}`,
 ]);
+
+/**
+ * A signed-in browser's request as the local user makes it: an edit's `actor` is the user the service runs as, never
+ * a name the page sent, so the change event says who it was (SHIP-271.8).
+ */
+function asBrowser(method: Method, input: unknown, user: string | undefined): unknown {
+	if (method !== "editIssue" || typeof input !== "object" || input === null) return input;
+	const { actor: _sent, ...rest } = input as { readonly actor?: string };
+	return user === undefined ? rest : { ...rest, actor: user };
+}
 
 /** The value of one cookie in a `Cookie` header. */
 function cookieValue(header: string | undefined, name: string): string | undefined {

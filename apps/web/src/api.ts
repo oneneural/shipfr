@@ -18,7 +18,7 @@ import { unwrap } from "./state.ts";
 export const service: ServiceClient = createServiceClient({ address: "" });
 
 /** The web app has no folder of its own; a project is always named, so this only fills the scope. */
-const NO_FOLDER = "/";
+export const NO_FOLDER = "/";
 
 export const projectsQuery = queryOptions({
 	queryKey: ["projects"],

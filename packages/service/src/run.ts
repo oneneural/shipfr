@@ -44,6 +44,8 @@ export interface RunServiceOptions {
 	readonly heartbeatMs?: number;
 	/** The built web app to serve at the service's root. None: a page saying it isn't built. */
 	readonly web?: WebApp;
+	/** The local user the service runs as: who a signed-in browser's edits are by. */
+	readonly user?: string;
 	readonly files: ServiceFiles;
 	/** 0 lets the OS pick a free port. */
 	readonly port: number;
@@ -125,6 +127,7 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 		now,
 		...(options.heartbeatMs === undefined ? {} : { heartbeatMs: options.heartbeatMs }),
 		...(options.web === undefined ? {} : { web: options.web }),
+		...(options.user === undefined ? {} : { user: options.user }),
 		activity: {
 			begin: () => {
 				inFlight += 1;

@@ -11,7 +11,7 @@ import {
 } from "@shipfr/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { AlertTriangle, FileText } from "lucide-react";
+import { AlertTriangle, FileText, X } from "lucide-react";
 import { type ReactElement, type ReactNode, useMemo } from "react";
 import { issueQuery } from "../api.ts";
 import { Markdown } from "../components/markdown.tsx";
@@ -28,6 +28,7 @@ import { cn } from "../lib/cn.ts";
 import { useNow } from "../lib/hooks.ts";
 import { ApiError } from "../state.ts";
 import { StatesContext, statusLabel, useStates, viewStates } from "../statuses.ts";
+import { useTicking } from "../ticking.ts";
 
 /** What a view shows of an issue: the full read once it arrives, the list's row meanwhile. */
 export type Shown =
@@ -173,7 +174,13 @@ export function IssueDetailPanel({
 							<p className="text-muted-foreground">{error}</p>
 						</div>
 					) : shown === null ? null : (
-						<Content shown={shown} project={project} final={final} />
+						<Content
+							shown={shown}
+							project={project}
+							final={final}
+							projectUid={projectUid}
+							issueRef={issueRef}
+						/>
 					)}
 				</div>
 			</div>
@@ -186,10 +193,14 @@ function Content({
 	shown,
 	project,
 	final,
+	projectUid,
+	issueRef,
 }: {
 	shown: Shown;
 	project: string;
 	final: boolean;
+	projectUid: string;
+	issueRef: string;
 }): ReactElement {
 	const { issue } = shown;
 	return (
@@ -204,7 +215,7 @@ function Content({
 			</h2>
 			<div className="grid grid-cols-1 @min-[520px]:grid-cols-[minmax(0,1fr)_196px]">
 				<div className="order-2 flex min-w-0 flex-col gap-4 px-5 py-5 @min-[520px]:order-1">
-					<IssueBody shown={shown} final={final} />
+					<IssueBody shown={shown} final={final} projectUid={projectUid} issueRef={issueRef} />
 				</div>
 				<Properties
 					shown={shown}
@@ -219,16 +230,58 @@ function Content({
 /**
  * The issue's problems, then its body rendered as Markdown, or why there is none to show yet. Its acceptance criteria
  * and Definition of Done show in place, as core read them (ADR 0012): each item with its box, ID and removed state.
+ * Every task-list box ticks (SHIP-271.8), and a refused tick says why above the body.
  */
-export function IssueBody({ shown, final }: { shown: Shown; final: boolean }): ReactElement {
+export function IssueBody({
+	shown,
+	final,
+	projectUid,
+	issueRef,
+}: {
+	shown: Shown;
+	final: boolean;
+	projectUid: string;
+	/** The issue as the URL names it: the key its read is cached under. */
+	issueRef: string;
+}): ReactElement {
 	const full = shown.kind === "full" ? shown.issue : null;
 	const criteria = useMemo(
 		() => (full === null ? null : bodyCriteria(full.criteria, full.body_line)),
 		[full],
 	);
+	const { ticking, notice, dismiss } = useTicking(
+		projectUid,
+		issueRef,
+		full?.revision == null ? null : full.body_line,
+	);
 	return (
 		<>
 			<Problems diagnostics={shown.issue.diagnostics} />
+			{notice === null ? null : (
+				<div
+					role="status"
+					data-tick-notice={notice.kind}
+					className="flex items-start gap-2 rounded-sm border px-3 py-2 text-sm animate-in fade-in [animation-duration:150ms]"
+				>
+					<AlertTriangle
+						className={cn(
+							"mt-0.5 size-4 shrink-0",
+							notice.kind === "failed" ? "text-destructive" : "text-muted-foreground",
+						)}
+						strokeWidth={1.5}
+						aria-hidden="true"
+					/>
+					<span className="min-w-0 flex-1">{notice.message}</span>
+					<button
+						type="button"
+						onClick={dismiss}
+						aria-label="Dismiss"
+						className="rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 focus-visible:outline-solid"
+					>
+						<X className="size-4" strokeWidth={1.5} aria-hidden="true" />
+					</button>
+				</div>
+			)}
 			{shown.kind === "summary" && final ? (
 				<p className="text-muted-foreground">
 					The body shows here once the file has an ID and its frontmatter reads.
@@ -243,7 +296,11 @@ export function IssueBody({ shown, final }: { shown: Shown; final: boolean }): R
 			) : shown.issue.body.trim() === "" ? (
 				<p className="text-muted-foreground">No description.</p>
 			) : (
-				<Markdown text={shown.issue.body} criteria={criteria} />
+				<Markdown
+					text={shown.issue.body}
+					criteria={criteria}
+					{...(ticking === undefined ? {} : { ticking })}
+				/>
 			)}
 		</>
 	);

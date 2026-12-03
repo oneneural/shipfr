@@ -185,6 +185,7 @@ export function main(io: AppIo): Promise<number> {
 		serving: createServing(io, log),
 		log,
 		web: createWebApp(WEB_ROOT),
+		...(io.user === undefined ? {} : { user: io.user }),
 		...(io.execPath === undefined ? {} : { execPath: io.execPath }),
 		...(io.entry === undefined ? {} : { entry: io.entry }),
 		...(io.onShutdownSignal === undefined ? {} : { onShutdownSignal: io.onShutdownSignal }),

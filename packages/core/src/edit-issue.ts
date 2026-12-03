@@ -48,6 +48,7 @@ import type {
 	RuntimeStore,
 } from "./ports.ts";
 import { entryOf, viewProject } from "./project-view.ts";
+import { planTaskItem } from "./task-items.ts";
 import { checkWorkflowValid, readWorkflow, statesOf } from "./workflow.ts";
 import { decorate, gateWrite } from "./worktree.ts";
 import { checkProjectWritable } from "./writable.ts";
@@ -124,6 +125,8 @@ export async function editIssue(
 		check: _check,
 		...submitted
 	} = input;
+	// Who the change event names: the holder, else the caller's actor (a signed-in browser's local user).
+	const by = holder?.actor ?? actor;
 	const fenced: string[] = CLAIM_PROTECTED_FIELDS.filter(
 		(field) => (input as Readonly<Record<string, unknown>>)[field] !== undefined,
 	);
@@ -173,10 +176,28 @@ export async function editIssue(
 				// A file without a readable `id` is named by the ID its file name starts with, as `issue show` finds it.
 				const shown = detail.id ?? fileNameId(name) ?? detail.uid ?? name;
 
-				// A new body that checks or unchecks an item is fenced like a criteria command (ADR 0012).
+				// One task item's box (SHIP-271.8): planned now for the fence; a refusal waits for the revision check,
+				// since a stale caller's line may name another line now.
+				const taskItem =
+					values.taskItem === undefined || detail.body === null
+						? undefined
+						: planTaskItem(
+								readCriteria(detail.body),
+								found.value.bodyLine ?? 1,
+								values.taskItem,
+								shown,
+							);
+				let taskBody: string | undefined;
+				if (taskItem?.ok && taskItem.value.lines.length > 0 && detail.body !== null) {
+					const applied = applyBodyLines(detail.body, taskItem.value.lines, "\n");
+					if (applied.ok) taskBody = applied.body;
+				}
+				// A new body that checks or unchecks an item is fenced like a criteria command (ADR 0012), and so is a
+				// task item's box under Acceptance criteria or Definition of Done: the one rule for every box.
 				const guarded = [...fenced];
-				if (asked.value.body !== undefined && detail.body !== null) {
-					const flipped = flipsABox(readCriteria(detail.body), readCriteria(asked.value.body));
+				const newBody = asked.value.body ?? taskBody;
+				if (newBody !== undefined && detail.body !== null) {
+					const flipped = flipsABox(readCriteria(detail.body), readCriteria(newBody));
 					for (const section of flipped) if (!guarded.includes(section)) guarded.push(section);
 				}
 				// The fence, under the lock and before the revision: a new owner can't be granted until this write ends.
@@ -237,6 +258,7 @@ export async function editIssue(
 				if (expected.value !== null && !revision.startsWith(expected.value)) {
 					return stale(shown, detail.file, expected.value, revision);
 				}
+				if (taskItem !== undefined && !taskItem.ok) return taskItem;
 				let documents: readonly string[] | undefined;
 				if (values.documents !== undefined) {
 					const next = await nextDocuments(
@@ -256,8 +278,9 @@ export async function editIssue(
 					blockedBy = next.value.list;
 					dependencies = next.value.dependencies;
 				}
-				let lines: readonly BodyLineEdit[] | undefined;
-				let criteriaBody: string | undefined;
+				let lines: readonly BodyLineEdit[] | undefined =
+					taskBody === undefined ? undefined : taskItem?.ok ? taskItem.value.lines : undefined;
+				let criteriaBody: string | undefined = taskBody;
 				let criteriaEdit: CriteriaEdit | undefined;
 				if (criteria !== undefined) {
 					const before = detail.body ?? "";
@@ -385,6 +408,7 @@ export async function editIssue(
 							revision: edited.revision,
 							fields: edited.changes.map((change) => change.field),
 							...(edited.move?.override == null ? {} : { override: edited.move.override }),
+							...(by === null ? {} : { actor: by }),
 						});
 						return success(edited);
 					}

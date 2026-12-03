@@ -6,7 +6,7 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { hostname } from "node:os";
+import { hostname, userInfo } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -153,6 +153,8 @@ describe("the service's event stream", () => {
 				},
 				revision: revisionOf(edited, ["revision"]),
 				fields: ["status", "assignee"],
+				// A status change carries the CLI's holder: its actor, the OS user here (SHIP-271.8).
+				actor: userInfo().username,
 			},
 			{
 				type: "change",

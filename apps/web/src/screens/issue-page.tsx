@@ -151,7 +151,12 @@ export function IssuePage({
 									<p className="text-muted-foreground">{error}</p>
 								</div>
 							) : shown === null ? null : (
-								<IssueBody shown={shown} final={final} />
+								<IssueBody
+									shown={shown}
+									final={final}
+									projectUid={projectUid}
+									issueRef={issueRef}
+								/>
 							)}
 						</article>
 					</div>
