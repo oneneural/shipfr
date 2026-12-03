@@ -1,6 +1,6 @@
 import { constants } from "node:fs";
-import { access, realpath, stat } from "node:fs/promises";
-import { delimiter, join } from "node:path";
+import { access, readFile, realpath, stat } from "node:fs/promises";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { kill } from "node:process";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -256,7 +256,7 @@ async function shipfrCheck(deps: McpDoctorDeps, found: string | null): Promise<R
 		});
 	}
 	const real = await realpath(found).catch(() => found);
-	if (self !== null && real !== self) {
+	if (self !== null && real !== self && !(await wraps(found, self))) {
 		return warned(
 			"shipfr",
 			"mcp.path_mismatch",
@@ -508,6 +508,37 @@ async function clientCheck(
 /** `mcp` followed by `start` among the args. */
 function startsMcp(args: readonly string[]): boolean {
 	return args.some((arg, i) => arg === "mcp" && args[i + 1] === "start");
+}
+
+/** The most of a wrapper script `wraps` reads: shims are a few hundred bytes. */
+const WRAPPER_BYTES = 64 * 1024;
+
+/**
+ * Whether `script` is a wrapper that runs `entry`: a text file starting with `#!` that names it, by an absolute path
+ * or one relative to the script's folder (`$basedir/...`, as pnpm's and npm's shims write it), symlinks resolved.
+ * Version managers and package managers put such a script on PATH, and it runs this same ShipFR.
+ */
+async function wraps(script: string, entry: string): Promise<boolean> {
+	let text: string;
+	try {
+		if ((await stat(script)).size > WRAPPER_BYTES) return false;
+		text = await readFile(script, "utf8");
+	} catch {
+		return false;
+	}
+	if (!text.startsWith("#!")) return false;
+	const folder = dirname(script);
+	const named = new Set<string>();
+	for (const [, base, path] of text.matchAll(
+		/(\$\{?basedir\}?|\$\(dirname "\$0"\))?(\/[^\s"'`;|&<>()$]+)/g,
+	)) {
+		if (path === undefined) continue;
+		named.add(base === undefined ? path : resolve(folder, `.${path}`));
+	}
+	for (const path of named) {
+		if ((await realpath(path).catch(() => null)) === entry) return true;
+	}
+	return false;
 }
 
 /** The first executable `name` on a PATH, as a shell finds it; null when there is none. */

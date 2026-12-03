@@ -58,7 +58,7 @@ The doctor starts `shipfr mcp start` from `PATH`, as the client would, and talks
 | `mcp.handshake_failed` (exit 6) | `mcp start` exited, timed out (10 s) or resolved another project; `details.stderr` has its last 2 KiB | Run `shipfr mcp start` there yourself and read its stderr |
 | `mcp.no_tools` (exit 1) | The server listed no tools | A bug: report it |
 
-Warnings don't fail the doctor: a `shipfr` on `PATH` that isn't the one you ran (`mcp.path_mismatch`), and with `--client` no entry for ShipFR (`mcp.client_not_configured`) or one that runs another command (`mcp.client_entry_differs`). For Claude Code the client check also reads, never writes, `~/.claude.json` for entries added with `claude mcp add` without `--scope project`.
+Warnings don't fail the doctor: a `shipfr` on `PATH` that isn't the one you ran (`mcp.path_mismatch`; a wrapper script that runs this one, as some package and version managers install, counts as this one), and with `--client` no entry for ShipFR (`mcp.client_not_configured`) or one that runs another command (`mcp.client_entry_differs`). For Claude Code the client check also reads, never writes, `~/.claude.json` for entries added with `claude mcp add` without `--scope project`.
 
 The doctor can't see the `PATH` and environment of a client started some other way (from the Dock, or by another launcher). Inside a session an agent calls the MCP tool `server_info` to see the same from its side: ShipFR's version, the protocol agreed, its session, the folder, the project its calls use (or `project_problem` with the fix) and the tools.
 
