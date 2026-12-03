@@ -304,12 +304,12 @@ ADR 0001 says ShipFR never interprets what is inside an `extensions` namespace. 
 
 ### What a v0.9 build does with these files
 
-The v0.9.0-pre.1 build (`node apps/shipfr/dist/bin.js`, main at `5dd658b`) was run on 2026-12-03 in a new temporary folder with its own `HOME` and `SHIPFR_HOME`, on two projects: Atlas with the ATL-42.1, `m-1` and decision-3 examples below, and a ShipFR project with the imported examples. Atlas's descriptor declared `docs` and `decisions` with `editable: true`. The folder was removed afterwards.
+The v0.9.0-pre.1 build (`node apps/shipfr/dist/bin.js`, main at `5dd658b`) was run on 2026-12-03 in a new temporary folder with its own `HOME` and `SHIPFR_HOME`, on two projects: Atlas with the ATL-42.1, `m-1` and decision-3 examples below and a parent ATL-42, and a ShipFR project with the imported examples. Atlas's descriptor declared `docs` and `decisions` with `editable: true`. The folder was removed afterwards.
 
 | File | What v0.9 did |
 | --- | --- |
 | An issue with a dotted ID (`ATL-42.1`, `SHIP-13.7`) | Listed as invalid with no ID: `validation.bad_value` on `id`. Shown by its UID with its criteria and body. `issue show ATL-42.1` is `invalid_input` (not an issue reference). An edit by UID is refused (`validation.failed`, exit 5), nothing written. Left out of `issue ready` as invalid |
-| `type`, `parent_uid`, `milestone_uid` on a valid issue (`ATL-42`) | Kept and not shown, no note (reserved keys). An edit of `ATL-42`'s priority inserted one line and kept them |
+| `type` and `milestone_uid` on a valid issue (`ATL-42`) | Kept and not shown, no note (reserved keys, as `parent_uid` is). An edit of `ATL-42`'s priority inserted one line and kept them |
 | `issue create` beside dotted IDs | `ATL-43` beside `ATL-42.1`. With a file `ATL-50.1-...md` present and no `ATL-50`, it created `ATL-51`: v0.9 already counts the first number |
 | `.shipfr/milestones/` | Never read (reserved folder); unchanged. `shipfr milestone` is an unknown command |
 | Documents with `id`, `date`, `status` | Listed and shown as documents, titled by `title`. `doc show decision-3` is `not_found.document` (not a `.md` path). Search finds their text |
