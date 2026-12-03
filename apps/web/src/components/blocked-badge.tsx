@@ -3,7 +3,7 @@ import type { ReactElement } from "react";
 import { cn } from "../lib/cn.ts";
 
 /** What a blocked issue's badge says: `Blocked · Decision`, or `Blocked` for a v1 file without a type (ADR 0012). */
-export function blockedText(type: BlockedType | null): string {
+function blockedText(type: BlockedType | null): string {
 	return type === null ? "Blocked" : `Blocked · ${BLOCKED_TYPE_LABEL[type]}`;
 }
 
