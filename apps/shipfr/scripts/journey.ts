@@ -18,6 +18,13 @@
 //      In Progress without a claim is refused for the claim, and two launchers run the launch recipe
 //      (packages/mcp/docs/launch-recipe.md) at once: the winner gets the issue and its claim from issue_next, makes a
 //      worktree and moves the issue to In Progress; the loser exits with nothing made (git worktree list).
+//   7. in a third project on the software preset with one Ready issue, an agent under a profile (`shipfr agent add`)
+//      runs its whole loop (ADR 0014): issue_next with claim and start opens an execution, then a move to In Progress,
+//      a progress report and a handoff, each attributed to the profile and session; its connection closes cleanly and
+//      the claim stays with the execution live; a session under another profile can't resume it
+//      (execution.wrong_agent); a new session under the profile finds the handle with execution_list, resumes it at
+//      the next claim generation, reads the handoff's next step, and submits: the issue in Review, the execution ended
+//      as submitted, the claim released.
 // It prints Markdown to paste into the task, and exits 0 when every step passed. The project stays for a look in the
 // browser; the service is stopped at the end if none was running before.
 import { type ChildProcessWithoutNullStreams, spawn, spawnSync } from "node:child_process";
@@ -42,7 +49,10 @@ interface Envelope {
 	readonly command: string;
 	readonly data?: Record<string, unknown>;
 	readonly error?: { readonly code: string; readonly details?: Record<string, unknown> };
-	readonly meta?: { readonly warnings?: readonly { readonly code: string }[] };
+	readonly meta?: {
+		readonly warnings?: readonly { readonly code: string }[];
+		readonly attribution?: { readonly agent: string | null; readonly session: string };
+	};
 }
 
 const { values: flags } = parseArgs({
@@ -62,7 +72,7 @@ let checks = 0;
 class StepFailed extends Error {}
 
 /** How many steps a full run has; a step that fails stops the ones after it. */
-const STEPS = 6;
+const STEPS = 7;
 
 function check(condition: boolean, what: string): void {
 	if (!condition) throw new StepFailed(what);
@@ -129,7 +139,10 @@ function git(cwd: string, ...args: string[]): string {
 	return result.stdout;
 }
 
-/** A coding agent's MCP client: `shipfr mcp start --actor <name>`, spoken to in JSON-RPC lines over stdio. */
+/**
+ * A coding agent's MCP client: `shipfr mcp start --actor <name>` (with `--agent <profile>` when given), spoken to in
+ * JSON-RPC lines over stdio.
+ */
 class Agent {
 	readonly name: string;
 	readonly child: ChildProcessWithoutNullStreams;
@@ -138,9 +151,11 @@ class Agent {
 	private nextId = 0;
 	private readonly waiting = new Map<number, (message: Record<string, unknown>) => void>();
 
-	constructor(name: string, cwd: string) {
+	constructor(name: string, cwd: string, profile?: string) {
 		this.name = name;
-		this.child = spawn(bin, ["mcp", "start", "--actor", name], { cwd, env: process.env });
+		const args = ["mcp", "start", "--actor", name];
+		if (profile !== undefined) args.push("--agent", profile);
+		this.child = spawn(bin, args, { cwd, env: process.env });
 		children.push(this.child);
 		this.child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
 			this.stderr += chunk;
@@ -712,6 +727,191 @@ try {
 		);
 		await Promise.all([one.close(), two.close(), c.close()]);
 		return `project ${lkey} in a Git repository on the software preset, ${ref} the one Ready issue; agent-c's move to In Progress without a claim was workflow.transition_refused with the one reason claim, and the file was unchanged; launcher-1 and launcher-2 ran the recipe at once: ${winner.name} got ${ref} and its claim from issue_next, made a worktree and moved it to In Progress; ${loser.name} got ${loser.exit} and exited; git worktree list shows the repository and ${winner.name}'s worktree only`;
+	});
+
+	ok &&= await step("Agent loop", async () => {
+		// One agent's whole loop under a profile (ADR 0014), in a project of its own on the software preset with one
+		// Ready issue: next with claim and start, progress, a handoff, a clean close that keeps the claim, a new session
+		// that resumes by the handle, and the submit for review.
+		const akey = ["AGT", ...Array.from({ length: 8 }, (_, i) => `AGT${i + 2}`)].find(
+			(k) => !taken.has(k),
+		);
+		check(akey !== undefined, "AGT to AGT9 are all registered; use a fresh SHIPFR_HOME");
+		const project = realpathSync(mkdtempSync(join(home, "loop-")));
+		must(["project", "add", "--init", "--key", akey as string, "--name", "Loop"], project);
+		must(["workflow", "use", "software"], project);
+		must(
+			["issue", "create", "--title", "Do the work in two sessions", "--status", "ready"],
+			project,
+		);
+		const ref = `${akey}-1`;
+		const profile = `journey-${Date.now().toString(36)}`;
+		const other = `${profile}-other`;
+		must(["agent", "add", profile, "--notes", "the journey's scripted agent"], project);
+		must(["agent", "add", other], project);
+		const sessions = new Map<Agent, string>();
+		const sessionOf = (agent: Agent): string | undefined => sessions.get(agent);
+		const attributed = (envelope: Envelope, session: Agent): boolean =>
+			envelope.meta?.attribution?.agent === profile &&
+			envelope.meta.attribution.session === sessionOf(session);
+		const open = async (name: string, as: string): Promise<Agent> => {
+			const agent = new Agent(name, project, as);
+			await agent.start();
+			const info = await agent.tool("server_info", {});
+			const session =
+				(info.data?.session as { id?: string; agent?: string | null } | undefined) ?? {};
+			check(
+				info.ok && typeof session.id === "string" && session.agent === as,
+				`${name}'s server_info: ${JSON.stringify(info.error ?? info.data?.session)}`,
+			);
+			sessions.set(agent, session.id as string);
+			return agent;
+		};
+
+		// Session 1: the next ready issue, claimed and started in one call, then In Progress, a progress report and a
+		// handoff.
+		const first = await open("agent-d", profile);
+		const next = await first.tool("issue_next", {
+			claim: true,
+			start: true,
+			idempotency_key: `${profile}-next`,
+		});
+		const opened = next.data?.execution as
+			| { change: string; execution: { id: string; agent: string | null } }
+			| undefined;
+		const handle = opened?.execution.id;
+		check(
+			next.ok &&
+				(next.data?.issue as { id?: string } | undefined)?.id === ref &&
+				opened?.change === "started" &&
+				handle === `${ref}-e1` &&
+				opened.execution.agent === profile &&
+				attributed(next, first),
+			`issue_next with claim and start: ${JSON.stringify(next.error ?? next.data)}`,
+		);
+		const revision = (): Promise<unknown> =>
+			first.tool("issue_show", { ref }).then((e) => issueOf(e).revision);
+		const moved = await first.tool("issue_move", {
+			ref,
+			to: "in_progress",
+			expected_revision: await revision(),
+		});
+		check(
+			moved.ok && attributed(moved, first),
+			`the move to In Progress: ${JSON.stringify(moved.error)}`,
+		);
+		const progress = await first.tool("execution_progress", {
+			ref: handle,
+			summary: "Read the issue and found where the change goes.",
+			phase: "build",
+			idempotency_key: `${profile}-progress`,
+		});
+		check(
+			progress.ok && progress.data?.opened === false && attributed(progress, first),
+			`execution_progress: ${JSON.stringify(progress.error ?? progress.data?.opened)}`,
+		);
+		const handoff = await first.tool("execution_handoff", {
+			ref: handle,
+			done: "The change is written.",
+			remaining: "Run the checks and submit.",
+			next_step: "Run the checks.",
+			branch: "journey/loop",
+			idempotency_key: `${profile}-handoff`,
+		});
+		check(
+			handoff.ok && attributed(handoff, first),
+			`execution_handoff: ${JSON.stringify(handoff.error)}`,
+		);
+
+		// The connection closes cleanly: the claim stays, since its execution is live, and the server says so.
+		await first.close();
+		check(
+			first.stderr.includes(`kept the claim on ${ref}`) && first.stderr.includes(handle as string),
+			`session 1's stderr at close: ${first.stderr.trim()}`,
+		);
+		const held = must(["issue", "show", ref], project);
+		check(
+			(held.claim as { agent?: string } | null)?.agent === profile &&
+				(held.execution as { id?: string } | null)?.id === handle,
+			`${ref} after the close: ${JSON.stringify({ claim: held.claim, execution: held.execution })}`,
+		);
+
+		// Another profile can't take it over by the handle, and writes nothing.
+		const executionFile = join(project, ".shipfr", "executions", `${handle}.md`);
+		const beforeWrong = readFileSync(executionFile);
+		const stranger = await open("agent-e", other);
+		const wrong = await stranger.tool("execution_resume", { ref: handle });
+		check(
+			!wrong.ok && wrong.error?.code === "execution.wrong_agent",
+			`execution_resume under ${other}: ${JSON.stringify(wrong.error ?? wrong.data?.change)}`,
+		);
+		check(readFileSync(executionFile).equals(beforeWrong), "the refused resume wrote nothing");
+		await stranger.close();
+
+		// Session 2, under the same profile: finds the handle, resumes, reads the next step, and submits.
+		const second = await open("agent-d", profile);
+		const live = await second.tool("execution_list", { live: true, agent: profile });
+		const found = ((live.data?.executions ?? []) as { id: string }[]).map((row) => row.id);
+		check(
+			live.ok && JSON.stringify(found) === JSON.stringify([handle]),
+			`execution_list live for ${profile}: ${JSON.stringify(live.error ?? found)}`,
+		);
+		const resumed = await second.tool("execution_resume", { ref: handle });
+		const claim = resumed.data?.claim as { generation?: number; session?: string } | undefined;
+		const last = resumed.data?.last_handoff as
+			| { fields?: Record<string, string> }
+			| null
+			| undefined;
+		check(
+			resumed.ok &&
+				resumed.data?.change === "resumed" &&
+				claim?.generation === 2 &&
+				claim.session === sessionOf(second) &&
+				last?.fields?.["Next step"] === "Run the checks.",
+			`execution_resume: ${JSON.stringify(resumed.error ?? { change: resumed.data?.change, claim, last })}`,
+		);
+		const submitted = await second.tool("issue_submit", {
+			ref,
+			summary: "The change is written and its checks pass.",
+			revision: "0123456789abcdef0123456789abcdef01234567",
+			branch: "journey/loop",
+			expected_revision: issueOf(await second.tool("issue_show", { ref })).revision,
+			idempotency_key: `${profile}-submit`,
+		});
+		const ended = submitted.data?.execution as { id?: string; state?: string } | null | undefined;
+		check(
+			submitted.ok &&
+				JSON.stringify(submitted.data?.move) === '{"from":"in_progress","to":"review"}' &&
+				ended?.id === handle &&
+				ended?.state === "submitted" &&
+				submitted.data?.claim === null &&
+				attributed(submitted, second),
+			`issue_submit: ${JSON.stringify(submitted.error ?? submitted.data)}`,
+		);
+		await second.close();
+
+		// What a person reads afterwards.
+		const shown = must(["execution", "show", handle as string, "--limit", "50"], project);
+		const kinds = ((shown.entries ?? []) as { kind: string }[])
+			.map((entry) => entry.kind)
+			.reverse();
+		check(
+			JSON.stringify(kinds) === '["progress","handoff","resumed","submitted"]',
+			`execution show ${handle}: entries ${JSON.stringify(kinds)}`,
+		);
+		check(
+			/^outcome: submitted$/m.test(readFileSync(executionFile, "utf8")),
+			`${handle}'s file records no outcome: submitted`,
+		);
+		const after = must(["issue", "show", ref], project);
+		check(
+			(after.issue as { status?: string }).status === "review" && after.claim === null,
+			`${ref} after the submit: ${JSON.stringify({ status: (after.issue as { status?: string }).status, claim: after.claim })}`,
+		);
+		// The profiles are labels: removing them leaves their names on the claims and executions as text.
+		must(["agent", "remove", profile], project);
+		must(["agent", "remove", other], project);
+		return `project ${akey} on the software preset; under the profile ${profile}, session 1 took ${ref} with issue_next (claim and start: ${handle}), moved it to In Progress, posted a progress report and a handoff (each attributed to the profile and session), and closed: the claim stayed, its execution live; a session under ${other} got execution.wrong_agent and wrote nothing; session 2 found ${handle} with execution_list, resumed it (claim generation 2, the handoff's next step read back) and submitted: ${ref} in Review, ${handle} ended as submitted, the claim released; execution show lists Progress, Handoff, Resumed and Submitted`;
 	});
 } catch (error) {
 	if (!(error instanceof StepFailed)) throw error;

@@ -1,6 +1,6 @@
 # The M1 journey, offline
 
-The doc-1 M1 journey as one run on a packaged build with the network off: two projects, an issue created and edited from the CLI and read and updated over MCP, both projects in one browser, an existing doc mounted, rendered and linked, two agents racing for a claim, a stale update, a write cut short and recovered, an index rebuild that keeps content and ownership, an agent held at Review until it checks its acceptance criteria, and two launchers racing for one issue where the loser makes no worktree. It takes about 45 minutes. The MCP parts are scripted agents in the journey helper, `apps/shipfr/scripts/journey.ts`, so no model and no network are needed (decision-33).
+The doc-1 M1 journey as one run on a packaged build with the network off: two projects, an issue created and edited from the CLI and read and updated over MCP, both projects in one browser, an existing doc mounted, rendered and linked, two agents racing for a claim, a stale update, a write cut short and recovered, an index rebuild that keeps content and ownership, an agent held at Review until it checks its acceptance criteria, two launchers racing for one issue where the loser makes no worktree, and an agent under a profile that starts, reports, hands off, reconnects and submits for review. It takes about 45 minutes. The MCP parts are scripted agents in the journey helper, `apps/shipfr/scripts/journey.ts`, so no model and no network are needed (decision-33).
 
 `pnpm release:smoke` runs the same CLI, service, MCP and sign-in checks and the helper on every release, with outbound network denied ([releasing](releasing.md)); this page is the run a person does and watches.
 
@@ -17,12 +17,12 @@ Each step lists what to do, what you should see, and about how long it takes. Co
 
 ```bash
 cd "$(mktemp -d)" && export DL=$PWD
-gh release download v0.7.0-pre.1 --repo oneneural/shipfr --pattern 'shipfr-*'
-shasum -a 256 -c shipfr-0.7.0-pre.1.tgz.sha256
-git -C <checkout> switch --detach v0.7.0-pre.1
+gh release download v0.8.0-pre.1 --repo oneneural/shipfr --pattern 'shipfr-*'
+shasum -a 256 -c shipfr-0.8.0-pre.1.tgz.sha256
+git -C <checkout> switch --detach v0.8.0-pre.1
 ```
 
-Expect `shipfr-0.7.0-pre.1.tgz: OK`. Quit apps you don't need, so nothing else reaches for the network during the run.
+Expect `shipfr-0.8.0-pre.1.tgz: OK`. Quit apps you don't need, so nothing else reaches for the network during the run.
 
 ### 2. Turn the network off and show it is off (2 min)
 
@@ -47,11 +47,11 @@ The helper then reports `EPERM` instead.
 export J="$(mktemp -d)"
 export HOME="$J/home" SHIPFR_HOME="$J/data" PATH="$J/prefix/bin:$PATH"
 mkdir -p "$HOME"
-npm install --global --prefix "$J/prefix" --cache "$J/npm-cache" --offline --no-audit --no-fund "$DL/shipfr-0.7.0-pre.1.tgz"
+npm install --global --prefix "$J/prefix" --cache "$J/npm-cache" --offline --no-audit --no-fund "$DL/shipfr-0.8.0-pre.1.tgz"
 shipfr --version
 ```
 
-Expect `added 1 package` and `0.7.0-pre.1`. Nothing outside `$J` is written from here on.
+Expect `added 1 package` and `0.8.0-pre.1`. Nothing outside `$J` is written from here on.
 
 ### 4. Two projects (3 min)
 
@@ -106,7 +106,7 @@ Expect the service to start (`Started the ShipFR service at http://127.0.0.1:<po
 
 Expect every request in the Network panel to go to `127.0.0.1:<port>`, and nothing for `example.com`.
 
-### 8. Scripted agents: claims, a stale edit, a crash, an index rebuild, a workflow gate and a launch race (5 min)
+### 8. Scripted agents: claims, a stale edit, a crash, an index rebuild, a workflow gate, a launch race and an agent's loop (5 min)
 
 In the same terminal (it has `HOME`, `SHIPFR_HOME` and `PATH` from step 3):
 
@@ -114,7 +114,7 @@ In the same terminal (it has `HOME`, `SHIPFR_HOME` and `PATH` from step 3):
 node <checkout>/apps/shipfr/scripts/journey.ts
 ```
 
-The helper makes its own project, JRN, with a mounted doc and three issues, starts two scripted MCP agents (`shipfr mcp start --actor agent-a` and `agent-b`), and runs six steps (the last in a second project):
+The helper makes its own project, JRN, with a mounted doc and three issues, starts two scripted MCP agents (`shipfr mcp start --actor agent-a` and `agent-b`), and runs seven steps (the last two in projects of their own):
 
 | Step | What happens | Expect |
 | --- | --- | --- |
@@ -124,12 +124,13 @@ The helper makes its own project, JRN, with a mounted doc and three issues, star
 | Index rebuild | With JRN-1 claimed by agent-b, `index.sqlite` is deleted and `shipfr index rebuild` run | the same search hits, the doc still linked from JRN-1, JRN-1 still claimed by agent-b, no project file changed |
 | Workflow gates | agent-b releases JRN-1; `shipfr workflow use software --map todo=ready`; agent-a adds two acceptance criteria to JRN-3 (`issue_criteria`), claims it and moves it to In Progress, then asks to move it to Review | the move, and the same move with `check: true`, are `workflow.transition_refused` with AC-1 and AC-2 as the reasons; agent-b's tick under agent-a's claim is `conflict.claim_held`; the file is unchanged; after agent-a checks both, the move writes only `status: review` |
 | Launch race | A second project, LCH, in a new Git repository under `HOME`, on the software preset with one Ready issue, LCH-1. A third agent, agent-c, moves LCH-1 to In Progress without a claim; then `launcher-1` and `launcher-2` run the [launch recipe](../packages/mcp/docs/launch-recipe.md) at once: `issue_next` with `claim: true`, and a worktree and the move to In Progress only for the one that got the issue | agent-c's move is `workflow.transition_refused` with the one reason `claim`, the file unchanged; one launcher gets LCH-1, makes its worktree and moves it to In Progress; the other gets `ready.none` and exits; `git worktree list` shows the repository and the winner's worktree only |
+| Agent loop | A third project, AGT, on the software preset with one Ready issue, AGT-1, and two agent profiles made with `shipfr agent add`. Session 1 (`shipfr mcp start --agent <profile>`) calls `issue_next` with `claim` and `start`, moves AGT-1 to In Progress, posts a progress report (`execution_progress`) and a handoff (`execution_handoff`), and closes; a session under the other profile calls `execution_resume AGT-1-e1`; session 2, under the first profile, finds the handle with `execution_list`, resumes it and calls `issue_submit` | session 1 opens `AGT-1-e1` and each write names the profile and session in `meta.attribution`; after the close the claim stays, its execution live, and stderr says so; the other profile gets `execution.wrong_agent` and nothing is written; the resume gives the claim at generation 2 and the handoff's next step; the submit moves AGT-1 to Review, ends `AGT-1-e1` as `submitted` and releases the claim; `shipfr execution show AGT-1-e1` lists Progress, Handoff, Resumed and Submitted. The profiles are removed at the end |
 
-It prints a Markdown block ending in `PASS: 6 of 6 steps` (about 10 s; this page at an earlier tag describes that tag's helper and its steps). Paste it to the coordinator as it is.
+It prints a Markdown block ending in `PASS: 7 of 7 steps` (about 15 s; this page at an earlier tag describes that tag's helper and its steps). Paste it to the coordinator as it is.
 
 ### 9. The helper's results in the browser (3 min)
 
-`shipfr open` again (the helper's crash step restarted the service, so the browser's session ended). Open Journey (JRN): the list shows the software preset's states, JRN-3 is titled `Loop write 12 of 12` and is in Review with its acceptance criteria 2/2, JRN-2 is In Progress, and JRN-1 is Ready with the linked doc. Launch (LCH) has LCH-1 In Progress, moved by the winning launcher, whose claim ended with its session.
+`shipfr open` again (the helper's crash step restarted the service, so the browser's session ended). Open Journey (JRN): the list shows the software preset's states, JRN-3 is titled `Loop write 12 of 12` and is in Review with its acceptance criteria 2/2, JRN-2 is In Progress, and JRN-1 is Ready with the linked doc. Launch (LCH) has LCH-1 In Progress, moved by the winning launcher, whose claim ended with its session. Loop (AGT) has AGT-1 in Review, with no claim.
 
 ### 10. Clean up (2 min)
 

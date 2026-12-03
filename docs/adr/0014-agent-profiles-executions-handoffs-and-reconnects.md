@@ -261,7 +261,7 @@ A crashed session leaves its claims to expire, as today. An agent that has finis
 | MCP | `execution_list`, `execution_show`, `execution_progress`, `execution_handoff`, `execution_resume` and `issue_submit`, for 28 tools (27 in an earlier draft, which counted one tool too few); `start` on `issue_claim` and `issue_next`. `issue_show` carries `execution`. The server instructions tell an agent to resume after a restart: `execution_list` with `live: true`, then `execution_resume` |
 | HTTP | One `POST /v1/<method>` per new `ShipfrApi` method, as today: `listAgents`, `addAgent`, `showAgent`, `removeAgent`, `startExecution`, `listExecutions`, `showExecution`, `postProgress`, `postHandoff`, `resumeExecution` and `submitIssue`. The tasks that build them may rename them |
 
-`issue release` and `issue revoke` end a live execution as `released` and `revoked`. Twenty-seven tools is above the plan's aim of about twenty; the setup preflight (SHIP-112) reports the count, and folding tools is reconsidered there if a client truncates the list.
+`issue release` and `issue revoke` end a live execution as `released` and `revoked`. Twenty-eight tools is above the plan's aim of about twenty; the setup preflight (SHIP-112) reports the count, and folding tools is reconsidered there if a client truncates the list.
 
 ### Errors and diagnostics
 
