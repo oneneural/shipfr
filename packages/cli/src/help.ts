@@ -52,6 +52,7 @@ Start here:
   shipfr doc show docs/guide.md         one document: title, linked issues and body
   shipfr doc create decisions --series decision --title "Use SQLite"   the next decision-<n>, proposed
   shipfr doc update decision-3 --status accepted   a record by its ID; --body-file replaces the body
+  shipfr import backlog backlog --dry-run   what importing a Backlog.md folder would write; writes nothing
   shipfr search import recovery         issues and documents with those words (or ATL-42, or a path)
   shipfr search login --all             in every project
   shipfr index status                   how current the search index is; index rebuild builds it again

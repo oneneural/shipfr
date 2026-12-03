@@ -76,8 +76,22 @@ export type ExecutionCode =
 	/** A submit for review without the changed source revision (ADR 0014): a warning in its result. */
 	| "execution.no_revision";
 
+/** Why the Backlog.md import refuses a record (ADR 0017). */
+export type ImportCode =
+	/** A source file the import can't read: no frontmatter, invalid YAML, a missing `id` or `title`. */
+	| "import.source_invalid"
+	/** A heading inside a marked section that moving down a level can't reverse (level 1 or 6). */
+	| "import.heading_unmovable"
+	/** A Backlog.md status that no state of the workflow is labelled. */
+	| "import.unmapped_status"
+	/** The project has no mount for the record (`docs` for documents, `decisions` for decisions). */
+	| "import.mount_missing"
+	/** Two source records with the same ID. */
+	| "import.duplicate_id";
+
 export type DiagnosticCode =
 	| MalformedCode
+	| ImportCode
 	| ExecutionCode
 	| CriteriaCode
 	| RefusedCode

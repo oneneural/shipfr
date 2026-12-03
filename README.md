@@ -86,6 +86,7 @@ shipfr doc mount docs --exclude drafts   # mount your docs folder where it is: o
 shipfr doc mount README.md            # a single Markdown file works too, and so does the project root (.)
 shipfr doc list                       # every mounted document by path, with its title
 shipfr doc show docs/guide.md         # one document, read in place, with the issues that link to it
+shipfr import backlog backlog --dry-run   # what importing a Backlog.md folder would write and what doesn't map; writes nothing
 shipfr doc create docs/setup.md --body-file setup.md   # a new document inside a mount, never over a file
 shipfr doc create decisions --series decision --title "Keep notes in Markdown"   # the next decision-<n>, with id, title, date and status
 shipfr doc show decision-1            # a record by its ID; doc list --series decision --status proposed filters them

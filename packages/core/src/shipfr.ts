@@ -21,6 +21,7 @@ import { listExecutions, showExecution } from "./execution-reads.ts";
 import { resumeExecution } from "./execution-resume.ts";
 import { claimAndRecord, findTarget, startExecution } from "./execution-writes.ts";
 import { inHome, locateHome, resolveHome, setHome, showHome } from "./home.ts";
+import { importBacklogDryRun } from "./import-backlog.ts";
 import { indexStatus, rebuildIndex } from "./index-admin.ts";
 import { listIssues, showIssue } from "./issues.ts";
 import { listMilestones, showMilestone } from "./milestone-views.ts";
@@ -479,6 +480,18 @@ export function createShipfr(ports: Ports): ShipfrApi {
 						if (!gate.ok) return gate;
 						return decorate(await submitIssue(ports, project, input), gate.value, undefined);
 					}),
+				),
+			),
+		// The Backlog.md import's dry run (ADR 0017): the source and the project read, nothing written to either.
+		importBacklog: ({ scope, ...input }) =>
+			guard(() =>
+				inProject(scope, "read", (project) =>
+					importBacklogDryRun(
+						{ content: reader.content, backlog: ports.backlog },
+						project,
+						input,
+						scope.cwd,
+					),
 				),
 			),
 	};

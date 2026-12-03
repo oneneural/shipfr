@@ -102,6 +102,7 @@ const inputs: { [K in keyof ShipfrApi]: Parameters<ShipfrApi[K]> } = {
 			check: true,
 		},
 	],
+	importBacklog: [{ scope: { cwd: "/a" }, folder: "backlog", mode: "dry_run" }],
 	bindRepository: [{ cwd: "/a", project: "ATL", key: "atlas-code", path_base: "apps/web" }],
 	unbindRepository: [{ cwd: "/a", key: "atlas-code", local: true }],
 };

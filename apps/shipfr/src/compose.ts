@@ -23,6 +23,7 @@ import {
 	type WatchFolders,
 } from "@shipfr/service";
 import {
+	createBacklogReader,
 	createFileAgents,
 	createFileContentStore,
 	createFileProjectLocks,
@@ -117,6 +118,7 @@ function realPorts(io: ApiIo): Ports & { readonly close: () => void } {
 		content: createFileContentStore(io.fileOps === undefined ? {} : { fileOps: io.fileOps }),
 		registry: createFileRegistry(dataFolder),
 		agents: createFileAgents(dataFolder),
+		backlog: createBacklogReader(),
 		git: createGitReader({ env: io.env }),
 		// SHIPFR_PROJECTS_HOME and ~/ShipFR (ADR 0016): the home, from the environment bin.ts passes.
 		home: createHomeFolders({ env: io.env, home: io.home }),

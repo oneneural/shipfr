@@ -1200,6 +1200,42 @@ export interface Clock {
 	now(): Date;
 }
 
+/** One file of a Backlog.md folder, as read for the import (ADR 0017). */
+export interface BacklogFile {
+	/** Relative to the folder, `/`-separated: `config.yml`, `tasks/ship-1 - Title.md`, `archive/tasks/...`. */
+	readonly path: string;
+	readonly bytes: Uint8Array;
+	/** The file's modification time, ISO 8601 in UTC. */
+	readonly modifiedAt: string;
+}
+
+/** A Backlog.md folder read whole, or why it can't be. */
+export type BacklogFolderRead =
+	| {
+			readonly kind: "read";
+			/** The folder's real path. */
+			readonly folder: string;
+			/** `config.yml`, then every `.md` file of the folders the import reads, sorted by path. */
+			readonly files: readonly BacklogFile[];
+			/** Entries left out: a symbolic link, or anything that is not a regular file or folder. */
+			readonly skipped: readonly { readonly path: string; readonly reason: string }[];
+			/** `sha256:` over each file's path and SHA-256, sorted by path (ADR 0017, Repeat rules). */
+			readonly revision: string;
+	  }
+	| { readonly kind: "missing" }
+	| { readonly kind: "not_backlog" }
+	| { readonly kind: "unreadable"; readonly message: string };
+
+/**
+ * Reads a Backlog.md folder for the import (ADR 0017): `config.yml` and the Markdown files of `tasks/`,
+ * `archive/tasks/`, `drafts/`, `archive/drafts/`, `milestones/`, `archive/milestones/`, `docs/` (with its subfolders)
+ * and `decisions/`. Opens every file read-only, follows no symbolic link and writes nothing.
+ */
+export interface BacklogReader {
+	/** The folder at `path` resolved against `base`. `not_backlog` when it holds no `config.yml`. */
+	readBacklogFolder(base: string, path: string): Promise<BacklogFolderRead>;
+}
+
 export interface IdGenerator {
 	/** A new UUIDv7 in lowercase canonical form. */
 	uuid(): string;
@@ -1231,6 +1267,8 @@ export interface Ports {
 	readonly runtime: RuntimeStore;
 	/** The search index; only search and rebuild open it. */
 	readonly index: SearchIndex;
+	/** Backlog.md folders, read for the import (ADR 0017). */
+	readonly backlog: BacklogReader;
 	/** None: no one to tell (the CLI in-process). */
 	readonly events?: EventSink;
 }

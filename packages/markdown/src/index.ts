@@ -1,4 +1,10 @@
 export {
+	type BacklogBody,
+	type BacklogBodyOptions,
+	backlogBody,
+	type UnmovableHeading,
+} from "./backlog-body.ts";
+export {
 	type AppliedLines,
 	applyBodyLines,
 	type BodyLine,
@@ -46,7 +52,14 @@ export {
 	readEntryText,
 	readExecutionBody,
 } from "./execution-entries.ts";
-export { type FileEntry, type FileValue, formatNewFile } from "./format-new-file.ts";
+export {
+	type FileEntry,
+	type FileValue,
+	formatNewFile,
+	type NestedMapping,
+	type NestedValue,
+} from "./format-new-file.ts";
 export { type ParsedDocument, parseDocument } from "./parse-document.ts";
 export { type ParseIssueResult, parseIssue, parseSource } from "./parse-issue.ts";
+export { type ParsedYamlFile, parseYamlFile } from "./parse-yaml-file.ts";
 export { revisionOf } from "./revision.ts";

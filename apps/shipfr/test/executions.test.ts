@@ -13,6 +13,7 @@ import type {
 } from "@shipfr/contracts";
 import { appendEntry, createShipfr, type Ports } from "@shipfr/core";
 import {
+	createBacklogReader,
 	createFileAgents,
 	createFileContentStore,
 	createFileProjectLocks,
@@ -198,6 +199,7 @@ describe("two writers to one execution (AC3)", () => {
 				agents: createFileAgents(m.data),
 				git: createGitReader({ env: {} }),
 				home: createHomeFolders({ env: {}, home: m.home }),
+				backlog: createBacklogReader(),
 				locks: createFileProjectLocks(m.data),
 				runtime,
 				index: { open: () => Promise.reject(new Error("unused")) } as unknown as Ports["index"],

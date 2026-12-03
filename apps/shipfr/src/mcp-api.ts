@@ -183,6 +183,7 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 			postProgress: through("postProgress"),
 			postHandoff: through("postHandoff"),
 			submitIssue: through("submitIssue"),
+			importBacklog: through("importBacklog"),
 		},
 		async ensure() {
 			const api = await client();

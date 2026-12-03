@@ -13,6 +13,9 @@ import type {
 	AgentStore,
 	AgentsDecision,
 	AgentsSnapshot,
+	BacklogFile,
+	BacklogFolderRead,
+	BacklogReader,
 	ClaimDecision,
 	ClaimEpoch,
 	ClaimKey,
@@ -1540,6 +1543,31 @@ export class MemoryIndex implements SearchIndex {
 	}
 }
 
+/**
+ * Backlog.md folders in memory, by the path given (relative paths resolved against the base with `/`). Counts reads,
+ * so a test can tell a folder was read, and never changes a file.
+ */
+export class MemoryBacklog implements BacklogReader {
+	readonly folders = new Map<string, BacklogFile[]>();
+	reads = 0;
+
+	async readBacklogFolder(base: string, path: string): Promise<BacklogFolderRead> {
+		this.reads += 1;
+		const folder = path.startsWith("/") ? path : `${base.replace(/\/$/, "")}/${path}`;
+		const files = this.folders.get(folder);
+		if (files === undefined) return { kind: "missing" };
+		if (!files.some((file) => file.path === "config.yml")) return { kind: "not_backlog" };
+		const sorted = [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+		return {
+			kind: "read",
+			folder,
+			files: sorted,
+			skipped: [],
+			revision: `sha256:${sorted.map((file) => `${file.path}:${file.bytes.length}`).join(",")}`,
+		};
+	}
+}
+
 const NOW = new Date("2026-11-29T12:34:56.789Z");
 export const NEW_UID = "019b3fa1-2ce8-7000-8000-0000000000aa";
 
@@ -1553,6 +1581,7 @@ export function memoryPorts(
 	index = new MemoryIndex(),
 	agents = new MemoryAgents(),
 	home = new MemoryHome(),
+	backlog = new MemoryBacklog(),
 ): Ports & {
 	content: MemoryContent;
 	registry: MemoryRegistry;
@@ -1563,6 +1592,7 @@ export function memoryPorts(
 	events: MemoryEvents;
 	runtime: MemoryRuntime;
 	index: MemoryIndex;
+	backlog: MemoryBacklog;
 } {
 	content.locks = locks;
 	registry.locks = locks;
@@ -1578,6 +1608,7 @@ export function memoryPorts(
 		events,
 		runtime,
 		index,
+		backlog,
 		clock: { now: () => NOW },
 		ids: { uuid: () => NEW_UID },
 	};
