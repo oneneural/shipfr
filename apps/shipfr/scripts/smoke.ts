@@ -1574,6 +1574,7 @@ try {
 			JSON.stringify([
 				"doc_list",
 				"doc_show",
+				"issue_block",
 				"issue_claim",
 				"issue_create",
 				"issue_edit",
@@ -1581,11 +1582,12 @@ try {
 				"issue_release",
 				"issue_renew",
 				"issue_show",
+				"issue_unblock",
 				"project_list",
 				"project_show",
 				"search",
 			]),
-		`tools/list gives the twelve tools (${toolNames.join(", ")})`,
+		`tools/list gives the fourteen tools (${toolNames.join(", ")})`,
 	);
 	const mcpList = await tool("issue_list", {});
 	const mcpRows = (mcpList.data?.issues as { id: string; revision: string }[] | undefined) ?? [];
