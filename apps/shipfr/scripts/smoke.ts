@@ -739,6 +739,53 @@ try {
 		"the last entry's removal left blocked_by: null",
 	);
 
+	// Blocks (SHIP-271.2, ADR 0012): block and unblock write only the blocked keys, and the status stays.
+	const blockKeys = /^blocked(_type|_reason|_owner|_next_action)?:/;
+	const unblockedLines = (bytes: string): string =>
+		bytes
+			.split("\n")
+			.filter((line) => !blockKeys.test(line))
+			.join("\n");
+	const beforeBlock = fileState(file41).bytes;
+	const blocked = shipfr(
+		[
+			"issue",
+			"block",
+			"ATL-41",
+			"--type",
+			"decision",
+			"--reason",
+			"Which map provider?",
+			"--next",
+			"Dana picks one",
+		],
+		atlas,
+	);
+	const blockedBytes = fileState(file41).bytes;
+	check(
+		blocked.code === 0 &&
+			blockedBytes.includes("\nblocked: true\n") &&
+			blockedBytes.includes("\nblocked_type: decision\n") &&
+			unblockedLines(blockedBytes) === unblockedLines(beforeBlock),
+		"issue block writes only the blocked keys, and ATL-41 keeps its status",
+		blocked,
+	);
+	const blockedList = json(["issue", "list", "--blocked"], atlas, "issue.list", true);
+	const blockedRows = (blockedList.data?.issues ?? []) as { id: string; blocked: boolean }[];
+	check(
+		blockedRows.some((row) => row.id === "ATL-41") && blockedRows.every((row) => row.blocked),
+		`issue list --blocked lists ATL-41 and only blocked issues (${blockedRows.map((row) => row.id).join(", ")})`,
+	);
+	const unblocked = shipfr(["issue", "unblock", "ATL-41"], atlas);
+	const unblockedBytes = fileState(file41).bytes;
+	check(
+		unblocked.code === 0 &&
+			unblockedBytes.includes("\nblocked: false\n") &&
+			unblockedLines(unblockedBytes) === unblockedLines(beforeBlock),
+		"issue unblock clears it, the status still the same",
+		unblocked,
+	);
+
 	// Workflows (SHIP-271.4, ADR 0012): no workflow key is the simple preset; switching with unmapped statuses writes nothing.
 	const shownWorkflow = json(["workflow", "show"], atlas, "workflow.show", true);
 	const workflowData = shownWorkflow.data as
@@ -2005,7 +2052,8 @@ try {
 	servicePid = undefined;
 
 	// The M1 journey helper (docs/m1-journey.md) against the installed binary: two MCP agents racing for a claim, a
-	// stale edit, the service killed mid-write and recovered, and the search index deleted and rebuilt.
+	// stale edit, the service killed mid-write and recovered, the search index deleted and rebuilt, and an agent
+	// refused Review until it checks its acceptance criteria.
 	const journey = spawnSync(
 		process.execPath,
 		[join(app, "scripts", "journey.ts"), "--bin", bin, "--rounds", "6", "--writes", "10"],
@@ -2018,8 +2066,8 @@ try {
 	);
 	process.stdout.write(`\n${indent(journey.stdout.trimEnd())}\n\n`);
 	check(
-		journey.status === 0 && journey.stdout.includes("PASS: 4 of 4 steps"),
-		"the journey helper passes its four steps against the installed binary",
+		journey.status === 0 && journey.stdout.includes("PASS: 5 of 5 steps"),
+		"the journey helper passes its five steps against the installed binary",
 		{
 			label: "node apps/shipfr/scripts/journey.ts",
 			code: journey.status,

@@ -1,6 +1,6 @@
 # The M1 journey, offline
 
-The doc-1 M1 journey as one run on a packaged build with the network off: two projects, an issue created and edited from the CLI and read and updated over MCP, both projects in one browser, an existing doc mounted, rendered and linked, two agents racing for a claim, a stale update, a write cut short and recovered, and an index rebuild that keeps content and ownership. It takes about 45 minutes. The MCP parts are scripted agents in the journey helper, `apps/shipfr/scripts/journey.ts`, so no model and no network are needed (decision-33).
+The doc-1 M1 journey as one run on a packaged build with the network off: two projects, an issue created and edited from the CLI and read and updated over MCP, both projects in one browser, an existing doc mounted, rendered and linked, two agents racing for a claim, a stale update, a write cut short and recovered, an index rebuild that keeps content and ownership, and an agent held at Review until it checks its acceptance criteria. It takes about 45 minutes. The MCP parts are scripted agents in the journey helper, `apps/shipfr/scripts/journey.ts`, so no model and no network are needed (decision-33).
 
 `pnpm release:smoke` runs the same CLI, service, MCP and sign-in checks and the helper on every release, with outbound network denied ([releasing](releasing.md)); this page is the run a person does and watches.
 
@@ -17,12 +17,12 @@ Each step lists what to do, what you should see, and about how long it takes. Co
 
 ```bash
 cd "$(mktemp -d)" && export DL=$PWD
-gh release download v0.5.0-pre.1 --repo oneneural/shipfr --pattern 'shipfr-*'
-shasum -a 256 -c shipfr-0.5.0-pre.1.tgz.sha256
-git -C <checkout> switch --detach v0.5.0-pre.1
+gh release download v0.6.0-pre.1 --repo oneneural/shipfr --pattern 'shipfr-*'
+shasum -a 256 -c shipfr-0.6.0-pre.1.tgz.sha256
+git -C <checkout> switch --detach v0.6.0-pre.1
 ```
 
-Expect `shipfr-0.5.0-pre.1.tgz: OK`. Quit apps you don't need, so nothing else reaches for the network during the run.
+Expect `shipfr-0.6.0-pre.1.tgz: OK`. Quit apps you don't need, so nothing else reaches for the network during the run.
 
 ### 2. Turn the network off and show it is off (2 min)
 
@@ -47,11 +47,11 @@ The helper then reports `EPERM` instead.
 export J="$(mktemp -d)"
 export HOME="$J/home" SHIPFR_HOME="$J/data" PATH="$J/prefix/bin:$PATH"
 mkdir -p "$HOME"
-npm install --global --prefix "$J/prefix" --cache "$J/npm-cache" --offline --no-audit --no-fund "$DL/shipfr-0.5.0-pre.1.tgz"
+npm install --global --prefix "$J/prefix" --cache "$J/npm-cache" --offline --no-audit --no-fund "$DL/shipfr-0.6.0-pre.1.tgz"
 shipfr --version
 ```
 
-Expect `added 1 package` and `0.5.0-pre.1`. Nothing outside `$J` is written from here on.
+Expect `added 1 package` and `0.6.0-pre.1`. Nothing outside `$J` is written from here on.
 
 ### 4. Two projects (3 min)
 
@@ -106,7 +106,7 @@ Expect the service to start (`Started the ShipFR service at http://127.0.0.1:<po
 
 Expect every request in the Network panel to go to `127.0.0.1:<port>`, and nothing for `example.com`.
 
-### 8. Scripted agents: claims, a stale edit, a crash and an index rebuild (5 min)
+### 8. Scripted agents: claims, a stale edit, a crash, an index rebuild and a workflow gate (5 min)
 
 In the same terminal (it has `HOME`, `SHIPFR_HOME` and `PATH` from step 3):
 
@@ -114,7 +114,7 @@ In the same terminal (it has `HOME`, `SHIPFR_HOME` and `PATH` from step 3):
 node <checkout>/apps/shipfr/scripts/journey.ts
 ```
 
-The helper makes its own project, JRN, with a mounted doc and three issues, starts two scripted MCP agents (`shipfr mcp start --actor agent-a` and `agent-b`), and runs four steps:
+The helper makes its own project, JRN, with a mounted doc and three issues, starts two scripted MCP agents (`shipfr mcp start --actor agent-a` and `agent-b`), and runs five steps:
 
 | Step | What happens | Expect |
 | --- | --- | --- |
@@ -122,12 +122,13 @@ The helper makes its own project, JRN, with a mounted doc and three issues, star
 | Stale edit | Both read JRN-2; agent-b changes it; agent-a's edit with the revision it read | agent-a gets `conflict.stale_revision` and the file is unchanged |
 | Crash recovery | agent-a makes 12 keyed edits to JRN-3; the service is killed (SIGKILL) the moment its temporary file appears, in the middle of a write | agent-a's MCP server starts the service again and resends the call with its key; all 12 applied once, the file valid, no temporary file; agent-b's claim ended with reason `reset`, since ShipFR recovered the write |
 | Index rebuild | With JRN-1 claimed by agent-b, `index.sqlite` is deleted and `shipfr index rebuild` run | the same search hits, the doc still linked from JRN-1, JRN-1 still claimed by agent-b, no project file changed |
+| Workflow gates | agent-b releases JRN-1; `shipfr workflow use software --map todo=ready`; agent-a adds two acceptance criteria to JRN-3 (`issue_criteria`), claims it and moves it to In Progress, then asks to move it to Review | the move, and the same move with `check: true`, are `workflow.transition_refused` with AC-1 and AC-2 as the reasons; agent-b's tick under agent-a's claim is `conflict.claim_held`; the file is unchanged; after agent-a checks both, the move writes only `status: review` |
 
-It prints a Markdown block ending in `PASS: 4 of 4 steps` (about 5 s). Paste it to the coordinator as it is.
+It prints a Markdown block ending in `PASS: 5 of 5 steps` (about 10 s; the helper at the v0.5.0-pre.1 tag has the first four). Paste it to the coordinator as it is.
 
 ### 9. The helper's results in the browser (3 min)
 
-`shipfr open` again (the helper's crash step restarted the service, so the browser's session ended). Open Journey (JRN): JRN-3 is titled `Loop write 12 of 12`, JRN-2 is In Progress, and JRN-1 shows agent-b's claim and the linked doc.
+`shipfr open` again (the helper's crash step restarted the service, so the browser's session ended). Open Journey (JRN): the list shows the software preset's states, JRN-3 is titled `Loop write 12 of 12` and is in Review with its acceptance criteria 2/2, JRN-2 is In Progress, and JRN-1 is Ready with the linked doc.
 
 ### 10. Clean up (2 min)
 
