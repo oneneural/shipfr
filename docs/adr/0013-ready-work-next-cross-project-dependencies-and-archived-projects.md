@@ -1,6 +1,6 @@
 # ADR 0013: Ready work, next, cross-project dependencies and archived projects
 
-- **Status:** proposed. Drafted on the recommended answers of the slice 2 plan; founder questions 1 and 3 are open ([below](#choices-that-wait-for-the-founder)), and this record is redrafted if the answers differ
+- **Status:** accepted, 2026-12-03 (founder answers 6-A and 8-A, and coordinator acceptance under 3-A: workspace decision-40). Cross-project dependencies and archiving are built in M4 and M3 respectively; their rules here hold until then
 - **Date:** 2026-12-03
 - **Task:** SHIP-273.1, in the Pick up ready work slice (SHIP-273); the format and rules for SHIP-72, SHIP-76 to SHIP-78, SHIP-85 to SHIP-88, SHIP-98, SHIP-100 and SHIP-108
 - **Deciders:** the founder approves; drafted by the executor, reviewed by the coordinator
@@ -314,16 +314,9 @@ What these mean together, in the `simple` workflow:
 - **If Atlas web were removed from the registry,** WEB-7 would be `not_registered`, still named by its project's UID.
 - **In Atlas web,** `issue edit WEB-7` is refused with `project.archived`, and `issue show WEB-7` works.
 
-## Choices that wait for the founder
+## Choices the founder made
 
-The founder said to go with the recommendations (slice 2 plan, section 4). Until a decision record says so, these two stay open, and this record is redrafted if an answer differs.
-
-| Question (slice 2 plan, section 4) | This draft | The alternative, and what would change here |
-| --- | --- | --- |
-| 1. How a dependency on another project's issue is written | 1-A: a mapping of `project_uid` and `issue_uid` in `blocked_by`; same-project entries stay plain UIDs. ShipFR can always name the project, even when it is missing or not registered here. A v0.6 build shows such a file as invalid and won't write it | 1-B: plain issue UIDs for any project, found across the registered projects. No v0.6 impact, but `not_registered` can't exist: an entry in a project that isn't registered here is only `unresolved`, and finding an entry means scanning every project. 1-C: one string `project_uid/issue_uid`. Compact, but not the brief's form, and also invalid in v0.6. The [entry](#cross-project-entries-in-blocked_by) section and the ATL-46 example change |
-| 3. What archiving a project means | 3-A: `archived_at` in this machine's registry, no project file changes. The project is read-only and leaves ready work and default lists, and its done issues still count as done for other projects' dependencies | 3-B: as 3-A, but every issue in an archived project counts as open (the M2 plan's wording). Dependents of finished work stay blocked until someone unarchives it. 3-C: an `archived` key in the descriptor, shared through Git. Collaborators see it, but it is a project file write and a new descriptor key. The [prerequisite rule](#when-a-prerequisite-is-done), the [archive](#archiving-and-removing-a-project) section and the WEB-7 line of the example change |
-
-Question 2 (who holds each issue, in lists) changes no format here and is SHIP-273.2's.
+The founder accepted the recommendations on 2026-12-03 (workspace decision-40): question 1 is 1-A (a mapping of `project_uid` and `issue_uid` in `blocked_by`) and question 3 is 3-A (`archived_at` in this machine's registry; done issues in an archived project still count as done). Question 2 (who holds each issue, in lists) changes no format here and is SHIP-260's.
 
 ## Alternatives considered
 
