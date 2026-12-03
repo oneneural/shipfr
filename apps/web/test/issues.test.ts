@@ -11,6 +11,7 @@ import {
 	filterIssues,
 	findIssue,
 	groupIssues,
+	holderVia,
 	invalidationsFor,
 	issueRef,
 	liveClaim,
@@ -360,6 +361,15 @@ describe("liveClaim", () => {
 		expect(liveClaim(row, Date.parse("2026-12-02T10:59:59.000Z"))).toBe(claim);
 		expect(liveClaim(row, Date.parse("2026-12-02T11:00:00.000Z"))).toBeNull();
 		expect(liveClaim(issue(2, "todo"), Date.parse("2026-12-02T10:00:00.000Z"))).toBeNull();
+	});
+});
+
+describe("holderVia", () => {
+	it("names the agent profile after how the holder reaches ShipFR, as the CLI does", () => {
+		expect(holderVia({ via: "cli", agent: null })).toBe("cli");
+		expect(holderVia({ via: "mcp claude-code", agent: "ship-cl" })).toBe(
+			"mcp claude-code, agent ship-cl",
+		);
 	});
 });
 

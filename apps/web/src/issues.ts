@@ -175,6 +175,11 @@ export function relativeTime(iso: string | null, now: number, locale?: string): 
 	});
 }
 
+/** How a claim's holder reaches ShipFR, as the CLI words it: `mcp claude-code, agent ship-cl`; the profile when it has one. */
+export function holderVia(claim: Pick<ClaimView, "via" | "agent">): string {
+	return claim.agent == null ? claim.via : `${claim.via}, agent ${claim.agent}`;
+}
+
 /** A time in full, for a tooltip: the local date and time. */
 export function fullTime(iso: string | null): string {
 	if (iso === null) return "";

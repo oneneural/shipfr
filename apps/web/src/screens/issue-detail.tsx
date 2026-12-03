@@ -24,7 +24,7 @@ import { Kbd } from "../components/ui/kbd.tsx";
 import { bodyCriteria } from "../criteria.ts";
 import { REFUSAL_TEXT } from "../docs.ts";
 import { useIssueRefs } from "../issue-refs.ts";
-import { fileName, fullTime, isFileRef, shortTime } from "../issues.ts";
+import { fileName, fullTime, holderVia, isFileRef, shortTime } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { useNow } from "../lib/hooks.ts";
 import { ApiError } from "../state.ts";
@@ -564,7 +564,7 @@ function ClaimedBy({ claim }: { claim: ClaimView }): ReactElement | null {
 	if (Date.parse(claim.expires_at) <= now) return null;
 	return (
 		<Property label="Claimed by">
-			<span title={`${claim.via}, claimed ${fullTime(claim.claimed_at)}`}>
+			<span title={`${holderVia(claim)}, claimed ${fullTime(claim.claimed_at)}`}>
 				{claim.actor}{" "}
 				<span className="text-muted-foreground">until {shortTime(claim.expires_at)}</span>
 			</span>
