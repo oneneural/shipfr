@@ -17,12 +17,12 @@ Each step lists what to do, what you should see, and about how long it takes. Co
 
 ```bash
 cd "$(mktemp -d)" && export DL=$PWD
-gh release download v0.6.0-pre.1 --repo oneneural/shipfr --pattern 'shipfr-*'
-shasum -a 256 -c shipfr-0.6.0-pre.1.tgz.sha256
-git -C <checkout> switch --detach v0.6.0-pre.1
+gh release download v0.7.0-pre.1 --repo oneneural/shipfr --pattern 'shipfr-*'
+shasum -a 256 -c shipfr-0.7.0-pre.1.tgz.sha256
+git -C <checkout> switch --detach v0.7.0-pre.1
 ```
 
-Expect `shipfr-0.6.0-pre.1.tgz: OK`. Quit apps you don't need, so nothing else reaches for the network during the run.
+Expect `shipfr-0.7.0-pre.1.tgz: OK`. Quit apps you don't need, so nothing else reaches for the network during the run.
 
 ### 2. Turn the network off and show it is off (2 min)
 
@@ -47,11 +47,11 @@ The helper then reports `EPERM` instead.
 export J="$(mktemp -d)"
 export HOME="$J/home" SHIPFR_HOME="$J/data" PATH="$J/prefix/bin:$PATH"
 mkdir -p "$HOME"
-npm install --global --prefix "$J/prefix" --cache "$J/npm-cache" --offline --no-audit --no-fund "$DL/shipfr-0.6.0-pre.1.tgz"
+npm install --global --prefix "$J/prefix" --cache "$J/npm-cache" --offline --no-audit --no-fund "$DL/shipfr-0.7.0-pre.1.tgz"
 shipfr --version
 ```
 
-Expect `added 1 package` and `0.6.0-pre.1`. Nothing outside `$J` is written from here on.
+Expect `added 1 package` and `0.7.0-pre.1`. Nothing outside `$J` is written from here on.
 
 ### 4. Two projects (3 min)
 
@@ -125,7 +125,7 @@ The helper makes its own project, JRN, with a mounted doc and three issues, star
 | Workflow gates | agent-b releases JRN-1; `shipfr workflow use software --map todo=ready`; agent-a adds two acceptance criteria to JRN-3 (`issue_criteria`), claims it and moves it to In Progress, then asks to move it to Review | the move, and the same move with `check: true`, are `workflow.transition_refused` with AC-1 and AC-2 as the reasons; agent-b's tick under agent-a's claim is `conflict.claim_held`; the file is unchanged; after agent-a checks both, the move writes only `status: review` |
 | Launch race | A second project, LCH, in a new Git repository under `HOME`, on the software preset with one Ready issue, LCH-1. A third agent, agent-c, moves LCH-1 to In Progress without a claim; then `launcher-1` and `launcher-2` run the [launch recipe](../packages/mcp/docs/launch-recipe.md) at once: `issue_next` with `claim: true`, and a worktree and the move to In Progress only for the one that got the issue | agent-c's move is `workflow.transition_refused` with the one reason `claim`, the file unchanged; one launcher gets LCH-1, makes its worktree and moves it to In Progress; the other gets `ready.none` and exits; `git worktree list` shows the repository and the winner's worktree only |
 
-It prints a Markdown block ending in `PASS: 6 of 6 steps` (about 10 s; the helper at the v0.6.0-pre.1 tag has the first five, and `PASS: 5 of 5 steps`). Paste it to the coordinator as it is.
+It prints a Markdown block ending in `PASS: 6 of 6 steps` (about 10 s; this page at an earlier tag describes that tag's helper and its steps). Paste it to the coordinator as it is.
 
 ### 9. The helper's results in the browser (3 min)
 

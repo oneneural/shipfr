@@ -960,6 +960,26 @@ try {
 		"issue show names the owner",
 		claimShown,
 	);
+	// Claim holders in lists (SHIP-260): the row's marker and the Claimed section, and `claim` on the JSON row.
+	const listOwners = shipfr(["issue", "list"], atlas);
+	check(
+		listOwners.code === 0 &&
+			/ATL-41\b.*claimed by smoke-one/.test(listOwners.stdout) &&
+			/\nClaimed\n.*ATL-41\s+smoke-one \(cli\)/.test(listOwners.stdout),
+		"issue list marks ATL-41 claimed by smoke-one and lists it under Claimed",
+		listOwners,
+	);
+	const listOwnerRows = (json(["issue", "list"], atlas, "issue.list", true).data?.issues ?? []) as {
+		id: string;
+		claim: { actor?: string } | null;
+	}[];
+	check(
+		listOwnerRows.length > 1 &&
+			listOwnerRows.every((row) =>
+				row.id === "ATL-41" ? row.claim?.actor === "smoke-one" : row.claim === null,
+			),
+		"issue list --json has smoke-one's claim on ATL-41's row and none on the others",
+	);
 	const released = json(
 		["issue", "release", "ATL-41", "--actor", "smoke-one"],
 		atlas,
