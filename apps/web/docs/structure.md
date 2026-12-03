@@ -2,7 +2,7 @@
 
 ## Stack
 
-Vite (Rolldown) with the React plugin, React 19, TanStack Router (routes in code, no generator) and TanStack Query, react-markdown with remark-gfm, lowlight with a pinned set of highlight.js grammars for fenced code, Tailwind CSS 4 configured in CSS (`@theme`), shadcn/ui components on Base UI primitives, `tw-animate-css`, Lucide icons, and Inter and Geist Mono self-hosted from `@fontsource-variable` (Latin and Latin Extended only). Versions are in `package.json`; every package that reaches the build has its license checked by the pack ([ADR 0007](../../../docs/adr/0007-the-web-app-packaging-and-sign-in.md)).
+Vite (Rolldown) with the React plugin, React 19, TanStack Router (routes in code, no generator) and TanStack Query, react-markdown with remark-gfm and ShipFR's own remark plugins for callouts, sections, issue IDs and heading anchors, lowlight with a pinned set of highlight.js grammars for fenced code, Tailwind CSS 4 configured in CSS (`@theme`), shadcn/ui components on Base UI primitives, `tw-animate-css`, Lucide icons, and Inter and Geist Mono self-hosted from `@fontsource-variable` (Latin and Latin Extended only). Versions are in `package.json`; every package that reaches the build has its license checked by the pack ([ADR 0007](../../../docs/adr/0007-the-web-app-packaging-and-sign-in.md)).
 
 ## Files
 
@@ -16,6 +16,7 @@ Vite (Rolldown) with the React plugin, React 19, TanStack Router (routes in code
 | `src/live.ts` | Follows the event stream: what each event makes stale is `invalidationsFor` (`src/issues.ts`); it says when the connection drops, stops or is refused |
 | `src/statuses.ts` | A status's label and category: the project's own states (`StatesContext`, from `IssueList.states` and `IssueShow.states`), then the presets', then the slug |
 | `src/criteria.ts` | Places an issue's acceptance criteria and Definition of Done (as core read them) on the body's lines, for the Markdown rendering |
+| `src/issue-refs.ts` | The issue IDs a body names, for the Markdown rendering: the registered projects' keys and each issue's state, from the projects' issue lists ([markdown.md](markdown.md#extras-as-on-github-and-linear)) |
 | `src/checklist.ts` | A ticked box as the page shows it at once (the body's character, the criterion and progress), and what a refused tick says |
 | `src/ticking.ts` | Ticking the body's boxes on an issue: the optimistic update, the write under the shown revision, one at a time, and the refusal notice |
 | `src/issues.ts` | Pure helpers for the issue list: groups and their order, the filter, criteria progress text, issue refs in URLs, relative times, the selection's moves, what an event makes stale, the detail panel's width |
@@ -28,7 +29,7 @@ Vite (Rolldown) with the React plugin, React 19, TanStack Router (routes in code
 | `src/state.ts` | Pure helpers: errors as values, signed out or unreachable, project names, references and labels |
 | `src/styles.css` | The design tokens for both themes (light on `:root`, dark on `:root.dark`), the overscroll rule, from the [design guide](../../../docs/design/README.md) |
 | `src/fonts.css` | The font faces |
-| `src/components/` | The sidebar (Search and its `/` key, projects, the `⌘⇧P` switcher, the current project's Issues and Docs with the G chords, the theme menu at its foot), the view header, the status bar, the brand, copyable commands, the issue list and its filter, status and priority icons, the blocked badge, criteria progress, problems, Markdown and the code highlighter (`highlight.ts`) |
+| `src/components/` | The sidebar (Search and its `/` key, projects, the `⌘⇧P` switcher, the current project's Issues and Docs with the G chords, the theme menu at its foot), the view header, the status bar, the brand, copyable commands, the issue list and its filter, status and priority icons, the blocked badge, criteria progress, problems, Markdown, its extras (`markdown-extras.ts`: issue IDs, callouts, sections, heading anchors) and the code highlighter (`highlight.ts`) |
 | `src/components/ui/` | shadcn components (Button, Kbd, Menu with radio and checkbox items, Tooltip) |
 | `src/screens/` | Search (`search.tsx`), a project's docs (`project-docs.tsx`), a project's issues, an issue as a full page (`issue-page.tsx`) or in the pane (`issue-detail.tsx`, which also holds the parts both share), the first-run screen and the signed-out page |
 | `vite.config.ts` | Builds into `apps/shipfr/web/`, assets never inlined (the CSP allows only files from the service), and writes `.vite/bundled.json` for the pack's license check |

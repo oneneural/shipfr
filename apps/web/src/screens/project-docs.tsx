@@ -35,6 +35,7 @@ import {
 	REFUSAL_TEXT,
 	resolveDocLink,
 } from "../docs.ts";
+import { useIssueRefs } from "../issue-refs.ts";
 import { fullTime } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { useDelayed, useWidth } from "../lib/hooks.ts";
@@ -411,6 +412,7 @@ function DocumentView({
 		};
 	}, [listed, path, ref, navigate]);
 
+	const issueRefs = useIssueRefs(shown?.document.body ?? "");
 	const area = useRef<HTMLDivElement>(null);
 	const wide = useWidth(area) >= RAIL_BESIDE;
 
@@ -482,7 +484,12 @@ function DocumentView({
 							{shown.document.body.trim() === "" ? (
 								<p className="text-muted-foreground">This document is empty.</p>
 							) : (
-								<Markdown text={shown.document.body} variant="document" docLinks={docLinks} />
+								<Markdown
+									text={shown.document.body}
+									variant="document"
+									docLinks={docLinks}
+									issueRefs={issueRefs}
+								/>
 							)}
 						</article>
 					</div>

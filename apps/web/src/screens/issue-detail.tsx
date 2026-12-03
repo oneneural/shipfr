@@ -23,6 +23,7 @@ import { Button } from "../components/ui/button.tsx";
 import { Kbd } from "../components/ui/kbd.tsx";
 import { bodyCriteria } from "../criteria.ts";
 import { REFUSAL_TEXT } from "../docs.ts";
+import { useIssueRefs } from "../issue-refs.ts";
 import { fileName, fullTime, isFileRef } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { useNow } from "../lib/hooks.ts";
@@ -254,6 +255,7 @@ export function IssueBody({
 		issueRef,
 		full?.revision == null ? null : full.body_line,
 	);
+	const issueRefs = useIssueRefs(full?.body ?? "");
 	return (
 		<>
 			<Problems diagnostics={shown.issue.diagnostics} />
@@ -299,6 +301,7 @@ export function IssueBody({
 				<Markdown
 					text={shown.issue.body}
 					criteria={criteria}
+					issueRefs={issueRefs}
 					{...(ticking === undefined ? {} : { ticking })}
 				/>
 			)}

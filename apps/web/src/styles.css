@@ -39,6 +39,12 @@
 	--code-title: oklch(0.48 0.13 250);
 	--code-type: oklch(0.5 0.12 200);
 	--code-deletion: oklch(0.52 0.19 25);
+	/* GitHub's callouts (src/components/markdown.tsx): the label and border, each at least 4.5:1 on the background. */
+	--callout-note: oklch(0.5 0.13 250);
+	--callout-tip: oklch(0.5 0.12 150);
+	--callout-important: oklch(0.5 0.17 300);
+	--callout-warning: oklch(0.52 0.12 70);
+	--callout-caution: oklch(0.52 0.19 25);
 }
 
 :root.dark {
@@ -61,6 +67,11 @@
 	--code-title: oklch(0.8 0.1 240);
 	--code-type: oklch(0.8 0.09 195);
 	--code-deletion: oklch(0.74 0.15 25);
+	--callout-note: oklch(0.78 0.1 245);
+	--callout-tip: oklch(0.8 0.13 145);
+	--callout-important: oklch(0.78 0.12 300);
+	--callout-warning: oklch(0.82 0.13 80);
+	--callout-caution: oklch(0.74 0.15 25);
 }
 
 @theme inline {
@@ -84,6 +95,11 @@
 	--color-status-progress: var(--status-progress);
 	--color-status-review: var(--status-review);
 	--color-status-done: var(--status-done);
+	--color-callout-note: var(--callout-note);
+	--color-callout-tip: var(--callout-tip);
+	--color-callout-important: var(--callout-important);
+	--color-callout-warning: var(--callout-warning);
+	--color-callout-caution: var(--callout-caution);
 }
 
 @theme {

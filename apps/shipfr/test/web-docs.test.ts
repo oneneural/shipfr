@@ -308,10 +308,10 @@ describe.skipIf(browser === null)("docs in a browser (SHIP-13.5)", () => {
 		expect(await js(page, `${body}.textContent.includes("https://evil.example/remote.png")`)).toBe(
 			true,
 		);
-		// No link but plain text for javascript:, data: and file: addresses.
+		// No link but plain text for javascript:, data: and file: addresses; the only link is the heading's own anchor.
 		expect(
 			await js(page, `[...${body}.querySelectorAll("a")].map((a) => a.getAttribute("href"))`),
-		).toStrictEqual([]);
+		).toStrictEqual(["#md-hostile"]);
 		expect(requests.filter((url) => !url.startsWith(origin))).toStrictEqual([]);
 	});
 

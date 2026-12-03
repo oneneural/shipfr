@@ -1,5 +1,22 @@
-import { CRITERIA_SECTION_LABEL, type CriteriaSection } from "@shipfr/contracts";
-import { Check, ImageOff } from "lucide-react";
+import {
+	CRITERIA_SECTION_LABEL,
+	type CriteriaSection,
+	type IssueStatus,
+	type WorkflowState,
+} from "@shipfr/contracts";
+import {
+	AlertOctagon,
+	AlertTriangle,
+	Check,
+	ChevronRight,
+	Copy,
+	ImageOff,
+	Info,
+	Lightbulb,
+	Link as LinkIcon,
+	type LucideIcon,
+	MessageSquareWarning,
+} from "lucide-react";
 import {
 	Children,
 	type ComponentProps,
@@ -10,15 +27,29 @@ import {
 	type ReactElement,
 	type ReactNode,
 	useContext,
+	useEffect,
 	useId,
 	useMemo,
+	useState,
 } from "react";
 import ReactMarkdown, { type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { type BodyCriteria, type BodyCriterion, criterionLabel, withoutId } from "../criteria.ts";
 import { cn } from "../lib/cn.ts";
+import { StatesContext, statusLabel } from "../statuses.ts";
 import { highlightCode } from "./highlight.ts";
+import {
+	anchorHeadings,
+	CALLOUT_PROPERTY,
+	type CalloutKind,
+	calloutOf,
+	groupDetails,
+	ISSUE_REF_PROPERTY,
+	linkIssueRefs,
+	markCallouts,
+} from "./markdown-extras.ts";
 import { Progress } from "./progress.tsx";
+import { StatusIcon } from "./status-icon.tsx";
 
 /** The only addresses a link in an issue may open. */
 const LINK_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
@@ -108,6 +139,200 @@ function ImageChip({ src, alt }: ComponentProps<"img">): ReactElement {
 	);
 }
 
+/** An issue an ID in the text names, as the page knows it from its project's list (SHIP-273.5). */
+export interface IssueRefTarget {
+	readonly id: string;
+	readonly title: string | null;
+	readonly status: IssueStatus | null;
+	/** Its project's workflow states, to name and draw the status. */
+	readonly states: readonly WorkflowState[];
+	/** The issue's page in the app. */
+	readonly href: string;
+}
+
+/**
+ * Issue IDs in the text (SHIP-273.5): `keys` are the registered projects' keys, whose `KEY-n` become links; `find`
+ * names the issue an ID is, or null when the page doesn't know it (still loading, or no such issue), which shows the
+ * plain ID; `open` goes to an issue's page inside the app.
+ */
+export interface IssueRefs {
+	readonly keys: ReadonlySet<string>;
+	find(id: string): IssueRefTarget | null;
+	open(href: string): void;
+}
+
+/** The page's issue IDs, read through context so the body isn't parsed again when a status changes. */
+const IssueRefsContext = createContext<IssueRefs | undefined>(undefined);
+
+/** An issue ID: a link to the issue with its live status (`ATL-12 · In Progress`), or the plain ID when unknown. */
+function IssueRefLink({ id }: { id: string }): ReactElement {
+	const refs = useContext(IssueRefsContext);
+	const target = refs?.find(id) ?? null;
+	if (refs === undefined || target === null) return <>{id}</>;
+	const label = target.status === null ? "No status" : statusLabel(target.status, target.states);
+	return (
+		<a
+			href={target.href}
+			data-issue-ref={id}
+			title={target.title ?? undefined}
+			className="inline-flex items-baseline gap-1 rounded-[4px] px-0.5 text-foreground underline-offset-4 transition-colors duration-100 hover:bg-muted hover:underline"
+			onClick={(event) => {
+				if (!plainClick(event)) return;
+				event.preventDefault();
+				refs.open(target.href);
+			}}
+		>
+			<span aria-hidden="true" className="self-center">
+				<StatesContext.Provider value={target.states}>
+					<StatusIcon status={target.status} />
+				</StatesContext.Provider>
+			</span>
+			<span className="font-mono text-[0.92em]">{id}</span>
+			<span className="text-muted-foreground">· {label}</span>
+		</a>
+	);
+}
+
+/** GitHub's callouts as the design draws them: an icon and label in the kind's colour, the text as written. */
+const CALLOUTS: Readonly<
+	Record<CalloutKind, { label: string; icon: LucideIcon; tone: string; text: string }>
+> = {
+	note: {
+		label: "Note",
+		icon: Info,
+		tone: "border-callout-note bg-callout-note/6",
+		text: "text-callout-note",
+	},
+	tip: {
+		label: "Tip",
+		icon: Lightbulb,
+		tone: "border-callout-tip bg-callout-tip/6",
+		text: "text-callout-tip",
+	},
+	important: {
+		label: "Important",
+		icon: MessageSquareWarning,
+		tone: "border-callout-important bg-callout-important/6",
+		text: "text-callout-important",
+	},
+	warning: {
+		label: "Warning",
+		icon: AlertTriangle,
+		tone: "border-callout-warning bg-callout-warning/6",
+		text: "text-callout-warning",
+	},
+	caution: {
+		label: "Caution",
+		icon: AlertOctagon,
+		tone: "border-callout-caution bg-callout-caution/6",
+		text: "text-callout-caution",
+	},
+};
+
+function Callout({ kind, children }: { kind: CalloutKind; children: ReactNode }): ReactElement {
+	const { label, icon: Icon, tone, text } = CALLOUTS[kind];
+	return (
+		<div
+			data-callout={kind}
+			className={cn("my-3 rounded-r-sm border-l-2 py-2 pr-3 pl-3 [&>*:last-child]:mb-0", tone)}
+		>
+			<p className={cn("mb-1 flex items-center gap-1.5 font-medium", text)}>
+				<Icon className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+				{label}
+			</p>
+			{children}
+		</div>
+	);
+}
+
+/** The little of hast the code block reads: its text, to copy. */
+interface HastNode {
+	type: string;
+	value?: string;
+	children?: HastNode[];
+}
+
+function hastText(node: HastNode | undefined): string {
+	if (node === undefined) return "";
+	if (node.type === "text") return node.value ?? "";
+	return (node.children ?? []).map(hastText).join("");
+}
+
+/** A code block with a Copy button: shown on hover, and on focus, so Tab reaches it. The check fades after a second. */
+function CodeBlock({ text, children }: { text: string; children: ReactNode }): ReactElement {
+	const [copied, setCopied] = useState(false);
+	useEffect(() => {
+		if (!copied) return;
+		const timer = setTimeout(() => setCopied(false), 1000);
+		return () => clearTimeout(timer);
+	}, [copied]);
+	return (
+		<div className="group/code relative my-3">
+			<pre className="overflow-x-auto overscroll-x-none rounded-sm border bg-muted/50 p-3 font-mono text-[12px] leading-5 [&>code]:bg-transparent [&>code]:p-0">
+				{children}
+			</pre>
+			<button
+				type="button"
+				data-copy-code=""
+				aria-label={copied ? "Copied" : "Copy code"}
+				title={copied ? "Copied" : "Copy code"}
+				onClick={() => {
+					void navigator.clipboard?.writeText(text).then(() => setCopied(true));
+				}}
+				className="absolute top-1.5 right-1.5 flex size-7 items-center justify-center rounded-sm border bg-background text-muted-foreground opacity-0 transition-opacity duration-100 hover:text-foreground focus-visible:opacity-100 group-hover/code:opacity-100"
+			>
+				{copied ? (
+					<Check className="size-3.5 text-primary" strokeWidth={2} aria-hidden="true" />
+				) : (
+					<Copy className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+				)}
+			</button>
+		</div>
+	);
+}
+
+/** A heading's anchor: shown on hover and focus, it scrolls the heading into view in whatever pane holds it. */
+function HeadingAnchor({ id }: { id: string }): ReactElement {
+	return (
+		<a
+			href={`#${id}`}
+			data-heading-anchor=""
+			aria-label="Link to this section"
+			className="ml-1.5 inline-flex translate-y-px items-center align-middle text-muted-foreground opacity-0 transition-opacity duration-100 hover:text-foreground focus-visible:opacity-100 group-hover/heading:opacity-100"
+			onClick={(event) => {
+				if (!plainClick(event)) return;
+				event.preventDefault();
+				document.getElementById(id)?.scrollIntoView({ block: "start" });
+			}}
+		>
+			<LinkIcon className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+		</a>
+	);
+}
+
+/** A heading with its anchor when it has an ID; `extra` sits after the text (a criteria section's progress). */
+function Heading({
+	as: Tag,
+	className,
+	id,
+	children,
+	extra,
+}: {
+	as: "h1" | "h2" | "h3" | "h4" | "h5" | "h6";
+	className: string | undefined;
+	id: string | undefined;
+	children: ReactNode;
+	extra?: ReactNode;
+}): ReactElement {
+	return (
+		<Tag id={id} className={cn("group/heading scroll-mt-4", className)}>
+			{children}
+			{id === undefined ? null : <HeadingAnchor id={id} />}
+			{extra}
+		</Tag>
+	);
+}
+
 /**
  * Ticking a task-list box in an issue's body (SHIP-271.8): `bodyLine` is the file line the body starts on, and `tick`
  * is told the box's file line, what it should say, and the criterion's ID (null for any other item).
@@ -157,24 +382,41 @@ function markdownComponents(variant: MarkdownVariant, docLinks: DocLinks | undef
 	const h = HEADINGS[variant];
 	return {
 		...SHARED,
-		a: ({ node: _node, ...props }) => <SafeLink {...props} docLinks={docLinks} />,
-		h1: ({ node: _node, ...props }) => <h1 className={h[0]} {...props} />,
-		h2: ({ node, children, ...props }) => {
+		a: ({ node, ...props }) => {
+			const ref = node?.properties?.[ISSUE_REF_PROPERTY];
+			return typeof ref === "string" ? (
+				<IssueRefLink id={ref} />
+			) : (
+				<SafeLink {...props} docLinks={docLinks} />
+			);
+		},
+		h1: ({ node: _node, id, children }) => (
+			<Heading as="h1" className={h[0]} id={id}>
+				{children}
+			</Heading>
+		),
+		h2: ({ node, id, children }) => {
 			const { criteria } = useContext(BodyContext);
 			const section = sectionOf(node?.properties?.[SECTION_PROPERTY]);
 			const progress = section === null ? undefined : criteria?.progress[section];
 			return (
-				<h2 className={cn(h[1], progress !== undefined && "flex items-center gap-2")} {...props}>
+				<Heading
+					as="h2"
+					className={cn(h[1], progress !== undefined && "flex items-center gap-2")}
+					id={id}
+					extra={
+						section === null || progress === undefined ? null : (
+							<Progress
+								checked={progress.checked}
+								total={progress.total}
+								label={`${CRITERIA_SECTION_LABEL[section]}: ${progress.checked} of ${progress.total} checked`}
+								className="font-normal"
+							/>
+						)
+					}
+				>
 					{children}
-					{section === null || progress === undefined ? null : (
-						<Progress
-							checked={progress.checked}
-							total={progress.total}
-							label={`${CRITERIA_SECTION_LABEL[section]}: ${progress.checked} of ${progress.total} checked`}
-							className="font-normal"
-						/>
-					)}
-				</h2>
+				</Heading>
 			);
 		},
 		li: ({ node, className, children, ...props }) => {
@@ -205,10 +447,26 @@ function markdownComponents(variant: MarkdownVariant, docLinks: DocLinks | undef
 				</li>
 			);
 		},
-		h3: ({ node: _node, ...props }) => <h3 className={h[2]} {...props} />,
-		h4: ({ node: _node, ...props }) => <h4 className={h[3]} {...props} />,
-		h5: ({ node: _node, ...props }) => <h5 className={h[4]} {...props} />,
-		h6: ({ node: _node, ...props }) => <h6 className={h[5]} {...props} />,
+		h3: ({ node: _node, id, children }) => (
+			<Heading as="h3" className={h[2]} id={id}>
+				{children}
+			</Heading>
+		),
+		h4: ({ node: _node, id, children }) => (
+			<Heading as="h4" className={h[3]} id={id}>
+				{children}
+			</Heading>
+		),
+		h5: ({ node: _node, id, children }) => (
+			<Heading as="h5" className={h[4]} id={id}>
+				{children}
+			</Heading>
+		),
+		h6: ({ node: _node, id, children }) => (
+			<Heading as="h6" className={h[5]} id={id}>
+				{children}
+			</Heading>
+		),
 		p: ({ node: _node, ...props }) => (
 			<p className={variant === "document" ? "my-3" : "my-2 leading-6"} {...props} />
 		),
@@ -240,8 +498,31 @@ const SHARED: Components = {
 			className="absolute top-[5px] left-0 size-3.5 accent-primary disabled:opacity-100"
 		/>
 	),
-	blockquote: ({ node: _node, ...props }) => (
-		<blockquote className="my-3 border-l-2 pl-3 text-muted-foreground" {...props} />
+	blockquote: ({ node, ...props }) => {
+		const kind = calloutOf(node?.properties?.[CALLOUT_PROPERTY]);
+		return kind === null ? (
+			<blockquote className="my-3 border-l-2 pl-3 text-muted-foreground" {...props} />
+		) : (
+			<Callout kind={kind}>{props.children}</Callout>
+		);
+	},
+	details: ({ node: _node, open, children }) => (
+		<details
+			open={open}
+			className="group/details my-3 rounded-sm border px-3 py-2 [&>*:last-child]:mb-0 open:[&>summary]:mb-2"
+		>
+			{children}
+		</details>
+	),
+	summary: ({ node: _node, children }) => (
+		<summary className="-mx-1 flex cursor-pointer list-none items-center gap-1.5 rounded-[4px] px-1 font-medium [&::-webkit-details-marker]:hidden">
+			<ChevronRight
+				className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-100 group-open/details:rotate-90"
+				strokeWidth={1.75}
+				aria-hidden="true"
+			/>
+			{children}
+		</summary>
 	),
 	hr: ({ node: _node, ...props }) => <hr className="my-5" {...props} />,
 	code: ({ node: _node, className, ...props }) => (
@@ -253,12 +534,7 @@ const SHARED: Components = {
 			{...props}
 		/>
 	),
-	pre: ({ node: _node, ...props }) => (
-		<pre
-			className="my-3 overflow-x-auto overscroll-x-none rounded-sm border bg-muted/50 p-3 font-mono text-[12px] leading-5 [&>code]:bg-transparent [&>code]:p-0"
-			{...props}
-		/>
-	),
+	pre: ({ node, children }) => <CodeBlock text={hastText(node)}>{children}</CodeBlock>,
 	table: ({ node: _node, ...props }) => (
 		<div className="my-3 overflow-x-auto overscroll-x-none">
 			<table className="w-full border-collapse text-left text-sm" {...props} />
@@ -274,7 +550,11 @@ const SHARED: Components = {
 /** Rendering may not change what an address says: links and images are judged by the components above. */
 const keepUrl = (url: string): string => url;
 
-const REMARK: Options["remarkPlugins"] = [remarkGfm];
+/** One remark plugin, or a plugin and its options, as react-markdown takes them. */
+type Pluggable = NonNullable<Options["remarkPlugins"]>[number];
+
+/** GFM, then the extras (./markdown-extras.ts); the issue IDs and criteria headings join per page (`Markdown`). */
+const REMARK: Pluggable[] = [remarkGfm, groupDetails, markCallouts, anchorHeadings];
 
 /** The hast property a criteria section's heading carries (`markCriteriaHeadings`), read by the `h2` component. */
 const SECTION_PROPERTY = "dataCriteriaSection";
@@ -484,9 +764,11 @@ const REHYPE: Options["rehypePlugins"] = [highlightCode];
 
 /**
  * Markdown from a file, safely: an issue's body or a document, as GitHub-flavoured Markdown turned into React
- * elements, never `innerHTML`. Raw HTML in the text is shown as text, images never load, fenced code is highlighted
- * from a pinned set of languages, and only `http`, `https` and `mailto` links leave the app; a document's relative
- * link to another of the project's documents opens it in the app (`docLinks`). See apps/web/docs/markdown.md.
+ * elements, never `innerHTML`. Raw HTML in the text is shown as text (only an exact `<details>` section is read),
+ * images never load, fenced code is highlighted from a pinned set of languages and can be copied, and only `http`,
+ * `https` and `mailto` links leave the app; a document's relative link to another of the project's documents opens it
+ * in the app (`docLinks`), and an issue ID opens that issue (`issueRefs`). Callouts and heading anchors as on GitHub.
+ * See apps/web/docs/markdown.md.
  */
 export function Markdown({
 	text,
@@ -494,6 +776,7 @@ export function Markdown({
 	docLinks,
 	criteria,
 	ticking,
+	issueRefs,
 }: {
 	text: string;
 	variant?: MarkdownVariant;
@@ -502,14 +785,19 @@ export function Markdown({
 	criteria?: BodyCriteria | null;
 	/** Lets the reader tick the body's task-list boxes (SHIP-271.8); without it they are read-only. */
 	ticking?: BoxTicking;
+	/** The registered projects' issue IDs, shown as links with their status (SHIP-273.5); without it, plain text. */
+	issueRefs?: IssueRefs | undefined;
 }): ReactElement {
 	const placed = criteria ?? undefined;
+	const keys = issueRefs?.keys;
 	const components = useMemo(() => markdownComponents(variant, docLinks), [variant, docLinks]);
 	const body = useMemo(() => ({ criteria: placed, ticking }), [placed, ticking]);
-	const remark = useMemo<Options["remarkPlugins"]>(
-		() => (placed === undefined ? REMARK : [remarkGfm, [markCriteriaHeadings, placed]]),
-		[placed],
-	);
+	const remark = useMemo((): Pluggable[] => {
+		const plugins = [...REMARK];
+		if (keys !== undefined) plugins.push([linkIssueRefs, keys]);
+		if (placed !== undefined) plugins.push([markCriteriaHeadings, placed]);
+		return plugins;
+	}, [keys, placed]);
 	return (
 		<div
 			className={cn(
@@ -518,14 +806,16 @@ export function Markdown({
 			)}
 		>
 			<BodyContext.Provider value={body}>
-				<ReactMarkdown
-					remarkPlugins={remark}
-					rehypePlugins={REHYPE}
-					components={components}
-					urlTransform={keepUrl}
-				>
-					{text}
-				</ReactMarkdown>
+				<IssueRefsContext.Provider value={issueRefs}>
+					<ReactMarkdown
+						remarkPlugins={remark}
+						rehypePlugins={REHYPE}
+						components={components}
+						urlTransform={keepUrl}
+					>
+						{text}
+					</ReactMarkdown>
+				</IssueRefsContext.Provider>
 			</BodyContext.Provider>
 		</div>
 	);
