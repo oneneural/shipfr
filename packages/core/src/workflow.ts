@@ -15,7 +15,7 @@ import type { ContentReader } from "./ports.ts";
 import { DESCRIPTOR_FILE } from "./project-view.ts";
 import { validateWorkflow } from "./validate-workflow.ts";
 
-export const WORKFLOWS_FOLDER = ".shipfr/workflows";
+const WORKFLOWS_FOLDER = ".shipfr/workflows";
 /** `<name>.md`: a lowercase letter, then lowercase letters, digits and hyphens, the name at most 64 characters. */
 const FILE_VALUE = /^[a-z][a-z0-9-]{0,63}\.md$/;
 

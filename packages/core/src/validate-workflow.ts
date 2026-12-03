@@ -19,7 +19,7 @@ import {
 import { extensions, isSingleLine, labels, singleLine, string } from "./values.ts";
 
 /** A state's slug: a lowercase letter, then lowercase letters, digits and `_`, 1 to 32 characters (ADR 0012). */
-export const STATE_SLUG = /^[a-z][a-z0-9_]{0,31}$/;
+const STATE_SLUG = /^[a-z][a-z0-9_]{0,31}$/;
 const MAX_STATES = 32;
 const STATE_KEYS = new Set(["slug", "label", "category", "next", "requires"]);
 /** Reserved for M4 at the top level and in a state: kept, not interpreted, not reported (ADR 0012). */
