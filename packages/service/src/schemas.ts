@@ -103,6 +103,8 @@ const editIssue = exact<EditIssueInput>()(
 		documents: list.nullable().exactOptional(),
 		add_documents: list.exactOptional(),
 		remove_documents: list.exactOptional(),
+		add_blocked_by: list.exactOptional(),
+		remove_blocked_by: list.exactOptional(),
 		estimate: estimate.nullable().exactOptional(),
 		body: text.exactOptional(),
 		expected_revision: text.exactOptional(),

@@ -1,5 +1,4 @@
 import {
-	type Blocker,
 	ISSUE_STATUSES,
 	type IssueDetail,
 	type IssueList,
@@ -11,6 +10,7 @@ import {
 	STATUS_LABEL,
 } from "@shipfr/contracts";
 import { shownClaim } from "./claims.ts";
+import { blockerOf, blocksOf } from "./dependencies.ts";
 import { checkIssueSet } from "./issue-set.ts";
 import {
 	fileNameId,
@@ -65,7 +65,8 @@ function blockedUnknown(detail: IssueDetail): boolean {
 }
 
 /**
- * One issue by readable ID or UID, with its blockers (SHIP-24, SHIP-27), its linked documents (ADR 0010; one that
+ * One issue by readable ID or UID, with its blockers and the issues it blocks (SHIP-24, SHIP-27, SHIP-76; derived
+ * from the same scan, so current without the index), its linked documents (ADR 0010; one that
  * doesn't resolve is a warning on the issue) and its live claim (SHIP-37). Invalid files are shown, not refused.
  */
 export async function showIssue(
@@ -89,12 +90,7 @@ export async function showIssue(
 	);
 	const match = withDiagnostics(found.value, links.warnings);
 
-	const blockers = match.detail.blocked_by.map((uid): Blocker => {
-		const blocker = files.find(({ detail }) => detail.uid === uid)?.detail;
-		return blocker === undefined
-			? { uid, resolved: false, id: null, title: null, status: null }
-			: { uid, resolved: true, id: blocker.id, title: blocker.title, status: blocker.status };
-	});
+	const blockers = match.detail.blocked_by.map((uid) => blockerOf(files, uid));
 	const shown =
 		match.detail.uid === null
 			? { claim: null, warnings: [] }
@@ -107,6 +103,7 @@ export async function showIssue(
 			project: refOf(project),
 			issue: match.detail,
 			blockers,
+			blocks: blocksOf(files, match.detail.uid),
 			documents: links.documents,
 			claim: shown.claim,
 		},

@@ -81,7 +81,7 @@ describe("linking a document from the CLI", () => {
 			},
 		]);
 		const human = await m.run(["issue", "show", "ATL-42"], atlas);
-		expect(human.stdout).toContain("Documents   docs/spec.md  Sign-in spec\n");
+		expect(human.stdout).toContain("Documents  docs/spec.md  Sign-in spec\n");
 
 		const doc = data<DocShow>(await m.run(["doc", "show", "docs/spec.md", "--json"], atlas));
 		expect(doc.linked_issues).toStrictEqual([

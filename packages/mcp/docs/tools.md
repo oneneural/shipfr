@@ -1,6 +1,6 @@
 # MCP tools
 
-`shipfr mcp start` serves these fourteen tools. Every result is the `--json` envelope of the matching CLI command ([output](../../cli/docs/output.md)), so an agent branches on `error.code` exactly as a script does.
+`shipfr mcp start` serves these sixteen tools. Every result is the `--json` envelope of the matching CLI command ([output](../../cli/docs/output.md)), so an agent branches on `error.code` exactly as a script does.
 
 ## The tools
 
@@ -11,7 +11,7 @@ Every tool takes an optional `project`: a key (`ATL`), a UID or a folder path, a
 | `project_list` | `shipfr project list` | `limit?`, `cursor?` (no `project`) | `projects` (this page), `total`, `next_cursor` |
 | `project_show` | `shipfr project show` | none | `ProjectDetail`, with the descriptor's `revision` |
 | `issue_list` | `shipfr issue list` | `status?` (a list of slugs or labels), `blocked?` (true: only blocked issues; false: only the others), `limit?`, `cursor?` | `IssueList` with this page's `issues` (each with its `revision`, `updated_at` and block), `total` (every issue file), `next_cursor` |
-| `issue_show` | `shipfr issue show` | `ref` (ID in any case, or UID) | `IssueShow`: every field, the body, blockers, linked `documents` (each with its `title`, or `resolved: false` and a `reason`), problems and `revision` |
+| `issue_show` | `shipfr issue show` | `ref` (ID in any case, or UID) | `IssueShow`: every field, the body, `blockers` (what it waits on) and `blocks` (what waits on it), each with `id`, `title` and `status`, linked `documents` (each with its `title`, or `resolved: false` and a `reason`), problems and `revision` |
 | `doc_list` | `shipfr doc list` | `mount?` (a mount's key), `limit?`, `cursor?` | `DocList` with this page's `documents` (each with its `path`, `title` and `revision`), every `mount` with its state and count, `skipped`, `total`, `next_cursor` |
 | `doc_show` | `shipfr doc show` | `path` (relative to the project root, as `doc_list` gives it) | `DocShow`: the document's `frontmatter`, `body`, `title` and `revision`, and `linked_issues`: the issues that link to it |
 | `search` | `shipfr search` | `query`, `all?`, `limit?` (1 to 100, default 20), `cursor?` | `SearchResult` with this page's `hits` (exact ID, UID or path first, then text matches, each with a snippet and `highlights`), `total`, `next_cursor` |
@@ -19,6 +19,8 @@ Every tool takes an optional `project`: a key (`ATL`), a UID or a folder path, a
 | `issue_edit` | `shipfr issue edit` | `ref`, `expected_revision`, then any of `title`, `status`, `priority`, `assignee`, `due`, `labels`, `add_labels`, `remove_labels`, `documents`, `add_documents`, `remove_documents`, `estimate`, `body`; `idempotency_key?` | `IssueEdit`: `changes`, `previous_revision` and the new `revision` |
 | `issue_block` | `shipfr issue block` | `ref`, `expected_revision`, `type` (`prerequisite`, `decision`, `environment`, `external` or `conflict`), `reason`, `next_action`, `owner?`; `idempotency_key?` | `IssueEdit`, the status kept |
 | `issue_unblock` | `shipfr issue unblock` | `ref`, `expected_revision`; `idempotency_key?` | `IssueEdit`; `change: "unchanged"` when it wasn't blocked |
+| `issue_dep_add` | `shipfr issue dep add` | `ref`, `on` (readable IDs or UIDs, at least one), `expected_revision`; `idempotency_key?` | `IssueEdit` with `dependencies`: `changed`, `already` and the `blockers` after it |
+| `issue_dep_remove` | `shipfr issue dep remove` | `ref`, `on`, `expected_revision`; `idempotency_key?` | `IssueEdit` with `dependencies` |
 | `issue_claim` | `shipfr issue claim` | `ref`, `lease_minutes?` (1 to 1440, default 60) | `IssueClaim`: `change` (`claimed`, or `renewed` when this session already held it) and the `claim` |
 | `issue_renew` | `shipfr issue renew` | `ref`, `lease_minutes?` (default: the claim's own length) | `IssueClaim` with `change: "renewed"` |
 | `issue_release` | `shipfr issue release` | `ref` | `IssueClaim` with `change: "released"`, or `none` when this session held no claim on it |
@@ -26,6 +28,7 @@ Every tool takes an optional `project`: a key (`ATL`), a UID or a folder path, a
 - **Values** follow the CLI's rules, checked by the same core: statuses, priorities, dates, estimate units, single-line text, labels. A bad value is `invalid_input` and nothing is written.
 - **Clearing:** on `issue_edit`, `null` clears `priority`, `assignee`, `due`, `labels`, `documents` or `estimate` (as `--clear`); `labels: []` and `documents: []` clear those lists too. The title, status and body can't be cleared. A field left out is not touched.
 - **Blocks** (SHIP-83, [ADR 0012](../../../docs/adr/0012-workflows-acceptance-criteria-and-blocks.md#blocked)): when work can't go on, `issue_block` says why with a type, a note (`reason`), what unblocks it (`next_action`) and who acts next (`owner`); the issue keeps its status, and `issue_unblock` writes `blocked: false` and nulls. `issue_edit` doesn't take the blocked keys. A type outside the five is `invalid_input` with `details.allowed`.
+- **Dependencies** (SHIP-76, SHIP-77, [ADR 0001](../../../docs/adr/0001-file-format-v1.md#dependencies)): `issue_dep_add` records that an issue waits on others of the same project, storing their UIDs in its `blocked_by`; `issue_dep_remove` takes them off. One already listed (or not listed) changes nothing and is in `dependencies.already`. Waiting on itself or closing a cycle is `dependency.cycle` with `details.cycle` (the path, each with `uid` and `id`); an issue of another project is `dependency.cross_project`, until cross-project dependencies arrive. Dependencies aren't fenced by a claim (decision-28). `issue_edit` doesn't take them. `issue_show` derives `blocks` from the project's files, so it is always current; a hand-made cycle or an entry that names no issue is a `link.cycle` or `link.unresolved` warning on the issue.
 - **Labels** are real lists, so a label may contain a comma (the CLI can't name one).
 - **Documents** are read where they are and never written over MCP: mounting is a person's choice, with `shipfr doc mount` ([ADR 0010](../../../docs/adr/0010-documents-are-mounted-in-place-and-linked-by-path.md)). A `path` outside the mounts, excluded, not Markdown, larger than 1 MiB or leading out through a link is `not_found.document` with `details.reason`, and ShipFR never reads that file ([documents](../../core/docs/documents.md)).
 - **Links** (SHIP-13.4): `issue_edit` with `add_documents` links documents by their `doc_list` path, `remove_documents` removes links (one that no longer resolves too), `documents` replaces the list. An added path that is not a document now is `not_found.document` with `details.reason`, and nothing is written; the file gets the listed spelling. A link stored on the issue that no longer resolves is a `link.document_unresolved` warning on it, never an error. `doc_show`'s `linked_issues` is always current and never written to the document.
@@ -34,7 +37,7 @@ Every tool takes an optional `project`: a key (`ATL`), a UID or a folder path, a
 
 ## Writes need the revision you read
 
-`issue_edit`, `issue_block` and `issue_unblock` require `expected_revision`: the `revision` from `issue_show` or an `issue_list` row (`sha256:` and the digest, or at least its first 12 hex digits). The edit applies only if the file still has it. Otherwise the result is `conflict.stale_revision` with `details.current_revision` and nothing is written: show the issue again, then decide whether to edit. With no field to change, `issue_edit` only checks the revision (`change: "unchanged"`).
+`issue_edit`, `issue_block`, `issue_unblock`, `issue_dep_add` and `issue_dep_remove` require `expected_revision`: the `revision` from `issue_show` or an `issue_list` row (`sha256:` and the digest, or at least its first 12 hex digits). The edit applies only if the file still has it. Otherwise the result is `conflict.stale_revision` with `details.current_revision` and nothing is written: show the issue again, then decide whether to edit. With no field to change, `issue_edit` only checks the revision (`change: "unchanged"`).
 
 A ShipFR write that was killed mid-way is settled when the service starts, or by the next write to the project. If the issue's file was changed by something else meanwhile, ShipFR leaves it alone and `issue_edit` on that issue is `conflict.write_interrupted` (`details` has the revisions and `idempotency_key`) until a call passes the issue's current revision: show the issue, then call `issue_edit` with that `expected_revision` (with a change, or none). Other issues are unaffected ([the write journal](../../store/docs/data-folder.md#the-write-journal)).
 
@@ -51,7 +54,7 @@ Claim an issue with `issue_claim` before working on it, so no other agent or per
 
 ## Safe retries
 
-`issue_create`, `issue_edit`, `issue_block` and `issue_unblock` take an optional `idempotency_key`: a new value for each intended change, such as a UUID (1 to 128 letters, digits, `.`, `_`, `:` or `-`), as `--idempotency-key` (SHIP-36). The same key with the same arguments is applied at most once: a repeat returns the first result, with the warning `idempotency.replayed` in `meta.warnings`, and writes nothing. The same key with other arguments, another project or the other tool is `conflict.idempotency_reused`. A call whose process was killed mid-write can be sent again with its key: the write is settled first, so it is applied once. Keys are kept for 7 days ([the runtime store](../../store/docs/data-folder.md#the-runtime-store-runtimesqlite)).
+`issue_create`, `issue_edit`, `issue_block`, `issue_unblock`, `issue_dep_add` and `issue_dep_remove` take an optional `idempotency_key`: a new value for each intended change, such as a UUID (1 to 128 letters, digits, `.`, `_`, `:` or `-`), as `--idempotency-key` (SHIP-36). The same key with the same arguments is applied at most once: a repeat returns the first result, with the warning `idempotency.replayed` in `meta.warnings`, and writes nothing. The same key with other arguments, another project or the other tool is `conflict.idempotency_reused`. A call whose process was killed mid-write can be sent again with its key: the write is settled first, so it is applied once. Keys are kept for 7 days ([the runtime store](../../store/docs/data-folder.md#the-runtime-store-runtimesqlite)).
 
 ## Results
 

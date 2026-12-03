@@ -1,6 +1,7 @@
 import {
 	CLAIM_PROTECTED_FIELDS,
 	type ClaimHolder,
+	type DependencyEdit,
 	type EditIssueInput,
 	type Estimate,
 	type FieldChange,
@@ -13,6 +14,7 @@ import {
 	type TextField,
 } from "@shipfr/contracts";
 import { fenceCheck, parseActor, parseHolder } from "./claims.ts";
+import { nextBlockedBy } from "./dependencies.ts";
 import { findDocument, refusedDocument } from "./docs.ts";
 import {
 	type AskedValues,
@@ -57,8 +59,8 @@ interface EditPorts {
 }
 
 /**
- * Changes an issue's title, status, blocked keys, priority, assignee, labels, estimate, due date and body in one
- * write (SHIP-25, SHIP-35, SHIP-64, SHIP-83). Every value is checked first. Under the project lock, core reads the project and every issue
+ * Changes an issue's title, status, blocked keys, priority, assignee, labels, estimate, due date, dependencies,
+ * linked documents and body in one write (SHIP-25, SHIP-35, SHIP-64, SHIP-83, SHIP-76, SHIP-77). Every value is checked first. Under the project lock, core reads the project and every issue
  * file again, refuses a file ShipFR must not write, checks the expected revision, and asks the writer to splice only
  * the values that differ into bytes that still have the revision core read, so no change made after that read is
  * ever overwritten. The write is recorded in the write journal (`journaledWrite`). With an idempotency key, a repeated
@@ -199,7 +201,21 @@ export async function editIssue(
 					if (!next.ok) return next;
 					documents = next.value;
 				}
-				const changes = changesOf(asked.value, detail, documents);
+				let blockedBy: readonly string[] | undefined;
+				let dependencies: DependencyEdit | undefined;
+				if (asked.value.blockedBy !== undefined) {
+					const next = nextBlockedBy(
+						loaded.value,
+						found.value,
+						current,
+						asked.value.blockedBy,
+						shown,
+					);
+					if (!next.ok) return next;
+					blockedBy = next.value.list;
+					dependencies = next.value.dependencies;
+				}
+				const changes = changesOf(asked.value, detail, documents, blockedBy);
 				const result = (
 					changed: readonly FieldChange[],
 					now: string,
@@ -213,6 +229,7 @@ export async function editIssue(
 					},
 					change: changed.length === 0 ? "unchanged" : "replaced",
 					changes: changed,
+					...(dependencies === undefined ? {} : { dependencies }),
 					previous_status: previousStatus,
 					previous_revision: revision,
 					revision: now,
@@ -333,6 +350,7 @@ function changesOf(
 	asked: AskedValues,
 	detail: IssueDetail,
 	documents: readonly string[] | undefined,
+	blockedBy: readonly string[] | undefined,
 ): FieldChange[] {
 	const changes: FieldChange[] = [];
 	const text = (field: TextField): void => {
@@ -361,6 +379,9 @@ function changesOf(
 		changes.push({ field: "estimate", previous: detail.estimate, value: asked.estimate });
 	}
 	text("due");
+	if (blockedBy !== undefined && !sameList(blockedBy, detail.blocked_by)) {
+		changes.push({ field: "blocked_by", previous: detail.blocked_by, value: blockedBy });
+	}
 	if (documents !== undefined && !sameList(documents, detail.documents)) {
 		changes.push({ field: "documents", previous: detail.documents, value: documents });
 	}
@@ -408,6 +429,7 @@ function fieldEdit(change: FieldChange): FieldEdit[] {
 			return [];
 		case "labels":
 		case "documents":
+		case "blocked_by":
 			return [{ key: change.field, value: change.value.length === 0 ? null : change.value }];
 		case "estimate":
 			return [

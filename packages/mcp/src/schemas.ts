@@ -75,9 +75,14 @@ type BlockedKeys =
 	| "blocked_reason"
 	| "blocked_owner"
 	| "blocked_next_action";
+/** The keys `issue_dep_add` and `issue_dep_remove` set: `issue_edit` leaves them to those tools. */
+type DependencyKeys = "add_blocked_by" | "remove_blocked_by";
 /** As `EditIssueInput`, but the revision the agent read is required; the holder is the session's, never an argument. */
 export type IssueEditArgs = Project &
-	Omit<EditIssueInput, "scope" | "expected_revision" | "holder" | "actor" | BlockedKeys> & {
+	Omit<
+		EditIssueInput,
+		"scope" | "expected_revision" | "holder" | "actor" | BlockedKeys | DependencyKeys
+	> & {
 		readonly expected_revision: string;
 	};
 /** Blocks an issue (ADR 0012): a type, a note and the next action are required, the owner optional. */
@@ -88,6 +93,13 @@ export type IssueBlockArgs = Project & {
 	readonly reason: string;
 	readonly next_action: string;
 	readonly owner?: string;
+	readonly idempotency_key?: string;
+};
+/** Adds issues to, or removes them from, what an issue waits on (ADR 0001). */
+export type IssueDepArgs = Project & {
+	readonly ref: string;
+	readonly on: readonly string[];
+	readonly expected_revision: string;
 	readonly idempotency_key?: string;
 };
 export type IssueUnblockArgs = Project & {
@@ -295,6 +307,38 @@ export const issueUnblockSchema = exact<IssueUnblockArgs>()(
 	z.strictObject({
 		project,
 		ref,
+		expected_revision: expectedRevision,
+		idempotency_key: idempotencyKey,
+	}),
+);
+
+export const issueDepAddSchema = exact<IssueDepArgs>()(
+	z.strictObject({
+		project,
+		ref: text.describe("The issue that waits: its readable ID (ATL-42, any case) or its UID."),
+		on: z
+			.array(text)
+			.min(1)
+			.readonly()
+			.describe(
+				"The issues it waits on, in the same project: readable IDs or UIDs. One already listed changes nothing (dependencies.already).",
+			),
+		expected_revision: expectedRevision,
+		idempotency_key: idempotencyKey,
+	}),
+);
+
+export const issueDepRemoveSchema = exact<IssueDepArgs>()(
+	z.strictObject({
+		project,
+		ref: text.describe("The issue that waits: its readable ID (ATL-42, any case) or its UID."),
+		on: z
+			.array(text)
+			.min(1)
+			.readonly()
+			.describe(
+				"The issues it no longer waits on: readable IDs, or UIDs as stored (an entry that matches no issue can be removed by its UID). One not listed changes nothing (dependencies.already).",
+			),
 		expected_revision: expectedRevision,
 		idempotency_key: idempotencyKey,
 	}),

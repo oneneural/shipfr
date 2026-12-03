@@ -2,6 +2,7 @@ import {
 	type AddProjectResult,
 	BLOCKED_TYPE_LABEL,
 	type BlockedType,
+	type Blocker,
 	type ClaimsReset,
 	type ClaimView,
 	type Diagnostic,
@@ -325,7 +326,7 @@ No issues match${filterText}${list.blocked_filter === true ? " (blocked)" : list
 }
 
 export function issueShow(
-	{ project, issue, blockers, documents, claim }: IssueShow,
+	{ project, issue, blockers, blocks, documents, claim }: IssueShow,
 	ctx: HumanContext,
 ): string {
 	const { style } = ctx;
@@ -338,12 +339,8 @@ export function issueShow(
 		...optional("Labels", issue.labels.length === 0 ? null : issue.labels.join(", ")),
 		...optional("Estimate", estimateText(issue)),
 		...optional("Due", issue.due),
-		...blockers.map((b, i): [string, string] => [
-			i === 0 ? "Blocked by" : "",
-			b.resolved
-				? `${shown(b.id, b.uid)}  ${shown(b.title, "(no title)")}  ${style.dim(`(${statusLabel(b.status)})`)}`
-				: `${b.uid}  ${style.dim("(no such issue in this project)")}`,
-		]),
+		...blockers.map((b, i): [string, string] => [i === 0 ? "Waits on" : "", blockerText(b, ctx)]),
+		...blocks.map((b, i): [string, string] => [i === 0 ? "Blocks" : "", blockerText(b, ctx)]),
 		...documents.map((d, i): [string, string] => [
 			i === 0 ? "Documents" : "",
 			d.resolved
@@ -376,6 +373,55 @@ export function issueShow(
 	const body = issue.body?.trim() ?? "";
 	if (body !== "") lines.push("", indent(body));
 	return `${lines.join("\n")}\n`;
+}
+
+/** One issue an issue waits on or blocks: its ID, title and status, or its UID when it matches no issue. */
+function blockerText(b: Blocker, { style }: HumanContext): string {
+	return b.resolved
+		? `${shown(b.id, b.uid)}  ${shown(b.title, "(no title)")}  ${style.dim(`(${statusLabel(b.status)})`)}`
+		: `${b.uid}  ${style.dim("(no such issue in this project)")}`;
+}
+
+/**
+ * `issue dep add` and `issue dep remove`: what changed for each issue named, what was already so, and what the issue
+ * waits on now.
+ */
+export function issueDep(result: IssueEdit, adding: boolean, ctx: HumanContext): string {
+	const { style } = ctx;
+	const { issue } = result;
+	const name = shown(issue.id, issue.uid ?? fileName(issue.file));
+	const deps = result.dependencies ?? { changed: [], already: [], blockers: [] };
+	const label = (b: Blocker): string => (b.resolved ? shown(b.id, b.uid) : b.uid);
+	const lines: string[] = [
+		...deps.changed.map(
+			(b) => `${name} ${adding ? "now waits on" : "no longer waits on"} ${label(b)}.`,
+		),
+		...deps.already.map(
+			(b) =>
+				`${name} ${adding ? "already waits on" : "doesn't wait on"} ${label(b)}; nothing to change.`,
+		),
+	];
+	if (result.change === "unchanged") lines.push("Nothing written.");
+	const fields: [string, string][] = [
+		...(deps.blockers.length === 0
+			? ([["Waits on", "(nothing)"]] as [string, string][])
+			: deps.blockers.map((b, i): [string, string] => [
+					i === 0 ? "Waits on" : "",
+					blockerText(b, ctx),
+				])),
+		[
+			"Revision",
+			result.change === "unchanged"
+				? shortRevision(result.revision)
+				: `${shortRevision(result.revision)} ${style.dim(`(was ${shortRevision(result.previous_revision)})`)}`,
+		],
+		["File", issue.file],
+	];
+	return `${style.bold(projectLine(result.project, ctx))}
+
+${lines.join("\n")}
+${labelled(fields, style).join("\n")}
+`;
 }
 
 export function issueEdit(result: IssueEdit, ctx: HumanContext): string {
@@ -774,6 +820,7 @@ const FIELD_LABEL: Readonly<Record<EditableField, string>> = {
 	labels: "Labels",
 	estimate: "Estimate",
 	due: "Due",
+	blocked_by: "Waits on",
 	documents: "Documents",
 	body: "Body",
 };
@@ -783,6 +830,7 @@ function changeValues(change: FieldChange): [string, string] {
 	switch (change.field) {
 		case "labels":
 		case "documents":
+		case "blocked_by":
 			return [labelsText(change.previous), labelsText(change.value)];
 		case "estimate":
 			return [estimateValue(change.previous), estimateValue(change.value)];

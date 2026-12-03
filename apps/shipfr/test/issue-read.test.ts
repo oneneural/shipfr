@@ -236,18 +236,18 @@ describe("shipfr issue show", () => {
 			code: 0,
 			stdout: [
 				"ATL-42  Add email sign-in",
-				"Status      To Do",
-				"Priority    High",
-				"Blocked     Type unspecified: Waiting for the session design review",
-				"Assignee    ship-cl",
-				"Labels      backend, security",
-				"Estimate    3 points",
-				"Due         2026-12-15",
-				"Blocked by  ATL-31  Design the session flow  (In Progress)",
-				"Created     2026-11-29T10:05:00Z",
-				`UID         ${uid(42)}`,
-				"Project     ATL  Atlas  ~/dev/atlas",
-				`File        .shipfr/issues/ATL-42-add-email-sign-in.md  ${revision.slice(0, 19)}`,
+				"Status    To Do",
+				"Priority  High",
+				"Blocked   Type unspecified: Waiting for the session design review",
+				"Assignee  ship-cl",
+				"Labels    backend, security",
+				"Estimate  3 points",
+				"Due       2026-12-15",
+				"Waits on  ATL-31  Design the session flow  (In Progress)",
+				"Created   2026-11-29T10:05:00Z",
+				`UID       ${uid(42)}`,
+				"Project   ATL  Atlas  ~/dev/atlas",
+				`File      .shipfr/issues/ATL-42-add-email-sign-in.md  ${revision.slice(0, 19)}`,
 				"",
 				"Problems",
 				"  note    line 23  `reviewer` is not a ShipFR key; it is kept as written. Third-party data belongs under `extensions`. (metadata.unknown_key)",
@@ -305,7 +305,9 @@ describe("shipfr issue show", () => {
 		const { m } = await registered();
 		const run = await m.run(["--project", "MSY", "issue", "show", "MSY-13"]);
 		expect(run.code).toBe(0);
-		expect(run.stdout).toContain("Blocked by  MSY-14  Waits on MSY-13  (Review)");
+		expect(run.stdout).toContain("Waits on  MSY-14  Waits on MSY-13  (Review)");
+		// A hand-made cycle: MSY-14 waits on MSY-13 too, so it is listed both ways and flagged.
+		expect(run.stdout).toContain("Blocks    MSY-14  Waits on MSY-13  (Review)");
 		expect(run.stdout).toContain("(link.cycle)");
 	});
 

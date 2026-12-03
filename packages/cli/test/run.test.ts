@@ -4,6 +4,7 @@ import {
 	type ErrorCode,
 	type IssueClaim,
 	type IssueCreate,
+	type IssueEdit,
 	type IssueList,
 	type IssueShow,
 	type IssueSummary,
@@ -355,6 +356,7 @@ describe("issue commands", () => {
 					body: null,
 				},
 				blockers: [],
+				blocks: [],
 				documents: [],
 				claim: null,
 			};
@@ -495,6 +497,121 @@ describe("issue commands", () => {
 			},
 			{ scope: { cwd: "/home/dana/dev/atlas" }, blocked: true },
 		]);
+	});
+
+	it("passes issue dep add's and remove's issues, a revision and a key to the API, without a claim", async () => {
+		const seen: unknown[] = [];
+		const api = fakeApi({ ok: true, value: null, warnings: [] });
+		api.editIssue = async (input) => {
+			seen.push(input);
+			return { ok: false, error: { code: "dependency.cycle", message: "A cycle." } };
+		};
+		const add = await run(
+			[
+				"issue",
+				"dep",
+				"add",
+				"ATL-42",
+				"ATL-31",
+				"atl-7",
+				"--expected-revision",
+				"sha256:abcdefabcdef",
+				"--idempotency-key",
+				"k-1",
+			],
+			api,
+		);
+		expect(add.code).toBe(4);
+		await run(["issue", "dep", "remove", "ATL-42", "ATL-31", "--project", "ATL"], api);
+		const missing = await run(["issue", "dep", "add", "ATL-42", "--json"], api);
+		expect(missing.code).toBe(2);
+		expect(JSON.parse(missing.stdout)).toMatchObject({ command: "issue.dep.add" });
+		api.editIssue = async () => ({
+			ok: false,
+			error: { code: "dependency.cross_project", message: "Later." },
+		});
+		const other = await run(["issue", "dep", "add", "ATL-42", "WEB-1", "--json"], api);
+		expect(other.code).toBe(2);
+		expect(JSON.parse(other.stdout)).toMatchObject({
+			command: "issue.dep.add",
+			error: { code: "dependency.cross_project" },
+		});
+		expect(seen).toStrictEqual([
+			{
+				scope: { cwd: "/home/dana/dev/atlas" },
+				ref: "ATL-42",
+				add_blocked_by: ["ATL-31", "atl-7"],
+				expected_revision: "sha256:abcdefabcdef",
+				idempotency_key: "k-1",
+			},
+			{
+				scope: { cwd: "/home/dana/dev/atlas", project: "ATL" },
+				ref: "ATL-42",
+				remove_blocked_by: ["ATL-31"],
+			},
+		]);
+	});
+
+	it("prints what issue dep changed, what was already so, and what the issue waits on", async () => {
+		const blocker = (n: number, title: string) => ({
+			uid: `uid-${n}`,
+			resolved: true,
+			id: `ATL-${n}`,
+			title,
+			status: "todo" as const,
+		});
+		const edit = (change: "replaced" | "unchanged", dependencies: IssueEdit["dependencies"]) =>
+			fakeApi({
+				ok: true,
+				value: {
+					project: list.project,
+					issue,
+					change,
+					changes: [],
+					dependencies,
+					previous_status: "in_progress",
+					previous_revision: `sha256:${"a".repeat(64)}`,
+					revision: `sha256:${(change === "replaced" ? "b" : "a").repeat(64)}`,
+				},
+				warnings: [],
+			});
+		const added = await run(
+			["issue", "dep", "add", "ATL-42", "ATL-31", "ATL-7"],
+			edit("replaced", {
+				changed: [blocker(31, "Session design")],
+				already: [blocker(7, "Login page")],
+				blockers: [blocker(7, "Login page"), blocker(31, "Session design")],
+			}),
+		);
+		expect(added.stdout).toBe(
+			[
+				"ATL  Atlas  ~/dev/atlas",
+				"",
+				"ATL-42 now waits on ATL-31.",
+				"ATL-42 already waits on ATL-7; nothing to change.",
+				"Waits on  ATL-7  Login page  (To Do)",
+				"          ATL-31  Session design  (To Do)",
+				`Revision  sha256:${"b".repeat(12)} (was sha256:${"a".repeat(12)})`,
+				"File      .shipfr/issues/ATL-42-add-email-sign-in.md",
+				"",
+			].join("\n"),
+		);
+		const none = await run(
+			["issue", "dep", "remove", "ATL-42", "ATL-9"],
+			edit("unchanged", { changed: [], already: [blocker(9, "Other")], blockers: [] }),
+		);
+		expect(none.stdout).toBe(
+			[
+				"ATL  Atlas  ~/dev/atlas",
+				"",
+				"ATL-42 doesn't wait on ATL-9; nothing to change.",
+				"Nothing written.",
+				"Waits on  (nothing)",
+				`Revision  sha256:${"a".repeat(12)}`,
+				"File      .shipfr/issues/ATL-42-add-email-sign-in.md",
+				"",
+			].join("\n"),
+		);
 	});
 
 	it("asks for --type, --reason and --next before issue block calls the API", async () => {

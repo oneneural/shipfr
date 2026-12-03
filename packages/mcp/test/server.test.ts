@@ -113,7 +113,7 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("tools/list", () => {
-	it("lists the fourteen tools with titles, annotations and object input schemas", async () => {
+	it("lists the sixteen tools with titles, annotations and object input schemas", async () => {
 		const client = await connect(fakeApi());
 		const { tools } = await client.listTools();
 		expect(tools.map((t) => t.name)).toStrictEqual([
@@ -128,6 +128,8 @@ describe("tools/list", () => {
 			"issue_edit",
 			"issue_block",
 			"issue_unblock",
+			"issue_dep_add",
+			"issue_dep_remove",
 			"issue_claim",
 			"issue_renew",
 			"issue_release",
@@ -203,6 +205,10 @@ describe("tools/list", () => {
 		]);
 		expect(byName.issue_unblock?.inputSchema.required).toStrictEqual(["ref", "expected_revision"]);
 		expect(byName.issue_block?.annotations).toMatchObject({ readOnlyHint: false });
+		for (const name of ["issue_dep_add", "issue_dep_remove"]) {
+			expect(byName[name]?.inputSchema.required).toStrictEqual(["ref", "on", "expected_revision"]);
+			expect(byName[name]?.annotations).toMatchObject({ readOnlyHint: false });
+		}
 		expect(JSON.stringify(tools)).not.toContain(TOKEN);
 	});
 
@@ -273,6 +279,34 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 				expected_revision: "sha256:abcdefabcdef",
 				blocked: false,
 				holder: { token: TOKEN, actor: "ship-cl", via: "mcp test" },
+			},
+		],
+		[
+			"issue_dep_add",
+			{
+				ref: "ATL-2",
+				on: ["ATL-1"],
+				expected_revision: "sha256:abcdefabcdef",
+				idempotency_key: "k-3",
+			},
+			"editIssue",
+			{
+				scope: { cwd: CWD },
+				ref: "ATL-2",
+				expected_revision: "sha256:abcdefabcdef",
+				add_blocked_by: ["ATL-1"],
+				idempotency_key: "k-3",
+			},
+		],
+		[
+			"issue_dep_remove",
+			{ ref: "ATL-2", on: ["ATL-1", "atl-3"], expected_revision: "sha256:abcdefabcdef" },
+			"editIssue",
+			{
+				scope: { cwd: CWD },
+				ref: "ATL-2",
+				expected_revision: "sha256:abcdefabcdef",
+				remove_blocked_by: ["ATL-1", "atl-3"],
 			},
 		],
 		[
@@ -442,6 +476,11 @@ describe("a wrong shape is invalid_input with its paths, and the API isn't calle
 		["issue_edit", { ref: "ATL-1", expected_revision: "x", blocked: true }, ""],
 		["issue_block", { ref: "ATL-1", expected_revision: "x", type: "decision" }, "reason"],
 		["issue_unblock", { ref: "ATL-1" }, "expected_revision"],
+		// Dependencies go through issue_dep_add and issue_dep_remove only.
+		["issue_edit", { ref: "ATL-1", expected_revision: "x", add_blocked_by: ["ATL-2"] }, ""],
+		["issue_dep_add", { ref: "ATL-1", on: [], expected_revision: "x" }, "on"],
+		["issue_dep_add", { ref: "ATL-1", on: ["ATL-2"] }, "expected_revision"],
+		["issue_dep_remove", { ref: "ATL-1", expected_revision: "x" }, "on"],
 		["issue_claim", { ref: "ATL-1", lease_minutes: 0 }, "lease_minutes"],
 		["issue_claim", { ref: "ATL-1", lease_minutes: 1441 }, "lease_minutes"],
 		["issue_claim", { ref: "ATL-1", token: "x" }, ""],
