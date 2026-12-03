@@ -1,13 +1,17 @@
 import {
+	closeSync,
 	constants,
 	type Dirent,
+	fstatSync,
 	lstatSync,
+	openSync,
 	readdirSync,
+	readFileSync,
 	realpathSync,
 	type Stats,
 	statSync,
 } from "node:fs";
-import { type FileHandle, lstat, open, readdir, realpath, stat } from "node:fs/promises";
+import { lstat, readdir, realpath, stat } from "node:fs/promises";
 import { basename, join, relative, sep } from "node:path";
 import type {
 	DocumentFile,
@@ -24,8 +28,11 @@ import { errorCode, ioFailure } from "./io-failure.ts";
 // them on disk, follows symbolic links only while they stay inside their mount, and never writes, creates or touches
 // anything (SHIP-45).
 
-/** Opens a file for reading; tests pass a recording one to prove a refused file is never opened. */
-export type OpenForRead = (path: string, flags: number) => Promise<FileHandle>;
+/**
+ * Opens a file for reading and returns its descriptor; tests pass a recording one to prove a refused file is never
+ * opened.
+ */
+export type OpenForRead = (path: string, flags: number) => number;
 
 /** A mount's path on disk: a folder or file inside the root (where it is, its real path, its stat), or neither. */
 type ResolvedMount =
@@ -49,7 +56,7 @@ const NOT_THERE = new Set(["ENOENT", "ENOTDIR"]);
 const NO_FOLLOW = constants.O_NOFOLLOW ?? 0;
 const NON_BLOCK = constants.O_NONBLOCK ?? 0;
 
-export function createDocumentReader(openForRead: OpenForRead = open): {
+export function createDocumentReader(openForRead: OpenForRead = openSync): {
 	inspectMount(root: string, path: string): Promise<MountRead>;
 	listMount(root: string, mount: string, filter: MountFilter): Promise<MountListing>;
 	locateDocument(
@@ -113,17 +120,18 @@ export function createDocumentReader(openForRead: OpenForRead = open): {
 			return { kind: "found", file: fileOf(joinRel(mount, listed.join("/")), location, info) };
 		},
 
+		// Synchronous, like `scanMount`: a document is small and local, and `doc list` reads every one of them, where
+		// the promise API's six calls a file cost about 16 times the CPU on Linux and 3 times on macOS (SHIP-279).
 		async readDocument(root, mount, file, limit) {
-			const resolved = resolveMount(root, mount);
-			if (resolved.kind !== "folder" && resolved.kind !== "file")
-				return { kind: "refused", reason: "missing" };
-			const real = await realOrNull(file.location);
+			const mountReal = mountRealOf(root, mount);
+			if (mountReal === null) return { kind: "refused", reason: "missing" };
+			const real = nativeRealOrNullSync(file.location);
 			if (real === null) return { kind: "refused", reason: "missing" };
-			if (!inside(resolved.real, real)) return { kind: "refused", reason: "outside_mount" };
-			let handle: FileHandle;
+			if (!inside(mountReal, real)) return { kind: "refused", reason: "outside_mount" };
+			let fd: number;
 			try {
 				// No following a link that appeared since the check, and no blocking on a pipe.
-				handle = await openForRead(real, constants.O_RDONLY | NO_FOLLOW | NON_BLOCK);
+				fd = openForRead(real, constants.O_RDONLY | NO_FOLLOW | NON_BLOCK);
 			} catch (error) {
 				const code = errorCode(error);
 				if (code === "ELOOP") return { kind: "refused", reason: "outside_mount" };
@@ -131,19 +139,19 @@ export function createDocumentReader(openForRead: OpenForRead = open): {
 				throw ioFailure("read", real, error);
 			}
 			try {
-				const info = await handle.stat();
+				const info = fstatSync(fd);
 				if (!info.isFile()) return { kind: "refused", reason: "missing" };
 				if (info.size > limit) return { kind: "refused", reason: "too_large" };
-				const bytes = new Uint8Array(await handle.readFile());
+				const bytes = new Uint8Array(readFileSync(fd));
 				if (bytes.length > limit) return { kind: "refused", reason: "too_large" };
 				// A link along the way swapped while the file was opened: the bytes may not be this document's.
-				if ((await realOrNull(file.location)) !== real)
+				if (nativeRealOrNullSync(file.location) !== real)
 					return { kind: "refused", reason: "outside_mount" };
 				return { kind: "read", bytes, size: bytes.length, modifiedAt: info.mtime.toISOString() };
 			} catch (error) {
 				throw ioFailure("read", real, error);
 			} finally {
-				await handle.close();
+				closeSync(fd);
 			}
 		},
 	};
@@ -160,6 +168,21 @@ function resolveMount(root: string, mount: string): ResolvedMount {
 	if (info?.isDirectory()) return { kind: "folder", location, real, info };
 	if (info?.isFile()) return { kind: "file", location, real, info };
 	return { kind: "missing" };
+}
+
+/**
+ * A mount's real path when it is a folder or file inside the root, else null: what `resolveMount` checks, for reading
+ * one document. It takes the native realpath, as the document's own check does, so both sides of that check come from
+ * one function (on a case-insensitive volume the JavaScript one keeps the case it was given, the native one the
+ * disk's). `resolveMount`'s JavaScript realpath walks every ancestor of the root and the mount with an lstat each,
+ * which `doc list` paid once per document (SHIP-279).
+ */
+function mountRealOf(root: string, mount: string): string | null {
+	const rootReal = nativeRealOrNullSync(root);
+	const real = nativeRealOrNullSync(locate(root, mount));
+	if (rootReal === null || real === null || !inside(rootReal, real)) return null;
+	const info = statOrNullSync(real);
+	return info?.isDirectory() || info?.isFile() ? real : null;
 }
 
 /** A folder a walk entered: where it is, its real path, and its path relative to the mount ("" for the mount's own). */
@@ -330,6 +353,14 @@ function inside(folder: string, path: string): boolean {
 function realOrNullSync(path: string): string | null {
 	try {
 		return realpathSync(path);
+	} catch {
+		return null;
+	}
+}
+
+function nativeRealOrNullSync(path: string): string | null {
+	try {
+		return realpathSync.native(path);
 	} catch {
 		return null;
 	}

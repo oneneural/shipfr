@@ -229,10 +229,13 @@ documentation:
 		await m.run(["doc", "mount", "docs"], atlas);
 		// The budget is relative (SHIP-265). Wall time counts a busy machine's waits, and even CPU time doubles there
 		// (Apple's efficiency cores, shared caches), so the listing's CPU time is set against that of a plain read of
-		// the same files, each read taken just before a listing in this process, as medians of five. Alone, listing
-		// takes about 220 ms of CPU, 14 to 16 times the plain read; inside a full test run 480 to 560 ms, still 14 to
-		// 16 times; under 24 busy loops about 21 times. Fifty times, about 0.75 s alone, fails a listing about 3.5
-		// times slower than today's (a 0.6 ms delay per document gave 56).
+		// the same files, each read taken just before a listing in this process, as medians of five. The ratio differs
+		// by platform: Linux reads files plainly about 3.5 times faster than macOS, while listing costs about the same.
+		// Until SHIP-279 each document took six promise-API calls, 11 to 16 times the plain read on macOS and 54 to 61
+		// on Linux (CI failed at 54.5 and 55.4). Read synchronously, as the walk is, it is 4 to 6 times on macOS and 10
+		// to 18 on Linux (Docker node:26-slim on the same Mac), with the machine at a load of 40 to 90. Fifty times
+		// fails a listing about 3 times slower than today's on Linux, 9 times on macOS (a 0.6 ms delay per document
+		// gave 56 on macOS before SHIP-279).
 		const cpuOf = async (work: () => unknown): Promise<number> => {
 			const usage = process.cpuUsage();
 			await work();

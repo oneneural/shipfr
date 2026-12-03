@@ -1,6 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { open } from "node:fs/promises";
+import {
+	mkdirSync,
+	openSync,
+	readdirSync,
+	readFileSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import type { MountFilter } from "@shipfr/core";
 import { revisionOf } from "@shipfr/markdown";
@@ -40,7 +46,7 @@ function recording() {
 	const store = createFileContentStore({
 		openDocument: (path, flags) => {
 			opened.push(path);
-			return open(path, flags);
+			return openSync(path, flags);
 		},
 	});
 	return { store, opened };

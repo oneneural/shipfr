@@ -187,3 +187,20 @@ The service answers a stop before it closes its watchers, and `service stop` the
 ### Consequences
 
 - `service stop` reports a slow but normal stop as `stopped`, never as a failure, and on a busy machine can take up to a minute to return.
+
+## 2026-12-03: Documents are read synchronously (SHIP-279)
+
+### Context
+
+`doc list` over 1,000 documents failed its speed bound on Linux (apps/shipfr `docs.test`: 54.5 and 55.4 times the CPU of a plain read, bound 50) while macOS measured 11 to 13. It was not a regression: v0.6.0-pre.1 measures the same 54 to 61 in Docker (node:26-slim) on the same Mac. Linux reads files plainly about 3.5 times faster, while the listing cost the same, and most of the listing was the store's read of each document: six promise-API calls (two `realpath`s, the open, `fstat`, the read, the close), each a trip to libuv's thread pool, plus a synchronous JavaScript `realpath` of the root and the mount for every file. For 1,000 files that read took about 180 ms of CPU on Linux and 125 ms on macOS, against 11 ms and 44 ms for the same checks made synchronously.
+
+### Decision
+
+- **The store reads a document synchronously,** with every check it had: the mount's real path inside the root's, the file's real path inside the mount's, an open with `O_NOFOLLOW` and `O_NONBLOCK`, the size from the open file, the real path checked again after the read. The mount's and the file's real paths both come from the native `realpath`, so on a case-insensitive volume they agree on the case.
+- The port stays a promise, so core is unchanged.
+
+### Consequences
+
+- `doc list` costs 2.9 times less CPU on macOS and about 7 times less on Linux (medians, load 40 to 67): 4 to 6 times a plain read on macOS and 10 to 18 on Linux, under the bound of 50 on both.
+- Reading documents no longer yields to other requests between files, as the walk already didn't: a `doc list`, a search refresh or the reconcile's first pass blocks the service for its reads, where before each file's read let other requests in. The whole listing of 1,000 documents took 70 to 220 ms of wall time in the Linux test.
+- A document on a slow network volume blocks the service while it is read, as the walk's `lstat` and `realpath` already do.
