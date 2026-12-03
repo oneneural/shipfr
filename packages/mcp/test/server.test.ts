@@ -585,6 +585,7 @@ function issue(n: number): IssueSummary {
 		blocked_next_action: null,
 		assignee: null,
 		labels: [],
+		criteria_progress: null,
 		file: `.shipfr/issues/ATL-${n}.md`,
 		state: "ok",
 		valid: true,

@@ -23,6 +23,10 @@ A fenced block whose info string names one of a pinned set of languages is highl
 
 A document renders with the same components at the document size (15 / 26, at most 72ch). One rule more: a relative link (`b.md`, `./b.md`, `../guides/b.md`, percent-encoded or not, with any `?` or `#` part dropped) is resolved against the document's folder (`resolveDocLink`), and when it lands on one of the project's listed documents it is a link to that document's page, opened inside the app. Anything else relative (a missing file, a code file, an image, a climb past the project root, `/` or `\` first) stays plain text with its address in the tooltip, so the page never asks the service for a path that isn't a document. Links to other projects' documents and anchors inside a page are not links yet.
 
+## Acceptance criteria and Definition of Done
+
+An issue's criteria render in place, where the body has them (ADR 0012), not as a second list. Core decides which lines are items: `IssueDetail.criteria` gives each item's file line, and `body_line` the file line the body starts on, so `bodyCriteria` (`src/criteria.ts`) places each on its body line, and the renderer swaps that task item for a criterion: its box (a real `<input type="checkbox">`, drawn by hand and read-only until SHIP-271.8 makes it tick), its ID in Geist Mono apart from the text, then the text as rendered; a removed item is struck through with a Removed tag. Each `li` carries `data-criterion` (the ID, empty for an item without one), `data-section`, `data-line`, `data-checked` and `data-removed`. The level-2 heading above a section's items shows the section's progress (`1/3`). Other task lists, such as one under `## Notes`, render as ordinary task lists.
+
 ## Later
 
 Diagrams (Mermaid) and local images (SHIP-120, M3).

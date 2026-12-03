@@ -1,5 +1,11 @@
-import type { IssueStatus, IssueSummary, ServiceEvent } from "@shipfr/contracts";
-import { KNOWN_STATUSES, statusLabel } from "./statuses.ts";
+import type {
+	CriteriaProgress,
+	IssueStatus,
+	IssueSummary,
+	ServiceEvent,
+	WorkflowState,
+} from "@shipfr/contracts";
+import { PRESET_STATES, statusLabel } from "./statuses.ts";
 
 /** One status's issues in the list, in the order the CLI lists them. `null` holds files whose status can't be read. */
 export interface IssueGroup {
@@ -9,21 +15,98 @@ export interface IssueGroup {
 }
 
 /**
- * The list's groups: the statuses in workflow order (the presets' states, then any other in the order met), then
- * "No status" for files whose status can't be read. Issues keep the order they came in (the CLI's: by readable
- * number). Empty groups are left out.
+ * The list's groups: the project's states in workflow order (`states`, the presets' when it gives none), then any
+ * other status in the order met, then "No status" for files whose status can't be read. Issues keep the order they
+ * came in (the CLI's: by readable number). Empty groups are left out.
  */
-export function groupIssues(issues: readonly IssueSummary[]): IssueGroup[] {
+export function groupIssues(
+	issues: readonly IssueSummary[],
+	states: readonly WorkflowState[] = PRESET_STATES,
+): IssueGroup[] {
+	const known = states.map((state) => state.slug);
 	const others = issues
 		.map((issue) => issue.status)
-		.filter((status): status is IssueStatus => status !== null && !KNOWN_STATUSES.includes(status));
-	const order = [...KNOWN_STATUSES, ...new Set(others), null];
+		.filter((status): status is IssueStatus => status !== null && !known.includes(status));
+	const order = [...known, ...new Set(others), null];
 	const groups: IssueGroup[] = order.map((status) => ({
 		status,
-		label: status === null ? "No status" : statusLabel(status),
+		label: status === null ? "No status" : statusLabel(status, states),
 		issues: issues.filter((issue) => issue.status === status),
 	}));
 	return groups.filter((group) => group.issues.length > 0);
+}
+
+/** What the list keeps: issues in any of `states` (all when empty), and blocked ones, others, or both (null). */
+export interface IssueFilter {
+	readonly states: readonly IssueStatus[];
+	readonly blocked: boolean | null;
+}
+
+export const NO_FILTER: IssueFilter = { states: [], blocked: null };
+
+export function isFiltered(filter: IssueFilter): boolean {
+	return filter.states.length > 0 || filter.blocked !== null;
+}
+
+/**
+ * The issues a filter keeps, in their order. As `issue list --status` does, a file whose status can't be read is kept
+ * by any status filter, so a broken file never hides behind one.
+ */
+export function filterIssues(
+	issues: readonly IssueSummary[],
+	filter: IssueFilter,
+): readonly IssueSummary[] {
+	if (!isFiltered(filter)) return issues;
+	return issues.filter(
+		(issue) =>
+			(filter.states.length === 0 ||
+				issue.status === null ||
+				filter.states.includes(issue.status)) &&
+			(filter.blocked === null || issue.blocked === filter.blocked),
+	);
+}
+
+/** The filter with a status added, or taken away when it is there. */
+export function toggleState(filter: IssueFilter, status: IssueStatus): IssueFilter {
+	return {
+		...filter,
+		states: filter.states.includes(status)
+			? filter.states.filter((each) => each !== status)
+			: [...filter.states, status],
+	};
+}
+
+/** How many issues are in each status, for the filter menu. */
+export function countByStatus(issues: readonly IssueSummary[]): ReadonlyMap<IssueStatus, number> {
+	const counts = new Map<IssueStatus, number>();
+	for (const issue of issues) {
+		if (issue.status !== null) counts.set(issue.status, (counts.get(issue.status) ?? 0) + 1);
+	}
+	return counts;
+}
+
+/** A row's criteria progress: acceptance criteria and Definition of Done together, and each apart for its tooltip. */
+export interface ProgressText {
+	readonly checked: number;
+	readonly total: number;
+	/** `2/5`. */
+	readonly short: string;
+	/** `Acceptance criteria 1/3, Definition of Done 1/2`: only the sections that have items. */
+	readonly full: string;
+}
+
+/** Null when the issue has no items to check (or its body can't be read). */
+export function progressText(progress: CriteriaProgress | null): ProgressText | null {
+	if (progress === null) return null;
+	const { acceptance_criteria: ac, definition_of_done: dod } = progress;
+	const total = ac.total + dod.total;
+	if (total === 0) return null;
+	const checked = ac.checked + dod.checked;
+	const parts = [
+		ac.total > 0 ? `Acceptance criteria ${ac.checked}/${ac.total}` : null,
+		dod.total > 0 ? `Definition of Done ${dod.checked}/${dod.total}` : null,
+	].filter((part) => part !== null);
+	return { checked, total, short: `${checked}/${total}`, full: parts.join(", ") };
 }
 
 const FILE_PREFIX = "file:";

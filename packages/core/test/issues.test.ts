@@ -76,6 +76,10 @@ describe("listIssues", () => {
 			blocked_next_action: null,
 			assignee: "dana",
 			labels: [],
+			criteria_progress: {
+				acceptance_criteria: { checked: 0, total: 0 },
+				definition_of_done: { checked: 0, total: 0 },
+			},
 			file: ".shipfr/issues/ATL-9-nine.md",
 			state: "ok",
 			valid: true,

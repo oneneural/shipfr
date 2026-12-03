@@ -83,6 +83,38 @@ export function MenuRadioItem({
 	);
 }
 
+/** One of several choices that can be on at once: a check shows when it is, and picking it leaves the menu open. */
+export function MenuCheckboxItem({
+	className,
+	children,
+	closeOnClick = false,
+	...props
+}: ComponentProps<typeof BaseMenu.CheckboxItem>): ReactElement {
+	return (
+		<BaseMenu.CheckboxItem
+			data-slot="menu-checkbox-item"
+			closeOnClick={closeOnClick}
+			className={cn(
+				"flex h-8 cursor-default select-none items-center gap-2 rounded-sm px-2 text-sm outline-none data-highlighted:bg-muted",
+				className,
+			)}
+			{...props}
+		>
+			{children}
+			<BaseMenu.CheckboxItemIndicator className="ml-auto flex text-foreground">
+				<Check className="size-4" strokeWidth={1.5} aria-hidden="true" />
+			</BaseMenu.CheckboxItemIndicator>
+		</BaseMenu.CheckboxItem>
+	);
+}
+
+export function MenuSeparator({
+	className,
+	...props
+}: ComponentProps<typeof BaseMenu.Separator>): ReactElement {
+	return <BaseMenu.Separator className={cn("-mx-1 my-1 h-px bg-border", className)} {...props} />;
+}
+
 export function MenuLabel({ className, ...props }: ComponentProps<"div">): ReactElement {
 	return (
 		<div

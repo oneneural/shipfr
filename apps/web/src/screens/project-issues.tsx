@@ -13,24 +13,31 @@ import {
 } from "react";
 import { issuesQuery } from "../api.ts";
 import { CopyCommand } from "../components/copy-command.tsx";
+import { IssueFilterMenu } from "../components/issue-filter.tsx";
 import { IssueList, IssueListSkeleton } from "../components/issue-list.tsx";
 import { Problems } from "../components/problems.tsx";
 import { Kbd } from "../components/ui/kbd.tsx";
 import { ViewHeader } from "../components/view-header.tsx";
 import { type IssueView, opensAnIssue, opensFromList } from "../issue-view.ts";
 import {
+	countByStatus,
+	filterIssues,
 	findIssue,
 	groupIssues,
+	type IssueFilter,
+	isFiltered,
 	issueRef,
 	MIN_LIST_WIDTH,
 	MIN_PANEL_WIDTH,
 	moveSelection,
+	NO_FILTER,
 	panelLayout,
 } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { cookieText, cookieValue, writeCookie } from "../lib/cookies.ts";
 import { useDelayed, useNow, useWidth } from "../lib/hooks.ts";
 import { issueCountLabel, projectName, projectRef, STATE_LABEL } from "../state.ts";
+import { StatesContext, viewStates } from "../statuses.ts";
 import { IssueDetailPanel } from "./issue-detail.tsx";
 import { IssuePage } from "./issue-page.tsx";
 
@@ -81,7 +88,14 @@ export function ProjectIssues({
 	const historyState = useLocation({ select: (location) => location.state });
 	const list = useQuery(issuesQuery(project.uid));
 	const issues = list.data?.issues;
-	const groups = useMemo(() => groupIssues(issues ?? []), [issues]);
+	const states = useMemo(() => viewStates(list.data?.states), [list.data?.states]);
+	const [filter, setFilter] = useState<IssueFilter>(NO_FILTER);
+	const [filterOpen, setFilterOpen] = useState(false);
+	const counts = useMemo(() => countByStatus(issues ?? []), [issues]);
+	const groups = useMemo(
+		() => groupIssues(filterIssues(issues ?? [], filter), states),
+		[issues, filter, states],
+	);
 	const flat = useMemo(() => groups.flatMap((group) => group.issues.map(issueRef)), [groups]);
 	const openIssue =
 		openRef === undefined || issues === undefined ? undefined : findIssue(issues, openRef);
@@ -154,6 +168,11 @@ export function ProjectIssues({
 			// Over the full page, the list's keys are off: they scroll the page, and nothing here may change which issue
 			// it shows. Checked against the route as it is at this key, not only this render's props (SHIP-11.8 review).
 			if (view === "page" && (pageOpen || opensAnIssue(router.state.location.pathname))) return;
+			if (event.key === "f" || event.key === "F") {
+				event.preventDefault();
+				setFilterOpen(true);
+				return;
+			}
 			if (event.key === "Enter") {
 				// A focused row is a link: the browser follows it. Otherwise open the selection.
 				const onRow = event.target instanceof HTMLElement && event.target.closest("[data-issue]");
@@ -209,124 +228,142 @@ export function ProjectIssues({
 		event.preventDefault();
 	};
 
+	const shownCount = groups.reduce((sum, group) => sum + group.issues.length, 0);
 	const state = STATE_LABEL[project.state];
 	const total = list.data?.total;
 	return (
-		<div className="relative flex min-h-0 flex-1 flex-col">
-			{/* Under the full page the list stays mounted, hidden and inert, so its scroll, selection and data are kept. */}
-			<div
-				data-issue-list-layer=""
-				inert={pageOpen}
-				className={cn("flex min-h-0 flex-1 flex-col", pageOpen && "invisible")}
-			>
-				<ViewHeader
-					trail={[name, "Issues"]}
-					title={
-						<span className="flex items-baseline gap-2" title={project.path}>
-							Issues
-							{total === undefined ? null : (
-								<span className="font-normal text-muted-foreground text-sm tabular-nums">
-									{issueCountLabel(total)}
-								</span>
-							)}
-						</span>
-					}
-				/>
-				{state === null && project.diagnostics.length === 0 ? null : (
-					<Problems
-						diagnostics={project.diagnostics}
-						title={state === null ? `${name} has problems` : `${name} is ${state.toLowerCase()}`}
-						className="mx-6 mt-3"
-					/>
-				)}
-				<div ref={area} className="relative flex min-h-0 flex-1">
-					<section
-						aria-label={`${name} issues`}
-						className="@container flex min-w-0 flex-1 flex-col"
+		<StatesContext.Provider value={states}>
+			<div className="relative flex min-h-0 flex-1 flex-col">
+				{/* Under the full page the list stays mounted, hidden and inert, so its scroll, selection and data are kept. */}
+				<div
+					data-issue-list-layer=""
+					inert={pageOpen}
+					className={cn("flex min-h-0 flex-1 flex-col", pageOpen && "invisible")}
+				>
+					<ViewHeader
+						trail={[name, "Issues"]}
+						title={
+							<span className="flex items-baseline gap-2" title={project.path}>
+								Issues
+								{total === undefined ? null : (
+									<span className="font-normal text-muted-foreground text-sm tabular-nums">
+										{isFiltered(filter)
+											? `${shownCount} of ${issueCountLabel(total)}`
+											: issueCountLabel(total)}
+									</span>
+								)}
+							</span>
+						}
 					>
-						{list.isError ? (
-							<div role="alert" className="px-6 py-6">
-								<p className="font-medium">ShipFR couldn't read {name}'s issues.</p>
-								<p className="text-muted-foreground">{list.error.message}</p>
-							</div>
-						) : list.data === undefined ? (
-							slow ? (
-								<IssueListSkeleton />
-							) : null
-						) : list.data.total === 0 ? (
-							<NoIssues />
-						) : (
+						{list.data === undefined || list.data.total === 0 ? null : (
+							<IssueFilterMenu
+								states={states}
+								counts={counts}
+								filter={filter}
+								onChange={setFilter}
+								open={filterOpen}
+								onOpenChange={setFilterOpen}
+							/>
+						)}
+					</ViewHeader>
+					{state === null && project.diagnostics.length === 0 ? null : (
+						<Problems
+							diagnostics={project.diagnostics}
+							title={state === null ? `${name} has problems` : `${name} is ${state.toLowerCase()}`}
+							className="mx-6 mt-3"
+						/>
+					)}
+					<div ref={area} className="relative flex min-h-0 flex-1">
+						<section
+							aria-label={`${name} issues`}
+							className="@container flex min-w-0 flex-1 flex-col"
+						>
+							{list.isError ? (
+								<div role="alert" className="px-6 py-6">
+									<p className="font-medium">ShipFR couldn't read {name}'s issues.</p>
+									<p className="text-muted-foreground">{list.error.message}</p>
+								</div>
+							) : list.data === undefined ? (
+								slow ? (
+									<IssueListSkeleton />
+								) : null
+							) : list.data.total === 0 ? (
+								<NoIssues />
+							) : groups.length === 0 && isFiltered(filter) ? (
+								<NoMatch onClear={() => setFilter(NO_FILTER)} />
+							) : (
+								<>
+									<IssueList
+										groups={groups}
+										project={ref}
+										selected={selected}
+										open={open}
+										now={now}
+										rowRef={rowRef}
+										onFocusRow={setSelected}
+									/>
+									<KeyHints pane={view === "pane"} />
+								</>
+							)}
+						</section>
+						{view !== "pane" || openRef === undefined || areaWidth === 0 ? null : (
 							<>
-								<IssueList
-									groups={groups}
-									project={ref}
-									selected={selected}
-									open={open}
-									now={now}
-									rowRef={rowRef}
-									onFocusRow={setSelected}
-								/>
-								<KeyHints pane={view === "pane"} />
+								{layout.mode === "beside" ? (
+									// biome-ignore lint/a11y/useSemanticElements: an <hr> can't be focused and dragged; a focusable separator is the ARIA pattern for a splitter.
+									<div
+										role="separator"
+										aria-orientation="vertical"
+										aria-label="Resize the issue panel"
+										aria-valuenow={layout.width}
+										aria-valuemin={MIN_PANEL_WIDTH}
+										aria-valuemax={Math.max(MIN_PANEL_WIDTH, areaWidth - MIN_LIST_WIDTH)}
+										tabIndex={0}
+										onPointerDown={onDrag}
+										onKeyDown={onSeparatorKey}
+										className="group relative z-10 -mx-1 w-2 shrink-0 cursor-col-resize outline-none"
+									>
+										<span className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-border transition-colors duration-100 group-hover:bg-ring group-focus-visible:w-0.5 group-focus-visible:bg-ring" />
+									</div>
+								) : null}
+								<aside
+									aria-label="Issue"
+									style={{ width: layout.width }}
+									className={cn(
+										"min-h-0 shrink-0 bg-background animate-in fade-in slide-in-from-right-2 duration-200 ease-out-expo",
+										layout.mode === "sheet" &&
+											"absolute inset-y-0 right-0 z-20 border-l shadow-popover",
+									)}
+								>
+									<IssueDetailPanel
+										key={openRef}
+										projectUid={project.uid}
+										project={ref}
+										projectName={name}
+										issueRef={openRef}
+										row={openIssue}
+										listLoaded={issues !== undefined}
+										onClose={close}
+									/>
+								</aside>
 							</>
 						)}
-					</section>
-					{view !== "pane" || openRef === undefined || areaWidth === 0 ? null : (
-						<>
-							{layout.mode === "beside" ? (
-								// biome-ignore lint/a11y/useSemanticElements: an <hr> can't be focused and dragged; a focusable separator is the ARIA pattern for a splitter.
-								<div
-									role="separator"
-									aria-orientation="vertical"
-									aria-label="Resize the issue panel"
-									aria-valuenow={layout.width}
-									aria-valuemin={MIN_PANEL_WIDTH}
-									aria-valuemax={Math.max(MIN_PANEL_WIDTH, areaWidth - MIN_LIST_WIDTH)}
-									tabIndex={0}
-									onPointerDown={onDrag}
-									onKeyDown={onSeparatorKey}
-									className="group relative z-10 -mx-1 w-2 shrink-0 cursor-col-resize outline-none"
-								>
-									<span className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-border transition-colors duration-100 group-hover:bg-ring group-focus-visible:w-0.5 group-focus-visible:bg-ring" />
-								</div>
-							) : null}
-							<aside
-								aria-label="Issue"
-								style={{ width: layout.width }}
-								className={cn(
-									"min-h-0 shrink-0 bg-background animate-in fade-in slide-in-from-right-2 duration-200 ease-out-expo",
-									layout.mode === "sheet" &&
-										"absolute inset-y-0 right-0 z-20 border-l shadow-popover",
-								)}
-							>
-								<IssueDetailPanel
-									key={openRef}
-									projectUid={project.uid}
-									project={ref}
-									projectName={name}
-									issueRef={openRef}
-									row={openIssue}
-									listLoaded={issues !== undefined}
-									onClose={close}
-								/>
-							</aside>
-						</>
-					)}
+					</div>
 				</div>
+				{pageOpen ? (
+					<IssuePage
+						key={openRef}
+						projectUid={project.uid}
+						project={ref}
+						projectName={name}
+						issueRef={openRef}
+						row={openIssue}
+						listLoaded={issues !== undefined}
+						wide={areaWidth >= PAGE_RAIL_BESIDE}
+						onBack={close}
+					/>
+				) : null}
 			</div>
-			{pageOpen ? (
-				<IssuePage
-					key={openRef}
-					projectUid={project.uid}
-					project={ref}
-					projectName={name}
-					issueRef={openRef}
-					row={openIssue}
-					listLoaded={issues !== undefined}
-					wide={areaWidth >= PAGE_RAIL_BESIDE}
-					onBack={close}
-				/>
-			) : null}
-		</div>
+		</StatesContext.Provider>
 	);
 }
 
@@ -340,11 +377,30 @@ function KeyHints({ pane }: { pane: boolean }): ReactElement {
 			<span className="flex items-center gap-2">
 				<Kbd>Enter</Kbd>Open issue
 			</span>
+			<span className="flex items-center gap-2">
+				<Kbd>F</Kbd>Filter
+			</span>
 			{pane ? (
 				<span className="flex items-center gap-2">
 					<Kbd>Esc</Kbd>Close
 				</span>
 			) : null}
+		</div>
+	);
+}
+
+/** The filter leaves nothing: say so, and offer to clear it. */
+function NoMatch({ onClear }: { onClear: () => void }): ReactElement {
+	return (
+		<div className="flex flex-col items-start gap-2 px-6 py-8 animate-in fade-in duration-200">
+			<p className="font-medium">No issues match the filter.</p>
+			<button
+				type="button"
+				onClick={onClear}
+				className="text-muted-foreground text-sm underline underline-offset-4 outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+			>
+				Clear the filter
+			</button>
 		</div>
 	);
 }

@@ -86,6 +86,11 @@ export interface IssueSummary {
 	readonly blocked_next_action: string | null;
 	readonly assignee: string | null;
 	readonly labels: readonly string[];
+	/**
+	 * How far the issue's acceptance criteria and Definition of Done are checked (ADR 0012), derived from its body on
+	 * each read and never stored; null when the body can't be read.
+	 */
+	readonly criteria_progress: CriteriaProgress | null;
 	/** Relative to the project root, with `/` separators. */
 	readonly file: string;
 	readonly state: IssueState;
@@ -118,6 +123,8 @@ export interface IssueDetail extends IssueSummary {
 	readonly documents: readonly string[];
 	/** The text after the closing `---` line, as written; null when the file can't be parsed. */
 	readonly body: string | null;
+	/** The 1-based file line the body starts on, to place a criterion's `line` in the body; null with no body. */
+	readonly body_line: number | null;
 	/** The acceptance criteria and Definition of Done read from the body (ADR 0012); null when there is no body. */
 	readonly criteria: IssueCriteria | null;
 }
@@ -163,6 +170,18 @@ export interface CriteriaList {
 	readonly checked: number;
 	/** Items that are not removed. */
 	readonly total: number;
+}
+
+/** One section's progress: checked items out of those that are not removed. */
+export interface SectionProgress {
+	readonly checked: number;
+	readonly total: number;
+}
+
+/** Both sections' progress, for lists (`IssueSummary.criteria_progress`). */
+export interface CriteriaProgress {
+	readonly acceptance_criteria: SectionProgress;
+	readonly definition_of_done: SectionProgress;
 }
 
 export interface IssueCriteria {

@@ -7,11 +7,14 @@ import {
 	fullTime,
 	type IssueGroup,
 	issueRef,
+	progressText,
 	relativeTime,
 	visibleLabels,
 } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
+import { BlockedBadge } from "./blocked-badge.tsx";
 import { PriorityIcon } from "./priority-icon.tsx";
+import { Progress } from "./progress.tsx";
 import { StatusIcon } from "./status-icon.tsx";
 
 /**
@@ -124,6 +127,7 @@ function IssueRow({
 	onFocusRow: IssueListProps["onFocusRow"];
 }): ReactElement {
 	const labels = visibleLabels(issue.labels);
+	const progress = progressText(issue.criteria_progress);
 	const stateText = STATE_TEXT[issue.state];
 	const troubled = issue.diagnostics.some((d) => d.severity !== "note");
 	return (
@@ -162,6 +166,16 @@ function IssueRow({
 						{stateText ?? <span className="sr-only">Has problems</span>}
 					</span>
 				) : null}
+				{issue.blocked ? (
+					<BlockedBadge
+						type={issue.blocked_type}
+						reason={issue.blocked_reason}
+						nextAction={issue.blocked_next_action}
+					/>
+				) : null}
+				{progress === null ? null : (
+					<Progress checked={progress.checked} total={progress.total} label={progress.full} />
+				)}
 			</span>
 			<PriorityIcon priority={issue.priority} />
 			<span className="flex min-w-0 items-center gap-1 overflow-hidden @max-[600px]:hidden">

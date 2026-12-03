@@ -2,27 +2,32 @@ import {
 	BLOCKED_TYPE_LABEL,
 	type Blocker,
 	type ClaimView,
+	CRITERIA_SECTION_LABEL,
+	CRITERIA_SECTIONS,
 	type IssueDetail as Detail,
 	type IssueSummary,
 	type LinkedDocument,
+	type WorkflowState,
 } from "@shipfr/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { AlertTriangle, FileText } from "lucide-react";
-import type { ReactElement, ReactNode } from "react";
+import { type ReactElement, type ReactNode, useMemo } from "react";
 import { issueQuery } from "../api.ts";
 import { Markdown } from "../components/markdown.tsx";
 import { PriorityIcon, priorityText } from "../components/priority-icon.tsx";
 import { Problems } from "../components/problems.tsx";
+import { Progress } from "../components/progress.tsx";
 import { StatusIcon } from "../components/status-icon.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Kbd } from "../components/ui/kbd.tsx";
+import { bodyCriteria } from "../criteria.ts";
 import { REFUSAL_TEXT } from "../docs.ts";
 import { fileName, fullTime, isFileRef } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { useNow } from "../lib/hooks.ts";
 import { ApiError } from "../state.ts";
-import { statusLabel } from "../statuses.ts";
+import { StatesContext, statusLabel, useStates, viewStates } from "../statuses.ts";
 
 /** What a view shows of an issue: the full read once it arrives, the list's row meanwhile. */
 export type Shown =
@@ -30,6 +35,8 @@ export type Shown =
 			readonly kind: "full";
 			readonly issue: Detail;
 			readonly blockers: readonly Blocker[];
+			/** The issues whose `blocked_by` names this one: what it blocks (derived, never stored). */
+			readonly blocks: readonly Blocker[];
 			readonly claim: ClaimView | null;
 			/** The issue's links to documents, each with whether it resolves (SHIP-13.4). */
 			readonly documents: readonly LinkedDocument[];
@@ -48,6 +55,8 @@ export interface ShownIssue {
 	readonly heading: string;
 	/** The list's row is all there is (a file with no ID or UID, which `showIssue` can't address). */
 	readonly final: boolean;
+	/** The project's workflow states as the issue's read gave them, in workflow order; undefined until it arrives. */
+	readonly states: readonly WorkflowState[] | undefined;
 }
 
 /**
@@ -73,6 +82,7 @@ export function useShownIssue(
 					kind: "full",
 					issue: query.data.issue,
 					blockers: query.data.blockers,
+					blocks: query.data.blocks,
 					claim: query.data.claim,
 					documents: query.data.documents,
 				}
@@ -84,7 +94,23 @@ export function useShownIssue(
 		shown?.issue.id ??
 		(shown === null ? issueRef.replace(/^file:/, "") : fileName(shown.issue.file));
 	const error = query.isError && !byFile && !gone ? query.error.message : null;
-	return { shown, gone, error, heading, final: byFile };
+	return { shown, gone, error, heading, final: byFile, states: query.data?.states };
+}
+
+/**
+ * The states an issue's view draws statuses by: the issue read's own, once it has some, else those around it (the
+ * project's list, or the presets').
+ */
+export function IssueStates({
+	states,
+	children,
+}: {
+	states: readonly WorkflowState[] | undefined;
+	children: ReactNode;
+}): ReactElement {
+	const around = useStates();
+	const value = states === undefined || states.length === 0 ? around : viewStates(states);
+	return <StatesContext.Provider value={value}>{children}</StatesContext.Provider>;
 }
 
 /** The pane's and the page's words for an issue that is gone. */
@@ -116,7 +142,7 @@ export function IssueDetailPanel({
 	listLoaded: boolean;
 	onClose: () => void;
 }): ReactElement {
-	const { shown, gone, error, heading, final } = useShownIssue(
+	const { shown, gone, error, heading, final, states } = useShownIssue(
 		projectUid,
 		issueRef,
 		row,
@@ -124,27 +150,34 @@ export function IssueDetailPanel({
 	);
 
 	return (
-		<div className="flex h-full min-h-0 flex-col">
-			<div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b px-5">
-				<span className="truncate font-mono text-[13px]">{heading}</span>
-				<Button variant="outline" size="sm" onClick={onClose} aria-label="Close the issue (Escape)">
-					Close
-					<Kbd>Esc</Kbd>
-				</Button>
+		<IssueStates states={states}>
+			<div className="flex h-full min-h-0 flex-col">
+				<div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b px-5">
+					<span className="truncate font-mono text-[13px]">{heading}</span>
+					<Button
+						variant="outline"
+						size="sm"
+						onClick={onClose}
+						aria-label="Close the issue (Escape)"
+					>
+						Close
+						<Kbd>Esc</Kbd>
+					</Button>
+				</div>
+				<div className="@container min-h-0 flex-1 overflow-y-auto">
+					{gone ? (
+						<p className="px-5 py-6 text-muted-foreground">{goneText(heading, projectName)}</p>
+					) : error !== null ? (
+						<div role="alert" className="px-5 py-6">
+							<p className="font-medium">ShipFR couldn't read {heading}.</p>
+							<p className="text-muted-foreground">{error}</p>
+						</div>
+					) : shown === null ? null : (
+						<Content shown={shown} project={project} final={final} />
+					)}
+				</div>
 			</div>
-			<div className="@container min-h-0 flex-1 overflow-y-auto">
-				{gone ? (
-					<p className="px-5 py-6 text-muted-foreground">{goneText(heading, projectName)}</p>
-				) : error !== null ? (
-					<div role="alert" className="px-5 py-6">
-						<p className="font-medium">ShipFR couldn't read {heading}.</p>
-						<p className="text-muted-foreground">{error}</p>
-					</div>
-				) : shown === null ? null : (
-					<Content shown={shown} project={project} final={final} />
-				)}
-			</div>
-		</div>
+		</IssueStates>
 	);
 }
 
@@ -183,8 +216,16 @@ function Content({
 	);
 }
 
-/** The issue's problems, then its body rendered as Markdown, or why there is none to show yet. */
+/**
+ * The issue's problems, then its body rendered as Markdown, or why there is none to show yet. Its acceptance criteria
+ * and Definition of Done show in place, as core read them (ADR 0012): each item with its box, ID and removed state.
+ */
 export function IssueBody({ shown, final }: { shown: Shown; final: boolean }): ReactElement {
+	const full = shown.kind === "full" ? shown.issue : null;
+	const criteria = useMemo(
+		() => (full === null ? null : bodyCriteria(full.criteria, full.body_line)),
+		[full],
+	);
 	return (
 		<>
 			<Problems diagnostics={shown.issue.diagnostics} />
@@ -202,7 +243,7 @@ export function IssueBody({ shown, final }: { shown: Shown; final: boolean }): R
 			) : shown.issue.body.trim() === "" ? (
 				<p className="text-muted-foreground">No description.</p>
 			) : (
-				<Markdown text={shown.issue.body} />
+				<Markdown text={shown.issue.body} criteria={criteria} />
 			)}
 		</>
 	);
@@ -223,12 +264,13 @@ export function Properties({
 }): ReactElement {
 	const { issue } = shown;
 	const full = shown.kind === "full" ? shown.issue : null;
+	const states = useStates();
 	return (
 		<dl className={className}>
 			<Property label="Status">
 				<span className="flex items-center gap-1.5">
 					<StatusIcon status={issue.status} />
-					{issue.status === null ? "None" : statusLabel(issue.status)}
+					{issue.status === null ? "None" : statusLabel(issue.status, states)}
 				</span>
 			</Property>
 			{issue.blocked ? (
@@ -256,6 +298,25 @@ export function Properties({
 					)}
 				</>
 			) : null}
+			{CRITERIA_SECTIONS.map((section) => {
+				const progress = issue.criteria_progress?.[section];
+				if (progress === undefined || progress.total === 0) return null;
+				return (
+					<Property key={section} label={CRITERIA_SECTION_LABEL[section]}>
+						<span data-progress={section} className="flex items-center gap-2">
+							<Progress
+								checked={progress.checked}
+								total={progress.total}
+								label={`${progress.checked} of ${progress.total} checked`}
+								className="text-sm"
+							/>
+							{progress.checked === progress.total ? (
+								<span className="text-muted-foreground text-xs">All checked</span>
+							) : null}
+						</span>
+					</Property>
+				);
+			})}
 			<Property label="Priority">
 				<span className="flex items-center gap-1.5">
 					<PriorityIcon priority={issue.priority} />
@@ -294,29 +355,12 @@ export function Properties({
 			) : null}
 			{shown.kind === "full" && shown.blockers.length > 0 ? (
 				<Property label="Blocked by">
-					<ul className="flex flex-col gap-1">
-						{shown.blockers.map((b) => (
-							<li key={b.uid} className="flex min-w-0 items-center gap-1.5">
-								{b.resolved && b.id !== null ? (
-									<>
-										<StatusIcon status={b.status} />
-										<Link
-											to="/projects/$ref/issues/$issue"
-											params={{ ref: project, issue: b.id }}
-											className="font-mono text-[13px] underline-offset-4 hover:underline"
-											title={b.title ?? undefined}
-										>
-											{b.id}
-										</Link>
-									</>
-								) : (
-									<span className="truncate text-muted-foreground" title={b.uid}>
-										Not in this project
-									</span>
-								)}
-							</li>
-						))}
-					</ul>
+					<IssueLinks issues={shown.blockers} project={project} kind="blocked-by" />
+				</Property>
+			) : null}
+			{shown.kind === "full" && shown.blocks.length > 0 ? (
+				<Property label="Blocks">
+					<IssueLinks issues={shown.blocks} project={project} kind="blocks" />
 				</Property>
 			) : null}
 			{shown.kind === "full" ? (
@@ -355,6 +399,50 @@ export function Properties({
 				</span>
 			</Property>
 		</dl>
+	);
+}
+
+/**
+ * Issues the open one waits on (`blocked-by`) or blocks (`blocks`): each with its state's icon, its ID opening it,
+ * and its state's label; an entry that names no issue in the project is said so, muted.
+ */
+function IssueLinks({
+	issues,
+	project,
+	kind,
+}: {
+	issues: readonly Blocker[];
+	project: string;
+	kind: "blocked-by" | "blocks";
+}): ReactElement {
+	const states = useStates();
+	return (
+		<ul data-issue-links={kind} className="flex flex-col gap-1">
+			{issues.map((b) => (
+				<li key={b.uid} className="flex min-w-0 items-center gap-1.5">
+					{b.resolved && b.id !== null ? (
+						<>
+							<StatusIcon status={b.status} />
+							<Link
+								to="/projects/$ref/issues/$issue"
+								params={{ ref: project, issue: b.id }}
+								className="font-mono text-[13px] underline-offset-4 hover:underline"
+								title={b.title ?? undefined}
+							>
+								{b.id}
+							</Link>
+							<span className="truncate text-muted-foreground text-xs">
+								{b.status === null ? "No status" : statusLabel(b.status, states)}
+							</span>
+						</>
+					) : (
+						<span className="truncate text-muted-foreground" title={b.uid}>
+							Not in this project
+						</span>
+					)}
+				</li>
+			))}
+		</ul>
 	);
 }
 
