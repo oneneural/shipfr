@@ -67,6 +67,16 @@ import type {
 	IssueShow,
 	TaskItemInput,
 } from "./issue.ts";
+import type {
+	CreateMilestoneInput,
+	EditMilestoneInput,
+	ListMilestonesInput,
+	MilestoneCreate,
+	MilestoneEdit,
+	MilestoneList,
+	MilestoneShow,
+	ShowMilestoneInput,
+} from "./milestone.ts";
 import type { NextIssue, NextIssueInput, ReadyIssuesInput, ReadyList } from "./ready.ts";
 import type {
 	AddProjectResult,
@@ -153,6 +163,11 @@ export interface ListIssuesInput {
 	 * `parent_filter` in the result names it.
 	 */
 	readonly parent?: string;
+	/**
+	 * Keeps only the issues filed under this milestone (ADR 0017): its ID (`m-1`, any case) or UID, a milestone of the
+	 * project. `milestone_filter` in the result names it.
+	 */
+	readonly milestone?: string;
 	/** How many issues to return, 1 to `LIST_PAGE_MAX`; every issue from the cursor on when left out. */
 	readonly limit?: number;
 	/** `next_cursor` from the previous page of the same list (same project and filters); the start when left out. */
@@ -187,6 +202,11 @@ export interface EditIssueInput {
 	 * `details.reason` `cycle`, with `details.path`).
 	 */
 	readonly parent?: string | null;
+	/**
+	 * Files the issue under a milestone of the project (ADR 0017), by its ID (`m-1`, any case) or UID; the file gets its
+	 * UID in `milestone_uid`. Null clears it. A done milestone still takes issues.
+	 */
+	readonly milestone?: string | null;
 	/**
 	 * The new status: a state of the project's workflow (ADR 0012), by slug (`in_progress`) or label (`In Progress`),
 	 * any case. The file gets the slug.
@@ -394,6 +414,14 @@ export interface ShipfrApi {
 	nextIssue(input: NextIssueInput): Promise<Outcome<NextIssue>>;
 	editIssue(input: EditIssueInput): Promise<Outcome<IssueEdit>>;
 	createIssue(input: CreateIssueInput): Promise<Outcome<IssueCreate>>;
+	/** The project's milestones (ADR 0017), each with its progress derived from its issues; reads only. */
+	listMilestones(input: ListMilestonesInput): Promise<Outcome<MilestoneList>>;
+	/** One milestone by ID or UID, with its issues by state; reads only. */
+	showMilestone(input: ShowMilestoneInput): Promise<Outcome<MilestoneShow>>;
+	/** Creates a milestone file in `.shipfr/milestones/` with the next ID. */
+	createMilestone(input: CreateMilestoneInput): Promise<Outcome<MilestoneCreate>>;
+	/** Changes a milestone's title, status, due date or body, checked against the revision read. */
+	editMilestone(input: EditMilestoneInput): Promise<Outcome<MilestoneEdit>>;
 	/** Claims an issue for the holder, or renews the holder's own live claim (SHIP-37). */
 	claimIssue(input: ClaimIssueInput): Promise<Outcome<IssueClaim>>;
 	/** Renews the holder's live claim; an expired one is `conflict.claim_lost` (SHIP-38). */

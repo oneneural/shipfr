@@ -5,13 +5,16 @@ import type {
 	ClaimIssueInput,
 	CreateDocInput,
 	CreateIssueInput,
+	CreateMilestoneInput,
 	CreateProjectInput,
 	EditIssueInput,
+	EditMilestoneInput,
 	IndexStatusInput,
 	IssueContextInput,
 	ListDocsInput,
 	ListExecutionsInput,
 	ListIssuesInput,
+	ListMilestonesInput,
 	MountDocsInput,
 	NextIssueInput,
 	PostHandoffInput,
@@ -32,6 +35,7 @@ import type {
 	ShowDocInput,
 	ShowExecutionInput,
 	ShowIssueInput,
+	ShowMilestoneInput,
 	ShowWorkflowInput,
 	StartExecutionInput,
 	SubmitIssueInput,
@@ -128,6 +132,7 @@ const listIssues = exact<ListIssuesInput>()(
 		status: list.exactOptional(),
 		blocked: z.boolean().exactOptional(),
 		parent: text.exactOptional(),
+		milestone: text.exactOptional(),
 		limit: z.number().exactOptional(),
 		cursor: text.exactOptional(),
 	}),
@@ -174,6 +179,7 @@ const editIssue = exact<EditIssueInput>()(
 		title: text.exactOptional(),
 		type: text.nullable().exactOptional(),
 		parent: text.nullable().exactOptional(),
+		milestone: text.nullable().exactOptional(),
 		status: text.exactOptional(),
 		blocked: z.boolean().exactOptional(),
 		blocked_type: text.nullable().exactOptional(),
@@ -230,6 +236,36 @@ const createIssue = exact<CreateIssueInput>()(
 		due: text.exactOptional(),
 		body: text.exactOptional(),
 		acceptance_criteria: list.exactOptional(),
+		idempotency_key: text.exactOptional(),
+	}),
+);
+
+const listMilestones = exact<ListMilestonesInput>()(z.strictObject({ scope: scope.readonly() }));
+
+const showMilestone = exact<ShowMilestoneInput>()(
+	z.strictObject({ scope: scope.readonly(), ref: text }),
+);
+
+const createMilestone = exact<CreateMilestoneInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		title: text,
+		status: text.exactOptional(),
+		due: text.exactOptional(),
+		body: text.exactOptional(),
+		idempotency_key: text.exactOptional(),
+	}),
+);
+
+const editMilestone = exact<EditMilestoneInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		ref: text,
+		title: text.exactOptional(),
+		status: text.exactOptional(),
+		due: text.nullable().exactOptional(),
+		body: text.exactOptional(),
+		expected_revision: text.exactOptional(),
 		idempotency_key: text.exactOptional(),
 	}),
 );
@@ -476,6 +512,10 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	issueContext,
 	editIssue,
 	createIssue,
+	listMilestones,
+	showMilestone,
+	createMilestone,
+	editMilestone,
 	claimIssue,
 	renewClaim: claimIssue,
 	releaseClaim,

@@ -686,6 +686,102 @@ export class MemoryContent implements ContentStore {
 		this.settled.push({ root, file: write.file, temps: write.temps, direction });
 	}
 
+	/** Milestone files by project root, then name (ADR 0017). */
+	readonly milestones = new Map<string, Map<string, Uint8Array>>();
+	readonly milestoneWrites: { name: string; kind: "create" | "edit"; locked: boolean }[] = [];
+
+	/** Puts a milestone file in place, as a person would. */
+	milestone(root: string, name: string, text: string | Uint8Array): this {
+		let files = this.milestones.get(root);
+		if (files === undefined) {
+			files = new Map();
+			this.milestones.set(root, files);
+		}
+		files.set(name, typeof text === "string" ? encoder.encode(text) : text);
+		return this;
+	}
+
+	/** The bytes of a milestone file, as written now. */
+	milestoneText(root: string, name: string): string {
+		const bytes = this.milestones.get(root)?.get(name);
+		if (bytes === undefined) throw new Error(`no milestone file ${name}`);
+		return new TextDecoder().decode(bytes);
+	}
+
+	async listMilestoneFiles(root: string): Promise<IssueFolderRead> {
+		return { kind: "read", names: [...(this.milestones.get(root)?.keys() ?? [])].sort() };
+	}
+
+	async readMilestoneFile(root: string, name: string): Promise<SourceRead> {
+		const bytes = this.milestones.get(root)?.get(name);
+		if (bytes === undefined) return { kind: "missing" };
+		return { kind: "read", source: parseSource(bytes), modifiedAt: MEMORY_MTIME };
+	}
+
+	async createMilestoneFile(
+		root: string,
+		name: string,
+		file: NewIssueFile,
+		journal?: WriteJournal,
+	): Promise<IssueCreateWrite> {
+		const bytes = formatNewFile(file.fields, file.body);
+		await this.begin(journal, {
+			file: name,
+			newRevision: revisionOf(bytes),
+			temps: [`.${name}.1.0000000a.tmp`, `.${name}.1.0000000b.tmp`],
+			edited: file.fields.map(({ key }) => key),
+			body: null,
+		});
+		if (this.milestones.get(root)?.has(name) === true) return { kind: "exists" };
+		this.milestoneWrites.push({ name, kind: "create", locked: (this.locks?.held.size ?? 0) > 0 });
+		this.milestone(root, name, bytes);
+		return { kind: "created", revision: revisionOf(bytes) };
+	}
+
+	async editMilestoneFields(
+		root: string,
+		name: string,
+		edit: FieldsEdit,
+		journal?: WriteJournal,
+	): Promise<IssueWrite> {
+		const current = this.milestones.get(root)?.get(name);
+		if (current === undefined) return { kind: "missing" };
+		const result = editSource(current, edit);
+		if (!result.ok) {
+			const { error } = result;
+			if (error.code === "conflict.stale_revision") {
+				return { kind: "stale", currentRevision: error.currentRevision };
+			}
+			if (error.code === "invalid_input") throw new Error(error.message);
+			return { kind: "refused", diagnostics: error.diagnostics };
+		}
+		if (result.change === "unchanged") return { kind: "unchanged" };
+		await this.begin(journal, {
+			file: name,
+			newRevision: result.revision,
+			temps: [`.${name}.1.0000000a.tmp`],
+			edited: result.edited.map(({ key }) => key),
+			body: result.body,
+		});
+		this.milestoneWrites.push({ name, kind: "edit", locked: (this.locks?.held.size ?? 0) > 0 });
+		this.milestone(root, name, result.bytes);
+		return {
+			kind: "written",
+			revision: result.revision,
+			edited: result.edited.map(({ key }) => key),
+			body: result.body,
+			modifiedAt: MEMORY_WRITTEN_MTIME,
+		};
+	}
+
+	async settleMilestoneWrite(
+		root: string,
+		write: Pick<WritePlan, "file" | "temps">,
+		direction: "back" | "forward",
+	): Promise<void> {
+		this.settled.push({ root, file: write.file, temps: write.temps, direction });
+	}
+
 	async readDescriptor(root: string): Promise<SourceRead> {
 		const unreadable = this.unreadableDescriptors.get(root);
 		if (unreadable !== undefined) return { kind: "unreadable", message: unreadable };

@@ -69,9 +69,9 @@ describe("a valid issue", () => {
 		expect(validate({ labels: "[]", blocked_by: "[]" }).diagnostics).toStrictEqual([]);
 	});
 
-	// `type` and `parent_uid` were reserved until ADR 0017 gave them a meaning (SHIP-282.5).
+	// `type`, `parent_uid` and `milestone_uid` were reserved until ADR 0017 gave them a meaning (SHIP-282.5, SHIP-282.6).
 	it("keeps reserved keys silently", () => {
-		const reserved = ["milestone_uid", "cycle_uid", "release_uid", "updated_at", "aliases"];
+		const reserved = ["cycle_uid", "release_uid", "updated_at", "aliases"];
 		expect(
 			validate(Object.fromEntries(reserved.map((key) => [key, '"x"']))).diagnostics,
 		).toStrictEqual([]);

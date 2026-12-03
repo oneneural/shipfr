@@ -912,6 +912,8 @@ const OPERATIONS: ReadonlySet<string> = new Set<KeyedOperation>([
 	"execution.start",
 	"execution.append",
 	"issue.submit",
+	"milestone.create",
+	"milestone.edit",
 ]);
 
 /** A journal row as core sees it; a row ShipFR could not have written means the file is damaged. */

@@ -38,6 +38,11 @@ Start here:
   shipfr context ATL-42                 the context pack: issue, criteria, completion, handoff, prerequisites, docs
   shipfr context ATL-42 --budget 16384  a smaller pack; what is left out says how to read it
   shipfr issue submit ATL-42 --summary "Shared trips open by link" --revision 4f2a9c1   to review; releases the claim
+  shipfr milestone create --title "Email sign-in" --due 2026-12-20   the next ID, m-1 in a new project
+  shipfr milestone list                 each milestone's status and done out of total
+  shipfr milestone show m-1             one milestone and its issues by state
+  shipfr milestone edit m-1 --status done   done is your call, even with open issues
+  shipfr issue edit ATL-42 --milestone m-1   or --no-milestone; issue list --milestone m-1 filters
   shipfr workflow show                  the project's workflow: its states, transitions and gates
   shipfr workflow use software          switch workflow (or simple, or a file in .shipfr/workflows/)
   shipfr workflow use software --map todo=ready   moving issues in states it lacks

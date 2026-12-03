@@ -16,6 +16,7 @@ import {
 } from "@shipfr/contracts";
 import { type CriteriaAsk, parseCriteriaAsk } from "./criteria.ts";
 import { type IssueRef, parseIssueRef } from "./issues.ts";
+import { type MilestoneRef, parseMilestoneRef } from "./milestones.ts";
 import { failure, success } from "./outcome.ts";
 import { parseTaskItemAsk, type TaskItemAsk } from "./task-items.ts";
 import { date, isIssueType, isSingleLine } from "./values.ts";
@@ -66,11 +67,16 @@ export interface AskedValues {
 	 * `parent_uid`; null clears it.
 	 */
 	readonly parent?: IssueRef | null;
+	/**
+	 * The new milestone (ADR 0017), as a reference resolved under the lock, where its UID is set as `milestone_uid`; null
+	 * clears it.
+	 */
+	readonly milestone?: MilestoneRef | null;
 }
 
 type FieldInput = Omit<EditIssueInput, "scope" | "ref" | "expected_revision">;
 
-const TEXT_FIELDS: readonly Exclude<TextField, "parent_uid">[] = [
+const TEXT_FIELDS: readonly Exclude<TextField, "parent_uid" | "milestone_uid">[] = [
 	"title",
 	"type",
 	"status",
@@ -131,6 +137,8 @@ export function parseAskedValues(
 	if (!blocked.ok) return blocked;
 	const parent = input.parent === undefined ? undefined : parseParent(input.parent, true);
 	if (parent !== undefined && !parent.ok) return parent;
+	const milestone = input.milestone === undefined ? undefined : parseMilestone(input.milestone);
+	if (milestone !== undefined && !milestone.ok) return milestone;
 	const labels = parseLabels(input);
 	if (!labels.ok) return labels;
 	const estimate = input.estimate === undefined ? undefined : parseEstimate(input.estimate);
@@ -170,7 +178,8 @@ export function parseAskedValues(
 		body === undefined &&
 		criteria === undefined &&
 		taskItem === undefined &&
-		parent === undefined;
+		parent === undefined &&
+		milestone === undefined;
 	if (none && !noneAllowed) {
 		return failure(
 			"invalid_input",
@@ -188,7 +197,19 @@ export function parseAskedValues(
 		...(criteria === undefined ? {} : { criteria: criteria.value }),
 		...(taskItem === undefined ? {} : { taskItem: taskItem.value }),
 		...(parent === undefined ? {} : { parent: parent.value }),
+		...(milestone === undefined ? {} : { milestone: milestone.value }),
 	});
+}
+
+/** A milestone as a reference (ADR 0017): its ID (`m-1`) or UID; null clears it. */
+function parseMilestone(given: string | null): Outcome<MilestoneRef | null> {
+	if (given === null) return success(null);
+	if (typeof given !== "string") {
+		return failure("invalid_input", "A milestone must be its ID, such as m-1, or its UID.", {
+			details: { field: "milestone", value: given },
+		});
+	}
+	return parseMilestoneRef(given, "milestone");
 }
 
 /** A parent as a reference (ADR 0017): an issue's readable ID or UID; null clears it where an edit allows that. */
@@ -404,7 +425,8 @@ function parseField(
 		case "type":
 			return given === null ? success(null) : parseType(given);
 		case "parent_uid":
-			// Set from a resolved parent under the lock, never asked for as text.
+		case "milestone_uid":
+			// Set from a resolved parent or milestone under the lock, never asked for as text.
 			return success(given);
 		case "priority":
 			return given === null ? success(null) : parsePriority(given);
@@ -565,7 +587,7 @@ function parseEstimate(
 	return success({ value, unit: slug });
 }
 
-function parseBody(body: string): Outcome<string> {
+export function parseBody(body: string): Outcome<string> {
 	if (typeof body !== "string" || body.includes("\0")) {
 		return failure("invalid_input", "The body must be text without NUL characters.", {
 			details: { field: "body" },
@@ -628,7 +650,7 @@ function parsePriority(value: string): Outcome<Priority> {
 	);
 }
 
-function parseDue(value: string): Outcome<string> {
+export function parseDue(value: string): Outcome<string> {
 	if (date(value) === null) return success(value);
 	return failure(
 		"invalid_input",

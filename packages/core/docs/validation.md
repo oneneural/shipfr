@@ -43,6 +43,7 @@ Reserved: `path_base`, `aliases`.
 | `created_at` | yes | A timestamp |
 | `type` | no | 1 to 32 characters: a lowercase letter, then lowercase letters, digits and hyphens (`feature`, `bug`). Free: ShipFR gives none a meaning (ADR 0017) |
 | `parent_uid` | no | A UID: the parent issue, in the same project (ADR 0017). One that matches no issue is the warning `link.parent_unresolved`; a cycle is `link.parent_cycle` |
+| `milestone_uid` | no | A UID: the milestone the issue is filed under, a file in `.shipfr/milestones/` (ADR 0017, [milestones](milestones.md)). One that matches no milestone is the warning `link.milestone_unresolved` |
 | `blocked` | no | `true` or `false` |
 | `blocked_type` | no | `prerequisite`, `decision`, `environment`, `external` or `conflict` ([ADR 0012](../../../docs/adr/0012-workflows-acceptance-criteria-and-blocks.md#blocked)); a blocked issue without one is shown with the type unspecified |
 | `blocked_reason` | no | A string |
@@ -57,7 +58,7 @@ Reserved: `path_base`, `aliases`.
 | `documents` | no | A list of strings: linked document paths (ADR 0010, SHIP-13.4). Only the shape is an error; an entry that is not a document of the project is the warning `link.document_unresolved`, reported by `issue show` ([documents](documents.md#links)) |
 | `extensions` | no | As for the descriptor |
 
-Reserved: `milestone_uid`, `cycle_uid`, `release_uid`, `updated_at`, `aliases`.
+Reserved: `cycle_uid`, `release_uid`, `updated_at`, `aliases`.
 
 A value that breaks its rule is shown as missing (null, an empty list or `false`) in the issue's record, and its diagnostic names the value found.
 
@@ -89,6 +90,7 @@ Checked over every file in `.shipfr/issues/` each time issues are read. A value 
 | `link.unresolved` | warning | A `blocked_by` entry matches no file's `uid` (invalid files count) |
 | `link.cycle` | warning | `blocked_by` entries lead back to the issue; on every issue in the cycle |
 | `link.parent_unresolved` | warning | `parent_uid` matches no file's `uid` (ADR 0017) |
+| `link.milestone_unresolved` | warning | `milestone_uid` matches no milestone file's `uid` (ADR 0017); the issue stays valid and writable |
 | `link.parent_cycle` | warning | Following `parent_uid` leads back to the issue (or it names itself); on every issue in the cycle |
 
 ## Readable IDs, parents and children

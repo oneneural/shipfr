@@ -23,6 +23,8 @@ import { claimAndRecord, findTarget, startExecution } from "./execution-writes.t
 import { inHome, locateHome, resolveHome, setHome, showHome } from "./home.ts";
 import { indexStatus, rebuildIndex } from "./index-admin.ts";
 import { listIssues, showIssue } from "./issues.ts";
+import { listMilestones, showMilestone } from "./milestone-views.ts";
+import { createMilestone, editMilestone } from "./milestone-writes.ts";
 import { mountDocs, unmountDocs } from "./mount-docs.ts";
 import { claimNext, peekNext } from "./next.ts";
 import { caught, failure, success } from "./outcome.ts";
@@ -291,6 +293,18 @@ export function createShipfr(ports: Ports): ShipfrApi {
 		// The one write that adds an issue file: the writer, the project locks, the clock and new UIDs.
 		createIssue: ({ scope, ...input }) =>
 			guard(() => inProject(scope, "write", (project) => createIssue(ports, project, input))),
+		// Milestone files and the issues whose progress they derive: read through the reader only (ADR 0017).
+		listMilestones: ({ scope }) =>
+			guard(() => inProject(scope, "read", (project) => listMilestones(reader.content, project))),
+		showMilestone: ({ scope, ref }) =>
+			guard(() =>
+				inProject(scope, "read", (project) => showMilestone(reader.content, project, ref)),
+			),
+		// The two writes to milestone files: the writer, the project lock, the branch gate and the journal.
+		createMilestone: ({ scope, ...input }) =>
+			guard(() => inProject(scope, "write", (project) => createMilestone(ports, project, input))),
+		editMilestone: ({ scope, ...input }) =>
+			guard(() => inProject(scope, "write", (project) => editMilestone(ports, project, input))),
 		// Claims change only the runtime store, in one transaction each; reads of them never write (SHIP-37).
 		claimIssue: claim("claim"),
 		renewClaim: claim("renew"),

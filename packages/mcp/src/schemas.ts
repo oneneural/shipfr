@@ -1,9 +1,11 @@
 import {
 	type CreateDocInput,
 	type CreateIssueInput,
+	type CreateMilestoneInput,
 	type CriteriaAction,
 	type CriteriaSection,
 	type EditIssueInput,
+	type EditMilestoneInput,
 	EXECUTION_ENTRIES_DEFAULT,
 	EXECUTION_ENTRIES_MAX,
 	EXECUTION_FACT_MAX,
@@ -94,6 +96,12 @@ export type SearchArgs = Project & {
 	readonly cursor?: string;
 };
 export type IssueCreateArgs = Project & Omit<CreateIssueInput, "scope">;
+export type MilestoneListArgs = Project & Paging;
+export type MilestoneShowArgs = Project & { readonly ref: string };
+export type MilestoneCreateArgs = Project & Omit<CreateMilestoneInput, "scope">;
+/** As `EditMilestoneInput`, but the revision the agent read is required, as for issue_edit. */
+export type MilestoneEditArgs = Project &
+	Omit<EditMilestoneInput, "scope" | "expected_revision"> & { readonly expected_revision: string };
 /** The holder and actor come from the server's session, never from the agent. */
 export type IssueClaimArgs = Project & {
 	readonly ref: string;
@@ -248,6 +256,7 @@ const idempotencyKey = text
 const issueType = text.describe(
 	"A free type slug (1 to 32 characters: a letter, then letters, digits and hyphens), such as feature or bug; written in lowercase.",
 );
+const milestoneRef = text.describe("A milestone: its ID (m-1, any case) or its UID.");
 const estimate = z
 	.strictObject({
 		value: z.number().describe("A positive number."),
@@ -281,6 +290,11 @@ export const issueListSchema = exact<IssueListArgs>()(
 		parent: text
 			.describe(
 				"Keep only the children of this issue: its readable ID (ATL-42) or UID. data.parent_filter names it.",
+			)
+			.exactOptional(),
+		milestone: milestoneRef
+			.describe(
+				"Keep only the issues filed under this milestone: its ID (m-1) or UID. data.milestone_filter names it.",
 			)
 			.exactOptional(),
 		limit,
@@ -480,6 +494,12 @@ export const issueEditSchema = exact<IssueEditArgs>()(
 			.nullable()
 			.describe(
 				"Move it under this issue of the project, by readable ID or UID; null makes it top-level. Only its parent changes: the ID stays. The issue itself or one of its descendants is invalid_input with details.reason cycle.",
+			)
+			.exactOptional(),
+		milestone: milestoneRef
+			.nullable()
+			.describe(
+				"File it under this milestone of the project, by ID (m-1) or UID, done or not; null takes it out of its milestone. One that doesn't exist is not_found.milestone.",
 			)
 			.exactOptional(),
 		status: status.exactOptional(),
@@ -833,6 +853,46 @@ export const issueSubmitSchema = exact<IssueSubmitArgs>()(
 			)
 			.exactOptional(),
 		expected_revision: expectedRevision,
+		idempotency_key: idempotencyKey,
+	}),
+);
+
+export const milestoneListSchema = exact<MilestoneListArgs>()(
+	z.strictObject({ project, limit, cursor }),
+);
+
+export const milestoneShowSchema = exact<MilestoneShowArgs>()(
+	z.strictObject({ project, ref: milestoneRef }),
+);
+
+const milestoneStatus = text.describe(
+	"open or done, any case. Done is your call: a milestone may be done with open issues, and ShipFR never closes one by itself.",
+);
+
+export const milestoneCreateSchema = exact<MilestoneCreateArgs>()(
+	z.strictObject({
+		project,
+		title,
+		status: milestoneStatus.describe("open (the default) or done.").exactOptional(),
+		due: due.exactOptional(),
+		body: body
+			.describe("What the milestone delivers, in Markdown; ShipFR never parses it.")
+			.exactOptional(),
+		idempotency_key: idempotencyKey,
+	}),
+);
+
+export const milestoneEditSchema = exact<MilestoneEditArgs>()(
+	z.strictObject({
+		project,
+		ref: milestoneRef,
+		expected_revision: text.describe(
+			"The revision you read (from milestone_show or milestone_list): sha256: and the hex digest, or at least its first 12 digits. The edit applies only if the file still has it.",
+		),
+		title: title.exactOptional(),
+		status: milestoneStatus.exactOptional(),
+		due: due.nullable().describe("YYYY-MM-DD; null clears it.").exactOptional(),
+		body: body.describe("The whole new body.").exactOptional(),
 		idempotency_key: idempotencyKey,
 	}),
 );

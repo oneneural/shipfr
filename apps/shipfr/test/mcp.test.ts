@@ -10,6 +10,10 @@ import type {
 	IssueEdit,
 	IssueList,
 	IssueShow,
+	MilestoneCreate,
+	MilestoneEdit,
+	MilestonePage,
+	MilestoneShow,
 	ProjectDetail,
 	ProjectList,
 	ReadyList,
@@ -173,7 +177,7 @@ function registered(fixture = "atlas"): { m: M; project: string } {
 }
 
 describe("shipfr mcp start (AC1)", () => {
-	it("initializes, lists the thirty-one tools and answers a call, starting the service", () =>
+	it("initializes, lists the thirty-five tools and answers a call, starting the service", () =>
 		retriedIfPortTaken(async () => {
 			const { m, project } = registered();
 			const agent = await connect(m, project);
@@ -206,6 +210,10 @@ describe("shipfr mcp start (AC1)", () => {
 				"issue_show",
 				"issue_submit",
 				"issue_unblock",
+				"milestone_create",
+				"milestone_edit",
+				"milestone_list",
+				"milestone_show",
 				"project_list",
 				"project_show",
 				"search",
@@ -879,5 +887,57 @@ describe("parents and children over MCP (SHIP-282.5)", () => {
 			{ field: "parent_uid", previous: parent.issue.uid, value: null },
 		]);
 		expect(top.issue.id).toBe("ATL-42.1");
+	});
+});
+
+describe("milestones over MCP (SHIP-282.6)", () => {
+	it("creates a milestone, files an issue under it, lists progress and marks it done, as the CLI sees it", async () => {
+		const { m, project } = await running();
+		const agent = await connect(m, project);
+		await servicePid(m);
+		const created = data(
+			await call<MilestoneCreate>(agent, "milestone_create", {
+				title: "Email sign-in",
+				due: "2026-12-20",
+			}),
+		).milestone;
+		expect(created).toMatchObject({ id: "m-1", status: "open", due: "2026-12-20", valid: true });
+		expect(readdirSync(join(project, ".shipfr", "milestones"))).toStrictEqual([
+			"m-1-email-sign-in.md",
+		]);
+
+		const issue = data(await call<IssueShow>(agent, "issue_show", { ref: "ATL-42" })).issue;
+		const filed = data(
+			await call<IssueEdit>(agent, "issue_edit", {
+				ref: "ATL-42",
+				expected_revision: issue.revision,
+				milestone: "m-1",
+			}),
+		);
+		expect(filed.changes).toStrictEqual([
+			{ field: "milestone_uid", previous: null, value: created.uid },
+		]);
+		const listed = data(await call<IssueList>(agent, "issue_list", { milestone: "M-1" }));
+		expect(listed.issues.map((i) => i.id)).toStrictEqual(["ATL-42"]);
+		expect(listed.milestone_filter).toStrictEqual({ uid: created.uid, id: "m-1" });
+
+		const page = data(await call<MilestonePage>(agent, "milestone_list"));
+		expect(
+			page.milestones.map((x) => [x.id, x.status, x.progress.done, x.progress.total]),
+		).toStrictEqual([["m-1", "open", 0, 1]]);
+		expect(page.next_cursor).toBeNull();
+
+		const done = data(
+			await call<MilestoneEdit>(agent, "milestone_edit", {
+				ref: "m-1",
+				expected_revision: created.revision,
+				status: "done",
+			}),
+		);
+		expect(done.changes).toStrictEqual([{ field: "status", previous: "open", value: "done" }]);
+		expect(done.milestone.progress).toMatchObject({ done: 0, open: 1, total: 1 });
+		const shown = data(await call<MilestoneShow>(agent, "milestone_show", { ref: "m-1" }));
+		expect(shown).toStrictEqual(cli<MilestoneShow>(["milestone", "show", "m-1"], project, m).data);
+		expect(shown.issues.map((i) => i.id)).toStrictEqual(["ATL-42"]);
 	});
 });

@@ -11,6 +11,7 @@ export { failure, type HumanContext, tilde, warnings } from "./human/format.ts";
 export * from "./human/home.ts";
 export * from "./human/issue.ts";
 export * from "./human/mcp.ts";
+export * from "./human/milestone.ts";
 export * from "./human/project.ts";
 export * from "./human/search.ts";
 export * from "./human/service.ts";

@@ -28,7 +28,7 @@ import {
 
 /**
  * The issue keys of file format v1 (ADR 0001), in the order the ADR lists them, with the blocked keys ADR 0012 adds
- * beside `blocked` and `blocked_reason`, and `type` and `parent_uid`, which ADR 0017 gives a meaning.
+ * beside `blocked` and `blocked_reason`, and `type`, `parent_uid` and `milestone_uid`, which ADR 0017 gives a meaning.
  */
 const issueRules = (status: ValueCheck): FileRules => ({
 	noun: "The issue",
@@ -43,6 +43,8 @@ const issueRules = (status: ValueCheck): FileRules => ({
 		// where the files are compared).
 		type: { required: false, check: issueType },
 		parent_uid: { required: false, check: uid },
+		// ADR 0017: the milestone's UID; one that matches no milestone is a warning where the milestones are read.
+		milestone_uid: { required: false, check: uid },
 		blocked: { required: false, check: boolean },
 		blocked_type: { required: false, check: blockedType },
 		blocked_reason: { required: false, check: string },
@@ -58,7 +60,7 @@ const issueRules = (status: ValueCheck): FileRules => ({
 		documents: { required: false, check: documentPaths },
 		extensions: { required: false, check: extensions },
 	},
-	reserved: new Set(["milestone_uid", "cycle_uid", "release_uid", "updated_at", "aliases"]),
+	reserved: new Set(["cycle_uid", "release_uid", "updated_at", "aliases"]),
 });
 
 const FORM_RULES = issueRules(statusForm);
