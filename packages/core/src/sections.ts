@@ -90,7 +90,8 @@ export function parseSectionAsk(given: SectionEditInput): Outcome<SectionAsk> {
 			{ details: { field: "section.text" } },
 		);
 	}
-	const trimmed = text.replace(/(?:\r?\n|\r)+$/, "");
+	// Blank lines before the text and line breaks after it are trimmed, so an entry starts on its date line.
+	const trimmed = text.replace(/^(?:[ \t]*(?:\r?\n|\r))+/, "").replace(/(?:\r?\n|\r)+$/, "");
 	if (trimmed.trim() === "") {
 		return failure("invalid_input", "The section's text is empty: give the text to write.", {
 			details: { field: "section.text", reason: "empty" },

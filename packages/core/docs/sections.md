@@ -20,7 +20,7 @@ New lines take the line break of their neighbours (a CRLF file stays CRLF), and 
 ## Checks
 
 - **The name:** a non-empty single line without `#` or control characters (`invalid_input`, `details.field` `section.name`). Acceptance criteria and Definition of Done are refused (`details.reason` `criteria_section`), with a hint to `issue ac` or `issue dod`, which keep the IDs and the claim fence.
-- **The text:** at most 1 MiB, no NUL. Its final line breaks are trimmed, and blank text is refused (`details.reason` `empty`). Text that would move a section's end is refused, with `details.line` in the text: a level-1 or level-2 heading outside fenced code (`heading_in_text`; use `###`, as the import's heading demotion does) or a fence left open (`unclosed_fence`).
+- **The text:** at most 1 MiB, no NUL. Blank lines before it and line breaks after it are trimmed, and blank text is refused (`details.reason` `empty`). Text that would move a section's end is refused, with `details.line` in the text: a level-1 or level-2 heading outside fenced code (`heading_in_text`; use `###`, as the import's heading demotion does) or a fence left open (`unclosed_fence`).
 - **Alone:** not with `body`, `criteria` or `task_item` in the same edit (`details.field` `section`). Frontmatter fields may go with it.
 - **Revision:** an append is made on the file as read under the project lock, so it needs no `expected_revision`, and checks one when given. A set takes one like any edit; MCP's `issue_section` requires it for a set.
 - **No fence:** sections are open on a claimed issue, as the rest of the body is (decision-28).

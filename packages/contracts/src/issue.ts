@@ -261,7 +261,7 @@ export interface SectionEditInput {
 	 */
 	readonly mode: SectionMode;
 	/**
-	 * Markdown, at most 1 MiB in UTF-8, without NUL; final line breaks are trimmed and it must not be blank. It must
+	 * Markdown, at most 1 MiB in UTF-8, without NUL; blank lines before it and line breaks after it are trimmed, and it must not be blank. It must
 	 * not end the section early: no level-1 or level-2 heading outside fenced code (use `###`), no fence left open.
 	 */
 	readonly text: string;

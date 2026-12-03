@@ -86,7 +86,7 @@ shipfr mcp setup claude-code --write
 shipfr mcp doctor --client claude-code
 ```
 
-Expect the first to print Claude Code's own command (`claude mcp add --scope project shipfr -- shipfr mcp start`), the file (`~/dev/shop/.mcp.json`, `no file yet`) and the entry it would add, writing nothing. The second adds it and prints the file. The doctor ends with `Ready: a client started here gets ShipFR's 35 tools for SHP over MCP 2025-11-25.`, every line `ok`: `shipfr` on PATH, the project `SHP (Shop)`, the service, `mcp start answered over protocol 2025-11-25 with 35 tools, for SHP` and the client's entry. Run it from another folder (`cd ~ && shipfr mcp doctor`) to see the actionable error: `scope.no_project` with the fix. [Connect a coding agent](mcp-setup.md) has every check.
+Expect the first to print Claude Code's own command (`claude mcp add --scope project shipfr -- shipfr mcp start`), the file (`~/dev/shop/.mcp.json`, `no file yet`) and the entry it would add, writing nothing. The second adds it and prints the file. The doctor ends with `Ready: a client started here gets ShipFR's 36 tools for SHP over MCP 2025-11-25.`, every line `ok`: `shipfr` on PATH, the project `SHP (Shop)`, the service, `mcp start answered over protocol 2025-11-25 with 36 tools, for SHP` and the client's entry. Run it from another folder (`cd ~ && shipfr mcp doctor`) to see the actionable error: `scope.no_project` with the fix. [Connect a coding agent](mcp-setup.md) has every check.
 
 ### 6. The context pack (3 min)
 
@@ -108,7 +108,7 @@ The helper runs the M1 journey's six steps ([the M1 journey, step 8](m1-journey.
 
 | Part | What happens | Expect |
 | --- | --- | --- |
-| Preflight | `shipfr mcp doctor --json` in the project | the project AGT, MCP 2025-11-25, 35 tools with `issue_context`, no warning |
+| Preflight | `shipfr mcp doctor --json` in the project | the project AGT, MCP 2025-11-25, 36 tools with `issue_context`, no warning |
 | Race | agent-d and agent-e, under two profiles, call `issue_next` with `claim` and `start` at the same moment | one gets AGT-1 and opens `AGT-1-e1`; the other gets `ready.none` (or `conflict.claim_held`), its move to In Progress is refused, the file is unchanged and no second execution exists |
 | Start and context | the winner moves AGT-1 to In Progress and calls `issue_context` | the pack lists AC-1, AC-2, DOD-1 and DOD-2, 0 of 2 checked each, submit to Review not allowed; the same pack revision twice |
 | Progress and handoff | `execution_progress`, `execution_handoff`, then a clean close | each write names the profile and session in `meta.attribution`; the claim stays, its execution live |

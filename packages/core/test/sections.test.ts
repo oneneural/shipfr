@@ -116,6 +116,12 @@ describe("issue sections: append", () => {
 		expect(shipfr.text().split("\n")[26]).toBe("## Implementation Notes");
 	});
 
+	it("trims blank lines before the text, so the entry starts on its date line", async () => {
+		const shipfr = atlas();
+		ok(await shipfr.section({ name: "Tail", mode: "append", text: "\n  \nFirst.\n" }));
+		expect(shipfr.text()).toContain("Last.\n\n2026-11-29 dana: First.\n");
+	});
+
 	it("names the session's agent profile, else the holder's actor", async () => {
 		const shipfr = atlas();
 		ok(await shipfr.section({ name: "Tail", mode: "append", text: "x" }, { holder: AGENT }));
