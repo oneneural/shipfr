@@ -321,3 +321,9 @@ A sketch for the M3 importer (SHIP-143), not a specification. Imported data is n
 - Hand edits stay first-class: unknown keys, comments and bodies survive, and every problem is a diagnostic rather than a silent change.
 - Two limits are accepted for M1: a deleted highest-numbered issue frees its number, and readable IDs are unique only within one checkout until the store policy (SHIP-12) is decided.
 - The published format specification (M5, SHIP-199) starts from this ADR.
+
+## 2026-12-03: Repositories, and projects in the ShipFR home (SHIP-282.1)
+
+[ADR 0016](0016-the-shipfr-home-and-repository-bindings.md) gives the reserved descriptor key `repositories` its meaning: a list of the code repositories the project binds, each a mapping of `key`, an optional normalized `remote` and an optional `path_base` inside that repository. Every problem in it is a warning (`repositories.invalid`), as in `documentation`. Where each repository is on one machine stays in the registry (`bindings` in the project's entry), so project files still hold no machine path. The top-level `path_base` key stays reserved and unused: every descriptor path is already relative to the project root.
+
+A project may also live in the ShipFR home (`~/ShipFR/<folder>/`), made by `shipfr project create`; its layout is this record's, unchanged. Both changes meet the rule in [Versioning and safety](#versioning-and-safety): a v1 reader that ignores `repositories` can't misread or damage the file, so `schema_version` stays 1. The repository bindings row of [Deferred to later decisions](#deferred-to-later-decisions) is decided there, in M2.1.

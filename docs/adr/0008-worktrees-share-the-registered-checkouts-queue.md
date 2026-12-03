@@ -202,3 +202,12 @@ Run on 2026-12-02 in new `mktemp -d` folders with a temporary `HOME` and `SHIPFR
 - A person who uses the registered checkout for feature work pauses ShipFR until they switch back; the hint says how, and the README's setup advice says to keep it on the main branch.
 - Every command in a repository costs about 10 to 25 ms more, for one or two Git processes ([cost](#cost)).
 - An older ShipFR on the same data folder keeps the `git` field but doesn't pause.
+
+## 2026-12-03: The ShipFR home and repository bindings (SHIP-282.1)
+
+[ADR 0016](0016-the-shipfr-home-and-repository-bindings.md) adds two things this record's rules carry unchanged:
+
+- **A project in the ShipFR home** (`~/ShipFR/<folder>/`) records the home repository as its `git`, like any checkout in a repository. One branch switch in the home therefore pauses every home project, with `conflict.branch_switched` and the same hint; keep the home on its home branch. A worktree of the home repository works on the home's queues by the rules above.
+- **A repository binding** is a fourth way to find a folder's project, tried after `--project`, the nearest descriptor and this record's two worktree rules: a folder in any worktree of a bound repository, inside the binding's `path_base`, is the binding's project. It reuses this record's one `git rev-parse` per folder, now asked also when the registry has bindings. Through a binding, `meta.binding` names the route and `meta.worktree` keeps this record's meaning only.
+
+"Committing issue changes on the user's behalf" stays out of scope, in the home too: ShipFR never writes Git.
