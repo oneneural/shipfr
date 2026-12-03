@@ -59,8 +59,14 @@ export interface ServiceControlDeps {
 	readonly alive?: (pid: number) => boolean;
 }
 
-/** How long `start` waits for a new service to answer, and `stop` for one to go. */
+/** How long `start` waits for a new service to answer, and `status`, `start` and `stop` for one to settle. */
 const WAIT_MS = 10_000;
+/**
+ * How long `stop` waits for a service that answered the stop to exit. It closes its file watchers first, which on a
+ * busy macOS blocks for seconds each (ADR 0006: 31 watchers up to 11 s, 256 up to 61 s), so it is shutting down
+ * normally long after 10 s (SHIP-275).
+ */
+const STOP_WAIT_MS = 60_000;
 const POLL_MS = 50;
 /** How long a status check waits for the service to answer. */
 const PROBE_TIMEOUT_MS = 2_000;
@@ -281,7 +287,7 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 				if (!asked.ok) return asked;
 				// Stopped means the process has exited: its lock released first, then the pid gone.
 				const { pid, session } = before.record;
-				const deadline = Date.now() + WAIT_MS;
+				const deadline = Date.now() + STOP_WAIT_MS;
 				while (Date.now() < deadline) {
 					const { lock } = await files.read();
 					if (lock?.session !== session && !alive(pid)) return asked;
@@ -289,7 +295,7 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 				}
 				return failure(
 					"service.unavailable",
-					`The service (pid ${before.record.pid}) was asked to stop but is still running after ${WAIT_MS / 1000} s.`,
+					`The service (pid ${before.record.pid}) was asked to stop but is still running after ${STOP_WAIT_MS / 1000} s.`,
 					{ hint: "Run `shipfr service status` in a moment." },
 				);
 			});

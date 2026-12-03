@@ -53,6 +53,8 @@ const controlFor = (data: string, fileOps?: FileOps) =>
 		pid: process.pid,
 		serving: () => ({ api }),
 		log: () => undefined,
+		// The service runs in this process, so `stop` must not wait for this pid to exit.
+		alive: () => false,
 	});
 
 describe("two services starting at once", () => {

@@ -173,3 +173,17 @@ A project may use its own workflow file, `.shipfr/workflows/<name>.md` ([ADR 001
 
 - An edited workflow file shows live in the browser with the issues' bounds: a client reads the project again on any `project.*` change.
 - One more watcher per project that has a workflows folder.
+
+## 2026-12-03: The stop waits for the watchers' closes (SHIP-275)
+
+### Context
+
+The service answers a stop before it closes its watchers, and `service stop` then waits for its process to exit. That wait was 10 s, the same as a start's. Under load (1 of 6 release smoke runs at a load average of about 37), the closes took longer: `service stop` answered `service.unavailable` "asked to stop but is still running after 10 s", and the service then stopped by itself with a clean log.
+
+### Decision
+
+- **Once the service has answered the stop, `service stop` waits up to 60 s for it to exit,** about the longest close measured above (256 watchers, 34 to 61 s with `fseventsd` busy). Only a service still running after that is `service.unavailable`. A start, a status and the wait before the stop is asked keep 10 s.
+
+### Consequences
+
+- `service stop` reports a slow but normal stop as `stopped`, never as a failure, and on a busy machine can take up to a minute to return.
