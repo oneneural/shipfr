@@ -33,6 +33,7 @@ Start here:
   shipfr execution progress ATL-42 --phase build --summary "The route works"   renews the claim
   shipfr execution handoff ATL-42 --body-file handoff.md   ### Done, ### Remaining, ### Next step
   shipfr execution show ATL-42          its state, the last handoff and every entry
+  shipfr issue submit ATL-42 --summary "Shared trips open by link" --revision 4f2a9c1   to review; releases the claim
   shipfr workflow show                  the project's workflow: its states, transitions and gates
   shipfr workflow use software          switch workflow (or simple, or a file in .shipfr/workflows/)
   shipfr workflow use software --map todo=ready   moving issues in states it lacks

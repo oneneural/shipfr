@@ -291,3 +291,64 @@ export interface ExecutionPost {
 	/** The entry as written. */
 	readonly entry: ExecutionEntry;
 }
+
+/**
+ * Submits an issue for review (ADR 0014, SHIP-93): the agent's last step. Under the caller's live claim, in every
+ * workflow, it moves the issue to a state of the `review` category by the workflow's rule (ADR 0012: the transition and
+ * the target's gates), then records the summary and the changed source revision on the execution, which ends as
+ * `submitted`, and releases the claim unless `keep_claim`. Give the summary as `summary`, or `body` (Markdown).
+ */
+export interface SubmitIssueInput {
+	readonly scope: Scope;
+	/** The issue: a readable ID (`ATL-42`, any case) or a UID. */
+	readonly ref: string;
+	readonly holder: ClaimHolder;
+	/** What was done, for the reviewer: Markdown without headings of level 1 to 3. Required unless `body` gives it. */
+	readonly summary?: string;
+	/** The summary read from a file or standard input; the same as `summary`, which it replaces. */
+	readonly body?: string;
+	/** The changed source revision: a commit, a tag, or whatever names the change. One line; a warning without it. */
+	readonly revision?: string;
+	/** The branch the change is on: one line. */
+	readonly branch?: string;
+	/** The state to submit to, by slug or label: one of the `review` category. Left out: the first one the issue may move to. */
+	readonly to?: string;
+	/** Keeps the claim for review fixes; later work under it opens a new execution. */
+	readonly keep_claim?: boolean;
+	/** Only checks: the same answer or refusal, and nothing written. Not with `idempotency_key`. */
+	readonly check?: boolean;
+	/** The issue's revision as last read; a stale one is `conflict.stale_revision` and nothing is written. */
+	readonly expected_revision?: string;
+	/** A resend with the same key and input returns the first call's answer. */
+	readonly idempotency_key?: string;
+}
+
+/** What a submit for review did (or, with `check`, would do). */
+export interface IssueSubmit {
+	readonly project: ProjectRef;
+	readonly issue: {
+		readonly uid: string;
+		readonly id: string | null;
+		readonly title: string | null;
+		/** Relative to the project root. */
+		readonly file: string;
+		/** Its state's slug now (with `check`, still the one it had). */
+		readonly status: string;
+	};
+	/** The move to review; null when the issue was in that state already (a resend after the move landed). */
+	readonly move: { readonly from: string; readonly to: string } | null;
+	/** True when only checked: the submit would be allowed, and nothing was written. */
+	readonly check: boolean;
+	/** True when no execution was live under the claim, so this call opened one first (ADR 0014, call 9). */
+	readonly opened: boolean;
+	/** The execution after its `Submitted` entry, ended as `submitted`; null with `check`. */
+	readonly execution: ExecutionSummary | null;
+	/** The `Submitted` entry as written; null with `check`. */
+	readonly entry: ExecutionEntry | null;
+	/** The caller's claim when kept (`keep_claim`, or with `check`); null once released. */
+	readonly claim: ClaimView | null;
+	/** The issue's revision before the submit. */
+	readonly previous_revision: string;
+	/** The issue's revision after it. */
+	readonly revision: string;
+}

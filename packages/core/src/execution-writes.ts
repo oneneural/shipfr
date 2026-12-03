@@ -1,5 +1,6 @@
 import {
 	type ClaimHolder,
+	type ClaimView,
 	EXECUTIONS_FOLDER,
 	type ExecutionChange,
 	type ExecutionEntry,
@@ -23,6 +24,7 @@ import {
 	claimWithExecutions,
 	type EndedExecution,
 	type ExecutionChanges,
+	endSubmitted,
 	type NewExecution,
 	parseRequest,
 } from "./claims.ts";
@@ -941,4 +943,112 @@ function refusedPost<T>(refused: Outcome<unknown>, target: ClaimTarget): Outcome
 			message: `${shown} is claimed by ${d?.actor ?? "someone else"} (${d?.via ?? "?"}) until ${d?.expires_at ?? "its lease ends"}, so nothing was written to its execution.`,
 		},
 	};
+}
+
+/** What a submit records on the execution (ADR 0014's `Submitted` entry), checked. */
+export interface SubmittedEntry {
+	/** The facts after `At`: `Branch` and `Revision` when given, then `To`. */
+	readonly facts: readonly (readonly [label: string, value: string])[];
+	/** The summary. */
+	readonly text: string;
+	readonly keepClaim: boolean;
+}
+
+/**
+ * A submit's execution steps (ADR 0014, call 10), after the issue's status is written, inside the submit's journaled
+ * write: the caller's live execution (opened first when none is live, call 9) gets the `Submitted` entry and its end
+ * (`ended_at`, `outcome: submitted`) in one append, then one runtime transaction ends it and releases the claim unless
+ * `keepClaim`. A file that says it was submitted already (a resend after a crash) gets no second entry, and the rest
+ * is finished. Its writes are journaled as execution writes, so settling one reads the execution file.
+ */
+export async function recordSubmit(
+	ports: ExecutionPorts,
+	project: ProjectDetail,
+	submitSession: WriteSession,
+	asked: Asked,
+	target: ClaimTarget,
+	submitted: SubmittedEntry,
+): Promise<
+	Outcome<{
+		readonly opened: boolean;
+		readonly execution: ExecutionSummary;
+		readonly entry: ExecutionEntry;
+		readonly claim: ClaimView | null;
+	}>
+> {
+	const session: WriteSession = {
+		...submitSession,
+		attempt: (attempt) => submitSession.attempt({ ...attempt, operation: "execution.append" }),
+	};
+	const opened = await openExecution(ports, project, session, asked, target, {
+		operation: "renew",
+		start: true,
+	});
+	if (!opened.ok) return opened;
+	const { execution, files } = opened.value;
+	const live = execution?.execution ?? null;
+	if (live === null || live.uid === null) throw new Error("a submit's claim has no live execution");
+	const liveUid = live.uid;
+	const at = wholeSeconds(ports.clock.now());
+	const facts: (readonly [string, string])[] = [["At", at], ...submitted.facts];
+	let entry: ExecutionEntry = entryOf({
+		kind: "Submitted",
+		n: null,
+		line: 0,
+		facts,
+		text: submitted.text,
+		fields: [],
+	});
+	let endedAt = at;
+	const read: { file: ExecutionFile | null } = { file: null };
+	const appended = await appendTo(
+		ports,
+		project,
+		session,
+		target,
+		live,
+		(file) => {
+			read.file = file;
+			if (file.outcome !== "submitted") {
+				return {
+					entry: { heading: "Submitted", facts, text: submitted.text },
+					end: { ended_at: at, outcome: "submitted" },
+				};
+			}
+			// Submitted already: a resend after a crash finishes the rest, and answers with the entry in the file.
+			const kept = file.body?.entries.find((e) => e.kind === "Submitted");
+			if (kept !== undefined) entry = entryOf(kept);
+			endedAt = file.endedAt ?? at;
+			return { entry: { heading: "Submitted", facts }, skip: true };
+		},
+		{ known: knownFile(files, live) },
+	);
+	if (!appended.ok) return appended;
+	if (appended.value !== null) {
+		publish(ports.events, {
+			...changeOf(project, target, "execution.ended", appended.value.revision, asked.holder, null),
+			execution: { uid: liveUid, id: live.id, file: live.file, outcome: "submitted" },
+		});
+	}
+	const claim = await endSubmitted(
+		ports,
+		project,
+		asked,
+		target,
+		{ uid: liveUid, at: new Date(endedAt).toISOString() },
+		submitted.keepClaim,
+	);
+	if (!claim.ok) return claim;
+	const before = appended.value?.file ?? read.file;
+	if (before === null) throw new Error("a submit read no execution file");
+	const after = await readAfter(ports, project, live, before, target);
+	return success(
+		{
+			opened: execution?.change === "started",
+			execution: after.summary,
+			entry,
+			claim: claim.value,
+		},
+		opened.warnings,
+	);
 }

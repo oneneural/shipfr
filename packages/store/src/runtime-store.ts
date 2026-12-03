@@ -903,6 +903,7 @@ const OPERATIONS: ReadonlySet<string> = new Set<KeyedOperation>([
 	"workflow.use",
 	"execution.start",
 	"execution.append",
+	"issue.submit",
 ]);
 
 /** A journal row as core sees it; a row ShipFR could not have written means the file is damaged. */

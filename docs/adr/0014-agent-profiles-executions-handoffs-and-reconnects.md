@@ -258,7 +258,7 @@ A crashed session leaves its claims to expire, as today. An agent that has finis
 | Surface | Adds |
 | --- | --- |
 | CLI | `agent add`, `agent list`, `agent show`, `agent remove`; `mcp start --agent <name>`; `execution start`, `list`, `show`, `progress`, `handoff`, `resume`; `issue claim --start`, `issue next --claim --start`; `issue submit` |
-| MCP | `execution_list`, `execution_show`, `execution_progress`, `execution_handoff`, `execution_resume` and `issue_submit`, for 27 tools; `start` on `issue_claim` and `issue_next`. `issue_show` carries `execution`. The server instructions tell an agent to resume after a restart: `execution_list` with `live: true`, then `execution_resume` |
+| MCP | `execution_list`, `execution_show`, `execution_progress`, `execution_handoff`, `execution_resume` and `issue_submit`, for 28 tools (27 in an earlier draft, which counted one tool too few); `start` on `issue_claim` and `issue_next`. `issue_show` carries `execution`. The server instructions tell an agent to resume after a restart: `execution_list` with `live: true`, then `execution_resume` |
 | HTTP | One `POST /v1/<method>` per new `ShipfrApi` method, as today: `listAgents`, `addAgent`, `showAgent`, `removeAgent`, `startExecution`, `listExecutions`, `showExecution`, `postProgress`, `postHandoff`, `resumeExecution` and `submitIssue`. The tasks that build them may rename them |
 
 `issue release` and `issue revoke` end a live execution as `released` and `revoked`. Twenty-seven tools is above the plan's aim of about twenty; the setup preflight (SHIP-112) reports the count, and folding tools is reconsidered there if a client truncates the list.
@@ -358,6 +358,19 @@ SHIP-277.4, on the installed binary (`shipfr-0.7.0-pre.1.tgz` packed from the pr
 So the budget holds: progress and handoff take `issue edit`'s time plus 9 to 10 ms (budget: plus 50 ms), on wall and CPU time alike. Core reads and parses the 1 MiB file once under the lock, to number the entry, and answers from that read; the store reads it again to check its revision as it appends, and writes it once. An edit reads and writes one small issue. The file ended at 1,005,218 bytes and 2,040 entries, read back with no diagnostics.
 
 A first build read and parsed the file five times per post. On CPU time it took `issue edit`'s time plus 70 to 80 ms, over the budget, so it now reuses the file read under the lock and doesn't read the file again after the append. An earlier run of this build before the rebase, at a load the wall times show (edit 904 ms), gave the same picture on CPU time: edit 220 ms, progress and handoff 250 ms.
+
+### Measured: submit, 2026-12-03
+
+SHIP-277.5, on the installed binary (`shipfr-0.7.0-pre.1.tgz` packed from the submit branch, installed with npm into a temporary prefix, with a temporary `HOME` and `SHIPFR_HOME`), macOS on an Apple M4 Max, Node 26.13.1, with other builds running on the machine (load average 5 to 18). Each command is a new process run from the project folder, with no service running, so it works in-process. One project of 1,000 issues on the `simple` workflow. Each round runs five pairs on fresh issues: `issue move <a> --to review`, then, after an untimed `execution start <b>`, `issue submit <b>` with a summary and a revision, which moves it to `review`, appends `## Submitted`, ends the execution and releases the claim. Five rounds; a round's figure is its median. CPU time is the process's user and system time (`/usr/bin/time -p`, 10 ms steps). Two runs:
+
+| Command | Wall, median | Wall, round medians | CPU, median of all runs |
+| --- | --- | --- | --- |
+| `issue move --json`, run 1 | 196 ms | 210, 195, 196, 197, 195 ms | 300 ms (25 runs) |
+| `issue submit --json`, run 1 | 206 ms | 227, 202, 207, 205, 206 ms | 300 ms (25 runs) |
+| `issue move --json`, run 2 | 214 ms | 205, 220, 216, 214, 207 ms | 340 ms (25 runs) |
+| `issue submit --json`, run 2 | 219 ms | 217, 218, 232, 230, 219 ms | 340 ms (25 runs) |
+
+So the budget holds: submit takes `issue move`'s time plus 5 to 10 ms of wall time (budget: plus 100 ms), and the same CPU time at this resolution. Both read the project's 1,000 issues once under the lock and write one issue; submit also writes the small execution file once and makes one more runtime transaction (the renewal its append makes, then the end and release).
 
 ### Versioning: `schema_version` stays 1
 

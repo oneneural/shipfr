@@ -899,3 +899,105 @@ function name(field: "actor" | "via", value: unknown): Outcome<string> {
 	}
 	return checked;
 }
+
+/**
+ * A submit's fence (ADR 0014): the caller's live claim on the issue, in every workflow, from what the store found
+ * under the project lock. Someone else's live claim is `conflict.claim_held`; the caller's lapsed, released or
+ * superseded claim, or none at all, `conflict.claim_lost` with its reason. Null: the caller holds it.
+ */
+export function requireLiveClaim<T>(
+	state: ClaimState,
+	clock: Date,
+	ask: { readonly shown: string; readonly holder: ClaimHolder; readonly submitted: unknown },
+): Outcome<T> | null {
+	const time = claimTime(clock, state.highWater);
+	const { record, holds } = state;
+	const edit = { fields: ["status"], submitted: ask.submitted };
+	if (isLive(record, time, state.epoch.epoch)) {
+		if (holds) return null;
+		if (state.heldGeneration !== null) {
+			return lost(state, time, ask.shown, ask.holder, { reason: "superseded", edit });
+		}
+		return failure(
+			"conflict.claim_held",
+			`${ask.shown} is claimed by ${record.actor} (${record.via}) until ${record.expiresAt}, so it can't be submitted: a submit needs your live claim. Nothing was written.`,
+			{
+				hint: `Pick other work; a person can take it back with \`shipfr issue revoke ${ask.shown}\`. CLI commands by one actor share its claims, so each agent on the CLI needs its own --actor (or SHIPFR_ACTOR).`,
+				details: {
+					actor: record.actor,
+					via: record.via,
+					agent: record.agent,
+					session: record.session,
+					generation: record.generation,
+					epoch: record.epoch,
+					claimed_at: record.claimedAt,
+					expires_at: record.expiresAt,
+					fields: edit.fields,
+					submitted: ask.submitted,
+				},
+			},
+		);
+	}
+	return lost(state, time, ask.shown, ask.holder, { reason: lostReason(state), edit });
+}
+
+/**
+ * A submit's last step (ADR 0014, call 10), in one transaction of the runtime store: the execution ends as
+ * `submitted` and, unless `keepClaim`, the caller's claim is released. A claim the caller no longer holds live is
+ * refused as a renewal is, and nothing changes. The released claim's change is published.
+ */
+export async function endSubmitted(
+	ports: ClaimPorts,
+	project: ProjectDetail,
+	asked: Asked,
+	target: ClaimTarget,
+	execution: { readonly uid: string; readonly at: string },
+	keepClaim: boolean,
+): Promise<Outcome<ClaimView | null>> {
+	const shown = target.id ?? target.file;
+	const decided = await ports.runtime.updateClaim(
+		{ projectUid: project.uid, issueUid: target.uid },
+		asked.holder?.token ?? null,
+		(state): ClaimDecision<Outcome<ClaimView | null>> => {
+			const time = claimTime(ports.clock.now(), state.highWater);
+			const at = new Date(time.now).toISOString();
+			const base = { seen: at, endLeasesAt: time.stepped ? at : null, grant: false };
+			const live = isLive(state.record, time, state.epoch.epoch) ? state.record : null;
+			if (live === null || !state.holds) {
+				const reason = live !== null ? "superseded" : lostReason(state);
+				const refused =
+					live !== null && state.heldGeneration === null
+						? held(live, shown, "renew")
+						: lost<Decided>(state, time, shown, asked.holder, { reason });
+				if (refused.ok) throw new Error("a refusal succeeded");
+				return { ...base, put: null, result: { ok: false, error: refused.error } };
+			}
+			const end = state.executions.some((row) => row.uid === execution.uid && row.endedAt === null)
+				? [{ uid: execution.uid, endedAt: execution.at, outcome: "submitted" as const }]
+				: [];
+			const executions: ExecutionDecision = { start: null, end, touch: [] };
+			if (keepClaim) return { ...base, put: null, executions, result: success(viewOf(live)) };
+			return {
+				...base,
+				put: { ...live, state: "released", endedAt: at, endedBy: asked.actor },
+				executions,
+				result: success(null),
+			};
+		},
+	);
+	if (!decided.ok || keepClaim) return decided;
+	try {
+		ports.events?.publish({
+			kind: CHANGE_KIND.released,
+			origin: "shipfr",
+			project: { uid: project.uid, key: project.key, path: project.path },
+			issue: { uid: target.uid, id: target.id, file: target.name, previous_file: null },
+			revision: null,
+			fields: null,
+			...attributionOf(asked.holder, asked.actor),
+		});
+	} catch {
+		// The release is kept; a sink that fails changes nothing (ADR 0005).
+	}
+	return decided;
+}

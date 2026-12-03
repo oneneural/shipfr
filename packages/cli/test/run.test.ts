@@ -86,6 +86,7 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 		resumeExecution: answer,
 		postProgress: answer,
 		postHandoff: answer,
+		submitIssue: answer,
 	};
 }
 

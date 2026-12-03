@@ -121,12 +121,14 @@ export {
 	type ExecutionState,
 	type ExecutionSummary,
 	type ExecutionView,
+	type IssueSubmit,
 	type ListExecutionsInput,
 	type PostHandoffInput,
 	type PostProgressInput,
 	type ResumeExecutionInput,
 	type ShowExecutionInput,
 	type StartExecutionInput,
+	type SubmitIssueInput,
 } from "./execution.ts";
 export {
 	BLOCKED_TYPE_LABEL,

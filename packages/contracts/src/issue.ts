@@ -451,7 +451,9 @@ export type MoveReasonCode =
 	| "claim"
 	| "prerequisites"
 	| "acceptance_criteria"
-	| "definition_of_done";
+	| "definition_of_done"
+	/** A submit for review (ADR 0014) with no state of the `review` category to move to. */
+	| "review_state";
 
 /**
  * One reason a move is refused, in `workflow.transition_refused`'s `details.reasons`: a `code`, a `message` for a
@@ -465,6 +467,14 @@ export type MoveReason =
 			readonly next: readonly string[];
 	  }
 	| { readonly code: "claim"; readonly message: string }
+	| {
+			readonly code: "review_state";
+			readonly message: string;
+			/** The `review` states of the workflow, by slug, in workflow order. */
+			readonly review: readonly string[];
+			/** The states the issue may move to from its current one, by slug. */
+			readonly next: readonly string[];
+	  }
 	| {
 			readonly code: "prerequisites";
 			readonly message: string;

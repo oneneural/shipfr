@@ -136,6 +136,7 @@ export const API_ROUTES: Readonly<Record<keyof ShipfrApi, string>> = {
 	resumeExecution: "/v1/resumeExecution",
 	postProgress: "/v1/postProgress",
 	postHandoff: "/v1/postHandoff",
+	submitIssue: "/v1/submitIssue",
 };
 
 /** `GET`: the service's `Outcome<ServiceStatus>`. */

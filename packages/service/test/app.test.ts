@@ -170,6 +170,18 @@ const validInputs: Record<keyof ShipfrApi, unknown> = {
 		body: "S\n\n### Done\nD\n\n### Remaining\nR\n\n### Next step\nN",
 		idempotency_key: "k-5",
 	},
+	submitIssue: {
+		scope,
+		ref: "ATL-42",
+		holder: HOLDER,
+		summary: "S",
+		revision: "4f2a9c1",
+		branch: "b",
+		to: "review",
+		keep_claim: true,
+		expected_revision: "sha256:0123456789ab",
+		idempotency_key: "k-6",
+	},
 };
 
 describe("the service's API routes", () => {

@@ -40,6 +40,7 @@ import {
 	type IssueReleaseArgs,
 	type IssueRenewArgs,
 	type IssueShowArgs,
+	type IssueSubmitArgs,
 	type IssueUnblockArgs,
 	issueBlockSchema,
 	issueClaimSchema,
@@ -55,6 +56,7 @@ import {
 	issueReleaseSchema,
 	issueRenewSchema,
 	issueShowSchema,
+	issueSubmitSchema,
 	issueUnblockSchema,
 	type ProjectListArgs,
 	type ProjectShowArgs,
@@ -588,6 +590,27 @@ export const TOOLS: readonly Tool[] = [
 				...rest(args),
 				holder: session.holder(),
 			}),
+	}),
+	tool<IssueSubmitArgs>({
+		name: "issue_submit",
+		title: "Submit an issue for review",
+		description:
+			"Your last step on an issue (as `shipfr issue submit --json`): under your live claim, moves it to the workflow's review state (to, or the first review state it may move to) by the workflow's rules, records the summary and the changed source revision (and branch) on your execution as its Submitted entry, ends the execution as submitted, and releases your claim (keep_claim: true keeps it for review fixes). If no execution is live under your claim, one is opened first. Without your live claim it is conflict.claim_held or conflict.claim_lost, and nothing is written. A submit the workflow refuses is workflow.transition_refused, nothing written, with details.reasons listing every reason: transition, acceptance_criteria and definition_of_done (each unchecked item's id: check it with issue_criteria first), prerequisites, or review_state (no review state can be reached from the current one). check: true answers the same without writing. expected_revision is required, as for issue_move. Without revision the result warns execution.no_revision. Pass a new idempotency_key (a UUID) so the call can be sent again safely; a submit sent again after a lost answer, without a key, moves nothing more and finishes the rest.",
+		schema: issueSubmitSchema,
+		command: "issue.submit",
+		readOnly: false,
+		async call(api, args, cwd, session) {
+			const outcome = await api.submitIssue({
+				scope: scopeOf(cwd, args.project),
+				...rest(args),
+				holder: session.holder(),
+			});
+			// A released claim is no longer this session's to release when it ends.
+			if (outcome.ok && !outcome.value.check && outcome.value.claim === null) {
+				session.held.delete(outcome.value.issue.uid);
+			}
+			return outcome;
+		},
 	}),
 	tool<ServerInfoArgs>({
 		name: "server_info",

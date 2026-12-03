@@ -40,6 +40,11 @@ interface AttemptTarget {
 	readonly expectedRevision: string | null;
 	/** A keyed write's result as far as the plan tells it; the rest is read from the file if it is finished later. */
 	readonly planned?: (plan: WritePlan) => unknown;
+	/**
+	 * What the journal entry records, when it isn't the write's own operation: a submit's execution writes are
+	 * `execution.start` and `execution.append`, so settling one reads the execution file.
+	 */
+	readonly operation?: KeyedOperation;
 }
 
 /** One journaled write, as the command running it sees it. */
@@ -112,7 +117,7 @@ export async function journaledWrite<T>(
 				if (open !== null) throw new Error("a journaled attempt began while another was open");
 				open = await runtime.beginWrite({
 					projectUid: project.uid,
-					operation,
+					operation: target.operation ?? operation,
 					key,
 					issueUid: target.issueUid,
 					issueId: target.issueId,
@@ -298,9 +303,12 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 		if (now === entry.newRevision) {
 			await settle("forward");
 			// An execution write's key is freed, sent again to open or append from the claim as it is now, unless it is
-			// a keyed entry's append, planned in full: its key gets that answer, so a resend never appends twice.
+			// a keyed entry's append, planned in full: its key gets that answer, so a resend never appends twice. A
+			// submit's status is its first step of three: its key is freed, so the same submit runs again and finishes.
 			const receipt =
-				entry.key === null || (execution && entry.planned === null)
+				entry.key === null ||
+				(execution && entry.planned === null) ||
+				entry.operation === "issue.submit"
 					? null
 					: execution
 						? success(entry.planned)
@@ -374,7 +382,9 @@ export function interrupted<T>(
 						? "choosing the workflow of"
 						: isExecutionWrite(entry)
 							? "writing the execution of"
-							: "editing";
+							: entry.operation === "issue.submit"
+								? "submitting"
+								: "editing";
 	const revisions =
 		entry.expectedRevision === null
 			? `it now holds other bytes than ShipFR was writing (${short(entry.newRevision)})`

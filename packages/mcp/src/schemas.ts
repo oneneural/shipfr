@@ -22,6 +22,7 @@ import {
 	SEARCH_LIMIT_DEFAULT,
 	SEARCH_LIMIT_MAX,
 	SEARCH_QUERY_MAX,
+	type SubmitIssueInput,
 } from "@shipfr/contracts";
 import { z } from "zod";
 
@@ -112,6 +113,12 @@ export type ExecutionHandoffArgs = Project &
 		readonly done: string;
 		readonly remaining: string;
 		readonly next_step: string;
+	};
+/** Submits for review: the holder is the session's, `body` is the CLI's, and the revision the agent read is required. */
+export type IssueSubmitArgs = Project &
+	Omit<SubmitIssueInput, "scope" | "holder" | "body" | "summary" | "expected_revision"> & {
+		readonly summary: string;
+		readonly expected_revision: string;
 	};
 export type IssueReleaseArgs = Project & { readonly ref: string };
 /** Resumes an execution by its handle; the holder is this session's, never an argument. */
@@ -676,5 +683,38 @@ export const issueNextSchema = exact<IssueNextArgs>()(
 				"Optional, with claim. A new value for each pick, such as a UUID (1 to 128 letters, digits, . _ : -). If the answer is lost, send the same call with the same key: it returns the same issue and claim, claims nothing more, and warns idempotency.replayed. The same key with other values fails with conflict.idempotency_reused.",
 			)
 			.exactOptional(),
+	}),
+);
+
+export const issueSubmitSchema = exact<IssueSubmitArgs>()(
+	z.strictObject({
+		project,
+		ref,
+		summary: text.describe(
+			"What was done, for the reviewer, in Markdown, without headings of level 1 to 3 (use #### and below) and with every code fence closed. Required.",
+		),
+		revision: fact(
+			"The changed source revision: the commit (or tag) the work is in. Left out, the result warns execution.no_revision.",
+		),
+		branch: fact("The branch the change is on."),
+		to: text
+			.describe(
+				"The review state to submit to, by slug or label (workflow_show: a state of the review category). Left out: the first review state the issue may move to.",
+			)
+			.exactOptional(),
+		keep_claim: z
+			.boolean()
+			.describe(
+				"true: keep your claim for review fixes; later work under it opens a new execution. Left out: the claim is released.",
+			)
+			.exactOptional(),
+		check: z
+			.boolean()
+			.describe(
+				"true: only check the submit and write nothing. The answer is the same workflow.transition_refused with the same details.reasons, or ok with check true. Not with idempotency_key.",
+			)
+			.exactOptional(),
+		expected_revision: expectedRevision,
+		idempotency_key: idempotencyKey,
 	}),
 );

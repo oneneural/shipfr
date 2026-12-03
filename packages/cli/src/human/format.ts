@@ -44,15 +44,16 @@ export function failure(error: ShipfrError, ctx: HumanContext): string {
 	const reasons = error.details?.reasons;
 	if (error.code === "workflow.transition_refused" && Array.isArray(reasons)) {
 		// Every reason on its own line, under a header without them (ADR 0012).
-		const { issue, labels } = (error.details ?? {}) as {
+		const { issue, labels, submit } = (error.details ?? {}) as {
 			issue?: string | null;
 			labels?: { from: string | null; to: string };
+			submit?: boolean;
 		};
 		if (labels !== undefined) {
 			const what =
 				labels.from === null || issue == null
 					? `A new issue can't start in ${labels.to}`
-					: `${issue} can't move from ${labels.from} to ${labels.to}`;
+					: `${issue} can't ${submit === true ? "be submitted" : "move"} from ${labels.from} to ${labels.to}`;
 			lines[0] = `${style.error("error:")} ${what} ${style.dim(`(${error.code})`)}`;
 		}
 		for (const reason of reasons as { message: string }[]) lines.push(`  - ${reason.message}`);

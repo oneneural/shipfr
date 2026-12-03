@@ -170,6 +170,7 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 			resumeExecution: through("resumeExecution"),
 			postProgress: through("postProgress"),
 			postHandoff: through("postHandoff"),
+			submitIssue: through("submitIssue"),
 		},
 		async ensure() {
 			const api = await client();
@@ -194,7 +195,8 @@ function isKeyedWrite(method: keyof ShipfrApi, input: unknown): boolean {
 			method === "unmountDocs" ||
 			method === "useWorkflow" ||
 			method === "postProgress" ||
-			method === "postHandoff") &&
+			method === "postHandoff" ||
+			method === "submitIssue") &&
 		typeof input === "object" &&
 		input !== null &&
 		"idempotency_key" in input &&

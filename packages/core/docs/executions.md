@@ -1,12 +1,13 @@
 # Executions
 
-How core opens, ends, appends to, resumes and reads executions (SHIP-277.3, SHIP-277.4, SHIP-277.6, [ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md)). An execution is the record of one claim's work on an issue: a file in `.shipfr/executions/` for what happened, and a row in the runtime store for whether it is still live. Submit is a later task; it appends through the same primitive.
+How core opens, ends, appends to, resumes, submits and reads executions (SHIP-277.3, SHIP-277.4, SHIP-277.5, SHIP-277.6, [ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md)). An execution is the record of one claim's work on an issue: a file in `.shipfr/executions/` for what happened, and a row in the runtime store for whether it is still live.
 
 ## Files
 
 - `executions.ts`: the rules. `viewExecution` checks a file's frontmatter against `EXECUTION_RULES` (`validateFrontmatter`, as for issues) and its body through `@shipfr/markdown`'s `readExecutionBody`, and gives an `ExecutionFile`. `stateOf` and `summarize` combine it with the runtime store's row and claim into an `ExecutionSummary`. `parseExecutionRef` reads `ATL-44-e1` in any case, a UID, or neither (then an issue reference).
-- `execution-writes.ts`: `startExecution`, `claimAndRecord` (a claim call that may open or end executions), `appendEntry`.
-- `execution-posts.ts`: `postProgress` and `postHandoff`: the text an agent sends, checked, then `appendEntry`.
+- `execution-writes.ts`: `startExecution`, `claimAndRecord` (a claim call that may open or end executions), `appendEntry`, and `recordSubmit` (a submit's execution steps).
+- `execution-posts.ts`: `postProgress` and `postHandoff`: the text an agent sends, checked, then `appendEntry`; `checkSubmitText`, a submit's summary and facts.
+- `submit.ts`: `submitIssue`, the submit for review; `requireLiveClaim` and `endSubmitted`, its claim rules, are in `claims.ts`.
 - `execution-reads.ts`: `listExecutions`, `showExecution`, and `liveExecutionOf` for `issue show`.
 - `execution-resume.ts`: `resumeExecution`, with the rule itself, `decideResume`, in `claims.ts` beside the other claim decisions.
 
@@ -55,6 +56,18 @@ Release now takes the project lock, since it may write the `## Ended` entry.
 
 **With an idempotency key** the key is taken before anything is read, and the input it stands for leaves out the holder, so a resend from a reconnected session with a new token still matches. The append's journal entry carries the answer planned before the write (`ExecutionPost`, with the revision it writes), so a process killed after the rename leaves a key that settling completes with that answer: the resend replays it and appends nothing. A file creation for call 9 frees its key when settled, as for `execution start`; the resend then finds the live execution and appends once.
 
+## Submitting for review
+
+`submitIssue` ([ADR 0014, submit for review](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#submit-for-review)) is an agent's last step on an issue. Its input is checked first: the summary (`summary` or `body`, not both; required; Markdown with no heading of level 1 to 3, no setext heading and no open fence, as a progress report's text), `branch` and `revision` as single-line facts, the 64 KiB entry bound, `to`, `keep_claim`, `check` (not with a key), `expected_revision` and the key. Then, under the project lock and in one `journaledWrite` (operation `issue.submit`, which also names the key; the holder is left out of the input it stands for):
+
+1. The project, its issues and its workflow are read again; an invalid workflow refuses it, as any issue write.
+2. **The fence first, in every workflow** (`requireLiveClaim`, from `readFence`): someone else's live claim is `conflict.claim_held`, the caller's lapsed, released or superseded claim, or none, `conflict.claim_lost` with `details.reason`. The `claim` gate of a move is then met by definition.
+3. An interrupted write that left the issue blocked, a newer or invalid file, and a stale `expected_revision` are refused as for `issue edit`.
+4. **The target:** `to` (a state of the `review` category, else `invalid_input`); else the issue's own state when it is in one already, so a resend moves nothing; else the first `review` state in workflow order that the current state may move to. None is the reason `review_state` (`review`: the workflow's review states; `next`: where the issue may move). Otherwise `moveReasons` gives every reason, as for a move. A refusal is `workflow.transition_refused` with `details.submit: true`, and nothing is written. `check` answers here without writing.
+5. **The writes, in order** (call 10): the issue's `status` (an `issue.submit` journal entry), with `issue.edited`; then `recordSubmit`, whose writes are journaled as `execution.append`: the claim is renewed and an execution opened when none is live under it (call 9), the `## Submitted` entry (`At`, `Branch`, `Revision`, `To`, then the summary) appended with `ended_at` and `outcome: submitted` in the same append, and `execution.ended` published; then `endSubmitted`, one `updateClaim` transaction that ends the row as `submitted` and releases the claim unless `keep_claim`, publishing `issue.claim_released`.
+
+**Sending it again.** A file that records `submitted` already gets no second entry: its `Submitted` entry is the answer, and the runtime steps are finished. So a process that stopped after the status (or after the entry) leaves a submit that the same call completes. A process stopped with a journal entry open is settled by the next write, which moves the claim epoch on (ADR 0009): the claim from before is then `reset`, so the agent claims again (opening a new execution) and submits; the issue is in review already, so nothing moves. A settled `issue.submit` entry frees its key, so that resend may reuse it. Without `revision` the result warns `execution.no_revision`.
+
 ## Resuming one
 
 `resumeExecution` ([ADR 0014, the reconnect handle](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#the-reconnect-handle)) lets a new session take over a live execution by its handle, the execution's ID or UID. Under the project lock and inside `journaledWrite` (operation `execution.append`, no key: a repeat by the same session changes nothing):
@@ -68,7 +81,7 @@ An ended execution's file gets its `## Ended` from the same call when it doesn't
 
 ## Settling interrupted writes
 
-An execution write is journaled like an issue write, with the file relative to `.shipfr/executions/`. `settleInterrupted` reads and settles it there; its key is freed rather than given a receipt, since a resend opens or appends from the claim as it is then, except a keyed append that planned its answer (above), whose key gets that answer. A write to an execution file blocked by a person's change doesn't block the issue's own writes: the next append reads the file again and drops the blocked entry.
+An execution write is journaled like an issue write, with the file relative to `.shipfr/executions/`. A journal attempt may name its own operation, so a submit's execution writes are `execution.append` entries inside the `issue.submit` write. `settleInterrupted` reads and settles it there; its key is freed rather than given a receipt, since a resend opens or appends from the claim as it is then, except a keyed append that planned its answer (above), whose key gets that answer. A write to an execution file blocked by a person's change doesn't block the issue's own writes: the next append reads the file again and drops the blocked entry.
 
 ## Reading
 

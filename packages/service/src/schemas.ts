@@ -29,6 +29,7 @@ import type {
 	ShowIssueInput,
 	ShowWorkflowInput,
 	StartExecutionInput,
+	SubmitIssueInput,
 	UnmountDocsInput,
 	UseWorkflowInput,
 	ValidateWorkflowInput,
@@ -352,6 +353,23 @@ const postHandoff = exact<PostHandoffInput>()(
 	}),
 );
 
+const submitIssue = exact<SubmitIssueInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		ref: text,
+		holder,
+		summary: text.exactOptional(),
+		body: text.exactOptional(),
+		revision: text.exactOptional(),
+		branch: text.exactOptional(),
+		to: text.exactOptional(),
+		keep_claim: z.boolean().exactOptional(),
+		check: z.boolean().exactOptional(),
+		expected_revision: text.exactOptional(),
+		idempotency_key: text.exactOptional(),
+	}),
+);
+
 /** Methods that take no input get `{}` as their body. */
 const none = z.strictObject({});
 
@@ -393,4 +411,5 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	resumeExecution,
 	postProgress,
 	postHandoff,
+	submitIssue,
 };

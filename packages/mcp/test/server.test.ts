@@ -91,6 +91,7 @@ function fakeApi(
 		resumeExecution: answer("resumeExecution"),
 		postProgress: answer("postProgress"),
 		postHandoff: answer("postHandoff"),
+		submitIssue: answer("submitIssue"),
 	};
 }
 
@@ -134,7 +135,7 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("tools/list", () => {
-	it("lists the twenty-seven tools with titles, annotations and object input schemas", async () => {
+	it("lists the twenty-eight tools with titles, annotations and object input schemas", async () => {
 		const client = await connect(fakeApi());
 		const { tools } = await client.listTools();
 		expect(tools.map((t) => t.name)).toStrictEqual([
@@ -164,6 +165,7 @@ describe("tools/list", () => {
 			"execution_resume",
 			"execution_progress",
 			"execution_handoff",
+			"issue_submit",
 			"server_info",
 		]);
 		for (const t of tools) {
@@ -318,6 +320,25 @@ describe("tools/list", () => {
 			"expected_revision",
 		]);
 		expect(byName.issue_criteria?.annotations).toMatchObject({ readOnlyHint: false });
+		// issue_submit: the summary and the revision the agent read; the holder is the session's (ADR 0014).
+		expect(byName.issue_submit?.annotations).toMatchObject({ readOnlyHint: false });
+		expect(byName.issue_submit?.inputSchema.required).toStrictEqual([
+			"ref",
+			"summary",
+			"expected_revision",
+		]);
+		expect(Object.keys(byName.issue_submit?.inputSchema.properties ?? {})).toStrictEqual([
+			"project",
+			"ref",
+			"summary",
+			"revision",
+			"branch",
+			"to",
+			"keep_claim",
+			"check",
+			"expected_revision",
+			"idempotency_key",
+		]);
 		// issue_move checks or moves; nothing over MCP overrides the workflow (ADR 0012).
 		expect(byName.issue_move?.inputSchema.required).toStrictEqual([
 			"ref",
@@ -425,6 +446,30 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 				next_step: "N",
 				checks_run: ["pnpm test: ok"],
 				open_input: "Q?",
+				holder: { token: TOKEN, actor: "ship-cl", via: "mcp test" },
+			},
+		],
+		[
+			"issue_submit",
+			{
+				ref: "ATL-1",
+				summary: "S",
+				revision: "4f2a9c1",
+				branch: "b",
+				keep_claim: true,
+				expected_revision: "sha256:abcdefabcdef",
+				idempotency_key: "k-s",
+			},
+			"submitIssue",
+			{
+				scope: { cwd: CWD },
+				ref: "ATL-1",
+				summary: "S",
+				revision: "4f2a9c1",
+				branch: "b",
+				keep_claim: true,
+				expected_revision: "sha256:abcdefabcdef",
+				idempotency_key: "k-s",
 				holder: { token: TOKEN, actor: "ship-cl", via: "mcp test" },
 			},
 		],
@@ -1561,7 +1606,7 @@ describe("server_info", () => {
 			service: { version: "1.2.3", current: true },
 			tools: { count: TOOLS.length, names: TOOLS.map((t) => t.name) },
 		});
-		expect(data.tools.count).toBe(27);
+		expect(data.tools.count).toBe(28);
 		expect(JSON.stringify(envelope)).not.toContain(TOKEN);
 		expect(calls).toContainEqual(["showProject", { cwd: CWD }]);
 	});
