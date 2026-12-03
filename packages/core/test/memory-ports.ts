@@ -901,7 +901,7 @@ export class MemoryRuntime implements RuntimeStore {
 	/** The last generation each token was granted, by `<project uid> <issue uid> <token>`. */
 	readonly holders = new Map<string, number>();
 
-	async readClaim(key: ClaimKey): Promise<ClaimRead> {
+	async readClaim(key: ClaimKey, token?: string): Promise<ClaimRead> {
 		this.calls.push(`read claim ${key.issueUid}`);
 		if (this.unreadable !== undefined) return { kind: "unavailable", message: this.unreadable };
 		const row = this.claims.get(`${key.projectUid} ${key.issueUid}`);
@@ -911,6 +911,7 @@ export class MemoryRuntime implements RuntimeStore {
 			highWater: this.highWater,
 			epoch: this.epochOf(key.projectUid).epoch,
 			executions: this.executionsOf(key),
+			...(token === undefined ? {} : { holds: row !== undefined && row.holder === token }),
 		};
 	}
 

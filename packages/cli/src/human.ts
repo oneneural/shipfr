@@ -2,6 +2,7 @@
 // `human.<renderer>`.
 export * from "./human/agent.ts";
 export * from "./human/claim.ts";
+export * from "./human/context.ts";
 export * from "./human/doc.ts";
 export * from "./human/edit.ts";
 export * from "./human/execution.ts";

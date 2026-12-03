@@ -1,0 +1,246 @@
+import type { Scope } from "./api.ts";
+import type { ClaimHolder } from "./claim.ts";
+import type { Estimate, MoveReason, Priority } from "./issue.ts";
+
+/** The context pack's byte budget when the call gives none (ADR 0015, call 3): 48 KiB, about 12,000 tokens. */
+export const CONTEXT_BUDGET_DEFAULT = 49_152;
+export const CONTEXT_BUDGET_MIN = 1_024;
+export const CONTEXT_BUDGET_MAX = 1_048_576;
+/** At most this many prerequisites and documents each; the rest are one left-out entry (`limit`). */
+export const CONTEXT_ROW_LIMIT = 50;
+/** A prerequisite's handoff summary keeps at most this many bytes, cut at a line. */
+export const CONTEXT_PREREQUISITE_HANDOFF_BYTES = 1_000;
+/** A cut text keeps at least this many bytes, or the part is left out. */
+export const CONTEXT_CUT_MIN_BYTES = 512;
+
+export type ContextFormat = "markdown" | "json";
+
+export const CONTEXT_FORMATS: readonly ContextFormat[] = ["markdown", "json"];
+
+/** `shipfr issue context` and MCP `issue_context` (ADR 0015). */
+export interface IssueContextInput {
+	readonly scope: Scope;
+	/** The issue's readable ID or UID. */
+	readonly ref: string;
+	/** 1,024 to 1,048,576; `CONTEXT_BUDGET_DEFAULT` when left out. */
+	readonly budget_bytes?: number;
+	/** `markdown` (the default) adds the whole pack as `markdown`; `json` adds `sections` instead. */
+	readonly format?: ContextFormat;
+	/** The caller, to say whether the live claim is theirs; never stored or shown. Left out, the claim is no one's. */
+	readonly holder?: ClaimHolder;
+}
+
+export type ContextSourceKind = "issue" | "workflow" | "preset" | "execution" | "document";
+
+/** One file the pack read (or the preset it used), in the order of the parts. */
+export interface ContextSource {
+	readonly kind: ContextSourceKind;
+	/** Relative to the project root; for a preset, its name. */
+	readonly path: string;
+	readonly uid: string | null;
+	/** The SHA-256 of the file's bytes; null for a preset. */
+	readonly revision: string | null;
+	readonly included: "whole" | "cut" | "omitted";
+}
+
+export type ContextOmittedSection = "issue" | "handoff" | "prerequisites" | "documents";
+
+export type ContextOmittedReason = "budget" | "limit" | "unresolved" | "unreadable" | "too_large";
+
+/** How much of a cut text was kept. */
+export interface ContextCut {
+	readonly kept_lines: number;
+	readonly total_lines: number;
+	readonly kept_bytes: number;
+}
+
+/** A part not in the pack, or cut (ADR 0015, What is left out). */
+export interface ContextOmission {
+	readonly section: ContextOmittedSection;
+	/** The issue ID, `<execution ID> Handoff <n>`, a prerequisite's ID (or UID) or a document's path. */
+	readonly ref: string;
+	readonly reason: ContextOmittedReason;
+	/** ADR 0010's refusal, a diagnostic code, `cross_project`, or for `limit` how many more; else null. */
+	readonly detail: string | null;
+	/** What the part would have added; for a cut part, what was left; null when unknown. */
+	readonly bytes: number | null;
+	readonly cut: ContextCut | null;
+	/** The tool call that reads it whole (`issue_show ATL-51`); null for an unresolved link. */
+	readonly read_with: string | null;
+}
+
+/** The live claim as the pack shows it, and whether it is the caller's. */
+export interface ContextClaim {
+	readonly yours: boolean;
+	readonly agent: string | null;
+	readonly actor: string;
+	readonly via: string;
+	readonly generation: number;
+	readonly expires_at: string;
+}
+
+export interface ContextIssueSection {
+	readonly source: ContextSource;
+	readonly id: string | null;
+	readonly uid: string | null;
+	readonly title: string | null;
+	readonly status: string | null;
+	readonly status_label: string | null;
+	readonly category: string | null;
+	readonly priority: Priority | null;
+	readonly assignee: string | null;
+	readonly labels: readonly string[];
+	readonly estimate: Estimate | null;
+	readonly due: string | null;
+	readonly blocked: boolean;
+	readonly block: {
+		readonly type: string | null;
+		readonly reason: string | null;
+		readonly owner: string | null;
+		readonly next_action: string | null;
+	} | null;
+	/** The live claim; null when no one holds it, or when claims can't be read (`claims_known` false). */
+	readonly claim: ContextClaim | null;
+	readonly claims_known: boolean;
+	/** The body as the Markdown form holds it inside its fence; absent from `sections` when left out. */
+	readonly body?: string;
+	readonly cut?: ContextCut | null;
+}
+
+export interface ContextCriterion {
+	readonly id: string | null;
+	readonly text: string;
+	readonly checked: boolean;
+	readonly removed: boolean;
+}
+
+export interface ContextCriteriaList {
+	readonly checked: number;
+	readonly total: number;
+	readonly items: readonly ContextCriterion[];
+}
+
+export interface ContextCriteriaSection {
+	readonly source: ContextSource;
+	readonly acceptance_criteria: ContextCriteriaList;
+	readonly definition_of_done: ContextCriteriaList;
+	readonly checked_is_self_reported: true;
+}
+
+/** A state the issue may move to now, and whether the move would be allowed (ADR 0012's `check`). */
+export interface ContextMove {
+	readonly to: string;
+	readonly label: string;
+	readonly category: string;
+	readonly requires: readonly string[];
+	readonly allowed: boolean;
+	readonly reasons: readonly MoveReason[];
+}
+
+export interface ContextCompletionSection {
+	readonly source: ContextSource;
+	/** The workflow's name; null while it is invalid. */
+	readonly workflow: string | null;
+	readonly valid: boolean;
+	readonly state: string | null;
+	readonly state_label: string | null;
+	readonly category: string | null;
+	/** Where `issue submit` would move it (ADR 0014) and whether it would be allowed; `to` null with no review state. */
+	readonly submit: {
+		readonly to: string | null;
+		readonly label: string | null;
+		readonly allowed: boolean;
+		readonly reasons: readonly (
+			| MoveReason
+			| { readonly code: "review_state"; readonly message: string }
+		)[];
+	} | null;
+	readonly moves: readonly ContextMove[];
+	/** The shortest route along `next` to a state of the `done` category; empty when done; null when there is none. */
+	readonly route_to_done:
+		| readonly {
+				readonly state: string;
+				readonly label: string;
+				readonly requires: readonly string[];
+		  }[]
+		| null;
+}
+
+export interface ContextHandoffSection {
+	readonly source: ContextSource;
+	readonly execution: string;
+	/** `Handoff <n>`. */
+	readonly entry: string;
+	readonly state: string;
+	readonly agent: string | null;
+	readonly actor: string | null;
+	readonly via: string | null;
+	readonly text: string;
+	readonly cut: ContextCut | null;
+}
+
+export interface ContextPrerequisite {
+	readonly source: ContextSource;
+	readonly id: string | null;
+	readonly uid: string;
+	readonly title: string | null;
+	readonly status: string | null;
+	readonly status_label: string | null;
+	readonly category: string | null;
+	/** In a `done` or `canceled` state (ADR 0013). */
+	readonly done: boolean;
+	/** The summary of its last handoff, at most 1,000 bytes cut at a line; null when it has none. */
+	readonly last_handoff: {
+		readonly source: ContextSource;
+		readonly execution: string;
+		readonly entry: string;
+		readonly summary: string;
+		readonly cut: boolean;
+	} | null;
+}
+
+export interface ContextDocument {
+	readonly source: ContextSource;
+	readonly path: string;
+	readonly mount: string;
+	readonly title: string;
+	/** The text the Markdown form holds inside its fence; null when the row is in and the text was left out. */
+	readonly text: string | null;
+	readonly cut: ContextCut | null;
+}
+
+/** `format: "json"`: the same content as structured sections; a part left out is absent. */
+export interface ContextSections {
+	readonly issue: ContextIssueSection;
+	readonly criteria: ContextCriteriaSection;
+	readonly completion: ContextCompletionSection;
+	readonly handoff: ContextHandoffSection | null;
+	readonly prerequisites: readonly ContextPrerequisite[];
+	readonly documents: readonly ContextDocument[];
+}
+
+/** The context pack (ADR 0015): one issue, bounded, every part named by its source. */
+export interface IssueContext {
+	readonly project: {
+		readonly uid: string;
+		readonly key: string | null;
+		readonly name: string | null;
+		readonly path: string;
+	};
+	readonly issue: { readonly id: string | null; readonly uid: string | null };
+	readonly format: ContextFormat;
+	readonly budget_bytes: number;
+	/** The content's UTF-8 bytes in the Markdown form, from the first section heading to the end. */
+	readonly bytes: number;
+	/** `ceil(bytes / 4)`: an estimate, not a tokenizer's count. */
+	readonly estimated_tokens: number;
+	readonly token_estimate: "bytes/4";
+	/** The SHA-256 of the content's bytes, the same in both forms. */
+	readonly pack_revision: string;
+	readonly sources: readonly ContextSource[];
+	readonly omitted: readonly ContextOmission[];
+	/** `format: "markdown"`: the whole Markdown form, header included. */
+	readonly markdown?: string;
+	/** `format: "json"`. */
+	readonly sections?: ContextSections;
+}

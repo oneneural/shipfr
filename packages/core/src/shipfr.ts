@@ -9,6 +9,7 @@ import type {
 import { addProject } from "./add-project.ts";
 import { addAgent, listAgents, removeAgent, showAgent } from "./agents.ts";
 import { type ClaimOperation, type ClaimRequest, parseRequest, resetClaims } from "./claims.ts";
+import { issueContext } from "./context.ts";
 import { createIssue } from "./create-issue.ts";
 import { listDocs, resolveMounts, showDoc } from "./docs.ts";
 import { editIssue } from "./edit-issue.ts";
@@ -178,6 +179,13 @@ export function createShipfr(ports: Ports): ShipfrApi {
 		showIssue: ({ scope, ref }) =>
 			guard(() =>
 				inProject(scope, "read", (project) => showIssue(reader.content, claims, project, ref)),
+			),
+		// The context pack (ADR 0015): only the files it names, and the runtime store read-only; never the search index.
+		issueContext: ({ scope, ...ask }) =>
+			guard(() =>
+				inProject(scope, "read", (project) =>
+					issueContext({ content: reader.content, claims }, project, ask),
+				),
 			),
 		// Reads the issue files and the live claims in one read-only pass: never a project file or the runtime store.
 		readyIssues: ({ scope, ...ask }) =>

@@ -1,0 +1,757 @@
+import {
+	type ClaimHolder,
+	CONTEXT_BUDGET_DEFAULT,
+	CONTEXT_BUDGET_MAX,
+	CONTEXT_BUDGET_MIN,
+	CONTEXT_FORMATS,
+	CONTEXT_PREREQUISITE_HANDOFF_BYTES,
+	CONTEXT_ROW_LIMIT,
+	type ContextCompletionSection,
+	type ContextCriteriaList,
+	type ContextDocument,
+	type ContextFormat,
+	type ContextHandoffSection,
+	type ContextIssueSection,
+	type ContextMove,
+	type ContextOmission,
+	type ContextPrerequisite,
+	type ContextSections,
+	type ContextSource,
+	type CriteriaList,
+	type Diagnostic,
+	type IssueContext,
+	type IssueContextInput,
+	type MoveReason,
+	type Outcome,
+	type ProjectDetail,
+	type WorkflowDefinition,
+	type WorkflowState,
+} from "@shipfr/contracts";
+import {
+	type ContextPackParts,
+	type ContextRow,
+	type ContextTextOutcome,
+	capText,
+	contextText,
+	entrySource,
+	renderContextPack,
+} from "@shipfr/markdown";
+import { claimTime, shownClaim } from "./claims.ts";
+import { findDocument } from "./docs.ts";
+import {
+	type ExecutionFile,
+	type Liveness,
+	loadExecutions,
+	namesIssue,
+	splitExecutionId,
+	summarize,
+} from "./executions.ts";
+import { fileNameId, type IssueFile, viewIssue } from "./issue-view.ts";
+import { findIssue, loadProjectIssues, parseIssueRef } from "./issues.ts";
+import { moveReasons } from "./move.ts";
+import { failure, success } from "./outcome.ts";
+import type { ClaimRead, ClaimReader, Clock, ContentReader } from "./ports.ts";
+import { issuesByUid, resolvePrerequisite } from "./prerequisites.ts";
+import { submitTarget } from "./submit.ts";
+import { type ProjectWorkflow, readWorkflow, statesOf } from "./workflow.ts";
+
+interface ContextPorts {
+	readonly content: ContentReader;
+	readonly claims: { readonly reader: ClaimReader; readonly clock: Clock };
+}
+
+/**
+ * The context pack (ADR 0015): one issue, its criteria, its completion policy, its last handoff, its prerequisites and
+ * its linked documents, each named by its source, within a byte budget. A read: it writes nothing, reads the runtime
+ * store read-only, never the search index, and only the files it names (all issue files only when a prerequisite's UID
+ * has to be found, or the issue's file name doesn't carry its ID).
+ */
+export async function issueContext(
+	{ content, claims }: ContextPorts,
+	project: ProjectDetail,
+	input: Omit<IssueContextInput, "scope">,
+): Promise<Outcome<IssueContext>> {
+	const asked = checkInput(input);
+	if (!asked.ok) return asked;
+	const { budget, format } = asked.value;
+	const wanted = parseIssueRef(input.ref);
+	if (!wanted.ok) return wanted;
+	if (project.state === "missing") {
+		const loaded = await loadProjectIssues(content, project);
+		if (!loaded.ok) return loaded;
+	}
+	const workflow = await readWorkflow(content, project);
+	const states = statesOf(workflow);
+	const slugs = workflow.definition === null ? null : states.map((state) => state.slug);
+
+	// Every issue file, read once and only when needed.
+	let all: IssueFile[] | null = null;
+	const loadAll = async (): Promise<Outcome<IssueFile[]>> => {
+		if (all !== null) return success(all);
+		const loaded = await loadProjectIssues(content, project, workflow);
+		if (!loaded.ok) return loaded;
+		all = loaded.value.files;
+		return success(all);
+	};
+
+	// The issue: by the files whose name starts with its ID, else by every file.
+	let issue: IssueFile | null = null;
+	if (wanted.value.kind === "id") {
+		const id = wanted.value.id;
+		const folder = await content.listIssueFiles(project.path);
+		if (folder.kind === "read") {
+			const named = folder.names.filter((name) => fileNameId(name) === id);
+			const files: IssueFile[] = [];
+			for (const name of named) {
+				const read = await content.readIssueFile(project.path, name);
+				if (read.kind !== "missing") files.push(viewIssue(name, read, slugs));
+			}
+			const found = findIssue(files, wanted.value, project);
+			if (found.ok) issue = found.value;
+			else if (found.error.code !== "not_found.issue") return found;
+		}
+	}
+	if (issue === null) {
+		const loaded = await loadAll();
+		if (!loaded.ok) return loaded;
+		const found = findIssue(loaded.value, wanted.value, project);
+		if (!found.ok) return found;
+		issue = found.value;
+	}
+	const { detail } = issue;
+	const ref = detail.id ?? detail.uid ?? detail.file;
+
+	// The live claim, and whether it is the caller's: one read-only read of the runtime store.
+	const read: ClaimRead | null =
+		detail.uid === null
+			? null
+			: await claims.reader.readClaim(
+					{ projectUid: project.uid, issueUid: detail.uid },
+					input.holder?.token,
+				);
+	const now = claims.clock.now();
+	const shown = read === null ? { claim: null, warnings: [] } : shownClaim(read, now);
+	const holds =
+		read !== null && read.kind === "read" && read.holds === true && shown.claim !== null;
+	const warnings: Diagnostic[] = [...shown.warnings];
+
+	// Prerequisites: each entry by its UID, in list order, at most the row limit.
+	const entries = detail.blocked_by;
+	let prerequisiteFiles: readonly IssueFile[] = [];
+	if (entries.length > 0) {
+		const loaded = await loadAll();
+		if (!loaded.ok) return loaded;
+		prerequisiteFiles = loaded.value;
+	}
+
+	const state = states.find((s) => s.slug === detail.status) ?? null;
+	const issueSource: ContextSource = {
+		kind: "issue",
+		path: detail.file,
+		uid: detail.uid,
+		revision: detail.revision,
+		included: "whole",
+	};
+	const issueSection: ContextIssueSection = {
+		source: issueSource,
+		id: detail.id,
+		uid: detail.uid,
+		title: detail.title,
+		status: detail.status,
+		status_label: state?.label ?? null,
+		category: state?.category ?? null,
+		priority: detail.priority,
+		assignee: detail.assignee,
+		labels: detail.labels,
+		estimate: detail.estimate,
+		due: detail.due,
+		blocked: detail.blocked,
+		block: detail.blocked
+			? {
+					type: detail.blocked_type,
+					reason: detail.blocked_reason,
+					owner: detail.blocked_owner,
+					next_action: detail.blocked_next_action,
+				}
+			: null,
+		claim:
+			shown.claim === null
+				? null
+				: {
+						yours: holds,
+						agent: shown.claim.agent,
+						actor: shown.claim.actor,
+						via: shown.claim.via,
+						generation: shown.claim.generation,
+						expires_at: shown.claim.expires_at,
+					},
+		claims_known: read === null || read.kind === "read",
+	};
+	const criteria = {
+		source: { ...issueSource },
+		acceptance_criteria: listOf(detail.criteria?.acceptance_criteria),
+		definition_of_done: listOf(detail.criteria?.definition_of_done),
+		checked_is_self_reported: true as const,
+	};
+	const completion = completionOf(workflow, detail.status, {
+		blockedBy: detail.blocked_by,
+		body: detail.body ?? "",
+		holds,
+		files: prerequisiteFiles,
+	});
+
+	// The last handoff: this issue's latest execution that has one.
+	const liveness = livenessFrom(read, now);
+	const handoff =
+		detail.uid === null || detail.id === null
+			? null
+			: await lastHandoff(content, project, detail.id, detail.uid, liveness, true);
+	if (handoff !== null && !handoff.ok) return handoff;
+
+	const prerequisites: ContextRow<{ readonly prerequisite: ContextPrerequisite }>[] = [];
+	const byUid = issuesByUid(prerequisiteFiles);
+	for (const entry of entries.slice(0, CONTEXT_ROW_LIMIT)) {
+		const judged = resolvePrerequisite(entry, byUid, states);
+		const file = judged.file;
+		if (file === null || file.detail.body === null) {
+			prerequisites.push({
+				kind: "omitted",
+				omission: {
+					section: "prerequisites",
+					ref: file?.detail.id ?? entry,
+					reason: "unreadable",
+					detail: file === null ? "missing" : (file.detail.diagnostics[0]?.code ?? "unreadable"),
+					bytes: null,
+					cut: null,
+					read_with: file === null ? null : `issue_show ${file.detail.id ?? entry}`,
+				},
+			});
+			continue;
+		}
+		const its = states.find((s) => s.slug === file.detail.status) ?? null;
+		const theirs =
+			file.detail.id === null || file.detail.uid === null
+				? null
+				: await lastHandoff(content, project, file.detail.id, file.detail.uid, null, false);
+		if (theirs !== null && !theirs.ok) return theirs;
+		const summary = theirs?.value ?? null;
+		prerequisites.push({
+			kind: "row",
+			prerequisite: {
+				source: {
+					kind: "issue",
+					path: file.detail.file,
+					uid: file.detail.uid,
+					revision: file.detail.revision,
+					included: "whole",
+				},
+				id: file.detail.id,
+				uid: file.detail.uid ?? entry,
+				title: file.detail.title,
+				status: file.detail.status,
+				status_label: its?.label ?? null,
+				category: its?.category ?? null,
+				done: judged.done,
+				last_handoff:
+					summary === null
+						? null
+						: (() => {
+								const capped = capText(summary.summary, CONTEXT_PREREQUISITE_HANDOFF_BYTES);
+								return {
+									source: { ...summary.section.source, included: capped.cut ? "cut" : "whole" },
+									execution: summary.section.execution,
+									entry: summary.section.entry,
+									summary: capped.text,
+									cut: capped.cut,
+								};
+							})(),
+			},
+		});
+	}
+	if (entries.length > CONTEXT_ROW_LIMIT) {
+		prerequisites.push({
+			kind: "omitted",
+			omission: limitOf("prerequisites", entries.length, ref),
+		});
+	}
+
+	// Linked documents, in list order: each found and read as `doc show` does, or left out with why.
+	const links = detail.documents;
+	const documents: ContextRow<{
+		readonly document: ContextDocument;
+		readonly part: { readonly text: string; readonly readWith: string };
+	}>[] = [];
+	for (const entry of links.slice(0, CONTEXT_ROW_LIMIT)) {
+		const found = await findDocument(content, project, entry);
+		if (found.kind === "found" && found.document.path === entry.normalize("NFC")) {
+			const { document } = found;
+			documents.push({
+				kind: "row",
+				document: {
+					source: {
+						kind: "document",
+						path: document.path,
+						uid: null,
+						revision: document.revision,
+						included: "whole",
+					},
+					path: document.path,
+					mount: found.mount.key,
+					title: document.title,
+					text: null,
+					cut: null,
+				},
+				part: { text: contextText(document.body), readWith: `doc_show ${document.path}` },
+			});
+			continue;
+		}
+		const reason = found.kind === "found" ? "missing" : found.reason;
+		documents.push({
+			kind: "omitted",
+			omission: {
+				section: "documents",
+				ref: entry,
+				reason:
+					reason === "too_large"
+						? "too_large"
+						: reason === "not_markdown"
+							? "unreadable"
+							: "unresolved",
+				detail: reason === "too_large" ? null : reason,
+				bytes: null,
+				cut: null,
+				read_with: null,
+			},
+		});
+	}
+	if (links.length > CONTEXT_ROW_LIMIT) {
+		documents.push({ kind: "omitted", omission: limitOf("documents", links.length, ref) });
+	}
+
+	const parts: ContextPackParts = {
+		ref,
+		title: detail.title,
+		project: { key: project.key, uid: project.uid },
+		budget,
+		issue: issueSection,
+		body: { text: contextText(detail.body ?? ""), readWith: `issue_show ${ref}` },
+		criteria,
+		completion,
+		handoff: handoff === null || handoff.value === null ? null : handoff.value,
+		prerequisites,
+		documents,
+	};
+	const pack = renderContextPack(parts);
+	if (!pack.ok) {
+		return failure(
+			"context.budget_too_small",
+			`The issue's facts, criteria and completion policy alone take ${pack.requiredBytes} bytes, more than the budget of ${budget}.`,
+			{
+				hint: `Ask for at least ${pack.requiredBytes} bytes: --budget ${pack.requiredBytes} (budget_bytes over MCP).`,
+				details: { required_bytes: pack.requiredBytes, budget_bytes: budget },
+			},
+		);
+	}
+
+	// Every file the pack read, in the order of the parts, and what of it is in.
+	const sources: ContextSource[] = [
+		{ ...issueSource, included: includedOf(pack.body) },
+		completion.source,
+	];
+	if (parts.handoff !== null) {
+		sources.push({ ...parts.handoff.section.source, included: includedOf(pack.handoff) });
+	}
+	prerequisites.forEach((entry, i) => {
+		if (entry.kind !== "row") return;
+		const isIn = pack.prerequisites[i] === true;
+		const { prerequisite } = entry;
+		sources.push({ ...prerequisite.source, included: isIn ? "whole" : "omitted" });
+		const theirs = prerequisite.last_handoff;
+		if (theirs !== null) {
+			sources.push({ ...theirs.source, included: isIn ? theirs.source.included : "omitted" });
+		}
+	});
+	documents.forEach((entry, i) => {
+		if (entry.kind !== "row") return;
+		const outcome = pack.documents[i];
+		const included = outcome === undefined || !outcome.row ? "omitted" : includedOf(outcome.text);
+		sources.push({ ...entry.document.source, included });
+	});
+
+	if (pack.omitted.length > 0) {
+		warnings.push({
+			code: "context.omitted",
+			severity: "warning",
+			message: `The pack left out ${pack.omitted.length} ${pack.omitted.length === 1 ? "part" : "parts"}, each listed in omitted with its reason and the tool that reads it.`,
+		});
+	}
+
+	const head = {
+		project: { uid: project.uid, key: project.key, name: project.name, path: project.path },
+		issue: { id: detail.id, uid: detail.uid },
+		format,
+		budget_bytes: budget,
+		bytes: pack.bytes,
+		estimated_tokens: Math.ceil(pack.bytes / 4),
+		token_estimate: "bytes/4" as const,
+		pack_revision: pack.packRevision,
+		sources,
+		omitted: pack.omitted,
+	};
+	if (format === "markdown") return success({ ...head, markdown: pack.markdown }, warnings);
+
+	const sections: ContextSections = {
+		issue: {
+			...issueSection,
+			source: sources[0] as ContextSource,
+			...textFields(pack.body),
+		},
+		criteria,
+		completion,
+		handoff:
+			parts.handoff === null || !isIn(pack.handoff)
+				? null
+				: {
+						...parts.handoff.section,
+						source: { ...parts.handoff.section.source, included: includedOf(pack.handoff) },
+						text: pack.handoff.text,
+						cut: pack.handoff.state === "cut" ? pack.handoff.cut : null,
+					},
+		prerequisites: prerequisites.flatMap((entry, i) =>
+			entry.kind === "row" && pack.prerequisites[i] === true ? [entry.prerequisite] : [],
+		),
+		documents: documents.flatMap((entry, i) => {
+			const outcome = pack.documents[i];
+			if (entry.kind !== "row" || outcome === undefined || !outcome.row) return [];
+			const text = outcome.text;
+			return [
+				{
+					...entry.document,
+					source: { ...entry.document.source, included: includedOf(text) },
+					text:
+						text.state === "whole" || text.state === "cut"
+							? text.text
+							: text.state === "none"
+								? ""
+								: null,
+					cut: text.state === "cut" ? text.cut : null,
+				},
+			];
+		}),
+	};
+	return success({ ...head, sections }, warnings);
+}
+
+function checkInput(
+	input: Omit<IssueContextInput, "scope">,
+): Outcome<{ readonly budget: number; readonly format: ContextFormat }> {
+	const budget = input.budget_bytes ?? CONTEXT_BUDGET_DEFAULT;
+	if (
+		typeof budget !== "number" ||
+		!Number.isSafeInteger(budget) ||
+		budget < CONTEXT_BUDGET_MIN ||
+		budget > CONTEXT_BUDGET_MAX
+	) {
+		return failure(
+			"invalid_input",
+			`The budget must be a whole number of bytes from ${CONTEXT_BUDGET_MIN} to ${CONTEXT_BUDGET_MAX}.`,
+			{ details: { field: "budget_bytes", value: input.budget_bytes ?? null } },
+		);
+	}
+	const format = input.format ?? "markdown";
+	if (!(CONTEXT_FORMATS as readonly unknown[]).includes(format)) {
+		return failure("invalid_input", "The format must be markdown or json.", {
+			details: { field: "format", value: format },
+		});
+	}
+	if (input.holder !== undefined && !isHolder(input.holder)) {
+		return failure("invalid_input", "The holder must have a token, an actor and a via.", {
+			details: { field: "holder" },
+		});
+	}
+	return success({ budget, format });
+}
+
+function isHolder(holder: ClaimHolder): boolean {
+	return typeof holder === "object" && holder !== null && typeof holder.token === "string";
+}
+
+function listOf(list: CriteriaList | undefined): ContextCriteriaList {
+	if (list === undefined) return { checked: 0, total: 0, items: [] };
+	return {
+		checked: list.checked,
+		total: list.total,
+		items: list.items.map(({ id, text, checked, removed }) => ({ id, text, checked, removed })),
+	};
+}
+
+function limitOf(
+	section: "prerequisites" | "documents",
+	count: number,
+	ref: string,
+): ContextOmission {
+	return {
+		section,
+		ref,
+		reason: "limit",
+		detail: `${count - CONTEXT_ROW_LIMIT} more`,
+		bytes: null,
+		cut: null,
+		read_with: `issue_show ${ref}`,
+	};
+}
+
+function includedOf(outcome: ContextTextOutcome): ContextSource["included"] {
+	switch (outcome.state) {
+		case "whole":
+		case "none":
+			return "whole";
+		case "cut":
+			return "cut";
+		case "omitted":
+			return "omitted";
+	}
+}
+
+function isIn(
+	outcome: ContextTextOutcome,
+): outcome is Extract<ContextTextOutcome, { state: "whole" | "cut" }> {
+	return outcome.state === "whole" || outcome.state === "cut";
+}
+
+function textFields(outcome: ContextTextOutcome): Pick<ContextIssueSection, "body" | "cut"> {
+	if (outcome.state === "omitted") return {};
+	if (outcome.state === "none") return { body: "", cut: null };
+	return { body: outcome.text, cut: outcome.state === "cut" ? outcome.cut : null };
+}
+
+/** The issue's executions' liveness, from the claim read already made (ADR 0014's states). */
+function livenessFrom(read: ClaimRead | null, clock: Date): Liveness {
+	if (read === null || read.kind !== "read") return { kind: "unavailable" };
+	const claims = new Map();
+	const issueUid = read.executions[0]?.issueUid;
+	if (read.record !== null && issueUid !== undefined) claims.set(issueUid, read.record);
+	return {
+		kind: "read",
+		rows: new Map(read.executions.map((row) => [row.uid, row])),
+		claims,
+		time: claimTime(clock, read.highWater),
+		epoch: { epoch: read.epoch, rotatedAt: null, reason: null, by: null },
+	};
+}
+
+/**
+ * An issue's last Handoff entry, from its latest execution that has one (newest by start time, then number): the
+ * section the pack shows, the entry's whole text and the summary before its first field. Null when none has one.
+ */
+async function lastHandoff(
+	content: ContentReader,
+	project: ProjectDetail,
+	issueId: string,
+	issueUid: string,
+	liveness: Liveness | null,
+	whole: boolean,
+): Promise<
+	Outcome<{
+		readonly section: ContextHandoffSection;
+		readonly part: { readonly text: string; readonly readWith: string };
+		readonly summary: string;
+	} | null>
+> {
+	const loaded = await loadExecutions(content, project.path, project.uid, namesIssue(issueId));
+	if (!loaded.ok) return loaded;
+	const files = loaded.value
+		.filter((file) => file.issueUid === issueUid && file.body !== null)
+		.sort(newestFirst);
+	const file = files.find((candidate) =>
+		(candidate.body?.entries ?? []).some((entry) => entry.kind === "Handoff"),
+	);
+	if (file === undefined) return success(null);
+	const entry = (file.body?.entries ?? []).filter((e) => e.kind === "Handoff").at(-1);
+	if (entry === undefined) return success(null);
+	const id = file.id ?? file.name.replace(/\.md$/, "");
+	const summary = liveness === null ? null : summarize(file, liveness, issueId);
+	// `execution_show <issue>` shows the live execution, else the latest: name the execution when it is another one.
+	const shownByIssue =
+		files.find((candidate) => {
+			const row = liveness === null ? null : summarize(candidate, liveness, issueId);
+			return row !== null && (row.state === "running" || row.state === "waiting");
+		}) ?? files[0];
+	const readWith = `execution_show ${shownByIssue === file ? issueId : id}`;
+	const text = whole ? contextText(entrySource(file.text ?? "", entry.line)) : "";
+	return success({
+		section: {
+			source: {
+				kind: "execution",
+				path: file.file,
+				uid: file.uid,
+				revision: file.revision,
+				included: "whole",
+			},
+			execution: id,
+			entry: `Handoff ${entry.n ?? ""}`.trim(),
+			state: summary?.state ?? "orphaned",
+			agent: file.agent,
+			actor: file.actor,
+			via: file.via,
+			text: "",
+			cut: null,
+		},
+		part: { text, readWith },
+		summary: contextText(entry.text),
+	});
+}
+
+/** Newest first: by start time, then by number, then by file. */
+function newestFirst(a: ExecutionFile, b: ExecutionFile): number {
+	const at = (b.startedAt ?? "").localeCompare(a.startedAt ?? "");
+	if (at !== 0) return at;
+	const na = splitExecutionId(a.id ?? "")?.n ?? 0;
+	const nb = splitExecutionId(b.id ?? "")?.n ?? 0;
+	return nb - na || b.file.localeCompare(a.file);
+}
+
+/** The completion policy (ADR 0015): the moves from the issue's state, where submit would go, and the route to done. */
+function completionOf(
+	workflow: ProjectWorkflow,
+	status: string | null,
+	subject: {
+		readonly blockedBy: readonly string[];
+		readonly body: string;
+		readonly holds: boolean;
+		readonly files: readonly IssueFile[];
+	},
+): ContextCompletionSection {
+	const source: ContextSource =
+		workflow.source === "preset"
+			? {
+					kind: "preset",
+					path: workflow.setting ?? "simple",
+					uid: null,
+					revision: null,
+					included: "whole",
+				}
+			: {
+					kind: "workflow",
+					path: workflow.file ?? ".shipfr/project.md",
+					uid: null,
+					revision: workflow.revision,
+					included: "whole",
+				};
+	const definition = workflow.definition;
+	const base = { source, workflow: definition?.name ?? null, valid: definition !== null };
+	const current =
+		definition === null ? undefined : definition.states.find((state) => state.slug === status);
+	if (definition === null || current === undefined) {
+		return {
+			...base,
+			state: status,
+			state_label: null,
+			category: null,
+			submit: null,
+			moves: [],
+			route_to_done: null,
+		};
+	}
+	const { states } = definition;
+	const judge = (to: string): MoveReason[] =>
+		moveReasons(
+			definition,
+			current.slug,
+			to,
+			{ blockedBy: subject.blockedBy, body: subject.body },
+			{ holdsClaim: subject.holds, files: subject.files },
+		);
+	const moves: ContextMove[] = nextOf(current, states).map((target) => {
+		const reasons = judge(target.slug);
+		return {
+			to: target.slug,
+			label: target.label,
+			category: target.category,
+			requires: target.requires,
+			allowed: reasons.length === 0,
+			reasons,
+		};
+	});
+	// Submit (ADR 0014), as issue submit decides it: the issue's own review state (a resend moves nothing), else the
+	// first review state, in workflow order, this state may move to, with its gates; it needs your live claim.
+	const target = submitTarget(definition, current.slug, undefined);
+	let submit: ContextCompletionSection["submit"];
+	const review = target.ok ? states.find((state) => state.slug === target.value.to) : undefined;
+	if (!target.ok || target.value.reason !== null || review === undefined) {
+		const reason: MoveReason =
+			target.ok && target.value.reason !== null
+				? target.value.reason
+				: {
+						code: "review_state",
+						message: "The workflow has no review state to submit to",
+						review: [],
+						next: [],
+					};
+		submit = { to: null, label: null, allowed: false, reasons: [reason] };
+	} else {
+		const gates =
+			review.slug === current.slug
+				? []
+				: judge(review.slug).filter((reason) => reason.code !== "claim");
+		const reasons: MoveReason[] = subject.holds
+			? gates
+			: [{ code: "claim", message: `Submitting needs your live claim` }, ...gates];
+		submit = { to: review.slug, label: review.label, allowed: reasons.length === 0, reasons };
+	}
+	return {
+		...base,
+		state: current.slug,
+		state_label: current.label,
+		category: current.category,
+		submit,
+		moves,
+		route_to_done: routeToDone(definition, current),
+	};
+}
+
+/** The states a state may move to: `next` as written, or every other state in workflow order for `any`. */
+function nextOf(state: WorkflowState, states: readonly WorkflowState[]): WorkflowState[] {
+	if (state.next === "any") return states.filter((s) => s.slug !== state.slug);
+	return state.next.flatMap((slug) => states.filter((s) => s.slug === slug));
+}
+
+/** The shortest path along `next` to a `done` state, ties broken by workflow order; [] when done; null when none. */
+function routeToDone(
+	definition: WorkflowDefinition,
+	from: WorkflowState,
+): ContextCompletionSection["route_to_done"] {
+	if (from.category === "done") return [];
+	const { states } = definition;
+	const order = new Map(states.map((state, i) => [state.slug, i]));
+	const previous = new Map<string, string | null>([[from.slug, null]]);
+	let frontier = [from];
+	while (frontier.length > 0) {
+		const next: WorkflowState[] = [];
+		for (const state of frontier) {
+			const targets = nextOf(state, states).sort(
+				(a, b) => (order.get(a.slug) ?? 0) - (order.get(b.slug) ?? 0),
+			);
+			for (const target of targets) {
+				if (previous.has(target.slug)) continue;
+				previous.set(target.slug, state.slug);
+				next.push(target);
+			}
+		}
+		const done = next
+			.filter((state) => state.category === "done")
+			.sort((a, b) => (order.get(a.slug) ?? 0) - (order.get(b.slug) ?? 0))[0];
+		if (done !== undefined) {
+			const path: WorkflowState[] = [];
+			let at: string | null = done.slug;
+			while (at !== null && at !== from.slug) {
+				const step = states.find((state) => state.slug === at) as WorkflowState;
+				path.unshift(step);
+				at = previous.get(at) ?? null;
+			}
+			return path.map((step) => ({ state: step.slug, label: step.label, requires: step.requires }));
+		}
+		frontier = next;
+	}
+	return null;
+}

@@ -6,6 +6,17 @@ export {
 	bodyLines,
 } from "./body-lines.ts";
 export {
+	type ContextPackParts,
+	type ContextPackResult,
+	type ContextRow,
+	type ContextTextOutcome,
+	type ContextTextPart,
+	capText,
+	contextText,
+	fenceFor,
+	renderContextPack,
+} from "./context-pack.ts";
+export {
 	type EditListItemsInput,
 	editListItems,
 	type ItemData,
@@ -28,6 +39,7 @@ export {
 	type ExecutionBody,
 	type ExecutionEntryKind,
 	type ExecutionEntrySource,
+	entrySource,
 	formatExecutionEntry,
 	type NewExecutionEntry,
 	readEntryText,

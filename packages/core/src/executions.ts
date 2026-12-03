@@ -165,6 +165,8 @@ export interface ExecutionFile {
 	readonly outcome: ExecutionOutcome | null;
 	/** The body's entries; null when the file can't be parsed. */
 	readonly body: ExecutionBody | null;
+	/** The body's text as read, for an entry's own text (ADR 0015); absent when the file can't be parsed. */
+	readonly text?: string;
 	readonly diagnostics: readonly Diagnostic[];
 	/** No error: ShipFR may write it. */
 	readonly valid: boolean;
@@ -267,6 +269,7 @@ export function viewExecution(
 		endedAt,
 		outcome: ended,
 		body,
+		text: source.body,
 		diagnostics: ordered,
 		valid: !hasError(ordered),
 		newerSchema: validation.newerSchema,

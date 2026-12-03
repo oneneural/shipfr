@@ -64,6 +64,7 @@ function fakeApi(
 		readyIssues: answer("readyIssues"),
 		nextIssue: answer("nextIssue"),
 		showIssue: answer("showIssue"),
+		issueContext: answer("issueContext"),
 		editIssue: answer("editIssue"),
 		createIssue: answer("createIssue"),
 		claimIssue: answer("claimIssue"),
@@ -135,7 +136,7 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("tools/list", () => {
-	it("lists the twenty-eight tools with titles, annotations and object input schemas", async () => {
+	it("lists the twenty-nine tools with titles, annotations and object input schemas", async () => {
 		const client = await connect(fakeApi());
 		const { tools } = await client.listTools();
 		expect(tools.map((t) => t.name)).toStrictEqual([
@@ -146,6 +147,7 @@ describe("tools/list", () => {
 			"issue_ready",
 			"issue_next",
 			"issue_show",
+			"issue_context",
 			"doc_list",
 			"doc_show",
 			"search",
@@ -371,6 +373,72 @@ describe("tools/list", () => {
 		expect(client.getInstructions()).toContain("issue_block");
 		expect(client.getInstructions()).toContain("search");
 		expect(client.getServerVersion()).toMatchObject({ name: "shipfr", version: "1.2.3" });
+	});
+});
+
+describe("issue_context", () => {
+	it("is a read that sends the session's holder, and gives the Markdown pack as its text block", async () => {
+		const calls: Calls = [];
+		const pack = {
+			pack_revision: "sha256:00",
+			markdown: "# Context for ATL-1: Sign in\n\n## Issue\n",
+		};
+		const client = await connect(fakeApi({ issueContext: ok(pack) }, calls));
+		const { tools } = await client.listTools();
+		const listed = tools.find((t) => t.name === "issue_context");
+		expect(listed?.annotations?.readOnlyHint).toBe(true);
+		expect(Object.keys(listed?.inputSchema.properties ?? {})).toStrictEqual([
+			"project",
+			"ref",
+			"budget_bytes",
+			"format",
+		]);
+		const result = await client.callTool({
+			name: "issue_context",
+			arguments: { ref: "ATL-1", budget_bytes: 2048 },
+		});
+		expect(calls).toStrictEqual([
+			[
+				"issueContext",
+				{
+					scope: { cwd: CWD },
+					ref: "ATL-1",
+					budget_bytes: 2048,
+					holder: { token: TOKEN, actor: "ship-cl", via: "mcp test" },
+				},
+			],
+		]);
+		expect(result.content).toStrictEqual([{ type: "text", text: pack.markdown }]);
+		expect(result.structuredContent).toMatchObject({
+			ok: true,
+			command: "issue.context",
+			data: pack,
+		});
+		expect(result.structuredContent).not.toHaveProperty("meta.attribution");
+	});
+
+	it("gives the envelope as its text block for the json format and for an error", async () => {
+		const sections = ok({ pack_revision: "sha256:00", sections: {} });
+		const client = await connect(fakeApi({ issueContext: sections }));
+		const json = await call(client, "issue_context", { ref: "ATL-1", format: "json" });
+		expect(json.envelope).toMatchObject({ ok: true, data: { sections: {} } });
+		const refused = await connect(
+			fakeApi({
+				issueContext: {
+					ok: false,
+					error: { code: "context.budget_too_small", message: "Too small." },
+				},
+			}),
+		);
+		const failed = await call(refused, "issue_context", { ref: "ATL-1", budget_bytes: 1024 });
+		expect(failed.isError).toBe(true);
+		expect(failed.envelope).toMatchObject({ error: { code: "context.budget_too_small" } });
+	});
+
+	it("refuses a format other than markdown or json", async () => {
+		const client = await connect(fakeApi());
+		const { envelope } = await call(client, "issue_context", { ref: "ATL-1", format: "yaml" });
+		expect(envelope).toMatchObject({ ok: false, error: { code: "invalid_input" } });
 	});
 });
 
@@ -1606,7 +1674,7 @@ describe("server_info", () => {
 			service: { version: "1.2.3", current: true },
 			tools: { count: TOOLS.length, names: TOOLS.map((t) => t.name) },
 		});
-		expect(data.tools.count).toBe(28);
+		expect(data.tools.count).toBe(29);
 		expect(JSON.stringify(envelope)).not.toContain(TOKEN);
 		expect(calls).toContainEqual(["showProject", { cwd: CWD }]);
 	});

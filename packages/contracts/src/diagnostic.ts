@@ -93,7 +93,8 @@ export type DiagnosticCode =
 	| "mcp.client_not_configured"
 	| "mcp.client_entry_differs"
 	| "scope.no_project"
-	| "scope.unresolved";
+	| "scope.unresolved"
+	| "context.omitted";
 
 /** Errors make a file invalid; warnings and notes are shown and block nothing (ADR 0001). */
 export type Severity = "error" | "warning" | "note";

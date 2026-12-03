@@ -14,6 +14,7 @@ export type CommandName =
 	| "project.reset-claims"
 	| "issue.list"
 	| "issue.show"
+	| "issue.context"
 	| "issue.ready"
 	| "issue.next"
 	| "issue.edit"

@@ -165,7 +165,7 @@ export async function submitIssue(
 
 		// The target, then the move rule: every reason at once.
 		const from = detail.status;
-		const target = targetOf(workflow.value, from, input.to);
+		const target = submitTarget(workflow.value, from, input.to);
 		if (!target.ok) return target;
 		const to = target.value.to;
 		const reasons: MoveReason[] =
@@ -337,7 +337,7 @@ export async function submitIssue(
  * when it is in one already (a resend moves nothing); or else the first `review` state, in workflow order, that the
  * current state may move to. None: the reason `review_state`.
  */
-function targetOf(
+export function submitTarget(
 	workflow: WorkflowDefinition,
 	from: string,
 	to: string | undefined,

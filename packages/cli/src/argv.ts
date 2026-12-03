@@ -60,12 +60,15 @@ export function commandOf(argv: readonly string[]): CommandName {
 		"--branch",
 		"--revision",
 		"--to",
+		"--budget",
+		"--format",
 	]);
 	const words = argv.filter((arg, i) => !arg.startsWith("-") && !takesValue.has(argv[i - 1] ?? ""));
 	if (words[0] === "workspace") return "workspace";
 	if (words[0] === "open") return "open";
 	if (words[0] === "search") return "search";
 	if (words[0] === "next") return "issue.next";
+	if (words[0] === "context") return "issue.context";
 	if (words[0] === "index") {
 		if (words[1] === "status") return "index.status";
 		if (words[1] === "rebuild") return "index.rebuild";
@@ -102,6 +105,7 @@ export function commandOf(argv: readonly string[]): CommandName {
 		if (words[1] === "ready") return "issue.ready";
 		if (words[1] === "next") return "issue.next";
 		if (words[1] === "show") return "issue.show";
+		if (words[1] === "context") return "issue.context";
 		if (words[1] === "edit") return "issue.edit";
 		if (words[1] === "block") return "issue.block";
 		if (words[1] === "unblock") return "issue.unblock";

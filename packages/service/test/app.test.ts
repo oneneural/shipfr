@@ -84,6 +84,7 @@ const validInputs: Record<keyof ShipfrApi, unknown> = {
 	readyIssues: { scope, limit: 5, cursor: "c" },
 	nextIssue: { scope, claim: true, holder: HOLDER, lease_minutes: 30, idempotency_key: "k-1" },
 	showIssue: { scope, ref: "ATL-42" },
+	issueContext: { scope, ref: "ATL-42", budget_bytes: 2048, format: "json", holder: HOLDER },
 	editIssue: {
 		scope,
 		ref: "ATL-42",

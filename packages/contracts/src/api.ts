@@ -16,6 +16,7 @@ import type {
 	ResetClaimsInput,
 	RevokeClaimInput,
 } from "./claim.ts";
+import type { IssueContext, IssueContextInput } from "./context.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 import type {
 	DocList,
@@ -320,6 +321,11 @@ export interface ShipfrApi {
 	workspace(): Promise<Outcome<WorkspaceInfo>>;
 	listIssues(input: ListIssuesInput): Promise<Outcome<IssueList>>;
 	showIssue(input: ShowIssueInput): Promise<Outcome<IssueShow>>;
+	/**
+	 * The context pack (ADR 0015): everything an agent needs for one issue in one bounded read, each part named by its
+	 * source and revision, with what was left out. Reads only the files it names; the same inputs give the same bytes.
+	 */
+	issueContext(input: IssueContextInput): Promise<Outcome<IssueContext>>;
 	/**
 	 * The project's ready work (ADR 0013): the issues free to take, in order, a page at a time, with what was left out
 	 * and why. Reads only: never a project file, never the runtime store's creation or migration.
