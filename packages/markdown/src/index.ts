@@ -24,11 +24,13 @@ export {
 export {
 	type AppendEntryResult,
 	appendExecutionEntry,
+	type EntryText,
 	type ExecutionBody,
 	type ExecutionEntryKind,
 	type ExecutionEntrySource,
 	formatExecutionEntry,
 	type NewExecutionEntry,
+	readEntryText,
 	readExecutionBody,
 } from "./execution-entries.ts";
 export { type FileEntry, type FileValue, formatNewFile } from "./format-new-file.ts";

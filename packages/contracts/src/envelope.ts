@@ -50,6 +50,8 @@ export type CommandName =
 	| "execution.list"
 	| "execution.show"
 	| "execution.resume"
+	| "execution.progress"
+	| "execution.handoff"
 	| "search"
 	| "index.status"
 	| "index.rebuild"

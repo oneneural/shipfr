@@ -7,8 +7,9 @@ import type { EditableField, MoveOverride } from "./issue.ts";
  * `project.claims_reset` (issue null) when a project's claim epoch moves on and live claims end. Files changed outside
  * ShipFR while the service runs give `issue.created`, `issue.edited`, `issue.renamed`, `issue.deleted` and
  * `project.edited`, and a mounted document's file `document.changed` (ShipFR writes no document, so its origin is
- * always `external`). Opening an execution, appending to it and ending it give `execution.started`,
- * `execution.updated` and `execution.ended` (ADR 0014), naming the execution and its issue. A client meeting a kind it doesn't know reads the project again.
+ * always `external`). Opening an execution, appending an entry to it (a progress report, a handoff or a resume)
+ * and ending it give `execution.started`, `execution.updated` and `execution.ended` (ADR 0014), naming the execution
+ * and its issue. A client meeting a kind it doesn't know reads the project again.
  */
 export type ChangeKind =
 	| "issue.created"

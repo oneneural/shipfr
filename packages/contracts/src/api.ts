@@ -29,10 +29,13 @@ import type {
 import type { ShipfrError } from "./errors.ts";
 import type {
 	ExecutionList,
+	ExecutionPost,
 	ExecutionResume,
 	ExecutionShow,
 	ExecutionStart,
 	ListExecutionsInput,
+	PostHandoffInput,
+	PostProgressInput,
 	ResumeExecutionInput,
 	ShowExecutionInput,
 	StartExecutionInput,
@@ -383,4 +386,11 @@ export interface ShipfrApi {
 	 * `Resumed` entry. The caller's own live execution is returned as it is.
 	 */
 	resumeExecution(input: ResumeExecutionInput): Promise<Outcome<ExecutionResume>>;
+	/**
+	 * Appends a progress report to the caller's live execution (ADR 0014), under its live claim, whose lease it renews;
+	 * opens an execution first when none is live under the claim.
+	 */
+	postProgress(input: PostProgressInput): Promise<Outcome<ExecutionPost>>;
+	/** Appends a handoff to the caller's live execution, as `postProgress` does: what the next session needs. */
+	postHandoff(input: PostHandoffInput): Promise<Outcome<ExecutionPost>>;
 }

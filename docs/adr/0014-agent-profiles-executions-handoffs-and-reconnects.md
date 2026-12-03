@@ -345,6 +345,20 @@ SHIP-277.6, on the installed binary (`shipfr-0.7.0-pre.1.tgz` packed from the re
 
 So **`execution resume`** takes `issue claim`'s time plus 48 ms (budget: plus 50 ms), or plus 30 ms against a claim that also makes a new token, which a resume always has. Beyond the claim's transaction it reads the one execution file named by the handle, appends `## Resumed` with the journal, and answers from the file it wrote. A first build that answered through `execution show` read every issue and every execution file again and took plus 121 ms; it was changed before review.
 
+### Measured: progress and handoff, 2026-12-03
+
+SHIP-277.4, on the installed binary (`shipfr-0.7.0-pre.1.tgz` packed from the progress and handoff branch rebased on SHIP-277.6, installed with npm into a temporary prefix, with a temporary `HOME` and `SHIPFR_HOME`), macOS on an Apple M4 Max, with other builds running on the machine (reported load average 58 to 73). Each command is a new process run from the project folder, with no service running, so it works in-process. One project of three issues; ATL-1's execution file was padded to 1,000,127 bytes with 1,990 Progress entries, as a long session leaves it. Each round runs five sets: `issue edit` on ATL-2, `execution progress ATL-1` (a phase and a summary), `issue edit` on ATL-3, then `execution handoff ATL-1` (a branch, and a body from standard input with Done, Remaining and Next step). Five rounds; a round's figure is its median. CPU time is the process's user and system time (`/usr/bin/time -p`, 10 ms steps).
+
+| Command | Wall, median | Wall, round medians | CPU, median of all runs |
+| --- | --- | --- | --- |
+| `issue edit --json` | 142 ms | 135, 140, 144, 145, 142 ms | 130 ms (50 runs) |
+| `execution progress --json`, file near 1 MiB | 151 ms | 151, 151, 160, 154, 150 ms | 140 ms (25 runs) |
+| `execution handoff --json`, file near 1 MiB | 152 ms | 149, 152, 151, 216, 157 ms | 140 ms (25 runs) |
+
+So the budget holds: progress and handoff take `issue edit`'s time plus 9 to 10 ms (budget: plus 50 ms), on wall and CPU time alike. Core reads and parses the 1 MiB file once under the lock, to number the entry, and answers from that read; the store reads it again to check its revision as it appends, and writes it once. An edit reads and writes one small issue. The file ended at 1,005,218 bytes and 2,040 entries, read back with no diagnostics.
+
+A first build read and parsed the file five times per post. On CPU time it took `issue edit`'s time plus 70 to 80 ms, over the budget, so it now reuses the file read under the lock and doesn't read the file again after the append. An earlier run of this build before the rebase, at a load the wall times show (edit 904 ms), gave the same picture on CPU time: edit 220 ms, progress and handoff 250 ms.
+
 ### Versioning: `schema_version` stays 1
 
 - **Issue files and the descriptor don't change.** No key is added to them.

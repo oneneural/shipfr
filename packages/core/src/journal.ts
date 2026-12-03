@@ -297,11 +297,14 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 			(entry.expectedRevision === null ? now === null : now === entry.expectedRevision);
 		if (now === entry.newRevision) {
 			await settle("forward");
-			// An execution write's key is freed: sent again, it opens or appends from the claim as it is now.
+			// An execution write's key is freed, sent again to open or append from the claim as it is now, unless it is
+			// a keyed entry's append, planned in full: its key gets that answer, so a resend never appends twice.
 			const receipt =
-				entry.key === null || execution
+				entry.key === null || (execution && entry.planned === null)
 					? null
-					: await receiptOf(ports, project, entry, read.kind === "read" ? read.modifiedAt : null);
+					: execution
+						? success(entry.planned)
+						: await receiptOf(ports, project, entry, read.kind === "read" ? read.modifiedAt : null);
 			await runtime.endWrite(entry.id, { key: entry.key, receipt }, clock.now());
 		} else if (before) {
 			await settle("back");

@@ -12,6 +12,7 @@ import { type ClaimOperation, type ClaimRequest, parseRequest, resetClaims } fro
 import { createIssue } from "./create-issue.ts";
 import { listDocs, resolveMounts, showDoc } from "./docs.ts";
 import { editIssue } from "./edit-issue.ts";
+import { postHandoff, postProgress } from "./execution-posts.ts";
 import { listExecutions, showExecution } from "./execution-reads.ts";
 import { resumeExecution } from "./execution-resume.ts";
 import { claimAndRecord, findTarget, startExecution } from "./execution-writes.ts";
@@ -336,6 +337,27 @@ export function createShipfr(ports: Ports): ShipfrApi {
 						const gate = await gateWrite(ports, project);
 						if (!gate.ok) return gate;
 						return decorate(await resumeExecution(ports, project, input), gate.value, undefined);
+					}),
+				),
+			),
+		// Appends under the project lock and the caller's live claim, which it renews (ADR 0014, calls 6 and 9).
+		postProgress: ({ scope, ...input }) =>
+			guard(() =>
+				inProject(scope, "write", (project) =>
+					ports.locks.withProjectLock(project.uid, async () => {
+						const gate = await gateWrite(ports, project);
+						if (!gate.ok) return gate;
+						return decorate(await postProgress(ports, project, input), gate.value, undefined);
+					}),
+				),
+			),
+		postHandoff: ({ scope, ...input }) =>
+			guard(() =>
+				inProject(scope, "write", (project) =>
+					ports.locks.withProjectLock(project.uid, async () => {
+						const gate = await gateWrite(ports, project);
+						if (!gate.ok) return gate;
+						return decorate(await postHandoff(ports, project, input), gate.value, undefined);
 					}),
 				),
 			),

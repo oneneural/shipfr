@@ -2,6 +2,7 @@ import type {
 	ExecutionChange,
 	ExecutionEntry,
 	ExecutionList,
+	ExecutionPost,
 	ExecutionResume,
 	ExecutionShow,
 	ExecutionStart,
@@ -52,6 +53,46 @@ export function executionStart(
 			`Release the claim when you stop (\`shipfr issue release ${name}\`): the execution ends with it.`,
 		),
 	].join("\n")}\n`;
+}
+
+/** `execution progress` and `execution handoff`: the entry as written, the execution's state and the renewed claim. */
+export function executionPost(
+	{ project, issue, opened, claim, execution, entry }: ExecutionPost,
+	ctx: HumanContext,
+): string {
+	const { style } = ctx;
+	const name = shown(issue.id, issue.uid);
+	const title = `${entry.kind[0]?.toUpperCase()}${entry.kind.slice(1)} ${entry.n ?? ""}`.trim();
+	const lines = [
+		style.bold(projectLine(project, ctx)),
+		"",
+		style.bold(`${title} posted to ${execution.id} on ${name}  ${execution.state}`),
+		...labelled(
+			[
+				...(opened
+					? ([["Opened", `${execution.id}: no execution was live under your claim`]] as [
+							string,
+							string,
+						][])
+					: []),
+				["Claimed by", holderText(claim)],
+				["Until", claim.expires_at],
+				["File", execution.file],
+			],
+			style,
+		),
+		"",
+		...entryLines(entry, ctx),
+	];
+	if (execution.state === "waiting") {
+		lines.push(
+			"",
+			style.dim(
+				"The execution is waiting on an answer until your next progress report or handoff.",
+			),
+		);
+	}
+	return `${lines.join("\n")}\n`;
 }
 
 /** The line a claim, a release or `issue next` prints about the execution it opened, kept or ended. */

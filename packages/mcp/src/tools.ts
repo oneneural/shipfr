@@ -17,10 +17,14 @@ import {
 	type DocShowArgs,
 	docListSchema,
 	docShowSchema,
+	type ExecutionHandoffArgs,
 	type ExecutionListArgs,
+	type ExecutionProgressArgs,
 	type ExecutionResumeArgs,
 	type ExecutionShowArgs,
+	executionHandoffSchema,
 	executionListSchema,
+	executionProgressSchema,
 	executionResumeSchema,
 	executionShowSchema,
 	type IssueBlockArgs,
@@ -554,6 +558,36 @@ export const TOOLS: readonly Tool[] = [
 			}
 			return outcome;
 		},
+	}),
+	tool<ExecutionProgressArgs>({
+		name: "execution_progress",
+		title: "Post progress",
+		description:
+			"Posts a progress report to your live execution on an issue (as `shipfr execution progress --json`): a summary of what happened, an optional phase and links, and a blocker when you are waiting on an answer. It needs your live claim on the issue and renews its lease; if no execution is live under it, one is opened first. Without your live claim it is conflict.claim_held (someone else holds it) or conflict.claim_lost (details.reason: expired, released, revoked, reset, superseded or never), and nothing is written. Text with a heading of level 1 to 3 or an open code fence is invalid_input (details.field, details.line). The answer has the entry as written and the execution's state.",
+		schema: executionProgressSchema,
+		command: "execution.progress",
+		readOnly: false,
+		call: (api, args, cwd, session) =>
+			api.postProgress({
+				scope: scopeOf(cwd, args.project),
+				...rest(args),
+				holder: session.holder(),
+			}),
+	}),
+	tool<ExecutionHandoffArgs>({
+		name: "execution_handoff",
+		title: "Hand off",
+		description:
+			"Posts a handoff to your live execution on an issue (as `shipfr execution handoff --json`), so the next session can carry on: done, remaining and next_step (required), and optionally a summary, branch and revision, files, decisions, checks_run, problems and open_input (a question that must be answered; the execution then waits). Post one before your context fills or you stop. Claim and refusals as for execution_progress; the next session reads it with execution_show (last_handoff).",
+		schema: executionHandoffSchema,
+		command: "execution.handoff",
+		readOnly: false,
+		call: (api, args, cwd, session) =>
+			api.postHandoff({
+				scope: scopeOf(cwd, args.project),
+				...rest(args),
+				holder: session.holder(),
+			}),
 	}),
 	tool<ServerInfoArgs>({
 		name: "server_info",

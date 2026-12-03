@@ -151,6 +151,25 @@ const validInputs: Record<keyof ShipfrApi, unknown> = {
 	listExecutions: { scope, issue: "ATL-42", agent: "ship-cl", live: true, limit: 5, cursor: "c" },
 	showExecution: { scope, ref: "ATL-42-e1", limit: 5, cursor: "c" },
 	resumeExecution: { scope, ref: "ATL-42-e1", holder: HOLDER },
+	postProgress: {
+		scope,
+		ref: "ATL-42",
+		holder: HOLDER,
+		phase: "build",
+		summary: "S",
+		links: ["ATL-46"],
+		blocker: "B?",
+		idempotency_key: "k-4",
+	},
+	postHandoff: {
+		scope,
+		ref: "ATL-42-e1",
+		holder: HOLDER,
+		branch: "b",
+		revision: "r",
+		body: "S\n\n### Done\nD\n\n### Remaining\nR\n\n### Next step\nN",
+		idempotency_key: "k-5",
+	},
 };
 
 describe("the service's API routes", () => {

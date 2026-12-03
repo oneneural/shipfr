@@ -80,6 +80,8 @@ export function routedApi(
 		listExecutions: through("listExecutions"),
 		showExecution: through("showExecution"),
 		resumeExecution: through("resumeExecution"),
+		postProgress: through("postProgress"),
+		postHandoff: through("postHandoff"),
 	};
 }
 

@@ -89,6 +89,8 @@ function fakeApi(
 		listExecutions: answer("listExecutions"),
 		showExecution: answer("showExecution"),
 		resumeExecution: answer("resumeExecution"),
+		postProgress: answer("postProgress"),
+		postHandoff: answer("postHandoff"),
 	};
 }
 
@@ -132,7 +134,7 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("tools/list", () => {
-	it("lists the twenty-five tools with titles, annotations and object input schemas", async () => {
+	it("lists the twenty-seven tools with titles, annotations and object input schemas", async () => {
 		const client = await connect(fakeApi());
 		const { tools } = await client.listTools();
 		expect(tools.map((t) => t.name)).toStrictEqual([
@@ -160,6 +162,8 @@ describe("tools/list", () => {
 			"execution_list",
 			"execution_show",
 			"execution_resume",
+			"execution_progress",
+			"execution_handoff",
 			"server_info",
 		]);
 		for (const t of tools) {
@@ -247,6 +251,41 @@ describe("tools/list", () => {
 			expect(byName[name]?.annotations?.readOnlyHint).toBe(true);
 		}
 		expect(byName.execution_show?.inputSchema.required).toStrictEqual(["ref"]);
+		for (const name of ["execution_progress", "execution_handoff"]) {
+			expect(byName[name]?.annotations?.readOnlyHint).toBe(false);
+		}
+		expect(byName.execution_progress?.inputSchema.required).toStrictEqual(["ref", "summary"]);
+		expect(Object.keys(byName.execution_progress?.inputSchema.properties ?? {})).toStrictEqual([
+			"project",
+			"ref",
+			"phase",
+			"summary",
+			"links",
+			"blocker",
+			"idempotency_key",
+		]);
+		expect(byName.execution_handoff?.inputSchema.required).toStrictEqual([
+			"ref",
+			"done",
+			"remaining",
+			"next_step",
+		]);
+		expect(Object.keys(byName.execution_handoff?.inputSchema.properties ?? {})).toStrictEqual([
+			"project",
+			"ref",
+			"branch",
+			"revision",
+			"summary",
+			"done",
+			"remaining",
+			"files",
+			"decisions",
+			"checks_run",
+			"problems",
+			"next_step",
+			"open_input",
+			"idempotency_key",
+		]);
 		expect(Object.keys(byName.execution_list?.inputSchema.properties ?? {})).toStrictEqual([
 			"project",
 			"issue",
@@ -349,6 +388,45 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 			{ ref: "atl-1-e1", limit: 3 },
 			"showExecution",
 			{ scope: { cwd: CWD }, ref: "atl-1-e1", limit: 3 },
+		],
+		[
+			"execution_progress",
+			{ ref: "ATL-1", phase: "build", summary: "S", links: ["ATL-2"], idempotency_key: "k-p" },
+			"postProgress",
+			{
+				scope: { cwd: CWD },
+				ref: "ATL-1",
+				phase: "build",
+				summary: "S",
+				links: ["ATL-2"],
+				idempotency_key: "k-p",
+				holder: { token: TOKEN, actor: "ship-cl", via: "mcp test" },
+			},
+		],
+		[
+			"execution_handoff",
+			{
+				project: "ATL",
+				ref: "ATL-1-e1",
+				branch: "b",
+				done: "D",
+				remaining: "R",
+				next_step: "N",
+				checks_run: ["pnpm test: ok"],
+				open_input: "Q?",
+			},
+			"postHandoff",
+			{
+				scope: { cwd: CWD, project: "ATL" },
+				ref: "ATL-1-e1",
+				branch: "b",
+				done: "D",
+				remaining: "R",
+				next_step: "N",
+				checks_run: ["pnpm test: ok"],
+				open_input: "Q?",
+				holder: { token: TOKEN, actor: "ship-cl", via: "mcp test" },
+			},
 		],
 		[
 			"issue_next",
@@ -1483,7 +1561,7 @@ describe("server_info", () => {
 			service: { version: "1.2.3", current: true },
 			tools: { count: TOOLS.length, names: TOOLS.map((t) => t.name) },
 		});
-		expect(data.tools.count).toBe(25);
+		expect(data.tools.count).toBe(27);
 		expect(JSON.stringify(envelope)).not.toContain(TOKEN);
 		expect(calls).toContainEqual(["showProject", { cwd: CWD }]);
 	});

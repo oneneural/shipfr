@@ -204,3 +204,90 @@ export interface ExecutionResume extends ExecutionShow {
 	/** The caller's claim now. */
 	readonly claim: ClaimView;
 }
+
+/** At most this many characters in a fact (`Phase`, `Branch`, `Revision`) of an entry an agent posts (ADR 0014). */
+export const EXECUTION_FACT_MAX = 200;
+/** At most this many characters in one item of a list field (`Links`, `Files`, `Checks run`). */
+export const EXECUTION_ITEM_MAX = 500;
+/** At most this many items in one list field. */
+export const EXECUTION_ITEMS_MAX = 100;
+/** At most this many bytes of UTF-8 in one entry's facts, text and fields together. */
+export const EXECUTION_ENTRY_MAX_BYTES = 64 * 1024;
+
+/**
+ * Posts a progress report on the caller's live execution (ADR 0014): `## Progress <n>`. Needs the caller's live claim
+ * on the issue, renews its lease, and opens an execution first when none is live under it. Give the summary as
+ * `summary`, or `body`: Markdown in the entry's own shape (the summary, then `### Links` and `### Blocker`).
+ */
+export interface PostProgressInput {
+	readonly scope: Scope;
+	/** The execution's ID (`ATL-44-e1`, any case) or UID; or an issue (readable ID or UID), for its live execution. */
+	readonly ref: string;
+	readonly holder: ClaimHolder;
+	/** What stage the work is at (`plan`, `build`, `test`): one line. */
+	readonly phase?: string;
+	/** What happened: Markdown, required unless `body` carries it. */
+	readonly summary?: string;
+	/** URLs, issue IDs or paths relative to the project root, one line each. */
+	readonly links?: readonly string[];
+	/** A question or obstacle the agent waits on: Markdown. The execution is then `waiting`. */
+	readonly blocker?: string;
+	/** The summary and fields in the entry's own shape, in place of `summary`, `links` and `blocker`. */
+	readonly body?: string;
+	/** A resend with the same key and input returns the first call's answer and appends nothing more. */
+	readonly idempotency_key?: string;
+}
+
+/**
+ * Posts a handoff on the caller's live execution (ADR 0014): `## Handoff <n>`, what the next session needs. As for
+ * progress, it needs the live claim, renews it, and opens an execution when none is live. `done`, `remaining` and
+ * `next_step` are required. Give the parts as fields, or `body`: Markdown in the entry's own shape (the summary, then
+ * `### Done`, `### Remaining`, `### Files`, `### Decisions`, `### Checks run`, `### Problems`, `### Next step` and
+ * `### Open input`).
+ */
+export interface PostHandoffInput {
+	readonly scope: Scope;
+	/** The execution's ID or UID, or an issue, as for progress. */
+	readonly ref: string;
+	readonly holder: ClaimHolder;
+	/** The branch the work is on: one line. */
+	readonly branch?: string;
+	/** The source revision it reached (a commit): one line. */
+	readonly revision?: string;
+	/** Why it hands off, or anything else: Markdown, optional. */
+	readonly summary?: string;
+	readonly done?: string;
+	readonly remaining?: string;
+	/** Paths relative to the project root, one line each. */
+	readonly files?: readonly string[];
+	readonly decisions?: string;
+	/** Checks run and their results, one line each; self-reported. */
+	readonly checks_run?: readonly string[];
+	readonly problems?: string;
+	readonly next_step?: string;
+	/** A question the next session or a person must answer. The execution is then `waiting`. */
+	readonly open_input?: string;
+	/** The summary and fields in the entry's own shape, in place of the Markdown fields above. */
+	readonly body?: string;
+	readonly idempotency_key?: string;
+}
+
+/** What a progress report or a handoff did. */
+export interface ExecutionPost {
+	readonly project: ProjectRef;
+	readonly issue: {
+		readonly uid: string;
+		readonly id: string | null;
+		readonly title: string | null;
+		/** Relative to the project root. */
+		readonly file: string;
+	};
+	/** True when no execution was live under the claim, so this call opened one first (ADR 0014, call 9). */
+	readonly opened: boolean;
+	/** The caller's claim, its lease renewed. */
+	readonly claim: ClaimView;
+	/** The execution after the entry. */
+	readonly execution: ExecutionSummary;
+	/** The entry as written. */
+	readonly entry: ExecutionEntry;
+}

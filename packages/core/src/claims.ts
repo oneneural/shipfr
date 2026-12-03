@@ -601,22 +601,6 @@ function lost<T>(
 	);
 }
 
-/**
- * The answer for a token whose claim on the issue someone else's followed while it is live (a resume took it, ADR
- * 0014): `conflict.claim_lost` with `superseded`, naming the execution and session that hold it now. Null otherwise.
- */
-export function supersededLoss<T>(
-	state: ClaimState,
-	clock: Date,
-	shown: string,
-	holder: ClaimHolder | null,
-): Outcome<T> | null {
-	const time = claimTime(clock, state.highWater);
-	if (state.holds || state.heldGeneration === null) return null;
-	if (!isLive(state.record, time, state.epoch.epoch)) return null;
-	return lost(state, time, shown, holder, { reason: "superseded" });
-}
-
 /** What a resume decided (ADR 0014, the reconnect handle), inside the claim's transaction. */
 export type ResumeDecided =
 	| {

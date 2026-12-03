@@ -240,3 +240,80 @@ function newlineOf(bytes: Uint8Array): string {
 	const lf = bytes.indexOf(0x0a);
 	return lf > 0 && bytes[lf - 1] === 0x0d ? "\r\n" : "\n";
 }
+
+/** Agent text as read for ADR 0014's rules: its text and level-3 fields, and what would break the entries around it. */
+export interface EntryText {
+	/** The Markdown before the first level-3 heading outside fenced code, without blank lines at its start and end. */
+	readonly text: string;
+	/** Each level-3 heading outside fenced code (its 1-based line) and its Markdown, trimmed as `text`. */
+	readonly fields: readonly {
+		readonly name: string;
+		readonly line: number;
+		readonly value: string;
+	}[];
+	/** Every ATX heading outside fenced code: its level and 1-based line. */
+	readonly headings: readonly { readonly level: number; readonly line: number }[];
+	/** The 1-based lines of setext heading underlines (`===` or `---` under a paragraph line). */
+	readonly setext: readonly number[];
+	/** The 1-based line of a code fence that is never closed; null when every fence closes. */
+	readonly openFence: number | null;
+}
+
+const SETEXT = /^ {0,3}(?:=+|-+)[ \t]*$/;
+/** A line that can't be a paragraph's last line before a setext underline: a list item, a quote, an indented code line. */
+const NOT_PARAGRAPH = /^(?: {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)| {0,3}>| {4}|\t)/;
+
+/**
+ * Reads text an agent sends for an execution entry (ADR 0014): split at level-3 headings outside fenced code into the
+ * text and fields, with the ATX headings, setext underlines and an unclosed fence it holds, so core can refuse text
+ * that would break the entries around it. Lines count from 1 in the text as given. Pure.
+ */
+export function readEntryText(input: string): EntryText {
+	const lines = linesOf(input);
+	const headings: { level: number; line: number }[] = [];
+	const setext: number[] = [];
+	// The open fence's marker and line, by the rule `linesOf` applies.
+	let fence: { readonly marker: string; readonly line: number } | null = null;
+	const text: string[] = [];
+	const fields: { name: string; line: number; lines: string[] }[] = [];
+	lines.forEach((line, index) => {
+		const n = index + 1;
+		const marker = FENCE.exec(line.text)?.[1];
+		if (marker !== undefined) {
+			if (fence === null) fence = { marker, line: n };
+			else if (
+				marker[0] === fence.marker[0] &&
+				marker.length >= fence.marker.length &&
+				line.text.trim() === marker
+			) {
+				fence = null;
+			}
+		}
+		if (line.level > 0) headings.push({ level: line.level, line: n });
+		const previous = lines[index - 1];
+		if (
+			!line.fenced &&
+			SETEXT.test(line.text) &&
+			previous !== undefined &&
+			!previous.fenced &&
+			previous.level === 0 &&
+			previous.text.trim() !== "" &&
+			!SETEXT.test(previous.text) &&
+			!NOT_PARAGRAPH.test(previous.text)
+		) {
+			setext.push(n);
+		}
+		if (line.level === 3) {
+			fields.push({ name: line.heading, line: n, lines: [] });
+			return;
+		}
+		(fields.at(-1)?.lines ?? text).push(line.text);
+	});
+	return {
+		text: trimmed(text),
+		fields: fields.map(({ name, line, lines: value }) => ({ name, line, value: trimmed(value) })),
+		headings,
+		setext,
+		openFence: (fence as { readonly line: number } | null)?.line ?? null,
+	};
+}
