@@ -1,6 +1,6 @@
 # ADR 0017: Subtasks, milestones, decisions, writable documents and the Backlog.md import
 
-- **Status:** accepted, 2026-12-03 (coordinator acceptance under founder answer 3-A, workspace decision-40; it follows founder decisions 39, 42 and 43, and the coordinator's proposals in decision-41). Listed for the founder's later review
+- **Status:** accepted, 2026-12-03, by the coordinator under founder answer 3-A (decision-40); listed for the founder's review. It follows founder decisions 39, 42 and 43, and the coordinator's proposals in decision-41
 - **Date:** 2026-12-03
 - **Task:** SHIP-282.2, in M2.1 slice A (SHIP-282); the format and rules for SHIP-282.5 to SHIP-282.11
 - **Deciders:** the coordinator accepts; drafted by the executor
@@ -26,7 +26,7 @@ The coordinator's design points (SHIP-282.2's notes, plan v2) are kept, except w
 3. **Imported files keep Backlog.md's `updated_date` as their modification time.** Today `updated_at` is the file's modification time. Setting it at import shows the Backlog.md date until the first edit, with no special rule in the index. The coordinator's plan had the index read the extension instead.
 4. **A decision's `status` may also be `rejected`,** Backlog.md's fourth decision status. **Its `date` is a date or a timestamp,** so imported decisions keep their full timestamp. ShipFR writes a date when it creates one.
 5. **The original `references` and `documentation` lists stay verbatim** in `extensions.backlog`, beside the `documents` derived from them. Proving that nothing was lost then needs no reverse mapping.
-6. **Headings inside an imported section move down one level** (`## Open points` becomes `### Open points`). 43 plans and 14 notes in this tracker hold 354 `##` headings of their own. Left as they are, each would end its section, and an append to Implementation Plan would land in the middle of the plan.
+6. **Headings inside an imported section move down one level** (`## Open points` becomes `### Open points`). 43 plans and 14 notes in this tracker hold 354 `##` headings of their own. Left as they are, each would end its section, and an append to Implementation Plan would land in the middle of the plan. A heading the demotion can't reverse is not changed: a level-1 heading would become a section heading, and a level-6 heading can't move down. The dry run reports it as an item the import can't keep, and the record is refused (`import.heading_unmovable`). This tracker has none.
 7. **The import writes the project's workflow file,** once, when the project has none (an exception to ADR 0012 call 7, "ShipFR never writes a workflow file").
 8. **Imported milestones start `open`.** Backlog.md has no milestone status. The dry run lists each milestone whose issues are all finished, and a person closes it.
 9. **Body sections are for issues only in M2.1.** Documents are replaced whole, or have one frontmatter key set.
@@ -250,7 +250,7 @@ ShipFR's own project follows `.shipfr/workflows/ship.md` (decision-41, point 4),
 | The marker lines (`<!-- SECTION:DESCRIPTION:BEGIN -->`, `<!-- AC:END -->` and the rest: every line that is only a `SECTION:<NAME>:BEGIN` or `:END` marker, or an `AC`, `DOD` one) | Removed, with their newline. The headings, blank lines and text around them stay |
 | Acceptance criteria items `- [x] #1 text` | `- [x] AC-1 text` ([ADR 0012](0012-workflows-acceptance-criteria-and-blocks.md#acceptance-criteria-and-definition-of-done)). `## Acceptance Criteria` matches ADR 0012's section ignoring case, so the heading stays |
 | Definition of Done items `- [ ] #1 text`, between `DOD` markers (none here) | `- [ ] DOD-1 text` under `## Definition of Done` |
-| A heading inside a marked section, outside fenced code (354 at level 2, 7 at level 3) | One level lower: `## Open points` becomes `### Open points`, `###` becomes `####`; level 6 stays ([call 6](#calls-made-in-this-draft)) |
+| A heading inside a marked section, outside fenced code (354 at level 2, 7 at level 3) | One level lower: `## Open points` becomes `### Open points`, `###` becomes `####`, up to level 5. A level-1 or level-6 heading there refuses the record ([call 6](#calls-made-in-this-draft)) |
 
 The section headings themselves (`## Description`, `## Implementation Plan`, `## Implementation Notes`, `## Final Summary`) are kept, so `issue section append SHIP-13.7 "Implementation Notes"` appends a note as Backlog.md's notes were written (`2026-12-03 ship-cord-4: ...`).
 
@@ -281,7 +281,7 @@ Every key and section is accounted for above. These items change form, and the c
 2. **Frontmatter style:** key order, quoting (`'2026-11-29T10:12:31Z'` becomes `"2026-11-29T10:12:31Z"`) and the block form of long titles. The values are equal.
 3. **Section markers** are removed, so Backlog.md could not read the files back as they are.
 4. **Criteria IDs** `#n` become `AC-n` (and `DOD-n`).
-5. **Headings inside sections** move down one level.
+5. **Headings inside sections** move down one level. A record with a level-1 or level-6 heading inside a section is refused, not changed.
 6. **Leading `@` in assignees** is dropped from `assignee`, and kept in `extensions.backlog.assignee`.
 7. **`updated_date`** becomes ShipFR's `updated_at` (the modification time) only until the first edit, and a Git checkout resets modification times anyway. The original stays in the extension.
 8. **Settings with no meaning in ShipFR:** `ordinal` (manual ordering; ShipFR orders by state, priority and ID), task references to other tasks (kept, not shown), `modified_files`, a document's `type`, and `config.yml`'s other 11 settings (Backlog.md's own ports, browser and Git behaviour), which are not kept.
@@ -290,7 +290,7 @@ Every key and section is accounted for above. These items change form, and the c
 
 #### Repeat rules
 
-- **The dry run** writes nothing and can run any number of times. It prints the plan: every file it would write, with its path and UID, counts by kind, each record's lossy items, every reference it can't resolve, every status it can't map, and each milestone whose issues are all finished. Given the same source and project, it always gives the same plan.
+- **The dry run** writes nothing and can run any number of times. It prints the plan: every file it would write, with its path and UID, counts by kind, each record's lossy items, every reference it can't resolve, every status it can't map, every heading it can't move down (a refused record), and each milestone whose issues are all finished. Given the same source and project, it always gives the same plan.
 - **The import runs once, into an empty project:** a project with no issue and no milestone, where none of the planned document paths exists, and whose descriptor has no `extensions.backlog`. Other documents may be there already, such as the copied design and research folders. A non-empty project is refused before anything is written (`conflict.project_not_empty`).
 - **The origin is recorded once.** The descriptor gets `extensions.backlog.import` with the source's revision (a SHA-256 over each file's path and SHA-256, sorted by path) and `started_at`, then the files are written, then `completed_at` is added. Nothing in the origin names a machine path.
 - **A second import** into a project whose origin has `completed_at` is refused (`conflict.already_imported`), and nothing is written.
@@ -355,6 +355,7 @@ Proposed names, in the style of ADR 0001. The tasks that build them add them to 
 | `edit.refused` | `validation_failed` | A frontmatter key set on a document without readable frontmatter, as for any refused splice |
 | `import.source_invalid` | `validation_failed` | A source file the import can't read (no frontmatter, invalid YAML, a missing `id`). `details.path` |
 | `import.unmapped_status` | `validation_failed` | A Backlog.md status with no state to map to. `details.statuses` |
+| `import.heading_unmovable` | `validation_failed` | A heading inside a marked section that the demotion can't reverse: level 1 (it would become a section heading) or level 6 (it can't move down). The record is refused and listed by the dry run. `details.path`, `details.line` |
 | `conflict.project_not_empty` | `conflict` | The import's target has issues, milestones or a planned document path |
 | `conflict.already_imported` | `conflict` | The origin has `completed_at` |
 | `conflict.import_diverged` | `conflict` | A resumed import whose source changed, or whose written file differs from the plan. `details.paths` |

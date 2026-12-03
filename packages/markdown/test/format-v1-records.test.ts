@@ -123,7 +123,8 @@ function importBody(body: string): string {
 			out.push(line.replace(/^([-*+] \[[ xX]\] )#([1-9][0-9]*) /, `$1${section}-$2 `));
 			continue;
 		}
-		out.push(/^#{1,5} /.test(line) ? `#${line}` : line);
+		if (/^(#|#{6}) /.test(line)) throw new Error(`a heading the demotion can't reverse: ${line}`);
+		out.push(/^#{2,5} /.test(line) ? `#${line}` : line);
 	}
 	return out.join("\n");
 }
