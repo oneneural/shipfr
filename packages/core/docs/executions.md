@@ -1,12 +1,13 @@
 # Executions
 
-How core opens, ends and reads executions (SHIP-277.3, [ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md)). An execution is the record of one claim's work on an issue: a file in `.shipfr/executions/` for what happened, and a row in the runtime store for whether it is still live. Progress, handoffs, submit and resume are later tasks; the append primitive they use is here.
+How core opens, ends and reads executions (SHIP-277.3, [ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md)). An execution is the record of one claim's work on an issue: a file in `.shipfr/executions/` for what happened, and a row in the runtime store for whether it is still live. Resuming after a restart is here (SHIP-277.6); progress, handoffs and submit are later tasks, and the append primitive they use is here.
 
 ## Files
 
 - `executions.ts`: the rules. `viewExecution` checks a file's frontmatter against `EXECUTION_RULES` (`validateFrontmatter`, as for issues) and its body through `@shipfr/markdown`'s `readExecutionBody`, and gives an `ExecutionFile`. `stateOf` and `summarize` combine it with the runtime store's row and claim into an `ExecutionSummary`. `parseExecutionRef` reads `ATL-44-e1` in any case, a UID, or neither (then an issue reference).
 - `execution-writes.ts`: `startExecution`, `claimAndRecord` (a claim call that may open or end executions), `appendEntry`.
 - `execution-reads.ts`: `listExecutions`, `showExecution`, and `liveExecutionOf` for `issue show`.
+- `execution-resume.ts`: `resumeExecution`, with the rule itself, `decideResume`, in `claims.ts` beside the other claim decisions.
 
 ## Opening one
 
@@ -33,6 +34,17 @@ Release now takes the project lock, since it may write the `## Ended` entry.
 ## Appending
 
 `appendEntry` is the guarded append the next tasks build on: under the lock the caller holds and with the journal (operation `execution.append`), it checks the caller holds the live claim (`readFence`), finds the live row at the claim's generation, reads the file again (valid, not ended, not newer), numbers the entry from the file (`Progress 3` after two), and appends it after the file's last byte. It takes no expected revision from the caller: two writers both land, in lock order, each numbered after the other. A file a person changed between ShipFR's read and its rename (the store's `beforeRename` check) is read again and the entry appended to their bytes, up to three times. A file that would pass 1 MiB is `execution.full`. It touches the row's `last_seen_at`.
+
+## Resuming one
+
+`resumeExecution` ([ADR 0014, the reconnect handle](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#the-reconnect-handle)) lets a new session take over a live execution by its handle, the execution's ID or UID. Under the project lock and inside `journaledWrite` (operation `execution.append`, no key: a repeat by the same session changes nothing):
+
+1. The handle is found among the project's execution files (an issue's reference is `invalid_input`; none is `not_found.execution` `missing`, two files `duplicate`). A file that records its end is `execution.ended` at once.
+2. `decideResume` runs inside one `updateClaim` transaction: no row on this machine is `orphaned` (`not_found.execution`); an end the row records, or one derived from its claim (expired, released, revoked, reset), is `execution.ended`, and a derived one is recorded in that transaction; another profile (or, for an execution without one, another actor) is `execution.wrong_agent`; the caller's own live claim is `unchanged` and writes nothing.
+3. Otherwise the caller is granted the claim at the next generation (a new grant, so its token becomes the holder and the old token keeps its earlier generation in `claim_holders`), with the claim's lease length from now and the caller's actor, `via`, profile and session. The decision's `resume` moves the row to that generation, profile and session in the same transaction, so liveness (`derivedEnd` compares the row's generation with the claim's) carries on.
+4. `## Resumed <n>` (`At`, `Session` when there is one, `Actor`, `Via`, `Generation`) is appended as any entry is, then `issue.claimed` and `execution.updated` are published, and the answer is `showExecution`'s with `change`, `issue` and `claim`.
+
+An ended execution's file gets its `## Ended` from the same call when it doesn't record the end yet, as any write that touches the issue gives it (call 5). The old session is fenced by the generation: `renew` and fenced edits already answer a token that held an earlier generation with `conflict.claim_lost` `superseded`, and now `appendEntry` does too (`supersededLoss`); `lost` names the live execution at the claim's generation in `details.execution`. `ExecutionSummary.session` is the row's session (the one holding it now), else the file's.
 
 ## Settling interrupted writes
 

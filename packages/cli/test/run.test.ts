@@ -83,6 +83,7 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 		startExecution: answer,
 		listExecutions: answer,
 		showExecution: answer,
+		resumeExecution: answer,
 	};
 }
 

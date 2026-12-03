@@ -2,6 +2,7 @@ import type {
 	ExecutionChange,
 	ExecutionEntry,
 	ExecutionList,
+	ExecutionResume,
 	ExecutionShow,
 	ExecutionStart,
 	ExecutionSummary,
@@ -117,6 +118,29 @@ export function executionShow(
 	}
 	lines.push(...moreLines(next_cursor, entries.length, ctx));
 	return `${lines.join("\n")}\n`;
+}
+
+/** `execution resume`: the claim this session took over (or already held), then the execution as `show` gives it. */
+export function executionResume(value: ExecutionResume, ctx: HumanContext): string {
+	const { style } = ctx;
+	const { change, claim, execution } = value;
+	const headline =
+		change === "resumed"
+			? `Resumed ${execution.id}: you hold its claim now`
+			: `${execution.id} is already yours`;
+	const head = [
+		style.bold(headline),
+		...labelled(
+			[
+				["Claimed by", holderText(claim)],
+				["Until", claim.expires_at],
+				["Generation", String(claim.generation)],
+			],
+			style,
+		),
+		"",
+	].join("\n");
+	return `${head}\n${executionShow(value, ctx)}`;
 }
 
 function summaryFields(e: ExecutionSummary): [string, string][] {

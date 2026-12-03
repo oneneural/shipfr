@@ -204,23 +204,43 @@ export async function showExecution(
 					},
 				]
 			: [...summary.diagnostics];
+	return shownExecution(
+		project,
+		file,
+		{ ...summary, diagnostics },
+		{ limit: limit.value, cursor: ask.cursor },
+		unavailableWarning(read.kind === "unavailable" ? read.message : null),
+	);
+}
+
+/**
+ * `execution show`'s answer for one execution read already, with its summary: the last handoff in full and a page of
+ * its entries, newest first. Also the answer of a resume (ADR 0014), from the file it just appended to.
+ */
+export function shownExecution(
+	project: ProjectDetail,
+	file: ExecutionFile,
+	summary: ExecutionSummary,
+	ask: { readonly limit?: number | undefined; readonly cursor?: string | undefined },
+	warnings: readonly Diagnostic[],
+): Outcome<ExecutionShow> {
 	const entries = (file.body?.entries ?? []).map(entryOf).reverse();
 	const lastHandoff = entries.find((entry) => entry.kind === "handoff") ?? null;
 	const page = pageOf(entries, JSON.stringify(["execution", file.uid, file.id]), {
-		limit: limit.value ?? EXECUTION_ENTRIES_DEFAULT,
+		limit: ask.limit ?? EXECUTION_ENTRIES_DEFAULT,
 		cursor: ask.cursor,
 	});
 	if (!page.ok) return page;
 	return success(
 		{
 			project: refOf(project),
-			execution: { ...summary, diagnostics },
+			execution: summary,
 			preamble: file.body?.preamble ?? "",
 			last_handoff: lastHandoff,
 			entries: page.value.rows,
 			next_cursor: page.value.next_cursor,
 		},
-		unavailableWarning(read.kind === "unavailable" ? read.message : null),
+		warnings,
 	);
 }
 
@@ -275,7 +295,7 @@ function issueIdOf(file: ExecutionFile): string | null {
 	return splitExecutionId(id)?.issue ?? null;
 }
 
-function sameName(name: string, id: string): boolean {
+export function sameName(name: string, id: string): boolean {
 	return name.toLowerCase() === `${id.toLowerCase()}.md`;
 }
 

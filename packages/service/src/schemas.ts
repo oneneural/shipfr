@@ -16,6 +16,7 @@ import type {
 	RelocateProjectInput,
 	RemoveAgentInput,
 	ResetClaimsInput,
+	ResumeExecutionInput,
 	RevokeClaimInput,
 	Scope,
 	SearchInput,
@@ -310,6 +311,10 @@ const showExecution = exact<ShowExecutionInput>()(
 	}),
 );
 
+const resumeExecution = exact<ResumeExecutionInput>()(
+	z.strictObject({ scope: scope.readonly(), ref: text, holder }),
+);
+
 /** Methods that take no input get `{}` as their body. */
 const none = z.strictObject({});
 
@@ -348,4 +353,5 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	startExecution,
 	listExecutions,
 	showExecution,
+	resumeExecution,
 };

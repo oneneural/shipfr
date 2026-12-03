@@ -79,6 +79,7 @@ export function routedApi(
 		startExecution: through("startExecution"),
 		listExecutions: through("listExecutions"),
 		showExecution: through("showExecution"),
+		resumeExecution: through("resumeExecution"),
 	};
 }
 

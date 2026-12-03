@@ -99,6 +99,8 @@ export type ExecutionShowArgs = Project & {
 	readonly cursor?: string;
 };
 export type IssueReleaseArgs = Project & { readonly ref: string };
+/** Resumes an execution by its handle; the holder is this session's, never an argument. */
+export type ExecutionResumeArgs = Project & { readonly ref: string };
 /** Takes the next ready issue; with claim, for this session (the holder is the session's, never an argument). */
 export type IssueNextArgs = Project & {
 	readonly claim?: boolean;
@@ -553,6 +555,15 @@ export const executionShowSchema = exact<ExecutionShowArgs>()(
 );
 
 export const issueReleaseSchema = exact<IssueReleaseArgs>()(z.strictObject({ project, ref }));
+
+export const executionResumeSchema = exact<ExecutionResumeArgs>()(
+	z.strictObject({
+		project,
+		ref: text.describe(
+			"The handle: the execution's ID (ATL-44-e1, any case) or UID, from execution_list (live: true) or issue_show.",
+		),
+	}),
+);
 
 export const issueNextSchema = exact<IssueNextArgs>()(
 	z.strictObject({

@@ -150,6 +150,7 @@ const validInputs: Record<keyof ShipfrApi, unknown> = {
 	},
 	listExecutions: { scope, issue: "ATL-42", agent: "ship-cl", live: true, limit: 5, cursor: "c" },
 	showExecution: { scope, ref: "ATL-42-e1", limit: 5, cursor: "c" },
+	resumeExecution: { scope, ref: "ATL-42-e1", holder: HOLDER },
 };
 
 describe("the service's API routes", () => {

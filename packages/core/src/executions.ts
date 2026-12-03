@@ -498,6 +498,8 @@ export function summarize(
 	issueId: string | null,
 ): ExecutionSummary {
 	const { state, endedAt, lastUpdate } = stateOf(file, liveness);
+	const row =
+		liveness.kind === "read" && file.uid !== null ? liveness.rows.get(file.uid) : undefined;
 	return {
 		uid: file.uid,
 		id: file.id ?? executionNameId(file.name) ?? file.name.replace(/\.md$/, ""),
@@ -506,7 +508,8 @@ export function summarize(
 		agent: file.agent,
 		actor: file.actor,
 		via: file.via,
-		session: file.session,
+		// The session holding it now, which a resume changes (ADR 0014); the file names the one that started it.
+		session: row === undefined ? file.session : row.session,
 		generation: file.generation,
 		started_at: file.startedAt,
 		ended_at: endedAt,

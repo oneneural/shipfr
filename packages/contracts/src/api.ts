@@ -29,9 +29,11 @@ import type {
 import type { ShipfrError } from "./errors.ts";
 import type {
 	ExecutionList,
+	ExecutionResume,
 	ExecutionShow,
 	ExecutionStart,
 	ListExecutionsInput,
+	ResumeExecutionInput,
 	ShowExecutionInput,
 	StartExecutionInput,
 } from "./execution.ts";
@@ -375,4 +377,10 @@ export interface ShipfrApi {
 	listExecutions(input: ListExecutionsInput): Promise<Outcome<ExecutionList>>;
 	/** One execution, its last handoff and its entries, newest first; reads only. */
 	showExecution(input: ShowExecutionInput): Promise<Outcome<ExecutionShow>>;
+	/**
+	 * Resumes an execution by its handle (its ID or UID) after a restart (ADR 0014): the caller takes its live claim at
+	 * the next generation, under the execution's own profile (or, without one, its actor), and its file gets a
+	 * `Resumed` entry. The caller's own live execution is returned as it is.
+	 */
+	resumeExecution(input: ResumeExecutionInput): Promise<Outcome<ExecutionResume>>;
 }

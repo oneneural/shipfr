@@ -167,6 +167,7 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 			startExecution: through("startExecution"),
 			listExecutions: through("listExecutions"),
 			showExecution: through("showExecution"),
+			resumeExecution: through("resumeExecution"),
 		},
 		async ensure() {
 			const api = await client();
@@ -207,8 +208,9 @@ function isHolderCall(method: keyof ShipfrApi): boolean {
 		method === "claimIssue" ||
 		method === "renewClaim" ||
 		method === "releaseClaim" ||
-		// A second start by the same holder returns the live execution as it is (ADR 0014).
-		method === "startExecution"
+		// A second start by the same holder returns the live execution as it is (ADR 0014), and so does a second resume.
+		method === "startExecution" ||
+		method === "resumeExecution"
 	);
 }
 

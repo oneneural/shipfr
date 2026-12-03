@@ -571,6 +571,12 @@ function lost<T>(
 	};
 	const done = edit === undefined ? "Nothing changed." : "Nothing was written.";
 	const live = isLive(record, time, epoch.epoch) ? record : null;
+	// A resume took the claim with its execution (ADR 0014): name it, so the old session knows its work goes on.
+	const resumed =
+		reason === "superseded" && live !== null
+			? (state.executions.find((row) => row.endedAt === null && row.generation === live.generation)
+					?.id ?? null)
+			: null;
 	return failure(
 		"conflict.claim_lost",
 		`You hold no live claim on ${shown}: ${why[reason]}. ${done}`,
@@ -588,10 +594,123 @@ function lost<T>(
 				...(live === null
 					? {}
 					: { actor: live.actor, via: live.via, agent: live.agent, session: live.session }),
+				...(resumed === null ? {} : { execution: resumed }),
 				...(edit === undefined ? {} : { fields: edit.fields, submitted: edit.submitted }),
 			},
 		},
 	);
+}
+
+/**
+ * The answer for a token whose claim on the issue someone else's followed while it is live (a resume took it, ADR
+ * 0014): `conflict.claim_lost` with `superseded`, naming the execution and session that hold it now. Null otherwise.
+ */
+export function supersededLoss<T>(
+	state: ClaimState,
+	clock: Date,
+	shown: string,
+	holder: ClaimHolder | null,
+): Outcome<T> | null {
+	const time = claimTime(clock, state.highWater);
+	if (state.holds || state.heldGeneration === null) return null;
+	if (!isLive(state.record, time, state.epoch.epoch)) return null;
+	return lost(state, time, shown, holder, { reason: "superseded" });
+}
+
+/** What a resume decided (ADR 0014, the reconnect handle), inside the claim's transaction. */
+export type ResumeDecided =
+	| {
+			readonly kind: "resumed" | "unchanged";
+			readonly claim: ClaimView;
+			/** The execution's row as it was found. */
+			readonly row: ExecutionRecord;
+	  }
+	/** This machine's runtime store has no row for it. */
+	| { readonly kind: "orphaned" }
+	/** It ended: recorded before, or derived now and recorded by this call. */
+	| { readonly kind: "ended"; readonly end: EndedExecution }
+	| { readonly kind: "wrong_agent"; readonly agent: string | null; readonly actor: string | null };
+
+/**
+ * The resume rule (ADR 0014, call 7), inside one transaction of the runtime store: the execution's row must have no
+ * end, recorded or derived (an end derived now is recorded); the caller must have its profile, or, for one without a
+ * profile, be its actor. The caller's own live claim is `unchanged`. Otherwise the caller is granted the claim at the
+ * next generation, with the claim's lease length from now, and the row moves to that generation and session, so the
+ * session that held it before is fenced out (`superseded`).
+ */
+export function decideResume(
+	state: ClaimState,
+	clock: Date,
+	holder: ClaimHolder,
+	execution: { readonly uid: string; readonly agent: string | null; readonly actor: string | null },
+): ClaimDecision<ResumeDecided> {
+	const time = claimTime(clock, state.highWater);
+	const at = new Date(time.now).toISOString();
+	const base = { seen: at, endLeasesAt: time.stepped ? at : null, put: null, grant: false };
+	const row = state.executions.find((candidate) => candidate.uid === execution.uid);
+	if (row === undefined) return { ...base, result: { kind: "orphaned" } };
+	if (row.endedAt !== null && row.outcome !== null) {
+		return {
+			...base,
+			result: {
+				kind: "ended",
+				end: { record: row, end: { outcome: row.outcome, at: row.endedAt, by: null } },
+			},
+		};
+	}
+	const derived = derivedEnd(row, state.record, time, state.epoch);
+	if (derived !== null) {
+		const end = { ...derived, at: derived.at ?? at };
+		return {
+			...base,
+			executions: {
+				start: null,
+				end: [{ uid: row.uid, endedAt: end.at, outcome: end.outcome }],
+				touch: [],
+			},
+			result: { kind: "ended", end: { record: row, end } },
+		};
+	}
+	const profile = row.agent ?? execution.agent;
+	const allowed =
+		profile !== null ? holder.agent === profile : holder.actor === (execution.actor ?? "");
+	if (!allowed) {
+		return { ...base, result: { kind: "wrong_agent", agent: profile, actor: execution.actor } };
+	}
+	// No end derived: the claim is held at the row's generation, in this epoch, with its lease running.
+	const record = state.record as ClaimRecord;
+	if (state.holds) return { ...base, result: { kind: "unchanged", claim: viewOf(record), row } };
+	const put: ClaimRecord = {
+		...record,
+		generation: record.generation + 1,
+		state: "held",
+		actor: holder.actor,
+		via: holder.via,
+		agent: holder.agent ?? null,
+		session: holder.session ?? null,
+		claimedAt: at,
+		renewedAt: at,
+		expiresAt: new Date(time.now + record.leaseMs).toISOString(),
+		endedAt: null,
+		endedBy: null,
+	};
+	return {
+		...base,
+		put,
+		grant: true,
+		executions: {
+			start: null,
+			end: [],
+			touch: [],
+			resume: {
+				uid: row.uid,
+				generation: put.generation,
+				agent: put.agent,
+				session: put.session,
+			},
+		},
+		result: { kind: "resumed", claim: viewOf(put), row },
+	};
 }
 
 /** What a fenced edit asks: the protected fields it sets and its values as given, for the answer. */

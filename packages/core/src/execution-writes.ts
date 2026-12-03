@@ -25,6 +25,7 @@ import {
 	holdsLiveClaim,
 	type NewExecution,
 	parseRequest,
+	supersededLoss,
 } from "./claims.ts";
 import { publish } from "./events.ts";
 import {
@@ -283,7 +284,7 @@ export async function claimAndRecord(
 }
 
 /** The files a claim call's execution changes need: each end appended, a new one created, a lost one made again. */
-async function writeExecutions(
+export async function writeExecutions(
 	ports: ExecutionPorts,
 	project: ProjectDetail,
 	session: WriteSession,
@@ -342,10 +343,10 @@ async function writeExecutions(
 }
 
 /** A change event about an execution of the issue. */
-function changeOf(
+export function changeOf(
 	project: ProjectDetail,
 	target: ClaimTarget,
-	kind: "execution.started" | "execution.ended",
+	kind: "execution.started" | "execution.updated" | "execution.ended",
 	revision: string,
 	holder: ClaimHolder | null,
 	by: { readonly actor: string } | null,
@@ -453,7 +454,7 @@ async function createFile(
 }
 
 /** What an append gives the file: the entry, the end keys with the last one, or `skip` to write nothing. */
-interface Appending {
+export interface Appending {
 	readonly entry: NewExecutionEntry;
 	readonly end?: { readonly ended_at: string; readonly outcome: ExecutionOutcome };
 	readonly skip?: boolean;
@@ -464,7 +465,7 @@ interface Appending {
  * ended, and the entry goes after its last byte in one atomic, journaled write. A file a person changed between the
  * read and the rename is read again and the entry appended to their bytes. Null: `build` asked to skip.
  */
-async function appendTo(
+export async function appendTo(
 	ports: ExecutionPorts,
 	project: ProjectDetail,
 	session: WriteSession,
@@ -593,7 +594,7 @@ async function appendTo(
 }
 
 /** An execution's summary as it stands now: its file, and the runtime store's row and claim, read again. */
-async function summaryNow(
+export async function summaryNow(
 	ports: Pick<ExecutionPorts, "runtime" | "clock">,
 	project: ProjectDetail,
 	file: ExecutionFile,
@@ -643,6 +644,9 @@ export async function appendEntry(
 			holder.token,
 		);
 		const shown = target.value.id ?? target.value.file;
+		// A session whose claim a resume took (ADR 0014) hears that, with the execution that goes on.
+		const superseded = supersededLoss<never>(state, ports.clock.now(), shown, holder);
+		if (superseded !== null) return superseded;
 		if (!holdsLiveClaim(state, ports.clock.now()) || state.record === null) {
 			return failure(
 				state.holds || state.record === null ? "conflict.claim_lost" : "conflict.claim_held",

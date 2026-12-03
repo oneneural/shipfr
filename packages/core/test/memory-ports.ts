@@ -1063,6 +1063,17 @@ export class MemoryRuntime implements RuntimeStore {
 				const row = this.executions.get(uid);
 				if (row !== undefined) this.executions.set(uid, { ...row, lastSeenAt: decision.seen });
 			}
+			const resume = executions.resume;
+			const resumed = resume === undefined ? undefined : this.executions.get(resume.uid);
+			if (resume !== undefined && resumed !== undefined && resumed.endedAt === null) {
+				this.executions.set(resume.uid, {
+					...resumed,
+					generation: resume.generation,
+					agent: resume.agent,
+					session: resume.session,
+					lastSeenAt: decision.seen,
+				});
+			}
 		}
 		this.highWater = decision.seen;
 		return decision.result;

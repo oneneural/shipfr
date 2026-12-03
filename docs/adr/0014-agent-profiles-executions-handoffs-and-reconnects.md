@@ -331,7 +331,19 @@ So each budget measured here holds:
 - **`execution start`** takes `issue claim`'s time plus 15 ms (budget: plus 50 ms). The claim is the same transaction with one more row; the rest is the project lock, the journal entry and creating one file. `issue claim --start` takes the same path.
 - **`issue show` with a live execution** is within noise of `issue show` without one (budget: plus 50 ms). The executions come with the claim read it already made, and it reads one execution file. The baseline is this build's `issue show` of an issue with no execution, not a v0.7 build's.
 - **`execution list` over 1,050 files** takes `issue list`'s time over 1,000 issues plus 13 ms (budget: plus 100 ms). It reads every file's frontmatter and `runtime.sqlite` once, and prints 20 rows where `issue list` prints 1,000.
-- Not measured here: `issue list`, `issue ready` and `issue next` on ADR 0013's 2,500 issues. They read no execution file and their code is unchanged. `progress`, `handoff`, `resume` and `submit` are measured by the tasks that build them.
+- Not measured here: `issue list`, `issue ready` and `issue next` on ADR 0013's 2,500 issues. They read no execution file and their code is unchanged. `progress`, `handoff` and `submit` are measured by the tasks that build them; `resume` [below](#measured-resume-2026-12-03).
+
+### Measured: resume, 2026-12-03
+
+SHIP-277.6, on the installed binary (`shipfr-0.7.0-pre.1.tgz` packed from the resume branch, installed with npm into a temporary prefix, with a temporary `HOME` and `SHIPFR_HOME`), macOS on an Apple M4 Max with other builds running (load average 7 to 13). Each command is a new process run from the project folder, with no service running, so it works in-process. One project of 1,000 issue files. Each round runs five triples: `issue claim` on one issue, then its release; `issue claim` on the next issue after removing the actor's CLI holder token (a new token, as a restarted session has), then its release; `execution start` on the next, then the actor's token removed, `execution resume <id>-e1` (which moves the claim to the new token at generation 2 and appends `## Resumed 1`), then its release. Five rounds; a round's figure is its median.
+
+| Command | Median | Round medians |
+| --- | --- | --- |
+| `issue claim --json` | 211 ms | 221, 213, 209, 211, 210 ms |
+| `issue claim --json`, a new token | 229 ms | 237, 225, 229, 232, 229 ms |
+| `execution resume --json` | 259 ms | 257, 261, 259, 251, 261 ms |
+
+So **`execution resume`** takes `issue claim`'s time plus 48 ms (budget: plus 50 ms), or plus 30 ms against a claim that also makes a new token, which a resume always has. Beyond the claim's transaction it reads the one execution file named by the handle, appends `## Resumed` with the journal, and answers from the file it wrote. A first build that answered through `execution show` read every issue and every execution file again and took plus 121 ms; it was changed before review.
 
 ### Versioning: `schema_version` stays 1
 

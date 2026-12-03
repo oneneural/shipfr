@@ -157,7 +157,7 @@ shipfr/
 │   ├── store/      the data folder, the registry, project locks, the runtime store, the search index, the service's files and project files on disk
 │   ├── service/    the local service: the HTTP API over ShipfrApi, its checks, the browser sign-in and its lifecycle
 │   ├── client/     the typed client for the service
-│   ├── mcp/        the MCP server: twenty-four tools for coding agents over ShipfrApi
+│   ├── mcp/        the MCP server: twenty-five tools for coding agents over ShipfrApi
 │   └── cli/        commands, human output, --json and exit codes
 ├── docs/
 │   ├── adr/        architecture decision records: file format v1, the bundled package, the local service, MCP, live changes, watching, the web app, worktrees, claims, documents, search

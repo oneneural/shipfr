@@ -48,6 +48,7 @@ export function createMcpControl(deps: McpControlDeps): McpControl {
 				version: deps.version,
 				holder: { token, actor, session, ...(agent === undefined ? {} : { agent }) },
 				serviceVersion,
+				log: deps.log,
 				transport: stdioTransport(deps.stdio.input, deps.stdio.output),
 				onError: (error) => deps.log(`shipfr mcp: ${error.message}`),
 			});

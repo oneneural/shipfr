@@ -11,7 +11,7 @@ import {
 } from "../runner.ts";
 
 // `execution` (ADR 0014): a record of one claim's work on an issue, a file in .shipfr/executions/. `start` claims
-// the issue and opens one; `list` and `show` read them and write nothing.
+// the issue and opens one; `resume` takes over a live one by its handle; `list` and `show` read them and write nothing.
 export function registerExecution(cli: Runner, program: Command): void {
 	const execution = program
 		.command("execution")
@@ -105,5 +105,24 @@ export function registerExecution(cli: Runner, program: Command): void {
 				...page,
 			});
 			cli.report("execution.show", outcome, (value, here) => human.executionShow(value, here));
+		});
+
+	execution
+		.command("resume <handle>")
+		.description(
+			"take over a live execution and its claim by its ID (ATL-44-e1) or UID, after a restart: you hold the claim at the next generation",
+		)
+		.option(...ACTOR_OPTION)
+		.action(async (ref: string, _options: unknown, command: Command) => {
+			cli.ran = "execution.resume";
+			const options = command.optsWithGlobals<ClaimOptions>();
+			const holder = await cli.holderOf("execution.resume", options);
+			if (holder === null) return;
+			const outcome = await cli.io.api.resumeExecution({
+				scope: scopeOf(cli.io.cwd, options.project),
+				ref,
+				holder,
+			});
+			cli.report("execution.resume", outcome, (value, here) => human.executionResume(value, here));
 		});
 }
