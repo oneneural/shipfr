@@ -150,7 +150,7 @@ describe("shipfr project add", () => {
 		expect(json.meta.warnings).toMatchObject([{ code: "schema.unsupported", severity: "warning" }]);
 
 		const list = await m.run(["project", "list"]);
-		expect(list.stdout.split("\n")[1]).toBe("NEW  Newer  0       ~/dev/newer  read-only");
+		expect(list.stdout.split("\n")[1]).toBe("NEW  Newer  0       folder  ~/dev/newer  read-only");
 		const show = success<ProjectDetail>(await m.run(["project", "show", "--json"], newer));
 		expect(show.data).toMatchObject({ key: "NEW", name: "Newer", state: "read_only" });
 		expect(snapshot(newer)).toStrictEqual(before);

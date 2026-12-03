@@ -53,7 +53,7 @@ describe("the shipfr binary", () => {
 		});
 		const list = shipfr(["project", "list"], atlas, m.home, m.data);
 		expect(list).toMatchObject({ code: 0, stderr: "" });
-		expect(list.stdout).toContain("ATL  Atlas  5       ~/dev/atlas");
+		expect(list.stdout).toContain("ATL  Atlas  5       folder  ~/dev/atlas");
 	});
 
 	it("prints only the envelope on stdout with --json, and nothing on stderr", () => {

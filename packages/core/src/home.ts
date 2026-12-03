@@ -99,8 +99,10 @@ export async function showHome(ports: HomeReaders): Promise<Outcome<HomeInfo>> {
 			? await homeProjects(ports, listing.real, listing.folders, snapshot.entries)
 			: [];
 	const seen = new Set(found.map((p) => p.path));
+	// Only a home that was listed (or is gone) says a folder is gone; one that can't be read says nothing.
+	const listed = listing.kind === "read" || listing.kind === "missing";
 	const missing: HomeProject[] = snapshot.entries
-		.filter((entry) => inHome(listing.real, entry.path) && !seen.has(entry.path))
+		.filter((entry) => listed && inHome(listing.real, entry.path) && !seen.has(entry.path))
 		.map((entry) => ({
 			folder: baseName(entry.path),
 			path: entry.path,

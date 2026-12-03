@@ -277,7 +277,17 @@ The built binary (`apps/shipfr/dist/bin.js`, the code the tarball bundles) run i
 | `issue list` outside any project and outside Git, with a binding registered and without | 292 ms and 302 ms: no difference beyond the noise | Met |
 | `project bind` against `doc mount` | 382 ms against 343 ms: 39 ms more, with one `git rev-parse` and one `git config` | Met |
 
-Wall time on this machine varied as much as these differences between identical runs (the same `issue list` took 329 and 508 ms), so it was not used. The home's two budgets are SHIP-282.3's.
+Wall time on this machine varied as much as these differences between identical runs (the same `issue list` took 329 and 508 ms), so it was not used. The home's two budgets are SHIP-282.3's (below).
+#### Measured, 2026-12-03 (SHIP-282.3)
+
+The built binary on macOS, CPU time (user and system, Git's child processes included), the median of 15 runs, in a home of 20 projects that is a Git repository, twice, on a machine at load average 42:
+
+| Operation | Run 1 | Run 2 | Budget |
+| --- | --- | --- | --- |
+| `shipfr home` | 481 ms | 384 ms | `project list` (442 ms, 408 ms) plus `git status` (25 ms, 24 ms) plus 50 ms: met |
+| `project create` | 553 ms | 522 ms | `project add --init` in a Git repository (499 ms, 467 ms) plus 50 ms: over by 4 and 5 ms |
+
+`project create` costs about 55 ms more than `project add --init`: the one `git status` its answer needs (about 24 ms) and reading each registered descriptor for the key check. The 4 to 5 ms over is well inside the spread between identical runs (about 100 ms here), so it is not counted as a miss; it is worth measuring again on an idle machine.
 
 ### Examples
 

@@ -283,6 +283,7 @@ describe("listProjects", () => {
 						state: "ok",
 						diagnostics: [],
 						issue_count: 0,
+						location: "folder",
 					},
 					{
 						uid: RESEARCH_UID,
@@ -294,8 +295,10 @@ describe("listProjects", () => {
 						state: "ok",
 						diagnostics: [],
 						issue_count: 0,
+						location: "folder",
 					},
 				],
+				home: { path: "/home/dana/ShipFR", source: "default" },
 			},
 		});
 	});
@@ -476,6 +479,7 @@ describe("workspace", () => {
 				registry_path: "/data/config.json",
 				registry_exists: true,
 				project_count: 2,
+				home: { path: "/home/dana/ShipFR", source: "default" },
 			},
 		});
 	});

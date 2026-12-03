@@ -746,7 +746,10 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 	])("%s %j", async (name, args, method, input) => {
 		const calls: Calls = [];
 		const lists = {
-			listProjects: ok({ projects: [] }),
+			listProjects: ok({
+				projects: [],
+				home: { path: "/home/dana/ShipFR", source: "default" },
+			}),
 			listIssues: ok(issues(0)),
 			listDocs: ok(docs(0)),
 		};
@@ -1408,7 +1411,12 @@ describe("pagination", () => {
 		expect(page.projects.map((p) => p.key)).toStrictEqual(["P1", "P2"]);
 		expect(page.total).toBe(3);
 		const rest = (await call(client, "project_list", { cursor: page.next_cursor })).envelope.data;
-		expect(rest).toStrictEqual({ projects: [project(3)], total: 3, next_cursor: null });
+		expect(rest).toStrictEqual({
+			projects: [project(3)],
+			home: { path: "/home/dana/ShipFR", source: "default" },
+			total: 3,
+			next_cursor: null,
+		});
 	});
 
 	it("passes a failed list through", async () => {

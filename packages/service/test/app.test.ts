@@ -212,7 +212,10 @@ describe("the service's API routes", () => {
 			expect(response.status).toBe(200);
 			expect(await response.json()).toStrictEqual(ok({ method }));
 			const noInput =
-				method === "listProjects" || method === "workspace" || method === "listAgents";
+				method === "listProjects" ||
+				method === "workspace" ||
+				method === "home" ||
+				method === "listAgents";
 			expect(calls).toStrictEqual([[method, noInput ? [] : [validInputs[method]]]]);
 		},
 	);
