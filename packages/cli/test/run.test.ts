@@ -14,6 +14,7 @@ import {
 	type ServiceControl,
 	type ServiceStatus,
 	type ShipfrApi,
+	SIMPLE_WORKFLOW,
 	type WebOpen,
 } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
@@ -65,6 +66,9 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 		search: answer,
 		indexStatus: answer,
 		rebuildIndex: answer,
+		showWorkflow: answer,
+		useWorkflow: answer,
+		validateWorkflow: answer,
 	};
 }
 
@@ -268,6 +272,7 @@ describe("issue commands", () => {
 		blocked_filter: null,
 		issues: [issue],
 		total: 1,
+		states: SIMPLE_WORKFLOW.states,
 	};
 
 	it("passes the scope and every --status to the API", async () => {
@@ -359,6 +364,7 @@ describe("issue commands", () => {
 				blocks: [],
 				documents: [],
 				claim: null,
+				states: SIMPLE_WORKFLOW.states,
 			};
 			const showApi = fakeApi({ ok: true, value: showValue, warnings: [] });
 			const shown = await run(["issue", "show", "ATL-42"], showApi);

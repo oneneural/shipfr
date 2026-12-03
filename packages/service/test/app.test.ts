@@ -116,6 +116,17 @@ const validInputs: Record<keyof ShipfrApi, unknown> = {
 	search: { scope, query: "import recovery", all: false, limit: 5, offset: 10 },
 	indexStatus: { scope },
 	rebuildIndex: { scope: { cwd: "/a", project: "ATL" } },
+	showWorkflow: { scope },
+	validateWorkflow: { scope, workflow: "delivery.md" },
+	useWorkflow: {
+		scope,
+		workflow: "software",
+		map: { todo: "ready" },
+		expected_revision: "sha256:abc",
+		idempotency_key: "k-5",
+		holder: HOLDER,
+		actor: "ship-cl",
+	},
 };
 
 describe("the service's API routes", () => {

@@ -14,6 +14,8 @@ import { basename, dirname, join, resolve } from "node:path";
 import {
 	type ContentStore,
 	type DescriptorField,
+	type DescriptorFieldsEdit,
+	type DescriptorFieldsWrite,
 	type DescriptorListEdit,
 	type DescriptorWrite,
 	type FieldsEdit,
@@ -132,6 +134,28 @@ export function createFileContentStore({
 				return { kind: "unreadable", message: reason(error) };
 			}
 			// No following a link that appeared since the check, and no blocking on a pipe.
+			return readSource(path, constants.O_RDONLY | NO_FOLLOW | NON_BLOCK);
+		},
+
+		async readWorkflowFile(root, name): Promise<SourceRead> {
+			if (basename(name) !== name || name.startsWith(".") || !name.endsWith(".md")) {
+				return { kind: "unreadable", message: "it is not a workflow file name" };
+			}
+			// Read as data and never run, opened or fetched (ADR 0012, SHIP-106); links are not followed, as for issues.
+			const path = join(root, ".shipfr", "workflows", name);
+			try {
+				const info = await lstat(path);
+				if (info.isSymbolicLink()) {
+					return {
+						kind: "unreadable",
+						message: "it is a symbolic link, which ShipFR doesn't follow here",
+					};
+				}
+				if (!info.isFile()) return { kind: "unreadable", message: "it is not a regular file" };
+			} catch (error) {
+				if (NOT_THERE.has(errorCode(error) ?? "")) return { kind: "missing" };
+				return { kind: "unreadable", message: reason(error) };
+			}
 			return readSource(path, constants.O_RDONLY | NO_FOLLOW | NON_BLOCK);
 		},
 
@@ -300,6 +324,57 @@ export function createFileContentStore({
 				newRevision: result.revision,
 				temps: [basename(temp)],
 				edited: [edit.key],
+				body: null,
+			});
+			let latest = edit.expectedRevision;
+			let replaced: boolean;
+			try {
+				replaced = await replaceFile(path, result.bytes, {
+					mode: current.mode,
+					temp,
+					ops: fileOps,
+					beforeRename: async () => {
+						latest = await revisionNow(path);
+						return latest === edit.expectedRevision;
+					},
+				});
+			} catch (error) {
+				if (error instanceof PortFailure) throw error;
+				throw ioFailure("write", path, error);
+			}
+			return replaced
+				? { kind: "written", revision: result.revision }
+				: { kind: "stale", currentRevision: latest };
+		},
+
+		async editDescriptorFields(
+			root,
+			edit: DescriptorFieldsEdit,
+			journal?: WriteJournal,
+		): Promise<DescriptorFieldsWrite> {
+			const path = descriptorPath(root);
+			const current = await readForWrite(path);
+			if (current === null) return { kind: "missing" };
+			const result = editSource(current.bytes, edit);
+			if (!result.ok) {
+				const { error } = result;
+				if (error.code === "conflict.stale_revision") {
+					return { kind: "stale", currentRevision: error.currentRevision };
+				}
+				// Core checked the value; reaching this is a bug, reported as `internal`.
+				if (error.code === "invalid_input") throw new Error(error.message);
+				return { kind: "refused", diagnostics: error.diagnostics };
+			}
+			if (result.change === "unchanged") return { kind: "unchanged" };
+			if (result.bytes.length > MAX_FILE_BYTES) {
+				throw refusal(path, `would be larger than ${MAX_FILE_BYTES} bytes, the most ShipFR reads`);
+			}
+			const temp = tempPath(path);
+			await journal?.begin({
+				file: DESCRIPTOR_NAME,
+				newRevision: result.revision,
+				temps: [basename(temp)],
+				edited: result.edited.map(({ key }) => key),
 				body: null,
 			});
 			let latest = edit.expectedRevision;

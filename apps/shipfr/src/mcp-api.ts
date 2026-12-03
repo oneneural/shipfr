@@ -125,6 +125,9 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 			search: through("search"),
 			indexStatus: through("indexStatus"),
 			rebuildIndex: through("rebuildIndex"),
+			showWorkflow: through("showWorkflow"),
+			useWorkflow: through("useWorkflow"),
+			validateWorkflow: through("validateWorkflow"),
 		},
 		async ensure() {
 			const api = await client();
@@ -139,7 +142,8 @@ function isKeyedWrite(method: keyof ShipfrApi, input: unknown): boolean {
 		(method === "createIssue" ||
 			method === "editIssue" ||
 			method === "mountDocs" ||
-			method === "unmountDocs") &&
+			method === "unmountDocs" ||
+			method === "useWorkflow") &&
 		typeof input === "object" &&
 		input !== null &&
 		"idempotency_key" in input &&

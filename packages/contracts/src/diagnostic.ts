@@ -62,6 +62,7 @@ export type DiagnosticCode =
 	| "file.unreadable"
 	| "schema.unsupported"
 	| "metadata.unknown_key"
+	| "workflow.invalid"
 	| "service.version_mismatch"
 	| "browser.open_failed"
 	| "idempotency.replayed"

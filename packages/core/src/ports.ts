@@ -124,6 +124,11 @@ export interface ContentReader {
 	listIssueFiles(root: string): Promise<IssueFolderRead>;
 	/** One entry of `.shipfr/issues/`, by name; symbolic links are not followed. */
 	readIssueFile(root: string, name: string): Promise<SourceRead>;
+	/**
+	 * One file directly in `.shipfr/workflows/`, by name (`delivery.md`); symbolic links are not followed. Read as data
+	 * only: nothing it names is ever run, opened or fetched (ADR 0012).
+	 */
+	readWorkflowFile(root: string, name: string): Promise<SourceRead>;
 	/** The same entries as `listIssueFiles`, each with its stamp; nothing is opened. */
 	stampIssueFiles(root: string): Promise<IssueStampsRead>;
 	/** What the mount path `path` (relative to `root`, form-checked) holds on disk; symbolic links followed. */
@@ -233,6 +238,15 @@ export interface DescriptorListEdit {
 	readonly expectedRevision: string;
 }
 
+/** Top-level descriptor values core decided to write (ADR 0012: `workflow`), and the revision the file must have. */
+export interface DescriptorFieldsEdit {
+	readonly fields: readonly { readonly key: string; readonly value: string | null }[];
+	readonly expectedRevision: string;
+}
+
+/** What happened to the descriptor a field edit was asked to change. Nothing is written unless it is `written`. */
+export type DescriptorFieldsWrite = DescriptorWrite | { readonly kind: "unchanged" };
+
 /** What happened to the descriptor the writer was asked to edit. Nothing is written unless it is `written`. */
 export type DescriptorWrite =
 	| { readonly kind: "written"; readonly revision: string }
@@ -287,6 +301,16 @@ export interface ContentWriter {
 		edit: DescriptorListEdit,
 		journal?: WriteJournal,
 	): Promise<DescriptorWrite>;
+	/**
+	 * Replaces top-level values of `.shipfr/project.md` (inserting a line before the closing `---` for a missing key) in
+	 * one atomic write, only if its bytes still have `expectedRevision` (checked against the bytes read and again just
+	 * before the rename). The journal gets the plan first, with `file` set to `project.md`.
+	 */
+	editDescriptorFields(
+		root: string,
+		edit: DescriptorFieldsEdit,
+		journal?: WriteJournal,
+	): Promise<DescriptorFieldsWrite>;
 	/** Removes the temporary files a descriptor write that stopped mid-way left in `.shipfr/`; only its own. */
 	settleDescriptorWrite(root: string, temps: readonly string[]): Promise<void>;
 }
@@ -398,7 +422,12 @@ export interface ProjectLocks {
 }
 
 /** The writes an idempotency key can name. */
-export type KeyedOperation = "issue.create" | "issue.edit" | "doc.mount" | "doc.unmount";
+export type KeyedOperation =
+	| "issue.create"
+	| "issue.edit"
+	| "doc.mount"
+	| "doc.unmount"
+	| "workflow.use";
 
 /** A write asking to take an idempotency key. */
 export interface KeyRequest {

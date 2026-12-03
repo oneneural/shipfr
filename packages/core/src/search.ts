@@ -1,7 +1,5 @@
 import {
 	type Diagnostic,
-	ISSUE_STATUSES,
-	type IssueStatus,
 	type Outcome,
 	type ProjectDetail,
 	type ProjectRef,
@@ -27,6 +25,7 @@ import type {
 } from "./ports.ts";
 import { PortFailure } from "./ports.ts";
 import { exactOf, parseTerms } from "./search-query.ts";
+import { isStateSlug } from "./values.ts";
 
 /** What a search runs over: the projects in scope, and whether that is the whole workspace. */
 export interface SearchScope {
@@ -191,9 +190,8 @@ function hitOf(row: IndexRow, project: ProjectRef, exact: boolean): SearchHit {
 			match: exact ? "id" : "text",
 			id: row.id,
 			uid: row.uid,
-			status: ISSUE_STATUSES.includes(row.status as IssueStatus)
-				? (row.status as IssueStatus)
-				: null,
+			// The index holds the slug as the file has it, checked for its form only (ADR 0012).
+			status: isStateSlug(row.status) ? row.status : null,
 			file: `${ISSUES_FOLDER}/${row.path}`,
 		};
 	}

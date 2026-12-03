@@ -35,6 +35,13 @@ import type {
 	SearchInput,
 	SearchResult,
 } from "./search.ts";
+import type {
+	ShowWorkflowInput,
+	UseWorkflowInput,
+	ValidateWorkflowInput,
+	WorkflowUse,
+	WorkflowView,
+} from "./workflow.ts";
 
 /**
  * The result of every operation: a value with any warnings, or one typed error. `worktree` is set when the command
@@ -80,7 +87,10 @@ export interface RelocateProjectInput {
 
 export interface ListIssuesInput {
 	readonly scope: Scope;
-	/** Statuses to keep: slugs (`in_progress`) or labels (`In Progress`), any case; each may hold several, comma-separated. */
+	/**
+	 * Statuses to keep, states of the project's workflow: slugs (`in_progress`) or labels (`In Progress`), any case;
+	 * each may hold several, comma-separated.
+	 */
 	readonly status?: readonly string[];
 	/** True keeps only blocked issues, false only issues not blocked. */
 	readonly blocked?: boolean;
@@ -102,7 +112,10 @@ export interface EditIssueInput {
 	readonly ref: string;
 	/** The new title: a non-empty single line without control characters or surrounding spaces. Never cleared. */
 	readonly title?: string;
-	/** The new status: a slug (`in_progress`) or a label (`In Progress`), any case. The file gets the slug. */
+	/**
+	 * The new status: a state of the project's workflow (ADR 0012), by slug (`in_progress`) or label (`In Progress`),
+	 * any case. The file gets the slug.
+	 */
 	readonly status?: string;
 	/**
 	 * Blocks the issue (true) or unblocks it (false), keeping its status (ADR 0012). False clears the other four
@@ -197,13 +210,13 @@ export interface EditIssueInput {
 /**
  * Creates one issue in the project the scope names, with the next readable ID, a new UID, `created_at` now, and the
  * values given; the same value rules as `EditIssueInput`. A field left out is not written (status defaults to
- * `todo`); there is nothing to clear.
+ * the first state of the project's workflow, `todo` in the simple preset); there is nothing to clear.
  */
 export interface CreateIssueInput {
 	readonly scope: Scope;
 	/** A non-empty single line without control characters or surrounding spaces. */
 	readonly title: string;
-	/** A slug (`in_progress`) or a label (`In Progress`), any case; `todo` when left out. */
+	/** A state of the project's workflow, by slug or label, any case; the workflow's first state when left out. */
 	readonly status?: string;
 	/** `urgent`, `high`, `medium` or `low`, any case. */
 	readonly priority?: string;
@@ -267,4 +280,10 @@ export interface ShipfrApi {
 	indexStatus(input: IndexStatusInput): Promise<Outcome<IndexStatus>>;
 	/** Empties the index (or one project's part) and builds it again from the files (SHIP-69). */
 	rebuildIndex(input: RebuildIndexInput): Promise<Outcome<IndexRebuild>>;
+	/** The project's workflow (ADR 0012): its states, categories, transitions and gates; reads only. */
+	showWorkflow(input: ShowWorkflowInput): Promise<Outcome<WorkflowView>>;
+	/** Chooses the project's workflow, writing the descriptor's `workflow` value (SHIP-79 to SHIP-81). */
+	useWorkflow(input: UseWorkflowInput): Promise<Outcome<WorkflowUse>>;
+	/** Checks a workflow: `workflow.invalid`, with its diagnostics, when issue writes would be refused under it. */
+	validateWorkflow(input: ValidateWorkflowInput): Promise<Outcome<WorkflowView>>;
 }

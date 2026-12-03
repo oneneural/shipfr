@@ -349,7 +349,9 @@ export function interrupted<T>(
 				? "mounting documents in"
 				: entry.operation === "doc.unmount"
 					? "unmounting documents from"
-					: "editing";
+					: entry.operation === "workflow.use"
+						? "choosing the workflow of"
+						: "editing";
 	const revisions =
 		entry.expectedRevision === null
 			? `it now holds other bytes than ShipFR was writing (${short(entry.newRevision)})`
@@ -360,8 +362,8 @@ export function interrupted<T>(
 		{
 			hint: isDescriptorWrite(entry)
 				? current === null
-					? `Fix ${file} in an editor so \`shipfr project show\` reads it, then mount or unmount again with \`--expected-revision\` set to the revision it shows.`
-					: `Check it with \`shipfr project show\`, then run \`shipfr doc mount\` or \`shipfr doc unmount\` again with \`--expected-revision ${short(current)}\` to go on from the file as it is.`
+					? `Fix ${file} in an editor so \`shipfr project show\` reads it, then ${entry.operation === "workflow.use" ? "choose the workflow" : "mount or unmount"} again with \`--expected-revision\` set to the revision it shows.`
+					: `Check it with \`shipfr project show\`, then run ${entry.operation === "workflow.use" ? "`shipfr workflow use`" : "`shipfr doc mount` or `shipfr doc unmount`"} again with \`--expected-revision ${short(current)}\` to go on from the file as it is.`
 				: current === null
 					? `Fix ${file} in an editor so \`shipfr issue show ${shown}\` reads it, then edit it with \`--expected-revision\` set to the revision it shows.`
 					: `Check it with \`shipfr issue show ${shown}\`, then run \`shipfr issue edit ${shown} --expected-revision ${short(current)}\` (with the change you want, or none) to go on from the file as it is.`,
@@ -379,9 +381,16 @@ export function interrupted<T>(
 	);
 }
 
-/** True for an entry of a write to `.shipfr/project.md` (`doc.mount`, `doc.unmount`) rather than to an issue file. */
+/**
+ * True for an entry of a write to `.shipfr/project.md` (`doc.mount`, `doc.unmount`, `workflow.use`) rather than to an
+ * issue file.
+ */
 export function isDescriptorWrite(entry: Pick<WriteEntry, "operation">): boolean {
-	return entry.operation === "doc.mount" || entry.operation === "doc.unmount";
+	return (
+		entry.operation === "doc.mount" ||
+		entry.operation === "doc.unmount" ||
+		entry.operation === "workflow.use"
+	);
 }
 
 /** The file an entry writes, relative to the project root. */

@@ -59,6 +59,9 @@ shipfr issue claim MYP-1 --actor dana  # a 60-minute lease: anyone else claiming
 shipfr issue edit MYP-1 --status done --actor dana   # on a claimed issue only the holder changes the status
 shipfr issue block MYP-1 --type decision --reason "Which provider?" --next "Dana picks one"   # keeps its status
 shipfr issue unblock MYP-1 && shipfr issue list --blocked
+shipfr workflow show                  # the project's states (simple without a workflow key): slug, label, category, next, gates
+shipfr workflow use software --map todo=ready   # switch presets (or <name>.md in .shipfr/workflows/); writes only the workflow line and moved statuses
+shipfr workflow validate delivery.md  # check a workflow file; nothing in it is ever run
 shipfr issue dep add MYP-2 MYP-1      # MYP-2 waits on MYP-1; a cycle or another project's issue is refused
 shipfr issue dep remove MYP-2 MYP-1
 shipfr issue release MYP-1 --actor dana
@@ -148,7 +151,7 @@ shipfr/
 │   ├── store/      the data folder, the registry, project locks, the runtime store, the search index, the service's files and project files on disk
 │   ├── service/    the local service: the HTTP API over ShipfrApi, its checks, the browser sign-in and its lifecycle
 │   ├── client/     the typed client for the service
-│   ├── mcp/        the MCP server: sixteen tools for coding agents over ShipfrApi
+│   ├── mcp/        the MCP server: seventeen tools for coding agents over ShipfrApi
 │   └── cli/        commands, human output, --json and exit codes
 ├── docs/
 │   ├── adr/        architecture decision records: file format v1, the bundled package, the local service, MCP, live changes, watching, the web app, worktrees, claims, documents, search

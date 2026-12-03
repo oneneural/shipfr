@@ -97,7 +97,6 @@ export {
 	type Estimate,
 	type EstimateUnit,
 	type FieldChange,
-	ISSUE_STATUSES,
 	type IssueCreate,
 	type IssueDetail,
 	type IssueEdit,
@@ -111,7 +110,6 @@ export {
 	PRIORITY_LABEL,
 	type Priority,
 	type ProjectRef,
-	STATUS_LABEL,
 	type TextField,
 } from "./issue.ts";
 export type { DocPage, IssuePage, McpControl, ProjectPage, SearchPage } from "./mcp.ts";
@@ -168,6 +166,25 @@ export {
 	type WebOpenInput,
 } from "./service.ts";
 export type { ParsedSource } from "./source.ts";
+export {
+	type ShowWorkflowInput,
+	SIMPLE_WORKFLOW,
+	SOFTWARE_WORKFLOW,
+	stateLabel,
+	type UseWorkflowInput,
+	type ValidateWorkflowInput,
+	WORKFLOW_CATEGORIES,
+	WORKFLOW_GATES,
+	WORKFLOW_PRESETS,
+	type WorkflowCategory,
+	type WorkflowDefinition,
+	type WorkflowGate,
+	type WorkflowMove,
+	type WorkflowPreset,
+	type WorkflowState,
+	type WorkflowUse,
+	type WorkflowView,
+} from "./workflow.ts";
 
 /** The file format version this ShipFR reads and writes (ADR 0001). */
 export const FORMAT_VERSION = 1;

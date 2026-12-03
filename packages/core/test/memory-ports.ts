@@ -16,6 +16,8 @@ import type {
 	ClaimState,
 	ContentStore,
 	DescriptorField,
+	DescriptorFieldsEdit,
+	DescriptorFieldsWrite,
 	DescriptorListEdit,
 	DescriptorWrite,
 	DocumentFile,
@@ -124,6 +126,60 @@ export class MemoryContent implements ContentStore {
 	readonly descriptorWrites: { root: string; edit: DescriptorListEdit; locked: boolean }[] = [];
 	/** Every `settleDescriptorWrite`, in order. */
 	readonly settledDescriptors: { root: string; temps: readonly string[] }[] = [];
+	/** Workflow files by project root, then file name; a string is the reason the file can't be read. */
+	readonly workflows = new Map<string, Map<string, Uint8Array | string>>();
+	/** Every descriptor field edit that was written, with whether the project lock was held. */
+	readonly descriptorFieldWrites: { root: string; edit: DescriptorFieldsEdit; locked: boolean }[] =
+		[];
+
+	/** Adds a workflow file `.shipfr/workflows/<name>` to the project at `root`. */
+	workflow(root: string, name: string, text: string | Uint8Array): this {
+		let files = this.workflows.get(root);
+		if (files === undefined) {
+			files = new Map();
+			this.workflows.set(root, files);
+		}
+		files.set(name, typeof text === "string" ? encoder.encode(text) : text);
+		return this;
+	}
+
+	async readWorkflowFile(root: string, name: string): Promise<SourceRead> {
+		const entry = this.workflows.get(root)?.get(name);
+		if (entry === undefined) return { kind: "missing" };
+		return typeof entry === "string"
+			? { kind: "unreadable", message: entry }
+			: { kind: "read", source: parseSource(entry), modifiedAt: MEMORY_MTIME };
+	}
+
+	async editDescriptorFields(
+		root: string,
+		edit: DescriptorFieldsEdit,
+		journal?: WriteJournal,
+	): Promise<DescriptorFieldsWrite> {
+		const real = this.real(root);
+		const bytes = this.descriptors.get(real);
+		if (bytes === undefined) return { kind: "missing" };
+		const result = editSource(bytes, edit);
+		if (!result.ok) {
+			const { error } = result;
+			if (error.code === "conflict.stale_revision") {
+				return { kind: "stale", currentRevision: error.currentRevision };
+			}
+			if (error.code === "invalid_input") throw new Error(error.message);
+			return { kind: "refused", diagnostics: error.diagnostics };
+		}
+		if (result.change === "unchanged") return { kind: "unchanged" };
+		await this.begin(journal, {
+			file: "project.md",
+			newRevision: result.revision,
+			temps: [".project.md.1.0000000a.tmp"],
+			edited: result.edited.map(({ key }) => key),
+			body: null,
+		});
+		this.descriptorFieldWrites.push({ root, edit, locked: (this.locks?.held.size ?? 0) > 0 });
+		this.descriptors.set(real, result.bytes);
+		return { kind: "written", revision: result.revision };
+	}
 
 	/** Adds a document file at `path`, relative to `root`. */
 	document(root: string, path: string, text: string | Uint8Array): this {

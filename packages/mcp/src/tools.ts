@@ -42,6 +42,8 @@ import {
 	projectShowSchema,
 	type SearchArgs,
 	searchSchema,
+	type WorkflowShowArgs,
+	workflowShowSchema,
 } from "./schemas.ts";
 
 /**
@@ -122,6 +124,16 @@ export const TOOLS: readonly Tool[] = [
 		command: "project.show",
 		readOnly: true,
 		call: (api, args, cwd) => api.showProject(scopeOf(cwd, args.project)),
+	}),
+	tool<WorkflowShowArgs>({
+		name: "workflow_show",
+		title: "Show the workflow",
+		description:
+			"The project's workflow (as `shipfr workflow show --json`): where it comes from (a preset, simple or software, or a file in .shipfr/workflows/ with its revision), its states in workflow order (slug, label, category, order, next and requires: the gates entering it needs) and the Definition of Done copied into new issues. Issue statuses are these slugs. An invalid workflow has valid false and diagnostics saying why; issue writes are then refused with workflow.invalid. Nothing in a workflow file is ever run.",
+		schema: workflowShowSchema,
+		command: "workflow.show",
+		readOnly: true,
+		call: (api, args, cwd) => api.showWorkflow({ scope: scopeOf(cwd, args.project) }),
 	}),
 	tool<IssueListArgs>({
 		name: "issue_list",

@@ -5,7 +5,6 @@ import {
 	type IssueDetail as Detail,
 	type IssueSummary,
 	type LinkedDocument,
-	STATUS_LABEL,
 } from "@shipfr/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -23,6 +22,7 @@ import { fileName, fullTime, isFileRef } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { useNow } from "../lib/hooks.ts";
 import { ApiError } from "../state.ts";
+import { statusLabel } from "../statuses.ts";
 
 /** What a view shows of an issue: the full read once it arrives, the list's row meanwhile. */
 export type Shown =
@@ -228,7 +228,7 @@ export function Properties({
 			<Property label="Status">
 				<span className="flex items-center gap-1.5">
 					<StatusIcon status={issue.status} />
-					{issue.status === null ? "None" : STATUS_LABEL[issue.status]}
+					{issue.status === null ? "None" : statusLabel(issue.status)}
 				</span>
 			</Property>
 			{issue.blocked ? (

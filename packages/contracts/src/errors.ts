@@ -29,6 +29,8 @@ export type ErrorCode =
 	| "dependency.cycle"
 	| "dependency.cross_project"
 	| "validation.failed"
+	| "workflow.invalid"
+	| "workflow.unmapped_status"
 	| "edit.refused"
 	| "schema.unsupported"
 	| "store.registry_invalid"
@@ -83,6 +85,8 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"dependency.cycle": "conflict",
 	"dependency.cross_project": "invalid_argument",
 	"validation.failed": "validation_failed",
+	"workflow.invalid": "validation_failed",
+	"workflow.unmapped_status": "conflict",
 	"edit.refused": "validation_failed",
 	"schema.unsupported": "schema_unsupported",
 	"store.registry_invalid": "store_unavailable",

@@ -24,9 +24,10 @@ The shared checks (`schema_version`, required keys, value rules, unknown keys) a
 | `description` | no | A string |
 | `created_at` | no | A timestamp |
 | `extensions` | no | A mapping of namespaces: lowercase letters, digits, hyphens and dots, starting with a letter; `shipfr` reserved. Values inside a namespace are never checked |
+| `workflow` | no | `simple`, `software` or `<name>.md` (a lowercase letter, then lowercase letters, digits and hyphens): the project's workflow ([below](#workflow-files)). Any other value, a missing file or a file with errors makes the workflow invalid: `workflow.invalid` (error) on this line, which refuses issue writes and nothing else |
 | `documentation` | no | A list of mounts (ADR 0010). Every problem is a warning (`documentation.invalid_mount`) and the mount is skipped; never an error ([documents](documents.md#mounts)) |
 
-Reserved: `workflow`, `path_base`, `repositories`, `aliases`.
+Reserved: `path_base`, `repositories`, `aliases`.
 
 ## Issue keys
 
@@ -36,7 +37,7 @@ Reserved: `workflow`, `path_base`, `repositories`, `aliases`.
 | `id` | yes | A readable ID: a project key, `-`, then a positive integer without leading zeros (`ATL-42`) |
 | `project_uid` | yes | A UID (compared with the descriptor below) |
 | `title` | yes | Single line |
-| `status` | yes | `todo`, `in_progress`, `review` or `done` |
+| `status` | yes | A state slug of the project's workflow: without one, `todo`, `in_progress`, `review`, `done` or `canceled`. While the workflow is invalid, only the slug's form is checked (a lowercase letter, then lowercase letters, digits and `_`) |
 | `created_at` | yes | A timestamp |
 | `blocked` | no | `true` or `false` |
 | `blocked_type` | no | `prerequisite`, `decision`, `environment`, `external` or `conflict` ([ADR 0012](../../../docs/adr/0012-workflows-acceptance-criteria-and-blocks.md#blocked)); a blocked issue without one is shown with the type unspecified |
@@ -55,6 +56,20 @@ Reserved: `workflow`, `path_base`, `repositories`, `aliases`.
 Reserved: `type`, `parent_uid`, `milestone_uid`, `cycle_uid`, `release_uid`, `updated_at`, `aliases`.
 
 A value that breaks its rule is shown as missing (null, an empty list or `false`) in the issue's record, and its diagnostic names the value found.
+
+## Workflow files
+
+`.shipfr/workflows/<name>.md` (ADR 0012, SHIP-271.4) is checked when the descriptor names it and by `workflow validate`. `validate-workflow.ts`; the file is read with the same parser as every other, and never followed through a symlink.
+
+| Key | Required | Rule |
+| --- | --- | --- |
+| `name` | yes | Single line |
+| `description` | no | A string |
+| `states` | yes | A list of 1 to 32 states, at least one in the `done` category |
+| `definition_of_done` | no | A list of single-line strings |
+| `extensions` | no | As for the descriptor |
+
+Each state needs `slug` (1 to 32 characters: a lowercase letter, then lowercase letters, digits and `_`; not `any`; unique), `label` (single line; unique ignoring case), `category` (`backlog`, `unstarted`, `started`, `review`, `done` or `canceled`) and `next` (`any`, or a list of this workflow's slugs), and may have `requires` (gates, each once: `claim`, `prerequisites`, `acceptance_criteria`, `definition_of_done`). A state's errors say `State N (\`slug\`): ...` on the `states` line. Reserved at the top and in a state: `checks`, `approvals`, `evidence` (kept, not reported). Any other key, at the top or in a state, is a `metadata.unknown_key` note, kept as written: a key that looks like a hook or a command is data like any other, and nothing it names is ever run (SHIP-106). The presets are the same tables in `@shipfr/contracts` (`SIMPLE_WORKFLOW`, `SOFTWARE_WORKFLOW`).
 
 ## Across issue files
 
@@ -119,6 +134,7 @@ The branch checks of [ADR 0008](../../../docs/adr/0008-worktrees-share-the-regis
 | --- | --- | --- |
 | A descriptor that is `invalid` (any error) | `validation.failed`, the descriptor's diagnostics | 5 |
 | A descriptor with a newer `schema_version` (the project is read-only) | `schema.unsupported` | 5 |
+| A project whose workflow is invalid (any issue write; descriptor writes go on) | `workflow.invalid`, its diagnostics | 5 |
 | A project `missing` on disk | `not_found.project` | 3 |
 | A project whose registered checkout is off its home branch (`issue create`, `issue edit`; [ADR 0008](../../../docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md)) | `conflict.branch_switched` | 4 |
 | A project whose registry entry records a repository, when Git can't be run or the checkout left it | `store.git_unavailable` | 6 |

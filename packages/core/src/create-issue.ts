@@ -5,7 +5,7 @@ import {
 	type Outcome,
 	type ProjectDetail,
 } from "@shipfr/contracts";
-import { type NewIssueValues, parseNewIssueValues } from "./edit-values.ts";
+import { type NewIssueValues, parseNewIssueValues, statusWord } from "./edit-values.ts";
 import { publish } from "./events.ts";
 import { parseIdempotencyKey } from "./idempotency.ts";
 import { ISSUES_FOLDER, type IssueFile } from "./issue-view.ts";
@@ -25,6 +25,7 @@ import type {
 } from "./ports.ts";
 import { entryOf, viewProject } from "./project-view.ts";
 import { wholeSeconds } from "./time.ts";
+import { checkWorkflowValid, readWorkflow, statesOf } from "./workflow.ts";
 import { decorate, gateWrite } from "./worktree.ts";
 import { checkProjectWritable } from "./writable.ts";
 
@@ -54,7 +55,9 @@ export async function createIssue(
 	project: ProjectDetail,
 	input: Omit<CreateIssueInput, "scope">,
 ): Promise<Outcome<IssueCreate>> {
-	const values = parseNewIssueValues(input);
+	// The workflow as it is now, to check a status before the lock; it is read again, and the status with it, under it.
+	const before = await readWorkflow(ports.content, project);
+	const values = parseNewIssueValues(input, before.definition === null ? null : statesOf(before));
 	if (!values.ok) return values;
 	const key = parseIdempotencyKey(input.idempotency_key);
 	if (!key.ok) return key;
@@ -88,6 +91,16 @@ async function create(
 	const current = await viewProject(ports.content, entryOf(project));
 	const writable = checkProjectWritable(current);
 	if (!writable.ok) return writable;
+	// While the workflow is invalid no issue is written (ADR 0012); a new issue starts in its first state.
+	const workflow = checkWorkflowValid(current, await readWorkflow(ports.content, current));
+	if (!workflow.ok) return workflow;
+	const { states } = workflow.value;
+	const status =
+		values.status === undefined
+			? success(states[0]?.slug ?? "")
+			: statusWord(values.status, states);
+	if (!status.ok) return status;
+	const decided = { ...values, status: status.value };
 	const projectKey = current.key ?? "";
 	const uid = ports.ids.uuid();
 	const createdAt = wholeSeconds(ports.clock.now());
@@ -98,11 +111,11 @@ async function create(
 		if (!loaded.ok) return loaded;
 		const id = `${projectKey}-${nextNumber(loaded.value, projectKey)}`;
 		name = fileName(id, values.title);
-		const fields = newIssueFields(values, { uid, id, projectUid: current.uid, createdAt });
+		const fields = newIssueFields(decided, { uid, id, projectUid: current.uid, createdAt });
 		const write = await ports.content.createIssueFile(
 			current.path,
 			name,
-			{ fields, body: values.body },
+			{ fields, body: decided.body },
 			session.attempt({ issueUid: uid, issueId: id, expectedRevision: null }),
 		);
 		if (write.kind === "exists") {
@@ -204,7 +217,7 @@ export function slugOf(title: string): string {
 
 /** The keys of a new issue in ADR 0001's order, quoted as in its example; optional keys only when given. */
 function newIssueFields(
-	values: NewIssueValues,
+	values: NewIssueValues & { readonly status: string },
 	identity: {
 		readonly uid: string;
 		readonly id: string;

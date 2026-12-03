@@ -167,7 +167,7 @@ describe("values", () => {
 		expect(diagnostic).toStrictEqual({
 			code: "validation.bad_value",
 			severity: "error",
-			message: '`status` must be one of todo, in_progress, review, done; found "doing".',
+			message: '`status` must be one of todo, in_progress, review, done, canceled; found "doing".',
 			key: "status",
 			line: 7,
 		});

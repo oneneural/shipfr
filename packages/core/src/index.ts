@@ -13,6 +13,8 @@ export type {
 	ContentStore,
 	ContentWriter,
 	DescriptorField,
+	DescriptorFieldsEdit,
+	DescriptorFieldsWrite,
 	DescriptorListEdit,
 	DescriptorWrite,
 	DocumentFile,

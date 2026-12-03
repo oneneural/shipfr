@@ -54,6 +54,7 @@ interface Paging {
 
 export type ProjectListArgs = Paging;
 export type ProjectShowArgs = Project;
+export type WorkflowShowArgs = Project;
 export type IssueListArgs = Project & Omit<ListIssuesInput, "scope"> & Paging;
 export type IssueShowArgs = Project & { readonly ref: string };
 export type DocListArgs = Project & Omit<ListDocsInput, "scope"> & Paging;
@@ -133,7 +134,7 @@ const cursor = text
 	)
 	.exactOptional();
 const status = text.describe(
-	"todo, in_progress, review or done (or the labels To Do, In Progress, Review, Done), any case.",
+	"A state of the project's workflow, by slug or label, any case (workflow_show lists them; without a workflow: todo, in_progress, review, done, canceled).",
 );
 const priority = text.describe("urgent, high, medium or low, any case.");
 const labels = list.describe("Label names, each once: non-empty single lines.");
@@ -159,6 +160,8 @@ const estimate = z
 export const projectListSchema = exact<ProjectListArgs>()(z.strictObject({ limit, cursor }));
 
 export const projectShowSchema = exact<ProjectShowArgs>()(z.strictObject({ project }));
+
+export const workflowShowSchema = exact<WorkflowShowArgs>()(z.strictObject({ project }));
 
 export const issueListSchema = exact<IssueListArgs>()(
 	z.strictObject({

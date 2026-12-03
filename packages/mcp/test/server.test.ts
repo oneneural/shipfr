@@ -72,6 +72,9 @@ function fakeApi(
 		search: answer("search"),
 		indexStatus: answer("indexStatus"),
 		rebuildIndex: answer("rebuildIndex"),
+		showWorkflow: answer("showWorkflow"),
+		useWorkflow: answer("useWorkflow"),
+		validateWorkflow: answer("validateWorkflow"),
 	};
 }
 
@@ -113,12 +116,13 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("tools/list", () => {
-	it("lists the sixteen tools with titles, annotations and object input schemas", async () => {
+	it("lists the seventeen tools with titles, annotations and object input schemas", async () => {
 		const client = await connect(fakeApi());
 		const { tools } = await client.listTools();
 		expect(tools.map((t) => t.name)).toStrictEqual([
 			"project_list",
 			"project_show",
+			"workflow_show",
 			"issue_list",
 			"issue_show",
 			"doc_list",
@@ -142,6 +146,7 @@ describe("tools/list", () => {
 		}
 		const byName = Object.fromEntries(tools.map((t) => [t.name, t]));
 		expect(byName.issue_list?.annotations?.readOnlyHint).toBe(true);
+		expect(byName.workflow_show?.annotations?.readOnlyHint).toBe(true);
 		expect(byName.doc_list?.annotations?.readOnlyHint).toBe(true);
 		expect(byName.doc_show?.annotations?.readOnlyHint).toBe(true);
 		expect(byName.doc_show?.inputSchema.required).toStrictEqual(["path"]);
@@ -229,6 +234,8 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 		["project_list", {}, "listProjects", undefined],
 		["project_show", {}, "showProject", { cwd: CWD }],
 		["project_show", { project: "ATL" }, "showProject", { cwd: CWD, project: "ATL" }],
+		["workflow_show", {}, "showWorkflow", { scope: { cwd: CWD } }],
+		["workflow_show", { project: "ATL" }, "showWorkflow", { scope: { cwd: CWD, project: "ATL" } }],
 		["issue_show", { ref: "atl-1" }, "showIssue", { scope: { cwd: CWD }, ref: "atl-1" }],
 		["doc_show", { path: "docs/a.md" }, "showDoc", { scope: { cwd: CWD }, path: "docs/a.md" }],
 		[
@@ -531,6 +538,7 @@ function issues(count: number): IssueList {
 		blocked_filter: null,
 		issues: Array.from({ length: count }, (_, i) => issue(i + 1)),
 		total: count + 2,
+		states: [],
 	};
 }
 

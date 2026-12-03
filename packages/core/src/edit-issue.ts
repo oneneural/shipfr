@@ -21,11 +21,12 @@ import {
 	type DocumentEdit,
 	nextLabels,
 	parseAskedValues,
+	statusWord,
 } from "./edit-values.ts";
 import { publish } from "./events.ts";
 import { parseIdempotencyKey } from "./idempotency.ts";
 import { fileNameId, summarizeIssue } from "./issue-view.ts";
-import { findIssue, loadIssues, parseIssueRef, refOf } from "./issues.ts";
+import { findIssue, loadProjectIssues, parseIssueRef, refOf } from "./issues.ts";
 import { interrupted, isDescriptorWrite, journaledWrite } from "./journal.ts";
 import { failure, success } from "./outcome.ts";
 import type {
@@ -41,6 +42,7 @@ import type {
 	RuntimeStore,
 } from "./ports.ts";
 import { entryOf, viewProject } from "./project-view.ts";
+import { checkWorkflowValid, readWorkflow, statesOf } from "./workflow.ts";
 import { decorate, gateWrite } from "./worktree.ts";
 import { checkProjectWritable } from "./writable.ts";
 
@@ -77,7 +79,12 @@ export async function editIssue(
 	project: ProjectDetail,
 	input: Omit<EditIssueInput, "scope">,
 ): Promise<Outcome<IssueEdit>> {
-	const asked = parseAskedValues(input, { noneAllowed: input.expected_revision !== undefined });
+	// The workflow as it is now, to check a status before the lock; it is read again, and the status with it, under it.
+	const before = await readWorkflow(ports.content, project);
+	const asked = parseAskedValues(input, {
+		noneAllowed: input.expected_revision !== undefined,
+		states: before.definition === null ? null : statesOf(before),
+	});
 	if (!asked.ok) return asked;
 	const ref = parseIssueRef(input.ref);
 	if (!ref.ok) return ref;
@@ -126,8 +133,18 @@ export async function editIssue(
 				const current = await viewProject(ports.content, entryOf(project));
 				const writable = checkProjectWritable(current);
 				if (!writable.ok) return writable;
-				const loaded = await loadIssues(ports.content, current);
-				if (!loaded.ok) return loaded;
+				const read = await loadProjectIssues(ports.content, current);
+				if (!read.ok) return read;
+				// While the workflow is invalid every issue write is refused (ADR 0012); the status is resolved against it.
+				const workflow = checkWorkflowValid(current, read.value.workflow);
+				if (!workflow.ok) return workflow;
+				let values = asked.value;
+				if (input.status !== undefined) {
+					const status = statusWord(input.status, workflow.value.states);
+					if (!status.ok) return status;
+					values = { ...values, text: new Map(values.text).set("status", status.value) };
+				}
+				const loaded = { value: read.value.files };
 				const found = findIssue(loaded.value, ref.value, current, "Edit");
 				if (!found.ok) return found;
 				const { name, detail } = found.value;
@@ -191,31 +208,25 @@ export async function editIssue(
 					return stale(shown, detail.file, expected.value, revision);
 				}
 				let documents: readonly string[] | undefined;
-				if (asked.value.documents !== undefined) {
+				if (values.documents !== undefined) {
 					const next = await nextDocuments(
 						ports.content,
 						current,
 						detail.documents,
-						asked.value.documents,
+						values.documents,
 					);
 					if (!next.ok) return next;
 					documents = next.value;
 				}
 				let blockedBy: readonly string[] | undefined;
 				let dependencies: DependencyEdit | undefined;
-				if (asked.value.blockedBy !== undefined) {
-					const next = nextBlockedBy(
-						loaded.value,
-						found.value,
-						current,
-						asked.value.blockedBy,
-						shown,
-					);
+				if (values.blockedBy !== undefined) {
+					const next = nextBlockedBy(loaded.value, found.value, current, values.blockedBy, shown);
 					if (!next.ok) return next;
 					blockedBy = next.value.list;
 					dependencies = next.value.dependencies;
 				}
-				const changes = changesOf(asked.value, detail, documents, blockedBy);
+				const changes = changesOf(values, detail, documents, blockedBy);
 				const result = (
 					changed: readonly FieldChange[],
 					now: string,

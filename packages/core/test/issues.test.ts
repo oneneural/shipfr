@@ -162,8 +162,18 @@ describe("listIssues", () => {
 			error: {
 				code: "invalid_input",
 				message:
-					'"someday" is not a status. Use one of todo, in_progress, review, done (or To Do, In Progress, Review, Done).',
-				details: { status: "someday", allowed: ["todo", "in_progress", "review", "done"] },
+					'"someday" is not a status. Use one of todo, in_progress, review, done, canceled (or To Do, In Progress, Review, Done, Canceled).',
+				details: {
+					status: "someday",
+					allowed: ["todo", "in_progress", "review", "done", "canceled"],
+					states: [
+						{ slug: "todo", label: "To Do" },
+						{ slug: "in_progress", label: "In Progress" },
+						{ slug: "review", label: "Review" },
+						{ slug: "done", label: "Done" },
+						{ slug: "canceled", label: "Canceled" },
+					],
+				},
 			},
 		});
 		expect(await atlas({}).api.listIssues({ scope, status: [" "] })).toMatchObject({

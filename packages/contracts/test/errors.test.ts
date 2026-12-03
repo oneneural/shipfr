@@ -4,11 +4,14 @@ import {
 	ERROR_CATEGORY,
 	type ErrorCode,
 	HTTP_STATUS,
-	ISSUE_STATUSES,
 	isRetryable,
 	SERVICE_STATUS_ROUTE,
 	SERVICE_STOP_ROUTE,
-	STATUS_LABEL,
+	SIMPLE_WORKFLOW,
+	SOFTWARE_WORKFLOW,
+	stateLabel,
+	WORKFLOW_CATEGORIES,
+	WORKFLOW_GATES,
 } from "../src/index.ts";
 
 describe("error codes", () => {
@@ -49,9 +52,59 @@ describe("service routes", () => {
 	});
 });
 
-describe("issue constants", () => {
-	it("label every status, in workflow order", () => {
-		expect(Object.keys(STATUS_LABEL)).toStrictEqual([...ISSUE_STATUSES]);
-		expect(ISSUE_STATUSES).toStrictEqual(["todo", "in_progress", "review", "done"]);
+describe("workflow presets", () => {
+	it("simple is v1's four states plus Canceled, any to any, no gates (ADR 0012)", () => {
+		expect(
+			SIMPLE_WORKFLOW.states.map(({ slug, label, category, order, next, requires }) => [
+				slug,
+				label,
+				category,
+				order,
+				next,
+				requires,
+			]),
+		).toStrictEqual([
+			["todo", "To Do", "unstarted", 1, "any", []],
+			["in_progress", "In Progress", "started", 2, "any", []],
+			["review", "Review", "review", 3, "any", []],
+			["done", "Done", "done", 4, "any", []],
+			["canceled", "Canceled", "canceled", 5, "any", []],
+		]);
+		expect(SIMPLE_WORKFLOW.definition_of_done).toStrictEqual([]);
+	});
+
+	it("software is the brief's eight states with the 4-A gates (ADR 0012)", () => {
+		expect(
+			SOFTWARE_WORKFLOW.states.map(({ slug, category, next, requires }) => [
+				slug,
+				category,
+				next,
+				requires,
+			]),
+		).toStrictEqual([
+			["triage", "backlog", ["specification", "ready", "canceled"], []],
+			["specification", "backlog", ["ready", "triage", "canceled"], []],
+			["ready", "unstarted", ["in_progress", "specification", "canceled"], []],
+			["in_progress", "started", ["review", "ready", "canceled"], ["claim", "prerequisites"]],
+			[
+				"review",
+				"review",
+				["validation", "in_progress", "canceled"],
+				["acceptance_criteria", "definition_of_done"],
+			],
+			["validation", "review", ["done", "in_progress", "canceled"], []],
+			["done", "done", ["ready"], []],
+			["canceled", "canceled", ["triage"], []],
+		]);
+		expect(SOFTWARE_WORKFLOW.definition_of_done).toStrictEqual([]);
+	});
+
+	it("uses only the six categories and four gates, and labels by slug", () => {
+		for (const state of [...SIMPLE_WORKFLOW.states, ...SOFTWARE_WORKFLOW.states]) {
+			expect(WORKFLOW_CATEGORIES).toContain(state.category);
+			for (const gate of state.requires) expect(WORKFLOW_GATES).toContain(gate);
+		}
+		expect(stateLabel(SOFTWARE_WORKFLOW.states, "in_progress")).toBe("In Progress");
+		expect(stateLabel(SOFTWARE_WORKFLOW.states, "nope")).toBe("nope");
 	});
 });
