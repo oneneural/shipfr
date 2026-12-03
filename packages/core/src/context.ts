@@ -46,7 +46,8 @@ import {
 	splitExecutionId,
 	summarize,
 } from "./executions.ts";
-import { fileNameId, type IssueFile, viewIssue } from "./issue-view.ts";
+import { fileNameId } from "./issue-ids.ts";
+import { type IssueFile, viewIssue } from "./issue-view.ts";
 import { findIssue, loadProjectIssues, parseIssueRef } from "./issues.ts";
 import { moveReasons } from "./move.ts";
 import { failure, success } from "./outcome.ts";

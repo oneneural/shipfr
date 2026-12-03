@@ -31,8 +31,11 @@ import { errorCode } from "./io-failure.ts";
 // so nothing done to it can touch claims, receipts or the journal. Only mechanics live here: the file's states, the
 // schema and the SQL. What is indexed, when and in which order hits come is core's rule.
 
-/** `PRAGMA user_version`: a schema change raises it, and an older file is emptied and built again, never migrated. */
-export const INDEX_SCHEMA_VERSION = 2;
+/**
+ * `PRAGMA user_version`: a schema change raises it, and an older file is emptied and built again, never migrated. 3
+ * (SHIP-282.5): an earlier build indexed a dotted ID (`ATL-42.1`, ADR 0017) as no ID, so its rows are built again.
+ */
+export const INDEX_SCHEMA_VERSION = 3;
 
 /** `PRAGMA application_id`, "SHPI": tells the index from the runtime store ("SHPR") and any other database. */
 const APPLICATION_ID = 0x53485049;

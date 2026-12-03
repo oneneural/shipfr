@@ -36,11 +36,13 @@ Reserved: `path_base`, `aliases`.
 | Key | Required | Rule |
 | --- | --- | --- |
 | `uid` | yes | A UID |
-| `id` | yes | A readable ID: a project key, `-`, then a positive integer without leading zeros (`ATL-42`) |
+| `id` | yes | A readable ID: a project key, `-`, a positive integer, then zero or more `.` and a positive integer for a child, none with leading zeros (`ATL-42`, `ATL-42.1`; [ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md)). `ATL-42.`, `ATL-42.07` or `ATL-42.0` is `validation.bad_value`, never read as another ID |
 | `project_uid` | yes | A UID (compared with the descriptor below) |
 | `title` | yes | Single line |
 | `status` | yes | A state slug of the project's workflow: without one, `todo`, `in_progress`, `review`, `done` or `canceled`. While the workflow is invalid, only the slug's form is checked (a lowercase letter, then lowercase letters, digits and `_`) |
 | `created_at` | yes | A timestamp |
+| `type` | no | 1 to 32 characters: a lowercase letter, then lowercase letters, digits and hyphens (`feature`, `bug`). Free: ShipFR gives none a meaning (ADR 0017) |
+| `parent_uid` | no | A UID: the parent issue, in the same project (ADR 0017). One that matches no issue is the warning `link.parent_unresolved`; a cycle is `link.parent_cycle` |
 | `blocked` | no | `true` or `false` |
 | `blocked_type` | no | `prerequisite`, `decision`, `environment`, `external` or `conflict` ([ADR 0012](../../../docs/adr/0012-workflows-acceptance-criteria-and-blocks.md#blocked)); a blocked issue without one is shown with the type unspecified |
 | `blocked_reason` | no | A string |
@@ -55,7 +57,7 @@ Reserved: `path_base`, `aliases`.
 | `documents` | no | A list of strings: linked document paths (ADR 0010, SHIP-13.4). Only the shape is an error; an entry that is not a document of the project is the warning `link.document_unresolved`, reported by `issue show` ([documents](documents.md#links)) |
 | `extensions` | no | As for the descriptor |
 
-Reserved: `type`, `parent_uid`, `milestone_uid`, `cycle_uid`, `release_uid`, `updated_at`, `aliases`.
+Reserved: `milestone_uid`, `cycle_uid`, `release_uid`, `updated_at`, `aliases`.
 
 A value that breaks its rule is shown as missing (null, an empty list or `false`) in the issue's record, and its diagnostic names the value found.
 
@@ -86,6 +88,16 @@ Checked over every file in `.shipfr/issues/` each time issues are read. A value 
 | `validation.bad_value` | error | `blocked_by` lists the issue itself |
 | `link.unresolved` | warning | A `blocked_by` entry matches no file's `uid` (invalid files count) |
 | `link.cycle` | warning | `blocked_by` entries lead back to the issue; on every issue in the cycle |
+| `link.parent_unresolved` | warning | `parent_uid` matches no file's `uid` (ADR 0017) |
+| `link.parent_cycle` | warning | Following `parent_uid` leads back to the issue (or it names itself); on every issue in the cycle |
+
+## Readable IDs, parents and children
+
+One parser reads readable IDs for every use (`src/issue-ids.ts`, ADR 0017): lookups and references in commands (any case, leading zeros dropped: `atl-042.01` is `ATL-42.1`), search's exact-ID match, the order of lists and ready work, execution IDs (`ATL-42.1-e1`) and the ID prefix of a file name (the longest ID followed by `-` or `.md`). IDs sort by their numbers left to right: `ATL-42`, `ATL-42.1`, `ATL-42.2`, `ATL-42.10`, `ATL-43`.
+
+- **Allocation**, under the project lock, without a stored counter: a top-level issue takes one more than the highest first number of any ID in a frontmatter `id` or a file name (`ATL-50.1` counts as 50); a child of `P` takes `P.<m+1>`, where `m` is the highest last number of any ID that is `P` plus exactly one number. It counts IDs, not current children, so a child moved to another parent still holds its number (`src/create-issue.ts`).
+- **Parents** (`src/parents.ts`): a parent is an issue of the same project with a UID and an ID. `issue edit` changes `parent_uid` only, so the ID and the file name stay; a parent that is the issue itself or one of its descendants is `invalid_input` with `details.reason` `cycle` and `details.path` (each `{ uid, id }`, from the issue down to the asked parent).
+- **Children** are derived from the same scan as `blocks`, never stored: the issues whose `parent_uid` is the issue's UID, by readable ID, and `children_progress`, those in a `done` state out of those not `canceled`. A parent is not a prerequisite: its state never stops a child from being ready, nor the other way round.
 
 ## Reading issue files
 

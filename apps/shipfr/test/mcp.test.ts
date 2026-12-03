@@ -833,3 +833,49 @@ describe("safe retries (SHIP-12.2)", () => {
 		}
 	});
 });
+
+describe("parents and children over MCP (SHIP-282.5)", () => {
+	it("creates a child, shows the parent and the children, lists them, and moves the child to the top level", async () => {
+		const { m, project } = await running();
+		const agent = await connect(m, project);
+		await servicePid(m);
+		const child = data(
+			await call<IssueCreate>(agent, "issue_create", {
+				title: "Send the code by email",
+				parent: "atl-42",
+				type: "task",
+			}),
+		).issue;
+		expect(child).toMatchObject({ id: "ATL-42.1", type: "task", valid: true });
+
+		const parent = data(await call<IssueShow>(agent, "issue_show", { ref: "ATL-42" }));
+		expect(parent.children).toStrictEqual([
+			{
+				uid: child.uid,
+				resolved: true,
+				id: "ATL-42.1",
+				title: "Send the code by email",
+				status: "todo",
+			},
+		]);
+		expect(parent.children_progress).toStrictEqual({ done: 0, total: 1 });
+		const shown = data(await call<IssueShow>(agent, "issue_show", { ref: "atl-42.1" }));
+		expect(shown.parent).toMatchObject({ id: "ATL-42", resolved: true, status: "todo" });
+		expect(shown).toStrictEqual(cli<IssueShow>(["issue", "show", "ATL-42.1"], project, m).data);
+
+		const listed = data(await call<IssueList>(agent, "issue_list", { parent: "ATL-42" }));
+		expect(listed.issues.map((i) => i.id)).toStrictEqual(["ATL-42.1"]);
+
+		const top = data(
+			await call<IssueEdit>(agent, "issue_edit", {
+				ref: "ATL-42.1",
+				expected_revision: shown.issue.revision,
+				parent: null,
+			}),
+		);
+		expect(top.changes).toStrictEqual([
+			{ field: "parent_uid", previous: parent.issue.uid, value: null },
+		]);
+		expect(top.issue.id).toBe("ATL-42.1");
+	});
+});

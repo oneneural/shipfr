@@ -12,6 +12,7 @@ import {
 	documentPaths,
 	estimate,
 	extensions,
+	issueType,
 	labels,
 	oneOf,
 	priority,
@@ -27,7 +28,7 @@ import {
 
 /**
  * The issue keys of file format v1 (ADR 0001), in the order the ADR lists them, with the blocked keys ADR 0012 adds
- * beside `blocked` and `blocked_reason`.
+ * beside `blocked` and `blocked_reason`, and `type` and `parent_uid`, which ADR 0017 gives a meaning.
  */
 const issueRules = (status: ValueCheck): FileRules => ({
 	noun: "The issue",
@@ -38,6 +39,10 @@ const issueRules = (status: ValueCheck): FileRules => ({
 		title: { required: true, check: singleLine },
 		status: { required: true, check: status },
 		created_at: { required: true, check: timestamp },
+		// ADR 0017: a free slug, and the parent issue's UID (a parent that matches no issue, or a cycle, is a warning
+		// where the files are compared).
+		type: { required: false, check: issueType },
+		parent_uid: { required: false, check: uid },
 		blocked: { required: false, check: boolean },
 		blocked_type: { required: false, check: blockedType },
 		blocked_reason: { required: false, check: string },
@@ -53,15 +58,7 @@ const issueRules = (status: ValueCheck): FileRules => ({
 		documents: { required: false, check: documentPaths },
 		extensions: { required: false, check: extensions },
 	},
-	reserved: new Set([
-		"type",
-		"parent_uid",
-		"milestone_uid",
-		"cycle_uid",
-		"release_uid",
-		"updated_at",
-		"aliases",
-	]),
+	reserved: new Set(["milestone_uid", "cycle_uid", "release_uid", "updated_at", "aliases"]),
 });
 
 const FORM_RULES = issueRules(statusForm);

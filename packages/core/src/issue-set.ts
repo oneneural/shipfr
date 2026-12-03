@@ -1,11 +1,12 @@
 import type { Diagnostic, ProjectRef } from "@shipfr/contracts";
 import { locate } from "./frontmatter-rules.ts";
-import { fileNameId, type IssueFile, withDiagnostics } from "./issue-view.ts";
+import { fileNameId, keyOfId } from "./issue-ids.ts";
+import { type IssueFile, withDiagnostics } from "./issue-view.ts";
 import { isProjectKey } from "./values.ts";
 
 /**
- * The rules of ADR 0001 that compare files: each issue against its project, identity across files, and the
- * `blocked_by` links. Values that broke their own rule are null in the views, so they are not compared again.
+ * The rules of ADR 0001 that compare files: each issue against its project, identity across files, the
+ * `blocked_by` links, and the parents (ADR 0017). Values that broke their own rule are null in the views, so they are not compared again.
  */
 export function checkIssueSet(
 	project: Pick<ProjectRef, "uid" | "key">,
@@ -29,7 +30,7 @@ export function checkIssueSet(
 			});
 		}
 		if (detail.id !== null) {
-			const key = detail.id.slice(0, detail.id.lastIndexOf("-"));
+			const key = keyOfId(detail.id);
 			if (projectKey !== null && key !== projectKey) {
 				add(file, {
 					code: "validation.project_mismatch",
@@ -110,7 +111,63 @@ export function checkIssueSet(
 		}
 	}
 
+	// Parents (ADR 0017): a parent that matches no issue, or a chain of parents that comes back, is a warning; the
+	// issues stay usable.
+	for (const file of files) {
+		const parent = file.detail.parent_uid ?? null;
+		if (parent === null || uids.has(parent)) continue;
+		add(file, {
+			code: "link.parent_unresolved",
+			severity: "warning",
+			message: `\`parent_uid\` is ${parent}, which matches no issue in this project.`,
+			...locate(file)("parent_uid"),
+		});
+	}
+	for (const cycle of parentCycles(files)) {
+		const names = cycle.map((uid) => readable(files, uid));
+		for (const file of files) {
+			if (file.detail.uid === null || !cycle.includes(file.detail.uid)) continue;
+			add(file, {
+				code: "link.parent_cycle",
+				severity: "warning",
+				message:
+					cycle.length === 1
+						? "`parent_uid` names the issue itself."
+						: `\`parent_uid\` forms a cycle: ${names.join(", ")} are each other's parents.`,
+				...locate(file)("parent_uid"),
+			});
+		}
+	}
+
 	return files.map((file) => withDiagnostics(file, found.get(file) ?? []));
+}
+
+/**
+ * The cycles of `parent_uid` entries, each as its UIDs in the order the parents are followed. Each issue has at most
+ * one parent, so following them from any issue either ends or comes back to an issue already on the way.
+ */
+function parentCycles(files: readonly IssueFile[]): string[][] {
+	const parentOf = new Map<string, string>();
+	for (const { detail } of files) {
+		if (detail.uid !== null && (detail.parent_uid ?? null) !== null && !parentOf.has(detail.uid)) {
+			parentOf.set(detail.uid, detail.parent_uid as string);
+		}
+	}
+	const done = new Set<string>();
+	const found: string[][] = [];
+	for (const start of parentOf.keys()) {
+		const path: string[] = [];
+		const onPath = new Map<string, number>();
+		let node: string | undefined = start;
+		while (node !== undefined && !done.has(node) && !onPath.has(node)) {
+			onPath.set(node, path.length);
+			path.push(node);
+			node = parentOf.get(node);
+		}
+		if (node !== undefined && onPath.has(node)) found.push(path.slice(onPath.get(node)));
+		for (const visited of path) done.add(visited);
+	}
+	return found;
 }
 
 /** The groups of two or more files that share a non-null value. */

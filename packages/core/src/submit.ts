@@ -14,7 +14,7 @@ import { publish } from "./events.ts";
 import { checkSubmitText } from "./execution-posts.ts";
 import { type ExecutionPorts, recordSubmit } from "./execution-writes.ts";
 import { parseIdempotencyKey } from "./idempotency.ts";
-import { fileNameId } from "./issue-view.ts";
+import { fileNameId } from "./issue-ids.ts";
 import { findIssue, loadProjectIssues, parseIssueRef, refOf } from "./issues.ts";
 import { interrupted, isDescriptorWrite, isExecutionWrite, journaledWrite } from "./journal.ts";
 import { moveReasons, refusedMove } from "./move.ts";

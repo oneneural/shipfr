@@ -504,7 +504,7 @@ describe("links (SHIP-13.4)", () => {
 			"CREATE TABLE projects (uid TEXT PRIMARY KEY, indexed_at TEXT NOT NULL); CREATE TABLE entries (id INTEGER PRIMARY KEY); PRAGMA application_id = 1397248073; PRAGMA user_version = 1;",
 		);
 		v1.close();
-		expect(INDEX_SCHEMA_VERSION).toBe(2);
+		expect(INDEX_SCHEMA_VERSION).toBe(3);
 		expect(await createFileSearchIndex(folder).issueLinks(P)).toBeNull();
 		const index = createFileSearchIndex(folder);
 		const session = await index.open();
@@ -512,7 +512,7 @@ describe("links (SHIP-13.4)", () => {
 		await put(session, entry("ATL1-one.md", "x", { links: ["docs/a.md"] }));
 		expect((await index.issueLinks(P))?.get("ATL1-one.md")?.links).toStrictEqual(["docs/a.md"]);
 		index.close();
-		expect(header(path).version).toBe(2);
+		expect(header(path).version).toBe(3);
 	});
 });
 

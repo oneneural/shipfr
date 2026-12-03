@@ -21,8 +21,11 @@ function withProperties(node: MdNode, properties: Record<string, unknown>): void
 
 // Issue IDs ------------------------------------------------------------------------------------------------------
 
-/** A readable issue ID as core writes it (`ATL-12`): a project key, a dash and a number without a leading zero. */
-const ISSUE_ID = /\b([A-Z][A-Z0-9]{1,9})-([1-9][0-9]*)\b/g;
+/**
+ * A readable issue ID as core writes it (`ATL-12`, or `ATL-12.3` for a child, ADR 0017): a project key, a dash and a
+ * number, then `.` and a number for each level, none with a leading zero.
+ */
+const ISSUE_ID = /\b([A-Z][A-Z0-9]{1,9})-([1-9][0-9]*(?:\.[1-9][0-9]*)*)\b/g;
 
 /** A piece of text: plain, or an issue ID of one of the given projects. */
 export type RefPart = { readonly text: string } | { readonly id: string; readonly key: string };

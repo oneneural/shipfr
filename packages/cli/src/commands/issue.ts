@@ -29,6 +29,7 @@ export function registerIssue(cli: Runner, program: Command): Command {
 			[] as string[],
 		)
 		.option("--blocked", "keep only blocked issues")
+		.option("--parent <ref>", "keep only this issue's children (its readable ID or UID)")
 		.option("--limit <n>", `show at most this many issues (1 to ${LIST_PAGE_MAX}); default all`)
 		.option("--cursor <c>", "go on from an earlier page: its next cursor, with the same filters")
 		.action(async (_options: unknown, command: Command) => {
@@ -37,11 +38,13 @@ export function registerIssue(cli: Runner, program: Command): Command {
 				project: chosen,
 				status,
 				blocked,
+				parent,
 				...paging
 			} = command.optsWithGlobals<{
 				project?: string;
 				status: string[];
 				blocked?: true;
+				parent?: string;
 				limit?: string;
 				cursor?: string;
 			}>();
@@ -51,6 +54,7 @@ export function registerIssue(cli: Runner, program: Command): Command {
 				scope: scopeOf(cli.io.cwd, chosen),
 				...(status.length === 0 ? {} : { status }),
 				...(blocked === true ? { blocked: true } : {}),
+				...(parent === undefined ? {} : { parent }),
 				...page,
 			});
 			cli.report("issue.list", outcome, (value, here) => human.issueList(value, here));
@@ -97,6 +101,11 @@ export function registerIssue(cli: Runner, program: Command): Command {
 			"create an issue with the next readable ID: .shipfr/issues/<id>-<slug>.md, in the workflow's first state (todo) unless given",
 		)
 		.option("--title <title>", "the title (required)")
+		.option(
+			"--parent <ref>",
+			"create it as a child of this issue (readable ID or UID): its ID is the parent's, a dot and the next number (ATL-42.3)",
+		)
+		.option("--type <type>", "a type slug, such as feature, bug, chore or docs")
 		.option(
 			"--status <status>",
 			"a state of the project's workflow (shipfr workflow show), by slug or label; its first state by default",
@@ -150,6 +159,8 @@ export function registerIssue(cli: Runner, program: Command): Command {
 			const outcome = await cli.io.api.createIssue({
 				scope: scopeOf(cli.io.cwd, options.project),
 				title: options.title,
+				...(options.parent === undefined ? {} : { parent: options.parent }),
+				...(options.type === undefined ? {} : { type: options.type }),
 				...(options.status === undefined ? {} : { status: options.status }),
 				...(options.priority === undefined ? {} : { priority: options.priority }),
 				...(options.assignee === undefined ? {} : { assignee: options.assignee }),
@@ -171,6 +182,13 @@ export function registerIssue(cli: Runner, program: Command): Command {
 			"change an issue by readable ID or UID, several fields in one write; only the changed values' bytes are written",
 		)
 		.option("--title <title>", "the new title")
+		.option("--type <type>", "the new type slug, such as feature or bug")
+		.option("--no-type", "clear the type")
+		.option(
+			"--parent <ref>",
+			"move it under this issue (readable ID or UID); only the parent changes, the ID stays",
+		)
+		.option("--no-parent", "make it a top-level issue; the ID stays")
 		.option(
 			"--status <status>",
 			"the new status: a state of the project's workflow (shipfr workflow show), by slug or label",

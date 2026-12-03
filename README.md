@@ -51,6 +51,8 @@ shipfr issue list --status in_progress,review
 shipfr issue ready                    # what you can start: unclaimed, unblocked To Do issues by priority, and what was left out
 shipfr next --claim --actor ship-cl   # take the first of them and claim it in one step (exit 3, ready.none, when nothing is ready)
 shipfr issue show MYP-1               # one issue: fields, body, revision and problems
+shipfr issue create --title "Send the code" --parent MYP-1   # a child: MYP-1.1, the next number under MYP-1
+shipfr issue list --parent MYP-1      # its children; issue edit MYP-1.1 --parent MYP-2 (or --no-parent) keeps the ID
 shipfr issue edit MYP-1 --status in_progress   # changes only the status value in the file
 shipfr issue edit MYP-1 --title "Sign in with a passkey" --priority high --assignee dana --due 2026-12-15
 shipfr issue edit MYP-1 --clear assignee,due    # writes null in place of each value

@@ -1,4 +1,5 @@
 import { BLOCKED_TYPES, ESTIMATE_UNITS, PRIORITIES, type ValidationCode } from "@shipfr/contracts";
+import { isIssueId } from "./issue-ids.ts";
 
 /** A value that breaks its key's rule: `wrong_type` or `bad_value`, and what the value must be. */
 interface ValueProblem {
@@ -13,7 +14,6 @@ const UID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const PROJECT_KEY = /^[A-Z][A-Z0-9]{1,9}$/;
 const TIMESTAMP = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d+)?Z$/;
 const NAMESPACE = /^[a-z][a-z0-9.-]*$/;
-const READABLE_ID = /^[A-Z][A-Z0-9]{1,9}-[1-9][0-9]*$/;
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 const wrongType = (expected: string): ValueProblem => ({ code: "validation.wrong_type", expected });
@@ -21,7 +21,6 @@ const badValue = (expected: string): ValueProblem => ({ code: "validation.bad_va
 
 const isUid = (value: string): boolean => UID.test(value);
 export const isProjectKey = (value: string): boolean => PROJECT_KEY.test(value);
-const isReadableId = (value: string): boolean => READABLE_ID.test(value);
 
 export function isSingleLine(value: string): boolean {
 	return value.trim() !== "" && !LINE_BREAK.test(value);
@@ -67,12 +66,28 @@ export const timestamp: ValueCheck = (value) => {
 	return ok ? null : badValue(expected);
 };
 
-/** A readable ID: the project key, `-`, then a positive integer without leading zeros (`ATL-42`). */
+/**
+ * A readable ID (ADR 0001, ADR 0017): the project key, `-`, a positive integer, then zero or more `.` and a positive
+ * integer, none with leading zeros (`ATL-42`, `ATL-42.1`).
+ */
 export const readableId: ValueCheck = (value) => {
-	const expected = "a project key, a hyphen and a number without leading zeros (ATL-42)";
+	const expected =
+		"a project key, a hyphen and a number, then optionally . and a number for a child, without leading zeros (ATL-42, ATL-42.1)";
 	if (typeof value !== "string") return wrongType("a string such as ATL-42");
-	return isReadableId(value) ? null : badValue(expected);
+	return isIssueId(value) ? null : badValue(expected);
 };
+
+/** An issue's `type` (ADR 0017): 1 to 32 characters, a lowercase letter, then lowercase letters, digits and hyphens. */
+export const issueType: ValueCheck = (value) => {
+	const expected =
+		"1 to 32 characters: a lowercase letter, then lowercase letters, digits and hyphens (feature, bug)";
+	if (typeof value !== "string") return wrongType(expected);
+	return isIssueType(value) ? null : badValue(expected);
+};
+
+export function isIssueType(value: string): boolean {
+	return /^[a-z][a-z0-9-]{0,31}$/.test(value);
+}
 
 /** One of a fixed set of plain strings, such as the statuses of a project's workflow. */
 export function oneOf(values: readonly string[]): ValueCheck {

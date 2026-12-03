@@ -41,7 +41,14 @@ export type IdentityCode =
 	| "identity.file_name_mismatch";
 
 /** A `blocked_by` entry naming no issue, a cycle of blockers, or a `documents` entry that is not a document (ADR 0010). */
-export type LinkCode = "link.unresolved" | "link.cycle" | "link.document_unresolved";
+export type LinkCode =
+	| "link.unresolved"
+	| "link.cycle"
+	| "link.document_unresolved"
+	/** `parent_uid` matches no issue of the project (ADR 0017). */
+	| "link.parent_unresolved"
+	/** `parent_uid` entries form a cycle, the issue's own UID included (ADR 0017). */
+	| "link.parent_cycle";
 
 /** A mount in the descriptor's `documentation` list that lists nothing, or a document's own problem (ADR 0010). */
 export type DocumentationCode =
