@@ -103,6 +103,33 @@ describe("FolderWatch.check", () => {
 		expect(names(w)).toStrictEqual([]);
 	});
 
+	it("gives no issue names for a workflow file created, edited or deleted, a folder made later included (SHIP-272)", () => {
+		const { root } = project();
+		const workflows = join(root, ".shipfr", "workflows");
+		const w = watch(root);
+		mkdirSync(workflows);
+		expect(w.check()).toBeNull();
+		writeFileSync(join(workflows, "flow.md"), "---\n---\n");
+		expect(names(w)).toStrictEqual([]);
+		expect(w.check()).toBeNull();
+		writeFileSync(join(workflows, "flow.md"), "---\nname: x\n---\n");
+		expect(names(w)).toStrictEqual([]);
+		writeFileSync(join(workflows, ".flow.md.1.tmp"), "a");
+		writeFileSync(join(workflows, "notes.txt"), "a");
+		expect(w.check()).toBeNull();
+		rmSync(join(workflows, "flow.md"));
+		expect(names(w)).toStrictEqual([]);
+		expect(w.check()).toBeNull();
+	});
+
+	it("is no longer current once the workflows folder appears, so it is watched again (SHIP-272)", () => {
+		const { root } = project();
+		const w = watch(root);
+		expect(w.current()).toBe(true);
+		mkdirSync(join(root, ".shipfr", "workflows"));
+		expect(w.current()).toBe(false);
+	});
+
 	it("gives `all` when the issues folder appears, or is removed and made again", () => {
 		const { root, issues } = project(false);
 		const w = watch(root);
@@ -290,7 +317,8 @@ describe("FolderWatch.checkDocuments", () => {
 			return fsWatch(path, listener);
 		};
 		const w = watchMounts(root, [], { watch: spy, recursive: false });
-		expect(opened.sort()).toStrictEqual([".shipfr", ".shipfr/issues"]);
+		// `.shipfr/workflows` is tried too; it doesn't exist here, so nothing is watched there (SHIP-272).
+		expect(opened.sort()).toStrictEqual([".shipfr", ".shipfr/issues", ".shipfr/workflows"]);
 		opened.length = 0;
 		w.mounts([docsMount()]);
 		expect(opened.sort()).toStrictEqual(["docs", "docs/api"]);

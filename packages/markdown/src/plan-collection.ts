@@ -228,19 +228,28 @@ export function planMapping(
  */
 export function planClearCollection(plan: KeyPlan, node: Collection): Planned {
 	if (node.items.length === 0) return UNCHANGED;
+	return planCollectionAs(plan, node, "null");
+}
+
+/**
+ * Puts one rendered single value in place of a list or mapping (SHIP-272): a flow one is replaced where it stands; a
+ * block one from just after the key's colon to the end of its last entry's line, so the key keeps its line and every
+ * byte after the value stays. The caller has checked the value with `collectionProblem`.
+ */
+export function planCollectionAs(plan: KeyPlan, node: Collection, rendered: string): Planned {
 	const { text } = plan.source;
 	const [from, to] = node.range ?? [0, 0];
 	if (node.flow === true) {
 		return {
 			kind: "replace",
-			splices: [{ start: plan.at(from), end: plan.at(to), insert: "null" }],
+			splices: [{ start: plan.at(from), end: plan.at(to), insert: rendered }],
 		};
 	}
 	const colon = text.indexOf(":", plan.at(keyEnd(plan)));
 	// The end of the last entry's line, before its newline.
 	let end = plan.at(to);
 	while (end > colon && (text[end - 1] === "\n" || text[end - 1] === "\r")) end -= 1;
-	return { kind: "replace", splices: [{ start: colon + 1, end, insert: " null" }] };
+	return { kind: "replace", splices: [{ start: colon + 1, end, insert: ` ${rendered}` }] };
 }
 
 /** The offset just after the key's own text. */

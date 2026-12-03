@@ -221,3 +221,59 @@ describe("editSource checks its input and the revision first", () => {
 		expect(result.ok ? null : result.error.code).toBe("malformed");
 	});
 });
+
+describe("editSource puts a single value in place of a list or mapping, when asked (SHIP-272)", () => {
+	const workflow = (value: string): FieldValue => ({
+		key: "workflow",
+		value,
+		replaceCollection: true,
+	});
+
+	it.each([
+		["a block list", ["workflow:", "  - simple", "  - software"]],
+		["a block list without indent", ["workflow:", "- simple", "- software"]],
+		["a block mapping", ["workflow:", "  name: delivery", "  file: delivery.md"]],
+		["an empty flow list", ["workflow: []"]],
+	])("%s: only the value's bytes change, the key keeps its line", (_name, lines) => {
+		const original = file("title: T", ...lines, "key: ATL");
+		expect(edit(original, [workflow("software")])).toBe(
+			file("title: T", "workflow: software", "key: ATL"),
+		);
+	});
+
+	it("a flow list or mapping is replaced where it stands, its line's comment kept", () => {
+		expect(edit(file("workflow: [simple, software] # pick one"), [workflow("software")])).toBe(
+			file("workflow: software # pick one"),
+		);
+		expect(edit(file("workflow: { name: delivery }"), [workflow("delivery.md")])).toBe(
+			file("workflow: delivery.md"),
+		);
+	});
+
+	it("keeps CRLF line ends and the comment after the last entry", () => {
+		const original = "---\r\nworkflow:\r\n  - simple\r\n# next\r\nkey: ATL\r\n---\r\nBody.\r\n";
+		expect(edit(original, [workflow("simple")])).toBe(
+			"---\r\nworkflow: simple\r\n# next\r\nkey: ATL\r\n---\r\nBody.\r\n",
+		);
+	});
+
+	it.each([
+		["refused.value_comment", ["workflow:", "  - simple # old", "  - software"]],
+		["refused.value_shape", ["workflow:", "  name: delivery", "  states:", "    - todo"]],
+		["refused.value_anchor", ["workflow: &w", "  - simple"]],
+	])("still refuses %s, naming the key's line", (code, lines) => {
+		expect(attempt(file("title: T", ...lines), [workflow("software")])).toMatchObject({
+			ok: false,
+			error: { code: "refused", diagnostics: [{ code, key: "workflow", line: 3 }] },
+		});
+	});
+
+	it("is off by default", () => {
+		expect(
+			attempt(file("workflow:", "  - simple"), [{ key: "workflow", value: "software" }]),
+		).toMatchObject({
+			ok: false,
+			error: { diagnostics: [{ code: "refused.value_not_scalar" }] },
+		});
+	});
+});

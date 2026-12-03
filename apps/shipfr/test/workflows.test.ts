@@ -203,6 +203,34 @@ describe("workflow show, use and validate from a project folder", () => {
 		expect(cli(w, ["issue", "edit", "ATL-42", "--title", "New"]).code).toBe(0);
 	});
 
+	it("replaces a workflow written as a list, and says which line to edit when it can't (SHIP-272)", async () => {
+		const w = await registered();
+		const descriptor = join(w.atlas, DESCRIPTOR);
+		const original = readFileSync(descriptor, "utf8");
+		const written = (value: string): string =>
+			original.replace("\n---\n", `\nworkflow:${value}\n---\n`);
+
+		writeFileSync(descriptor, written("\n  - simple\n  - software"));
+		expect(human(w, ["workflow", "show"])).toContain("The workflow is invalid");
+		expect(data(cli<WorkflowUse>(w, ["workflow", "use", "simple"]).envelope).change).toBe(
+			"switched",
+		);
+		expect(readFileSync(descriptor, "utf8")).toBe(written(" simple"));
+
+		writeFileSync(descriptor, written("\n  - simple # the old one\n  - software"));
+		const line = written("").split("\n").indexOf("workflow:") + 1;
+		const refused = cli(w, ["workflow", "use", "simple"]);
+		expect(refused.code).toBe(5);
+		expect(refused.envelope.ok === false && refused.envelope.error).toMatchObject({
+			code: "edit.refused",
+			hint: `In .shipfr/project.md, replace \`workflow:\` on line ${line} and every line indented under it with the one line \`workflow: simple\`; no issue needs to move.`,
+			details: { line },
+		});
+		expect(readFileSync(descriptor, "utf8")).toBe(
+			written("\n  - simple # the old one\n  - software"),
+		);
+	});
+
 	it("keeps hook-like keys as unknown keys and never runs them (SHIP-106)", async () => {
 		const w = await registered();
 		const marker = join(w.m.root, "ran");

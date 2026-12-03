@@ -243,7 +243,15 @@ export interface DescriptorListEdit {
 
 /** Top-level descriptor values core decided to write (ADR 0012: `workflow`), and the revision the file must have. */
 export interface DescriptorFieldsEdit {
-	readonly fields: readonly { readonly key: string; readonly value: string | null }[];
+	/**
+	 * `replaceCollection`: the value may replace a list or mapping the key holds, its entries' lines removed (the
+	 * markdown package's `FieldValue`), as `workflow use` asks for `workflow` (SHIP-272).
+	 */
+	readonly fields: readonly {
+		readonly key: string;
+		readonly value: string | null;
+		readonly replaceCollection?: boolean;
+	}[];
 	readonly expectedRevision: string;
 }
 

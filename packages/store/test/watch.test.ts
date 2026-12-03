@@ -219,6 +219,23 @@ describe("watchProjectFolders", waitsForFileEvents, () => {
 		);
 	});
 
+	it("hints a workflow file as the project's own files, in a workflows folder made after it started (SHIP-272)", async () => {
+		const { root } = project();
+		const workflows = join(root, ".shipfr", "workflows");
+		const own = (): boolean => w.hints.some((h) => h.kind === "names" && h.names.length === 0);
+		const w = watching(root);
+		await settled(w, root);
+		await untilMade(() => mkdirSync(workflows, { recursive: true }), own);
+		// A watcher just started can miss its first moments; the service looks at every file once more for that.
+		await settled(w, root);
+		await untilMade(
+			() => writeFileSync(join(workflows, "flow.md"), `---\nname: ${Date.now()}\n---\n`),
+			own,
+		);
+		expect(w.names()).toStrictEqual([]);
+		expect(w.watch.current()).toBe(true);
+	});
+
 	it("picks up an issues folder made after it started, and the writes in it", async () => {
 		const { root, issues } = project(false);
 		const w = watching(root);

@@ -9,6 +9,7 @@ import {
 	collectionProblem,
 	isCollection,
 	planClearCollection,
+	planCollectionAs,
 	planList,
 	planMapping,
 } from "./plan-collection.ts";
@@ -37,6 +38,13 @@ export interface FieldValue {
 	 * dates. An existing string keeps its style either way.
 	 */
 	readonly quote?: boolean;
+	/**
+	 * Let a single value replace a list or mapping the key holds (its entries' lines go, the key's line stays), as
+	 * `workflow use` does for a `workflow` written as a list or mapping (SHIP-272). Off by default: an issue field
+	 * that holds a list where one value belongs is refused (`refused.value_not_scalar`). The refusals of a list or
+	 * mapping still apply (a comment inside, an anchor, a tag, a nested value).
+	 */
+	readonly replaceCollection?: boolean;
 }
 
 export interface EditSourceInput {
@@ -265,6 +273,11 @@ function plan(source: IssueSource, field: FieldValue): Planned {
 		);
 	}
 	if (isCollection(value)) {
+		if (next !== null && typeof next !== "object" && field.replaceCollection === true) {
+			const problem = collectionProblem(keyed, value);
+			if (problem !== null) return problem;
+			return planCollectionAs(keyed, value, renderNew(next, quote));
+		}
 		if (next !== null && typeof next !== "object") {
 			return keyed.refuse(
 				"refused.value_not_scalar",

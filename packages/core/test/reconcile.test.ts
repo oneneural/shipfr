@@ -23,6 +23,9 @@ const ATLAS = descriptorText(ATLAS_UID, "ATL", "Atlas");
 const encoder = new TextEncoder();
 const rev = (text: string): string => revisionOf(encoder.encode(text));
 const project = { uid: ATLAS_UID, key: "ATL", path: ROOT };
+/** A workflow file with the simple preset's first state under another label. */
+const flow = (label: string): string =>
+	`---\nschema_version: 1\nname: "Flow"\nstates:\n  - slug: todo\n    label: "${label}"\n    category: unstarted\n    next: [done]\n  - slug: done\n    label: "Done"\n    category: done\n    next: [todo]\n---\n`;
 
 function setup(files: Record<string, string> = { "ATL-1-one.md": issueText(1) }) {
 	const content = new MemoryContent().descriptor(ROOT, ATLAS);
@@ -153,6 +156,56 @@ describe("the reconciler", () => {
 				fields: null,
 			},
 			issue("issue.created", "ATL-0-zero.md", 2, rev(issueText(2))),
+		]);
+	});
+
+	it("reports an outside change to the workflow file the descriptor names as project.edited with fields workflow (SHIP-272)", async () => {
+		const { content, reconciler, external } = setup();
+		const descriptor = descriptorText(ATLAS_UID, "ATL", "Atlas", ["workflow: flow.md"]);
+		content.descriptor(ROOT, descriptor).workflow(ROOT, "flow.md", flow("To do"));
+		await reconciler.reconcile(ENTRY, "all");
+		const workflowChange = {
+			kind: "project.edited",
+			origin: "external",
+			project,
+			issue: null,
+			revision: rev(descriptor),
+			fields: ["workflow"],
+		};
+
+		// Another file in the folder isn't the project's workflow: nothing to say.
+		content.workflow(ROOT, "other.md", flow("Other"));
+		await reconciler.reconcile(ENTRY, []);
+		expect(external()).toStrictEqual([]);
+
+		content.workflow(ROOT, "flow.md", flow("Next up"));
+		await reconciler.reconcile(ENTRY, []);
+		expect(external()).toStrictEqual([workflowChange]);
+		// Once.
+		await reconciler.reconcile(ENTRY, "all");
+		expect(external()).toHaveLength(1);
+
+		// Gone: the workflow is invalid now, which changes the project's states too.
+		content.workflows.get(ROOT)?.delete("flow.md");
+		await reconciler.reconcile(ENTRY, []);
+		expect(external()).toStrictEqual([workflowChange, workflowChange]);
+	});
+
+	it("never reports the service's own workflow use again, and still reports the file's next change (SHIP-272)", async () => {
+		const { api, content, reconciler, changes, external } = setup();
+		content.workflow(ROOT, "flow.md", flow("To do"));
+		await reconciler.reconcile(ENTRY, "all");
+		const used = await api.useWorkflow({ scope: { cwd: ROOT }, workflow: "flow.md" });
+		expect(used.ok).toBe(true);
+		await reconciler.reconcile(ENTRY, []);
+		expect(external()).toStrictEqual([]);
+		expect(changes.map((c) => [c.kind, c.origin, c.fields])).toStrictEqual([
+			["project.edited", "shipfr", ["workflow"]],
+		]);
+		content.workflow(ROOT, "flow.md", flow("Next up"));
+		await reconciler.reconcile(ENTRY, []);
+		expect(external().map((c) => [c.kind, c.fields])).toStrictEqual([
+			["project.edited", ["workflow"]],
 		]);
 	});
 
