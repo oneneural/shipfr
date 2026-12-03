@@ -9,7 +9,7 @@ ShipFR's MCP server: twenty-one tools over `ShipfrApi` for coding agents, on the
 - `stdioTransport(input, output)`: the SDK's stdio transport over the given streams; nothing but newline-delimited JSON-RPC goes to `output`.
 - `TOOLS`, `MCP_PROTOCOL_VERSIONS` (`2026-07-28`, `2025-11-25`, `2025-06-18`), `envelopeOf(command, outcome)`.
 
-What each tool takes and answers, pagination and the error codes: [docs/tools.md](docs/tools.md).
+What each tool takes and answers, pagination and the error codes: [docs/tools.md](docs/tools.md). Starting agents on ready work without two taking one issue: [docs/launch-recipe.md](docs/launch-recipe.md).
 
 ## Owns, and never
 
