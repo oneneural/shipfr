@@ -157,7 +157,7 @@ An invalid or newer-schema issue is shown with exit 0 and `valid: false`: reads 
 
 ## Workflows
 
-`workflow show`, `workflow validate [workflow]` and `workflow use <workflow>` (SHIP-271.4, [ADR 0012](../../../docs/adr/0012-workflows-acceptance-criteria-and-blocks.md#workflows)) read and choose the project's workflow: the descriptor's `workflow` value. None (or `null`) is the simple preset, as before workflows; `simple` and `software` are the presets; `<name>.md` is `.shipfr/workflows/<name>.md`. Issue statuses are the workflow's state slugs: `issue create`, `issue edit --status` and `issue list --status` take a slug or label of the project's states (another is `invalid_input`, exit 2, listing them in the message and `details.states`), a new issue starts in the first state, and `IssueList` and `IssueShow` carry `states` so lists show labels.
+`workflow show`, `workflow validate [workflow]` and `workflow use <workflow>` (SHIP-271.4, [ADR 0012](../../../docs/adr/0012-workflows-acceptance-criteria-and-blocks.md#the-descriptors-workflow-key)) read and choose the project's workflow: the descriptor's `workflow` value. None (or `null`) is the simple preset, as before workflows; `simple` and `software` are the presets; `<name>.md` is `.shipfr/workflows/<name>.md`. Issue statuses are the workflow's state slugs: `issue create`, `issue edit --status` and `issue list --status` take a slug or label of the project's states (another is `invalid_input`, exit 2, listing them in the message and `details.states`), a new issue starts in the first state, and `IssueList` and `IssueShow` carry `states` so lists show labels.
 
 `workflow show` and `workflow validate` answer `WorkflowView`:
 
