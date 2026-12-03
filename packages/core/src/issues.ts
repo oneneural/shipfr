@@ -1,6 +1,7 @@
 import {
 	type Blocker,
 	ISSUE_STATUSES,
+	type IssueDetail,
 	type IssueList,
 	type IssueShow,
 	type IssueStatus,
@@ -23,27 +24,44 @@ import { resolveLinks } from "./links.ts";
 import { failure, success } from "./outcome.ts";
 import type { ClaimReader, Clock, ContentReader, SourceRead } from "./ports.ts";
 
-/** A project's issues, sorted by readable number, optionally kept to some statuses (SHIP-26). */
+/**
+ * A project's issues, sorted by readable number, optionally kept to some statuses (SHIP-26) and to blocked issues or
+ * the others (SHIP-83).
+ */
 export async function listIssues(
 	content: ContentReader,
 	project: ProjectDetail,
 	status: readonly string[] | undefined,
+	blocked?: boolean,
 ): Promise<Outcome<IssueList>> {
 	const filter = parseStatusFilter(status);
 	if (!filter.ok) return filter;
+	if (blocked !== undefined && typeof blocked !== "boolean") {
+		return failure("invalid_input", "The blocked filter must be true or false.", {
+			details: { field: "blocked", value: blocked },
+		});
+	}
 	const loaded = await loadIssues(content, project);
 	if (!loaded.ok) return loaded;
 	const wanted = filter.value;
 	// A file whose status can't be read is kept by every filter, so a problem never hides behind one.
 	const kept = loaded.value.filter(
-		({ detail }) => wanted === null || detail.status === null || wanted.includes(detail.status),
+		({ detail }) =>
+			(wanted === null || detail.status === null || wanted.includes(detail.status)) &&
+			(blocked === undefined || detail.blocked === blocked || blockedUnknown(detail)),
 	);
 	return success({
 		project: refOf(project),
 		status_filter: wanted,
+		blocked_filter: blocked ?? null,
 		issues: kept.map(({ detail }) => summarizeIssue(detail)),
 		total: loaded.value.length,
 	});
+}
+
+/** The file can't be parsed, or its `blocked` breaks its rule: either filter keeps it. */
+function blockedUnknown(detail: IssueDetail): boolean {
+	return detail.body === null || detail.diagnostics.some((d) => d.key === "blocked");
 }
 
 /**

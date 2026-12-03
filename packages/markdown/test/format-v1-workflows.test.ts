@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { parseIssue } from "../src/index.ts";
+import { editSource, parseIssue, revisionOf } from "../src/index.ts";
 import { fixture } from "./cases.ts";
 
 // The examples of workflows, acceptance criteria and blocks (docs/adr/0012-workflows-acceptance-criteria-and-blocks.md).
@@ -216,6 +216,57 @@ describe("the ADR 0012 examples parse with @shipfr/markdown", () => {
 			blocked_owner: "dana",
 			blocked_next_action: "Dana picks a provider; the agent then resumes.",
 		});
+	});
+});
+
+describe("blocking and unblocking the example by splicing (ADR 0012, Blocked)", () => {
+	const encoder = new TextEncoder();
+	const decoder = new TextDecoder();
+	const edit = (text: string, fields: Parameters<typeof editSource>[1]["fields"]): string => {
+		const bytes = encoder.encode(text);
+		const result = editSource(bytes, { fields, expectedRevision: revisionOf(bytes) });
+		if (!result.ok) throw new Error(JSON.stringify(result.error));
+		return decoder.decode(result.bytes);
+	};
+	const example = decoder.decode(fixture(blockedIssue));
+	const keys = [
+		"blocked: true\n",
+		"blocked_type: decision\n",
+		'blocked_reason: "Which email provider sends the reminders?"\n',
+		'blocked_owner: "dana"\n',
+		'blocked_next_action: "Dana picks a provider; the agent then resumes."\n',
+	];
+	const unblockedExample = keys.reduce((text, line) => text.replace(line, ""), example);
+
+	it("inserts the missing keys before the closing --- in the table's order, byte for byte", () => {
+		expect(unblockedExample).not.toContain("blocked");
+		const blocked = edit(unblockedExample, [
+			{ key: "blocked", value: true },
+			{ key: "blocked_type", value: "decision" },
+			{ key: "blocked_reason", value: "Which email provider sends the reminders?", quote: true },
+			{ key: "blocked_owner", value: "dana", quote: true },
+			{
+				key: "blocked_next_action",
+				value: "Dana picks a provider; the agent then resumes.",
+				quote: true,
+			},
+		]);
+		expect(blocked).toBe(example);
+	});
+
+	it("unblocks with false and null, keeping every line", () => {
+		const unblocked = edit(example, [
+			{ key: "blocked", value: false },
+			{ key: "blocked_type", value: null },
+			{ key: "blocked_reason", value: null },
+			{ key: "blocked_owner", value: null },
+			{ key: "blocked_next_action", value: null },
+		]);
+		expect(unblocked.split("\n")).toHaveLength(example.split("\n").length);
+		expect(unblocked).toContain(
+			"blocked: false\nblocked_type: null\nblocked_reason: null\nblocked_owner: null\nblocked_next_action: null\n---\n",
+		);
+		expect(unblocked.replace(/^blocked[^\n]*\n/gm, "")).toBe(unblockedExample);
 	});
 });
 

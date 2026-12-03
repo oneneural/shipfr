@@ -69,7 +69,11 @@ const relocateProject = exact<RelocateProjectInput>()(
 );
 
 const listIssues = exact<ListIssuesInput>()(
-	z.strictObject({ scope: scope.readonly(), status: list.exactOptional() }),
+	z.strictObject({
+		scope: scope.readonly(),
+		status: list.exactOptional(),
+		blocked: z.boolean().exactOptional(),
+	}),
 );
 
 const showIssue = exact<ShowIssueInput>()(z.strictObject({ scope: scope.readonly(), ref: text }));
@@ -85,6 +89,11 @@ const editIssue = exact<EditIssueInput>()(
 		ref: text,
 		title: text.exactOptional(),
 		status: text.exactOptional(),
+		blocked: z.boolean().exactOptional(),
+		blocked_type: text.nullable().exactOptional(),
+		blocked_reason: text.nullable().exactOptional(),
+		blocked_owner: text.nullable().exactOptional(),
+		blocked_next_action: text.nullable().exactOptional(),
 		priority: text.nullable().exactOptional(),
 		assignee: text.nullable().exactOptional(),
 		due: text.nullable().exactOptional(),

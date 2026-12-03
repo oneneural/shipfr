@@ -91,6 +91,9 @@ Start here:
   shipfr issue edit ATL-42 --add-label ux --remove-label backend --estimate "2 days"
   shipfr issue edit ATL-42 --body-file notes.md      or --body-file - < notes.md
   shipfr issue edit ATL-42 --add-doc docs/import/recovery.md   link a document; issue show lists it
+  shipfr issue block ATL-42 --type decision --reason "Which provider?" --next "Dana picks one" --owner dana
+  shipfr issue unblock ATL-42
+  shipfr issue list --blocked
   shipfr issue claim ATL-42 --actor ship-cl   claim it for an hour; others get a conflict
   shipfr issue renew ATL-42 --for 2h    renew your claim; release ends it, revoke takes it back
   shipfr doc mount docs                 mount the docs folder where it is (also . or README.md)
@@ -330,15 +333,22 @@ export async function runCli(io: CliIo): Promise<number> {
 			(value: string, previous: string[]) => [...previous, value],
 			[] as string[],
 		)
+		.option("--blocked", "keep only blocked issues")
 		.action(async (_options: unknown, command: Command) => {
 			ran = "issue.list";
-			const { project: chosen, status } = command.optsWithGlobals<{
+			const {
+				project: chosen,
+				status,
+				blocked,
+			} = command.optsWithGlobals<{
 				project?: string;
 				status: string[];
+				blocked?: true;
 			}>();
 			const outcome = await io.api.listIssues({
 				scope: scopeOf(io.cwd, chosen),
 				...(status.length === 0 ? {} : { status }),
+				...(blocked === true ? { blocked: true } : {}),
 			});
 			report("issue.list", outcome, (value, here) => human.issueList(value, here));
 		});
@@ -518,6 +528,90 @@ export async function runCli(io: CliIo): Promise<number> {
 			);
 		});
 
+	// Blocks (SHIP-83, ADR 0012): the blocked keys only, through the same edit, so the status is kept.
+	const BLOCK_WRITE_OPTIONS = [
+		[
+			"--expected-revision <revision>",
+			"write only if the file still has this revision (as issue show prints it)",
+		],
+		[
+			"--idempotency-key <key>",
+			"apply this write at most once: running it again with the same key returns the first result",
+		],
+		[
+			"--actor <name>",
+			"whose claim it is done under (default: SHIPFR_ACTOR, else your user name); on a claimed issue only the holder may",
+		],
+	] as const;
+	const writeBlock = async (
+		name: "issue.block" | "issue.unblock",
+		ref: string,
+		fields: EditFields,
+		options: BlockOptions,
+	): Promise<void> => {
+		const holder = await editHolder(fields, options);
+		if (holder !== null && !holder.ok) return fail(name, holder.error);
+		const outcome = await io.api.editIssue({
+			scope: scopeOf(io.cwd, options.project),
+			ref,
+			...(holder === null ? {} : holder.value),
+			...fields,
+			...(options.expectedRevision === undefined
+				? {}
+				: { expected_revision: options.expectedRevision }),
+			...keyOf(options),
+		});
+		report(name, keyedHint(outcome, options), (value, here) =>
+			human.issueBlock(value, name === "issue.block", here),
+		);
+	};
+	const blockCommand = issue
+		.command("block <ref>")
+		.description(
+			"mark an issue blocked, keeping its status: why (--type), a note (--reason), what unblocks it (--next) and who acts (--owner)",
+		)
+		.option("--type <type>", "prerequisite, decision, environment, external or conflict (required)")
+		.option("--reason <note>", "why it is blocked, one line (required)")
+		.option("--next <action>", "what unblocks it, one line (required)")
+		.option("--owner <name>", "who acts next, a person or an agent");
+	for (const [flags, text] of BLOCK_WRITE_OPTIONS) blockCommand.option(flags, text);
+	blockCommand.action(async (ref: string, _options: unknown, command: Command) => {
+		ran = "issue.block";
+		const options = command.optsWithGlobals<BlockOptions>();
+		const missing = (
+			[
+				["--type", options.type],
+				["--reason", options.reason],
+				["--next", options.next],
+			] as const
+		)
+			.filter(([, value]) => value === undefined)
+			.map(([name]) => name);
+		if (missing.length > 0) {
+			return usage(
+				`issue block needs ${missing.join(", ")}: such as --type decision --reason "Which provider sends email?" --next "Dana picks one".`,
+			);
+		}
+		const fields: EditFields = {
+			blocked: true,
+			blocked_type: options.type ?? null,
+			blocked_reason: options.reason ?? null,
+			blocked_next_action: options.next ?? null,
+			...(options.owner === undefined ? {} : { blocked_owner: options.owner }),
+		};
+		await writeBlock("issue.block", ref, fields, options);
+	});
+	const unblockCommand = issue
+		.command("unblock <ref>")
+		.description(
+			"clear an issue's block, keeping its status: blocked becomes false, its type, note, owner and next action null",
+		);
+	for (const [flags, text] of BLOCK_WRITE_OPTIONS) unblockCommand.option(flags, text);
+	unblockCommand.action(async (ref: string, _options: unknown, command: Command) => {
+		ran = "issue.unblock";
+		const options = command.optsWithGlobals<BlockOptions>();
+		await writeBlock("issue.unblock", ref, { blocked: false }, options);
+	});
 	// Documentation (SHIP-13.2, ADR 0010): mounts in the descriptor; documents stay where they are and are only read.
 	const doc = program
 		.command("doc")
@@ -641,7 +735,7 @@ export async function runCli(io: CliIo): Promise<number> {
 	 */
 	const editHolder = async (
 		fields: Readonly<Record<string, unknown>>,
-		options: EditOptions,
+		options: { readonly actor?: string },
 	): Promise<Outcome<{ holder: ClaimHolder } | { actor: string }> | null> => {
 		if (!CLAIM_PROTECTED_FIELDS.some((field) => fields[field] !== undefined)) return null;
 		const actor = actorOf(options);
@@ -966,6 +1060,17 @@ interface EditOptions {
 	readonly actor?: string;
 }
 
+interface BlockOptions {
+	readonly project?: string;
+	readonly type?: string;
+	readonly reason?: string;
+	readonly next?: string;
+	readonly owner?: string;
+	readonly expectedRevision?: string;
+	readonly idempotencyKey?: string;
+	readonly actor?: string;
+}
+
 interface MountOptions {
 	readonly project?: string;
 	readonly key?: string;
@@ -1024,8 +1129,21 @@ function keyedHint<T>(
 
 type EditFields = Omit<EditIssueInput, "scope" | "ref" | "expected_revision" | "body">;
 
-/** The fields `--clear` may name. The title and status are required, so they can only be changed. */
-type Clearable = Exclude<EditableField, "title" | "status" | "body">;
+/**
+ * The fields `--clear` may name. The title and status are required, so they can only be changed; the blocked keys
+ * change only with `issue block` and `unblock`.
+ */
+type Clearable = Exclude<
+	EditableField,
+	| "title"
+	| "status"
+	| "body"
+	| "blocked"
+	| "blocked_type"
+	| "blocked_reason"
+	| "blocked_owner"
+	| "blocked_next_action"
+>;
 const CLEARABLE: readonly Clearable[] = [
 	"priority",
 	"assignee",
@@ -1234,6 +1352,10 @@ function commandOf(argv: readonly string[]): CommandName {
 		"--port",
 		"--actor",
 		"--for",
+		"--type",
+		"--reason",
+		"--next",
+		"--owner",
 		"--limit",
 		"--offset",
 	]);
@@ -1261,6 +1383,8 @@ function commandOf(argv: readonly string[]): CommandName {
 		if (words[1] === "list") return "issue.list";
 		if (words[1] === "show") return "issue.show";
 		if (words[1] === "edit") return "issue.edit";
+		if (words[1] === "block") return "issue.block";
+		if (words[1] === "unblock") return "issue.unblock";
 		if (words[1] === "create") return "issue.create";
 		if (words[1] === "claim") return "issue.claim";
 		if (words[1] === "renew") return "issue.renew";

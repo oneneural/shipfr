@@ -86,6 +86,9 @@ export {
 	type StoppedReason,
 } from "./events.ts";
 export {
+	BLOCKED_TYPE_LABEL,
+	BLOCKED_TYPES,
+	type BlockedType,
 	type Blocker,
 	EDITABLE_FIELDS,
 	type EditableField,

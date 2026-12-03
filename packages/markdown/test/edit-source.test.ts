@@ -334,3 +334,26 @@ describe("editSource checks list and mapping input", () => {
 		expect(result.ok ? null : result.error.code).toBe("conflict.stale_revision");
 	});
 });
+
+describe("editSource writes booleans plain", () => {
+	const blocked = (value: boolean | null): FieldValue[] => [{ key: "blocked", value }];
+
+	it("replaces a boolean or a null in place, and leaves the same value alone", () => {
+		expect(edit(file("blocked: false # why"), blocked(true))).toBe(file("blocked: true # why"));
+		expect(edit(file("blocked: true"), blocked(false))).toBe(file("blocked: false"));
+		expect(edit(file("blocked: null"), blocked(true))).toBe(file("blocked: true"));
+		expect(edit(file("blocked: ~"), blocked(false))).toBe(file("blocked: false"));
+		expect(edit(file("blocked: True"), blocked(true))).toBe(file("blocked: True"));
+		expect(edit(file("blocked: true"), blocked(null))).toBe(file("blocked: null"));
+	});
+
+	it("inserts a missing key before the closing ---", () => {
+		expect(edit(file("title: T"), blocked(true))).toBe(file("title: T", "blocked: true"));
+		expect(edit(file("title: T"), blocked(null))).toBe(file("title: T"));
+	});
+
+	it("refuses a boolean in place of a list", () => {
+		const result = attempt(file("blocked:", "  - a"), blocked(true));
+		expect(result.ok).toBe(false);
+	});
+});

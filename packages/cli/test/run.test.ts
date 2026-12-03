@@ -248,6 +248,10 @@ describe("issue commands", () => {
 		status: "in_progress",
 		priority: "high",
 		blocked: true,
+		blocked_type: null,
+		blocked_reason: null,
+		blocked_owner: null,
+		blocked_next_action: null,
 		assignee: null,
 		labels: [],
 		file: ".shipfr/issues/ATL-42-add-email-sign-in.md",
@@ -260,6 +264,7 @@ describe("issue commands", () => {
 	const list: IssueList = {
 		project: { uid: detail.uid, key: "ATL", name: "Atlas", path: detail.path, state: "ok" },
 		status_filter: null,
+		blocked_filter: null,
 		issues: [issue],
 		total: 1,
 	};
@@ -437,6 +442,78 @@ describe("issue commands", () => {
 		);
 		const coloured = await run(["issue", "edit", "ATL-42", "--status", "done"], api, { tty: true });
 		expect(coloured.stdout).toContain("\u001b[");
+	});
+
+	it("passes issue block's and unblock's keys, a revision, a key and the actor's claim to the API", async () => {
+		const seen: unknown[] = [];
+		const api = fakeApi({ ok: true, value: null, warnings: [] });
+		api.editIssue = async (input) => {
+			seen.push(input);
+			return { ok: false, error: { code: "invalid_input", message: "Stop." } };
+		};
+		await run(
+			[
+				"issue",
+				"block",
+				"ATL-42",
+				"--type",
+				"decision",
+				"--reason",
+				"Which provider?",
+				"--next",
+				"Dana picks one",
+				"--expected-revision",
+				"sha256:abcdefabcdef",
+				"--idempotency-key",
+				"k-1",
+			],
+			api,
+		);
+		await run(["issue", "unblock", "ATL-42", "--owner", "x"], api);
+		await run(["issue", "unblock", "ATL-42", "--actor", "agent-a"], api);
+		api.listIssues = async (input) => {
+			seen.push(input);
+			return { ok: false, error: { code: "invalid_input", message: "Stop." } };
+		};
+		await run(["issue", "list", "--blocked"], api);
+		expect(seen).toStrictEqual([
+			{
+				scope: { cwd: "/home/dana/dev/atlas" },
+				ref: "ATL-42",
+				blocked: true,
+				blocked_type: "decision",
+				blocked_reason: "Which provider?",
+				blocked_next_action: "Dana picks one",
+				expected_revision: "sha256:abcdefabcdef",
+				idempotency_key: "k-1",
+			},
+			{
+				scope: { cwd: "/home/dana/dev/atlas" },
+				ref: "ATL-42",
+				holder: { token: tokenOf("agent-a"), actor: "agent-a", via: "cli" },
+				blocked: false,
+			},
+			{ scope: { cwd: "/home/dana/dev/atlas" }, blocked: true },
+		]);
+	});
+
+	it("asks for --type, --reason and --next before issue block calls the API", async () => {
+		const api = fakeApi({ ok: true, value: null, warnings: [] });
+		let called = false;
+		api.editIssue = async () => {
+			called = true;
+			return { ok: false, error: { code: "invalid_input", message: "Stop." } };
+		};
+		const result = await run(["issue", "block", "ATL-42", "--owner", "dana", "--json"], api);
+		expect(result.code).toBe(2);
+		const envelope = JSON.parse(result.stdout);
+		expect(envelope).toMatchObject({
+			ok: false,
+			command: "issue.block",
+			error: { code: "invalid_input" },
+		});
+		expect(envelope.error.message).toContain("--type, --reason, --next");
+		expect(called).toBe(false);
 	});
 
 	it("passes every field and each --clear of issue edit to the API", async () => {
@@ -952,6 +1029,10 @@ describe("issue create", () => {
 			status: "todo",
 			priority: "high",
 			blocked: false,
+			blocked_type: null,
+			blocked_reason: null,
+			blocked_owner: null,
+			blocked_next_action: null,
 			assignee: "dana",
 			labels: ["backend", "ux"],
 			file: ".shipfr/issues/ATL-43-add-email-sign-in.md",
@@ -960,7 +1041,6 @@ describe("issue create", () => {
 			diagnostics: [],
 			project_uid: detail.uid,
 			created_at: "2026-11-30T09:00:00Z",
-			blocked_reason: null,
 			estimate: { value: 1, unit: "days" },
 			due: "2026-12-15",
 			blocked_by: [],

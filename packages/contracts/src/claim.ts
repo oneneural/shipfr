@@ -89,10 +89,17 @@ export type ClaimLostReason = "expired" | "released" | "revoked" | "superseded" 
 
 /**
  * The fields a live claim protects (decision-28): the issue's execution state. On an issue someone holds, an edit
- * that sets any of them needs the holder's claim; the other fields stay open to anyone under revision checks.
- * `blocked` and `blocked_reason` are not editable yet (SHIP-83); the fence covers them once they are.
+ * that sets any of them needs the holder's claim; the other fields stay open to anyone under revision checks. ADR 0012
+ * adds the three blocked keys it defines to decision-28's `status`, `blocked` and `blocked_reason`.
  */
-export const CLAIM_PROTECTED_FIELDS = ["status", "blocked", "blocked_reason"] as const;
+export const CLAIM_PROTECTED_FIELDS = [
+	"status",
+	"blocked",
+	"blocked_type",
+	"blocked_reason",
+	"blocked_owner",
+	"blocked_next_action",
+] as const;
 
 /** One of `CLAIM_PROTECTED_FIELDS`. */
 export type ClaimProtectedField = (typeof CLAIM_PROTECTED_FIELDS)[number];

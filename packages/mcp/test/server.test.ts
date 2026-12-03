@@ -113,7 +113,7 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("tools/list", () => {
-	it("lists the twelve tools with titles, annotations and object input schemas", async () => {
+	it("lists the fourteen tools with titles, annotations and object input schemas", async () => {
 		const client = await connect(fakeApi());
 		const { tools } = await client.listTools();
 		expect(tools.map((t) => t.name)).toStrictEqual([
@@ -126,6 +126,8 @@ describe("tools/list", () => {
 			"search",
 			"issue_create",
 			"issue_edit",
+			"issue_block",
+			"issue_unblock",
 			"issue_claim",
 			"issue_renew",
 			"issue_release",
@@ -192,6 +194,15 @@ describe("tools/list", () => {
 			"project",
 			"ref",
 		]);
+		expect(byName.issue_block?.inputSchema.required).toStrictEqual([
+			"ref",
+			"expected_revision",
+			"type",
+			"reason",
+			"next_action",
+		]);
+		expect(byName.issue_unblock?.inputSchema.required).toStrictEqual(["ref", "expected_revision"]);
+		expect(byName.issue_block?.annotations).toMatchObject({ readOnlyHint: false });
 		expect(JSON.stringify(tools)).not.toContain(TOKEN);
 	});
 
@@ -201,6 +212,7 @@ describe("tools/list", () => {
 		expect(client.getInstructions()).toContain("conflict.stale_revision");
 		expect(client.getInstructions()).toContain("idempotency_key");
 		expect(client.getInstructions()).toContain("issue_claim");
+		expect(client.getInstructions()).toContain("issue_block");
 		expect(client.getInstructions()).toContain("search");
 		expect(client.getServerVersion()).toMatchObject({ name: "shipfr", version: "1.2.3" });
 	});
@@ -224,6 +236,44 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 			{ project: "/x", status: ["todo", "In Progress"] },
 			"listIssues",
 			{ scope: { cwd: CWD, project: "/x" }, status: ["todo", "In Progress"] },
+		],
+		["issue_list", { blocked: true }, "listIssues", { scope: { cwd: CWD }, blocked: true }],
+		[
+			"issue_block",
+			{
+				ref: "ATL-1",
+				expected_revision: "sha256:abcdefabcdef",
+				type: "decision",
+				reason: "Which provider?",
+				next_action: "Dana picks one",
+				owner: "dana",
+				idempotency_key: "k-2",
+			},
+			"editIssue",
+			{
+				scope: { cwd: CWD },
+				ref: "ATL-1",
+				expected_revision: "sha256:abcdefabcdef",
+				blocked: true,
+				blocked_type: "decision",
+				blocked_reason: "Which provider?",
+				blocked_next_action: "Dana picks one",
+				blocked_owner: "dana",
+				idempotency_key: "k-2",
+				holder: { token: TOKEN, actor: "ship-cl", via: "mcp test" },
+			},
+		],
+		[
+			"issue_unblock",
+			{ ref: "ATL-1", expected_revision: "sha256:abcdefabcdef" },
+			"editIssue",
+			{
+				scope: { cwd: CWD },
+				ref: "ATL-1",
+				expected_revision: "sha256:abcdefabcdef",
+				blocked: false,
+				holder: { token: TOKEN, actor: "ship-cl", via: "mcp test" },
+			},
 		],
 		[
 			"issue_create",
@@ -388,6 +438,10 @@ describe("a wrong shape is invalid_input with its paths, and the API isn't calle
 			"estimate.value",
 		],
 		["issue_edit", { ref: "ATL-1", expected_revision: "x", title: null }, "title"],
+		// Blocks go through issue_block and issue_unblock only.
+		["issue_edit", { ref: "ATL-1", expected_revision: "x", blocked: true }, ""],
+		["issue_block", { ref: "ATL-1", expected_revision: "x", type: "decision" }, "reason"],
+		["issue_unblock", { ref: "ATL-1" }, "expected_revision"],
 		["issue_claim", { ref: "ATL-1", lease_minutes: 0 }, "lease_minutes"],
 		["issue_claim", { ref: "ATL-1", lease_minutes: 1441 }, "lease_minutes"],
 		["issue_claim", { ref: "ATL-1", token: "x" }, ""],
@@ -416,6 +470,10 @@ function issue(n: number): IssueSummary {
 		status: "todo",
 		priority: null,
 		blocked: false,
+		blocked_type: null,
+		blocked_reason: null,
+		blocked_owner: null,
+		blocked_next_action: null,
 		assignee: null,
 		labels: [],
 		file: `.shipfr/issues/ATL-${n}.md`,
@@ -431,6 +489,7 @@ function issues(count: number): IssueList {
 	return {
 		project: { uid: "p", key: "ATL", name: "Atlas", path: CWD, state: "ok" },
 		status_filter: null,
+		blocked_filter: null,
 		issues: Array.from({ length: count }, (_, i) => issue(i + 1)),
 		total: count + 2,
 	};

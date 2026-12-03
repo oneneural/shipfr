@@ -82,6 +82,8 @@ export interface ListIssuesInput {
 	readonly scope: Scope;
 	/** Statuses to keep: slugs (`in_progress`) or labels (`In Progress`), any case; each may hold several, comma-separated. */
 	readonly status?: readonly string[];
+	/** True keeps only blocked issues, false only issues not blocked. */
+	readonly blocked?: boolean;
 }
 
 export interface ShowIssueInput {
@@ -102,6 +104,20 @@ export interface EditIssueInput {
 	readonly title?: string;
 	/** The new status: a slug (`in_progress`) or a label (`In Progress`), any case. The file gets the slug. */
 	readonly status?: string;
+	/**
+	 * Blocks the issue (true) or unblocks it (false), keeping its status (ADR 0012). False clears the other four
+	 * blocked keys: each that has a value gets null, and none of them may be given a value with it. A blocked key with
+	 * a value needs `blocked: true` in the same edit.
+	 */
+	readonly blocked?: boolean;
+	/** `prerequisite`, `decision`, `environment`, `external` or `conflict`, any case; null clears it. */
+	readonly blocked_type?: string | null;
+	/** The note saying why: a non-empty single line, as for the title; null clears it. */
+	readonly blocked_reason?: string | null;
+	/** Who acts next, a person or an agent: a non-empty single line; null clears it. */
+	readonly blocked_owner?: string | null;
+	/** What unblocks the issue: a non-empty single line; null clears it. */
+	readonly blocked_next_action?: string | null;
 	/** `urgent`, `high`, `medium` or `low`, any case; null clears it. The file gets the lowercase value. */
 	readonly priority?: string | null;
 	/** One person or agent: a non-empty single line, as for the title; null clears it. */

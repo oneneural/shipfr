@@ -1,6 +1,6 @@
 # MCP tools
 
-`shipfr mcp start` serves these twelve tools. Every result is the `--json` envelope of the matching CLI command ([output](../../cli/docs/output.md)), so an agent branches on `error.code` exactly as a script does.
+`shipfr mcp start` serves these fourteen tools. Every result is the `--json` envelope of the matching CLI command ([output](../../cli/docs/output.md)), so an agent branches on `error.code` exactly as a script does.
 
 ## The tools
 
@@ -10,19 +10,22 @@ Every tool takes an optional `project`: a key (`ATL`), a UID or a folder path, a
 | --- | --- | --- | --- |
 | `project_list` | `shipfr project list` | `limit?`, `cursor?` (no `project`) | `projects` (this page), `total`, `next_cursor` |
 | `project_show` | `shipfr project show` | none | `ProjectDetail`, with the descriptor's `revision` |
-| `issue_list` | `shipfr issue list` | `status?` (a list of slugs or labels), `limit?`, `cursor?` | `IssueList` with this page's `issues` (each with its `revision` and `updated_at`), `total` (every issue file), `next_cursor` |
+| `issue_list` | `shipfr issue list` | `status?` (a list of slugs or labels), `blocked?` (true: only blocked issues; false: only the others), `limit?`, `cursor?` | `IssueList` with this page's `issues` (each with its `revision`, `updated_at` and block), `total` (every issue file), `next_cursor` |
 | `issue_show` | `shipfr issue show` | `ref` (ID in any case, or UID) | `IssueShow`: every field, the body, blockers, linked `documents` (each with its `title`, or `resolved: false` and a `reason`), problems and `revision` |
 | `doc_list` | `shipfr doc list` | `mount?` (a mount's key), `limit?`, `cursor?` | `DocList` with this page's `documents` (each with its `path`, `title` and `revision`), every `mount` with its state and count, `skipped`, `total`, `next_cursor` |
 | `doc_show` | `shipfr doc show` | `path` (relative to the project root, as `doc_list` gives it) | `DocShow`: the document's `frontmatter`, `body`, `title` and `revision`, and `linked_issues`: the issues that link to it |
 | `search` | `shipfr search` | `query`, `all?`, `limit?` (1 to 100, default 20), `cursor?` | `SearchResult` with this page's `hits` (exact ID, UID or path first, then text matches, each with a snippet and `highlights`), `total`, `next_cursor` |
 | `issue_create` | `shipfr issue create` | `title`, `status?`, `priority?`, `assignee?`, `labels?`, `estimate?` (`{ "value": 2, "unit": "days" }`), `due?` (`YYYY-MM-DD`), `body?`, `idempotency_key?` | `IssueCreate`: the new issue with its `revision` |
 | `issue_edit` | `shipfr issue edit` | `ref`, `expected_revision`, then any of `title`, `status`, `priority`, `assignee`, `due`, `labels`, `add_labels`, `remove_labels`, `documents`, `add_documents`, `remove_documents`, `estimate`, `body`; `idempotency_key?` | `IssueEdit`: `changes`, `previous_revision` and the new `revision` |
+| `issue_block` | `shipfr issue block` | `ref`, `expected_revision`, `type` (`prerequisite`, `decision`, `environment`, `external` or `conflict`), `reason`, `next_action`, `owner?`; `idempotency_key?` | `IssueEdit`, the status kept |
+| `issue_unblock` | `shipfr issue unblock` | `ref`, `expected_revision`; `idempotency_key?` | `IssueEdit`; `change: "unchanged"` when it wasn't blocked |
 | `issue_claim` | `shipfr issue claim` | `ref`, `lease_minutes?` (1 to 1440, default 60) | `IssueClaim`: `change` (`claimed`, or `renewed` when this session already held it) and the `claim` |
 | `issue_renew` | `shipfr issue renew` | `ref`, `lease_minutes?` (default: the claim's own length) | `IssueClaim` with `change: "renewed"` |
 | `issue_release` | `shipfr issue release` | `ref` | `IssueClaim` with `change: "released"`, or `none` when this session held no claim on it |
 
 - **Values** follow the CLI's rules, checked by the same core: statuses, priorities, dates, estimate units, single-line text, labels. A bad value is `invalid_input` and nothing is written.
 - **Clearing:** on `issue_edit`, `null` clears `priority`, `assignee`, `due`, `labels`, `documents` or `estimate` (as `--clear`); `labels: []` and `documents: []` clear those lists too. The title, status and body can't be cleared. A field left out is not touched.
+- **Blocks** (SHIP-83, [ADR 0012](../../../docs/adr/0012-workflows-acceptance-criteria-and-blocks.md#blocked)): when work can't go on, `issue_block` says why with a type, a note (`reason`), what unblocks it (`next_action`) and who acts next (`owner`); the issue keeps its status, and `issue_unblock` writes `blocked: false` and nulls. `issue_edit` doesn't take the blocked keys. A type outside the five is `invalid_input` with `details.allowed`.
 - **Labels** are real lists, so a label may contain a comma (the CLI can't name one).
 - **Documents** are read where they are and never written over MCP: mounting is a person's choice, with `shipfr doc mount` ([ADR 0010](../../../docs/adr/0010-documents-are-mounted-in-place-and-linked-by-path.md)). A `path` outside the mounts, excluded, not Markdown, larger than 1 MiB or leading out through a link is `not_found.document` with `details.reason`, and ShipFR never reads that file ([documents](../../core/docs/documents.md)).
 - **Links** (SHIP-13.4): `issue_edit` with `add_documents` links documents by their `doc_list` path, `remove_documents` removes links (one that no longer resolves too), `documents` replaces the list. An added path that is not a document now is `not_found.document` with `details.reason`, and nothing is written; the file gets the listed spelling. A link stored on the issue that no longer resolves is a `link.document_unresolved` warning on it, never an error. `doc_show`'s `linked_issues` is always current and never written to the document.
@@ -31,7 +34,7 @@ Every tool takes an optional `project`: a key (`ATL`), a UID or a folder path, a
 
 ## Writes need the revision you read
 
-`issue_edit` requires `expected_revision`: the `revision` from `issue_show` or an `issue_list` row (`sha256:` and the digest, or at least its first 12 hex digits). The edit applies only if the file still has it. Otherwise the result is `conflict.stale_revision` with `details.current_revision` and nothing is written: show the issue again, then decide whether to edit. With no field to change, `issue_edit` only checks the revision (`change: "unchanged"`).
+`issue_edit`, `issue_block` and `issue_unblock` require `expected_revision`: the `revision` from `issue_show` or an `issue_list` row (`sha256:` and the digest, or at least its first 12 hex digits). The edit applies only if the file still has it. Otherwise the result is `conflict.stale_revision` with `details.current_revision` and nothing is written: show the issue again, then decide whether to edit. With no field to change, `issue_edit` only checks the revision (`change: "unchanged"`).
 
 A ShipFR write that was killed mid-way is settled when the service starts, or by the next write to the project. If the issue's file was changed by something else meanwhile, ShipFR leaves it alone and `issue_edit` on that issue is `conflict.write_interrupted` (`details` has the revisions and `idempotency_key`) until a call passes the issue's current revision: show the issue, then call `issue_edit` with that `expected_revision` (with a change, or none). Other issues are unaffected ([the write journal](../../store/docs/data-folder.md#the-write-journal)).
 
@@ -42,13 +45,13 @@ Claim an issue with `issue_claim` before working on it, so no other agent or per
 - **Who holds it:** this MCP session. Each `mcp start` process makes its own random token, which no tool takes or returns, so two sessions are two holders even for one user. The claim is shown as the actor (`mcp start --actor`, else `SHIPFR_ACTOR`, else the OS user) and `via`: `mcp` and the client's name from `initialize` (`mcp claude-code`).
 - **Someone else holds it:** `conflict.claim_held`, with the owner's `actor` and `via`, and `expires_at`, in `details`. Pick other work.
 - **Your lease ended:** `issue_renew` is `conflict.claim_lost` with `details.reason` (`expired`, `released`, `revoked`, `superseded` when someone claimed it after yours ended, `reset` when the project's claims were reset or ShipFR recovered an interrupted write, or `never` when the claim isn't this session's). The hint ends with the `issue_claim` call to claim it again.
-- **Changing the status** (SHIP-12.6): on a claimed issue only the session holding the live claim may set `status` with `issue_edit`; the server sends the session's claim with every edit. Otherwise the edit is `conflict.claim_held` or `conflict.claim_lost`, nothing is written, and `details.submitted` has the arguments you sent. The fence is checked before `expected_revision`. Other fields stay open, and an issue nobody holds is open to anyone.
+- **Changing the status or the block** (SHIP-12.6, SHIP-83): on a claimed issue only the session holding the live claim may set `status` with `issue_edit`, or call `issue_block` or `issue_unblock`; the server sends the session's claim with every edit. Otherwise the edit is `conflict.claim_held` or `conflict.claim_lost`, nothing is written, and `details.submitted` has the arguments you sent. The fence is checked before `expected_revision`. Other fields stay open, and an issue nobody holds is open to anyone.
 - `issue_show` gives the current owner as `claim` (null when nobody holds a live claim).
 - **When the session ends** (the client closes the connection), the server releases the claims it still holds. A session that crashes leaves them to expire. Revoking someone else's claim is a person's, with `shipfr issue revoke`.
 
 ## Safe retries
 
-`issue_create` and `issue_edit` take an optional `idempotency_key`: a new value for each intended change, such as a UUID (1 to 128 letters, digits, `.`, `_`, `:` or `-`), as `--idempotency-key` (SHIP-36). The same key with the same arguments is applied at most once: a repeat returns the first result, with the warning `idempotency.replayed` in `meta.warnings`, and writes nothing. The same key with other arguments, another project or the other tool is `conflict.idempotency_reused`. A call whose process was killed mid-write can be sent again with its key: the write is settled first, so it is applied once. Keys are kept for 7 days ([the runtime store](../../store/docs/data-folder.md#the-runtime-store-runtimesqlite)).
+`issue_create`, `issue_edit`, `issue_block` and `issue_unblock` take an optional `idempotency_key`: a new value for each intended change, such as a UUID (1 to 128 letters, digits, `.`, `_`, `:` or `-`), as `--idempotency-key` (SHIP-36). The same key with the same arguments is applied at most once: a repeat returns the first result, with the warning `idempotency.replayed` in `meta.warnings`, and writes nothing. The same key with other arguments, another project or the other tool is `conflict.idempotency_reused`. A call whose process was killed mid-write can be sent again with its key: the write is settled first, so it is applied once. Keys are kept for 7 days ([the runtime store](../../store/docs/data-folder.md#the-runtime-store-runtimesqlite)).
 
 ## Results
 

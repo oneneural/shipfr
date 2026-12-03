@@ -15,10 +15,11 @@ import { planScalar } from "./plan-scalar.ts";
 import { revisionOf } from "./revision.ts";
 import { renderFlowList, renderFlowMapping, renderNumber, renderScalar } from "./scalar.ts";
 
-/** A value to write: a string, a number, a list of strings (at least one), or a mapping of scalars. */
+/** A value to write: a string, a number, a boolean, a list of strings (at least one), or a mapping of scalars. */
 export type FieldData =
 	| string
 	| number
+	| boolean
 	| readonly string[]
 	| Readonly<Record<string, string | number>>;
 
@@ -27,7 +28,7 @@ export interface FieldValue {
 	readonly key: string;
 	/**
 	 * The new value. Strings are non-empty single lines without control characters or surrounding spaces; numbers are
-	 * finite; null clears.
+	 * finite; booleans are written plain (`true`, `false`); null clears.
 	 */
 	readonly value: FieldData | null;
 	/**
@@ -194,6 +195,7 @@ function checkValue(value: FieldData | null): string | null {
 			: "must be a non-empty single line without control characters or surrounding spaces";
 	}
 	if (typeof value === "number") return Number.isFinite(value) ? null : "must be a finite number";
+	if (typeof value === "boolean") return null;
 	if (isList(value)) {
 		if (value.length === 0) return "must list at least one item (null clears it)";
 		return value.every((item) => typeof item === "string" && isSafeString(item))
@@ -282,6 +284,7 @@ function renderNew(value: FieldData, quote: boolean): string {
 	if (typeof value === "string")
 		return renderScalar(value, quote ? Scalar.QUOTE_DOUBLE : Scalar.PLAIN);
 	if (typeof value === "number") return renderNumber(value);
+	if (typeof value === "boolean") return String(value);
 	return isList(value) ? renderFlowList(value) : renderFlowMapping(value);
 }
 

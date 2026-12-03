@@ -16,6 +16,29 @@ export const STATUS_LABEL: Readonly<Record<IssueStatus, string>> = {
 	done: "Done",
 };
 
+/**
+ * Why an issue is blocked (ADR 0012, brief section 9.3): it waits on another issue, a person's decision, a credential
+ * or the environment, someone outside the project, or conflicting work.
+ */
+export type BlockedType = "prerequisite" | "decision" | "environment" | "external" | "conflict";
+
+export const BLOCKED_TYPES: readonly BlockedType[] = [
+	"prerequisite",
+	"decision",
+	"environment",
+	"external",
+	"conflict",
+];
+
+/** How text output shows each blocked type; files and `--json` keep the slug. */
+export const BLOCKED_TYPE_LABEL: Readonly<Record<BlockedType, string>> = {
+	prerequisite: "Prerequisite",
+	decision: "Decision",
+	environment: "Environment",
+	external: "External",
+	conflict: "Conflict",
+};
+
 export type Priority = "urgent" | "high" | "medium" | "low";
 
 /** Most urgent first. */
@@ -57,7 +80,16 @@ export interface IssueSummary {
 	readonly title: string | null;
 	readonly status: IssueStatus | null;
 	readonly priority: Priority | null;
+	/** Omitted or null in the file is false. The other blocked keys mean something only while this is true. */
 	readonly blocked: boolean;
+	/** Null when the file has none: a v1 blocked issue without a type is shown with the type unspecified. */
+	readonly blocked_type: BlockedType | null;
+	/** The note saying why it is blocked. */
+	readonly blocked_reason: string | null;
+	/** Who acts next, a person or an agent. */
+	readonly blocked_owner: string | null;
+	/** What unblocks the issue. */
+	readonly blocked_next_action: string | null;
 	readonly assignee: string | null;
 	readonly labels: readonly string[];
 	/** Relative to the project root, with `/` separators. */
@@ -80,7 +112,6 @@ export interface IssueSummary {
 export interface IssueDetail extends IssueSummary {
 	readonly project_uid: string | null;
 	readonly created_at: string | null;
-	readonly blocked_reason: string | null;
 	readonly estimate: Estimate | null;
 	/** A `YYYY-MM-DD` date. */
 	readonly due: string | null;
@@ -102,7 +133,9 @@ export interface IssueList {
 	readonly project: ProjectRef;
 	/** The statuses asked for, in workflow order, or null for every issue. */
 	readonly status_filter: readonly IssueStatus[] | null;
-	/** Sorted by readable number. A file whose status can't be read is kept by any filter. */
+	/** True for only blocked issues, false for only issues not blocked, null for both. */
+	readonly blocked_filter: boolean | null;
+	/** Sorted by readable number. A file whose status can't be read is kept by any status filter. */
 	readonly issues: readonly IssueSummary[];
 	/** Every issue file in the project, before the filter. */
 	readonly total: number;
@@ -152,6 +185,11 @@ export interface IssueShow {
 export type EditableField =
 	| "title"
 	| "status"
+	| "blocked"
+	| "blocked_type"
+	| "blocked_reason"
+	| "blocked_owner"
+	| "blocked_next_action"
 	| "priority"
 	| "assignee"
 	| "labels"
@@ -163,6 +201,11 @@ export type EditableField =
 export const EDITABLE_FIELDS: readonly EditableField[] = [
 	"title",
 	"status",
+	"blocked",
+	"blocked_type",
+	"blocked_reason",
+	"blocked_owner",
+	"blocked_next_action",
 	"priority",
 	"assignee",
 	"labels",
@@ -173,14 +216,24 @@ export const EDITABLE_FIELDS: readonly EditableField[] = [
 ];
 
 /** The fields that hold one string. */
-export type TextField = "title" | "status" | "priority" | "assignee" | "due";
+export type TextField =
+	| "title"
+	| "status"
+	| "blocked_type"
+	| "blocked_reason"
+	| "blocked_owner"
+	| "blocked_next_action"
+	| "priority"
+	| "assignee"
+	| "due";
 
 /**
  * One field `issue edit` changed: its value before and after. A text field or the estimate is null for no value;
- * labels and documents are `[]` for none; the body is its full text.
+ * labels and documents are `[]` for none; the body is its full text; `blocked` is a boolean, false for none.
  */
 export type FieldChange =
 	| { readonly field: TextField; readonly previous: string | null; readonly value: string | null }
+	| { readonly field: "blocked"; readonly previous: boolean; readonly value: boolean }
 	| {
 			readonly field: "labels" | "documents";
 			readonly previous: readonly string[];

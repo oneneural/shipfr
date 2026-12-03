@@ -68,11 +68,33 @@ export type IssueCreateArgs = Project & Omit<CreateIssueInput, "scope">;
 /** The holder and actor come from the server's session, never from the agent. */
 export type IssueClaimArgs = Project & { readonly ref: string; readonly lease_minutes?: number };
 export type IssueReleaseArgs = Project & { readonly ref: string };
+/** The keys `issue_block` and `issue_unblock` set: `issue_edit` leaves them to those tools. */
+type BlockedKeys =
+	| "blocked"
+	| "blocked_type"
+	| "blocked_reason"
+	| "blocked_owner"
+	| "blocked_next_action";
 /** As `EditIssueInput`, but the revision the agent read is required; the holder is the session's, never an argument. */
 export type IssueEditArgs = Project &
-	Omit<EditIssueInput, "scope" | "expected_revision" | "holder" | "actor"> & {
+	Omit<EditIssueInput, "scope" | "expected_revision" | "holder" | "actor" | BlockedKeys> & {
 		readonly expected_revision: string;
 	};
+/** Blocks an issue (ADR 0012): a type, a note and the next action are required, the owner optional. */
+export type IssueBlockArgs = Project & {
+	readonly ref: string;
+	readonly expected_revision: string;
+	readonly type: string;
+	readonly reason: string;
+	readonly next_action: string;
+	readonly owner?: string;
+	readonly idempotency_key?: string;
+};
+export type IssueUnblockArgs = Project & {
+	readonly ref: string;
+	readonly expected_revision: string;
+	readonly idempotency_key?: string;
+};
 
 const MAX_PAGE = 200;
 export const DEFAULT_PAGE = 50;
@@ -133,6 +155,12 @@ export const issueListSchema = exact<IssueListArgs>()(
 			.array(status)
 			.readonly()
 			.describe("Keep only these statuses; leave it out for every issue.")
+			.exactOptional(),
+		blocked: z
+			.boolean()
+			.describe(
+				"true keeps only blocked issues, false only issues not blocked; leave it out for both.",
+			)
 			.exactOptional(),
 		limit,
 		cursor,
@@ -238,6 +266,36 @@ export const issueEditSchema = exact<IssueEditArgs>()(
 			.exactOptional(),
 		estimate: estimate.nullable().describe("{ value, unit }; null clears it.").exactOptional(),
 		body: body.describe("The whole new body.").exactOptional(),
+		idempotency_key: idempotencyKey,
+	}),
+);
+
+const expectedRevision = text.describe(
+	"The revision you read (from issue_show or issue_list): sha256: and the hex digest, or at least its first 12 digits. The change applies only if the file still has it.",
+);
+
+export const issueBlockSchema = exact<IssueBlockArgs>()(
+	z.strictObject({
+		project,
+		ref,
+		expected_revision: expectedRevision,
+		type: text.describe(
+			"Why it is blocked: prerequisite (another issue first), decision (a person must decide), environment (a credential, access or setup), external (someone outside the project) or conflict (conflicting work).",
+		),
+		reason: text.describe("The note saying why, as one line."),
+		next_action: text.describe("What unblocks the issue, as one line."),
+		owner: text
+			.describe("Who acts next, a person or an agent, as one line; leave it out if unknown.")
+			.exactOptional(),
+		idempotency_key: idempotencyKey,
+	}),
+);
+
+export const issueUnblockSchema = exact<IssueUnblockArgs>()(
+	z.strictObject({
+		project,
+		ref,
+		expected_revision: expectedRevision,
 		idempotency_key: idempotencyKey,
 	}),
 );

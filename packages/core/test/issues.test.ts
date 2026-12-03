@@ -61,6 +61,7 @@ describe("listIssues", () => {
 		});
 		expect(result.total).toBe(3);
 		expect(result.status_filter).toBeNull();
+		expect(result.blocked_filter).toBeNull();
 		expect(result.issues.map((i) => i.id)).toStrictEqual(["ATL-9", "ATL-10", "ATL-100"]);
 		expect(result.issues[0]).toStrictEqual({
 			uid: uid(9),
@@ -69,6 +70,10 @@ describe("listIssues", () => {
 			status: "in_progress",
 			priority: null,
 			blocked: true,
+			blocked_type: null,
+			blocked_reason: null,
+			blocked_owner: null,
+			blocked_next_action: null,
 			assignee: "dana",
 			labels: [],
 			file: ".shipfr/issues/ATL-9-nine.md",

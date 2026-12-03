@@ -5,6 +5,7 @@ import {
 	validateFrontmatter,
 } from "./frontmatter-rules.ts";
 import {
+	blockedType,
 	boolean,
 	date,
 	documentPaths,
@@ -21,7 +22,10 @@ import {
 	uidList,
 } from "./values.ts";
 
-/** The issue keys of file format v1 (ADR 0001), in the order the ADR lists them. */
+/**
+ * The issue keys of file format v1 (ADR 0001), in the order the ADR lists them, with the blocked keys ADR 0012 adds
+ * beside `blocked` and `blocked_reason`.
+ */
 const ISSUE_RULES: FileRules = {
 	noun: "The issue",
 	keys: {
@@ -32,7 +36,10 @@ const ISSUE_RULES: FileRules = {
 		status: { required: true, check: status },
 		created_at: { required: true, check: timestamp },
 		blocked: { required: false, check: boolean },
+		blocked_type: { required: false, check: blockedType },
 		blocked_reason: { required: false, check: string },
+		blocked_owner: { required: false, check: singleLine },
+		blocked_next_action: { required: false, check: singleLine },
 		priority: { required: false, check: priority },
 		assignee: { required: false, check: singleLine },
 		labels: { required: false, check: labels },

@@ -368,6 +368,13 @@ describe("an edit's holder", () => {
 	});
 
 	it("protects every field in CLAIM_PROTECTED_FIELDS", () => {
-		expect(CLAIM_PROTECTED_FIELDS).toStrictEqual(["status", "blocked", "blocked_reason"]);
+		expect(CLAIM_PROTECTED_FIELDS).toStrictEqual([
+			"status",
+			"blocked",
+			"blocked_type",
+			"blocked_reason",
+			"blocked_owner",
+			"blocked_next_action",
+		]);
 	});
 });

@@ -1,5 +1,7 @@
 import {
 	type AddProjectResult,
+	BLOCKED_TYPE_LABEL,
+	type BlockedType,
 	type ClaimsReset,
 	type ClaimView,
 	type Diagnostic,
@@ -266,7 +268,7 @@ No issues yet: each issue is a Markdown file in .shipfr/issues/ (file format v1)
 	if (issues.length === 0) {
 		return `${header}
 
-No issues match${filterText}; the project has ${count(total, "issue")}.
+No issues match${filterText}${list.blocked_filter === true ? " (blocked)" : list.blocked_filter === false ? " (not blocked)" : ""}; the project has ${count(total, "issue")}.
 `;
 	}
 
@@ -287,10 +289,22 @@ No issues match${filterText}; the project has ${count(total, "issue")}.
 	});
 
 	const troubled = issues.filter((issue) => issue.diagnostics.some((d) => d.severity !== "note"));
-	const counted =
-		filter === null
-			? count(total, "issue")
-			: `${issues.length} of ${count(total, "issue")}${filterText}`;
+	const filtered = filter !== null || list.blocked_filter !== null;
+	const counted = filtered
+		? `${issues.length} of ${count(total, "issue")}${filterText}${list.blocked_filter === null ? "" : list.blocked_filter ? " (blocked)" : " (not blocked)"}`
+		: count(total, "issue");
+	// Each blocked issue's type and note, then what unblocks it and who acts next (ADR 0012).
+	const blocked = issues
+		.filter((issue) => issue.blocked)
+		.map((issue) => {
+			const id = shown(issue.id, fileName(issue.file));
+			const why = `${blockedTypeText(issue.blocked_type)}${issue.blocked_reason === null ? "" : `: ${issue.blocked_reason}`}`;
+			const next = [
+				...(issue.blocked_next_action === null ? [] : [`Next: ${issue.blocked_next_action}`]),
+				...(issue.blocked_owner === null ? [] : [`by ${issue.blocked_owner}`]),
+			].join(" ");
+			return `${style.bold(id)}  ${why}${next === "" ? "" : `\n${" ".repeat(id.length + 2)}${style.dim(next)}`}`;
+		});
 	const summary = `${counted}${troubled.length > 0 ? `, ${troubled.length} with problems` : ""}`;
 	const problems = issues
 		.filter((issue) => issue.diagnostics.length > 0)
@@ -304,6 +318,7 @@ No issues match${filterText}; the project has ${count(total, "issue")}.
 		table.join("\n"),
 		"",
 		style.dim(summary),
+		...(blocked.length > 0 ? ["", style.bold("Blocked"), ...blocked] : []),
 		...(problems.length > 0 ? ["", ...problems] : []),
 		"",
 	].join("\n");
@@ -317,14 +332,7 @@ export function issueShow(
 	const fields: [string, string][] = [
 		["Status", statusLabel(issue.status)],
 		...optional("Priority", issue.priority === null ? null : priorityLabel(issue.priority)),
-		...(issue.blocked
-			? [
-					["Blocked", issue.blocked_reason === null ? "yes" : `yes: ${issue.blocked_reason}`] as [
-						string,
-						string,
-					],
-				]
-			: optional("Blocked", issue.blocked_reason === null ? null : `no (${issue.blocked_reason})`)),
+		...blockedFields(issue),
 		...optional("Assignee", issue.assignee),
 		...optional("Claimed by", claim === null ? null : claimLine(claim)),
 		...optional("Labels", issue.labels.length === 0 ? null : issue.labels.join(", ")),
@@ -715,9 +723,52 @@ export function issueCreate({ project, issue }: IssueCreate, ctx: HumanContext):
 	return `${lines.join("\n")}\n`;
 }
 
+/**
+ * A blocked issue's type, note, next action and who acts next (ADR 0012). Nothing while it isn't blocked: then those
+ * keys mean nothing.
+ */
+function blockedFields(issue: IssueSummary): [string, string][] {
+	if (!issue.blocked) return [];
+	return [
+		[
+			"Blocked",
+			`${blockedTypeText(issue.blocked_type)}${issue.blocked_reason === null ? "" : `: ${issue.blocked_reason}`}`,
+		],
+		...optional("Next action", issue.blocked_next_action),
+		...optional("Next by", issue.blocked_owner),
+	];
+}
+
+/** `Decision`, or `Type unspecified` for a v1 file without one. */
+function blockedTypeText(type: string | null): string {
+	if (type === null) return "Type unspecified";
+	return Object.hasOwn(BLOCKED_TYPE_LABEL, type) ? BLOCKED_TYPE_LABEL[type as BlockedType] : type;
+}
+
+/** `issue block` and `issue unblock`: what changed, as `issue edit` shows it, or why nothing was written. */
+export function issueBlock(result: IssueEdit, blocking: boolean, ctx: HumanContext): string {
+	if (result.change === "replaced") return issueEdit(result, ctx);
+	const { style } = ctx;
+	const { issue } = result;
+	const name = shown(issue.id, issue.uid ?? fileName(issue.file));
+	const why = blocking
+		? `${name} is already blocked with these values; nothing written.`
+		: `${name} isn't blocked; nothing written.`;
+	return `${style.bold(projectLine(result.project, ctx))}
+
+${why}
+${labelled([["Revision", shortRevision(result.revision)]], style).join("\n")}
+`;
+}
+
 const FIELD_LABEL: Readonly<Record<EditableField, string>> = {
 	title: "Title",
 	status: "Status",
+	blocked: "Blocked",
+	blocked_type: "Blocked type",
+	blocked_reason: "Blocked reason",
+	blocked_owner: "Next by",
+	blocked_next_action: "Next action",
 	priority: "Priority",
 	assignee: "Assignee",
 	labels: "Labels",
@@ -737,6 +788,8 @@ function changeValues(change: FieldChange): [string, string] {
 			return [estimateValue(change.previous), estimateValue(change.value)];
 		case "body":
 			return [lineCount(change.previous), lineCount(change.value)];
+		case "blocked":
+			return [change.previous ? "yes" : "no", change.value ? "yes" : "no"];
 		default:
 			return [fieldValue(change.field, change.previous), fieldValue(change.field, change.value)];
 	}
@@ -752,6 +805,8 @@ function fieldValue(field: TextField, value: string | null): string {
 			return STATUS_LABEL[value as IssueStatus] ?? value;
 		case "priority":
 			return priorityLabel(value);
+		case "blocked_type":
+			return blockedTypeText(value);
 		default:
 			return value;
 	}
@@ -830,7 +885,9 @@ function branchChange(result: RelocateProjectResult): (readonly [string, string]
 
 function issueMarkers(issue: IssueSummary): string[] {
 	return [
-		...(issue.blocked ? ["blocked"] : []),
+		...(issue.blocked
+			? [issue.blocked_type === null ? "blocked" : `blocked (${issue.blocked_type})`]
+			: []),
 		...(issue.state === "invalid" ? ["invalid"] : []),
 		...(issue.state === "read_only" ? ["read-only"] : []),
 	];

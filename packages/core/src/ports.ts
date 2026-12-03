@@ -165,12 +165,17 @@ export interface DescriptorField {
 }
 
 /**
- * One value core decided to write: a text field's new string, the labels (at least one), the estimate as its value
+ * One value core decided to write: a text field's new string, `blocked` as a boolean, the labels (at least one), the estimate as its value
  * and unit, or null to clear it.
  */
 export interface FieldEdit {
 	readonly key: Exclude<EditableField, "body">;
-	readonly value: string | readonly string[] | Readonly<Record<string, string | number>> | null;
+	readonly value:
+		| string
+		| boolean
+		| readonly string[]
+		| Readonly<Record<string, string | number>>
+		| null;
 	/** Double-quote the value where the key is inserted or replaces a null (dates, ADR 0001). */
 	readonly quote?: boolean;
 }
