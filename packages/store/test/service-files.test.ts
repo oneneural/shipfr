@@ -59,6 +59,7 @@ describe("the service files", () => {
 			lock: null,
 			lockDead: false,
 			lockBroken: false,
+			lockStarting: false,
 		});
 		expect(existsSync(data)).toBe(false);
 		expect(files.recordPath).toBe(join(data, "service", "service.json"));
@@ -147,15 +148,22 @@ describe("the service files", () => {
 		expect((await files.claim(lockOf("s2"))).claimed).toBe(false);
 	});
 
-	it("break an unreadable lock only once it is a few seconds old", async () => {
+	it("read an unreadable lock as starting, and break it only once it is a few seconds old", async () => {
 		const files = createServiceFiles(join(tempFolder(), "data"));
 		await files.claim(lockOf("s1"));
-		writeFileSync(files.lockPath, "");
-		expect((await files.read()).lockBroken).toBe(false);
-		expect((await files.claim(lockOf("s2"))).claimed).toBe(false);
+		for (const text of ["", '{"session":"s1","pi']) {
+			writeFileSync(files.lockPath, text);
+			expect(await files.read()).toMatchObject({
+				lock: null,
+				lockStarting: true,
+				lockBroken: false,
+			});
+			expect(staleFiles(await files.read(), { unreachable: true }).lock).toBe(false);
+			expect((await files.claim(lockOf("s2"))).claimed).toBe(false);
+		}
 		const old = new Date(Date.now() - 60_000);
 		utimesSync(files.lockPath, old, old);
-		expect((await files.read()).lockBroken).toBe(true);
+		expect(await files.read()).toMatchObject({ lock: null, lockStarting: false, lockBroken: true });
 		expect(await files.claim(lockOf("s2"))).toStrictEqual({ claimed: true });
 	});
 
@@ -211,6 +219,7 @@ describe("stale service files", () => {
 		lock: null,
 		lockDead: false,
 		lockBroken: false,
+		lockStarting: false,
 		...over,
 	});
 	const live = lockOf("s1");

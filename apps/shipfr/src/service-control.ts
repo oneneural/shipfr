@@ -86,6 +86,10 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 				reason: "holds the service lock but has written no record yet",
 			};
 		}
+		if (lock === null && state.lockStarting) {
+			// Another start created the lock with O_EXCL and hasn't written it yet (SHIP-274).
+			return { kind: "busy", state, reason: "is starting: its service lock isn't written yet" };
+		}
 		if (record === null || lock === null || state.lockDead) {
 			return { kind: "stopped", state, unreachable: false };
 		}
