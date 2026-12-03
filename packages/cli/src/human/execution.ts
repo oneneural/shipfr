@@ -8,6 +8,7 @@ import type {
 	ExecutionStart,
 	ExecutionSummary,
 	ExecutionView,
+	IssueSubmit,
 } from "@shipfr/contracts";
 import {
 	columns,
@@ -19,7 +20,9 @@ import {
 	labelled,
 	moreLines,
 	projectLine,
+	shortRevision,
 	shown,
+	statusLabel,
 } from "./format.ts";
 
 // Human output of executions (ADR 0014): start, list and show, and the line other commands print about one.
@@ -216,4 +219,56 @@ function entryLines(entry: ExecutionEntry, ctx: HumanContext, heading = false): 
 		lines.push(`  ${style.bold(name)}`, indent(indent(value.trim())));
 	}
 	return lines;
+}
+
+/** `issue submit`: the move to review, the Submitted entry, and the claim released or kept; or, with --check, that it can. */
+export function issueSubmit(result: IssueSubmit, ctx: HumanContext): string {
+	const { style } = ctx;
+	const { issue, move, execution, entry, claim } = result;
+	const name = shown(issue.id, issue.uid);
+	const header = style.bold(projectLine(result.project, ctx));
+	const to = statusLabel(move?.to ?? issue.status);
+	if (result.check) {
+		return `${[
+			header,
+			"",
+			move === null
+				? `${name} is in ${style.ok(to)} already: a submit would record it and move nothing. Nothing was written (--check).`
+				: `${name} can be submitted from ${statusLabel(move.from)} to ${style.ok(to)}. Nothing was written (--check).`,
+			...labelled([["Revision", shortRevision(result.revision)]], style),
+		].join("\n")}\n`;
+	}
+	const lines = [
+		header,
+		"",
+		style.bold(
+			move === null
+				? `Submitted ${name}  ${to} (it was there already)`
+				: `Submitted ${name}  ${statusLabel(move.from)} -> ${style.ok(to)}`,
+		),
+		...labelled(
+			[
+				...(execution === null
+					? []
+					: ([
+							[
+								"Execution",
+								`${execution.id}  ${execution.state}${result.opened ? style.dim(" (opened: none was live under your claim)") : ""}`,
+							],
+						] as [string, string][])),
+				[
+					"Claim",
+					claim === null ? "released" : `kept by ${holderText(claim)} until ${claim.expires_at}`,
+				],
+				[
+					"Revision",
+					`${shortRevision(result.revision)} ${style.dim(`(was ${shortRevision(result.previous_revision)})`)}`,
+				],
+				...(execution === null ? [] : ([["File", execution.file]] as [string, string][])),
+			],
+			style,
+		),
+	];
+	if (entry !== null) lines.push("", ...entryLines(entry, ctx));
+	return `${lines.join("\n")}\n`;
 }

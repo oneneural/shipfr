@@ -82,6 +82,7 @@ export function routedApi(
 		resumeExecution: through("resumeExecution"),
 		postProgress: through("postProgress"),
 		postHandoff: through("postHandoff"),
+		submitIssue: through("submitIssue"),
 	};
 }
 

@@ -162,6 +162,7 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
 		resumeExecution: call("resumeExecution"),
 		postProgress: call("postProgress"),
 		postHandoff: call("postHandoff"),
+		submitIssue: call("submitIssue"),
 		status: () => request("GET", SERVICE_STATUS_ROUTE),
 		stop: () => request("POST", SERVICE_STOP_ROUTE, {}),
 		webCode: () => request("POST", WEB_CODE_ROUTE, {}),

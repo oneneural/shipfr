@@ -35,6 +35,7 @@ import { readyIssues } from "./ready.ts";
 import { relocateProject } from "./relocate-project.ts";
 import { resolveProject } from "./scope.ts";
 import { checkSearchInput, type SearchScope, search } from "./search.ts";
+import { submitIssue } from "./submit.ts";
 import { showWorkflow, useWorkflow, validateWorkflow } from "./use-workflow.ts";
 import { decorate, gateWrite, readWarnings } from "./worktree.ts";
 import { checkProjectReadable } from "./writable.ts";
@@ -358,6 +359,17 @@ export function createShipfr(ports: Ports): ShipfrApi {
 						const gate = await gateWrite(ports, project);
 						if (!gate.ok) return gate;
 						return decorate(await postHandoff(ports, project, input), gate.value, undefined);
+					}),
+				),
+			),
+		// Moves the issue, then records the execution, then ends it and releases the claim (ADR 0014, call 10).
+		submitIssue: ({ scope, ...input }) =>
+			guard(() =>
+				inProject(scope, "write", (project) =>
+					ports.locks.withProjectLock(project.uid, async () => {
+						const gate = await gateWrite(ports, project);
+						if (!gate.ok) return gate;
+						return decorate(await submitIssue(ports, project, input), gate.value, undefined);
 					}),
 				),
 			),

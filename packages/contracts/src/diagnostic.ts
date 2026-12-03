@@ -61,7 +61,9 @@ export type CriteriaCode = "criteria.missing_id" | "criteria.duplicate_id";
 export type ExecutionCode =
 	| "execution.unknown_entry"
 	| "execution.entry_order"
-	| "execution.end_mismatch";
+	| "execution.end_mismatch"
+	/** A submit for review without the changed source revision (ADR 0014): a warning in its result. */
+	| "execution.no_revision";
 
 export type DiagnosticCode =
 	| MalformedCode

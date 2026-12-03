@@ -239,3 +239,88 @@ export function registerExecution(cli: Runner, program: Command): void {
 			);
 		});
 }
+
+/**
+ * `issue submit` (ADR 0014, SHIP-93): the agent's last step, under its live claim. It moves the issue to review by the
+ * workflow's rule, records the summary and source revision on the execution, ends it and releases the claim.
+ */
+export function registerSubmit(cli: Runner, issue: Command): void {
+	issue
+		.command("submit <ref>")
+		.description(
+			"submit an issue for review under your live claim: move it to review, record the summary and source revision on its execution, end the execution and release the claim; a refusal lists every reason and writes nothing",
+		)
+		.option("--summary <text>", "what was done, for the reviewer (or give it with --body-file)")
+		.option("--body-file <path>", "the summary from this file, or standard input with -")
+		.option("--revision <rev>", "the changed source revision, such as the commit")
+		.option("--branch <name>", "the branch the change is on")
+		.option(
+			"--to <state>",
+			"the review state to submit to, by slug or label (default: the first one the issue may move to)",
+		)
+		.option("--keep-claim", "keep your claim for review fixes; later work opens a new execution")
+		.option("--check", "only check the submit and write nothing: the same reasons, or that it can")
+		.option(
+			"--expected-revision <revision>",
+			"submit only if the issue's file still has this revision (as issue show prints it)",
+		)
+		.option(...ACTOR_OPTION)
+		.option(
+			"--idempotency-key <key>",
+			"submit at most once: running it again with the same key prints the first result",
+		)
+		.action(async (ref: string, _options: unknown, command: Command) => {
+			cli.ran = "issue.submit";
+			const options = command.optsWithGlobals<
+				ClaimOptions & {
+					summary?: string;
+					bodyFile?: string;
+					revision?: string;
+					branch?: string;
+					to?: string;
+					keepClaim?: true;
+					check?: true;
+					expectedRevision?: string;
+					idempotencyKey?: string;
+				}
+			>();
+			if (options.summary !== undefined && options.bodyFile !== undefined) {
+				return cli.usage("Give --summary or --body-file, not both.");
+			}
+			if (options.summary === undefined && options.bodyFile === undefined) {
+				return cli.usage(
+					`issue submit needs a summary: --summary, or --body-file with a file or - for standard input, such as shipfr issue submit ${ref} --summary "Shared trips open by link" --revision 4f2a9c1`,
+				);
+			}
+			if (options.check === true && options.idempotencyKey !== undefined) {
+				return cli.usage("A check writes nothing, so it takes no --idempotency-key.");
+			}
+			let body: string | undefined;
+			if (options.bodyFile !== undefined) {
+				const read = await readBody(cli.io, `issue submit ${ref}`, options.bodyFile);
+				if (!read.ok) return cli.fail("issue.submit", read.error);
+				body = read.body;
+			}
+			const holder = await cli.holderOf("issue.submit", options);
+			if (holder === null) return;
+			const outcome = await cli.io.api.submitIssue({
+				scope: scopeOf(cli.io.cwd, options.project),
+				ref,
+				holder,
+				...(options.summary === undefined ? {} : { summary: options.summary }),
+				...(body === undefined ? {} : { body }),
+				...(options.revision === undefined ? {} : { revision: options.revision }),
+				...(options.branch === undefined ? {} : { branch: options.branch }),
+				...(options.to === undefined ? {} : { to: options.to }),
+				...(options.keepClaim === true ? { keep_claim: true } : {}),
+				...(options.check === true ? { check: true } : {}),
+				...(options.expectedRevision === undefined
+					? {}
+					: { expected_revision: options.expectedRevision }),
+				...keyOf(options),
+			});
+			cli.report("issue.submit", keyedHint(outcome, options), (value, here) =>
+				human.issueSubmit(value, here),
+			);
+		});
+}

@@ -16,6 +16,8 @@ Every status change goes through `editIssue`: `issue move`, `issue edit --status
 | `acceptance_criteria` | Every acceptance criterion, removed ones aside, is checked. Items without an ID count by their box | `id` (null without one), `text` |
 | `definition_of_done` | The same for the Definition of Done | `id`, `text` |
 
+A submit for review ([executions](executions.md#submitting-for-review)) runs the same rule to the review state it picks, and adds one reason of its own: `review_state` (with `review` and `next`) when no review state can be reached.
+
 Moving to the current state is not a move: nothing is checked or written. The simple preset has no gates and allows any transition, so a project without a `workflow` key refuses nothing it refused in v0.5.0.
 
 ## Order in an edit

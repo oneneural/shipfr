@@ -80,6 +80,16 @@ const inputs: { [K in keyof ShipfrApi]: Parameters<ShipfrApi[K]> } = {
 			next_step: "N",
 		},
 	],
+	submitIssue: [
+		{
+			scope: { cwd: "/a" },
+			ref: "ATL-1",
+			holder: HOLDER,
+			summary: "S",
+			revision: "abc",
+			check: true,
+		},
+	],
 };
 
 describe("the service client", () => {

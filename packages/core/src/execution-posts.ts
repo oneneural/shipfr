@@ -106,6 +106,59 @@ async function post(
 }
 
 /**
+ * A submit's text (ADR 0014's `Submitted` entry): the summary, from `summary` or `body` (not both), required, Markdown
+ * with no heading of level 1 to 3 and no open fence; `branch` and `revision` as single-line facts; within the entry's
+ * size bound with room for `To`.
+ */
+export function checkSubmitText(input: {
+	readonly summary?: unknown;
+	readonly body?: unknown;
+	readonly branch?: unknown;
+	readonly revision?: unknown;
+}): Outcome<{ readonly facts: readonly (readonly [string, string])[]; readonly text: string }> {
+	if (input.summary !== undefined && input.body !== undefined) {
+		return failure("invalid_input", "Give summary or body, not both: each is the whole summary.", {
+			details: { field: "summary" },
+		});
+	}
+	const field = input.body !== undefined ? "body" : "summary";
+	const given = input.body ?? input.summary;
+	const text = given === undefined ? "" : markdown(field, given);
+	if (typeof text !== "string") return text;
+	if (text === "") {
+		return failure("invalid_input", "The summary is required: what was done, for the reviewer.", {
+			details: { field },
+		});
+	}
+	const facts: [string, string][] = [];
+	for (const [label, key] of [
+		["Branch", "branch"],
+		["Revision", "revision"],
+	] as const) {
+		const value = input[key];
+		if (value === undefined) continue;
+		const fact = singleLine(key, value, EXECUTION_FACT_MAX);
+		if (!fact.ok) return fact;
+		if (fact.value !== "") facts.push([label, fact.value]);
+	}
+	// `To` is a state's slug; the bound leaves room for it.
+	const bytes = new TextEncoder().encode(
+		[...facts.flat(), "To", "x".repeat(EXECUTION_FACT_MAX), text].join("\n"),
+	).length;
+	if (bytes > EXECUTION_ENTRY_MAX_BYTES) {
+		return failure(
+			"invalid_input",
+			`The summary is ${bytes} bytes with its facts; one entry holds at most ${EXECUTION_ENTRY_MAX_BYTES} bytes of text (64 KiB).`,
+			{
+				hint: "Shorten it, or link to a document with the detail.",
+				details: { field, size: bytes, max: EXECUTION_ENTRY_MAX_BYTES },
+			},
+		);
+	}
+	return success({ facts, text });
+}
+
+/**
  * Checks an entry's input by ADR 0014's rules for text agents send and its size bounds, and gives the entry: its
  * facts (single lines), its text and fields (Markdown with no heading of level 1 to 3, no setext heading and no open
  * fence; list fields as single-line items), from the input's own keys or from `body`, the entry in its own shape.

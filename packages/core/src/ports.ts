@@ -522,7 +522,12 @@ export type KeyedOperation =
 	/** Opening an execution (ADR 0014): its key, and the journal entry of its new file. */
 	| "execution.start"
 	/** An entry appended to an execution file: a journal entry only. */
-	| "execution.append";
+	| "execution.append"
+	/**
+	 * A submit for review (ADR 0014): its key, and the journal entry of the issue file's status. Its execution writes
+	 * are journaled as `execution.start` and `execution.append`.
+	 */
+	| "issue.submit";
 
 /** A write asking to take an idempotency key. */
 export interface KeyRequest {

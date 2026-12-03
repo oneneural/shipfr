@@ -52,6 +52,7 @@ export type CommandName =
 	| "execution.resume"
 	| "execution.progress"
 	| "execution.handoff"
+	| "issue.submit"
 	| "search"
 	| "index.status"
 	| "index.rebuild"

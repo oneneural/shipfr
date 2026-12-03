@@ -59,6 +59,7 @@ export function commandOf(argv: readonly string[]): CommandName {
 		"--blocker",
 		"--branch",
 		"--revision",
+		"--to",
 	]);
 	const words = argv.filter((arg, i) => !arg.startsWith("-") && !takesValue.has(argv[i - 1] ?? ""));
 	if (words[0] === "workspace") return "workspace";
@@ -111,6 +112,7 @@ export function commandOf(argv: readonly string[]): CommandName {
 		if (words[1] === "renew") return "issue.renew";
 		if (words[1] === "release") return "issue.release";
 		if (words[1] === "revoke") return "issue.revoke";
+		if (words[1] === "submit") return "issue.submit";
 	}
 	return "shipfr";
 }

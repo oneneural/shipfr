@@ -78,7 +78,7 @@ ShipFR's own operational records, which are not project content (doc-3): the rec
 
 ### Receipts
 
-One row per key: the key, the operation (`issue.create`, `issue.edit`, `doc.mount` or `doc.unmount`), the project UID, a SHA-256 of the request (the operation, the project and every value as given, as canonical JSON), the state (`pending` or `done`), the result as JSON, and when it was taken and completed.
+One row per key: the key, the operation (`issue.create`, `issue.edit`, `issue.next`, `doc.mount`, `doc.unmount`, `workflow.use`, `execution.start`, `execution.append` or `issue.submit`), the project UID, a SHA-256 of the request (the operation, the project and every value as given, as canonical JSON), the state (`pending` or `done`), the result as JSON, and when it was taken and completed.
 
 1. Core takes the project lock, settles the project's [interrupted writes](#the-write-journal), then asks for the key in one `BEGIN IMMEDIATE` transaction, before it reads anything: expired receipts are deleted, then a new key is stored as `pending`; a `done` key with the same request returns its result (with the warning `idempotency.replayed`); one with another request is `conflict.idempotency_reused`; a `pending` one with the same request is `conflict.idempotency_pending`.
 2. The write runs, journaled. Once it has written the file, its result (a success, or a failure after the file was written) completes the key as `done`, in the transaction that ends its journal entry. A write that wrote nothing deletes the pending row, so the key can be used again.
@@ -104,7 +104,7 @@ A copy of the projects' searchable text, for `shipfr search` ([ADR 0011](../../.
 
 Every write to an issue file, keyed or not, is recorded in `runtime.sqlite` before the file is touched and until the write has finished (doc-3's write path steps 4 and 6, SHIP-67), so a process killed at any step (a crash, a power cut, `kill -9`) leaves the issue consistent and the next write knows what to finish.
 
-**An entry** (table `writes`) holds the operation (`issue.create`, `issue.edit`, `doc.mount`, `doc.unmount` or `workflow.use`), the idempotency key (or none), the project UID, the issue's UID and ID (none for a descriptor write), the file name in `.shipfr/issues/` (`project.md` for a descriptor write, in `.shipfr/`), the revision an edit expects (none for a create: the name must be free), the revision of the bytes it writes, the names of its temporary files, for a keyed edit the result as known before the write, and when it started. A finished write's entry is deleted, so the table holds only interrupted writes.
+**An entry** (table `writes`) holds the operation (`issue.create`, `issue.edit`, `doc.mount`, `doc.unmount`, `workflow.use`, `execution.start`, `execution.append`, or `issue.submit` for a submit's status write), the idempotency key (or none), the project UID, the issue's UID and ID (none for a descriptor write), the file name in `.shipfr/issues/` (`project.md` for a descriptor write, in `.shipfr/`), the revision an edit expects (none for a create: the name must be free), the revision of the bytes it writes, the names of its temporary files, for a keyed edit the result as known before the write, and when it started. A finished write's entry is deleted, so the table holds only interrupted writes.
 
 **A write,** under the project lock:
 
@@ -162,7 +162,7 @@ Table `executions` (schema 5, SHIP-277.3): one row per execution started on this
 - **Reading** (`readExecutions`, for `execution list` and `show`) follows the rules of [reading claims](#claims): one read transaction, read-only when this process hasn't written, never creating or migrating the file; a file before schema 5 has no executions. It gives every row of the project, every claim of the project (ended ones too), the high water and the epoch. `readClaim` and the fence's `readFence` also give the issue's rows.
 - An outcome the store doesn't know reads as damaged (`store.runtime_invalid`).
 
-The files themselves are project content: `.shipfr/executions/<id>.md`, created by a hard link like a new issue (never replacing one) and appended to by an atomic replace guarded by the revision read under the lock, both journaled and settled like issue writes ([appending to an execution file](#appending-to-an-execution-file)). A rolled-forward execution write frees its key, except a keyed progress or handoff append (SHIP-277.4), whose entry carries the answer planned before the write: its key gets that answer, so a resend never appends twice.
+The files themselves are project content: `.shipfr/executions/<id>.md`, created by a hard link like a new issue (never replacing one) and appended to by an atomic replace guarded by the revision read under the lock, both journaled and settled like issue writes ([appending to an execution file](#appending-to-an-execution-file)). A rolled-forward execution write frees its key, except a keyed progress or handoff append (SHIP-277.4), whose entry carries the answer planned before the write: its key gets that answer, so a resend never appends twice. A rolled-forward `issue.submit` entry frees its key too: the submit's status was its first step, and the same submit run again finishes the rest (SHIP-277.5).
 
 ### Holder tokens, `holders/`
 

@@ -33,12 +33,14 @@ import type {
 	ExecutionResume,
 	ExecutionShow,
 	ExecutionStart,
+	IssueSubmit,
 	ListExecutionsInput,
 	PostHandoffInput,
 	PostProgressInput,
 	ResumeExecutionInput,
 	ShowExecutionInput,
 	StartExecutionInput,
+	SubmitIssueInput,
 } from "./execution.ts";
 import type {
 	CriteriaEditInput,
@@ -393,4 +395,10 @@ export interface ShipfrApi {
 	postProgress(input: PostProgressInput): Promise<Outcome<ExecutionPost>>;
 	/** Appends a handoff to the caller's live execution, as `postProgress` does: what the next session needs. */
 	postHandoff(input: PostHandoffInput): Promise<Outcome<ExecutionPost>>;
+	/**
+	 * Submits an issue for review under the caller's live claim (ADR 0014): moves it to a `review` state by the
+	 * workflow's rule, records the summary and source revision on the execution, ends it as `submitted`, and releases
+	 * the claim unless `keep_claim`. A refusal lists every reason and writes nothing.
+	 */
+	submitIssue(input: SubmitIssueInput): Promise<Outcome<IssueSubmit>>;
 }
