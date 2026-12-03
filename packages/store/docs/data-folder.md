@@ -36,6 +36,23 @@ ShipFR keeps machine-local state in one user data folder. Project files never ho
 - **`archived_at`** in an entry is reserved by [ADR 0013](../../../docs/adr/0013-ready-work-next-cross-project-dependencies-and-archived-projects.md) (proposed) for archived projects. This version keeps it and ignores it; `test/format-v1-ready-work.test.ts` holds the ADR's example.
 - **Moving an entry** (`project relocate`, or recording a home branch): only that entry's `path` and `git` change, to the project's new real path and Git record; its `uid`, `added_at`, unknown keys and position in the list stay. Core holds the project's lock (below) and then the registry lock while it decides, so a relocation waits for an edit in flight; edits never take the registry lock and `project add` never takes a project lock, so the two can't deadlock.
 
+## Agent profiles, `agents.json`
+
+The user's agent profiles ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#agent-profiles), SHIP-277.2): descriptive names for the coding agents a person runs, chosen with `shipfr mcp start --agent <name>`. A profile is a label, not proof.
+
+```json
+{
+  "schema_version": 1,
+  "agents": [
+    { "name": "ship-cl", "client": "claude-code", "notes": "Executor.", "added_at": "2026-12-03T09:00:00.000Z" }
+  ]
+}
+```
+
+- **Each profile:** `name` (1 to 32 characters: a lowercase letter, then lowercase letters, digits and `-`; unique), `added_at`, and the optional `client` and `notes`, left out of the file when not given. Core checks the values (`client` one line, at most 64 characters; `notes` at most 1,000, no control characters but tabs and line breaks); the store checks only what it needs to read the file.
+- **Written like the registry:** its own lock, `agents.lock`, with the same rules as `config.lock` (below); under it the file is read again, core decides (add, remove or refuse), and a change goes to a temporary file, fsynced and renamed over `agents.json`. Keys this version doesn't know are kept, at the top level and in a profile; removing a profile drops only its entry.
+- A missing file means no profiles, and reads (`agent list`, `agent show`, `mcp start --agent`) never create it or the data folder. A file that isn't valid JSON, has no valid `schema_version`, a newer one, or a malformed or repeated profile is `store.agents_invalid` (exit 6) and is never overwritten.
+
 ## Writing safely
 
 - **The lock:** `config.lock` beside the registry, created with O_EXCL and holding the owner's pid, host, start time and a random token. A lock whose process on this host no longer runs is removed; a live one is waited for (about 2 seconds), then `store.locked`, which is retryable. Only the token's owner removes the lock. Two processes that find the same stale lock at the same moment can race; one-shot CLI runs make that rare, and the service (SHIP-10) becomes the single writer.
@@ -54,7 +71,7 @@ ShipFR keeps machine-local state in one user data folder. Project files never ho
 ShipFR's own operational records, which are not project content (doc-3): the receipts of writes made with an idempotency key (SHIP-36, `--idempotency-key`, MCP's `idempotency_key`), the write journal (SHIP-67), [claims](#claims) (SHIP-12.5) and each project's [claim epoch](#the-fence-and-the-claim-epoch) (SHIP-12.6). It is authoritative and never disposable: back it up with the data folder.
 
 - **Opened by every write to an issue and every claim call.** Reads never create, migrate or write it; `issue show` [reads a claim](#claims) from it read-only when it exists. The first write creates the data folder (0700) and `runtime.sqlite` with mode 0600, before SQLite opens it; SQLite gives its `-wal` and `-shm` files the same mode. A looser mode on an existing file is set back to 0600 once the file is known to be ShipFR's.
-- **Format:** SQLite through Node's built-in `node:sqlite`, in WAL mode with `synchronous=FULL`. `PRAGMA application_id` is `0x53485052` ("SHPR") and `PRAGMA user_version` is the schema version: 1 added the receipts, 2 the write journal, 3 the claims, 4 the claim epoch and the holders of earlier generations. Each version is one migration step applied in a transaction, so a file from v0.3 is brought up on its first use; a step already shipped never changes.
+- **Format:** SQLite through Node's built-in `node:sqlite`, in WAL mode with `synchronous=FULL`. `PRAGMA application_id` is `0x53485052` ("SHPR") and `PRAGMA user_version` is the schema version: 1 added the receipts, 2 the write journal, 3 the claims, 4 the claim epoch and the holders of earlier generations, 5 each claim's agent profile and session and the `executions` table ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#the-runtime-store-schema-5); the table stays empty until executions are built, SHIP-277.3). Each version is one migration step applied in a transaction, so a file from v0.3 is brought up on its first use; a step already shipped never changes.
 - **Never recreated.** On first use in each process ShipFR checks that the file is a regular file (not a link), that this user can read and write it, that it is an SQLite database, ShipFR's (or empty), not newer than this ShipFR and sound (`PRAGMA quick_check`). Otherwise every write to an issue stops with `store.runtime_invalid` (`details.reason`: `unreadable`, `not_a_file`, `not_a_database`, `foreign`, `newer_schema` or `damaged`), and the file is left exactly as it was: not recreated, moved, migrated or written. Reads still work. The next write checks again, so fixing or restoring the file is enough. Moving it aside starts with no receipts and no record of interrupted writes.
 - **Opened by several processes at once.** The identity check reads the file in one snapshot, and an open that SQLite answers busy (several processes setting up a new file, which claims can do without a project lock) is tried again until the busy timeout, so racing first writes all get a working store.
 - **Local disks only.** WAL needs every process on one host and a filesystem with working shared memory: a data folder on a network share is not supported.
@@ -119,7 +136,7 @@ Settling removes only names that are the writer's temporary files for that entry
 
 ## Claims
 
-A claim gives one holder a lease on one issue (SHIP-12.5, [ADR 0009](../../../docs/adr/0009-claims-are-leases-in-the-runtime-store.md)). Table `claims` has one row per issue (project UID, issue UID): the generation, the state (`held`, `released` or `revoked`), the actor and `via` as shown, the SHA-256 of the holder's token (never the token), the lease length, when it was claimed, renewed and ends (`expires_at`), and when and by whom it ended. A row is kept after a release or revoke, so the generation only grows. Table `claim_clock` holds one high-water time.
+A claim gives one holder a lease on one issue (SHIP-12.5, [ADR 0009](../../../docs/adr/0009-claims-are-leases-in-the-runtime-store.md)). Table `claims` has one row per issue (project UID, issue UID): the generation, the state (`held`, `released` or `revoked`), the actor and `via` as shown, the holder's agent profile and MCP session ID when it sent them (schema 5; null otherwise, and in rows from before), the SHA-256 of the holder's token (never the token), the lease length, when it was claimed, renewed and ends (`expires_at`), and when and by whom it ended. A row is kept after a release or revoke, so the generation only grows. Table `claim_clock` holds one high-water time.
 
 - **One transaction per call.** Claim, renew, release and revoke each read the row and the high-water time and write the outcome in one `BEGIN IMMEDIATE`; core decides inside it, reading the clock there, so two processes racing for one issue give one owner. Since SHIP-12.6 a claim and a revoke also hold the [project lock](#project-locks), so a claim never lands between a fenced edit's check and its write; renew and release take none.
 - **Leases end lazily.** A claim is live while now < `expires_at`; nothing runs when it ends. Live leases need no running service: the service still exits when idle, and a claim made in-process is honoured through the service and the reverse.

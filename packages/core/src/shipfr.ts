@@ -7,6 +7,7 @@ import type {
 	ShipfrApi,
 } from "@shipfr/contracts";
 import { addProject } from "./add-project.ts";
+import { addAgent, listAgents, removeAgent, showAgent } from "./agents.ts";
 import { type ClaimOperation, type ClaimRequest, resetClaims, runClaim } from "./claims.ts";
 import { createIssue } from "./create-issue.ts";
 import { listDocs, resolveMounts, showDoc } from "./docs.ts";
@@ -258,6 +259,11 @@ export function createShipfr(ports: Ports): ShipfrApi {
 					scope.project !== undefined,
 				);
 			}),
+		// The user's profiles (ADR 0014): `agents.json` in the data folder, under its own lock; no project is touched.
+		listAgents: () => guard(() => listAgents(ports.agents)),
+		showAgent: (input) => guard(() => showAgent(ports.agents, input)),
+		addAgent: (input) => guard(() => addAgent(ports, input)),
+		removeAgent: (input) => guard(() => removeAgent(ports.agents, input)),
 	};
 
 	/** The project `--project` names, or every registered project. */

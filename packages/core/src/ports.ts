@@ -1,4 +1,5 @@
 import type {
+	AgentProfile,
 	Change,
 	Diagnostic,
 	EditableField,
@@ -402,6 +403,36 @@ export interface RegistryWriter {
 
 export type Registry = RegistryReader & RegistryWriter;
 
+/** The user's agent profiles as read (ADR 0014): `agents.json` in the data folder, in the order they were added. */
+export interface AgentsSnapshot {
+	/** False when the file doesn't exist yet (no profiles). */
+	readonly exists: boolean;
+	readonly agents: readonly AgentProfile[];
+}
+
+/** What core decided to do with the profiles, given the current ones. */
+export type AgentsDecision =
+	| { readonly kind: "add"; readonly agent: AgentProfile }
+	| { readonly kind: "remove"; readonly agent: AgentProfile }
+	| { readonly kind: "refuse"; readonly error: ShipfrError };
+
+/**
+ * The user's agent profiles, `agents.json` in the data folder (ADR 0014). Reads never create the folder or the file;
+ * a file that can't be read, is malformed or is newer throws `PortFailure` (`store.agents_invalid`) and is never
+ * overwritten.
+ */
+export interface AgentStore {
+	/** The file, whether or not it exists. */
+	readonly path: string;
+	read(): Promise<AgentsSnapshot>;
+	/**
+	 * Takes the profiles' lock, reads them, asks `decide`, and on `add` or `remove` writes the file atomically, keeping
+	 * keys this version doesn't know. Returns the decision. The rule is core's; the adapter only provides the
+	 * transaction.
+	 */
+	update(decide: (current: AgentsSnapshot) => AgentsDecision): Promise<AgentsDecision>;
+}
+
 /**
  * What Git says about a folder (ADR 0008):
  * - `none`: the folder is not in a Git work tree (or Git says it is a bare repository);
@@ -519,6 +550,9 @@ export interface ClaimRecord {
 	readonly state: "held" | "released" | "revoked";
 	readonly actor: string;
 	readonly via: string;
+	/** The holder's agent profile and MCP session (ADR 0014); null without them or from before schema 5. */
+	readonly agent: string | null;
+	readonly session: string | null;
 	/** The lease's length, used again by a renewal that gives none. */
 	readonly leaseMs: number;
 	readonly claimedAt: string;
@@ -855,6 +889,8 @@ export interface EventSink {
 export interface Ports {
 	readonly content: ContentStore;
 	readonly registry: Registry;
+	/** The user's agent profiles (ADR 0014). */
+	readonly agents: AgentStore;
 	/** Which worktree and branch a folder is in, so every worktree reaches the registered checkout (ADR 0008). */
 	readonly git: GitReader;
 	readonly locks: ProjectLocks;

@@ -79,6 +79,10 @@ function fakeApi(
 		showWorkflow: answer("showWorkflow"),
 		useWorkflow: answer("useWorkflow"),
 		validateWorkflow: answer("validateWorkflow"),
+		listAgents: answer("listAgents"),
+		addAgent: answer("addAgent"),
+		showAgent: answer("showAgent"),
+		removeAgent: answer("removeAgent"),
 	};
 }
 
@@ -511,10 +515,107 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 				command:
 					name === "issue_criteria" ? "issue.dod.add" : TOOLS.find((t) => t.name === name)?.command,
 				data: { called: method },
-				meta: { warnings: [] },
+				// A write names who made it (ADR 0014); a read names no one.
+				meta: TOOLS.find((t) => t.name === name)?.readOnly
+					? { warnings: [] }
+					: {
+							warnings: [],
+							attribution: { agent: null, actor: "ship-cl", via: "mcp test", session: null },
+						},
 			});
 		}
 		expect(calls).toStrictEqual([[method, input]]);
+	});
+});
+
+describe("attribution (ADR 0014)", () => {
+	const SESSION = "019b3fa1-2ce8-7000-8000-0000000000ab";
+	const claimed = ok({
+		project: { uid: "p1", key: "ATL", name: "Atlas", path: CWD, state: "ok" },
+		issue: { uid: "u1", id: "ATL-1", title: "T", file: ".shipfr/issues/ATL-1-t.md" },
+		change: "claimed",
+		claim: { actor: "dana", via: "mcp claude-code", agent: "ship-cl", session: SESSION },
+	});
+
+	async function withProfile(api: ShipfrApi): Promise<Client> {
+		const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+		const server = runMcpServer({
+			api,
+			cwd: CWD,
+			version: "1.2.3",
+			transport: serverSide,
+			holder: { token: TOKEN, actor: "dana", agent: "ship-cl", session: SESSION },
+		});
+		open.push(server);
+		const client = new Client({ name: "claude-code", version: "0" }, {});
+		await client.connect(clientSide);
+		open.push(client);
+		return client;
+	}
+
+	it("sends the profile and session with the holder, and names them in every write's result", async () => {
+		const calls: Calls = [];
+		const client = await withProfile(fakeApi({ claimIssue: claimed }, calls));
+		const holder = {
+			token: TOKEN,
+			actor: "dana",
+			agent: "ship-cl",
+			session: SESSION,
+			via: "mcp claude-code",
+		};
+		const claim = await call(client, "issue_claim", { ref: "ATL-1" });
+		expect(calls[0]).toStrictEqual(["claimIssue", { scope: { cwd: CWD }, ref: "ATL-1", holder }]);
+		expect(claim.envelope.meta).toStrictEqual({
+			warnings: [],
+			attribution: { agent: "ship-cl", actor: "dana", via: "mcp claude-code", session: SESSION },
+		});
+		const moved = await call(client, "issue_move", {
+			ref: "ATL-1",
+			to: "in_progress",
+			expected_revision: "sha256:abcdefabcdef",
+		});
+		expect(calls[1]).toMatchObject(["editIssue", { holder }]);
+		expect(moved.envelope.meta).toStrictEqual(claim.envelope.meta);
+		const shown = await call(client, "issue_show", { ref: "ATL-1" });
+		expect(shown.envelope.meta).toStrictEqual({ warnings: [] });
+	});
+
+	it("names no one on a failed write: the envelope has no meta", async () => {
+		const refused = {
+			ok: false,
+			error: { code: "conflict.claim_held", message: "Held." },
+		} as Outcome<never>;
+		const client = await withProfile(fakeApi({ claimIssue: refused }));
+		const { envelope, isError } = await call(client, "issue_claim", { ref: "ATL-1" });
+		expect(isError).toBe(true);
+		expect(envelope).not.toHaveProperty("meta");
+	});
+
+	it("releases the session's claims with its profile and session when the connection ends", async () => {
+		const calls: Calls = [];
+		const api = fakeApi({ claimIssue: claimed }, calls);
+		const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+		const server = runMcpServer({
+			api,
+			cwd: CWD,
+			version: "1.2.3",
+			transport: serverSide,
+			holder: { token: TOKEN, actor: "dana", agent: "ship-cl", session: SESSION },
+		});
+		const client = new Client({ name: "claude-code", version: "0" }, {});
+		await client.connect(clientSide);
+		await call(client, "issue_claim", { ref: "ATL-1" });
+		await client.close();
+		await server.close();
+		await server.closed;
+		expect(calls.at(-1)).toStrictEqual([
+			"releaseClaim",
+			{
+				scope: { cwd: CWD, project: "p1" },
+				ref: "u1",
+				holder: { token: TOKEN, actor: "dana", agent: "ship-cl", session: SESSION, via: "mcp" },
+			},
+		]);
 	});
 });
 

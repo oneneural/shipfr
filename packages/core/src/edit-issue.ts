@@ -16,7 +16,7 @@ import {
 	type TextField,
 } from "@shipfr/contracts";
 import { applyBodyLines, type BodyLineEdit } from "@shipfr/markdown";
-import { fenceCheck, holdsLiveClaim, parseActor, parseHolder } from "./claims.ts";
+import { attributionOf, fenceCheck, holdsLiveClaim, parseActor, parseHolder } from "./claims.ts";
 import { criteriaEditOf, flipsABox, planCriteria, planHolds, readCriteria } from "./criteria.ts";
 import { nextBlockedBy } from "./dependencies.ts";
 import { findDocument, refusedDocument } from "./docs.ts";
@@ -125,8 +125,9 @@ export async function editIssue(
 		check: _check,
 		...submitted
 	} = input;
-	// Who the change event names: the holder, else the caller's actor (a signed-in browser's local user).
-	const by = holder?.actor ?? actor;
+	// Who the change event names: the holder (with its profile and session), else the caller's actor (a signed-in
+	// browser's local user).
+	const by = attributionOf(holder, actor);
 	const fenced: string[] = CLAIM_PROTECTED_FIELDS.filter(
 		(field) => (input as Readonly<Record<string, unknown>>)[field] !== undefined,
 	);
@@ -408,7 +409,7 @@ export async function editIssue(
 							revision: edited.revision,
 							fields: edited.changes.map((change) => change.field),
 							...(edited.move?.override == null ? {} : { override: edited.move.override }),
-							...(by === null ? {} : { actor: by }),
+							...by,
 						});
 						return success(edited);
 					}

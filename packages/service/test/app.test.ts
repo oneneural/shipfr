@@ -66,7 +66,13 @@ function setup(api: ShipfrApi = recordingApi().api) {
 
 const scope = { cwd: "/home/dana/dev/atlas" };
 
-const HOLDER = { token: "t".repeat(43), actor: "ship-cl", via: "cli" };
+const HOLDER = {
+	token: "t".repeat(43),
+	actor: "ship-cl",
+	via: "mcp claude-code",
+	agent: "ship-cl",
+	session: "019b3fa1-2ce8-7000-8000-0000000000ab",
+};
 
 const validInputs: Record<keyof ShipfrApi, unknown> = {
 	addProject: { cwd: "/a", path: "b", init: { key: "ATL", name: "Atlas" } },
@@ -131,6 +137,10 @@ const validInputs: Record<keyof ShipfrApi, unknown> = {
 		holder: HOLDER,
 		actor: "ship-cl",
 	},
+	listAgents: {},
+	addAgent: { name: "ship-cl", client: "claude-code", notes: "Executor" },
+	showAgent: { name: "ship-cl" },
+	removeAgent: { name: "ship-cl" },
 };
 
 describe("the service's API routes", () => {
@@ -142,7 +152,8 @@ describe("the service's API routes", () => {
 			const response = await send(API_ROUTES[method], { body: validInputs[method] });
 			expect(response.status).toBe(200);
 			expect(await response.json()).toStrictEqual(ok({ method }));
-			const noInput = method === "listProjects" || method === "workspace";
+			const noInput =
+				method === "listProjects" || method === "workspace" || method === "listAgents";
 			expect(calls).toStrictEqual([[method, noInput ? [] : [validInputs[method]]]]);
 		},
 	);

@@ -23,6 +23,7 @@ import {
 	type WatchFolders,
 } from "@shipfr/service";
 import {
+	createFileAgents,
 	createFileContentStore,
 	createFileProjectLocks,
 	createFileRegistry,
@@ -112,6 +113,7 @@ function realPorts(io: ApiIo): Ports & { readonly close: () => void } {
 		},
 		content: createFileContentStore(io.fileOps === undefined ? {} : { fileOps: io.fileOps }),
 		registry: createFileRegistry(dataFolder),
+		agents: createFileAgents(dataFolder),
 		git: createGitReader({ env: io.env }),
 		locks: createFileProjectLocks(dataFolder),
 		clock: io.clock ?? { now: () => new Date() },

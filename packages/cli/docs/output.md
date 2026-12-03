@@ -24,7 +24,7 @@ Success:
 }
 ```
 
-Run from another Git worktree of the project's repository, `meta` also names it: `"meta": { "warnings": [], "worktree": "/Users/dana/dev/atlas-feat" }` ([below](#from-another-git-worktree)).
+Run from another Git worktree of the project's repository, `meta` also names it: `"meta": { "warnings": [], "worktree": "/Users/dana/dev/atlas-feat" }` ([below](#from-another-git-worktree)). A write made over MCP names who made it in `meta.attribution` ([over MCP](#over-mcp)); the CLI's own envelopes have none.
 
 Failure:
 
@@ -319,7 +319,7 @@ A cursor is opaque. It holds where the next page starts and the list it came fro
   "issue": { "uid": "019b...", "id": "ATL-42", "title": "Add email sign-in", "file": ".shipfr/issues/ATL-42-add-email-sign-in.md" },
   "change": "claimed",
   "claim": {
-    "actor": "ship-cl", "via": "cli", "generation": 3, "claimed_at": "2026-12-02T10:40:00.000Z",
+    "actor": "ship-cl", "via": "cli", "agent": null, "session": null, "generation": 3, "claimed_at": "2026-12-02T10:40:00.000Z",
     "renewed_at": "2026-12-02T10:40:00.000Z", "expires_at": "2026-12-02T11:40:00.000Z"
   }
 }
@@ -327,7 +327,8 @@ A cursor is opaque. It holds where the next page starts and the list it came fro
 
 - `change` is `claimed`, `renewed`, `released`, `revoked` or `none`. `claim` is the claim now: yours after a claim or renew, null after a release or revoke.
 - `via` is `cli`, or `mcp` and the MCP client's name. `generation` grows by one each time the issue is claimed anew, never on a renew.
-- Someone else holds it: `conflict.claim_held` (exit 4), naming the owner and when the lease ends; `details` has `actor`, `via`, `generation`, `claimed_at` and `expires_at`. Pick other work or wait; a person can `issue revoke` it.
+- `agent` and `session` name the agent profile and the MCP session that hold it ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#sessions-and-attribution)): set for an MCP session started with `mcp start --agent`, `session` for any MCP session, and null for the CLI (which takes no `--agent`) and for claims made before `runtime.sqlite` schema 5. Text output adds `agent <name>` after `via`: `Claimed by  dana (mcp claude-code, agent ship-cl)`.
+- Someone else holds it: `conflict.claim_held` (exit 4), naming the owner and when the lease ends; `details` has `actor`, `via`, `agent`, `session`, `generation`, `claimed_at` and `expires_at`. Pick other work or wait; a person can `issue revoke` it.
 - `renew` without a live claim of yours: `conflict.claim_lost` (exit 4), `details.reason` `expired`, `released`, `revoked`, `superseded` (someone claimed it after yours ended), `reset` (the project's claims were reset, or ShipFR recovered an interrupted write) or `never`. The hint ends with the exact command to claim it again.
 - Text output: `Claimed ATL-42  Add email sign-in` (or `Renewed the claim on`, `Released`, `Revoked the claim on`), then `Claimed by`, `Until` and `Generation`; with nothing to do, `ATL-42  Add email sign-in is not claimed; nothing to release`.
 - `claim` has `epoch`, the project's claim epoch when it was granted (below).
@@ -357,6 +358,16 @@ A command run in another Git worktree of a registered checkout's repository work
 
 While the registered checkout is off its home branch (another branch, a detached HEAD, a rebase), the project is paused: `issue create`, `issue edit`, `issue claim` and `issue renew` fail with `conflict.branch_switched` and nothing is written (nor is an interrupted write settled); `issue release` and `issue revoke` still work. Reads work with the warning `project.branch_switched`. When the registry records a repository but Git can't be run, or the checkout is no longer in that repository, the same calls fail with `store.git_unavailable` and reads warn `project.git_unavailable`. The first write or claim on a project registered before this records its home branch, with the warning `project.home_branch_recorded`.
 
+## Agent profiles
+
+`agent add <name> [--client C] [--notes TEXT]`, `agent list`, `agent show <name>` and `agent remove <name>` keep the user's agent profiles in `agents.json` in the data folder (SHIP-277.2, [ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#agent-profiles), [the file](../../store/docs/data-folder.md#agent-profiles-agentsjson)). A profile is a descriptive label for a coding agent, chosen with `shipfr mcp start --agent <name>`; it proves nothing, and any process running as the user can start a session with it. They take no `--project`: profiles belong to the user.
+
+- **`AgentProfile`:** `name` (1 to 32 characters: a lowercase letter, then lowercase letters, digits and `-`, such as `ship-cl`; unique), `client` (what it runs in, such as `claude-code`: one line, at most 64 characters, shown and never checked; null when not given), `notes` (at most 1,000 characters, tabs and line breaks allowed; null when not given) and `added_at`.
+- `agent add` and `agent remove` answer `AgentChange`: `{ "change": "added" | "removed", "agent": AgentProfile }` (the profile as it was, for a removal). `agent list` answers `AgentList`, `{ "agents": [...], "path": "<data folder>/agents.json" }`, in the order they were added; `agent show` answers the `AgentProfile`.
+- A bad name or value is `invalid_input` (exit 2, `details.field`); a name in use is `conflict.agent_exists` (exit 4, `details.agent` is the existing one); an unknown name is `not_found.agent` (exit 3) with the known names in `details.agents`; an unreadable, malformed or newer `agents.json` is `store.agents_invalid` (exit 6), never overwritten.
+- Removing a profile changes nothing else: claims keep its name as text. An MCP session can no longer start with it.
+- Text output: `agent list` prints `2 agent profiles`, then NAME, CLIENT and ADDED columns; `agent show` prints `Agent  <name>`, `Client`, `Added` and the notes; `agent add` the same under `Added the agent profile <name>`, then the `mcp start --agent` line to use it.
+
 ## Through the service
 
 While `shipfr service start` has a service running, every command goes through it and prints the same text, envelope and exit code, and writes the same bytes, as in-process (the tests compare each command both ways). Only these differ:
@@ -372,9 +383,10 @@ While `shipfr service start` has a service running, every command goes through i
 - `issue_edit`, `issue_block` and `issue_unblock` require `expected_revision`. `issue_edit` doesn't take the blocked keys: blocks go through `issue_block` and `issue_unblock`.
 - MCP never runs in-process: a running service of another version is the error `service.version_mismatch`, not a warning, and nothing is written.
 - A keyed `issue_create` or `issue_edit` (`idempotency_key`) whose answer was lost is sent once more; an unkeyed one never is. `issue_claim`, `issue_renew` and `issue_release` are sent once more too: a repeat by the same holder changes nothing more.
-- Each MCP session claims as its own holder, named by `mcp start --actor` (else `SHIPFR_ACTOR`, else the OS user) and the client's name. There is no `issue_revoke`: taking an issue back is a person's, with the CLI. A session's claims are released when it ends cleanly.
+- Each MCP session claims as its own holder, named by `mcp start --actor` (else `SHIPFR_ACTOR`, else the OS user), the client's name, the agent profile `mcp start --agent` names, and the session's ID, a UUIDv7 made when `mcp start` starts and logged to stderr (not a secret, and no proof: the session's token stays the proof and is never shown).
+- Every successful write tool's envelope (`issue_create`, `issue_edit`, `issue_move`, `issue_block`, `issue_unblock`, `issue_dep_add`, `issue_dep_remove`, `issue_criteria`, `issue_claim`, `issue_renew`, `issue_release` and `issue_next`) names who made it in `meta.attribution`: `{ "agent": "ship-cl" | null, "actor": "dana", "via": "mcp claude-code", "session": "019b..." }` ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#sessions-and-attribution)). Reads and failures carry none. The claim (`agent`, `session`) and the service's change events carry the same names. There is no `issue_revoke`: taking an issue back is a person's, with the CLI. A session's claims are released when it ends cleanly.
 
-`mcp start` itself prints nothing to stdout but protocol messages, and takes no `--json` or `--project` (exit 2). It takes `--actor`, and with no actor at all (no `--actor`, `SHIPFR_ACTOR` or OS user name) it exits 2.
+`mcp start` itself prints nothing to stdout but protocol messages, and takes no `--json` or `--project` (exit 2). It takes `--actor`, and with no actor at all (no `--actor`, `SHIPFR_ACTOR` or OS user name) it exits 2. It takes `--agent <name>`, looked up before anything is served: a name that is no profile exits 2 with `invalid_input`, `details.agents` listing the known names, and a hint to add one; without `--agent` the session attributes to its actor as before.
 
 ## Service records
 
@@ -416,6 +428,7 @@ The exit code comes from the error's category, so scripts can branch without par
 | 3 | `not_found` | `not_found.issue` | `issue show` found no issue with that ID or UID |
 | 3 | `not_found` | `not_found.document` | `doc show`, or `issue edit --add-doc`: the path is not a document of the project. `details.reason` is `path_form` (empty, absolute, a drive letter, a backslash, `%`, a control character, an empty, `.` or `..` segment), `excluded`, `not_markdown`, `outside_mount`, `outside_root`, `missing` or `too_large` (over 1 MiB); `details.listed_path` names the listed spelling of a path that differs only in case. The file was not read |
 | 3 | `not_found` | `not_found.criterion` | `issue ac` or `issue dod` named an item it can't change: `details.reason` is `missing` (no item has the ID), `removed` (struck through) or `duplicate` (two items share it); nothing was written |
+| 3 | `not_found` | `not_found.agent` | `agent show` or `agent remove` named no profile; `details.agents` lists the known names. (`mcp start --agent` with an unknown name is `invalid_input`, exit 2) |
 | 3 | `not_found` | `not_found.mount` | `doc list --mount` or `doc unmount` with a key the project doesn't have; `details.mounts` lists its keys |
 | 3 | `not_found` | `project.not_initialized` | `project add` or `project relocate` found no `.shipfr/project.md` at or above the folder |
 | 3 | `not_found` | `ready.none` | `issue next`: nothing in the project is ready to start, looking or with `--claim`; nothing was claimed. `details.excluded` counts what was left out by reason ([next](#next)) |
@@ -430,6 +443,7 @@ The exit code comes from the error's category, so scripts can branch without par
 | 4 | `recovery_required` | `conflict.project_present` | `project relocate`: the registered path still holds the project (this folder is a copy, not a move), or its descriptor can't be read or parsed, so a move can't be told from a copy; nothing was written |
 | 4 | `conflict` | `workflow.unmapped_status` | `workflow use`: some issues have statuses the new workflow doesn't have; `details.issues` lists them and `details.statuses` the statuses, and the hint gives `--map`. Nothing was written |
 | 4 | `conflict` | `dependency.cycle` | `issue dep add`: the issue would wait on itself, or on an issue that already waits on it directly or through others; nothing was written. `details.cycle` is the path, each step with `uid` and `id` |
+| 4 | `conflict` | `conflict.agent_exists` | `agent add` with a name in use; `details.agent` is the existing profile. Nothing was written |
 | 4 | `conflict` | `conflict.mount_exists` | `doc mount`: another mount has the key or the path, or one mount would be inside the other; `details` names it. Nothing was written |
 | 4 | `conflict` | `conflict.issue_exists` | `issue create`: a file kept appearing with the chosen name while ShipFR numbered it (3 tries); nothing was written. Retry once the other program has finished |
 | 4 | `conflict` | `conflict.stale_revision` | `issue edit`: the file no longer has the expected revision, or changed while ShipFR was writing; nothing was written. `details.current_revision` is the revision now |
@@ -442,6 +456,7 @@ The exit code comes from the error's category, so scripts can branch without par
 | 5 | `validation_failed` | `edit.refused` | `issue edit`: a field is written so that ShipFR can't change it without touching other bytes (an alias, anchor, tag, a value over several lines, or a comment inside a list or estimate, `refused.value_comment`); `details.diagnostics` has the `refused.*` diagnostic, with the field in `key` |
 | 5 | `schema_unsupported` | `schema.unsupported` | `issue edit` on an issue, or `issue create` or `issue edit` in a project, with a newer schema. Reads and `project add` show such a project read-only with a `schema.unsupported` warning instead |
 | 6 | `store_unavailable` | `store.registry_invalid` | `config.json` can't be read; it is never overwritten |
+| 6 | `store_unavailable` | `store.agents_invalid` | `agents.json` can't be read, isn't valid JSON, is newer or holds a malformed or repeated profile; it is never overwritten |
 | 6 | `store_unavailable` | `store.locked` | Another ShipFR process holds the registry lock or the project's lock, or (`project relocate`) the registration changed while relocating; retryable |
 | 6 | `store_unavailable` | `store.runtime_invalid` | `issue create`, `issue edit` or a claim command found `runtime.sqlite` unusable: `details.reason` is `unreadable`, `not_a_file`, `not_a_database`, `damaged`, `foreign` (another program's database) or `newer_schema` (with `schema_version`). It is never recreated or written; nothing was written. Reads still work |
 | 6 | `store_unavailable` | `store.git_unavailable` | `issue create`, `issue edit`, `issue claim` or `issue renew` on a project whose registry entry records a Git repository, when `git` can't be run or the checkout is no longer in that repository: ShipFR can't tell the branch, so nothing was written. Install Git or fix `PATH`; if the folder left Git for good, run `shipfr project relocate` there |
@@ -450,6 +465,8 @@ The exit code comes from the error's category, so scripts can branch without par
 | 6 | `store_unavailable` | `service.version_mismatch` | MCP only: the running service is another version of ShipFR, so the call was not sent and nothing was written. Run `shipfr service stop`; the next call starts this version. (For CLI commands it is a warning and the command runs in-process) |
 | 6 | `io_failure` | `service.start_failed` | `service start`: the service couldn't start (the `--port` is taken, the data folder can't be written); `details.log_tail` has the log's last lines. Nothing is left running, and no lock or record |
 | 6 | `io_failure` | `io.failure` | A filesystem operation failed, such as listing `.shipfr/issues/` or writing or creating an issue (a read-only folder, a full disk, `.shipfr/issues` that is a file; the old file is left complete, and a failed create leaves no file), or `issue edit` refused a symbolic link, a hard-linked or a read-only file, or an edit that would make the file larger than 1 MiB |
+
+**New after v0.7.0-pre.1:** agent profiles (SHIP-277.2): `agent add`, `agent list`, `agent show` and `agent remove` (`agent.*`; `addAgent`, `listAgents`, `showAgent` and `removeAgent` on `ShipfrApi` and over HTTP; no MCP tool), `AgentProfile`, `AgentList`, `AgentChange`, `mcp start --agent`, `agent` and `session` on `ClaimView` and in `conflict.claim_held` and `conflict.claim_lost` details, `meta.attribution` on MCP write results, `agent` and `session` on change events, and the error codes `not_found.agent`, `conflict.agent_exists` and `store.agents_invalid`.
 
 **New after v0.6.0-pre.1:** claim holders in lists (SHIP-260): `claim` on each `issue list` row (`IssueListItem`, so in `issue_list` and `listIssues` too), and text output's `claimed by` marker and `Claimed` section. Next (SHIP-273.4): `issue next` and its alias `next` (`issue.next`; `issue_next` over MCP; `nextIssue` on `ShipfrApi`, `POST /v1/nextIssue`), `NextIssueInput`, `NextIssue` and the error code `ready.none`. Ready work (SHIP-273.3): `issue ready` (`issue.ready`; `issue_ready` over MCP; `readyIssues` on `ShipfrApi`, `POST /v1/readyIssues`), `ReadyIssuesInput`, `ReadyList`, `ReadyIssue`, `ReadyExclusion`, `READY_EXCLUSIONS`, `READY_PAGE_DEFAULT` and `READY_PAGE_MAX`. Paging (SHIP-273.2): `--limit` and `--cursor` on `issue list` and `doc list` (`limit` and `cursor` on `ListIssuesInput` and `ListDocsInput`, so over HTTP too), `next_cursor` on `IssueList`, and `total` and `next_cursor` on `DocList`; `IssuePage` and `DocPage` are gone (MCP returns `IssueList` and `DocList`), and `LIST_PAGE_DEFAULT` and `LIST_PAGE_MAX` are new. MCP cursors for `issue_list` and `doc_list` from an earlier version are refused. `workflow use` replaces a `workflow` written as a list or a mapping (an invalid workflow) with the one value, and when it still can't (a comment inside it, an anchor, a nested value) its `edit.refused` hint names the line to replace and `details.line` (SHIP-272). An outside edit of the workflow file the descriptor names gives a `project.edited` event with `fields: ["workflow"]`.
 

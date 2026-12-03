@@ -95,6 +95,8 @@ describe("claiming an issue", () => {
 		expect(claimed.claim).toStrictEqual({
 			actor: "ship-cl",
 			via: "mcp claude-code",
+			agent: null,
+			session: null,
 			generation: 1,
 			epoch: 1,
 			claimed_at: at(0),
@@ -117,6 +119,8 @@ describe("claiming an issue", () => {
 		expect(conflict.details).toStrictEqual({
 			actor: "ship-cl",
 			via: "mcp claude-code",
+			agent: null,
+			session: null,
 			generation: 1,
 			epoch: 1,
 			claimed_at: at(0),
@@ -326,6 +330,7 @@ describe("events", () => {
 			issue: { uid: uid(42), id: "ATL-42", file: "ATL-42-login.md", previous_file: null },
 			revision: null,
 			fields: null,
+			actor: "ship-cl",
 		});
 		// Claims and revokes, which can change the owner, take the project lock (SHIP-39); renewals and releases don't.
 		expect(t.ports.locks.taken).toStrictEqual(Array(6).fill(ATLAS_UID));
@@ -349,5 +354,83 @@ describe("issue show", () => {
 			message: "damaged",
 		});
 		expect(error(await t.claim(A)).code).toBe("store.runtime_invalid");
+	});
+});
+
+describe("attribution (ADR 0014)", () => {
+	const SESSION = "019b3fa1-2ce8-7000-8000-0000000000ab";
+	const PROFILED: ClaimHolder = { ...A, agent: "ship-cl", session: SESSION };
+
+	it("records the holder's agent profile and session on the claim, in its view, conflicts and events", async () => {
+		const t = atlas();
+		const claimed = value(await t.claim(PROFILED));
+		expect(claimed.claim).toMatchObject({ actor: "ship-cl", agent: "ship-cl", session: SESSION });
+		expect((await t.show()).claim).toMatchObject({ agent: "ship-cl", session: SESSION });
+		// A renewal keeps them.
+		t.tick(MINUTE);
+		expect(value(await t.renew(PROFILED)).claim).toMatchObject({
+			agent: "ship-cl",
+			session: SESSION,
+		});
+		const held = error(await t.claim(B));
+		expect(held.details).toMatchObject({ actor: "ship-cl", agent: "ship-cl", session: SESSION });
+		value(await t.release(PROFILED));
+		expect(
+			t.ports.events.changes.map((c) =>
+				"actor" in c
+					? { kind: c.kind, actor: c.actor, agent: c.agent, session: c.session }
+					: { kind: c.kind },
+			),
+		).toStrictEqual([
+			{ kind: "issue.claimed", actor: "ship-cl", agent: "ship-cl", session: SESSION },
+			{ kind: "issue.claim_renewed", actor: "ship-cl", agent: "ship-cl", session: SESSION },
+			{ kind: "issue.claim_released", actor: "ship-cl", agent: "ship-cl", session: SESSION },
+		]);
+		// The CLI's holder names neither: its claim and events say so with null and nothing.
+		const cli = value(await t.claim(B));
+		expect(cli.claim).toMatchObject({ actor: "ship-cx", agent: null, session: null });
+		const last = t.ports.events.changes.at(-1);
+		expect(last).not.toHaveProperty("agent");
+		expect(last).not.toHaveProperty("session");
+	});
+
+	it("names the profile and session in the event of an edit and a move made under the claim", async () => {
+		const t = atlas();
+		value(await t.claim(PROFILED));
+		const scope = { cwd: ROOT };
+		const edited = await t.api.editIssue({
+			scope,
+			ref: "ATL-42",
+			priority: "high",
+			holder: PROFILED,
+		});
+		value(edited);
+		const moved = await t.api.editIssue({
+			scope,
+			ref: "ATL-42",
+			status: "in_progress",
+			holder: PROFILED,
+		});
+		value(moved);
+		const edits = t.ports.events.changes.filter((change) => change.kind === "issue.edited");
+		expect(edits.map((change) => "fields" in change && change.fields)).toStrictEqual([
+			["priority"],
+			["status"],
+		]);
+		for (const change of edits) {
+			expect(change).toMatchObject({ actor: "ship-cl", agent: "ship-cl", session: SESSION });
+		}
+	});
+
+	it.each([
+		[{ agent: "Ship CL" }, "holder.agent"],
+		[{ agent: "" }, "holder.agent"],
+		[{ session: "not-a-uuid" }, "holder.session"],
+		[{ session: SESSION.toUpperCase() }, "holder.session"],
+	])("refuses a holder with %j", async (extra, field) => {
+		const t = atlas();
+		const refused = error(await t.claim({ ...A, ...extra }));
+		expect(refused).toMatchObject({ code: "invalid_input", details: { field } });
+		expect(t.ports.events.changes).toStrictEqual([]);
 	});
 });

@@ -72,6 +72,10 @@ export function routedApi(
 		showWorkflow: through("showWorkflow"),
 		useWorkflow: through("useWorkflow"),
 		validateWorkflow: through("validateWorkflow"),
+		listAgents: through("listAgents"),
+		addAgent: through("addAgent"),
+		showAgent: through("showAgent"),
+		removeAgent: through("removeAgent"),
 	};
 }
 

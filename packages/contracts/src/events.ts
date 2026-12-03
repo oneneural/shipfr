@@ -87,9 +87,16 @@ export interface RecordChange {
 	readonly override?: MoveOverride;
 	/**
 	 * Who made an `issue.edited` the service wrote, when the edit named someone: the claim holder's actor, else the
-	 * edit's `actor` (for a signed-in browser, the local user the service runs as). Absent otherwise.
+	 * edit's `actor` (for a signed-in browser, the local user the service runs as); and who made a claim change (the
+	 * holder, or the person who revoked it). Absent otherwise.
 	 */
 	readonly actor?: string;
+	/**
+	 * The agent profile and MCP session that made a change the service wrote (ADR 0014): on a claim change and an
+	 * `issue.edited`, when the caller sent them as its holder. Absent otherwise.
+	 */
+	readonly agent?: string;
+	readonly session?: string;
 }
 
 /**

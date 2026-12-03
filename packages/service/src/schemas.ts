@@ -1,4 +1,5 @@
 import type {
+	AddAgentInput,
 	AddProjectInput,
 	ClaimIssueInput,
 	CreateIssueInput,
@@ -12,11 +13,13 @@ import type {
 	RebuildIndexInput,
 	ReleaseClaimInput,
 	RelocateProjectInput,
+	RemoveAgentInput,
 	ResetClaimsInput,
 	RevokeClaimInput,
 	Scope,
 	SearchInput,
 	ShipfrApi,
+	ShowAgentInput,
 	ShowDocInput,
 	ShowIssueInput,
 	ShowWorkflowInput,
@@ -96,7 +99,15 @@ const showIssue = exact<ShowIssueInput>()(z.strictObject({ scope: scope.readonly
 const estimate = z.strictObject({ value: z.number(), unit: text }).readonly();
 
 // The holder's token is a secret: checked by core like any value, and never logged (bodies never are).
-const holder = z.strictObject({ token: text, actor: text, via: text }).readonly();
+const holder = z
+	.strictObject({
+		token: text,
+		actor: text,
+		via: text,
+		agent: text.exactOptional(),
+		session: text.exactOptional(),
+	})
+	.readonly();
 
 const editIssue = exact<EditIssueInput>()(
 	z.strictObject({
@@ -256,6 +267,14 @@ const useWorkflow = exact<UseWorkflowInput>()(
 	}),
 );
 
+const addAgent = exact<AddAgentInput>()(
+	z.strictObject({ name: text, client: text.exactOptional(), notes: text.exactOptional() }),
+);
+
+const showAgent = exact<ShowAgentInput>()(z.strictObject({ name: text }));
+
+const removeAgent = exact<RemoveAgentInput>()(z.strictObject({ name: text }));
+
 /** Methods that take no input get `{}` as their body. */
 const none = z.strictObject({});
 
@@ -287,4 +306,8 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	showWorkflow,
 	useWorkflow,
 	validateWorkflow,
+	listAgents: none,
+	addAgent,
+	showAgent,
+	removeAgent,
 };

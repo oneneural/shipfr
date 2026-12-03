@@ -1,4 +1,14 @@
 export {
+	type AddAgentInput,
+	AGENT_LIMITS,
+	type AgentChange,
+	type AgentList,
+	type AgentProfile,
+	type Attribution,
+	type RemoveAgentInput,
+	type ShowAgentInput,
+} from "./agents.ts";
+export {
 	type AddProjectInput,
 	type CreateIssueInput,
 	type EditIssueInput,

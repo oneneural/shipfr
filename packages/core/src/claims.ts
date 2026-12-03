@@ -12,6 +12,7 @@ import {
 	type RecordChange,
 	type Scope,
 } from "@shipfr/contracts";
+import { AGENT_NAME } from "./agents.ts";
 import { text } from "./edit-values.ts";
 import { findIssue, loadIssues, parseIssueRef, refOf } from "./issues.ts";
 import { failure, success } from "./outcome.ts";
@@ -135,6 +136,7 @@ export async function applyClaim(
 				issue: { uid: target.uid, id: target.id, file: target.name, previous_file: null },
 				revision: null,
 				fields: null,
+				...attributionOf(asked.holder, asked.actor),
 			});
 		} catch {
 			// The claim is kept; a sink that fails changes nothing (ADR 0005).
@@ -146,6 +148,21 @@ export async function applyClaim(
 		change,
 		claim,
 	});
+}
+
+/**
+ * Who a change event names (ADR 0014): the actor, and the holder's agent profile and MCP session when it sent them.
+ */
+export function attributionOf(
+	holder: ClaimHolder | null,
+	actor: string | null,
+): { readonly actor?: string; readonly agent?: string; readonly session?: string } {
+	const by = holder?.actor ?? actor;
+	return {
+		...(by === null ? {} : { actor: by }),
+		...(holder?.agent === undefined ? {} : { agent: holder.agent }),
+		...(holder?.session === undefined ? {} : { session: holder.session }),
+	};
 }
 
 const CHANGE_KIND: Readonly<Record<Exclude<ClaimChange, "none">, RecordChange["kind"]>> = {
@@ -197,6 +214,8 @@ function viewOf(record: ClaimRecord): ClaimView {
 	return {
 		actor: record.actor,
 		via: record.via,
+		agent: record.agent,
+		session: record.session,
 		generation: record.generation,
 		epoch: record.epoch,
 		claimed_at: record.claimedAt,
@@ -343,6 +362,8 @@ function decide(
 					state: "held",
 					actor: asked.actor,
 					via: asked.holder?.via ?? "",
+					agent: asked.holder?.agent ?? null,
+					session: asked.holder?.session ?? null,
 					leaseMs,
 					claimedAt: at,
 					renewedAt: at,
@@ -385,6 +406,8 @@ function held(live: ClaimRecord, shown: string, operation: ClaimOperation): Outc
 			details: {
 				actor: live.actor,
 				via: live.via,
+				agent: live.agent,
+				session: live.session,
 				generation: live.generation,
 				epoch: live.epoch,
 				claimed_at: live.claimedAt,
@@ -472,7 +495,9 @@ function lost<T>(
 				your_generation: state.heldGeneration,
 				epoch: epoch.epoch,
 				expires_at: record?.expiresAt ?? null,
-				...(live === null ? {} : { actor: live.actor, via: live.via }),
+				...(live === null
+					? {}
+					: { actor: live.actor, via: live.via, agent: live.agent, session: live.session }),
 				...(edit === undefined ? {} : { fields: edit.fields, submitted: edit.submitted }),
 			},
 		},
@@ -514,6 +539,8 @@ export function fenceCheck<T>(state: ClaimState, clock: Date, ask: FenceAsk): Ou
 				details: {
 					actor: record.actor,
 					via: record.via,
+					agent: record.agent,
+					session: record.session,
 					generation: record.generation,
 					epoch: record.epoch,
 					claimed_at: record.claimedAt,
@@ -591,8 +618,33 @@ export function parseHolder(given: unknown): Outcome<ClaimHolder> {
 	if (!via.ok) return via;
 	const actor = name("actor", holder.actor);
 	if (!actor.ok) return actor;
-	return success({ token: holder.token, actor: actor.value, via: via.value });
+	if (
+		holder.agent !== undefined &&
+		(typeof holder.agent !== "string" || !AGENT_NAME.test(holder.agent))
+	) {
+		return failure("invalid_input", "The claim holder's agent is not an agent profile name.", {
+			details: { field: "holder.agent", value: holder.agent ?? null },
+		});
+	}
+	if (
+		holder.session !== undefined &&
+		(typeof holder.session !== "string" || !SESSION.test(holder.session))
+	) {
+		return failure("invalid_input", "The claim holder's session is not a lowercase UUID.", {
+			details: { field: "holder.session", value: holder.session ?? null },
+		});
+	}
+	return success({
+		token: holder.token,
+		actor: actor.value,
+		via: via.value,
+		...(holder.agent === undefined ? {} : { agent: holder.agent }),
+		...(holder.session === undefined ? {} : { session: holder.session }),
+	});
 }
+
+/** An MCP session's ID as ADR 0014 makes it: a UUID (v7) in lowercase canonical form. */
+const SESSION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /**
  * Ends every claim in a project by moving it to its next claim epoch (SHIP-40), under the project lock the caller

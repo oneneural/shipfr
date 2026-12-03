@@ -54,8 +54,8 @@ A ShipFR write that was killed mid-way is settled when the service starts, or by
 
 Claim an issue with `issue_claim` before working on it, so no other agent or person takes it (SHIP-12.5, [ADR 0009](../../../docs/adr/0009-claims-are-leases-in-the-runtime-store.md)). The claim is a lease: renew it with `issue_renew` before `expires_at`, and `issue_release` it when done. To start agents on ready work, claim with `issue_next` and `claim: true` before making a worktree or starting anything ([the launch recipe](launch-recipe.md)).
 
-- **Who holds it:** this MCP session. Each `mcp start` process makes its own random token, which no tool takes or returns, so two sessions are two holders even for one user. The claim is shown as the actor (`mcp start --actor`, else `SHIPFR_ACTOR`, else the OS user) and `via`: `mcp` and the client's name from `initialize` (`mcp claude-code`).
-- **Someone else holds it:** `conflict.claim_held`, with the owner's `actor` and `via`, and `expires_at`, in `details`. Pick other work.
+- **Who holds it:** this MCP session. Each `mcp start` process makes its own random token, which no tool takes or returns, so two sessions are two holders even for one user. The claim is shown as the actor (`mcp start --actor`, else `SHIPFR_ACTOR`, else the OS user), `via` (`mcp` and the client's name from `initialize`, such as `mcp claude-code`), the agent profile (`agent`, from `mcp start --agent`, else null) and the session's ID (`session`, [below](#attribution)).
+- **Someone else holds it:** `conflict.claim_held`, with the owner's `actor`, `via`, `agent` and `session`, and `expires_at`, in `details`. Pick other work.
 - **Your lease ended:** `issue_renew` is `conflict.claim_lost` with `details.reason` (`expired`, `released`, `revoked`, `superseded` when someone claimed it after yours ended, `reset` when the project's claims were reset or ShipFR recovered an interrupted write, or `never` when the claim isn't this session's). The hint ends with the `issue_claim` call to claim it again.
 - **Changing the status or the block** (SHIP-12.6, SHIP-83): on a claimed issue only the session holding the live claim may set `status` with `issue_edit`, or call `issue_block` or `issue_unblock`; the server sends the session's claim with every edit. Otherwise the edit is `conflict.claim_held` or `conflict.claim_lost`, nothing is written, and `details.submitted` has the arguments you sent. The fence is checked before `expected_revision`. Other fields stay open, and an issue nobody holds is open to anyone.
 - `issue_show` gives the current owner as `claim` (null when nobody holds a live claim).
@@ -83,6 +83,16 @@ The tools' JSON Schemas (with `additionalProperties: false`) are listed in `tool
 `issue_ready` is paged by the API with a keyset cursor (SHIP-273.3): 1 to 100 rows, 20 when `limit` is left out. Its cursor holds the project and the last row's place in the order, so an issue claimed between pages drops out without shifting the rest; a cursor from another project or one that doesn't parse is `invalid_input` with `details.field: "cursor"`.
 
 `issue_list` and `doc_list` are paged by the API itself (SHIP-273.2), the same pages as `shipfr issue list --limit <n> --cursor <c>` and `shipfr doc list` with them: the cursor is bound to the project (by UID, however it was named) and the filters as resolved (`status` by slug, so `In Progress` and `in_progress` share one), and a cursor from the CLI works here and the other way round. `project_list` is paged by the MCP server.
+
+## Attribution
+
+Every step an agent takes is attributable to a named agent profile (SHIP-277.2, [ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#sessions-and-attribution)).
+
+- **The profile:** `shipfr mcp start --agent <name>` picks one of the user's profiles (`shipfr agent add`, [agent profiles](../../cli/docs/output.md#agent-profiles)), looked up before anything is served: an unknown name exits 2 with `invalid_input` and `details.agents` listing the known names. Without `--agent` the session has no profile and attributes to its actor alone, as before. There is no tool to name or change it: an agent doesn't name itself. A profile is a label, not proof.
+- **The session:** each `mcp start` process makes a session ID, a UUIDv7, and logs it to stderr with the profile and actor (`shipfr mcp: session 019b…, agent ship-cl, actor dana.`). It is not a secret and proves nothing; the token stays the only proof of a claim and never leaves the process.
+- **In every write's result:** a successful `issue_create`, `issue_edit`, `issue_move`, `issue_block`, `issue_unblock`, `issue_dep_add`, `issue_dep_remove`, `issue_criteria`, `issue_claim`, `issue_renew`, `issue_release` or `issue_next` names who made it in `meta.attribution`: `{ "agent": "ship-cl", "actor": "dana", "via": "mcp claude-code", "session": "019b…" }` (`agent` null without a profile). Reads and failures carry none.
+- **In the claim and the change events:** the claim keeps `agent` and `session` beside `actor` and `via` (`issue_show`'s `claim`, `shipfr issue show`, `conflict.claim_held`). The service's change event of every claim call and of every edit made under the session's holder (moves, blocks, criterion checks and other edits) carries `actor`, `agent` and `session`. `issue_create`'s `issue.created` event names no one yet.
+- **No activity log** in this version (ADR 0014 call 11): who did what is in the result, the claim and the event, not in a file.
 
 ## The service
 

@@ -73,6 +73,10 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 		showWorkflow: answer,
 		useWorkflow: answer,
 		validateWorkflow: answer,
+		listAgents: answer,
+		addAgent: answer,
+		showAgent: answer,
+		removeAgent: answer,
 	};
 }
 
@@ -385,6 +389,8 @@ describe("issue commands", () => {
 		const claim = {
 			actor: "ship-cl",
 			via: "mcp claude-code",
+			agent: null,
+			session: null,
 			generation: 2,
 			epoch: 1,
 			claimed_at: "2026-12-02T10:00:00.000Z",
@@ -1872,6 +1878,130 @@ describe("service commands", () => {
 	});
 });
 
+describe("agent profiles (ADR 0014)", () => {
+	const profile = {
+		name: "ship-cl",
+		client: "claude-code",
+		notes: "Executor for ShipFR.\nWorks one task at a time.",
+		added_at: "2026-12-03T09:00:00.000Z",
+	};
+	const ok = <T>(value: T): Outcome<T> => ({ ok: true, value, warnings: [] });
+
+	function recording(outcome: Outcome<unknown>): { api: ShipfrApi; calls: unknown[][] } {
+		const calls: unknown[][] = [];
+		const answer =
+			(name: string) =>
+			async (...args: unknown[]) => {
+				calls.push([name, ...args]);
+				return outcome as never;
+			};
+		return {
+			api: {
+				...fakeApi(outcome),
+				listAgents: answer("listAgents"),
+				addAgent: answer("addAgent"),
+				showAgent: answer("showAgent"),
+				removeAgent: answer("removeAgent"),
+			},
+			calls,
+		};
+	}
+
+	it("adds a profile with its client and notes, and says how to use it", async () => {
+		const { api, calls } = recording(ok({ change: "added", agent: profile }));
+		const result = await run(
+			["agent", "add", "ship-cl", "--client", "claude-code", "--notes", profile.notes],
+			api,
+		);
+		expect(calls).toStrictEqual([
+			["addAgent", { name: "ship-cl", client: "claude-code", notes: profile.notes }],
+		]);
+		expect(result).toStrictEqual({
+			code: 0,
+			stdout: [
+				"Added the agent profile ship-cl",
+				"Client  claude-code",
+				"Added   2026-12-03T09:00:00.000Z",
+				"",
+				"  Executor for ShipFR.",
+				"  Works one task at a time.",
+				"",
+				"Start an MCP server under it with `shipfr mcp start --agent ship-cl`.",
+				"",
+			].join("\n"),
+			stderr: "",
+		});
+	});
+
+	it("lists, shows and removes profiles, as text and as envelopes", async () => {
+		const list = {
+			agents: [profile, { ...profile, name: "ship-cx", client: null }],
+			path: "/d/agents.json",
+		};
+		const listed = await run(["agent", "list"], recording(ok(list)).api);
+		expect(listed.stdout).toBe(
+			[
+				"2 agent profiles",
+				"NAME     CLIENT       ADDED",
+				"ship-cl  claude-code  2026-12-03T09:00:00.000Z",
+				"ship-cx  -            2026-12-03T09:00:00.000Z",
+				"",
+			].join("\n"),
+		);
+		const empty = await run(
+			["agent", "list"],
+			recording(ok({ agents: [], path: "/home/dana/.shipfr/agents.json" })).api,
+		);
+		expect(empty.stdout).toContain("No agent profiles yet (~/.shipfr/agents.json)");
+		const json = await run(["agent", "list", "--json"], recording(ok(list)).api);
+		expect(JSON.parse(json.stdout)).toStrictEqual({
+			schema_version: 1,
+			ok: true,
+			command: "agent.list",
+			data: list,
+			meta: { warnings: [] },
+		});
+		const shown = recording(ok(profile));
+		const show = await run(["agent", "show", "ship-cl"], shown.api);
+		expect(shown.calls).toStrictEqual([["showAgent", { name: "ship-cl" }]]);
+		expect(show.stdout.split("\n")[0]).toBe("Agent  ship-cl");
+		const removed = recording(ok({ change: "removed", agent: profile }));
+		const remove = await run(["agent", "remove", "ship-cl", "--json"], removed.api);
+		expect(removed.calls).toStrictEqual([["removeAgent", { name: "ship-cl" }]]);
+		expect(JSON.parse(remove.stdout).command).toBe("agent.remove");
+	});
+
+	it("reports a name in use and an unknown name with their codes and exit codes", async () => {
+		const exists = await run(
+			["agent", "add", "ship-cl", "--json"],
+			recording({
+				ok: false,
+				error: { code: "conflict.agent_exists", message: "In use.", details: { name: "ship-cl" } },
+			}).api,
+		);
+		expect(exists.code).toBe(4);
+		expect(JSON.parse(exists.stdout).error.code).toBe("conflict.agent_exists");
+		const missing = await run(
+			["agent", "show", "ship-xx"],
+			recording({ ok: false, error: { code: "not_found.agent", message: "None." } }).api,
+		);
+		expect(missing.code).toBe(3);
+		expect(missing.stderr).toBe("error: None. (not_found.agent)\n");
+	});
+
+	it.each([
+		[["agent", "list", "--project", "ATL"], "agent.list"],
+		[["agent", "add", "ship-cl", "--bogus", "--json"], "agent.add"],
+		[["agent", "remove", "--json"], "agent.remove"],
+	])("refuses %j as a usage error under its command", async (argv, command) => {
+		const { api, calls } = recording(ok(null));
+		const result = await run([...argv, "--json"], api);
+		expect(result.code).toBe(2);
+		expect(JSON.parse(result.stdout).command).toBe(command);
+		expect(calls).toStrictEqual([]);
+	});
+});
+
 describe("mcp start", () => {
 	const ok = <T>(value: T): Outcome<T> => ({ ok: true, value, warnings: [] });
 	const serving = (outcome: Outcome<null>, calls: { n: number; actor?: string }): McpControl => ({
@@ -1923,6 +2053,51 @@ describe("mcp start", () => {
 		});
 	});
 
+	it("serves under the agent profile --agent names, once it is found (ADR 0014)", async () => {
+		const seen: unknown[] = [];
+		const profile = { name: "ship-cl", client: "claude-code", notes: null, added_at: "2026-12-03" };
+		const api = { ...fakeApi(ok(profile)) };
+		api.showAgent = async (input) => {
+			seen.push(input);
+			return ok(profile);
+		};
+		let served: unknown;
+		const result = await run(["mcp", "start", "--agent", "ship-cl", "--actor", "dana"], api, {
+			mcp: {
+				serve: async (input) => {
+					served = input;
+					return ok(null);
+				},
+			},
+		});
+		expect(result).toStrictEqual({ code: 0, stdout: "", stderr: "" });
+		expect(seen).toStrictEqual([{ name: "ship-cl" }]);
+		expect(served).toStrictEqual({ actor: "dana", agent: "ship-cl" });
+	});
+
+	it("refuses an unknown --agent as a usage error naming the known profiles, and serves nothing", async () => {
+		const calls = { n: 0 };
+		const unknown: Outcome<never> = {
+			ok: false,
+			error: {
+				code: "not_found.agent",
+				message: "There is no agent profile named ship-xx.",
+				hint: "Known profiles: ship-cl, ship-cx. Add one with `shipfr agent add ship-xx`.",
+				details: { name: "ship-xx", agents: ["ship-cl", "ship-cx"] },
+			},
+		};
+		const result = await run(["mcp", "start", "--agent", "ship-xx"], fakeApi(unknown), {
+			mcp: serving(ok(null), calls),
+			user: "dana",
+		});
+		expect(result.code).toBe(2);
+		expect(result.stdout).toBe("");
+		expect(result.stderr).toBe(
+			"error: --agent ship-xx names no agent profile, so MCP was not started. (invalid_input)\nhint: Known profiles: ship-cl, ship-cx. Add one with `shipfr agent add ship-xx`.\n",
+		);
+		expect(calls.n).toBe(0);
+	});
+
 	it.each([
 		[["mcp", "start", "--json"], "takes no --json"],
 		[["--json", "mcp", "start"], "takes no --json"],
@@ -1959,6 +2134,8 @@ describe("shipfr issue claim, renew, release and revoke", () => {
 		claim: {
 			actor: "ship-cl",
 			via: "cli",
+			agent: null,
+			session: null,
 			generation: 3,
 			epoch: 1,
 			claimed_at: "2026-12-02T10:00:00.000Z",
@@ -2744,6 +2921,8 @@ describe("shipfr issue next (ADR 0013)", () => {
 	const CLAIM = {
 		actor: "ship-cl",
 		via: "cli",
+		agent: null,
+		session: null,
 		generation: 1,
 		epoch: 1,
 		claimed_at: "2026-12-03T10:00:00.000Z",
