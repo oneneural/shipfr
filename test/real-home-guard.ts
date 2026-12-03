@@ -1,0 +1,89 @@
+import { appendFileSync } from "node:fs";
+import fs from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import { resolve, sep } from "node:path";
+import { expect } from "vitest";
+import { REAL_HOME, REAL_HOME_LOG } from "./real-home.ts";
+
+// The setup file of every Vitest project: refuses and logs any of the calls below on a path in the real ShipFR home,
+// so the run fails naming the test (real-home.ts).
+
+const WRAPPED = [
+	"realpath",
+	"readdir",
+	"stat",
+	"lstat",
+	"mkdir",
+	"rmdir",
+	"open",
+	"readFile",
+] as const;
+
+/** Whether `path` is the real home or inside it. */
+function inRealHome(path: unknown): boolean {
+	if (typeof path !== "string" && !(path instanceof URL)) return false;
+	const absolute = resolve(path instanceof URL ? path.pathname : path);
+	return absolute === REAL_HOME || absolute.startsWith(`${REAL_HOME}${sep}`);
+}
+
+/**
+ * Set by `refusedRealHome` while a test checks the guard itself, so a refusal it expects isn't logged. On `globalThis`,
+ * since Vitest loads this file again for each test file while the wrapped calls stay the first load's.
+ */
+const state = globalThis as { shipfrExpectingRealHome?: boolean; shipfrRefusedRealHome?: number };
+
+/**
+ * Runs `work`, expecting the guard to refuse a path in the real home; returns whether it did, whatever `work` made of
+ * the refusal (the store reports a home it can't list as unreadable).
+ */
+export async function refusedRealHome(work: () => Promise<unknown>): Promise<boolean> {
+	state.shipfrExpectingRealHome = true;
+	const before = state.shipfrRefusedRealHome ?? 0;
+	try {
+		await work();
+	} catch {
+		// The refusal, or what the code made of it: counted below either way.
+	} finally {
+		state.shipfrExpectingRealHome = false;
+	}
+	return (state.shipfrRefusedRealHome ?? 0) > before;
+}
+
+/** The setup file: wraps the calls, once per worker. */
+function guardRealHome(): void {
+	const target = fs as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+	if ((target.realpath as { guarded?: boolean }).guarded === true) return;
+	for (const name of WRAPPED) {
+		const original = target[name];
+		if (original === undefined) continue;
+		const wrapped = (...args: unknown[]): Promise<unknown> => {
+			if (inRealHome(args[0])) {
+				state.shipfrRefusedRealHome = (state.shipfrRefusedRealHome ?? 0) + 1;
+				if (state.shipfrExpectingRealHome !== true) {
+					const { currentTestName, testPath } = expect.getState();
+					const log = process.env[REAL_HOME_LOG];
+					const line = {
+						test: `${testPath ?? "?"} > ${currentTestName ?? "(outside a test)"}`,
+						call: name,
+						path: String(args[0]),
+					};
+					if (log !== undefined && log !== "") appendFileSync(log, `${JSON.stringify(line)}\n`);
+				}
+				return Promise.reject(
+					Object.assign(
+						new Error(`test guard: ${name} on the real ShipFR home ${String(args[0])} refused`),
+						{
+							code: "SHIPFR_REAL_HOME",
+						},
+					),
+				);
+			}
+			return original.apply(fs, args);
+		};
+		Object.assign(wrapped, { guarded: true });
+		target[name] = wrapped;
+	}
+	syncBuiltinESMExports();
+}
+
+guardRealHome();

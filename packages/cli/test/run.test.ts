@@ -52,6 +52,9 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 	return {
 		addProject: answer,
 		relocateProject: answer,
+		createProject: answer,
+		home: answer,
+		setHome: answer,
 		listProjects: answer,
 		showProject: answer,
 		workspace: answer,

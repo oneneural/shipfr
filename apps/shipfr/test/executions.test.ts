@@ -20,6 +20,7 @@ import {
 	createFileRuntimeStore,
 	createGitReader,
 	createHolderTokens,
+	createHomeFolders,
 } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
 import { machine } from "./harness.ts";
@@ -196,6 +197,7 @@ describe("two writers to one execution (AC3)", () => {
 				registry: createFileRegistry(m.data),
 				agents: createFileAgents(m.data),
 				git: createGitReader({ env: {} }),
+				home: createHomeFolders({ env: {}, home: m.home }),
 				locks: createFileProjectLocks(m.data),
 				runtime,
 				index: { open: () => Promise.reject(new Error("unused")) } as unknown as Ports["index"],

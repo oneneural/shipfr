@@ -280,6 +280,8 @@ function call(api: ShipfrApi, method: Method, input: unknown): Promise<Outcome<u
 			return api.listProjects();
 		case "workspace":
 			return api.workspace();
+		case "home":
+			return api.home();
 		case "listAgents":
 			return api.listAgents();
 		default:

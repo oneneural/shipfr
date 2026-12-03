@@ -9,6 +9,9 @@ export const ENVELOPE_VERSION = 1;
 /** The command that produced an envelope, as `<noun>.<verb>`. */
 export type CommandName =
 	| "project.add"
+	| "project.create"
+	| "home.show"
+	| "home.set"
 	| "project.relocate"
 	| "project.bind"
 	| "project.unbind"

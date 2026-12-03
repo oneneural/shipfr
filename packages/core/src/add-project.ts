@@ -43,7 +43,7 @@ export async function addProject(
 	if (input.init !== undefined) {
 		const created = await initialize(ports, folder, input.init);
 		if (!created.ok) return created;
-		return register(ports, folder, "initialized");
+		return registerProject(ports, folder, "initialized");
 	}
 
 	const root = await content.findProjectRoot(folder);
@@ -53,7 +53,7 @@ export async function addProject(
 			details: { path: folder },
 		});
 	}
-	return register(ports, root, "registered");
+	return registerProject(ports, root, "registered");
 }
 
 async function initialize(
@@ -99,7 +99,12 @@ async function initialize(
 	return written === "exists" ? alreadyInitialized(folder) : success(null);
 }
 
-async function register(
+/**
+ * Registers the project whose descriptor is at `root`, as `project add` does: refused when its UID is registered at
+ * another path (unless that is another worktree of its repository) or the path holds another registration. Also used
+ * by `project create` (ADR 0016).
+ */
+export async function registerProject(
 	ports: Ports,
 	root: string,
 	outcome: "registered" | "initialized",

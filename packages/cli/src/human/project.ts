@@ -23,25 +23,29 @@ import {
 
 // Human output of the project commands and `workspace`.
 
-export function projectList({ projects }: ProjectList, ctx: HumanContext): string {
+export function projectList({ projects, home }: ProjectList, ctx: HumanContext): string {
 	const { style } = ctx;
 	if (projects.length === 0) {
-		return "No projects registered yet.\nRun `shipfr project add` in a project folder to register it.\n";
+		return "No projects registered yet.\nRun `shipfr project create KEY` to make one in the home, or `shipfr project add` in a project folder to register it.\n";
 	}
 	const rows = projects.map((p) => [
 		shown(p.key, "-"),
 		shown(p.name, "-"),
 		issueCount(p.issue_count),
+		p.location,
 		tilde(p.path, ctx.home),
 		STATE_LABEL[p.state],
 	]);
-	const table = columns([["KEY", "NAME", "ISSUES", "PATH", ""], ...rows]).map((line, index) => {
-		if (index === 0) return style.dim(line);
-		const project = projects[index - 1];
-		return project !== undefined && project.state !== "ok" ? style.warning(line) : line;
-	});
+	const table = columns([["KEY", "NAME", "ISSUES", "IN", "PATH", ""], ...rows]).map(
+		(line, index) => {
+			if (index === 0) return style.dim(line);
+			const project = projects[index - 1];
+			return project !== undefined && project.state !== "ok" ? style.warning(line) : line;
+		},
+	);
 	const troubled = projects.filter((p) => p.diagnostics.some((d) => d.severity !== "note"));
-	const summary = `${count(projects.length, "project")}${troubled.length > 0 ? `, ${troubled.length} with problems` : ""}`;
+	const inHome = projects.filter((p) => p.location === "home").length;
+	const summary = `${count(projects.length, "project")}, ${inHome} in the home (${tilde(home.path, ctx.home)})${troubled.length > 0 ? `, ${troubled.length} with problems` : ""}`;
 	const problems = projects
 		.filter((p) => p.diagnostics.length > 0)
 		.map((p) => `${style.bold(heading(p, ctx))}\n${diagnosticLines(p.diagnostics, ctx)}`);
@@ -194,6 +198,10 @@ export function workspace(info: WorkspaceInfo, ctx: HumanContext): string {
 					: `${registry} ${ctx.style.dim("(not created yet: the first `shipfr project add` creates it)")}`,
 			],
 			["Projects", String(info.project_count)],
+			[
+				"Home",
+				`${tilde(info.home.path, ctx.home)} ${ctx.style.dim(`(${info.home.source === "env" ? "SHIPFR_PROJECTS_HOME" : info.home.source === "config" ? "set with `shipfr home set`" : "the default"})`)}`,
+			],
 		],
 		ctx.style,
 	).join("\n")}\n`;

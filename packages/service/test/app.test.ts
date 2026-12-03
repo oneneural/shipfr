@@ -77,6 +77,9 @@ const HOLDER = {
 const validInputs: Record<keyof ShipfrApi, unknown> = {
 	addProject: { cwd: "/a", path: "b", init: { key: "ATL", name: "Atlas" } },
 	relocateProject: { cwd: "/a" },
+	createProject: { key: "ATL", name: "Atlas", folder: "atlas", description: "d" },
+	home: {},
+	setHome: { cwd: "/a", path: "home" },
 	listProjects: {},
 	showProject: { cwd: "/a", project: "ATL" },
 	workspace: {},

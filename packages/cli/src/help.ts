@@ -7,6 +7,8 @@ Start here:
   shipfr project list                   every registered project
   shipfr project show                   the project you are in
   shipfr project relocate               after moving or renaming the project's folder
+  shipfr project create ATL --name Atlas   make a project in the home (~/ShipFR/atlas) and register it
+  shipfr home                           the home: its path, Git state and projects; home set <path> moves it
   shipfr issue create --title "Add email sign-in" --priority high --labels backend
   shipfr issue list                     the project's issues, by number
   shipfr issue list --status in_progress,review

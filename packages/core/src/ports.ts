@@ -4,6 +4,7 @@ import type {
 	Diagnostic,
 	EditableField,
 	ExecutionOutcome,
+	HomeGit,
 	IndexFileView,
 	IndexMode,
 	Outcome,
@@ -172,7 +173,8 @@ export interface ContentReader {
 /** One frontmatter key of a new descriptor, in the order core chose. */
 export interface DescriptorField {
 	readonly key: string;
-	readonly value: string | number;
+	/** A scalar, or a list of mappings such as `documentation`'s mounts. */
+	readonly value: string | number | readonly Readonly<Record<string, string>>[];
 	readonly quote: boolean;
 }
 
@@ -429,6 +431,8 @@ export interface RegistrySnapshot {
 	/** False when the registry file doesn't exist yet (an empty registry). */
 	readonly exists: boolean;
 	readonly entries: readonly RegistryEntry[];
+	/** The home `shipfr home set` recorded (ADR 0016), an absolute path; none when it was never set. */
+	readonly home?: string;
 }
 
 export interface RegistryLocation {
@@ -464,9 +468,58 @@ export interface RegistryWriter {
 	 * registry atomically. Returns the decision. The rule is core's; the adapter only provides the transaction.
 	 */
 	update(decide: (current: RegistrySnapshot) => RegistryDecision): Promise<RegistryDecision>;
+	/**
+	 * Records `path` as the home (ADR 0016) under the registry lock, every entry and unknown key kept, and returns the
+	 * home recorded before (none when there was none).
+	 */
+	setHome(path: string): Promise<{ readonly previous: string | undefined }>;
 }
 
 export type Registry = RegistryReader & RegistryWriter;
+
+/**
+ * What the home folder holds (ADR 0016), with its real path (the path as given when it doesn't exist): nothing, a
+ * file or something else that is not a folder, a folder that can't be listed, or the names of the folders directly
+ * in it, sorted, without those starting with `.`.
+ */
+export type HomeListing =
+	| { readonly kind: "missing"; readonly real: string }
+	| { readonly kind: "not_a_folder"; readonly real: string }
+	| { readonly kind: "unreadable"; readonly real: string; readonly message: string }
+	| { readonly kind: "read"; readonly real: string; readonly folders: readonly string[] };
+
+/** A path `shipfr home set` was given, made absolute with its parent's real path, and what is there now. */
+export interface HomeTarget {
+	readonly path: string;
+	readonly kind: "folder" | "not_a_folder" | "missing";
+}
+
+/**
+ * The home on this machine (ADR 0016): the inputs of its path, which core decides between, and the few filesystem
+ * and Git calls only the home needs. Reads never create it; only `makeProjectFolder` does.
+ */
+export interface HomeFolders {
+	/** `SHIPFR_PROJECTS_HOME` as the app was started with it; null when unset or empty. Core checks it. */
+	readonly override: string | null;
+	/** The default home, `~/ShipFR`. */
+	readonly fallback: string;
+	list(home: string): Promise<HomeListing>;
+	/** The home's Git state: one read-only `git status` in it. `none` when the home is missing or outside Git. */
+	status(home: string): Promise<HomeGit>;
+	/** `path` resolved against `cwd`, for `home set`. */
+	locate(cwd: string, path: string): Promise<HomeTarget>;
+	/**
+	 * Makes `<home>/<folder>` and the folders `inside` it, the home first when it is missing, with the person's umask.
+	 * `exists`, having made nothing, when `<home>/<folder>` is already there, whatever it is.
+	 */
+	makeProjectFolder(
+		home: string,
+		folder: string,
+		inside: readonly string[],
+	): Promise<"created" | "exists">;
+	/** Removes what `makeProjectFolder` made, as far as it is still empty: after a descriptor that failed to write. */
+	discardProjectFolder(home: string, folder: string, inside: readonly string[]): Promise<void>;
+}
 
 /** The user's agent profiles as read (ADR 0014): `agents.json` in the data folder, in the order they were added. */
 export interface AgentsSnapshot {
@@ -1049,6 +1102,8 @@ export interface Ports {
 	readonly agents: AgentStore;
 	/** Which worktree and branch a folder is in, so every worktree reaches the registered checkout (ADR 0008). */
 	readonly git: GitReader;
+	/** The home, where `project create` makes projects (ADR 0016). */
+	readonly home: HomeFolders;
 	readonly locks: ProjectLocks;
 	readonly clock: Clock;
 	readonly ids: IdGenerator;

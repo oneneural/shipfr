@@ -95,38 +95,22 @@ export function machine() {
 		 * Runs `shipfr <args>` in-process from `cwd`, without colour, with a fixed clock and sequential UUIDs, and
 		 * optionally filesystem calls that fail and text on standard input (none reads as empty, not a terminal).
 		 */
-		async run(
+		run(
 			args: readonly string[],
 			cwd = home,
 			fileOps?: FileOps,
 			stdin?: string | Uint8Array,
 		): Promise<Run> {
-			let stdout = "";
-			let stderr = "";
-			const code = await main({
-				argv: args,
-				cwd,
-				env: { HOME: home, SHIPFR_HOME: data, NO_COLOR: "1" },
-				platform: process.platform,
-				home,
-				stdin: {
-					isTTY: false,
-					async *[Symbol.asyncIterator]() {
-						yield stdin ?? "";
-					},
-				},
-				stdout: { write: (text: string) => (stdout += text), isTTY: false },
-				stderr: { write: (text: string) => (stderr += text), isTTY: false },
-				clock: { now: () => NOW },
-				...(fileOps === undefined ? {} : { fileOps }),
-				ids: {
-					uuid: () => {
-						ids += 1;
-						return `019b3fa1-2ce8-7000-8000-${String(ids).padStart(12, "a")}`;
-					},
-				},
-			});
-			return { code, stdout, stderr };
+			return runIn({}, args, cwd, fileOps, stdin);
+		},
+
+		/** `run`, with more environment variables, such as SHIPFR_PROJECTS_HOME. */
+		runWith(
+			env: Readonly<Record<string, string>>,
+			args: readonly string[],
+			cwd = home,
+		): Promise<Run> {
+			return runIn(env, args, cwd);
 		},
 
 		registry(): unknown {
@@ -135,6 +119,41 @@ export function machine() {
 				: null;
 		},
 	};
+
+	async function runIn(
+		env: Readonly<Record<string, string>>,
+		args: readonly string[],
+		cwd: string,
+		fileOps?: FileOps,
+		stdin?: string | Uint8Array,
+	): Promise<Run> {
+		let stdout = "";
+		let stderr = "";
+		const code = await main({
+			argv: args,
+			cwd,
+			env: { HOME: home, SHIPFR_HOME: data, NO_COLOR: "1", ...env },
+			platform: process.platform,
+			home,
+			stdin: {
+				isTTY: false,
+				async *[Symbol.asyncIterator]() {
+					yield stdin ?? "";
+				},
+			},
+			stdout: { write: (text: string) => (stdout += text), isTTY: false },
+			stderr: { write: (text: string) => (stderr += text), isTTY: false },
+			clock: { now: () => NOW },
+			...(fileOps === undefined ? {} : { fileOps }),
+			ids: {
+				uuid: () => {
+					ids += 1;
+					return `019b3fa1-2ce8-7000-8000-${String(ids).padStart(12, "a")}`;
+				},
+			},
+		});
+		return { code, stdout, stderr };
+	}
 }
 
 /** Parses the one JSON envelope a successful `--json` run prints. */

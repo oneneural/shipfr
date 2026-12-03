@@ -2,13 +2,17 @@ import { isDeepStrictEqual } from "node:util";
 import { parseSource } from "./parse-issue.ts";
 import { renderNumber, renderScalar } from "./scalar.ts";
 
-/** A value of a new file's key: a scalar, a list of strings, or a mapping of plain keys to strings or numbers. */
+/**
+ * A value of a new file's key: a scalar, a list of strings, a mapping of plain keys to strings or numbers, or a list
+ * of mappings of plain keys to strings (a descriptor's mounts).
+ */
 export type FileValue =
 	| string
 	| number
 	| boolean
 	| null
 	| readonly string[]
+	| readonly Readonly<Record<string, string>>[]
 	| Readonly<Record<string, string | number>>;
 
 /** One top-level frontmatter key of a new file. */
@@ -57,11 +61,16 @@ function checkKey(key: string): void {
 
 function renderEntry(key: string, value: FileValue, quote: boolean): string[] {
 	if (Array.isArray(value)) {
-		const items = value as readonly string[];
+		const items = value as readonly (string | Readonly<Record<string, string>>)[];
 		if (items.length === 0) throw new Error(`formatNewFile: the list "${key}" is empty`);
+		if (items.some((item) => typeof item !== "string")) {
+			return [`${key}:`, ...items.flatMap((item) => renderItem(key, item))];
+		}
 		return [
 			`${key}:`,
-			...items.map((item) => `${INDENT}- ${renderScalar(item, undefined, "list")}`),
+			...(items as readonly string[]).map(
+				(item) => `${INDENT}- ${renderScalar(item, undefined, "list")}`,
+			),
 		];
 	}
 	if (value !== null && typeof value === "object") {
@@ -76,6 +85,17 @@ function renderEntry(key: string, value: FileValue, quote: boolean): string[] {
 		];
 	}
 	return [`${key}: ${renderScalarValue(value as string | number | boolean | null, quote)}`];
+}
+
+/** One mapping of a list as block lines, the layout `doc mount` appends: `  - key: docs`, then `    path: docs`. */
+function renderItem(key: string, item: string | Readonly<Record<string, string>>): string[] {
+	if (typeof item === "string" || Object.keys(item).length === 0) {
+		throw new Error(`formatNewFile: an item of "${key}" is empty or not a mapping`);
+	}
+	return Object.entries(item).map(([inner, value], i) => {
+		checkKey(inner);
+		return `${i === 0 ? `${INDENT}- ` : `${INDENT}${INDENT}`}${inner}: ${renderScalar(value, undefined, "map")}`;
+	});
 }
 
 function renderScalarValue(value: string | number | boolean | null, quote: boolean): string {

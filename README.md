@@ -90,6 +90,18 @@ cd ~/work/my-project
 shipfr project relocate               # point the registration here; the project's files are not touched
 ```
 
+## Keep projects in the ShipFR home
+
+```bash
+shipfr project create ATL --name Atlas   # makes ~/ShipFR/atlas/: .shipfr/project.md, docs/ and decisions/, registered
+cd ~/ShipFR/atlas && shipfr issue create --title "Plan the launch"
+shipfr home                              # the home, its Git state and its projects, with the project add command for any not registered here
+shipfr home set ~/Projects/shipfr-home   # make new projects there; projects already registered stay where they are
+shipfr project list                      # home projects and folder projects together: IN says home or folder
+```
+
+The home is one folder of project folders, each a normal project with its knowledge beside it (`docs/` and `decisions/`, mounted as `docs` and `decisions`), and no code repository needed. It is `~/ShipFR` unless `shipfr home set` chose another; `SHIPFR_PROJECTS_HOME` (an absolute path) overrides both for the command it is set for. It holds nothing local to this machine, so it can be a Git repository you clone elsewhere: ShipFR reads its Git state and never commits, and on a fresh clone `shipfr home` gives each project's `shipfr project add` command. A project in a repository of its own (`project add`) works as before, beside them. Why: [ADR 0016](docs/adr/0016-the-shipfr-home-and-repository-bindings.md).
+
 ## Work from Git worktrees
 
 ```bash
@@ -157,7 +169,7 @@ The agent gets twenty-nine tools: `project_list`, `project_show`, `issue_list`, 
 
 Name each agent with a profile, so everything it does is attributed to it ([ADR 0014](docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md)): `shipfr agent add ship-cl --client claude-code` once, then `shipfr mcp start --agent ship-cl` in its configuration. Its claims, every write's result (`meta.attribution`) and the service's change events then name the profile, the actor and the session. A profile is a label, not proof.
 
-`shipfr --help` lists every command. Set `SHIPFR_HOME` to keep the registry somewhere other than the platform's user data folder, for example a temporary folder while trying it.
+`shipfr --help` lists every command. Set `SHIPFR_HOME` to keep the registry somewhere other than the platform's user data folder, for example a temporary folder while trying it; it is the data folder, not the home where projects live (`SHIPFR_PROJECTS_HOME`).
 
 ## Layout
 

@@ -8,7 +8,7 @@ Every tool takes an optional `project`: a key (`ATL`), a UID or a folder path, a
 
 | Tool | As | Arguments beyond `project` | `data` |
 | --- | --- | --- | --- |
-| `project_list` | `shipfr project list` | `limit?`, `cursor?` (no `project`) | `projects` (this page), `total`, `next_cursor` |
+| `project_list` | `shipfr project list` | `limit?`, `cursor?` (no `project`) | `projects` (this page, each with its `location`: `home` or `folder`), `home`, `total`, `next_cursor` |
 | `project_show` | `shipfr project show` | none | `ProjectDetail`, with the descriptor's `revision` and its `repositories`, each with where it is bound on this machine (`local`, or null) |
 | `workflow_show` | `shipfr workflow show` | none | `WorkflowView`: where the workflow comes from (`source`, `file` and its `revision`), its `states` in workflow order (`slug`, `label`, `category`, `order`, `next`, `requires`), `definition_of_done`, `valid` and `diagnostics` |
 | `issue_list` | `shipfr issue list` | `status?` (a list of slugs or labels), `blocked?` (true: only blocked issues; false: only the others), `limit?`, `cursor?` | `IssueList` with this page's `issues` (each with its `revision`, `updated_at`, block and live `claim`: who holds it and until when, or null), `total` (every issue file), `next_cursor` |

@@ -1,6 +1,7 @@
 import type { Command } from "commander";
 import * as human from "../human.ts";
 import { type ClaimOptions, NO_ACTOR, type Runner, scopeOf } from "../runner.ts";
+import { registerCreate } from "./home.ts";
 
 // `project`: register, list and inspect projects, and end every claim in one; and `workspace`.
 export function registerProject(cli: Runner, program: Command): void {
@@ -42,6 +43,8 @@ export function registerProject(cli: Runner, program: Command): void {
 			});
 			cli.report("project.add", outcome, (value, here) => human.addResult(value, here));
 		});
+
+	registerCreate(cli, project);
 
 	project
 		.command("relocate [path]")
@@ -113,7 +116,9 @@ export function registerProject(cli: Runner, program: Command): void {
 
 	project
 		.command("list")
-		.description("every registered project with its key, name and path")
+		.description(
+			"every registered project with its key, name, path and where it lives (home or folder)",
+		)
 		.action(async () => {
 			cli.report("project.list", await cli.io.api.listProjects(), (value, here) =>
 				human.projectList(value, here),

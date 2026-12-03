@@ -1,5 +1,5 @@
 import { posix } from "node:path";
-import type { AgentProfile, Change, Outcome } from "@shipfr/contracts";
+import type { AgentProfile, Change, HomeGit, Outcome } from "@shipfr/contracts";
 import {
 	appendExecutionEntry,
 	editListItems,
@@ -39,6 +39,9 @@ import type {
 	FieldsEdit,
 	GitRead,
 	GitReader,
+	HomeFolders,
+	HomeListing,
+	HomeTarget,
 	IndexAnswer,
 	IndexBatch,
 	IndexEntry,
@@ -607,6 +610,8 @@ export class MemoryRegistry implements Registry {
 	entries: RegistryEntry[] = [];
 	exists = false;
 	writes = 0;
+	/** The home `home set` recorded (ADR 0016). */
+	home: string | undefined;
 	/** For each move, whether a project lock was held. */
 	readonly movedWhileLocked: boolean[] = [];
 	locks: MemoryLocks | undefined;
@@ -618,7 +623,16 @@ export class MemoryRegistry implements Registry {
 	}
 
 	async read(): Promise<RegistrySnapshot> {
-		return { exists: this.exists, entries: [...this.entries] };
+		const snapshot = { exists: this.exists, entries: [...this.entries] };
+		return this.home === undefined ? snapshot : { ...snapshot, home: this.home };
+	}
+
+	async setHome(path: string): Promise<{ readonly previous: string | undefined }> {
+		const previous = this.home;
+		this.home = path;
+		this.exists = true;
+		this.writes += 1;
+		return { previous };
 	}
 
 	async update(decide: (current: RegistrySnapshot) => RegistryDecision): Promise<RegistryDecision> {
@@ -679,6 +693,57 @@ export class MemoryAgents implements AgentStore {
 				? [...this.agents, decision.agent]
 				: this.agents.filter((agent) => agent.name !== decision.agent.name);
 		return decision;
+	}
+}
+
+/**
+ * The home in memory (ADR 0016): folders by path, `/home/dana/ShipFR` by default. A project folder is made empty;
+ * its descriptor goes to the content store, like any.
+ */
+export class MemoryHome implements HomeFolders {
+	override: string | null = null;
+	fallback = "/home/dana/ShipFR";
+	readonly folders = new Set<string>();
+	git: HomeGit = { state: "none", branch: null, uncommitted: null };
+
+	async list(home: string): Promise<HomeListing> {
+		if (!this.folders.has(home)) return { kind: "missing", real: home };
+		const folders = [...this.folders]
+			.filter((path) => path.startsWith(`${home}/`) && !path.slice(home.length + 1).includes("/"))
+			.map((path) => path.slice(home.length + 1))
+			.filter((name) => !name.startsWith("."))
+			.sort();
+		return { kind: "read", real: home, folders };
+	}
+
+	async status(home: string): Promise<HomeGit> {
+		return this.folders.has(home) ? this.git : { state: "none", branch: null, uncommitted: null };
+	}
+
+	async locate(cwd: string, path: string): Promise<HomeTarget> {
+		const absolute = path.startsWith("/") ? path : `${cwd}/${path}`;
+		return { path: absolute, kind: this.folders.has(absolute) ? "folder" : "missing" };
+	}
+
+	async makeProjectFolder(
+		home: string,
+		folder: string,
+		inside: readonly string[],
+	): Promise<"created" | "exists"> {
+		const root = `${home}/${folder}`;
+		if (this.folders.has(root)) return "exists";
+		for (const path of [home, root, ...inside.map((name) => `${root}/${name}`)])
+			this.folders.add(path);
+		return "created";
+	}
+
+	async discardProjectFolder(
+		home: string,
+		folder: string,
+		inside: readonly string[],
+	): Promise<void> {
+		for (const name of inside) this.folders.delete(`${home}/${folder}/${name}`);
+		this.folders.delete(`${home}/${folder}`);
 	}
 }
 
@@ -1290,10 +1355,12 @@ export function memoryPorts(
 	git = new MemoryGit(),
 	index = new MemoryIndex(),
 	agents = new MemoryAgents(),
+	home = new MemoryHome(),
 ): Ports & {
 	content: MemoryContent;
 	registry: MemoryRegistry;
 	agents: MemoryAgents;
+	home: MemoryHome;
 	git: MemoryGit;
 	locks: MemoryLocks;
 	events: MemoryEvents;
@@ -1308,6 +1375,7 @@ export function memoryPorts(
 		content,
 		registry,
 		agents,
+		home,
 		git,
 		locks,
 		events,

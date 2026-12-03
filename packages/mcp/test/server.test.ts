@@ -7,7 +7,7 @@ import type {
 	Outcome,
 	ProjectDetail,
 	ProjectList,
-	ProjectSummary,
+	ProjectListItem,
 	ServerInfo,
 	ShipfrApi,
 } from "@shipfr/contracts";
@@ -57,6 +57,9 @@ function fakeApi(
 	return {
 		addProject: answer("addProject"),
 		relocateProject: answer("relocateProject"),
+		createProject: answer("createProject"),
+		home: answer("home"),
+		setHome: answer("setHome"),
 		listProjects: answer("listProjects"),
 		showProject: answer("showProject"),
 		workspace: answer("workspace"),
@@ -1333,7 +1336,8 @@ describe("pagination", () => {
 	});
 
 	it("refuses a broken project_list cursor, one from search, and one past the end", async () => {
-		const project: ProjectSummary = {
+		const project: ProjectListItem = {
+			location: "folder",
 			uid: "p1",
 			key: "P1",
 			name: null,
@@ -1346,7 +1350,10 @@ describe("pagination", () => {
 		};
 		const client = await connect(
 			fakeApi({
-				listProjects: ok({ projects: [project] } satisfies ProjectList),
+				listProjects: ok({
+					projects: [project],
+					home: { path: "/home/dana/ShipFR", source: "default" },
+				} satisfies ProjectList),
 				search: ok({
 					query: "x",
 					scope: "project",
@@ -1373,7 +1380,8 @@ describe("pagination", () => {
 	});
 
 	it("pages project_list with its own total", async () => {
-		const project = (n: number): ProjectSummary => ({
+		const project = (n: number): ProjectListItem => ({
+			location: "home",
 			uid: `p${n}`,
 			key: `P${n}`,
 			name: null,
@@ -1385,10 +1393,15 @@ describe("pagination", () => {
 			issue_count: 0,
 		});
 		const client = await connect(
-			fakeApi({ listProjects: ok({ projects: [project(1), project(2), project(3)] }) }),
+			fakeApi({
+				listProjects: ok({
+					projects: [project(1), project(2), project(3)],
+					home: { path: "/home/dana/ShipFR", source: "default" },
+				}),
+			}),
 		);
 		const page = (await call(client, "project_list", { limit: 2 })).envelope.data as {
-			projects: ProjectSummary[];
+			projects: ProjectListItem[];
 			total: number;
 			next_cursor: string;
 		};

@@ -13,12 +13,14 @@ import { bindRepository, unbindRepository } from "./bind-repository.ts";
 import { type ClaimOperation, type ClaimRequest, parseRequest, resetClaims } from "./claims.ts";
 import { issueContext } from "./context.ts";
 import { createIssue } from "./create-issue.ts";
+import { createProject } from "./create-project.ts";
 import { listDocs, resolveMounts, showDoc } from "./docs.ts";
 import { editIssue } from "./edit-issue.ts";
 import { postHandoff, postProgress } from "./execution-posts.ts";
 import { listExecutions, showExecution } from "./execution-reads.ts";
 import { resumeExecution } from "./execution-resume.ts";
 import { claimAndRecord, findTarget, startExecution } from "./execution-writes.ts";
+import { inHome, locateHome, resolveHome, setHome, showHome } from "./home.ts";
 import { indexStatus, rebuildIndex } from "./index-admin.ts";
 import { listIssues, showIssue } from "./issues.ts";
 import { mountDocs, unmountDocs } from "./mount-docs.ts";
@@ -201,10 +203,24 @@ export function createShipfr(ports: Ports): ShipfrApi {
 					unbindRepository(ports, found, input),
 				),
 			),
+		// Writes the home's new folder, then the registry (ADR 0016).
+		createProject: (input) => guard(() => createProject(ports, input)),
+		home: () => guard(() => showHome({ ...reader, home: ports.home })),
+		setHome: (input) => guard(() => setHome(ports, input)),
+		// Each project with where it lives: directly in the home, or in a folder of its own (ADR 0016).
 		listProjects: () =>
 			guard(async () => {
+				const located = await locateHome({ ...reader, home: ports.home });
+				if (!located.ok) return located;
+				const { location, listing } = located.value;
 				const projects = await loadProjects(reader);
-				return success({ projects: projects.map(summarize) });
+				return success({
+					projects: projects.map((project) => ({
+						...summarize(project),
+						location: inHome(listing.real, project.path) ? ("home" as const) : ("folder" as const),
+					})),
+					home: location,
+				});
 			}),
 		// With the warnings of mounts that list nothing, read from disk only here and in the doc reads (ADR 0010).
 		showProject: (scope) =>
@@ -224,11 +240,14 @@ export function createShipfr(ports: Ports): ShipfrApi {
 			guard(async () => {
 				const { dataFolder, registryPath } = reader.registry.location;
 				const snapshot = await reader.registry.read();
+				const home = resolveHome(ports.home, snapshot);
+				if (!home.ok) return home;
 				return success({
 					data_folder: dataFolder,
 					registry_path: registryPath,
 					registry_exists: snapshot.exists,
 					project_count: snapshot.entries.length,
+					home: home.value,
 				});
 			}),
 		listIssues: ({ scope, ...ask }) =>

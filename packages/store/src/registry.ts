@@ -20,6 +20,8 @@ const UID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** The registry file as read: the entries, plus the parsed JSON so keys this version doesn't know survive a write. */
 interface RegistryFile {
 	readonly exists: boolean;
+	/** The home `shipfr home set` recorded (ADR 0016). */
+	readonly home?: string;
 	readonly raw: Readonly<Record<string, unknown>>;
 	readonly rawProjects: readonly unknown[];
 	readonly entries: readonly RegistryEntry[];
@@ -54,18 +56,46 @@ export function createFileRegistry(
 		return parseRegistry(registryPath, text);
 	}
 
+	async function makeDataFolder(): Promise<void> {
+		try {
+			await mkdir(dataFolder, { recursive: true, mode: 0o700 });
+		} catch (error) {
+			throw ioFailure("create the data folder", dataFolder, error);
+		}
+	}
+
+	async function write(next: Readonly<Record<string, unknown>>): Promise<void> {
+		try {
+			await replaceFile(
+				registryPath,
+				new TextEncoder().encode(`${JSON.stringify(next, null, 2)}\n`),
+				{ ops: fileOps },
+			);
+		} catch (error) {
+			throw ioFailure("write the registry", registryPath, error);
+		}
+	}
+
 	return {
 		location: { dataFolder, registryPath },
 		async read(): Promise<RegistrySnapshot> {
-			const { exists, entries } = await load();
-			return { exists, entries };
+			const { exists, entries, home } = await load();
+			return home === undefined ? { exists, entries } : { exists, entries, home };
+		},
+		async setHome(path) {
+			await makeDataFolder();
+			return withLock(
+				lockPath,
+				async () => {
+					const current = await load();
+					await write({ ...current.raw, schema_version: REGISTRY_VERSION, home: path });
+					return { previous: current.home };
+				},
+				lockOptions,
+			);
 		},
 		async update(decide): Promise<RegistryDecision> {
-			try {
-				await mkdir(dataFolder, { recursive: true, mode: 0o700 });
-			} catch (error) {
-				throw ioFailure("create the data folder", dataFolder, error);
-			}
+			await makeDataFolder();
 			return withLock(
 				lockPath,
 				async () => {
@@ -80,16 +110,7 @@ export function createFileRegistry(
 							: decision.kind === "move"
 								? moveEntry(current, decision.entry)
 								: bindEntry(current, decision.entry);
-					const next = { ...current.raw, schema_version: REGISTRY_VERSION, projects };
-					try {
-						await replaceFile(
-							registryPath,
-							new TextEncoder().encode(`${JSON.stringify(next, null, 2)}\n`),
-							{ ops: fileOps },
-						);
-					} catch (error) {
-						throw ioFailure("write the registry", registryPath, error);
-					}
+					await write({ ...current.raw, schema_version: REGISTRY_VERSION, projects });
 					return decision;
 				},
 				lockOptions,
@@ -172,6 +193,10 @@ function parseRegistry(path: string, text: string): RegistryFile {
 			`uses schema_version ${version}, newer than this ShipFR supports (${REGISTRY_VERSION})`,
 		);
 	}
+	const home = raw.home;
+	if (home !== undefined && (typeof home !== "string" || !isAbsolute(home))) {
+		throw invalid("has a `home` value that is not an absolute path");
+	}
 	const projects = raw.projects ?? [];
 	if (!Array.isArray(projects)) throw invalid("has a `projects` value that is not a list");
 	const entries = projects.map((project: unknown, index): RegistryEntry => {
@@ -218,7 +243,9 @@ function parseRegistry(path: string, text: string): RegistryFile {
 			git: { common_dir: git.common_dir as string, branch: git.branch as string },
 		};
 	});
-	return { exists: true, raw, rawProjects: projects, entries };
+	return home === undefined
+		? { exists: true, raw, rawProjects: projects, entries }
+		: { exists: true, raw, rawProjects: projects, entries, home };
 }
 
 /** An entry's `bindings` (ADR 0016): none when absent; null when it is not a list of valid bindings. */
