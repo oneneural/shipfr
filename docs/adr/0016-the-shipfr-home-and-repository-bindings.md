@@ -1,6 +1,6 @@
 # ADR 0016: The ShipFR home and repository bindings
 
-- **Status:** proposed, 2026-12-03: for the coordinator's acceptance under founder answer 3-A (workspace decision-40); it follows founder decisions 42 and 43. Listed for the founder's later review
+- **Status:** accepted, 2026-12-03, by the coordinator under founder answer 3-A (decision-40); listed for the founder's review. It follows founder decisions 42 and 43
 - **Date:** 2026-12-03
 - **Task:** SHIP-282.1, in M2.1's slice A (SHIP-282); the rules for SHIP-282.3 (the home) and SHIP-282.4 (bindings)
 - **Deciders:** the coordinator accepts; drafted by the executor
