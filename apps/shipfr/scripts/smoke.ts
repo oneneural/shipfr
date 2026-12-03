@@ -2190,7 +2190,7 @@ try {
 	);
 	const homeIssue = shipfr(["issue", "create", "--title", "First"], homeProject);
 	check(
-		homeIssue.code === 0 && homeIssue.stdout.startsWith("Created HOM-1"),
+		homeIssue.code === 0 && homeIssue.stdout.includes("\nCreated HOM-1  First\n"),
 		"issue create works in the new home project at once",
 		homeIssue,
 	);
