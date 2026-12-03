@@ -5,7 +5,7 @@ import {
 	type Transport,
 } from "@modelcontextprotocol/server";
 import { StdioServerTransport, serveStdio } from "@modelcontextprotocol/server/stdio";
-import type { ClaimHolder, Outcome, ShipfrApi, ShipfrError } from "@shipfr/contracts";
+import type { Attribution, ClaimHolder, Outcome, ShipfrApi, ShipfrError } from "@shipfr/contracts";
 import type { z } from "zod";
 import { type ToolResult, toolResult } from "./envelope.ts";
 import { type McpSession, TOOLS, type Tool } from "./tools.ts";
@@ -18,10 +18,10 @@ export interface McpServerOptions {
 	readonly cwd: string;
 	readonly version: string;
 	/**
-	 * Who this session's claims belong to: a random token made for this process, which no tool takes or returns, and
-	 * the actor they are shown as.
+	 * Who this session's claims belong to: a random token made for this process, which no tool takes or returns, the
+	 * actor they are shown as, and the agent profile and session ID (ADR 0014) that every write is attributed to.
 	 */
-	readonly holder: Pick<ClaimHolder, "token" | "actor">;
+	readonly holder: Pick<ClaimHolder, "token" | "actor" | "agent" | "session">;
 }
 
 const INSTRUCTIONS = `ShipFR keeps a developer's projects and issues as Markdown files. Every result is the JSON envelope \`shipfr --json\` prints: ok, data and meta.warnings, or error with a stable code to branch on.
@@ -84,7 +84,7 @@ function mcpSession(options: McpServerOptions, state: SessionState, server: McpS
 		holder: () => {
 			const client = server.server.getClientVersion()?.name.trim().replace(/\s+/g, " ") ?? "";
 			const via = client === "" ? "mcp" : `mcp ${client}`.slice(0, 100);
-			return { token: options.holder.token, actor: options.holder.actor, via };
+			return { ...options.holder, via };
 		},
 	};
 }
@@ -102,7 +102,7 @@ async function releaseHeld(options: McpServerOptions, state: SessionState): Prom
 				.releaseClaim({
 					scope: { cwd: options.cwd, project },
 					ref,
-					holder: { token: options.holder.token, actor: options.holder.actor, via: "mcp" },
+					holder: { ...options.holder, via: "mcp" },
 				})
 				.catch(() => undefined),
 		),
@@ -154,6 +154,8 @@ async function runTool(
 			}),
 		);
 	}
+	// A write names who made it in its result (ADR 0014); a read names no one.
+	const by = tool.readOnly ? undefined : attributionOf(session.holder());
 	let outcome: Outcome<unknown>;
 	try {
 		outcome = await tool.call(options.api, parsed.data, options.cwd, session);
@@ -165,7 +167,17 @@ async function runTool(
 			"This is a bug in ShipFR. Please report it with the tool call you made.",
 		);
 	}
-	return toolResult(tool.commandOf?.(parsed.data) ?? tool.command, outcome);
+	return toolResult(tool.commandOf?.(parsed.data) ?? tool.command, outcome, by);
+}
+
+/** The session's profile, actor, `via` and session ID, as a write's result names them. */
+function attributionOf(holder: ClaimHolder): Attribution {
+	return {
+		agent: holder.agent ?? null,
+		actor: holder.actor,
+		via: holder.via,
+		session: holder.session ?? null,
+	};
 }
 
 /**

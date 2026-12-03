@@ -1,6 +1,10 @@
+export { AGENT_NAME } from "./agents.ts";
 export { watchMountOf } from "./docs.ts";
 export { type StartSettle, settleOnStart } from "./journal.ts";
 export type {
+	AgentStore,
+	AgentsDecision,
+	AgentsSnapshot,
 	ClaimDecision,
 	ClaimEpoch,
 	ClaimKey,

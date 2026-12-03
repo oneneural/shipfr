@@ -75,6 +75,8 @@ describe("who holds each issue in a list", () => {
 		expect(list.issues[1]?.claim).toStrictEqual({
 			actor: "ship-cl",
 			via: "mcp claude-code",
+			agent: null,
+			session: null,
 			generation: 1,
 			epoch: 1,
 			claimed_at: at(0),

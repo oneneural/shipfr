@@ -1,3 +1,4 @@
+import type { Attribution } from "./agents.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 import type { ErrorCategory, ErrorCode } from "./errors.ts";
 
@@ -41,6 +42,10 @@ export type CommandName =
 	| "workflow.show"
 	| "workflow.use"
 	| "workflow.validate"
+	| "agent.add"
+	| "agent.list"
+	| "agent.show"
+	| "agent.remove"
 	| "search"
 	| "index.status"
 	| "index.rebuild"
@@ -60,6 +65,8 @@ export interface SuccessEnvelope<T> {
 		readonly warnings: readonly Diagnostic[];
 		/** The Git worktree the command ran in, when it reached the project's registered checkout from another one. */
 		readonly worktree?: string;
+		/** Who made a write through an MCP session (ADR 0014): its profile, actor, `via` and session ID. */
+		readonly attribution?: Attribution;
 	};
 }
 

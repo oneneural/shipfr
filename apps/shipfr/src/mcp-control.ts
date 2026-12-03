@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUIDv7 } from "node:crypto";
 import type { Readable, Writable } from "node:stream";
 import type { McpControl } from "@shipfr/contracts";
 import { runMcpServer, stdioTransport } from "@shipfr/mcp";
@@ -17,7 +17,7 @@ export interface McpControlDeps {
 /** `shipfr mcp start`: MCP on stdio until the client closes it or a signal stops it. */
 export function createMcpControl(deps: McpControlDeps): McpControl {
 	return {
-		async serve({ actor }) {
+		async serve({ actor, agent }) {
 			if (deps.stdio === undefined) {
 				return {
 					ok: false,
@@ -27,11 +27,16 @@ export function createMcpControl(deps: McpControlDeps): McpControl {
 			const { api, ensure } = deps.api();
 			// This session's claim token: random, held in this process only, never shown to the agent (SHIP-41).
 			const token = randomBytes(32).toString("base64url");
+			// This session's ID (ADR 0014): not a secret, shown in results and events, so it is logged.
+			const session = randomUUIDv7();
+			deps.log(
+				`shipfr mcp: session ${session}${agent === undefined ? "" : `, agent ${agent}`}, actor ${actor}.`,
+			);
 			const server = runMcpServer({
 				api,
 				cwd: deps.cwd,
 				version: deps.version,
-				holder: { token, actor },
+				holder: { token, actor, session, ...(agent === undefined ? {} : { agent }) },
 				transport: stdioTransport(deps.stdio.input, deps.stdio.output),
 				onError: (error) => deps.log(`shipfr mcp: ${error.message}`),
 			});

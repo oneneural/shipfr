@@ -1,4 +1,5 @@
 import {
+	type Attribution,
 	type CommandName,
 	ENVELOPE_VERSION,
 	type Envelope,
@@ -8,17 +9,22 @@ import {
 } from "@shipfr/contracts";
 
 /** An outcome as the `--json` envelope `shipfr` prints for the same command (decision-11). */
-export function envelopeOf<T>(command: CommandName, outcome: Outcome<T>): Envelope<T> {
+export function envelopeOf<T>(
+	command: CommandName,
+	outcome: Outcome<T>,
+	attribution?: Attribution,
+): Envelope<T> {
 	if (outcome.ok) {
 		return {
 			schema_version: ENVELOPE_VERSION,
 			ok: true,
 			command,
 			data: outcome.value,
-			meta:
-				outcome.worktree === undefined
-					? { warnings: outcome.warnings }
-					: { warnings: outcome.warnings, worktree: outcome.worktree },
+			meta: {
+				warnings: outcome.warnings,
+				...(outcome.worktree === undefined ? {} : { worktree: outcome.worktree }),
+				...(attribution === undefined ? {} : { attribution }),
+			},
 		};
 	}
 	const { error } = outcome;
@@ -45,8 +51,13 @@ export interface ToolResult {
 	readonly isError?: true;
 }
 
-export function toolResult<T>(command: CommandName, outcome: Outcome<T>): ToolResult {
-	const envelope = envelopeOf(command, outcome);
+/** A write tool's result names who made it (`meta.attribution`, ADR 0014); a read's has none. */
+export function toolResult<T>(
+	command: CommandName,
+	outcome: Outcome<T>,
+	attribution?: Attribution,
+): ToolResult {
+	const envelope = envelopeOf(command, outcome, attribution);
 	return {
 		content: [{ type: "text", text: JSON.stringify(envelope) }],
 		structuredContent: envelope as unknown as Record<string, unknown>,

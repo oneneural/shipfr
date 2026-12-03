@@ -54,6 +54,8 @@ function record(extra: Partial<ClaimRecord> = {}): ClaimRecord {
 		state: "held",
 		actor: "ship-cl",
 		via: "cli",
+		agent: null,
+		session: null,
 		leaseMs: 3_600_000,
 		claimedAt: "2026-12-02T10:00:00.000Z",
 		renewedAt: "2026-12-02T10:00:00.000Z",
@@ -542,7 +544,7 @@ describe("fencing in runtime.sqlite", () => {
 		});
 	});
 
-	it("brings a schema 3 file up to 4, keeping its claims in epoch 1 and recording their holders", async () => {
+	it("brings a schema 3 file up to the current schema, keeping its claims in epoch 1 and recording their holders", async () => {
 		const data = tempFolder();
 		const path = join(data, RUNTIME_FILE);
 		const first = open(data);
@@ -551,7 +553,7 @@ describe("fencing in runtime.sqlite", () => {
 		// Back to schema 3, as v0.4 pre-releases before fencing wrote it.
 		const back = new DatabaseSync(path);
 		back.exec(
-			"DROP TABLE claim_epochs; DROP TABLE claim_holders; ALTER TABLE claims DROP COLUMN epoch; PRAGMA user_version = 3;",
+			"DROP TABLE executions; ALTER TABLE claims DROP COLUMN agent; ALTER TABLE claims DROP COLUMN session; DROP TABLE claim_epochs; DROP TABLE claim_holders; ALTER TABLE claims DROP COLUMN epoch; PRAGMA user_version = 3;",
 		);
 		back.close();
 
@@ -583,7 +585,68 @@ describe("fencing in runtime.sqlite", () => {
 			heldGeneration: 3,
 		});
 		writer.close();
-		expect(version()).toStrictEqual({ user_version: 4 });
+		expect(version()).toStrictEqual({ user_version: 5 });
+	});
+
+	it("keeps a claim's agent profile and session, and reads a schema 4 file's claims without them (ADR 0014)", async () => {
+		const data = tempFolder();
+		const path = join(data, RUNTIME_FILE);
+		const store = open(data);
+		const attributed = record({
+			agent: "ship-cl",
+			session: "019b3fa1-2ce8-7000-8000-0000000000ab",
+		});
+		await store.updateClaim(KEY, TOKEN, keep(attributed, true));
+		expect(await store.readClaim(KEY)).toMatchObject({ kind: "read", record: attributed });
+		// A renewal keeps them: only a grant sets who holds it.
+		await store.updateClaim(
+			KEY,
+			TOKEN,
+			keep({ ...attributed, renewedAt: "2026-12-02T10:30:00.000Z" }, false),
+		);
+		expect(await store.readClaim(KEY)).toMatchObject({ record: { agent: "ship-cl" } });
+		store.close();
+
+		// Back to schema 4, as v0.7 wrote it: a read neither migrates it nor fails on the missing columns.
+		const back = new DatabaseSync(path);
+		back.exec(
+			"DROP TABLE executions; ALTER TABLE claims DROP COLUMN agent; ALTER TABLE claims DROP COLUMN session; PRAGMA user_version = 4;",
+		);
+		back.close();
+		const reader = open(data);
+		expect(await reader.readClaim(KEY)).toMatchObject({
+			kind: "read",
+			record: { actor: "ship-cl", agent: null, session: null },
+		});
+		reader.close();
+		const writer = open(data);
+		await writer.readFence(KEY, TOKEN);
+		writer.close();
+		const check = new DatabaseSync(path, { readOnly: true });
+		try {
+			expect({ ...check.prepare("PRAGMA user_version").get() }).toStrictEqual({ user_version: 5 });
+			expect(
+				check
+					.prepare("SELECT name FROM pragma_table_info('executions') ORDER BY cid")
+					.all()
+					.map((row) => row.name),
+			).toStrictEqual([
+				"uid",
+				"project_uid",
+				"issue_uid",
+				"id",
+				"file",
+				"generation",
+				"agent",
+				"session",
+				"started_at",
+				"last_seen_at",
+				"ended_at",
+				"outcome",
+			]);
+		} finally {
+			check.close();
+		}
 	});
 
 	it("refuses an epoch row ShipFR didn't write", async () => {

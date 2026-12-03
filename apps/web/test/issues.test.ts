@@ -346,6 +346,8 @@ describe("liveClaim", () => {
 	const claim = {
 		actor: "ship-cl",
 		via: "cli",
+		agent: null,
+		session: null,
 		generation: 1,
 		epoch: 1,
 		claimed_at: "2026-12-02T10:00:00.000Z",

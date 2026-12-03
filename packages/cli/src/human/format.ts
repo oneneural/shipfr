@@ -1,6 +1,7 @@
 import {
 	BLOCKED_TYPE_LABEL,
 	type BlockedType,
+	type ClaimView,
 	type Diagnostic,
 	type Estimate,
 	type IssueStatus,
@@ -265,6 +266,11 @@ export function indent(text: string): string {
 }
 
 /** A value from a file, or a placeholder when it is missing or empty. */
+/** Who holds a claim: the actor, how it reaches ShipFR and, for an MCP session with one, its agent profile. */
+export function holderText(claim: Pick<ClaimView, "actor" | "via" | "agent">): string {
+	return `${claim.actor} (${claim.via}${claim.agent == null ? "" : `, agent ${claim.agent}`})`;
+}
+
 export function shown(value: string | null, placeholder: string): string {
 	return value === null || value.trim() === "" ? placeholder : value;
 }

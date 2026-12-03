@@ -28,6 +28,7 @@ import {
 	fileName,
 	fitTitles,
 	type HumanContext,
+	holderText,
 	indent,
 	labelled,
 	lineCount,
@@ -277,7 +278,7 @@ const REFUSAL_TEXT: Readonly<Record<DocumentRefusal, string>> = {
 };
 
 function claimLine(claim: ClaimView): string {
-	return `${claim.actor} (${claim.via}) until ${claim.expires_at}`;
+	return `${holderText(claim)} until ${claim.expires_at}`;
 }
 
 export function issueCreate({ project, issue }: IssueCreate, ctx: HumanContext): string {

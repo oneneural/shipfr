@@ -1,3 +1,4 @@
+export { type AgentsFileOptions, createFileAgents } from "./agents.ts";
 export { type ContentStoreOptions, createFileContentStore } from "./content-store.ts";
 export { type DataFolderInput, resolveDataFolder } from "./data-folder.ts";
 export type { FileOps, WriteHandle } from "./file-ops.ts";

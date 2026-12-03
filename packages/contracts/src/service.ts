@@ -126,6 +126,10 @@ export const API_ROUTES: Readonly<Record<keyof ShipfrApi, string>> = {
 	showWorkflow: "/v1/showWorkflow",
 	useWorkflow: "/v1/useWorkflow",
 	validateWorkflow: "/v1/validateWorkflow",
+	listAgents: "/v1/listAgents",
+	addAgent: "/v1/addAgent",
+	showAgent: "/v1/showAgent",
+	removeAgent: "/v1/removeAgent",
 };
 
 /** `GET`: the service's `Outcome<ServiceStatus>`. */

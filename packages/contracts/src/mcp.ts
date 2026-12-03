@@ -20,5 +20,9 @@ export interface McpControl {
 	 * Resolves once the client has closed the connection (or a signal stopped the server). `actor` is who the session's
 	 * claims are shown as; the session holds them with a token of its own, which the agent never sees.
 	 */
-	serve(input: { readonly actor: string }): Promise<Outcome<null>>;
+	serve(input: {
+		readonly actor: string;
+		/** The agent profile the session works under (`--agent`, ADR 0014), already looked up; none without it. */
+		readonly agent?: string;
+	}): Promise<Outcome<null>>;
 }

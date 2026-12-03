@@ -49,6 +49,8 @@ function record(extra: Partial<ClaimRecord> = {}): ClaimRecord {
 		state: "held",
 		actor: "ship-cl",
 		via: "cli",
+		agent: null,
+		session: null,
 		leaseMs: 3_600_000,
 		claimedAt: "2026-12-02T10:00:00.000Z",
 		renewedAt: "2026-12-02T10:00:00.000Z",

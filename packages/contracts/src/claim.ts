@@ -13,6 +13,13 @@ export interface ClaimHolder {
 	readonly actor: string;
 	/** How the holder reaches ShipFR, as shown: `cli`, or `mcp` and the MCP client's name. */
 	readonly via: string;
+	/**
+	 * The agent profile the MCP session started with (`mcp start --agent`, ADR 0014), as shown; left out without one
+	 * and on the CLI (call 12). A label, not proof: the token is the proof.
+	 */
+	readonly agent?: string;
+	/** The MCP session's ID, a UUIDv7 made when the process started; not a secret. Left out on the CLI. */
+	readonly session?: string;
 }
 
 /** Claims an issue, or renews the caller's own live claim. */
@@ -47,6 +54,10 @@ export interface RevokeClaimInput {
 export interface ClaimView {
 	readonly actor: string;
 	readonly via: string;
+	/** The holder's agent profile (ADR 0014); null when it claimed without one. */
+	readonly agent: string | null;
+	/** The holder's MCP session ID; null for the CLI or a claim from before sessions. */
+	readonly session: string | null;
 	/** Counts the claims ever granted on this issue, from 1; a renewal keeps it. The fencing generation. */
 	readonly generation: number;
 	/**

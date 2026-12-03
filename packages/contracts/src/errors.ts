@@ -9,6 +9,7 @@ export type ErrorCode =
 	| "not_found.document"
 	| "not_found.mount"
 	| "not_found.criterion"
+	| "not_found.agent"
 	| "scope.no_project"
 	| "scope.ambiguous"
 	| "identity.ambiguous_id"
@@ -28,6 +29,7 @@ export type ErrorCode =
 	| "conflict.claim_lost"
 	| "conflict.branch_switched"
 	| "conflict.mount_exists"
+	| "conflict.agent_exists"
 	| "dependency.cycle"
 	| "dependency.cross_project"
 	| "validation.failed"
@@ -37,6 +39,7 @@ export type ErrorCode =
 	| "edit.refused"
 	| "schema.unsupported"
 	| "store.registry_invalid"
+	| "store.agents_invalid"
 	| "store.locked"
 	| "store.runtime_invalid"
 	| "store.git_unavailable"
@@ -68,6 +71,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"not_found.document": "not_found",
 	"not_found.mount": "not_found",
 	"not_found.criterion": "not_found",
+	"not_found.agent": "not_found",
 	"scope.no_project": "not_found",
 	"scope.ambiguous": "ambiguous_project",
 	"identity.ambiguous_id": "ambiguous_issue",
@@ -87,6 +91,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"conflict.claim_lost": "conflict",
 	"conflict.branch_switched": "recovery_required",
 	"conflict.mount_exists": "conflict",
+	"conflict.agent_exists": "conflict",
 	"dependency.cycle": "conflict",
 	"dependency.cross_project": "invalid_argument",
 	"validation.failed": "validation_failed",
@@ -96,6 +101,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"edit.refused": "validation_failed",
 	"schema.unsupported": "schema_unsupported",
 	"store.registry_invalid": "store_unavailable",
+	"store.agents_invalid": "store_unavailable",
 	"store.locked": "store_unavailable",
 	"store.runtime_invalid": "store_unavailable",
 	"store.git_unavailable": "store_unavailable",

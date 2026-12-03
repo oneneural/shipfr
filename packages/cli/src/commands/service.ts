@@ -110,6 +110,10 @@ export function registerService(cli: Runner, program: Command): void {
 			"--actor <name>",
 			"who this agent's claims are shown as (default: SHIPFR_ACTOR, else your user name), such as ship-cl",
 		)
+		.option(
+			"--agent <name>",
+			"the agent profile this session works under (`shipfr agent list`); every write it makes names it",
+		)
 		.action(async (_options: unknown, command: Command) => {
 			if (wantsJson(cli.io.argv)) {
 				return cli.usage("mcp start speaks MCP on stdout and takes no --json.");
@@ -119,9 +123,30 @@ export function registerService(cli: Runner, program: Command): void {
 					"mcp start takes no --project: it serves the folder it runs in, and each tool takes a project.",
 				);
 			}
-			const actor = cli.actorOf(command.optsWithGlobals<ClaimOptions>());
+			const options = command.optsWithGlobals<ClaimOptions & { agent?: string }>();
+			const actor = cli.actorOf(options);
 			if (actor === null) return cli.usage(NO_ACTOR);
-			const outcome = await cli.io.mcp.serve({ actor });
+			// The profile is looked up before anything is served (ADR 0014): an unknown one is a usage error.
+			if (options.agent !== undefined) {
+				const found = await cli.io.api.showAgent({ name: options.agent });
+				if (!found.ok) {
+					if (found.error.code !== "not_found.agent") return cli.fail(cli.ran, found.error);
+					return cli.fail(cli.ran, {
+						code: "invalid_input",
+						message: `--agent ${options.agent} names no agent profile, so MCP was not started.`,
+						hint: found.error.hint ?? "Run `shipfr agent list`.",
+						details: {
+							field: "agent",
+							value: options.agent,
+							agents: found.error.details?.agents ?? [],
+						},
+					});
+				}
+			}
+			const outcome = await cli.io.mcp.serve({
+				actor,
+				...(options.agent === undefined ? {} : { agent: options.agent }),
+			});
 			if (!outcome.ok) return cli.fail(cli.ran, outcome.error);
 			cli.exitCode = EXIT_OK;
 		});

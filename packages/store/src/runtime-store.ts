@@ -112,6 +112,25 @@ const MIGRATIONS: readonly string[] = [
 	) STRICT;
 	INSERT INTO claim_holders (project_uid, issue_uid, holder, generation)
 		SELECT project_uid, issue_uid, holder, generation FROM claims;`,
+	// v5, agent profiles and executions (ADR 0014): each claim names the holder's agent profile and MCP session; one
+	// row per execution started on this machine, kept after it ends, its liveness changing with its claim's.
+	`ALTER TABLE claims ADD COLUMN agent TEXT;
+	ALTER TABLE claims ADD COLUMN session TEXT;
+	CREATE TABLE executions (
+		uid TEXT PRIMARY KEY,
+		project_uid TEXT NOT NULL,
+		issue_uid TEXT NOT NULL,
+		id TEXT NOT NULL,
+		file TEXT NOT NULL,
+		generation INTEGER NOT NULL,
+		agent TEXT,
+		session TEXT,
+		started_at TEXT NOT NULL,
+		last_seen_at TEXT NOT NULL,
+		ended_at TEXT,
+		outcome TEXT
+	) STRICT;
+	CREATE INDEX executions_by_issue ON executions (project_uid, issue_uid);`,
 ];
 
 /** The first schema version with the write journal: an older file has no interrupted writes. */
@@ -186,6 +205,9 @@ interface ClaimRow {
 	readonly state: string;
 	readonly actor: string;
 	readonly via: string;
+	/** Missing in a file from before agent profiles (schema v4), read without migrating it. */
+	readonly agent?: string | null;
+	readonly session?: string | null;
 	readonly holder: string;
 	readonly lease_ms: number | bigint;
 	readonly claimed_at: string;
@@ -458,6 +480,8 @@ export function createFileRuntimeStore(
 							put.endedAt,
 							put.endedBy,
 							put.epoch,
+							put.agent,
+							put.session,
 						);
 						statements.recordHolder.run(key.projectUid, key.issueUid, digest, put.generation);
 					} else if (put !== null) {
@@ -711,8 +735,8 @@ function prepare(db: DatabaseSync): Statements {
 		highWater: db.prepare("SELECT high_water FROM claim_clock WHERE id = 1"),
 		grantClaim: db.prepare(
 			`INSERT OR REPLACE INTO claims (project_uid, issue_uid, generation, state, actor, via, holder, lease_ms,
-				claimed_at, renewed_at, expires_at, ended_at, ended_by, epoch)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				claimed_at, renewed_at, expires_at, ended_at, ended_by, epoch, agent, session)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		),
 		// The holder stays: only a grant sets it.
 		updateClaim: db.prepare(
@@ -807,6 +831,8 @@ function claimOf(row: ClaimRow, path: string): ClaimRecord {
 		state: row.state as ClaimRecord["state"],
 		actor: row.actor,
 		via: row.via,
+		agent: row.agent ?? null,
+		session: row.session ?? null,
 		leaseMs: Number(row.lease_ms),
 		claimedAt: row.claimed_at,
 		renewedAt: row.renewed_at,

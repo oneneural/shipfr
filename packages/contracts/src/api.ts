@@ -1,4 +1,12 @@
 import type {
+	AddAgentInput,
+	AgentChange,
+	AgentList,
+	AgentProfile,
+	RemoveAgentInput,
+	ShowAgentInput,
+} from "./agents.ts";
+import type {
 	ClaimHolder,
 	ClaimIssueInput,
 	ClaimsReset,
@@ -342,4 +350,12 @@ export interface ShipfrApi {
 	useWorkflow(input: UseWorkflowInput): Promise<Outcome<WorkflowUse>>;
 	/** Checks a workflow: `workflow.invalid`, with its diagnostics, when issue writes would be refused under it. */
 	validateWorkflow(input: ValidateWorkflowInput): Promise<Outcome<WorkflowView>>;
+	/** The user's agent profiles (ADR 0014), from `agents.json` in the data folder; reads only, never creates it. */
+	listAgents(): Promise<Outcome<AgentList>>;
+	/** Adds a profile; a name in use is `conflict.agent_exists`. */
+	addAgent(input: AddAgentInput): Promise<Outcome<AgentChange>>;
+	/** One profile; an unknown name is `not_found.agent`, with the known names in `details.agents`. */
+	showAgent(input: ShowAgentInput): Promise<Outcome<AgentProfile>>;
+	/** Removes a profile and changes nothing else; an unknown name is `not_found.agent`. */
+	removeAgent(input: RemoveAgentInput): Promise<Outcome<AgentChange>>;
 }

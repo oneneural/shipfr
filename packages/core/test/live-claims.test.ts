@@ -68,6 +68,8 @@ describe("a project's live claims", () => {
 					{
 						actor: "ship-cl",
 						via: "mcp claude-code",
+						agent: null,
+						session: null,
 						generation: 1,
 						epoch: 1,
 						claimed_at: at(0),
@@ -80,6 +82,8 @@ describe("a project's live claims", () => {
 					{
 						actor: "ship-cx",
 						via: "cli",
+						agent: null,
+						session: null,
 						generation: 1,
 						epoch: 1,
 						claimed_at: at(0),

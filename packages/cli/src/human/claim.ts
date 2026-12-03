@@ -1,5 +1,12 @@
 import type { ClaimsReset, IssueClaim, NextIssue } from "@shipfr/contracts";
-import { type HumanContext, labelled, priorityLabel, projectLine, shown } from "./format.ts";
+import {
+	type HumanContext,
+	holderText,
+	labelled,
+	priorityLabel,
+	projectLine,
+	shown,
+} from "./format.ts";
 
 // Human output of claims: claim, renew, release, revoke, the next issue and resetting a project's claims.
 
@@ -27,7 +34,7 @@ export function issueClaim(
 		claim === null
 			? []
 			: [
-					["Claimed by", `${claim.actor} (${claim.via})`],
+					["Claimed by", holderText(claim)],
 					["Until", claim.expires_at],
 					["Generation", String(claim.generation)],
 				];
@@ -48,7 +55,7 @@ export function nextIssue({ project, issue, claim }: NextIssue, ctx: HumanContex
 		["Revision", issue.revision],
 	];
 	if (claim !== null) {
-		fields.push(["Claimed by", `${claim.actor} (${claim.via})`], ["Until", claim.expires_at]);
+		fields.push(["Claimed by", holderText(claim)], ["Until", claim.expires_at]);
 	}
 	const headline =
 		claim === null ? `Next: ${issue.id}  ${issue.title}` : `Claimed ${issue.id}  ${issue.title}`;

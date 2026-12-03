@@ -1,5 +1,5 @@
 import { posix } from "node:path";
-import type { Change, Outcome } from "@shipfr/contracts";
+import type { AgentProfile, Change, Outcome } from "@shipfr/contracts";
 import {
 	editListItems,
 	editSource,
@@ -8,6 +8,9 @@ import {
 	revisionOf,
 } from "@shipfr/markdown";
 import type {
+	AgentStore,
+	AgentsDecision,
+	AgentsSnapshot,
 	ClaimDecision,
 	ClaimEpoch,
 	ClaimKey,
@@ -546,6 +549,30 @@ export interface MemoryWorktree {
  * Git in memory: work trees by root. A folder inside one (the deepest) reads as that work tree; any other folder as
  * no repository, or every folder as `unavailable` when `unavailable` is set. Counts the calls.
  */
+/** The user's agent profiles in memory: the same rule as the file (ADR 0014), and a count of writes. */
+export class MemoryAgents implements AgentStore {
+	readonly path = "/data/agents.json";
+	agents: AgentProfile[] = [];
+	exists = false;
+	writes = 0;
+
+	async read(): Promise<AgentsSnapshot> {
+		return { exists: this.exists, agents: [...this.agents] };
+	}
+
+	async update(decide: (current: AgentsSnapshot) => AgentsDecision): Promise<AgentsDecision> {
+		const decision = decide(await this.read());
+		if (decision.kind === "refuse") return decision;
+		this.writes += 1;
+		this.exists = true;
+		this.agents =
+			decision.kind === "add"
+				? [...this.agents, decision.agent]
+				: this.agents.filter((agent) => agent.name !== decision.agent.name);
+		return decision;
+	}
+}
+
 export class MemoryGit implements GitReader {
 	readonly worktrees: MemoryWorktree[] = [];
 	unavailable: string | undefined;
@@ -1066,9 +1093,11 @@ export function memoryPorts(
 	runtime = new MemoryRuntime(),
 	git = new MemoryGit(),
 	index = new MemoryIndex(),
+	agents = new MemoryAgents(),
 ): Ports & {
 	content: MemoryContent;
 	registry: MemoryRegistry;
+	agents: MemoryAgents;
 	git: MemoryGit;
 	locks: MemoryLocks;
 	events: MemoryEvents;
@@ -1082,6 +1111,7 @@ export function memoryPorts(
 	return {
 		content,
 		registry,
+		agents,
 		git,
 		locks,
 		events,
