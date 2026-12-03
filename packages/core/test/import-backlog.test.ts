@@ -465,6 +465,11 @@ describe("what the dry run reports", () => {
 					"---\nid: doc-3\ntitle: X\n---\n",
 				);
 				content.workflow(ROOT, "ship.md", "not a workflow");
+				content.milestone(
+					ROOT,
+					"m-0-existing.md",
+					`---\nschema_version: 1\nuid: "019b3fa1-2ce8-7000-8000-0000000000e0"\nid: m-0\nproject_uid: "${SHIP_UID}"\ntitle: Existing\nstatus: open\n---\n`,
+				);
 			},
 		});
 		const report = value(await run(api));
@@ -475,6 +480,12 @@ describe("what the dry run reports", () => {
 				value: "ship.md",
 				path: ".shipfr/workflows/ship.md",
 				existing: ".shipfr/workflows/ship.md",
+			},
+			{
+				kind: "milestone_id",
+				value: "m-0",
+				path: ".shipfr/milestones/m-0-m1-offline-delivery-loop.md",
+				existing: ".shipfr/milestones/m-0-existing.md",
 			},
 			{
 				kind: "document_path",

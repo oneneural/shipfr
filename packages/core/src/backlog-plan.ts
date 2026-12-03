@@ -13,6 +13,7 @@ import {
 	type ImportReference,
 	type ImportStatusMapping,
 	type ImportUnresolved,
+	MILESTONES_FOLDER,
 	type ProjectDetail,
 	RECORD_ID_PATTERN,
 	type WorkflowCategory,
@@ -25,12 +26,12 @@ import {
 	type NestedValue,
 	parseSource,
 } from "@shipfr/markdown";
-import { checkImportedMilestone, MILESTONES_FOLDER } from "./backlog-milestones.ts";
 import type { BacklogConfig, SourceProblem, SourceRecord } from "./backlog-source.ts";
 import { slugOf } from "./create-issue.ts";
 import { joinPath } from "./doc-paths.ts";
 import { compareIssueIds, isIssueId } from "./issue-ids.ts";
 import { ISSUES_FOLDER } from "./issue-view.ts";
+import { checkMilestoneSet, type MilestoneFile, viewMilestone } from "./milestones.ts";
 import { nameUid } from "./name-uid.ts";
 import { readRecordKeys } from "./record-ids.ts";
 import { validateIssue } from "./validate-issue.ts";
@@ -718,6 +719,8 @@ export function planBacklogImport(source: ImportSource, target: ImportTarget): B
 	// Each planned file read back and checked by ShipFR's own rules.
 	const slugs = states?.map((s) => s.slug) ?? null;
 	const all = [...(workflowFile === null ? [] : [workflowFile]), ...planned];
+	// Milestone files are read as `milestone list` reads them, then checked together (ADR 0017 milestone rules).
+	const milestoneFiles = new Map<MilestoneFile, Planned>();
 	for (const entry of all) {
 		if (entry.bytes === null) continue;
 		const read = parseSource(entry.bytes);
@@ -731,7 +734,14 @@ export function planBacklogImport(source: ImportSource, target: ImportTarget): B
 				break;
 			case "milestone":
 			case "archived_milestone":
-				entry.diagnostics.push(...errorsOf(checkImportedMilestone(entry.path, read, project.uid)));
+				milestoneFiles.set(
+					viewMilestone(entry.path.slice(MILESTONES_FOLDER.length + 1), {
+						kind: "read",
+						source: read,
+						modifiedAt: entry.modifiedAt ?? "",
+					}),
+					entry,
+				);
 				break;
 			case "document":
 			case "decision":
@@ -743,6 +753,11 @@ export function planBacklogImport(source: ImportSource, target: ImportTarget): B
 				entry.diagnostics.push(...errorsOf(validateIssue(read, slugs).diagnostics));
 		}
 	}
+
+	const viewed = [...milestoneFiles.keys()];
+	checkMilestoneSet(project.uid, viewed).forEach((file, i) => {
+		milestoneFiles.get(viewed[i] as MilestoneFile)?.diagnostics.push(...errorsOf(file.diagnostics));
+	});
 
 	// Collisions with what the project holds.
 	const byPath = (list: readonly { id: string | null; path: string }[]) =>

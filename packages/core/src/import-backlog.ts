@@ -8,6 +8,7 @@ import { type BacklogPlan, planBacklogImport } from "./backlog-plan.ts";
 import { CONFIG_FILE, kindOf, readConfig, readSourceRecords } from "./backlog-source.ts";
 import { readRecords } from "./docs.ts";
 import { loadIssues } from "./issues.ts";
+import { loadMilestones } from "./milestones.ts";
 import { failure, success } from "./outcome.ts";
 import type { BacklogReader, ContentReader } from "./ports.ts";
 import { readWorkflow } from "./workflow.ts";
@@ -85,6 +86,8 @@ export async function planImport(
 
 	const issues = await loadIssues(readers.content, project);
 	if (!issues.ok) return issues;
+	const milestones = await loadMilestones(readers.content, project);
+	if (!milestones.ok) return milestones;
 	const workflow = await readWorkflow(readers.content, project);
 	const documents = await readRecords(readers.content, project);
 	const descriptor = await readers.content.readDescriptor(project.path);
@@ -116,8 +119,10 @@ export async function planImport(
 				id: typeof file.rawId === "string" ? file.rawId : file.detail.id,
 				path: `.shipfr/issues/${file.name}`,
 			})),
-			// Milestone files come with SHIP-282.6; until then a project holds none ShipFR reads.
-			milestones: [],
+			milestones: milestones.value.map((file) => ({
+				id: typeof file.rawId === "string" ? file.rawId : file.fields.id,
+				path: file.fields.file,
+			})),
 			documents: { paths: new Set(documents.paths), ids: documents.ids },
 			workflowFileExists: (name) => name === workflowName && workflowRead.kind !== "missing",
 			hasOrigin,

@@ -149,7 +149,10 @@ export function viewMilestone(
 }
 
 /** The rules that compare milestone files: each against its project, and identity across files (ADR 0017). */
-function checkMilestoneSet(projectUid: string, files: readonly MilestoneFile[]): MilestoneFile[] {
+export function checkMilestoneSet(
+	projectUid: string,
+	files: readonly MilestoneFile[],
+): MilestoneFile[] {
 	const found = new Map<MilestoneFile, Diagnostic[]>(files.map((file) => [file, []]));
 	const add = (file: MilestoneFile, diagnostic: Diagnostic): void => {
 		found.get(file)?.push(diagnostic);
