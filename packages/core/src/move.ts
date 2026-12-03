@@ -1,0 +1,229 @@
+import {
+	type MoveOverride,
+	type MoveReason,
+	type Outcome,
+	stateLabel,
+	type WorkflowCategory,
+	type WorkflowDefinition,
+	type WorkflowState,
+} from "@shipfr/contracts";
+import { readCriteria } from "./criteria.ts";
+import { text } from "./edit-values.ts";
+import type { IssueFile } from "./issue-view.ts";
+import { failure, success } from "./outcome.ts";
+
+/** A prerequisite in one of these categories is no longer open (ADR 0012, Categories). */
+const FINISHED: readonly WorkflowCategory[] = ["done", "canceled"];
+
+/** The issue a move is judged on: as the write would leave it, so one edit can't uncheck an item and enter Review. */
+export interface MoveSubject {
+	readonly blockedBy: readonly string[];
+	readonly body: string;
+}
+
+/** What the rule needs besides the issue: whether the caller holds its live claim, and the project's issues. */
+export interface MoveContext {
+	readonly holdsClaim: boolean;
+	readonly files: readonly IssueFile[];
+}
+
+/**
+ * The one rule for a move (ADR 0012, Moves and gates): every reason it is refused, none when it is allowed. First the
+ * transition (the target is in the current state's `next`, or `next` is `any`), then each gate of the target's
+ * `requires` in the order written. `from` null is a new issue: only the gates run. Moving to the current state is not a
+ * move; callers don't ask.
+ */
+export function moveReasons(
+	workflow: WorkflowDefinition,
+	from: string | null,
+	to: string,
+	subject: MoveSubject,
+	context: MoveContext,
+): MoveReason[] {
+	const { states } = workflow;
+	const label = (slug: string): string => stateLabel(states, slug);
+	const reasons: MoveReason[] = [];
+	const source = from === null ? undefined : states.find((state) => state.slug === from);
+	if (from !== null && source !== undefined && !allows(source, to)) {
+		const next = source.next === "any" ? [] : source.next;
+		reasons.push({
+			code: "transition",
+			message:
+				next.length === 0
+					? `An issue in ${source.label} can't move on`
+					: `${source.label} can't move to ${label(to)}: from ${source.label} an issue moves to ${listed(next.map(label))}`,
+			next,
+		});
+	}
+	const target = states.find((state) => state.slug === to);
+	for (const gate of target?.requires ?? []) {
+		switch (gate) {
+			case "claim":
+				if (!context.holdsClaim) {
+					reasons.push({
+						code: "claim",
+						message:
+							from === null
+								? `A new issue has no claim, and ${label(to)} needs one`
+								: `Moving to ${label(to)} needs your live claim`,
+					});
+				}
+				break;
+			case "prerequisites":
+				for (const entry of subject.blockedBy) {
+					const reason = openPrerequisite(entry, context.files, states);
+					if (reason !== null) reasons.push(reason);
+				}
+				break;
+			case "acceptance_criteria":
+			case "definition_of_done": {
+				for (const item of readCriteria(subject.body).items) {
+					if (item.section !== gate || item.removed || item.checked) continue;
+					// An item without an ID counts by its checked state (ADR 0012); it is named by its text.
+					const { id } = item;
+					reasons.push({
+						code: gate,
+						message: `${id ?? JSON.stringify(item.text)} is not checked`,
+						id,
+						text: item.text,
+					});
+				}
+				break;
+			}
+		}
+	}
+	return reasons;
+}
+
+function allows(state: WorkflowState, to: string): boolean {
+	return state.next === "any" || state.next.includes(to);
+}
+
+/** A `blocked_by` entry whose issue isn't done or canceled; an entry that names no issue counts as open. */
+function openPrerequisite(
+	entry: string,
+	files: readonly IssueFile[],
+	states: readonly WorkflowState[],
+): MoveReason | null {
+	const wanted = entry.toLowerCase();
+	const found = files.find(({ detail }) => detail.uid?.toLowerCase() === wanted);
+	if (found === undefined) {
+		return {
+			code: "prerequisites",
+			message: `${entry} names no issue, so it counts as open`,
+			uid: entry,
+			id: null,
+			status: null,
+			category: null,
+		};
+	}
+	const { detail } = found;
+	const state = states.find((s) => s.slug === detail.status);
+	if (state !== undefined && FINISHED.includes(state.category)) return null;
+	const shown = detail.id ?? found.name;
+	return {
+		code: "prerequisites",
+		message:
+			detail.status === null
+				? `${shown} has no valid status`
+				: `${shown} is ${stateLabel(states, detail.status)}`,
+		uid: entry,
+		id: detail.id,
+		status: detail.status,
+		category: state?.category ?? null,
+	};
+}
+
+/** `a`, `a or b`, `a, b or c`. */
+function listed(words: readonly string[]): string {
+	if (words.length <= 1) return words.join("");
+	return `${words.slice(0, -1).join(", ")} or ${words.at(-1)}`;
+}
+
+/**
+ * `workflow.transition_refused`: every reason, with the facts an agent needs, and nothing written. `from` null is a
+ * new issue.
+ */
+export function refusedMove<T>(
+	workflow: WorkflowDefinition,
+	issue: { readonly shown: string | null; readonly file: string | null },
+	from: string | null,
+	to: string,
+	reasons: readonly MoveReason[],
+): Outcome<T> {
+	const { states } = workflow;
+	const label = (slug: string): string => stateLabel(states, slug);
+	const why = reasons.map((reason) => reason.message).join("; ");
+	const first = states[0];
+	const claim = reasons.some((reason) => reason.code === "claim");
+	const message =
+		from === null
+			? `A new issue can't start in ${label(to)}: ${why}. Nothing was written.`
+			: `${issue.shown} can't move from ${label(from)} to ${label(to)}: ${why}. Nothing was written.`;
+	const hint =
+		from === null
+			? `Create it in ${first === undefined ? "an earlier state" : `${first.label} (--status ${first.slug})`}, then move it along the workflow.`
+			: `Fix each reason, then move it again${claim ? ` (claim it first with \`shipfr issue claim ${issue.shown}\`, or issue_claim over MCP)` : ""}; --check (check: true over MCP) answers without writing.`;
+	return failure("workflow.transition_refused", message, {
+		hint,
+		details: {
+			issue: issue.shown,
+			file: issue.file,
+			from,
+			to,
+			labels: { from: from === null ? null : label(from), to: label(to) },
+			reasons,
+		},
+	});
+}
+
+/** Checks a move's `check` and `override` as given: each needs a status, and they don't go together or with a key. */
+export function parseMoveOptions(input: {
+	readonly status?: string;
+	readonly check?: boolean;
+	readonly override?: { readonly reason: string };
+	readonly idempotency_key?: string;
+}): Outcome<{ readonly check: boolean; readonly override: string | null }> {
+	const { check, override } = input;
+	if (check !== undefined && typeof check !== "boolean") {
+		return failure("invalid_input", "check must be true or false.", {
+			details: { field: "check", value: check },
+		});
+	}
+	if (check === true || override !== undefined) {
+		const what = check === true ? "check" : "override";
+		if (input.status === undefined) {
+			return failure(
+				"invalid_input",
+				`${what === "check" ? "Checking" : "Overriding"} is for a move: give the status to move to as well.`,
+				{ details: { field: what } },
+			);
+		}
+	}
+	if (check === true && override !== undefined) {
+		return failure(
+			"invalid_input",
+			"Check a move or override it, not both: an override is only for a write.",
+			{ details: { field: "override" } },
+		);
+	}
+	if (check === true && input.idempotency_key !== undefined) {
+		return failure("invalid_input", "A check writes nothing, so it takes no idempotency key.", {
+			details: { field: "idempotency_key" },
+		});
+	}
+	if (override === undefined) return success({ check: check === true, override: null });
+	const reason =
+		typeof override === "object" && override !== null && typeof override.reason === "string"
+			? text("override.reason", override.reason, "override reason")
+			: failure<string>("invalid_input", "An override needs a reason: one line saying why.", {
+					details: { field: "override.reason" },
+				});
+	if (!reason.ok) return reason;
+	return success({ check: false, override: reason.value });
+}
+
+/** The override as the result and the event record it. */
+export function overrideOf(reason: string | null, actor: string | null): MoveOverride | null {
+	return reason === null ? null : { reason, actor };
+}

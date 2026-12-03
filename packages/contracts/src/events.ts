@@ -1,4 +1,4 @@
-import type { EditableField } from "./issue.ts";
+import type { EditableField, MoveOverride } from "./issue.ts";
 
 /**
  * What changed. The service's own writes give one per successful write that wrote something (none for a failed or
@@ -80,6 +80,10 @@ export interface RecordChange {
 	 * `workflow use` made (ADR 0012); null otherwise (an outside edit says only that the file changed).
 	 */
 	readonly fields: readonly (EditableField | "documentation" | "workflow")[] | null;
+	/**
+	 * For an `issue.edited` whose move a person overrode (ADR 0012): the reason and who overrode. Absent otherwise.
+	 */
+	readonly override?: MoveOverride;
 }
 
 /**

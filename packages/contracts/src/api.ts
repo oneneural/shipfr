@@ -189,6 +189,19 @@ export interface EditIssueInput {
 	 */
 	readonly criteria?: CriteriaEditInput;
 	/**
+	 * Only check the edit (ADR 0012, Moves and gates): every check a write would make runs, the claim fence, the
+	 * revision, the values and the move's transition and gates, and nothing is written. A refused move is the same
+	 * `workflow.transition_refused` with the same reasons; an allowed one answers `change: "unchanged"` with
+	 * `move.check` true. Needs `status`; not with `idempotency_key` or `override`.
+	 */
+	readonly check?: boolean;
+	/**
+	 * A person's override (ADR 0012): the move skips the workflow's transition and gates, never the claim fence, the
+	 * revision check or the file's validity. The reason and the actor are in the result (`move.override`) and the
+	 * service's event, not in the file. Needs `status`. The CLI sends it (`--override --reason`); MCP has no override.
+	 */
+	readonly override?: { readonly reason: string };
+	/**
 	 * The revision the caller read: `sha256:` and the full hex digest, or at least its first 12 digits (as
 	 * `issue show` prints it). The edit applies only to a file that still has it. Without it, the edit applies to
 	 * the bytes ShipFR reads under the project lock.

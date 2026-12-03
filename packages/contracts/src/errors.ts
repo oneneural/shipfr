@@ -32,6 +32,7 @@ export type ErrorCode =
 	| "validation.failed"
 	| "workflow.invalid"
 	| "workflow.unmapped_status"
+	| "workflow.transition_refused"
 	| "edit.refused"
 	| "schema.unsupported"
 	| "store.registry_invalid"
@@ -89,6 +90,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"validation.failed": "validation_failed",
 	"workflow.invalid": "validation_failed",
 	"workflow.unmapped_status": "conflict",
+	"workflow.transition_refused": "validation_failed",
 	"edit.refused": "validation_failed",
 	"schema.unsupported": "schema_unsupported",
 	"store.registry_invalid": "store_unavailable",

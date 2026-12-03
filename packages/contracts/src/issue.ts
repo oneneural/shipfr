@@ -381,12 +381,76 @@ export interface IssueEdit {
 	readonly dependencies?: DependencyEdit;
 	/** What a criteria command did with each item it named (ADR 0012); absent for other edits. */
 	readonly criteria?: CriteriaEdit;
+	/**
+	 * What a status change did under the project's workflow (ADR 0012, Moves and gates); absent when the status was not
+	 * asked for or already had the value asked.
+	 */
+	readonly move?: IssueMove;
 	/** The status before the edit, whether or not it was edited. */
 	readonly previous_status: IssueStatus;
 	readonly previous_revision: string;
 	/** The revision of the file's bytes now (the same as `previous_revision` when unchanged). */
 	readonly revision: string;
 }
+
+/** A person's override of a move (ADR 0012): the transition and the gates were skipped, for this reason. */
+export interface MoveOverride {
+	readonly reason: string;
+	/** Who overrode: the claim holder's or the CLI actor's name; null when the caller named no one. */
+	readonly actor: string | null;
+}
+
+/** A status change along the workflow: allowed, checked only, or overridden. */
+export interface IssueMove {
+	/** The state's slug before. */
+	readonly from: IssueStatus;
+	/** The state's slug asked for. */
+	readonly to: IssueStatus;
+	/** True when only checked (`--check`, `check: true`): the move would be allowed, and nothing was written. */
+	readonly check: boolean;
+	/** Set when a person overrode the transition and the gates; null otherwise. */
+	readonly override: MoveOverride | null;
+}
+
+/** Why a move is refused: `transition`, or the gate that doesn't hold (ADR 0012, Gates). */
+export type MoveReasonCode =
+	| "transition"
+	| "claim"
+	| "prerequisites"
+	| "acceptance_criteria"
+	| "definition_of_done";
+
+/**
+ * One reason a move is refused, in `workflow.transition_refused`'s `details.reasons`: a `code`, a `message` for a
+ * person, and the facts an agent needs.
+ */
+export type MoveReason =
+	| {
+			readonly code: "transition";
+			readonly message: string;
+			/** The states the issue may move to from its current one, by slug. */
+			readonly next: readonly string[];
+	  }
+	| { readonly code: "claim"; readonly message: string }
+	| {
+			readonly code: "prerequisites";
+			readonly message: string;
+			/** The `blocked_by` entry as written: the prerequisite's UID. */
+			readonly uid: string;
+			/** The prerequisite's readable ID; null when the entry names no issue or it has none. */
+			readonly id: string | null;
+			/** Its state's slug; null when the entry names no issue. */
+			readonly status: string | null;
+			/** Its state's category; null when the entry names no issue or its state isn't one of the workflow's. */
+			readonly category: string | null;
+	  }
+	| {
+			readonly code: "acceptance_criteria" | "definition_of_done";
+			readonly message: string;
+			/** The item's ID (`AC-2`); null for an item without one. */
+			readonly id: string | null;
+			readonly text: string;
+	  };
 
 /** The result of `issue create`: the new issue as `issue show` reads it back, with its revision. */
 export interface IssueCreate {

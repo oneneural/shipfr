@@ -154,6 +154,11 @@ function isLive(record: ClaimRecord | null, time: ClaimTime, epoch: number): rec
 	);
 }
 
+/** Whether the token the fence state was read with holds the issue's live claim now: the `claim` gate (ADR 0012). */
+export function holdsLiveClaim(state: ClaimState, clock: Date): boolean {
+	return state.holds && isLive(state.record, claimTime(clock, state.highWater), state.epoch.epoch);
+}
+
 /** A live claim as anyone may see it. */
 function viewOf(record: ClaimRecord): ClaimView {
 	return {

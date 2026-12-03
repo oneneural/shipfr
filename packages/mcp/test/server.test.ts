@@ -116,7 +116,7 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("tools/list", () => {
-	it("lists the eighteen tools with titles, annotations and object input schemas", async () => {
+	it("lists the nineteen tools with titles, annotations and object input schemas", async () => {
 		const client = await connect(fakeApi());
 		const { tools } = await client.listTools();
 		expect(tools.map((t) => t.name)).toStrictEqual([
@@ -130,6 +130,7 @@ describe("tools/list", () => {
 			"search",
 			"issue_create",
 			"issue_edit",
+			"issue_move",
 			"issue_block",
 			"issue_unblock",
 			"issue_dep_add",
@@ -222,6 +223,21 @@ describe("tools/list", () => {
 			"expected_revision",
 		]);
 		expect(byName.issue_criteria?.annotations).toMatchObject({ readOnlyHint: false });
+		// issue_move checks or moves; nothing over MCP overrides the workflow (ADR 0012).
+		expect(byName.issue_move?.inputSchema.required).toStrictEqual([
+			"ref",
+			"to",
+			"expected_revision",
+		]);
+		expect(Object.keys(byName.issue_move?.inputSchema.properties ?? {})).toStrictEqual([
+			"project",
+			"ref",
+			"to",
+			"check",
+			"expected_revision",
+			"idempotency_key",
+		]);
+		for (const t of tools) expect(JSON.stringify(t.inputSchema)).not.toContain("override");
 		expect(Object.keys(byName.issue_create?.inputSchema.properties ?? {})).toContain(
 			"acceptance_criteria",
 		);
@@ -284,6 +300,37 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 				blocked_next_action: "Dana picks one",
 				blocked_owner: "dana",
 				idempotency_key: "k-2",
+				holder: { token: TOKEN, actor: "ship-cl", via: "mcp test" },
+			},
+		],
+		[
+			"issue_move",
+			{
+				ref: "ATL-1",
+				to: "review",
+				expected_revision: "sha256:abcdefabcdef",
+				idempotency_key: "k-4",
+			},
+			"editIssue",
+			{
+				scope: { cwd: CWD },
+				ref: "ATL-1",
+				status: "review",
+				expected_revision: "sha256:abcdefabcdef",
+				idempotency_key: "k-4",
+				holder: { token: TOKEN, actor: "ship-cl", via: "mcp test" },
+			},
+		],
+		[
+			"issue_move",
+			{ ref: "ATL-1", to: "In Progress", check: true, expected_revision: "sha256:abcdefabcdef" },
+			"editIssue",
+			{
+				scope: { cwd: CWD },
+				ref: "ATL-1",
+				status: "In Progress",
+				expected_revision: "sha256:abcdefabcdef",
+				check: true,
 				holder: { token: TOKEN, actor: "ship-cl", via: "mcp test" },
 			},
 		],

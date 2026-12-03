@@ -24,6 +24,7 @@ import {
 	type IssueDepArgs,
 	type IssueEditArgs,
 	type IssueListArgs,
+	type IssueMoveArgs,
 	type IssueReleaseArgs,
 	type IssueShowArgs,
 	type IssueUnblockArgs,
@@ -35,6 +36,7 @@ import {
 	issueDepRemoveSchema,
 	issueEditSchema,
 	issueListSchema,
+	issueMoveSchema,
 	issueReleaseSchema,
 	issueShowSchema,
 	issueUnblockSchema,
@@ -267,13 +269,32 @@ export const TOOLS: readonly Tool[] = [
 		name: "issue_edit",
 		title: "Edit an issue",
 		description:
-			"Changes one issue's fields in one write, rewriting only those values in the file (as `shipfr issue edit --json`). expected_revision is required: the revision from issue_show or issue_list. A field left out is not touched; null clears priority, assignee, labels, documents, estimate or due. add_documents links documents by their doc_list path (a path that is not a document is not_found.document with details.reason). A stale revision is conflict.stale_revision with details.current_revision: show the issue again before retrying. Changing status on a claimed issue needs this session's live claim: conflict.claim_held names the owner, and conflict.claim_lost says your claim ended (details.reason); nothing is written, details.submitted has your values, so claim it again with issue_claim or pick other work. Pass a new idempotency_key (a UUID) so the call can be sent again safely if its answer is lost.",
+			"Changes one issue's fields in one write, rewriting only those values in the file (as `shipfr issue edit --json`). expected_revision is required: the revision from issue_show or issue_list. A field left out is not touched; null clears priority, assignee, labels, documents, estimate or due. add_documents links documents by their doc_list path (a path that is not a document is not_found.document with details.reason). A stale revision is conflict.stale_revision with details.current_revision: show the issue again before retrying. A status change is a move along the workflow, checked as issue_move checks it (workflow.transition_refused with details.reasons). Changing status on a claimed issue needs this session's live claim: conflict.claim_held names the owner, and conflict.claim_lost says your claim ended (details.reason); nothing is written, details.submitted has your values, so claim it again with issue_claim or pick other work. Pass a new idempotency_key (a UUID) so the call can be sent again safely if its answer is lost.",
 		schema: issueEditSchema,
 		command: "issue.edit",
 		readOnly: false,
 		// The session's holder goes with every edit, so a status change on an issue it holds passes the fence (SHIP-39).
 		call: (api, args, cwd, session) =>
 			api.editIssue({ scope: scopeOf(cwd, args.project), ...rest(args), holder: session.holder() }),
+	}),
+	tool<IssueMoveArgs>({
+		name: "issue_move",
+		title: "Move an issue along its workflow",
+		description:
+			"Moves an issue to another state of its project's workflow (as `shipfr issue move --json`), writing only its status. The move must be a transition of the workflow (workflow_show: each state's next) and meet the gates of the state entered (its requires): claim (this session's live claim: issue_claim first), prerequisites (every blocked_by issue done or canceled), acceptance_criteria and definition_of_done (every item checked: issue_criteria). A refused move is workflow.transition_refused, nothing written, with details.reasons listing every reason, each with a code (transition or the gate), a message and its facts (next; the criterion's id; the prerequisite's id and status). check: true answers the same without writing. expected_revision is required, as for issue_edit; on a claimed issue only this session's live claim may move it (conflict.claim_held, conflict.claim_lost). There is no override over MCP. Pass a new idempotency_key (a UUID) so the call can be sent again safely.",
+		schema: issueMoveSchema,
+		command: "issue.move",
+		readOnly: false,
+		call: (api, args, cwd, session) =>
+			api.editIssue({
+				scope: scopeOf(cwd, args.project),
+				ref: args.ref,
+				status: args.to,
+				expected_revision: args.expected_revision,
+				...(args.check === undefined ? {} : { check: args.check }),
+				...(args.idempotency_key === undefined ? {} : { idempotency_key: args.idempotency_key }),
+				holder: session.holder(),
+			}),
 	}),
 	tool<IssueBlockArgs>({
 		name: "issue_block",

@@ -1,0 +1,50 @@
+# Moves and gates
+
+How core decides whether an issue may change state (SHIP-82, SHIP-103, [ADR 0012](../../../docs/adr/0012-workflows-acceptance-criteria-and-blocks.md#moves-and-gates)). The code is `src/move.ts`, called by `editIssue` and `createIssue`.
+
+## One rule
+
+Every status change goes through `editIssue`: `issue move`, `issue edit --status`, MCP's `issue_move` and `issue_edit`, and `POST /v1/editIssue`. When the status asked for differs from the file's, the change is a **move**, and `moveReasons` returns every reason it is refused, in this order:
+
+1. **The transition:** the target must be in the current state's `next`, or `next` is `any`. Reason `transition`, with `next` (the slugs it may move to).
+2. **The gates** of the target state's `requires`, in the order written:
+
+| Gate | Holds when | A reason names |
+| --- | --- | --- |
+| `claim` | The caller holds the issue's live claim (`holdsLiveClaim` on the fence state read under the lock) | Nothing more |
+| `prerequisites` | Every `blocked_by` entry names an issue whose state is in the `done` or `canceled` category. An entry that names no issue counts as open | `uid`, `id`, `status`, `category` |
+| `acceptance_criteria` | Every acceptance criterion, removed ones aside, is checked. Items without an ID count by their box | `id` (null without one), `text` |
+| `definition_of_done` | The same for the Definition of Done | `id`, `text` |
+
+Moving to the current state is not a move: nothing is checked or written. The simple preset has no gates and allows any transition, so a project without a `workflow` key refuses nothing it refused in v0.5.0.
+
+## Order in an edit
+
+Under the project lock, in this order: the workflow's validity (`workflow.invalid`), the claim fence (`conflict.claim_held`, `conflict.claim_lost`), an interrupted write's block, the file's validity (`validation.failed`, `schema.unsupported`), the revision (`conflict.stale_revision`), the other values (documents, dependencies, criteria), and then the move. The gates are judged on the issue **as this write would leave it**: the `blocked_by` and body after the same edit. So one edit can check the last item and enter Review, and one that unchecks an item while entering Review is refused.
+
+## Refused
+
+`workflow.transition_refused` (category `validation_failed`, exit 5): nothing is written and no event is published. The message lists every reason (`ATL-44 can't move from In Progress to Review: AC-2 is not checked; AC-4 is not checked; DOD-2 is not checked. Nothing was written.`). `details`:
+
+| Key | Holds |
+| --- | --- |
+| `issue`, `file` | The issue as shown and its file; null for a new issue |
+| `from`, `to` | The slugs; `from` is null for a new issue |
+| `labels` | `{ from, to }`: the states' labels |
+| `reasons` | Every reason: `code`, `message` and the facts above (`MoveReason`) |
+
+## Check only
+
+`check: true` (`--check` on the CLI) runs the same edit to the end and writes nothing: the same refusal with the same reasons, or `change: "unchanged"` with `move.check` true. It needs `status`, and takes no `idempotency_key` and no `override` (`invalid_input`). The fence and the revision check still run, so a check on someone else's claimed issue is `conflict.claim_held`.
+
+## A person's override
+
+`override: { reason }` (`--override --reason` on the CLI) skips the transition and the gates. It never skips the workflow's validity, the claim fence, the revision check or the file's validity. The result's `move.override` and the `issue.edited` event's `override` carry `{ reason, actor }` (the holder's or the CLI actor's name); the file gets only the status. MCP's tools have no override; the HTTP API takes one because the CLI goes through it.
+
+## Creating an issue in a state
+
+`createIssue` runs the gates of the state it starts in against the new issue, with no claim and its new items unchecked: refused as above with `from` null and the hint to start in the workflow's first state. The software preset therefore refuses `issue create --status in_progress`, and `--status review` with any `--ac`.
+
+## What is not a move
+
+`workflow use --map` moves issues from a status the new workflow lacks to one of its states: that is a change of workflow, not a step along one, so it goes through the claim fence but not this rule.
