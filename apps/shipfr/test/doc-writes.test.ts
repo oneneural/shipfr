@@ -15,25 +15,20 @@ import { startService } from "./service-harness.ts";
 import { mcpCall } from "./web-harness.ts";
 
 // ADR 0017, SHIP-282.7: documents and decision records written from the CLI and MCP, inside writable mounts only,
-// guarded by the revision read, the same in a project of its own (a notes folder shaped as a home project: `docs`
-// and `decisions` mounts) and in a project beside its code.
+// guarded by the revision read, the same in a home project and in a project beside its code.
 
 type M = ReturnType<typeof machine>;
 
-/** A project of its own with ADR 0016's two mounts; `decisions` has no folder yet. */
+/** A home project (ADR 0016, `shipfr project create`): `docs` and `decisions` mounts; `decisions` has no folder yet. */
 async function notes(m: M): Promise<string> {
-	const root = m.folder("ShipFR/notes");
-	expect((await m.run(["project", "add", "--init", "--key", "NOTE"], root)).code).toBe(0);
-	mkdirSync(join(root, "docs"));
-	mkdirSync(join(root, "decisions"));
-	expect((await m.run(["doc", "mount", "docs"], root)).code).toBe(0);
-	expect((await m.run(["doc", "mount", "decisions"], root)).code).toBe(0);
+	expect((await m.run(["project", "create", "NOTE", "--name", "Notes"])).code).toBe(0);
+	const root = join(m.home, "ShipFR", "notes");
 	rmdirSync(join(root, "decisions"));
 	return root;
 }
 
 describe("writing documents from the CLI", () => {
-	it("creates, numbers, shows by ID, filters and updates records, in a project of its own", async () => {
+	it("creates, numbers, shows by ID, filters and updates records, in a home project", async () => {
 		const m = machine();
 		const root = await notes(m);
 
