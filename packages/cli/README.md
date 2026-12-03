@@ -57,6 +57,24 @@ Label names are split at commas and trimmed, so a label containing a comma can't
 
 Global options: `--json`, `--project <ref>` (a key, a UID or a path), `--version`, `--help`. The envelope, every error code and the exit codes are in [docs/output.md](docs/output.md).
 
+## Where code goes
+
+`src/run.ts` only builds the program and adds each command group, in the order help lists them. Each group has a module in `src/commands/` and its human output in `src/human/`:
+
+| Group | Command module | Human output |
+| --- | --- | --- |
+| `project`, `workspace` | `project.ts` | `project.ts` |
+| `issue` list, ready, show, create, edit, move | `issue.ts` (options parsed in `issue-input.ts`) | `issue.ts` (show, list), `edit.ts` (writes) |
+| `issue block`, `unblock`, `dep` | `issue-block.ts` | `edit.ts` |
+| `issue ac`, `issue dod` | `issue-criteria.ts` | `edit.ts` |
+| `issue claim`, `renew`, `release`, `revoke`, `next`, `project reset-claims` | `claim.ts` (`reset-claims` is in `project.ts`) | `claim.ts` |
+| `doc` | `doc.ts` | `doc.ts` |
+| `workflow` | `workflow.ts` | `workflow.ts` |
+| `search`, `index` | `search.ts` | `search.ts` |
+| `open`, `service`, `mcp` | `service.ts` | `service.ts` |
+
+A new command goes in its group's module, its renderer in the matching `src/human/` module (re-exported by `src/human.ts`, so commands call `human.<renderer>`), and its name in `commandOf` (`src/argv.ts`) so a usage error names it. A new group gets its own pair of modules and one `register...` call in `run.ts`. What every command shares is in `src/runner.ts` (reporting an outcome, usage errors, `--limit` and `--cursor`, the actor, claim and lease options, `--idempotency-key`) and `src/human/format.ts` (columns, labels, diagnostics, failures, values). Keep each file under 600 lines.
+
 ## Owns, and never
 
 - **Owns:** argument parsing, human output (decision-2: the project first, the important facts in aligned columns, problems grouped by project or file, colour and title cutting only on a TTY, colour only without `NO_COLOR`), the envelope and exit codes.

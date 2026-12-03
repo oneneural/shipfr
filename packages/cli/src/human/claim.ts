@@ -1,0 +1,91 @@
+import type { ClaimsReset, IssueClaim, NextIssue } from "@shipfr/contracts";
+import { type HumanContext, labelled, priorityLabel, projectLine, shown } from "./format.ts";
+
+// Human output of claims: claim, renew, release, revoke, the next issue and resetting a project's claims.
+
+/** What `issue claim`, `renew`, `release` and `revoke` did; `asked` names the command for a call that did nothing. */
+export function issueClaim(
+	{ project, issue, change, claim }: IssueClaim,
+	asked: "claim" | "renew" | "release" | "revoke",
+	ctx: HumanContext,
+): string {
+	const { style } = ctx;
+	const name = shown(issue.id, issue.uid);
+	const said: Record<IssueClaim["change"], string> = {
+		claimed: `Claimed ${name}`,
+		renewed: `Renewed the claim on ${name}`,
+		released: `Released ${name}`,
+		revoked: `Revoked the claim on ${name}`,
+		none: "",
+	};
+	const title = shown(issue.title, "(no title)");
+	const headline =
+		change === "none"
+			? `${name}  ${title} is not claimed; nothing to ${asked}`
+			: `${said[change]}  ${title}`;
+	const fields: [string, string][] =
+		claim === null
+			? []
+			: [
+					["Claimed by", `${claim.actor} (${claim.via})`],
+					["Until", claim.expires_at],
+					["Generation", String(claim.generation)],
+				];
+	return `${[
+		style.bold(projectLine(project, ctx)),
+		"",
+		style.bold(headline),
+		...labelled(fields, style),
+	].join("\n")}\n`;
+}
+
+/** The next ready issue (ADR 0013): the one to start, and the claim taken on it with `--claim`. */
+export function nextIssue({ project, issue, claim }: NextIssue, ctx: HumanContext): string {
+	const { style } = ctx;
+	const fields: [string, string][] = [
+		["Status", issue.status_label],
+		["Priority", issue.priority === null ? "-" : priorityLabel(issue.priority)],
+		["Revision", issue.revision],
+	];
+	if (claim !== null) {
+		fields.push(["Claimed by", `${claim.actor} (${claim.via})`], ["Until", claim.expires_at]);
+	}
+	const headline =
+		claim === null ? `Next: ${issue.id}  ${issue.title}` : `Claimed ${issue.id}  ${issue.title}`;
+	const after =
+		claim === null
+			? `Claim it with \`shipfr issue next --claim\` (or \`shipfr issue claim ${issue.id}\`).`
+			: `The status is unchanged: move it when you start, such as \`shipfr issue move ${issue.id} --to in_progress\`.`;
+	return `${[
+		style.bold(projectLine(project, ctx)),
+		"",
+		style.bold(headline),
+		...labelled(fields, style),
+		"",
+		style.dim(after),
+	].join("\n")}\n`;
+}
+
+export function claimsReset(
+	{ project, epoch, ended, reset_at }: ClaimsReset,
+	ctx: HumanContext,
+): string {
+	const { style } = ctx;
+	const headline =
+		ended === 0
+			? "Reset the claims: none was live"
+			: `Reset the claims: ${ended} live ${ended === 1 ? "claim" : "claims"} ended`;
+	return `${[
+		style.bold(projectLine(project, ctx)),
+		"",
+		style.bold(headline),
+		...labelled(
+			[
+				["Epoch", String(epoch)],
+				["At", reset_at],
+			],
+			style,
+		),
+		"Agents that held one claim it again before changing an issue's status.",
+	].join("\n")}\n`;
+}

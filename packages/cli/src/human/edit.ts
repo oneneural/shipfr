@@ -1,0 +1,243 @@
+import type { Blocker, EditableField, FieldChange, IssueEdit } from "@shipfr/contracts";
+import {
+	estimateValue,
+	fieldValue,
+	fileName,
+	type HumanContext,
+	labelled,
+	lineCount,
+	projectLine,
+	shortRevision,
+	shown,
+	statusLabel,
+} from "./format.ts";
+import { blockerText, criteriaLines } from "./issue.ts";
+
+// Human output of changing an issue: edit, move, block, dependencies, acceptance criteria and Definition of Done.
+
+const CRITERIA_DONE: Readonly<Record<IssueEditCriteria["action"], [string, string]>> = {
+	add: ["added", "already there"],
+	check: ["checked", "already checked"],
+	uncheck: ["unchecked", "already unchecked"],
+	remove: ["removed (struck through)", "already removed"],
+};
+
+type IssueEditCriteria = NonNullable<IssueEdit["criteria"]>;
+
+/** `issue ac` and `issue dod`: what happened to each item named, the section after it, and the revision. */
+export function issueCriteria(result: IssueEdit, ctx: HumanContext): string {
+	const { style } = ctx;
+	const { issue } = result;
+	const name = shown(issue.id, issue.uid ?? fileName(issue.file));
+	const edit = result.criteria;
+	const lines: string[] = [];
+	if (edit !== undefined) {
+		const [done, already] = CRITERIA_DONE[edit.action];
+		for (const item of edit.changed) {
+			lines.push(
+				`${name} ${item.id ?? ""} ${done}${edit.action === "add" ? `: ${item.text}` : "."}`,
+			);
+		}
+		for (const item of edit.already)
+			lines.push(`${name} ${item.id ?? ""} ${already}; nothing to change.`);
+	}
+	if (result.change === "unchanged") lines.push("Nothing written.");
+	const section = edit === undefined ? [] : ["", ...criteriaLines(edit.section, edit.list, ctx)];
+	const fields: [string, string][] = [
+		[
+			"Revision",
+			result.change === "unchanged"
+				? shortRevision(result.revision)
+				: `${shortRevision(result.revision)} ${style.dim(`(was ${shortRevision(result.previous_revision)})`)}`,
+		],
+		["File", issue.file],
+	];
+	return `${style.bold(projectLine(result.project, ctx))}
+
+${[...lines, ...section].join("\n")}
+
+${labelled(fields, style).join("\n")}
+`;
+}
+
+/**
+ * `issue dep add` and `issue dep remove`: what changed for each issue named, what was already so, and what the issue
+ * waits on now.
+ */
+export function issueDep(result: IssueEdit, adding: boolean, ctx: HumanContext): string {
+	const { style } = ctx;
+	const { issue } = result;
+	const name = shown(issue.id, issue.uid ?? fileName(issue.file));
+	const deps = result.dependencies ?? { changed: [], already: [], blockers: [] };
+	const label = (b: Blocker): string => (b.resolved ? shown(b.id, b.uid) : b.uid);
+	const lines: string[] = [
+		...deps.changed.map(
+			(b) => `${name} ${adding ? "now waits on" : "no longer waits on"} ${label(b)}.`,
+		),
+		...deps.already.map(
+			(b) =>
+				`${name} ${adding ? "already waits on" : "doesn't wait on"} ${label(b)}; nothing to change.`,
+		),
+	];
+	if (result.change === "unchanged") lines.push("Nothing written.");
+	const fields: [string, string][] = [
+		...(deps.blockers.length === 0
+			? ([["Waits on", "(nothing)"]] as [string, string][])
+			: deps.blockers.map((b, i): [string, string] => [
+					i === 0 ? "Waits on" : "",
+					blockerText(b, ctx),
+				])),
+		[
+			"Revision",
+			result.change === "unchanged"
+				? shortRevision(result.revision)
+				: `${shortRevision(result.revision)} ${style.dim(`(was ${shortRevision(result.previous_revision)})`)}`,
+		],
+		["File", issue.file],
+	];
+	return `${style.bold(projectLine(result.project, ctx))}
+
+${lines.join("\n")}
+${labelled(fields, style).join("\n")}
+`;
+}
+
+export function issueEdit(result: IssueEdit, ctx: HumanContext): string {
+	const { style } = ctx;
+	const { issue } = result;
+	const name = shown(issue.id, issue.uid ?? fileName(issue.file));
+	const header = style.bold(projectLine(result.project, ctx));
+	if (result.change === "unchanged") {
+		return `${header}
+
+${name} already has these values; nothing written.
+${labelled([["Revision", shortRevision(result.revision)]], style).join("\n")}
+`;
+	}
+	const fields: [string, string][] = [
+		...result.changes.map((change): [string, string] => {
+			const [previous, value] = changeValues(change);
+			return [FIELD_LABEL[change.field], `${previous} -> ${style.ok(value)}`];
+		}),
+		[
+			"Revision",
+			`${shortRevision(result.revision)} ${style.dim(`(was ${shortRevision(result.previous_revision)})`)}`,
+		],
+		["File", issue.file],
+	];
+	return `${header}
+
+${style.bold(`${name}  ${shown(issue.title, "(no title)")}`)}
+${labelled(fields, style).join("\n")}
+`;
+}
+
+/**
+ * `issue move`, and `issue edit` with a status: where the issue moved, or that it can (a check), and a person's
+ * override with its reason.
+ */
+export function issueMove(result: IssueEdit, ctx: HumanContext): string {
+	const { style } = ctx;
+	const { issue, move } = result;
+	const name = shown(issue.id, issue.uid ?? fileName(issue.file));
+	const header = style.bold(projectLine(result.project, ctx));
+	if (move === undefined) {
+		if (result.change === "replaced") return issueEdit(result, ctx);
+		return `${header}
+
+${name} is already ${statusLabel(issue.status)}; nothing written.
+${labelled([["Revision", shortRevision(result.revision)]], style).join("\n")}
+`;
+	}
+	const from = statusLabel(move.from);
+	const to = statusLabel(move.to);
+	if (move.check) {
+		return `${header}
+
+${name} can move from ${from} to ${style.ok(to)}. Nothing was written (--check).
+${labelled([["Revision", shortRevision(result.revision)]], style).join("\n")}
+`;
+	}
+	const others = result.changes.filter((change) => change.field !== "status");
+	const fields: [string, string][] = [
+		...others.map((change): [string, string] => {
+			const [previous, value] = changeValues(change);
+			return [FIELD_LABEL[change.field], `${previous} -> ${style.ok(value)}`];
+		}),
+		...(move.override === null
+			? []
+			: [
+					[
+						"Override",
+						`${move.override.reason}${move.override.actor === null ? "" : style.dim(` (by ${move.override.actor})`)}`,
+					] as [string, string],
+				]),
+		[
+			"Revision",
+			`${shortRevision(result.revision)} ${style.dim(`(was ${shortRevision(result.previous_revision)})`)}`,
+		],
+		["File", issue.file],
+	];
+	return `${header}
+
+${style.bold(`${name}  ${shown(issue.title, "(no title)")}`)}
+Moved from ${from} to ${style.ok(to)}${move.override === null ? "" : style.warning(", skipping the workflow's rules")}.
+${labelled(fields, style).join("\n")}
+`;
+}
+
+/** `issue block` and `issue unblock`: what changed, as `issue edit` shows it, or why nothing was written. */
+export function issueBlock(result: IssueEdit, blocking: boolean, ctx: HumanContext): string {
+	if (result.change === "replaced") return issueEdit(result, ctx);
+	const { style } = ctx;
+	const { issue } = result;
+	const name = shown(issue.id, issue.uid ?? fileName(issue.file));
+	const why = blocking
+		? `${name} is already blocked with these values; nothing written.`
+		: `${name} isn't blocked; nothing written.`;
+	return `${style.bold(projectLine(result.project, ctx))}
+
+${why}
+${labelled([["Revision", shortRevision(result.revision)]], style).join("\n")}
+`;
+}
+
+const FIELD_LABEL: Readonly<Record<EditableField, string>> = {
+	title: "Title",
+	status: "Status",
+	blocked: "Blocked",
+	blocked_type: "Blocked type",
+	blocked_reason: "Blocked reason",
+	blocked_owner: "Next by",
+	blocked_next_action: "Next action",
+	priority: "Priority",
+	assignee: "Assignee",
+	labels: "Labels",
+	estimate: "Estimate",
+	due: "Due",
+	blocked_by: "Waits on",
+	documents: "Documents",
+	body: "Body",
+};
+
+/** A change's old and new value as `issue edit` shows them; the body by its number of lines. */
+function changeValues(change: FieldChange): [string, string] {
+	switch (change.field) {
+		case "labels":
+		case "documents":
+		case "blocked_by":
+			return [labelsText(change.previous), labelsText(change.value)];
+		case "estimate":
+			return [estimateValue(change.previous), estimateValue(change.value)];
+		case "body":
+			return [lineCount(change.previous), lineCount(change.value)];
+		case "blocked":
+			return [change.previous ? "yes" : "no", change.value ? "yes" : "no"];
+		default:
+			return [fieldValue(change.field, change.previous), fieldValue(change.field, change.value)];
+	}
+}
+
+function labelsText(labels: readonly string[]): string {
+	return labels.length === 0 ? "(none)" : labels.join(", ");
+}

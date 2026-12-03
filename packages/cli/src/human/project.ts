@@ -1,0 +1,206 @@
+import type {
+	AddProjectResult,
+	ProjectDetail,
+	ProjectList,
+	ProjectSummary,
+	RelocateProjectResult,
+	WorkspaceInfo,
+} from "@shipfr/contracts";
+import {
+	columns,
+	count,
+	diagnosticLines,
+	type HumanContext,
+	indent,
+	labelled,
+	STATE_LABEL,
+	shortRevision,
+	shown,
+	tilde,
+	title,
+} from "./format.ts";
+
+// Human output of the project commands and `workspace`.
+
+export function projectList({ projects }: ProjectList, ctx: HumanContext): string {
+	const { style } = ctx;
+	if (projects.length === 0) {
+		return "No projects registered yet.\nRun `shipfr project add` in a project folder to register it.\n";
+	}
+	const rows = projects.map((p) => [
+		shown(p.key, "-"),
+		shown(p.name, "-"),
+		issueCount(p.issue_count),
+		tilde(p.path, ctx.home),
+		STATE_LABEL[p.state],
+	]);
+	const table = columns([["KEY", "NAME", "ISSUES", "PATH", ""], ...rows]).map((line, index) => {
+		if (index === 0) return style.dim(line);
+		const project = projects[index - 1];
+		return project !== undefined && project.state !== "ok" ? style.warning(line) : line;
+	});
+	const troubled = projects.filter((p) => p.diagnostics.some((d) => d.severity !== "note"));
+	const summary = `${count(projects.length, "project")}${troubled.length > 0 ? `, ${troubled.length} with problems` : ""}`;
+	const problems = projects
+		.filter((p) => p.diagnostics.length > 0)
+		.map((p) => `${style.bold(heading(p, ctx))}\n${diagnosticLines(p.diagnostics, ctx)}`);
+	return [
+		table.join("\n"),
+		"",
+		style.dim(summary),
+		...(problems.length > 0 ? ["", ...problems] : []),
+		"",
+	].join("\n");
+}
+
+export function projectDetail(project: ProjectDetail, ctx: HumanContext): string {
+	const { style } = ctx;
+	const revision = project.descriptor.revision;
+	const fields: [string, string][] = [
+		["Path", tilde(project.path, ctx.home)],
+		["UID", project.uid],
+		["State", project.state === "ok" ? "ok" : STATE_LABEL[project.state]],
+		["Issues", issueCount(project.issue_count)],
+		["Added", project.added_at],
+		...(project.git === null
+			? []
+			: [["Home branch", shortRef(project.git.home_branch)] as [string, string]]),
+		...(ctx.worktree === undefined
+			? []
+			: [
+					["Worktree", `${tilde(ctx.worktree, ctx.home)} (reaches the queue at Path)`] as [
+						string,
+						string,
+					],
+				]),
+		...(project.created_at === null ? [] : [["Created", project.created_at] as [string, string]]),
+		...(project.description === null
+			? []
+			: [["Description", project.description] as [string, string]]),
+		[
+			"Descriptor",
+			`${project.descriptor.file}${revision === null ? "" : `  ${shortRevision(revision)}`}`,
+		],
+	];
+	const lines = [style.bold(title(project)), ...labelled(fields, style)];
+	if (project.documentation.length > 0) {
+		lines.push(
+			"",
+			style.bold("Documentation"),
+			...columns(project.documentation.map((mount) => [mount.key, mount.path])).map(
+				(line) => `  ${line}`,
+			),
+		);
+	}
+	if (project.diagnostics.length > 0) {
+		lines.push("", style.bold("Problems"), diagnosticLines(project.diagnostics, ctx));
+	}
+	const overview = project.overview?.trim() ?? "";
+	if (overview !== "") lines.push("", style.bold("Overview"), indent(overview));
+	return `${lines.join("\n")}\n`;
+}
+
+export function addResult({ outcome, project }: AddProjectResult, ctx: HumanContext): string {
+	const { style } = ctx;
+	const path = tilde(project.path, ctx.home);
+	const name = style.bold(title(project));
+	switch (outcome) {
+		case "initialized":
+			return `${style.ok("Created")} ${path}/${project.descriptor.file} and registered ${name}\n${labelled([["UID", project.uid]], style).join("\n")}\n`;
+		case "registered":
+			return `${style.ok("Registered")} ${name}\n${labelled(
+				[
+					["Path", path],
+					["UID", project.uid],
+					...(project.state === "read_only"
+						? [["State", "read-only: a newer schema, never written by this ShipFR"] as const]
+						: []),
+				],
+				style,
+			).join("\n")}\n`;
+		case "already_registered":
+			return ctx.worktree === undefined
+				? `${name} is already registered at ${path}. Nothing changed.\n`
+				: `${name} is registered at ${path}. ${tilde(ctx.worktree, ctx.home)} is another Git worktree of its repository, so commands here use that queue. Nothing changed.\n`;
+	}
+}
+
+export function relocateResult(result: RelocateProjectResult, ctx: HumanContext): string {
+	const { style } = ctx;
+	const { project } = result;
+	const path = tilde(project.path, ctx.home);
+	const name = style.bold(title(project));
+	if (result.outcome === "already_registered") {
+		return `${name} is already registered at ${path}. Nothing changed.\n`;
+	}
+	const branch = branchChange(result);
+	if (result.outcome === "branch_accepted") {
+		return `${style.ok("Updated")} ${name} at ${path}\n${labelled(branch, style).join("\n")}\n`;
+	}
+	const previous = tilde(result.previous_path, ctx.home);
+	const checked =
+		result.previous_state === "same_folder"
+			? `The old path ${previous} now leads to this folder.`
+			: result.previous_state === "other_worktree"
+				? `${previous} is another Git worktree of the same repository: the queue now lives here.`
+				: `The old folder ${previous} no longer holds this project.`;
+	return `${style.ok("Relocated")} ${name}\n${labelled(
+		[
+			["From", previous],
+			["To", path],
+			["UID", project.uid],
+			...branch,
+			...(project.state === "read_only"
+				? [["State", "read-only: a newer schema, never written by this ShipFR"] as const]
+				: []),
+		],
+		style,
+	).join("\n")}\n${checked}\n`;
+}
+
+export function workspace(info: WorkspaceInfo, ctx: HumanContext): string {
+	const registry = tilde(info.registry_path, ctx.home);
+	return `${labelled(
+		[
+			["Data folder", tilde(info.data_folder, ctx.home)],
+			[
+				"Registry",
+				info.registry_exists
+					? registry
+					: `${registry} ${ctx.style.dim("(not created yet: the first `shipfr project add` creates it)")}`,
+			],
+			["Projects", String(info.project_count)],
+		],
+		ctx.style,
+	).join("\n")}\n`;
+}
+
+/** `refs/heads/main` as people say it: `main`. */
+function shortRef(ref: string): string {
+	return ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : ref;
+}
+
+/** The home-branch lines of a relocation: the branch it records now, and the one before when it changed. */
+function branchChange(result: RelocateProjectResult): (readonly [string, string])[] {
+	const now = result.project.git;
+	if (now === null && result.previous_home_branch === null) return [];
+	const lines: (readonly [string, string])[] = [
+		[
+			"Home branch",
+			now === null ? "none (no longer in a Git repository)" : shortRef(now.home_branch),
+		],
+	];
+	if (result.previous_home_branch !== null) {
+		lines.push(["Was", shortRef(result.previous_home_branch)]);
+	}
+	return lines;
+}
+
+function issueCount(n: number | null): string {
+	return n === null ? "-" : String(n);
+}
+
+function heading(project: ProjectSummary, ctx: HumanContext): string {
+	const path = tilde(project.path, ctx.home);
+	return project.key === null ? path : `${project.key}  ${path}`;
+}

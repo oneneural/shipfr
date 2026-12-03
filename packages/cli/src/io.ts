@@ -1,0 +1,56 @@
+import type { McpControl, Outcome, ServiceControl, ShipfrApi } from "@shipfr/contracts";
+
+// Everything the CLI takes from its process.
+
+export interface OutputStream {
+	write(text: string): unknown;
+	readonly isTTY?: boolean;
+	/** The terminal width, when it is one. */
+	readonly columns?: number;
+}
+
+/** Standard input, read only when a command asks for it (`--body-file -`). */
+export interface InputStream {
+	/** True when it is a terminal: the CLI then refuses to wait for typed input. */
+	readonly isTTY?: boolean;
+	/** Everything until the end of the stream. */
+	readAll(): Promise<Uint8Array>;
+}
+
+/** Everything the CLI uses from its process, passed in, so it runs the same in tests and reads nothing global. */
+export interface CliIo {
+	/** The arguments after the program name. */
+	readonly argv: readonly string[];
+	readonly cwd: string;
+	readonly env: Readonly<Record<string, string | undefined>>;
+	readonly stdin: InputStream;
+	/** The bytes of a file a command names, such as `--body-file notes.md`, relative to `cwd`. */
+	readFile(path: string): Promise<Uint8Array>;
+	readonly stdout: OutputStream;
+	readonly stderr: OutputStream;
+	readonly api: ShipfrApi;
+	/** Starts, inspects and stops the local service. */
+	readonly service: ServiceControl;
+	/** Serves MCP on standard input and output (`shipfr mcp start`). */
+	readonly mcp: McpControl;
+	/** Opens a link in the person's default browser (`shipfr open`). */
+	readonly browser: Browser;
+	/** The CLI's claim tokens, one per actor, kept where only the user can read them (SHIP-41). */
+	readonly holders: HolderTokens;
+	/** The OS user's name: the actor of a claim when neither --actor nor SHIPFR_ACTOR gives one. */
+	readonly user?: string;
+	readonly version: string;
+}
+
+/** Where the CLI keeps each actor's claim token; the token is never printed or put on a command line. */
+export interface HolderTokens {
+	tokenFor(actor: string): Promise<Outcome<string>>;
+	/** The actor's token if it ever claimed; null otherwise. Creates nothing. */
+	existingToken(actor: string): Promise<Outcome<string | null>>;
+}
+
+/** The person's default browser. */
+export interface Browser {
+	/** Asks the system to open `url`; false when no browser could be started. */
+	open(url: string): Promise<boolean>;
+}

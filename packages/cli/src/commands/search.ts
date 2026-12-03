@@ -1,0 +1,59 @@
+import type { Command } from "commander";
+import * as human from "../human.ts";
+import { type Runner, scopeOf } from "../runner.ts";
+
+// `search` and `index`.
+export function registerSearch(cli: Runner, program: Command): void {
+	program
+		.command("search <query...>")
+		.description(
+			"find issues and documents by their words, an ID (ATL-42) or a path, in the project you are in (or every project outside one)",
+		)
+		.option("--all", "search every registered project")
+		.option("--limit <n>", "how many hits to show (1 to 100, default 20)")
+		.option("--offset <n>", "skip this many hits, for the next page")
+		.action(async (words: string[], _options: unknown, command: Command) => {
+			cli.ran = "search";
+			const options = command.optsWithGlobals<{
+				project?: string;
+				all?: boolean;
+				limit?: string;
+				offset?: string;
+			}>();
+			const limit = cli.wholeNumber(options.limit, "--limit");
+			const offset = cli.wholeNumber(options.offset, "--offset");
+			if (limit === null || offset === null) return;
+			const outcome = await cli.io.api.search({
+				scope: scopeOf(cli.io.cwd, options.project),
+				query: words.join(" "),
+				...(options.all === true ? { all: true } : {}),
+				...(limit === undefined ? {} : { limit }),
+				...(offset === undefined ? {} : { offset }),
+			});
+			cli.report("search", outcome, (value, here) => human.searchResult(value, here));
+		});
+
+	const index = program
+		.command("index")
+		.description("the search index: a copy of the projects' text that ShipFR can always rebuild");
+
+	index
+		.command("status")
+		.description("how current the search index is for each project (or --project's)")
+		.action(async (_options: unknown, command: Command) => {
+			cli.ran = "index.status";
+			const { project: chosen } = command.optsWithGlobals<{ project?: string }>();
+			const outcome = await cli.io.api.indexStatus({ scope: scopeOf(cli.io.cwd, chosen) });
+			cli.report("index.status", outcome, (value, here) => human.indexStatus(value, here));
+		});
+
+	index
+		.command("rebuild")
+		.description("empty the search index (or --project's part) and build it again from the files")
+		.action(async (_options: unknown, command: Command) => {
+			cli.ran = "index.rebuild";
+			const { project: chosen } = command.optsWithGlobals<{ project?: string }>();
+			const outcome = await cli.io.api.rebuildIndex({ scope: scopeOf(cli.io.cwd, chosen) });
+			cli.report("index.rebuild", outcome, (value, here) => human.indexRebuild(value, here));
+		});
+}

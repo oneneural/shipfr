@@ -1,0 +1,122 @@
+import type { ClaimHolder, CommandName } from "@shipfr/contracts";
+import type { Command } from "commander";
+import * as human from "../human.ts";
+import {
+	ACTOR_OPTION,
+	type ClaimOptions,
+	keyOf,
+	LEASE_OPTION,
+	NO_ACTOR,
+	type Runner,
+	scopeOf,
+} from "../runner.ts";
+
+// Claims: `issue claim`, `renew`, `release`, `revoke`, and `issue next` (also `shipfr next`).
+export function registerClaims(cli: Runner, issue: Command): void {
+	for (const asked of ["claim", "renew"] as const) {
+		issue
+			.command(`${asked} <ref>`)
+			.description(
+				asked === "claim"
+					? "claim an issue: a lease that tells others you are working on it (a claim you hold is renewed)"
+					: "renew your claim on an issue before its lease ends",
+			)
+			.option(...LEASE_OPTION)
+			.option(...ACTOR_OPTION)
+			.action(async (ref: string, _options: unknown, command: Command) => {
+				const name: CommandName = asked === "claim" ? "issue.claim" : "issue.renew";
+				cli.ran = name;
+				const options = command.optsWithGlobals<ClaimOptions>();
+				const lease = cli.leaseOf(options);
+				if (typeof lease === "string") return cli.usage(lease);
+				const holder = await cli.holderOf(name, options);
+				if (holder === null) return;
+				const input = { scope: scopeOf(cli.io.cwd, options.project), ref, holder, ...lease };
+				const outcome =
+					asked === "claim"
+						? await cli.io.api.claimIssue(input)
+						: await cli.io.api.renewClaim(input);
+				cli.report(name, outcome, (value, here) => human.issueClaim(value, asked, here));
+			});
+	}
+
+	issue
+		.command("release <ref>")
+		.description("end your claim on an issue, so others can take it")
+		.option(...ACTOR_OPTION)
+		.action(async (ref: string, _options: unknown, command: Command) => {
+			cli.ran = "issue.release";
+			const options = command.optsWithGlobals<ClaimOptions>();
+			const holder = await cli.holderOf("issue.release", options);
+			if (holder === null) return;
+			const outcome = await cli.io.api.releaseClaim({
+				scope: scopeOf(cli.io.cwd, options.project),
+				ref,
+				holder,
+			});
+			cli.report("issue.release", outcome, (value, here) =>
+				human.issueClaim(value, "release", here),
+			);
+		});
+
+	issue
+		.command("revoke <ref>")
+		.description(
+			"end anyone's claim on an issue: take it back from an agent that stopped or is stuck",
+		)
+		.option(
+			"--actor <name>",
+			"who revokes it, as recorded (default: SHIPFR_ACTOR, else your user name)",
+		)
+		.action(async (ref: string, _options: unknown, command: Command) => {
+			cli.ran = "issue.revoke";
+			const options = command.optsWithGlobals<ClaimOptions>();
+			const actor = cli.actorOf(options);
+			if (actor === null) return cli.usage(NO_ACTOR);
+			const outcome = await cli.io.api.revokeClaim({
+				scope: scopeOf(cli.io.cwd, options.project),
+				ref,
+				actor,
+			});
+			cli.report("issue.revoke", outcome, (value, here) => human.issueClaim(value, "revoke", here));
+		});
+}
+
+// Next (ADR 0013): the first ready issue; with --claim, picked and claimed in one step, so two agents never get
+// the same one. `shipfr next` is the same command.
+export function registerNext(cli: Runner, parent: Command, name: string): void {
+	parent
+		.command(name)
+		.description(
+			"the next issue to start: the first of issue ready; with --claim, claim it in the same step so no one else gets it",
+		)
+		.option("--claim", "claim it for you in the same step (the status is unchanged)")
+		.option(...LEASE_OPTION)
+		.option(...ACTOR_OPTION)
+		.option(
+			"--idempotency-key <key>",
+			"with --claim, claim at most once: running it again with the same key returns the same issue",
+		)
+		.action(async (_options: unknown, command: Command) => {
+			cli.ran = "issue.next";
+			const options = command.optsWithGlobals<
+				ClaimOptions & { claim?: boolean; idempotencyKey?: string }
+			>();
+			const lease = cli.leaseOf(options);
+			if (typeof lease === "string") return cli.usage(lease);
+			let holder: ClaimHolder | undefined;
+			if (options.claim === true) {
+				const made = await cli.holderOf("issue.next", options);
+				if (made === null) return;
+				holder = made;
+			}
+			const outcome = await cli.io.api.nextIssue({
+				scope: scopeOf(cli.io.cwd, options.project),
+				...(options.claim === true ? { claim: true } : {}),
+				...(holder === undefined ? {} : { holder }),
+				...lease,
+				...keyOf(options),
+			});
+			cli.report("issue.next", outcome, (value, here) => human.nextIssue(value, here));
+		});
+}
