@@ -19,6 +19,7 @@ import {
 	renameSync,
 	rmSync,
 	statSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { connect } from "node:net";
@@ -2129,31 +2130,50 @@ try {
 	);
 	servicePid = undefined;
 
-	// The M1 journey helper (docs/m1-journey.md) against the installed binary: two MCP agents racing for a claim, a
-	// stale edit, the service killed mid-write and recovered, the search index deleted and rebuilt, an agent refused
-	// Review until it checks its acceptance criteria, two launchers racing through the launch recipe in a Git
-	// repository, the loser making no worktree, and an agent under a profile running next with claim and start,
-	// progress, a handoff, a reconnect that resumes by the handle, and the submit.
-	const journey = spawnSync(
-		process.execPath,
-		[join(app, "scripts", "journey.ts"), "--bin", bin, "--rounds", "6", "--writes", "10"],
-		{
-			cwd: home,
-			env: { ...shipfrEnv, SHIPFR_SERVICE_PORT: SERVICE_PORT },
-			encoding: "utf8",
-			timeout: 300_000,
-		},
+	// The journey helper (docs/m1-journey.md, docs/m2-journey.md) against the installed binary: two MCP agents racing
+	// for a claim, a stale edit, the service killed mid-write and recovered, the search index deleted and rebuilt, an
+	// agent refused Review until it checks its acceptance criteria, two launchers racing through the launch recipe in a
+	// Git repository, the loser making no worktree, and doc-1's M2 loop: mcp doctor, two agents under profiles racing
+	// for one issue (the loser refused before any work), the context pack, progress, a handoff, a reconnect that
+	// resumes by the handle, a submit refused until every criterion and Definition of Done item is checked, and the
+	// submit.
+	const helper = (args: readonly string[], env: Record<string, string>, steps: number): void => {
+		const journey = spawnSync(
+			process.execPath,
+			[join(app, "scripts", "journey.ts"), "--bin", bin, ...args],
+			{ cwd: home, env, encoding: "utf8", timeout: 300_000 },
+		);
+		process.stdout.write(`\n${indent(journey.stdout.trimEnd())}\n\n`);
+		check(
+			journey.status === 0 && journey.stdout.includes(`PASS: ${steps} of ${steps} steps`),
+			`the journey helper ${args.join(" ")} passes its ${steps === 1 ? "step" : `${steps} steps`} against the installed binary`,
+			{
+				label: `node apps/shipfr/scripts/journey.ts ${args.join(" ")}`,
+				code: journey.status,
+				stdout: journey.stdout,
+				stderr: journey.stderr,
+			},
+		);
+	};
+	helper(
+		["--rounds", "6", "--writes", "10"],
+		{ ...shipfrEnv, SHIPFR_SERVICE_PORT: SERVICE_PORT },
+		7,
 	);
-	process.stdout.write(`\n${indent(journey.stdout.trimEnd())}\n\n`);
-	check(
-		journey.status === 0 && journey.stdout.includes("PASS: 7 of 7 steps"),
-		"the journey helper passes its seven steps against the installed binary",
+
+	// The M2 loop again in a project outside any Git repository, with no git to run (SHIP-109): PATH holds only the
+	// installed shipfr and node.
+	const noGit = join(root, "no-git-path");
+	mkdirSync(noGit);
+	symlinkSync(process.execPath, join(noGit, "node"));
+	helper(
+		["--without-git"],
 		{
-			label: "node apps/shipfr/scripts/journey.ts",
-			code: journey.status,
-			stdout: journey.stdout,
-			stderr: journey.stderr,
+			...shipfrEnv,
+			PATH: `${dirname(bin)}:${noGit}`,
+			SHIPFR_SERVICE_PORT: SERVICE_PORT,
 		},
+		1,
 	);
 } finally {
 	rmSync(root, { recursive: true, force: true });

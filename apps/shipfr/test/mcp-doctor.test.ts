@@ -137,10 +137,50 @@ describe("mcp doctor", () => {
 	});
 
 	it("warns when the shipfr on PATH isn't the one running the doctor", async () => {
-		const { deps } = withShim(fakeServer("ok"));
-		const outcome = await mcpDoctor(deps({ entry: fake }), {});
+		const { m, deps } = withShim(fakeServer("ok"));
+		// Another install's script: the shim on PATH never names it.
+		const other = join(m.folder("other"), "bin.js");
+		writeFileSync(other, "");
+		const outcome = await mcpDoctor(deps({ entry: other }), {});
 		expect(outcome).toMatchObject({ ok: true, warnings: [{ code: "mcp.path_mismatch" }] });
 		expect(outcome.ok && outcome.value.checks[0]).toMatchObject({ name: "shipfr", status: "warn" });
+	});
+
+	it("gives no mismatch for a wrapper script that runs the doctor's own entry, as pnpm's shims do", async () => {
+		const m = machine();
+		const bin = m.folder("bin");
+		// pnpm's global shim: the entry named relative to the shim's folder, symlinked like a package store.
+		const store = m.folder("store/shipfr/dist");
+		writeFileSync(join(store, "bin.ts"), readFileSync(fake));
+		mkdirSync(join(m.home, "pkgs"), { recursive: true });
+		symlinkSync(join(m.home, "store", "shipfr"), join(m.home, "pkgs", "shipfr"));
+		writeFileSync(
+			join(bin, "shipfr"),
+			[
+				"#!/bin/sh",
+				`basedir=$(dirname "$(echo "$0" | sed -e 's,\\\\,/,g')")`,
+				`export FAKE_MCP=ok FAKE_MCP_UID=${UID}`,
+				'if [ -x "$basedir/node" ]; then',
+				'  exec "$basedir/node"  "$basedir/../pkgs/shipfr/dist/bin.ts" "$@"',
+				"else",
+				`  exec "${process.execPath}"  "$basedir/../pkgs/shipfr/dist/bin.ts" "$@"`,
+				"fi",
+				"",
+			].join("\n"),
+		);
+		chmodSync(join(bin, "shipfr"), 0o755);
+		const deps: McpDoctorDeps = {
+			cwd: m.home,
+			env: { PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`, HOME: m.home },
+			home: m.home,
+			version: "1.0.0",
+			entry: join(store, "bin.ts"),
+			api: api(),
+			service: running,
+		};
+		const outcome = await mcpDoctor(deps, {});
+		expect(outcome).toMatchObject({ ok: true, warnings: [] });
+		expect(outcome.ok && outcome.value.checks[0]).toMatchObject({ name: "shipfr", status: "ok" });
 	});
 
 	it("fails with mcp.not_on_path when no shipfr is on PATH, and skips the server", async () => {

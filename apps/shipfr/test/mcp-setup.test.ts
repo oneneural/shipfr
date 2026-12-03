@@ -213,7 +213,7 @@ describe("shipfr mcp doctor", () => {
 		expect(run.code, run.stdout).toBe(0);
 		const { data, meta } = JSON.parse(run.stdout) as SuccessEnvelope<McpDoctor>;
 		expect(data.checks.map((c) => [c.name, c.status])).toStrictEqual([
-			["shipfr", "warn"],
+			["shipfr", "ok"],
 			["project", "ok"],
 			["service", "ok"],
 			["mcp", "ok"],
@@ -228,11 +228,8 @@ describe("shipfr mcp doctor", () => {
 		expect(data.tools.count).toBe(29);
 		expect(data.tools.names).toContain("server_info");
 		expect(data.protocol_versions).toContain(data.protocol_version);
-		// The shim on PATH isn't the binary itself; the client has no entry yet.
-		expect(meta.warnings.map((w) => w.code)).toStrictEqual([
-			"mcp.path_mismatch",
-			"mcp.client_not_configured",
-		]);
+		// The shim on PATH is a wrapper that runs this binary, so it is this ShipFR; the client has no entry yet.
+		expect(meta.warnings.map((w) => w.code)).toStrictEqual(["mcp.client_not_configured"]);
 
 		shipfr(["mcp", "setup", "codex", "--write"], atlas, m, env);
 		const text = shipfr(["mcp", "doctor", "--client", "codex"], atlas, m, env);
