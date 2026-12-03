@@ -1,4 +1,10 @@
-import { ESTIMATE_UNITS, ISSUE_STATUSES, PRIORITIES, type ValidationCode } from "@shipfr/contracts";
+import {
+	BLOCKED_TYPES,
+	ESTIMATE_UNITS,
+	ISSUE_STATUSES,
+	PRIORITIES,
+	type ValidationCode,
+} from "@shipfr/contracts";
 
 /** A value that breaks its key's rule: `wrong_type` or `bad_value`, and what the value must be. */
 interface ValueProblem {
@@ -85,6 +91,7 @@ function oneOf(values: readonly string[]): ValueCheck {
 
 export const status: ValueCheck = oneOf(ISSUE_STATUSES);
 export const priority: ValueCheck = oneOf(PRIORITIES);
+export const blockedType: ValueCheck = oneOf(BLOCKED_TYPES);
 
 export const boolean: ValueCheck = (value) =>
 	typeof value === "boolean" ? null : wrongType("true or false");

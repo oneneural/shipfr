@@ -57,8 +57,8 @@ interface EditPorts {
 }
 
 /**
- * Changes an issue's title, status, priority, assignee, labels, estimate, due date and body in one write (SHIP-25,
- * SHIP-35, SHIP-64). Every value is checked first. Under the project lock, core reads the project and every issue
+ * Changes an issue's title, status, blocked keys, priority, assignee, labels, estimate, due date and body in one
+ * write (SHIP-25, SHIP-35, SHIP-64, SHIP-83). Every value is checked first. Under the project lock, core reads the project and every issue
  * file again, refuses a file ShipFR must not write, checks the expected revision, and asks the writer to splice only
  * the values that differ into bytes that still have the revision core read, so no change made after that read is
  * ever overwritten. The write is recorded in the write journal (`journaledWrite`). With an idempotency key, a repeated
@@ -66,7 +66,7 @@ interface EditPorts {
  * written again only by an edit that names its current revision: the caller has seen it as it is. An edit with
  * only an expected revision changes nothing and checks the revision.
  *
- * An edit that sets a field a claim protects (status; decision-28) is fenced under the lock, before the revision is
+ * An edit that sets a field a claim protects (status and the blocked keys; decision-28, ADR 0012) is fenced under the lock, before the revision is
  * checked (SHIP-39): on an issue someone holds only the holder may set it, and a caller whose own claim ended other
  * than by its release must claim again (`fenceCheck`). It gets its values back in the conflict; nothing is written.
  */
@@ -342,6 +342,13 @@ function changesOf(
 	};
 	text("title");
 	text("status");
+	if (asked.blocked !== undefined && asked.blocked !== detail.blocked) {
+		changes.push({ field: "blocked", previous: detail.blocked, value: asked.blocked });
+	}
+	text("blocked_type");
+	text("blocked_reason");
+	text("blocked_owner");
+	text("blocked_next_action");
 	text("priority");
 	text("assignee");
 	if (asked.labels !== undefined) {
@@ -369,6 +376,14 @@ function textValue(detail: IssueDetail, field: TextField): string | null {
 			return detail.title;
 		case "status":
 			return detail.status;
+		case "blocked_type":
+			return detail.blocked_type;
+		case "blocked_reason":
+			return detail.blocked_reason;
+		case "blocked_owner":
+			return detail.blocked_owner;
+		case "blocked_next_action":
+			return detail.blocked_next_action;
 		case "priority":
 			return detail.priority;
 		case "assignee":
@@ -404,6 +419,11 @@ function fieldEdit(change: FieldChange): FieldEdit[] {
 			];
 		case "due":
 			return [{ key: "due", value: change.value, quote: true }];
+		// Free text is double-quoted where it is written new, as ADR 0012's example has it.
+		case "blocked_reason":
+		case "blocked_owner":
+		case "blocked_next_action":
+			return [{ key: change.field, value: change.value, quote: true }];
 		default:
 			return [{ key: change.field, value: change.value }];
 	}
@@ -443,6 +463,17 @@ function applied(summary: IssueSummary, changes: readonly FieldChange[]): IssueS
 				break;
 			case "labels":
 				next = { ...next, labels: change.value };
+				break;
+			case "blocked":
+				next = { ...next, blocked: change.value };
+				break;
+			case "blocked_type":
+				next = { ...next, blocked_type: change.value as IssueSummary["blocked_type"] };
+				break;
+			case "blocked_reason":
+			case "blocked_owner":
+			case "blocked_next_action":
+				next = { ...next, [change.field]: change.value };
 				break;
 			default:
 				break;

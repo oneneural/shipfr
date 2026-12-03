@@ -16,7 +16,7 @@ Edits never parse the body: field edits don't touch it, and a body edit replaces
 
 `editSource(bytes, { fields: [{ key, value, quote? }], body?, expectedRevision })` edits several keys and the body in one call: all of them or none.
 
-1. Check the input: distinct keys of letters, digits, `_` and `-`; each value `null` (clear), a string (a non-empty single line, without control characters, line separators or surrounding spaces), a finite number, a list of at least one such string, or a mapping of such keys to strings or finite numbers; a body without NUL. Otherwise `invalid_input`.
+1. Check the input: distinct keys of letters, digits, `_` and `-`; each value `null` (clear), a string (a non-empty single line, without control characters, line separators or surrounding spaces), a finite number, a boolean, a list of at least one such string, or a mapping of such keys to strings or finite numbers; a body without NUL. Otherwise `invalid_input`.
 2. Compare the file's revision with the expected revision. A mismatch returns `conflict.stale_revision` with both revisions, before the file is even parsed.
 3. Decode and parse (below). A problem returns `malformed` or `refused` with diagnostics.
 4. Plan each key and the body (below). One refusal refuses the whole edit. A key that already holds the value is left alone; when every key and the body do, the result is `unchanged` with the original bytes.
@@ -73,7 +73,7 @@ For any key (`status` in the examples):
 | A clear of a list or mapping | `null` in place of the whole value: for a block value that means in place of its entry lines, which are the value; the key's line stays and nothing else moves. An empty or missing one is left as it is. Callers clear rather than write an empty list |
 | A body | The text after the closing `---` line is replaced; every frontmatter byte stays. The new body's line breaks (LF or CRLF) become the newline that ends the closing line, so a CRLF file stays CRLF; a lone CR is left as it is. Nothing is added: no final newline the caller didn't give. When the closing `---` ends the file with no newline, a non-empty body goes after one newline (the file's), the only byte outside the body this adds. A body that differs from the file's only in its line breaks is unchanged. A heading in the body is never the title (ADR 0001) |
 
-Numbers are written as the shortest decimal that reads back as the same number (`3`, `2.5`).
+Numbers are written as the shortest decimal that reads back as the same number (`3`, `2.5`). Booleans are written plain, `true` or `false` (ShipFR's `blocked`, ADR 0012); a value that already reads as the same boolean (`True`) is left alone.
 
 ## What is refused
 

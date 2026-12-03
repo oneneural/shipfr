@@ -17,18 +17,22 @@ import {
 	type DocShowArgs,
 	docListSchema,
 	docShowSchema,
+	type IssueBlockArgs,
 	type IssueClaimArgs,
 	type IssueCreateArgs,
 	type IssueEditArgs,
 	type IssueListArgs,
 	type IssueReleaseArgs,
 	type IssueShowArgs,
+	type IssueUnblockArgs,
+	issueBlockSchema,
 	issueClaimSchema,
 	issueCreateSchema,
 	issueEditSchema,
 	issueListSchema,
 	issueReleaseSchema,
 	issueShowSchema,
+	issueUnblockSchema,
 	type ProjectListArgs,
 	type ProjectShowArgs,
 	projectListSchema,
@@ -120,14 +124,19 @@ export const TOOLS: readonly Tool[] = [
 		name: "issue_list",
 		title: "List issues",
 		description:
-			"A project's issues by readable number, each with its status, priority, assignee, labels, problems and revision (as `shipfr issue list --json`). Filter by status. Paged: pass next_cursor back as cursor; total counts every issue file.",
+			"A project's issues by readable number, each with its status, whether it is blocked (with the type, note, owner and next action), priority, assignee, labels, problems and revision (as `shipfr issue list --json`). Filter by status, and by blocked. Paged: pass next_cursor back as cursor; total counts every issue file.",
 		schema: issueListSchema,
 		command: "issue.list",
 		readOnly: true,
 		async call(api, args, cwd) {
 			const listed = await api.listIssues({ scope: scopeOf(cwd, args.project), ...rest(args) });
 			if (!listed.ok) return listed;
-			const list = JSON.stringify(["issue_list", args.project ?? null, args.status ?? null]);
+			const list = JSON.stringify([
+				"issue_list",
+				args.project ?? null,
+				args.status ?? null,
+				args.blocked ?? null,
+			]);
 			const page = pageOf(listed.value.issues, list, args.limit, args.cursor);
 			if (!page.ok) return page;
 			const value: IssuePage = {
@@ -245,6 +254,46 @@ export const TOOLS: readonly Tool[] = [
 		// The session's holder goes with every edit, so a status change on an issue it holds passes the fence (SHIP-39).
 		call: (api, args, cwd, session) =>
 			api.editIssue({ scope: scopeOf(cwd, args.project), ...rest(args), holder: session.holder() }),
+	}),
+	tool<IssueBlockArgs>({
+		name: "issue_block",
+		title: "Block an issue",
+		description:
+			"Marks an issue blocked when work can't go on, keeping its status (as `shipfr issue block --json`): type (prerequisite, decision, environment, external or conflict), reason, next_action and, if known, owner. Writes only the blocked keys. expected_revision is required, as for issue_edit. On a claimed issue only this session's live claim may block it: conflict.claim_held or conflict.claim_lost otherwise, and nothing is written. A type outside the five is invalid_input with details.allowed. Pass a new idempotency_key (a UUID) so the call can be sent again safely.",
+		schema: issueBlockSchema,
+		command: "issue.block",
+		readOnly: false,
+		call: (api, args, cwd, session) =>
+			api.editIssue({
+				scope: scopeOf(cwd, args.project),
+				ref: args.ref,
+				expected_revision: args.expected_revision,
+				blocked: true,
+				blocked_type: args.type,
+				blocked_reason: args.reason,
+				blocked_next_action: args.next_action,
+				...(args.owner === undefined ? {} : { blocked_owner: args.owner }),
+				...(args.idempotency_key === undefined ? {} : { idempotency_key: args.idempotency_key }),
+				holder: session.holder(),
+			}),
+	}),
+	tool<IssueUnblockArgs>({
+		name: "issue_unblock",
+		title: "Unblock an issue",
+		description:
+			"Clears an issue's block, keeping its status (as `shipfr issue unblock --json`): blocked becomes false and the type, note, owner and next action null. change is unchanged when it wasn't blocked. expected_revision is required; on a claimed issue only this session's live claim may unblock it.",
+		schema: issueUnblockSchema,
+		command: "issue.unblock",
+		readOnly: false,
+		call: (api, args, cwd, session) =>
+			api.editIssue({
+				scope: scopeOf(cwd, args.project),
+				ref: args.ref,
+				expected_revision: args.expected_revision,
+				blocked: false,
+				...(args.idempotency_key === undefined ? {} : { idempotency_key: args.idempotency_key }),
+				holder: session.holder(),
+			}),
 	}),
 	tool<IssueClaimArgs>({
 		name: "issue_claim",

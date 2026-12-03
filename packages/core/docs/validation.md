@@ -39,7 +39,10 @@ Reserved: `workflow`, `path_base`, `repositories`, `aliases`.
 | `status` | yes | `todo`, `in_progress`, `review` or `done` |
 | `created_at` | yes | A timestamp |
 | `blocked` | no | `true` or `false` |
+| `blocked_type` | no | `prerequisite`, `decision`, `environment`, `external` or `conflict` ([ADR 0012](../../../docs/adr/0012-workflows-acceptance-criteria-and-blocks.md#blocked)); a blocked issue without one is shown with the type unspecified |
 | `blocked_reason` | no | A string |
+| `blocked_owner` | no | Single line |
+| `blocked_next_action` | no | Single line |
 | `priority` | no | `urgent`, `high`, `medium` or `low` |
 | `assignee` | no | Single line |
 | `labels` | no | A list of single-line strings |

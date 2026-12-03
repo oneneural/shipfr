@@ -60,10 +60,12 @@ Failure:
 {
   "project": { "uid": "019b...", "key": "ATL", "name": "Atlas", "path": "/Users/dana/dev/atlas", "state": "ok" },
   "status_filter": ["in_progress", "review"],
+  "blocked_filter": null,
   "issues": [
     {
       "uid": "019b...", "id": "ATL-31", "title": "Design the session flow", "status": "in_progress",
-      "priority": "urgent", "blocked": false, "assignee": "dana", "labels": [],
+      "priority": "urgent", "blocked": false, "blocked_type": null, "blocked_reason": null, "blocked_owner": null,
+      "blocked_next_action": null, "assignee": "dana", "labels": [],
       "file": ".shipfr/issues/ATL-31-design-the-session-flow.md", "state": "ok", "valid": true, "diagnostics": [],
       "revision": "sha256:3f1b...", "updated_at": "2026-11-30T08:12:44.120Z"
     }
@@ -72,12 +74,13 @@ Failure:
 }
 ```
 
-- `issues` are sorted by readable number. `status_filter` is null without `--status`; a file whose status can't be read is kept by every filter, so problems stay in view. `total` counts every issue file before the filter.
+- `issues` are sorted by readable number. `status_filter` is null without `--status`; a file whose status can't be read is kept by every filter, so problems stay in view. `blocked_filter` is `true` with `--blocked` (only blocked issues), null without it; a file that can't be parsed or whose `blocked` breaks its rule is kept by it. `total` counts every issue file before the filters.
+- Each row has the [block](#blocking-an-issue): `blocked`, and `blocked_type`, `blocked_reason`, `blocked_owner` and `blocked_next_action` as the file has them (null when it has none). While `blocked` is false the other four mean nothing, and text output doesn't show them. Text output marks a blocked row `blocked (decision)` and lists each blocked issue under `Blocked` after the table: its type and note, then `Next: <action> by <owner>`.
 - Every file in `.shipfr/issues/` that v1 reads is listed, even one that can't be parsed: its values are null and `diagnostics` say why. `state` is `ok`, `read_only` (a newer schema) or `invalid`; `valid` is true only for `ok`.
 - Each row has its file's `revision`, as `issue show` gives it (null when the bytes can't be read), so a client can edit straight from a list with `--expected-revision`.
 - Each row has `updated_at`: when the file last changed on this machine (its modification time, ISO 8601 in UTC; null when it can't be read). It is read, never written: anything that rewrites the file sets it, an editor or a `git checkout` as much as ShipFR, so it is not when the content was last decided.
 
-`issue show` (`IssueShow`) has `project`, `issue`, `blockers`, `documents` and `claim`. `issue` adds to the summary fields `project_uid`, `created_at`, `blocked_reason`, `estimate` (`{ "value": 3, "unit": "points" }` or null), `due`, `blocked_by` (UIDs as stored), `documents` (linked document paths as stored, `[]` for none), `body` (as written, null when the file can't be parsed) and `revision` (`sha256:...` of the exact bytes, null when they can't be read). `updated_at` is in the summary fields, as in `issue list`. `blockers` has one entry per `blocked_by` UID: `{ "uid", "resolved", "id", "title", "status" }`, with nulls and `resolved: false` when no issue has that UID. `documents` has one entry per linked path (SHIP-13.4): `{ "path", "resolved", "mount", "title", "reason" }`; a path that is not a document of the project now has `resolved: false`, nulls, a `reason` as for `not_found.document`, and a `link.document_unresolved` warning in `issue.diagnostics` (the issue stays valid and writable). Text output lists them under `Documents`.
+`issue show` (`IssueShow`) has `project`, `issue`, `blockers`, `documents` and `claim`. Text output of a blocked issue shows `Blocked` (the type, `Type unspecified` for a v1 file without one, and the note), `Next action` and `Next by`, and nothing about blocks when it isn't blocked. `issue` adds to the summary fields `project_uid`, `created_at`, `estimate` (`{ "value": 3, "unit": "points" }` or null), `due`, `blocked_by` (UIDs as stored), `documents` (linked document paths as stored, `[]` for none), `body` (as written, null when the file can't be parsed) and `revision` (`sha256:...` of the exact bytes, null when they can't be read). `updated_at` is in the summary fields, as in `issue list`. `blockers` has one entry per `blocked_by` UID: `{ "uid", "resolved", "id", "title", "status" }`, with nulls and `resolved: false` when no issue has that UID. `documents` has one entry per linked path (SHIP-13.4): `{ "path", "resolved", "mount", "title", "reason" }`; a path that is not a document of the project now has `resolved: false`, nulls, a `reason` as for `not_found.document`, and a `link.document_unresolved` warning in `issue.diagnostics` (the issue stays valid and writable). Text output lists them under `Documents`.
 
 `claim` is the issue's live [claim](#claiming-an-issue) (`ClaimView`), or null when nobody holds one. Text output adds a `Claimed by` line (`ship-cl (cli) until 2026-12-02T11:40:00.000Z`).
 
@@ -91,8 +94,9 @@ An invalid or newer-schema issue is shown with exit 0 and `valid: false`: reads 
   "issue": {
     "uid": "019b...", "id": "ATL-44", "title": "Add a packing list", "status": "todo", "priority": null,
     "blocked": false, "assignee": null, "labels": [], "file": ".shipfr/issues/ATL-44-add-a-packing-list.md",
+    "blocked_type": null, "blocked_reason": null, "blocked_owner": null, "blocked_next_action": null,
     "state": "ok", "valid": true, "diagnostics": [], "project_uid": "019b...", "created_at": "2026-11-30T09:00:00Z",
-    "blocked_reason": null, "estimate": null, "due": null, "blocked_by": [], "body": "", "revision": "sha256:5e96...",
+    "estimate": null, "due": null, "blocked_by": [], "body": "", "revision": "sha256:5e96...",
     "updated_at": "2026-11-30T09:00:00.512Z"
   }
 }
@@ -122,7 +126,7 @@ An invalid or newer-schema issue is shown with exit 0 and `valid: false`: reads 
 }
 ```
 
-- `changes` lists only the fields whose value changed, in the order title, status, priority, assignee, labels, estimate, due, documents, body. For a text field and the estimate, `null` means no value (a cleared field, or one the issue didn't have); labels and documents are lists, `[]` for none; the body is its full text, `value` as written (its line breaks in the file's newline). A field asked for that already had the value is not listed, and neither is a body that differed only in its line breaks.
+- `changes` lists only the fields whose value changed, in the order title, status, blocked, blocked_type, blocked_reason, blocked_owner, blocked_next_action, priority, assignee, labels, estimate, due, documents, body. `blocked` is a boolean. For a text field and the estimate, `null` means no value (a cleared field, or one the issue didn't have); labels and documents are lists, `[]` for none; the body is its full text, `value` as written (its line breaks in the file's newline). A field asked for that already had the value is not listed, and neither is a body that differed only in its line breaks.
 - `change` is `unchanged` when the issue already had every value asked for: `changes` is empty, nothing was written and `revision` equals `previous_revision`. Clearing a field that has no value is unchanged too.
 - `previous_status` is the status before the edit, whether or not the status was edited. `issue` is the summary after the edit, with its `labels` (it has no `estimate`, `due` or body; `changes` carries them).
 - To edit only what you read, pass `--expected-revision` with `.data.issue.revision` from `issue show --json` (or the short form `issue show` prints, `sha256:` and 12 hex digits). A file that changed since fails with `conflict.stale_revision` (exit 4) and is left as it is; read it again and retry.
@@ -130,6 +134,16 @@ An invalid or newer-schema issue is shown with exit 0 and `valid: false`: reads 
 - With only `--expected-revision` and no change, `issue edit` checks the revision: `change: "unchanged"` (exit 0) while the file still has it, `conflict.stale_revision` otherwise. It also clears an issue blocked by an interrupted write (below).
 - **A write that was killed mid-way** (SHIP-67) is settled when the service next starts, or by the next write to the project from any client, whichever comes first (SHIP-262); reads never settle it: finished if it reached the file, undone if it didn't, ShipFR's temporary files removed ([the write journal](../../store/docs/data-folder.md#the-write-journal)). If the file was changed by something else in between, ShipFR leaves it as it is and writes to that issue fail with `conflict.write_interrupted` (exit 4) until an edit names its current revision: `shipfr issue show ATL-42`, then `shipfr issue edit ATL-42 --expected-revision sha256:…` (with a change, or none). Other issues stay writable.
 - A version 1 reader can rely on these fields; new fields may be added without a new version.
+
+### Blocking an issue
+
+`issue block <ref> --type <type> --reason <note> --next <action> [--owner <name>]` marks an issue blocked and `issue unblock <ref>` clears it (SHIP-83, [ADR 0012](../../../docs/adr/0012-workflows-acceptance-criteria-and-blocks.md#blocked)). Both keep the status and write only the blocked keys, as an `issue edit` does: revision-checked (`--expected-revision`), journaled, with `--idempotency-key`, and the same `IssueEdit` result (`command` `issue.block` or `issue.unblock`).
+
+- `--type` is `prerequisite` (another issue first), `decision` (a person must decide), `environment` (a credential, access or setup), `external` (someone outside the project) or `conflict` (conflicting work), any case. Another is `invalid_input` (exit 2) with `details.allowed`. `--type`, `--reason` and `--next` are required; `--reason`, `--next` and `--owner` are single lines.
+- Blocking sets `blocked: true` and the keys given; a key the file lacks is inserted before the closing `---`, in the order `blocked`, `blocked_type`, `blocked_reason`, `blocked_owner`, `blocked_next_action` (free text double-quoted). An owner not given is left as it was.
+- Unblocking writes `blocked: false` and `null` in place of each other blocked key that has a value; no line is deleted. On an issue that isn't blocked it changes nothing (`change: "unchanged"`, exit 0; text: `ATL-42 isn't blocked; nothing written.`).
+- On a claimed issue only the holder blocks or unblocks it, as for the status ([below](#changing-the-status-of-a-claimed-issue)); both send `--actor`'s claim.
+- Over HTTP and in `issue edit`'s API (`EditIssueInput`) the keys are `blocked`, `blocked_type`, `blocked_reason`, `blocked_owner` and `blocked_next_action`: `blocked: false` clears the other four, which then can't have a value, and a blocked key with a value needs `blocked: true`.
 
 ## Documents
 
@@ -191,7 +205,7 @@ An invalid or newer-schema issue is shown with exit 0 and `valid: false`: reads 
 
 ### Changing the status of a claimed issue
 
-Only the holder of a live claim changes a claimed issue's `status` (SHIP-12.6). `issue edit --status` sends the claim of `--actor` (else `SHIPFR_ACTOR`, else your OS user name), from that actor's holder file, only if the actor ever claimed (otherwise only its name, for the hint); no option takes a token. Other fields (`--title`, `--priority`, labels and the rest) stay open to anyone.
+Only the holder of a live claim changes a claimed issue's `status` (SHIP-12.6) or blocks and unblocks it (all five blocked keys, `CLAIM_PROTECTED_FIELDS`; SHIP-83). `issue edit --status`, `issue block` and `issue unblock` send the claim of `--actor` (else `SHIPFR_ACTOR`, else your OS user name), from that actor's holder file, only if the actor ever claimed (otherwise only its name, for the hint); no option takes a token. Other fields (`--title`, `--priority`, labels and the rest) stay open to anyone.
 
 - Someone else holds it: `conflict.claim_held` (exit 4), naming the owner; nothing was written. The hint ends with the command to claim it once it is free.
 - Your claim ended: `conflict.claim_lost` (exit 4) with `details.reason` as for `renew`, `generation` and `your_generation`. The hint ends with the exact command to claim it again.
@@ -226,7 +240,7 @@ While `shipfr service start` has a service running, every command goes through i
 `shipfr mcp start` serves the same calls to coding agents over MCP ([the tools](../../mcp/docs/tools.md)). Each tool's result is the envelope of the matching command, with the same `command` (`issue_edit` answers `issue.edit`), data and error codes, so an agent branches on `error.code` as a script does. Only these differ:
 
 - `project_list` and `issue_list` are paged: `data` adds `next_cursor` (null on the last page), and `project_list` adds `total`.
-- `issue_edit` requires `expected_revision`.
+- `issue_edit`, `issue_block` and `issue_unblock` require `expected_revision`. `issue_edit` doesn't take the blocked keys: blocks go through `issue_block` and `issue_unblock`.
 - MCP never runs in-process: a running service of another version is the error `service.version_mismatch`, not a warning, and nothing is written.
 - A keyed `issue_create` or `issue_edit` (`idempotency_key`) whose answer was lost is sent once more; an unkeyed one never is. `issue_claim`, `issue_renew` and `issue_release` are sent once more too: a repeat by the same holder changes nothing more.
 - Each MCP session claims as its own holder, named by `mcp start --actor` (else `SHIPFR_ACTOR`, else the OS user) and the client's name. There is no `issue_revoke`: taking an issue back is a person's, with the CLI. A session's claims are released when it ends cleanly.
@@ -265,7 +279,7 @@ The exit code comes from the error's category, so scripts can branch without par
 | --- | --- | --- | --- |
 | 0 | | | Success. Lists that contain broken projects or issues still succeed and show them; so does `issue show` of an invalid or newer-schema file |
 | 1 | `internal` | `internal` | A bug in ShipFR |
-| 2 | `invalid_argument` | `invalid_input` | A bad argument, option or value for `issue create` or `issue edit` (such as a missing or empty `--title`, an unknown `--status` or `--priority`, a `--due` that is not a real `YYYY-MM-DD` date, an empty title, assignee or label, one with a line break or leading or trailing spaces, a label given twice in `--labels` or both added and removed, an estimate that is not a number above 0 with `points`, `hours` or `days`, a `--body-file` that can't be read, isn't UTF-8, holds a NUL or is over 1 MiB, `--body-file -` with standard input on a terminal, clearing the title, status or body, or an issue ref that is neither an ID nor a UID), an unknown command, or no such folder |
+| 2 | `invalid_argument` | `invalid_input` | A bad argument, option or value for `issue create`, `issue edit` or `issue block` (such as a `--type` outside the five blocked types, a missing `--type`, `--reason` or `--next`, a missing or empty `--title`, an unknown `--status` or `--priority`, a `--due` that is not a real `YYYY-MM-DD` date, an empty title, assignee or label, one with a line break or leading or trailing spaces, a label given twice in `--labels` or both added and removed, an estimate that is not a number above 0 with `points`, `hours` or `days`, a `--body-file` that can't be read, isn't UTF-8, holds a NUL or is over 1 MiB, `--body-file -` with standard input on a terminal, clearing the title, status or body, or an issue ref that is neither an ID nor a UID), an unknown command, or no such folder |
 | 2 | `invalid_argument` | `project.already_initialized` | `--init` where `.shipfr/project.md` already exists |
 | 3 | `not_found` | `scope.no_project` | The current directory is in no registered project, or its nearest project folder (the nearest `.shipfr/project.md`, even inside another registered project's folder) is not registered |
 | 3 | `not_found` | `not_found.project` | `--project` matches no registered project, or an issue command's project is missing on disk |
@@ -286,8 +300,8 @@ The exit code comes from the error's category, so scripts can branch without par
 | 4 | `conflict` | `conflict.issue_exists` | `issue create`: a file kept appearing with the chosen name while ShipFR numbered it (3 tries); nothing was written. Retry once the other program has finished |
 | 4 | `conflict` | `conflict.stale_revision` | `issue edit`: the file no longer has the expected revision, or changed while ShipFR was writing; nothing was written. `details.current_revision` is the revision now |
 | 4 | `conflict` | `conflict.idempotency_reused` | The `--idempotency-key` was already used for other values, another project or the other command; nothing was written. `details` has the `idempotency_key`, `operation` and `created_at` |
-| 4 | `conflict` | `conflict.claim_held` | `issue claim`, `renew` or `release`, or `issue edit --status` on an issue someone else holds a live claim on; nothing changed. For an edit `details.submitted` has the fields sent. `details` has the owner's `actor` and `via`, the `generation`, `claimed_at` and `expires_at`. The hint says CLI commands by one actor share its claims, so each agent needs its own `--actor` |
-| 4 | `conflict` | `conflict.claim_lost` | `issue renew`, or `issue edit --status` after your claim ended: `details.reason` is `expired`, `released`, `revoked`, `superseded`, `reset` or `never`, with `generation`, `your_generation` and `epoch`; for an edit `details.submitted`. The hint ends with the command to claim it again |
+| 4 | `conflict` | `conflict.claim_held` | `issue claim`, `renew` or `release`, or `issue edit --status`, `issue block` or `issue unblock` on an issue someone else holds a live claim on; nothing changed. For an edit `details.submitted` has the fields sent. `details` has the owner's `actor` and `via`, the `generation`, `claimed_at` and `expires_at`. The hint says CLI commands by one actor share its claims, so each agent needs its own `--actor` |
+| 4 | `conflict` | `conflict.claim_lost` | `issue renew`, or `issue edit --status`, `issue block` or `issue unblock` after your claim ended: `details.reason` is `expired`, `released`, `revoked`, `superseded`, `reset` or `never`, with `generation`, `your_generation` and `epoch`; for an edit `details.submitted`. The hint ends with the command to claim it again |
 | 5 | `validation_failed` | `validation.failed` | The descriptor breaks file format v1 (`project add`, `project relocate`, or any write to the project, `issue create` included), or `issue edit` was asked to write an issue with errors; `details.diagnostics` lists every problem |
 | 5 | `validation_failed` | `edit.refused` | `issue edit`: a field is written so that ShipFR can't change it without touching other bytes (an alias, anchor, tag, a value over several lines, or a comment inside a list or estimate, `refused.value_comment`); `details.diagnostics` has the `refused.*` diagnostic, with the field in `key` |
 | 5 | `schema_unsupported` | `schema.unsupported` | `issue edit` on an issue, or `issue create` or `issue edit` in a project, with a newer schema. Reads and `project add` show such a project read-only with a `schema.unsupported` warning instead |
@@ -300,6 +314,8 @@ The exit code comes from the error's category, so scripts can branch without par
 | 6 | `store_unavailable` | `service.version_mismatch` | MCP only: the running service is another version of ShipFR, so the call was not sent and nothing was written. Run `shipfr service stop`; the next call starts this version. (For CLI commands it is a warning and the command runs in-process) |
 | 6 | `io_failure` | `service.start_failed` | `service start`: the service couldn't start (the `--port` is taken, the data folder can't be written); `details.log_tail` has the log's last lines. Nothing is left running, and no lock or record |
 | 6 | `io_failure` | `io.failure` | A filesystem operation failed, such as listing `.shipfr/issues/` or writing or creating an issue (a read-only folder, a full disk, `.shipfr/issues` that is a file; the old file is left complete, and a failed create leaves no file), or `issue edit` refused a symbolic link, a hard-linked or a read-only file, or an edit that would make the file larger than 1 MiB |
+
+**New after v0.5.0-pre.1:** blocks (SHIP-83): `issue block` and `issue unblock` (`issue.block`, `issue.unblock`; `issue_block` and `issue_unblock` over MCP), `issue list --blocked` (`blocked` on `ListIssuesInput`, `blocked_filter` on `IssueList`), `blocked_type`, `blocked_owner` and `blocked_next_action` on `IssueSummary` (and `blocked_reason`, which moved there from `IssueDetail`), the `EditIssueInput` keys `blocked`, `blocked_type`, `blocked_reason`, `blocked_owner` and `blocked_next_action`, those keys in `changes` and an `issue.edited` event's `fields`, and all five fenced by a claim. A `blocked_type` outside the five types is `validation.bad_value`; the three new keys are no longer `metadata.unknown_key` notes. Text output no longer shows a note on an issue that isn't blocked.
 
 **New after v0.4.0-pre.1:** links (SHIP-13.4): `issue edit --add-doc`, `--remove-doc` and `--clear documents` (`documents`, `add_documents`, `remove_documents` over MCP and HTTP), `documents` on `IssueDetail` and in `IssueShow`, `linked_issues` on `DocShow`, `documents` in `changes` and in an `issue.edited` event's `fields`, the warning `link.document_unresolved`, and `documents` that is not a list of strings is `validation.wrong_type`. Documentation (SHIP-13.2): `doc mount`, `doc unmount`, `doc list` and `doc show` (`doc.mount`, `doc.unmount`, `doc.list`, `doc.show`, `DocMountResult`, `DocList`, `DocShow`), `documentation` on `ProjectDetail`, the error codes `not_found.document`, `not_found.mount` and `conflict.mount_exists`, `invalid_input` from `doc mount` with `details.reason`, the warnings `documentation.invalid_mount`, `documentation.missing`, `documentation.outside_root`, `documentation.landing_unresolved` and `document.malformed_frontmatter`, and `fields: ["documentation"]` on a `project.edited` event.
 

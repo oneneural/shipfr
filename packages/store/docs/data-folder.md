@@ -127,7 +127,7 @@ A claim gives one holder a lease on one issue (SHIP-12.5, [ADR 0009](../../../do
 
 ### The fence and the claim epoch
 
-Since SHIP-12.6 ([ADR 0009](../../../docs/adr/0009-claims-are-leases-in-the-runtime-store.md#since-ship-126-the-fence-and-the-claim-epoch)) a write that sets a protected field (`status` today) reads the issue's claim under the project lock, after the journal is settled and before the file is touched (`readFence`), and core refuses it unless the caller holds the live claim or nobody does.
+Since SHIP-12.6 ([ADR 0009](../../../docs/adr/0009-claims-are-leases-in-the-runtime-store.md#since-ship-126-the-fence-and-the-claim-epoch)) a write that sets a protected field (`status` and the blocked keys) reads the issue's claim under the project lock, after the journal is settled and before the file is touched (`readFence`), and core refuses it unless the caller holds the live claim or nobody does.
 
 - **`claims.epoch`** stamps each claim with its project's epoch when it is granted. A claim is live only while its epoch is the project's current one.
 - **`claim_epochs`**: one row per project that has moved on (`project_uid`, `epoch`, `rotated_at`, `reason` `recovery` or `reset`, `rotated_by`); a project without a row is at epoch 1. A reason the store doesn't know reads as damaged (`store.runtime_invalid`).

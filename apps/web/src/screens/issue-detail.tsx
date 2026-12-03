@@ -1,4 +1,5 @@
 import {
+	BLOCKED_TYPE_LABEL,
 	type Blocker,
 	type ClaimView,
 	type IssueDetail as Detail,
@@ -230,13 +231,30 @@ export function Properties({
 					{issue.status === null ? "None" : STATUS_LABEL[issue.status]}
 				</span>
 			</Property>
-			{issue.blocked || (full !== null && full.blocked_reason !== null) ? (
-				<Property label="Blocked">
-					<span className={issue.blocked ? "text-destructive" : "text-muted-foreground"}>
-						{issue.blocked ? "Yes" : "No"}
-						{full?.blocked_reason ? `: ${full.blocked_reason}` : ""}
-					</span>
-				</Property>
+			{issue.blocked ? (
+				// ADR 0012: the type, note, next action and who acts next; none of them mean anything while not blocked.
+				<>
+					<Property label="Blocked">
+						<span className="flex flex-col gap-0.5">
+							<span className="text-destructive">
+								{issue.blocked_type === null
+									? "Type unspecified"
+									: BLOCKED_TYPE_LABEL[issue.blocked_type]}
+							</span>
+							{issue.blocked_reason === null ? null : (
+								<span className="break-words">{issue.blocked_reason}</span>
+							)}
+						</span>
+					</Property>
+					{issue.blocked_next_action === null ? null : (
+						<Property label="Next action">
+							<span className="break-words">{issue.blocked_next_action}</span>
+						</Property>
+					)}
+					{issue.blocked_owner === null ? null : (
+						<Property label="Next by">{issue.blocked_owner}</Property>
+					)}
+				</>
 			) : null}
 			<Property label="Priority">
 				<span className="flex items-center gap-1.5">

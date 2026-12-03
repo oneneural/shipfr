@@ -36,14 +36,14 @@ export function scalarProblem(plan: KeyPlan, node: Scalar, what: string): Planne
 }
 
 /**
- * Replaces one scalar's bytes with a new string or number, or `null` to clear it. A string keeps the old value's
+ * Replaces one scalar's bytes with a new string, number or boolean, or `null` to clear it. A string keeps the old value's
  * quote style; a value that read as null gets the new one plain, or double-quoted when `quote` is set. The same
  * value, however it is written, is left alone.
  */
 export function planScalar(
 	plan: KeyPlan,
 	node: Scalar,
-	next: string | number | null,
+	next: string | number | boolean | null,
 	quote: boolean,
 	what: string,
 ): Planned {
@@ -60,6 +60,8 @@ export function planScalar(
 		rendered = "null";
 	} else if (typeof next === "number") {
 		rendered = renderNumber(next);
+	} else if (typeof next === "boolean") {
+		rendered = String(next);
 	} else if (node.value === null) {
 		rendered = renderScalar(next, quote ? Scalar.QUOTE_DOUBLE : Scalar.PLAIN);
 	} else {

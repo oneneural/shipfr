@@ -125,9 +125,9 @@ export function createShipfr(ports: Ports): ShipfrApi {
 					project_count: snapshot.entries.length,
 				});
 			}),
-		listIssues: ({ scope, status }) =>
+		listIssues: ({ scope, status, blocked }) =>
 			guard(() =>
-				inProject(scope, "read", (project) => listIssues(reader.content, project, status)),
+				inProject(scope, "read", (project) => listIssues(reader.content, project, status, blocked)),
 			),
 		showIssue: ({ scope, ref }) =>
 			guard(() =>

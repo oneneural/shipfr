@@ -1,4 +1,6 @@
 import {
+	BLOCKED_TYPES,
+	type BlockedType,
 	type CreateIssueInput,
 	EDITABLE_FIELDS,
 	type EditIssueInput,
@@ -34,6 +36,7 @@ export type DocumentEdit = LabelEdit;
 export interface AskedValues {
 	/** The text fields, in `EDITABLE_FIELDS` order; null clears. */
 	readonly text: ReadonlyMap<TextField, string | null>;
+	readonly blocked?: boolean;
 	readonly labels?: LabelEdit;
 	readonly documents?: DocumentEdit;
 	/** Null clears. */
@@ -43,7 +46,24 @@ export interface AskedValues {
 
 type FieldInput = Omit<EditIssueInput, "scope" | "ref" | "expected_revision">;
 
-const TEXT_FIELDS: readonly TextField[] = ["title", "status", "priority", "assignee", "due"];
+const TEXT_FIELDS: readonly TextField[] = [
+	"title",
+	"status",
+	"blocked_type",
+	"blocked_reason",
+	"blocked_owner",
+	"blocked_next_action",
+	"priority",
+	"assignee",
+	"due",
+];
+/** The blocked keys besides `blocked`, which mean something only while it is true (ADR 0012). */
+const BLOCKED_DETAILS = [
+	"blocked_type",
+	"blocked_reason",
+	"blocked_owner",
+	"blocked_next_action",
+] as const satisfies readonly TextField[];
 // Control characters (line breaks among them) and the Unicode line and paragraph separators.
 const UNSAFE_TEXT = /[\p{Cc}\u2028\u2029]/u;
 /** Issue files are read up to 1 MiB, so a body must fit in that. */
@@ -60,7 +80,8 @@ const UNIT_WORDS: Readonly<Record<string, EstimateUnit>> = {
 /**
  * Checks every value an edit asks for before anything is read for writing, and returns them as the file will hold
  * them: the status slug, the lowercase priority, the plural estimate unit. A bad value is `invalid_input` naming
- * what is allowed.
+ * what is allowed. `blocked: false` clears the other blocked keys (each gets null where it has a value: no line is
+ * deleted), and a blocked key with a value needs `blocked: true` (ADR 0012).
  */
 export function parseAskedValues(
 	input: FieldInput,
@@ -74,6 +95,8 @@ export function parseAskedValues(
 		if (!parsed.ok) return parsed;
 		text.set(field, parsed.value);
 	}
+	const blocked = parseBlocked(input.blocked, text);
+	if (!blocked.ok) return blocked;
 	const labels = parseLabels(input);
 	if (!labels.ok) return labels;
 	const estimate = input.estimate === undefined ? undefined : parseEstimate(input.estimate);
@@ -85,6 +108,7 @@ export function parseAskedValues(
 
 	const none =
 		text.size === 0 &&
+		blocked.value === undefined &&
 		labels.value === null &&
 		estimate === undefined &&
 		documents.value === null &&
@@ -97,11 +121,47 @@ export function parseAskedValues(
 	}
 	return success({
 		text,
+		...(blocked.value === undefined ? {} : { blocked: blocked.value }),
 		...(labels.value === null ? {} : { labels: labels.value }),
 		...(estimate === undefined ? {} : { estimate: estimate.value }),
 		...(documents.value === null ? {} : { documents: documents.value }),
 		...(body === undefined ? {} : { body: body.value }),
 	});
+}
+
+/**
+ * Checks `blocked` against the other blocked keys asked for, and on unblocking asks to clear each of them, in place in
+ * `text`.
+ */
+function parseBlocked(
+	given: boolean | undefined,
+	text: Map<TextField, string | null>,
+): Outcome<boolean | undefined> {
+	if (given !== undefined && typeof given !== "boolean") {
+		return failure("invalid_input", "`blocked` must be true or false.", {
+			details: { field: "blocked", value: given },
+		});
+	}
+	const detailed = BLOCKED_DETAILS.find((field) => (text.get(field) ?? null) !== null);
+	if (given === false) {
+		if (detailed !== undefined) {
+			return failure(
+				"invalid_input",
+				`Unblocking clears ${BLOCKED_DETAILS.join(", ")}, so ${detailed} can't be given a value with it.`,
+				{ details: { field: detailed } },
+			);
+		}
+		for (const field of BLOCKED_DETAILS) text.set(field, null);
+		return success(false);
+	}
+	if (given === undefined && detailed !== undefined) {
+		return failure(
+			"invalid_input",
+			`${detailed} means something only on a blocked issue: give blocked: true with it.`,
+			{ hint: "Block the issue with `shipfr issue block`.", details: { field: detailed } },
+		);
+	}
+	return success(given);
 }
 
 /** The values of a new issue, as the file will hold them. Optional ones are left out when not given. */
@@ -190,18 +250,23 @@ function parseField(field: TextField, given: string | null): Outcome<string | nu
 		case "priority":
 			return given === null ? success(null) : parsePriority(given);
 		case "assignee":
-			return given === null ? success(null) : text(field, given);
+		case "blocked_reason":
+		case "blocked_owner":
+		case "blocked_next_action":
+			return given === null ? success(null) : text(field, given, fieldName(field));
+		case "blocked_type":
+			return given === null ? success(null) : parseBlockedType(given);
 		case "due":
 			return given === null ? success(null) : parseDue(given);
 	}
 }
 
-/** A title, assignee or label: a non-empty single line, written exactly as given (never trimmed). */
-export function text(field: string, value: string): Outcome<string> {
+/** A title, assignee, label or blocked note, owner or next action: a non-empty single line, written exactly as given (never trimmed). */
+export function text(field: string, value: string, name: string = field): Outcome<string> {
 	if (isSafeText(value)) return success(value);
 	return failure(
 		"invalid_input",
-		`${JSON.stringify(value)} is not a valid ${field}: use a non-empty single line without control characters or leading or trailing spaces.`,
+		`${JSON.stringify(value)} is not a valid ${name}: use a non-empty single line without control characters or leading or trailing spaces.`,
 		{ details: { field, value } },
 	);
 }
@@ -338,6 +403,31 @@ function parseBody(body: string): Outcome<string> {
 		);
 	}
 	return success(body);
+}
+
+/** How a message names a field: `blocked_next_action` as "next action". */
+function fieldName(field: TextField): string {
+	switch (field) {
+		case "blocked_reason":
+			return "blocked reason";
+		case "blocked_owner":
+			return "blocked owner";
+		case "blocked_next_action":
+			return "next action";
+		default:
+			return field;
+	}
+}
+
+function parseBlockedType(value: string): Outcome<BlockedType> {
+	const word = typeof value === "string" ? value.trim().toLowerCase() : "";
+	const type = BLOCKED_TYPES.find((t) => t === word);
+	if (type !== undefined) return success(type);
+	return failure(
+		"invalid_input",
+		`${JSON.stringify(value)} is not a blocked type. Use one of ${BLOCKED_TYPES.join(", ")}.`,
+		{ details: { field: "blocked_type", value, allowed: BLOCKED_TYPES } },
+	);
 }
 
 function parsePriority(value: string): Outcome<Priority> {
