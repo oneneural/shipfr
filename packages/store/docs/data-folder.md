@@ -190,6 +190,7 @@ The local service ([ADR 0003](../../../docs/adr/0003-one-local-service-per-user.
 - **Reads never write:** every command reads `service.json` to find the service; neither it nor `service status` creates the folder or cleans anything.
 - **Stale files:** a lock whose pid is dead on this host, one that can't be parsed and is over 5 s old, or a lock and record whose address nothing answers (the pid was reused) are left by a stopped service. `service start` and `service stop` remove them, only after re-reading that they are still the same session's; a record without its session's lock goes too.
 - **One service per data folder:** a second start finds the lock held by a live service and reports that service.
+- **A lock being written:** the lock is created with O_EXCL and then written and fsynced in place, not written to a temporary file and linked, so another process can find it empty or half-written for a moment. A lock that can't be parsed and is under 5 s old reads as a service starting (`lockStarting`): `service start`, `status` and `stop`, and a start that lost the lock to another, wait for it (up to 10 s) and then use the service that took it (SHIP-274). Over 5 s old it is a crash's and is stale (above).
 - The service writes project files through the same project locks (above) as an in-process CLI, so the two never write at once.
 
 ## Asking Git

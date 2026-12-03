@@ -11,7 +11,7 @@ import {
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { replaceFile } from "./atomic.ts";
-import type { FileOps } from "./file-ops.ts";
+import { type FileOps, nodeFileOps, type WriteHandle } from "./file-ops.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
 import { isStale } from "./lock.ts";
 
@@ -43,6 +43,11 @@ export interface ServiceFilesState {
 	readonly lockDead: boolean;
 	/** A lock file that can't be read as one and is older than a few seconds: a crash while it was written. */
 	readonly lockBroken: boolean;
+	/**
+	 * A lock file that can't be read as one yet and is younger than that: a service that has just created it and is
+	 * writing it, so it is starting.
+	 */
+	readonly lockStarting: boolean;
 }
 
 /** Which files are left by a service that no longer runs. */
@@ -94,6 +99,7 @@ export function createServiceFiles(
 	dataFolder: string,
 	{ fileOps }: { readonly fileOps?: FileOps } = {},
 ): ServiceFiles {
+	const ops = fileOps ?? nodeFileOps;
 	const folder = join(dataFolder, "service");
 	const recordPath = join(folder, "service.json");
 	const lockPath = join(folder, "service.lock");
@@ -103,12 +109,14 @@ export function createServiceFiles(
 		const record = parseRecord(await readText(recordPath));
 		const lockText = await readText(lockPath);
 		const lock = parseLock(lockText);
-		const lockBroken = lockText !== null && lock === null && (await olderThan(lockPath));
+		const unreadable = lockText !== null && lock === null;
+		const lockBroken = unreadable && (await olderThan(lockPath));
 		return {
 			record,
 			lock,
 			lockDead: lock !== null && isStale({ ...lock, token: "", created_at: lock.started_at }),
 			lockBroken,
+			lockStarting: unreadable && !lockBroken,
 		};
 	};
 
@@ -130,7 +138,7 @@ export function createServiceFiles(
 		async claim(lock) {
 			await ensureFolder(dataFolder, folder);
 			for (let attempt = 0; attempt < 5; attempt += 1) {
-				if (await tryCreate(lockPath, lock)) return { claimed: true };
+				if (await tryCreate(ops, lockPath, lock)) return { claimed: true };
 				const state = await read();
 				if (state.lock !== null && state.lockDead) {
 					await unlinkIf(lockPath, state.lock.session, parseLock);
@@ -257,16 +265,20 @@ async function ensureFolder(dataFolder: string, folder: string): Promise<void> {
 	}
 }
 
-async function tryCreate(path: string, lock: ServiceLock): Promise<boolean> {
-	let handle: FileHandle;
+/**
+ * Creates the lock with O_EXCL, then writes it: a reader can find it empty or half-written for a moment, which `read`
+ * reports as `lockStarting`.
+ */
+async function tryCreate(ops: FileOps, path: string, lock: ServiceLock): Promise<boolean> {
+	let handle: WriteHandle;
 	try {
-		handle = await open(path, "wx", 0o600);
+		handle = await ops.open(path, "wx", 0o600);
 	} catch (error) {
 		if (errorCode(error) === "EEXIST") return false;
 		throw ioFailure("create the service lock", path, error);
 	}
 	try {
-		await handle.writeFile(`${JSON.stringify(lock)}\n`);
+		await handle.writeFile(new TextEncoder().encode(`${JSON.stringify(lock)}\n`));
 		await handle.sync();
 	} finally {
 		await handle.close();
