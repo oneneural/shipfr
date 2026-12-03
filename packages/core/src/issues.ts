@@ -22,6 +22,13 @@ import {
 	withDiagnostics,
 } from "./issue-view.ts";
 import { resolveLinks } from "./links.ts";
+import {
+	loadMilestones,
+	milestoneLinkOf,
+	parseMilestoneRef,
+	resolveMilestone,
+	withMilestoneLinks,
+} from "./milestones.ts";
 import { failure, success } from "./outcome.ts";
 import { checkPage, pageOf } from "./page.ts";
 import { childrenOf, childrenProgress, parentOf, resolveParent } from "./parents.ts";
@@ -49,9 +56,15 @@ export async function listIssues(
 	if (!checked.ok) return checked;
 	const parentRef = ask.parent === undefined ? null : parseIssueRef(ask.parent);
 	if (parentRef !== null && !parentRef.ok) return parentRef;
+	const milestoneRef =
+		ask.milestone === undefined ? null : parseMilestoneRef(ask.milestone, "milestone");
+	if (milestoneRef !== null && !milestoneRef.ok) return milestoneRef;
 	const read = await loadProjectIssues(content, project);
 	if (!read.ok) return read;
-	const { files, workflow } = read.value;
+	const milestones = await loadMilestones(content, project);
+	if (!milestones.ok) return milestones;
+	const { workflow } = read.value;
+	const files = withMilestoneLinks(read.value.files, milestones.value);
 	const states = statesOf(workflow);
 	const filter = parseStatusFilter(status, workflow);
 	if (!filter.ok) return filter;
@@ -63,21 +76,32 @@ export async function listIssues(
 		if (!found.ok) return found;
 		parent = { uid: found.value.uid, id: found.value.id };
 	}
+	// Only one milestone's issues (ADR 0017): the issues whose `milestone_uid` is its UID.
+	let milestone: { readonly uid: string; readonly id: string } | null = null;
+	if (milestoneRef !== null) {
+		const found = resolveMilestone(milestones.value, milestoneRef.value, project);
+		if (!found.ok) return found;
+		milestone = { uid: found.value.uid, id: found.value.id };
+	}
 	// A file whose status can't be read is kept by every filter, so a problem never hides behind one.
 	const kept = files.filter(
 		({ detail }) =>
 			(wanted === null || detail.status === null || wanted.includes(detail.status)) &&
 			(blocked === undefined || detail.blocked === blocked || blockedUnknown(detail)) &&
-			(parent === null || (detail.parent_uid === parent.uid && detail.uid !== parent.uid)),
+			(parent === null || (detail.parent_uid === parent.uid && detail.uid !== parent.uid)) &&
+			(milestone === null || detail.milestone_uid === milestone.uid),
 	);
 	// The order is the readable number's; the cursor is bound to the project and the filters as resolved.
 	const page = pageOf(
 		kept,
-		JSON.stringify(
-			parent === null
-				? ["issues", project.uid, wanted, blocked ?? null]
-				: ["issues", project.uid, wanted, blocked ?? null, parent.uid],
-		),
+		JSON.stringify([
+			"issues",
+			project.uid,
+			wanted,
+			blocked ?? null,
+			...(parent === null ? [] : [parent.uid]),
+			...(milestone === null ? [] : [`milestone:${milestone.uid}`]),
+		]),
 		ask,
 	);
 	if (!page.ok) return page;
@@ -92,6 +116,7 @@ export async function listIssues(
 			status_filter: wanted,
 			blocked_filter: blocked ?? null,
 			...(parent === null ? {} : { parent_filter: parent }),
+			...(milestone === null ? {} : { milestone_filter: milestone }),
 			issues: rows.map(({ detail }) => ({
 				...summarizeIssue(detail),
 				claim: (detail.uid === null ? undefined : live.claims.get(detail.uid)) ?? null,
@@ -124,7 +149,10 @@ export async function showIssue(
 	if (!wanted.ok) return wanted;
 	const loaded = await loadProjectIssues(content, project);
 	if (!loaded.ok) return loaded;
-	const { files, workflow } = loaded.value;
+	const milestones = await loadMilestones(content, project);
+	if (!milestones.ok) return milestones;
+	const { workflow } = loaded.value;
+	const files = withMilestoneLinks(loaded.value.files, milestones.value);
 	const found = findIssue(files, wanted.value, project);
 	if (!found.ok) return found;
 	const links = await resolveLinks(
@@ -158,6 +186,7 @@ export async function showIssue(
 			parent: parentOf(files, match.detail.parent_uid ?? null),
 			children,
 			children_progress: childrenProgress(children, statesOf(workflow)),
+			milestone: milestoneLinkOf(milestones.value, match.detail.milestone_uid ?? null),
 			claim: shown.claim,
 			execution,
 			states: statesOf(workflow),

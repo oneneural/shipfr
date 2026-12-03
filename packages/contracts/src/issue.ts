@@ -2,6 +2,7 @@ import type { ClaimView } from "./claim.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 import type { DocumentRefusal } from "./docs.ts";
 import type { ExecutionView } from "./execution.ts";
+import type { MilestoneLink } from "./milestone.ts";
 import type { ProjectSummary } from "./records.ts";
 import type { WorkflowState } from "./workflow.ts";
 
@@ -122,6 +123,11 @@ export interface IssueDetail extends IssueSummary {
 	 * it. Absent only from a service older than v0.10.
 	 */
 	readonly parent_uid?: string | null;
+	/**
+	 * The UID of the milestone the issue is filed under (ADR 0017), as stored; null when it has none. Absent only from
+	 * a service older than v0.10.
+	 */
+	readonly milestone_uid?: string | null;
 	readonly estimate: Estimate | null;
 	/** A `YYYY-MM-DD` date. */
 	readonly due: string | null;
@@ -269,6 +275,8 @@ export interface IssueList {
 	readonly blocked_filter: boolean | null;
 	/** The parent asked for (`parent`), with its UID and ID: only its children are listed. Absent when not asked. */
 	readonly parent_filter?: { readonly uid: string; readonly id: string };
+	/** The milestone asked for (`milestone`), with its UID and ID: only its issues are listed. Absent when not asked. */
+	readonly milestone_filter?: { readonly uid: string; readonly id: string };
 	/**
 	 * Sorted by readable number: this page's issues (every one when no limit was asked). A file whose status can't be
 	 * read is kept by any status filter.
@@ -345,6 +353,11 @@ export interface IssueShow {
 	/** How far the children are: `3/12 done`. Absent only from a service older than v0.10. */
 	readonly children_progress?: ChildrenProgress;
 	/**
+	 * The milestone its `milestone_uid` names (ADR 0017), with its ID, title and status; `resolved` false when it names
+	 * no milestone; null when the issue has none. Absent only from a service older than v0.10.
+	 */
+	readonly milestone?: MilestoneLink | null;
+	/**
 	 * The issue's live claim, from the runtime store; null when no one holds it, its lease has ended, or the runtime
 	 * store can't be read (then with a `claims.unavailable` warning).
 	 */
@@ -363,6 +376,7 @@ export type EditableField =
 	| "title"
 	| "type"
 	| "parent_uid"
+	| "milestone_uid"
 	| "status"
 	| "blocked"
 	| "blocked_type"
@@ -382,6 +396,7 @@ export const EDITABLE_FIELDS: readonly EditableField[] = [
 	"title",
 	"type",
 	"parent_uid",
+	"milestone_uid",
 	"status",
 	"blocked",
 	"blocked_type",
@@ -403,6 +418,7 @@ export type TextField =
 	| "title"
 	| "type"
 	| "parent_uid"
+	| "milestone_uid"
 	| "status"
 	| "blocked_type"
 	| "blocked_reason"

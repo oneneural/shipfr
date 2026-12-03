@@ -1863,13 +1863,17 @@ try {
 				"issue_show",
 				"issue_submit",
 				"issue_unblock",
+				"milestone_create",
+				"milestone_edit",
+				"milestone_list",
+				"milestone_show",
 				"project_list",
 				"project_show",
 				"search",
 				"server_info",
 				"workflow_show",
 			]),
-		`tools/list gives the thirty-one tools (${toolNames.join(", ")})`,
+		`tools/list gives the thirty-five tools (${toolNames.join(", ")})`,
 	);
 	const mcpList = await tool("issue_list", {});
 	const mcpRows = (mcpList.data?.issues as { id: string; revision: string }[] | undefined) ?? [];

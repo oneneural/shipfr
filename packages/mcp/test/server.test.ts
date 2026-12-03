@@ -72,6 +72,10 @@ function fakeApi(
 		issueContext: answer("issueContext"),
 		editIssue: answer("editIssue"),
 		createIssue: answer("createIssue"),
+		listMilestones: answer("listMilestones"),
+		showMilestone: answer("showMilestone"),
+		createMilestone: answer("createMilestone"),
+		editMilestone: answer("editMilestone"),
 		claimIssue: answer("claimIssue"),
 		renewClaim: answer("renewClaim"),
 		releaseClaim: answer("releaseClaim"),
@@ -145,7 +149,7 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("tools/list", () => {
-	it("lists the thirty-one tools with titles, annotations and object input schemas", async () => {
+	it("lists the thirty-five tools with titles, annotations and object input schemas", async () => {
 		const client = await connect(fakeApi());
 		const { tools } = await client.listTools();
 		expect(tools.map((t) => t.name)).toStrictEqual([
@@ -179,6 +183,10 @@ describe("tools/list", () => {
 			"issue_submit",
 			"doc_create",
 			"doc_update",
+			"milestone_list",
+			"milestone_show",
+			"milestone_create",
+			"milestone_edit",
 			"server_info",
 		]);
 		for (const t of tools) {
@@ -234,6 +242,7 @@ describe("tools/list", () => {
 			"title",
 			"type",
 			"parent",
+			"milestone",
 			"status",
 			"priority",
 			"assignee",
@@ -590,6 +599,36 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 			{ series: "decision", status: "proposed" },
 			"listDocs",
 			{ scope: { cwd: CWD }, series: "decision", status: "proposed", limit: 50 },
+		],
+		[
+			"issue_list",
+			{ milestone: "m-1" },
+			"listIssues",
+			{ scope: { cwd: CWD }, milestone: "m-1", limit: 50 },
+		],
+		["milestone_show", { ref: "m-1" }, "showMilestone", { scope: { cwd: CWD }, ref: "m-1" }],
+		[
+			"milestone_create",
+			{ project: "ATL", title: "Launch", due: "2026-12-20", idempotency_key: "k-m" },
+			"createMilestone",
+			{
+				scope: { cwd: CWD, project: "ATL" },
+				title: "Launch",
+				due: "2026-12-20",
+				idempotency_key: "k-m",
+			},
+		],
+		[
+			"milestone_edit",
+			{ ref: "m-1", status: "done", due: null, expected_revision: "sha256:abcdefabcdef" },
+			"editMilestone",
+			{
+				scope: { cwd: CWD },
+				ref: "m-1",
+				status: "done",
+				due: null,
+				expected_revision: "sha256:abcdefabcdef",
+			},
 		],
 		[
 			"doc_list",
@@ -1737,7 +1776,7 @@ describe("server_info", () => {
 			service: { version: "1.2.3", current: true },
 			tools: { count: TOOLS.length, names: TOOLS.map((t) => t.name) },
 		});
-		expect(data.tools.count).toBe(31);
+		expect(data.tools.count).toBe(35);
 		expect(JSON.stringify(envelope)).not.toContain(TOKEN);
 		expect(calls).toContainEqual(["showProject", { cwd: CWD }]);
 	});

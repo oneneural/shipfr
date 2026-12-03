@@ -109,6 +109,73 @@ export function createFileContentStore({
 		}
 	}
 
+	/** Splices values into a file of one of `.shipfr/`'s folders (an issue or a milestone), as `editIssueFields` says. */
+	async function editFieldsIn(
+		folder: string,
+		name: string,
+		what: string,
+		edit: FieldsEdit,
+		journal: WriteJournal | undefined,
+	): Promise<IssueWrite> {
+		if (basename(name) !== name || name.startsWith(".")) {
+			throw refusal(join(folder, name), `is not ${what} file name`);
+		}
+		const path = join(folder, name);
+		const current = await readForWrite(path);
+		if (current === null) return { kind: "missing" };
+
+		const result = editSource(current.bytes, edit);
+		if (!result.ok) {
+			const { error } = result;
+			if (error.code === "conflict.stale_revision") {
+				return { kind: "stale", currentRevision: error.currentRevision };
+			}
+			// Core checked the value; reaching this is a bug, reported as `internal`.
+			if (error.code === "invalid_input") throw new Error(error.message);
+			return { kind: "refused", diagnostics: error.diagnostics };
+		}
+		if (result.change === "unchanged") return { kind: "unchanged" };
+		if (result.bytes.length > MAX_FILE_BYTES) {
+			throw refusal(path, `would be larger than ${MAX_FILE_BYTES} bytes, the most ShipFR reads`);
+		}
+
+		// Recorded before anything is written: a failure to record leaves the file untouched.
+		const temp = tempPath(path);
+		await journal?.begin({
+			file: name,
+			newRevision: result.revision,
+			temps: [basename(temp)],
+			edited: result.edited.map(({ key }) => key),
+			body: result.body,
+		});
+		let latest = edit.expectedRevision;
+		let replaced: boolean;
+		try {
+			replaced = await replaceFile(path, result.bytes, {
+				mode: current.mode,
+				temp,
+				ops: fileOps,
+				// The lock keeps ShipFR writers out, but not an editor: look once more just before the rename.
+				beforeRename: async () => {
+					latest = await revisionNow(path);
+					return latest === edit.expectedRevision;
+				},
+			});
+		} catch (error) {
+			if (error instanceof PortFailure) throw error;
+			throw ioFailure("write", path, error);
+		}
+		return replaced
+			? {
+					kind: "written",
+					revision: result.revision,
+					edited: result.edited.map(({ key }) => key),
+					body: result.body,
+					modifiedAt: await modifiedAt(path),
+				}
+			: { kind: "stale", currentRevision: latest };
+	}
+
 	/** Settles a write to a file of `folder` that stopped mid-way: its temporary files go, a create's copy is placed. */
 	async function settleIn(
 		folder: string,
@@ -198,6 +265,17 @@ export function createFileContentStore({
 			return readRegular(join(issuesPath(root), name));
 		},
 
+		listMilestoneFiles(root): Promise<IssueFolderRead> {
+			return listMarkdown(milestonesPath(root));
+		},
+
+		readMilestoneFile(root, name): Promise<SourceRead> {
+			if (basename(name) !== name || name.startsWith(".") || !name.endsWith(".md")) {
+				return Promise.resolve({ kind: "unreadable", message: "it is not a milestone file name" });
+			}
+			return readRegular(join(milestonesPath(root), name));
+		},
+
 		readExecutionFile(root, name): Promise<SourceRead> {
 			if (basename(name) !== name || name.startsWith(".") || !name.endsWith(".md")) {
 				return Promise.resolve({ kind: "unreadable", message: "it is not an execution file name" });
@@ -213,69 +291,8 @@ export function createFileContentStore({
 			return readRegular(join(root, ".shipfr", "workflows", name));
 		},
 
-		async editIssueFields(
-			root,
-			name,
-			edit: FieldsEdit,
-			journal?: WriteJournal,
-		): Promise<IssueWrite> {
-			if (basename(name) !== name || name.startsWith(".")) {
-				throw refusal(join(issuesPath(root), name), "is not an issue file name");
-			}
-			const path = join(issuesPath(root), name);
-			const current = await readForWrite(path);
-			if (current === null) return { kind: "missing" };
-
-			const result = editSource(current.bytes, edit);
-			if (!result.ok) {
-				const { error } = result;
-				if (error.code === "conflict.stale_revision") {
-					return { kind: "stale", currentRevision: error.currentRevision };
-				}
-				// Core checked the value; reaching this is a bug, reported as `internal`.
-				if (error.code === "invalid_input") throw new Error(error.message);
-				return { kind: "refused", diagnostics: error.diagnostics };
-			}
-			if (result.change === "unchanged") return { kind: "unchanged" };
-			if (result.bytes.length > MAX_FILE_BYTES) {
-				throw refusal(path, `would be larger than ${MAX_FILE_BYTES} bytes, the most ShipFR reads`);
-			}
-
-			// Recorded before anything is written: a failure to record leaves the file untouched.
-			const temp = tempPath(path);
-			await journal?.begin({
-				file: name,
-				newRevision: result.revision,
-				temps: [basename(temp)],
-				edited: result.edited.map(({ key }) => key),
-				body: result.body,
-			});
-			let latest = edit.expectedRevision;
-			let replaced: boolean;
-			try {
-				replaced = await replaceFile(path, result.bytes, {
-					mode: current.mode,
-					temp,
-					ops: fileOps,
-					// The lock keeps ShipFR writers out, but not an editor: look once more just before the rename.
-					beforeRename: async () => {
-						latest = await revisionNow(path);
-						return latest === edit.expectedRevision;
-					},
-				});
-			} catch (error) {
-				if (error instanceof PortFailure) throw error;
-				throw ioFailure("write", path, error);
-			}
-			return replaced
-				? {
-						kind: "written",
-						revision: result.revision,
-						edited: result.edited.map(({ key }) => key),
-						body: result.body,
-						modifiedAt: await modifiedAt(path),
-					}
-				: { kind: "stale", currentRevision: latest };
+		editIssueFields(root, name, edit: FieldsEdit, journal?: WriteJournal): Promise<IssueWrite> {
+			return editFieldsIn(issuesPath(root), name, "an issue", edit, journal);
 		},
 
 		createIssueFile(
@@ -350,6 +367,23 @@ export function createFileContentStore({
 
 		settleWrite(root, write: Pick<WritePlan, "file" | "temps">, direction: "back" | "forward") {
 			return settleIn(issuesPath(root), write, direction);
+		},
+
+		createMilestoneFile(
+			root,
+			name,
+			file: NewIssueFile,
+			journal?: WriteJournal,
+		): Promise<IssueCreateWrite> {
+			return createIn(milestonesPath(root), name, "a milestone", file, journal);
+		},
+
+		editMilestoneFields(root, name, edit: FieldsEdit, journal?: WriteJournal): Promise<IssueWrite> {
+			return editFieldsIn(milestonesPath(root), name, "a milestone", edit, journal);
+		},
+
+		settleMilestoneWrite(root, write, direction): Promise<void> {
+			return settleIn(milestonesPath(root), write, direction);
 		},
 
 		async createDocument(
@@ -905,6 +939,10 @@ function issuesPath(root: string): string {
 
 function executionsPath(root: string): string {
 	return join(root, ".shipfr", "executions");
+}
+
+function milestonesPath(root: string): string {
+	return join(root, ".shipfr", "milestones");
 }
 
 async function isFile(path: string): Promise<boolean> {

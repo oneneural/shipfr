@@ -16,7 +16,13 @@ import { type ExecutionPorts, recordSubmit } from "./execution-writes.ts";
 import { parseIdempotencyKey } from "./idempotency.ts";
 import { fileNameId } from "./issue-ids.ts";
 import { findIssue, loadProjectIssues, parseIssueRef, refOf } from "./issues.ts";
-import { interrupted, isDescriptorWrite, isExecutionWrite, journaledWrite } from "./journal.ts";
+import {
+	interrupted,
+	isDescriptorWrite,
+	isExecutionWrite,
+	isMilestoneWrite,
+	journaledWrite,
+} from "./journal.ts";
 import { moveReasons, refusedMove } from "./move.ts";
 import { failure, success } from "./outcome.ts";
 import type { InterruptedWrite } from "./ports.ts";
@@ -118,6 +124,7 @@ export async function submitIssue(
 			(entry) =>
 				!isDescriptorWrite(entry) &&
 				!isExecutionWrite(entry) &&
+				!isMilestoneWrite(entry) &&
 				(entry.file === name || (entry.issueUid !== null && entry.issueUid === detail.uid)),
 		);
 		if (blocks.length > 0) {

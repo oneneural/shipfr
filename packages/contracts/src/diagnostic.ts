@@ -48,7 +48,9 @@ export type LinkCode =
 	/** `parent_uid` matches no issue of the project (ADR 0017). */
 	| "link.parent_unresolved"
 	/** `parent_uid` entries form a cycle, the issue's own UID included (ADR 0017). */
-	| "link.parent_cycle";
+	| "link.parent_cycle"
+	/** `milestone_uid` matches no milestone of the project (ADR 0017). */
+	| "link.milestone_unresolved";
 
 /** A mount in the descriptor's `documentation` list that lists nothing, or a document's own problem (ADR 0010). */
 export type DocumentationCode =

@@ -1,6 +1,8 @@
 import {
 	EXECUTIONS_FOLDER,
 	type IssueEdit,
+	MILESTONES_FOLDER,
+	type MilestoneEdit,
 	type Outcome,
 	type ProjectDetail,
 } from "@shipfr/contracts";
@@ -9,6 +11,7 @@ import { findDocument } from "./docs.ts";
 import { type KeyedWrite, takeKey } from "./idempotency.ts";
 import { ISSUES_FOLDER } from "./issue-view.ts";
 import { loadIssues, refOf } from "./issues.ts";
+import { createdResult } from "./milestone-views.ts";
 import { caught, failure, success } from "./outcome.ts";
 import {
 	type Clock,
@@ -311,18 +314,23 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 		}
 		const descriptor = isDescriptorWrite(entry);
 		const execution = isExecutionWrite(entry);
+		const milestone = isMilestoneWrite(entry);
 		const read = descriptor
 			? await content.readDescriptor(project.path)
 			: execution
 				? await content.readExecutionFile(project.path, entry.file)
-				: await content.readIssueFile(project.path, entry.file);
+				: milestone
+					? await content.readMilestoneFile(project.path, entry.file)
+					: await content.readIssueFile(project.path, entry.file);
 		// Only temporary files remain to settle for a descriptor write: it replaces the file by one rename.
 		const settle = (direction: "back" | "forward"): Promise<void> =>
 			descriptor
 				? content.settleDescriptorWrite(project.path, entry.temps)
 				: execution
 					? content.settleExecutionWrite(project.path, entry, direction)
-					: content.settleWrite(project.path, entry, direction);
+					: milestone
+						? content.settleMilestoneWrite(project.path, entry, direction)
+						: content.settleWrite(project.path, entry, direction);
 		const now =
 			read.kind === "read" ? read.source.revision : read.kind === "missing" ? null : undefined;
 		const before =
@@ -377,6 +385,14 @@ async function receiptOf(
 		const planned = entry.planned as IssueEdit;
 		return success({ ...planned, issue: { ...planned.issue, updated_at: modifiedAt } });
 	}
+	if (entry.operation === "milestone.edit" && entry.planned !== null) {
+		const planned = entry.planned as MilestoneEdit;
+		return success({ ...planned, milestone: { ...planned.milestone, updated_at: modifiedAt } });
+	}
+	// A milestone create: read back as `milestone create` does.
+	if (entry.operation === "milestone.create") {
+		return createdResult(content, await viewProject(content, entryOf(project)), entry.file);
+	}
 	// A create: read back as `issue create` does.
 	const current = await viewProject(content, entryOf(project));
 	const loaded = await loadIssues(content, current);
@@ -423,7 +439,9 @@ export function interrupted<T>(
 	entry: InterruptedWrite,
 ): Outcome<T> {
 	const what =
-		entry.operation === "issue.create" || entry.operation === "doc.create"
+		entry.operation === "issue.create" ||
+		entry.operation === "doc.create" ||
+		entry.operation === "milestone.create"
 			? "creating"
 			: entry.operation === "doc.mount"
 				? "mounting documents in"
@@ -457,8 +475,8 @@ export function interrupted<T>(
 						? `Fix ${file} in an editor so \`shipfr project show\` reads it, then ${entry.operation === "workflow.use" ? "choose the workflow" : "mount or unmount"} again with \`--expected-revision\` set to the revision it shows.`
 						: `Check it with \`shipfr project show\`, then run ${entry.operation === "workflow.use" ? "`shipfr workflow use`" : "`shipfr doc mount` or `shipfr doc unmount`"} again with \`--expected-revision ${short(current)}\` to go on from the file as it is.`
 					: current === null
-						? `Fix ${file} in an editor so \`shipfr issue show ${shown}\` reads it, then edit it with \`--expected-revision\` set to the revision it shows.`
-						: `Check it with \`shipfr issue show ${shown}\`, then run \`shipfr issue edit ${shown} --expected-revision ${short(current)}\` (with the change you want, or none) to go on from the file as it is.`,
+						? `Fix ${file} in an editor so \`shipfr ${noun(entry)} show ${shown}\` reads it, then edit it with \`--expected-revision\` set to the revision it shows.`
+						: `Check it with \`shipfr ${noun(entry)} show ${shown}\`, then run \`shipfr ${noun(entry)} edit ${shown} --expected-revision ${short(current)}\` (with the change you want, or none) to go on from the file as it is.`,
 			details: {
 				file,
 				issue_uid: entry.issueUid,
@@ -497,11 +515,26 @@ export function isExecutionWrite(entry: Pick<WriteEntry, "operation">): boolean 
 	return entry.operation === "execution.start" || entry.operation === "execution.append";
 }
 
+/** True for an entry of a write to a milestone file in `.shipfr/milestones/` (ADR 0017). */
+export function isMilestoneWrite(entry: Pick<WriteEntry, "operation">): boolean {
+	return entry.operation === "milestone.create" || entry.operation === "milestone.edit";
+}
+
+/** The command noun that shows and edits what an entry writes. */
+function noun(entry: Pick<WriteEntry, "operation">): "issue" | "milestone" {
+	return isMilestoneWrite(entry) ? "milestone" : "issue";
+}
+
 /** The file an entry writes, relative to the project root. */
 function journaledFile(entry: Pick<WriteEntry, "operation" | "file">): string {
 	if (isDescriptorWrite(entry)) return DESCRIPTOR_FILE;
 	if (isDocumentWrite(entry)) return entry.file;
-	return `${isExecutionWrite(entry) ? EXECUTIONS_FOLDER : ISSUES_FOLDER}/${entry.file}`;
+	const folder = isExecutionWrite(entry)
+		? EXECUTIONS_FOLDER
+		: isMilestoneWrite(entry)
+			? MILESTONES_FOLDER
+			: ISSUES_FOLDER;
+	return `${folder}/${entry.file}`;
 }
 
 /** A revision as `issue show` prints it: `sha256:` and the first 12 hex digits. */

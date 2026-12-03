@@ -99,6 +99,12 @@ export function commandOf(argv: readonly string[]): CommandName {
 		if (words[1] === "setup") return "mcp.setup";
 		if (words[1] === "doctor") return "mcp.doctor";
 	}
+	if (words[0] === "milestone") {
+		if (words[1] === "create") return "milestone.create";
+		if (words[1] === "list") return "milestone.list";
+		if (words[1] === "show") return "milestone.show";
+		if (words[1] === "edit") return "milestone.edit";
+	}
 	if (words[0] === "workflow") {
 		if (words[1] === "show") return "workflow.show";
 		if (words[1] === "use") return "workflow.use";

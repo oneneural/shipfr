@@ -26,6 +26,8 @@ export interface EditOptions extends MoveFlags {
 	readonly type?: string | false;
 	/** A reference, or false for `--no-parent`. */
 	readonly parent?: string | false;
+	/** A milestone's ID or UID, or false for `--no-milestone`. */
+	readonly milestone?: string | false;
 	readonly status?: string;
 	readonly priority?: string;
 	readonly assignee?: string;
@@ -80,14 +82,15 @@ export type EditFields = Omit<EditIssueInput, "scope" | "ref" | "expected_revisi
 
 /**
  * The fields `--clear` may name. The title and status are required, so they can only be changed; the blocked keys
- * change only with `issue block` and `unblock`, dependencies only with `issue dep`, and the type and parent with
- * `--no-type` and `--no-parent`.
+ * change only with `issue block` and `unblock`, dependencies only with `issue dep`, and the type, parent and milestone
+ * with `--no-type`, `--no-parent` and `--no-milestone`.
  */
 type Clearable = Exclude<
 	EditableField,
 	| "title"
 	| "type"
 	| "parent_uid"
+	| "milestone_uid"
 	| "status"
 	| "body"
 	| "blocked_by"
@@ -156,6 +159,9 @@ export function editFields(options: EditOptions): EditFields | string {
 	if (options.type !== undefined) fields.type = options.type === false ? null : options.type;
 	if (options.parent !== undefined)
 		fields.parent = options.parent === false ? null : options.parent;
+	// `--no-milestone` takes the issue out of its milestone (ADR 0017).
+	if (options.milestone !== undefined)
+		fields.milestone = options.milestone === false ? null : options.milestone;
 	if (options.status !== undefined) fields.status = options.status;
 	if (options.priority !== undefined) fields.priority = options.priority;
 	if (options.assignee !== undefined) fields.assignee = options.assignee;

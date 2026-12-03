@@ -32,7 +32,14 @@ import { parseIdempotencyKey } from "./idempotency.ts";
 import { fileNameId } from "./issue-ids.ts";
 import { type IssueFile, summarizeIssue } from "./issue-view.ts";
 import { findIssue, type IssueRef, loadProjectIssues, parseIssueRef, refOf } from "./issues.ts";
-import { interrupted, isDescriptorWrite, isExecutionWrite, journaledWrite } from "./journal.ts";
+import {
+	interrupted,
+	isDescriptorWrite,
+	isExecutionWrite,
+	isMilestoneWrite,
+	journaledWrite,
+} from "./journal.ts";
+import { loadMilestones, resolveMilestone } from "./milestones.ts";
 import { moveReasons, overrideOf, parseMoveOptions, refusedMove } from "./move.ts";
 import { failure, success } from "./outcome.ts";
 import { parentCyclePath, resolveParent } from "./parents.ts";
@@ -225,6 +232,7 @@ export async function editIssue(
 					(entry) =>
 						!isDescriptorWrite(entry) &&
 						!isExecutionWrite(entry) &&
+						!isMilestoneWrite(entry) &&
 						(entry.file === name || (entry.issueUid !== null && entry.issueUid === detail.uid)),
 				);
 				if (blocks.length > 0) {
@@ -280,6 +288,18 @@ export async function editIssue(
 					const parent = nextParent(loaded.value, found.value, current, values.parent, shown);
 					if (!parent.ok) return parent;
 					values = { ...values, text: new Map(values.text).set("parent_uid", parent.value) };
+				}
+				// A milestone (ADR 0017): one of this project's, done or not; the file gets its UID.
+				if (values.milestone !== undefined) {
+					let uid: string | null = null;
+					if (values.milestone !== null) {
+						const milestones = await loadMilestones(ports.content, current);
+						if (!milestones.ok) return milestones;
+						const milestone = resolveMilestone(milestones.value, values.milestone, current);
+						if (!milestone.ok) return milestone;
+						uid = milestone.value.uid;
+					}
+					values = { ...values, text: new Map(values.text).set("milestone_uid", uid) };
 				}
 				let blockedBy: readonly string[] | undefined;
 				let dependencies: DependencyEdit | undefined;
@@ -546,6 +566,7 @@ function changesOf(
 	text("title");
 	text("type");
 	text("parent_uid");
+	text("milestone_uid");
 	text("status");
 	if (asked.blocked !== undefined && asked.blocked !== detail.blocked) {
 		changes.push({ field: "blocked", previous: detail.blocked, value: asked.blocked });
@@ -587,6 +608,8 @@ function textValue(detail: IssueDetail, field: TextField): string | null {
 			return detail.type ?? null;
 		case "parent_uid":
 			return detail.parent_uid ?? null;
+		case "milestone_uid":
+			return detail.milestone_uid ?? null;
 		case "status":
 			return detail.status;
 		case "blocked_type":
@@ -635,6 +658,7 @@ function fieldEdit(change: FieldChange): FieldEdit[] {
 			return [{ key: "due", value: change.value, quote: true }];
 		// A UID is double-quoted, as ADR 0017's example has it.
 		case "parent_uid":
+		case "milestone_uid":
 		// Free text is double-quoted where it is written new, as ADR 0012's example has it.
 		case "blocked_reason":
 		case "blocked_owner":

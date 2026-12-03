@@ -168,6 +168,10 @@ export interface ContentReader {
 	listExecutionFiles(root: string): Promise<IssueFolderRead>;
 	/** One entry of `.shipfr/executions/`, by name; symbolic links are not followed. */
 	readExecutionFile(root: string, name: string): Promise<SourceRead>;
+	/** The names of the `*.md` entries directly in `.shipfr/milestones/`, except names starting with `.` (ADR 0017). */
+	listMilestoneFiles(root: string): Promise<IssueFolderRead>;
+	/** One entry of `.shipfr/milestones/`, by name; symbolic links are not followed. */
+	readMilestoneFile(root: string, name: string): Promise<SourceRead>;
 }
 
 /** One frontmatter key of a new descriptor, in the order core chose. */
@@ -428,6 +432,26 @@ export interface ContentWriter {
 	): Promise<ExecutionWrite>;
 	/** `settleWrite` for a write to `.shipfr/executions/`. */
 	settleExecutionWrite(
+		root: string,
+		write: Pick<WritePlan, "file" | "temps">,
+		direction: "back" | "forward",
+	): Promise<void>;
+	/** Writes a new entry of `.shipfr/milestones/` (ADR 0017) as `createIssueFile` writes an issue. */
+	createMilestoneFile(
+		root: string,
+		name: string,
+		file: NewIssueFile,
+		journal?: WriteJournal,
+	): Promise<IssueCreateWrite>;
+	/** Edits an entry of `.shipfr/milestones/` as `editIssueFields` edits an issue. */
+	editMilestoneFields(
+		root: string,
+		name: string,
+		edit: FieldsEdit,
+		journal?: WriteJournal,
+	): Promise<IssueWrite>;
+	/** `settleWrite` for a write to `.shipfr/milestones/`. */
+	settleMilestoneWrite(
 		root: string,
 		write: Pick<WritePlan, "file" | "temps">,
 		direction: "back" | "forward",
@@ -698,7 +722,10 @@ export type KeyedOperation =
 	 * A submit for review (ADR 0014): its key, and the journal entry of the issue file's status. Its execution writes
 	 * are journaled as `execution.start` and `execution.append`.
 	 */
-	| "issue.submit";
+	| "issue.submit"
+	/** A milestone file made or edited (ADR 0017): its key, and the journal entry of the file. */
+	| "milestone.create"
+	| "milestone.edit";
 
 /** A write asking to take an idempotency key. */
 export interface KeyRequest {

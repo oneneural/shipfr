@@ -3,6 +3,7 @@ import {
 	type CommandName,
 	type IssueClaim,
 	LIST_PAGE_DEFAULT,
+	type MilestonePage,
 	type Outcome,
 	type ProjectPage,
 	type Scope,
@@ -64,6 +65,14 @@ import {
 	issueShowSchema,
 	issueSubmitSchema,
 	issueUnblockSchema,
+	type MilestoneCreateArgs,
+	type MilestoneEditArgs,
+	type MilestoneListArgs,
+	type MilestoneShowArgs,
+	milestoneCreateSchema,
+	milestoneEditSchema,
+	milestoneListSchema,
+	milestoneShowSchema,
 	type ProjectListArgs,
 	type ProjectShowArgs,
 	projectListSchema,
@@ -186,7 +195,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "issue_list",
 		title: "List issues",
 		description:
-			"A project's issues by readable number, each with its status, whether it is blocked (with the type, note, owner and next action), priority, assignee, labels, who holds its live claim and until when (claim: actor, via, expires_at; null when no one does), problems and revision (as `shipfr issue list --json`). Filter by status, by blocked, and by parent (its children only). Paged: pass next_cursor back as cursor; total counts every issue file.",
+			"A project's issues by readable number, each with its status, whether it is blocked (with the type, note, owner and next action), priority, assignee, labels, who holds its live claim and until when (claim: actor, via, expires_at; null when no one does), problems and revision (as `shipfr issue list --json`). Filter by status, by blocked, by parent (its children only) and by milestone (its issues only). Paged: pass next_cursor back as cursor; total counts every issue file.",
 		schema: issueListSchema,
 		command: "issue.list",
 		readOnly: true,
@@ -352,7 +361,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "issue_edit",
 		title: "Edit an issue",
 		description:
-			"Changes one issue's fields in one write, rewriting only those values in the file (as `shipfr issue edit --json`). expected_revision is required: the revision from issue_show or issue_list. A field left out is not touched; null clears type, parent, priority, assignee, labels, documents, estimate or due. parent moves the issue under another of the project (only parent_uid changes; the ID stays); one that is the issue or below it is invalid_input with details.reason cycle. add_documents links documents by their doc_list path (a path that is not a document is not_found.document with details.reason). A stale revision is conflict.stale_revision with details.current_revision: show the issue again before retrying. A status change is a move along the workflow, checked as issue_move checks it (workflow.transition_refused with details.reasons). Changing status on a claimed issue needs this session's live claim: conflict.claim_held names the owner, and conflict.claim_lost says your claim ended (details.reason); nothing is written, details.submitted has your values, so claim it again with issue_claim or pick other work. Pass a new idempotency_key (a UUID) so the call can be sent again safely if its answer is lost.",
+			"Changes one issue's fields in one write, rewriting only those values in the file (as `shipfr issue edit --json`). expected_revision is required: the revision from issue_show or issue_list. A field left out is not touched; null clears type, parent, milestone, priority, assignee, labels, documents, estimate or due. milestone files it under a milestone by ID (m-1) or UID. parent moves the issue under another of the project (only parent_uid changes; the ID stays); one that is the issue or below it is invalid_input with details.reason cycle. add_documents links documents by their doc_list path (a path that is not a document is not_found.document with details.reason). A stale revision is conflict.stale_revision with details.current_revision: show the issue again before retrying. A status change is a move along the workflow, checked as issue_move checks it (workflow.transition_refused with details.reasons). Changing status on a claimed issue needs this session's live claim: conflict.claim_held names the owner, and conflict.claim_lost says your claim ended (details.reason); nothing is written, details.submitted has your values, so claim it again with issue_claim or pick other work. Pass a new idempotency_key (a UUID) so the call can be sent again safely if its answer is lost.",
 		schema: issueEditSchema,
 		command: "issue.edit",
 		readOnly: false,
@@ -663,6 +672,60 @@ export const TOOLS: readonly Tool[] = [
 		command: "doc.update",
 		readOnly: false,
 		call: (api, args, cwd) => api.updateDoc({ scope: scopeOf(cwd, args.project), ...rest(args) }),
+	}),
+	tool<MilestoneListArgs>({
+		name: "milestone_list",
+		title: "List milestones",
+		description:
+			"The project's milestones by ID (m-1, m-2), each with its status (open or done, a person's call), due date, revision and progress derived from its issues: done (issues in a done state) out of total (every one of its issues not canceled), open, canceled and a count by status (as `shipfr milestone list --json`). Paged: pass next_cursor back as cursor; total counts every milestone file.",
+		schema: milestoneListSchema,
+		command: "milestone.list",
+		readOnly: true,
+		async call(api, args, cwd) {
+			const listed = await api.listMilestones({ scope: scopeOf(cwd, args.project) });
+			if (!listed.ok) return listed;
+			const page = pageOf(listed.value.milestones, "milestone_list", args.limit, args.cursor);
+			if (!page.ok) return page;
+			const value: MilestonePage = {
+				...listed.value,
+				milestones: page.value.rows,
+				next_cursor: page.value.next_cursor,
+			};
+			return { ...listed, value };
+		},
+	}),
+	tool<MilestoneShowArgs>({
+		name: "milestone_show",
+		title: "Show a milestone",
+		description:
+			"One milestone by ID (m-1) or UID (as `shipfr milestone show --json`): its title, status, due date, body, revision and progress, and its issues by state in workflow order, then readable ID. An unknown milestone is not_found.milestone.",
+		schema: milestoneShowSchema,
+		command: "milestone.show",
+		readOnly: true,
+		call: (api, args, cwd) =>
+			api.showMilestone({ scope: scopeOf(cwd, args.project), ref: args.ref }),
+	}),
+	tool<MilestoneCreateArgs>({
+		name: "milestone_create",
+		title: "Create a milestone",
+		description:
+			"Creates a milestone file in .shipfr/milestones/ with the next ID (m-1 in a project without one) and status open unless given (as `shipfr milestone create --json`). File issues under it with issue_edit's milestone. Pass a new idempotency_key (a UUID) so the call can be sent again safely if its answer is lost.",
+		schema: milestoneCreateSchema,
+		command: "milestone.create",
+		readOnly: false,
+		call: (api, args, cwd) =>
+			api.createMilestone({ scope: scopeOf(cwd, args.project), ...rest(args) }),
+	}),
+	tool<MilestoneEditArgs>({
+		name: "milestone_edit",
+		title: "Edit a milestone",
+		description:
+			"Changes a milestone's title, status (open or done), due date (null clears it) or body in one write, rewriting only those values (as `shipfr milestone edit --json`). expected_revision is required: the revision from milestone_show or milestone_list; a stale one is conflict.stale_revision with details.current_revision. Done is a person's decision: mark a milestone done only when asked, even with open issues (its progress still shows them). Pass a new idempotency_key (a UUID) so the call can be sent again safely if its answer is lost.",
+		schema: milestoneEditSchema,
+		command: "milestone.edit",
+		readOnly: false,
+		call: (api, args, cwd) =>
+			api.editMilestone({ scope: scopeOf(cwd, args.project), ...rest(args) }),
 	}),
 	tool<ServerInfoArgs>({
 		name: "server_info",

@@ -30,6 +30,10 @@ export function registerIssue(cli: Runner, program: Command): Command {
 		)
 		.option("--blocked", "keep only blocked issues")
 		.option("--parent <ref>", "keep only this issue's children (its readable ID or UID)")
+		.option(
+			"--milestone <ref>",
+			"keep only the issues filed under this milestone (m-1, or its UID)",
+		)
 		.option("--limit <n>", `show at most this many issues (1 to ${LIST_PAGE_MAX}); default all`)
 		.option("--cursor <c>", "go on from an earlier page: its next cursor, with the same filters")
 		.action(async (_options: unknown, command: Command) => {
@@ -39,12 +43,14 @@ export function registerIssue(cli: Runner, program: Command): Command {
 				status,
 				blocked,
 				parent,
+				milestone,
 				...paging
 			} = command.optsWithGlobals<{
 				project?: string;
 				status: string[];
 				blocked?: true;
 				parent?: string;
+				milestone?: string;
 				limit?: string;
 				cursor?: string;
 			}>();
@@ -55,6 +61,7 @@ export function registerIssue(cli: Runner, program: Command): Command {
 				...(status.length === 0 ? {} : { status }),
 				...(blocked === true ? { blocked: true } : {}),
 				...(parent === undefined ? {} : { parent }),
+				...(milestone === undefined ? {} : { milestone }),
 				...page,
 			});
 			cli.report("issue.list", outcome, (value, here) => human.issueList(value, here));
@@ -189,6 +196,8 @@ export function registerIssue(cli: Runner, program: Command): Command {
 			"move it under this issue (readable ID or UID); only the parent changes, the ID stays",
 		)
 		.option("--no-parent", "make it a top-level issue; the ID stays")
+		.option("--milestone <ref>", "file it under this milestone (m-1, or its UID), open or done")
+		.option("--no-milestone", "take it out of its milestone")
 		.option(
 			"--status <status>",
 			"the new status: a state of the project's workflow (shipfr workflow show), by slug or label",
@@ -274,7 +283,7 @@ export function registerIssue(cli: Runner, program: Command): Command {
 			const none = Object.keys(fields).length === 0 && body === undefined;
 			if (none && options.expectedRevision === undefined) {
 				return cli.usage(
-					"issue edit needs a change: --title, --status, --priority, --assignee, --add-label, --remove-label, --labels, --add-doc, --remove-doc, --estimate, --due, --body-file or --clear, such as --status in_progress; or only --expected-revision to check it.",
+					"issue edit needs a change: --title, --milestone, --no-milestone, --status, --priority, --assignee, --add-label, --remove-label, --labels, --add-doc, --remove-doc, --estimate, --due, --body-file or --clear, such as --status in_progress; or only --expected-revision to check it.",
 				);
 			}
 			// A new body may check or uncheck a criterion, which the holder's claim protects (ADR 0012).

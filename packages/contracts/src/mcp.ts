@@ -1,6 +1,7 @@
 import type { Outcome, Scope } from "./api.ts";
 import type { BindingRoute, ProjectRoute } from "./bindings.ts";
 import type { ErrorCode } from "./errors.ts";
+import type { MilestoneList } from "./milestone.ts";
 import type { ProjectList, ProjectSummary } from "./records.ts";
 import type { SearchResult } from "./search.ts";
 
@@ -8,6 +9,11 @@ import type { SearchResult } from "./search.ts";
 export interface ProjectPage extends ProjectList {
 	/** Every registered project, before paging. */
 	readonly total: number;
+	readonly next_cursor: string | null;
+}
+
+/** `MilestoneList` a page at a time, for `milestone_list`; `total` counts every milestone file. */
+export interface MilestonePage extends MilestoneList {
 	readonly next_cursor: string | null;
 }
 

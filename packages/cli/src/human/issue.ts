@@ -41,6 +41,7 @@ import {
 	shown,
 	statusLabel,
 } from "./format.ts";
+import { milestoneText } from "./milestone.ts";
 
 // Human output of reading and creating issues: the list, the ready work and one issue.
 
@@ -51,7 +52,9 @@ export function issueList(list: IssueList, ctx: HumanContext): string {
 	const label = (status: IssueStatus | null): string => statusLabel(status, list.states);
 	const parentText =
 		list.parent_filter === undefined ? "" : ` (children of ${list.parent_filter.id})`;
-	const filterText = `${filter === null ? "" : ` (${filter.map((s) => label(s)).join(", ")})`}${parentText}`;
+	const milestoneText =
+		list.milestone_filter === undefined ? "" : ` (in ${list.milestone_filter.id})`;
+	const filterText = `${filter === null ? "" : ` (${filter.map((s) => label(s)).join(", ")})`}${parentText}${milestoneText}`;
 	if (total === 0) {
 		return `${header}
 
@@ -188,6 +191,7 @@ export function issueShow(
 		parent = null,
 		children = [],
 		children_progress: progress,
+		milestone = null,
 	}: IssueShow,
 	ctx: HumanContext,
 ): string {
@@ -196,6 +200,7 @@ export function issueShow(
 		["Status", statusLabel(issue.status, states)],
 		...optional("Type", issue.type ?? null),
 		...optional("Parent", parent === null ? null : blockerText(parent, ctx, states)),
+		...optional("Milestone", milestone === null ? null : milestoneText(milestone, ctx)),
 		...optional("Priority", issue.priority === null ? null : priorityLabel(issue.priority)),
 		...blockedFields(issue),
 		...optional("Assignee", issue.assignee),
