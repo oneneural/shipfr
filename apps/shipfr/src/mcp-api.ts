@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { answerLost, createServiceClient, neverSent } from "@shipfr/client";
 import type { Outcome, ServiceControl, ShipfrApi, ShipfrError } from "@shipfr/contracts";
 import type { ServiceFiles } from "@shipfr/store";
@@ -11,7 +12,12 @@ export interface McpApiDeps {
 	readonly log: (line: string) => void;
 	/** Tests only: how requests reach the service, to lose an answer. */
 	readonly fetch?: typeof fetch;
+	/** Tests only: how long a lost answer waits for its service to answer again or be gone (default 5 s). */
+	readonly settleMs?: number;
 }
+
+/** How often a lost answer looks again at the service that lost it. */
+const SETTLE_POLL_MS = 25;
 
 export interface McpApi {
 	/** `ShipfrApi` that always goes through the local service, never in-process. */
@@ -28,7 +34,8 @@ export interface McpApi {
  * first. A call that never reached the service (it exited between the read and the send) starts it and is sent
  * once more. One that was sent and lost its answer may have applied: a write with an idempotency key is sent once
  * more, since the key makes it apply at most once (the repeat gets the first result); anything else is reported
- * and never sent again.
+ * and never sent again. Before that one resend it waits until the service that lost the answer answers again or is
+ * gone: a service killed mid-call looks alive for a moment, and a resend sent to it then is lost too.
  */
 export function mcpApi(deps: McpApiDeps): McpApi {
 	let starting: Promise<Outcome<null>> | undefined;
@@ -77,6 +84,26 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 		);
 	};
 
+	/**
+	 * After a lost answer: waits until the service that lost it answers its status again, or is gone (no record, its
+	 * lock dead, or another run's), so the resend reaches a service that can answer it. Gives up after `settleMs` and
+	 * lets the resend go as it would.
+	 */
+	const settleAfterLoss = async (): Promise<void> => {
+		const deadline = Date.now() + (deps.settleMs ?? 5_000);
+		for (;;) {
+			const { record, lock, lockDead } = await deps.files.read();
+			if (record === null || lock === null || lockDead || lock.session !== record.session) return;
+			const status = await createServiceClient({
+				address: record.address,
+				token: record.token,
+				...(deps.fetch === undefined ? {} : { fetch: deps.fetch }),
+			}).status();
+			if (status.ok || Date.now() >= deadline) return;
+			await delay(SETTLE_POLL_MS);
+		}
+	};
+
 	const through =
 		<K extends keyof ShipfrApi>(method: K) =>
 		async (...args: Parameters<ShipfrApi[K]>): Promise<Awaited<ReturnType<ShipfrApi[K]>>> => {
@@ -98,6 +125,7 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 				}
 				if (answerLost(outcome) && lostResends > 0) {
 					lostResends -= 1;
+					await settleAfterLoss();
 					continue;
 				}
 				return outcome;

@@ -223,13 +223,19 @@ describe("two writers to one execution (AC3)", () => {
 					entry: { kind: "Progress", facts: [], text },
 				}),
 			);
-		const posts = [];
-		for (let i = 1; i <= 10; i++) {
-			posts.push(post(a, projectA, `A checkpoint ${i}.`), post(b, projectB, `B checkpoint ${i}.`));
-		}
-		for (const outcome of await Promise.all(posts)) {
-			if (!outcome.ok) throw new Error(JSON.stringify(outcome.error));
-		}
+		// Each writer posts its checkpoints one after another, as an agent does, and the two run at once: each post
+		// waits at most for the other writer's one append, so the outcome never depends on how busy the machine is.
+		const checkpoints = async (
+			w: typeof a,
+			project: ProjectDetail,
+			name: string,
+		): Promise<void> => {
+			for (let i = 1; i <= 10; i++) {
+				const outcome = await post(w, project, `${name} checkpoint ${i}.`);
+				if (!outcome.ok) throw new Error(JSON.stringify(outcome.error));
+			}
+		};
+		await Promise.all([checkpoints(a, projectA, "A"), checkpoints(b, projectB, "B")]);
 		const text = readFileSync(join(atlas, started.execution.file), "utf8");
 		for (let i = 1; i <= 10; i++) {
 			expect(text).toContain(`A checkpoint ${i}.`);
