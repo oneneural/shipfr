@@ -76,6 +76,8 @@ const listIssues = exact<ListIssuesInput>()(
 		scope: scope.readonly(),
 		status: list.exactOptional(),
 		blocked: z.boolean().exactOptional(),
+		limit: z.number().exactOptional(),
+		cursor: text.exactOptional(),
 	}),
 );
 
@@ -171,7 +173,12 @@ const resetClaims = exact<ResetClaimsInput>()(
 );
 
 const listDocs = exact<ListDocsInput>()(
-	z.strictObject({ scope: scope.readonly(), mount: text.exactOptional() }),
+	z.strictObject({
+		scope: scope.readonly(),
+		mount: text.exactOptional(),
+		limit: z.number().exactOptional(),
+		cursor: text.exactOptional(),
+	}),
 );
 
 const showDoc = exact<ShowDocInput>()(z.strictObject({ scope: scope.readonly(), path: text }));

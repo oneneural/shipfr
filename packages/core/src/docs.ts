@@ -6,6 +6,7 @@ import {
 	type DocumentDetail,
 	type DocumentRefusal,
 	type DocumentSummary,
+	type ListDocsInput,
 	MAX_DOCUMENT_BYTES,
 	type MountView,
 	type Outcome,
@@ -18,6 +19,7 @@ import { checkPathForm, isMarkdownName, isWithin, joinPath, relativeTo } from ".
 import { type Exclusions, exclusionsOf, isDefaultExcluded } from "./exclusions.ts";
 import { refOf } from "./issues.ts";
 import { failure, success } from "./outcome.ts";
+import { checkPage, pageOf } from "./page.ts";
 import type { ContentReader, DocumentFile, MountFilter, MountRead, WatchMount } from "./ports.ts";
 import { checkProjectReadable } from "./writable.ts";
 
@@ -34,15 +36,19 @@ export interface ResolvedMount {
  * Lists the documents of a project's mounts (ADR 0010), reading every file only to title it; never writes
  * (SHIP-45). A mount whose path is missing or leaves the project root lists nothing, with a warning; a document
  * under two mounts is listed once, under the first. Markdown-named files that are not documents (too large, not
- * UTF-8 text, a link leaving the mount) are listed as skipped, so a person sees why; excluded files are not.
+ * UTF-8 text, a link leaving the mount) are listed as skipped, so a person sees why; excluded files are not. Paged
+ * by path when asked (SHIP-273.2).
  */
 export async function listDocs(
 	content: ContentReader,
 	project: ProjectDetail,
-	only: string | undefined,
+	ask: Omit<ListDocsInput, "scope">,
 ): Promise<Outcome<DocList>> {
+	const only = ask.mount;
 	const readable = checkProjectReadable(project);
 	if (!readable.ok) return readable;
+	const checked = checkPage(ask);
+	if (!checked.ok) return checked;
 	if (only !== undefined && !project.documentation.some((mount) => mount.key === only)) {
 		return noMount(project, only);
 	}
@@ -99,7 +105,20 @@ export async function listDocs(
 			state: held === "folder" || held === "file" ? "ok" : held,
 			document_count: counts.get(mount.key) ?? 0,
 		}));
-	return success({ project: refOf(project), mounts, documents, skipped: kept }, warnings);
+	// Paged by path; the cursor is bound to the project and the mount filter.
+	const page = pageOf(documents, JSON.stringify(["docs", project.uid, only ?? null]), ask);
+	if (!page.ok) return page;
+	return success(
+		{
+			project: refOf(project),
+			mounts,
+			documents: page.value.rows,
+			total: documents.length,
+			next_cursor: page.value.next_cursor,
+			skipped: kept,
+		},
+		warnings,
+	);
 }
 
 /**

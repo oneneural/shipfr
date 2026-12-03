@@ -8,6 +8,7 @@ export type {
 	ClaimReader,
 	ClaimRecord,
 	ClaimState,
+	ClaimsRead,
 	Clock,
 	ContentReader,
 	ContentStore,

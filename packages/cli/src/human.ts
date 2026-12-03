@@ -358,10 +358,21 @@ No issues match${filterText}${list.blocked_filter === true ? " (blocked)" : list
 		table.join("\n"),
 		"",
 		style.dim(summary),
+		...moreLines(list.next_cursor, issues.length, ctx),
 		...(blocked.length > 0 ? ["", style.bold("Blocked"), ...blocked] : []),
 		...(problems.length > 0 ? ["", ...problems] : []),
 		"",
 	].join("\n");
+}
+
+/** The line under a page that isn't the last: how to get the next one (SHIP-273.2). */
+function moreLines(cursor: string | null, shownCount: number, ctx: HumanContext): string[] {
+	if (cursor === null) return [];
+	return [
+		ctx.style.dim(
+			`${shownCount} shown. For the next page, run the same command with --cursor ${cursor}`,
+		),
+	];
 }
 
 export function issueShow(
@@ -663,6 +674,9 @@ Nothing is mounted. Mount a folder or a Markdown file with \`shipfr doc mount <p
 			"",
 			...columns([head, ...cells]).map((line, i) => (i === 0 ? style.dim(line) : line)),
 		);
+		if (list.next_cursor !== null) {
+			lines.push("", ...moreLines(list.next_cursor, list.documents.length, ctx));
+		}
 	}
 	if (list.skipped.length > 0) {
 		lines.push(

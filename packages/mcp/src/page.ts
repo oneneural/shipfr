@@ -1,12 +1,12 @@
-import type { Outcome } from "@shipfr/contracts";
-import { DEFAULT_PAGE } from "./schemas.ts";
+import { LIST_PAGE_DEFAULT, type Outcome } from "@shipfr/contracts";
 
 /** One page of rows and the cursor for the next one, or why the cursor can't be used. */
 export type Page<T> = Outcome<{ readonly rows: readonly T[]; readonly next_cursor: string | null }>;
 
 /**
- * Slices one page out of a whole list. The cursor is opaque to agents: the offset to resume at and the list it was
- * made for (`list`: the tool and its filter), so a cursor from another list is refused instead of misread.
+ * Slices one page out of a whole list, for `project_list` (the API pages issue and doc lists itself). The cursor is
+ * opaque to agents: the offset to resume at and the list it was made for (`list`: the tool and its filter), so a
+ * cursor from another list is refused instead of misread.
  */
 export function pageOf<T>(
 	rows: readonly T[],
@@ -31,7 +31,7 @@ export function pageOf<T>(
 		}
 		offset = at;
 	}
-	const end = offset + (limit ?? DEFAULT_PAGE);
+	const end = offset + (limit ?? LIST_PAGE_DEFAULT);
 	return {
 		ok: true,
 		value: {

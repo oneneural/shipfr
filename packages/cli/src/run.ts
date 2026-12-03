@@ -11,6 +11,7 @@ import {
 	ERROR_CATEGORY,
 	type FailureEnvelope,
 	isRetryable,
+	LIST_PAGE_MAX,
 	type McpControl,
 	type Outcome,
 	type ServiceControl,
@@ -216,6 +217,19 @@ export async function runCli(io: CliIo): Promise<number> {
 		return Number(text);
 	};
 
+	/** A list's `--limit` and `--cursor`, as the API takes them; null (after reporting it) when the limit isn't a number. */
+	const pageOf = (options: {
+		readonly limit?: string;
+		readonly cursor?: string;
+	}): { limit?: number; cursor?: string } | null => {
+		const limit = wholeNumber(options.limit, "--limit");
+		if (limit === null) return null;
+		return {
+			...(limit === undefined ? {} : { limit }),
+			...(options.cursor === undefined ? {} : { cursor: options.cursor }),
+		};
+	};
+
 	const program = new Command("shipfr")
 		.description("Local-first work management for developers and their coding agents.")
 		.version(io.version, "-V, --version")
@@ -346,21 +360,29 @@ export async function runCli(io: CliIo): Promise<number> {
 			[] as string[],
 		)
 		.option("--blocked", "keep only blocked issues")
+		.option("--limit <n>", `show at most this many issues (1 to ${LIST_PAGE_MAX}); default all`)
+		.option("--cursor <c>", "go on from an earlier page: its next cursor, with the same filters")
 		.action(async (_options: unknown, command: Command) => {
 			ran = "issue.list";
 			const {
 				project: chosen,
 				status,
 				blocked,
+				...paging
 			} = command.optsWithGlobals<{
 				project?: string;
 				status: string[];
 				blocked?: true;
+				limit?: string;
+				cursor?: string;
 			}>();
+			const page = pageOf(paging);
+			if (page === null) return;
 			const outcome = await io.api.listIssues({
 				scope: scopeOf(io.cwd, chosen),
 				...(status.length === 0 ? {} : { status }),
 				...(blocked === true ? { blocked: true } : {}),
+				...page,
 			});
 			report("issue.list", outcome, (value, here) => human.issueList(value, here));
 		});
@@ -839,15 +861,26 @@ export async function runCli(io: CliIo): Promise<number> {
 		.command("list")
 		.description("the project's mounts and every document under them, by path")
 		.option("--mount <key>", "only this mount's documents")
+		.option("--limit <n>", `show at most this many documents (1 to ${LIST_PAGE_MAX}); default all`)
+		.option("--cursor <c>", "go on from an earlier page: its next cursor, with the same mount")
 		.action(async (_options: unknown, command: Command) => {
 			ran = "doc.list";
-			const { project: chosen, mount } = command.optsWithGlobals<{
+			const {
+				project: chosen,
+				mount,
+				...paging
+			} = command.optsWithGlobals<{
 				project?: string;
 				mount?: string;
+				limit?: string;
+				cursor?: string;
 			}>();
+			const page = pageOf(paging);
+			if (page === null) return;
 			const outcome = await io.api.listDocs({
 				scope: scopeOf(io.cwd, chosen),
 				...(mount === undefined ? {} : { mount }),
+				...page,
 			});
 			report("doc.list", outcome, (value, here) => human.docList(value, here));
 		});
@@ -1716,6 +1749,7 @@ function commandOf(argv: readonly string[]): CommandName {
 		"--owner",
 		"--limit",
 		"--offset",
+		"--cursor",
 		"--map",
 	]);
 	const words = argv.filter((arg, i) => !arg.startsWith("-") && !takesValue.has(argv[i - 1] ?? ""));

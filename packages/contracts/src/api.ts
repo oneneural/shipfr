@@ -92,6 +92,10 @@ export interface RelocateProjectInput {
 	readonly path?: string;
 }
 
+/** How many rows an MCP list gives when it isn't told, and the most a paged list gives at once. */
+export const LIST_PAGE_DEFAULT = 50;
+export const LIST_PAGE_MAX = 200;
+
 export interface ListIssuesInput {
 	readonly scope: Scope;
 	/**
@@ -101,6 +105,10 @@ export interface ListIssuesInput {
 	readonly status?: readonly string[];
 	/** True keeps only blocked issues, false only issues not blocked. */
 	readonly blocked?: boolean;
+	/** How many issues to return, 1 to `LIST_PAGE_MAX`; every issue from the cursor on when left out. */
+	readonly limit?: number;
+	/** `next_cursor` from the previous page of the same list (same project and filters); the start when left out. */
+	readonly cursor?: string;
 }
 
 export interface ShowIssueInput {

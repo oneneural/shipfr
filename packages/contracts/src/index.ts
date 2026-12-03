@@ -1,13 +1,15 @@
-export type {
-	AddProjectInput,
-	CreateIssueInput,
-	EditIssueInput,
-	ListIssuesInput,
-	Outcome,
-	RelocateProjectInput,
-	Scope,
-	ShipfrApi,
-	ShowIssueInput,
+export {
+	type AddProjectInput,
+	type CreateIssueInput,
+	type EditIssueInput,
+	LIST_PAGE_DEFAULT,
+	LIST_PAGE_MAX,
+	type ListIssuesInput,
+	type Outcome,
+	type RelocateProjectInput,
+	type Scope,
+	type ShipfrApi,
+	type ShowIssueInput,
 } from "./api.ts";
 export {
 	CLAIM_LEASE_MINUTES,
@@ -131,7 +133,7 @@ export {
 	type TaskItemInput,
 	type TextField,
 } from "./issue.ts";
-export type { DocPage, IssuePage, McpControl, ProjectPage, SearchPage } from "./mcp.ts";
+export type { McpControl, ProjectPage, SearchPage } from "./mcp.ts";
 export type {
 	AddProjectOutcome,
 	AddProjectResult,

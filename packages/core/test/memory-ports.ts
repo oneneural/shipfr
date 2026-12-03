@@ -14,6 +14,7 @@ import type {
 	ClaimRead,
 	ClaimRecord,
 	ClaimState,
+	ClaimsRead,
 	ContentStore,
 	DescriptorField,
 	DescriptorFieldsEdit,
@@ -770,6 +771,24 @@ export class MemoryRuntime implements RuntimeStore {
 			record: row === undefined ? null : structuredClone(row.record),
 			highWater: this.highWater,
 			epoch: this.epochOf(key.projectUid).epoch,
+		};
+	}
+
+	async readClaims(projectUid: string): Promise<ClaimsRead> {
+		this.calls.push(`read claims ${projectUid}`);
+		if (this.unreadable !== undefined) return { kind: "unavailable", message: this.unreadable };
+		const records = new Map<string, ClaimRecord>();
+		for (const [key, row] of this.claims) {
+			const [project, issue] = key.split(" ");
+			if (project === projectUid && issue !== undefined && row.record.state === "held") {
+				records.set(issue, structuredClone(row.record));
+			}
+		}
+		return {
+			kind: "read",
+			records,
+			highWater: this.highWater,
+			epoch: this.epochOf(projectUid).epoch,
 		};
 	}
 

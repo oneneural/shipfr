@@ -34,6 +34,8 @@ function docs(n: number): DocList {
 			{ key: "docs", path: "docs", exclude: [], landing: null, state: "ok", document_count: n },
 		],
 		documents,
+		total: n,
+		next_cursor: null,
 		skipped: [{ path: "docs/big.md", mount: "docs", reason: "too_large" }],
 	};
 }
@@ -269,15 +271,20 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 			"doc_list",
 			{ project: "ATL", mount: "docs" },
 			"listDocs",
-			{ scope: { cwd: CWD, project: "ATL" }, mount: "docs" },
+			{ scope: { cwd: CWD, project: "ATL" }, mount: "docs", limit: 50 },
 		],
 		[
 			"issue_list",
 			{ project: "/x", status: ["todo", "In Progress"] },
 			"listIssues",
-			{ scope: { cwd: CWD, project: "/x" }, status: ["todo", "In Progress"] },
+			{ scope: { cwd: CWD, project: "/x" }, status: ["todo", "In Progress"], limit: 50 },
 		],
-		["issue_list", { blocked: true }, "listIssues", { scope: { cwd: CWD }, blocked: true }],
+		[
+			"issue_list",
+			{ blocked: true, limit: 3, cursor: "c1" },
+			"listIssues",
+			{ scope: { cwd: CWD }, blocked: true, limit: 3, cursor: "c1" },
+		],
 		[
 			"issue_block",
 			{
@@ -460,8 +467,10 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 		const client = await connect(fakeApi(lists, calls), {});
 		const { envelope, isError } = await call(client, name, args);
 		expect(isError).toBeUndefined();
-		if (name === "project_list" || name === "issue_list" || name === "doc_list") {
+		if (name === "project_list") {
 			expect(calls[0]?.[0]).toBe(method);
+		} else if (name === "issue_list" || name === "doc_list") {
+			expect(calls[0]).toStrictEqual([method, input]);
 		} else {
 			expect(envelope).toStrictEqual({
 				schema_version: 1,
@@ -649,51 +658,29 @@ function issues(count: number): IssueList {
 		blocked_filter: null,
 		issues: Array.from({ length: count }, (_, i) => issue(i + 1)),
 		total: count + 2,
+		next_cursor: null,
 		states: [],
 	};
 }
 
 describe("pagination", () => {
-	it("pages issue_list with next_cursor until the last page, keeping total", async () => {
-		const client = await connect(fakeApi({ listIssues: ok(issues(5)) }));
-		const seen: string[] = [];
-		let cursor: string | undefined;
-		let pages = 0;
-		do {
-			const { envelope } = await call(client, "issue_list", {
-				limit: 2,
-				...(cursor === undefined ? {} : { cursor }),
-			});
-			const data = envelope.data as IssueList & { next_cursor: string | null };
-			expect(data.total).toBe(7);
-			expect(data.status_filter).toBeNull();
-			seen.push(...data.issues.map((i) => i.id ?? ""));
-			for (const row of data.issues) expect(row.revision).toMatch(/^sha256:/);
-			cursor = data.next_cursor ?? undefined;
-			pages += 1;
-		} while (cursor !== undefined);
-		expect(pages).toBe(3);
-		expect(seen).toStrictEqual(["ATL-1", "ATL-2", "ATL-3", "ATL-4", "ATL-5"]);
+	it("asks the API for issue_list's page and returns it as it is, with next_cursor (SHIP-273.2)", async () => {
+		const calls: Calls = [];
+		const page = { ...issues(2), next_cursor: "c2" };
+		const client = await connect(fakeApi({ listIssues: ok(page) }, calls));
+		const { envelope } = await call(client, "issue_list", { limit: 2, cursor: "c1" });
+		expect(calls).toStrictEqual([["listIssues", { scope: { cwd: CWD }, limit: 2, cursor: "c1" }]]);
+		expect(envelope.data).toStrictEqual(page);
 	});
 
-	it("pages doc_list the same way, keeping mounts, skipped and total (SHIP-13.2)", async () => {
-		const client = await connect(fakeApi({ listDocs: ok(docs(5)) }));
-		const seen: string[] = [];
-		let cursor: string | undefined;
-		do {
-			const { envelope } = await call(client, "doc_list", {
-				limit: 2,
-				...(cursor === undefined ? {} : { cursor }),
-			});
-			const data = envelope.data as DocList & { total: number; next_cursor: string | null };
-			expect(envelope.command).toBe("doc.list");
-			expect(data.total).toBe(5);
-			expect(data.mounts).toHaveLength(1);
-			expect(data.skipped).toHaveLength(1);
-			seen.push(...data.documents.map((d) => d.path));
-			cursor = data.next_cursor ?? undefined;
-		} while (cursor !== undefined);
-		expect(seen).toStrictEqual(["docs/1.md", "docs/2.md", "docs/3.md", "docs/4.md", "docs/5.md"]);
+	it("asks the API for doc_list's page the same way, keeping mounts, skipped and total (SHIP-13.2)", async () => {
+		const calls: Calls = [];
+		const page = { ...docs(2), total: 5, next_cursor: "c2" };
+		const client = await connect(fakeApi({ listDocs: ok(page) }, calls));
+		const { envelope } = await call(client, "doc_list", { limit: 2, cursor: "c1" });
+		expect(envelope.command).toBe("doc.list");
+		expect(calls).toStrictEqual([["listDocs", { scope: { cwd: CWD }, limit: 2, cursor: "c1" }]]);
+		expect(envelope.data).toStrictEqual(page);
 	});
 
 	it("pages search through the service's offset, keeping total, and refuses another search's cursor (SHIP-13.3)", async () => {
@@ -760,42 +747,57 @@ describe("pagination", () => {
 		});
 	});
 
-	it("gives 50 rows by default and null next_cursor on a short list", async () => {
-		const client = await connect(fakeApi({ listIssues: ok(issues(60)) }));
-		const first = (await call(client, "issue_list")).envelope.data as {
-			issues: unknown[];
-			next_cursor: string;
-		};
-		expect(first.issues).toHaveLength(50);
-		const second = (await call(client, "issue_list", { cursor: first.next_cursor })).envelope
-			.data as { issues: unknown[]; next_cursor: string | null };
-		expect(second.issues).toHaveLength(10);
-		expect(second.next_cursor).toBeNull();
+	it("asks for 50 rows by default", async () => {
+		const calls: Calls = [];
+		const client = await connect(
+			fakeApi({ listIssues: ok(issues(0)), listDocs: ok(docs(0)) }, calls),
+		);
+		await call(client, "issue_list");
+		await call(client, "doc_list");
+		expect(calls).toStrictEqual([
+			["listIssues", { scope: { cwd: CWD }, limit: 50 }],
+			["listDocs", { scope: { cwd: CWD }, limit: 50 }],
+		]);
 	});
 
-	it("refuses a broken cursor, one from another filter or list, and one past the end", async () => {
+	it("refuses a broken project_list cursor, one from search, and one past the end", async () => {
+		const project: ProjectSummary = {
+			uid: "p1",
+			key: "P1",
+			name: null,
+			path: "/p1",
+			added_at: "2026-11-30T00:00:00Z",
+			git: null,
+			state: "ok",
+			diagnostics: [],
+			issue_count: 0,
+		};
 		const client = await connect(
 			fakeApi({
-				listIssues: ok(issues(5)),
-				listProjects: ok({ projects: [] } satisfies ProjectList),
+				listProjects: ok({ projects: [project] } satisfies ProjectList),
+				search: ok({
+					query: "x",
+					scope: "project",
+					projects: [],
+					hits: [],
+					total: 9,
+					offset: 0,
+					index: "file",
+				}),
 			}),
 		);
-		const first = (await call(client, "issue_list", { limit: 2 })).envelope.data as {
-			next_cursor: string;
-		};
 		const bad = async (name: string, args: Record<string, unknown>) => {
 			const { envelope, isError } = await call(client, name, args);
 			expect(isError).toBe(true);
 			expect((envelope.error as { code: string }).code).toBe("invalid_input");
 		};
-		await bad("issue_list", { cursor: "not a cursor" });
-		await bad("issue_list", { cursor: first.next_cursor, status: ["todo"] });
-		await bad("issue_list", { cursor: first.next_cursor, project: "OTHER" });
-		await bad("project_list", { cursor: first.next_cursor });
-		const far = Buffer.from(JSON.stringify({ o: 9, l: '["issue_list",null,null]' })).toString(
-			"base64url",
-		);
-		await bad("issue_list", { cursor: far });
+		const searched = (await call(client, "search", { query: "x", limit: 1 })).envelope.data as {
+			next_cursor: string;
+		};
+		await bad("project_list", { cursor: "not a cursor" });
+		await bad("project_list", { cursor: searched.next_cursor });
+		const far = Buffer.from(JSON.stringify({ o: 9, l: "project_list" })).toString("base64url");
+		await bad("project_list", { cursor: far });
 	});
 
 	it("pages project_list with its own total", async () => {

@@ -577,9 +577,24 @@ export type ClaimRead =
 	  }
 	| { readonly kind: "unavailable"; readonly message: string };
 
+/**
+ * What reading a project's claims at once found: its held claims by issue UID (live or not: core decides), the latest
+ * time seen and the project's epoch, or why the store can't say.
+ */
+export type ClaimsRead =
+	| {
+			readonly kind: "read";
+			readonly records: ReadonlyMap<string, ClaimRecord>;
+			readonly highWater: string | null;
+			readonly epoch: number;
+	  }
+	| { readonly kind: "unavailable"; readonly message: string };
+
 /** Reading claims. Reads get only this: it never creates, migrates or writes the runtime store (SHIP-45). */
 export interface ClaimReader {
 	readClaim(key: ClaimKey): Promise<ClaimRead>;
+	/** Every held claim of a project in one read (SHIP-273.2): one transaction, on one handle. */
+	readClaims(projectUid: string): Promise<ClaimsRead>;
 }
 
 /**

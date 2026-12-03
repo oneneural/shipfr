@@ -274,6 +274,7 @@ describe("issue commands", () => {
 		blocked_filter: null,
 		issues: [issue],
 		total: 1,
+		next_cursor: null,
 		states: SIMPLE_WORKFLOW.states,
 	};
 
@@ -291,6 +292,48 @@ describe("issue commands", () => {
 		});
 		await run(["--project", "ATL", "issue", "list"], api);
 		expect(seen).toStrictEqual({ scope: { cwd: "/home/dana/dev/atlas", project: "ATL" } });
+	});
+
+	it("passes --limit and --cursor to the API, and says how to get the next page (SHIP-273.2)", async () => {
+		let seen: unknown;
+		const page: IssueList = { ...list, total: 3, next_cursor: "eyJvIjoxfQ" };
+		const api = fakeApi({ ok: true, value: page, warnings: [] });
+		api.listIssues = async (input) => {
+			seen = input;
+			return { ok: true, value: page, warnings: [] };
+		};
+		const shown = await run(["issue", "list", "--limit", "1", "--cursor", "eyJvIjowfQ"], api);
+		expect(seen).toStrictEqual({
+			scope: { cwd: "/home/dana/dev/atlas" },
+			limit: 1,
+			cursor: "eyJvIjowfQ",
+		});
+		expect(shown.stdout).toContain(
+			"3 issues\n1 shown. For the next page, run the same command with --cursor eyJvIjoxfQ\n",
+		);
+		const json = await run(["issue", "list", "--limit", "1", "--json"], api);
+		expect(JSON.parse(json.stdout).data.next_cursor).toBe("eyJvIjoxfQ");
+		const last = await run(["issue", "list"], fakeApi({ ok: true, value: list, warnings: [] }));
+		expect(last.stdout).not.toContain("--cursor");
+	});
+
+	it("refuses a --limit that isn't a whole number before calling the API", async () => {
+		const api = fakeApi({ ok: true, value: list, warnings: [] });
+		let called = false;
+		api.listIssues = async () => {
+			called = true;
+			return { ok: true, value: list, warnings: [] };
+		};
+		const result = await run(["issue", "list", "--limit", "ten", "--json"], api);
+		expect(result.code).toBe(2);
+		expect(JSON.parse(result.stdout)).toMatchObject({
+			command: "issue.list",
+			error: {
+				code: "invalid_input",
+				message: "--limit takes a whole number, such as --limit 20.",
+			},
+		});
+		expect(called).toBe(false);
 	});
 
 	it("passes the ref to the API", async () => {
@@ -2260,6 +2303,8 @@ describe("shipfr doc", () => {
 				modified_at: "2026-12-01T00:00:00.000Z",
 			},
 		],
+		total: 2,
+		next_cursor: null,
 		skipped: [{ path: "docs/big.md", mount: "docs", reason: "too_large" }],
 	};
 
@@ -2289,6 +2334,7 @@ describe("shipfr doc", () => {
 	it("sends each command's fields with the scope", async () => {
 		const { api, calls } = recordingDocs({ ok: false, error: { code: "internal", message: "x" } });
 		await run(["doc", "list", "--mount", "docs", "--project", "ATL"], api);
+		await run(["doc", "list", "--limit", "5", "--cursor", "abc"], api);
 		await run(["doc", "show", "docs/guide.md"], api);
 		await run(
 			[
@@ -2315,6 +2361,7 @@ describe("shipfr doc", () => {
 		const scope = { cwd: "/home/dana/dev/atlas" };
 		expect(calls).toStrictEqual([
 			["listDocs", { scope: { ...scope, project: "ATL" }, mount: "docs" }],
+			["listDocs", { scope, limit: 5, cursor: "abc" }],
 			["showDoc", { scope, path: "docs/guide.md" }],
 			[
 				"mountDocs",
@@ -2350,6 +2397,14 @@ describe("shipfr doc", () => {
 			}),
 		);
 		expect(empty.stdout).toContain("Nothing is mounted");
+		expect(listed.stdout).not.toContain("--cursor");
+		const paged = await run(
+			["doc", "list", "--limit", "2"],
+			fakeApi({ ok: true, value: { ...LIST, total: 5, next_cursor: "eyJvIjoyfQ" }, warnings: [] }),
+		);
+		expect(paged.stdout).toContain(
+			"2 shown. For the next page, run the same command with --cursor eyJvIjoyfQ\n",
+		);
 	});
 
 	it("prints a doc list envelope with --json", async () => {

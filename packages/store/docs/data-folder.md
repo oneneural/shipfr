@@ -124,6 +124,7 @@ A claim gives one holder a lease on one issue (SHIP-12.5, [ADR 0009](../../../do
 - **Leases end lazily.** A claim is live while now < `expires_at`; nothing runs when it ends. Live leases need no running service: the service still exits when idle, and a claim made in-process is honoured through the service and the reverse.
 - **The clock.** Each claim call raises the high-water time to the clock's time. A clock up to 1 s behind it is jitter: the high-water time stands. A clock more than 1 s behind ends every live lease, and the high-water time resets to the clock, so a step back never lengthens a lease.
 - **Reading a claim** (`issue show`, MCP's `issue_show`, the web) uses the open connection when the process has one. Otherwise it opens `runtime.sqlite` read-only, and only if it exists: it never creates or migrates it. A v2 file has no claims. An unreadable, foreign or newer file gives the warning `claims.unavailable` and no claim; the issue is still shown. A read-only connection to a WAL database leaves empty `-wal` and `-shm` files beside the store if there were none: those are SQLite's side files; the store's bytes don't change.
+- **Reading a project's claims at once** (`readClaims`, SHIP-273.2, for lists and ready work) follows the same rules in one read transaction on the same connection: the project's `held` rows, the high water and the epoch, so a list opens `runtime.sqlite` at most once (and not at all when it doesn't exist), whatever its length. Core keeps only the live ones (`liveClaims`).
 
 ### The fence and the claim epoch
 

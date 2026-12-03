@@ -3,6 +3,8 @@ import {
 	type CriteriaAction,
 	type CriteriaSection,
 	type EditIssueInput,
+	LIST_PAGE_DEFAULT,
+	LIST_PAGE_MAX,
 	type ListDocsInput,
 	type ListIssuesInput,
 	SEARCH_LIMIT_DEFAULT,
@@ -140,9 +142,6 @@ export type IssueUnblockArgs = Project & {
 	readonly idempotency_key?: string;
 };
 
-const MAX_PAGE = 200;
-export const DEFAULT_PAGE = 50;
-
 // Only shapes are checked here; core checks every value, exactly as for the CLI.
 const text = z.string();
 const list = z.array(text).readonly();
@@ -156,8 +155,8 @@ const limit = z
 	.number()
 	.int()
 	.min(1)
-	.max(MAX_PAGE)
-	.describe(`How many rows to return, 1 to ${MAX_PAGE}; default ${DEFAULT_PAGE}.`)
+	.max(LIST_PAGE_MAX)
+	.describe(`How many rows to return, 1 to ${LIST_PAGE_MAX}; default ${LIST_PAGE_DEFAULT}.`)
 	.exactOptional();
 const cursor = text
 	.describe(
