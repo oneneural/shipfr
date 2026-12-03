@@ -2102,8 +2102,9 @@ try {
 	servicePid = undefined;
 
 	// The M1 journey helper (docs/m1-journey.md) against the installed binary: two MCP agents racing for a claim, a
-	// stale edit, the service killed mid-write and recovered, the search index deleted and rebuilt, and an agent
-	// refused Review until it checks its acceptance criteria.
+	// stale edit, the service killed mid-write and recovered, the search index deleted and rebuilt, an agent refused
+	// Review until it checks its acceptance criteria, and two launchers racing through the launch recipe in a Git
+	// repository, the loser making no worktree.
 	const journey = spawnSync(
 		process.execPath,
 		[join(app, "scripts", "journey.ts"), "--bin", bin, "--rounds", "6", "--writes", "10"],
@@ -2116,8 +2117,8 @@ try {
 	);
 	process.stdout.write(`\n${indent(journey.stdout.trimEnd())}\n\n`);
 	check(
-		journey.status === 0 && journey.stdout.includes("PASS: 5 of 5 steps"),
-		"the journey helper passes its five steps against the installed binary",
+		journey.status === 0 && journey.stdout.includes("PASS: 6 of 6 steps"),
+		"the journey helper passes its six steps against the installed binary",
 		{
 			label: "node apps/shipfr/scripts/journey.ts",
 			code: journey.status,

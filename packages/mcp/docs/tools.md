@@ -52,7 +52,7 @@ A ShipFR write that was killed mid-way is settled when the service starts, or by
 
 ## Claims
 
-Claim an issue with `issue_claim` before working on it, so no other agent or person takes it (SHIP-12.5, [ADR 0009](../../../docs/adr/0009-claims-are-leases-in-the-runtime-store.md)). The claim is a lease: renew it with `issue_renew` before `expires_at`, and `issue_release` it when done.
+Claim an issue with `issue_claim` before working on it, so no other agent or person takes it (SHIP-12.5, [ADR 0009](../../../docs/adr/0009-claims-are-leases-in-the-runtime-store.md)). The claim is a lease: renew it with `issue_renew` before `expires_at`, and `issue_release` it when done. To start agents on ready work, claim with `issue_next` and `claim: true` before making a worktree or starting anything ([the launch recipe](launch-recipe.md)).
 
 - **Who holds it:** this MCP session. Each `mcp start` process makes its own random token, which no tool takes or returns, so two sessions are two holders even for one user. The claim is shown as the actor (`mcp start --actor`, else `SHIPFR_ACTOR`, else the OS user) and `via`: `mcp` and the client's name from `initialize` (`mcp claude-code`).
 - **Someone else holds it:** `conflict.claim_held`, with the owner's `actor` and `via`, and `expires_at`, in `details`. Pick other work.

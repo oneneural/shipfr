@@ -13,7 +13,11 @@
 //   4. with a claim held, the search index is deleted and rebuilt: same hits, same links, same owner, no file changed;
 //   5. a person puts the project on the software preset, and an agent that adds acceptance criteria to its issue is
 //      refused moving it to Review with every unchecked criterion as a reason (a check-only move says the same, and
-//      another agent can't tick them under its claim), checks them, and then moves it, writing only the status line.
+//      another agent can't tick them under its claim), checks them, and then moves it, writing only the status line;
+//   6. in a second project in a Git repository, on the software preset with one Ready issue, a third agent's move to
+//      In Progress without a claim is refused for the claim, and two launchers run the launch recipe
+//      (packages/mcp/docs/launch-recipe.md) at once: the winner gets the issue and its claim from issue_next, makes a
+//      worktree and moves the issue to In Progress; the loser exits with nothing made (git worktree list).
 // It prints Markdown to paste into the task, and exits 0 when every step passed. The project stays for a look in the
 // browser; the service is stopped at the end if none was running before.
 import { type ChildProcessWithoutNullStreams, spawn, spawnSync } from "node:child_process";
@@ -56,6 +60,9 @@ const children: ChildProcessWithoutNullStreams[] = [];
 let checks = 0;
 
 class StepFailed extends Error {}
+
+/** How many steps a full run has; a step that fails stops the ones after it. */
+const STEPS = 6;
 
 function check(condition: boolean, what: string): void {
 	if (!condition) throw new StepFailed(what);
@@ -100,6 +107,26 @@ function must(args: readonly string[], cwd: string): Record<string, unknown> {
 	if (!envelope.ok || envelope.data === undefined)
 		throw new StepFailed(`shipfr ${args.join(" ")}: ${JSON.stringify(envelope.error)}`);
 	return envelope.data;
+}
+
+/** Runs git with no user or system configuration of the machine's, as `release:smoke` does; its stdout. */
+function git(cwd: string, ...args: string[]): string {
+	const result = spawnSync(
+		"git",
+		[
+			"-c",
+			"user.name=journey",
+			"-c",
+			"user.email=journey@example.invalid",
+			"-c",
+			"commit.gpgsign=false",
+			...args,
+		],
+		{ cwd, env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1" }, encoding: "utf8" },
+	);
+	if (result.status !== 0)
+		throw new StepFailed(`git ${args.join(" ")} (exit ${result.status}): ${result.stderr.trim()}`);
+	return result.stdout;
 }
 
 /** A coding agent's MCP client: `shipfr mcp start --actor <name>`, spoken to in JSON-RPC lines over stdio. */
@@ -578,8 +605,114 @@ try {
 		check((await a.tool("issue_release", { ref: loopRef })).ok, "agent-a releases the issue");
 		return `the project on the software preset (todo mapped to ready); agent-a added AC-1 and AC-2 to ${loopRef}, claimed it and moved it to In Progress; its move to Review was workflow.transition_refused with both unchecked criteria as reasons, as was the check-only move, agent-b's tick under agent-a's claim was conflict.claim_held, and the file was unchanged; after agent-a checked both, the check-only move passed and the move wrote only "status: review"`;
 	});
-
 	await Promise.all([a.close(), b.close()]);
+
+	ok &&= await step("Launch race", async () => {
+		// The launch recipe (packages/mcp/docs/launch-recipe.md) in a project of its own, in a Git repository so a
+		// winner can make a worktree: one issue Ready under the software preset, and two launchers that each ask for
+		// it and claim it in one call, then make a worktree and start only if they got it.
+		const lkey = ["LCH", ...Array.from({ length: 8 }, (_, i) => `LCH${i + 2}`)].find(
+			(k) => !taken.has(k),
+		);
+		check(lkey !== undefined, "LCH to LCH9 are all registered; use a fresh SHIPFR_HOME");
+		const repo = realpathSync(mkdtempSync(join(home, "launch-")));
+		git(repo, "init", "-q", "-b", "main");
+		must(["project", "add", "--init", "--key", lkey as string, "--name", "Launch"], repo);
+		must(["workflow", "use", "software"], repo);
+		must(["issue", "create", "--title", "Start me once", "--status", "ready"], repo);
+		git(repo, "add", "-A");
+		git(repo, "commit", "-q", "-m", "launch");
+		const ref = `${lkey}-1`;
+		const worktrees = (): string[] =>
+			git(repo, "worktree", "list", "--porcelain")
+				.split("\n")
+				.filter((line) => line.startsWith("worktree "))
+				.map((line) => line.slice("worktree ".length));
+		check(worktrees().length === 1, `before the race: ${JSON.stringify(worktrees())}`);
+
+		const one = new Agent("launcher-1", repo);
+		const two = new Agent("launcher-2", repo);
+		const c = new Agent("agent-c", repo);
+		await Promise.all([one.start(), two.start(), c.start()]);
+		const ready = await c.tool("issue_ready", {});
+		const listed = ((ready.data?.issues ?? []) as { id: string }[]).map((row) => row.id);
+		check(
+			ready.ok && listed.length === 1 && listed[0] === ref,
+			`one ready issue: ${JSON.stringify(ready.error ?? listed)}`,
+		);
+
+		// agent-c skips the recipe and moves the issue to In Progress with no claim: the claim gate refuses it.
+		const shown = issueOf(await c.tool("issue_show", { ref }));
+		const file = join(repo, String(shown.file));
+		const before = readFileSync(file);
+		const skipped = await c.tool("issue_move", {
+			ref,
+			to: "in_progress",
+			expected_revision: shown.revision,
+		});
+		const reasons = ((skipped.error?.details?.reasons ?? []) as { code: string }[]).map(
+			(reason) => reason.code,
+		);
+		check(
+			!skipped.ok &&
+				skipped.error?.code === "workflow.transition_refused" &&
+				JSON.stringify(reasons) === '["claim"]',
+			`agent-c's move without a claim: ${JSON.stringify(skipped.error ?? skipped.data)}`,
+		);
+		check(readFileSync(file).equals(before), "agent-c's refused move wrote nothing");
+
+		// The recipe: claim first; a worktree and the work only for the winner; the loser exits with nothing made.
+		const launch = async (
+			agent: Agent,
+		): Promise<{ name: string; worktree?: string; exit?: string }> => {
+			const next = await agent.tool("issue_next", { claim: true });
+			if (!next.ok) {
+				const code = next.error?.code ?? "";
+				check(
+					code === "ready.none" || code === "conflict.claim_held",
+					`${agent.name}'s issue_next: ${JSON.stringify(next.error)}`,
+				);
+				return { name: agent.name, exit: code };
+			}
+			const issue = next.data?.issue as { id: string; revision: string };
+			const worktree = `${repo}-${agent.name}`;
+			git(repo, "worktree", "add", "-q", worktree, "-b", `${agent.name}/${issue.id.toLowerCase()}`);
+			const started = await agent.tool("issue_move", {
+				ref: issue.id,
+				to: "in_progress",
+				expected_revision: issue.revision,
+			});
+			check(started.ok, `${agent.name} moves ${issue.id}: ${JSON.stringify(started.error)}`);
+			return { name: agent.name, worktree };
+		};
+		const outcomes = await Promise.all([launch(one), launch(two)]);
+		const winners = outcomes.filter((o) => o.worktree !== undefined);
+		const losers = outcomes.filter((o) => o.exit !== undefined);
+		check(
+			winners.length === 1 && losers.length === 1,
+			`one winner and one loser: ${JSON.stringify(outcomes)}`,
+		);
+		const [winner, loser] = [winners[0], losers[0]] as [
+			{ name: string; worktree: string },
+			{ name: string; exit: string },
+		];
+		const listedAfter = worktrees();
+		check(
+			listedAfter.length === 2 &&
+				listedAfter.includes(winner.worktree) &&
+				!existsSync(`${repo}-${loser.name}`),
+			`git worktree list after the race: ${JSON.stringify(listedAfter)}`,
+		);
+		const showed = must(["issue", "show", ref], repo);
+		const after = showed.issue as Record<string, unknown>;
+		const owner = (showed.claim as { actor?: string } | null)?.actor;
+		check(
+			after.status === "in_progress" && owner === winner.name,
+			`${ref} after the race: status ${String(after.status)}, claimed by ${String(owner)}`,
+		);
+		await Promise.all([one.close(), two.close(), c.close()]);
+		return `project ${lkey} in a Git repository on the software preset, ${ref} the one Ready issue; agent-c's move to In Progress without a claim was workflow.transition_refused with the one reason claim, and the file was unchanged; launcher-1 and launcher-2 ran the recipe at once: ${winner.name} got ${ref} and its claim from issue_next, made a worktree and moved it to In Progress; ${loser.name} got ${loser.exit} and exited; git worktree list shows the repository and ${winner.name}'s worktree only`;
+	});
 } catch (error) {
 	if (!(error instanceof StepFailed)) throw error;
 	ok = false;
@@ -601,7 +734,7 @@ process.stdout.write(
 		"| --- | --- | --- |",
 		...rows.map(([name, result, evidence]) => `| ${name} | ${result} | ${cell(evidence)} |`),
 		"",
-		`${ok ? "PASS" : "FAIL"}: ${rows.filter((r) => r[1] === "PASS").length} of 5 steps, ${checks} checks`,
+		`${ok ? "PASS" : "FAIL"}: ${rows.filter((r) => r[1] === "PASS").length} of ${STEPS} steps, ${checks} checks`,
 		"",
 	].join("\n"),
 );

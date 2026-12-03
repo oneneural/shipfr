@@ -1,6 +1,6 @@
 # The M1 journey, offline
 
-The doc-1 M1 journey as one run on a packaged build with the network off: two projects, an issue created and edited from the CLI and read and updated over MCP, both projects in one browser, an existing doc mounted, rendered and linked, two agents racing for a claim, a stale update, a write cut short and recovered, an index rebuild that keeps content and ownership, and an agent held at Review until it checks its acceptance criteria. It takes about 45 minutes. The MCP parts are scripted agents in the journey helper, `apps/shipfr/scripts/journey.ts`, so no model and no network are needed (decision-33).
+The doc-1 M1 journey as one run on a packaged build with the network off: two projects, an issue created and edited from the CLI and read and updated over MCP, both projects in one browser, an existing doc mounted, rendered and linked, two agents racing for a claim, a stale update, a write cut short and recovered, an index rebuild that keeps content and ownership, an agent held at Review until it checks its acceptance criteria, and two launchers racing for one issue where the loser makes no worktree. It takes about 45 minutes. The MCP parts are scripted agents in the journey helper, `apps/shipfr/scripts/journey.ts`, so no model and no network are needed (decision-33).
 
 `pnpm release:smoke` runs the same CLI, service, MCP and sign-in checks and the helper on every release, with outbound network denied ([releasing](releasing.md)); this page is the run a person does and watches.
 
@@ -106,7 +106,7 @@ Expect the service to start (`Started the ShipFR service at http://127.0.0.1:<po
 
 Expect every request in the Network panel to go to `127.0.0.1:<port>`, and nothing for `example.com`.
 
-### 8. Scripted agents: claims, a stale edit, a crash, an index rebuild and a workflow gate (5 min)
+### 8. Scripted agents: claims, a stale edit, a crash, an index rebuild, a workflow gate and a launch race (5 min)
 
 In the same terminal (it has `HOME`, `SHIPFR_HOME` and `PATH` from step 3):
 
@@ -114,7 +114,7 @@ In the same terminal (it has `HOME`, `SHIPFR_HOME` and `PATH` from step 3):
 node <checkout>/apps/shipfr/scripts/journey.ts
 ```
 
-The helper makes its own project, JRN, with a mounted doc and three issues, starts two scripted MCP agents (`shipfr mcp start --actor agent-a` and `agent-b`), and runs five steps:
+The helper makes its own project, JRN, with a mounted doc and three issues, starts two scripted MCP agents (`shipfr mcp start --actor agent-a` and `agent-b`), and runs six steps (the last in a second project):
 
 | Step | What happens | Expect |
 | --- | --- | --- |
@@ -123,12 +123,13 @@ The helper makes its own project, JRN, with a mounted doc and three issues, star
 | Crash recovery | agent-a makes 12 keyed edits to JRN-3; the service is killed (SIGKILL) the moment its temporary file appears, in the middle of a write | agent-a's MCP server starts the service again and resends the call with its key; all 12 applied once, the file valid, no temporary file; agent-b's claim ended with reason `reset`, since ShipFR recovered the write |
 | Index rebuild | With JRN-1 claimed by agent-b, `index.sqlite` is deleted and `shipfr index rebuild` run | the same search hits, the doc still linked from JRN-1, JRN-1 still claimed by agent-b, no project file changed |
 | Workflow gates | agent-b releases JRN-1; `shipfr workflow use software --map todo=ready`; agent-a adds two acceptance criteria to JRN-3 (`issue_criteria`), claims it and moves it to In Progress, then asks to move it to Review | the move, and the same move with `check: true`, are `workflow.transition_refused` with AC-1 and AC-2 as the reasons; agent-b's tick under agent-a's claim is `conflict.claim_held`; the file is unchanged; after agent-a checks both, the move writes only `status: review` |
+| Launch race | A second project, LCH, in a new Git repository under `HOME`, on the software preset with one Ready issue, LCH-1. A third agent, agent-c, moves LCH-1 to In Progress without a claim; then `launcher-1` and `launcher-2` run the [launch recipe](../packages/mcp/docs/launch-recipe.md) at once: `issue_next` with `claim: true`, and a worktree and the move to In Progress only for the one that got the issue | agent-c's move is `workflow.transition_refused` with the one reason `claim`, the file unchanged; one launcher gets LCH-1, makes its worktree and moves it to In Progress; the other gets `ready.none` and exits; `git worktree list` shows the repository and the winner's worktree only |
 
-It prints a Markdown block ending in `PASS: 5 of 5 steps` (about 10 s; the helper at the v0.5.0-pre.1 tag has the first four). Paste it to the coordinator as it is.
+It prints a Markdown block ending in `PASS: 6 of 6 steps` (about 10 s; the helper at the v0.6.0-pre.1 tag has the first five, and `PASS: 5 of 5 steps`). Paste it to the coordinator as it is.
 
 ### 9. The helper's results in the browser (3 min)
 
-`shipfr open` again (the helper's crash step restarted the service, so the browser's session ended). Open Journey (JRN): the list shows the software preset's states, JRN-3 is titled `Loop write 12 of 12` and is in Review with its acceptance criteria 2/2, JRN-2 is In Progress, and JRN-1 is Ready with the linked doc.
+`shipfr open` again (the helper's crash step restarted the service, so the browser's session ended). Open Journey (JRN): the list shows the software preset's states, JRN-3 is titled `Loop write 12 of 12` and is in Review with its acceptance criteria 2/2, JRN-2 is In Progress, and JRN-1 is Ready with the linked doc. Launch (LCH) has LCH-1 In Progress, moved by the winning launcher, whose claim ended with its session.
 
 ### 10. Clean up (2 min)
 
