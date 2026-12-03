@@ -400,9 +400,12 @@ describe("statuses are the workflow's states", () => {
 		});
 		const created = value(await t.api.createIssue({ scope, title: "Plan the trip" }));
 		expect(created.issue.status).toBe("triage");
-		expect(t.content.issueCreates[0]?.file.fields.find((f) => f.key === "status")?.value).toBe(
-			"triage",
-		);
+		const file = t.content.issueCreates[0]?.file;
+		expect(
+			file !== undefined && "fields" in file
+				? file.fields.find((f) => f.key === "status")?.value
+				: undefined,
+		).toBe("triage");
 		const refused = error(await t.api.editIssue({ scope, ref: "ATL-1", status: "todo" }));
 		expect(refused.code).toBe("invalid_input");
 		expect(refused.message).toBe(

@@ -25,6 +25,7 @@ export type {
 	DescriptorFieldsEdit,
 	DescriptorFieldsWrite,
 	DescriptorListEdit,
+	DescriptorReplace,
 	DescriptorWrite,
 	DocumentCreateWrite,
 	DocumentEdit,
@@ -70,6 +71,7 @@ export type {
 	KeyRequest,
 	KeyState,
 	MarkedText,
+	ModifiedTime,
 	MountEntry,
 	MountFilter,
 	MountListing,
@@ -78,6 +80,7 @@ export type {
 	NewIssueField,
 	NewIssueFile,
 	Ports,
+	PreparedFile,
 	ProjectLocks,
 	QueryTerm,
 	Registry,
@@ -97,6 +100,7 @@ export type {
 	WriteEntry,
 	WriteJournal,
 	WritePlan,
+	WrittenFile,
 } from "./ports.ts";
 export { PortFailure } from "./ports.ts";
 export {

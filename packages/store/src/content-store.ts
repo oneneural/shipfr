@@ -2,6 +2,7 @@ import { constants } from "node:fs";
 import {
 	access,
 	lstat,
+	lutimes,
 	mkdir,
 	open,
 	readdir,
@@ -17,6 +18,7 @@ import {
 	type DescriptorFieldsEdit,
 	type DescriptorFieldsWrite,
 	type DescriptorListEdit,
+	type DescriptorReplace,
 	type DescriptorWrite,
 	type DocumentCreateWrite,
 	type DocumentEdit,
@@ -30,12 +32,15 @@ import {
 	type IssueFolderRead,
 	type IssueStampsRead,
 	type IssueWrite,
+	type ModifiedTime,
 	type NewDocument,
 	type NewIssueFile,
 	PortFailure,
+	type PreparedFile,
 	type SourceRead,
 	type WriteJournal,
 	type WritePlan,
+	type WrittenFile,
 } from "@shipfr/core";
 import {
 	appendExecutionEntry,
@@ -73,14 +78,14 @@ export function createFileContentStore({
 		folder: string,
 		name: string,
 		what: string,
-		file: NewIssueFile,
+		file: NewIssueFile | PreparedFile,
 		journal: WriteJournal | undefined,
 	): Promise<IssueCreateWrite> {
 		const path = join(folder, name);
 		if (basename(name) !== name || name.startsWith(".") || !name.endsWith(".md")) {
 			throw refusal(path, `is not ${what} file name`);
 		}
-		const bytes = formatNewFile(file.fields, file.body);
+		const bytes = "bytes" in file ? file.bytes : formatNewFile(file.fields, file.body);
 		if (bytes.length > MAX_FILE_BYTES) {
 			throw refusal(path, `would be larger than ${MAX_FILE_BYTES} bytes, the most ShipFR reads`);
 		}
@@ -90,7 +95,7 @@ export function createFileContentStore({
 			file: name,
 			newRevision: revision,
 			temps: temps.map((temp) => basename(temp)),
-			edited: file.fields.map(({ key }) => key),
+			edited: "bytes" in file ? [] : file.fields.map(({ key }) => key),
 			body: null,
 		});
 		let madeFolder = false;
@@ -230,6 +235,10 @@ export function createFileContentStore({
 			}
 		},
 
+		async readDescriptorBytes(root): Promise<Uint8Array | null> {
+			return (await regularFile(descriptorPath(root)))?.bytes ?? null;
+		},
+
 		readDescriptor(root): Promise<SourceRead> {
 			return readSource(descriptorPath(root), constants.O_RDONLY);
 		},
@@ -298,7 +307,7 @@ export function createFileContentStore({
 		createIssueFile(
 			root,
 			name,
-			file: NewIssueFile,
+			file: NewIssueFile | PreparedFile,
 			journal?: WriteJournal,
 		): Promise<IssueCreateWrite> {
 			return createIn(issuesPath(root), name, "an issue", file, journal);
@@ -372,7 +381,7 @@ export function createFileContentStore({
 		createMilestoneFile(
 			root,
 			name,
-			file: NewIssueFile,
+			file: NewIssueFile | PreparedFile,
 			journal?: WriteJournal,
 		): Promise<IssueCreateWrite> {
 			return createIn(milestonesPath(root), name, "a milestone", file, journal);
@@ -389,16 +398,18 @@ export function createFileContentStore({
 		async createDocument(
 			root,
 			target: DocumentTarget,
-			document: NewDocument,
+			document: NewDocument | PreparedFile,
 			journal?: WriteJournal,
 		): Promise<DocumentCreateWrite> {
 			const segments = documentSegments(target.path);
 			const mountSegments = target.mount === "." ? [] : documentSegments(target.mount);
 			const path = join(root, ...segments);
 			const bytes =
-				document.fields === null
-					? encoder.encode(document.body)
-					: formatNewFile(document.fields, document.body);
+				"bytes" in document
+					? document.bytes
+					: document.fields === null
+						? encoder.encode(document.body)
+						: formatNewFile(document.fields, document.body);
 			if (bytes.length > MAX_FILE_BYTES) return { kind: "too_large", size: bytes.length };
 			const folder = dirname(path);
 			const mountLocation = join(root, ...mountSegments);
@@ -419,7 +430,7 @@ export function createFileContentStore({
 				file: target.path,
 				newRevision: revision,
 				temps: temps.map((temp) => basename(temp)),
-				edited: document.fields?.map(({ key }) => key) ?? [],
+				edited: "bytes" in document ? [] : (document.fields?.map(({ key }) => key) ?? []),
 				body: null,
 			});
 			// The missing folders, one at a time from the root down, so none is made through a link that appeared since.
@@ -611,6 +622,111 @@ export function createFileContentStore({
 			return replaced
 				? { kind: "written", revision: result.revision }
 				: { kind: "stale", currentRevision: latest };
+		},
+
+		createWorkflowFile(
+			root,
+			name,
+			file: PreparedFile,
+			journal?: WriteJournal,
+		): Promise<IssueCreateWrite> {
+			return createIn(workflowsPath(root), name, "a workflow", file, journal);
+		},
+
+		settleWorkflowWrite(root, write, direction): Promise<void> {
+			return settleIn(workflowsPath(root), write, direction);
+		},
+
+		async replaceDescriptor(
+			root,
+			replace: DescriptorReplace,
+			journal?: WriteJournal,
+		): Promise<DescriptorWrite> {
+			const path = descriptorPath(root);
+			const current = await readForWrite(path);
+			if (current === null) return { kind: "missing" };
+			const before = revisionOf(current.bytes);
+			if (before !== replace.expectedRevision) return { kind: "stale", currentRevision: before };
+			if (replace.bytes.length > MAX_FILE_BYTES) {
+				throw refusal(path, `would be larger than ${MAX_FILE_BYTES} bytes, the most ShipFR reads`);
+			}
+			const revision = revisionOf(replace.bytes);
+			const temp = tempPath(path);
+			await journal?.begin({
+				file: DESCRIPTOR_NAME,
+				newRevision: revision,
+				temps: [basename(temp)],
+				edited: [],
+				body: null,
+			});
+			let latest = replace.expectedRevision;
+			let replaced: boolean;
+			try {
+				replaced = await replaceFile(path, replace.bytes, {
+					mode: current.mode,
+					temp,
+					ops: fileOps,
+					beforeRename: async () => {
+						latest = await revisionNow(path);
+						return latest === replace.expectedRevision;
+					},
+				});
+			} catch (error) {
+				if (error instanceof PortFailure) throw error;
+				throw ioFailure("write", path, error);
+			}
+			return replaced ? { kind: "written", revision } : { kind: "stale", currentRevision: latest };
+		},
+
+		async setModifiedTimes(root, times: readonly ModifiedTime[]): Promise<void> {
+			for (const { path, at } of times) {
+				const location = join(root, ...documentSegments(path));
+				const when = new Date(at);
+				if (Number.isNaN(when.getTime())) throw refusal(location, `can't take the time ${at}`);
+				try {
+					// lutimes: a link that replaced the file meanwhile is never followed.
+					await lutimes(location, when, when);
+				} catch (error) {
+					if (NOT_THERE.has(errorCode(error) ?? "")) continue;
+					throw ioFailure("write", location, error);
+				}
+			}
+		},
+
+		async discardFiles(
+			root,
+			files: readonly WrittenFile[],
+			folders: readonly string[],
+		): Promise<readonly string[]> {
+			const kept: string[] = [];
+			for (const { path, revision } of [...files].reverse()) {
+				const location = join(root, ...documentSegments(path));
+				const now = await regularFile(location);
+				if (now === null) continue;
+				if (revisionOf(now.bytes) !== revision) {
+					kept.push(path);
+					continue;
+				}
+				try {
+					await fileOps.unlink(location);
+				} catch (error) {
+					if (!NOT_THERE.has(errorCode(error) ?? "")) kept.push(path);
+				}
+			}
+			const deepest = [...folders].sort((a, b) => b.split("/").length - a.split("/").length);
+			for (const folder of deepest) {
+				const location = join(root, ...documentSegments(folder));
+				try {
+					// Only an empty folder goes; one that holds anything stays as it is.
+					await rmdir(location);
+				} catch (error) {
+					if (!NOT_THERE.has(errorCode(error) ?? "")) kept.push(folder);
+				}
+			}
+			for (const folder of new Set(files.map(({ path }) => dirname(join(root, path))))) {
+				await syncFolder(folder, fileOps);
+			}
+			return kept;
 		},
 
 		async editDescriptorFields(
@@ -943,6 +1059,10 @@ function executionsPath(root: string): string {
 
 function milestonesPath(root: string): string {
 	return join(root, ".shipfr", "milestones");
+}
+
+function workflowsPath(root: string): string {
+	return join(root, ".shipfr", "workflows");
 }
 
 async function isFile(path: string): Promise<boolean> {

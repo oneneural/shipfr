@@ -122,6 +122,11 @@ export interface ContentReader {
 	findProjectRoot(start: string): Promise<string | null>;
 	readDescriptor(root: string): Promise<SourceRead>;
 	/**
+	 * The exact bytes of `.shipfr/project.md`, for a splice core makes with the markdown package (the import's origin,
+	 * ADR 0017); null when it is missing or not a regular file. Links are not followed.
+	 */
+	readDescriptorBytes(root: string): Promise<Uint8Array | null>;
+	/**
 	 * The names of the `*.md` entries directly in `.shipfr/issues/`, except names starting with `.`. An entry that is
 	 * not a regular file is listed, and reads as `unreadable`.
 	 */
@@ -238,6 +243,34 @@ export interface NewIssueField {
 export interface NewIssueFile {
 	readonly fields: readonly NewIssueField[];
 	readonly body: string;
+}
+
+/**
+ * A new file whose exact bytes core already made (the Backlog.md import, ADR 0017): written as they are, so the file
+ * is byte for byte what the dry run planned.
+ */
+export interface PreparedFile {
+	readonly bytes: Uint8Array;
+}
+
+/** The descriptor's new bytes core made (the import's origin, ADR 0017), and the revision it must still have. */
+export interface DescriptorReplace {
+	readonly bytes: Uint8Array;
+	readonly expectedRevision: string;
+}
+
+/** A file the import wrote, by its path relative to the root, and the revision it wrote. */
+export interface WrittenFile {
+	readonly path: string;
+	readonly revision: string;
+}
+
+/** A modification time to set on a file the import wrote (ADR 0017 call 3). */
+export interface ModifiedTime {
+	/** Relative to the project root. */
+	readonly path: string;
+	/** ISO 8601 in UTC. */
+	readonly at: string;
 }
 
 /** One entry appended to an execution file (ADR 0014), and the revision the file must still have. */
@@ -374,7 +407,7 @@ export interface ContentWriter {
 	createIssueFile(
 		root: string,
 		name: string,
-		file: NewIssueFile,
+		file: NewIssueFile | PreparedFile,
 		journal?: WriteJournal,
 	): Promise<IssueCreateWrite>;
 	/**
@@ -440,7 +473,7 @@ export interface ContentWriter {
 	createMilestoneFile(
 		root: string,
 		name: string,
-		file: NewIssueFile,
+		file: NewIssueFile | PreparedFile,
 		journal?: WriteJournal,
 	): Promise<IssueCreateWrite>;
 	/** Edits an entry of `.shipfr/milestones/` as `editIssueFields` edits an issue. */
@@ -464,7 +497,7 @@ export interface ContentWriter {
 	createDocument(
 		root: string,
 		target: DocumentTarget,
-		document: NewDocument,
+		document: NewDocument | PreparedFile,
 		journal?: WriteJournal,
 	): Promise<DocumentCreateWrite>;
 	/**
@@ -486,6 +519,47 @@ export interface ContentWriter {
 		write: Pick<WritePlan, "file" | "temps">,
 		direction: "back" | "forward",
 	): Promise<void>;
+	/**
+	 * Writes a new entry of `.shipfr/workflows/` (the Backlog.md import's workflow file, ADR 0017 call 7) as
+	 * `createIssueFile` writes an issue: atomically, never over an existing file.
+	 */
+	createWorkflowFile(
+		root: string,
+		name: string,
+		file: PreparedFile,
+		journal?: WriteJournal,
+	): Promise<IssueCreateWrite>;
+	/** `settleWrite` for a write to `.shipfr/workflows/`. */
+	settleWorkflowWrite(
+		root: string,
+		write: Pick<WritePlan, "file" | "temps">,
+		direction: "back" | "forward",
+	): Promise<void>;
+	/**
+	 * Replaces `.shipfr/project.md` with the bytes given in one atomic write, only if it still has `expectedRevision`
+	 * (checked against the bytes read and again just before the rename). The journal gets the plan first, with `file`
+	 * set to `project.md`.
+	 */
+	replaceDescriptor(
+		root: string,
+		replace: DescriptorReplace,
+		journal?: WriteJournal,
+	): Promise<DescriptorWrite>;
+	/**
+	 * Sets the modification time of files the import wrote (ADR 0017 call 3), never through a symbolic link. A file that
+	 * is gone is left; any other failure throws `PortFailure` (`io.failure`).
+	 */
+	setModifiedTimes(root: string, times: readonly ModifiedTime[]): Promise<void>;
+	/**
+	 * Undoes the files an import wrote (ADR 0017, all or nothing): removes each regular file that still has the revision
+	 * written, then each folder of `folders` (relative to the root) that is empty, deepest first. Returns the paths it
+	 * left because they changed or could not be removed. Nothing else is ever touched.
+	 */
+	discardFiles(
+		root: string,
+		files: readonly WrittenFile[],
+		folders: readonly string[],
+	): Promise<readonly string[]>;
 }
 
 /** What a write is about to do to an issue file: what the writer tells the journal before it touches anything. */
@@ -725,7 +799,11 @@ export type KeyedOperation =
 	| "issue.submit"
 	/** A milestone file made or edited (ADR 0017): its key, and the journal entry of the file. */
 	| "milestone.create"
-	| "milestone.edit";
+	| "milestone.edit"
+	/** The Backlog.md import's writes to the descriptor (its origin, ADR 0017): journal entries only. */
+	| "import.backlog"
+	/** The Backlog.md import's workflow file in `.shipfr/workflows/` (ADR 0017 call 7): a journal entry only. */
+	| "workflow.create";
 
 /** A write asking to take an idempotency key. */
 export interface KeyRequest {

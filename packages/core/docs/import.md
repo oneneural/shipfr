@@ -1,12 +1,14 @@
 # The Backlog.md import
 
-`shipfr import backlog <folder> --dry-run` (SHIP-282.9) plans bringing a Backlog.md folder into a project by [ADR 0017's mapping](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#the-backlogmd-import), reports the plan and writes nothing. The import that applies the plan comes with SHIP-282.10.
+`shipfr import backlog <folder>` brings a Backlog.md folder into a project by [ADR 0017's mapping](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#the-backlogmd-import), in three modes: `--dry-run` (SHIP-282.9) plans and reports, writing nothing; `--apply` (SHIP-282.10) writes the plan into an empty project, once, all or nothing; `--verify` (SHIP-282.10) maps every imported record back and compares it with the source.
 
 ## Where the code is
 
 - `backlog-source.ts`: the source's records by folder (`tasks/`, `archive/tasks/`, `drafts/`, `archive/drafts/`, `milestones/`, `archive/milestones/`, `docs/` with its subfolders, `decisions/`) and `config.yml`. A file that doesn't parse, has no `id` or has one of the wrong form is a problem of that record, not of the run.
 - `backlog-plan.ts`: `planBacklogImport(source, target)`, a pure function from the source's records and what the project holds now to a `BacklogPlan`. It is a value: `writes` holds each file's path, bytes and the modification time to set; `descriptor` the `workflow` value and `extensions.backlog.config` to write; `report` what the dry run prints. SHIP-282.10 applies `writes` and `descriptor` as they are.
-- `import-backlog.ts`: `planImport` reads the source through the `BacklogReader` port and the project through the content reader, then plans; `importBacklogDryRun` answers `ShipfrApi.importBacklog`.
+- `import-backlog.ts`: `readBacklogSource` reads the source through the `BacklogReader` port; `planImport` reads the project through the content reader too, then plans; `importBacklogDryRun` answers `ShipfrApi.importBacklog` for `dry_run`, and `refusedPlan` says why a plan can't be imported, for the dry run and the import alike.
+- `apply-backlog.ts`: `applyBacklogImport`, the import ([below](#the-import)).
+- `verify-backlog.ts`: `verifyBacklogImport`, the check ([below](#the-check)).
 - `name-uid.ts`: `nameUid(namespace, name)`, a UUIDv5 (RFC 9562) with SHA-1 written in TypeScript, since core imports no `node:*`.
 
 The store's `createBacklogReader` is the port's adapter: it reads `config.yml` and the folders' `.md` files read-only, never through a symbolic link (a link is reported as skipped and its record refused), and names the source's revision ([data folder](../../store/docs/data-folder.md#reading-a-backlogmd-folder)).
@@ -26,3 +28,25 @@ The store's `createBacklogReader` is the port's adapter: it reads `config.yml` a
 `BacklogImportReport` (`@shipfr/contracts`): `project`, `source` (folder, revision, file count, `project_name`, `task_prefix`), `counts` per kind and Backlog.md status, `statuses` (each source status and its state), `workflow` (the file it writes, or null), `files` (path, kind, ID, UID, source, status, modification time and lossy items), `fields` (each source field, where it goes, how many records have it, and whether it is kept `exact`, `changed` or in the `extension`), `lossy` (what is not kept byte for byte, with ADR 0017's wording), `collisions`, `unresolved`, `references`, `invalid` (each refused or invalid record with its diagnostics), `finished_milestones` (milestones whose issues are all finished: they import open), `empty_target` and `valid`.
 
 A plan with an unmapped status fails with `import.unmapped_status`, and one with an invalid record with `import.records_invalid`, both `validation_failed` (exit 5) with the whole report in `details.report`. A folder that is missing, holds no `config.yml`, or whose `config.yml` doesn't parse is `import.source_invalid`.
+
+## The import
+
+`--apply` needs `--source-revision`, the revision the dry run printed (its last line is the whole command). Under the project lock, after the write gate, as one journaled write (`import.backlog`), it:
+
+1. reads the project again and plans again from the source and the project as they are now, refusing what the dry run refuses;
+2. refuses, writing nothing: an origin with `completed_at` (`conflict.already_imported`); a source whose revision is not the one given (`conflict.source_changed`); a resumed run whose source changed or whose written file differs from the plan (`conflict.import_diverged`, `details.paths`); and, for a first run, a project that is not empty: an issue or milestone, a planned path that exists, or a descriptor with `extensions.backlog` (`conflict.project_not_empty`);
+3. writes the descriptor: `workflow` when the plan has a workflow file, then `extensions.backlog` with `import` (`source_revision`, `started_at` and the counts) and `config`, every other byte kept (`addExtensionNamespace` in the markdown package);
+4. creates each planned file with the plan's bytes, through the port for its kind (`PreparedFile`), each journaled with its operation (`issue.create`, `milestone.create`, `doc.create`, `workflow.create`), and never over a file;
+5. sets each file's modification time from the plan, adds `completed_at` after `started_at` (`insertNestedKey`), and publishes one change for the whole import: `project.edited` with `fields: ["import"]`.
+
+**All or nothing.** When a step fails in the run, the run is undone before it answers: each file it wrote is removed while it still has the plan's bytes, the folders it made are removed when empty, and the descriptor gets its own bytes back while it still has the run's. The failure says `The import was undone: the project is as it was.` (`details.undone` true), or names what it had to leave (`details.left`). A process killed mid-way leaves the origin without `completed_at`; the next `--apply` with the same revision resumes it, writing only the missing files. On a resume the descriptor already names the workflow, so the plan maps statuses through it and lists no workflow file.
+
+**One batch.** The service's reconciler takes the import's change as its own write of the whole project: what is there now is the new baseline, so the file events the writes raise publish nothing more (`reconcile.ts`).
+
+## The check
+
+`--verify` reads the source and the project and writes nothing. Issues and milestones are found by their name-based UIDs, documents and decisions by record ID. Each is mapped back to Backlog.md form: frontmatter from ShipFR's keys and `extensions.backlog` (status labels through the workflow, links back to source IDs; a list absent equals an empty one, one string a list of one), and the body with Backlog.md's marker lines put back where the source had them, `AC-n` and `DOD-n` back to `#n` and headings moved back up, inside marked sections and outside fenced code. Every value and every body byte is compared with the source record; a body reports its first differing line.
+
+It also compares the folder a record came from, the document's subfolder, `config.yml`'s kept settings with `extensions.backlog.config`, and the origin (none, unfinished, or another source revision), and lists records the project holds that the source has not. `BacklogImportCheck` gives the counts compared and differing per kind and every difference (`kind`, `record`, `source`, `path`, `field`, `expected`, `actual`, `line`). Any difference fails with `import.differences` (`validation_failed`, exit 5), the check in `details.report`. Edits made after the import show as differences.
+
+To make the check exact, the plan keeps a source value in `extensions.backlog` whenever the mapping back would not give it: `parent_task_id`, `milestone` or `dependencies` written another way than the resolved link, and the status of archived tasks, drafts and any task whose state is labelled otherwise.

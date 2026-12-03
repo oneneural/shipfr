@@ -1,7 +1,10 @@
 export {
 	type BacklogBody,
 	type BacklogBodyOptions,
+	type BacklogMarker,
 	backlogBody,
+	backlogMarkers,
+	restoreBacklogBody,
 	type UnmovableHeading,
 } from "./backlog-body.ts";
 export {
@@ -52,6 +55,12 @@ export {
 	readEntryText,
 	readExecutionBody,
 } from "./execution-entries.ts";
+export {
+	type AddExtensionInput,
+	addExtensionNamespace,
+	type InsertNestedInput,
+	insertNestedKey,
+} from "./extension-edits.ts";
 export {
 	type FileEntry,
 	type FileValue,

@@ -107,6 +107,7 @@ function setup(
 		fastCheckMs?: number;
 		fastForMs?: number;
 		armFastForMs?: number;
+		eventLatencyMs?: number;
 		onArmLook?: (path: string) => void;
 	} = {},
 ) {
@@ -159,6 +160,7 @@ function setup(
 		fastCheckMs: options.fastCheckMs ?? 60_000,
 		fastForMs: options.fastForMs ?? 60_000,
 		armFastForMs: options.armFastForMs ?? 0,
+		...(options.eventLatencyMs === undefined ? {} : { eventLatencyMs: options.eventLatencyMs }),
 		log: (line) => lines.push(line),
 		...(options.onArmLook === undefined ? {} : { onArmLook: options.onArmLook }),
 	});
@@ -597,6 +599,67 @@ describe("watching mounted documents", () => {
 		await until(() => a.checks > checks, 1000);
 		// The same watcher: only its mount folders follow.
 		expect(live("/dev/a")).toBe(a);
+	});
+
+	it("judges a change too young for its event at the next check, by the events heard meanwhile (SHIP-282.10)", async () => {
+		const { reconciler, watching, live, lines } = setup({
+			checkMs: 150,
+			fastCheckMs: 150,
+			eventLatencyMs: 10_000,
+		});
+		await watching.start();
+		const a = live("/dev/a");
+		if (a === undefined) throw new Error("not watched");
+		await until(() => a.checks === 1, 1000);
+		reconciler.calls.length = 0;
+		// Found just after the write, its event still on the way: looked at at once, judged later.
+		a.found = { kind: "names", names: ["ATL-1.md"], changedAt: Date.now() };
+		a.foundDocuments = {
+			kind: "documents",
+			paths: ["docs/a.md"],
+			unwatched: [],
+			changedAt: Date.now(),
+		};
+		await until(() => a.checks === 2, 1000);
+		// The events come late, before the next check: nothing was missed.
+		a.send({ kind: "names", names: ["ATL-1.md"] });
+		a.send({ kind: "documents", paths: ["docs/a.md"], unwatched: [] });
+		await until(() => reconciler.calls.length >= 1, 1000);
+		expect(reconciler.calls[0]).toMatchObject({ path: "/dev/a", scope: ["ATL-1.md"] });
+		await until(() => a.checks === 4, 1000);
+		expect(lines).toStrictEqual([]);
+
+		// Of two names found, the one heard before the check is not judged again.
+		const before = a.checks;
+		a.send({ kind: "names", names: ["ATL-3.md"] });
+		a.found = { kind: "names", names: ["ATL-3.md", "ATL-4.md"], changedAt: Date.now() };
+		await until(() => a.checks === before + 1, 1000);
+		a.send({ kind: "names", names: ["ATL-4.md"] });
+		await until(() => a.checks === before + 3, 1000);
+		expect(lines).toStrictEqual([]);
+
+		// No event by the next check: missed after all.
+		const now = a.checks;
+		a.found = { kind: "names", names: ["ATL-2.md"], changedAt: Date.now() };
+		await until(() => a.checks === now + 1, 1000);
+		expect(lines).toStrictEqual([]);
+		await until(() => a.checks === now + 2, 1000);
+		expect(lines).toStrictEqual(["watch: a change came with no file event; checking every 150 ms"]);
+	});
+
+	it("counts an older change no event announced at once", async () => {
+		const { watching, live, lines } = setup({
+			checkMs: 150,
+			fastCheckMs: 150,
+			eventLatencyMs: 1_000,
+		});
+		await watching.start();
+		const a = live("/dev/a");
+		if (a === undefined) throw new Error("not watched");
+		await until(() => a.checks === 1, 1000);
+		a.found = { kind: "names", names: ["ATL-1.md"], changedAt: Date.now() - 5_000 };
+		await until(() => a.checks === 2, 1000);
+		expect(lines).toStrictEqual(["watch: a change came with no file event; checking every 150 ms"]);
 	});
 
 	it("settles only once a mount's documents are compared and its folders followed", async () => {

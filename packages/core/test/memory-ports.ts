@@ -28,6 +28,7 @@ import type {
 	DescriptorFieldsEdit,
 	DescriptorFieldsWrite,
 	DescriptorListEdit,
+	DescriptorReplace,
 	DescriptorWrite,
 	DocumentCreateWrite,
 	DocumentEdit,
@@ -68,6 +69,7 @@ import type {
 	IssueWrite,
 	KeyRequest,
 	KeyState,
+	ModifiedTime,
 	MountEntry,
 	MountFilter,
 	MountListing,
@@ -75,6 +77,7 @@ import type {
 	NewDocument,
 	NewIssueFile,
 	Ports,
+	PreparedFile,
 	ProjectLocks,
 	Registry,
 	RegistryDecision,
@@ -87,6 +90,7 @@ import type {
 	WriteEntry,
 	WriteJournal,
 	WritePlan,
+	WrittenFile,
 } from "../src/index.ts";
 
 const encoder = new TextEncoder();
@@ -117,7 +121,18 @@ export class MemoryContent implements ContentStore {
 		locked: boolean;
 	}[] = [];
 	/** Every new issue file, with whether the project lock was held. */
-	readonly issueCreates: { root: string; name: string; file: NewIssueFile; locked: boolean }[] = [];
+	readonly issueCreates: {
+		root: string;
+		name: string;
+		file: NewIssueFile | PreparedFile;
+		locked: boolean;
+	}[] = [];
+	/** Runs in every create, after the journal recorded the plan: a test throws here to fail a write mid-import. */
+	beforeCreate: ((path: string) => void) | undefined;
+	/** Every `setModifiedTimes` entry, in order. */
+	readonly modifiedTimes: ModifiedTime[] = [];
+	/** Every descriptor the import replaced, with whether the project lock was held. */
+	readonly descriptorReplaces: { root: string; locked: boolean }[] = [];
 	/** Runs just before a new issue file is created, as if another program wrote one in between. */
 	beforeIssueCreate: ((root: string, name: string) => void) | undefined;
 	/** Runs just before an issue write reads the file, as if another program changed it in between. */
@@ -481,18 +496,19 @@ export class MemoryContent implements ContentStore {
 	async createIssueFile(
 		root: string,
 		name: string,
-		file: NewIssueFile,
+		file: NewIssueFile | PreparedFile,
 		journal?: WriteJournal,
 	): Promise<IssueCreateWrite> {
 		this.beforeIssueCreate?.(root, name);
-		const bytes = formatNewFile(file.fields, file.body);
+		const bytes = bytesOf(file);
 		await this.begin(journal, {
 			file: name,
 			newRevision: revisionOf(bytes),
 			temps: [`.${name}.1.0000000a.tmp`, `.${name}.1.0000000b.tmp`],
-			edited: file.fields.map(({ key }) => key),
+			edited: keysOf(file),
 			body: null,
 		});
+		this.beforeCreate?.(`.shipfr/issues/${name}`);
 		if (this.issues.get(root)?.has(name) === true) return { kind: "exists" };
 		this.issueCreates.push({ root, name, file, locked: (this.locks?.held.size ?? 0) > 0 });
 		this.issue(root, name, bytes);
@@ -510,7 +526,7 @@ export class MemoryContent implements ContentStore {
 	async createDocument(
 		root: string,
 		target: DocumentTarget,
-		document: NewDocument,
+		document: NewDocument | PreparedFile,
 		journal?: WriteJournal,
 	): Promise<DocumentCreateWrite> {
 		const absolute = posix.join(root, target.path);
@@ -518,17 +534,20 @@ export class MemoryContent implements ContentStore {
 			return { kind: "refused", reason: "outside_mount" };
 		}
 		const bytes =
-			document.fields === null
-				? encoder.encode(document.body)
-				: formatNewFile(document.fields, document.body);
+			"bytes" in document
+				? document.bytes
+				: document.fields === null
+					? encoder.encode(document.body)
+					: formatNewFile(document.fields, document.body);
 		const name = posix.basename(target.path);
 		await this.begin(journal, {
 			file: target.path,
 			newRevision: revisionOf(bytes),
 			temps: [`.${name}.1.0000000a.tmp`, `.${name}.1.0000000b.tmp`],
-			edited: document.fields?.map(({ key }) => key) ?? [],
+			edited: "bytes" in document ? [] : (document.fields?.map(({ key }) => key) ?? []),
 			body: null,
 		});
+		this.beforeCreate?.(target.path);
 		if (this.documents.has(absolute) || this.folders.has(absolute)) return { kind: "exists" };
 		this.documentWrites.push({
 			path: target.path,
@@ -724,17 +743,18 @@ export class MemoryContent implements ContentStore {
 	async createMilestoneFile(
 		root: string,
 		name: string,
-		file: NewIssueFile,
+		file: NewIssueFile | PreparedFile,
 		journal?: WriteJournal,
 	): Promise<IssueCreateWrite> {
-		const bytes = formatNewFile(file.fields, file.body);
+		const bytes = bytesOf(file);
 		await this.begin(journal, {
 			file: name,
 			newRevision: revisionOf(bytes),
 			temps: [`.${name}.1.0000000a.tmp`, `.${name}.1.0000000b.tmp`],
-			edited: file.fields.map(({ key }) => key),
+			edited: keysOf(file),
 			body: null,
 		});
+		this.beforeCreate?.(`.shipfr/milestones/${name}`);
 		if (this.milestones.get(root)?.has(name) === true) return { kind: "exists" };
 		this.milestoneWrites.push({ name, kind: "create", locked: (this.locks?.held.size ?? 0) > 0 });
 		this.milestone(root, name, bytes);
@@ -783,6 +803,104 @@ export class MemoryContent implements ContentStore {
 		direction: "back" | "forward",
 	): Promise<void> {
 		this.settled.push({ root, file: write.file, temps: write.temps, direction });
+	}
+
+	async createWorkflowFile(
+		root: string,
+		name: string,
+		file: PreparedFile,
+		journal?: WriteJournal,
+	): Promise<IssueCreateWrite> {
+		await this.begin(journal, {
+			file: name,
+			newRevision: revisionOf(file.bytes),
+			temps: [`.${name}.1.0000000a.tmp`, `.${name}.1.0000000b.tmp`],
+			edited: [],
+			body: null,
+		});
+		this.beforeCreate?.(`.shipfr/workflows/${name}`);
+		if (this.workflows.get(root)?.has(name) === true) return { kind: "exists" };
+		this.workflow(root, name, file.bytes);
+		return { kind: "created", revision: revisionOf(file.bytes) };
+	}
+
+	async settleWorkflowWrite(
+		root: string,
+		write: Pick<WritePlan, "file" | "temps">,
+		direction: "back" | "forward",
+	): Promise<void> {
+		this.settled.push({ root, file: write.file, temps: write.temps, direction });
+	}
+
+	async readDescriptorBytes(root: string): Promise<Uint8Array | null> {
+		return this.descriptors.get(this.real(root)) ?? null;
+	}
+
+	async replaceDescriptor(
+		root: string,
+		replace: DescriptorReplace,
+		journal?: WriteJournal,
+	): Promise<DescriptorWrite> {
+		const real = this.real(root);
+		const bytes = this.descriptors.get(real);
+		if (bytes === undefined) return { kind: "missing" };
+		const now = revisionOf(bytes);
+		if (now !== replace.expectedRevision) return { kind: "stale", currentRevision: now };
+		await this.begin(journal, {
+			file: "project.md",
+			newRevision: revisionOf(replace.bytes),
+			temps: [".project.md.1.0000000a.tmp"],
+			edited: [],
+			body: null,
+		});
+		this.beforeCreate?.(".shipfr/project.md");
+		this.descriptorReplaces.push({ root, locked: (this.locks?.held.size ?? 0) > 0 });
+		this.descriptors.set(real, replace.bytes);
+		return { kind: "written", revision: revisionOf(replace.bytes) };
+	}
+
+	async setModifiedTimes(root: string, times: readonly ModifiedTime[]): Promise<void> {
+		for (const time of times) {
+			this.modifiedTimes.push(time);
+			if (time.path.startsWith(".shipfr/issues/")) {
+				this.modified(root, time.path.slice(".shipfr/issues/".length), time.at);
+			}
+		}
+	}
+
+	async discardFiles(
+		root: string,
+		files: readonly WrittenFile[],
+		folders: readonly string[],
+	): Promise<readonly string[]> {
+		const kept: string[] = [];
+		for (const { path, revision } of files) {
+			const name = posix.basename(path);
+			const folder = posix.dirname(path);
+			const store =
+				folder === ".shipfr/issues"
+					? this.issues.get(root)
+					: folder === ".shipfr/milestones"
+						? this.milestones.get(root)
+						: folder === ".shipfr/workflows"
+							? this.workflows.get(root)
+							: undefined;
+			const key = store === undefined ? posix.join(root, path) : name;
+			const now = store === undefined ? this.documents.get(key) : store.get(key);
+			if (now === undefined) continue;
+			if (typeof now === "string" || revisionOf(now) !== revision) {
+				kept.push(path);
+				continue;
+			}
+			if (store === undefined) this.documents.delete(key);
+			else store.delete(key);
+		}
+		for (const folder of folders) {
+			const absolute = posix.join(root, folder);
+			const holds = [...this.documents.keys()].some((d) => d.startsWith(`${absolute}/`));
+			if (!holds) this.folders.delete(absolute);
+		}
+		return kept;
 	}
 
 	async readDescriptor(root: string): Promise<SourceRead> {
@@ -1563,7 +1681,12 @@ export class MemoryBacklog implements BacklogReader {
 			folder,
 			files: sorted,
 			skipped: [],
-			revision: `sha256:${sorted.map((file) => `${file.path}:${file.bytes.length}`).join(",")}`,
+			// A SHA-256 over every path and its bytes, as the store's is (not the same bytes hashed).
+			revision: revisionOf(
+				encoder.encode(
+					sorted.map((file) => `${file.path}\n${new TextDecoder().decode(file.bytes)}`).join("\0"),
+				),
+			),
 		};
 	}
 }
@@ -1660,4 +1783,12 @@ export function issueText(
 		.filter((entry): entry is [string, string] => entry[1] !== null)
 		.map(([key, value]) => `${key}: ${value}`);
 	return ["---", ...lines, ...extra, "---", "", `Body of ${n}.`, ""].join("\n");
+}
+
+function bytesOf(file: NewIssueFile | PreparedFile): Uint8Array {
+	return "bytes" in file ? file.bytes : formatNewFile(file.fields, file.body);
+}
+
+function keysOf(file: NewIssueFile | PreparedFile): string[] {
+	return "bytes" in file ? [] : file.fields.map(({ key }) => key);
 }

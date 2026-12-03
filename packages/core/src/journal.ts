@@ -315,13 +315,16 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 		const descriptor = isDescriptorWrite(entry);
 		const execution = isExecutionWrite(entry);
 		const milestone = isMilestoneWrite(entry);
+		const workflow = entry.operation === "workflow.create";
 		const read = descriptor
 			? await content.readDescriptor(project.path)
 			: execution
 				? await content.readExecutionFile(project.path, entry.file)
 				: milestone
 					? await content.readMilestoneFile(project.path, entry.file)
-					: await content.readIssueFile(project.path, entry.file);
+					: workflow
+						? await content.readWorkflowFile(project.path, entry.file)
+						: await content.readIssueFile(project.path, entry.file);
 		// Only temporary files remain to settle for a descriptor write: it replaces the file by one rename.
 		const settle = (direction: "back" | "forward"): Promise<void> =>
 			descriptor
@@ -330,7 +333,9 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 					? content.settleExecutionWrite(project.path, entry, direction)
 					: milestone
 						? content.settleMilestoneWrite(project.path, entry, direction)
-						: content.settleWrite(project.path, entry, direction);
+						: workflow
+							? content.settleWorkflowWrite(project.path, entry, direction)
+							: content.settleWrite(project.path, entry, direction);
 		const now =
 			read.kind === "read" ? read.source.revision : read.kind === "missing" ? null : undefined;
 		const before =
@@ -441,23 +446,26 @@ export function interrupted<T>(
 	const what =
 		entry.operation === "issue.create" ||
 		entry.operation === "doc.create" ||
-		entry.operation === "milestone.create"
+		entry.operation === "milestone.create" ||
+		entry.operation === "workflow.create"
 			? "creating"
-			: entry.operation === "doc.mount"
-				? "mounting documents in"
-				: entry.operation === "doc.unmount"
-					? "unmounting documents from"
-					: entry.operation === "workflow.use"
-						? "choosing the workflow of"
-						: entry.operation === "project.bind"
-							? "binding a repository to"
-							: entry.operation === "project.unbind"
-								? "unbinding a repository from"
-								: isExecutionWrite(entry)
-									? "writing the execution of"
-									: entry.operation === "issue.submit"
-										? "submitting"
-										: "editing";
+			: entry.operation === "import.backlog"
+				? "importing Backlog.md into"
+				: entry.operation === "doc.mount"
+					? "mounting documents in"
+					: entry.operation === "doc.unmount"
+						? "unmounting documents from"
+						: entry.operation === "workflow.use"
+							? "choosing the workflow of"
+							: entry.operation === "project.bind"
+								? "binding a repository to"
+								: entry.operation === "project.unbind"
+									? "unbinding a repository from"
+									: isExecutionWrite(entry)
+										? "writing the execution of"
+										: entry.operation === "issue.submit"
+											? "submitting"
+											: "editing";
 	const revisions =
 		entry.expectedRevision === null
 			? `it now holds other bytes than ShipFR was writing (${short(entry.newRevision)})`
@@ -500,6 +508,7 @@ export function isDescriptorWrite(entry: Pick<WriteEntry, "operation">): boolean
 		entry.operation === "doc.mount" ||
 		entry.operation === "doc.unmount" ||
 		entry.operation === "workflow.use" ||
+		entry.operation === "import.backlog" ||
 		entry.operation === "project.bind" ||
 		entry.operation === "project.unbind"
 	);
@@ -533,9 +542,13 @@ function journaledFile(entry: Pick<WriteEntry, "operation" | "file">): string {
 		? EXECUTIONS_FOLDER
 		: isMilestoneWrite(entry)
 			? MILESTONES_FOLDER
-			: ISSUES_FOLDER;
+			: entry.operation === "workflow.create"
+				? WORKFLOWS_FOLDER
+				: ISSUES_FOLDER;
 	return `${folder}/${entry.file}`;
 }
+
+const WORKFLOWS_FOLDER = ".shipfr/workflows";
 
 /** A revision as `issue show` prints it: `sha256:` and the first 12 hex digits. */
 function short(revision: string): string {

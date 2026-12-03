@@ -262,6 +262,37 @@ describe("the reconciler", () => {
 		]);
 	});
 
+	it("takes a Backlog.md import's files as seen from its one change, and still reports the next outside change (SHIP-282.10)", async () => {
+		const { content, reconciler, changes, external } = setup();
+		await reconciler.reconcile(ENTRY, "all");
+		// What the import writes under the lock: the descriptor, the workflow, milestones and many issues.
+		const descriptor = `${ATLAS}\n`;
+		content.descriptor(ROOT, descriptor);
+		content.workflow(ROOT, "atl.md", flow("Backlog"));
+		content.milestone(ROOT, "m-0-first.md", milestone("m-0", "First"));
+		for (let n = 2; n <= 40; n++) content.issue(ROOT, `ATL-${n}-imported.md`, issueText(n));
+		reconciler.sink.publish({
+			kind: "project.edited",
+			origin: "shipfr",
+			project,
+			issue: null,
+			revision: rev(descriptor),
+			fields: ["import"],
+		});
+		// The watcher's events for those files come after it: nothing more is said.
+		await reconciler.reconcile(ENTRY, ["ATL-2-imported.md", "ATL-3-imported.md"]);
+		await reconciler.reconcile(ENTRY, "all");
+		expect(external()).toStrictEqual([]);
+		expect(changes.map((c) => [c.kind, c.origin, c.fields])).toStrictEqual([
+			["project.edited", "shipfr", ["import"]],
+		]);
+		content.issue(ROOT, "ATL-7-imported.md", issueText(7, { status: "done" }));
+		await reconciler.reconcile(ENTRY, ["ATL-7-imported.md"]);
+		expect(external()).toStrictEqual([
+			issue("issue.edited", "ATL-7-imported.md", 7, expect.any(String) as unknown as string),
+		]);
+	});
+
 	it("still reports an outside descriptor edit that came before the service's own milestone write (SHIP-282.11)", async () => {
 		const { api, content, reconciler, external } = setup();
 		await reconciler.reconcile(ENTRY, "all");

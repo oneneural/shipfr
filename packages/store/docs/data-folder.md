@@ -114,7 +114,7 @@ A copy of the projects' searchable text, for `shipfr search` ([ADR 0011](../../.
 
 Every write to an issue file, keyed or not, is recorded in `runtime.sqlite` before the file is touched and until the write has finished (doc-3's write path steps 4 and 6, SHIP-67), so a process killed at any step (a crash, a power cut, `kill -9`) leaves the issue consistent and the next write knows what to finish.
 
-**An entry** (table `writes`) holds the operation (`issue.create`, `issue.edit`, `doc.mount`, `doc.unmount`, `workflow.use`, `execution.start`, `execution.append`, `milestone.create`, `milestone.edit`, or `issue.submit` for a submit's status write), the idempotency key (or none), the project UID, the issue's UID and ID (none for a descriptor write), the file name in `.shipfr/issues/` (`project.md` for a descriptor write, in `.shipfr/`), the revision an edit expects (none for a create: the name must be free), the revision of the bytes it writes, the names of its temporary files, for a keyed edit the result as known before the write, and when it started. A finished write's entry is deleted, so the table holds only interrupted writes.
+**An entry** (table `writes`) holds the operation (`issue.create`, `issue.edit`, `doc.mount`, `doc.unmount`, `workflow.use`, `execution.start`, `execution.append`, `milestone.create`, `milestone.edit`, `workflow.create` and `import.backlog` (the Backlog.md import's files and descriptor writes), or `issue.submit` for a submit's status write), the idempotency key (or none), the project UID, the issue's UID and ID (none for a descriptor write), the file name in `.shipfr/issues/` (`project.md` for a descriptor write, in `.shipfr/`), the revision an edit expects (none for a create: the name must be free), the revision of the bytes it writes, the names of its temporary files, for a keyed edit the result as known before the write, and when it started. A finished write's entry is deleted, so the table holds only interrupted writes.
 
 **A write,** under the project lock:
 
@@ -220,6 +220,15 @@ A failure up to and including the link is `io.failure` with the reason; no new f
 ## Milestone files
 
 `listMilestoneFiles`, `readMilestoneFile`, `createMilestoneFile`, `editMilestoneFields` and `settleMilestoneWrite` (SHIP-282.6, [ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md)) do for `.shipfr/milestones/<id>-<slug>.md` what the issue functions do for `.shipfr/issues/`: list the `.md` names, read one without following a symbolic link, create one by a hard link (never replacing a file, creating the folder when missing), splice changed values into the bytes read at the expected revision, and remove an interrupted write's temporary files. Core decides every value and rule ([milestones](../../core/docs/milestones.md)).
+
+## The Backlog.md import's writes
+
+SHIP-282.10 ([the import](../../core/docs/import.md#the-import)): core plans every byte and the store writes them, under the project lock, each write journaled.
+
+- **Files with given bytes.** `createIssueFile`, `createMilestoneFile` and `createDocument` also take a `PreparedFile` (`{ bytes }`), written as they are, as any create is: by a hard link, never over a file. `createWorkflowFile` does the same in `.shipfr/workflows/`, and `settleWorkflowWrite` settles an interrupted one.
+- **`replaceDescriptor(root, { bytes, expectedRevision })`** replaces `.shipfr/project.md` with whole new bytes (core made them with `addExtensionNamespace` or `insertNestedKey`, every other byte kept) while it still has the expected revision, looking once more just before the rename: `stale` otherwise. `readDescriptorBytes` gives the bytes core starts from.
+- **`setModifiedTimes(root, [{ path, at }])`** sets each file's access and modification times with `lutimes`, so a link that replaced a file is never followed; a file that is gone is skipped.
+- **`discardFiles(root, files, folders)`** undoes a failed run: newest first, each file is removed only while it is a regular file with the revision the run wrote; then each folder the run made is removed when empty, deepest first. It returns what it had to leave (a file changed meanwhile, a folder that holds something).
 
 ## The service's files
 

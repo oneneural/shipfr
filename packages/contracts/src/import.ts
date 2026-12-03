@@ -2,15 +2,118 @@ import type { Scope } from "./api.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 
 /**
- * The Backlog.md import (ADR 0017, "The Backlog.md import"): `shipfr import backlog <folder> --dry-run` reads a
- * Backlog.md folder and reports what the import would write into a project, writing nothing.
+ * The Backlog.md import (ADR 0017, "The Backlog.md import"): `shipfr import backlog <folder>` with `--dry-run` reports
+ * what the import would write into a project, writing nothing; `--apply` writes it, once, into an empty project;
+ * `--verify` maps every imported record back to Backlog.md form and compares it with the source, writing nothing.
  */
 export interface ImportBacklogInput {
 	readonly scope: Scope;
 	/** The Backlog.md folder (the one holding `config.yml`, `tasks/` and the rest), relative to `scope.cwd`. */
 	readonly folder: string;
-	/** Only the dry run so far: it reads the source and the project and writes nothing. */
-	readonly mode: "dry_run";
+	readonly mode: ImportMode;
+	/**
+	 * For `apply`, required: the source revision the dry run reported. The import is refused when the source no longer
+	 * has it (`conflict.source_changed`), so it writes exactly what the dry run said.
+	 */
+	readonly source_revision?: string;
+}
+
+/** `dry_run` plans and writes nothing; `apply` writes the plan; `verify` checks a finished import against the source. */
+export type ImportMode = "dry_run" | "apply" | "verify";
+
+/** What `importBacklog` answers, told apart by `mode`. */
+export type BacklogImportResult = BacklogImportReport | BacklogImportApplied | BacklogImportCheck;
+
+/** The project an import result is about. */
+export interface ImportProject {
+	readonly uid: string;
+	readonly key: string | null;
+	readonly name: string | null;
+	readonly path: string;
+}
+
+/** The source an import result is about. */
+export interface ImportSourceSummary {
+	/** The source folder's real path. */
+	readonly folder: string;
+	/** `sha256:` over each file's path and SHA-256, sorted by path (ADR 0017, Repeat rules). */
+	readonly revision: string;
+	/** How many files were read. */
+	readonly files: number;
+}
+
+/**
+ * The origin the import records in the descriptor's `extensions.backlog.import` (ADR 0017, Repeat rules): the source's
+ * revision, when it started and finished, and how many records of each kind it wrote.
+ */
+export interface ImportOrigin {
+	readonly source_revision: string;
+	readonly started_at: string;
+	/** Null while the import has not finished (a run that stopped mid-way, which the next `--apply` resumes). */
+	readonly completed_at: string | null;
+}
+
+/** What `--apply` did. */
+export interface BacklogImportApplied {
+	readonly mode: "apply";
+	readonly project: ImportProject;
+	readonly source: ImportSourceSummary;
+	readonly origin: ImportOrigin;
+	/** True when it finished an import a stopped run had started, writing only the files that were missing. */
+	readonly resumed: boolean;
+	readonly counts: readonly ImportCount[];
+	/** The workflow file it wrote and set, when it wrote one. */
+	readonly workflow: string | null;
+	/** Every file of the plan, in the order written. */
+	readonly files: readonly ImportPlannedFile[];
+	/** How many files this run wrote; on a resume, the rest were already there with the planned bytes. */
+	readonly written: number;
+}
+
+/** What one compared item is: a source record, the descriptor's settings, or the origin. */
+export type ImportCheckKind = ImportRecordKind | "config" | "origin";
+
+/**
+ * One difference `--verify` found between a source record and what the import made of it, mapped back to Backlog.md
+ * form. `field` is a frontmatter key, `body`, `record` (the record is missing on one side, or in another folder) or,
+ * for the origin and settings, the key compared.
+ */
+export interface ImportDifference {
+	readonly kind: ImportCheckKind;
+	/** The record's Backlog.md ID; null for the origin and settings. */
+	readonly record: string | null;
+	/** The source file, relative to the source folder; null when the record is only in the project. */
+	readonly source: string | null;
+	/** The project file, relative to the project root; null when the import made none. */
+	readonly path: string | null;
+	readonly field: string;
+	/** What the source has, as JSON-ready data; null when it has nothing there. */
+	readonly expected: unknown;
+	/** What the imported record maps back to; null when it has nothing there. */
+	readonly actual: unknown;
+	/** For `body`: the first line (1-based, in the source's body) where the two differ. */
+	readonly line?: number;
+	readonly message: string;
+}
+
+/** How many records of a kind `--verify` compared, and how many differ. */
+export interface ImportCheckCount {
+	readonly kind: ImportRecordKind;
+	readonly compared: number;
+	readonly differing: number;
+}
+
+/** What `--verify` found. Zero differences prove nothing was lost (ADR 0017). */
+export interface BacklogImportCheck {
+	readonly mode: "verify";
+	readonly project: ImportProject;
+	readonly source: ImportSourceSummary;
+	/** The origin the descriptor records; null when the project has none (nothing was imported). */
+	readonly origin: ImportOrigin | null;
+	readonly counts: readonly ImportCheckCount[];
+	readonly differences: readonly ImportDifference[];
+	/** True when there is no difference. */
+	readonly equal: boolean;
 }
 
 /** What a Backlog.md record is, by the folder it was read from. */
@@ -162,19 +265,8 @@ export interface ImportStatusMapping {
 /** What the dry run found: the plan, and everything about it a person should check before the import. */
 export interface BacklogImportReport {
 	readonly mode: "dry_run";
-	readonly project: {
-		readonly uid: string;
-		readonly key: string | null;
-		readonly name: string | null;
-		readonly path: string;
-	};
-	readonly source: {
-		/** The source folder's real path. */
-		readonly folder: string;
-		/** `sha256:` over each file's path and SHA-256, sorted by path (ADR 0017, Repeat rules). */
-		readonly revision: string;
-		/** How many files were read. */
-		readonly files: number;
+	readonly project: ImportProject;
+	readonly source: ImportSourceSummary & {
 		readonly project_name: string | null;
 		readonly task_prefix: string | null;
 	};

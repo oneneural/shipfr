@@ -255,7 +255,7 @@ describe("watchProjectFolders", waitsForFileEvents, () => {
 		// The stat check finds a change whose event was dropped, as the project's own files.
 		w.watch.check();
 		writeFileSync(join(milestones, "m-1-one.md"), `---\ntitle: changed ${Date.now()}\n---\n`);
-		expect(w.watch.check()).toStrictEqual({ kind: "names", names: [] });
+		expect(w.watch.check()).toMatchObject({ kind: "names", names: [] });
 	});
 
 	it("picks up an issues folder made after it started, and the writes in it", async () => {

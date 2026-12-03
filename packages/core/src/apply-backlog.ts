@@ -1,0 +1,523 @@
+import {
+	type BacklogImportApplied,
+	type ImportBacklogInput,
+	type ImportOrigin,
+	type ImportPlannedFile,
+	MILESTONES_FOLDER,
+	type Outcome,
+	type ProjectDetail,
+} from "@shipfr/contracts";
+import {
+	addExtensionNamespace,
+	editSource,
+	insertNestedKey,
+	type NestedMapping,
+	revisionOf,
+} from "@shipfr/markdown";
+import type { BacklogPlan } from "./backlog-plan.ts";
+import { publish } from "./events.ts";
+import { planImport, refusedPlan } from "./import-backlog.ts";
+import { ISSUES_FOLDER } from "./issue-view.ts";
+import { journaledWrite, type WriteSession } from "./journal.ts";
+import { caught, failure, success } from "./outcome.ts";
+import type { KeyedOperation, Ports, WriteJournal, WrittenFile } from "./ports.ts";
+import { entryOf, viewProject } from "./project-view.ts";
+import { wholeSeconds } from "./time.ts";
+import { decorate, gateWrite } from "./worktree.ts";
+import { checkProjectWritable } from "./writable.ts";
+
+const WORKFLOWS_FOLDER = ".shipfr/workflows";
+const SOURCE_REVISION = /^sha256:[0-9a-f]{64}$/;
+
+/** The origin the descriptor records (ADR 0017, Repeat rules), as read, and whether `extensions.backlog` exists. */
+interface ReadOrigin {
+	/** `extensions.backlog` is there, with or without an origin. */
+	readonly namespace: boolean;
+	readonly origin: ImportOrigin | null;
+}
+
+/** A failure that stops the import mid-way; the run is undone and this is its outcome. */
+class ImportStop extends Error {
+	readonly outcome: Outcome<never>;
+	constructor(outcome: Outcome<never>) {
+		super("import stopped");
+		this.outcome = outcome;
+	}
+}
+
+/**
+ * The Backlog.md import (`shipfr import backlog <folder> --apply`, ADR 0017). Under the project lock, after the write
+ * gate, through the write journal: plans again from the source and the project as they are now, refuses what the dry
+ * run refuses, and refuses a source whose revision is not the one given (the dry run's), a project that is not empty,
+ * and one already imported. Then it records the origin in the descriptor, writes every planned file with its exact
+ * bytes, sets their modification times, and records `completed_at`. A run that fails mid-way is undone: the files it
+ * wrote are removed (only while they still have its bytes), the folders it made too when empty, and the descriptor
+ * gets its bytes back. A process killed mid-way leaves the origin without `completed_at`, and the next run resumes it.
+ */
+export async function applyBacklogImport(
+	ports: Ports,
+	project: ProjectDetail,
+	input: Omit<ImportBacklogInput, "scope">,
+	cwd: string,
+): Promise<Outcome<BacklogImportApplied>> {
+	const given = input.source_revision;
+	if (typeof given !== "string" || !SOURCE_REVISION.test(given)) {
+		return failure(
+			"invalid_input",
+			"Give the source revision the dry run reported, so the import writes exactly what it said.",
+			{
+				hint: "Run `shipfr import backlog <folder> --dry-run` first; it prints the revision to give with --source-revision.",
+				details: { field: "source_revision" },
+			},
+		);
+	}
+	return ports.locks.withProjectLock(project.uid, async () => {
+		const gate = await gateWrite(ports, project);
+		if (!gate.ok) return gate;
+		return decorate(
+			await journaledWrite(ports, project, "import.backlog", null, (session) =>
+				apply(ports, project, input, given, cwd, session),
+			),
+			gate.value,
+			undefined,
+		);
+	});
+}
+
+async function apply(
+	ports: Ports,
+	project: ProjectDetail,
+	input: Omit<ImportBacklogInput, "scope">,
+	given: string,
+	cwd: string,
+	session: WriteSession,
+): Promise<Outcome<BacklogImportApplied>> {
+	const { content, clock } = ports;
+	// Read again under the lock: another writer may have changed the project since it was resolved.
+	const current = await viewProject(content, entryOf(project));
+	const writable = checkProjectWritable(current);
+	if (!writable.ok) return writable;
+	const planned = await planImport({ content, backlog: ports.backlog }, current, input, cwd);
+	if (!planned.ok) return planned;
+	const plan = planned.value;
+	const { report } = plan;
+	const refused = refusedPlan<BacklogImportApplied>(report);
+	if (refused !== null) return refused;
+
+	const before = await content.readDescriptorBytes(current.path);
+	if (before === null) {
+		return failure(
+			"not_found.project",
+			`${current.path} has no descriptor to record the import in.`,
+			{
+				details: { project: current.path },
+			},
+		);
+	}
+	const read = readOrigin(await content.readDescriptor(current.path));
+	const revision = report.source.revision;
+	if (read.origin?.completed_at !== null && read.origin?.completed_at !== undefined) {
+		return failure(
+			"conflict.already_imported",
+			`${shown(current)} already holds an import from Backlog.md, finished at ${read.origin.completed_at}; nothing was written.`,
+			{
+				hint: "The import runs once. Check it with `shipfr import backlog <folder> --verify`.",
+				details: { origin: read.origin },
+			},
+		);
+	}
+	if (given !== revision) {
+		return failure(
+			"conflict.source_changed",
+			`The Backlog.md folder changed since the dry run (it was ${short(given)}, it is ${short(revision)}); nothing was written.`,
+			{
+				hint: "Run the dry run again, check its report, then import with the revision it prints.",
+				details: { expected_revision: given, current_revision: revision },
+			},
+		);
+	}
+
+	// What the run finds there: an import to resume, or a project that must be empty.
+	const existing = new Set<string>();
+	if (read.origin !== null) {
+		const diverged: string[] = [];
+		if (read.origin.source_revision !== revision) diverged.push("source");
+		for (const write of plan.writes) {
+			const now = await revisionAt(ports, current.path, write.path);
+			if (now === null) continue;
+			if (now === revisionOf(write.bytes)) existing.add(write.path);
+			else diverged.push(write.path);
+		}
+		if (diverged.length > 0) {
+			return failure(
+				"conflict.import_diverged",
+				`An import into ${shown(current)} started at ${read.origin.started_at} and never finished, and ${diverged.includes("source") ? "the source changed since" : "files it wrote differ from the plan"}; nothing was written.`,
+				{
+					hint: "Look at the files listed. Put back the source the import started from, or undo the partial import by hand, then run the import again.",
+					details: { paths: diverged, origin: read.origin },
+				},
+			);
+		}
+	} else if (read.namespace || !report.empty_target || report.collisions.length > 0) {
+		return failure(
+			"conflict.project_not_empty",
+			`${shown(current)} is not empty: the import runs once, into a project with no issues, no milestones and none of the planned files; nothing was written.`,
+			{
+				hint: "Import into a new project made with `shipfr project create`. The dry run lists what is in the way.",
+				details: {
+					issues: report.collisions.filter((c) => c.kind === "issue_id").length,
+					collisions: report.collisions,
+					backlog_extension: read.namespace,
+				},
+			},
+		);
+	}
+
+	// The folders the planned files need that are missing now: made by this run, so undone with it.
+	const folders: string[] = [];
+	for (const folder of foldersOf(plan.writes.map((w) => w.path))) {
+		if ((await content.inspectMount(current.path, folder)).kind === "missing") folders.push(folder);
+	}
+
+	const resumed = read.origin !== null;
+	const startedAt = read.origin?.started_at ?? wholeSeconds(clock.now());
+	const written: WrittenFile[] = [];
+	let descriptor: { revision: string; restore: Uint8Array } | null = null;
+	try {
+		if (!resumed) {
+			const bytes = originBytes(before, plan, startedAt);
+			descriptor = {
+				revision: await replaceDescriptor(ports, current, session, bytes, revisionOf(before)),
+				restore: before,
+			};
+		}
+		for (const write of plan.writes) {
+			if (existing.has(write.path)) continue;
+			const file = report.files.find((f) => f.path === write.path) as ImportPlannedFile;
+			// Listed before the write: a failure after the bytes landed still removes them (they are this run's).
+			written.push({ path: write.path, revision: revisionOf(write.bytes) });
+			const journal = session.attempt({
+				issueUid: file.uid,
+				issueId: file.id,
+				expectedRevision: null,
+				operation: operationOf(file.kind),
+			});
+			const created = await create(ports, current, file, write.bytes, journal);
+			if (created !== "created") {
+				await session.discard();
+				written.pop();
+				throw new ImportStop(
+					failure(
+						"conflict.project_not_empty",
+						`${write.path} ${created === "exists" ? "appeared" : "could not be written"} while ShipFR was importing; the import was undone and nothing is left of it.`,
+						{
+							hint: "Run the dry run again to see what is in the way, then import into an empty project.",
+							details: { path: write.path, reason: created },
+						},
+					),
+				);
+			}
+			session.wrote();
+			await session.finish();
+		}
+		await content.setModifiedTimes(
+			current.path,
+			plan.writes.flatMap((w) =>
+				w.modifiedAt === null ? [] : [{ path: w.path, at: w.modifiedAt }],
+			),
+		);
+		const now = await content.readDescriptorBytes(current.path);
+		if (now === null)
+			throw new ImportStop(
+				failure("not_found.project", "The descriptor was removed during the import."),
+			);
+		const completedAt = wholeSeconds(clock.now());
+		const done = insertNestedKey(now, {
+			path: ["extensions", "backlog", "import"],
+			after: "started_at",
+			key: "completed_at",
+			value: completedAt,
+			quote: true,
+			expectedRevision: revisionOf(now),
+		});
+		if (!done.ok) throw new ImportStop(refusedDescriptor(current, done.error));
+		const finalRevision = await replaceDescriptor(
+			ports,
+			current,
+			session,
+			done.bytes,
+			revisionOf(now),
+		);
+		publish(ports.events, {
+			kind: "project.edited",
+			origin: "shipfr",
+			project: { uid: current.uid, key: current.key, path: current.path },
+			issue: null,
+			revision: finalRevision,
+			fields: ["import"],
+		});
+		return success({
+			mode: "apply",
+			project: { uid: current.uid, key: current.key, name: current.name, path: current.path },
+			source: {
+				folder: report.source.folder,
+				revision: report.source.revision,
+				files: report.source.files,
+			},
+			origin: { source_revision: revision, started_at: startedAt, completed_at: completedAt },
+			resumed,
+			counts: report.counts,
+			workflow: report.workflow,
+			files: report.files,
+			written: written.length,
+		});
+	} catch (error) {
+		await session.discard().catch(() => undefined);
+		const outcome: Outcome<never> = error instanceof ImportStop ? error.outcome : caught(error);
+		const left = await undo(ports, current, session, written, folders, descriptor);
+		if (outcome.ok) return outcome;
+		return failure(outcome.error.code, `${outcome.error.message}${undoneNote(left)}`, {
+			...(outcome.error.hint === undefined ? {} : { hint: outcome.error.hint }),
+			details: { ...outcome.error.details, undone: left.length === 0, left },
+		});
+	}
+}
+
+/** Undoes what this run wrote, newest first; returns what it had to leave. Never throws. */
+async function undo(
+	ports: Ports,
+	project: ProjectDetail,
+	session: WriteSession,
+	written: readonly WrittenFile[],
+	folders: readonly string[],
+	descriptor: { revision: string; restore: Uint8Array } | null,
+): Promise<string[]> {
+	const left: string[] = [];
+	try {
+		left.push(...(await ports.content.discardFiles(project.path, written, folders)));
+	} catch {
+		left.push(...written.map((w) => w.path));
+	}
+	if (descriptor !== null) {
+		try {
+			const put = await ports.content.replaceDescriptor(
+				project.path,
+				{ bytes: descriptor.restore, expectedRevision: descriptor.revision },
+				session.attempt({ issueUid: null, issueId: null, expectedRevision: descriptor.revision }),
+			);
+			session.wrote();
+			await session.finish();
+			if (put.kind !== "written") left.push(".shipfr/project.md");
+		} catch {
+			await session.discard().catch(() => undefined);
+			left.push(".shipfr/project.md");
+		}
+	}
+	return left;
+}
+
+function undoneNote(left: readonly string[]): string {
+	return left.length === 0
+		? " The import was undone: the project is as it was."
+		: ` ShipFR undid the import except ${left.join(", ")}, which changed meanwhile or could not be removed; the next \`--apply\` resumes or refuses with what it finds.`;
+}
+
+/** The descriptor with `workflow` (when the plan writes one) and the origin in `extensions.backlog` (ADR 0017). */
+function originBytes(before: Uint8Array, plan: BacklogPlan, startedAt: string): Uint8Array {
+	let bytes = before;
+	if (plan.descriptor.workflow !== null) {
+		const set = editSource(bytes, {
+			fields: [{ key: "workflow", value: plan.descriptor.workflow }],
+			expectedRevision: revisionOf(bytes),
+		});
+		if (!set.ok) throw new ImportStop(refusedDescriptor(null, set.error));
+		bytes = set.bytes;
+	}
+	const count = (...kinds: string[]): number =>
+		plan.report.counts.filter((c) => kinds.includes(c.kind)).reduce((n, c) => n + c.total, 0);
+	const value: Record<string, NestedMapping> = {
+		import: {
+			source_revision: plan.report.source.revision,
+			started_at: startedAt,
+			tasks: count("task"),
+			archived_tasks: count("archived_task"),
+			drafts: count("draft"),
+			milestones: count("milestone", "archived_milestone"),
+			documents: count("document"),
+			decisions: count("decision"),
+		},
+	};
+	if (Object.keys(plan.descriptor.config).length > 0) value.config = plan.descriptor.config;
+	const added = addExtensionNamespace(bytes, {
+		namespace: "backlog",
+		value,
+		quote: true,
+		expectedRevision: revisionOf(bytes),
+	});
+	if (!added.ok) throw new ImportStop(refusedDescriptor(null, added.error));
+	return added.bytes;
+}
+
+function refusedDescriptor(
+	project: ProjectDetail | null,
+	error: { code: string; message?: string },
+): Outcome<never> {
+	return failure(
+		"edit.refused",
+		`ShipFR can't record the import in ${project === null ? "the descriptor" : `${project.path}/.shipfr/project.md`} (${error.code}); nothing is left of the import.`,
+		{
+			hint: "Make `extensions` in .shipfr/project.md a block mapping without a `backlog` namespace, or remove it, then run the import again.",
+			details: { reason: error.code },
+		},
+	);
+}
+
+async function replaceDescriptor(
+	ports: Ports,
+	project: ProjectDetail,
+	session: WriteSession,
+	bytes: Uint8Array,
+	expectedRevision: string,
+): Promise<string> {
+	const put = await ports.content.replaceDescriptor(
+		project.path,
+		{ bytes, expectedRevision },
+		session.attempt({ issueUid: null, issueId: null, expectedRevision }),
+	);
+	if (put.kind !== "written") {
+		await session.discard();
+		throw new ImportStop(
+			failure(
+				put.kind === "stale" ? "conflict.stale_revision" : "edit.refused",
+				`${project.path}/.shipfr/project.md changed while ShipFR was importing.`,
+				{ details: { reason: put.kind } },
+			),
+		);
+	}
+	session.wrote();
+	await session.finish();
+	return put.revision;
+}
+
+/** Writes one planned file through the port for its kind. */
+async function create(
+	ports: Ports,
+	project: ProjectDetail,
+	file: ImportPlannedFile,
+	bytes: Uint8Array,
+	journal: WriteJournal,
+): Promise<"created" | "exists" | "refused"> {
+	const { content } = ports;
+	const name = file.path.slice(file.path.lastIndexOf("/") + 1);
+	switch (file.kind) {
+		case "workflow":
+			return (await content.createWorkflowFile(project.path, name, { bytes }, journal)).kind;
+		case "milestone":
+		case "archived_milestone":
+			return (await content.createMilestoneFile(project.path, name, { bytes }, journal)).kind;
+		case "document":
+		case "decision": {
+			// The plan puts documents in the `docs` mount and decisions in `decisions` (ADR 0017).
+			const mount = project.documentation.find(
+				(m) => m.key === (file.kind === "document" ? "docs" : "decisions"),
+			);
+			if (mount === undefined) return "refused";
+			const made = await content.createDocument(
+				project.path,
+				{ mount: mount.path, path: file.path },
+				{ bytes },
+				journal,
+			);
+			return made.kind === "created" || made.kind === "exists" ? made.kind : "refused";
+		}
+		default:
+			return (await content.createIssueFile(project.path, name, { bytes }, journal)).kind;
+	}
+}
+
+/** The journal operation of a planned file's create, which settling an interrupted one reads. */
+function operationOf(kind: ImportPlannedFile["kind"]): KeyedOperation {
+	switch (kind) {
+		case "workflow":
+			return "workflow.create";
+		case "milestone":
+		case "archived_milestone":
+			return "milestone.create";
+		case "document":
+		case "decision":
+			return "doc.create";
+		default:
+			return "issue.create";
+	}
+}
+
+/** A planned file's revision now, or null when nothing is there. */
+async function revisionAt(ports: Ports, root: string, path: string): Promise<string | null> {
+	const { content } = ports;
+	const name = path.slice(path.lastIndexOf("/") + 1);
+	const folder = path.slice(0, path.lastIndexOf("/"));
+	if (folder === ISSUES_FOLDER || folder === MILESTONES_FOLDER || folder === WORKFLOWS_FOLDER) {
+		const read =
+			folder === ISSUES_FOLDER
+				? await content.readIssueFile(root, name)
+				: folder === MILESTONES_FOLDER
+					? await content.readMilestoneFile(root, name)
+					: await content.readWorkflowFile(root, name);
+		if (read.kind === "missing") return null;
+		// Something there that can't be read is not what the plan wrote.
+		return read.kind === "read" ? read.source.revision : "unreadable";
+	}
+	const read = await content.documentRevision(root, path);
+	return read.kind === "read" ? read.revision : read.kind === "missing" ? null : "unreadable";
+}
+
+/** Every folder the paths sit in, with their parents, except `.shipfr` itself; shallowest first. */
+function foldersOf(paths: readonly string[]): string[] {
+	const folders = new Set<string>();
+	for (const path of paths) {
+		const segments = path.split("/").slice(0, -1);
+		for (let i = 1; i <= segments.length; i++) {
+			const folder = segments.slice(0, i).join("/");
+			if (folder !== ".shipfr") folders.add(folder);
+		}
+	}
+	return [...folders].sort((a, b) => a.split("/").length - b.split("/").length);
+}
+
+/** The origin in the descriptor's `extensions.backlog.import`, as written; malformed values read as none. */
+export function readOrigin(
+	read: Awaited<ReturnType<Ports["content"]["readDescriptor"]>>,
+): ReadOrigin {
+	if (read.kind !== "read" || !read.source.ok) return { namespace: false, origin: null };
+	const extensions = read.source.data.extensions;
+	const backlog =
+		typeof extensions === "object" && extensions !== null
+			? (extensions as Record<string, unknown>).backlog
+			: undefined;
+	if (backlog === undefined) return { namespace: false, origin: null };
+	const origin =
+		typeof backlog === "object" && backlog !== null
+			? (backlog as Record<string, unknown>).import
+			: undefined;
+	if (typeof origin !== "object" || origin === null) return { namespace: true, origin: null };
+	const { source_revision, started_at, completed_at } = origin as Record<string, unknown>;
+	if (typeof source_revision !== "string" || typeof started_at !== "string") {
+		return { namespace: true, origin: null };
+	}
+	return {
+		namespace: true,
+		origin: {
+			source_revision,
+			started_at,
+			completed_at: typeof completed_at === "string" ? completed_at : null,
+		},
+	};
+}
+
+function shown(project: ProjectDetail): string {
+	return project.key ?? project.path;
+}
+
+function short(revision: string): string {
+	return revision.slice(0, "sha256:".length + 12);
+}

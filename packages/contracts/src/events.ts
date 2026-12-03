@@ -84,11 +84,20 @@ export interface RecordChange {
 	 * `["documentation"]` for a `project.edited` that a mount or unmount made (ADR 0010), `["workflow"]` for one that
 	 * `workflow use` made (ADR 0012) or that an outside change to the workflow file the descriptor names gave, with the
 	 * descriptor unchanged (SHIP-272), and `["milestones"]` for one that a milestone file gave, written by ShipFR or
-	 * changed outside it, with the descriptor unchanged (ADR 0017, SHIP-282.11); null otherwise (an outside edit says
+	 * changed outside it, with the descriptor unchanged (ADR 0017, SHIP-282.11), and `["import"]` for the one change a
+	 * Backlog.md import gives for everything it wrote: issues, milestones, documents, the workflow file and the
+	 * descriptor (ADR 0017, SHIP-282.10); null otherwise (an outside edit says
 	 * only that the file changed).
 	 */
 	readonly fields:
-		| readonly (EditableField | "documentation" | "workflow" | "repositories" | "milestones")[]
+		| readonly (
+				| EditableField
+				| "documentation"
+				| "workflow"
+				| "repositories"
+				| "milestones"
+				| "import"
+		  )[]
 		| null;
 	/**
 	 * For an `issue.edited` whose move a person overrode (ADR 0012): the reason and who overrode. Absent otherwise.

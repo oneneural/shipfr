@@ -1,4 +1,5 @@
 import type {
+	BacklogImportResult,
 	BindingRoute,
 	Diagnostic,
 	IssueClaim,
@@ -9,6 +10,7 @@ import type {
 } from "@shipfr/contracts";
 import { addProject } from "./add-project.ts";
 import { addAgent, listAgents, removeAgent, showAgent } from "./agents.ts";
+import { applyBacklogImport } from "./apply-backlog.ts";
 import { bindRepository, unbindRepository } from "./bind-repository.ts";
 import { type ClaimOperation, type ClaimRequest, parseRequest, resetClaims } from "./claims.ts";
 import { issueContext } from "./context.ts";
@@ -46,6 +48,7 @@ import { resolveProject } from "./scope.ts";
 import { checkSearchInput, type SearchScope, search } from "./search.ts";
 import { submitIssue } from "./submit.ts";
 import { showWorkflow, useWorkflow, validateWorkflow } from "./use-workflow.ts";
+import { verifyBacklogImport } from "./verify-backlog.ts";
 import { decorate, gateWrite, readWarnings } from "./worktree.ts";
 import { checkProjectReadable } from "./writable.ts";
 import { createDoc, updateDoc } from "./write-docs.ts";
@@ -482,18 +485,39 @@ export function createShipfr(ports: Ports): ShipfrApi {
 					}),
 				),
 			),
-		// The Backlog.md import's dry run (ADR 0017): the source and the project read, nothing written to either.
+		// The Backlog.md import (ADR 0017): the dry run and the check read the source and the project and write nothing;
+		// the import writes the plan into the project, under its lock, and never the source.
 		importBacklog: ({ scope, ...input }) =>
-			guard(() =>
-				inProject(scope, "read", (project) =>
-					importBacklogDryRun(
-						{ content: reader.content, backlog: ports.backlog },
-						project,
-						input,
-						scope.cwd,
-					),
-				),
-			),
+			guard(async (): Promise<Outcome<BacklogImportResult>> => {
+				switch (input.mode) {
+					case "dry_run":
+						return inProject(scope, "read", (project) =>
+							importBacklogDryRun(
+								{ content: reader.content, backlog: ports.backlog },
+								project,
+								input,
+								scope.cwd,
+							),
+						);
+					case "verify":
+						return inProject(scope, "read", (project) =>
+							verifyBacklogImport(
+								{ content: reader.content, backlog: ports.backlog },
+								project,
+								input,
+								scope.cwd,
+							),
+						);
+					case "apply":
+						return inProject(scope, "write", (project) =>
+							applyBacklogImport(ports, project, input, scope.cwd),
+						);
+					default:
+						return failure("invalid_input", "Choose the dry run, the import or the check.", {
+							details: { field: "mode", allowed: ["dry_run", "apply", "verify"] },
+						});
+				}
+			}),
 	};
 
 	/** The project `--project` names, or every registered project. */

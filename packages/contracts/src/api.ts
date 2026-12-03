@@ -59,7 +59,7 @@ import type {
 	SetHomeInput,
 	SetHomeResult,
 } from "./home.ts";
-import type { BacklogImportReport, ImportBacklogInput } from "./import.ts";
+import type { BacklogImportResult, ImportBacklogInput } from "./import.ts";
 import type {
 	CriteriaEditInput,
 	IssueCreate,
@@ -516,9 +516,13 @@ export interface ShipfrApi {
 	 */
 	submitIssue(input: SubmitIssueInput): Promise<Outcome<IssueSubmit>>;
 	/**
-	 * The Backlog.md import's dry run (ADR 0017): reads a Backlog.md folder and the project, and reports every file the
-	 * import would write and everything that doesn't map. Writes nothing, the source included. A refused or invalid
-	 * record is `import.records_invalid`, with the whole report in `details.report`.
+	 * The Backlog.md import (ADR 0017), by `mode`. `dry_run` reads a Backlog.md folder and the project, and reports every
+	 * file the import would write and everything that doesn't map; a refused or invalid record is
+	 * `import.records_invalid`, with the whole report in `details.report`. `apply` writes that plan into an empty project
+	 * under its lock, journaled, all or nothing, once (`conflict.project_not_empty`, `conflict.already_imported`,
+	 * `conflict.source_changed`, `conflict.import_diverged`). `verify` maps every imported record back and compares it
+	 * with the source; any difference is `import.differences`, with the check in `details.report`. Only `apply` writes,
+	 * and never the source.
 	 */
-	importBacklog(input: ImportBacklogInput): Promise<Outcome<BacklogImportReport>>;
+	importBacklog(input: ImportBacklogInput): Promise<Outcome<BacklogImportResult>>;
 }

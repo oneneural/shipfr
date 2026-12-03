@@ -578,7 +578,10 @@ export function createReconciler(
 				}
 				for (const name of files.keys()) if (!listed.has(name)) candidates.add(name);
 			}
-			if (candidates.size === 0 && !descriptorChanged) return { kind: "reconciled", published: 0 };
+			// No baseline of the issue files (an import's change reset it): the commit takes one.
+			if (candidates.size === 0 && !descriptorChanged && state.files !== null) {
+				return { kind: "reconciled", published: 0 };
+			}
 			return { kind: "reconciled", published: await commit(entry, state, candidates) };
 		} catch (error) {
 			return failed(error);
@@ -597,6 +600,22 @@ export function createReconciler(
 					change.fields?.length === 1 &&
 					change.fields[0] === "milestones";
 				if (state !== undefined && milestonesOnly) state.milestonesStale = true;
+				// The service's own Backlog.md import (ADR 0017): hundreds of files in one change. What is there now is
+				// taken as seen, in place, so a reconcile already waiting for the lock reports none of them: the issue
+				// files are read again as a new baseline, the workflow and milestones are taken as they are, and the
+				// documents are compared as after a mount change, which reports none that came into view.
+				if (
+					state !== undefined &&
+					change.kind === "project.edited" &&
+					change.fields?.includes("import") === true
+				) {
+					state.files = null;
+					state.workflowStale = true;
+					state.milestonesStale = true;
+					state.mountsStale = true;
+					if (state.mounts !== null) state.mounts = { ...state.mounts, signature: "" };
+					state.ownDocuments.clear();
+				}
 				// The service's own descriptor write (a mount or unmount): seen, so the watcher doesn't report it again.
 				if (
 					state !== undefined &&
