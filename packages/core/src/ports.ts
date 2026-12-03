@@ -411,6 +411,18 @@ export interface RegistryEntry {
 	readonly added_at: string;
 	/** None: the registry records no repository for the checkout (outside Git, or registered before ADR 0008). */
 	readonly git?: RegistryGit;
+	/** This machine's halves of the project's repository bindings (ADR 0016); none when it binds nothing here. */
+	readonly bindings?: readonly RegistryBinding[];
+}
+
+/** Where a bound repository is on this machine (ADR 0016): the machine-local half of a binding. */
+export interface RegistryBinding {
+	/** The key of the descriptor's `repositories` item. */
+	readonly key: string;
+	/** The real absolute path of the repository's common Git directory. */
+	readonly common_dir: string;
+	/** The real absolute path of the work tree root `project bind` ran in. */
+	readonly path: string;
 }
 
 export interface RegistrySnapshot {
@@ -439,11 +451,16 @@ export type RegistryDecision =
 	 * its other facts stay as they are in the file. Also used with the same path, to record or change `git` only.
 	 */
 	| { readonly kind: "move"; readonly entry: RegistryEntry }
+	/**
+	 * Set the `bindings` of the entry with this UID to `entry.bindings` (removed when absent or empty); everything else
+	 * in it stays as it is in the file, as do unknown keys of bindings it keeps (ADR 0016).
+	 */
+	| { readonly kind: "bind"; readonly entry: RegistryEntry }
 	| { readonly kind: "refuse"; readonly error: ShipfrError };
 
 export interface RegistryWriter {
 	/**
-	 * Takes the registry lock, reads the current entries, asks `decide`, and on `add` or `move` writes the new
+	 * Takes the registry lock, reads the current entries, asks `decide`, and on `add`, `move` or `bind` writes the new
 	 * registry atomically. Returns the decision. The rule is core's; the adapter only provides the transaction.
 	 */
 	update(decide: (current: RegistrySnapshot) => RegistryDecision): Promise<RegistryDecision>;
@@ -503,6 +520,11 @@ export type GitRead =
 /** Asking Git about a folder. Read-only: it never changes the repository. */
 export interface GitReader {
 	inspect(folder: string): Promise<GitRead>;
+	/**
+	 * The URL of the `origin` remote of the repository holding `folder`, as Git's configuration says it; null when
+	 * there is none, the folder is in no repository, or Git can't be asked (ADR 0016).
+	 */
+	origin(folder: string): Promise<string | null>;
 }
 
 /** One lock per project, held while a write reads, decides and writes, so ShipFR writers never interleave. */
@@ -519,6 +541,9 @@ export type KeyedOperation =
 	| "doc.mount"
 	| "doc.unmount"
 	| "workflow.use"
+	/** The descriptor's half of a repository binding (ADR 0016): added, or removed. Journal entries only. */
+	| "project.bind"
+	| "project.unbind"
 	/** Opening an execution (ADR 0014): its key, and the journal entry of its new file. */
 	| "execution.start"
 	/** An entry appended to an execution file: a journal entry only. */

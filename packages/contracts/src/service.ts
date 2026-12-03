@@ -102,6 +102,8 @@ export interface WebCode {
 export const API_ROUTES: Readonly<Record<keyof ShipfrApi, string>> = {
 	addProject: "/v1/addProject",
 	relocateProject: "/v1/relocateProject",
+	bindRepository: "/v1/bindRepository",
+	unbindRepository: "/v1/unbindRepository",
 	listProjects: "/v1/listProjects",
 	showProject: "/v1/showProject",
 	workspace: "/v1/workspace",

@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import {
+	type BindingRoute,
 	type Diagnostic,
 	MCP_CLIENTS,
 	MCP_ENTRY_NAME,
@@ -102,12 +103,18 @@ export async function mcpSetup(
 	const warnings: Diagnostic[] = [];
 	let path: string;
 	let worktree: string | undefined;
+	let binding: BindingRoute | undefined;
 	if (client === "claude-code") {
 		// The project's own file: outside a project this is the scope error any command gives.
 		const project = await deps.api.showProject(input.scope);
 		if (!project.ok) return project;
 		path = join(project.value.path, ".mcp.json");
 		worktree = project.worktree;
+		binding = project.binding;
+		// Reached through a repository binding: the file goes in the bound checkout, where Claude Code starts the
+		// server for that repository (ADR 0016).
+		const bound = (project.value.repositories ?? []).find((r) => r.key === binding?.key);
+		if (bound?.local != null) path = join(bound.local.path, ".mcp.json");
 		if (input.agent !== undefined) {
 			warnings.push({
 				code: "setup.agent_shared",
@@ -162,6 +169,7 @@ export async function mcpSetup(
 		},
 		warnings,
 		...(worktree === undefined ? {} : { worktree }),
+		...(binding === undefined ? {} : { binding }),
 	};
 }
 

@@ -1,4 +1,5 @@
 import type { Outcome, ProjectDetail, Scope, ShipfrError } from "@shipfr/contracts";
+import { bindHint, inBinding } from "./bound-folder.ts";
 import { failure, success } from "./outcome.ts";
 import { isInside } from "./paths.ts";
 import { checkOldPath, folderProject, movedError } from "./placement.ts";
@@ -17,6 +18,8 @@ const KEY_ANY_CASE = /^[A-Za-z][A-Za-z0-9]{1,9}$/;
  *   `conflict.project_moved`.
  * - A folder in another Git worktree of a registered checkout's repository is that project (ADR 0008); the outcome's
  *   `worktree` is the root of the worktree it ran in.
+ * - Otherwise a folder in a repository a project binds, inside its `path_base`, is that project (ADR 0016); the
+ *   outcome's `binding` names the binding and the work tree. A folder in Git that reaches none is told to bind it.
  */
 export async function resolveProject(
 	scope: Scope,
@@ -71,6 +74,21 @@ export async function resolveProject(
 	const found = folder === null ? null : await inFolder(projects, folder, content, git);
 	if (found?.kind === "project") return reached(found);
 	if (found?.kind === "moved") return { ok: false, error: found.error };
+	// A nearer descriptor, registered or not, always decides (ADR 0016, call 3): bindings only for a folder in none.
+	if (found === null && folder !== null) {
+		const bound = await inBinding(projects, folder, git);
+		if (bound?.kind === "ambiguous") return bound.outcome;
+		if (bound?.kind === "project") {
+			return { ok: true, value: bound.project, warnings: [], binding: bound.binding };
+		}
+		const bind = await bindHint(projects, folder, git);
+		if (bind !== null) {
+			return failure("scope.no_project", `No registered project contains ${cwd}.`, {
+				hint: bind.hint,
+				details: { cwd, ...(bind.bind === undefined ? {} : { bind: bind.bind }) },
+			});
+		}
+	}
 	if (found?.kind === "unregistered" && found.inside !== undefined) {
 		return failure(
 			"scope.no_project",

@@ -21,6 +21,16 @@ export {
 	type ShipfrApi,
 	type ShowIssueInput,
 } from "./api.ts";
+export type {
+	BindingChange,
+	BindingResult,
+	BindingRoute,
+	BindRepositoryInput,
+	ProjectRepository,
+	ProjectRoute,
+	RepositoryLocal,
+	UnbindRepositoryInput,
+} from "./bindings.ts";
 export {
 	CLAIM_LEASE_MINUTES,
 	CLAIM_PROTECTED_FIELDS,
@@ -60,6 +70,7 @@ export {
 	type ContextOmittedReason,
 	type ContextOmittedSection,
 	type ContextPrerequisite,
+	type ContextRepository,
 	type ContextSections,
 	type ContextSource,
 	type ContextSourceKind,

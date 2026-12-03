@@ -9,6 +9,8 @@ import {
 	type ContextIssueSection,
 	type ContextOmission,
 	type ContextPrerequisite,
+	type ContextRepository,
+	type ContextSource,
 	type MoveReason,
 } from "@shipfr/contracts";
 import { revisionOf } from "./revision.ts";
@@ -52,6 +54,15 @@ export interface ContextPackParts {
 		readonly document: ContextDocument;
 		readonly part: ContextTextPart;
 	}>[];
+	/**
+	 * The project's repositories (ADR 0016), at most `CONTEXT_ROW_LIMIT` of them, and how many more there are; absent
+	 * or null when the descriptor lists none, so the pack keeps its bytes.
+	 */
+	readonly repositories?: {
+		readonly source: ContextSource;
+		readonly rows: readonly ContextRepository[];
+		readonly more: number;
+	} | null;
 }
 
 /** What became of a text: in whole, cut (with the text as the pack holds it), left out, or there was none. */
@@ -80,6 +91,8 @@ export type ContextPackResult =
 				readonly row: boolean;
 				readonly text: ContextTextOutcome;
 			}[];
+			/** Whether the Repositories section is in; false when there is none. */
+			readonly repositories: boolean;
 	  };
 
 const encoder = new TextEncoder();
@@ -174,6 +187,19 @@ export function renderContextPack(parts: ContextPackParts): ContextPackResult {
 		} else rows.push({ row: null });
 	}
 
+	// 4b. The project's repositories (ADR 0016), whole or not at all.
+	const repositoriesHeading = "## Repositories\n";
+	const repositoriesPart =
+		parts.repositories == null ? null : repositoriesBlock(parts.repositories);
+	let repositoriesIn = false;
+	if (repositoriesPart !== null) {
+		const cost = size(repositoriesHeading) + 1 + size(repositoriesPart) + 1;
+		if (cost <= room()) {
+			used += cost;
+			repositoriesIn = true;
+		}
+	}
+
 	// 5. The issue body.
 	const body = fillText("", parts.body, room());
 	used += body.state === "whole" || body.state === "cut" ? size(body.rendered) + 1 : 0;
@@ -200,6 +226,9 @@ export function renderContextPack(parts: ContextPackParts): ContextPackResult {
 			const text = texts[i] as Filled;
 			if (isIn(text)) content.push(text.rendered);
 		});
+	}
+	if (repositoriesIn && repositoriesPart !== null) {
+		content.push(repositoriesHeading, repositoriesPart);
 	}
 	const text = content.join("\n");
 
@@ -248,6 +277,30 @@ export function renderContextPack(parts: ContextPackParts): ContextPackResult {
 		}
 		pushText(omitted, texts[i] as Filled, part, "documents", document.path);
 	});
+	if (parts.repositories != null && repositoriesPart !== null) {
+		const { source, more } = parts.repositories;
+		if (!repositoriesIn) {
+			omitted.push({
+				section: "repositories",
+				ref: source.path,
+				reason: "budget",
+				detail: null,
+				bytes: size(repositoriesHeading) + 1 + size(repositoriesPart),
+				cut: null,
+				read_with: "project_show",
+			});
+		} else if (more > 0) {
+			omitted.push({
+				section: "repositories",
+				ref: source.path,
+				reason: "limit",
+				detail: `${more} more`,
+				bytes: null,
+				cut: null,
+				read_with: "project_show",
+			});
+		}
+	}
 
 	const bytes = size(text);
 	const packRevision = revisionOf(encoder.encode(text));
@@ -276,6 +329,7 @@ export function renderContextPack(parts: ContextPackParts): ContextPackResult {
 			row: entry.kind === "row" && rows[i]?.row != null,
 			text: entry.kind === "row" ? outcomeOf(texts[i] as Filled) : { state: "omitted" },
 		})),
+		repositories: repositoriesIn,
 	};
 }
 
@@ -383,6 +437,7 @@ const SECTION_NAME: Readonly<Record<ContextOmission["section"], string>> = {
 	handoff: "last handoff",
 	prerequisites: "prerequisite",
 	documents: "document",
+	repositories: "repositories",
 };
 
 /** One line under `Left out:`. */
@@ -618,6 +673,24 @@ function prerequisitePart(prerequisite: ContextPrerequisite): string {
 	if (handoff.summary === "") return `${lines.join("\n")}\n`;
 	const block = fenced(handoff.summary, fenceFor(handoff.summary));
 	return `${lines.join("\n")}\n\n${block}${handoff.cut ? "\n(cut)\n" : ""}`;
+}
+
+/** The Repositories section's lines after its heading: the source, then one line per repository. */
+function repositoriesBlock({
+	source,
+	rows,
+}: {
+	readonly source: ContextSource;
+	readonly rows: readonly ContextRepository[];
+}): string {
+	const lines = [
+		`- Source: \`${source.path}\` (${source.uid ?? "no UID"}, ${source.revision ?? "no revision"})`,
+		...rows.map(
+			(row) =>
+				`- ${row.key}: ${row.remote ?? "no remote"}, ${row.path_base ?? "whole repository"}, ${row.local_path === null ? "not bound on this machine" : `bound here at ${row.local_path}`}`,
+		),
+	];
+	return `${lines.join("\n")}\n`;
 }
 
 function documentRow(document: ContextDocument): string {

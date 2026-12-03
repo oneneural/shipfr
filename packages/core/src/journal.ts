@@ -380,11 +380,15 @@ export function interrupted<T>(
 					? "unmounting documents from"
 					: entry.operation === "workflow.use"
 						? "choosing the workflow of"
-						: isExecutionWrite(entry)
-							? "writing the execution of"
-							: entry.operation === "issue.submit"
-								? "submitting"
-								: "editing";
+						: entry.operation === "project.bind"
+							? "binding a repository to"
+							: entry.operation === "project.unbind"
+								? "unbinding a repository from"
+								: isExecutionWrite(entry)
+									? "writing the execution of"
+									: entry.operation === "issue.submit"
+										? "submitting"
+										: "editing";
 	const revisions =
 		entry.expectedRevision === null
 			? `it now holds other bytes than ShipFR was writing (${short(entry.newRevision)})`
@@ -422,7 +426,9 @@ export function isDescriptorWrite(entry: Pick<WriteEntry, "operation">): boolean
 	return (
 		entry.operation === "doc.mount" ||
 		entry.operation === "doc.unmount" ||
-		entry.operation === "workflow.use"
+		entry.operation === "workflow.use" ||
+		entry.operation === "project.bind" ||
+		entry.operation === "project.unbind"
 	);
 }
 

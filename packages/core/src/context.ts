@@ -52,6 +52,7 @@ import { moveReasons } from "./move.ts";
 import { failure, success } from "./outcome.ts";
 import type { ClaimRead, ClaimReader, Clock, ContentReader } from "./ports.ts";
 import { issuesByUid, resolvePrerequisite } from "./prerequisites.ts";
+import { DESCRIPTOR_FILE } from "./project-view.ts";
 import { submitTarget } from "./submit.ts";
 import { type ProjectWorkflow, readWorkflow, statesOf } from "./workflow.ts";
 
@@ -328,6 +329,28 @@ export async function issueContext(
 		documents.push({ kind: "omitted", omission: limitOf("documents", links.length, ref) });
 	}
 
+	// The project's repositories (ADR 0016), from its descriptor and this machine's bindings; none, no section.
+	const bound = project.repositories ?? [];
+	const repositories: ContextPackParts["repositories"] =
+		bound.length === 0
+			? null
+			: {
+					source: {
+						kind: "descriptor",
+						path: DESCRIPTOR_FILE,
+						uid: project.uid,
+						revision: project.descriptor.revision,
+						included: "whole",
+					},
+					rows: bound.slice(0, CONTEXT_ROW_LIMIT).map((repository) => ({
+						key: repository.key,
+						remote: repository.remote,
+						path_base: repository.path_base,
+						local_path: repository.local?.path ?? null,
+					})),
+					more: Math.max(0, bound.length - CONTEXT_ROW_LIMIT),
+				};
+
 	const parts: ContextPackParts = {
 		ref,
 		title: detail.title,
@@ -340,6 +363,7 @@ export async function issueContext(
 		handoff: handoff === null || handoff.value === null ? null : handoff.value,
 		prerequisites,
 		documents,
+		repositories,
 	};
 	const pack = renderContextPack(parts);
 	if (!pack.ok) {
@@ -377,6 +401,9 @@ export async function issueContext(
 		const included = outcome === undefined || !outcome.row ? "omitted" : includedOf(outcome.text);
 		sources.push({ ...entry.document.source, included });
 	});
+	if (repositories !== null) {
+		sources.push({ ...repositories.source, included: pack.repositories ? "whole" : "omitted" });
+	}
 
 	if (pack.omitted.length > 0) {
 		warnings.push({
@@ -438,6 +465,7 @@ export async function issueContext(
 				},
 			];
 		}),
+		...(repositories !== null && pack.repositories ? { repositories: repositories.rows } : {}),
 	};
 	return success({ ...head, sections }, warnings);
 }

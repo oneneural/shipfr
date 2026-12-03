@@ -48,6 +48,8 @@ export function routedApi(
 	return {
 		addProject: through("addProject"),
 		relocateProject: through("relocateProject"),
+		bindRepository: through("bindRepository"),
+		unbindRepository: through("unbindRepository"),
 		listProjects: through("listProjects"),
 		showProject: through("showProject"),
 		workspace: through("workspace"),

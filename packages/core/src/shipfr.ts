@@ -1,4 +1,5 @@
 import type {
+	BindingRoute,
 	Diagnostic,
 	IssueClaim,
 	Outcome,
@@ -8,6 +9,7 @@ import type {
 } from "@shipfr/contracts";
 import { addProject } from "./add-project.ts";
 import { addAgent, listAgents, removeAgent, showAgent } from "./agents.ts";
+import { bindRepository, unbindRepository } from "./bind-repository.ts";
 import { type ClaimOperation, type ClaimRequest, parseRequest, resetClaims } from "./claims.ts";
 import { issueContext } from "./context.ts";
 import { createIssue } from "./create-issue.ts";
@@ -34,6 +36,7 @@ import type {
 import { markDuplicateKeys, summarize, viewProject } from "./project-view.ts";
 import { readyIssues } from "./ready.ts";
 import { relocateProject } from "./relocate-project.ts";
+import { staleWarning } from "./repositories.ts";
 import { resolveProject } from "./scope.ts";
 import { checkSearchInput, type SearchScope, search } from "./search.ts";
 import { submitIssue } from "./submit.ts";
@@ -66,7 +69,7 @@ export function createShipfr(ports: Ports): ShipfrApi {
 		const project = resolved.value;
 		const warnings: Diagnostic[] =
 			mode === "read" && project.state !== "missing" ? await readWarnings(git, project) : [];
-		return decorate(await work(project), warnings, resolved.worktree);
+		return decorate(await work(project), warnings, resolved.worktree, resolved.binding);
 	};
 
 	const claim =
@@ -144,6 +147,60 @@ export function createShipfr(ports: Ports): ShipfrApi {
 		addProject: (input) => guard(() => addProject(ports, input)),
 		// Writes only the registry, under the project's lock and then the registry's.
 		relocateProject: (input) => guard(() => relocateProject(ports, input)),
+		// The descriptor's item under the project lock, then this machine's half under the registry lock (ADR 0016).
+		bindRepository: (input) =>
+			guard(async () => {
+				const folder = await reader.content.resolveDirectory(input.cwd, input.path ?? ".");
+				if (folder === null) {
+					return failure("invalid_input", `There is no folder at ${input.path ?? input.cwd}.`, {
+						details: { reason: "path", path: input.path ?? input.cwd },
+					});
+				}
+				const git = onceEach(reader.git);
+				const here = await git.inspect(folder);
+				if (here.kind === "none") {
+					return failure(
+						"binding.not_a_repository",
+						`${folder} is not in a Git work tree, so there is no repository to bind.`,
+						{
+							hint: "Run `shipfr project bind` inside a clone or worktree of the repository.",
+							details: { path: folder },
+						},
+					);
+				}
+				if (here.kind === "unavailable") {
+					return failure("store.git_unavailable", `Git can't be run: ${here.message}.`, {
+						hint: "Make `git` runnable (install it or fix PATH) and try again.",
+						details: { path: folder },
+					});
+				}
+				const projects = await loadProjects(reader);
+				const scope: Scope =
+					input.project === undefined
+						? { cwd: folder }
+						: { cwd: input.cwd, project: input.project };
+				const resolved = await resolveProject(scope, projects, reader.content, git);
+				if (!resolved.ok) {
+					if (resolved.error.code !== "scope.no_project" || input.project !== undefined) {
+						return resolved;
+					}
+					return failure(
+						"scope.no_project",
+						`${folder} is in no project yet: name the one to bind it to.`,
+						{
+							hint: "Pass --project with the project's key, such as `shipfr project bind --project SHIP`.",
+							details: { cwd: input.cwd },
+						},
+					);
+				}
+				return bindRepository(ports, resolved.value, projects, input, here);
+			}),
+		unbindRepository: ({ cwd, project, ...input }) =>
+			guard(() =>
+				inProject(project === undefined ? { cwd } : { cwd, project }, "write", (found) =>
+					unbindRepository(ports, found, input),
+				),
+			),
 		listProjects: () =>
 			guard(async () => {
 				const projects = await loadProjects(reader);
@@ -155,10 +212,12 @@ export function createShipfr(ports: Ports): ShipfrApi {
 				inProject(scope, "read", async (project) => {
 					if (project.state === "missing") return success(project);
 					const mounts = await resolveMounts(reader.content, project);
-					return success(
-						project,
-						mounts.flatMap(({ warning }) => (warning === null ? [] : [warning])),
-					);
+					// A binding whose repository is gone from this machine is stale (ADR 0016), read from disk only here.
+					const gone = await goneBindings(reader.content, project);
+					return success(project, [
+						...mounts.flatMap(({ warning }) => (warning === null ? [] : [warning])),
+						...gone,
+					]);
 				}),
 			),
 		workspace: () =>
@@ -253,6 +312,7 @@ export function createShipfr(ports: Ports): ShipfrApi {
 				};
 				let scope: SearchScope = everyProject;
 				let worktree: string | undefined;
+				let binding: BindingRoute | undefined;
 				if (input.all !== true) {
 					const resolved = await resolveProject(input.scope, projects, reader.content, git);
 					if (resolved.ok) {
@@ -261,6 +321,7 @@ export function createShipfr(ports: Ports): ShipfrApi {
 						if (!readable.ok) return readable;
 						scope = { kind: "project", projects: [project] };
 						worktree = resolved.worktree;
+						binding = resolved.binding;
 					} else if (
 						!(resolved.error.code === "scope.no_project" && input.scope.project === undefined)
 					) {
@@ -280,7 +341,7 @@ export function createShipfr(ports: Ports): ShipfrApi {
 					scope,
 					input,
 				);
-				return decorate(found, warnings, worktree);
+				return decorate(found, warnings, worktree, binding);
 			}),
 		// The workflow is read from the registered checkout, never written by these two (ADR 0012).
 		showWorkflow: ({ scope }) =>
@@ -412,6 +473,22 @@ async function loadProjects({
 	);
 }
 
+/** A stale-binding warning for each of the project's bindings here whose common Git directory no longer exists. */
+async function goneBindings(content: ContentReader, project: ProjectDetail): Promise<Diagnostic[]> {
+	const warnings: Diagnostic[] = [];
+	for (const repository of project.repositories ?? []) {
+		if (repository.local === null) continue;
+		if ((await content.resolveDirectory(repository.local.common_dir, ".")) !== null) continue;
+		warnings.push(
+			staleWarning(
+				{ key: repository.key, ...repository.local },
+				`its repository (${repository.local.common_dir}) is no longer on this machine`,
+			),
+		);
+	}
+	return warnings;
+}
+
 /** A Git reader that asks Git once per folder. */
 function onceEach(git: GitReader): GitReader {
 	const seen = new Map<string, Promise<GitRead>>();
@@ -424,6 +501,7 @@ function onceEach(git: GitReader): GitReader {
 			}
 			return read;
 		},
+		origin: (folder) => git.origin(folder),
 	};
 }
 

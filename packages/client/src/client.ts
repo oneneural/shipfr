@@ -128,6 +128,8 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
 	return {
 		addProject: call("addProject"),
 		relocateProject: call("relocateProject"),
+		bindRepository: call("bindRepository"),
+		unbindRepository: call("unbindRepository"),
 		listProjects: () => call("listProjects")(),
 		showProject: call("showProject"),
 		workspace: () => call("workspace")(),

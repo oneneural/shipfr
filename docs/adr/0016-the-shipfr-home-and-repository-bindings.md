@@ -267,6 +267,18 @@ Relative, on the installed binary on macOS, measured by the task that builds eac
 | `project create` | At most `project add --init` plus 50 ms |
 | `project bind` | At most `doc mount` plus one `git rev-parse` and one `git config` plus 50 ms |
 
+#### Measured, 2026-12-03 (SHIP-282.4)
+
+The built binary (`apps/shipfr/dist/bin.js`, the code the tarball bundles) run in-process with no service, on macOS with a load average near 30, so the CPU time (user and system, Git's included) of each run is compared, as the repo's speed budgets do, averaged over 10 to 20 runs. One `git rev-parse` started from Node took 21 to 24 ms of wall time.
+
+| Operation | Measured | Budget |
+| --- | --- | --- |
+| `issue list` resolved through a binding, against the same with `--project` | 307.5 ms against 284.5 ms: 23 ms more, the one `git rev-parse` | Met |
+| `issue list` outside any project and outside Git, with a binding registered and without | 292 ms and 302 ms: no difference beyond the noise | Met |
+| `project bind` against `doc mount` | 382 ms against 343 ms: 39 ms more, with one `git rev-parse` and one `git config` | Met |
+
+Wall time on this machine varied as much as these differences between identical runs (the same `issue list` took 329 and 508 ms), so it was not used. The home's two budgets are SHIP-282.3's.
+
 ### Examples
 
 Illustrative; SHIP-282.3 and SHIP-282.4 turn the descriptor and the registry below into test fixtures and keep these copies byte-equal to them.

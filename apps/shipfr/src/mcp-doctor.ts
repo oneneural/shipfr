@@ -307,8 +307,21 @@ async function projectCheck(deps: McpDoctorDeps): Promise<{ ran: Ran; value: Mcp
 		state: p.state,
 		workflow: workflow.ok ? (workflow.value.workflow ?? "simple") : null,
 		worktree: shown.worktree ?? null,
+		route:
+			shown.worktree !== undefined
+				? "worktree"
+				: shown.binding !== undefined
+					? "binding"
+					: "descriptor",
+		binding: shown.binding ?? null,
 	};
-	const where = value.worktree === null ? "" : ` (from the worktree ${value.worktree})`;
+	const bound = (p.repositories ?? []).find((r) => r.key === shown.binding?.key)?.local?.path;
+	const where =
+		value.worktree !== null
+			? ` (from the worktree ${value.worktree})`
+			: shown.binding !== undefined
+				? ` (through the bound repository ${shown.binding.key}, ${shown.binding.path_base ?? "whole repository"}, bound at ${bound ?? shown.binding.root})`
+				: "";
 	return {
 		ran: {
 			check: check(

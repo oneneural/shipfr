@@ -30,7 +30,14 @@ export interface IssueContextInput {
 	readonly holder?: ClaimHolder;
 }
 
-export type ContextSourceKind = "issue" | "workflow" | "preset" | "execution" | "document";
+export type ContextSourceKind =
+	| "issue"
+	| "workflow"
+	| "preset"
+	| "execution"
+	| "document"
+	/** The project's descriptor, read for its repositories (ADR 0016). */
+	| "descriptor";
 
 /** One file the pack read (or the preset it used), in the order of the parts. */
 export interface ContextSource {
@@ -43,7 +50,12 @@ export interface ContextSource {
 	readonly included: "whole" | "cut" | "omitted";
 }
 
-export type ContextOmittedSection = "issue" | "handoff" | "prerequisites" | "documents";
+export type ContextOmittedSection =
+	| "issue"
+	| "handoff"
+	| "prerequisites"
+	| "documents"
+	| "repositories";
 
 export type ContextOmittedReason = "budget" | "limit" | "unresolved" | "unreadable" | "too_large";
 
@@ -209,6 +221,16 @@ export interface ContextDocument {
 	readonly cut: ContextCut | null;
 }
 
+/** One repository the project binds (ADR 0016), and where it is on this machine. */
+export interface ContextRepository {
+	readonly key: string;
+	readonly remote: string | null;
+	/** Null for the whole repository. */
+	readonly path_base: string | null;
+	/** The bound checkout on this machine; null when it is not bound here. */
+	readonly local_path: string | null;
+}
+
 /** `format: "json"`: the same content as structured sections; a part left out is absent. */
 export interface ContextSections {
 	readonly issue: ContextIssueSection;
@@ -217,6 +239,8 @@ export interface ContextSections {
 	readonly handoff: ContextHandoffSection | null;
 	readonly prerequisites: readonly ContextPrerequisite[];
 	readonly documents: readonly ContextDocument[];
+	/** The project's repositories (ADR 0016); present only when the descriptor lists one and the section is in. */
+	readonly repositories?: readonly ContextRepository[];
 }
 
 /** The context pack (ADR 0015): one issue, bounded, every part named by its source. */

@@ -1,4 +1,5 @@
 import type { Attribution } from "./agents.ts";
+import type { BindingRoute } from "./bindings.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 import type { ErrorCategory, ErrorCode } from "./errors.ts";
 
@@ -9,6 +10,8 @@ export const ENVELOPE_VERSION = 1;
 export type CommandName =
 	| "project.add"
 	| "project.relocate"
+	| "project.bind"
+	| "project.unbind"
 	| "project.list"
 	| "project.show"
 	| "project.reset-claims"
@@ -76,6 +79,8 @@ export interface SuccessEnvelope<T> {
 		readonly warnings: readonly Diagnostic[];
 		/** The Git worktree the command ran in, when it reached the project's registered checkout from another one. */
 		readonly worktree?: string;
+		/** The repository binding the command reached its project through (ADR 0016), when it did. */
+		readonly binding?: BindingRoute;
 		/** Who made a write through an MCP session (ADR 0014): its profile, actor, `via` and session ID. */
 		readonly attribution?: Attribution;
 	};

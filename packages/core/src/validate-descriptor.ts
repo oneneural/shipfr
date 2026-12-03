@@ -6,6 +6,7 @@ import {
 	validateFrontmatter,
 } from "./frontmatter-rules.ts";
 import { readMounts } from "./mounts.ts";
+import { readRepositories } from "./repositories.ts";
 import { extensions, projectKey, singleLine, string, timestamp, uid } from "./values.ts";
 
 /** The descriptor keys of file format v1 (ADR 0001), in the order the ADR lists them. */
@@ -21,17 +22,21 @@ const DESCRIPTOR_RULES: FileRules = {
 		// ADR 0010: every problem in `documentation` is a warning (`readMounts`), never an error, so a bad mount can't
 		// stop writes to the project.
 		documentation: { required: false, check: () => null },
+		// ADR 0016: every problem in `repositories` is a warning too (`readRepositories`).
+		repositories: { required: false, check: () => null },
 	},
-	reserved: new Set(["workflow", "path_base", "repositories", "aliases"]),
+	reserved: new Set(["workflow", "path_base", "aliases"]),
 };
 
-/** Checks every descriptor rule of ADR 0001 and ADR 0010 against a parsed `.shipfr/project.md`. */
+/** Checks every descriptor rule of ADR 0001, ADR 0010 and ADR 0016 against a parsed `.shipfr/project.md`. */
 export function validateDescriptor(source: ReadSource): FileValidation {
 	const validation = validateFrontmatter(source, DESCRIPTOR_RULES);
 	const mounts = readMounts(source.data.documentation, source.keyLines.get("documentation"));
-	if (mounts.diagnostics.length === 0) return validation;
-	return {
-		...validation,
-		diagnostics: sortDiagnostics([...validation.diagnostics, ...mounts.diagnostics]),
-	};
+	const repositories = readRepositories(
+		source.data.repositories,
+		source.keyLines.get("repositories"),
+	);
+	const more = [...mounts.diagnostics, ...repositories.diagnostics];
+	if (more.length === 0) return validation;
+	return { ...validation, diagnostics: sortDiagnostics([...validation.diagnostics, ...more]) };
 }
