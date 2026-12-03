@@ -32,6 +32,10 @@ A milestone with an error is listed with its diagnostics and never written until
 
 `createMilestone` and `editMilestone` (`milestone-writes.ts`) run under the project lock, journaled as `milestone.create` and `milestone.edit`, and take an idempotency key like an issue write. An edit splices only the changed values into the bytes read, refused as `conflict.stale_revision` when the file is no longer at `expected_revision`. An interrupted milestone write is settled when the service starts, as an issue write is.
 
+## Change events
+
+A milestone write that wrote something publishes `project.edited` with `fields: ["milestones"]` and the descriptor's revision, which it leaves as it was (SHIP-282.11), so clients read the project's milestones again; the browser's milestones page follows it live. While the service runs, the reconciler (`reconcile.ts`) keeps each milestone file's name and revision, and a change to `.shipfr/milestones/` made outside ShipFR (an editor, git) gives the same event with `origin: "external"`, once. Its own writes are taken as seen, never reported again. Progress moves with the issues, whose own events already reach clients.
+
 ## Where the code is
 
 | File | Holds |

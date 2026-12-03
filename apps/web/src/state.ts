@@ -1,4 +1,10 @@
-import type { Outcome, ProjectState, ProjectSummary, ShipfrError } from "@shipfr/contracts";
+import type {
+	Outcome,
+	ProjectLocation,
+	ProjectState,
+	ProjectSummary,
+	ShipfrError,
+} from "@shipfr/contracts";
 
 /** A failed call, carrying the service's typed error so screens can branch on its code. */
 export class ApiError extends Error {
@@ -69,4 +75,22 @@ export type Connection = "connecting" | "live" | "reconnecting" | "stopped";
 export function issueCountLabel(count: number | null): string {
 	if (count === null) return "Issues can't be read";
 	return count === 1 ? "1 issue" : `${count} issues`;
+}
+
+/**
+ * Where a project lives, in words (ADR 0016): a folder of the ShipFR home (made by `project create`), or a folder of its
+ * own anywhere else (a repository with its own `.shipfr/`, registered with `project add`).
+ */
+export const LOCATION_LABEL: Readonly<Record<ProjectLocation, string>> = {
+	home: "In the home",
+	folder: "Own folder",
+};
+
+/** A project's location and path as one line, for a tooltip or a screen reader. */
+export function locationText(
+	project: Pick<ProjectSummary, "path"> & { location?: ProjectLocation },
+): string {
+	return project.location === undefined
+		? project.path
+		: `${LOCATION_LABEL[project.location]}: ${project.path}`;
 }

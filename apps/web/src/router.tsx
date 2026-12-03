@@ -20,6 +20,8 @@ import { useLive } from "./live.ts";
 import { FirstRun } from "./screens/first-run.tsx";
 import { ProjectDocs } from "./screens/project-docs.tsx";
 import { ProjectIssues } from "./screens/project-issues.tsx";
+import { ProjectMilestones } from "./screens/project-milestones.tsx";
+import { ProjectOverview } from "./screens/project-overview.tsx";
 import { SearchView } from "./screens/search.tsx";
 import { SignedOut } from "./screens/signed-out.tsx";
 import { plainSearch, searchParams } from "./search.ts";
@@ -67,15 +69,20 @@ function Home(): ReactElement | null {
 /**
  * `/projects/$ref` and `/projects/$ref/issues/$issue`: the project's issues, with the named one open.
  * `/projects/$ref/docs` and `/projects/$ref/docs/<stored path>`: its docs, with the named document open (SHIP-13.5).
+ * `/projects/$ref/milestones` and `/projects/$ref/milestones/$milestone`: its milestones, or one (SHIP-282.11).
+ * `/projects/$ref/overview`: where it lives, its repositories and mounts (SHIP-282.11).
  */
 function Project(): ReactElement | null {
 	const { ref } = projectRoute.useParams();
-	const { issue, _splat } = useParams({ strict: false });
-	const inDocs = useRouterState({
-		select: (state) =>
-			state.matches.some(
-				(match) => match.routeId === docsRoute.id || match.routeId === docRoute.id,
-			),
+	const { issue, _splat, milestone } = useParams({ strict: false });
+	const view = useRouterState({
+		select: (state): "docs" | "milestones" | "overview" | "issues" => {
+			const ids = state.matches.map((match) => match.routeId);
+			if (ids.includes(docsRoute.id) || ids.includes(docRoute.id)) return "docs";
+			if (ids.includes(milestonesRoute.id) || ids.includes(milestoneRoute.id)) return "milestones";
+			if (ids.includes(overviewRoute.id)) return "overview";
+			return "issues";
+		},
 	});
 	const { data } = useQuery(projectsQuery);
 	if (data === undefined) return null;
@@ -93,7 +100,11 @@ function Project(): ReactElement | null {
 			</>
 		);
 	}
-	if (inDocs) {
+	if (view === "milestones") {
+		return <ProjectMilestones key={project.uid} project={project} milestone={milestone ?? null} />;
+	}
+	if (view === "overview") return <ProjectOverview key={project.uid} project={project} />;
+	if (view === "docs") {
 		return (
 			<ProjectDocs
 				key={project.uid}
@@ -172,6 +183,24 @@ const docRoute = createRoute({
 	component: () => null,
 });
 
+const milestonesRoute = createRoute({
+	getParentRoute: () => projectRoute,
+	path: "milestones",
+	component: () => null,
+});
+
+const milestoneRoute = createRoute({
+	getParentRoute: () => projectRoute,
+	path: "milestones/$milestone",
+	component: () => null,
+});
+
+const overviewRoute = createRoute({
+	getParentRoute: () => projectRoute,
+	path: "overview",
+	component: () => null,
+});
+
 export function createAppRouter(queryClient: QueryClient) {
 	// Whether the navigation under way goes between a project's list and its issues, where the list keeps its own
 	// scroll (`keepsListMounted`): the router restores scroll positions on every other navigation.
@@ -180,7 +209,15 @@ export function createAppRouter(queryClient: QueryClient) {
 		routeTree: rootRoute.addChildren([
 			homeRoute,
 			searchRoute,
-			projectRoute.addChildren([projectIndexRoute, issueRoute, docsRoute, docRoute]),
+			projectRoute.addChildren([
+				projectIndexRoute,
+				issueRoute,
+				docsRoute,
+				docRoute,
+				milestonesRoute,
+				milestoneRoute,
+				overviewRoute,
+			]),
 		]),
 		context: { queryClient },
 		defaultPreload: "intent",

@@ -1,10 +1,11 @@
-import type { IssueList, ProjectSummary } from "@shipfr/contracts";
+import type { DocumentSummary, IssueList, ProjectSummary } from "@shipfr/contracts";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useMemo } from "react";
-import { issuesQuery, projectsQuery } from "./api.ts";
-import type { IssueRefs, IssueRefTarget } from "./components/markdown.tsx";
-import { referencedKeys } from "./components/markdown-extras.ts";
+import { docsQuery, issuesQuery, projectsQuery } from "./api.ts";
+import type { IssueRefs, IssueRefTarget, RecordRefTarget } from "./components/markdown.tsx";
+import { mayNameRecords, referencedKeys } from "./components/markdown-extras.ts";
+import { docHref } from "./docs.ts";
 import { projectRef } from "./state.ts";
 
 /** Each registered project by its key; a project without a key has no IDs to name. */
@@ -38,7 +39,32 @@ export function issueTargets(
 	return targets;
 }
 
+/**
+ * The project's documents by record ID (ADR 0017), as an ID in a body names them: only an ID exactly one document has,
+ * since a duplicate names no one document (`doc show` refuses it too).
+ */
+export function recordTargets(
+	documents: readonly Pick<DocumentSummary, "id" | "path" | "title" | "status">[],
+	projectRefInUrl: string,
+): ReadonlyMap<string, RecordRefTarget> {
+	const targets = new Map<string, RecordRefTarget>();
+	const duplicates = new Set<string>();
+	for (const document of documents) {
+		if (document.id === null) continue;
+		if (targets.has(document.id)) duplicates.add(document.id);
+		targets.set(document.id, {
+			id: document.id,
+			title: document.title,
+			status: document.status,
+			href: docHref(projectRefInUrl, document.path),
+		});
+	}
+	for (const id of duplicates) targets.delete(id);
+	return targets;
+}
+
 const NO_KEYS: ReadonlySet<string> = new Set();
+const NO_RECORDS: ReadonlyMap<string, RecordRefTarget> = new Map();
 
 /** The lists' data alone; one function for every render, so `useQueries` runs it only when a list changes. */
 const listsOf = (results: readonly { data: IssueList | undefined }[]): (IssueList | undefined)[] =>
@@ -48,11 +74,22 @@ const listsOf = (results: readonly { data: IssueList | undefined }[]): (IssueLis
  * The issue IDs a body names, for `Markdown` (SHIP-273.5). The registered projects come from the sidebar's list, and
  * each issue from its project's list, `issuesQuery`, the same query the issues view reads: one request per project
  * the text names, none when it is in the cache already (the issue page's own project always is), and never one per ID.
- * Events refresh those lists, so a status shown here stays live.
+ * Events refresh those lists, so a status shown here stays live. With `projectUid`, the record IDs of that project's
+ * documents too (SHIP-282.11), from `docsQuery`, read only when the text has something of a record ID's form.
  */
-export function useIssueRefs(text: string): IssueRefs {
+export function useIssueRefs(text: string, projectUid?: string): IssueRefs {
 	const navigate = useNavigate();
 	const projects = useQuery(projectsQuery).data?.projects;
+	const wantsRecords = projectUid !== undefined && mayNameRecords(text);
+	const docs = useQuery({ ...docsQuery(projectUid ?? ""), enabled: wantsRecords }).data;
+	const records = useMemo(
+		() =>
+			!wantsRecords || docs === undefined
+				? NO_RECORDS
+				: recordTargets(docs.documents, projectRef(docs.project)),
+		[wantsRecords, docs],
+	);
+	const recordIds = useMemo((): ReadonlySet<string> => new Set(records.keys()), [records]);
 	const byKey = useMemo(() => projectsByKey(projects ?? []), [projects]);
 	const keys = useMemo(
 		(): ReadonlySet<string> => (byKey.size === 0 ? NO_KEYS : new Set(byKey.keys())),
@@ -72,7 +109,9 @@ export function useIssueRefs(text: string): IssueRefs {
 			keys,
 			find: (id) => targets.get(id) ?? null,
 			open: (href) => void navigate({ href }),
+			records: recordIds,
+			findRecord: (id) => records.get(id) ?? null,
 		}),
-		[keys, targets, navigate],
+		[keys, targets, navigate, records, recordIds],
 	);
 }

@@ -5,6 +5,9 @@ import type {
 	IndexStatus,
 	IssueList,
 	IssueShow,
+	MilestoneList,
+	MilestoneShow,
+	ProjectDetail,
 	ProjectList,
 	SearchResult,
 } from "@shipfr/contracts";
@@ -63,6 +66,35 @@ export const docQuery = (projectUid: string, path: string) =>
 		queryFn: (): Promise<DocShow> =>
 			unwrap(service.showDoc({ scope: { cwd: NO_FOLDER, project: projectUid }, path })),
 		// A path that isn't a document stays one: say so at once rather than after retries.
+		retry: false,
+	});
+
+/** A project's descriptor as `showProject` reads it: its overview, repositories and mounts (SHIP-282.11). */
+export const projectQuery = (projectUid: string) =>
+	queryOptions({
+		queryKey: ["project", projectUid, "detail"],
+		queryFn: (): Promise<ProjectDetail> =>
+			unwrap(service.showProject({ cwd: NO_FOLDER, project: projectUid })),
+	});
+
+/**
+ * A project's milestones with their progress (ADR 0017). Under the project's key, so an issue change (progress) and a
+ * milestone change (`project.edited` with `fields: ["milestones"]`) both read them again.
+ */
+export const milestonesQuery = (projectUid: string) =>
+	queryOptions({
+		queryKey: ["project", projectUid, "milestones"],
+		queryFn: (): Promise<MilestoneList> =>
+			unwrap(service.listMilestones({ scope: { cwd: NO_FOLDER, project: projectUid } })),
+	});
+
+/** One milestone by ID or UID, with its issues by state. */
+export const milestoneQuery = (projectUid: string, ref: string) =>
+	queryOptions({
+		queryKey: ["project", projectUid, "milestone", ref],
+		queryFn: (): Promise<MilestoneShow> =>
+			unwrap(service.showMilestone({ scope: { cwd: NO_FOLDER, project: projectUid }, ref })),
+		// A milestone that is gone stays gone: say so at once rather than after retries.
 		retry: false,
 	});
 

@@ -1,17 +1,19 @@
 import {
 	BLOCKED_TYPE_LABEL,
 	type Blocker,
+	type ChildrenProgress,
 	type ClaimView,
 	CRITERIA_SECTION_LABEL,
 	CRITERIA_SECTIONS,
 	type IssueDetail as Detail,
 	type IssueSummary,
 	type LinkedDocument,
+	type MilestoneLink,
 	type WorkflowState,
 } from "@shipfr/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { AlertTriangle, FileText, X } from "lucide-react";
+import { AlertTriangle, FileText, Flag, X } from "lucide-react";
 import { type ReactElement, type ReactNode, useMemo } from "react";
 import { issueQuery } from "../api.ts";
 import { Markdown } from "../components/markdown.tsx";
@@ -42,6 +44,13 @@ export type Shown =
 			readonly claim: ClaimView | null;
 			/** The issue's links to documents, each with whether it resolves (SHIP-13.4). */
 			readonly documents: readonly LinkedDocument[];
+			/** Its parent (ADR 0017); null for a top-level issue. */
+			readonly parent: Blocker | null;
+			/** The issues whose parent it is, by readable ID (derived, never stored), and how far they are. */
+			readonly children: readonly Blocker[];
+			readonly childrenProgress: ChildrenProgress | null;
+			/** The milestone it is filed under; null when none. */
+			readonly milestone: MilestoneLink | null;
 	  }
 	| { readonly kind: "summary"; readonly issue: IssueSummary };
 
@@ -87,6 +96,11 @@ export function useShownIssue(
 					blocks: query.data.blocks,
 					claim: query.data.claim,
 					documents: query.data.documents,
+					// Absent only from a service older than v0.10.
+					parent: query.data.parent ?? null,
+					children: query.data.children ?? [],
+					childrenProgress: query.data.children_progress ?? null,
+					milestone: query.data.milestone ?? null,
 				}
 			: row === undefined
 				? null
@@ -216,7 +230,13 @@ function Content({
 			</h2>
 			<div className="grid grid-cols-1 @min-[520px]:grid-cols-[minmax(0,1fr)_196px]">
 				<div className="order-2 flex min-w-0 flex-col gap-4 px-5 py-5 @min-[520px]:order-1">
-					<IssueBody shown={shown} final={final} projectUid={projectUid} issueRef={issueRef} />
+					<IssueBody
+						shown={shown}
+						final={final}
+						projectUid={projectUid}
+						project={project}
+						issueRef={issueRef}
+					/>
 				</div>
 				<Properties
 					shown={shown}
@@ -237,11 +257,14 @@ export function IssueBody({
 	shown,
 	final,
 	projectUid,
+	project,
 	issueRef,
 }: {
 	shown: Shown;
 	final: boolean;
 	projectUid: string;
+	/** The project's ref in URLs. */
+	project: string;
 	/** The issue as the URL names it: the key its read is cached under. */
 	issueRef: string;
 }): ReactElement {
@@ -255,7 +278,7 @@ export function IssueBody({
 		issueRef,
 		full?.revision == null ? null : full.body_line,
 	);
-	const issueRefs = useIssueRefs(full?.body ?? "");
+	const issueRefs = useIssueRefs(full?.body ?? "", projectUid);
 	return (
 		<>
 			<Problems diagnostics={shown.issue.diagnostics} />
@@ -305,12 +328,71 @@ export function IssueBody({
 					{...(ticking === undefined ? {} : { ticking })}
 				/>
 			)}
+			{shown.kind === "full" && shown.children.length > 0 ? (
+				<SubIssues issues={shown.children} progress={shown.childrenProgress} project={project} />
+			) : null}
 		</>
 	);
 }
 
 /**
- * The properties rail of wireframes 01 and 03, minus what has no feature yet (milestone, branch). Each
+ * The issue's children (ADR 0017), under its body as Linear shows sub-issues: how many are done, then each with its
+ * state's icon, ID and title, opening it, and its state's label. A child is derived from its own `parent_uid`.
+ */
+function SubIssues({
+	issues,
+	progress,
+	project,
+}: {
+	issues: readonly Blocker[];
+	progress: ChildrenProgress | null;
+	project: string;
+}): ReactElement {
+	const states = useStates();
+	return (
+		<section aria-labelledby="sub-issues" data-sub-issues="" className="mt-4 flex flex-col gap-1">
+			<h2 id="sub-issues" className="flex h-8 items-center gap-2 border-b font-medium text-sm">
+				Sub-issues
+				{progress === null || progress.total === 0 ? null : (
+					<Progress
+						checked={progress.done}
+						total={progress.total}
+						label={`${progress.done} of ${progress.total} done`}
+					/>
+				)}
+			</h2>
+			<ul className="flex flex-col">
+				{issues.map((child) => (
+					<li key={child.uid} data-sub-issue={child.id ?? child.uid}>
+						{child.resolved && child.id !== null ? (
+							<Link
+								to="/projects/$ref/issues/$issue"
+								params={{ ref: project, issue: child.id }}
+								className="grid h-9 grid-cols-[16px_auto_minmax(0,1fr)_auto] items-center gap-x-3 rounded-sm px-2 text-sm transition-colors duration-100 ease-out hover:bg-muted/70"
+							>
+								<StatusIcon status={child.status} />
+								<span className="font-mono text-[13px] text-muted-foreground">{child.id}</span>
+								<span className={cn("truncate", child.title === null && "text-muted-foreground")}>
+									{child.title ?? "Untitled"}
+								</span>
+								<span className="text-muted-foreground text-xs">
+									{child.status === null ? "No status" : statusLabel(child.status, states)}
+								</span>
+							</Link>
+						) : (
+							<span className="flex h-9 items-center px-2 text-muted-foreground" title={child.uid}>
+								Not in this project
+							</span>
+						)}
+					</li>
+				))}
+			</ul>
+		</section>
+	);
+}
+
+/**
+ * The properties rail of wireframes 01 and 03, minus what has no feature yet (branch). Each
  * view lays it out (`className`): a column beside the body, or a compact grid above it.
  */
 export function Properties({
@@ -333,6 +415,11 @@ export function Properties({
 					{issue.status === null ? "None" : statusLabel(issue.status, states)}
 				</span>
 			</Property>
+			{shown.kind === "full" && shown.parent !== null ? (
+				<Property label="Parent">
+					<IssueLinks issues={[shown.parent]} project={project} kind="parent" />
+				</Property>
+			) : null}
 			{issue.blocked ? (
 				// ADR 0012: the type, note, next action and who acts next; none of them mean anything while not blocked.
 				<>
@@ -387,6 +474,11 @@ export function Properties({
 				{issue.assignee ?? <span className="text-muted-foreground">Unassigned</span>}
 			</Property>
 			{shown.kind === "full" && shown.claim !== null ? <ClaimedBy claim={shown.claim} /> : null}
+			{shown.kind === "full" && shown.milestone !== null ? (
+				<Property label="Milestone">
+					<MilestoneRow milestone={shown.milestone} project={project} />
+				</Property>
+			) : null}
 			<Property label="Labels">
 				{issue.labels.length === 0 ? (
 					<span className="text-muted-foreground">None</span>
@@ -473,13 +565,13 @@ function IssueLinks({
 }: {
 	issues: readonly Blocker[];
 	project: string;
-	kind: "blocked-by" | "blocks";
+	kind: "blocked-by" | "blocks" | "parent";
 }): ReactElement {
 	const states = useStates();
 	return (
 		<ul data-issue-links={kind} className="flex flex-col gap-1">
 			{issues.map((b) => (
-				<li key={b.uid} className="flex min-w-0 items-center gap-1.5">
+				<li key={b.uid} className="flex min-w-0 flex-wrap items-center gap-x-1.5">
 					{b.resolved && b.id !== null ? (
 						<>
 							<StatusIcon status={b.status} />
@@ -494,6 +586,10 @@ function IssueLinks({
 							<span className="truncate text-muted-foreground text-xs">
 								{b.status === null ? "No status" : statusLabel(b.status, states)}
 							</span>
+							{kind === "parent" && b.title !== null ? (
+								// The parent is one issue: its title says what the work belongs to.
+								<span className="w-full break-words pl-5 text-[13px]">{b.title}</span>
+							) : null}
 						</>
 					) : (
 						<span className="truncate text-muted-foreground" title={b.uid}>
@@ -503,6 +599,56 @@ function IssueLinks({
 				</li>
 			))}
 		</ul>
+	);
+}
+
+/** The issue's milestone: its title opening its page, its ID and whether it is done; or that it names none, muted. */
+function MilestoneRow({
+	milestone,
+	project,
+}: {
+	milestone: MilestoneLink;
+	project: string;
+}): ReactElement {
+	if (!milestone.resolved || milestone.id === null) {
+		return (
+			<span
+				data-milestone=""
+				className="flex items-center gap-1.5 text-muted-foreground"
+				title={milestone.uid}
+			>
+				<AlertTriangle
+					className="size-3.5 shrink-0 text-status-progress"
+					strokeWidth={1.5}
+					aria-hidden="true"
+				/>
+				Not a milestone of this project
+			</span>
+		);
+	}
+	return (
+		<Link
+			to="/projects/$ref/milestones/$milestone"
+			params={{ ref: project, milestone: milestone.id }}
+			data-milestone={milestone.id}
+			className="flex min-w-0 items-start gap-1.5 underline-offset-4 hover:underline"
+		>
+			<Flag
+				className={cn(
+					"mt-0.5 size-3.5 shrink-0",
+					milestone.status === "done" ? "text-status-done" : "text-muted-foreground",
+				)}
+				strokeWidth={1.5}
+				aria-hidden="true"
+			/>
+			<span className="min-w-0 break-words">
+				{milestone.title ?? milestone.id}
+				<span className="ml-1.5 font-mono text-[12px] text-muted-foreground">{milestone.id}</span>
+				{milestone.status === "done" ? (
+					<span className="ml-1.5 text-muted-foreground text-xs">Done</span>
+				) : null}
+			</span>
+		</Link>
 	);
 }
 

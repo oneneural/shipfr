@@ -15,7 +15,8 @@ export const MOUNT_FOLDER_CAP = 256;
 /**
  * What a project's folders report. A hint only says where to look; what changed is decided by reading the files.
  * - `names`: these entries of `.shipfr/issues/` may have changed; none: only the project's own files,
- *   `.shipfr/project.md` or a workflow file in `.shipfr/workflows/` (SHIP-272).
+ *   `.shipfr/project.md`, a workflow file in `.shipfr/workflows/` (SHIP-272) or a milestone file in
+ *   `.shipfr/milestones/` (SHIP-282.11).
  * - `all`: look at every file: the system gave no name, or `.shipfr/issues/` appeared, went or was replaced.
  * - `failed`: a watcher reported an error; both are closed, and nothing more is reported.
  */
@@ -42,16 +43,16 @@ export type DocumentsHint =
 
 export interface FolderWatch {
 	/**
-	 * Whether the folders are still the ones being watched: the same `.shipfr/`, `.shipfr/issues/` and
-	 * `.shipfr/workflows/` (device, inode and birth time), each watched if it exists. False after a folder was moved,
+	 * Whether the folders are still the ones being watched: the same `.shipfr/`, `.shipfr/issues/`,
+	 * `.shipfr/workflows/` and `.shipfr/milestones/` (device, inode and birth time), each watched if it exists. False after a folder was moved,
 	 * deleted or replaced, when a watcher may have gone quiet without an error (macOS does that after a move), so the
 	 * caller should watch again.
 	 */
 	current(): boolean;
 	/**
 	 * Compares the watched files' stats (inode, size, modification and change time) with the last check, or with the
-	 * moment the watch started, and keeps the new ones: the names that differ (none: only `.shipfr/project.md` or a
-	 * workflow file), `all` when `.shipfr/issues/` appeared, went or was replaced, or null when nothing differs. It
+	 * moment the watch started, and keeps the new ones: the names that differ (none: only `.shipfr/project.md`, a
+	 * workflow file or a milestone file), `all` when `.shipfr/issues/` appeared, went or was replaced, or null when nothing differs. It
 	 * finds a change whose file event the system dropped (macOS, a busy fseventsd). It reads no file's content and writes nothing. After
 	 * `close()` it gives null.
 	 */
@@ -89,12 +90,12 @@ export interface WatchOptions {
 }
 
 /**
- * Watches `<root>/.shipfr/`, `<root>/.shipfr/issues/` and `<root>/.shipfr/workflows/` with `node:fs.watch`, not
- * recursively. Names starting with `.` (the store's temporary files) and names not ending in `.md` are not reported,
- * as `listIssueFiles` doesn't list them; a workflow file is reported as the project's own files changing (`names: []`,
- * SHIP-272), since which workflow counts is the descriptor's to say. A folder that doesn't exist yet isn't watched:
- * `.shipfr/issues/` and `.shipfr/workflows/` are picked up when `.shipfr/` reports them, and `current()` turns false
- * when any appears.
+ * Watches `<root>/.shipfr/`, `<root>/.shipfr/issues/`, `<root>/.shipfr/workflows/` and `<root>/.shipfr/milestones/`
+ * with `node:fs.watch`, not recursively. Names starting with `.` (the store's temporary files) and names not ending in
+ * `.md` are not reported, as `listIssueFiles` doesn't list them; a workflow file is reported as the project's own files
+ * changing (`names: []`, SHIP-272), since which workflow counts is the descriptor's to say, and so is a milestone file
+ * (SHIP-282.11), which no issue's file holds. A folder that doesn't exist yet isn't watched: the three are picked up
+ * when `.shipfr/` reports them, and `current()` turns false when any appears.
  *
  * With `mounts`, it also watches the mounts' documents (SHIP-13.12). On macOS (`recursive`), each folder mount by one
  * recursive watcher on its folder, dropping any path under an excluded one before anything else; elsewhere each
@@ -116,13 +117,16 @@ export function watchProjectFolders(
 	const shipfr = join(root, ".shipfr");
 	const issues = join(shipfr, "issues");
 	const workflows = join(shipfr, "workflows");
+	const milestones = join(shipfr, "milestones");
 	let closed = false;
 	let top: FSWatcher | null = null;
 	let inner: FSWatcher | null = null;
 	let flows: FSWatcher | null = null;
+	let marks: FSWatcher | null = null;
 	let topId = identity(shipfr);
 	let innerId = identity(issues);
 	let flowsId = identity(workflows);
+	let marksId = identity(milestones);
 
 	let mountSet: readonly WatchMount[] = mounts;
 	/** The watched mount folders, by real path. */
@@ -134,9 +138,11 @@ export function watchProjectFolders(
 		top?.close();
 		inner?.close();
 		flows?.close();
+		marks?.close();
 		top = null;
 		inner = null;
 		flows = null;
+		marks = null;
 		for (const { watcher } of mountWatchers.values()) watcher?.close();
 		mountWatchers.clear();
 	};
@@ -188,6 +194,15 @@ export function watchProjectFolders(
 		});
 	};
 
+	const armMilestones = (): void => {
+		marks?.close();
+		marks = open(milestones, (name) => {
+			if (name === null || (!name.startsWith(".") && name.endsWith(".md"))) {
+				onHint({ kind: "names", names: [] });
+			}
+		});
+	};
+
 	top = open(shipfr, (name) => {
 		if (name === null) {
 			onHint({ kind: "all", reason: "unnamed" });
@@ -200,6 +215,10 @@ export function watchProjectFolders(
 			flowsId = identity(workflows);
 			armWorkflows();
 			onHint({ kind: "names", names: [] });
+		} else if (name === "milestones") {
+			marksId = identity(milestones);
+			armMilestones();
+			onHint({ kind: "names", names: [] });
 		} else if (name === "project.md") {
 			onHint({ kind: "names", names: [] });
 		}
@@ -209,6 +228,8 @@ export function watchProjectFolders(
 	if (inner === null) innerId = null;
 	armWorkflows();
 	if (flows === null) flowsId = null;
+	armMilestones();
+	if (marks === null) marksId = null;
 
 	/** A watched mount folder reported `name`: a document to look at, or a folder that came or went. */
 	const onMountEvent = (folder: MountFolder, name: string | null): void => {
@@ -277,7 +298,7 @@ export function watchProjectFolders(
 
 	follow(scanMounts(root, mountSet, cap, recursive));
 	// Taken after every watcher started: a change made from here on gives an event or is found by a check.
-	let snapshot = statFiles(shipfr, issues, workflows);
+	let snapshot = statFiles(shipfr, issues, workflows, milestones);
 	let documents = mountScan.files;
 
 	return {
@@ -286,12 +307,14 @@ export function watchProjectFolders(
 			identity(shipfr) === topId &&
 			identity(issues) === innerId &&
 			identity(workflows) === flowsId &&
+			identity(milestones) === marksId &&
 			(topId === null) === (top === null) &&
 			(innerId === null) === (inner === null) &&
-			(flowsId === null) === (flows === null),
+			(flowsId === null) === (flows === null) &&
+			(marksId === null) === (marks === null),
 		check: () => {
 			if (closed) return null;
-			const now = statFiles(shipfr, issues, workflows);
+			const now = statFiles(shipfr, issues, workflows, milestones);
 			const before = snapshot;
 			snapshot = now;
 			if (now.folder !== before.folder) return { kind: "all", reason: "issues_folder" };
@@ -523,8 +546,8 @@ function realOrNull(path: string): string | null {
 }
 
 /**
- * What `check()` compares: the project's own files' stats (the descriptor's and the workflow files', as one string),
- * each issue file's, and the issues folder's identity.
+ * What `check()` compares: the project's own files' stats (the descriptor's, the workflow files' and the milestone
+ * files', as one string), each issue file's, and the issues folder's identity.
  */
 interface FileStats {
 	readonly descriptor: string;
@@ -533,16 +556,23 @@ interface FileStats {
 }
 
 /**
- * The stats of `.shipfr/project.md`, of each `.shipfr/workflows/` and `.shipfr/issues/` entry the watcher would report
+ * The stats of `.shipfr/project.md`, of each `.shipfr/workflows/`, `.shipfr/milestones/` and `.shipfr/issues/` entry
+ * the watcher would report
  * (not a dot-file, ending in `.md`), with `lstat`, so nothing is opened or followed. The change time is in the key because no tool
  * can set it: an edit that keeps the size and the modification time is still seen. About 10 µs a file on a laptop
  * when run every few seconds.
  */
-function statFiles(shipfr: string, issues: string, workflows: string): FileStats {
+function statFiles(
+	shipfr: string,
+	issues: string,
+	workflows: string,
+	milestones: string,
+): FileStats {
 	const folder = identity(issues);
 	const files = folder === null ? new Map<string, string>() : statFolder(issues);
 	const own = [`project.md=${statKey(join(shipfr, "project.md")) ?? "-"}`];
 	for (const [name, key] of statFolder(workflows)) own.push(`workflows/${name}=${key}`);
+	for (const [name, key] of statFolder(milestones)) own.push(`milestones/${name}=${key}`);
 	return { descriptor: own.join("\n"), folder, files };
 }
 

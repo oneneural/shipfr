@@ -10,6 +10,7 @@ import {
 	Check,
 	ChevronRight,
 	Copy,
+	FileText,
 	ImageOff,
 	Info,
 	Lightbulb,
@@ -47,6 +48,7 @@ import {
 	ISSUE_REF_PROPERTY,
 	linkIssueRefs,
 	markCallouts,
+	RECORD_REF_PROPERTY,
 } from "./markdown-extras.ts";
 import { Progress } from "./progress.tsx";
 import { StatusIcon } from "./status-icon.tsx";
@@ -150,15 +152,28 @@ export interface IssueRefTarget {
 	readonly href: string;
 }
 
+/** A document a record ID in the text names (ADR 0017): one of the project's documents with that `id`. */
+export interface RecordRefTarget {
+	readonly id: string;
+	readonly title: string;
+	/** Its frontmatter `status` (`accepted` for a decision); null when it has none. */
+	readonly status: string | null;
+	/** The document's page in the app. */
+	readonly href: string;
+}
+
 /**
  * Issue IDs in the text (SHIP-273.5): `keys` are the registered projects' keys, whose `KEY-n` become links; `find`
  * names the issue an ID is, or null when the page doesn't know it (still loading, or no such issue), which shows the
- * plain ID; `open` goes to an issue's page inside the app.
+ * plain ID; `open` goes to an issue's page inside the app. Record IDs too (SHIP-282.11): `records` are the IDs of the
+ * project's documents that one document has, and `findRecord` names it.
  */
 export interface IssueRefs {
 	readonly keys: ReadonlySet<string>;
 	find(id: string): IssueRefTarget | null;
 	open(href: string): void;
+	readonly records?: ReadonlySet<string>;
+	findRecord?(id: string): RecordRefTarget | null;
 }
 
 /** The page's issue IDs, read through context so the body isn't parsed again when a status changes. */
@@ -189,6 +204,36 @@ function IssueRefLink({ id }: { id: string }): ReactElement {
 			</span>
 			<span className="font-mono text-[0.92em]">{id}</span>
 			<span className="text-muted-foreground">· {label}</span>
+		</a>
+	);
+}
+
+/** A record ID: a link to its document with its title on hover and its status (`decision-42 · accepted`). */
+function RecordRefLink({ id }: { id: string }): ReactElement {
+	const refs = useContext(IssueRefsContext);
+	const target = refs?.findRecord?.(id) ?? null;
+	if (refs === undefined || target === null) return <>{id}</>;
+	return (
+		<a
+			href={target.href}
+			data-record-ref={id}
+			title={target.title}
+			className="inline-flex items-baseline gap-1 rounded-[4px] px-0.5 text-foreground underline-offset-4 transition-colors duration-100 hover:bg-muted hover:underline"
+			onClick={(event) => {
+				if (!plainClick(event)) return;
+				event.preventDefault();
+				refs.open(target.href);
+			}}
+		>
+			<FileText
+				className="size-3.5 shrink-0 self-center text-muted-foreground"
+				strokeWidth={1.5}
+				aria-hidden="true"
+			/>
+			<span className="font-mono text-[0.92em]">{id}</span>
+			{target.status === null ? null : (
+				<span className="text-muted-foreground">· {target.status}</span>
+			)}
 		</a>
 	);
 }
@@ -384,11 +429,10 @@ function markdownComponents(variant: MarkdownVariant, docLinks: DocLinks | undef
 		...SHARED,
 		a: ({ node, ...props }) => {
 			const ref = node?.properties?.[ISSUE_REF_PROPERTY];
-			return typeof ref === "string" ? (
-				<IssueRefLink id={ref} />
-			) : (
-				<SafeLink {...props} docLinks={docLinks} />
-			);
+			if (typeof ref === "string") return <IssueRefLink id={ref} />;
+			const record = node?.properties?.[RECORD_REF_PROPERTY];
+			if (typeof record === "string") return <RecordRefLink id={record} />;
+			return <SafeLink {...props} docLinks={docLinks} />;
 		},
 		h1: ({ node: _node, id, children }) => (
 			<Heading as="h1" className={h[0]} id={id}>
@@ -790,14 +834,15 @@ export function Markdown({
 }): ReactElement {
 	const placed = criteria ?? undefined;
 	const keys = issueRefs?.keys;
+	const records = issueRefs?.records;
 	const components = useMemo(() => markdownComponents(variant, docLinks), [variant, docLinks]);
 	const body = useMemo(() => ({ criteria: placed, ticking }), [placed, ticking]);
 	const remark = useMemo((): Pluggable[] => {
 		const plugins = [...REMARK];
-		if (keys !== undefined) plugins.push([linkIssueRefs, keys]);
+		if (keys !== undefined) plugins.push([linkIssueRefs, keys, records]);
 		if (placed !== undefined) plugins.push([markCriteriaHeadings, placed]);
 		return plugins;
-	}, [keys, placed]);
+	}, [keys, records, placed]);
 	return (
 		<div
 			className={cn(

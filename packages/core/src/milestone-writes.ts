@@ -16,6 +16,7 @@ import {
 import { slugOf } from "./create-issue.ts";
 import { parseExpectedRevision, short } from "./edit-issue.ts";
 import { parseBody, parseDue, text } from "./edit-values.ts";
+import { publish } from "./events.ts";
 import { parseIdempotencyKey } from "./idempotency.ts";
 import { refOf } from "./issues.ts";
 import { interrupted, isMilestoneWrite, journaledWrite, type WriteSession } from "./journal.ts";
@@ -32,6 +33,7 @@ import { failure, success } from "./outcome.ts";
 import type {
 	Clock,
 	ContentStore,
+	EventSink,
 	FieldEdit,
 	GitReader,
 	IdGenerator,
@@ -54,6 +56,23 @@ interface MilestonePorts {
 	readonly clock: Clock;
 	readonly ids: IdGenerator;
 	readonly runtime: RuntimeStore;
+	readonly events?: EventSink;
+}
+
+/**
+ * Says a milestone file was written (SHIP-282.11): `project.edited` with `fields: ["milestones"]`, as a workflow
+ * change is said (SHIP-272), so clients read the project's milestones again. The revision is the descriptor's, which
+ * a milestone write leaves as it was.
+ */
+function publishMilestones(ports: MilestonePorts, project: ProjectDetail): void {
+	publish(ports.events, {
+		kind: "project.edited",
+		origin: "shipfr",
+		project: { uid: project.uid, key: project.key, path: project.path },
+		issue: null,
+		revision: project.descriptor.revision,
+		fields: ["milestones"],
+	});
 }
 
 /** How often a name that appeared after the scan is numbered again before giving up. */
@@ -119,6 +138,7 @@ export async function createMilestone(
 						continue;
 					}
 					session.wrote();
+					publishMilestones(ports, current);
 					return createdResult(ports.content, current, name);
 				}
 				return failure(
@@ -273,6 +293,7 @@ async function edit(
 	switch (write.kind) {
 		case "written":
 			session.wrote();
+			publishMilestones(ports, current);
 			return success(
 				result(writtenChanges(changes, write.edited, write.body), write.revision, write.modifiedAt),
 			);

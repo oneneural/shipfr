@@ -145,6 +145,10 @@ interface Seen {
 	workflow: string | null;
 	/** The service changed the descriptor's `workflow` since: take the workflow as it is now as seen, unreported. */
 	workflowStale: boolean;
+	/** The milestone files and their revisions when last seen (`milestonesStamp`); null until first read. */
+	milestones: string | null;
+	/** The service wrote a milestone since (ADR 0017): take the milestone files as they are now as seen, unreported. */
+	milestonesStale: boolean;
 	/**
 	 * Documents the service wrote since the mounts were last compared (ADR 0017), with the revision it wrote: a
 	 * document found with that revision is its own write, not reported again.
@@ -180,6 +184,22 @@ export function createReconciler(
 		return JSON.stringify([workflow.setting, workflow.file, workflow.revision]);
 	};
 
+	/**
+	 * Each milestone file's name and revision (ADR 0017): an outside edit to `.shipfr/milestones/` changes no issue and
+	 * no descriptor byte, but what the project's milestones show (SHIP-282.11).
+	 */
+	const milestonesStamp = async (root: string): Promise<string> => {
+		const listing = await content.listMilestoneFiles(root);
+		if (listing.kind !== "read") return "unreadable";
+		const reads = await Promise.all(
+			listing.names.map(async (name) => {
+				const read = await content.readMilestoneFile(root, name);
+				return `${name}=${read.kind === "read" ? read.source.revision : read.kind}`;
+			}),
+		);
+		return reads.sort().join("\n");
+	};
+
 	const readAll = async (root: string, names: Iterable<string>): Promise<Map<string, Read>> => {
 		const list = [...names];
 		const reads = await Promise.all(list.map((name) => readFile(root, name)));
@@ -197,6 +217,8 @@ export function createReconciler(
 			mountsStale: false,
 			workflow: null,
 			workflowStale: false,
+			milestones: null,
+			milestonesStale: false,
 			ownDocuments: new Map(),
 		};
 		seen.set(entry.uid, state);
@@ -210,6 +232,7 @@ export function createReconciler(
 			state.descriptor = project.descriptor.revision;
 			state.key = project.key;
 			state.workflow = await workflowStamp(entry);
+			state.milestones = await milestonesStamp(entry.path);
 			const listing = await content.listIssueFiles(entry.path);
 			if (listing.kind === "read") {
 				for (const [name, read] of await readAll(entry.path, listing.names)) {
@@ -375,17 +398,30 @@ export function createReconciler(
 			const back = !state.present;
 			state.key = project.key;
 			const workflow = await workflowStamp(entry);
+			const milestones = await milestonesStamp(entry.path);
 			if (back || project.descriptor.revision !== state.descriptor) {
 				state.present = true;
 				state.descriptor = project.descriptor.revision;
 				state.key = project.key;
 				changes.push(projectChange(entry, state, state.descriptor));
-			} else if (workflow !== state.workflow && !state.workflowStale) {
+			} else {
+				const fields: ("workflow" | "milestones")[] = [];
 				// Only the workflow file changed: the project's states may have, so clients read it again.
-				changes.push(projectChange(entry, state, state.descriptor, ["workflow"]));
+				if (workflow !== state.workflow && !state.workflowStale) fields.push("workflow");
+				// A milestone file changed outside ShipFR: its title, status or due date may have (SHIP-282.11).
+				if (
+					state.milestones !== null &&
+					milestones !== state.milestones &&
+					!state.milestonesStale
+				) {
+					fields.push("milestones");
+				}
+				if (fields.length > 0) changes.push(projectChange(entry, state, state.descriptor, fields));
 			}
 			state.workflow = workflow;
 			state.workflowStale = false;
+			state.milestones = milestones;
+			state.milestonesStale = false;
 			const listing = await content.listIssueFiles(entry.path);
 			if (listing.kind !== "read") return send(changes);
 			const listed = new Set(listing.names);
@@ -520,7 +556,8 @@ export function createReconciler(
 			const descriptorChanged =
 				!state.present ||
 				project.descriptor.revision !== state.descriptor ||
-				(await workflowStamp(entry)) !== state.workflow;
+				(await workflowStamp(entry)) !== state.workflow ||
+				(await milestonesStamp(entry.path)) !== state.milestones;
 			const listing = await content.listIssueFiles(entry.path);
 			if (listing.kind !== "read") {
 				if (!descriptorChanged) return { kind: "failed", message: listing.message };
@@ -554,9 +591,16 @@ export function createReconciler(
 				const state = seen.get(change.project.uid);
 				// A claim change writes no file (its revision is null), so it says nothing about what the file holds.
 				const wroteFile = change.issue !== null && !CLAIM_KINDS.has(change.kind);
+				// The service's own milestone write (ADR 0017) writes no descriptor byte: only the milestone files are seen.
+				const milestonesOnly =
+					change.kind === "project.edited" &&
+					change.fields?.length === 1 &&
+					change.fields[0] === "milestones";
+				if (state !== undefined && milestonesOnly) state.milestonesStale = true;
 				// The service's own descriptor write (a mount or unmount): seen, so the watcher doesn't report it again.
 				if (
 					state !== undefined &&
+					!milestonesOnly &&
 					change.kind === "project.edited" &&
 					change.issue === null &&
 					change.revision !== null &&

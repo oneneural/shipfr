@@ -27,19 +27,55 @@ function withProperties(node: MdNode, properties: Record<string, unknown>): void
  */
 const ISSUE_ID = /\b([A-Z][A-Z0-9]{1,9})-([1-9][0-9]*(?:\.[1-9][0-9]*)*)\b/g;
 
-/** A piece of text: plain, or an issue ID of one of the given projects. */
-export type RefPart = { readonly text: string } | { readonly id: string; readonly key: string };
+/**
+ * A record ID as ADR 0017 writes it (`decision-42`, `doc-1`): a series in lowercase, a dash and a number without a
+ * leading zero, standing alone, so a file name (`doc-1-roadmap.md`), a path or a longer word never matches.
+ */
+const RECORD_ID = /(?<![\w./-])[a-z][a-z0-9]*-[1-9][0-9]*(?![\w/-]|\.[\w])/g;
 
-/** Text cut at each issue ID whose key is one of `keys`; any other `KEY-n` stays text. */
-export function splitIssueRefs(text: string, keys: ReadonlySet<string>): RefPart[] {
-	const parts: RefPart[] = [];
-	let from = 0;
+/** Whether the text has anything of a record ID's form: only then are the project's records worth reading. */
+export function mayNameRecords(text: string): boolean {
+	return text.search(RECORD_ID) >= 0;
+}
+
+/** A piece of text: plain, an issue ID of one of the given projects, or a record ID of the given records. */
+export type RefPart =
+	| { readonly text: string }
+	| { readonly id: string; readonly key: string }
+	| { readonly record: string };
+
+const NO_RECORDS: ReadonlySet<string> = new Set();
+
+/**
+ * Text cut at each issue ID whose key is one of `keys` and each record ID in `records`; any other `KEY-n` or
+ * `series-n` stays text.
+ */
+export function splitIssueRefs(
+	text: string,
+	keys: ReadonlySet<string>,
+	records: ReadonlySet<string> = NO_RECORDS,
+): RefPart[] {
+	const found: { index: number; length: number; part: RefPart }[] = [];
 	for (const match of text.matchAll(ISSUE_ID)) {
 		const key = match[1] ?? "";
-		if (!keys.has(key)) continue;
-		if (match.index > from) parts.push({ text: text.slice(from, match.index) });
-		parts.push({ id: match[0], key });
-		from = match.index + match[0].length;
+		if (keys.has(key))
+			found.push({ index: match.index, length: match[0].length, part: { id: match[0], key } });
+	}
+	if (records.size > 0) {
+		for (const match of text.matchAll(RECORD_ID)) {
+			if (records.has(match[0])) {
+				found.push({ index: match.index, length: match[0].length, part: { record: match[0] } });
+			}
+		}
+		found.sort((a, b) => a.index - b.index);
+	}
+	const parts: RefPart[] = [];
+	let from = 0;
+	for (const { index, length, part } of found) {
+		if (index < from) continue;
+		if (index > from) parts.push({ text: text.slice(from, index) });
+		parts.push(part);
+		from = index + length;
 	}
 	if (from < text.length) parts.push({ text: text.slice(from) });
 	return parts;
@@ -58,6 +94,9 @@ export function referencedKeys(text: string, keys: ReadonlySet<string>): string[
 /** The hast property an issue ID's link carries, read by the `a` component. */
 export const ISSUE_REF_PROPERTY = "dataIssueRef";
 
+/** The hast property a record ID's link carries (ADR 0017), read by the `a` component. */
+export const RECORD_REF_PROPERTY = "dataRecordRef";
+
 /** Nodes whose text is never an issue link: code, raw HTML, and links (a link never holds another). */
 const NO_REFS = new Set([
 	"code",
@@ -67,6 +106,7 @@ const NO_REFS = new Set([
 	"linkReference",
 	"definition",
 	"issueRef",
+	"recordRef",
 ]);
 
 /** A criterion's ID where an item starts (`AC-2`, `DOD-1:`), which the criterion shows apart: never a link. */
@@ -74,9 +114,13 @@ const LEADING_CRITERION = /^\s*(?:AC|DOD)-[1-9][0-9]*/;
 
 /**
  * Turns each issue ID of a registered project in the body's text into a link node (`a` with `data-issue-ref`), which
- * the page shows with the issue's live status when it knows the issue, and as the plain ID otherwise.
+ * the page shows with the issue's live status when it knows the issue, and as the plain ID otherwise; and each record
+ * ID of `records`, the project's documents' IDs, into one with `data-record-ref` (SHIP-282.11).
  */
-export function linkIssueRefs(keys: ReadonlySet<string>) {
+export function linkIssueRefs(
+	keys: ReadonlySet<string>,
+	records: ReadonlySet<string> = NO_RECORDS,
+) {
 	const visit = (node: MdNode): void => {
 		const children = node.children;
 		if (children === undefined || NO_REFS.has(node.type)) return;
@@ -95,7 +139,7 @@ export function linkIssueRefs(keys: ReadonlySet<string>) {
 				next.push(child);
 				continue;
 			}
-			next.push(...refNodes(child.value ?? "", keys));
+			next.push(...refNodes(child.value ?? "", keys, records));
 		}
 		node.children = next;
 	};
@@ -111,7 +155,7 @@ export function linkIssueRefs(keys: ReadonlySet<string>) {
 			visit(paragraph);
 			return;
 		}
-		const parts = refNodes((first.value ?? "").slice(skip.length), keys);
+		const parts = refNodes((first.value ?? "").slice(skip.length), keys, records);
 		const head = parts[0];
 		const leadingParts: MdNode[] =
 			head?.type === "text"
@@ -122,21 +166,32 @@ export function linkIssueRefs(keys: ReadonlySet<string>) {
 		paragraph.children = [...leadingParts, ...(rest.children ?? [])];
 	};
 	return (tree: MdNode): void => {
-		if (keys.size > 0) visit(tree);
+		if (keys.size > 0 || records.size > 0) visit(tree);
 	};
 }
 
-function refNodes(value: string, keys: ReadonlySet<string>): MdNode[] {
-	return splitIssueRefs(value, keys).map(
-		(part): MdNode =>
-			"id" in part
-				? {
-						type: "issueRef",
-						data: { hName: "a", hProperties: { [ISSUE_REF_PROPERTY]: part.id } },
-						children: [{ type: "text", value: part.id }],
-					}
-				: { type: "text", value: part.text },
-	);
+function refNodes(
+	value: string,
+	keys: ReadonlySet<string>,
+	records: ReadonlySet<string>,
+): MdNode[] {
+	return splitIssueRefs(value, keys, records).map((part): MdNode => {
+		if ("id" in part) {
+			return {
+				type: "issueRef",
+				data: { hName: "a", hProperties: { [ISSUE_REF_PROPERTY]: part.id } },
+				children: [{ type: "text", value: part.id }],
+			};
+		}
+		if ("record" in part) {
+			return {
+				type: "recordRef",
+				data: { hName: "a", hProperties: { [RECORD_REF_PROPERTY]: part.record } },
+				children: [{ type: "text", value: part.record }],
+			};
+		}
+		return { type: "text", value: part.text };
+	});
 }
 
 // Callouts -------------------------------------------------------------------------------------------------------

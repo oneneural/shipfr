@@ -26,6 +26,7 @@ import { StatusIcon } from "../components/status-icon.tsx";
 import { ViewHeader } from "../components/view-header.tsx";
 import {
 	type DocNode,
+	decisionRecords,
 	docHref,
 	docTree,
 	firstDocument,
@@ -33,6 +34,7 @@ import {
 	frontmatterEntries,
 	isMissingDocument,
 	REFUSAL_TEXT,
+	recordStatusTone,
 	resolveDocLink,
 } from "../docs.ts";
 import { useIssueRefs } from "../issue-refs.ts";
@@ -94,6 +96,9 @@ export function ProjectDocs({
 						aria-label="Mounted files"
 						className="flex w-56 shrink-0 flex-col overflow-y-auto border-r px-2 py-4 max-lg:w-48"
 					>
+						{list.data === undefined ? null : (
+							<Decisions projectRef={ref} list={list.data} open={path} />
+						)}
 						<h2 className="px-2 pb-2 font-medium text-muted-foreground text-xs">Mounted files</h2>
 						{list.data === undefined ? (
 							slow ? (
@@ -127,6 +132,97 @@ export function ProjectDocs({
 				</div>
 			)}
 		</div>
+	);
+}
+
+/**
+ * The project's decision records, grouped above the tree (SHIP-282.11): each by its ID and title with its status, by
+ * number, opening its page. The group folds; nothing shows when the project has none.
+ */
+function Decisions({
+	projectRef: ref,
+	list,
+	open,
+}: {
+	projectRef: string;
+	list: DocList;
+	open: string | null;
+}): ReactElement | null {
+	const records = useMemo(() => decisionRecords(list.documents), [list.documents]);
+	const [folded, setFolded] = useState(false);
+	if (records.length === 0) return null;
+	return (
+		<section aria-labelledby="decisions-heading" data-decisions="" className="mb-4 border-b pb-3">
+			<h2 id="decisions-heading">
+				<button
+					type="button"
+					aria-expanded={!folded}
+					onClick={() => setFolded((was) => !was)}
+					className="flex h-7 w-full items-center gap-1 rounded-sm px-2 font-medium text-muted-foreground text-xs transition-colors duration-100 ease-out hover:bg-muted/70 hover:text-foreground"
+				>
+					<ChevronRight
+						className={cn(
+							"-ml-1 size-3.5 shrink-0 transition-transform duration-100",
+							!folded && "rotate-90",
+						)}
+						strokeWidth={1.5}
+						aria-hidden="true"
+					/>
+					<span className="flex-1 text-left">Decisions</span>
+					<span className="tabular-nums">{records.length}</span>
+				</button>
+			</h2>
+			{folded ? null : (
+				<ul className="mt-px flex flex-col gap-px">
+					{records.map((record) => {
+						const current = record.path === open;
+						return (
+							<li key={record.path}>
+								<Link
+									to="/projects/$ref/docs/$"
+									params={{ ref, _splat: record.path }}
+									data-decision={record.id}
+									aria-current={current ? "page" : undefined}
+									title={`${record.title}\n${record.path}`}
+									className={cn(
+										"flex w-full min-w-0 flex-col gap-0.5 rounded-sm px-2 py-1.5 text-left transition-colors duration-100 ease-out hover:bg-muted/70",
+										current ? "bg-muted text-foreground" : "text-foreground/85",
+									)}
+								>
+									<span className="flex items-center gap-2">
+										<span className="flex-1 font-mono text-[12px] text-muted-foreground">
+											{record.id}
+										</span>
+										{record.status === null ? null : <RecordStatus status={record.status} />}
+									</span>
+									<span className={cn("truncate text-[13px]", current && "font-medium")}>
+										{record.title}
+									</span>
+								</Link>
+							</li>
+						);
+					})}
+				</ul>
+			)}
+		</section>
+	);
+}
+
+const TONE_CLASS: Readonly<Record<ReturnType<typeof recordStatusTone>, string>> = {
+	done: "text-status-done",
+	progress: "text-status-progress",
+	rejected: "text-destructive",
+	muted: "text-muted-foreground",
+};
+
+/** A record's status as a small dot and its word, in its tone (accepted, proposed, rejected, superseded). */
+function RecordStatus({ status }: { status: string }): ReactElement {
+	const tone = TONE_CLASS[recordStatusTone(status)];
+	return (
+		<span data-record-status={status} className="flex shrink-0 items-center gap-1 text-xs">
+			<span className={cn("size-1.5 rounded-full bg-current", tone)} aria-hidden="true" />
+			<span className="text-muted-foreground">{status}</span>
+		</span>
 	);
 }
 
@@ -412,7 +508,7 @@ function DocumentView({
 		};
 	}, [listed, path, ref, navigate]);
 
-	const issueRefs = useIssueRefs(shown?.document.body ?? "");
+	const issueRefs = useIssueRefs(shown?.document.body ?? "", project.uid);
 	const area = useRef<HTMLDivElement>(null);
 	const wide = useWidth(area) >= RAIL_BESIDE;
 
@@ -429,9 +525,18 @@ function DocumentView({
 					strokeWidth={1.5}
 					aria-hidden="true"
 				/>
+				{shown?.document.id == null ? null : (
+					<span data-record-id="" className="shrink-0 font-mono text-[13px]">
+						{shown.document.id}
+					</span>
+				)}
+				{shown?.document.status == null ? null : <RecordStatus status={shown.document.status} />}
 				<span
 					data-doc-path=""
-					className="min-w-0 flex-1 truncate font-mono text-[13px]"
+					className={cn(
+						"min-w-0 flex-1 truncate font-mono text-[13px]",
+						shown?.document.id != null && "text-muted-foreground",
+					)}
 					title={path}
 				>
 					{path}

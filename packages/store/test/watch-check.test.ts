@@ -130,6 +130,32 @@ describe("FolderWatch.check", () => {
 		expect(w.current()).toBe(false);
 	});
 
+	it("gives no issue names for a milestone file created, edited or deleted, a folder made later included (SHIP-282.11)", () => {
+		const { root } = project();
+		const milestones = join(root, ".shipfr", "milestones");
+		const w = watch(root);
+		mkdirSync(milestones);
+		expect(w.check()).toBeNull();
+		writeFileSync(join(milestones, "m-1-beta.md"), "---\n---\n");
+		expect(names(w)).toStrictEqual([]);
+		expect(w.check()).toBeNull();
+		writeFileSync(join(milestones, "m-1-beta.md"), "---\ntitle: x\n---\n");
+		expect(names(w)).toStrictEqual([]);
+		writeFileSync(join(milestones, ".m-1-beta.md.1.tmp"), "a");
+		expect(w.check()).toBeNull();
+		rmSync(join(milestones, "m-1-beta.md"));
+		expect(names(w)).toStrictEqual([]);
+		expect(w.check()).toBeNull();
+	});
+
+	it("is no longer current once the milestones folder appears, so it is watched again (SHIP-282.11)", () => {
+		const { root } = project();
+		const w = watch(root);
+		expect(w.current()).toBe(true);
+		mkdirSync(join(root, ".shipfr", "milestones"));
+		expect(w.current()).toBe(false);
+	});
+
 	it("gives `all` when the issues folder appears, or is removed and made again", () => {
 		const { root, issues } = project(false);
 		const w = watch(root);
@@ -317,8 +343,14 @@ describe("FolderWatch.checkDocuments", () => {
 			return fsWatch(path, listener);
 		};
 		const w = watchMounts(root, [], { watch: spy, recursive: false });
-		// `.shipfr/workflows` is tried too; it doesn't exist here, so nothing is watched there (SHIP-272).
-		expect(opened.sort()).toStrictEqual([".shipfr", ".shipfr/issues", ".shipfr/workflows"]);
+		// `.shipfr/milestones` and `.shipfr/workflows` are tried too; they don't exist here, so nothing is watched there
+		// (SHIP-272, SHIP-282.11).
+		expect(opened.sort()).toStrictEqual([
+			".shipfr",
+			".shipfr/issues",
+			".shipfr/milestones",
+			".shipfr/workflows",
+		]);
 		opened.length = 0;
 		w.mounts([docsMount()]);
 		expect(opened.sort()).toStrictEqual(["docs", "docs/api"]);
