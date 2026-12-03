@@ -54,8 +54,8 @@ export interface WatchReconciler {
 
 /** A folder watcher's hint, by shape (the store's `FolderHint`). */
 export type WatchHint =
-	| { readonly kind: "names"; readonly names: readonly string[] }
-	| { readonly kind: "all"; readonly reason: string }
+	| { readonly kind: "names"; readonly names: readonly string[]; readonly changedAt?: number }
+	| { readonly kind: "all"; readonly reason: string; readonly changedAt?: number }
 	| { readonly kind: "failed"; readonly message: string }
 	| DocumentsWatchHint;
 
@@ -66,6 +66,8 @@ export type DocumentsWatchHint =
 			readonly paths: readonly string[];
 			/** Paths in folders beyond the cap, which no file event could name. */
 			readonly unwatched: readonly string[];
+			/** From a check: the newest change time of what differs, ms since the epoch, when the stats tell it. */
+			readonly changedAt?: number;
 	  }
 	| { readonly kind: "documents"; readonly paths: "all"; readonly reason: string };
 
@@ -116,6 +118,12 @@ export interface ProjectWatchingOptions {
 	 * first moments for longer than `armGraceMs` while the system is busy (SHIP-13.12). Default 10 s.
 	 */
 	readonly armFastForMs?: number;
+	/**
+	 * How long a file event may take to arrive. A check that finds a change younger than this, which no event announced
+	 * yet, still looks at it at once, but counts it as missed only if no event announced it by the next check: a burst
+	 * of writes (a Backlog.md import) is not taken for dropped events (SHIP-282.10). Default 1 s.
+	 */
+	readonly eventLatencyMs?: number;
 	/** One line for the service's log: a watcher that failed or was started again, never a file's content. */
 	readonly log?: (line: string) => void;
 	/**
@@ -139,6 +147,7 @@ export const DEFAULT_CHECK_MS = 5_000;
 export const DEFAULT_FAST_CHECK_MS = 1_000;
 export const DEFAULT_FAST_FOR_MS = 60_000;
 const DEFAULT_ARM_FAST_FOR_MS = 10_000;
+const DEFAULT_EVENT_LATENCY_MS = 1_000;
 
 /** What a project's watcher reported since its last check: a check finding anything else found a missed event. */
 interface Heard {
@@ -164,6 +173,20 @@ function missed(found: WatchHint, heard: Heard): boolean {
 	if (found.kind === "all") return true;
 	if (found.names.length === 0) return !heard.descriptor;
 	return found.names.some((name) => !heard.names.has(name));
+}
+
+/** The part of a check's names no event announced (`missed` gave true for it). */
+function unheard(found: WatchHint, heard: Heard): WatchHint {
+	return found.kind === "names" && found.names.length > 0
+		? { ...found, names: found.names.filter((name) => !heard.names.has(name)) }
+		: found;
+}
+
+/** The part of a document check's paths no event announced (`missedDocuments` gave true for it). */
+function unheardDocuments(found: DocumentsWatchHint, heard: Heard): DocumentsWatchHint {
+	return found.paths === "all"
+		? found
+		: { ...found, paths: found.paths.filter((path) => !heard.documents.has(path)) };
 }
 
 /**
@@ -192,6 +215,8 @@ interface Watched {
 	grace: ReturnType<typeof setTimeout> | undefined;
 	running: Promise<void> | null;
 	heard: Heard;
+	/** What the last check found too young to judge: missed if no event announced it by the next check. */
+	young: { found: WatchHint | null; documents: DocumentsWatchHint | null };
 	/** Whether the waiting hints include the full look after a watcher started (for `onArmLook`). */
 	armLook: boolean;
 }
@@ -207,6 +232,7 @@ export function createProjectWatching(options: ProjectWatchingOptions): ProjectW
 	const fastCheckMs = options.fastCheckMs ?? DEFAULT_FAST_CHECK_MS;
 	const fastForMs = options.fastForMs ?? DEFAULT_FAST_FOR_MS;
 	const armFastForMs = options.armFastForMs ?? DEFAULT_ARM_FAST_FOR_MS;
+	const eventLatencyMs = options.eventLatencyMs ?? DEFAULT_EVENT_LATENCY_MS;
 	const log = options.log ?? (() => undefined);
 	const onArmLook = options.onArmLook ?? (() => undefined);
 	const watched = new Map<string, Watched>();
@@ -313,12 +339,20 @@ export function createProjectWatching(options: ProjectWatchingOptions): ProjectW
 			const found = w.folders.check();
 			const heard = w.heard;
 			w.heard = nothingHeard();
+			// What the last check found too young to judge: the events heard since are the ones that were on the way.
+			const young = w.young;
+			w.young = { found: null, documents: null };
+			let lost =
+				counted &&
+				((young.found !== null && missed(young.found, heard)) ||
+					(young.documents !== null && missedDocuments(young.documents, heard)));
+			const recent = (h: { readonly changedAt?: number }): boolean =>
+				h.changedAt !== undefined && Date.now() - h.changedAt < eventLatencyMs;
 			if (found !== null && found.kind !== "failed" && found.kind !== "documents") {
 				if (counted && missed(found, heard)) {
-					if (Date.now() >= fastUntil) {
-						log(`watch: a change came with no file event; checking every ${fastCheckMs} ms`);
-					}
-					fastUntil = Date.now() + fastForMs;
+					// Only what no event announced is judged later: the rest was heard before this check.
+					if (recent(found)) w.young.found = unheard(found, heard);
+					else lost = true;
 				}
 				hint(w, found.kind === "all" ? "all" : found.names);
 			}
@@ -326,12 +360,17 @@ export function createProjectWatching(options: ProjectWatchingOptions): ProjectW
 			if (documents !== null) {
 				if (documents.paths === "all") watchersChanged();
 				if (counted && missedDocuments(documents, heard)) {
-					if (Date.now() >= fastUntil) {
-						log(`watch: a change came with no file event; checking every ${fastCheckMs} ms`);
-					}
-					fastUntil = Date.now() + fastForMs;
+					if ("changedAt" in documents && recent(documents)) {
+						w.young.documents = unheardDocuments(documents, heard);
+					} else lost = true;
 				}
 				hint(w, [], true);
+			}
+			if (lost) {
+				if (Date.now() >= fastUntil) {
+					log(`watch: a change came with no file event; checking every ${fastCheckMs} ms`);
+				}
+				fastUntil = Date.now() + fastForMs;
 			}
 			await new Promise<void>((resolve) => setImmediate(resolve));
 		}
@@ -465,6 +504,7 @@ export function createProjectWatching(options: ProjectWatchingOptions): ProjectW
 					grace: undefined,
 					running: null,
 					heard: nothingHeard(),
+					young: { found: null, documents: null },
 					pendingDocuments: false,
 					capLogged: false,
 					armLook: false,

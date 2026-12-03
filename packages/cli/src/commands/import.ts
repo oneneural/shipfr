@@ -1,10 +1,11 @@
-import type { BacklogImportReport } from "@shipfr/contracts";
+import type { BacklogImportResult, ImportMode } from "@shipfr/contracts";
 import type { Command } from "commander";
 import { wantsJson } from "../argv.ts";
 import * as human from "../human.ts";
 import { type Runner, scopeOf } from "../runner.ts";
 
-// `import backlog`: the Backlog.md import (ADR 0017). Its dry run reads the source and the project and writes nothing.
+// `import backlog`: the Backlog.md import (ADR 0017). The dry run and the check read the source and the project and
+// write nothing; the import writes the dry run's plan into an empty project, once.
 export function registerImport(cli: Runner, program: Command): void {
 	const group = program
 		.command("import")
@@ -13,30 +14,60 @@ export function registerImport(cli: Runner, program: Command): void {
 	group
 		.command("backlog <folder>")
 		.description(
-			"map a Backlog.md folder (the one holding config.yml) into the project; --dry-run reports every file it would write and what doesn't map, writing nothing",
+			"map a Backlog.md folder (the one holding config.yml) into an empty project: --dry-run reports every file it would write, --apply writes them, --verify proves nothing was lost",
 		)
+		.option("--dry-run", "report the plan and write nothing")
 		.option(
-			"--dry-run",
-			"report the plan and write nothing (required: the import itself comes later)",
+			"--apply",
+			"import, once, into an empty project, all or nothing (needs --source-revision from the dry run)",
+		)
+		.option("--verify", "compare every imported record with the source and list each difference")
+		.option(
+			"--source-revision <revision>",
+			"with --apply: the source revision the dry run printed; a source changed since is refused",
 		)
 		.action(async (folder: string, _options: unknown, command: Command) => {
 			cli.ran = "import.backlog";
-			const options = command.optsWithGlobals<{ project?: string; dryRun?: true }>();
-			if (options.dryRun !== true) {
+			const options = command.optsWithGlobals<{
+				project?: string;
+				dryRun?: true;
+				apply?: true;
+				verify?: true;
+				sourceRevision?: string;
+			}>();
+			const modes: ImportMode[] = [
+				...(options.dryRun === true ? (["dry_run"] as const) : []),
+				...(options.apply === true ? (["apply"] as const) : []),
+				...(options.verify === true ? (["verify"] as const) : []),
+			];
+			const mode = modes[0];
+			if (modes.length !== 1 || mode === undefined) {
 				return cli.usage(
-					"import backlog runs as a dry run only so far: add --dry-run. The import itself comes in a later version.",
+					"import backlog needs one of --dry-run (report the plan), --apply (import) or --verify (check the import).",
+				);
+			}
+			if (options.sourceRevision !== undefined && mode !== "apply") {
+				return cli.usage("--source-revision goes with --apply only.");
+			}
+			if (mode === "apply" && options.sourceRevision === undefined) {
+				return cli.usage(
+					"--apply needs --source-revision: run import backlog --dry-run first and give the revision it prints.",
 				);
 			}
 			const outcome = await cli.io.api.importBacklog({
 				scope: scopeOf(cli.io.cwd, options.project),
 				folder,
-				mode: "dry_run",
+				mode,
+				...(options.sourceRevision === undefined
+					? {}
+					: { source_revision: options.sourceRevision }),
 			});
-			// A refused plan still prints the whole report, then the error; --json carries it in details.report.
+			// A refused plan or a failed check still prints the whole report, then the error; --json carries it in
+			// details.report.
 			if (!outcome.ok && !wantsJson(cli.io.argv)) {
-				const report = outcome.error.details?.report as BacklogImportReport | undefined;
-				if (report !== undefined) cli.io.stdout.write(human.importReport(report, cli.ctx));
+				const report = outcome.error.details?.report as BacklogImportResult | undefined;
+				if (report !== undefined) cli.io.stdout.write(human.importResult(report, cli.ctx));
 			}
-			cli.report("import.backlog", outcome, (value, here) => human.importReport(value, here));
+			cli.report("import.backlog", outcome, (value, here) => human.importResult(value, here));
 		});
 }

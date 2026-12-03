@@ -103,6 +103,94 @@ export function backlogBody(body: string, options: BacklogBodyOptions): BacklogB
 	return { body: out.join(""), markers, criteria, demoted, unmovable };
 }
 
+/** A marker line of a Backlog.md body: its 0-based line number in the body, and its text with its line break. */
+export interface BacklogMarker {
+	readonly index: number;
+	readonly line: string;
+}
+
+/** The marker lines `backlogBody` removes from a body, where they were. */
+export function backlogMarkers(body: string): BacklogMarker[] {
+	return splitLines(body).flatMap(({ text, end }, index) =>
+		MARKER.test(text) ? [{ index, line: text + end }] : [],
+	);
+}
+
+const RESTORED_CRITERION = /^([-*+] \[[ xX]\] )(AC|DOD)-([1-9][0-9]*)(?= |$)/;
+
+/**
+ * The reverse of `backlogBody`, for the import's check (ADR 0017, `--verify`): puts the marker lines back at the
+ * places `markers` gives (what the import drops, taken from the source), then, between a section's markers and outside
+ * fenced code, turns `AC-n` (`DOD-n`) back into `#n` and moves a heading of level 3 to 6 up one level. Everything else
+ * stays byte for byte, so the result equals the source body exactly when the import kept every other byte.
+ */
+export function restoreBacklogBody(
+	body: string,
+	markers: readonly BacklogMarker[],
+	options: BacklogBodyOptions,
+): string {
+	const imported = splitLines(body).map(({ text, end }) => text + end);
+	const lines: string[] = [];
+	let next = 0;
+	for (const marker of [...markers].sort((a, b) => a.index - b.index)) {
+		while (lines.length < marker.index && next < imported.length) {
+			lines.push(imported[next] as string);
+			next += 1;
+		}
+		lines.push(marker.line);
+	}
+	lines.push(...imported.slice(next));
+
+	const out: string[] = [];
+	let section: "section" | "AC" | "DOD" | null = null;
+	let fence: string | null = null;
+	for (const line of lines) {
+		const end = line.endsWith("\r\n") ? "\r\n" : line.endsWith("\n") ? "\n" : "";
+		const text = line.slice(0, line.length - end.length);
+		const marker = MARKER.exec(text);
+		if (marker !== null) {
+			fence = null;
+			if (marker[4] === "END") section = null;
+			else section = marker[1] !== undefined ? "section" : marker[2] !== undefined ? "AC" : "DOD";
+			out.push(line);
+			continue;
+		}
+		if (section === null) {
+			out.push(line);
+			continue;
+		}
+		const opener = FENCE.exec(text)?.[1];
+		if (fence !== null) {
+			if (opener !== undefined && opener[0] === fence[0] && opener.length >= fence.length) {
+				if (text.slice(text.indexOf(opener) + opener.length).trim() === "") fence = null;
+			}
+			out.push(line);
+			continue;
+		}
+		if (opener !== undefined) {
+			fence = opener;
+			out.push(line);
+			continue;
+		}
+		if (section === "AC" || section === "DOD") {
+			const item = RESTORED_CRITERION.exec(text);
+			if (item !== null && item[2] === section) {
+				out.push(`${item[1]}#${item[3]}${text.slice(item[0].length)}${end}`);
+				continue;
+			}
+		}
+		const heading = options.demote ? HEADING.exec(text) : null;
+		const level = (heading?.[2] as string | undefined)?.length ?? 0;
+		if (heading !== null && level >= 3) {
+			const indent = heading[1] ?? "";
+			out.push(`${indent}${text.slice(indent.length + 1)}${end}`);
+			continue;
+		}
+		out.push(line);
+	}
+	return out.join("");
+}
+
 /** The lines of a text, each with the line break that ends it (`\n`, `\r\n` or none for the last). */
 function splitLines(text: string): { text: string; end: string }[] {
 	const lines: { text: string; end: string }[] = [];

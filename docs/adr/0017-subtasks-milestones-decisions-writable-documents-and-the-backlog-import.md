@@ -834,3 +834,26 @@ The decision stands; SHIP-282.8 refined the names, as [Issue body sections](#iss
 - **List filters:** `issue list` and `issue_list` take `label`, `assignee` and `type` lists beside `status`, `blocked`, `parent` and `milestone` (SHIP-282.6); each keeps an issue with any of its values, ignoring case, and every filter combines. The paging cursor is bound to all of them.
 
 The rules as built: [packages/core/docs/sections.md](../../packages/core/docs/sections.md).
+
+## 2026-12-04: The import and its check as built (SHIP-282.10)
+
+The decision stands. SHIP-282.10 built `--apply` and `--verify` to the [repeat rules](#repeat-rules), with these refinements:
+
+- **`--apply` needs `--source-revision`,** the revision the dry run printed; the dry run's last line is the whole command. A source whose revision is another is refused before anything is written: `conflict.source_changed` (`conflict`, exit 4), a code this record didn't list.
+- **All or nothing, in both senses.** A failure in the run (an I/O error, a planned file that appears meanwhile) is undone before the command answers: the files it wrote are removed while they still have its bytes, the folders it made are removed when empty, and the descriptor gets its own bytes back. Only a process killed mid-way leaves `started_at` without `completed_at`, which the next `--apply` resumes as this record says. On a resume the descriptor already names the workflow, so the plan maps statuses through it and lists no workflow file.
+- **The check is `import.differences`** (`validation_failed`, exit 5) when it finds any difference, with the check in `details.report`, so a script can tell a clean import from a lossy one by the exit code. It maps records back with the marker positions taken from the source. To make that exact, the plan keeps a source value in `extensions.backlog` whenever the mapping back would not give it: `parent_task_id`, `milestone` or `dependencies` written another way than the resolved link, and the status of archived tasks, drafts and any task whose state is labelled otherwise. The ADR's examples are unchanged.
+- **One batch.** The service publishes one `project.edited` with `fields: ["import"]`, and its reconciler takes that as its own write of the whole project, so the file events of the imported files publish nothing more and the web app reads the project once. The watcher's stat check now judges a change younger than a file event's usual delay (1 s) at the next check, by the events heard meanwhile, so a burst of writes is not taken for dropped events. macOS can still deliver a large burst's events seconds late (measured below), and then the service logs its one line and checks every second for a minute, as [ADR 0006](0006-watching-project-files.md) says; it publishes nothing more.
+
+The rules as built: [packages/core/docs/import.md](../../packages/core/docs/import.md).
+
+### Measured: the import and the check, 2026-12-04
+
+SHIP-282.10, on the installed binary (`shipfr-0.9.0-pre.1.tgz` packed from the branch in a fresh clone, installed with npm into a temporary prefix), macOS, other projects' runs on the machine (load average 3 to 6). A temporary copy of this tracker (430 files: 366 tasks, 7 archived tasks, 7 milestones, 4 documents, 45 decisions and `config.yml`) into an empty project made with `project create SHIP`, a temporary `HOME` and `SHIPFR_HOME`, no service, three rounds:
+
+| Command | Rounds | Result |
+| --- | --- | --- |
+| `import backlog --dry-run --json` | 0.35, 0.31, 0.31 s | 430 files planned, none invalid |
+| `import backlog --apply --json` | 7.77, 8.10, 7.55 s | 373 issues, 7 milestones, 4 documents, 45 decisions and the workflow file written |
+| `import backlog --verify --json` | 0.29, 0.29, 0.29 s | 0 differences for every task, milestone, document and decision |
+
+So the import is within its 10 s budget and the check within 5 s. Most of the import's time is one fsync per file and per journal entry. The source was not written: the copy's SHA-256 list was the same before and after a run, and the copy equalled the tracker after the last round. Through a running service, the import took 8.5 to 9.7 s, published one change, and the service logged none or one `a change came with no file event` line across three runs. On the same machine, `fs.watch` delivered the events of 430 fsynced files written in a row with a median delay of 0.6 s, a 90th percentile of 2.7 s and one never delivered.

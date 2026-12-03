@@ -5,12 +5,20 @@ import type {
 	ProjectDetail,
 } from "@shipfr/contracts";
 import { type BacklogPlan, planBacklogImport } from "./backlog-plan.ts";
-import { CONFIG_FILE, kindOf, readConfig, readSourceRecords } from "./backlog-source.ts";
+import {
+	type BacklogConfig,
+	CONFIG_FILE,
+	kindOf,
+	readConfig,
+	readSourceRecords,
+	type SourceProblem,
+	type SourceRecord,
+} from "./backlog-source.ts";
 import { readRecords } from "./docs.ts";
 import { loadIssues } from "./issues.ts";
 import { loadMilestones } from "./milestones.ts";
 import { failure, success } from "./outcome.ts";
-import type { BacklogReader, ContentReader } from "./ports.ts";
+import type { BacklogFolderRead, BacklogReader, ContentReader } from "./ports.ts";
 import { readWorkflow } from "./workflow.ts";
 import { checkProjectReadable } from "./writable.ts";
 
@@ -40,12 +48,122 @@ export async function planImport(
 			},
 		);
 	}
+	const source = await readBacklogSource(readers.backlog, input, cwd);
+	if (!source.ok) return source;
+	const { read, config, records, problems } = source.value;
+
+	const issues = await loadIssues(readers.content, project);
+	if (!issues.ok) return issues;
+	const milestones = await loadMilestones(readers.content, project);
+	if (!milestones.ok) return milestones;
+	const workflow = await readWorkflow(readers.content, project);
+	const documents = await readRecords(readers.content, project);
+	const descriptor = await readers.content.readDescriptor(project.path);
+	const extensions =
+		descriptor.kind === "read" && descriptor.source.ok ? descriptor.source.data.extensions : null;
+	const hasOrigin =
+		typeof extensions === "object" &&
+		extensions !== null &&
+		Object.hasOwn(extensions as object, "backlog");
+	const workflowName = `${project.key.toLowerCase()}.md`;
+	const workflowRead = await readers.content.readWorkflowFile(project.path, workflowName);
+
+	const plan = planBacklogImport(
+		{
+			folder: read.folder,
+			revision: read.revision,
+			files: read.files.length,
+			config,
+			records,
+			problems,
+		},
+		{
+			project,
+			workflow: {
+				setting: workflow.setting,
+				states: workflow.definition?.states ?? null,
+			},
+			issues: issues.value.map((file) => ({
+				id: typeof file.rawId === "string" ? file.rawId : file.detail.id,
+				path: `.shipfr/issues/${file.name}`,
+			})),
+			milestones: milestones.value.map((file) => ({
+				id: typeof file.rawId === "string" ? file.rawId : file.fields.id,
+				path: file.fields.file,
+			})),
+			documents: { paths: new Set(documents.paths), ids: documents.ids },
+			workflowFileExists: (name) => name === workflowName && workflowRead.kind !== "missing",
+			hasOrigin,
+		},
+	);
+	return success(plan);
+}
+
+/**
+ * The dry run (`shipfr import backlog <folder> --dry-run`): the plan's report, or `import.unmapped_status` or
+ * `import.records_invalid` with the whole report in `details.report` when a record would be refused or invalid.
+ */
+export async function importBacklogDryRun(
+	readers: ImportReaders,
+	project: ProjectDetail,
+	input: Omit<ImportBacklogInput, "scope">,
+	cwd: string,
+): Promise<Outcome<BacklogImportReport>> {
+	const planned = await planImport(readers, project, input, cwd);
+	if (!planned.ok) return planned;
+	const { report, warnings } = planned.value;
+	return refusedPlan<BacklogImportReport>(report) ?? success(report, warnings);
+}
+
+/**
+ * Why a plan can't be imported, as the dry run and the import both say it: `import.unmapped_status` or
+ * `import.records_invalid`, with the whole report in `details.report`; null when it can.
+ */
+export function refusedPlan<T>(report: BacklogImportReport): Outcome<T> | null {
+	const unmapped = report.statuses.filter((s) => s.to === null).map((s) => s.from);
+	if (unmapped.length > 0) {
+		return failure(
+			"import.unmapped_status",
+			`${unmapped.length === 1 ? "The status" : "The statuses"} ${unmapped.map((s) => JSON.stringify(s)).join(", ")} ${unmapped.length === 1 ? "is" : "are"} no state of the workflow, so nothing can be imported.`,
+			{
+				hint: "Give the project a workflow with a state labelled as each status (write a workflow file and choose it with `shipfr workflow use <file>`), then run the dry run again.",
+				details: { statuses: unmapped, report },
+			},
+		);
+	}
+	if (!report.valid) {
+		return failure(
+			"import.records_invalid",
+			`${report.invalid.length} ${report.invalid.length === 1 ? "record" : "records"} would be refused or written invalid; nothing can be imported until ${report.invalid.length === 1 ? "it is" : "they are"} fixed.`,
+			{
+				hint: "Fix each record listed in the source, then run the dry run again.",
+				details: { invalid: report.invalid, report },
+			},
+		);
+	}
+	return null;
+}
+
+/** The Backlog.md folder as the import reads it: the files, `config.yml` and the records, or why it can't. */
+export interface ReadBacklogSource {
+	readonly read: Extract<BacklogFolderRead, { kind: "read" }>;
+	readonly config: BacklogConfig;
+	readonly records: readonly SourceRecord[];
+	readonly problems: readonly SourceProblem[];
+}
+
+/** Reads the Backlog.md folder the input names (relative to `cwd`) through the reader; never writes it. */
+export async function readBacklogSource(
+	backlog: BacklogReader,
+	input: Pick<ImportBacklogInput, "folder">,
+	cwd: string,
+): Promise<Outcome<ReadBacklogSource>> {
 	if (typeof input.folder !== "string" || input.folder.trim() === "") {
 		return failure("invalid_input", "Give the Backlog.md folder to import, such as backlog.", {
 			details: { field: "folder" },
 		});
 	}
-	const read = await readers.backlog.readBacklogFolder(cwd, input.folder);
+	const read = await backlog.readBacklogFolder(cwd, input.folder);
 	if (read.kind !== "read") {
 		const why =
 			read.kind === "missing"
@@ -83,94 +201,5 @@ export async function planImport(
 			],
 		});
 	}
-
-	const issues = await loadIssues(readers.content, project);
-	if (!issues.ok) return issues;
-	const milestones = await loadMilestones(readers.content, project);
-	if (!milestones.ok) return milestones;
-	const workflow = await readWorkflow(readers.content, project);
-	const documents = await readRecords(readers.content, project);
-	const descriptor = await readers.content.readDescriptor(project.path);
-	const extensions =
-		descriptor.kind === "read" && descriptor.source.ok ? descriptor.source.data.extensions : null;
-	const hasOrigin =
-		typeof extensions === "object" &&
-		extensions !== null &&
-		Object.hasOwn(extensions as object, "backlog");
-	const workflowName = `${project.key.toLowerCase()}.md`;
-	const workflowRead = await readers.content.readWorkflowFile(project.path, workflowName);
-
-	const plan = planBacklogImport(
-		{
-			folder: read.folder,
-			revision: read.revision,
-			files: read.files.length,
-			config: config.config,
-			records,
-			problems,
-		},
-		{
-			project,
-			workflow: {
-				setting: workflow.setting,
-				states: workflow.definition?.states ?? null,
-			},
-			issues: issues.value.map((file) => ({
-				id: typeof file.rawId === "string" ? file.rawId : file.detail.id,
-				path: `.shipfr/issues/${file.name}`,
-			})),
-			milestones: milestones.value.map((file) => ({
-				id: typeof file.rawId === "string" ? file.rawId : file.fields.id,
-				path: file.fields.file,
-			})),
-			documents: { paths: new Set(documents.paths), ids: documents.ids },
-			workflowFileExists: (name) => name === workflowName && workflowRead.kind !== "missing",
-			hasOrigin,
-		},
-	);
-	return success(plan);
-}
-
-/**
- * The dry run (`shipfr import backlog <folder> --dry-run`): the plan's report, or `import.unmapped_status` or
- * `import.records_invalid` with the whole report in `details.report` when a record would be refused or invalid.
- */
-export async function importBacklogDryRun(
-	readers: ImportReaders,
-	project: ProjectDetail,
-	input: Omit<ImportBacklogInput, "scope">,
-	cwd: string,
-): Promise<Outcome<BacklogImportReport>> {
-	if (input.mode !== "dry_run") {
-		return failure(
-			"invalid_input",
-			"Only the dry run is available: the import itself comes with a later version.",
-			{ details: { field: "mode", allowed: ["dry_run"] } },
-		);
-	}
-	const planned = await planImport(readers, project, input, cwd);
-	if (!planned.ok) return planned;
-	const { report, warnings } = planned.value;
-	const unmapped = report.statuses.filter((s) => s.to === null).map((s) => s.from);
-	if (unmapped.length > 0) {
-		return failure(
-			"import.unmapped_status",
-			`${unmapped.length === 1 ? "The status" : "The statuses"} ${unmapped.map((s) => JSON.stringify(s)).join(", ")} ${unmapped.length === 1 ? "is" : "are"} no state of the workflow, so nothing can be imported.`,
-			{
-				hint: "Give the project a workflow with a state labelled as each status (write a workflow file and choose it with `shipfr workflow use <file>`), then run the dry run again.",
-				details: { statuses: unmapped, report },
-			},
-		);
-	}
-	if (!report.valid) {
-		return failure(
-			"import.records_invalid",
-			`${report.invalid.length} ${report.invalid.length === 1 ? "record" : "records"} would be refused or written invalid; nothing can be imported until ${report.invalid.length === 1 ? "it is" : "they are"} fixed.`,
-			{
-				hint: "Fix each record listed in the source, then run the dry run again.",
-				details: { invalid: report.invalid, report },
-			},
-		);
-	}
-	return success(report, warnings);
+	return success({ read, config: config.config, records, problems });
 }

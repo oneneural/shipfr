@@ -88,6 +88,8 @@ shipfr doc mount README.md            # a single Markdown file works too, and so
 shipfr doc list                       # every mounted document by path, with its title
 shipfr doc show docs/guide.md         # one document, read in place, with the issues that link to it
 shipfr import backlog backlog --dry-run   # what importing a Backlog.md folder would write and what doesn't map; writes nothing
+shipfr import backlog backlog --apply --source-revision sha256:…   # import it, once, all or nothing
+shipfr import backlog backlog --verify    # compare every imported record with the source
 shipfr doc create docs/setup.md --body-file setup.md   # a new document inside a mount, never over a file
 shipfr doc create decisions --series decision --title "Keep notes in Markdown"   # the next decision-<n>, with id, title, date and status
 shipfr doc show decision-1            # a record by its ID; doc list --series decision --status proposed filters them

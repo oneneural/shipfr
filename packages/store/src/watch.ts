@@ -21,8 +21,12 @@ export const MOUNT_FOLDER_CAP = 256;
  * - `failed`: a watcher reported an error; both are closed, and nothing more is reported.
  */
 export type FolderHint =
-	| { readonly kind: "names"; readonly names: readonly string[] }
-	| { readonly kind: "all"; readonly reason: "unnamed" | "issues_folder" }
+	| { readonly kind: "names"; readonly names: readonly string[]; readonly changedAt?: number }
+	| {
+			readonly kind: "all";
+			readonly reason: "unnamed" | "issues_folder";
+			readonly changedAt?: number;
+	  }
 	| { readonly kind: "failed"; readonly message: string }
 	| DocumentsHint;
 
@@ -38,6 +42,8 @@ export type DocumentsHint =
 			readonly kind: "documents";
 			readonly paths: readonly string[];
 			readonly unwatched: readonly string[];
+			/** From a check only: see `check()`. */
+			readonly changedAt?: number;
 	  }
 	| { readonly kind: "documents"; readonly paths: "all"; readonly reason: "unnamed" | "folders" };
 
@@ -54,7 +60,9 @@ export interface FolderWatch {
 	 * moment the watch started, and keeps the new ones: the names that differ (none: only `.shipfr/project.md`, a
 	 * workflow file or a milestone file), `all` when `.shipfr/issues/` appeared, went or was replaced, or null when nothing differs. It
 	 * finds a change whose file event the system dropped (macOS, a busy fseventsd). It reads no file's content and writes nothing. After
-	 * `close()` it gives null.
+	 * `close()` it gives null. A hint from a check carries `changedAt`, the newest change time (ms since the epoch) of
+	 * what differs, when a file or folder that is there now tells it: a change that recent may still have its file
+	 * event on the way (SHIP-282.10).
 	 */
 	check(): FolderHint | null;
 	/**
@@ -317,12 +325,22 @@ export function watchProjectFolders(
 			const now = statFiles(shipfr, issues, workflows, milestones);
 			const before = snapshot;
 			snapshot = now;
-			if (now.folder !== before.folder) return { kind: "all", reason: "issues_folder" };
+			if (now.folder !== before.folder) {
+				return { kind: "all", reason: "issues_folder", ...changed([now.folder ?? ""]) };
+			}
 			const names: string[] = [];
-			for (const [name, key] of now.files) if (before.files.get(name) !== key) names.push(name);
+			const keys: string[] = [];
+			for (const [name, key] of now.files) {
+				if (before.files.get(name) === key) continue;
+				names.push(name);
+				keys.push(key);
+			}
 			for (const name of before.files.keys()) if (!now.files.has(name)) names.push(name);
-			if (names.length > 0) return { kind: "names", names };
-			return now.descriptor === before.descriptor ? null : { kind: "names", names: [] };
+			if (names.length > 0) return { kind: "names", names, ...changed(keys) };
+			if (now.descriptor === before.descriptor) return null;
+			const was = new Set(before.descriptor.split("\n"));
+			const own = now.descriptor.split("\n").filter((line) => !was.has(line));
+			return { kind: "names", names: [], ...changed(own) };
 		},
 		checkDocuments: () => {
 			if (closed) return null;
@@ -339,7 +357,8 @@ export function watchProjectFolders(
 			for (const path of before.keys()) if (!scan.files.has(path)) paths.push(path);
 			if (paths.length === 0) return null;
 			const unwatched = paths.filter((path) => scan.unwatched.has(folderOf(path)));
-			return { kind: "documents", paths, unwatched };
+			const stamps = paths.flatMap((path) => scan.files.get(path) ?? []);
+			return { kind: "documents", paths, unwatched, ...changed(stamps) };
 		},
 		mounts: (next) => {
 			if (closed) return;
@@ -574,6 +593,21 @@ function statFiles(
 	for (const [name, key] of statFolder(workflows)) own.push(`workflows/${name}=${key}`);
 	for (const [name, key] of statFolder(milestones)) own.push(`milestones/${name}=${key}`);
 	return { descriptor: own.join("\n"), folder, files };
+}
+
+/**
+ * The newest time among stat keys and stamps whose last field is a time (a file's change time, or a folder's birth
+ * time), as `{ changedAt }` in ms since the epoch; nothing when none tells one. Keys in ns (bigint stats) are told
+ * from ms ones by their length.
+ */
+function changed(keys: readonly string[]): { changedAt?: number } {
+	let newest: number | undefined;
+	for (const key of keys) {
+		const last = key.slice(key.lastIndexOf(":") + 1);
+		const ms = /^\d{16,}$/.test(last) ? Number(BigInt(last) / 1_000_000n) : Number(last);
+		if (Number.isFinite(ms) && ms > 0 && (newest === undefined || ms > newest)) newest = ms;
+	}
+	return newest === undefined ? {} : { changedAt: newest };
 }
 
 /** The stats of the folder's entries the watcher would report, by name; none when it can't be read. */

@@ -534,7 +534,14 @@ export function planBacklogImport(source: ImportSource, target: ImportTarget): B
 			field("task", "status", "status", "exact");
 		}
 		if (record.kind === "draft") ext.draft = true;
-		if (record.kind !== "task" && written !== "") ext.status = written;
+		// The status as written, whenever the state's label doesn't say it exactly: archived tasks and drafts (their
+		// state comes from their folder), and a status in another case or with spaces. The check maps it back.
+		if (
+			typeof data.status === "string" &&
+			written !== "" &&
+			(record.kind !== "task" || (state !== null && state.label !== data.status))
+		)
+			ext.status = data.status;
 		if (state === null) {
 			refuse(entry, {
 				code: "import.unmapped_status",
@@ -584,7 +591,11 @@ export function planBacklogImport(source: ImportSource, target: ImportTarget): B
 			if (parent === undefined) {
 				ext.parent_task_id = data.parent_task_id;
 				unresolved.push({ record: record.id, field: "parent_task_id", value: data.parent_task_id });
-			} else parentUid = taskUid(parent);
+			} else {
+				parentUid = taskUid(parent);
+				// Written another way than the parent's ID (case, spaces): the original stays, so the check maps it back.
+				if (parent.id !== data.parent_task_id) ext.parent_task_id = data.parent_task_id;
+			}
 			field("task", "parent_task_id", "parent_uid", "changed");
 		}
 		if (typeof data.milestone === "string" && data.milestone.trim() !== "") {
@@ -593,16 +604,24 @@ export function planBacklogImport(source: ImportSource, target: ImportTarget): B
 			if (milestone === undefined) {
 				ext.milestone = data.milestone;
 				unresolved.push({ record: record.id, field: "milestone", value: data.milestone });
-			} else entry.milestoneUid = milestoneUid(milestone);
+			} else {
+				entry.milestoneUid = milestoneUid(milestone);
+				// Named by its title or another case: the original stays, so the check maps it back.
+				if (milestone.id !== data.milestone) ext.milestone = data.milestone;
+			}
 			field("task", "milestone", "milestone_uid", "changed");
 		}
 		const dependencies = listOf(data.dependencies);
 		const blockedBy: string[] = [];
+		const blockerIds: string[] = [];
 		for (const dependency of dependencies) {
 			const blocker = taskById.get(dependency.trim().toUpperCase());
 			if (blocker === undefined) {
 				unresolved.push({ record: record.id, field: "dependencies", value: dependency });
-			} else if (!blockedBy.includes(taskUid(blocker))) blockedBy.push(taskUid(blocker));
+			} else if (!blockedBy.includes(taskUid(blocker))) {
+				blockedBy.push(taskUid(blocker));
+				blockerIds.push(blocker.id);
+			}
 		}
 		if (dependencies.length > 0) field("task", "dependencies", "blocked_by", "changed");
 
@@ -655,7 +674,12 @@ export function planBacklogImport(source: ImportSource, target: ImportTarget): B
 			entry.lossy.add("ordinal");
 			field("task", "ordinal", "extensions.backlog.ordinal", "extension");
 		}
-		if (blockedBy.length < dependencies.length && dependencies.length > 0)
+		// Kept whenever `blocked_by` doesn't map back to the same list: an entry that names no task, a repeat, a case.
+		if (
+			dependencies.length > 0 &&
+			(blockerIds.length !== dependencies.length ||
+				blockerIds.some((id, i) => id !== dependencies[i]))
+		)
 			ext.dependencies = dependencies;
 		if (referenced.length > 0) {
 			ext.references = referenced;

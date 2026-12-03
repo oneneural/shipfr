@@ -498,9 +498,14 @@ const submitIssue = exact<SubmitIssueInput>()(
 	}),
 );
 
-// The Backlog.md import's dry run (ADR 0017): the only mode so far.
+// The Backlog.md import (ADR 0017): its dry run, the import itself (with the dry run's source revision) and its check.
 const importBacklog = exact<ImportBacklogInput>()(
-	z.strictObject({ scope: scope.readonly(), folder: text, mode: z.literal("dry_run") }),
+	z.strictObject({
+		scope: scope.readonly(),
+		folder: text,
+		mode: z.enum(["dry_run", "apply", "verify"]),
+		source_revision: text.exactOptional(),
+	}),
 );
 
 /** Methods that take no input get `{}` as their body. */

@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { backlogBody } from "../src/index.ts";
+import { backlogBody, backlogMarkers, restoreBacklogBody } from "../src/index.ts";
 
 const task = (text: string): string => backlogBody(text, { demote: true }).body;
 
@@ -144,5 +146,61 @@ describe("backlogBody", () => {
 		const source = "## Description\n\n## Heading\n\n```\n<!-- not a marker -->\n```\n";
 		expect(task(source)).toBe(source);
 		expect(task("")).toBe("");
+	});
+});
+
+describe("restoreBacklogBody", () => {
+	const fixtures = join(import.meta.dirname, "fixtures", "format-v1-records");
+
+	it("maps ADR 0017's imported task body back to its Backlog.md source byte for byte", () => {
+		const source = readFileSync(join(fixtures, "backlog-ship-13.7.md"), "utf8");
+		const sourceBody = source.slice(source.indexOf("\n---\n") + 5);
+		const imported = readFileSync(
+			join(fixtures, "SHIP-13.7-prove-shipfr-works-with-the-network-off-and-script.md"),
+			"utf8",
+		);
+		const importedBody = imported.slice(imported.indexOf("\n---\n") + 5);
+		expect(task(sourceBody)).toBe(importedBody);
+		expect(restoreBacklogBody(importedBody, backlogMarkers(sourceBody), { demote: true })).toBe(
+			sourceBody,
+		);
+	});
+
+	it("reverses markers, criteria IDs and demoted headings, leaving fenced code and other text", () => {
+		const source = [
+			"## Acceptance Criteria",
+			"<!-- AC:BEGIN -->",
+			"- [x] #1 First",
+			"<!-- AC:END -->",
+			"",
+			"## Implementation Plan",
+			"",
+			"<!-- SECTION:PLAN:BEGIN -->",
+			"## Open points",
+			"```",
+			"## not a heading",
+			"```",
+			"##### Deep",
+			"<!-- SECTION:PLAN:END -->",
+			"",
+			"## Outside",
+			"",
+		].join("\n");
+		const imported = task(source);
+		expect(imported).toContain("### Open points");
+		expect(restoreBacklogBody(imported, backlogMarkers(source), { demote: true })).toBe(source);
+		// A changed byte shows: the restored body is no longer the source.
+		expect(
+			restoreBacklogBody(imported.replace("First", "Frist"), backlogMarkers(source), {
+				demote: true,
+			}),
+		).not.toBe(source);
+	});
+
+	it("puts back a marker that ended the body without a line break, and CRLF lines", () => {
+		const source =
+			"## Description\r\n\r\n<!-- SECTION:DESCRIPTION:BEGIN -->\r\nText.\r\n<!-- SECTION:DESCRIPTION:END -->";
+		const imported = task(source);
+		expect(restoreBacklogBody(imported, backlogMarkers(source), { demote: true })).toBe(source);
 	});
 });

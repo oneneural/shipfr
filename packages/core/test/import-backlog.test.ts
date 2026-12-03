@@ -1,6 +1,12 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import type { BacklogImportReport, Outcome, ShipfrError } from "@shipfr/contracts";
+import type {
+	BacklogImportApplied,
+	BacklogImportCheck,
+	BacklogImportReport,
+	Outcome,
+	ShipfrError,
+} from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { planImport } from "../src/import-backlog.ts";
 import { type BacklogFile, createShipfr } from "../src/index.ts";
@@ -159,8 +165,15 @@ function setup(
 	return { ports, content, backlog, api: createShipfr(ports) };
 }
 
-const run = (api: ReturnType<typeof createShipfr>, folder = SOURCE) =>
-	api.importBacklog({ scope: { cwd: ROOT }, folder, mode: "dry_run" });
+const run = async (
+	api: ReturnType<typeof createShipfr>,
+	folder = SOURCE,
+): Promise<Outcome<BacklogImportReport>> =>
+	(await api.importBacklog({
+		scope: { cwd: ROOT },
+		folder,
+		mode: "dry_run",
+	})) as Outcome<BacklogImportReport>;
 
 function value<T>(outcome: Outcome<T>): T {
 	if (!outcome.ok) throw new Error(JSON.stringify(outcome.error, null, 2));
@@ -589,9 +602,293 @@ describe("what the dry run reports", () => {
 				await bad.api.importBacklog({
 					scope: { cwd: ROOT },
 					folder: SOURCE,
-					mode: "apply" as "dry_run",
+					mode: "move" as "dry_run",
 				}),
 			).code,
 		).toBe("invalid_input");
+	});
+});
+
+// The import itself and its check (SHIP-282.10): all or nothing under the lock, once, and every record compared back.
+
+const revisionOf = async (api: ReturnType<typeof createShipfr>): Promise<string> =>
+	value(await run(api)).source.revision;
+
+const applyImport = async (
+	api: ReturnType<typeof createShipfr>,
+	source_revision?: string,
+): Promise<Outcome<BacklogImportApplied>> =>
+	(await api.importBacklog({
+		scope: { cwd: ROOT },
+		folder: SOURCE,
+		mode: "apply",
+		source_revision: source_revision ?? (await revisionOf(api)),
+	})) as Outcome<BacklogImportApplied>;
+
+const verifyImport = async (
+	api: ReturnType<typeof createShipfr>,
+): Promise<Outcome<BacklogImportCheck>> =>
+	(await api.importBacklog({
+		scope: { cwd: ROOT },
+		folder: SOURCE,
+		mode: "verify",
+	})) as Outcome<BacklogImportCheck>;
+
+/** Everything the project holds in memory, as text, to compare a project before and after. */
+function state(content: MemoryContent): string {
+	const text = (bytes: Uint8Array | string): string =>
+		typeof bytes === "string" ? bytes : decoder.decode(bytes);
+	// A root with no files left is no folder's content: memory keeps its empty map.
+	const files = (map: Map<string, Map<string, Uint8Array | string>>) =>
+		[...map]
+			.filter(([, names]) => names.size > 0)
+			.map(([root, names]) => [root, [...names].map(([n, b]) => [n, text(b)])]);
+	return JSON.stringify(
+		{
+			descriptors: [...content.descriptors].map(([k, b]) => [k, text(b)]),
+			issues: files(content.issues),
+			milestones: files(content.milestones),
+			workflows: files(content.workflows),
+			documents: [...content.documents].map(([k, b]) => [k, text(b)]),
+			folders: [...content.folders].sort(),
+		},
+		null,
+		1,
+	);
+}
+
+/** A task, a milestone, an archived task, a draft, a document in a subfolder and a decision, with links between. */
+function richSource(): Record<string, string> {
+	return {
+		...adrSource(),
+		"archive/tasks/ship-2 - Old.md": task("SHIP-2", ["status: Done", "milestone: m-0"]),
+		"drafts/draft-1 - Idea.md": task("DRAFT-1", ["status: To Do", "labels: [docs]"]),
+		"docs/guides/doc-4 - Guide.md": [
+			"---",
+			"id: doc-4",
+			"title: Guide",
+			"type: guide",
+			"created_date: '2026-11-29 08:03'",
+			"---",
+			"# Guide",
+			"",
+			"Text.",
+			"",
+		].join("\n"),
+	};
+}
+
+describe("the Backlog.md import", () => {
+	it("writes every planned file with its exact bytes, under the lock, and records the origin", async () => {
+		const { api, ports, content } = setup(richSource());
+		const plan = await writes(ports);
+		const applied = value(await applyImport(api));
+		expect(applied.mode).toBe("apply");
+		expect(applied.resumed).toBe(false);
+		expect(applied.written).toBe(plan.size);
+		expect(applied.origin.completed_at).not.toBeNull();
+		const written = new Map<string, string>();
+		for (const [root, names] of [
+			[".shipfr/issues", content.issues.get(ROOT)],
+			[".shipfr/milestones", content.milestones.get(ROOT)],
+			[".shipfr/workflows", content.workflows.get(ROOT)],
+		] as const) {
+			for (const [name, bytes] of names ?? []) {
+				written.set(`${root}/${name}`, typeof bytes === "string" ? bytes : decoder.decode(bytes));
+			}
+		}
+		for (const [path, bytes] of content.documents) {
+			if (path.startsWith(`${ROOT}/`))
+				written.set(path.slice(ROOT.length + 1), decoder.decode(bytes));
+		}
+		expect(written).toStrictEqual(plan);
+		expect(content.issueCreates.every(({ locked }) => locked)).toBe(true);
+		expect(content.descriptorReplaces.every(({ locked }) => locked)).toBe(true);
+		const descriptor = decoder.decode(content.descriptors.get(ROOT));
+		expect(descriptor).toContain("workflow: ship.md\n");
+		expect(descriptor).toMatch(
+			/ {2}backlog:\n {4}import:\n {6}source_revision: "sha256:[0-9a-f]{64}"\n {6}started_at: "[^"]+"\n {6}completed_at: "[^"]+"\n {6}tasks: 3\n {6}archived_tasks: 1\n {6}drafts: 1\n {6}milestones: 1\n {6}documents: 2\n {6}decisions: 1\n/,
+		);
+		// The issue files keep Backlog.md's updated or created dates as their modification times.
+		expect(content.modifiedTimes.length).toBeGreaterThan(0);
+		// One change for the whole import, published under the lock.
+		expect(
+			ports.events.changes.map((c) => [c.kind, "fields" in c ? c.fields : null]),
+		).toStrictEqual([["project.edited", ["import"]]]);
+		expect(ports.events.publishedWhileLocked).toStrictEqual([true]);
+		// Every journal entry ended: nothing is left to settle.
+		expect(ports.runtime.writes.size).toBe(0);
+	});
+
+	it("leaves the project as it was when a write fails half-way", async () => {
+		for (const failing of [1, 4, "completed"] as const) {
+			const { api, content } = setup(richSource());
+			const revision = await revisionOf(api);
+			const before = state(content);
+			let creates = 0;
+			let descriptorWrites = 0;
+			content.beforeCreate = (path) => {
+				if (path === ".shipfr/project.md") {
+					descriptorWrites += 1;
+					if (failing === "completed" && descriptorWrites === 2) throw new Error("disk full");
+					return;
+				}
+				creates += 1;
+				if (creates === failing) throw new Error("disk full");
+			};
+			const failed = error(await applyImport(api, revision));
+			expect(failed.message).toContain("The import was undone: the project is as it was.");
+			expect(failed.details).toMatchObject({ undone: true, left: [] });
+			content.beforeCreate = undefined;
+			expect(state(content)).toBe(before);
+			// Nothing of it is left: the import runs as if for the first time.
+			expect(value(await applyImport(api, revision)).resumed).toBe(false);
+		}
+	});
+
+	it("resumes an import a stopped process left, writing only what is missing", async () => {
+		const { api, content } = setup(richSource());
+		const revision = await revisionOf(api);
+		let creates = 0;
+		let stopped = false;
+		// As if the process were killed after its third file: nothing is undone.
+		content.beforeCreate = (path) => {
+			if (stopped) throw new Error("killed");
+			if (path !== ".shipfr/project.md" && ++creates === 4) {
+				stopped = true;
+				throw new Error("killed");
+			}
+		};
+		content.discardFiles = async () => [];
+		expect(error(await applyImport(api, revision)).details).toMatchObject({ undone: false });
+		content.beforeCreate = undefined;
+		Reflect.deleteProperty(content, "discardFiles");
+		expect(decoder.decode(content.descriptors.get(ROOT))).not.toContain("completed_at");
+		expect(error(await verifyImport(api)).details?.report).toMatchObject({ equal: false });
+
+		const resumed = value(await applyImport(api, revision));
+		expect(resumed.resumed).toBe(true);
+		// The workflow file and the first two records were there; the descriptor already names the workflow, so the
+		// plan maps statuses through it and writes it no more.
+		expect(resumed.files.map((f) => f.kind)).not.toContain("workflow");
+		expect(resumed.written).toBe(resumed.files.length - 2);
+		expect(value(await verifyImport(api)).equal).toBe(true);
+	});
+
+	it("refuses a resume when a file it wrote was changed since", async () => {
+		const { api, content } = setup(richSource());
+		const revision = await revisionOf(api);
+		let creates = 0;
+		let stopped = false;
+		content.beforeCreate = (path) => {
+			if (stopped) throw new Error("killed");
+			if (path !== ".shipfr/project.md" && ++creates === 3) {
+				stopped = true;
+				throw new Error("killed");
+			}
+		};
+		content.discardFiles = async () => [];
+		error(await applyImport(api, revision));
+		content.beforeCreate = undefined;
+		Reflect.deleteProperty(content, "discardFiles");
+		const [name] = [...(content.milestones.get(ROOT)?.keys() ?? [])];
+		content.milestone(ROOT, name ?? "", "---\nid: m-0\n---\nchanged\n");
+		const refused = error(await applyImport(api, revision));
+		expect(refused.code).toBe("conflict.import_diverged");
+		expect(refused.details).toMatchObject({ paths: [`.shipfr/milestones/${name}`] });
+	});
+
+	it("runs once: refuses an imported project, a changed source and a project that holds issues", async () => {
+		const { api, content, backlog } = setup();
+		const revision = await revisionOf(api);
+		value(await applyImport(api, revision));
+		const after = state(content);
+		expect(error(await applyImport(api, revision)).code).toBe("conflict.already_imported");
+		expect(state(content)).toBe(after);
+
+		const changed = setup();
+		const old = await revisionOf(changed.api);
+		const files = changed.backlog.folders.get(SOURCE) ?? [];
+		changed.backlog.folders.set(SOURCE, [
+			...files,
+			{ path: "tasks/ship-14 - New.md", bytes: encoder.encode(task("SHIP-14")), modifiedAt: MTIME },
+		]);
+		const before = state(changed.content);
+		expect(error(await applyImport(changed.api, old))).toMatchObject({
+			code: "conflict.source_changed",
+			details: { expected_revision: old },
+		});
+		expect(state(changed.content)).toBe(before);
+
+		const busy = setup(adrSource(), {
+			extra: (c) => {
+				c.issue(ROOT, "SHIP-1-existing.md", issueText(1, { status: "todo" }));
+			},
+		});
+		const held = state(busy.content);
+		expect(error(await applyImport(busy.api)).code).toBe("conflict.project_not_empty");
+		expect(state(busy.content)).toBe(held);
+
+		expect(
+			error(await api.importBacklog({ scope: { cwd: ROOT }, folder: SOURCE, mode: "apply" }))
+				.details,
+		).toMatchObject({ field: "source_revision" });
+		expect(backlog.folders.get(SOURCE)?.length).toBe(Object.keys(adrSource()).length);
+	});
+});
+
+describe("the import's check", () => {
+	it("finds no difference for every task, milestone, document and decision just imported", async () => {
+		const { api } = setup(richSource());
+		value(await applyImport(api));
+		const check = value(await verifyImport(api));
+		expect(check.equal).toBe(true);
+		expect(check.differences).toStrictEqual([]);
+		expect(
+			Object.fromEntries(check.counts.map((c) => [c.kind, [c.compared, c.differing]])),
+		).toStrictEqual({
+			task: [3, 0],
+			archived_task: [1, 0],
+			draft: [1, 0],
+			milestone: [1, 0],
+			archived_milestone: [0, 0],
+			document: [2, 0],
+			decision: [1, 0],
+		});
+	});
+
+	it("lists a changed body byte, a changed value and a record added since, and refuses", async () => {
+		const { api, content } = setup(richSource());
+		value(await applyImport(api));
+		const issues = content.issues.get(ROOT) ?? new Map();
+		const name = [...issues.keys()].find((n) => n.startsWith("SHIP-13.7-")) ?? "";
+		const text = decoder.decode(issues.get(name) as Uint8Array);
+		const end = text.indexOf("\n---\n", 4);
+		const front = text.slice(0, end).replace("type: feature", "type: chore");
+		const body = text.slice(end).replace("## Description\n\n", "## Description\n\nEdited. ");
+		content.issue(ROOT, name, front + body);
+		content.issue(ROOT, "SHIP-99-later.md", issueText(99, { status: "todo" }));
+		const failed = error(await verifyImport(api));
+		expect(failed.code).toBe("import.differences");
+		const report = failed.details?.report as BacklogImportCheck;
+		expect(report.equal).toBe(false);
+		expect(report.differences.map((d) => [d.record, d.field])).toStrictEqual([
+			["SHIP-13.7", "type"],
+			["SHIP-13.7", "body"],
+			["ATL-99", "record"],
+		]);
+		expect(report.differences[1]).toMatchObject({ path: `.shipfr/issues/${name}` });
+		expect(report.differences[1]?.line).toBeGreaterThan(0);
+		expect(report.counts.find((c) => c.kind === "task")).toMatchObject({
+			compared: 3,
+			differing: 1,
+		});
+	});
+
+	it("says a project holds no import", async () => {
+		const { api } = setup();
+		const report = error(await verifyImport(api)).details?.report as BacklogImportCheck;
+		expect(report.origin).toBeNull();
+		expect(report.differences[0]).toMatchObject({ kind: "origin", field: "import" });
 	});
 });

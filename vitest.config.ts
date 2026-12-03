@@ -33,6 +33,7 @@ const fileEvents = {
 			"test/web-doc-live.test.ts",
 			"test/web-workflow-live.test.ts",
 			"test/web-milestone-live.test.ts",
+			"test/web-import-live.test.ts",
 		],
 	},
 } as const;

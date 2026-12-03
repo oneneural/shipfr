@@ -185,6 +185,25 @@ describe("FolderWatch.check", () => {
 		expect(snapshot(root)).toStrictEqual(before);
 	});
 
+	it("tells the newest change time of what it found, which the service weighs against a file event's latency (SHIP-282.10)", () => {
+		const { root, issues, descriptor } = project();
+		writeFileSync(join(issues, "ATL-1-one.md"), "a");
+		const w = watch(root);
+		const before = Date.now() - 1_000;
+		writeFileSync(join(issues, "ATL-1-one.md"), "b");
+		writeFileSync(join(issues, "ATL-2-two.md"), "c");
+		const hint = w.check();
+		expect(hint).toMatchObject({ kind: "names", names: ["ATL-1-one.md", "ATL-2-two.md"] });
+		const at = hint !== null && "changedAt" in hint ? (hint.changedAt ?? 0) : 0;
+		expect(at).toBeGreaterThan(before);
+		expect(at).toBeLessThanOrEqual(Date.now() + 1_000);
+		writeFileSync(descriptor, "---\nkey: ATL\n---\n");
+		expect(w.check()).toMatchObject({ kind: "names", names: [], changedAt: expect.any(Number) });
+		// A deleted file tells no time.
+		rmSync(join(issues, "ATL-2-two.md"));
+		expect(w.check()).toStrictEqual({ kind: "names", names: ["ATL-2-two.md"] });
+	});
+
 	it("gives nothing after close", () => {
 		const { root, issues } = project();
 		const w = watch(root);
@@ -332,6 +351,7 @@ describe("FolderWatch.checkDocuments", () => {
 			kind: "documents",
 			paths: ["docs/api/v1/deep/x.md", "docs/api/y.md"],
 			unwatched: ["docs/api/v1/deep/x.md"],
+			changedAt: expect.any(Number),
 		});
 	});
 

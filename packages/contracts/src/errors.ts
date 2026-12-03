@@ -38,6 +38,10 @@ export type ErrorCode =
 	| "conflict.agent_exists"
 	| "conflict.key_taken"
 	| "conflict.folder_exists"
+	| "conflict.project_not_empty"
+	| "conflict.already_imported"
+	| "conflict.import_diverged"
+	| "conflict.source_changed"
 	| "execution.ended"
 	| "execution.full"
 	| "execution.wrong_agent"
@@ -51,6 +55,7 @@ export type ErrorCode =
 	| "import.source_invalid"
 	| "import.unmapped_status"
 	| "import.records_invalid"
+	| "import.differences"
 	| "schema.unsupported"
 	| "store.registry_invalid"
 	| "store.agents_invalid"
@@ -121,6 +126,10 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"conflict.agent_exists": "conflict",
 	"conflict.key_taken": "conflict",
 	"conflict.folder_exists": "conflict",
+	"conflict.project_not_empty": "conflict",
+	"conflict.already_imported": "conflict",
+	"conflict.import_diverged": "conflict",
+	"conflict.source_changed": "conflict",
 	"execution.ended": "conflict",
 	"execution.full": "conflict",
 	"execution.wrong_agent": "conflict",
@@ -134,6 +143,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"import.source_invalid": "validation_failed",
 	"import.unmapped_status": "validation_failed",
 	"import.records_invalid": "validation_failed",
+	"import.differences": "validation_failed",
 	"schema.unsupported": "schema_unsupported",
 	"store.registry_invalid": "store_unavailable",
 	"store.agents_invalid": "store_unavailable",
