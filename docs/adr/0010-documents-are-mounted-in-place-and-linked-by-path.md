@@ -1,6 +1,6 @@
 # ADR 0010: Documents are mounted in place and linked by path
 
-- **Status:** proposed (the substance is the founder's, decision-29 to decision-32, 2026-12-02; the coordinator approved the plan in SHIP-13.1's review, 2026-12-02; the founder accepts this record with ADRs 0008 and 0009)
+- **Status:** accepted (founder, 2026-12-03, decision-37 in the workspace tracker)
 - **Date:** 2026-12-02
 - **Task:** SHIP-13.1 (the format for SHIP-28 and SHIP-30, the rules for SHIP-60), the Know slice (SHIP-13); SHIP-13.2 builds on it
 - **Deciders:** the founder chose the substance; drafted by the executor, reviewed by the coordinator

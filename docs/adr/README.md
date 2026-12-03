@@ -6,7 +6,7 @@ Lasting product and architecture choices for ShipFR, one record each (decision-6
 
 - **Name:** `NNNN-short-title.md`, numbered in order, lowercase kebab-case.
 - **Sections:** status, date and task; context; decision; alternatives considered; consequences.
-- **Status:** `proposed` while under review, `accepted` once the founder approves it, `superseded by NNNN` when a later record replaces it. An accepted record is not rewritten: a change is a new record.
+- **Status:** `proposed` while under review, `accepted` once the founder approves it, `superseded by NNNN` when a later record replaces it. An accepted record is not rewritten. A change that keeps its decision is a dated section in that record (`## YYYY-MM-DD: what changed (SHIP-n)`), noted beside its status in the index; a change that reverses it is a new record that supersedes it (founder, 2026-12-03, decision-37).
 
 ## Index
 
@@ -19,8 +19,8 @@ Lasting product and architecture choices for ShipFR, one record each (decision-6
 | [0005: Live changes from the local service](0005-live-changes-from-the-local-service.md) | accepted |
 | [0006: Watching project files](0006-watching-project-files.md) | accepted; amended 2026-12-02 ([dropped events](0006-watching-project-files.md#2026-12-02-dropped-events-ship-1311), SHIP-13.11) |
 | [0007: The web app: packaging and sign-in](0007-the-web-app-packaging-and-sign-in.md) | accepted |
-| [0008: Worktrees share the registered checkout's issue queue](0008-worktrees-share-the-registered-checkouts-queue.md) | proposed |
-| [0009: Claims are leases in the runtime store](0009-claims-are-leases-in-the-runtime-store.md) | proposed |
-| [0010: Documents are mounted in place and linked by path](0010-documents-are-mounted-in-place-and-linked-by-path.md) | proposed |
-| [0011: Search through an index ShipFR can always rebuild](0011-search-through-a-rebuildable-index.md) | proposed |
-| [0012: Workflows, acceptance criteria and blocks in file format v1](0012-workflows-acceptance-criteria-and-blocks.md) | proposed |
+| [0008: Worktrees share the registered checkout's issue queue](0008-worktrees-share-the-registered-checkouts-queue.md) | accepted |
+| [0009: Claims are leases in the runtime store](0009-claims-are-leases-in-the-runtime-store.md) | accepted |
+| [0010: Documents are mounted in place and linked by path](0010-documents-are-mounted-in-place-and-linked-by-path.md) | accepted |
+| [0011: Search through an index ShipFR can always rebuild](0011-search-through-a-rebuildable-index.md) | accepted |
+| [0012: Workflows, acceptance criteria and blocks in file format v1](0012-workflows-acceptance-criteria-and-blocks.md) | accepted |
