@@ -1,0 +1,546 @@
+import {
+	type Diagnostic,
+	EXECUTION_OUTCOMES,
+	EXECUTIONS_FOLDER,
+	type ExecutionEntry,
+	type ExecutionOutcome,
+	type ExecutionState,
+	type ExecutionSummary,
+	type ExecutionView,
+	type Outcome,
+	type ParsedSource,
+} from "@shipfr/contracts";
+import { type ExecutionBody, type ExecutionEntrySource, readExecutionBody } from "@shipfr/markdown";
+import { AGENT_NAME } from "./agents.ts";
+import { type ClaimTime, claimTime } from "./claims.ts";
+import {
+	type FileRules,
+	hasError,
+	locate,
+	sortDiagnostics,
+	validateFrontmatter,
+} from "./frontmatter-rules.ts";
+import { failure, success } from "./outcome.ts";
+import type {
+	ClaimEpoch,
+	ClaimRecord,
+	ContentReader,
+	ExecutionRecord,
+	ExecutionsRead,
+	SourceRead,
+} from "./ports.ts";
+import { extensions, singleLine, timestamp, uid, type ValueCheck } from "./values.ts";
+
+/** An execution's ID as ShipFR writes it: the issue's readable ID, `-e`, and a number (ADR 0014). */
+const EXECUTION_ID = /^([A-Z][A-Z0-9]{1,9}-[1-9][0-9]*)-e([1-9][0-9]*)$/;
+/** The same, as a person types it: any case, leading zeros allowed. */
+const EXECUTION_ID_ANY_CASE = /^([A-Za-z][A-Za-z0-9]{1,9})-0*([1-9][0-9]*)-[eE]0*([1-9][0-9]*)$/;
+const UID_ANY_CASE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The execution ID a file name is, `ATL-44-e1` for `ATL-44-e1.md`, or null. */
+function executionNameId(name: string): string | null {
+	if (!name.endsWith(".md")) return null;
+	const id = name.slice(0, -3);
+	return EXECUTION_ID.test(id) ? id : null;
+}
+
+/** The issue ID and number of an execution ID, or null when it isn't one. */
+export function splitExecutionId(
+	id: string,
+): { readonly issue: string; readonly n: number } | null {
+	const match = EXECUTION_ID.exec(id);
+	return match === null ? null : { issue: match[1] as string, n: Number(match[2]) };
+}
+
+/** What a reference to an execution names: its ID (normalized), its UID, or neither (then maybe an issue). */
+export type ExecutionRef =
+	| { readonly kind: "id"; readonly id: string }
+	| { readonly kind: "uid"; readonly uid: string }
+	| { readonly kind: "other" };
+
+export function parseExecutionRef(ref: string): ExecutionRef {
+	const text = ref.trim();
+	if (UID_ANY_CASE.test(text)) return { kind: "uid", uid: text.toLowerCase() };
+	const match = EXECUTION_ID_ANY_CASE.exec(text);
+	if (match === null) return { kind: "other" };
+	return {
+		kind: "id",
+		id: `${(match[1] as string).toUpperCase()}-${match[2]}-e${match[3]}`,
+	};
+}
+
+const executionId: ValueCheck = (value) =>
+	typeof value !== "string"
+		? { code: "validation.wrong_type", expected: "a string such as ATL-44-e1" }
+		: EXECUTION_ID.test(value)
+			? null
+			: { code: "validation.bad_value", expected: "an issue's ID, -e and a number (ATL-44-e1)" };
+
+const agentName: ValueCheck = (value) =>
+	typeof value !== "string"
+		? { code: "validation.wrong_type", expected: "a profile name" }
+		: AGENT_NAME.test(value)
+			? null
+			: {
+					code: "validation.bad_value",
+					expected: "a profile name: a lowercase letter, then lowercase letters, digits and -",
+				};
+
+const positiveInteger: ValueCheck = (value) =>
+	typeof value !== "number" || !Number.isInteger(value)
+		? { code: "validation.wrong_type", expected: "a positive integer" }
+		: value >= 1
+			? null
+			: { code: "validation.bad_value", expected: "a positive integer" };
+
+const outcome: ValueCheck = (value) =>
+	typeof value !== "string"
+		? { code: "validation.wrong_type", expected: EXECUTION_OUTCOMES.join(", ") }
+		: (EXECUTION_OUTCOMES as readonly string[]).includes(value)
+			? null
+			: { code: "validation.bad_value", expected: `one of ${EXECUTION_OUTCOMES.join(", ")}` };
+
+/** ADR 0014's frontmatter of an execution file. */
+const EXECUTION_RULES: FileRules = {
+	noun: "The execution",
+	keys: {
+		uid: { required: true, check: uid },
+		id: { required: true, check: executionId },
+		project_uid: { required: true, check: uid },
+		issue_uid: { required: true, check: uid },
+		agent: { required: false, check: agentName },
+		actor: { required: true, check: singleLine },
+		via: { required: true, check: singleLine },
+		session: { required: false, check: uid },
+		generation: { required: true, check: positiveInteger },
+		started_at: { required: true, check: timestamp },
+		ended_at: { required: false, check: timestamp },
+		outcome: { required: false, check: outcome },
+		extensions: { required: false, check: extensions },
+	},
+	reserved: new Set(["evidence", "approvals", "requested_by"]),
+};
+
+/** The facts and fields each kind of entry may have (ADR 0014), in the order ShipFR writes them. */
+const ENTRY_SHAPES: Readonly<
+	Record<ExecutionEntrySource["kind"], { facts: readonly string[]; fields: readonly string[] }>
+> = {
+	Progress: { facts: ["At", "Phase"], fields: ["Links", "Blocker"] },
+	Handoff: {
+		facts: ["At", "Branch", "Revision"],
+		fields: [
+			"Done",
+			"Remaining",
+			"Files",
+			"Decisions",
+			"Checks run",
+			"Problems",
+			"Next step",
+			"Open input",
+		],
+	},
+	Resumed: { facts: ["At", "Session", "Actor", "Via", "Generation"], fields: [] },
+	Submitted: { facts: ["At", "Branch", "Revision", "To"], fields: [] },
+	Ended: { facts: ["At", "Reason", "By"], fields: [] },
+};
+
+/** One execution file as read and checked on its own. */
+export interface ExecutionFile {
+	/** The file name in `.shipfr/executions/`. */
+	readonly name: string;
+	/** Relative to the project root. */
+	readonly file: string;
+	readonly revision: string | null;
+	/** The frontmatter's values where they follow their rule; null otherwise. */
+	readonly uid: string | null;
+	readonly id: string | null;
+	readonly issueUid: string | null;
+	readonly agent: string | null;
+	readonly actor: string | null;
+	readonly via: string | null;
+	readonly session: string | null;
+	readonly generation: number | null;
+	readonly startedAt: string | null;
+	readonly endedAt: string | null;
+	readonly outcome: ExecutionOutcome | null;
+	/** The body's entries; null when the file can't be parsed. */
+	readonly body: ExecutionBody | null;
+	readonly diagnostics: readonly Diagnostic[];
+	/** No error: ShipFR may write it. */
+	readonly valid: boolean;
+	/** It declares a newer schema: shown, never written. */
+	readonly newerSchema: boolean;
+}
+
+/** An execution file as it is on disk: its values where they follow their rule, and every problem on its own. */
+export function viewExecution(
+	name: string,
+	read: Exclude<SourceRead, { kind: "missing" }>,
+	projectUid: string,
+): ExecutionFile {
+	const file = `${EXECUTIONS_FOLDER}/${name}`;
+	const none = {
+		name,
+		file,
+		uid: null,
+		id: null,
+		issueUid: null,
+		agent: null,
+		actor: null,
+		via: null,
+		session: null,
+		generation: null,
+		startedAt: null,
+		endedAt: null,
+		outcome: null,
+		body: null,
+		valid: false,
+		newerSchema: false,
+	};
+	if (read.kind === "unreadable") {
+		return {
+			...none,
+			revision: null,
+			diagnostics: [
+				{
+					code: "file.unreadable",
+					severity: "error",
+					message: `${file} can't be read: ${read.message}.`,
+				},
+			],
+		};
+	}
+	const { source } = read;
+	if (!source.ok) return { ...none, revision: source.revision, diagnostics: source.diagnostics };
+
+	const validation = validateFrontmatter(source, EXECUTION_RULES);
+	const at = locate(source);
+	const diagnostics: Diagnostic[] = [...validation.diagnostics];
+	const value = <T>(key: string): T | null =>
+		validation.brokenKeys.has(key) ? null : ((source.data[key] as T | undefined) ?? null);
+	const project = value<string>("project_uid");
+	if (project !== null && project !== projectUid) {
+		diagnostics.push({
+			code: "validation.project_mismatch",
+			severity: "error",
+			message: `\`project_uid\` is ${project}, but the project's descriptor has ${projectUid}.`,
+			...at("project_uid"),
+		});
+	}
+	const endedAt = value<string>("ended_at");
+	const ended = value<ExecutionOutcome>("outcome");
+	if ((endedAt === null) !== (ended === null) && !validation.brokenKeys.has("ended_at")) {
+		const missing = endedAt === null ? "ended_at" : "outcome";
+		diagnostics.push({
+			code: "validation.missing_key",
+			severity: "error",
+			message: `\`${missing}\` is required with \`${missing === "ended_at" ? "outcome" : "ended_at"}\`: an execution ends with both.`,
+			...at(missing === "ended_at" ? "outcome" : "ended_at"),
+		});
+	}
+	const id = value<string>("id");
+	if (id !== null && executionNameId(name) !== null && executionNameId(name) !== id) {
+		diagnostics.push({
+			code: "identity.file_name_mismatch",
+			severity: "warning",
+			message: `The file is named ${name}, but its \`id\` is ${id}.`,
+			...at("id"),
+		});
+	}
+	const body = readExecutionBody(source.body);
+	diagnostics.push(...entryDiagnostics(body, source, ended));
+
+	const ordered = sortDiagnostics(diagnostics);
+	return {
+		name,
+		file,
+		revision: source.revision,
+		uid: value("uid"),
+		id,
+		issueUid: value("issue_uid"),
+		agent: value("agent"),
+		actor: value("actor"),
+		via: value("via"),
+		session: value("session"),
+		generation: value("generation"),
+		startedAt: value("started_at"),
+		endedAt,
+		outcome: ended,
+		body,
+		diagnostics: ordered,
+		valid: !hasError(ordered),
+		newerSchema: validation.newerSchema,
+	};
+}
+
+/** ADR 0014's reading rules for entries: notes and warnings that never block anything. */
+function entryDiagnostics(
+	body: ExecutionBody,
+	source: Extract<ParsedSource, { ok: true }>,
+	ended: ExecutionOutcome | null,
+): Diagnostic[] {
+	const line = (bodyLine: number): number => source.bodyLine + bodyLine - 1;
+	const diagnostics: Diagnostic[] = body.unknown.map(({ heading, line: at }) => ({
+		code: "execution.unknown_entry",
+		severity: "note",
+		message: `"## ${heading}" is not an entry ShipFR knows; it is kept as written.`,
+		line: line(at),
+	}));
+	const counts = new Map<string, number>();
+	let closed = false;
+	for (const entry of body.entries) {
+		const heading = `${entry.kind}${entry.n === null ? "" : ` ${entry.n}`}`;
+		const count = (counts.get(entry.kind) ?? 0) + 1;
+		counts.set(entry.kind, count);
+		if (closed) {
+			diagnostics.push({
+				code: "execution.entry_order",
+				severity: "warning",
+				message: `"${heading}" comes after the execution ended.`,
+				line: line(entry.line),
+			});
+		} else if (entry.n !== null && entry.n !== count) {
+			diagnostics.push({
+				code: "execution.entry_order",
+				severity: "warning",
+				message: `"${heading}" is ${entry.kind} number ${count} in the file.`,
+				line: line(entry.line),
+			});
+		}
+		if (entry.kind === "Submitted" || entry.kind === "Ended") closed = true;
+		const shape = ENTRY_SHAPES[entry.kind];
+		for (const [label] of entry.facts) {
+			if (!shape.facts.includes(label)) {
+				diagnostics.push(unknown(`"${label}" is not a fact of ${heading}`, line(entry.line)));
+			}
+		}
+		for (const [name] of entry.fields) {
+			if (!shape.fields.includes(name)) {
+				diagnostics.push(unknown(`"### ${name}" is not a field of ${heading}`, line(entry.line)));
+			}
+		}
+	}
+	const last = body.entries.at(-1);
+	const lastEnd =
+		last?.kind === "Submitted"
+			? "submitted"
+			: last?.kind === "Ended"
+				? (last.facts.find(([label]) => label === "Reason")?.[1] ?? null)
+				: null;
+	if (ended !== null ? lastEnd !== ended : lastEnd !== null) {
+		diagnostics.push({
+			code: "execution.end_mismatch",
+			severity: "warning",
+			message:
+				ended === null
+					? "The last entry ends the execution, but the frontmatter has no `outcome`."
+					: `\`outcome\` is ${ended}, but the last entry ${last === undefined ? "is missing" : `is "${last.kind}"${lastEnd === null ? "" : ` (${lastEnd})`}`}.`,
+			...(last === undefined ? {} : { line: line(last.line) }),
+		});
+	}
+	return diagnostics;
+}
+
+function unknown(what: string, line: number): Diagnostic {
+	return {
+		code: "metadata.unknown_key",
+		severity: "note",
+		message: `${what}; it is kept as written.`,
+		line,
+	};
+}
+
+/** Every execution file of a project, read and checked on its own; a file removed meanwhile is left out. */
+export async function loadExecutions(
+	content: ContentReader,
+	root: string,
+	projectUid: string,
+	/** Only names this keeps, so a command on one issue reads only its files. */
+	keep: (name: string) => boolean = () => true,
+): Promise<Outcome<ExecutionFile[]>> {
+	const folder = await content.listExecutionFiles(root);
+	if (folder.kind === "unreadable") {
+		return failure(
+			"io.failure",
+			`${EXECUTIONS_FOLDER} at ${root} can't be read: ${folder.message}.`,
+			{ details: { path: root } },
+		);
+	}
+	const reads = await Promise.all(
+		folder.names
+			.filter(keep)
+			.map(
+				async (name): Promise<[string, SourceRead]> => [
+					name,
+					await content.readExecutionFile(root, name),
+				],
+			),
+	);
+	const files: ExecutionFile[] = [];
+	for (const [name, read] of reads) {
+		if (read.kind !== "missing") files.push(viewExecution(name, read, projectUid));
+	}
+	return success(files);
+}
+
+/** Whether a file name may hold one of the issue's executions: its ID, `-e`, a number, in any case. */
+export function namesIssue(issueId: string): (name: string) => boolean {
+	const prefix = `${issueId.toLowerCase()}-e`;
+	return (name) => name.toLowerCase().startsWith(prefix);
+}
+
+/** How an execution ended, when it did: the outcome, when, and by whom (for `revoked` and `reset`). */
+export interface ExecutionEnd {
+	readonly outcome: ExecutionOutcome;
+	/** Null when no one recorded when (the claim it ran under is gone). */
+	readonly at: string | null;
+	readonly by: string | null;
+}
+
+/**
+ * How a live-looking execution ended, from the claim it runs under (ADR 0014's states), or null while it is alive:
+ * its claim's generation is the execution's, held, from the project's current epoch, with its lease running.
+ */
+export function derivedEnd(
+	row: Pick<ExecutionRecord, "generation">,
+	record: ClaimRecord | null,
+	time: ClaimTime,
+	epoch: ClaimEpoch,
+): ExecutionEnd | null {
+	if (record === null || record.generation !== row.generation) {
+		return { outcome: "expired", at: null, by: null };
+	}
+	if (record.state === "released") return { outcome: "released", at: record.endedAt, by: null };
+	if (record.state === "revoked") {
+		return { outcome: "revoked", at: record.endedAt, by: record.endedBy };
+	}
+	if (record.epoch !== epoch.epoch) return { outcome: "reset", at: epoch.rotatedAt, by: epoch.by };
+	if (time.stepped) return { outcome: "expired", at: new Date(time.now).toISOString(), by: null };
+	if (time.now >= Date.parse(record.expiresAt)) {
+		return { outcome: "expired", at: record.expiresAt, by: null };
+	}
+	return null;
+}
+
+/** The runtime store's view of a project's executions, for working out each one's state. */
+export type Liveness =
+	| {
+			readonly kind: "read";
+			readonly rows: ReadonlyMap<string, ExecutionRecord>;
+			readonly claims: ReadonlyMap<string, ClaimRecord>;
+			readonly time: ClaimTime;
+			readonly epoch: ClaimEpoch;
+	  }
+	| { readonly kind: "unavailable" };
+
+export function livenessOf(read: ExecutionsRead, clock: Date): Liveness {
+	if (read.kind === "unavailable") return { kind: "unavailable" };
+	return {
+		kind: "read",
+		rows: new Map(read.executions.map((row) => [row.uid, row])),
+		claims: read.claims,
+		time: claimTime(clock, read.highWater),
+		epoch: read.epoch,
+	};
+}
+
+/** An execution's state now, when it ended, and its last update (ADR 0014's States and liveness). */
+function stateOf(
+	file: ExecutionFile,
+	liveness: Liveness,
+): { state: ExecutionState; endedAt: string | null; lastUpdate: string | null } {
+	const lastAt = lastEntryAt(file);
+	if (file.outcome !== null) {
+		return { state: file.outcome, endedAt: file.endedAt, lastUpdate: lastAt };
+	}
+	const row =
+		liveness.kind === "read" && file.uid !== null ? liveness.rows.get(file.uid) : undefined;
+	if (liveness.kind === "unavailable" || row === undefined) {
+		return { state: "orphaned", endedAt: null, lastUpdate: lastAt };
+	}
+	const lastUpdate = later(lastAt, row.lastSeenAt);
+	if (row.endedAt !== null && row.outcome !== null) {
+		return { state: row.outcome, endedAt: row.endedAt, lastUpdate };
+	}
+	const end = derivedEnd(
+		row,
+		liveness.claims.get(row.issueUid) ?? null,
+		liveness.time,
+		liveness.epoch,
+	);
+	if (end !== null) return { state: end.outcome, endedAt: end.at, lastUpdate };
+	return { state: isWaiting(file) ? "waiting" : "running", endedAt: null, lastUpdate };
+}
+
+/** Running, and the last entry asks for an answer: a Progress with a Blocker, or a Handoff with Open input. */
+function isWaiting(file: ExecutionFile): boolean {
+	const last = file.body?.entries.at(-1);
+	if (last === undefined) return false;
+	const asks = last.kind === "Progress" ? "Blocker" : last.kind === "Handoff" ? "Open input" : null;
+	return asks !== null && last.fields.some(([name, value]) => name === asks && value !== "");
+}
+
+function lastEntryAt(file: ExecutionFile): string | null {
+	const last = file.body?.entries.at(-1);
+	return last?.facts.find(([label]) => label === "At")?.[1] ?? null;
+}
+
+function later(a: string | null, b: string | null): string | null {
+	if (a === null) return b;
+	if (b === null) return a;
+	return Date.parse(a) >= Date.parse(b) ? a : b;
+}
+
+/** An execution as lists show it. `issueId` is the readable ID of its issue, when the project has it. */
+export function summarize(
+	file: ExecutionFile,
+	liveness: Liveness,
+	issueId: string | null,
+): ExecutionSummary {
+	const { state, endedAt, lastUpdate } = stateOf(file, liveness);
+	return {
+		uid: file.uid,
+		id: file.id ?? executionNameId(file.name) ?? file.name.replace(/\.md$/, ""),
+		file: file.file,
+		issue: { uid: file.issueUid, id: issueId },
+		agent: file.agent,
+		actor: file.actor,
+		via: file.via,
+		session: file.session,
+		generation: file.generation,
+		started_at: file.startedAt,
+		ended_at: endedAt,
+		state,
+		last_update: lastUpdate,
+		entries: file.body?.entries.length ?? 0,
+		revision: file.revision ?? "",
+		diagnostics: file.diagnostics,
+	};
+}
+
+/** The live execution `issue show` gives, from the summary of a running or waiting one. */
+export function viewOfLive(summary: ExecutionSummary): ExecutionView | null {
+	if (summary.state !== "running" && summary.state !== "waiting") return null;
+	if (summary.uid === null || summary.actor === null) return null;
+	return {
+		uid: summary.uid,
+		id: summary.id,
+		state: summary.state,
+		agent: summary.agent,
+		actor: summary.actor,
+		session: summary.session,
+		last_update: summary.last_update ?? summary.started_at ?? "",
+	};
+}
+
+/** An entry as `execution show` gives it. */
+export function entryOf(entry: ExecutionEntrySource): ExecutionEntry {
+	return {
+		kind: entry.kind.toLowerCase() as ExecutionEntry["kind"],
+		n: entry.n,
+		at: entry.facts.find(([label]) => label === "At")?.[1] ?? null,
+		facts: Object.fromEntries(entry.facts),
+		text: entry.text,
+		fields: Object.fromEntries(entry.fields),
+	};
+}

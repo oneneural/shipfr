@@ -80,6 +80,9 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 		addAgent: answer,
 		showAgent: answer,
 		removeAgent: answer,
+		startExecution: answer,
+		listExecutions: answer,
+		showExecution: answer,
 	};
 }
 
@@ -463,6 +466,7 @@ describe("issue commands", () => {
 				blocks: [],
 				documents: [],
 				claim: null,
+				execution: null,
 				states: SIMPLE_WORKFLOW.states,
 			};
 			const showApi = fakeApi({ ok: true, value: showValue, warnings: [] });

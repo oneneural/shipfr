@@ -301,7 +301,7 @@ These keep each file readable and each answer bounded. General size limits (SHIP
 
 ### Speed budgets
 
-No measurement exists yet, so each budget is relative, on the installed binary on macOS, and the task that builds the command measures it and records the numbers in a dated section of this record, as ADR 0013's was:
+Each budget is relative, on the installed binary on macOS, and the task that builds the command measures it and records the numbers in a dated section of this record, as ADR 0013's was:
 
 | Operation | Budget |
 | --- | --- |
@@ -312,6 +312,26 @@ No measurement exists yet, so each budget is relative, on the installed binary o
 | `issue show` with a live execution | At most v0.7's `issue show` plus 50 ms: one read-only runtime query and one execution file |
 | `execution list` over 1,000 execution files | At most `issue list` over 1,000 issues plus 100 ms: frontmatter only, one bulk runtime read |
 | `issue list`, `issue ready`, `issue next` | Unchanged, within 5% of v0.7 on ADR 0013's 2,500-issue project: they read no execution file |
+
+### Measured: executions, 2026-12-03
+
+SHIP-277.3, on the installed binary (`shipfr-0.7.0-pre.1.tgz` packed from the executions branch, installed with npm into a temporary prefix, with a temporary `HOME` and `SHIPFR_HOME`), macOS on an Apple M4 Max, with other builds running on the machine (load average 8 to 16). Each command is a new process run from the project folder, with no service running, so it works in-process. One project of 1,000 issue files (todo, minimal frontmatter). Each round runs five pairs: `issue claim` on one issue, then `issue show` and `issue release` of it; `execution start` on the next issue, then `issue show` (with its live execution) and `issue release`, which ends the execution. Then 1,000 execution files (frontmatter and one Progress entry each) are added beside the 50 the rounds left, and `issue list` and `execution list` alternate five times a round. Five rounds; a round's figure is its median.
+
+| Command | Median | Round medians |
+| --- | --- | --- |
+| `issue claim --json` | 190 ms | 189, 190, 193, 192, 188 ms |
+| `execution start --json` | 205 ms | 204, 211, 210, 205, 205 ms |
+| `issue show --json`, no execution | 174 ms | 173, 174, 174, 172, 175 ms |
+| `issue show --json`, a live execution | 172 ms | 171, 174, 182, 170, 172 ms |
+| `issue list --json`, 1,000 issues | 174 ms | 177, 176, 173, 173, 174 ms |
+| `execution list --json`, 1,050 execution files | 187 ms | 186, 189, 191, 187, 186 ms |
+
+So each budget measured here holds:
+
+- **`execution start`** takes `issue claim`'s time plus 15 ms (budget: plus 50 ms). The claim is the same transaction with one more row; the rest is the project lock, the journal entry and creating one file. `issue claim --start` takes the same path.
+- **`issue show` with a live execution** is within noise of `issue show` without one (budget: plus 50 ms). The executions come with the claim read it already made, and it reads one execution file. The baseline is this build's `issue show` of an issue with no execution, not a v0.7 build's.
+- **`execution list` over 1,050 files** takes `issue list`'s time over 1,000 issues plus 13 ms (budget: plus 100 ms). It reads every file's frontmatter and `runtime.sqlite` once, and prints 20 rows where `issue list` prints 1,000.
+- Not measured here: `issue list`, `issue ready` and `issue next` on ADR 0013's 2,500 issues. They read no execution file and their code is unchanged. `progress`, `handoff`, `resume` and `submit` are measured by the tasks that build them.
 
 ### Versioning: `schema_version` stays 1
 

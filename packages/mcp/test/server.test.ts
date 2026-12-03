@@ -85,6 +85,9 @@ function fakeApi(
 		addAgent: answer("addAgent"),
 		showAgent: answer("showAgent"),
 		removeAgent: answer("removeAgent"),
+		startExecution: answer("startExecution"),
+		listExecutions: answer("listExecutions"),
+		showExecution: answer("showExecution"),
 	};
 }
 
@@ -128,7 +131,7 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("tools/list", () => {
-	it("lists the twenty-two tools with titles, annotations and object input schemas", async () => {
+	it("lists the twenty-four tools with titles, annotations and object input schemas", async () => {
 		const client = await connect(fakeApi());
 		const { tools } = await client.listTools();
 		expect(tools.map((t) => t.name)).toStrictEqual([
@@ -153,6 +156,8 @@ describe("tools/list", () => {
 			"issue_claim",
 			"issue_renew",
 			"issue_release",
+			"execution_list",
+			"execution_show",
 			"server_info",
 		]);
 		for (const t of tools) {
@@ -174,6 +179,7 @@ describe("tools/list", () => {
 			"project",
 			"claim",
 			"lease_minutes",
+			"start",
 			"idempotency_key",
 		]);
 		expect(byName.workflow_show?.annotations?.readOnlyHint).toBe(true);
@@ -224,13 +230,29 @@ describe("tools/list", () => {
 		);
 		expect(byName.issue_list?.inputSchema.additionalProperties).toBe(false);
 		// The token and the actor come from the server, never from the agent.
-		for (const name of ["issue_claim", "issue_renew"]) {
-			expect(Object.keys(byName[name]?.inputSchema.properties ?? {})).toStrictEqual([
-				"project",
-				"ref",
-				"lease_minutes",
-			]);
+		expect(Object.keys(byName.issue_claim?.inputSchema.properties ?? {})).toStrictEqual([
+			"project",
+			"ref",
+			"lease_minutes",
+			"start",
+		]);
+		expect(Object.keys(byName.issue_renew?.inputSchema.properties ?? {})).toStrictEqual([
+			"project",
+			"ref",
+			"lease_minutes",
+		]);
+		for (const name of ["execution_list", "execution_show"]) {
+			expect(byName[name]?.annotations?.readOnlyHint).toBe(true);
 		}
+		expect(byName.execution_show?.inputSchema.required).toStrictEqual(["ref"]);
+		expect(Object.keys(byName.execution_list?.inputSchema.properties ?? {})).toStrictEqual([
+			"project",
+			"issue",
+			"agent",
+			"live",
+			"limit",
+			"cursor",
+		]);
 		expect(Object.keys(byName.issue_release?.inputSchema.properties ?? {})).toStrictEqual([
 			"project",
 			"ref",
@@ -306,6 +328,26 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 			{ scope: { cwd: CWD, project: "ATL" }, limit: 5, cursor: "c1" },
 		],
 		["issue_next", {}, "nextIssue", { scope: { cwd: CWD } }],
+		["execution_list", {}, "listExecutions", { scope: { cwd: CWD } }],
+		[
+			"execution_list",
+			{ project: "ATL", issue: "ATL-1", agent: "ship-cl", live: true, limit: 5, cursor: "c1" },
+			"listExecutions",
+			{
+				scope: { cwd: CWD, project: "ATL" },
+				issue: "ATL-1",
+				agent: "ship-cl",
+				live: true,
+				limit: 5,
+				cursor: "c1",
+			},
+		],
+		[
+			"execution_show",
+			{ ref: "atl-1-e1", limit: 3 },
+			"showExecution",
+			{ scope: { cwd: CWD }, ref: "atl-1-e1", limit: 3 },
+		],
 		[
 			"issue_next",
 			{ project: "ATL", lease_minutes: 30 },
@@ -1066,6 +1108,26 @@ describe("claims", () => {
 		expect(JSON.stringify(envelope)).not.toContain(TOKEN);
 	});
 
+	it("opens an execution with start, under the session's holder, and tracks the claim", async () => {
+		const calls: Calls = [];
+		const client = await connect(fakeApi({ claimIssue: held("u1", "claimed", view) }, calls));
+		const { isError } = await call(client, "issue_claim", { ref: "ATL-1", start: true });
+		expect(isError).toBeFalsy();
+		expect(calls).toStrictEqual([
+			[
+				"claimIssue",
+				{
+					scope: { cwd: CWD },
+					ref: "ATL-1",
+					holder: { token: TOKEN, actor: "ship-cl", via: "mcp test" },
+					start: true,
+				},
+			],
+		]);
+		const renewed = await call(client, "issue_renew", { ref: "ATL-1", start: true });
+		expect(renewed.isError).toBe(true);
+	});
+
 	it("issue_next with claim takes it with the session's holder, and the session releases it at the end", async () => {
 		const calls: Calls = [];
 		const project = {
@@ -1244,7 +1306,7 @@ describe("server_info", () => {
 			service: { version: "1.2.3", current: true },
 			tools: { count: TOOLS.length, names: TOOLS.map((t) => t.name) },
 		});
-		expect(data.tools.count).toBe(22);
+		expect(data.tools.count).toBe(24);
 		expect(JSON.stringify(envelope)).not.toContain(TOKEN);
 		expect(calls).toContainEqual(["showProject", { cwd: CWD }]);
 	});

@@ -5,7 +5,8 @@ import type {
 	ProjectDetail,
 	ReadyExclusion,
 } from "@shipfr/contracts";
-import { type Asked, applyClaim, type ClaimPorts, parseRequest } from "./claims.ts";
+import { type Asked, parseRequest } from "./claims.ts";
+import { claimAndRecord, type ExecutionPorts } from "./execution-writes.ts";
 import { parseIdempotencyKey, takeKey } from "./idempotency.ts";
 import { refOf } from "./issues.ts";
 import { failure, success } from "./outcome.ts";
@@ -42,26 +43,26 @@ export async function peekNext(
  * the next. The status never changes. With an idempotency key, a repeat returns the first call's issue and claim.
  */
 export async function claimNext(
-	ports: ClaimPorts,
+	ports: ExecutionPorts,
 	project: ProjectDetail,
 	ask: NextAsk,
 ): Promise<Outcome<NextIssue>> {
 	const asked = checkClaim(ask);
 	if (!asked.ok) return asked;
-	const { key, claim } = asked.value;
+	const { key, claim, start } = asked.value;
 	if (key !== null) {
 		// The holder is left out of the comparison, as for edits: a repeat by another holder gets the first answer.
 		const taken = await takeKey<NextIssue>(ports.runtime, ports.clock, {
 			key,
 			operation: "issue.next",
 			projectUid: project.uid,
-			input: { claim: true, lease_minutes: ask.lease_minutes },
+			input: { claim: true, lease_minutes: ask.lease_minutes, start: ask.start },
 		});
 		if (taken !== null) return taken;
 	}
 	let outcome: Outcome<NextIssue>;
 	try {
-		outcome = await pickAndClaim(ports, project, claim);
+		outcome = await pickAndClaim(ports, project, claim, start);
 	} catch (error) {
 		if (key !== null) await ports.runtime.releaseKey(key).catch(() => undefined);
 		throw error;
@@ -75,9 +76,10 @@ export async function claimNext(
 }
 
 async function pickAndClaim(
-	ports: ClaimPorts,
+	ports: ExecutionPorts,
 	project: ProjectDetail,
 	asked: Asked,
+	start: boolean,
 ): Promise<Outcome<NextIssue>> {
 	const work = await readyWork(
 		ports.content,
@@ -87,18 +89,25 @@ async function pickAndClaim(
 	if (!work.ok) return work;
 	for (const entry of work.value.ready) {
 		const { row } = entry;
-		const claimed = await applyClaim(ports, project, "claim", asked, {
-			uid: row.uid,
-			id: row.id,
-			title: row.title,
-			file: entry.file,
-			name: entry.name,
-		});
+		const claimed = await claimAndRecord(
+			ports,
+			project,
+			"claim",
+			asked,
+			{ uid: row.uid, id: row.id, title: row.title, file: entry.file, name: entry.name },
+			{ start, files: true },
+		);
 		if (claimed.ok) {
-			return success({ project: refOf(project), issue: row, claim: claimed.value.claim }, [
-				...work.warnings,
-				...claimed.warnings,
-			]);
+			const { claim, execution } = claimed.value;
+			return success(
+				{
+					project: refOf(project),
+					issue: row,
+					claim,
+					...(execution === undefined ? {} : { execution }),
+				},
+				[...work.warnings, ...claimed.warnings],
+			);
 		}
 		if (claimed.error.code !== "conflict.claim_held") return claimed;
 	}
@@ -136,6 +145,13 @@ function checkPeek(ask: NextAsk): Outcome<null> {
 			details: { field: "claim" },
 		});
 	}
+	if (ask.start !== undefined) {
+		return failure(
+			"invalid_input",
+			"start goes with --claim (MCP: claim: true): without it, next only looks and opens nothing.",
+			{ hint: "Add --claim to take the issue, or leave start out.", details: { field: "start" } },
+		);
+	}
 	for (const field of ["lease_minutes", "idempotency_key"] as const) {
 		if (ask[field] !== undefined) {
 			return failure(
@@ -151,13 +167,20 @@ function checkPeek(ask: NextAsk): Outcome<null> {
 	return success(null);
 }
 
-function checkClaim(ask: NextAsk): Outcome<{ readonly claim: Asked; readonly key: string | null }> {
+function checkClaim(
+	ask: NextAsk,
+): Outcome<{ readonly claim: Asked; readonly key: string | null; readonly start: boolean }> {
 	const key = parseIdempotencyKey(ask.idempotency_key);
 	if (!key.ok) return key;
+	if (ask.start !== undefined && typeof ask.start !== "boolean") {
+		return failure("invalid_input", "start must be true or false.", {
+			details: { field: "start" },
+		});
+	}
 	const claim = parseRequest("claim", {
 		...(ask.holder === undefined ? {} : { holder: ask.holder }),
 		...(ask.lease_minutes === undefined ? {} : { lease_minutes: ask.lease_minutes }),
 	});
 	if (!claim.ok) return claim;
-	return success({ claim: claim.value, key: key.value });
+	return success({ claim: claim.value, key: key.value, start: ask.start === true });
 }

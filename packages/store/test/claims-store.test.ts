@@ -98,6 +98,7 @@ describe("claims in runtime.sqlite", () => {
 			highWater: null,
 			epoch: EPOCH_1,
 			heldGeneration: null,
+			executions: [],
 		});
 		const again = await store.updateClaim(KEY, TOKEN, keep(null, false));
 		expect(again).toStrictEqual({
@@ -106,6 +107,7 @@ describe("claims in runtime.sqlite", () => {
 			highWater: "2026-12-02T10:00:00.000Z",
 			epoch: EPOCH_1,
 			heldGeneration: 1,
+			executions: [],
 		});
 		expect((await store.updateClaim(KEY, OTHER_TOKEN, keep(null, false))).holds).toBe(false);
 		expect((await store.updateClaim(KEY, null, keep(null, false))).holds).toBe(false);
@@ -155,6 +157,7 @@ describe("claims in runtime.sqlite", () => {
 		const read = await store.readClaim(KEY);
 		expect(read).toStrictEqual({
 			kind: "read",
+			executions: [],
 			record: record({ expiresAt: "2026-12-02T09:00:00.000Z" }),
 			highWater: "2026-12-02T09:00:00.000Z",
 			epoch: 1,
@@ -175,6 +178,7 @@ describe("claims in runtime.sqlite", () => {
 		).rejects.toBe(bug);
 		expect(await store.readClaim(KEY)).toStrictEqual({
 			kind: "read",
+			executions: [],
 			record: null,
 			highWater: null,
 			epoch: 1,
@@ -276,6 +280,7 @@ describe("reading claims", () => {
 		const store = open(data);
 		expect(await store.readClaim(KEY)).toStrictEqual({
 			kind: "read",
+			executions: [],
 			record: null,
 			highWater: null,
 			epoch: 1,
@@ -294,6 +299,7 @@ describe("reading claims", () => {
 		const reader = open(data);
 		expect(await reader.readClaim(KEY)).toStrictEqual({
 			kind: "read",
+			executions: [],
 			record: record(),
 			highWater: "2026-12-02T10:00:00.000Z",
 			epoch: 1,
@@ -329,6 +335,7 @@ describe("reading claims", () => {
 		const reader = open(data);
 		expect(await reader.readClaim(KEY)).toStrictEqual({
 			kind: "read",
+			executions: [],
 			record: null,
 			highWater: null,
 			epoch: 1,
@@ -468,10 +475,12 @@ describe("fencing in runtime.sqlite", () => {
 			highWater: "2026-12-02T10:00:00.000Z",
 			epoch: EPOCH_1,
 			heldGeneration: 1,
+			executions: [],
 		});
 		expect(await store.readFence(KEY, OTHER_TOKEN)).toMatchObject({
 			holds: true,
 			heldGeneration: 2,
+			executions: [],
 		});
 		expect(await store.readFence(KEY, null)).toMatchObject({ holds: false, heldGeneration: null });
 		store.close();
@@ -538,6 +547,7 @@ describe("fencing in runtime.sqlite", () => {
 		const read = await again.readClaim(KEY);
 		expect(read).toStrictEqual({
 			kind: "read",
+			executions: [],
 			record: record(),
 			highWater: "2026-12-02T10:00:00.000Z",
 			epoch: 3,
@@ -561,6 +571,7 @@ describe("fencing in runtime.sqlite", () => {
 		const reader = open(data);
 		expect(await reader.readClaim(KEY)).toStrictEqual({
 			kind: "read",
+			executions: [],
 			record: record({ generation: 3 }),
 			highWater: "2026-12-02T10:00:00.000Z",
 			epoch: 1,
@@ -583,6 +594,7 @@ describe("fencing in runtime.sqlite", () => {
 			highWater: "2026-12-02T10:00:00.000Z",
 			epoch: EPOCH_1,
 			heldGeneration: 3,
+			executions: [],
 		});
 		writer.close();
 		expect(version()).toStrictEqual({ user_version: 5 });

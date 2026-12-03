@@ -1,0 +1,154 @@
+import type {
+	ExecutionChange,
+	ExecutionEntry,
+	ExecutionList,
+	ExecutionShow,
+	ExecutionStart,
+	ExecutionSummary,
+	ExecutionView,
+} from "@shipfr/contracts";
+import {
+	columns,
+	count,
+	diagnosticLines,
+	type HumanContext,
+	holderText,
+	indent,
+	labelled,
+	moreLines,
+	projectLine,
+	shown,
+} from "./format.ts";
+
+// Human output of executions (ADR 0014): start, list and show, and the line other commands print about one.
+
+/** `execution start`: the claim and the execution opened under it, or the live one returned as it is. */
+export function executionStart(
+	{ project, issue, change, claim, execution }: ExecutionStart,
+	ctx: HumanContext,
+): string {
+	const { style } = ctx;
+	const name = shown(issue.id, issue.uid);
+	const headline =
+		change === "started"
+			? `Started ${execution.id} on ${name}  ${shown(issue.title, "(no title)")}`
+			: `${execution.id} on ${name} is running; the claim is renewed`;
+	return `${[
+		style.bold(projectLine(project, ctx)),
+		"",
+		style.bold(headline),
+		...labelled(
+			[
+				["Claimed by", holderText(claim)],
+				["Until", claim.expires_at],
+				["Generation", String(claim.generation)],
+				["File", execution.file],
+			],
+			style,
+		),
+		"",
+		style.dim(
+			`Release the claim when you stop (\`shipfr issue release ${name}\`): the execution ends with it.`,
+		),
+	].join("\n")}\n`;
+}
+
+/** The line a claim, a release or `issue next` prints about the execution it opened, kept or ended. */
+export function executionChangeLine({ change, execution }: ExecutionChange): [string, string] {
+	const said = { started: "started", unchanged: "running", ended: `ended (${execution.state})` };
+	return ["Execution", `${execution.id}  ${said[change]}  ${execution.file}`];
+}
+
+/** `issue show`'s line about the live execution. */
+export function liveExecutionLine(execution: ExecutionView): string {
+	return `${execution.id}  ${execution.state}, last update ${execution.last_update}`;
+}
+
+/** `execution list`: one row per execution, newest first. */
+export function executionList(
+	{ project, executions, total, next_cursor }: ExecutionList,
+	ctx: HumanContext,
+): string {
+	const { style } = ctx;
+	if (total === 0) {
+		return `${[
+			style.bold(projectLine(project, ctx)),
+			"",
+			"No executions match. Start one with `shipfr execution start <issue>`.",
+		].join("\n")}\n`;
+	}
+	const rows = executions.map((e) => [
+		e.id,
+		e.state,
+		e.agent ?? e.actor ?? "-",
+		e.started_at ?? "-",
+		e.last_update ?? "-",
+		String(e.entries),
+	]);
+	return `${[
+		style.bold(projectLine(project, ctx)),
+		"",
+		style.bold(count(total, "execution")),
+		...columns([["ID", "STATE", "BY", "STARTED", "LAST UPDATE", "ENTRIES"], ...rows]),
+		...moreLines(next_cursor, executions.length, ctx),
+	].join("\n")}\n`;
+}
+
+/** `execution show`: the execution's facts, its last handoff, then its entries newest first. */
+export function executionShow(
+	{ project, execution, last_handoff, entries, next_cursor }: ExecutionShow,
+	ctx: HumanContext,
+): string {
+	const { style } = ctx;
+	const lines = [
+		style.bold(projectLine(project, ctx)),
+		"",
+		style.bold(`${execution.id}  ${execution.state}`),
+		...labelled(summaryFields(execution), style),
+	];
+	if (execution.diagnostics.length > 0) {
+		lines.push("", "Problems:", diagnosticLines(execution.diagnostics, ctx));
+	}
+	if (last_handoff !== null)
+		lines.push("", style.bold("Last handoff"), ...entryLines(last_handoff, ctx));
+	if (entries.length > 0) {
+		lines.push("", style.bold("Entries, newest first"));
+		for (const entry of entries) lines.push("", ...entryLines(entry, ctx, true));
+	}
+	lines.push(...moreLines(next_cursor, entries.length, ctx));
+	return `${lines.join("\n")}\n`;
+}
+
+function summaryFields(e: ExecutionSummary): [string, string][] {
+	return [
+		["Issue", shown(e.issue.id, e.issue.uid ?? "-")],
+		[
+			"By",
+			e.actor === null || e.via === null
+				? shown(e.agent, "-")
+				: holderText({ actor: e.actor, via: e.via, agent: e.agent }),
+		],
+		["Started", e.started_at ?? "-"],
+		...(e.ended_at === null ? [] : ([["Ended", e.ended_at]] as [string, string][])),
+		["Last update", e.last_update ?? "-"],
+		["Entries", String(e.entries)],
+		["File", e.file],
+	];
+}
+
+function entryLines(entry: ExecutionEntry, ctx: HumanContext, heading = false): string[] {
+	const { style } = ctx;
+	const title = `${entry.kind[0]?.toUpperCase()}${entry.kind.slice(1)}${entry.n === null ? "" : ` ${entry.n}`}`;
+	const lines: string[] = heading ? [style.bold(title)] : [];
+	lines.push(
+		...labelled(
+			Object.entries(entry.facts).map(([k, v]): [string, string] => [k, v]),
+			style,
+		),
+	);
+	if (entry.text.trim() !== "") lines.push(indent(entry.text.trim()));
+	for (const [name, value] of Object.entries(entry.fields)) {
+		lines.push(`  ${style.bold(name)}`, indent(indent(value.trim())));
+	}
+	return lines;
+}

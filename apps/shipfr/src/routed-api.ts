@@ -76,6 +76,9 @@ export function routedApi(
 		addAgent: through("addAgent"),
 		showAgent: through("showAgent"),
 		removeAgent: through("removeAgent"),
+		startExecution: through("startExecution"),
+		listExecutions: through("listExecutions"),
+		showExecution: through("showExecution"),
 	};
 }
 

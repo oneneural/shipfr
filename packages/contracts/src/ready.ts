@@ -1,5 +1,6 @@
 import type { Scope } from "./api.ts";
 import type { ClaimHolder, ClaimView } from "./claim.ts";
+import type { ExecutionChange } from "./execution.ts";
 import type { CriteriaProgress, IssueStatus, Priority, ProjectRef } from "./issue.ts";
 import type { WorkflowState } from "./workflow.ts";
 
@@ -85,6 +86,8 @@ export interface NextIssueInput {
 	 * `conflict.idempotency_reused`.
 	 */
 	readonly idempotency_key?: string;
+	/** With `claim`, also open an execution under the claim (ADR 0014), as `execution start` does. */
+	readonly start?: boolean;
 }
 
 /** The next ready issue: its row as `issue ready` gives it, and the claim taken on it (null without `claim`). */
@@ -93,4 +96,6 @@ export interface NextIssue {
 	readonly issue: ReadyIssue;
 	/** The caller's claim, from the same step; null when it only looked. */
 	readonly claim: ClaimView | null;
+	/** The execution opened under the claim, with `start`; absent otherwise. */
+	readonly execution?: ExecutionChange;
 }

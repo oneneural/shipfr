@@ -11,10 +11,16 @@ import {
 	scopeOf,
 } from "../runner.ts";
 
+/** `--start`: also open an execution under the claim (ADR 0014), as `execution start` does. */
+const START_OPTION = [
+	"--start",
+	"also open an execution under the claim, as `execution start` does (with next: needs --claim)",
+] as const;
+
 // Claims: `issue claim`, `renew`, `release`, `revoke`, and `issue next` (also `shipfr next`).
 export function registerClaims(cli: Runner, issue: Command): void {
 	for (const asked of ["claim", "renew"] as const) {
-		issue
+		const command = issue
 			.command(`${asked} <ref>`)
 			.description(
 				asked === "claim"
@@ -22,22 +28,27 @@ export function registerClaims(cli: Runner, issue: Command): void {
 					: "renew your claim on an issue before its lease ends",
 			)
 			.option(...LEASE_OPTION)
-			.option(...ACTOR_OPTION)
-			.action(async (ref: string, _options: unknown, command: Command) => {
-				const name: CommandName = asked === "claim" ? "issue.claim" : "issue.renew";
-				cli.ran = name;
-				const options = command.optsWithGlobals<ClaimOptions>();
-				const lease = cli.leaseOf(options);
-				if (typeof lease === "string") return cli.usage(lease);
-				const holder = await cli.holderOf(name, options);
-				if (holder === null) return;
-				const input = { scope: scopeOf(cli.io.cwd, options.project), ref, holder, ...lease };
-				const outcome =
-					asked === "claim"
-						? await cli.io.api.claimIssue(input)
-						: await cli.io.api.renewClaim(input);
-				cli.report(name, outcome, (value, here) => human.issueClaim(value, asked, here));
-			});
+			.option(...ACTOR_OPTION);
+		if (asked === "claim") command.option(...START_OPTION);
+		command.action(async (ref: string, _options: unknown, command: Command) => {
+			const name: CommandName = asked === "claim" ? "issue.claim" : "issue.renew";
+			cli.ran = name;
+			const options = command.optsWithGlobals<ClaimOptions & { start?: true }>();
+			const lease = cli.leaseOf(options);
+			if (typeof lease === "string") return cli.usage(lease);
+			const holder = await cli.holderOf(name, options);
+			if (holder === null) return;
+			const input = {
+				scope: scopeOf(cli.io.cwd, options.project),
+				ref,
+				holder,
+				...lease,
+				...(options.start === true ? { start: true } : {}),
+			};
+			const outcome =
+				asked === "claim" ? await cli.io.api.claimIssue(input) : await cli.io.api.renewClaim(input);
+			cli.report(name, outcome, (value, here) => human.issueClaim(value, asked, here));
+		});
 	}
 
 	issue
@@ -91,6 +102,7 @@ export function registerNext(cli: Runner, parent: Command, name: string): void {
 			"the next issue to start: the first of issue ready; with --claim, claim it in the same step so no one else gets it",
 		)
 		.option("--claim", "claim it for you in the same step (the status is unchanged)")
+		.option(...START_OPTION)
 		.option(...LEASE_OPTION)
 		.option(...ACTOR_OPTION)
 		.option(
@@ -100,7 +112,7 @@ export function registerNext(cli: Runner, parent: Command, name: string): void {
 		.action(async (_options: unknown, command: Command) => {
 			cli.ran = "issue.next";
 			const options = command.optsWithGlobals<
-				ClaimOptions & { claim?: boolean; idempotencyKey?: string }
+				ClaimOptions & { claim?: boolean; start?: true; idempotencyKey?: string }
 			>();
 			const lease = cli.leaseOf(options);
 			if (typeof lease === "string") return cli.usage(lease);
@@ -113,6 +125,7 @@ export function registerNext(cli: Runner, parent: Command, name: string): void {
 			const outcome = await cli.io.api.nextIssue({
 				scope: scopeOf(cli.io.cwd, options.project),
 				...(options.claim === true ? { claim: true } : {}),
+				...(options.start === true ? { start: true } : {}),
 				...(holder === undefined ? {} : { holder }),
 				...lease,
 				...keyOf(options),

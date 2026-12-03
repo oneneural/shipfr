@@ -65,6 +65,9 @@ const inputs: { [K in keyof ShipfrApi]: Parameters<ShipfrApi[K]> } = {
 	addAgent: [{ name: "ship-cl", client: "claude-code" }],
 	showAgent: [{ name: "ship-cl" }],
 	removeAgent: [{ name: "ship-cl" }],
+	startExecution: [{ scope: { cwd: "/a" }, ref: "ATL-1", holder: HOLDER }],
+	listExecutions: [{ scope: { cwd: "/a" }, live: true }],
+	showExecution: [{ scope: { cwd: "/a" }, ref: "ATL-1-e1" }],
 };
 
 describe("the service client", () => {

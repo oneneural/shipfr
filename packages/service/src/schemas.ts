@@ -6,6 +6,7 @@ import type {
 	EditIssueInput,
 	IndexStatusInput,
 	ListDocsInput,
+	ListExecutionsInput,
 	ListIssuesInput,
 	MountDocsInput,
 	NextIssueInput,
@@ -21,8 +22,10 @@ import type {
 	ShipfrApi,
 	ShowAgentInput,
 	ShowDocInput,
+	ShowExecutionInput,
 	ShowIssueInput,
 	ShowWorkflowInput,
+	StartExecutionInput,
 	UnmountDocsInput,
 	UseWorkflowInput,
 	ValidateWorkflowInput,
@@ -178,6 +181,7 @@ const claimIssue = exact<ClaimIssueInput>()(
 		ref: text,
 		holder,
 		lease_minutes: z.number().exactOptional(),
+		start: z.boolean().exactOptional(),
 	}),
 );
 
@@ -187,6 +191,7 @@ const nextIssue = exact<NextIssueInput>()(
 		claim: z.boolean().exactOptional(),
 		holder: holder.exactOptional(),
 		lease_minutes: z.number().exactOptional(),
+		start: z.boolean().exactOptional(),
 		idempotency_key: text.exactOptional(),
 	}),
 );
@@ -275,6 +280,36 @@ const showAgent = exact<ShowAgentInput>()(z.strictObject({ name: text }));
 
 const removeAgent = exact<RemoveAgentInput>()(z.strictObject({ name: text }));
 
+const startExecution = exact<StartExecutionInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		ref: text,
+		holder,
+		lease_minutes: z.number().exactOptional(),
+		idempotency_key: text.exactOptional(),
+	}),
+);
+
+const listExecutions = exact<ListExecutionsInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		issue: text.exactOptional(),
+		agent: text.exactOptional(),
+		live: z.boolean().exactOptional(),
+		limit: z.number().exactOptional(),
+		cursor: text.exactOptional(),
+	}),
+);
+
+const showExecution = exact<ShowExecutionInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		ref: text,
+		limit: z.number().exactOptional(),
+		cursor: text.exactOptional(),
+	}),
+);
+
 /** Methods that take no input get `{}` as their body. */
 const none = z.strictObject({});
 
@@ -310,4 +345,7 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	addAgent,
 	showAgent,
 	removeAgent,
+	startExecution,
+	listExecutions,
+	showExecution,
 };

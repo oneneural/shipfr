@@ -1,0 +1,322 @@
+import {
+	type ClaimView,
+	type Diagnostic,
+	EXECUTION_ENTRIES_DEFAULT,
+	EXECUTION_ENTRIES_MAX,
+	EXECUTION_LIST_DEFAULT,
+	EXECUTION_LIST_MAX,
+	EXECUTIONS_FOLDER,
+	type ExecutionList,
+	type ExecutionShow,
+	type ExecutionSummary,
+	type ExecutionView,
+	type ListExecutionsInput,
+	type Outcome,
+	type ProjectDetail,
+	type ShowExecutionInput,
+} from "@shipfr/contracts";
+import { AGENT_NAME } from "./agents.ts";
+import { claimTime } from "./claims.ts";
+import {
+	type ExecutionFile,
+	entryOf,
+	type Liveness,
+	livenessOf,
+	loadExecutions,
+	namesIssue,
+	parseExecutionRef,
+	splitExecutionId,
+	summarize,
+	viewExecution,
+	viewOfLive,
+} from "./executions.ts";
+import { findIssue, loadIssues, parseIssueRef, refOf } from "./issues.ts";
+import { failure, success } from "./outcome.ts";
+import { pageOf } from "./page.ts";
+import type { ClaimRead, ClaimReader, Clock, ContentReader } from "./ports.ts";
+
+interface ReadPorts {
+	readonly content: ContentReader;
+	readonly claims: { readonly reader: ClaimReader; readonly clock: Clock };
+}
+
+/**
+ * A project's executions, newest first (ADR 0014): each file's frontmatter and its state from one read-only pass
+ * over the runtime store, which never creates or migrates it. Filtered by issue, profile and liveness; a page of
+ * bounded rows without text.
+ */
+export async function listExecutions(
+	{ content, claims }: ReadPorts,
+	project: ProjectDetail,
+	ask: Omit<ListExecutionsInput, "scope">,
+): Promise<Outcome<ExecutionList>> {
+	const limit = checkLimit(ask.limit, EXECUTION_LIST_MAX);
+	if (!limit.ok) return limit;
+	if (ask.live !== undefined && typeof ask.live !== "boolean") {
+		return failure("invalid_input", "live must be true or false.", { details: { field: "live" } });
+	}
+	if (ask.agent !== undefined && (typeof ask.agent !== "string" || !AGENT_NAME.test(ask.agent))) {
+		return failure("invalid_input", `${JSON.stringify(ask.agent)} is not an agent profile name.`, {
+			details: { field: "agent", value: ask.agent ?? null },
+		});
+	}
+	let issue: { readonly uid: string; readonly id: string | null } | null = null;
+	if (ask.issue !== undefined) {
+		const wanted = parseIssueRef(ask.issue);
+		if (!wanted.ok) return wanted;
+		const loaded = await loadIssues(content, project);
+		if (!loaded.ok) return loaded;
+		const found = findIssue(loaded.value, wanted.value, project);
+		if (!found.ok) return found;
+		const { uid, id } = found.value.detail;
+		if (uid === null) return success(emptyList(project));
+		issue = { uid, id };
+	}
+	const files = await loadExecutions(
+		content,
+		project.path,
+		project.uid,
+		issue?.id == null ? undefined : namesIssue(issue.id),
+	);
+	if (!files.ok) return files;
+	const read = await claims.reader.readExecutions(project.uid);
+	const liveness = livenessOf(read, claims.clock.now());
+	const rows = files.value
+		.filter((file) => issue === null || file.issueUid === issue.uid)
+		.map((file) => summarize(file, liveness, issueIdOf(file)))
+		.filter((row) => ask.agent === undefined || row.agent === ask.agent)
+		.filter((row) => ask.live === undefined || isLive(row) === ask.live)
+		.sort(newestFirst);
+	const page = pageOf(
+		rows,
+		JSON.stringify([
+			"executions",
+			project.uid,
+			issue?.uid ?? null,
+			ask.agent ?? null,
+			ask.live ?? null,
+		]),
+		{ limit: limit.value ?? EXECUTION_LIST_DEFAULT, cursor: ask.cursor },
+	);
+	if (!page.ok) return page;
+	return success(
+		{
+			project: refOf(project),
+			executions: page.value.rows,
+			total: rows.length,
+			next_cursor: page.value.next_cursor,
+		},
+		unavailableWarning(read.kind === "unavailable" ? read.message : null),
+	);
+}
+
+/**
+ * One execution (ADR 0014): by its ID or UID, or by an issue, then its live execution, else its latest one. With its
+ * state, the last handoff in full, and its entries newest first, a page at a time. Reads only.
+ */
+export async function showExecution(
+	{ content, claims }: ReadPorts,
+	project: ProjectDetail,
+	ask: Omit<ShowExecutionInput, "scope">,
+): Promise<Outcome<ExecutionShow>> {
+	const limit = checkLimit(ask.limit, EXECUTION_ENTRIES_MAX);
+	if (!limit.ok) return limit;
+	const loaded = await loadIssues(content, project);
+	if (!loaded.ok) return loaded;
+	const issues = loaded.value;
+	const read = await claims.reader.readExecutions(project.uid);
+	const liveness = livenessOf(read, claims.clock.now());
+
+	const ref = parseExecutionRef(ask.ref);
+	let candidates: ExecutionFile[];
+	let byIssue = false;
+	if (ref.kind === "id") {
+		const files = await loadExecutions(content, project.path, project.uid, (name) =>
+			sameName(name, ref.id),
+		);
+		if (!files.ok) return files;
+		candidates = files.value;
+		if (candidates.length === 0) {
+			const all = await loadExecutions(content, project.path, project.uid);
+			if (!all.ok) return all;
+			candidates = all.value.filter((file) => file.id === ref.id);
+		}
+	} else {
+		const all = await loadExecutions(content, project.path, project.uid);
+		if (!all.ok) return all;
+		candidates = ref.kind === "uid" ? all.value.filter((file) => file.uid === ref.uid) : [];
+		if (candidates.length === 0) {
+			// Not an execution: an issue, whose live execution (else its latest) is shown.
+			const wanted = parseIssueRef(ask.ref);
+			if (!wanted.ok) {
+				return failure(
+					"invalid_input",
+					`"${ask.ref}" is not an execution or issue reference: use an execution ID such as ATL-44-e1, an issue ID such as ATL-44, or a UID.`,
+					{ details: { ref: ask.ref } },
+				);
+			}
+			const found = findIssue(issues, wanted.value, project);
+			if (!found.ok) {
+				if (ref.kind === "uid" && found.error.code === "not_found.issue") {
+					return notFound(project, ask.ref, "missing");
+				}
+				return found;
+			}
+			const uid = found.value.detail.uid;
+			const mine = all.value.filter((file) => uid !== null && file.issueUid === uid);
+			if (mine.length === 0) return notFound(project, ask.ref, "none");
+			const summaries = mine.map((file) => ({ file, row: summarize(file, liveness, null) }));
+			const live = summaries.find(({ row }) => isLive(row));
+			candidates = [
+				live?.file ??
+					(summaries.sort((a, b) => newestFirst(a.row, b.row))[0]?.file as ExecutionFile),
+			];
+			byIssue = true;
+		}
+	}
+	if (candidates.length === 0) return notFound(project, ask.ref, "missing");
+	if (candidates.length > 1 && !byIssue) {
+		return failure(
+			"not_found.execution",
+			`${candidates.length} files in ${EXECUTIONS_FOLDER} are ${ask.ref}: ${candidates.map((file) => file.file).join(", ")}.`,
+			{
+				hint: "Show one by its UID, and give the copied file a new uid and id.",
+				details: {
+					ref: ask.ref,
+					reason: "duplicate",
+					candidates: candidates.map(({ uid, id, file }) => ({ uid, id, file })),
+				},
+			},
+		);
+	}
+	const file = candidates[0] as ExecutionFile;
+	const issue = issues.find((candidate) => candidate.detail.uid === file.issueUid);
+	const summary = summarize(file, liveness, issue?.detail.id ?? issueIdOf(file));
+	const diagnostics: Diagnostic[] =
+		issue === undefined && file.issueUid !== null
+			? [
+					...summary.diagnostics,
+					{
+						code: "link.unresolved",
+						severity: "warning",
+						message: `\`issue_uid\` ${file.issueUid} names no issue of the project.`,
+						key: "issue_uid",
+					},
+				]
+			: [...summary.diagnostics];
+	const entries = (file.body?.entries ?? []).map(entryOf).reverse();
+	const lastHandoff = entries.find((entry) => entry.kind === "handoff") ?? null;
+	const page = pageOf(entries, JSON.stringify(["execution", file.uid, file.id]), {
+		limit: limit.value ?? EXECUTION_ENTRIES_DEFAULT,
+		cursor: ask.cursor,
+	});
+	if (!page.ok) return page;
+	return success(
+		{
+			project: refOf(project),
+			execution: { ...summary, diagnostics },
+			preamble: file.body?.preamble ?? "",
+			last_handoff: lastHandoff,
+			entries: page.value.rows,
+			next_cursor: page.value.next_cursor,
+		},
+		unavailableWarning(read.kind === "unavailable" ? read.message : null),
+	);
+}
+
+/**
+ * The live execution under an issue's live claim, as `issue show` gives it (ADR 0014): from the claim read it already
+ * made, and that one execution's file. Null when there is none, or the file can't be read.
+ */
+export async function liveExecutionOf(
+	content: ContentReader,
+	project: ProjectDetail,
+	issueId: string | null,
+	read: ClaimRead,
+	claim: ClaimView | null,
+	clock: Date,
+): Promise<ExecutionView | null> {
+	if (read.kind !== "read" || claim === null || read.record === null) return null;
+	const row = read.executions.find(
+		(candidate) => candidate.endedAt === null && candidate.generation === claim.generation,
+	);
+	if (row === undefined) return null;
+	const name = row.file.slice(EXECUTIONS_FOLDER.length + 1);
+	const source = await content.readExecutionFile(project.path, name);
+	if (source.kind === "missing") return null;
+	const file = viewExecution(name, source, project.uid);
+	if (file.uid !== row.uid) return null;
+	const liveness: Liveness = {
+		kind: "read",
+		rows: new Map([[row.uid, row]]),
+		claims: new Map([[row.issueUid, read.record]]),
+		time: claimTime(clock, read.highWater),
+		epoch: { epoch: read.epoch, rotatedAt: null, reason: null, by: null },
+	};
+	return viewOfLive(summarize(file, liveness, issueId));
+}
+
+function isLive(row: ExecutionSummary): boolean {
+	return row.state === "running" || row.state === "waiting";
+}
+
+/** Newest first: by start time, then by number, then by ID. */
+function newestFirst(a: ExecutionSummary, b: ExecutionSummary): number {
+	const at = (b.started_at ?? "").localeCompare(a.started_at ?? "");
+	if (at !== 0) return at;
+	const na = splitExecutionId(a.id)?.n ?? 0;
+	const nb = splitExecutionId(b.id)?.n ?? 0;
+	return nb - na || b.id.localeCompare(a.id);
+}
+
+/** The issue ID an execution names in its ID (`ATL-44` for `ATL-44-e1`). */
+function issueIdOf(file: ExecutionFile): string | null {
+	const id = file.id ?? file.name.replace(/\.md$/, "");
+	return splitExecutionId(id)?.issue ?? null;
+}
+
+function sameName(name: string, id: string): boolean {
+	return name.toLowerCase() === `${id.toLowerCase()}.md`;
+}
+
+function checkLimit(limit: unknown, max: number): Outcome<number | undefined> {
+	if (limit === undefined) return success(undefined);
+	if (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1 || limit > max) {
+		return failure("invalid_input", `The limit must be a whole number from 1 to ${max}.`, {
+			details: { field: "limit", value: limit },
+		});
+	}
+	return success(limit);
+}
+
+function emptyList(project: ProjectDetail): ExecutionList {
+	return { project: refOf(project), executions: [], total: 0, next_cursor: null };
+}
+
+function notFound<T>(project: ProjectDetail, ref: string, reason: "missing" | "none"): Outcome<T> {
+	return failure(
+		"not_found.execution",
+		reason === "none"
+			? `${ref} has no execution in ${project.key ?? project.path}.`
+			: `No execution in ${project.key ?? project.path} is ${ref}.`,
+		{
+			hint:
+				reason === "none"
+					? `Start one with \`shipfr execution start ${ref}\` (MCP: issue_claim with start).`
+					: "Run `shipfr execution list` (MCP: execution_list) to see the project's executions.",
+			details: { ref, reason },
+		},
+	);
+}
+
+function unavailableWarning(message: string | null): Diagnostic[] {
+	return message === null
+		? []
+		: [
+				{
+					code: "claims.unavailable",
+					severity: "warning",
+					message: `Claims can't be read, so every execution without an end is shown as orphaned: ${message}`,
+				},
+			];
+}

@@ -106,7 +106,7 @@ const validInputs: Record<keyof ShipfrApi, unknown> = {
 		due: "2026-12-01",
 		idempotency_key: "k-2",
 	},
-	claimIssue: { scope, ref: "ATL-42", holder: HOLDER, lease_minutes: 30 },
+	claimIssue: { scope, ref: "ATL-42", holder: HOLDER, lease_minutes: 30, start: true },
 	renewClaim: { scope, ref: "ATL-42", holder: HOLDER },
 	releaseClaim: { scope, ref: "ATL-42", holder: HOLDER },
 	revokeClaim: { scope, ref: "ATL-42", actor: "dana" },
@@ -141,6 +141,15 @@ const validInputs: Record<keyof ShipfrApi, unknown> = {
 	addAgent: { name: "ship-cl", client: "claude-code", notes: "Executor" },
 	showAgent: { name: "ship-cl" },
 	removeAgent: { name: "ship-cl" },
+	startExecution: {
+		scope,
+		ref: "ATL-42",
+		holder: HOLDER,
+		lease_minutes: 30,
+		idempotency_key: "k-3",
+	},
+	listExecutions: { scope, issue: "ATL-42", agent: "ship-cl", live: true, limit: 5, cursor: "c" },
+	showExecution: { scope, ref: "ATL-42-e1", limit: 5, cursor: "c" },
 };
 
 describe("the service's API routes", () => {

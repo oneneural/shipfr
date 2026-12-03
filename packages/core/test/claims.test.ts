@@ -332,8 +332,9 @@ describe("events", () => {
 			fields: null,
 			actor: "ship-cl",
 		});
-		// Claims and revokes, which can change the owner, take the project lock (SHIP-39); renewals and releases don't.
-		expect(t.ports.locks.taken).toStrictEqual(Array(6).fill(ATLAS_UID));
+		// Claims and revokes, which can change the owner, take the project lock (SHIP-39), and so do releases, which
+		// write the end of the execution they end (ADR 0014); renewals don't.
+		expect(t.ports.locks.taken).toStrictEqual(Array(8).fill(ATLAS_UID));
 	});
 });
 

@@ -21,6 +21,16 @@ export {
 	type FieldValue,
 	type StaleRevisionConflict,
 } from "./edit-source.ts";
+export {
+	type AppendEntryResult,
+	appendExecutionEntry,
+	type ExecutionBody,
+	type ExecutionEntryKind,
+	type ExecutionEntrySource,
+	formatExecutionEntry,
+	type NewExecutionEntry,
+	readExecutionBody,
+} from "./execution-entries.ts";
 export { type FileEntry, type FileValue, formatNewFile } from "./format-new-file.ts";
 export { type ParsedDocument, parseDocument } from "./parse-document.ts";
 export { type ParseIssueResult, parseIssue, parseSource } from "./parse-issue.ts";

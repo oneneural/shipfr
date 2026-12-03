@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { chmodSync, closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
+import { EXECUTION_OUTCOMES } from "@shipfr/contracts";
 import {
 	type ClaimDecision,
 	type ClaimEpoch,
@@ -12,6 +13,8 @@ import {
 	type ClaimsRead,
 	type EpochReason,
 	type EpochRotation,
+	type ExecutionRecord,
+	type ExecutionsRead,
 	type InterruptedWrite,
 	type KeyedOperation,
 	type KeyRequest,
@@ -142,6 +145,9 @@ const CLAIMS_SINCE = 3;
 /** The first schema version with claim epochs: in an older file every claim is from epoch 1. */
 const EPOCHS_SINCE = 4;
 
+/** The first schema version with executions (ADR 0014): an older file has none. */
+const EXECUTIONS_SINCE = 5;
+
 /** The schema version this ShipFR writes; a newer file is never written. */
 export const RUNTIME_SCHEMA_VERSION = MIGRATIONS.length;
 
@@ -189,6 +195,24 @@ interface Statements {
 	readonly recordHolder: StatementSync;
 	readonly liveInEpoch: StatementSync;
 	readonly rotate: StatementSync;
+	readonly executions: StatementSync;
+	readonly startExecution: StatementSync;
+	readonly endExecution: StatementSync;
+	readonly touchExecution: StatementSync;
+}
+
+interface ExecutionRow {
+	readonly uid: string;
+	readonly issue_uid: string;
+	readonly id: string;
+	readonly file: string;
+	readonly generation: number | bigint;
+	readonly agent: string | null;
+	readonly session: string | null;
+	readonly started_at: string;
+	readonly last_seen_at: string;
+	readonly ended_at: string | null;
+	readonly outcome: string | null;
 }
 
 interface EpochRow {
@@ -284,7 +308,7 @@ export function createFileRuntimeStore(
 		try {
 			if (opened !== undefined) {
 				const db = opened.db;
-				return inReadTransaction(db, () => read({ db, epochs: true }));
+				return inReadTransaction(db, () => read({ db, epochs: true, executions: true }));
 			}
 			if (!exists(path)) return read(null);
 			reading ??= await openReadOnly(path, busyTimeoutMs);
@@ -301,7 +325,9 @@ export function createFileRuntimeStore(
 			}
 			// A file from before claims has none; a read never brings it up.
 			if (version < CLAIMS_SINCE) return read(null);
-			return inReadTransaction(db, () => read({ db, epochs: version >= EPOCHS_SINCE }));
+			return inReadTransaction(db, () =>
+				read({ db, epochs: version >= EPOCHS_SINCE, executions: version >= EXECUTIONS_SINCE }),
+			);
 		} catch (error) {
 			reading?.close();
 			reading = undefined;
@@ -500,6 +526,29 @@ export function createFileRuntimeStore(
 							key.issueUid,
 						);
 					}
+					// The claim's executions change in the same transaction (ADR 0014).
+					const executions = decision.executions;
+					if (executions !== undefined) {
+						for (const end of executions.end) {
+							statements.endExecution.run(end.endedAt, end.outcome, end.uid);
+						}
+						for (const uid of executions.touch) statements.touchExecution.run(decision.seen, uid);
+						const start = executions.start;
+						if (start !== null) {
+							statements.startExecution.run(
+								start.uid,
+								key.projectUid,
+								key.issueUid,
+								start.id,
+								start.file,
+								start.generation,
+								start.agent,
+								start.session,
+								start.startedAt,
+								start.lastSeenAt,
+							);
+						}
+					}
 					statements.seen.run(decision.seen);
 					return decision.result;
 				});
@@ -525,9 +574,47 @@ export function createFileRuntimeStore(
 				return { epoch: before.epoch + 1, ended: Number(live.n) };
 			});
 		},
+		async touchExecution(uid: string, at: string): Promise<void> {
+			await use(({ statements }) => statements.touchExecution.run(at, uid));
+		},
+		async readExecutions(projectUid: string): Promise<ExecutionsRead> {
+			return readClaimTables((tables): ExecutionsRead => {
+				const none = { epoch: 1, rotatedAt: null, reason: null, by: null };
+				if (tables === null) {
+					return { kind: "read", executions: [], claims: new Map(), highWater: null, epoch: none };
+				}
+				// Every claim of the project, ended ones too: an execution's end is read from its claim's.
+				const claims = tables.db
+					.prepare("SELECT * FROM claims WHERE project_uid = ?")
+					.all(projectUid) as unknown as (ClaimRow & { issue_uid: string })[];
+				const rows = tables.executions
+					? (tables.db
+							.prepare("SELECT * FROM executions WHERE project_uid = ?")
+							.all(projectUid) as unknown as ExecutionRow[])
+					: [];
+				return {
+					kind: "read",
+					executions: rows.map((row) => executionOf(row, path)),
+					claims: new Map(claims.map((row) => [row.issue_uid, claimOf(row, path)])),
+					highWater: highWaterIn(tables.db),
+					epoch: tables.epochs
+						? epochOf(
+								tables.db
+									.prepare(
+										"SELECT epoch, rotated_at, reason, rotated_by FROM claim_epochs WHERE project_uid = ?",
+									)
+									.get(projectUid) as EpochRow | undefined,
+								path,
+							)
+						: none,
+				};
+			});
+		},
 		async readClaim(key: ClaimKey): Promise<ClaimRead> {
 			return readClaimTables((tables) => {
-				if (tables === null) return { kind: "read", record: null, highWater: null, epoch: 1 };
+				if (tables === null) {
+					return { kind: "read", record: null, highWater: null, epoch: 1, executions: [] };
+				}
 				const row = tables.db
 					.prepare("SELECT * FROM claims WHERE project_uid = ? AND issue_uid = ?")
 					.get(key.projectUid, key.issueUid) as ClaimRow | undefined;
@@ -536,6 +623,13 @@ export function createFileRuntimeStore(
 					record: row === undefined ? null : claimOf(row, path),
 					highWater: highWaterIn(tables.db),
 					epoch: epochIn(tables, key.projectUid, path),
+					executions: tables.executions
+						? (
+								tables.db
+									.prepare("SELECT * FROM executions WHERE project_uid = ? AND issue_uid = ?")
+									.all(key.projectUid, key.issueUid) as unknown as ExecutionRow[]
+							).map((row) => executionOf(row, path))
+						: [],
 				};
 			});
 		},
@@ -770,6 +864,18 @@ function prepare(db: DatabaseSync): Statements {
 				ON CONFLICT (project_uid) DO UPDATE SET epoch = epoch + 1, rotated_at = excluded.rotated_at,
 				reason = excluded.reason, rotated_by = excluded.rotated_by`,
 		),
+		executions: db.prepare("SELECT * FROM executions WHERE project_uid = ? AND issue_uid = ?"),
+		startExecution: db.prepare(
+			`INSERT INTO executions (uid, project_uid, issue_uid, id, file, generation, agent, session, started_at,
+				last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		),
+		// An end is recorded once: the first one stands.
+		endExecution: db.prepare(
+			"UPDATE executions SET ended_at = ?, outcome = ? WHERE uid = ? AND ended_at IS NULL",
+		),
+		touchExecution: db.prepare(
+			"UPDATE executions SET last_seen_at = ? WHERE uid = ? AND ended_at IS NULL",
+		),
 	};
 }
 
@@ -779,6 +885,8 @@ const OPERATIONS: ReadonlySet<string> = new Set<KeyedOperation>([
 	"doc.mount",
 	"doc.unmount",
 	"workflow.use",
+	"execution.start",
+	"execution.append",
 ]);
 
 /** A journal row as core sees it; a row ShipFR could not have written means the file is damaged. */
@@ -863,6 +971,31 @@ function stateOf(
 		highWater: clock?.high_water ?? null,
 		epoch: epochOf(statements.epoch.get(key.projectUid) as EpochRow | undefined, path),
 		heldGeneration: held === undefined ? null : Number(held.generation),
+		executions: (
+			statements.executions.all(key.projectUid, key.issueUid) as unknown as ExecutionRow[]
+		).map((row) => executionOf(row, path)),
+	};
+}
+
+const OUTCOMES: ReadonlySet<string> = new Set(EXECUTION_OUTCOMES);
+
+/** An execution row as core sees it; a row ShipFR could not have written means the file is damaged. */
+function executionOf(row: ExecutionRow, path: string): ExecutionRecord {
+	if (row.outcome !== null && !OUTCOMES.has(row.outcome)) {
+		throw invalid(path, "damaged", `${path} holds an execution ShipFR didn't write.`);
+	}
+	return {
+		uid: row.uid,
+		issueUid: row.issue_uid,
+		id: row.id,
+		file: row.file,
+		generation: Number(row.generation),
+		agent: row.agent,
+		session: row.session,
+		startedAt: row.started_at,
+		lastSeenAt: row.last_seen_at,
+		endedAt: row.ended_at,
+		outcome: row.outcome as ExecutionRecord["outcome"],
 	};
 }
 
@@ -883,10 +1016,11 @@ function epochOf(row: EpochRow | undefined, path: string): ClaimEpoch {
 }
 
 /** One issue's claim, the latest time seen and the project's epoch, read in one snapshot. */
-/** The claim tables of an open file, and whether it has claim epochs (schema v4). */
+/** The claim tables of an open file, and whether it has claim epochs (schema v4) and executions (v5). */
 interface ClaimTables {
 	readonly db: DatabaseSync;
 	readonly epochs: boolean;
+	readonly executions: boolean;
 }
 
 interface Unavailable {

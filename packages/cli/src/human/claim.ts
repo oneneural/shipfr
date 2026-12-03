@@ -1,4 +1,5 @@
 import type { ClaimsReset, IssueClaim, NextIssue } from "@shipfr/contracts";
+import { executionChangeLine } from "./execution.ts";
 import {
 	type HumanContext,
 	holderText,
@@ -12,7 +13,7 @@ import {
 
 /** What `issue claim`, `renew`, `release` and `revoke` did; `asked` names the command for a call that did nothing. */
 export function issueClaim(
-	{ project, issue, change, claim }: IssueClaim,
+	{ project, issue, change, claim, execution }: IssueClaim,
 	asked: "claim" | "renew" | "release" | "revoke",
 	ctx: HumanContext,
 ): string {
@@ -38,6 +39,7 @@ export function issueClaim(
 					["Until", claim.expires_at],
 					["Generation", String(claim.generation)],
 				];
+	if (execution !== undefined) fields.push(executionChangeLine(execution));
 	return `${[
 		style.bold(projectLine(project, ctx)),
 		"",
@@ -47,7 +49,10 @@ export function issueClaim(
 }
 
 /** The next ready issue (ADR 0013): the one to start, and the claim taken on it with `--claim`. */
-export function nextIssue({ project, issue, claim }: NextIssue, ctx: HumanContext): string {
+export function nextIssue(
+	{ project, issue, claim, execution }: NextIssue,
+	ctx: HumanContext,
+): string {
 	const { style } = ctx;
 	const fields: [string, string][] = [
 		["Status", issue.status_label],
@@ -57,6 +62,7 @@ export function nextIssue({ project, issue, claim }: NextIssue, ctx: HumanContex
 	if (claim !== null) {
 		fields.push(["Claimed by", holderText(claim)], ["Until", claim.expires_at]);
 	}
+	if (execution !== undefined) fields.push(executionChangeLine(execution));
 	const headline =
 		claim === null ? `Next: ${issue.id}  ${issue.title}` : `Claimed ${issue.id}  ${issue.title}`;
 	const after =

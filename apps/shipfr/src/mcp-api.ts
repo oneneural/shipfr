@@ -136,6 +136,9 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 			addAgent: through("addAgent"),
 			showAgent: through("showAgent"),
 			removeAgent: through("removeAgent"),
+			startExecution: through("startExecution"),
+			listExecutions: through("listExecutions"),
+			showExecution: through("showExecution"),
 		},
 		async ensure() {
 			const api = await client();
@@ -172,7 +175,13 @@ function isKeyedWrite(method: keyof ShipfrApi, input: unknown): boolean {
  * since the first one.
  */
 function isHolderCall(method: keyof ShipfrApi): boolean {
-	return method === "claimIssue" || method === "renewClaim" || method === "releaseClaim";
+	return (
+		method === "claimIssue" ||
+		method === "renewClaim" ||
+		method === "releaseClaim" ||
+		// A second start by the same holder returns the live execution as it is (ADR 0014).
+		method === "startExecution"
+	);
 }
 
 function mismatch(running: string, mine: string): Outcome<never> {
