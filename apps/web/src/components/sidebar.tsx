@@ -1,18 +1,21 @@
-import type { ProjectSummary } from "@shipfr/contracts";
+import type { ProjectListItem } from "@shipfr/contracts";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import {
 	AlertTriangle,
 	ChevronDown,
 	FileText,
+	Flag,
 	Folder,
 	FolderOpen,
+	House,
+	Info,
 	ListTodo,
 	Search,
 } from "lucide-react";
 import { type ReactElement, useEffect, useState } from "react";
 import { cn } from "../lib/cn.ts";
 import { focusSearchInput } from "../screens/search.tsx";
-import { projectName, projectRef, STATE_LABEL } from "../state.ts";
+import { LOCATION_LABEL, locationText, projectName, projectRef, STATE_LABEL } from "../state.ts";
 import { Lockup } from "./brand.tsx";
 import { ThemeMenu } from "./theme-menu.tsx";
 import { Kbd } from "./ui/kbd.tsx";
@@ -23,8 +26,8 @@ export function Sidebar({
 	projects,
 	current,
 }: {
-	projects: readonly ProjectSummary[] | undefined;
-	current: ProjectSummary | undefined;
+	projects: readonly ProjectListItem[] | undefined;
+	current: ProjectListItem | undefined;
 }): ReactElement {
 	useGoKeys(current);
 	return (
@@ -66,17 +69,17 @@ function ProjectLink({
 	project,
 	current,
 }: {
-	project: ProjectSummary;
+	project: ProjectListItem;
 	current: boolean;
 }): ReactElement {
 	const state = STATE_LABEL[project.state];
-	const Icon = current ? FolderOpen : Folder;
 	return (
 		<Link
 			to="/projects/$ref"
 			params={{ ref: projectRef(project) }}
 			aria-current={current ? "page" : undefined}
-			title={project.path}
+			title={locationText(project)}
+			data-location={project.location}
 			className={cn(
 				"group flex h-8 items-center gap-2 rounded-sm px-2 text-sm transition-colors duration-100 ease-out max-md:justify-center",
 				current
@@ -84,12 +87,11 @@ function ProjectLink({
 					: "text-foreground/85 hover:bg-muted/70 hover:text-foreground",
 			)}
 		>
-			<Icon
-				className={cn("size-4 shrink-0", current ? "text-primary" : "text-muted-foreground")}
-				strokeWidth={1.5}
-				aria-hidden="true"
-			/>
-			<span className="min-w-0 flex-1 truncate max-md:sr-only">{projectName(project)}</span>
+			<LocationIcon location={project.location} current={current} />
+			<span className="min-w-0 flex-1 truncate max-md:sr-only">
+				{projectName(project)}
+				<span className="sr-only">, {LOCATION_LABEL[project.location].toLowerCase()}</span>
+			</span>
 			{state === null ? null : (
 				<span
 					className="flex items-center gap-1 text-destructive text-xs max-md:hidden"
@@ -108,9 +110,34 @@ function ProjectLink({
 	);
 }
 
-/** Which of a project's views a path shows: its docs, its issues (the list or an issue), or neither (search). */
-function projectViewOf(pathname: string): "docs" | "issues" | null {
-	if (/^\/projects\/[^/]+\/docs(?:\/|$)/.test(pathname)) return "docs";
+/**
+ * Where a project lives (ADR 0016): a house for a folder of the ShipFR home, a folder for one of its own; open and in
+ * the accent colour for the current project. The words are in the row's tooltip and for screen readers.
+ */
+function LocationIcon({
+	location,
+	current,
+}: {
+	location: ProjectListItem["location"];
+	current: boolean;
+}): ReactElement {
+	const Icon = location === "home" ? House : current ? FolderOpen : Folder;
+	return (
+		<Icon
+			className={cn("size-4 shrink-0", current ? "text-primary" : "text-muted-foreground")}
+			strokeWidth={1.5}
+			aria-hidden="true"
+		/>
+	);
+}
+
+/** A project's views, in the sidebar's order. */
+type ProjectView = "overview" | "issues" | "milestones" | "docs";
+
+/** Which of a project's views a path shows: its docs, milestones or overview, its issues (the list or an issue), or none (search). */
+export function projectViewOf(pathname: string): ProjectView | null {
+	const view = /^\/projects\/[^/]+\/(docs|milestones|overview)(?:\/|$)/.exec(pathname)?.[1];
+	if (view === "docs" || view === "milestones" || view === "overview") return view;
 	if (/^\/projects\/[^/]+(?:\/|$)/.test(pathname)) return "issues";
 	return null;
 }
@@ -118,14 +145,28 @@ function projectViewOf(pathname: string): "docs" | "issues" | null {
 const VIEW_LINK =
 	"flex h-8 items-center gap-2 rounded-sm px-2 text-sm transition-colors duration-100 ease-out hover:bg-muted/70 hover:text-foreground";
 
-/** The current project's views, nested under it as in wireframes 01 and 04: Issues, then Docs. */
-function ProjectViews({ project }: { project: ProjectSummary }): ReactElement {
+/** The current project's views, nested under it as in wireframes 01 and 04: Overview, Issues, Milestones, then Docs. */
+function ProjectViews({ project }: { project: ProjectListItem }): ReactElement {
 	const view = useRouterState({ select: (state) => projectViewOf(state.location.pathname) });
 	const ref = projectRef(project);
 	const style = (active: boolean): string =>
 		cn(VIEW_LINK, active ? "bg-muted font-medium text-foreground" : "text-foreground/85");
 	return (
 		<ul className="mt-px flex flex-col gap-px pl-5 max-md:hidden">
+			<li>
+				<Link
+					to="/projects/$ref/overview"
+					params={{ ref }}
+					data-view="overview"
+					aria-current={view === "overview" ? "page" : undefined}
+					aria-keyshortcuts="G O"
+					title="Overview (G then O)"
+					className={style(view === "overview")}
+				>
+					<Info className="size-4 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
+					Overview
+				</Link>
+			</li>
 			<li>
 				<Link
 					to="/projects/$ref"
@@ -138,6 +179,20 @@ function ProjectViews({ project }: { project: ProjectSummary }): ReactElement {
 				>
 					<ListTodo className="size-4 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
 					Issues
+				</Link>
+			</li>
+			<li>
+				<Link
+					to="/projects/$ref/milestones"
+					params={{ ref }}
+					data-view="milestones"
+					aria-current={view === "milestones" ? "page" : undefined}
+					aria-keyshortcuts="G M"
+					title="Milestones (G then M)"
+					className={style(view === "milestones")}
+				>
+					<Flag className="size-4 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
+					Milestones
 				</Link>
 			</li>
 			<li>
@@ -162,10 +217,10 @@ function ProjectViews({ project }: { project: ProjectSummary }): ReactElement {
 const CHORD_MS = 1000;
 
 /**
- * The design guide's G chords for the project in view: G then I opens its issues, G then D its docs. Never while
- * typing, with a modifier, or in a menu or dialog.
+ * The design guide's G chords for the project in view: G then I opens its issues, G then D its docs, G then M its
+ * milestones, G then O its overview. Never while typing, with a modifier, or in a menu or dialog.
  */
-function useGoKeys(current: ProjectSummary | undefined): void {
+function useGoKeys(current: ProjectListItem | undefined): void {
 	const navigate = useNavigate();
 	const ref = current === undefined ? undefined : projectRef(current);
 	useEffect(() => {
@@ -189,6 +244,12 @@ function useGoKeys(current: ProjectSummary | undefined): void {
 			} else if (key === "i") {
 				event.preventDefault();
 				void navigate({ to: "/projects/$ref", params: { ref } });
+			} else if (key === "m") {
+				event.preventDefault();
+				void navigate({ to: "/projects/$ref/milestones", params: { ref } });
+			} else if (key === "o") {
+				event.preventDefault();
+				void navigate({ to: "/projects/$ref/overview", params: { ref } });
 			}
 		};
 		window.addEventListener("keydown", onKey);
@@ -211,7 +272,7 @@ function typingOrInLayer(event: KeyboardEvent): boolean {
  * Search, as in wireframe 04: opens the search view in the current scope (the open project, else every project). `/`
  * does the same from anywhere, except while typing; on the search view it selects what is typed.
  */
-function SearchLink({ current }: { current: ProjectSummary | undefined }): ReactElement {
+function SearchLink({ current }: { current: ProjectListItem | undefined }): ReactElement {
 	const navigate = useNavigate();
 	const project = current === undefined ? undefined : projectRef(current);
 	useEffect(() => {
@@ -251,8 +312,8 @@ function ProjectSwitcher({
 	projects,
 	current,
 }: {
-	projects: readonly ProjectSummary[];
-	current: ProjectSummary | undefined;
+	projects: readonly ProjectListItem[];
+	current: ProjectListItem | undefined;
 }): ReactElement {
 	const [open, setOpen] = useState(false);
 	const navigate = useNavigate();
@@ -296,8 +357,13 @@ function ProjectSwitcher({
 							void navigate({ to: "/projects/$ref", params: { ref: projectRef(project) } })
 						}
 					>
-						<SwitcherIcon current={project.uid === current?.uid} />
-						<span className="flex-1 truncate">{projectName(project)}</span>
+						<LocationIcon location={project.location} current={project.uid === current?.uid} />
+						<span className="flex-1 truncate" title={locationText(project)}>
+							{projectName(project)}
+						</span>
+						<span className="text-muted-foreground text-xs">
+							{project.location === "home" ? "Home" : "Folder"}
+						</span>
 						{project.key === null ? null : (
 							<span className="font-mono text-muted-foreground text-xs">{project.key}</span>
 						)}
@@ -305,17 +371,5 @@ function ProjectSwitcher({
 				))}
 			</MenuContent>
 		</Menu>
-	);
-}
-
-/** The current project's folder is open and in the accent colour, as in the list below. */
-function SwitcherIcon({ current }: { current: boolean }): ReactElement {
-	const Icon = current ? FolderOpen : Folder;
-	return (
-		<Icon
-			className={cn("size-4", current ? "text-primary" : "text-muted-foreground")}
-			strokeWidth={1.5}
-			aria-hidden="true"
-		/>
 	);
 }

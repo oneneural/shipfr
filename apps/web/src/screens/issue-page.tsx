@@ -48,6 +48,8 @@ export function IssuePage({
 		listLoaded,
 	);
 	const title = shown === null ? null : (shown.issue.title ?? null);
+	// A sub-issue's breadcrumb goes through its parent, as in Linear.
+	const parent = shown?.kind === "full" ? shown.parent : null;
 
 	// The keys scroll the page from the start: focus goes to its body, not left on the row that opened it.
 	const body = useRef<HTMLDivElement>(null);
@@ -98,6 +100,20 @@ export function IssuePage({
 								<span aria-hidden="true">/</span>
 								<ListLink project={project}>Issues</ListLink>
 							</li>
+							{parent?.resolved && parent.id !== null ? (
+								<li className="flex items-center gap-1.5">
+									<span aria-hidden="true">/</span>
+									<Link
+										to="/projects/$ref/issues/$issue"
+										params={{ ref: project, issue: parent.id }}
+										title={parent.title ?? undefined}
+										data-breadcrumb-parent=""
+										className="rounded-sm font-mono text-[13px] transition-colors duration-100 ease-out hover:text-foreground"
+									>
+										{parent.id}
+									</Link>
+								</li>
+							) : null}
 							<li className="flex min-w-0 items-center gap-1.5">
 								<span aria-hidden="true">/</span>
 								<span
@@ -155,6 +171,7 @@ export function IssuePage({
 									shown={shown}
 									final={final}
 									projectUid={projectUid}
+									project={project}
 									issueRef={issueRef}
 								/>
 							)}

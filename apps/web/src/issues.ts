@@ -10,10 +10,10 @@ import type {
 import { PRESET_STATES, statusLabel } from "./statuses.ts";
 
 /** One status's issues in the list, in the order the CLI lists them. `null` holds files whose status can't be read. */
-export interface IssueGroup {
+export interface IssueGroup<T extends Pick<IssueSummary, "status"> = IssueListItem> {
 	readonly status: IssueStatus | null;
 	readonly label: string;
-	readonly issues: readonly IssueListItem[];
+	readonly issues: readonly T[];
 }
 
 /**
@@ -21,16 +21,16 @@ export interface IssueGroup {
  * other status in the order met, then "No status" for files whose status can't be read. Issues keep the order they
  * came in (the CLI's: by readable number). Empty groups are left out.
  */
-export function groupIssues(
-	issues: readonly IssueListItem[],
+export function groupIssues<T extends Pick<IssueSummary, "status"> = IssueListItem>(
+	issues: readonly T[],
 	states: readonly WorkflowState[] = PRESET_STATES,
-): IssueGroup[] {
+): IssueGroup<T>[] {
 	const known = states.map((state) => state.slug);
 	const others = issues
 		.map((issue) => issue.status)
 		.filter((status): status is IssueStatus => status !== null && !known.includes(status));
 	const order = [...known, ...new Set(others), null];
-	const groups: IssueGroup[] = order.map((status) => ({
+	const groups: IssueGroup<T>[] = order.map((status) => ({
 		status,
 		label: status === null ? "No status" : statusLabel(status, states),
 		issues: issues.filter((issue) => issue.status === status),

@@ -236,6 +236,28 @@ describe("watchProjectFolders", waitsForFileEvents, () => {
 		expect(w.watch.current()).toBe(true);
 	});
 
+	it("hints a milestone file as the project's own files, in a milestones folder made after it started (SHIP-282.11)", async () => {
+		const { root } = project();
+		const milestones = join(root, ".shipfr", "milestones");
+		const own = (): boolean => w.hints.some((h) => h.kind === "names" && h.names.length === 0);
+		const w = watching(root);
+		await settled(w, root);
+		await untilMade(() => mkdirSync(milestones, { recursive: true }), own);
+		// A watcher just started can miss its first moments; the service looks at every file once more for that.
+		await settled(w, root);
+		w.hints.length = 0;
+		await untilMade(
+			() => writeFileSync(join(milestones, "m-1-one.md"), `---\ntitle: ${Date.now()}\n---\n`),
+			own,
+		);
+		expect(w.names()).toStrictEqual([]);
+		expect(w.watch.current()).toBe(true);
+		// The stat check finds a change whose event was dropped, as the project's own files.
+		w.watch.check();
+		writeFileSync(join(milestones, "m-1-one.md"), `---\ntitle: changed ${Date.now()}\n---\n`);
+		expect(w.watch.check()).toStrictEqual({ kind: "names", names: [] });
+	});
+
 	it("picks up an issues folder made after it started, and the writes in it", async () => {
 		const { root, issues } = project(false);
 		const w = watching(root);

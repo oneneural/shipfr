@@ -27,6 +27,10 @@ const project = { uid: ATLAS_UID, key: "ATL", path: ROOT };
 const flow = (label: string): string =>
 	`---\nschema_version: 1\nname: "Flow"\nstates:\n  - slug: todo\n    label: "${label}"\n    category: unstarted\n    next: [done]\n  - slug: done\n    label: "Done"\n    category: done\n    next: [todo]\n---\n`;
 
+/** A milestone file as a person writes it (ADR 0017). */
+const milestone = (id: string, title: string): string =>
+	`---\nschema_version: 1\nuid: "${uid(Number(id.slice(2)) + 900)}"\nid: "${id}"\nproject_uid: "${ATLAS_UID}"\ntitle: "${title}"\nstatus: open\n---\n`;
+
 function setup(files: Record<string, string> = { "ATL-1-one.md": issueText(1) }) {
 	const content = new MemoryContent().descriptor(ROOT, ATLAS);
 	for (const [name, text] of Object.entries(files)) content.issue(ROOT, name, text);
@@ -206,6 +210,67 @@ describe("the reconciler", () => {
 		await reconciler.reconcile(ENTRY, []);
 		expect(external().map((c) => [c.kind, c.fields])).toStrictEqual([
 			["project.edited", ["workflow"]],
+		]);
+	});
+
+	it("reports an outside change to a milestone file as project.edited with fields milestones, once (SHIP-282.11)", async () => {
+		const { content, reconciler, external } = setup();
+		content.milestone(ROOT, "m-1-one.md", milestone("m-1", "Email sign-in"));
+		await reconciler.reconcile(ENTRY, "all");
+		const milestonesChange = {
+			kind: "project.edited",
+			origin: "external",
+			project,
+			issue: null,
+			revision: rev(ATLAS),
+			fields: ["milestones"],
+		};
+		content.milestone(ROOT, "m-1-one.md", milestone("m-1", "Email sign-in, renamed"));
+		await reconciler.reconcile(ENTRY, []);
+		expect(external()).toStrictEqual([milestonesChange]);
+		await reconciler.reconcile(ENTRY, "all");
+		expect(external()).toHaveLength(1);
+		// A new file, then a deleted one.
+		content.milestone(ROOT, "m-2-two.md", milestone("m-2", "Billing"));
+		await reconciler.reconcile(ENTRY, []);
+		content.milestones.get(ROOT)?.delete("m-1-one.md");
+		await reconciler.reconcile(ENTRY, []);
+		expect(external()).toStrictEqual([milestonesChange, milestonesChange, milestonesChange]);
+	});
+
+	it("never reports the service's own milestone writes again, and still reports the next outside change (SHIP-282.11)", async () => {
+		const { api, content, reconciler, changes, external } = setup();
+		await reconciler.reconcile(ENTRY, "all");
+		const created = await api.createMilestone({ scope: { cwd: ROOT }, title: "Email sign-in" });
+		expect(created.ok).toBe(true);
+		await reconciler.reconcile(ENTRY, []);
+		const edited = await api.editMilestone({ scope: { cwd: ROOT }, ref: "m-1", status: "done" });
+		expect(edited.ok).toBe(true);
+		// Unchanged: nothing written, nothing said.
+		await api.editMilestone({ scope: { cwd: ROOT }, ref: "m-1", status: "done" });
+		await reconciler.reconcile(ENTRY, []);
+		expect(external()).toStrictEqual([]);
+		expect(changes.map((c) => [c.kind, c.origin, c.revision, c.fields])).toStrictEqual([
+			["project.edited", "shipfr", rev(ATLAS), ["milestones"]],
+			["project.edited", "shipfr", rev(ATLAS), ["milestones"]],
+		]);
+		const [name] = [...(content.milestones.get(ROOT)?.keys() ?? [])];
+		content.milestone(ROOT, name ?? "", milestone("m-1", "Changed in an editor"));
+		await reconciler.reconcile(ENTRY, []);
+		expect(external().map((c) => [c.kind, c.fields])).toStrictEqual([
+			["project.edited", ["milestones"]],
+		]);
+	});
+
+	it("still reports an outside descriptor edit that came before the service's own milestone write (SHIP-282.11)", async () => {
+		const { api, content, reconciler, external } = setup();
+		await reconciler.reconcile(ENTRY, "all");
+		const renamed = descriptorText(ATLAS_UID, "ATL", "Atlas, renamed");
+		content.descriptor(ROOT, renamed);
+		expect((await api.createMilestone({ scope: { cwd: ROOT }, title: "One" })).ok).toBe(true);
+		await reconciler.reconcile(ENTRY, []);
+		expect(external().map((c) => [c.kind, c.revision, c.fields])).toStrictEqual([
+			["project.edited", rev(renamed), null],
 		]);
 	});
 

@@ -190,3 +190,36 @@ export const REFUSAL_TEXT: Readonly<Record<DocumentRefusal, string>> = {
 	no_record: "no document has that record ID",
 	duplicate: "more than one document has that record ID",
 };
+
+/**
+ * The project's decision records (ADR 0017): its documents whose record ID is `decision-<n>`, by that number, then by
+ * path (two documents may claim one ID; both are shown).
+ */
+export function decisionRecords<T extends Pick<DocumentSummary, "id" | "path">>(
+	documents: readonly T[],
+): T[] {
+	const numberOf = (id: string | null): number =>
+		Number(/^decision-([1-9][0-9]*)$/.exec(id ?? "")?.[1] ?? NaN);
+	return documents
+		.filter((document) => !Number.isNaN(numberOf(document.id)))
+		.sort(
+			(a, b) => numberOf(a.id) - numberOf(b.id) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
+		);
+}
+
+/**
+ * How a record's status is drawn (ADR 0017's decision statuses): accepted in the done colour, proposed in progress,
+ * rejected in red, superseded and anything else (another series takes any line) muted.
+ */
+export function recordStatusTone(status: string): "done" | "progress" | "rejected" | "muted" {
+	switch (status) {
+		case "accepted":
+			return "done";
+		case "proposed":
+			return "progress";
+		case "rejected":
+			return "rejected";
+		default:
+			return "muted";
+	}
+}
