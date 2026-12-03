@@ -1,4 +1,5 @@
 import type { Scope } from "./api.ts";
+import type { ClaimHolder, ClaimView } from "./claim.ts";
 import type { CriteriaProgress, IssueStatus, Priority, ProjectRef } from "./issue.ts";
 import type { WorkflowState } from "./workflow.ts";
 
@@ -64,4 +65,32 @@ export interface ReadyList {
 	readonly next_cursor: string | null;
 	/** The project's workflow states, in workflow order. */
 	readonly states: readonly WorkflowState[];
+}
+
+/**
+ * Takes the next ready issue (ADR 0013, `issue next`): the first row of the project's ready work. With `claim`, the
+ * pick and the claim are one step under the project lock, so two callers never get the same issue.
+ */
+export interface NextIssueInput {
+	readonly scope: Scope;
+	/** Claim the issue for `holder` in the same step; the status never changes. Read-only when left out. */
+	readonly claim?: boolean;
+	/** Who claims it (as for `issue claim`); required with `claim`. Not part of the idempotency comparison. */
+	readonly holder?: ClaimHolder;
+	/** How long the lease lasts from now, with `claim`: 1 to 1440 minutes; 60 when left out. */
+	readonly lease_minutes?: number;
+	/**
+	 * With `claim`, a key that makes the call safe to send again (as for writes): a second call with the same key and
+	 * input returns the first call's issue and claim and claims nothing more; with other input it fails with
+	 * `conflict.idempotency_reused`.
+	 */
+	readonly idempotency_key?: string;
+}
+
+/** The next ready issue: its row as `issue ready` gives it, and the claim taken on it (null without `claim`). */
+export interface NextIssue {
+	readonly project: ProjectRef;
+	readonly issue: ReadyIssue;
+	/** The caller's claim, from the same step; null when it only looked. */
+	readonly claim: ClaimView | null;
 }

@@ -135,6 +135,8 @@ export {
 } from "./issue.ts";
 export type { McpControl, ProjectPage, SearchPage } from "./mcp.ts";
 export {
+	type NextIssue,
+	type NextIssueInput,
 	READY_EXCLUSIONS,
 	READY_PAGE_DEFAULT,
 	READY_PAGE_MAX,

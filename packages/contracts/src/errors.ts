@@ -15,6 +15,7 @@ export type ErrorCode =
 	| "project.not_initialized"
 	| "project.already_initialized"
 	| "project.not_registered"
+	| "ready.none"
 	| "conflict.project_moved"
 	| "conflict.path_registered"
 	| "conflict.project_present"
@@ -73,6 +74,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"project.not_initialized": "not_found",
 	"project.already_initialized": "invalid_argument",
 	"project.not_registered": "not_found",
+	"ready.none": "not_found",
 	"conflict.project_moved": "recovery_required",
 	"conflict.path_registered": "recovery_required",
 	"conflict.project_present": "recovery_required",

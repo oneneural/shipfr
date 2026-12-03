@@ -183,7 +183,7 @@ function registered(fixture = "atlas"): { m: M; project: string } {
 }
 
 describe("shipfr mcp start (AC1)", () => {
-	it("initializes, lists the twenty tools and answers a call, starting the service", () =>
+	it("initializes, lists the twenty-one tools and answers a call, starting the service", () =>
 		retriedIfPortTaken(async () => {
 			const { m, project } = registered();
 			const agent = await connect(m, project);
@@ -201,6 +201,7 @@ describe("shipfr mcp start (AC1)", () => {
 				"issue_edit",
 				"issue_list",
 				"issue_move",
+				"issue_next",
 				"issue_ready",
 				"issue_release",
 				"issue_renew",

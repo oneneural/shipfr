@@ -24,6 +24,10 @@ const READS: readonly (readonly string[])[] = [
 	["issue", "ready"],
 	["issue", "ready", "--project", "MSY"],
 	["issue", "ready", "--limit", "1", "--json"],
+	// SHIP-273.4: next without --claim only looks.
+	["issue", "next"],
+	["next", "--json"],
+	["next", "--project", "MSY"],
 	["issue", "show", "ATL-42"],
 	["issue", "show", "019b3fa1-2ce8-7000-8000-000000000031"],
 	["issue", "show", "MSY-2", "--project", "MSY"],

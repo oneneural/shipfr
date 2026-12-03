@@ -24,6 +24,7 @@ import {
 	type IssueEditArgs,
 	type IssueListArgs,
 	type IssueMoveArgs,
+	type IssueNextArgs,
 	type IssueReadyArgs,
 	type IssueReleaseArgs,
 	type IssueShowArgs,
@@ -37,6 +38,7 @@ import {
 	issueEditSchema,
 	issueListSchema,
 	issueMoveSchema,
+	issueNextSchema,
 	issueReadySchema,
 	issueReleaseSchema,
 	issueShowSchema,
@@ -173,6 +175,30 @@ export const TOOLS: readonly Tool[] = [
 				...(args.limit === undefined ? {} : { limit: args.limit }),
 				...(args.cursor === undefined ? {} : { cursor: args.cursor }),
 			}),
+	}),
+	tool<IssueNextArgs>({
+		name: "issue_next",
+		title: "Take the next ready issue",
+		description:
+			"The first issue of issue_ready, the one to start next (as `shipfr issue next --json`). With claim: true it is picked and claimed for this session in one step, so two agents asking at once never get the same issue: one gets the next one, or ready.none. The answer has the issue's row (ID, title, status, revision and the rest of an issue_ready row), and the claim with its expires_at; the status is not changed, so move it yourself with issue_move. Nothing ready is the error ready.none, with details.excluded counting what was left out and why (invalid, state, blocked, waiting, claimed): stop, or ask again later. lease_minutes sets the lease (default 60). Pass a new idempotency_key (a UUID) with claim so the call can be sent again safely if its answer is lost. Renew with issue_renew, release with issue_release; this session's claims are released when it ends.",
+		schema: issueNextSchema,
+		command: "issue.next",
+		readOnly: false,
+		async call(api, args, cwd, session) {
+			// The arguments go as given (core refuses a lease or key without claim); the holder only with claim.
+			const { project: _project, ...ask } = args;
+			const outcome = await api.nextIssue({
+				scope: scopeOf(cwd, args.project),
+				...ask,
+				...(args.claim === true ? { holder: session.holder() } : {}),
+			});
+			// A claim taken here is this session's, released with the others when it ends.
+			if (outcome.ok && outcome.value.claim) {
+				const { project, issue } = outcome.value;
+				session.held.set(issue.uid, { project: project.uid, ref: issue.uid });
+			}
+			return outcome;
+		},
 	}),
 	tool<IssueShowArgs>({
 		name: "issue_show",

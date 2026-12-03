@@ -29,6 +29,7 @@ import {
 	type IssueShow,
 	type IssueStatus,
 	type IssueSummary,
+	type NextIssue,
 	PRIORITY_LABEL,
 	type Priority,
 	type ProjectDetail,
@@ -1038,6 +1039,33 @@ export function issueClaim(
 		"",
 		style.bold(headline),
 		...labelled(fields, style),
+	].join("\n")}\n`;
+}
+
+/** The next ready issue (ADR 0013): the one to start, and the claim taken on it with `--claim`. */
+export function nextIssue({ project, issue, claim }: NextIssue, ctx: HumanContext): string {
+	const { style } = ctx;
+	const fields: [string, string][] = [
+		["Status", issue.status_label],
+		["Priority", issue.priority === null ? "-" : priorityLabel(issue.priority)],
+		["Revision", issue.revision],
+	];
+	if (claim !== null) {
+		fields.push(["Claimed by", `${claim.actor} (${claim.via})`], ["Until", claim.expires_at]);
+	}
+	const headline =
+		claim === null ? `Next: ${issue.id}  ${issue.title}` : `Claimed ${issue.id}  ${issue.title}`;
+	const after =
+		claim === null
+			? `Claim it with \`shipfr issue next --claim\` (or \`shipfr issue claim ${issue.id}\`).`
+			: `The status is unchanged: move it when you start, such as \`shipfr issue move ${issue.id} --to in_progress\`.`;
+	return `${[
+		style.bold(projectLine(project, ctx)),
+		"",
+		style.bold(headline),
+		...labelled(fields, style),
+		"",
+		style.dim(after),
 	].join("\n")}\n`;
 }
 

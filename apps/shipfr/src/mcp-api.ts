@@ -111,6 +111,7 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 			workspace: through("workspace"),
 			listIssues: through("listIssues"),
 			readyIssues: through("readyIssues"),
+			nextIssue: through("nextIssue"),
 			showIssue: through("showIssue"),
 			editIssue: through("editIssue"),
 			createIssue: through("createIssue"),
@@ -142,6 +143,7 @@ function isKeyedWrite(method: keyof ShipfrApi, input: unknown): boolean {
 	return (
 		(method === "createIssue" ||
 			method === "editIssue" ||
+			method === "nextIssue" ||
 			method === "mountDocs" ||
 			method === "unmountDocs" ||
 			method === "useWorkflow") &&

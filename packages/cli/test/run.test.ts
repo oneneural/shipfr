@@ -54,6 +54,7 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 		workspace: answer,
 		listIssues: answer,
 		readyIssues: answer,
+		nextIssue: answer,
 		showIssue: answer,
 		editIssue: answer,
 		createIssue: answer,
@@ -2682,6 +2683,143 @@ describe("shipfr issue ready", () => {
 			ok: false,
 			command: "issue.ready",
 			error: { code: "workflow.invalid" },
+		});
+	});
+});
+
+describe("shipfr issue next (ADR 0013)", () => {
+	const ROW = {
+		uid: "019b3fa1-2ce8-7000-8000-000000000046",
+		id: "ATL-46",
+		title: "Open a shared trip in the web app",
+		status: "todo",
+		status_label: "To Do",
+		priority: "high",
+		labels: [],
+		criteria_progress: null,
+		revision: `sha256:${"a".repeat(64)}`,
+		prerequisites: 0,
+	} as const;
+	const project = {
+		uid: detail.uid,
+		key: "ATL",
+		name: "Atlas",
+		path: detail.path,
+		state: "ok",
+	} as const;
+	const CLAIM = {
+		actor: "ship-cl",
+		via: "cli",
+		generation: 1,
+		epoch: 1,
+		claimed_at: "2026-12-03T10:00:00.000Z",
+		renewed_at: "2026-12-03T10:00:00.000Z",
+		expires_at: "2026-12-03T10:30:00.000Z",
+	};
+
+	function recording(outcome: Outcome<unknown>): { api: ShipfrApi; calls: unknown[] } {
+		const calls: unknown[] = [];
+		return {
+			calls,
+			api: {
+				...fakeApi(outcome),
+				nextIssue: async (input) => {
+					calls.push(input);
+					return outcome as never;
+				},
+			},
+		};
+	}
+
+	it("looks without a holder, and claims with the actor's holder, lease and key; next is the same command", async () => {
+		const { api, calls } = recording({
+			ok: true,
+			value: { project, issue: ROW, claim: null },
+			warnings: [],
+		});
+		expect((await run(["issue", "next"], api)).code).toBe(0);
+		const viaAlias = await run(
+			[
+				"next",
+				"--claim",
+				"--for",
+				"30m",
+				"--actor",
+				"ship-cl",
+				"--idempotency-key",
+				"k-1",
+				"--json",
+			],
+			api,
+		);
+		expect(JSON.parse(viaAlias.stdout)).toMatchObject({ ok: true, command: "issue.next" });
+		const scope = { cwd: "/home/dana/dev/atlas" };
+		expect(calls).toStrictEqual([
+			{ scope },
+			{
+				scope,
+				claim: true,
+				holder: { token: tokenOf("ship-cl"), actor: "ship-cl", via: "cli" },
+				lease_minutes: 30,
+				idempotency_key: "k-1",
+			},
+		]);
+		const bad = await run(["next", "--claim", "--for", "soon"], api);
+		expect(bad.code).toBe(2);
+		expect(calls).toHaveLength(2);
+	});
+
+	it("prints the issue and the claim, and the status left as it was", async () => {
+		const looked = await run(
+			["issue", "next"],
+			fakeApi({ ok: true, value: { project, issue: ROW, claim: null }, warnings: [] }),
+		);
+		expect(looked.stdout).toBe(
+			[
+				"ATL  Atlas  ~/dev/atlas",
+				"",
+				"Next: ATL-46  Open a shared trip in the web app",
+				"Status    To Do",
+				"Priority  High",
+				`Revision  sha256:${"a".repeat(64)}`,
+				"",
+				"Claim it with `shipfr issue next --claim` (or `shipfr issue claim ATL-46`).",
+				"",
+			].join("\n"),
+		);
+		const claimed = await run(
+			["next", "--claim"],
+			fakeApi({ ok: true, value: { project, issue: ROW, claim: CLAIM }, warnings: [] }),
+			{ env: { SHIPFR_ACTOR: "ship-cl" } },
+		);
+		expect(claimed.stdout).toContain("Claimed ATL-46  Open a shared trip in the web app\n");
+		expect(claimed.stdout).toContain(
+			"Claimed by  ship-cl (cli)\nUntil       2026-12-03T10:30:00.000Z\n",
+		);
+		expect(claimed.stdout).toContain("The status is unchanged");
+	});
+
+	it("exits 3 on ready.none, with the envelope and its counts", async () => {
+		const none = await run(
+			["next", "--claim", "--json"],
+			fakeApi({
+				ok: false,
+				error: {
+					code: "ready.none",
+					message: "Nothing in ATL is ready to start.",
+					details: {
+						ready: 0,
+						excluded: { invalid: 0, state: 2, blocked: 0, waiting: 0, claimed: 1 },
+					},
+				},
+			}),
+			{ env: { SHIPFR_ACTOR: "ship-cl" } },
+		);
+		expect(none.code).toBe(3);
+		expect(JSON.parse(none.stdout)).toMatchObject({
+			ok: false,
+			command: "issue.next",
+			error: { code: "ready.none", category: "not_found", details: { excluded: { claimed: 1 } } },
 		});
 	});
 });

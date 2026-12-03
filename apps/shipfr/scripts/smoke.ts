@@ -524,6 +524,28 @@ try {
 			!JSON.stringify(readyRows).includes("body"),
 		`issue ready --json gives ATL-43's bounded row (${readyRows.map((row) => row.id).join(", ")})`,
 	);
+	// Next (SHIP-273.4): the first ready issue, looked at, then taken with a claim in one step and let go.
+	const nextJson = json(["next"], atlas, "issue.next", true);
+	check(
+		(nextJson.data?.issue as { id?: string } | undefined)?.id === "ATL-43" &&
+			nextJson.data?.claim === null,
+		"next --json gives ATL-43 and claims nothing",
+	);
+	const nextClaim = json(
+		["issue", "next", "--claim", "--for", "5m", "--actor", "smoke-next"],
+		atlas,
+		"issue.next",
+		true,
+	);
+	const nextNone = shipfr(["next", "--claim", "--actor", "smoke-other", "--json"], atlas);
+	check(
+		(nextClaim.data?.claim as { actor?: string } | undefined)?.actor === "smoke-next" &&
+			nextNone.code === 3 &&
+			nextNone.stdout.includes('"code": "ready.none"'),
+		"next --claim takes ATL-43, and a second actor's gets ready.none (exit 3)",
+		nextNone,
+	);
+	json(["issue", "release", "ATL-43", "--actor", "smoke-next"], atlas, "issue.release", true);
 	const issue = shipfr(["issue", "show", "ATL-42"], atlas);
 	check(
 		issue.code === 0 && issue.stdout.startsWith("ATL-42  Add email sign-in"),
@@ -1805,6 +1827,7 @@ try {
 				"issue_edit",
 				"issue_list",
 				"issue_move",
+				"issue_next",
 				"issue_ready",
 				"issue_release",
 				"issue_renew",
@@ -1815,7 +1838,7 @@ try {
 				"search",
 				"workflow_show",
 			]),
-		`tools/list gives the twenty tools (${toolNames.join(", ")})`,
+		`tools/list gives the twenty-one tools (${toolNames.join(", ")})`,
 	);
 	const mcpList = await tool("issue_list", {});
 	const mcpRows = (mcpList.data?.issues as { id: string; revision: string }[] | undefined) ?? [];

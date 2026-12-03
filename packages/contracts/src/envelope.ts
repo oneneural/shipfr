@@ -14,6 +14,7 @@ export type CommandName =
 	| "issue.list"
 	| "issue.show"
 	| "issue.ready"
+	| "issue.next"
 	| "issue.edit"
 	| "issue.move"
 	| "issue.block"

@@ -1,6 +1,6 @@
 # Ready work
 
-How core answers "what can I start?" for one project (SHIP-273.3, [ADR 0013](../../../docs/adr/0013-ready-work-next-cross-project-dependencies-and-archived-projects.md#ready-work)). The code is `src/ready.ts` (`readyIssues`, behind `ShipfrApi.readyIssues`) and `src/prerequisites.ts`.
+How core answers "what can I start?" for one project, and takes the next issue (SHIP-273.3, SHIP-273.4, [ADR 0013](../../../docs/adr/0013-ready-work-next-cross-project-dependencies-and-archived-projects.md#ready-work)). The code is `src/ready.ts` (`readyWork`, the whole judgement, and `readyIssues`, its pages, behind `ShipfrApi.readyIssues`), `src/next.ts` (behind `ShipfrApi.nextIssue`) and `src/prerequisites.ts`.
 
 ## The rule
 
@@ -30,6 +30,14 @@ A project whose workflow is invalid has no categories to judge: `workflow.invali
 ## Reads stay reads
 
 `readyIssues` gets the reading half of each port. The claims come from `liveClaims` (`claims.ts`): one `ClaimReader.readClaims` call, which never creates or migrates `runtime.sqlite` (no file: nothing is claimed), then the lease rule of `issue show`. When the store can't be read the warning `claims.unavailable` says that a claimed issue may be listed as ready, and every issue counts as unclaimed.
+
+## Next, and claiming it in one step
+
+`nextIssue` takes the first entry of `readyWork`, the order above.
+
+- **Looking** (`peekNext`, no `claim`): a read, like `readyIssues`, with the same reading ports. Nothing ready is `ready.none` (category `not_found`) with `details.ready` 0 and `details.excluded`. A lease, a key or a holder does nothing here, so `lease_minutes` and `idempotency_key` are `invalid_input`.
+- **Claiming** (`claimNext`, `claim: true`): `createShipfr` runs it as `claimIssue` runs a claim: in a write scope, under the project lock, after the branch gate (a paused project is `conflict.branch_switched`). Under the lock it works out `readyWork` again and claims the first entry with `applyClaim` (`claims.ts`), the claim transaction `issue claim` ends in: one `updateClaim`, the rule decided inside it, then the `issue.claimed` event. Every claim that can give an issue a new owner (claim, revoke, reset) takes this lock, and renew and release can't, so no claim lands between the ready list and the grant: two callers get two issues, or the second gets `ready.none`. An entry found held after all (`conflict.claim_held`, a lease judged differently inside the transaction) is skipped for the next one. The answer is the entry's ready row, read under the lock (so its `revision` is current), and the claim. No issue file is written: the status stays.
+- **The idempotency key** is taken under the lock before the ready work is read, as writes do (`takeKey`, operation `issue.next`). The comparison holds `claim` and `lease_minutes`; the holder is left out, as for edits. A claim made completes the key with the answer; nothing claimed frees it, so a retry looks again. A process killed between the claim and completing the key leaves it pending (`conflict.idempotency_pending`) while the claim stands, so the holder finds it with `issue show` or by its lease.
 
 ## Speed
 

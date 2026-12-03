@@ -76,6 +76,7 @@ const validInputs: Record<keyof ShipfrApi, unknown> = {
 	workspace: {},
 	listIssues: { scope, status: ["todo", "review"] },
 	readyIssues: { scope, limit: 5, cursor: "c" },
+	nextIssue: { scope, claim: true, holder: HOLDER, lease_minutes: 30, idempotency_key: "k-1" },
 	showIssue: { scope, ref: "ATL-42" },
 	editIssue: {
 		scope,

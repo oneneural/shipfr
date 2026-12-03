@@ -39,7 +39,7 @@ export interface ClaimRequest {
 	readonly lease_minutes?: number;
 }
 
-interface ClaimPorts {
+export interface ClaimPorts {
 	readonly content: ContentReader;
 	readonly runtime: RuntimeStore;
 	readonly clock: Clock;
@@ -87,10 +87,42 @@ export async function runClaim(
 		);
 	}
 
+	return applyClaim(ports, project, operation, asked.value, {
+		uid: detail.uid,
+		id: detail.id,
+		title: detail.title,
+		file: detail.file,
+		name,
+	});
+}
+
+/** The issue a claim call is on, as found: its UID (claims key on it) and how answers and events name it. */
+export interface ClaimTarget {
+	readonly uid: string;
+	readonly id: string | null;
+	readonly title: string | null;
+	/** Relative to the project root. */
+	readonly file: string;
+	/** The file's name in `.shipfr/issues/`, for events. */
+	readonly name: string;
+}
+
+/**
+ * One claim call on a found issue: the rule decided in one transaction of the runtime store, then the change
+ * published once it is kept. `runClaim` and `issue next --claim` (ADR 0013) both end here.
+ */
+export async function applyClaim(
+	ports: ClaimPorts,
+	project: ProjectDetail,
+	operation: ClaimOperation,
+	asked: Asked,
+	target: ClaimTarget,
+): Promise<Outcome<IssueClaim>> {
+	const shown = target.id ?? target.file;
 	const decided = await ports.runtime.updateClaim(
-		{ projectUid: project.uid, issueUid: detail.uid },
-		operation === "revoke" ? null : (asked.value.holder?.token ?? null),
-		(state) => decide(operation, state, ports.clock.now(), asked.value, shown),
+		{ projectUid: project.uid, issueUid: target.uid },
+		operation === "revoke" ? null : (asked.holder?.token ?? null),
+		(state) => decide(operation, state, ports.clock.now(), asked, shown),
 	);
 	if (!decided.ok) return decided;
 	const { change, claim } = decided.value;
@@ -100,7 +132,7 @@ export async function runClaim(
 				kind: CHANGE_KIND[change],
 				origin: "shipfr",
 				project: { uid: project.uid, key: project.key, path: project.path },
-				issue: { uid: detail.uid, id: detail.id, file: name, previous_file: null },
+				issue: { uid: target.uid, id: target.id, file: target.name, previous_file: null },
 				revision: null,
 				fields: null,
 			});
@@ -110,7 +142,7 @@ export async function runClaim(
 	}
 	return success({
 		project: refOf(project),
-		issue: { uid: detail.uid, id: detail.id, title: detail.title, file: detail.file },
+		issue: { uid: target.uid, id: target.id, title: target.title, file: target.file },
 		change,
 		claim,
 	});
@@ -233,7 +265,8 @@ export async function liveClaims(
 	return { claims, warnings: [] };
 }
 
-interface Asked {
+/** A claim call's values, checked. */
+export interface Asked {
 	readonly holder: ClaimHolder | null;
 	readonly actor: string;
 	/** The lease asked for; null: the default (claim) or the claim's own length (renew). */
@@ -496,7 +529,11 @@ export function fenceCheck<T>(state: ClaimState, clock: Date, ask: FenceAsk): Ou
 	return lost(state, time, ask.shown, ask.holder, { reason, edit });
 }
 
-function parseRequest(operation: ClaimOperation, request: ClaimRequest): Outcome<Asked> {
+/** Checks a claim call's holder (or actor, for revoke) and lease, never echoing the token. */
+export function parseRequest(
+	operation: ClaimOperation,
+	request: Omit<ClaimRequest, "scope" | "ref">,
+): Outcome<Asked> {
 	let holder: ClaimHolder | null = null;
 	let actorGiven: string | undefined;
 	if (operation === "revoke") {

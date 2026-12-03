@@ -77,6 +77,12 @@ export type IssueCreateArgs = Project & Omit<CreateIssueInput, "scope">;
 /** The holder and actor come from the server's session, never from the agent. */
 export type IssueClaimArgs = Project & { readonly ref: string; readonly lease_minutes?: number };
 export type IssueReleaseArgs = Project & { readonly ref: string };
+/** Takes the next ready issue; with claim, for this session (the holder is the session's, never an argument). */
+export type IssueNextArgs = Project & {
+	readonly claim?: boolean;
+	readonly lease_minutes?: number;
+	readonly idempotency_key?: string;
+};
 /** The keys `issue_block` and `issue_unblock` set: `issue_edit` leaves them to those tools. */
 type BlockedKeys =
 	| "blocked"
@@ -466,3 +472,27 @@ export const issueClaimSchema = exact<IssueClaimArgs>()(
 );
 
 export const issueReleaseSchema = exact<IssueReleaseArgs>()(z.strictObject({ project, ref }));
+
+export const issueNextSchema = exact<IssueNextArgs>()(
+	z.strictObject({
+		project,
+		claim: z
+			.boolean()
+			.describe(
+				"true: claim the issue for this session in the same step, so no other agent gets it. Left out: only look.",
+			)
+			.exactOptional(),
+		lease_minutes: z
+			.number()
+			.int()
+			.min(1)
+			.max(1440)
+			.describe("With claim: how long the lease lasts from now, in minutes: 1 to 1440; default 60.")
+			.exactOptional(),
+		idempotency_key: text
+			.describe(
+				"Optional, with claim. A new value for each pick, such as a UUID (1 to 128 letters, digits, . _ : -). If the answer is lost, send the same call with the same key: it returns the same issue and claim, claims nothing more, and warns idempotency.replayed. The same key with other values fails with conflict.idempotency_reused.",
+			)
+			.exactOptional(),
+	}),
+);

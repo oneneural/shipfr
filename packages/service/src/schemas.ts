@@ -7,6 +7,7 @@ import type {
 	ListDocsInput,
 	ListIssuesInput,
 	MountDocsInput,
+	NextIssueInput,
 	ReadyIssuesInput,
 	RebuildIndexInput,
 	ReleaseClaimInput,
@@ -169,6 +170,16 @@ const claimIssue = exact<ClaimIssueInput>()(
 	}),
 );
 
+const nextIssue = exact<NextIssueInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		claim: z.boolean().exactOptional(),
+		holder: holder.exactOptional(),
+		lease_minutes: z.number().exactOptional(),
+		idempotency_key: text.exactOptional(),
+	}),
+);
+
 const releaseClaim = exact<ReleaseClaimInput>()(
 	z.strictObject({ scope: scope.readonly(), ref: text, holder }),
 );
@@ -257,6 +268,7 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	workspace: none,
 	listIssues,
 	readyIssues,
+	nextIssue,
 	showIssue,
 	editIssue,
 	createIssue,

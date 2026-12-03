@@ -42,6 +42,7 @@ const inputs: { [K in keyof ShipfrApi]: Parameters<ShipfrApi[K]> } = {
 	workspace: [],
 	listIssues: [{ scope: { cwd: "/a" } }],
 	readyIssues: [{ scope: { cwd: "/a" }, limit: 5, cursor: "c" }],
+	nextIssue: [{ scope: { cwd: "/a" }, claim: true, holder: HOLDER, idempotency_key: "k-1" }],
 	showIssue: [{ scope: { cwd: "/a" }, ref: "ATL-1" }],
 	editIssue: [{ scope: { cwd: "/a" }, ref: "ATL-1", priority: null }],
 	createIssue: [{ scope: { cwd: "/a" }, title: "T" }],

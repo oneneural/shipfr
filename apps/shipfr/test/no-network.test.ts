@@ -189,11 +189,12 @@ describe("no outbound requests (SHIP-13.7)", () => {
 				return envelope.data;
 			};
 			const tools = (await client.listTools()).tools.map((tool) => tool.name).sort();
-			expect(tools).toHaveLength(20);
+			expect(tools).toHaveLength(21);
 			await call("project_list");
 			await call("project_show");
 			await call("issue_list");
 			await call("issue_ready");
+			await call("issue_next");
 			const shown = (await call("issue_show", { ref: "ATL-101" })) as {
 				issue: { revision: string };
 			};
