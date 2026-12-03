@@ -1,0 +1,120 @@
+import type {
+	IndexFileState,
+	IndexRebuild,
+	IndexStatus,
+	SearchHit,
+	SearchResult,
+} from "@shipfr/contracts";
+import { columns, count, type HumanContext, labelled, tilde, title } from "./format.ts";
+
+// Human output of search and the search index.
+
+/** `search`: one line per hit (what it is and its title), the snippet under it, and how many there are. */
+export function searchResult(result: SearchResult, ctx: HumanContext): string {
+	const { style } = ctx;
+	if (result.hits.length === 0) {
+		const where =
+			result.scope === "workspace"
+				? `${count(result.projects.length, "project")}`
+				: (result.projects[0]?.key ?? result.projects[0]?.path ?? "the project");
+		return `No matches for ${JSON.stringify(result.query)} in ${where}.\n`;
+	}
+	const workspace = result.scope === "workspace";
+	const lines: string[] = [];
+	for (const hit of result.hits) {
+		const where =
+			hit.kind === "issue"
+				? (hit.id ?? hit.file)
+				: workspace
+					? `${hit.project.key ?? hit.project.name ?? "?"}:${hit.path}`
+					: hit.path;
+		const title = hit.title ?? "(no title)";
+		const tag =
+			hit.match === "text" ? "" : `  ${style.dim(hit.match === "id" ? "(the ID)" : "(the path)")}`;
+		lines.push(`${style.bold(where)}  ${title}${tag}`);
+		if (hit.snippet !== "") lines.push(`    ${marked(hit.snippet, hit.highlights, style)}`);
+	}
+	const shown = result.offset + result.hits.length;
+	const more =
+		shown < result.total
+			? `, ${result.offset + 1} to ${shown} shown; --offset ${shown} for more`
+			: "";
+	lines.push("", style.dim(`${count(result.total, "match", "matches")}${more}.`));
+	return `${lines.join("\n")}\n`;
+}
+
+/** `index status`: the file, then one line per project. */
+export function indexStatus(status: IndexStatus, ctx: HumanContext): string {
+	const { style } = ctx;
+	const lines = [
+		style.bold("Search index"),
+		...labelled(
+			[
+				["File", tilde(status.file.path, ctx.home)],
+				["State", INDEX_FILE_STATE[status.file.state]],
+				...(status.file.size === null
+					? []
+					: ([["Size", `${status.file.size} bytes`]] as [string, string][])),
+				...(status.fts5 ? [] : ([["FTS5", "missing: search can't run"]] as [string, string][])),
+			],
+			style,
+		),
+	];
+	if (status.projects.length === 0) {
+		lines.push("", "No projects are registered.");
+	} else {
+		const rows = status.projects.map((view) => [
+			title(view.project),
+			view.state === "fresh" ? style.ok(view.state) : style.warning(view.state),
+			count(view.issues, "issue"),
+			count(view.documents, "document"),
+			view.out_of_date === 0 ? "" : `${view.out_of_date} out of date`,
+		]);
+		lines.push(
+			"",
+			...columns([["PROJECT", "STATE", "ISSUES", "DOCUMENTS", ""], ...rows]).map((line, i) =>
+				i === 0 ? style.dim(line) : line,
+			),
+		);
+	}
+	return `${lines.join("\n")}\n`;
+}
+
+/** `index rebuild`: what was indexed, and how long it took. */
+export function indexRebuild(rebuild: IndexRebuild, ctx: HumanContext): string {
+	const { style } = ctx;
+	const where = rebuild.index === "memory" ? "in memory" : tilde(rebuild.file.path, ctx.home);
+	const lines = [`Rebuilt the search index ${where} in ${rebuild.took_ms} ms.`];
+	for (const { project, issues, documents } of rebuild.projects) {
+		lines.push(
+			`  ${style.bold(title(project))}  ${count(issues, "issue")}, ${count(documents, "document")}`,
+		);
+	}
+	return `${lines.join("\n")}\n`;
+}
+
+const INDEX_FILE_STATE: Readonly<Record<IndexFileState, string>> = {
+	ok: "ok",
+	missing: "not made yet: the next search makes it",
+	older: "an earlier version's: the next search builds it again",
+	newer: "a newer ShipFR's: searches use an index in memory",
+	damaged: "damaged: the next search replaces it",
+	foreign: "not ShipFR's: searches use an index in memory until it is moved away",
+	not_a_file: "not a regular file: searches use an index in memory",
+	unreadable: "can't be read: searches use an index in memory",
+};
+
+/** A snippet with its matches in bold. */
+function marked(
+	text: string,
+	highlights: SearchHit["highlights"],
+	style: HumanContext["style"],
+): string {
+	let out = "";
+	let at = 0;
+	for (const [start, end] of highlights) {
+		out += text.slice(at, start) + style.bold(text.slice(start, end));
+		at = end;
+	}
+	return out + text.slice(at);
+}

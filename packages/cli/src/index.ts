@@ -1,8 +1,2 @@
-export {
-	type Browser,
-	type CliIo,
-	type HolderTokens,
-	type InputStream,
-	type OutputStream,
-	runCli,
-} from "./run.ts";
+export type { Browser, CliIo, HolderTokens, InputStream, OutputStream } from "./io.ts";
+export { runCli } from "./run.ts";

@@ -1,0 +1,109 @@
+import type { CommandName } from "@shipfr/contracts";
+
+// What the arguments say before Commander parses them: `mcp`, `--json`, and the command a failed parse was for.
+
+/** `shipfr mcp ...`: the first word that isn't an option is `mcp`. */
+export function isMcp(argv: readonly string[]): boolean {
+	const end = argv.indexOf("--");
+	const args = end === -1 ? argv : argv.slice(0, end);
+	const words = args.filter((arg, i) => !arg.startsWith("-") && args[i - 1] !== "--project");
+	return words[0] === "mcp";
+}
+
+/** `--json` anywhere before a `--` separator. */
+export function wantsJson(argv: readonly string[]): boolean {
+	const end = argv.indexOf("--");
+	return (end === -1 ? argv : argv.slice(0, end)).includes("--json");
+}
+
+/** The command a failed parse was for, as far as the arguments name one. */
+export function commandOf(argv: readonly string[]): CommandName {
+	const takesValue = new Set([
+		"--project",
+		"--key",
+		"--name",
+		"--title",
+		"--status",
+		"--priority",
+		"--assignee",
+		"--due",
+		"--add-label",
+		"--remove-label",
+		"--labels",
+		"--estimate",
+		"--body-file",
+		"--clear",
+		"--expected-revision",
+		"--idempotency-key",
+		"--port",
+		"--actor",
+		"--for",
+		"--type",
+		"--reason",
+		"--next",
+		"--owner",
+		"--limit",
+		"--offset",
+		"--cursor",
+		"--map",
+	]);
+	const words = argv.filter((arg, i) => !arg.startsWith("-") && !takesValue.has(argv[i - 1] ?? ""));
+	if (words[0] === "workspace") return "workspace";
+	if (words[0] === "open") return "open";
+	if (words[0] === "search") return "search";
+	if (words[0] === "next") return "issue.next";
+	if (words[0] === "index") {
+		if (words[1] === "status") return "index.status";
+		if (words[1] === "rebuild") return "index.rebuild";
+	}
+	if (words[0] === "project") {
+		if (words[1] === "add") return "project.add";
+		if (words[1] === "relocate") return "project.relocate";
+		if (words[1] === "list") return "project.list";
+		if (words[1] === "show") return "project.show";
+		if (words[1] === "reset-claims") return "project.reset-claims";
+	}
+	if (words[0] === "service") {
+		if (words[1] === "start") return "service.start";
+		if (words[1] === "status") return "service.status";
+		if (words[1] === "stop") return "service.stop";
+	}
+	if (words[0] === "workflow") {
+		if (words[1] === "show") return "workflow.show";
+		if (words[1] === "use") return "workflow.use";
+		if (words[1] === "validate") return "workflow.validate";
+	}
+	if (words[0] === "issue") {
+		if (words[1] === "list") return "issue.list";
+		if (words[1] === "ready") return "issue.ready";
+		if (words[1] === "next") return "issue.next";
+		if (words[1] === "show") return "issue.show";
+		if (words[1] === "edit") return "issue.edit";
+		if (words[1] === "block") return "issue.block";
+		if (words[1] === "unblock") return "issue.unblock";
+		if (words[1] === "dep" && words[2] === "add") return "issue.dep.add";
+		if (words[1] === "dep" && words[2] === "remove") return "issue.dep.remove";
+		if (words[1] === "create") return "issue.create";
+		if (words[1] === "claim") return "issue.claim";
+		if (words[1] === "renew") return "issue.renew";
+		if (words[1] === "release") return "issue.release";
+		if (words[1] === "revoke") return "issue.revoke";
+	}
+	return "shipfr";
+}
+
+/** Commander's message as one sentence: `Unknown command 'lst'. Did you mean list?` */
+export function usageMessage(message: string): string {
+	return sentence(
+		message
+			.replace(/^error: /, "")
+			.replace(/\s*\(Did you mean (.+?)\?\)\s*$/s, ". Did you mean $1?")
+			.replace(/\s*\n\s*/g, " "),
+	);
+}
+
+function sentence(text: string): string {
+	const trimmed = text.trim();
+	const capital = trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
+	return /[.!?]$/.test(capital) ? capital : `${capital}.`;
+}

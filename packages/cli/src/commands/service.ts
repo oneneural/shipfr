@@ -1,0 +1,135 @@
+import type { Command } from "commander";
+import { wantsJson } from "../argv.ts";
+import { EXIT_OK } from "../exit-codes.ts";
+import * as human from "../human.ts";
+import { type ClaimOptions, NO_ACTOR, type Runner, scopeOf } from "../runner.ts";
+
+// `open`, `service` and `mcp`: the local service and what runs through it.
+export function registerService(cli: Runner, program: Command): void {
+	program
+		.command("open")
+		.description(
+			"open ShipFR in your browser, signed in, on the project you are in (starts the service if needed)",
+		)
+		.option("--no-browser", "print the one-time sign-in link instead of opening a browser")
+		.action(async (_options: unknown, command: Command) => {
+			cli.ran = "open";
+			const options = command.optsWithGlobals<{ browser: boolean; project?: string }>();
+			const outcome = await cli.io.service.open({ scope: scopeOf(cli.io.cwd, options.project) });
+			if (!outcome.ok || !options.browser) {
+				return cli.report("open", outcome, (value, here) => human.webOpen(value, here));
+			}
+			const opened = await cli.io.browser.open(outcome.value.url);
+			cli.report(
+				"open",
+				{
+					ok: true,
+					value: { ...outcome.value, opened },
+					warnings: opened
+						? outcome.warnings
+						: [
+								...outcome.warnings,
+								{
+									code: "browser.open_failed",
+									severity: "warning",
+									message: "No browser could be started; open the link above yourself.",
+								},
+							],
+				},
+				(value, here) => human.webOpen(value, here),
+			);
+		});
+
+	const service = program
+		.command("service")
+		.description("run the local ShipFR service that commands, agents and the browser share");
+
+	service
+		.command("start")
+		.description(
+			"start the service in the background (one per user and data folder), or report the one running",
+		)
+		.option("--port <port>", "the loopback port to listen on (default: a free one the OS picks)")
+		.option("--foreground", "run the service in this terminal until it stops")
+		.action(async (_options: unknown, command: Command) => {
+			cli.ran = "service.start";
+			const options = command.optsWithGlobals<{
+				port?: string;
+				foreground?: true;
+				project?: string;
+			}>();
+			if (options.project !== undefined) return cli.usage("service start takes no --project.");
+			let port: number | undefined;
+			if (options.port !== undefined) {
+				port = parsePort(options.port);
+				if (port === undefined) {
+					return cli.usage("--port needs a whole number from 1 to 65535, such as --port 4310.");
+				}
+			}
+			const input = port === undefined ? {} : { port };
+			const outcome = await (options.foreground === true
+				? cli.io.service.serve(input)
+				: cli.io.service.start(input));
+			cli.report("service.start", outcome, (value, here) => human.serviceStart(value, here));
+		});
+
+	service
+		.command("status")
+		.description("whether the service runs, its pid, address, version and uptime")
+		.action(async (_options: unknown, command: Command) => {
+			cli.ran = "service.status";
+			if (command.optsWithGlobals<{ project?: string }>().project !== undefined) {
+				return cli.usage("service status takes no --project.");
+			}
+			cli.report("service.status", await cli.io.service.status(), (value) =>
+				human.serviceStatus(value, cli.ctx),
+			);
+		});
+
+	service
+		.command("stop")
+		.description("stop the service; commands then run in-process again")
+		.action(async (_options: unknown, command: Command) => {
+			cli.ran = "service.stop";
+			if (command.optsWithGlobals<{ project?: string }>().project !== undefined) {
+				return cli.usage("service stop takes no --project.");
+			}
+			cli.report("service.stop", await cli.io.service.stop(), (value, here) =>
+				human.serviceStop(value, here),
+			);
+		});
+
+	program
+		.command("mcp")
+		.description("serve ShipFR to coding agents over the Model Context Protocol")
+		.command("start")
+		.description(
+			"serve MCP on standard input and output, through the local service (started when none runs)",
+		)
+		.option(
+			"--actor <name>",
+			"who this agent's claims are shown as (default: SHIPFR_ACTOR, else your user name), such as ship-cl",
+		)
+		.action(async (_options: unknown, command: Command) => {
+			if (wantsJson(cli.io.argv)) {
+				return cli.usage("mcp start speaks MCP on stdout and takes no --json.");
+			}
+			if (command.optsWithGlobals<{ project?: string }>().project !== undefined) {
+				return cli.usage(
+					"mcp start takes no --project: it serves the folder it runs in, and each tool takes a project.",
+				);
+			}
+			const actor = cli.actorOf(command.optsWithGlobals<ClaimOptions>());
+			if (actor === null) return cli.usage(NO_ACTOR);
+			const outcome = await cli.io.mcp.serve({ actor });
+			if (!outcome.ok) return cli.fail(cli.ran, outcome.error);
+			cli.exitCode = EXIT_OK;
+		});
+}
+
+/** A TCP port from 1 to 65535, written as plain digits. */
+function parsePort(text: string): number | undefined {
+	if (!/^\d{1,5}$/.test(text)) return undefined;
+	const port = Number(text);
+	return port >= 1 && port <= 65535 ? port : undefined;
+}

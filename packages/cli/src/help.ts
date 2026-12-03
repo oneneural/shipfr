@@ -1,0 +1,56 @@
+// The examples after `shipfr --help`.
+export const HELP_AFTER = `
+Start here:
+  cd ~/dev/atlas
+  shipfr project add                    register the project in this folder
+  shipfr project add --init --key ATL   start a new project in this folder
+  shipfr project list                   every registered project
+  shipfr project show                   the project you are in
+  shipfr project relocate               after moving or renaming the project's folder
+  shipfr issue create --title "Add email sign-in" --priority high --labels backend
+  shipfr issue list                     the project's issues, by number
+  shipfr issue list --status in_progress,review
+  shipfr issue ready                    what you can start: ready issues, in order, with what was left out
+  shipfr next --claim --actor ship-cl   take the first ready issue and claim it in one step
+  shipfr issue show ATL-42              one issue: fields, body and problems
+  shipfr issue edit ATL-42 --status in_progress
+  shipfr issue edit ATL-42 --priority high --assignee dana --due 2026-12-15
+  shipfr issue edit ATL-42 --clear assignee,due
+  shipfr issue edit ATL-42 --add-label ux --remove-label backend --estimate "2 days"
+  shipfr issue edit ATL-42 --body-file notes.md      or --body-file - < notes.md
+  shipfr issue edit ATL-42 --add-doc docs/import/recovery.md   link a document; issue show lists it
+  shipfr issue block ATL-42 --type decision --reason "Which provider?" --next "Dana picks one" --owner dana
+  shipfr issue unblock ATL-42
+  shipfr issue list --blocked
+  shipfr issue dep add ATL-42 ATL-31    ATL-42 waits on ATL-31; issue show lists both ways
+  shipfr issue dep remove ATL-42 ATL-31
+  shipfr issue create --title "Share a trip" --ac "The link opens it" --ac "Revoking works"
+  shipfr issue ac check ATL-42 AC-2     check acceptance criterion AC-2 (issue show lists them)
+  shipfr issue ac add ATL-42 "A revoked link says so"   also uncheck, remove; issue dod for Definition of Done
+  shipfr issue claim ATL-42 --actor ship-cl   claim it for an hour; others get a conflict
+  shipfr issue renew ATL-42 --for 2h    renew your claim; release ends it, revoke takes it back
+  shipfr workflow show                  the project's workflow: its states, transitions and gates
+  shipfr workflow use software          switch workflow (or simple, or a file in .shipfr/workflows/)
+  shipfr workflow use software --map todo=ready   moving issues in states it lacks
+  shipfr workflow validate delivery.md  check a workflow file without choosing it
+  shipfr doc mount docs                 mount the docs folder where it is (also . or README.md)
+  shipfr doc list                       the project's documents, by path
+  shipfr doc show docs/guide.md         one document: title, linked issues and body
+  shipfr search import recovery         issues and documents with those words (or ATL-42, or a path)
+  shipfr search login --all             in every project
+  shipfr index status                   how current the search index is; index rebuild builds it again
+  shipfr open                           open ShipFR in your browser (starts the service)
+  shipfr open --no-browser              print a one-time sign-in link instead
+  shipfr service start                  run the local service; commands then go through it
+  shipfr service status                 whether it runs, where, and since when
+  shipfr service stop
+  shipfr mcp start --actor ship-cl      serve MCP on stdio for a coding agent (in its MCP config)
+
+In scripts, every command takes --json and prints one envelope on stdout:
+  shipfr project show --project ATL --json | jq -r .data.path
+  rev=$(shipfr issue show ATL-42 --json | jq -r .data.issue.revision)
+  shipfr issue edit ATL-42 --status done --expected-revision "$rev"
+  shipfr issue create --title "Fix login" --idempotency-key "$(uuidgen)"   safe to run again
+
+Exit codes: 0 ok, 1 internal, 2 usage, 3 not found, 4 ambiguous or conflict,
+5 validation or newer schema, 6 store or I/O.`;

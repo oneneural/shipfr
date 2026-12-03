@@ -1,0 +1,342 @@
+import { LIST_PAGE_MAX, READY_PAGE_DEFAULT, READY_PAGE_MAX } from "@shipfr/contracts";
+import type { Command } from "commander";
+import * as human from "../human.ts";
+import { collect, keyedHint, keyOf, type Runner, scopeOf } from "../runner.ts";
+import {
+	type CreateOptions,
+	type EditOptions,
+	editFields,
+	labelList,
+	type MoveOptions,
+	moveOptionsOf,
+	parseEstimate,
+	readBody,
+} from "./issue-input.ts";
+
+// `issue`: the group, and list, ready, show, create, edit and move.
+export function registerIssue(cli: Runner, program: Command): Command {
+	const issue = program
+		.command("issue")
+		.description("create, list, read and edit a project's issues");
+
+	issue
+		.command("list")
+		.description("the project's issues by readable number, with their problems")
+		.option(
+			"--status <status>",
+			"keep these statuses, states of the project's workflow (todo, in_progress, review, done, canceled unless it has another; or their labels); repeat or separate with commas",
+			(value: string, previous: string[]) => [...previous, value],
+			[] as string[],
+		)
+		.option("--blocked", "keep only blocked issues")
+		.option("--limit <n>", `show at most this many issues (1 to ${LIST_PAGE_MAX}); default all`)
+		.option("--cursor <c>", "go on from an earlier page: its next cursor, with the same filters")
+		.action(async (_options: unknown, command: Command) => {
+			cli.ran = "issue.list";
+			const {
+				project: chosen,
+				status,
+				blocked,
+				...paging
+			} = command.optsWithGlobals<{
+				project?: string;
+				status: string[];
+				blocked?: true;
+				limit?: string;
+				cursor?: string;
+			}>();
+			const page = cli.pageOf(paging);
+			if (page === null) return;
+			const outcome = await cli.io.api.listIssues({
+				scope: scopeOf(cli.io.cwd, chosen),
+				...(status.length === 0 ? {} : { status }),
+				...(blocked === true ? { blocked: true } : {}),
+				...page,
+			});
+			cli.report("issue.list", outcome, (value, here) => human.issueList(value, here));
+		});
+
+	issue
+		.command("ready")
+		.description(
+			"the issues free to take, in order: valid, in an unstarted state (todo, or ready), not blocked, no prerequisite left and no live claim",
+		)
+		.option(
+			"--limit <n>",
+			`show at most this many issues (1 to ${READY_PAGE_MAX}); default ${READY_PAGE_DEFAULT}`,
+		)
+		.option("--cursor <c>", "go on from an earlier page: its next cursor")
+		.action(async (_options: unknown, command: Command) => {
+			cli.ran = "issue.ready";
+			const { project: chosen, ...paging } = command.optsWithGlobals<{
+				project?: string;
+				limit?: string;
+				cursor?: string;
+			}>();
+			const page = cli.pageOf(paging);
+			if (page === null) return;
+			const outcome = await cli.io.api.readyIssues({ scope: scopeOf(cli.io.cwd, chosen), ...page });
+			cli.report("issue.ready", outcome, (value, here) => human.readyList(value, here));
+		});
+
+	issue
+		.command("show <ref>")
+		.description(
+			"one issue by readable ID (ATL-42) or UID: its fields, body, revision and problems",
+		)
+		.action(async (ref: string, _options: unknown, command: Command) => {
+			cli.ran = "issue.show";
+			const { project: chosen } = command.optsWithGlobals<{ project?: string }>();
+			const outcome = await cli.io.api.showIssue({ scope: scopeOf(cli.io.cwd, chosen), ref });
+			cli.report("issue.show", outcome, (value, here) => human.issueShow(value, here));
+		});
+
+	issue
+		.command("create")
+		.description(
+			"create an issue with the next readable ID: .shipfr/issues/<id>-<slug>.md, in the workflow's first state (todo) unless given",
+		)
+		.option("--title <title>", "the title (required)")
+		.option(
+			"--status <status>",
+			"a state of the project's workflow (shipfr workflow show), by slug or label; its first state by default",
+		)
+		.option("--priority <priority>", "urgent, high, medium or low")
+		.option("--assignee <name>", "the person or agent the issue is assigned to")
+		.option("--labels <labels>", "labels, separated with commas")
+		.option(
+			"--estimate <estimate>",
+			'a number and a unit: points, hours or days, such as "3 points"',
+		)
+		.option("--due <date>", "the due date, YYYY-MM-DD")
+		.option("--body-file <path>", "the body: this file's text, or standard input with -")
+		.option(
+			"--ac <text>",
+			"an acceptance criterion, one line; repeat for more (written as AC-1, AC-2, ...)",
+			collect,
+			[] as string[],
+		)
+		.option(
+			"--idempotency-key <key>",
+			"apply this write at most once: running it again with the same key returns the first result",
+		)
+		.action(async (_options: unknown, command: Command) => {
+			cli.ran = "issue.create";
+			const options = command.optsWithGlobals<CreateOptions>();
+			if (options.title === undefined) {
+				return cli.usage('issue create needs --title, such as --title "Add email sign-in".');
+			}
+			let labels: string[] | undefined;
+			if (options.labels !== undefined) {
+				if (options.labels.trim() === "") {
+					return cli.usage("Give at least one label with --labels, or leave it out.");
+				}
+				const list = labelList([options.labels], "--labels");
+				if (typeof list === "string") return cli.usage(list);
+				labels = list;
+			}
+			let estimate: { value: number; unit: string } | undefined;
+			if (options.estimate !== undefined) {
+				const parsed = parseEstimate(options.estimate);
+				if (typeof parsed === "string") return cli.usage(parsed);
+				estimate = parsed;
+			}
+			let body: string | undefined;
+			if (options.bodyFile !== undefined) {
+				const read = await readBody(cli.io, "issue create --title T", options.bodyFile);
+				if (!read.ok) return cli.fail("issue.create", read.error);
+				body = read.body;
+			}
+			const outcome = await cli.io.api.createIssue({
+				scope: scopeOf(cli.io.cwd, options.project),
+				title: options.title,
+				...(options.status === undefined ? {} : { status: options.status }),
+				...(options.priority === undefined ? {} : { priority: options.priority }),
+				...(options.assignee === undefined ? {} : { assignee: options.assignee }),
+				...(labels === undefined ? {} : { labels }),
+				...(estimate === undefined ? {} : { estimate }),
+				...(options.due === undefined ? {} : { due: options.due }),
+				...(body === undefined ? {} : { body }),
+				...(options.ac.length === 0 ? {} : { acceptance_criteria: options.ac }),
+				...keyOf(options),
+			});
+			cli.report("issue.create", keyedHint(outcome, options), (value, here) =>
+				human.issueCreate(value, here),
+			);
+		});
+
+	issue
+		.command("edit <ref>")
+		.description(
+			"change an issue by readable ID or UID, several fields in one write; only the changed values' bytes are written",
+		)
+		.option("--title <title>", "the new title")
+		.option(
+			"--status <status>",
+			"the new status: a state of the project's workflow (shipfr workflow show), by slug or label",
+		)
+		.option("--priority <priority>", "the new priority: urgent, high, medium or low")
+		.option("--assignee <name>", "the person or agent the issue is assigned to")
+		.option(
+			"--add-label <labels>",
+			"add labels at the end; repeat or separate with commas",
+			collect,
+			[] as string[],
+		)
+		.option(
+			"--remove-label <labels>",
+			"remove labels; repeat or separate with commas",
+			collect,
+			[] as string[],
+		)
+		.option("--labels <labels>", "replace the whole list of labels, separated with commas")
+		.option(
+			"--add-doc <path>",
+			"link a document by its path from doc list (relative to the project root); repeat for more",
+			collect,
+			[] as string[],
+		)
+		.option(
+			"--remove-doc <path>",
+			"remove a link to a document, even one that no longer resolves; repeat for more",
+			collect,
+			[] as string[],
+		)
+		.option(
+			"--estimate <estimate>",
+			'a number and a unit: points, hours or days, such as "3 points"',
+		)
+		.option("--due <date>", "the due date, YYYY-MM-DD")
+		.option(
+			"--body-file <path>",
+			"replace the body with this file's text, or standard input with -",
+		)
+		.option(
+			"--clear <fields>",
+			"clear priority, assignee, labels, documents, estimate or due (the file gets null); repeat or separate with commas",
+			collect,
+			[] as string[],
+		)
+		.option(
+			"--expected-revision <revision>",
+			"edit only if the file still has this revision (as issue show prints it); alone, only check it",
+		)
+		.option(
+			"--idempotency-key <key>",
+			"apply this write at most once: running it again with the same key returns the first result",
+		)
+		.option(
+			"--actor <name>",
+			"whose claim the edit is made under (default: SHIPFR_ACTOR, else your user name); on a claimed issue only the holder may change the status",
+		)
+		.option(
+			"--check",
+			"with --status, only check the move against the workflow and write nothing (as issue move --check)",
+		)
+		.option(
+			"--override",
+			"with --status and --reason, skip the workflow's transition and gates (never the claim, the revision or the file's checks)",
+		)
+		.option("--reason <text>", "why you override, one line; recorded in the result and the event")
+		.action(async (ref: string, _options: unknown, command: Command) => {
+			cli.ran = "issue.edit";
+			const options = command.optsWithGlobals<EditOptions>();
+			const fields = editFields(options);
+			if (typeof fields === "string") return cli.usage(fields);
+			const moveOptions = moveOptionsOf(options, "issue edit ATL-42 --status review");
+			if (typeof moveOptions === "string") return cli.usage(moveOptions);
+			let body: string | undefined;
+			if (options.bodyFile !== undefined) {
+				const read = await readBody(cli.io, `issue edit ${ref}`, options.bodyFile);
+				if (!read.ok) return cli.fail("issue.edit", read.error);
+				body = read.body;
+			}
+			// With only --expected-revision it checks the revision and changes nothing (which also clears an
+			// interrupted write's block, SHIP-67).
+			const none = Object.keys(fields).length === 0 && body === undefined;
+			if (none && options.expectedRevision === undefined) {
+				return cli.usage(
+					"issue edit needs a change: --title, --status, --priority, --assignee, --add-label, --remove-label, --labels, --add-doc, --remove-doc, --estimate, --due, --body-file or --clear, such as --status in_progress; or only --expected-revision to check it.",
+				);
+			}
+			// A new body may check or uncheck a criterion, which the holder's claim protects (ADR 0012).
+			const holder = await cli.editHolder(fields, options, body !== undefined);
+			if (holder !== null && !holder.ok) return cli.fail("issue.edit", holder.error);
+			const outcome = await cli.io.api.editIssue({
+				scope: scopeOf(cli.io.cwd, options.project),
+				ref,
+				...(holder === null ? {} : holder.value),
+				...fields,
+				...(body === undefined ? {} : { body }),
+				...moveOptions,
+				...(options.expectedRevision === undefined
+					? {}
+					: { expected_revision: options.expectedRevision }),
+				...keyOf(options),
+			});
+			cli.report("issue.edit", keyedHint(outcome, options), (value, here) =>
+				// A plain status change prints as any edit; a check or an override says what it did.
+				value.move === undefined || (!value.move.check && value.move.override === null)
+					? human.issueEdit(value, here)
+					: human.issueMove(value, here),
+			);
+		});
+
+	// Moves (SHIP-82, ADR 0012 Moves and gates): the status only, through the same edit and the same rule.
+	issue
+		.command("move <ref>")
+		.description(
+			"move an issue to another state of its workflow; a refused move lists every reason and writes nothing",
+		)
+		.option(
+			"--to <state>",
+			"the state to move to, by slug or label (shipfr workflow show lists them)",
+		)
+		.option(
+			"--check",
+			"only check the move and write nothing: the same reasons, or that it can move",
+		)
+		.option(
+			"--override",
+			"with --reason, skip the workflow's transition and gates (never the claim, the revision or the file's checks)",
+		)
+		.option("--reason <text>", "why you override, one line; recorded in the result and the event")
+		.option(
+			"--expected-revision <revision>",
+			"move only if the file still has this revision (as issue show prints it)",
+		)
+		.option(
+			"--idempotency-key <key>",
+			"apply this write at most once: running it again with the same key returns the first result",
+		)
+		.option(
+			"--actor <name>",
+			"whose claim the move is made under (default: SHIPFR_ACTOR, else your user name); a gate may need your live claim",
+		)
+		.action(async (ref: string, _options: unknown, command: Command) => {
+			cli.ran = "issue.move";
+			const options = command.optsWithGlobals<MoveOptions>();
+			if (options.to === undefined) {
+				return cli.usage("issue move needs --to, such as --to in_progress.");
+			}
+			const moveOptions = moveOptionsOf(options, "issue move ATL-42 --to review");
+			if (typeof moveOptions === "string") return cli.usage(moveOptions);
+			const holder = await cli.editHolder({ status: options.to }, options);
+			if (holder !== null && !holder.ok) return cli.fail("issue.move", holder.error);
+			const outcome = await cli.io.api.editIssue({
+				scope: scopeOf(cli.io.cwd, options.project),
+				ref,
+				...(holder === null ? {} : holder.value),
+				status: options.to,
+				...moveOptions,
+				...(options.expectedRevision === undefined
+					? {}
+					: { expected_revision: options.expectedRevision }),
+				...keyOf(options),
+			});
+			cli.report("issue.move", keyedHint(outcome, options), (value, here) =>
+				human.issueMove(value, here),
+			);
+		});
+	return issue;
+}

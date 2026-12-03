@@ -1,0 +1,331 @@
+import {
+	type Blocker,
+	type ClaimView,
+	CRITERIA_SECTION_LABEL,
+	CRITERIA_SECTIONS,
+	type CriteriaList,
+	type CriteriaSection,
+	type Criterion,
+	type DocumentRefusal,
+	type IssueCreate,
+	type IssueDetail,
+	type IssueList,
+	type IssueShow,
+	type IssueStatus,
+	type IssueSummary,
+	READY_EXCLUSIONS,
+	type ReadyExclusion,
+	type ReadyList,
+	type WorkflowState,
+} from "@shipfr/contracts";
+import {
+	blockedTypeText,
+	columns,
+	count,
+	diagnosticLines,
+	estimateValue,
+	fieldValue,
+	fileName,
+	fitTitles,
+	type HumanContext,
+	indent,
+	labelled,
+	lineCount,
+	moreLines,
+	optional,
+	priorityLabel,
+	projectLine,
+	shortRevision,
+	shown,
+	statusLabel,
+} from "./format.ts";
+
+// Human output of reading and creating issues: the list, the ready work and one issue.
+
+export function issueList(list: IssueList, ctx: HumanContext): string {
+	const { style } = ctx;
+	const { issues, total, status_filter: filter } = list;
+	const header = style.bold(projectLine(list.project, ctx));
+	const label = (status: IssueStatus | null): string => statusLabel(status, list.states);
+	const filterText = filter === null ? "" : ` (${filter.map((s) => label(s)).join(", ")})`;
+	if (total === 0) {
+		return `${header}
+
+No issues yet: each issue is a Markdown file in .shipfr/issues/ (file format v1).
+`;
+	}
+	if (issues.length === 0) {
+		return `${header}
+
+No issues match${filterText}${list.blocked_filter === true ? " (blocked)" : list.blocked_filter === false ? " (not blocked)" : ""}; the project has ${count(total, "issue")}.
+`;
+	}
+
+	const markers = issues.map((issue) => issueMarkers(issue).join(", "));
+	const cells = issues.map((issue, i) => [
+		shown(issue.id, "-"),
+		label(issue.status),
+		issue.priority === null ? "-" : priorityLabel(issue.priority),
+		issue.title ?? fileName(issue.file),
+		markers[i] ?? "",
+	]);
+	const head = ["ID", "STATUS", "PRIORITY", "TITLE", ""];
+	fitTitles(head, cells, ctx.width);
+	const table = columns([head, ...cells]).map((line, index) => {
+		if (index === 0) return style.dim(line);
+		const issue = issues[index - 1];
+		return issue !== undefined && issue.state !== "ok" ? style.warning(line) : line;
+	});
+
+	const troubled = issues.filter((issue) => issue.diagnostics.some((d) => d.severity !== "note"));
+	const filtered = filter !== null || list.blocked_filter !== null;
+	const counted = filtered
+		? `${issues.length} of ${count(total, "issue")}${filterText}${list.blocked_filter === null ? "" : list.blocked_filter ? " (blocked)" : " (not blocked)"}`
+		: count(total, "issue");
+	// Each blocked issue's type and note, then what unblocks it and who acts next (ADR 0012).
+	const blocked = issues
+		.filter((issue) => issue.blocked)
+		.map((issue) => {
+			const id = shown(issue.id, fileName(issue.file));
+			const why = `${blockedTypeText(issue.blocked_type)}${issue.blocked_reason === null ? "" : `: ${issue.blocked_reason}`}`;
+			const next = [
+				...(issue.blocked_next_action === null ? [] : [`Next: ${issue.blocked_next_action}`]),
+				...(issue.blocked_owner === null ? [] : [`by ${issue.blocked_owner}`]),
+			].join(" ");
+			return `${style.bold(id)}  ${why}${next === "" ? "" : `\n${" ".repeat(id.length + 2)}${style.dim(next)}`}`;
+		});
+	const summary = `${counted}${troubled.length > 0 ? `, ${troubled.length} with problems` : ""}`;
+	const problems = issues
+		.filter((issue) => issue.diagnostics.length > 0)
+		.map(
+			(issue) =>
+				`${style.bold(`${issue.id === null ? "" : `${issue.id}  `}${issue.file}`)}\n${diagnosticLines(issue.diagnostics, ctx)}`,
+		);
+	return [
+		header,
+		"",
+		table.join("\n"),
+		"",
+		style.dim(summary),
+		...moreLines(list.next_cursor, issues.length, ctx),
+		...(blocked.length > 0 ? ["", style.bold("Blocked"), ...blocked] : []),
+		...(problems.length > 0 ? ["", ...problems] : []),
+		"",
+	].join("\n");
+}
+
+/** How the ready work's left-out counts read, by reason (ADR 0013). */
+const EXCLUSION_TEXT: Readonly<Record<ReadyExclusion, string>> = {
+	invalid: "invalid",
+	state: "not in a ready state",
+	blocked: "blocked",
+	waiting: "waiting on a prerequisite",
+	claimed: "claimed",
+};
+
+/** A project's ready work (SHIP-273.3): the rows in order, how many are ready, and what was left out and why. */
+export function readyList(list: ReadyList, ctx: HumanContext): string {
+	const { style, width } = ctx;
+	const { issues } = list;
+	const header = style.bold(projectLine(list.project, ctx));
+	const left = READY_EXCLUSIONS.filter((reason) => list.excluded[reason] > 0).map(
+		(reason) => `${list.excluded[reason]} ${EXCLUSION_TEXT[reason]}`,
+	);
+	const leftOut = left.length === 0 ? "" : `. Left out: ${left.join(", ")}`;
+	if (list.ready === 0) {
+		return `${header}
+
+Nothing is ready to start${leftOut}.
+`;
+	}
+	const cells = issues.map((issue) => [
+		issue.id,
+		issue.status_label,
+		issue.priority === null ? "-" : priorityLabel(issue.priority),
+		issue.title,
+		"",
+	]);
+	const head = ["ID", "STATUS", "PRIORITY", "TITLE", ""];
+	fitTitles(head, cells, width);
+	const table = columns([head, ...cells]).map((line, index) =>
+		index === 0 ? style.dim(line) : line,
+	);
+	return [
+		header,
+		"",
+		...(issues.length === 0 ? ["No more ready issues after this cursor."] : table),
+		"",
+		style.dim(`${list.ready} ready${leftOut}`),
+		...moreLines(list.next_cursor, issues.length, ctx),
+		"",
+	].join("\n");
+}
+
+export function issueShow(
+	{ project, issue, blockers, blocks, documents, claim, states }: IssueShow,
+	ctx: HumanContext,
+): string {
+	const { style } = ctx;
+	const fields: [string, string][] = [
+		["Status", statusLabel(issue.status, states)],
+		...optional("Priority", issue.priority === null ? null : priorityLabel(issue.priority)),
+		...blockedFields(issue),
+		...optional("Assignee", issue.assignee),
+		...optional("Claimed by", claim === null ? null : claimLine(claim)),
+		...optional("Labels", issue.labels.length === 0 ? null : issue.labels.join(", ")),
+		...optional("Estimate", estimateText(issue)),
+		...optional("Due", issue.due),
+		...blockers.map((b, i): [string, string] => [
+			i === 0 ? "Waits on" : "",
+			blockerText(b, ctx, states),
+		]),
+		...blocks.map((b, i): [string, string] => [
+			i === 0 ? "Blocks" : "",
+			blockerText(b, ctx, states),
+		]),
+		...documents.map((d, i): [string, string] => [
+			i === 0 ? "Documents" : "",
+			d.resolved
+				? `${d.path}  ${shown(d.title, "")}`
+				: `${d.path}  ${style.dim(`(not a document: ${REFUSAL_TEXT[d.reason ?? "missing"]})`)}`,
+		]),
+		...optional("Created", issue.created_at),
+		...optional("UID", issue.uid),
+		["Project", projectLine(project, ctx)],
+		["File", `${issue.file}${issue.revision === null ? "" : `  ${shortRevision(issue.revision)}`}`],
+		...(issue.state === "ok"
+			? []
+			: [
+					[
+						"State",
+						issue.state === "read_only"
+							? "read-only: a newer schema, never written by this ShipFR"
+							: "invalid: shown as far as it reads, never written until fixed",
+					] as [string, string],
+				]),
+	];
+	const heading =
+		issue.id === null && issue.title === null
+			? fileName(issue.file)
+			: `${shown(issue.id, "-")}  ${shown(issue.title, "(no title)")}`;
+	const lines = [style.bold(heading), ...labelled(fields, style)];
+	for (const section of CRITERIA_SECTIONS) {
+		const list = issue.criteria?.[section];
+		if (list !== undefined && list.items.length > 0)
+			lines.push("", ...criteriaLines(section, list, ctx));
+	}
+	if (issue.diagnostics.length > 0) {
+		lines.push("", style.bold("Problems"), diagnosticLines(issue.diagnostics, ctx));
+	}
+	const body = issue.body?.trim() ?? "";
+	if (body !== "") lines.push("", indent(body));
+	return `${lines.join("\n")}\n`;
+}
+
+/** A criteria section: its name and progress, then one line per item, a removed one struck and dimmed. */
+export function criteriaLines(
+	section: CriteriaSection,
+	list: CriteriaList,
+	ctx: HumanContext,
+): string[] {
+	const { style } = ctx;
+	const width = Math.max(0, ...list.items.map((item) => (item.id ?? "").length));
+	return [
+		`${style.bold(CRITERIA_SECTION_LABEL[section])}  ${list.checked}/${list.total} checked ${style.dim("(self-reported)")}`,
+		...list.items.map((item) => `  ${criterionText(item, width, ctx)}`),
+	];
+}
+
+function criterionText(item: Criterion, width: number, { style }: HumanContext): string {
+	const id = (item.id ?? "").padEnd(width);
+	const box = item.checked ? "[x]" : "[ ]";
+	if (item.removed) return style.dim(`${box} ${id}  ~~${item.text}~~ (removed)`);
+	const text = item.id === null ? `${item.text} ${style.dim("(no ID)")}` : item.text;
+	return `${item.checked ? style.ok(box) : box} ${id}  ${text}`;
+}
+
+/** One issue an issue waits on or blocks: its ID, title and status, or its UID when it matches no issue. */
+export function blockerText(
+	b: Blocker,
+	{ style }: HumanContext,
+	states: readonly WorkflowState[] = [],
+): string {
+	return b.resolved
+		? `${shown(b.id, b.uid)}  ${shown(b.title, "(no title)")}  ${style.dim(`(${statusLabel(b.status, states)})`)}`
+		: `${b.uid}  ${style.dim("(no such issue in this project)")}`;
+}
+
+/** Why a link is not a document, in a few words. */
+const REFUSAL_TEXT: Readonly<Record<DocumentRefusal, string>> = {
+	path_form: "its form is refused",
+	outside_root: "it leaves the project root",
+	outside_mount: "no mount holds it",
+	excluded: "excluded",
+	not_markdown: "not Markdown",
+	missing: "no such document",
+	too_large: "too large",
+};
+
+function claimLine(claim: ClaimView): string {
+	return `${claim.actor} (${claim.via}) until ${claim.expires_at}`;
+}
+
+export function issueCreate({ project, issue }: IssueCreate, ctx: HumanContext): string {
+	const { style } = ctx;
+	const fields: [string, string][] = [
+		["Status", statusLabel(issue.status)],
+		...optional(
+			"Priority",
+			issue.priority === null ? null : fieldValue("priority", issue.priority),
+		),
+		...optional("Assignee", issue.assignee),
+		...optional("Labels", issue.labels.length === 0 ? null : issue.labels.join(", ")),
+		...optional("Estimate", issue.estimate === null ? null : estimateValue(issue.estimate)),
+		...optional("Due", issue.due),
+		...optional("Body", issue.body === null || issue.body === "" ? null : lineCount(issue.body)),
+		...optional("Revision", issue.revision === null ? null : shortRevision(issue.revision)),
+		["File", issue.file],
+	];
+	const lines = [
+		style.bold(projectLine(project, ctx)),
+		"",
+		style.bold(
+			`Created ${shown(issue.id, issue.uid ?? fileName(issue.file))}  ${shown(issue.title, "(no title)")}`,
+		),
+		...labelled(fields, style),
+	];
+	if (issue.diagnostics.length > 0) {
+		lines.push("", style.bold("Problems"), diagnosticLines(issue.diagnostics, ctx));
+	}
+	return `${lines.join("\n")}\n`;
+}
+
+/**
+ * A blocked issue's type, note, next action and who acts next (ADR 0012). Nothing while it isn't blocked: then those
+ * keys mean nothing.
+ */
+function blockedFields(issue: IssueSummary): [string, string][] {
+	if (!issue.blocked) return [];
+	return [
+		[
+			"Blocked",
+			`${blockedTypeText(issue.blocked_type)}${issue.blocked_reason === null ? "" : `: ${issue.blocked_reason}`}`,
+		],
+		...optional("Next action", issue.blocked_next_action),
+		...optional("Next by", issue.blocked_owner),
+	];
+}
+
+function issueMarkers(issue: IssueSummary): string[] {
+	return [
+		...(issue.blocked
+			? [issue.blocked_type === null ? "blocked" : `blocked (${issue.blocked_type})`]
+			: []),
+		...(issue.state === "invalid" ? ["invalid"] : []),
+		...(issue.state === "read_only" ? ["read-only"] : []),
+	];
+}
+
+function estimateText({ estimate }: IssueDetail): string | null {
+	return estimate === null ? null : estimateValue(estimate);
+}

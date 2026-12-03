@@ -1,0 +1,286 @@
+import {
+	BLOCKED_TYPE_LABEL,
+	type BlockedType,
+	type Diagnostic,
+	type Estimate,
+	type IssueStatus,
+	type IssueSummary,
+	PRIORITY_LABEL,
+	type Priority,
+	type ProjectRef,
+	type ProjectState,
+	type ProjectSummary,
+	type ShipfrError,
+	SIMPLE_WORKFLOW,
+	SOFTWARE_WORKFLOW,
+	type TextField,
+	type WorkflowState,
+} from "@shipfr/contracts";
+import type { Style } from "../style.ts";
+
+// What every command's human output shares: the context, columns, labels, diagnostics, failures and values.
+
+/** How human output is rendered: styling, the home folder shown as `~`, and the terminal width on a TTY. */
+export interface HumanContext {
+	readonly style: Style;
+	readonly home: string | undefined;
+	/** Set only on a TTY: long titles are cut to fit. */
+	readonly width?: number;
+	/** The Git worktree the command ran in, when it reached the project's registered checkout from another one. */
+	readonly worktree?: string;
+}
+
+export const STATE_LABEL: Readonly<Record<ProjectState, string>> = {
+	ok: "",
+	read_only: "read-only",
+	invalid: "invalid",
+	missing: "missing",
+};
+
+export function failure(error: ShipfrError, ctx: HumanContext): string {
+	const { style } = ctx;
+	const lines = [`${style.error("error:")} ${error.message} ${style.dim(`(${error.code})`)}`];
+	const reasons = error.details?.reasons;
+	if (error.code === "workflow.transition_refused" && Array.isArray(reasons)) {
+		// Every reason on its own line, under a header without them (ADR 0012).
+		const { issue, labels } = (error.details ?? {}) as {
+			issue?: string | null;
+			labels?: { from: string | null; to: string };
+		};
+		if (labels !== undefined) {
+			const what =
+				labels.from === null || issue == null
+					? `A new issue can't start in ${labels.to}`
+					: `${issue} can't move from ${labels.from} to ${labels.to}`;
+			lines[0] = `${style.error("error:")} ${what} ${style.dim(`(${error.code})`)}`;
+		}
+		for (const reason of reasons as { message: string }[]) lines.push(`  - ${reason.message}`);
+		if (labels !== undefined) lines.push("Nothing was written.");
+	}
+	const diagnostics = error.details?.diagnostics;
+	if (Array.isArray(diagnostics) && diagnostics.length > 0) {
+		lines.push(diagnosticLines(diagnostics as Diagnostic[], ctx));
+	}
+	const issues = error.details?.issues;
+	if (Array.isArray(issues) && error.code === "workflow.unmapped_status") {
+		lines.push(
+			...columns(
+				(issues as Pick<IssueSummary, "id" | "status" | "title" | "file">[]).map((issue) => [
+					shown(issue.id, issue.file),
+					shown(issue.status, "-"),
+					shown(issue.title, "(no title)"),
+				]),
+			).map((line) => `  ${line}`),
+		);
+	}
+	const candidates = error.details?.candidates;
+	if (Array.isArray(candidates) && error.code === "identity.ambiguous_id") {
+		lines.push(
+			...columns(
+				(candidates as Pick<IssueSummary, "uid" | "id" | "file">[]).map((c) => [
+					shown(c.id, "-"),
+					c.file,
+					shown(c.uid, "-"),
+				]),
+			).map((line) => `  ${line}`),
+		);
+	} else if (Array.isArray(candidates)) {
+		lines.push(
+			...columns(
+				(candidates as Pick<ProjectSummary, "key" | "name" | "path" | "uid">[]).map((c) => [
+					shown(c.key, "-"),
+					shown(c.name, "-"),
+					tilde(c.path, ctx.home),
+					c.uid,
+				]),
+			).map((line) => `  ${line}`),
+		);
+	}
+	if (error.hint !== undefined) lines.push(`${style.dim("hint:")} ${error.hint}`);
+	return `${lines.join("\n")}\n`;
+}
+
+export function warnings(list: readonly Diagnostic[], ctx: HumanContext): string {
+	return list
+		.map((d) => `${ctx.style.warning("warning:")} ${d.message} ${ctx.style.dim(`(${d.code})`)}\n`)
+		.join("");
+}
+
+/** The line under a page that isn't the last: how to get the next one (SHIP-273.2). */
+export function moreLines(cursor: string | null, shownCount: number, ctx: HumanContext): string[] {
+	if (cursor === null) return [];
+	return [
+		ctx.style.dim(
+			`${shownCount} shown. For the next page, run the same command with --cursor ${cursor}`,
+		),
+	];
+}
+
+/** `Decision`, or `Type unspecified` for a v1 file without one. */
+export function blockedTypeText(type: string | null): string {
+	if (type === null) return "Type unspecified";
+	return Object.hasOwn(BLOCKED_TYPE_LABEL, type) ? BLOCKED_TYPE_LABEL[type as BlockedType] : type;
+}
+
+/** A text field's value: the status or priority label, a quoted title. */
+export function fieldValue(field: TextField, value: string | null): string {
+	if (value === null) return "(none)";
+	switch (field) {
+		case "title":
+			return JSON.stringify(value);
+		case "status":
+			return statusLabel(value);
+		case "priority":
+			return priorityLabel(value);
+		case "blocked_type":
+			return blockedTypeText(value);
+		default:
+			return value;
+	}
+}
+
+/** The singular of each stored unit, for a value of exactly 1. The files and `--json` keep the plural slug. */
+const UNIT_OF_ONE: ReadonlyMap<string, string> = new Map([
+	["points", "point"],
+	["hours", "hour"],
+	["days", "day"],
+]);
+
+export function estimateValue(estimate: Estimate | null): string {
+	if (estimate === null) return "(none)";
+	const unit =
+		estimate.value === 1 ? (UNIT_OF_ONE.get(estimate.unit) ?? estimate.unit) : estimate.unit;
+	return `${estimate.value} ${unit}`;
+}
+
+/** `12 lines`, `1 line` or `empty`: a final line break ends the last line rather than starting another. */
+export function lineCount(text: string): string {
+	if (text === "") return "empty";
+	const lines = text.split(/\r?\n/).length - (/\n$/.test(text) ? 1 : 0);
+	return lines === 1 ? "1 line" : `${lines} lines`;
+}
+
+/** One line per diagnostic: severity, line, message and code, indented under its file or project. */
+export function diagnosticLines(diagnostics: readonly Diagnostic[], ctx: HumanContext): string {
+	const { style } = ctx;
+	return diagnostics
+		.map((d) => {
+			const severity = d.severity.padEnd(7);
+			const painted =
+				d.severity === "error"
+					? style.error(severity)
+					: d.severity === "warning"
+						? style.warning(severity)
+						: style.dim(severity);
+			const where = (d.line === undefined ? "" : `line ${d.line}`).padEnd(8);
+			return `  ${painted} ${where} ${d.message} ${style.dim(`(${d.code})`)}`;
+		})
+		.join("\n");
+}
+
+export function projectLine(project: ProjectRef, ctx: HumanContext): string {
+	const state = project.state === "ok" ? "" : `  ${STATE_LABEL[project.state]}`;
+	const from =
+		ctx.worktree === undefined ? "" : `  (from worktree ${tilde(ctx.worktree, ctx.home)})`;
+	return `${title(project)}  ${tilde(project.path, ctx.home)}${state}${from}`;
+}
+
+/**
+ * A status's label: from the project's states when the result carries them, else from the presets (results that
+ * don't carry the states), else the slug as written.
+ */
+export function statusLabel(
+	status: IssueStatus | null,
+	states: readonly WorkflowState[] = [],
+): string {
+	if (status === null) return "-";
+	for (const list of [states, SIMPLE_WORKFLOW.states, SOFTWARE_WORKFLOW.states]) {
+		const state = list.find((s) => s.slug === status);
+		if (state !== undefined) return state.label;
+	}
+	return status;
+}
+
+/** A priority's label; any other text (only from a broken file) as written. */
+export function priorityLabel(priority: string): string {
+	return Object.hasOwn(PRIORITY_LABEL, priority) ? PRIORITY_LABEL[priority as Priority] : priority;
+}
+
+export function optional(label: string, value: string | null): [string, string][] {
+	return value === null ? [] : [[label, value]];
+}
+
+export function fileName(file: string): string {
+	return file.slice(file.lastIndexOf("/") + 1);
+}
+
+/** Cuts the title column (index 3) so each row fits `width`, keeping at least 16 characters of it. */
+export function fitTitles(
+	head: readonly string[],
+	rows: string[][],
+	width: number | undefined,
+): void {
+	if (width === undefined) return;
+	const widthOf = (i: number): number =>
+		Math.max(head[i]?.length ?? 0, ...rows.map((row) => row[i]?.length ?? 0));
+	const before = widthOf(0) + widthOf(1) + widthOf(2) + 6;
+	for (const row of rows) {
+		const marker = row[4] ?? "";
+		const room = Math.max(16, width - before - (marker === "" ? 0 : marker.length + 2));
+		const text = row[3] ?? "";
+		if (text.length > room) row[3] = `${text.slice(0, room - 1)}\u2026`;
+	}
+}
+
+export function title(project: Pick<ProjectSummary, "key" | "name">): string {
+	return `${shown(project.key, "(no key)")}  ${shown(project.name, "(no name)")}`;
+}
+
+export function labelled(fields: readonly (readonly [string, string])[], style: Style): string[] {
+	const width = Math.max(...fields.map(([label]) => label.length));
+	return fields.map(([label, value]) => `${style.dim(label.padEnd(width))}  ${value}`);
+}
+
+/** Left-aligned columns two spaces apart, without trailing spaces. */
+export function columns(rows: readonly (readonly string[])[]): string[] {
+	const widths: number[] = [];
+	for (const row of rows) {
+		row.forEach((cell, i) => {
+			widths[i] = Math.max(widths[i] ?? 0, cell.length);
+		});
+	}
+	return rows.map((row) =>
+		row
+			.map((cell, i) => (i === row.length - 1 ? cell : cell.padEnd(widths[i] ?? 0)))
+			.join("  ")
+			.trimEnd(),
+	);
+}
+
+export function indent(text: string): string {
+	return text
+		.split(/\r?\n/)
+		.map((line) => (line === "" ? "" : `  ${line}`))
+		.join("\n");
+}
+
+/** A value from a file, or a placeholder when it is missing or empty. */
+export function shown(value: string | null, placeholder: string): string {
+	return value === null || value.trim() === "" ? placeholder : value;
+}
+
+export function count(n: number, noun: string, plural = `${noun}s`): string {
+	return `${n} ${n === 1 ? noun : plural}`;
+}
+
+export function shortRevision(revision: string): string {
+	return revision.replace(/^(sha256:[0-9a-f]{12})[0-9a-f]+$/, "$1");
+}
+
+/** Shows a path under the home folder as `~/...`. */
+export function tilde(path: string, home: string | undefined): string {
+	if (home === undefined || home === "" || home === "/") return path;
+	if (path === home) return "~";
+	const prefix = home.endsWith("/") ? home : `${home}/`;
+	return path.startsWith(prefix) ? `~/${path.slice(prefix.length)}` : path;
+}
