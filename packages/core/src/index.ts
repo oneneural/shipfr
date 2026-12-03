@@ -69,6 +69,7 @@ export type {
 	ProjectLocks,
 	QueryTerm,
 	Registry,
+	RegistryBinding,
 	RegistryDecision,
 	RegistryEntry,
 	RegistryGit,

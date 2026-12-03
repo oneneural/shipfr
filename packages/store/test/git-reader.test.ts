@@ -123,6 +123,21 @@ describe("asking Git where a folder is", spawns, () => {
 		expect(await s.reader.inspect(join(s.root, "gone"))).toStrictEqual({ kind: "none" });
 	});
 
+	it("reads origin's URL from any worktree, and none without one (ADR 0016)", async () => {
+		const s = scratch();
+		const repo = s.repo("repo");
+		s.commit(repo);
+		mkdirSync(join(repo, "src"));
+		expect(await s.reader.origin(repo)).toBeNull();
+		s.git(repo, "remote", "add", "origin", "git@github.com:example/repo.git");
+		s.git(repo, "worktree", "add", "-q", "../wt", "-b", "feat");
+		expect(await s.reader.origin(join(repo, "src"))).toBe("git@github.com:example/repo.git");
+		expect(await s.reader.origin(join(s.root, "wt"))).toBe("git@github.com:example/repo.git");
+		const plain = join(s.root, "plain");
+		mkdirSync(plain);
+		expect(await s.reader.origin(plain)).toBeNull();
+	});
+
 	it("ignores GIT_DIR and every other GIT_ variable in its environment", async () => {
 		const s = scratch();
 		const repo = s.repo("repo");

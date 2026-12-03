@@ -85,18 +85,20 @@ export function createRunner(io: CliIo, json: boolean): Runner {
 						ok: true,
 						command,
 						data: outcome.value,
-						meta:
-							outcome.worktree === undefined
-								? { warnings: outcome.warnings }
-								: { warnings: outcome.warnings, worktree: outcome.worktree },
+						meta: {
+							warnings: outcome.warnings,
+							...(outcome.worktree === undefined ? {} : { worktree: outcome.worktree }),
+							...(outcome.binding === undefined ? {} : { binding: outcome.binding }),
+						},
 					};
 					io.stdout.write(`${JSON.stringify(envelope, null, 2)}\n`);
 				} else {
 					io.stdout.write(
-						render(
-							outcome.value,
-							outcome.worktree === undefined ? ctx : { ...ctx, worktree: outcome.worktree },
-						),
+						render(outcome.value, {
+							...ctx,
+							...(outcome.worktree === undefined ? {} : { worktree: outcome.worktree }),
+							...(outcome.binding === undefined ? {} : { binding: outcome.binding }),
+						}),
 					);
 					if (outcome.warnings.length > 0) io.stderr.write(human.warnings(outcome.warnings, ctx));
 				}

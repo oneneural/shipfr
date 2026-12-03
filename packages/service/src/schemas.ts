@@ -1,6 +1,7 @@
 import type {
 	AddAgentInput,
 	AddProjectInput,
+	BindRepositoryInput,
 	ClaimIssueInput,
 	CreateIssueInput,
 	EditIssueInput,
@@ -31,6 +32,7 @@ import type {
 	ShowWorkflowInput,
 	StartExecutionInput,
 	SubmitIssueInput,
+	UnbindRepositoryInput,
 	UnmountDocsInput,
 	UseWorkflowInput,
 	ValidateWorkflowInput,
@@ -82,6 +84,27 @@ const addProject = exact<AddProjectInput>()(
 
 const relocateProject = exact<RelocateProjectInput>()(
 	z.strictObject({ cwd: text, path: text.exactOptional() }),
+);
+
+const bindRepository = exact<BindRepositoryInput>()(
+	z.strictObject({
+		cwd: text,
+		path: text.exactOptional(),
+		project: text.exactOptional(),
+		key: text.exactOptional(),
+		path_base: text.exactOptional(),
+		remote: text.exactOptional(),
+		no_remote: z.boolean().exactOptional(),
+	}),
+);
+
+const unbindRepository = exact<UnbindRepositoryInput>()(
+	z.strictObject({
+		cwd: text,
+		project: text.exactOptional(),
+		key: text,
+		local: z.boolean().exactOptional(),
+	}),
 );
 
 const listIssues = exact<ListIssuesInput>()(
@@ -389,6 +412,8 @@ const none = z.strictObject({});
 export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	addProject,
 	relocateProject,
+	bindRepository,
+	unbindRepository,
 	listProjects: none,
 	showProject: scope,
 	workspace: none,

@@ -633,6 +633,15 @@ export class MemoryRegistry implements Registry {
 			this.writes += 1;
 			this.movedWhileLocked.push((this.locks?.held.size ?? 0) > 0);
 		}
+		if (decision.kind === "bind") {
+			this.entries = this.entries.map((e) => {
+				if (e.uid !== decision.entry.uid) return e;
+				const { bindings: _old, ...rest } = e;
+				const bindings = decision.entry.bindings ?? [];
+				return bindings.length === 0 ? rest : { ...rest, bindings };
+			});
+			this.writes += 1;
+		}
 		return decision;
 	}
 }
@@ -675,6 +684,8 @@ export class MemoryAgents implements AgentStore {
 
 export class MemoryGit implements GitReader {
 	readonly worktrees: MemoryWorktree[] = [];
+	/** Each repository's `origin` URL, by common Git directory. */
+	readonly origins = new Map<string, string>();
 	unavailable: string | undefined;
 	calls = 0;
 
@@ -704,6 +715,11 @@ export class MemoryGit implements GitReader {
 			.sort((a, b) => b.root.length - a.root.length)[0];
 		if (tree === undefined) return { kind: "none" };
 		return { kind: "worktree", ...tree };
+	}
+
+	async origin(folder: string): Promise<string | null> {
+		const read = await this.inspect(folder);
+		return read.kind === "worktree" ? (this.origins.get(read.commonDir) ?? null) : null;
 	}
 }
 

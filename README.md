@@ -103,6 +103,20 @@ shipfr issue edit MYP-1 --status in_progress # written in ~/dev/my-project/.ship
 
 Every Git worktree of a registered project's repository works on the registered checkout's `.shipfr/`, never its own copy, so agents in separate worktrees share one queue, one set of claims and one event stream; `--json` names the worktree as `meta.worktree`. **Keep the registered checkout on its home branch** (the branch it was on at `project add`) and do feature work in other worktrees: while the registered checkout is on another branch or a detached HEAD, reads still work with a warning, but writes and claims fail with `conflict.branch_switched` (exit 4), whose hint gives the command to switch back. Switching back resumes at once; `shipfr project relocate` in the registered checkout makes its current branch the home branch instead, and run in another worktree moves the queue there. A project outside Git works as before. Each command in a repository runs `git` once or twice (about 10 ms each). Why: [ADR 0008](docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md).
 
+## Bind a project to its code repositories
+
+A project can live outside the code it is about (in its own folder or the ShipFR home) and bind that code's Git repositories, so commands and agents started in a bound repository, any of its worktrees or a folder inside its `path_base` reach the project with no `--project`:
+
+```bash
+cd ~/dev/my-code
+shipfr project bind --project MYP          # the descriptor gains a `repositories` item; this machine records where it is
+cd ../my-code-feat && shipfr issue list    # "MYP  My project  ~/ShipFR/my-project  (bound repository my-code, ~/dev/my-code-feat)"
+shipfr project show                        # each repository: bound here, or not bound on this machine
+shipfr project unbind my-code              # both halves; --local only this machine's
+```
+
+`--path-base apps/web` binds one folder of a monorepo (the longest `path_base` wins), `--key` names the repository, and `--remote` or `--no-remote` choose what the descriptor records (`origin`'s URL by default, normalized to `github.com/owner/name`, never with a credential). A project's own `.shipfr/` nearer the folder always decides; a repository and `path_base` reach one project only. `--json` names the route as `meta.binding`, MCP's `server_info` as `route`, `mcp setup claude-code --write` writes `.mcp.json` in the bound checkout, and the context pack lists the repositories. A clone that isn't bound yet is told the exact `project bind` command. Why: [ADR 0016](docs/adr/0016-the-shipfr-home-and-repository-bindings.md).
+
 ## Run the service
 
 ```bash

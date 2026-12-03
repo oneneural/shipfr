@@ -8,6 +8,7 @@ export type ErrorCode =
 	| "not_found.issue"
 	| "not_found.document"
 	| "not_found.mount"
+	| "not_found.binding"
 	| "not_found.criterion"
 	| "not_found.agent"
 	| "not_found.execution"
@@ -17,6 +18,7 @@ export type ErrorCode =
 	| "project.not_initialized"
 	| "project.already_initialized"
 	| "project.not_registered"
+	| "binding.not_a_repository"
 	| "ready.none"
 	| "conflict.project_moved"
 	| "conflict.path_registered"
@@ -30,6 +32,7 @@ export type ErrorCode =
 	| "conflict.claim_lost"
 	| "conflict.branch_switched"
 	| "conflict.mount_exists"
+	| "conflict.binding_taken"
 	| "conflict.agent_exists"
 	| "execution.ended"
 	| "execution.full"
@@ -81,6 +84,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"not_found.issue": "not_found",
 	"not_found.document": "not_found",
 	"not_found.mount": "not_found",
+	"not_found.binding": "not_found",
 	"not_found.criterion": "not_found",
 	"not_found.agent": "not_found",
 	"not_found.execution": "not_found",
@@ -90,6 +94,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"project.not_initialized": "not_found",
 	"project.already_initialized": "invalid_argument",
 	"project.not_registered": "not_found",
+	"binding.not_a_repository": "invalid_argument",
 	"ready.none": "not_found",
 	"conflict.project_moved": "recovery_required",
 	"conflict.path_registered": "recovery_required",
@@ -103,6 +108,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"conflict.claim_lost": "conflict",
 	"conflict.branch_switched": "recovery_required",
 	"conflict.mount_exists": "conflict",
+	"conflict.binding_taken": "conflict",
 	"conflict.agent_exists": "conflict",
 	"execution.ended": "conflict",
 	"execution.full": "conflict",

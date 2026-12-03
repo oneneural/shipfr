@@ -1,4 +1,10 @@
-import type { Diagnostic, Outcome, ProjectSummary, ShipfrError } from "@shipfr/contracts";
+import type {
+	BindingRoute,
+	Diagnostic,
+	Outcome,
+	ProjectSummary,
+	ShipfrError,
+} from "@shipfr/contracts";
 import { failure, success } from "./outcome.ts";
 import { isInside } from "./paths.ts";
 import type {
@@ -239,16 +245,21 @@ function headOf(read: GitWorktree): string {
 	return read.head === null ? "a detached HEAD" : `a detached HEAD (${read.head.slice(0, 7)})`;
 }
 
-/** An outcome with warnings added before its own and, when set, the worktree it ran from. */
+/**
+ * An outcome with warnings added before its own and, when set, the worktree it ran from or the repository binding it
+ * reached the project through (ADR 0016).
+ */
 export function decorate<T>(
 	outcome: Outcome<T>,
 	warnings: readonly Diagnostic[],
 	worktree: string | undefined,
+	binding?: BindingRoute,
 ): Outcome<T> {
 	if (!outcome.ok) return outcome;
 	return {
 		...outcome,
 		warnings: [...warnings, ...outcome.warnings],
 		...(worktree === undefined ? {} : { worktree }),
+		...(binding === undefined ? {} : { binding }),
 	};
 }

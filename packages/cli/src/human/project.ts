@@ -6,6 +6,7 @@ import type {
 	RelocateProjectResult,
 	WorkspaceInfo,
 } from "@shipfr/contracts";
+import { repositoryPlace } from "./binding.ts";
 import {
 	columns,
 	count,
@@ -73,6 +74,14 @@ export function projectDetail(project: ProjectDetail, ctx: HumanContext): string
 						string,
 					],
 				]),
+		...(ctx.binding === undefined
+			? []
+			: [
+					[
+						"Reached",
+						`through bound repository ${ctx.binding.key}, ${tilde(ctx.binding.root, ctx.home)}`,
+					] as [string, string],
+				]),
 		...(project.created_at === null ? [] : [["Created", project.created_at] as [string, string]]),
 		...(project.description === null
 			? []
@@ -90,6 +99,21 @@ export function projectDetail(project: ProjectDetail, ctx: HumanContext): string
 			...columns(project.documentation.map((mount) => [mount.key, mount.path])).map(
 				(line) => `  ${line}`,
 			),
+		);
+	}
+	const repositories = project.repositories ?? [];
+	if (repositories.length > 0) {
+		lines.push(
+			"",
+			style.bold("Repositories"),
+			...columns(
+				repositories.map((repository) => [
+					repository.key,
+					repository.remote ?? "no remote",
+					repository.path_base ?? "whole repository",
+					repositoryPlace(repository, ctx),
+				]),
+			).map((line) => `  ${line}`),
 		);
 	}
 	if (project.diagnostics.length > 0) {

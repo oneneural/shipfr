@@ -23,6 +23,7 @@ export function envelopeOf<T>(
 			meta: {
 				warnings: outcome.warnings,
 				...(outcome.worktree === undefined ? {} : { worktree: outcome.worktree }),
+				...(outcome.binding === undefined ? {} : { binding: outcome.binding }),
 				...(attribution === undefined ? {} : { attribution }),
 			},
 		};

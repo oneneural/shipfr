@@ -7,6 +7,12 @@ import type {
 	ShowAgentInput,
 } from "./agents.ts";
 import type {
+	BindingResult,
+	BindingRoute,
+	BindRepositoryInput,
+	UnbindRepositoryInput,
+} from "./bindings.ts";
+import type {
 	ClaimHolder,
 	ClaimIssueInput,
 	ClaimsReset,
@@ -78,7 +84,8 @@ import type {
 /**
  * The result of every operation: a value with any warnings, or one typed error. `worktree` is set when the command
  * ran in another Git worktree of the project's repository and reached the registered checkout's queue from there
- * (ADR 0008): the root of the worktree it ran in. Envelopes print it as `meta.worktree`.
+ * (ADR 0008): the root of the worktree it ran in. Envelopes print it as `meta.worktree`. `binding` is set when the
+ * command reached its project through a repository binding (ADR 0016); envelopes print it as `meta.binding`.
  */
 export type Outcome<T> =
 	| {
@@ -86,6 +93,7 @@ export type Outcome<T> =
 			readonly value: T;
 			readonly warnings: readonly Diagnostic[];
 			readonly worktree?: string;
+			readonly binding?: BindingRoute;
 	  }
 	| { readonly ok: false; readonly error: ShipfrError };
 
@@ -316,6 +324,10 @@ export interface CreateIssueInput {
 export interface ShipfrApi {
 	addProject(input: AddProjectInput): Promise<Outcome<AddProjectResult>>;
 	relocateProject(input: RelocateProjectInput): Promise<Outcome<RelocateProjectResult>>;
+	/** Binds the repository holding a folder to a project (ADR 0016): the descriptor's item and this machine's half. */
+	bindRepository(input: BindRepositoryInput): Promise<Outcome<BindingResult>>;
+	/** Removes a repository binding, both halves or (`local`) only this machine's. */
+	unbindRepository(input: UnbindRepositoryInput): Promise<Outcome<BindingResult>>;
 	listProjects(): Promise<Outcome<ProjectList>>;
 	showProject(scope: Scope): Promise<Outcome<ProjectDetail>>;
 	workspace(): Promise<Outcome<WorkspaceInfo>>;

@@ -62,6 +62,56 @@ export function registerProject(cli: Runner, program: Command): void {
 		});
 
 	project
+		.command("bind [path]")
+		.description(
+			"bind the Git repository holding a folder (default: here) to a project, so commands in it and its worktrees reach the project",
+		)
+		.option("--key <key>", "the repository's key (default: from the remote or the folder name)")
+		.option(
+			"--path-base <folder>",
+			"bind only this folder of the repository, relative to its root (default: the whole repository)",
+		)
+		.option("--remote <url>", "the remote to record (default: origin's URL), stored normalized")
+		.option("--no-remote", "record no remote")
+		.action(async (path: string | undefined, _options: unknown, command: Command) => {
+			cli.ran = "project.bind";
+			const options = command.optsWithGlobals<{
+				project?: string;
+				key?: string;
+				pathBase?: string;
+				remote?: string | false;
+			}>();
+			const outcome = await cli.io.api.bindRepository({
+				cwd: cli.io.cwd,
+				...(path === undefined ? {} : { path }),
+				...(options.project === undefined ? {} : { project: options.project }),
+				...(options.key === undefined ? {} : { key: options.key }),
+				...(options.pathBase === undefined ? {} : { path_base: options.pathBase }),
+				...(typeof options.remote === "string" ? { remote: options.remote } : {}),
+				...(options.remote === false ? { no_remote: true } : {}),
+			});
+			cli.report("project.bind", outcome, (value, here) => human.bindingResult(value, here));
+		});
+
+	project
+		.command("unbind <key>")
+		.description(
+			"remove a repository binding: from .shipfr/project.md and this machine, or with --local only this machine's",
+		)
+		.option("--local", "remove only this machine's half; the descriptor keeps the repository")
+		.action(async (key: string, _options: unknown, command: Command) => {
+			cli.ran = "project.unbind";
+			const options = command.optsWithGlobals<{ project?: string; local?: true }>();
+			const outcome = await cli.io.api.unbindRepository({
+				cwd: cli.io.cwd,
+				key,
+				...(options.project === undefined ? {} : { project: options.project }),
+				...(options.local === true ? { local: true } : {}),
+			});
+			cli.report("project.unbind", outcome, (value, here) => human.bindingResult(value, here));
+		});
+
+	project
 		.command("list")
 		.description("every registered project with its key, name and path")
 		.action(async () => {

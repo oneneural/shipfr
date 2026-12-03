@@ -85,7 +85,9 @@ export interface RecordChange {
 	 * `workflow use` made (ADR 0012) or that an outside change to the workflow file the descriptor names gave, with the
 	 * descriptor unchanged (SHIP-272); null otherwise (an outside edit says only that the file changed).
 	 */
-	readonly fields: readonly (EditableField | "documentation" | "workflow")[] | null;
+	readonly fields:
+		| readonly (EditableField | "documentation" | "workflow" | "repositories")[]
+		| null;
 	/**
 	 * For an `issue.edited` whose move a person overrode (ADR 0012): the reason and who overrode. Absent otherwise.
 	 */

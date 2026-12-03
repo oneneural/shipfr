@@ -27,7 +27,9 @@ The shared checks (`schema_version`, required keys, value rules, unknown keys) a
 | `workflow` | no | `simple`, `software` or `<name>.md` (a lowercase letter, then lowercase letters, digits and hyphens): the project's workflow ([below](#workflow-files)). Any other value, a missing file or a file with errors makes the workflow invalid: `workflow.invalid` (error) on this line, which refuses issue writes and nothing else |
 | `documentation` | no | A list of mounts (ADR 0010). Every problem is a warning (`documentation.invalid_mount`) and the mount is skipped; never an error ([documents](documents.md#mounts)) |
 
-Reserved: `path_base`, `repositories`, `aliases`.
+| `repositories` | no | A list of repository bindings' shared halves (ADR 0016): `key` (as a mount key), `remote` (normalized: `github.com/owner/name`) and `path_base` (a folder inside the repository, ADR 0010's path rules). Every problem is a warning (`repositories.invalid`) and the item is skipped; unknown keys in an item are notes (`metadata.unknown_key`). A registry binding whose key the descriptor no longer lists is the warning `project.binding_stale` |
+
+Reserved: `path_base`, `aliases`.
 
 ## Issue keys
 

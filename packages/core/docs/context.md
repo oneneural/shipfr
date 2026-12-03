@@ -16,6 +16,7 @@ How core builds an issue's context pack (SHIP-278.3, [ADR 0015](../../../docs/ad
 5. **Prerequisites:** every issue file, once, when `blocked_by` is not empty (a UID isn't in a file name), then `resolvePrerequisite` for each entry in list order, up to `CONTEXT_ROW_LIMIT`. One that names no issue is left out as `unreadable`.
 6. **Executions:** `loadExecutions` for the issue and for each prerequisite, newest first; the last `## Handoff` entry of the newest execution that has one, as written (`entrySource`). A prerequisite's summary is capped at `CONTEXT_PREREQUISITE_HANDOFF_BYTES` at a line.
 7. **Documents:** each linked path through `findDocument`, as `doc show` resolves it; its text is the body after the frontmatter. One that is not a document is left out as `too_large`, `unreadable` or `unresolved` with the reason.
+8. **Repositories** ([ADR 0016](../../../docs/adr/0016-the-shipfr-home-and-repository-bindings.md#mcp-setup-and-the-context-pack)): the project's valid `repositories` items, already read with the project, each with this machine's binding from the registry. None, no section and the pack keeps its bytes; else `## Repositories` after the documents, with the descriptor as its source (`kind: "descriptor"`), filled whole or left out after the documents' rows and before the body, at most `CONTEXT_ROW_LIMIT` rows (the rest one `limit` omission, read with `project_show`).
 
 ## What it decides
 
@@ -25,4 +26,4 @@ How core builds an issue's context pack (SHIP-278.3, [ADR 0015](../../../docs/ad
 
 ## Same inputs, same bytes
 
-Nothing in the pack depends on time beyond the claim's liveness, on the session, or on a path outside the project: the same files, claims, caller and arguments give the same bytes. `packages/core/test/context.test.ts` checks the ADR's two examples byte for byte, the cut and omission rules, and that a run writes nothing; `apps/shipfr/test/context.test.ts` checks the same bytes in-process, through the service and over MCP.
+Nothing in the pack depends on time beyond the claim's liveness, on the session, or on a path outside the project other than the bound checkouts this machine's registry records (as it holds `runtime.sqlite`'s claims), never on the folder the call came from: the same files, claims, caller and arguments give the same bytes. `packages/core/test/context.test.ts` checks the ADR's two examples byte for byte, the cut and omission rules, and that a run writes nothing; `apps/shipfr/test/context.test.ts` checks the same bytes in-process, through the service and over MCP.

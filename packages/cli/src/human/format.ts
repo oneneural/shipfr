@@ -1,4 +1,5 @@
 import {
+	type BindingRoute,
 	BLOCKED_TYPE_LABEL,
 	type BlockedType,
 	type ClaimView,
@@ -29,6 +30,8 @@ export interface HumanContext {
 	readonly width?: number;
 	/** The Git worktree the command ran in, when it reached the project's registered checkout from another one. */
 	readonly worktree?: string;
+	/** The repository binding the command reached its project through (ADR 0016). */
+	readonly binding?: BindingRoute;
 }
 
 export const STATE_LABEL: Readonly<Record<ProjectState, string>> = {
@@ -183,7 +186,11 @@ export function diagnosticLines(diagnostics: readonly Diagnostic[], ctx: HumanCo
 export function projectLine(project: ProjectRef, ctx: HumanContext): string {
 	const state = project.state === "ok" ? "" : `  ${STATE_LABEL[project.state]}`;
 	const from =
-		ctx.worktree === undefined ? "" : `  (from worktree ${tilde(ctx.worktree, ctx.home)})`;
+		ctx.worktree !== undefined
+			? `  (from worktree ${tilde(ctx.worktree, ctx.home)})`
+			: ctx.binding !== undefined
+				? `  (bound repository ${ctx.binding.key}, ${tilde(ctx.binding.root, ctx.home)})`
+				: "";
 	return `${title(project)}  ${tilde(project.path, ctx.home)}${state}${from}`;
 }
 

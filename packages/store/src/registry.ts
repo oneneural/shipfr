@@ -3,6 +3,7 @@ import { isAbsolute, join } from "node:path";
 import {
 	PortFailure,
 	type Registry,
+	type RegistryBinding,
 	type RegistryDecision,
 	type RegistryEntry,
 	type RegistrySnapshot,
@@ -70,11 +71,15 @@ export function createFileRegistry(
 				async () => {
 					const current = await load();
 					const decision = decide({ exists: current.exists, entries: current.entries });
-					if (decision.kind !== "add" && decision.kind !== "move") return decision;
+					if (decision.kind !== "add" && decision.kind !== "move" && decision.kind !== "bind") {
+						return decision;
+					}
 					const projects =
 						decision.kind === "add"
 							? [...current.rawProjects, decision.entry]
-							: moveEntry(current, decision.entry);
+							: decision.kind === "move"
+								? moveEntry(current, decision.entry)
+								: bindEntry(current, decision.entry);
 					const next = { ...current.raw, schema_version: REGISTRY_VERSION, projects };
 					try {
 						await replaceFile(
@@ -111,6 +116,31 @@ function moveEntry(current: RegistryFile, entry: RegistryEntry): unknown[] {
 					path: entry.path,
 					git: { common_dir: entry.git.common_dir, branch: entry.git.branch },
 				};
+	});
+}
+
+/**
+ * The raw entries with the bindings of the one whose UID is `entry.uid` set to `entry.bindings` (removed when there
+ * are none). A binding that is unchanged keeps its raw object, so keys this version doesn't know survive; everything
+ * else in the entry and the other entries stay exactly as read (ADR 0016).
+ */
+function bindEntry(current: RegistryFile, entry: RegistryEntry): unknown[] {
+	const index = current.entries.findIndex((e) => e.uid === entry.uid);
+	if (index === -1) throw new Error(`no registry entry for uid ${entry.uid} to bind`);
+	return current.rawProjects.map((raw, i) => {
+		if (i !== index) return raw;
+		const { bindings: old, ...rest } = raw as Record<string, unknown>;
+		const before = Array.isArray(old) ? (old as Record<string, unknown>[]) : [];
+		const bindings = (entry.bindings ?? []).map(
+			(binding) =>
+				before.find(
+					(kept) =>
+						kept.key === binding.key &&
+						kept.common_dir === binding.common_dir &&
+						kept.path === binding.path,
+				) ?? { key: binding.key, common_dir: binding.common_dir, path: binding.path },
+		);
+		return bindings.length === 0 ? rest : { ...rest, bindings };
 	});
 }
 
@@ -158,10 +188,17 @@ function parseRegistry(path: string, text: string): RegistryFile {
 			throw invalid(
 				`has an invalid project entry at index ${index} (it needs uid, an absolute path and added_at)`,
 			);
+		const bindings = parseBindings(entry.bindings);
+		if (bindings === null) {
+			throw invalid(
+				`has an invalid bindings value in the project entry at index ${index} (it needs a list of objects with key, an absolute common_dir and an absolute path)`,
+			);
+		}
 		const base = {
 			uid: entry.uid as string,
 			path: entry.path as string,
 			added_at: entry.added_at as string,
+			...(bindings.length === 0 ? {} : { bindings }),
 		};
 		if (entry.git === undefined) return base;
 		const git = entry.git as Record<string, unknown> | null;
@@ -182,4 +219,28 @@ function parseRegistry(path: string, text: string): RegistryFile {
 		};
 	});
 	return { exists: true, raw, rawProjects: projects, entries };
+}
+
+/** An entry's `bindings` (ADR 0016): none when absent; null when it is not a list of valid bindings. */
+function parseBindings(value: unknown): RegistryBinding[] | null {
+	if (value === undefined) return [];
+	if (!Array.isArray(value)) return null;
+	const bindings: RegistryBinding[] = [];
+	for (const item of value) {
+		const binding = item as Record<string, unknown> | null;
+		if (
+			typeof binding !== "object" ||
+			binding === null ||
+			Array.isArray(binding) ||
+			typeof binding.key !== "string" ||
+			typeof binding.common_dir !== "string" ||
+			!isAbsolute(binding.common_dir) ||
+			typeof binding.path !== "string" ||
+			!isAbsolute(binding.path)
+		) {
+			return null;
+		}
+		bindings.push({ key: binding.key, common_dir: binding.common_dir, path: binding.path });
+	}
+	return bindings;
 }

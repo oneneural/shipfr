@@ -183,6 +183,20 @@ const validInputs: Record<keyof ShipfrApi, unknown> = {
 		expected_revision: "sha256:0123456789ab",
 		idempotency_key: "k-6",
 	},
+	bindRepository: {
+		cwd: "/home/dana/dev/atlas-code",
+		path: "apps/web",
+		project: "ATL",
+		key: "atlas-code",
+		path_base: "apps/web",
+		remote: "github.com/example/atlas-code",
+	},
+	unbindRepository: {
+		cwd: "/home/dana/dev/atlas-code",
+		project: "ATL",
+		key: "atlas-code",
+		local: true,
+	},
 };
 
 describe("the service's API routes", () => {

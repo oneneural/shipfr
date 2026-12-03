@@ -88,6 +88,8 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 		postProgress: answer,
 		postHandoff: answer,
 		submitIssue: answer,
+		bindRepository: answer,
+		unbindRepository: answer,
 	};
 }
 

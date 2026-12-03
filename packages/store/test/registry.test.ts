@@ -49,6 +49,14 @@ describe("reading the registry", () => {
 			'{"schema_version":1,"projects":[{"uid":"019b3fa1-2ce8-7000-8000-000000000001","path":"/a","added_at":"t","git":{"common_dir":".git","branch":"refs/heads/main"}}]}',
 		],
 		[
+			"bindings that are not a list",
+			'{"schema_version":1,"projects":[{"uid":"019b3fa1-2ce8-7000-8000-000000000001","path":"/a","added_at":"t","bindings":{}}]}',
+		],
+		[
+			"a binding with a relative path",
+			'{"schema_version":1,"projects":[{"uid":"019b3fa1-2ce8-7000-8000-000000000001","path":"/a","added_at":"t","bindings":[{"key":"code","common_dir":"/c/.git","path":"c"}]}]}',
+		],
+		[
 			"a git value with a short branch name",
 			'{"schema_version":1,"projects":[{"uid":"019b3fa1-2ce8-7000-8000-000000000001","path":"/a","added_at":"t","git":{"common_dir":"/a/.git","branch":"main"}}]}',
 		],
@@ -189,6 +197,46 @@ describe("updating the registry", () => {
 		await createFileRegistry(data).update(add(entry(1)));
 		await createFileRegistry(data).update(add(entry(2)));
 		expect(Object.keys(snapshot(data)).sort()).toStrictEqual([".", "./config.json"]);
+	});
+});
+
+describe("binding a registry entry (ADR 0016)", () => {
+	it("reads the bindings, and sets only them, keeping unknown keys of the bindings it keeps and of the entry", async () => {
+		const data = tempFolder();
+		const kept = { key: "code", common_dir: "/c/.git", path: "/c", note: "mine" };
+		writeFileSync(
+			join(data, "config.json"),
+			JSON.stringify({
+				schema_version: 1,
+				home: "/h",
+				projects: [{ ...entry(1), note: "x", bindings: [kept] }, entry(2)],
+			}),
+		);
+		const registry = createFileRegistry(data);
+		const [read] = (await registry.read()).entries;
+		expect(read?.bindings).toStrictEqual([{ key: "code", common_dir: "/c/.git", path: "/c" }]);
+		const site = { key: "site", common_dir: "/s/.git", path: "/s" };
+		await registry.update((current) => ({
+			kind: "bind",
+			entry: {
+				...(current.entries[0] as RegistryEntry),
+				bindings: [...((current.entries[0] as RegistryEntry).bindings ?? []), site],
+			},
+		}));
+		expect(JSON.parse(readFileSync(join(data, "config.json"), "utf8"))).toStrictEqual({
+			schema_version: 1,
+			home: "/h",
+			projects: [{ ...entry(1), note: "x", bindings: [kept, site] }, entry(2)],
+		});
+		await registry.update((current) => ({
+			kind: "bind",
+			entry: { ...(current.entries[0] as RegistryEntry), bindings: [] },
+		}));
+		expect(JSON.parse(readFileSync(join(data, "config.json"), "utf8"))).toStrictEqual({
+			schema_version: 1,
+			home: "/h",
+			projects: [{ ...entry(1), note: "x" }, entry(2)],
+		});
 	});
 });
 

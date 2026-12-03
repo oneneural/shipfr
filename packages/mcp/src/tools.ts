@@ -643,7 +643,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "server_info",
 		title: "Check this connection",
 		description:
-			"This connection as ShipFR sees it (ADR 0015): ShipFR's version, the protocol version agreed and every version ShipFR pins, your client, your session (agent profile, actor, via; never a token), the server's folder (cwd), the project calls without project use (uid, key, name, path, state, workflow, worktree) or project_problem saying why there is none and how to fix it, the service's version and the tools. It never fails for a missing project. Call it first when a call fails for its project.",
+			"This connection as ShipFR sees it (ADR 0015): ShipFR's version, the protocol version agreed and every version ShipFR pins, your client, your session (agent profile, actor, via; never a token), the server's folder (cwd), the project calls without project use (uid, key, name, path, state, workflow, worktree, and route: option, descriptor, worktree or binding, with the binding) or project_problem saying why there is none and how to fix it, the service's version and the tools. It never fails for a missing project. Call it first when a call fails for its project.",
 		schema: serverInfoSchema,
 		command: "server.info",
 		readOnly: true,
@@ -701,6 +701,15 @@ async function serverInfo(
 					state: project.value.state,
 					workflow: workflow.ok ? (workflow.value.workflow ?? "simple") : null,
 					worktree: project.worktree ?? null,
+					route:
+						args.project !== undefined
+							? "option"
+							: project.worktree !== undefined
+								? "worktree"
+								: project.binding !== undefined
+									? "binding"
+									: "descriptor",
+					binding: project.binding ?? null,
 				}
 			: null,
 		project_problem: project.ok

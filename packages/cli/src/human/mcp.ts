@@ -32,9 +32,11 @@ export function mcpSetup(setup: McpSetup, ctx: HumanContext): string {
 		}
 		const verb = change === "added" ? "Added" : "Replaced the command and args of";
 		const moved =
-			ctx.worktree === undefined
-				? ""
-				: `${style.dim(`Written in the registered checkout, not this worktree: commit .mcp.json for worktrees to have it.`)}\n`;
+			ctx.worktree !== undefined
+				? `${style.dim(`Written in the registered checkout, not this worktree: commit .mcp.json for worktrees to have it.`)}\n`
+				: ctx.binding !== undefined && path !== tilde(`${ctx.binding.root}/.mcp.json`, ctx.home)
+					? `${style.dim(`Written in the bound checkout, not this worktree: commit .mcp.json for worktrees to have it.`)}\n`
+					: "";
 		return `${style.ok(verb)} the MCP server ${setup.name} in ${path}:\n${indent(lines.join("\n"))}\n${moved}${next(setup, ctx)}`;
 	}
 	const now: Record<McpSetup["config"]["state"], string> = {

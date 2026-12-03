@@ -91,6 +91,13 @@ export function createGitReader({
 			const head = await run(folder, ["rev-parse", "--verify", "-q", "HEAD"]);
 			return worktree(commonDir, root, null, head.ok ? head.stdout.trim() : null);
 		},
+		async origin(folder: string): Promise<string | null> {
+			// Only reads the configuration; no remote is contacted (ADR 0016).
+			const ran = await run(folder, ["config", "--get", "remote.origin.url"]);
+			if (!ran.ok) return null;
+			const url = ran.stdout.trim();
+			return url === "" ? null : url;
+		},
 	};
 
 	async function unborn(folder: string): Promise<GitRead> {

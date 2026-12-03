@@ -93,6 +93,8 @@ function fakeApi(
 		postProgress: answer("postProgress"),
 		postHandoff: answer("postHandoff"),
 		submitIssue: answer("submitIssue"),
+		bindRepository: answer("bindRepository"),
+		unbindRepository: answer("unbindRepository"),
 	};
 }
 
@@ -1669,6 +1671,8 @@ describe("server_info", () => {
 				state: "ok",
 				workflow: "software",
 				worktree: "/home/dana/dev/atlas-wt",
+				route: "worktree",
+				binding: null,
 			},
 			project_problem: null,
 			service: { version: "1.2.3", current: true },

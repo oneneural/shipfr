@@ -2,6 +2,7 @@ import type { Diagnostic, ProjectDetail, ProjectState, ProjectSummary } from "@s
 import { sortDiagnostics } from "./frontmatter-rules.ts";
 import { readMounts } from "./mounts.ts";
 import type { ContentReader, RegistryEntry } from "./ports.ts";
+import { joinRepositories, readRepositories, staleBindings, staleWarning } from "./repositories.ts";
 import { validateDescriptor } from "./validate-descriptor.ts";
 
 export const DESCRIPTOR_FILE = ".shipfr/project.md";
@@ -41,6 +42,7 @@ async function readProject(
 		created_at: null,
 		overview: null,
 		documentation: [],
+		repositories: [],
 	};
 	const descriptor = (revision: string | null) => ({ file: DESCRIPTOR_FILE, revision });
 
@@ -102,6 +104,11 @@ async function readProject(
 	}
 
 	const validation = validateDescriptor(source);
+	const { items } = readRepositories(data.repositories, source.keyLines.get("repositories"));
+	const bindings = entry.bindings ?? [];
+	const stale = staleBindings(items, bindings).map((binding) =>
+		staleWarning(binding, "the descriptor no longer lists it"),
+	);
 	const state: ProjectState = validation.newerSchema
 		? "read_only"
 		: validation.valid
@@ -115,18 +122,34 @@ async function readProject(
 		created_at: text(data.created_at),
 		overview: source.body,
 		documentation: readMounts(data.documentation, source.keyLines.get("documentation")).mounts,
+		repositories: joinRepositories(items, bindings),
 		state,
-		diagnostics: validation.diagnostics,
+		diagnostics:
+			stale.length === 0
+				? validation.diagnostics
+				: sortDiagnostics([...validation.diagnostics, ...stale]),
 		descriptor: descriptor(source.revision),
 	};
 }
 
-/** The registry entry a project was viewed from, to view it again. */
-export function entryOf(project: ProjectSummary): RegistryEntry {
+/**
+ * The registry entry a project was viewed from, to view it again: its bindings are the ones its repositories show
+ * as bound here (a stale one is left out).
+ */
+export function entryOf(
+	project: ProjectSummary & Pick<ProjectDetail, "repositories">,
+): RegistryEntry {
 	const { uid, path, added_at, git } = project;
-	return git === null
-		? { uid, path, added_at }
-		: { uid, path, added_at, git: { common_dir: git.common_dir, branch: git.home_branch } };
+	const bindings = (project.repositories ?? []).flatMap((repository) =>
+		repository.local === null ? [] : [{ key: repository.key, ...repository.local }],
+	);
+	return {
+		uid,
+		path,
+		added_at,
+		...(git === null ? {} : { git: { common_dir: git.common_dir, branch: git.home_branch } }),
+		...(bindings.length === 0 ? {} : { bindings }),
+	};
 }
 
 /** Adds a warning to every project whose key another registered project also uses. */

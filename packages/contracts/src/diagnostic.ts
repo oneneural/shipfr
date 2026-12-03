@@ -86,6 +86,8 @@ export type DiagnosticCode =
 	| "project.branch_switched"
 	| "project.git_unavailable"
 	| "project.home_branch_recorded"
+	| "project.binding_stale"
+	| "repositories.invalid"
 	| "index.bypassed"
 	| "index.rebuilt"
 	| "setup.agent_shared"

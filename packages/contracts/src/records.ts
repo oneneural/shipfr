@@ -1,3 +1,4 @@
+import type { ProjectRepository } from "./bindings.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 import type { DocMount } from "./docs.ts";
 
@@ -43,6 +44,11 @@ export interface ProjectDetail extends ProjectSummary {
 	readonly overview: string | null;
 	/** The descriptor's valid documentation mounts, in file order (ADR 0010); a bad one is skipped with a warning. */
 	readonly documentation: readonly DocMount[];
+	/**
+	 * The descriptor's valid `repositories`, in file order, each with this machine's binding when it has one (ADR
+	 * 0016). Always set by this version; absent from older ones.
+	 */
+	readonly repositories?: readonly ProjectRepository[];
 	readonly descriptor: {
 		/** Relative to the project root, with `/` separators. */
 		readonly file: string;

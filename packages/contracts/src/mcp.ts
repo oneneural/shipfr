@@ -1,4 +1,5 @@
 import type { Outcome, Scope } from "./api.ts";
+import type { BindingRoute, ProjectRoute } from "./bindings.ts";
 import type { ErrorCode } from "./errors.ts";
 import type { ProjectList, ProjectSummary } from "./records.ts";
 import type { SearchResult } from "./search.ts";
@@ -132,6 +133,10 @@ export interface McpProject {
 	readonly workflow: string | null;
 	/** The Git worktree the server's folder is in, when it isn't the registered checkout. */
 	readonly worktree: string | null;
+	/** How the folder reached the project (ADR 0016); absent from servers before it. */
+	readonly route?: ProjectRoute;
+	/** The repository binding the folder reached the project through; null for every other route. */
+	readonly binding?: BindingRoute | null;
 }
 
 /** The tools a server lists, in its order. */
