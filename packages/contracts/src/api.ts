@@ -59,6 +59,7 @@ import type {
 	SetHomeInput,
 	SetHomeResult,
 } from "./home.ts";
+import type { BacklogImportReport, ImportBacklogInput } from "./import.ts";
 import type {
 	CriteriaEditInput,
 	IssueCreate,
@@ -498,4 +499,10 @@ export interface ShipfrApi {
 	 * the claim unless `keep_claim`. A refusal lists every reason and writes nothing.
 	 */
 	submitIssue(input: SubmitIssueInput): Promise<Outcome<IssueSubmit>>;
+	/**
+	 * The Backlog.md import's dry run (ADR 0017): reads a Backlog.md folder and the project, and reports every file the
+	 * import would write and everything that doesn't map. Writes nothing, the source included. A refused or invalid
+	 * record is `import.records_invalid`, with the whole report in `details.report`.
+	 */
+	importBacklog(input: ImportBacklogInput): Promise<Outcome<BacklogImportReport>>;
 }

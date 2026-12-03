@@ -48,6 +48,9 @@ export type ErrorCode =
 	| "workflow.unmapped_status"
 	| "workflow.transition_refused"
 	| "edit.refused"
+	| "import.source_invalid"
+	| "import.unmapped_status"
+	| "import.records_invalid"
 	| "schema.unsupported"
 	| "store.registry_invalid"
 	| "store.agents_invalid"
@@ -128,6 +131,9 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"workflow.unmapped_status": "conflict",
 	"workflow.transition_refused": "validation_failed",
 	"edit.refused": "validation_failed",
+	"import.source_invalid": "validation_failed",
+	"import.unmapped_status": "validation_failed",
+	"import.records_invalid": "validation_failed",
 	"schema.unsupported": "schema_unsupported",
 	"store.registry_invalid": "store_unavailable",
 	"store.agents_invalid": "store_unavailable",

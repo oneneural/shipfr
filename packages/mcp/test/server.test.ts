@@ -104,6 +104,7 @@ function fakeApi(
 		postProgress: answer("postProgress"),
 		postHandoff: answer("postHandoff"),
 		submitIssue: answer("submitIssue"),
+		importBacklog: answer("importBacklog"),
 		bindRepository: answer("bindRepository"),
 		unbindRepository: answer("unbindRepository"),
 	};

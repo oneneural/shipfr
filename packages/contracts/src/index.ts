@@ -84,6 +84,7 @@ export type {
 	DocumentationCode,
 	ExecutionCode,
 	IdentityCode,
+	ImportCode,
 	LinkCode,
 	MalformedCode,
 	RefusedCode,
@@ -187,6 +188,21 @@ export type {
 	SetHomeInput,
 	SetHomeResult,
 } from "./home.ts";
+export type {
+	BacklogImportReport,
+	ImportBacklogInput,
+	ImportCollision,
+	ImportCount,
+	ImportFieldMapping,
+	ImportInvalidRecord,
+	ImportLossy,
+	ImportLossyItem,
+	ImportPlannedFile,
+	ImportRecordKind,
+	ImportReference,
+	ImportStatusMapping,
+	ImportUnresolved,
+} from "./import.ts";
 export {
 	BLOCKED_TYPE_LABEL,
 	BLOCKED_TYPES,

@@ -386,6 +386,16 @@ A proposal for the tasks that build it, which may refine it within the boundarie
 
 Targets for the tasks that build them, measured on the installed binary on macOS and recorded in a dated section of this record: the dry run and the check of this tracker (428 files, 1.8 MB) each within 5 s; the import within 10 s; `doc show decision-42` within `doc show` by path plus 20 ms; an append within `issue edit` plus 20 ms.
 
+### Measured: the dry run, 2026-12-03
+
+SHIP-282.9, on the installed binary (`shipfr-0.9.0-pre.1.tgz` packed from the dry run's branch, installed with npm into a temporary prefix), macOS, with other projects' test runs on the machine (load average 12 to 31). A temporary copy of this tracker (428 files: 366 tasks, 7 archived tasks, 7 milestones, 3 documents, 44 decisions and `config.yml`) into an empty project made with `project create SHIP`, a temporary `HOME` and `SHIPFR_HOME`, no service (each run in its own process, start-up included). `import backlog backlog --project SHIP --dry-run --json`, five rounds of five runs:
+
+| Command | Median | Round medians |
+| --- | --- | --- |
+| `import backlog --dry-run --json` | 288 ms | 285, 290, 289, 288, 286 ms |
+
+So the dry run is well within its 5 s budget. The check of the tracker and the import itself are measured by the tasks that build them.
+
 ### Examples
 
 These are normative, kept byte-equal to the test fixtures in [packages/markdown/test/fixtures/format-v1-records/](../../packages/markdown/test/fixtures/format-v1-records/) by `packages/markdown/test/format-v1-records.test.ts`. The test also parses them and checks that the imported ones are what the mapping makes of the Backlog.md source, UIDs included.

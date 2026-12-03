@@ -9,6 +9,7 @@ import type {
 	CreateProjectInput,
 	EditIssueInput,
 	EditMilestoneInput,
+	ImportBacklogInput,
 	IndexStatusInput,
 	IssueContextInput,
 	ListDocsInput,
@@ -490,6 +491,11 @@ const submitIssue = exact<SubmitIssueInput>()(
 	}),
 );
 
+// The Backlog.md import's dry run (ADR 0017): the only mode so far.
+const importBacklog = exact<ImportBacklogInput>()(
+	z.strictObject({ scope: scope.readonly(), folder: text, mode: z.literal("dry_run") }),
+);
+
 /** Methods that take no input get `{}` as their body. */
 const none = z.strictObject({});
 
@@ -544,4 +550,5 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	postProgress,
 	postHandoff,
 	submitIssue,
+	importBacklog,
 };

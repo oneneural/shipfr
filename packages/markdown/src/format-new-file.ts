@@ -3,8 +3,19 @@ import { parseSource } from "./parse-issue.ts";
 import { renderNumber, renderScalar } from "./scalar.ts";
 
 /**
- * A value of a new file's key: a scalar, a list of strings, a mapping of plain keys to strings or numbers, or a list
- * of mappings of plain keys to strings (a descriptor's mounts).
+ * A value inside a nested mapping (an `extensions` namespace): a string, number or boolean, a list of strings, or
+ * another mapping of plain keys.
+ */
+export type NestedValue = string | number | boolean | readonly string[] | NestedMapping;
+
+/** A mapping of plain keys, written as a block mapping in the given key order. */
+export interface NestedMapping {
+	readonly [key: string]: NestedValue;
+}
+
+/**
+ * A value of a new file's key: a scalar, a list of strings, a mapping (of plain keys to strings, numbers, booleans,
+ * lists of strings or further mappings), or a list of mappings of plain keys to strings (a descriptor's mounts).
  */
 export type FileValue =
 	| string
@@ -13,14 +24,17 @@ export type FileValue =
 	| null
 	| readonly string[]
 	| readonly Readonly<Record<string, string>>[]
-	| Readonly<Record<string, string | number>>;
+	| NestedMapping;
 
 /** One top-level frontmatter key of a new file. */
 export interface FileEntry {
 	/** Lowercase letters, digits and underscores, starting with a letter. */
 	readonly key: string;
 	readonly value: FileValue;
-	/** Double-quote a string even when it would read back the same unquoted (ShipFR quotes UIDs and timestamps). */
+	/**
+	 * Double-quote a string even when it would read back the same unquoted (ShipFR quotes UIDs and timestamps). On a
+	 * list or a mapping, every string inside it is double-quoted (ADR 0017's `blocked_by` and `extensions.backlog`).
+	 */
 	readonly quote?: boolean;
 }
 
@@ -66,25 +80,52 @@ function renderEntry(key: string, value: FileValue, quote: boolean): string[] {
 		if (items.some((item) => typeof item !== "string")) {
 			return [`${key}:`, ...items.flatMap((item) => renderItem(key, item))];
 		}
-		return [
-			`${key}:`,
-			...(items as readonly string[]).map(
-				(item) => `${INDENT}- ${renderScalar(item, undefined, "list")}`,
-			),
-		];
+		return [`${key}:`, ...renderList(key, items as readonly string[], quote, 1)];
 	}
 	if (value !== null && typeof value === "object") {
-		const pairs = Object.entries(value as Readonly<Record<string, string | number>>);
-		if (pairs.length === 0) throw new Error(`formatNewFile: the mapping "${key}" is empty`);
-		return [
-			`${key}:`,
-			...pairs.map(([inner, item]) => {
-				checkKey(inner);
-				return `${INDENT}${inner}: ${renderScalarValue(item, false)}`;
-			}),
-		];
+		return [`${key}:`, ...renderMapping(key, value as NestedMapping, quote, 1)];
 	}
 	return [`${key}: ${renderScalarValue(value as string | number | boolean | null, quote)}`];
+}
+
+/** A list of strings as block lines at `depth` levels of indentation, each item quoted when `quote` says. */
+function renderList(
+	key: string,
+	items: readonly string[],
+	quote: boolean,
+	depth: number,
+): string[] {
+	if (items.length === 0) throw new Error(`formatNewFile: the list "${key}" is empty`);
+	if (items.some((item) => typeof item !== "string")) {
+		throw new Error(`formatNewFile: an item of "${key}" is not a string`);
+	}
+	const indent = INDENT.repeat(depth);
+	return items.map(
+		(item) => `${indent}- ${quote ? JSON.stringify(item) : renderScalar(item, undefined, "list")}`,
+	);
+}
+
+/** A mapping as block lines at `depth` levels of indentation, nesting lists and mappings one level deeper. */
+function renderMapping(key: string, value: NestedMapping, quote: boolean, depth: number): string[] {
+	const pairs = Object.entries(value);
+	if (pairs.length === 0) throw new Error(`formatNewFile: the mapping "${key}" is empty`);
+	const indent = INDENT.repeat(depth);
+	return pairs.flatMap(([inner, item]) => {
+		checkKey(inner);
+		if (Array.isArray(item)) {
+			return [
+				`${indent}${inner}:`,
+				...renderList(inner, item as readonly string[], quote, depth + 1),
+			];
+		}
+		if (item !== null && typeof item === "object") {
+			return [
+				`${indent}${inner}:`,
+				...renderMapping(inner, item as NestedMapping, quote, depth + 1),
+			];
+		}
+		return [`${indent}${inner}: ${renderScalarValue(item as string | number | boolean, quote)}`];
+	});
 }
 
 /** One mapping of a list as block lines, the layout `doc mount` appends: `  - key: docs`, then `    path: docs`. */

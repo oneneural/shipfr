@@ -218,3 +218,48 @@ describe("formatNewFile", () => {
 		);
 	});
 });
+
+describe("formatNewFile nested mappings", () => {
+	it("writes an extensions namespace as ADR 0017's imported issue does, every string quoted", () => {
+		const bytes = formatNewFile([
+			{ key: "blocked_by", value: ["1ee45219-b016-5d00-9a31-c53ed9a7a18f"], quote: true },
+			{
+				key: "extensions",
+				value: {
+					backlog: {
+						updated_date: "2026-12-02T20:38:48Z",
+						ordinal: 293000,
+						archived: true,
+						references: ["decision-33"],
+						config: { statuses: ["To Do"] },
+					},
+				},
+				quote: true,
+			},
+		]);
+		expect(new TextDecoder().decode(bytes)).toBe(
+			[
+				"---",
+				"blocked_by:",
+				'  - "1ee45219-b016-5d00-9a31-c53ed9a7a18f"',
+				"extensions:",
+				"  backlog:",
+				'    updated_date: "2026-12-02T20:38:48Z"',
+				"    ordinal: 293000",
+				"    archived: true",
+				"    references:",
+				'      - "decision-33"',
+				"    config:",
+				"      statuses:",
+				'        - "To Do"',
+				"---",
+				"",
+			].join("\n"),
+		);
+	});
+
+	it("refuses an empty nested list or mapping", () => {
+		expect(() => formatNewFile([{ key: "e", value: { a: [] } }])).toThrow(/empty/);
+		expect(() => formatNewFile([{ key: "e", value: { a: {} } }])).toThrow(/empty/);
+	});
+});
