@@ -1,6 +1,5 @@
 import {
 	type ClaimHolder,
-	type ClaimView,
 	EXECUTIONS_FOLDER,
 	type ExecutionChange,
 	type ExecutionEntry,
@@ -165,6 +164,8 @@ async function openExecution(
 		readonly claim: IssueClaim;
 		readonly execution: ExecutionChange | null;
 		readonly ended: readonly ExecutionSummary[];
+		/** The issue's execution files as read under the lock, before any write of this call. */
+		readonly files: readonly ExecutionFile[];
 	}>
 > {
 	if (target.id === null && how.start) {
@@ -203,10 +204,16 @@ async function openExecution(
 		if (executions.ended.some((ended) => ended.record.uid === row.uid)) return [];
 		return [{ record: row, end: { outcome: row.outcome, at: row.endedAt, by: null } }];
 	});
-	const written = await writeExecutions(ports, project, session, target, asked.holder, {
-		...executions,
-		ended: [...earlier, ...executions.ended],
-	});
+	const written = await writeExecutions(
+		ports,
+		project,
+		session,
+		target,
+		asked.holder,
+		{ ...executions, ended: [...earlier, ...executions.ended] },
+		null,
+		files.value,
+	);
 	if (!written.ok) return written;
 	const opened = written.value.started ?? written.value.live;
 	if (opened === null && how.start) throw new Error("a claim with start opened no execution");
@@ -221,6 +228,7 @@ async function openExecution(
 							execution: opened,
 						},
 			ended: written.value.ended,
+			files: files.value,
 		},
 		[...applied.warnings, ...written.warnings],
 	);
@@ -312,6 +320,8 @@ export async function writeExecutions(
 	holder: ClaimHolder | null,
 	changes: ExecutionChanges,
 	by: { readonly actor: string } | null = null,
+	/** Files already read and parsed under this lock, so the same revision isn't parsed again. */
+	known: readonly ExecutionFile[] = [],
 ): Promise<
 	Outcome<{
 		readonly started: ExecutionSummary | null;
@@ -321,23 +331,31 @@ export async function writeExecutions(
 > {
 	const ended: ExecutionSummary[] = [];
 	for (const { record, end } of changes.ended) {
-		const closed = await appendTo(ports, project, session, target, record, (file) => ({
-			entry: {
-				heading: "Ended",
-				facts: [
-					["At", wholeSeconds(new Date(end.at))],
-					["Reason", end.outcome],
-					...(end.by !== null && (end.outcome === "revoked" || end.outcome === "reset")
-						? ([["By", end.by]] as const)
-						: []),
-				],
-			},
-			end: { ended_at: wholeSeconds(new Date(end.at)), outcome: end.outcome },
-			skip: file.outcome !== null,
-		}));
+		const closed = await appendTo(
+			ports,
+			project,
+			session,
+			target,
+			record,
+			(file) => ({
+				entry: {
+					heading: "Ended",
+					facts: [
+						["At", wholeSeconds(new Date(end.at))],
+						["Reason", end.outcome],
+						...(end.by !== null && (end.outcome === "revoked" || end.outcome === "reset")
+							? ([["By", end.by]] as const)
+							: []),
+					],
+				},
+				end: { ended_at: wholeSeconds(new Date(end.at)), outcome: end.outcome },
+				skip: file.outcome !== null,
+			}),
+			{ known: knownFile(known, record) },
+		);
 		// An end the file can't take (gone, invalid, ended by hand) is left: the runtime store has it.
 		if (!closed.ok || closed.value === null) continue;
-		ended.push(closed.value.summary);
+		ended.push((await readAfter(ports, project, record, closed.value.file, target)).summary);
 		publish(ports.events, {
 			...changeOf(project, target, "execution.ended", closed.value.revision, holder, by),
 			execution: { uid: record.uid, id: record.id, file: record.file, outcome: end.outcome },
@@ -347,7 +365,15 @@ export async function writeExecutions(
 	let live: ExecutionSummary | null = null;
 	const opened = changes.started ?? changes.live;
 	if (opened !== null && holder !== null) {
-		const created = await createFile(ports, project, session, target, opened, holder);
+		const created = await createFile(
+			ports,
+			project,
+			session,
+			target,
+			opened,
+			holder,
+			knownFile(known, opened),
+		);
 		if (!created.ok) return created;
 		const summary = created.value.summary;
 		if (changes.started !== null) started = summary;
@@ -397,6 +423,7 @@ async function createFile(
 	target: ClaimTarget,
 	record: ExecutionRecord,
 	holder: ClaimHolder,
+	known: ExecutionFile | null,
 ): Promise<
 	Outcome<{
 		readonly summary: ExecutionSummary;
@@ -405,12 +432,16 @@ async function createFile(
 	}>
 > {
 	const name = fileName(record);
-	const present = await ports.content.readExecutionFile(project.path, name);
-	if (present.kind === "read") {
-		const file = viewExecution(name, present, project.uid);
+	// Read under this lock already: it is there, and parsing it again changes nothing.
+	let there = known;
+	if (there === null) {
+		const present = await ports.content.readExecutionFile(project.path, name);
+		if (present.kind === "read") there = viewExecution(name, present, project.uid);
+	}
+	if (there !== null) {
 		return success({
-			summary: await summaryNow(ports, project, file, target),
-			revision: file.revision ?? "",
+			summary: await summaryNow(ports, project, there, target),
+			revision: there.revision ?? "",
 			created: false,
 		});
 	}
@@ -492,11 +523,17 @@ export async function appendTo(
 	target: Pick<ClaimTarget, "uid" | "id">,
 	record: Pick<ExecutionRecord, "file" | "id">,
 	build: (file: ExecutionFile) => Appending,
-	planned?: (file: ExecutionFile, newRevision: string) => unknown,
+	options: {
+		/** The answer a keyed write's resend gets if the process stops after the entry is in place. */
+		readonly planned?: (file: ExecutionFile, newRevision: string) => unknown;
+		/** The file as read and parsed under this lock; the first attempt appends to it, guarded by its revision. */
+		readonly known?: ExecutionFile | null;
+	} = {},
 ): Promise<
 	Outcome<{
-		readonly summary: ExecutionSummary;
+		/** The revision written. */
 		readonly revision: string;
+		/** The file as it was read before the entry was appended to it. */
 		readonly file: ExecutionFile;
 	} | null>
 > {
@@ -508,17 +545,23 @@ export async function appendTo(
 			await ports.runtime.dropWrite(blocked.id);
 	}
 	for (let attempt = 1; ; attempt++) {
-		const read = await ports.content.readExecutionFile(project.path, name);
-		if (read.kind === "missing") {
-			return failure(
-				"not_found.execution",
-				`${record.file} is gone, so nothing was written to it.`,
-				{
-					details: { file: record.file, id: record.id, reason: "missing" },
-				},
-			);
+		// The store appends only if the bytes still have the known revision; if not, the next attempt reads them.
+		let file: ExecutionFile;
+		if (attempt === 1 && options.known != null && options.known.revision !== null) {
+			file = options.known;
+		} else {
+			const read = await ports.content.readExecutionFile(project.path, name);
+			if (read.kind === "missing") {
+				return failure(
+					"not_found.execution",
+					`${record.file} is gone, so nothing was written to it.`,
+					{
+						details: { file: record.file, id: record.id, reason: "missing" },
+					},
+				);
+			}
+			file = viewExecution(name, read, project.uid);
 		}
-		const file = viewExecution(name, read, project.uid);
 		if (file.newerSchema) {
 			return failure(
 				"schema.unsupported",
@@ -549,7 +592,9 @@ export async function appendTo(
 			issueUid: target.uid,
 			issueId: target.id,
 			expectedRevision: file.revision,
-			...(planned === undefined ? {} : { planned: (plan) => planned(file, plan.newRevision) }),
+			...(options.planned === undefined
+				? {}
+				: { planned: (plan) => options.planned?.(file, plan.newRevision) }),
 		});
 		const write = await ports.content.appendExecutionFile(
 			project.path,
@@ -565,13 +610,7 @@ export async function appendTo(
 			case "written": {
 				session.wrote();
 				await session.finish();
-				const after = await ports.content.readExecutionFile(project.path, name);
-				const now = after.kind === "missing" ? file : viewExecution(name, after, project.uid);
-				return success({
-					summary: await summaryNow(ports, project, now, target),
-					revision: write.revision,
-					file: now,
-				});
+				return success({ revision: write.revision, file });
 			}
 			case "stale":
 				await session.discard();
@@ -613,6 +652,29 @@ export async function appendTo(
 				);
 		}
 	}
+}
+
+/** The issue's file for this execution among those already read, if it was. */
+function knownFile(
+	known: readonly ExecutionFile[],
+	record: Pick<ExecutionRecord, "file" | "id">,
+): ExecutionFile | null {
+	const name = fileName(record);
+	return known.find((file) => file.name === name) ?? null;
+}
+
+/** An execution after an append: its file read again (or as it was, if it went meanwhile), and its summary. */
+export async function readAfter(
+	ports: ExecutionPorts,
+	project: ProjectDetail,
+	record: Pick<ExecutionRecord, "file" | "id">,
+	before: ExecutionFile,
+	target: Pick<ClaimTarget, "uid" | "id">,
+): Promise<{ readonly file: ExecutionFile; readonly summary: ExecutionSummary }> {
+	const name = fileName(record);
+	const after = await ports.content.readExecutionFile(project.path, name);
+	const file = after.kind === "missing" ? before : viewExecution(name, after, project.uid);
+	return { file, summary: await summaryNow(ports, project, file, target) };
 }
 
 /** An execution's summary as it stands now: its file, and the runtime store's row and claim, read again. */
@@ -686,7 +748,7 @@ export async function appendEntry(
 			start: named === null,
 		});
 		if (!opened.ok) return refusedPost(opened, target);
-		const { claim, execution, ended } = opened.value;
+		const { claim, execution, ended, files } = opened.value;
 		if (claim.claim === null) throw new Error("a renewed claim is missing");
 		const live = execution?.execution ?? null;
 		if (named !== null && (live === null || live.uid !== named.uid)) {
@@ -708,8 +770,28 @@ export async function appendEntry(
 		if (live === null || live.uid === null)
 			throw new Error("a renewed claim has no live execution");
 		const liveUid = live.uid;
+		const renewed = claim.claim;
 		const at = wholeSeconds(ports.clock.now());
 		let written: ExecutionEntry | null = null;
+		// The answer, from the file as read before the entry and the revision written: also what a resend gets when
+		// the process stops after the entry is in place, before it answers, so the file is never read again for it.
+		const answerOf = (file: ExecutionFile, revision: string): ExecutionPost => {
+			if (written === null) throw new Error("an append wrote no entry");
+			return {
+				project: claim.project,
+				issue: claim.issue,
+				opened: execution?.change === "started",
+				claim: renewed,
+				execution: {
+					...live,
+					revision,
+					entries: (file.body?.entries.length ?? 0) + 1,
+					last_update: at,
+					state: asksForAnswer(input.entry) ? "waiting" : "running",
+				},
+				entry: written,
+			};
+		};
 		const appended = await appendTo(
 			ports,
 			project,
@@ -736,21 +818,7 @@ export async function appendEntry(
 					},
 				};
 			},
-			// What a resend gets when the process stops after the entry is in place, before it answers.
-			(file, revision): ExecutionPost => ({
-				project: claim.project,
-				issue: claim.issue,
-				opened: execution?.change === "started",
-				claim: claim.claim as ClaimView,
-				execution: {
-					...live,
-					revision,
-					entries: (file.body?.entries.length ?? 0) + 1,
-					last_update: at,
-					state: asksForAnswer(input.entry) ? "waiting" : "running",
-				},
-				entry: written as unknown as ExecutionEntry,
-			}),
+			{ planned: answerOf, known: knownFile(files, live) },
 		);
 		if (!appended.ok) return appended;
 		if (appended.value === null) throw new Error("an append was skipped");
@@ -766,18 +834,7 @@ export async function appendEntry(
 			),
 			execution: { uid: liveUid, id: live.id, file: live.file },
 		});
-		const last = appended.value.file.body?.entries.at(-1);
-		return success(
-			{
-				project: claim.project,
-				issue: claim.issue,
-				opened: execution?.change === "started",
-				claim: claim.claim,
-				execution: appended.value.summary,
-				entry: last === undefined ? (written as unknown as ExecutionEntry) : entryOf(last),
-			},
-			opened.warnings,
-		);
+		return success(answerOf(appended.value.file, appended.value.revision), opened.warnings);
 	});
 }
 

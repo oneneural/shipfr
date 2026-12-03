@@ -14,6 +14,7 @@ import {
 	changeOf,
 	type ExecutionPorts,
 	findTarget,
+	readAfter,
 	summaryNow,
 	writeExecutions,
 } from "./execution-writes.ts";
@@ -147,7 +148,7 @@ export async function resumeExecution(
 			// and the runtime store keeps the resume.
 			if (!appended.ok) return appended;
 			if (appended.value !== null) {
-				now = appended.value;
+				now = await readAfter(ports, project, row, appended.value.file, target.value);
 				publish(ports.events, {
 					...changeOf(
 						project,
