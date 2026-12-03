@@ -2273,8 +2273,10 @@ try {
 	);
 	const children = json(["issue", "list", "--parent", "HOM-1"], homeProject, "issue.list", true);
 	check(
-		JSON.stringify(children.data).includes('"id":"HOM-1.1"') &&
-			!JSON.stringify(children.data).includes('"id":"HOM-1"'),
+		JSON.stringify(
+			(children.data?.issues as readonly { id: string }[] | undefined)?.map((issue) => issue.id),
+		) === '["HOM-1.1"]' &&
+			(children.data?.parent_filter as { id?: string } | undefined)?.id === "HOM-1",
 		"issue list --parent HOM-1 keeps HOM-1.1 alone",
 	);
 	json(["milestone", "create", "--title", "First release"], homeProject, "milestone.create", true);
