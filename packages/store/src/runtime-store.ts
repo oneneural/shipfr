@@ -9,6 +9,7 @@ import {
 	type ClaimRead,
 	type ClaimRecord,
 	type ClaimState,
+	type ClaimsRead,
 	type EpochReason,
 	type EpochRotation,
 	type InterruptedWrite,
@@ -249,6 +250,44 @@ export function createFileRuntimeStore(
 	/** A read-only handle, for reads in a process that hasn't written. */
 	let reading: DatabaseSync | undefined;
 
+	/**
+	 * Runs `read` in one read transaction over the claim tables: on the writable handle once this process has written,
+	 * otherwise on one read-only handle, opened by the first read and kept. It never creates, migrates or writes the
+	 * file: one that doesn't exist, or from before claims, has none (`read` gets null). A store that can't be read is
+	 * `unavailable`, never an error.
+	 */
+	const readClaimTables = async <T>(
+		read: (tables: ClaimTables | null) => T,
+	): Promise<T | Unavailable> => {
+		try {
+			if (opened !== undefined) {
+				const db = opened.db;
+				return inReadTransaction(db, () => read({ db, epochs: true }));
+			}
+			if (!exists(path)) return read(null);
+			reading ??= await openReadOnly(path, busyTimeoutMs);
+			const db = reading;
+			const version = pragma(db, "user_version");
+			const applicationId = pragma(db, "application_id");
+			if (applicationId !== APPLICATION_ID && !(applicationId === 0 && version === 0)) {
+				return unavailable(`${path} is not ShipFR's runtime store.`);
+			}
+			if (version > RUNTIME_SCHEMA_VERSION) {
+				return unavailable(
+					`${path} has schema version ${version}, newer than this ShipFR understands (${RUNTIME_SCHEMA_VERSION}).`,
+				);
+			}
+			// A file from before claims has none; a read never brings it up.
+			if (version < CLAIMS_SINCE) return read(null);
+			return inReadTransaction(db, () => read({ db, epochs: version >= EPOCHS_SINCE }));
+		} catch (error) {
+			reading?.close();
+			reading = undefined;
+			const failure = asPortFailure(error, path);
+			return unavailable(failure.error.message.replace(/ Nothing was written\.$/, ""));
+		}
+	};
+
 	const use = async <T>(work: (open: Open) => T): Promise<T> => {
 		opening ??= openRuntime(dataFolder, path, busyTimeoutMs);
 		let open: Open;
@@ -463,59 +502,35 @@ export function createFileRuntimeStore(
 			});
 		},
 		async readClaim(key: ClaimKey): Promise<ClaimRead> {
-			try {
-				if (opened !== undefined) {
-					const { statements } = opened;
-					return readOne(
-						opened.db,
-						() => statements.claim.get(key.projectUid, key.issueUid) as ClaimRow | undefined,
-						() => statements.highWater.get() as { high_water: string } | undefined,
-						() => statements.epoch.get(key.projectUid) as EpochRow | undefined,
-						path,
-					);
+			return readClaimTables((tables) => {
+				if (tables === null) return { kind: "read", record: null, highWater: null, epoch: 1 };
+				const row = tables.db
+					.prepare("SELECT * FROM claims WHERE project_uid = ? AND issue_uid = ?")
+					.get(key.projectUid, key.issueUid) as ClaimRow | undefined;
+				return {
+					kind: "read",
+					record: row === undefined ? null : claimOf(row, path),
+					highWater: highWaterIn(tables.db),
+					epoch: epochIn(tables, key.projectUid, path),
+				};
+			});
+		},
+		async readClaims(projectUid: string): Promise<ClaimsRead> {
+			return readClaimTables((tables) => {
+				if (tables === null) {
+					return { kind: "read", records: new Map(), highWater: null, epoch: 1 };
 				}
-				if (!exists(path)) return { kind: "read", record: null, highWater: null, epoch: 1 };
-				reading ??= await openReadOnly(path, busyTimeoutMs);
-				const db = reading;
-				const version = pragma(db, "user_version");
-				const applicationId = pragma(db, "application_id");
-				if (applicationId !== APPLICATION_ID && !(applicationId === 0 && version === 0)) {
-					return unavailable(`${path} is not ShipFR's runtime store.`);
-				}
-				if (version > RUNTIME_SCHEMA_VERSION) {
-					return unavailable(
-						`${path} has schema version ${version}, newer than this ShipFR understands (${RUNTIME_SCHEMA_VERSION}).`,
-					);
-				}
-				// A file from before claims has none; a read never brings it up.
-				if (version < CLAIMS_SINCE)
-					return { kind: "read", record: null, highWater: null, epoch: 1 };
-				return readOne(
-					db,
-					() =>
-						db
-							.prepare(`SELECT * FROM claims WHERE project_uid = ? AND issue_uid = ?`)
-							.get(key.projectUid, key.issueUid) as ClaimRow | undefined,
-					() =>
-						db.prepare("SELECT high_water FROM claim_clock WHERE id = 1").get() as
-							| { high_water: string }
-							| undefined,
-					() =>
-						version < EPOCHS_SINCE
-							? undefined
-							: (db
-									.prepare(
-										"SELECT epoch, rotated_at, reason, rotated_by FROM claim_epochs WHERE project_uid = ?",
-									)
-									.get(key.projectUid) as EpochRow | undefined),
-					path,
-				);
-			} catch (error) {
-				reading?.close();
-				reading = undefined;
-				const failure = asPortFailure(error, path);
-				return unavailable(failure.error.message.replace(/ Nothing was written\.$/, ""));
-			}
+				// Only held claims can be live; released and revoked rows stay for their generation alone.
+				const rows = tables.db
+					.prepare("SELECT * FROM claims WHERE project_uid = ? AND state = 'held'")
+					.all(projectUid) as unknown as (ClaimRow & { issue_uid: string })[];
+				return {
+					kind: "read",
+					records: new Map(rows.map((row) => [row.issue_uid, claimOf(row, path)])),
+					highWater: highWaterIn(tables.db),
+					epoch: epochIn(tables, projectUid, path),
+				};
+			});
 		},
 		close() {
 			reading?.close();
@@ -842,26 +857,41 @@ function epochOf(row: EpochRow | undefined, path: string): ClaimEpoch {
 }
 
 /** One issue's claim, the latest time seen and the project's epoch, read in one snapshot. */
-function readOne(
-	db: DatabaseSync,
-	claim: () => ClaimRow | undefined,
-	highWater: () => { high_water: string } | undefined,
-	epoch: () => EpochRow | undefined,
-	path: string,
-): ClaimRead {
+/** The claim tables of an open file, and whether it has claim epochs (schema v4). */
+interface ClaimTables {
+	readonly db: DatabaseSync;
+	readonly epochs: boolean;
+}
+
+interface Unavailable {
+	readonly kind: "unavailable";
+	readonly message: string;
+}
+
+/** Runs `read` in one transaction, so the claims, the clock and the epoch it reads agree. */
+function inReadTransaction<T>(db: DatabaseSync, read: () => T): T {
 	db.exec("BEGIN");
 	try {
-		const row = claim();
-		const clock = highWater();
-		return {
-			kind: "read",
-			record: row === undefined ? null : claimOf(row, path),
-			highWater: clock?.high_water ?? null,
-			epoch: epochOf(epoch(), path).epoch,
-		};
+		return read();
 	} finally {
 		if (db.isTransaction) db.exec("COMMIT");
 	}
+}
+
+function highWaterIn(db: DatabaseSync): string | null {
+	const row = db.prepare("SELECT high_water FROM claim_clock WHERE id = 1").get() as
+		| { high_water: string }
+		| undefined;
+	return row?.high_water ?? null;
+}
+
+/** A project's current claim epoch; 1 in a file from before epochs. */
+function epochIn(tables: ClaimTables, projectUid: string, path: string): number {
+	if (!tables.epochs) return 1;
+	const row = tables.db
+		.prepare("SELECT epoch, rotated_at, reason, rotated_by FROM claim_epochs WHERE project_uid = ?")
+		.get(projectUid) as EpochRow | undefined;
+	return epochOf(row, path).epoch;
 }
 
 /** Opens an existing file for reading only. SQLite may add its `-wal` and `-shm` files beside it; the file stays. */
@@ -884,7 +914,7 @@ function exists(path: string): boolean {
 	}
 }
 
-function unavailable(message: string): ClaimRead {
+function unavailable(message: string): Unavailable {
 	return { kind: "unavailable", message };
 }
 

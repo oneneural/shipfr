@@ -18,6 +18,7 @@ import { failure, success } from "./outcome.ts";
 import type {
 	ClaimDecision,
 	ClaimRead,
+	ClaimReader,
 	ClaimRecord,
 	ClaimState,
 	Clock,
@@ -194,6 +195,42 @@ export function shownClaim(
 		claim: isLive(read.record, time, read.epoch) ? viewOf(read.record) : null,
 		warnings: [],
 	};
+}
+
+/** A project's live claims by issue UID, and a warning when the runtime store can't be read (then none). */
+export interface LiveClaims {
+	readonly claims: ReadonlyMap<string, ClaimView>;
+	readonly warnings: readonly Diagnostic[];
+}
+
+/**
+ * Every live claim of a project in one read-only pass (SHIP-273.2): one read of the runtime store, which never
+ * creates or migrates it, then the lease rule of `issue show` for each. For lists and ready work.
+ */
+export async function liveClaims(
+	reader: ClaimReader,
+	clock: Clock,
+	projectUid: string,
+): Promise<LiveClaims> {
+	const read = await reader.readClaims(projectUid);
+	if (read.kind === "unavailable") {
+		return {
+			claims: new Map(),
+			warnings: [
+				{
+					code: "claims.unavailable",
+					severity: "warning",
+					message: `Claims can't be read, so who holds each issue is not shown: ${read.message}`,
+				},
+			],
+		};
+	}
+	const time = claimTime(clock.now(), read.highWater);
+	const claims = new Map<string, ClaimView>();
+	for (const [issueUid, record] of read.records) {
+		if (isLive(record, time, read.epoch)) claims.set(issueUid, viewOf(record));
+	}
+	return { claims, warnings: [] };
 }
 
 interface Asked {

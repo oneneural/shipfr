@@ -360,11 +360,29 @@ describe("the same data as the CLI (AC2)", () => {
 		expect(page.total).toBe(listed.total);
 		for (const row of listed.issues) expect(row.revision).toMatch(/^sha256:[0-9a-f]{64}$/);
 
+		// The CLI pages the same list in the same order, and takes a cursor MCP gave (SHIP-273.2).
+		const cliRows: unknown[] = [];
+		let next: string | null = null;
+		do {
+			const cliPage: IssueList = cli<IssueList>(
+				["issue", "list", "--limit", "2", ...(next === null ? [] : ["--cursor", next])],
+				project,
+				m,
+			).data;
+			cliRows.push(...cliPage.issues);
+			next = cliPage.next_cursor;
+		} while (next !== null);
+		expect(cliRows).toStrictEqual(rows);
+		const mcpFirst = data(await call<IssueList>(agent, "issue_list", { limit: 1 }));
+		expect(
+			cli<IssueList>(["issue", "list", "--cursor", mcpFirst.next_cursor ?? ""], project, m).data
+				.issues,
+		).toStrictEqual(listed.issues.slice(1));
+
 		const filtered = data(
 			await call<IssueList>(agent, "issue_list", { status: ["In Progress", "review"] }),
 		);
-		const { next_cursor: _n, ...withoutCursor } = filtered as IssueList & { next_cursor: null };
-		expect(withoutCursor).toStrictEqual(
+		expect(filtered).toStrictEqual(
 			cli<IssueList>(["issue", "list", "--status", "in_progress,review"], project, m).data,
 		);
 

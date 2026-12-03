@@ -126,10 +126,8 @@ export function createShipfr(ports: Ports): ShipfrApi {
 					project_count: snapshot.entries.length,
 				});
 			}),
-		listIssues: ({ scope, status, blocked }) =>
-			guard(() =>
-				inProject(scope, "read", (project) => listIssues(reader.content, project, status, blocked)),
-			),
+		listIssues: ({ scope, ...ask }) =>
+			guard(() => inProject(scope, "read", (project) => listIssues(reader.content, project, ask))),
 		showIssue: ({ scope, ref }) =>
 			guard(() =>
 				inProject(scope, "read", (project) => showIssue(reader.content, claims, project, ref)),
@@ -153,8 +151,8 @@ export function createShipfr(ports: Ports): ShipfrApi {
 				),
 			),
 		// Documents are read through the reader only: listing and showing never write (SHIP-45, ADR 0010).
-		listDocs: ({ scope, mount }) =>
-			guard(() => inProject(scope, "read", (project) => listDocs(reader.content, project, mount))),
+		listDocs: ({ scope, ...ask }) =>
+			guard(() => inProject(scope, "read", (project) => listDocs(reader.content, project, ask))),
 		// Its linked issues come from the index's read only, and from the issue files it doesn't hold as they are now.
 		showDoc: ({ scope, path }) =>
 			guard(() =>

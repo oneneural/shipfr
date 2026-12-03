@@ -247,10 +247,15 @@ export interface IssueList {
 	readonly status_filter: readonly IssueStatus[] | null;
 	/** True for only blocked issues, false for only issues not blocked, null for both. */
 	readonly blocked_filter: boolean | null;
-	/** Sorted by readable number. A file whose status can't be read is kept by any status filter. */
+	/**
+	 * Sorted by readable number: this page's issues (every one when no limit was asked). A file whose status can't be
+	 * read is kept by any status filter.
+	 */
 	readonly issues: readonly IssueSummary[];
 	/** Every issue file in the project, before the filter. */
 	readonly total: number;
+	/** The cursor for the next page, or null on the last. */
+	readonly next_cursor: string | null;
 	/** The project's workflow states, in workflow order, to show each status by its label; empty while invalid. */
 	readonly states: readonly WorkflowState[];
 }

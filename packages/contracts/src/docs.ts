@@ -88,8 +88,12 @@ export interface DocList {
 	readonly project: ProjectRef;
 	/** The descriptor's valid mounts, in file order, with what each holds now. */
 	readonly mounts: readonly MountView[];
-	/** Sorted by path. */
+	/** Sorted by path: this page's documents (every one when no limit was asked). */
 	readonly documents: readonly DocumentSummary[];
+	/** Every document the list holds (the mount filter applied), before paging. */
+	readonly total: number;
+	/** The cursor for the next page, or null on the last. */
+	readonly next_cursor: string | null;
 	readonly skipped: readonly SkippedFile[];
 }
 
@@ -124,6 +128,10 @@ export interface ListDocsInput {
 	readonly scope: Scope;
 	/** Only this mount's documents. */
 	readonly mount?: string;
+	/** How many documents to return, 1 to `LIST_PAGE_MAX`; every document from the cursor on when left out. */
+	readonly limit?: number;
+	/** `next_cursor` from the previous page of the same list (same project and mount); the start when left out. */
+	readonly cursor?: string;
 }
 
 export interface ShowDocInput {

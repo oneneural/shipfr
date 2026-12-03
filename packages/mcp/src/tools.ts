@@ -1,14 +1,13 @@
-import type {
-	ClaimHolder,
-	CommandName,
-	DocPage,
-	IssueClaim,
-	IssuePage,
-	Outcome,
-	ProjectPage,
-	Scope,
-	SearchPage,
-	ShipfrApi,
+import {
+	type ClaimHolder,
+	type CommandName,
+	type IssueClaim,
+	LIST_PAGE_DEFAULT,
+	type Outcome,
+	type ProjectPage,
+	type Scope,
+	type SearchPage,
+	type ShipfrApi,
 } from "@shipfr/contracts";
 import type { z } from "zod";
 import { decode, encode, pageOf } from "./page.ts";
@@ -150,24 +149,13 @@ export const TOOLS: readonly Tool[] = [
 		schema: issueListSchema,
 		command: "issue.list",
 		readOnly: true,
-		async call(api, args, cwd) {
-			const listed = await api.listIssues({ scope: scopeOf(cwd, args.project), ...rest(args) });
-			if (!listed.ok) return listed;
-			const list = JSON.stringify([
-				"issue_list",
-				args.project ?? null,
-				args.status ?? null,
-				args.blocked ?? null,
-			]);
-			const page = pageOf(listed.value.issues, list, args.limit, args.cursor);
-			if (!page.ok) return page;
-			const value: IssuePage = {
-				...listed.value,
-				issues: page.value.rows,
-				next_cursor: page.value.next_cursor,
-			};
-			return { ...listed, value };
-		},
+		call: (api, args, cwd) =>
+			api.listIssues({
+				scope: scopeOf(cwd, args.project),
+				...rest(args),
+				limit: args.limit ?? LIST_PAGE_DEFAULT,
+				...(args.cursor === undefined ? {} : { cursor: args.cursor }),
+			}),
 	}),
 	tool<IssueShowArgs>({
 		name: "issue_show",
@@ -187,20 +175,13 @@ export const TOOLS: readonly Tool[] = [
 		schema: docListSchema,
 		command: "doc.list",
 		readOnly: true,
-		async call(api, args, cwd) {
-			const listed = await api.listDocs({ scope: scopeOf(cwd, args.project), ...rest(args) });
-			if (!listed.ok) return listed;
-			const list = JSON.stringify(["doc_list", args.project ?? null, args.mount ?? null]);
-			const page = pageOf(listed.value.documents, list, args.limit, args.cursor);
-			if (!page.ok) return page;
-			const value: DocPage = {
-				...listed.value,
-				documents: page.value.rows,
-				total: listed.value.documents.length,
-				next_cursor: page.value.next_cursor,
-			};
-			return { ...listed, value };
-		},
+		call: (api, args, cwd) =>
+			api.listDocs({
+				scope: scopeOf(cwd, args.project),
+				...rest(args),
+				limit: args.limit ?? LIST_PAGE_DEFAULT,
+				...(args.cursor === undefined ? {} : { cursor: args.cursor }),
+			}),
 	}),
 	tool<DocShowArgs>({
 		name: "doc_show",

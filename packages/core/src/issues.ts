@@ -3,6 +3,7 @@ import type {
 	IssueList,
 	IssueShow,
 	IssueStatus,
+	ListIssuesInput,
 	Outcome,
 	ProjectDetail,
 	ProjectRef,
@@ -21,24 +22,27 @@ import {
 } from "./issue-view.ts";
 import { resolveLinks } from "./links.ts";
 import { failure, success } from "./outcome.ts";
+import { checkPage, pageOf } from "./page.ts";
 import type { ClaimReader, Clock, ContentReader, SourceRead } from "./ports.ts";
 import { type ProjectWorkflow, parseState, readWorkflow, statesOf } from "./workflow.ts";
 
 /**
  * A project's issues, sorted by readable number, optionally kept to some statuses (SHIP-26) and to blocked issues or
- * the others (SHIP-83).
+ * the others (SHIP-83), one page at a time when asked (SHIP-273.2).
  */
 export async function listIssues(
 	content: ContentReader,
 	project: ProjectDetail,
-	status: readonly string[] | undefined,
-	blocked?: boolean,
+	ask: Omit<ListIssuesInput, "scope">,
 ): Promise<Outcome<IssueList>> {
+	const { status, blocked } = ask;
 	if (blocked !== undefined && typeof blocked !== "boolean") {
 		return failure("invalid_input", "The blocked filter must be true or false.", {
 			details: { field: "blocked", value: blocked },
 		});
 	}
+	const checked = checkPage(ask);
+	if (!checked.ok) return checked;
 	const read = await loadProjectIssues(content, project);
 	if (!read.ok) return read;
 	const { files, workflow } = read.value;
@@ -52,12 +56,16 @@ export async function listIssues(
 			(wanted === null || detail.status === null || wanted.includes(detail.status)) &&
 			(blocked === undefined || detail.blocked === blocked || blockedUnknown(detail)),
 	);
+	// The order is the readable number's; the cursor is bound to the project and the filters as resolved.
+	const page = pageOf(kept, JSON.stringify(["issues", project.uid, wanted, blocked ?? null]), ask);
+	if (!page.ok) return page;
 	return success({
 		project: refOf(project),
 		status_filter: wanted,
 		blocked_filter: blocked ?? null,
-		issues: kept.map(({ detail }) => summarizeIssue(detail)),
+		issues: page.value.rows.map(({ detail }) => summarizeIssue(detail)),
 		total: files.length,
+		next_cursor: page.value.next_cursor,
 		states,
 	});
 }

@@ -116,6 +116,24 @@ documentation:
 		const human = await m.run(["doc", "list"], atlas);
 		expect(human.stdout).toMatch(/docs\/guide\.md\s+The guide\n/);
 
+		// Paged in the same order, with the cursor for the rest (SHIP-273.2).
+		const first = success<DocList>(await m.run(["doc", "list", "--limit", "2", "--json"], atlas));
+		expect(first.data.documents.map((d) => d.path)).toStrictEqual([
+			"README.md",
+			"docs/api/http.md",
+		]);
+		expect(first.data.total).toBe(3);
+		const cursor = first.data.next_cursor ?? "";
+		const pagedHuman = await m.run(["doc", "list", "--limit", "2"], atlas);
+		expect(pagedHuman.stdout).toContain(
+			`2 shown. For the next page, run the same command with --cursor ${cursor}`,
+		);
+		const rest = success<DocList>(
+			await m.run(["doc", "list", "--limit", "2", "--cursor", cursor, "--json"], atlas),
+		);
+		expect(rest.data.documents.map((d) => d.path)).toStrictEqual(["docs/guide.md"]);
+		expect(rest.data.next_cursor).toBeNull();
+
 		const shown = success<DocShow>(await m.run(["doc", "show", "docs/guide.md", "--json"], atlas));
 		expect(shown.data.document).toMatchObject({
 			path: "docs/guide.md",
