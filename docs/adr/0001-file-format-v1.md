@@ -23,7 +23,7 @@ The coordinator made these calls inside the format (2026-11-29). Each is explain
 
 1. Stored status values are snake_case slugs (`in_progress`), shown as "In Progress". See [Status](#status-and-blocked).
 2. Issue files are named `<id>-<slug>.md`, the slug fixed at creation. See [File names](#file-names).
-3. `blocked_by` lists issue UIDs in the same project; a cross-project form is reserved. See [Dependencies](#dependencies).
+3. `blocked_by` lists issue UIDs in the same project; a cross-project form is reserved ([ADR 0013](0013-ready-work-next-cross-project-dependencies-and-archived-projects.md), proposed, defines it). See [Dependencies](#dependencies).
 4. This ADR stays open as a pull request until the founder approves it; its status then becomes accepted in the same pull request.
 5. `estimate` and `due` are in v1, because the Read slice edits them (SHIP-25). `updated_at` is reserved, not stored. See [Issue keys](#issue-keys).
 6. Readable IDs are not zero-padded: `ATL-42`, not `ATL-042`. ShipFR sorts them by number.
@@ -129,7 +129,7 @@ The frontmatter `title` is the title. A body H1 is optional, is never read as th
 
 ### Dependencies
 
-`blocked_by` is stored on the dependent issue only (brief section 8.5). The reverse, "blocks", is derived in the index. Entries are UIDs, because readable IDs can be duplicated; the CLI accepts readable IDs and stores the UIDs. An issue listing itself is invalid. An entry that matches no issue (`link.unresolved`) and a cycle introduced by a hand edit (`link.cycle`) are warnings: the issue stays usable and the problem stays visible. ShipFR's own commands refuse to create a cycle. A cross-project form is reserved for a later version.
+`blocked_by` is stored on the dependent issue only (brief section 8.5). The reverse, "blocks", is derived in the index. Entries are UIDs, because readable IDs can be duplicated; the CLI accepts readable IDs and stores the UIDs. An issue listing itself is invalid. An entry that matches no issue (`link.unresolved`) and a cycle introduced by a hand edit (`link.cycle`) are warnings: the issue stays usable and the problem stays visible. ShipFR's own commands refuse to create a cycle. A cross-project form is reserved for a later version: [ADR 0013](0013-ready-work-next-cross-project-dependencies-and-archived-projects.md), proposed, defines it as a mapping of `project_uid` and `issue_uid`.
 
 ### Versioning and safety
 
@@ -275,7 +275,7 @@ created_at: "2026-11-29T10:06:00Z"
 | Milestones | M3, SHIP-115 | `milestone_uid`, `.shipfr/milestones/` |
 | Epics, cycles, releases | M4 | `cycle_uid`, `release_uid`, `.shipfr/epics/`, `cycles/`, `releases/` |
 | Key changes and readable-ID redirects | A later ADR | `aliases` |
-| Cross-project dependencies | A later version | A mapping form of `blocked_by` entries |
+| Cross-project dependencies | M2, from SHIP-78: [ADR 0013](0013-ready-work-next-cross-project-dependencies-and-archived-projects.md) (proposed) | A mapping form of `blocked_by` entries |
 
 ### Backlog.md mapping for the importer (sketch)
 

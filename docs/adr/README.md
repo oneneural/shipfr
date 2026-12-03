@@ -24,3 +24,4 @@ Lasting product and architecture choices for ShipFR, one record each (decision-6
 | [0010: Documents are mounted in place and linked by path](0010-documents-are-mounted-in-place-and-linked-by-path.md) | accepted |
 | [0011: Search through an index ShipFR can always rebuild](0011-search-through-a-rebuildable-index.md) | accepted |
 | [0012: Workflows, acceptance criteria and blocks in file format v1](0012-workflows-acceptance-criteria-and-blocks.md) | accepted |
+| [0013: Ready work, next, cross-project dependencies and archived projects](0013-ready-work-next-cross-project-dependencies-and-archived-projects.md) | proposed |
