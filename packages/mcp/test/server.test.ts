@@ -562,6 +562,22 @@ describe("attribution (ADR 0014)", () => {
 		return client;
 	}
 
+	it("names the profile and session in server_info, and never the token", async () => {
+		const client = await withProfile(
+			fakeApi({
+				showProject: { ok: false, error: { code: "scope.no_project", message: "No project." } },
+			}),
+		);
+		const { envelope } = await call(client, "server_info");
+		expect((envelope.data as ServerInfo).session).toStrictEqual({
+			id: SESSION,
+			agent: "ship-cl",
+			actor: "dana",
+			via: "mcp claude-code",
+		});
+		expect(JSON.stringify(envelope)).not.toContain(TOKEN);
+	});
+
 	it("sends the profile and session with the holder, and names them in every write's result", async () => {
 		const calls: Calls = [];
 		const client = await withProfile(fakeApi({ claimIssue: claimed }, calls));

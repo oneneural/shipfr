@@ -2074,6 +2074,7 @@ describe("mcp start", () => {
 		let served: unknown;
 		const result = await run(["mcp", "start", "--agent", "ship-cl", "--actor", "dana"], api, {
 			mcp: {
+				...unusedMcp,
 				serve: async (input) => {
 					served = input;
 					return ok(null);
@@ -2083,6 +2084,30 @@ describe("mcp start", () => {
 		expect(result).toStrictEqual({ code: 0, stdout: "", stderr: "" });
 		expect(seen).toStrictEqual([{ name: "ship-cl" }]);
 		expect(served).toStrictEqual({ actor: "dana", agent: "ship-cl" });
+	});
+
+	it("takes the profile from SHIPFR_AGENT when --agent is left out (ADR 0015)", async () => {
+		const seen: unknown[] = [];
+		const profile = { name: "ship-cx", client: "codex", notes: null, added_at: "2026-12-03" };
+		const api = { ...fakeApi(ok(profile)) };
+		api.showAgent = async (input) => {
+			seen.push(input);
+			return ok(profile);
+		};
+		let served: unknown;
+		const result = await run(["mcp", "start", "--actor", "dana"], api, {
+			env: { SHIPFR_AGENT: "ship-cx" },
+			mcp: {
+				...unusedMcp,
+				serve: async (input) => {
+					served = input;
+					return ok(null);
+				},
+			},
+		});
+		expect(result).toStrictEqual({ code: 0, stdout: "", stderr: "" });
+		expect(seen).toStrictEqual([{ name: "ship-cx" }]);
+		expect(served).toStrictEqual({ actor: "dana", agent: "ship-cx" });
 	});
 
 	it("refuses an unknown --agent as a usage error naming the known profiles, and serves nothing", async () => {

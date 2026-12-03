@@ -80,8 +80,18 @@ describe("shipfr mcp setup claude-code", () => {
 		expect(existsSync(join(m.home, ".claude.json"))).toBe(false);
 	});
 
-	it("warns that a profile in .mcp.json is shared", async () => {
+	it("warns that a profile in .mcp.json is shared, and refuses one that doesn't exist", async () => {
 		const { m, atlas } = await registered();
+		const unknown = await m.run(
+			["mcp", "setup", "claude-code", "--agent", "ship-cl", "--json"],
+			atlas,
+		);
+		expect(unknown.code).toBe(2);
+		expect(JSON.parse(unknown.stdout)).toMatchObject({
+			ok: false,
+			error: { code: "invalid_input", details: { field: "agent", value: "ship-cl", agents: [] } },
+		});
+		expect((await m.run(["agent", "add", "ship-cl"], atlas)).code).toBe(0);
 		const run = success<McpSetup>(
 			await m.run(["mcp", "setup", "claude-code", "--agent", "ship-cl", "--json"], atlas),
 		);
@@ -277,7 +287,7 @@ describe("MCP server_info", () => {
 		expect(envelope.data).toMatchObject({
 			shipfr_version: VERSION,
 			client: { name: "probe", version: "9" },
-			session: { id: null, agent: null, via: "mcp probe" },
+			session: { agent: null, via: "mcp probe" },
 			cwd: join(atlas, "src"),
 			project: {
 				uid: ATLAS_UID,
@@ -292,6 +302,7 @@ describe("MCP server_info", () => {
 			tools: { count: 22 },
 		});
 		expect(envelope.data.protocol_versions).toContain(envelope.data.protocol_version);
+		expect(envelope.data.session.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-/);
 	});
 
 	it("never fails outside a project: it says why", async () => {

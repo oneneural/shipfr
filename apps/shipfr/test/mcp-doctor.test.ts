@@ -1,7 +1,15 @@
-import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
+	McpCheck,
 	McpDoctor,
 	Outcome,
 	ProjectDetail,
@@ -42,6 +50,17 @@ function api(shown: Outcome<ProjectDetail> = ok(project)): ShipfrApi {
 	return {
 		showProject: async () => shown,
 		showWorkflow: async () => ok({ workflow: "software" }),
+		showAgent: async ({ name }: { name: string }) =>
+			["ship-cl", "ship-cx"].includes(name)
+				? ok({ name })
+				: {
+						ok: false,
+						error: {
+							code: "not_found.agent",
+							message: `No agent profile is named ${name}.`,
+							details: { agents: ["ship-cl", "ship-cx"] },
+						},
+					},
 	} as unknown as ShipfrApi;
 }
 
@@ -198,6 +217,18 @@ describe("mcp doctor", () => {
 		expect(outcome.ok && outcome.value.checks.find((c) => c.name === "agent")).toMatchObject({
 			status: "ok",
 		});
+	});
+
+	it("fails on an agent profile that doesn't exist, naming the known ones, and starts nothing", async () => {
+		const { m, deps } = withShim(`echo "$@" > "${"$HOME"}/args"\n${fakeServer("ok")}`);
+		const outcome = await mcpDoctor(deps(), { agent: "ship-zz" });
+		expect(failed(outcome)).toMatchObject({
+			code: "invalid_input",
+			details: { field: "agent", value: "ship-zz", agents: ["ship-cl", "ship-cx"] },
+		});
+		expect(existsSync(join(m.home, "args"))).toBe(false);
+		const checks = outcome.ok ? [] : (outcome.error.details?.checks as McpCheck[]);
+		expect(checks.find((c) => c.name === "mcp")).toMatchObject({ status: "skipped" });
 	});
 });
 

@@ -536,14 +536,13 @@ async function serverInfo(
 		api.showWorkflow({ scope }),
 		session.serviceVersion().catch(() => null),
 	]);
-	const { actor, via, ...holder } = session.holder();
-	const attribution = holder as { readonly agent?: string; readonly session?: string };
+	const { actor, via, agent, session: id } = session.holder();
 	const names = TOOLS.map((t) => t.name);
 	const value: ServerInfo = {
 		shipfr_version: session.version,
 		...session.connection(),
 		protocol_versions: [...MCP_PROTOCOL_VERSIONS],
-		session: { id: attribution.session ?? null, agent: attribution.agent ?? null, actor, via },
+		session: { id: id ?? null, agent: agent ?? null, actor, via },
 		cwd,
 		project: project.ok
 			? {

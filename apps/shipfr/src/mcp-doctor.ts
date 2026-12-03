@@ -83,11 +83,36 @@ export async function mcpDoctor(
 	// agent: only with --agent or SHIPFR_AGENT.
 	const agent = input.agent ?? nonEmpty(deps.env.SHIPFR_AGENT);
 	if (agent !== undefined) {
-		ran.push({
-			check: check("agent", "ok", `Agent profile ${agent} is passed to mcp start.`, null, {
-				agent,
-			}),
-		});
+		const profile = await deps.api.showAgent({ name: agent });
+		ran.push(
+			profile.ok
+				? {
+						check: check(
+							"agent",
+							"ok",
+							`Agent profile ${agent} exists and is passed to mcp start.`,
+							null,
+							{
+								agent,
+							},
+						),
+					}
+				: failure(
+						"agent",
+						profile.error.code === "not_found.agent"
+							? {
+									code: "invalid_input",
+									message: `${agent} names no agent profile, so mcp start would refuse it.`,
+									hint: `Run \`shipfr agent add ${agent}\`, or pick one from \`shipfr agent list\`.`,
+									details: {
+										field: "agent",
+										value: agent,
+										agents: profile.error.details?.agents ?? [],
+									},
+								}
+							: profile.error,
+					),
+		);
 	}
 
 	// service: running, or started now, at this ShipFR's version.
@@ -113,7 +138,7 @@ export async function mcpDoctor(
 
 	// mcp: `shipfr mcp start` from PATH in this folder, as the client starts it.
 	let handshake: Handshake | null = null;
-	const needs = (["shipfr", "project", "service"] as const).find((name) => failed(name));
+	const needs = (["shipfr", "project", "agent", "service"] as const).find((name) => failed(name));
 	if (found === null || needs !== undefined || project.value === null) {
 		skip("mcp", needs ?? "shipfr");
 	} else {

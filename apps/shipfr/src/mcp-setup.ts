@@ -32,7 +32,7 @@ const FORMAT: Readonly<Record<McpClientName, ClientConfigFormat>> = {
 };
 
 /** The entry ShipFR's MCP server is started by: `shipfr mcp start`, and `--agent <name>` when given. */
-export function mcpEntry(agent: string | undefined): McpEntry {
+function mcpEntry(agent: string | undefined): McpEntry {
 	return {
 		command: "shipfr",
 		args: ["mcp", "start", ...(agent === undefined ? [] : ["--agent", agent])],
@@ -40,7 +40,7 @@ export function mcpEntry(agent: string | undefined): McpEntry {
 }
 
 /** The client's own command that adds the entry, for a person to run. */
-export function clientCommand(client: McpClientName, name: string, entry: McpEntry): string[] {
+function clientCommand(client: McpClientName, name: string, entry: McpEntry): string[] {
 	const run = ["--", entry.command, ...entry.args];
 	return client === "claude-code"
 		? ["claude", "mcp", "add", "--scope", "project", name, ...run]
@@ -77,6 +77,26 @@ export async function mcpSetup(
 				value: name,
 			},
 		);
+	}
+	// The profile is looked up as `mcp start --agent` looks it up, so the entry never starts a server that refuses it.
+	if (input.agent !== undefined) {
+		const profile = await deps.api.showAgent({ name: input.agent });
+		if (!profile.ok) {
+			if (profile.error.code !== "not_found.agent") return profile;
+			return {
+				ok: false,
+				error: {
+					code: "invalid_input",
+					message: `--agent ${input.agent} names no agent profile, so mcp start would refuse the entry.`,
+					hint: profile.error.hint ?? "Run `shipfr agent list`.",
+					details: {
+						field: "agent",
+						value: input.agent,
+						agents: profile.error.details?.agents ?? [],
+					},
+				},
+			};
+		}
 	}
 	const entry = mcpEntry(input.agent);
 	const warnings: Diagnostic[] = [];

@@ -25,7 +25,7 @@ Without `--write`, setup prints the client's own command (run that instead if yo
 - **A file ShipFR can't parse** is left as it is (`setup.config_invalid`, exit 5). So is an entry it can't add or change as a whole (`setup.config_unsupported`, exit 5): use the client's own command then.
 - **Claude Code** asks you to approve a project's servers the first time it starts there. ShipFR never writes `~/.claude.json`, which Claude Code rewrites while it runs. From another Git worktree, setup writes `.mcp.json` in the registered checkout; commit it for worktrees to have it.
 - **Codex** starts the server in its working folder (where you run it, or `-C <folder>`), so one entry serves every project.
-- **`--agent <name>`** adds `--agent <name>` to the entry's `args`. In Claude Code's shared `.mcp.json` setup warns (`setup.agent_shared`): another person may have no such profile, so set `SHIPFR_AGENT` in your own launcher instead.
+- **`--agent <name>`** adds `--agent <name>` to the entry's `args`; the profile must exist (`shipfr agent add`). In Claude Code's shared `.mcp.json` setup warns (`setup.agent_shared`): another person may have no such profile, so set `SHIPFR_AGENT` in your own launcher instead: `mcp start` reads it when the entry names no `--agent`.
 
 `--json` prints the setup envelope (`mcp.setup`): the entry, the client's command, the file and its state (`absent`, `missing_entry`, `same` or `differs`), the snippet and, with `--write`, the change (`added`, `replaced` or `unchanged`), the file's revisions and the lines added.
 

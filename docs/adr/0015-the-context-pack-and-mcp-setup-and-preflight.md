@@ -770,7 +770,7 @@ Limits accepted for M2: the token count is an estimate; a pack shows document te
 
 **Refinements, within the record:**
 
-- `server_info`'s envelope `command` is `server.info`. `session.id` and `session.agent` are null until ADR 0014's sessions and profiles are built; the `agent` check reports the profile passed to `mcp start`, and checks that it exists once profiles exist.
+- `server_info`'s envelope `command` is `server.info`; `session.id` is the session's UUIDv7 and `session.agent` its profile (ADR 0014, SHIP-277.2), null without one. `mcp start` reads `SHIPFR_AGENT` when `--agent` is not given (call 9), looked up as `--agent` is. `mcp setup --agent` and the doctor's `agent` check look the profile up too: an unknown one is `invalid_input` with `details.agents`, and the doctor then skips the `mcp` check.
 - `mcp.handshake_failed` has a fourth `details.reason`, `project`: the server answered but its `server_info` named another project than the doctor resolved (a client environment with another `SHIPFR_HOME`, say).
 - In `.mcp.json`, `--replace` rewrites `args` even when it spans several lines (as Claude Code writes it), indented as before; an entry without a `command` or `args` member, or a TOML `command` or `args` over several lines, is `setup.config_unsupported`.
 - The doctor's `client` check for Claude Code also reads `~/.claude.json`'s top-level `mcpServers` (Claude Code's user scope), read-only, beside the project's entry there.
