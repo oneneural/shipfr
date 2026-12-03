@@ -1,6 +1,6 @@
 /**
- * One line edit in an issue's body (ADR 0012, SHIP-84): a character range inside one line replaced, or whole new lines
- * inserted before a line. Lines are counted from 0 in the body; a line is the text up to an LF (a CR just before it
+ * One line edit in an issue's body (ADR 0012, SHIP-84): a character range inside one line replaced, whole new lines
+ * inserted before a line, or whole lines replaced by new ones (a section set, ADR 0017). Lines are counted from 0 in the body; a line is the text up to an LF (a CR just before it
  * belongs to its line break, never to its text). Columns count UTF-16 code units of the line's text.
  */
 export type BodyLineEdit =
@@ -16,6 +16,15 @@ export type BodyLineEdit =
 			readonly kind: "insert";
 			/** The line the new lines go before; the body's line count puts them at its end. */
 			readonly before: number;
+			/** At least one, each without line breaks. */
+			readonly lines: readonly string[];
+	  }
+	| {
+			readonly kind: "replace";
+			/** The first line replaced. */
+			readonly from: number;
+			/** The line after the last one replaced: the body's line count to replace up to its end; above `from`. */
+			readonly to: number;
 			/** At least one, each without line breaks. */
 			readonly lines: readonly string[];
 	  };
@@ -91,6 +100,26 @@ export function applyBodyLines(
 			});
 			continue;
 		}
+		if (edit.kind === "replace") {
+			if (
+				!Number.isInteger(edit.from) ||
+				!Number.isInteger(edit.to) ||
+				edit.from < 0 ||
+				edit.from >= edit.to ||
+				edit.to > lines.length
+			) {
+				return {
+					ok: false,
+					message: `The body has no lines ${edit.from} to ${edit.to} to replace.`,
+				};
+			}
+			if (edit.lines.length === 0) return { ok: false, message: "Replace with at least one line." };
+			if (edit.lines.some((text) => BREAK.test(text))) {
+				return { ok: false, message: "A new line must not hold a line break." };
+			}
+			splices.push(replacement(body, lines, edit.from, edit.to, edit.lines, newline));
+			continue;
+		}
 		if (!Number.isInteger(edit.before) || edit.before < 0 || edit.before > lines.length) {
 			return { ok: false, message: `The body has no line ${edit.before} to insert before.` };
 		}
@@ -141,4 +170,31 @@ function insertion(
 	const newline = lines[before - 2]?.newline || fallback;
 	const insert = added.map((text) => `${newline}${text}`).join("");
 	return { start: body.length, end: body.length, insert };
+}
+
+/**
+ * Whole lines `from` to `to` (not included), with their line breaks, swapped for new lines. Each new line ends in the
+ * line break of the last line replaced; when that is the body's last line and has none, the new lines are joined by
+ * the line break before them and the body still ends without one.
+ */
+function replacement(
+	body: string,
+	lines: readonly BodyLine[],
+	from: number,
+	to: number,
+	added: readonly string[],
+	fallback: "\n" | "\r\n",
+): { start: number; end: number; insert: string } {
+	const first = lines[from] as BodyLine;
+	const last = lines[to - 1] as BodyLine;
+	const end = lines[to]?.start ?? body.length;
+	if (last.newline !== "") {
+		return {
+			start: first.start,
+			end,
+			insert: added.map((text) => `${text}${last.newline}`).join(""),
+		};
+	}
+	const newline = lines[to - 2]?.newline || lines[from - 1]?.newline || fallback;
+	return { start: first.start, end, insert: added.join(newline) };
 }

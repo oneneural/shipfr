@@ -37,6 +37,7 @@ export type CommandName =
 	| "issue.dod.check"
 	| "issue.dod.uncheck"
 	| "issue.dod.remove"
+	| "issue.note"
 	| "issue.create"
 	| "issue.claim"
 	| "issue.renew"

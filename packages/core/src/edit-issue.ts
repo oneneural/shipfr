@@ -13,6 +13,7 @@ import {
 	type IssueSummary,
 	type Outcome,
 	type ProjectDetail,
+	type SectionEdit,
 	type TextField,
 } from "@shipfr/contracts";
 import { applyBodyLines, type BodyLineEdit } from "@shipfr/markdown";
@@ -57,6 +58,7 @@ import type {
 	RuntimeStore,
 } from "./ports.ts";
 import { entryOf, viewProject } from "./project-view.ts";
+import { planSectionWrite } from "./sections.ts";
 import { planTaskItem } from "./task-items.ts";
 import { checkWorkflowValid, readWorkflow, statesOf } from "./workflow.ts";
 import { decorate, gateWrite } from "./worktree.ts";
@@ -137,6 +139,18 @@ export async function editIssue(
 	// Who the change event names: the holder (with its profile and session), else the caller's actor (a signed-in
 	// browser's local user).
 	const by = attributionOf(holder, actor);
+	// Who an appended section entry names (ADR 0017): the session's agent profile, else the actor.
+	const author = holder?.agent ?? holder?.actor ?? actor;
+	if (asked.value.section?.mode === "append" && author === null) {
+		return failure(
+			"invalid_input",
+			"An appended entry names who wrote it, and this edit names no one. Nothing was written.",
+			{
+				hint: "Send an actor (the CLI's --actor, SHIPFR_ACTOR or your user name) or a claim holder.",
+				details: { field: "actor" },
+			},
+		);
+	}
 	const fenced: string[] = CLAIM_PROTECTED_FIELDS.filter(
 		(field) => (input as Readonly<Record<string, unknown>>)[field] !== undefined,
 	);
@@ -339,6 +353,31 @@ export async function editIssue(
 						plan.value,
 					);
 				}
+				// A section write (ADR 0017): an entry appended, or one section's lines replaced, and no other byte.
+				let sectionEdit: SectionEdit | undefined;
+				if (values.section !== undefined) {
+					const planned = planSectionWrite(
+						detail.body ?? "",
+						values.section,
+						author === null
+							? null
+							: { who: author, date: ports.clock.now().toISOString().slice(0, 10) },
+						found.value.bodyLine ?? 1,
+					);
+					if (planned === null) {
+						return failure(
+							"edit.refused",
+							`${shown} (${detail.file}) can't have its ${values.section.heading} section written by changing only its lines, so nothing was written.`,
+							{
+								hint: "Look for an unclosed code block (```) in the body, and fix it in an editor.",
+								details: { file: detail.file },
+							},
+						);
+					}
+					lines = planned.lines;
+					criteriaBody = planned.body;
+					sectionEdit = planned.edit;
+				}
 				const changes = changesOf(values, detail, documents, blockedBy, criteriaBody);
 				// A status change is a move: the workflow's one rule, judged on the issue as this write would leave it.
 				let move: IssueMove | undefined;
@@ -392,6 +431,7 @@ export async function editIssue(
 					changes: changed,
 					...(dependencies === undefined ? {} : { dependencies }),
 					...(criteriaEdit === undefined ? {} : { criteria: criteriaEdit }),
+					...(sectionEdit === undefined ? {} : { section: sectionEdit }),
 					...(move === undefined ? {} : { move }),
 					previous_status: previousStatus,
 					previous_revision: revision,

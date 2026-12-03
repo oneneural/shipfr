@@ -1,0 +1,265 @@
+import type {
+	ClaimHolder,
+	EditIssueInput,
+	IssueEdit,
+	Outcome,
+	SectionEditInput,
+	ShipfrError,
+} from "@shipfr/contracts";
+import { describe, expect, it } from "vitest";
+import { createShipfr } from "../src/index.ts";
+import {
+	ATLAS_UID,
+	descriptorText,
+	issueText,
+	MemoryContent,
+	MemoryRegistry,
+	memoryPorts,
+} from "./memory-ports.ts";
+
+// SHIP-282.8, ADR 0017 (Issue body sections): plans, notes and summaries as `##` sections of the body.
+
+const ROOT = "/dev/atlas";
+const FILE = "ATL-1-one.md";
+const decoder = new TextDecoder();
+const AGENT: ClaimHolder = {
+	token: "a".repeat(43),
+	actor: "agent-a",
+	via: "mcp claude-code",
+	agent: "ship-cl",
+};
+
+const BODY = [
+	"## Description",
+	"",
+	"Share it.",
+	"",
+	"## Acceptance criteria",
+	"",
+	"- [ ] AC-1 Opens.",
+	"",
+	"## Implementation Plan",
+	"",
+	"Old plan.",
+	"",
+	"### Open points",
+	"",
+	"None.",
+	"",
+	"## Implementation Notes",
+	"",
+	"2026-11-28 dana: Started.",
+	"",
+	"## Tail",
+	"",
+	"Last.",
+	"",
+].join("\n");
+
+function withBody(body: string): string {
+	return issueText(1).replace("\nBody of 1.\n", `\n${body}`);
+}
+
+function atlas(text = withBody(BODY)) {
+	const content = new MemoryContent()
+		.descriptor(ROOT, descriptorText(ATLAS_UID, "ATL", "Atlas"))
+		.issue(ROOT, FILE, text);
+	const ports = memoryPorts(
+		content,
+		new MemoryRegistry().with({ uid: ATLAS_UID, path: ROOT, added_at: "2026-11-01T09:00:00Z" }),
+	);
+	const api = createShipfr(ports);
+	return {
+		ports,
+		claim: (holder: ClaimHolder) => api.claimIssue({ scope: { cwd: ROOT }, ref: "ATL-1", holder }),
+		text: (): string => decoder.decode(content.issueBytes(ROOT, FILE)),
+		edit: (input: Omit<EditIssueInput, "scope" | "ref">): Promise<Outcome<IssueEdit>> =>
+			api.editIssue({ scope: { cwd: ROOT }, ref: "ATL-1", ...input }),
+		section: (
+			section: SectionEditInput,
+			more: Omit<EditIssueInput, "scope" | "ref" | "section"> = { actor: "dana" },
+		): Promise<Outcome<IssueEdit>> =>
+			api.editIssue({ scope: { cwd: ROOT }, ref: "ATL-1", section, ...more }),
+	};
+}
+
+function ok<T>(outcome: Outcome<T>): T {
+	if (!outcome.ok) throw new Error(`${outcome.error.code}: ${outcome.error.message}`);
+	return outcome.value;
+}
+
+function error<T>(outcome: Outcome<T>): ShipfrError {
+	if (outcome.ok) throw new Error("expected a failure");
+	return outcome.error;
+}
+
+describe("issue sections: append", () => {
+	it("appends a dated, attributed entry to Backlog.md's notes by the short name, and no other byte changes", async () => {
+		const shipfr = atlas();
+		const before = shipfr.text();
+		const result = ok(
+			await shipfr.section({ name: "notes", mode: "append", text: "Built it.\n\nAll green.\n\n" }),
+		);
+		const entry = "2026-11-29 dana: Built it.\n\nAll green.";
+		expect(shipfr.text()).toBe(
+			before.replace("2026-11-28 dana: Started.\n", `2026-11-28 dana: Started.\n\n${entry}\n`),
+		);
+		expect(result.change).toBe("replaced");
+		expect(result.changes.map((change) => change.field)).toEqual(["body"]);
+		expect(result.section).toEqual({
+			section: "Implementation Notes",
+			mode: "append",
+			created: false,
+			entry,
+			line: 27,
+		});
+		expect(shipfr.text().split("\n")[26]).toBe("## Implementation Notes");
+	});
+
+	it("names the session's agent profile, else the holder's actor", async () => {
+		const shipfr = atlas();
+		ok(await shipfr.section({ name: "Tail", mode: "append", text: "x" }, { holder: AGENT }));
+		expect(shipfr.text()).toContain("Last.\n\n2026-11-29 ship-cl: x\n");
+		const { agent: _agent, ...plain } = AGENT;
+		ok(await shipfr.section({ name: "Tail", mode: "append", text: "y" }, { holder: plain }));
+		expect(shipfr.text()).toContain("2026-11-29 ship-cl: x\n\n2026-11-29 agent-a: y\n");
+	});
+
+	it("creates a missing section at the end of the body", async () => {
+		const shipfr = atlas(withBody("Intro.\n"));
+		const result = ok(await shipfr.section({ name: "summary", mode: "append", text: "Done." }));
+		expect(shipfr.text().endsWith("\nIntro.\n\n## Summary\n\n2026-11-29 dana: Done.\n")).toBe(true);
+		expect(result.section).toMatchObject({ section: "Summary", created: true });
+	});
+
+	it("applies to the file as it is without a revision, and checks one when given", async () => {
+		const shipfr = atlas();
+		const stale = error(
+			await shipfr.section(
+				{ name: "notes", mode: "append", text: "x" },
+				{ actor: "dana", expected_revision: `sha256:${"0".repeat(64)}` },
+			),
+		);
+		expect(stale.code).toBe("conflict.stale_revision");
+		ok(await shipfr.section({ name: "notes", mode: "append", text: "x" }));
+	});
+
+	it("needs someone to name", async () => {
+		const shipfr = atlas();
+		const refused = error(await shipfr.section({ name: "notes", mode: "append", text: "x" }, {}));
+		expect(refused).toMatchObject({ code: "invalid_input", details: { field: "actor" } });
+	});
+
+	it("is written once with an idempotency key", async () => {
+		const shipfr = atlas();
+		const ask = { name: "notes", mode: "append", text: "Once." } as const;
+		const first = ok(await shipfr.section(ask, { actor: "dana", idempotency_key: "note-1" }));
+		const again = await shipfr.section(ask, { actor: "dana", idempotency_key: "note-1" });
+		expect(ok(again)).toEqual(first);
+		expect(again.ok && again.warnings.map((w) => w.code)).toContain("idempotency.replayed");
+		expect(shipfr.text().match(/Once\./g)).toHaveLength(1);
+	});
+});
+
+describe("issue sections: set", () => {
+	it("replaces only the section's lines, keeping the heading and every other byte", async () => {
+		const shipfr = atlas();
+		const before = shipfr.text();
+		const result = ok(
+			await shipfr.section({
+				name: "plan",
+				mode: "set",
+				text: "New plan.\n\n### Steps\n\n1. One\n",
+			}),
+		);
+		expect(shipfr.text()).toBe(
+			before.replace(
+				"Old plan.\n\n### Open points\n\nNone.\n",
+				"New plan.\n\n### Steps\n\n1. One\n",
+			),
+		);
+		expect(result.section).toMatchObject({
+			section: "Implementation Plan",
+			mode: "set",
+			entry: null,
+		});
+	});
+
+	it("writes nothing when the section already has the text", async () => {
+		const shipfr = atlas();
+		const result = ok(
+			await shipfr.section({ name: "Tail", mode: "set", text: "Last." }, { actor: "dana" }),
+		);
+		expect(result.change).toBe("unchanged");
+	});
+
+	it("keeps CRLF line breaks", async () => {
+		const shipfr = atlas(withBody(BODY).replace(/\n/g, "\r\n"));
+		ok(await shipfr.section({ name: "Tail", mode: "set", text: "One\nTwo" }));
+		expect(shipfr.text().endsWith("## Tail\r\n\r\nOne\r\nTwo\r\n")).toBe(true);
+		expect(shipfr.text().includes("\n") && !/[^\r]\n/.test(shipfr.text())).toBe(true);
+	});
+
+	it("is open on an issue someone holds", async () => {
+		const shipfr = atlas();
+		ok(await shipfr.claim(AGENT));
+		ok(await shipfr.section({ name: "Tail", mode: "set", text: "Anyone." }, { actor: "bob" }));
+		expect(shipfr.text()).toContain("## Tail\n\nAnyone.\n");
+	});
+});
+
+describe("issue sections: refusals", () => {
+	const cases: readonly [string, SectionEditInput, Record<string, unknown>][] = [
+		[
+			"the acceptance criteria",
+			{ name: "Acceptance Criteria", mode: "set", text: "x" },
+			{ reason: "criteria_section" },
+		],
+		[
+			"the Definition of Done",
+			{ name: "definition of done", mode: "append", text: "x" },
+			{ reason: "criteria_section" },
+		],
+		[
+			"a name with a line break",
+			{ name: "a\nb", mode: "set", text: "x" },
+			{ field: "section.name" },
+		],
+		["a name with #", { name: "#notes", mode: "set", text: "x" }, { field: "section.name" }],
+		["an empty name", { name: "  ", mode: "set", text: "x" }, { field: "section.name" }],
+		["empty text", { name: "notes", mode: "append", text: "\n\n" }, { reason: "empty" }],
+		[
+			"a level-2 heading in the text",
+			{ name: "plan", mode: "set", text: "a\n## B\n" },
+			{ reason: "heading_in_text", line: 2 },
+		],
+		[
+			"a fence left open",
+			{ name: "plan", mode: "set", text: "```\ncode\n" },
+			{ reason: "unclosed_fence", line: 1 },
+		],
+		[
+			"another mode",
+			{ name: "plan", mode: "prepend" as "set", text: "x" },
+			{ field: "section.mode" },
+		],
+	];
+	for (const [what, ask, details] of cases) {
+		it(`refuses ${what}, writing nothing`, async () => {
+			const shipfr = atlas();
+			const before = shipfr.text();
+			const refused = error(await shipfr.section(ask));
+			expect(refused.code).toBe("invalid_input");
+			expect(refused.details).toMatchObject(details);
+			expect(shipfr.text()).toBe(before);
+		});
+	}
+
+	it("refuses a section write with a new body", async () => {
+		const shipfr = atlas();
+		const refused = error(
+			await shipfr.section({ name: "plan", mode: "set", text: "x" }, { actor: "dana", body: "y" }),
+		);
+		expect(refused).toMatchObject({ code: "invalid_input", details: { field: "section" } });
+	});
+});

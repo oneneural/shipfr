@@ -66,6 +66,7 @@ import type {
 	IssueEdit,
 	IssueList,
 	IssueShow,
+	SectionEditInput,
 	TaskItemInput,
 } from "./issue.ts";
 import type {
@@ -169,6 +170,15 @@ export interface ListIssuesInput {
 	 * project. `milestone_filter` in the result names it.
 	 */
 	readonly milestone?: string;
+	/**
+	 * Labels to keep (SHIP-282.8): an issue with any of them, compared ignoring case; each value may hold several,
+	 * comma-separated. `label_filter` in the result names them.
+	 */
+	readonly label?: readonly string[];
+	/** Assignees to keep: an issue assigned to any of them, compared ignoring case; comma-separated as for `label`. */
+	readonly assignee?: readonly string[];
+	/** Types to keep (ADR 0017): an issue of any of these type slugs, any case; comma-separated as for `label`. */
+	readonly type?: readonly string[];
 	/** How many issues to return, 1 to `LIST_PAGE_MAX`; every issue from the cursor on when left out. */
 	readonly limit?: number;
 	/** `next_cursor` from the previous page of the same list (same project and filters); the start when left out. */
@@ -285,6 +295,12 @@ export interface EditIssueInput {
 	 */
 	readonly criteria?: CriteriaEditInput;
 	/**
+	 * Appends an entry to one `##` section of the body or sets its text (ADR 0017), changing no other byte. Not with
+	 * `body`, `criteria` or `task_item`. Open on a claimed issue too, under the revision check. An append is made on the
+	 * file as read under the project lock, so it needs no revision; MCP and HTTP clients send one for a set.
+	 */
+	readonly section?: SectionEditInput;
+	/**
 	 * Only check the edit (ADR 0012, Moves and gates): every check a write would make runs, the claim fence, the
 	 * revision, the values and the move's transition and gates, and nothing is written. A refused move is the same
 	 * `workflow.transition_refused` with the same reasons; an allowed one answers `change: "unchanged"` with
@@ -322,8 +338,8 @@ export interface EditIssueInput {
 	 */
 	readonly holder?: ClaimHolder;
 	/**
-	 * Who edits when no `holder` is sent (a CLI actor that never claimed): it only names them in the command a fenced
-	 * edit's hint gives. Not part of the idempotency comparison.
+	 * Who edits when no `holder` is sent (a CLI actor that never claimed): it names them in the command a fenced edit's
+	 * hint gives, and a section entry they append. Not part of the idempotency comparison.
 	 */
 	readonly actor?: string;
 }

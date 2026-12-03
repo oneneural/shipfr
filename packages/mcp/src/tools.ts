@@ -45,6 +45,7 @@ import {
 	type IssueReadyArgs,
 	type IssueReleaseArgs,
 	type IssueRenewArgs,
+	type IssueSectionArgs,
 	type IssueShowArgs,
 	type IssueSubmitArgs,
 	type IssueUnblockArgs,
@@ -62,6 +63,7 @@ import {
 	issueReadySchema,
 	issueReleaseSchema,
 	issueRenewSchema,
+	issueSectionSchema,
 	issueShowSchema,
 	issueSubmitSchema,
 	issueUnblockSchema,
@@ -195,7 +197,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "issue_list",
 		title: "List issues",
 		description:
-			"A project's issues by readable number, each with its status, whether it is blocked (with the type, note, owner and next action), priority, assignee, labels, who holds its live claim and until when (claim: actor, via, expires_at; null when no one does), problems and revision (as `shipfr issue list --json`). Filter by status, by blocked, by parent (its children only) and by milestone (its issues only). Paged: pass next_cursor back as cursor; total counts every issue file.",
+			"A project's issues by readable number, each with its status, whether it is blocked (with the type, note, owner and next action), priority, assignee, labels, who holds its live claim and until when (claim: actor, via, expires_at; null when no one does), problems and revision (as `shipfr issue list --json`). Filter by status, by blocked, by parent (its children only), by milestone (its issues only), and by label, assignee and type (any of the values given, any case); filters combine. Paged: pass next_cursor back as cursor; total counts every issue file.",
 		schema: issueListSchema,
 		command: "issue.list",
 		readOnly: true,
@@ -486,6 +488,38 @@ export const TOOLS: readonly Tool[] = [
 				...(args.idempotency_key === undefined ? {} : { idempotency_key: args.idempotency_key }),
 				holder: session.holder(),
 			}),
+	}),
+	tool<IssueSectionArgs>({
+		name: "issue_section",
+		title: "Write a plan, a note or a summary on an issue",
+		description:
+			"Writes one ## section of an issue's body, changing no other byte (as `shipfr issue note --json`): mode append adds \"YYYY-MM-DD <who>: <text>\" after the section's text (today in UTC; who is this session's agent profile, else its actor), mode set replaces the section's whole text. A missing section is added at the end of the body. Use it for plans (section plan), notes (notes) and final summaries (summary), which also match Backlog.md's Implementation Plan, Implementation Notes and Final Summary. set needs expected_revision, from issue_show; an append needs none, since it is made on the file as it is, and takes one to apply only to that revision (conflict.stale_revision with details.current_revision otherwise). Open on a claimed issue too: no claim is needed. Acceptance criteria and Definition of Done are invalid_input with details.reason criteria_section: use issue_criteria. The answer's section has the heading, whether it was created, the entry as written and its line. Pass a new idempotency_key (a UUID) so the call can be sent again safely: a repeat returns the first result and appends nothing more.",
+		schema: issueSectionSchema,
+		command: "issue.note",
+		readOnly: false,
+		async call(api, args, cwd, session) {
+			if (args.mode === "set" && args.expected_revision === undefined) {
+				return {
+					ok: false,
+					error: {
+						code: "invalid_input",
+						message: "Setting a section replaces its text, so it needs the revision you read.",
+						hint: "Pass expected_revision from issue_show, or use mode append to add an entry.",
+						details: { field: "expected_revision" },
+					},
+				};
+			}
+			return api.editIssue({
+				scope: scopeOf(cwd, args.project),
+				ref: args.ref,
+				section: { name: args.section, mode: args.mode, text: args.text },
+				...(args.expected_revision === undefined
+					? {}
+					: { expected_revision: args.expected_revision }),
+				...(args.idempotency_key === undefined ? {} : { idempotency_key: args.idempotency_key }),
+				holder: session.holder(),
+			});
+		},
 	}),
 	tool<IssueClaimArgs>({
 		name: "issue_claim",
