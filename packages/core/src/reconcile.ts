@@ -21,6 +21,7 @@ import type {
 } from "./ports.ts";
 import { PortFailure } from "./ports.ts";
 import { viewProject } from "./project-view.ts";
+import { readWorkflow } from "./workflow.ts";
 
 /** The changes to an issue's claim, which live in the runtime store and touch no project file. */
 const CLAIM_KINDS: ReadonlySet<ChangeKind> = new Set<ChangeKind>([
@@ -140,6 +141,10 @@ interface Seen {
 	mounts: SeenMounts | null;
 	/** The service mounted or unmounted since: read the mounts again even if the descriptor's revision is known. */
 	mountsStale: boolean;
+	/** What the workflow the descriptor names was when last seen (`workflowStamp`); null until first read. */
+	workflow: string | null;
+	/** The service changed the descriptor's `workflow` since: take the workflow as it is now as seen, unreported. */
+	workflowStale: boolean;
 }
 
 /** A file read during a reconcile: what it is now, or gone. */
@@ -161,6 +166,15 @@ export function createReconciler(
 		return { revision: detail.revision, uid: detail.uid, id: detail.id };
 	};
 
+	/**
+	 * Which workflow the descriptor names, and its file's revision: a workflow file edited outside ShipFR changes no
+	 * descriptor byte but every issue's states (ADR 0012, SHIP-272).
+	 */
+	const workflowStamp = async (entry: RegistryEntry): Promise<string> => {
+		const workflow = await readWorkflow(content, entry);
+		return JSON.stringify([workflow.setting, workflow.file, workflow.revision]);
+	};
+
 	const readAll = async (root: string, names: Iterable<string>): Promise<Map<string, Read>> => {
 		const list = [...names];
 		const reads = await Promise.all(list.map((name) => readFile(root, name)));
@@ -176,6 +190,8 @@ export function createReconciler(
 			touched: new Set(),
 			mounts: null,
 			mountsStale: false,
+			workflow: null,
+			workflowStale: false,
 		};
 		seen.set(entry.uid, state);
 		try {
@@ -187,6 +203,7 @@ export function createReconciler(
 			state.present = true;
 			state.descriptor = project.descriptor.revision;
 			state.key = project.key;
+			state.workflow = await workflowStamp(entry);
 			const listing = await content.listIssueFiles(entry.path);
 			if (listing.kind === "read") {
 				for (const [name, read] of await readAll(entry.path, listing.names)) {
@@ -316,13 +333,14 @@ export function createReconciler(
 		entry: RegistryEntry,
 		state: Seen,
 		revision: string | null,
+		fields: RecordChange["fields"] = null,
 	): RecordChange => ({
 		kind: "project.edited",
 		origin: "external",
 		project: { uid: entry.uid, key: state.key, path: entry.path },
 		issue: null,
 		revision,
-		fields: null,
+		fields,
 	});
 
 	/** Marks the project gone and says so once; its issues stay as last seen until it is back. */
@@ -345,12 +363,18 @@ export function createReconciler(
 			const changes: Change[] = [];
 			const back = !state.present;
 			state.key = project.key;
+			const workflow = await workflowStamp(entry);
 			if (back || project.descriptor.revision !== state.descriptor) {
 				state.present = true;
 				state.descriptor = project.descriptor.revision;
 				state.key = project.key;
 				changes.push(projectChange(entry, state, state.descriptor));
+			} else if (workflow !== state.workflow && !state.workflowStale) {
+				// Only the workflow file changed: the project's states may have, so clients read it again.
+				changes.push(projectChange(entry, state, state.descriptor, ["workflow"]));
 			}
+			state.workflow = workflow;
+			state.workflowStale = false;
 			const listing = await content.listIssueFiles(entry.path);
 			if (listing.kind !== "read") return send(changes);
 			const listed = new Set(listing.names);
@@ -482,7 +506,10 @@ export function createReconciler(
 				if (!state.present) return { kind: "reconciled", published: 0 };
 				return { kind: "reconciled", published: await commit(entry, state, new Set()) };
 			}
-			const descriptorChanged = !state.present || project.descriptor.revision !== state.descriptor;
+			const descriptorChanged =
+				!state.present ||
+				project.descriptor.revision !== state.descriptor ||
+				(await workflowStamp(entry)) !== state.workflow;
 			const listing = await content.listIssueFiles(entry.path);
 			if (listing.kind !== "read") {
 				if (!descriptorChanged) return { kind: "failed", message: listing.message };
@@ -526,6 +553,7 @@ export function createReconciler(
 				) {
 					state.descriptor = change.revision;
 					if (change.fields?.includes("documentation")) state.mountsStale = true;
+					if (change.fields?.includes("workflow")) state.workflowStale = true;
 				}
 				if (state !== undefined && state.files !== null && change.issue !== null && wroteFile) {
 					state.files.set(change.issue.file, {

@@ -81,7 +81,7 @@ The service serves the built app from the `web/` folder beside its code (`apps/s
 
 ### Changes made outside ShipFR
 
-While the service runs it watches `.shipfr/` and `.shipfr/issues/` of every registered project, and the folders of its mounted documents ([below](#mounted-documents)). A file changed there by anything but the service (an editor, `mv`, `rm`, git) gives one `change` with `origin: "external"`, usually within half a second:
+While the service runs it watches `.shipfr/`, `.shipfr/issues/` and `.shipfr/workflows/` of every registered project, and the folders of its mounted documents ([below](#mounted-documents)). A file changed there by anything but the service (an editor, `mv`, `rm`, git) gives one `change` with `origin: "external"`, usually within half a second:
 
 | On disk, compared with what the service last saw | `kind` | `issue` and `revision` |
 | --- | --- | --- |
@@ -90,6 +90,7 @@ While the service runs it watches `.shipfr/` and `.shipfr/issues/` of every regi
 | A file gone and a new name with the same uid | `issue.renamed` | `file` the new name, `previous_file` the old; the revision now |
 | A file gone | `issue.deleted` | the uid, id and file it had; `revision` null |
 | `project.md` changed | `project.edited` | `issue` null; the descriptor's revision |
+| The workflow file `project.md` names changed, appeared or went (SHIP-272) | `project.edited` | `issue` null; the descriptor's revision; `fields` `["workflow"]` |
 | `project.md` gone (the folder moved or was deleted) | `project.edited` | `issue` null, `revision` null; issue changes wait until the project is back or relocated, and are then compared with what was seen |
 | A mounted document created, edited, renamed or deleted | `document.changed` | `issue` null; `document` its `path` (relative to the project root), `mount` (its mount's key) and `previous_path` (the old path for a rename, else null); its revision now, or null when it is no longer a document |
 

@@ -280,7 +280,11 @@ export async function useWorkflow(
 					return success(result(revision, moved.length > 0 ? "switched" : "unchanged"));
 				const write = await ports.content.editDescriptorFields(
 					current.path,
-					{ fields: [{ key: "workflow", value: value.value }], expectedRevision: revision },
+					{
+						// A list or mapping there is an invalid workflow: the chosen value takes its place (SHIP-272).
+						fields: [{ key: "workflow", value: value.value, replaceCollection: true }],
+						expectedRevision: revision,
+					},
 					session.attempt({
 						issueUid: null,
 						issueId: null,
@@ -310,15 +314,27 @@ export async function useWorkflow(
 							`${DESCRIPTOR_FILE} of ${shown} was removed while ShipFR was editing it.`,
 							{ details: { uid: current.uid, path: current.path } },
 						);
-					case "refused":
+					case "refused": {
+						// Exactly what to edit by hand: the hand edit is all that is left (SHIP-272).
+						const line = write.diagnostics.find((d) => d.key === "workflow")?.line;
+						const where = line === undefined ? "" : ` on line ${line}`;
+						const movedNote =
+							moved.length === 0
+								? ""
+								: ` The ${moved.length === 1 ? "issue" : `${moved.length} issues`} --map named ${moved.length === 1 ? "was" : "were"} moved.`;
 						return failure(
 							"edit.refused",
-							`\`workflow\` in ${DESCRIPTOR_FILE} of ${shown} is written in a way ShipFR can't change by replacing one value, so it was not edited.`,
+							`\`workflow\` in ${DESCRIPTOR_FILE} of ${shown} is written in a way ShipFR can't change by replacing one value, so it was not edited.${movedNote}`,
 							{
-								hint: "Edit the descriptor by hand; the problem below says what stops ShipFR.",
-								details: { file: DESCRIPTOR_FILE, diagnostics: write.diagnostics },
+								hint: `In ${DESCRIPTOR_FILE}, replace \`workflow:\`${where} and every line indented under it with the one line \`workflow: ${value.value}\`; no issue needs to move.`,
+								details: {
+									file: DESCRIPTOR_FILE,
+									...(line === undefined ? {} : { line }),
+									diagnostics: write.diagnostics,
+								},
 							},
 						);
+					}
 				}
 			},
 		);

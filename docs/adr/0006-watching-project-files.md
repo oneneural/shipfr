@@ -157,3 +157,19 @@ Measured on macOS with Node 26.13.1, `fseventsd` at 98 to 130% CPU throughout:
 - `doc list` and the search refresh walk synchronously in the service; the block is measured above.
 - For 10 s after any watcher starts or stops, every project is checked every second.
 
+
+## 2026-12-03: Workflow files (SHIP-272)
+
+### Context
+
+A project may use its own workflow file, `.shipfr/workflows/<name>.md` ([ADR 0012](0012-workflows-acceptance-criteria-and-blocks.md)). Editing it changes the project's states, and so every issue's labels and what may be written, without changing a byte of `project.md`. The service didn't watch that folder, so the browser kept the old states until something else in the project changed (SHIP-271.4).
+
+### Decision
+
+- **The folder is watched like `issues/`.** `.shipfr/workflows/` is watched by itself, not recursively, when it exists; it is picked up when `.shipfr/` names it, and watched again when it is replaced. An event for a `.md` name there (not a dot-file) is a hint for the project's own files, as `project.md`'s is. The stat check compares the workflow files' stats with the descriptor's, so a dropped event is found within the same bounds.
+- **The event.** The reconciler remembers which workflow the descriptor names and that file's revision. When only that changes (the file edited, created, deleted or made unreadable), it publishes one `project.edited` with `origin: "external"`, the descriptor's revision and `fields: ["workflow"]`. A file in the folder that the descriptor doesn't name gives nothing. When the descriptor itself changed, its `project.edited` covers both. The service's own `workflow use` is not reported again.
+
+### Consequences
+
+- An edited workflow file shows live in the browser with the issues' bounds: a client reads the project again on any `project.*` change.
+- One more watcher per project that has a workflows folder.

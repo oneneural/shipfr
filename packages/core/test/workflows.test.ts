@@ -475,6 +475,42 @@ describe("workflow use", () => {
 		expect(t.content.descriptorFieldWrites).toHaveLength(1);
 	});
 
+	it("replaces a workflow written as a list or a mapping with the one value (SHIP-272)", async () => {
+		for (const written of [
+			"\n  - simple\n  - software",
+			"\n  name: delivery\n  file: delivery.md",
+		]) {
+			const t = atlas({ workflow: written, issues: {} });
+			const before = t.descriptor();
+			expect(value(await t.api.showWorkflow({ scope })).valid).toBe(false);
+			const used = value(await t.api.useWorkflow({ scope, workflow: "software" }));
+			expect(used).toMatchObject({ change: "switched", previous: null });
+			expect(t.descriptor()).toBe(before.replace(`workflow: ${written}`, "workflow: software"));
+			expect(value(await t.api.showWorkflow({ scope })).name).toBe("Software");
+		}
+	});
+
+	it("refuses a list or mapping it can't replace, saying exactly what to edit by hand (SHIP-272)", async () => {
+		const t = atlas({
+			workflow: "\n  name: delivery\n  states:\n    - todo",
+			issues: { "ATL-1-one.md": issueText(1) },
+		});
+		const before = t.descriptor();
+		const line = before.split("\n").indexOf("workflow: ") + 1;
+		const refused = error(
+			await t.api.useWorkflow({ scope, workflow: "software", map: { todo: "ready" } }),
+		);
+		expect(refused.code).toBe("edit.refused");
+		expect(refused.message).toBe(
+			"`workflow` in .shipfr/project.md of ATL is written in a way ShipFR can't change by replacing one value, so it was not edited. The issue --map named was moved.",
+		);
+		expect(refused.hint).toBe(
+			`In .shipfr/project.md, replace \`workflow:\` on line ${line} and every line indented under it with the one line \`workflow: software\`; no issue needs to move.`,
+		);
+		expect(refused.details).toMatchObject({ file: ".shipfr/project.md", line });
+		expect(t.descriptor()).toBe(before);
+	});
+
 	it("refuses while issues have statuses the new workflow lacks, listing them, and writes nothing", async () => {
 		const t = atlas();
 		const before = t.descriptor();

@@ -17,7 +17,7 @@ Lasting product and architecture choices for ShipFR, one record each (decision-6
 | [0003: One local service per user](0003-one-local-service-per-user.md) | accepted |
 | [0004: MCP through the local service](0004-mcp-through-the-local-service.md) | accepted |
 | [0005: Live changes from the local service](0005-live-changes-from-the-local-service.md) | accepted |
-| [0006: Watching project files](0006-watching-project-files.md) | accepted; amended 2026-12-02 ([dropped events](0006-watching-project-files.md#2026-12-02-dropped-events-ship-1311), SHIP-13.11) |
+| [0006: Watching project files](0006-watching-project-files.md) | accepted; amended 2026-12-02 ([dropped events](0006-watching-project-files.md#2026-12-02-dropped-events-ship-1311), SHIP-13.11), 2026-12-03 ([mounted documents](0006-watching-project-files.md#2026-12-03-mounted-documents-ship-1312), SHIP-13.12; [workflow files](0006-watching-project-files.md#2026-12-03-workflow-files-ship-272), SHIP-272) |
 | [0007: The web app: packaging and sign-in](0007-the-web-app-packaging-and-sign-in.md) | accepted |
 | [0008: Worktrees share the registered checkout's issue queue](0008-worktrees-share-the-registered-checkouts-queue.md) | accepted |
 | [0009: Claims are leases in the runtime store](0009-claims-are-leases-in-the-runtime-store.md) | accepted |

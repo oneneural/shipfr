@@ -77,7 +77,8 @@ export interface RecordChange {
 	/**
 	 * The fields whose value changed, in `EDITABLE_FIELDS` order, for an `issue.edited` the service made, and
 	 * `["documentation"]` for a `project.edited` that a mount or unmount made (ADR 0010), `["workflow"]` for one that
-	 * `workflow use` made (ADR 0012); null otherwise (an outside edit says only that the file changed).
+	 * `workflow use` made (ADR 0012) or that an outside change to the workflow file the descriptor names gave, with the
+	 * descriptor unchanged (SHIP-272); null otherwise (an outside edit says only that the file changed).
 	 */
 	readonly fields: readonly (EditableField | "documentation" | "workflow")[] | null;
 	/**
