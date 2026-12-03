@@ -11,11 +11,12 @@ import {
 	rmSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Envelope, FailureEnvelope, SuccessEnvelope } from "@shipfr/contracts";
 import type { FileOps } from "@shipfr/store";
-import { afterEach } from "vitest";
+import { afterAll, afterEach, expect } from "vitest";
+import { logMachine, stopServices } from "../../../test/services.ts";
 import { main } from "../src/compose.ts";
 
 const fixtures = fileURLToPath(new URL("./fixtures/", import.meta.url));
@@ -27,10 +28,23 @@ export const VERSION: string = (
 	}
 ).version;
 const made: string[] = [];
+/** Every machine of this file: a test that timed out may still be running, and start a service, after its afterEach. */
+const everMade: string[] = [];
 
-afterEach(() => {
-	for (const folder of made.splice(0)) rmSync(folder, { recursive: true, force: true });
-});
+/**
+ * Stops every service a machine's data folder names, however it was started (a test, `shipfr open`, an MCP server),
+ * then removes the machine. This runs after the test file's own afterEach hooks (they close its MCP clients and child
+ * processes), and again after the file for every machine it made (SHIP-280).
+ */
+async function clear(folders: readonly string[]): Promise<void> {
+	for (const folder of folders) {
+		await stopServices(join(folder, "home", "shipfr-data"));
+		rmSync(folder, { recursive: true, force: true });
+	}
+}
+
+afterEach(() => clear(made.splice(0)));
+afterAll(() => clear(everMade.splice(0)));
 
 export interface Run {
 	readonly code: number;
@@ -47,6 +61,12 @@ const NOW = new Date("2026-11-29T12:00:00.500Z");
 export function machine() {
 	const root = realpathSync(mkdtempSync(join(tmpdir(), "shipfr-e2e-")));
 	made.push(root);
+	everMade.push(root);
+	const { testPath, currentTestName } = expect.getState();
+	logMachine(
+		root,
+		`${relative(process.cwd(), testPath ?? "?")} > ${currentTestName ?? "(outside a test)"}`,
+	);
 	const home = join(root, "home");
 	const data = join(home, "shipfr-data");
 	mkdirSync(home);

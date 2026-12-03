@@ -42,6 +42,8 @@ const processes = { testTimeout: PROCESS_TIMEOUT, hookTimeout: PROCESS_TIMEOUT }
 
 export default defineConfig({
 	test: {
+		// At the end of the run: fails it, naming the test, if a ShipFR service it started still runs (SHIP-280).
+		globalSetup: [here("test/services.ts")],
 		projects: [
 			...Object.entries(projects).map(([name, root]) => ({
 				extends: true,
