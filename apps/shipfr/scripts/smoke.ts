@@ -506,6 +506,24 @@ try {
 		issues,
 	);
 	json(["issue", "list"], atlas, "issue.list", true);
+	// Ready work (SHIP-273.3, ADR 0013): ATL-43 alone; ATL-42 is blocked and the rest are started or finished.
+	const readyText = shipfr(["issue", "ready"], atlas);
+	check(
+		readyText.code === 0 &&
+			/ATL-43\s+To Do/.test(readyText.stdout) &&
+			readyText.stdout.includes("1 ready. Left out: 3 not in a ready state, 1 blocked"),
+		"issue ready lists ATL-43 and what it left out",
+		readyText,
+	);
+	const readyJson = json(["issue", "ready", "--limit", "5"], atlas, "issue.ready", true);
+	const readyRows = (readyJson.data?.issues ?? []) as { id: string; revision: string }[];
+	check(
+		readyRows.length === 1 &&
+			readyRows[0]?.id === "ATL-43" &&
+			readyRows[0].revision.startsWith("sha256:") &&
+			!JSON.stringify(readyRows).includes("body"),
+		`issue ready --json gives ATL-43's bounded row (${readyRows.map((row) => row.id).join(", ")})`,
+	);
 	const issue = shipfr(["issue", "show", "ATL-42"], atlas);
 	check(
 		issue.code === 0 && issue.stdout.startsWith("ATL-42  Add email sign-in"),
@@ -1787,6 +1805,7 @@ try {
 				"issue_edit",
 				"issue_list",
 				"issue_move",
+				"issue_ready",
 				"issue_release",
 				"issue_renew",
 				"issue_show",
@@ -1796,7 +1815,7 @@ try {
 				"search",
 				"workflow_show",
 			]),
-		`tools/list gives the nineteen tools (${toolNames.join(", ")})`,
+		`tools/list gives the twenty tools (${toolNames.join(", ")})`,
 	);
 	const mcpList = await tool("issue_list", {});
 	const mcpRows = (mcpList.data?.issues as { id: string; revision: string }[] | undefined) ?? [];
@@ -1805,6 +1824,14 @@ try {
 			mcpList.command === "issue.list" &&
 			mcpRows.some((row) => row.id === "ATL-44" && row.revision.startsWith("sha256:")),
 		"issue_list over MCP lists ATL-44 with its revision",
+	);
+	const mcpReady = await tool("issue_ready", { limit: 3 });
+	check(
+		mcpReady.ok &&
+			mcpReady.command === "issue.ready" &&
+			Array.isArray(mcpReady.data?.issues) &&
+			typeof mcpReady.data?.ready === "number",
+		`issue_ready over MCP answers the issue.ready envelope (${String(mcpReady.data?.ready)} ready)`,
 	);
 	const mcpShown = await tool("issue_show", { ref: "ATL-44" });
 	const read = (mcpShown.data?.issue as { revision?: string } | undefined)?.revision;

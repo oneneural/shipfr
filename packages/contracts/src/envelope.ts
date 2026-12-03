@@ -13,6 +13,7 @@ export type CommandName =
 	| "project.reset-claims"
 	| "issue.list"
 	| "issue.show"
+	| "issue.ready"
 	| "issue.edit"
 	| "issue.move"
 	| "issue.block"

@@ -7,6 +7,7 @@ import type {
 	ListDocsInput,
 	ListIssuesInput,
 	MountDocsInput,
+	ReadyIssuesInput,
 	RebuildIndexInput,
 	ReleaseClaimInput,
 	RelocateProjectInput,
@@ -76,6 +77,14 @@ const listIssues = exact<ListIssuesInput>()(
 		scope: scope.readonly(),
 		status: list.exactOptional(),
 		blocked: z.boolean().exactOptional(),
+		limit: z.number().exactOptional(),
+		cursor: text.exactOptional(),
+	}),
+);
+
+const readyIssues = exact<ReadyIssuesInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
 		limit: z.number().exactOptional(),
 		cursor: text.exactOptional(),
 	}),
@@ -247,6 +256,7 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	showProject: scope,
 	workspace: none,
 	listIssues,
+	readyIssues,
 	showIssue,
 	editIssue,
 	createIssue,

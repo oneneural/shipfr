@@ -27,6 +27,7 @@ import type {
 	IssueShow,
 	TaskItemInput,
 } from "./issue.ts";
+import type { ReadyIssuesInput, ReadyList } from "./ready.ts";
 import type {
 	AddProjectResult,
 	ProjectDetail,
@@ -296,6 +297,11 @@ export interface ShipfrApi {
 	workspace(): Promise<Outcome<WorkspaceInfo>>;
 	listIssues(input: ListIssuesInput): Promise<Outcome<IssueList>>;
 	showIssue(input: ShowIssueInput): Promise<Outcome<IssueShow>>;
+	/**
+	 * The project's ready work (ADR 0013): the issues free to take, in order, a page at a time, with what was left out
+	 * and why. Reads only: never a project file, never the runtime store's creation or migration.
+	 */
+	readyIssues(input: ReadyIssuesInput): Promise<Outcome<ReadyList>>;
 	editIssue(input: EditIssueInput): Promise<Outcome<IssueEdit>>;
 	createIssue(input: CreateIssueInput): Promise<Outcome<IssueCreate>>;
 	/** Claims an issue for the holder, or renews the holder's own live claim (SHIP-37). */

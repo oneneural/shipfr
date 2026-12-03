@@ -12,6 +12,7 @@ import type {
 	IssueShow,
 	ProjectDetail,
 	ProjectList,
+	ReadyList,
 	SuccessEnvelope,
 } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
@@ -182,7 +183,7 @@ function registered(fixture = "atlas"): { m: M; project: string } {
 }
 
 describe("shipfr mcp start (AC1)", () => {
-	it("initializes, lists the nineteen tools and answers a call, starting the service", () =>
+	it("initializes, lists the twenty tools and answers a call, starting the service", () =>
 		retriedIfPortTaken(async () => {
 			const { m, project } = registered();
 			const agent = await connect(m, project);
@@ -200,6 +201,7 @@ describe("shipfr mcp start (AC1)", () => {
 				"issue_edit",
 				"issue_list",
 				"issue_move",
+				"issue_ready",
 				"issue_release",
 				"issue_renew",
 				"issue_show",
@@ -217,6 +219,14 @@ describe("shipfr mcp start (AC1)", () => {
 				"ATL-42",
 				"ATL-43",
 			]);
+			// SHIP-273.3: ready work through the service: ATL-43 alone, then nothing once this session claims it.
+			const ready = data(await call<ReadyList>(agent, "issue_ready", { limit: 5 }));
+			expect(ready.issues.map((i) => i.id)).toStrictEqual(["ATL-43"]);
+			expect(ready.excluded).toMatchObject({ state: 3, blocked: 1, claimed: 0 });
+			data(await call(agent, "issue_claim", { ref: "ATL-43" }));
+			const taken = data(await call<ReadyList>(agent, "issue_ready"));
+			expect(taken.issues).toStrictEqual([]);
+			expect(taken.excluded.claimed).toBe(1);
 			const pid = await servicePid(m);
 			const status = cli<{ running: boolean; pid: number; version: string }>(
 				["service", "status"],

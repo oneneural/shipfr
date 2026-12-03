@@ -48,6 +48,7 @@ shipfr issue create --title "Add email sign-in"   # writes .shipfr/issues/MYP-1-
 shipfr issue create --title "Plan the launch" --priority high --labels ops,launch --due 2026-12-15 --body-file notes.md
 shipfr issue list                     # the project's issues, by number
 shipfr issue list --status in_progress,review
+shipfr issue ready                    # what you can start: unclaimed, unblocked To Do issues by priority, and what was left out
 shipfr issue show MYP-1               # one issue: fields, body, revision and problems
 shipfr issue edit MYP-1 --status in_progress   # changes only the status value in the file
 shipfr issue edit MYP-1 --title "Sign in with a passkey" --priority high --assignee dana --due 2026-12-15
@@ -136,7 +137,7 @@ args = ["mcp", "start"]
 { "mcpServers": { "shipfr": { "command": "shipfr", "args": ["mcp", "start"] } } }
 ```
 
-The last form fits most other clients. The agent gets nineteen tools: `project_list`, `project_show`, `issue_list`, `issue_show`, `doc_list` and `doc_show` (the project's mounted documentation, read-only), `search` (issues and documents by words, ID or path), `workflow_show` (the project's workflow: its states and Definition of Done), `issue_create`, `issue_edit`, `issue_move` (along the workflow: a refused move lists every reason), `issue_block` and `issue_unblock` (blocked with a reason, keeping its status), `issue_dep_add` and `issue_dep_remove` (which issues it waits on), `issue_criteria` (add, check, uncheck or remove acceptance criteria and Definition of Done items), and `issue_claim`, `issue_renew` and `issue_release`, so two agents never work on one issue: a claim by another session is told who holds it and until when. Pass `--actor <name>` in `args` to name who the agent claims as. Each answers with the envelope `shipfr --json` prints, so it can branch on `error.code`. An edit needs the `revision` the agent read, so it never overwrites a change it hasn't seen. Every call goes through the local service, which `mcp start` starts when none runs, so several agents share one writer. The tools: [packages/mcp/docs/tools.md](packages/mcp/docs/tools.md); why: [ADR 0004](docs/adr/0004-mcp-through-the-local-service.md).
+The last form fits most other clients. The agent gets twenty tools: `project_list`, `project_show`, `issue_list`, `issue_ready` (what it can start now: ready issues in order, with what was left out), `issue_show`, `doc_list` and `doc_show` (the project's mounted documentation, read-only), `search` (issues and documents by words, ID or path), `workflow_show` (the project's workflow: its states and Definition of Done), `issue_create`, `issue_edit`, `issue_move` (along the workflow: a refused move lists every reason), `issue_block` and `issue_unblock` (blocked with a reason, keeping its status), `issue_dep_add` and `issue_dep_remove` (which issues it waits on), `issue_criteria` (add, check, uncheck or remove acceptance criteria and Definition of Done items), and `issue_claim`, `issue_renew` and `issue_release`, so two agents never work on one issue: a claim by another session is told who holds it and until when. Pass `--actor <name>` in `args` to name who the agent claims as. Each answers with the envelope `shipfr --json` prints, so it can branch on `error.code`. An edit needs the `revision` the agent read, so it never overwrites a change it hasn't seen. Every call goes through the local service, which `mcp start` starts when none runs, so several agents share one writer. The tools: [packages/mcp/docs/tools.md](packages/mcp/docs/tools.md); why: [ADR 0004](docs/adr/0004-mcp-through-the-local-service.md).
 
 `shipfr --help` lists every command. Set `SHIPFR_HOME` to keep the registry somewhere other than the platform's user data folder, for example a temporary folder while trying it.
 
@@ -154,7 +155,7 @@ shipfr/
 │   ├── store/      the data folder, the registry, project locks, the runtime store, the search index, the service's files and project files on disk
 │   ├── service/    the local service: the HTTP API over ShipfrApi, its checks, the browser sign-in and its lifecycle
 │   ├── client/     the typed client for the service
-│   ├── mcp/        the MCP server: nineteen tools for coding agents over ShipfrApi
+│   ├── mcp/        the MCP server: twenty tools for coding agents over ShipfrApi
 │   └── cli/        commands, human output, --json and exit codes
 ├── docs/
 │   ├── adr/        architecture decision records: file format v1, the bundled package, the local service, MCP, live changes, watching, the web app, worktrees, claims, documents, search

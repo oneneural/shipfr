@@ -14,6 +14,8 @@ import {
 	LIST_PAGE_MAX,
 	type McpControl,
 	type Outcome,
+	READY_PAGE_DEFAULT,
+	READY_PAGE_MAX,
 	type ServiceControl,
 	type ShipfrApi,
 	type ShipfrError,
@@ -88,6 +90,7 @@ Start here:
   shipfr issue create --title "Add email sign-in" --priority high --labels backend
   shipfr issue list                     the project's issues, by number
   shipfr issue list --status in_progress,review
+  shipfr issue ready                    what you can start: ready issues, in order, with what was left out
   shipfr issue show ATL-42              one issue: fields, body and problems
   shipfr issue edit ATL-42 --status in_progress
   shipfr issue edit ATL-42 --priority high --assignee dana --due 2026-12-15
@@ -385,6 +388,29 @@ export async function runCli(io: CliIo): Promise<number> {
 				...page,
 			});
 			report("issue.list", outcome, (value, here) => human.issueList(value, here));
+		});
+
+	issue
+		.command("ready")
+		.description(
+			"the issues free to take, in order: valid, in an unstarted state (todo, or ready), not blocked, no prerequisite left and no live claim",
+		)
+		.option(
+			"--limit <n>",
+			`show at most this many issues (1 to ${READY_PAGE_MAX}); default ${READY_PAGE_DEFAULT}`,
+		)
+		.option("--cursor <c>", "go on from an earlier page: its next cursor")
+		.action(async (_options: unknown, command: Command) => {
+			ran = "issue.ready";
+			const { project: chosen, ...paging } = command.optsWithGlobals<{
+				project?: string;
+				limit?: string;
+				cursor?: string;
+			}>();
+			const page = pageOf(paging);
+			if (page === null) return;
+			const outcome = await io.api.readyIssues({ scope: scopeOf(io.cwd, chosen), ...page });
+			report("issue.ready", outcome, (value, here) => human.readyList(value, here));
 		});
 
 	issue
@@ -1779,6 +1805,7 @@ function commandOf(argv: readonly string[]): CommandName {
 	}
 	if (words[0] === "issue") {
 		if (words[1] === "list") return "issue.list";
+		if (words[1] === "ready") return "issue.ready";
 		if (words[1] === "show") return "issue.show";
 		if (words[1] === "edit") return "issue.edit";
 		if (words[1] === "block") return "issue.block";

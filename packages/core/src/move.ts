@@ -3,7 +3,6 @@ import {
 	type MoveReason,
 	type Outcome,
 	stateLabel,
-	type WorkflowCategory,
 	type WorkflowDefinition,
 	type WorkflowState,
 } from "@shipfr/contracts";
@@ -11,9 +10,7 @@ import { readCriteria } from "./criteria.ts";
 import { text } from "./edit-values.ts";
 import type { IssueFile } from "./issue-view.ts";
 import { failure, success } from "./outcome.ts";
-
-/** A prerequisite in one of these categories is no longer open (ADR 0012, Categories). */
-const FINISHED: readonly WorkflowCategory[] = ["done", "canceled"];
+import { type IssuesByUid, issuesByUid, resolvePrerequisite } from "./prerequisites.ts";
 
 /** The issue a move is judged on: as the write would leave it, so one edit can't uncheck an item and enter Review. */
 export interface MoveSubject {
@@ -69,12 +66,14 @@ export function moveReasons(
 					});
 				}
 				break;
-			case "prerequisites":
+			case "prerequisites": {
+				const issues = issuesByUid(context.files);
 				for (const entry of subject.blockedBy) {
-					const reason = openPrerequisite(entry, context.files, states);
+					const reason = openPrerequisite(entry, issues, states);
 					if (reason !== null) reasons.push(reason);
 				}
 				break;
+			}
 			case "acceptance_criteria":
 			case "definition_of_done": {
 				for (const item of readCriteria(subject.body).items) {
@@ -99,15 +98,16 @@ function allows(state: WorkflowState, to: string): boolean {
 	return state.next === "any" || state.next.includes(to);
 }
 
-/** A `blocked_by` entry whose issue isn't done or canceled; an entry that names no issue counts as open. */
+/** A `blocked_by` entry whose issue isn't done or canceled, by the one rule; an entry that names no issue is open. */
 function openPrerequisite(
 	entry: string,
-	files: readonly IssueFile[],
+	issues: IssuesByUid,
 	states: readonly WorkflowState[],
 ): MoveReason | null {
-	const wanted = entry.toLowerCase();
-	const found = files.find(({ detail }) => detail.uid?.toLowerCase() === wanted);
-	if (found === undefined) {
+	const judged = resolvePrerequisite(entry, issues, states);
+	if (judged.done) return null;
+	const found = judged.file;
+	if (found === null) {
 		return {
 			code: "prerequisites",
 			message: `${entry} names no issue, so it counts as open`,
@@ -118,8 +118,6 @@ function openPrerequisite(
 		};
 	}
 	const { detail } = found;
-	const state = states.find((s) => s.slug === detail.status);
-	if (state !== undefined && FINISHED.includes(state.category)) return null;
 	const shown = detail.id ?? found.name;
 	return {
 		code: "prerequisites",
@@ -130,7 +128,7 @@ function openPrerequisite(
 		uid: entry,
 		id: detail.id,
 		status: detail.status,
-		category: state?.category ?? null,
+		category: judged.category,
 	};
 }
 

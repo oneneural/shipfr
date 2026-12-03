@@ -36,6 +36,9 @@ import {
 	type ProjectRef,
 	type ProjectState,
 	type ProjectSummary,
+	READY_EXCLUSIONS,
+	type ReadyExclusion,
+	type ReadyList,
 	type RelocateProjectResult,
 	type SearchHit,
 	type SearchResult,
@@ -361,6 +364,53 @@ No issues match${filterText}${list.blocked_filter === true ? " (blocked)" : list
 		...moreLines(list.next_cursor, issues.length, ctx),
 		...(blocked.length > 0 ? ["", style.bold("Blocked"), ...blocked] : []),
 		...(problems.length > 0 ? ["", ...problems] : []),
+		"",
+	].join("\n");
+}
+
+/** How the ready work's left-out counts read, by reason (ADR 0013). */
+const EXCLUSION_TEXT: Readonly<Record<ReadyExclusion, string>> = {
+	invalid: "invalid",
+	state: "not in a ready state",
+	blocked: "blocked",
+	waiting: "waiting on a prerequisite",
+	claimed: "claimed",
+};
+
+/** A project's ready work (SHIP-273.3): the rows in order, how many are ready, and what was left out and why. */
+export function readyList(list: ReadyList, ctx: HumanContext): string {
+	const { style, width } = ctx;
+	const { issues } = list;
+	const header = style.bold(projectLine(list.project, ctx));
+	const left = READY_EXCLUSIONS.filter((reason) => list.excluded[reason] > 0).map(
+		(reason) => `${list.excluded[reason]} ${EXCLUSION_TEXT[reason]}`,
+	);
+	const leftOut = left.length === 0 ? "" : `. Left out: ${left.join(", ")}`;
+	if (list.ready === 0) {
+		return `${header}
+
+Nothing is ready to start${leftOut}.
+`;
+	}
+	const cells = issues.map((issue) => [
+		issue.id,
+		issue.status_label,
+		issue.priority === null ? "-" : priorityLabel(issue.priority),
+		issue.title,
+		"",
+	]);
+	const head = ["ID", "STATUS", "PRIORITY", "TITLE", ""];
+	fitTitles(head, cells, width);
+	const table = columns([head, ...cells]).map((line, index) =>
+		index === 0 ? style.dim(line) : line,
+	);
+	return [
+		header,
+		"",
+		...(issues.length === 0 ? ["No more ready issues after this cursor."] : table),
+		"",
+		style.dim(`${list.ready} ready${leftOut}`),
+		...moreLines(list.next_cursor, issues.length, ctx),
 		"",
 	].join("\n");
 }

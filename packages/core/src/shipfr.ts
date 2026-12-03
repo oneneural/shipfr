@@ -25,6 +25,7 @@ import type {
 	RegistryReader,
 } from "./ports.ts";
 import { markDuplicateKeys, summarize, viewProject } from "./project-view.ts";
+import { readyIssues } from "./ready.ts";
 import { relocateProject } from "./relocate-project.ts";
 import { resolveProject } from "./scope.ts";
 import { checkSearchInput, type SearchScope, search } from "./search.ts";
@@ -131,6 +132,11 @@ export function createShipfr(ports: Ports): ShipfrApi {
 		showIssue: ({ scope, ref }) =>
 			guard(() =>
 				inProject(scope, "read", (project) => showIssue(reader.content, claims, project, ref)),
+			),
+		// Reads the issue files and the live claims in one read-only pass: never a project file or the runtime store.
+		readyIssues: ({ scope, ...ask }) =>
+			guard(() =>
+				inProject(scope, "read", (project) => readyIssues(reader.content, claims, project, ask)),
 			),
 		// The one write to issue files: it gets the writer and the project locks, and checks the branch under the lock.
 		editIssue: ({ scope, ...edit }) =>

@@ -165,6 +165,17 @@ A registered project is **unavailable** when its folder can't be read as that pr
 
 No measurement exists yet, so the budget is relative. On one project of 2,500 issues, run by the installed binary on macOS, `issue ready` and `issue next` take at most `issue list`'s time plus 100 ms. Live claims are read once per query, read-only. Each project that a cross-project entry names is read at most once per query. The ready work task measures it and records the numbers in a dated section of this record.
 
+### Measured: ready work, 2026-12-03
+
+SHIP-273.3, on the installed binary (`shipfr-0.6.0-pre.1.tgz` packed from the ready work branch, installed with npm into a temporary prefix), macOS, with other builds running on the machine. One project of 2,500 issue files (todo, in progress, review and done; every fifth without a priority; every 17th blocked; every 11th waiting on the issue before it; each with a label and an acceptance criterion) and 100 live claims, a temporary `HOME` and `SHIPFR_HOME`, no service (each command in its own process, start-up included). `issue list --json` and `issue ready --json` (the default page of 20; 1,007 ready, 1,250 left out by state, 72 blocked, 71 waiting, 100 claimed) were run alternately, five rounds of five runs each:
+
+| Command | Median | Round medians |
+| --- | --- | --- |
+| `issue list --json` | 328 ms | 309, 322, 328, 334, 344 ms |
+| `issue ready --json` | 327 ms | 318, 324, 327, 327, 343 ms |
+
+So `issue ready` is within the budget: about `issue list`'s time, far under its plus 100 ms. Both read every issue file; ready work adds one read of the live claims (about 2 ms for 2,500 claim rows, SHIP-273.2) and prints 20 short rows where `issue list` prints 2,500 full ones.
+
 ### Commands and tools
 
 | Surface | Adds |
