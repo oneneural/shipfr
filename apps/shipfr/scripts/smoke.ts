@@ -763,6 +763,36 @@ try {
 		"the refused workflow switch wrote nothing",
 	);
 
+	// Acceptance criteria (SHIP-271.5, ADR 0012): items added to the body, one box character checked, IDs kept.
+	const beforeCriteria = fileState(file43);
+	const acAdded = shipfr(["issue", "ac", "add", "ATL-43", "Dates show", "Zones are right"], atlas);
+	const section = "\n## Acceptance criteria\n\n- [ ] AC-1 Dates show\n- [ ] AC-2 Zones are right\n";
+	check(
+		acAdded.code === 0 && fileState(file43).bytes === `${beforeCriteria.bytes}${section}`,
+		"issue ac add appends the section with AC-1 and AC-2 and changes nothing else",
+		acAdded,
+	);
+	const acChecked = shipfr(["issue", "ac", "check", "ATL-43", "AC-2"], atlas);
+	check(
+		acChecked.code === 0 &&
+			acChecked.stdout.includes("1/2 checked (self-reported)") &&
+			fileState(file43).bytes ===
+				`${beforeCriteria.bytes}${section.replace("- [ ] AC-2", "- [x] AC-2")}`,
+		"issue ac check AC-2 changes one character and shows the progress",
+		acChecked,
+	);
+	shipfr(["issue", "ac", "remove", "ATL-43", "AC-1"], atlas);
+	const acRemoved = shipfr(["issue", "ac", "check", "ATL-43", "AC-1", "--json"], atlas);
+	const acRemovedEnvelope = JSON.parse(acRemoved.stdout) as Envelope;
+	check(
+		acRemoved.code === 3 &&
+			acRemovedEnvelope.error?.code === "not_found.criterion" &&
+			acRemovedEnvelope.error.details?.reason === "removed" &&
+			fileState(file43).bytes.includes("- [ ] AC-1 ~~Dates show~~\n"),
+		"a removed item is struck through, and checking it is not_found.criterion (removed), exit 3",
+		acRemoved,
+	);
+
 	// Claims (SHIP-12.5): one owner, a conflict naming them for a second actor, shown, then released.
 	const claimed = json(
 		["issue", "claim", "ATL-41", "--actor", "smoke-one"],
@@ -1648,6 +1678,7 @@ try {
 				"issue_block",
 				"issue_claim",
 				"issue_create",
+				"issue_criteria",
 				"issue_dep_add",
 				"issue_dep_remove",
 				"issue_edit",
@@ -1661,7 +1692,7 @@ try {
 				"search",
 				"workflow_show",
 			]),
-		`tools/list gives the seventeen tools (${toolNames.join(", ")})`,
+		`tools/list gives the eighteen tools (${toolNames.join(", ")})`,
 	);
 	const mcpList = await tool("issue_list", {});
 	const mcpRows = (mcpList.data?.issues as { id: string; revision: string }[] | undefined) ?? [];
@@ -1695,6 +1726,19 @@ try {
 			staleEdit.error.details?.current_revision === mcpEdit.data?.revision &&
 			readFileSync(file44, "utf8").includes("\nstatus: review\n"),
 		"an edit with the old revision is conflict.stale_revision with the current one, and writes nothing",
+	);
+	const criteria = await tool("issue_criteria", {
+		ref: "ATL-44",
+		section: "acceptance_criteria",
+		action: "add",
+		texts: ["Agents check this"],
+		expected_revision: mcpEdit.data?.revision,
+	});
+	check(
+		criteria.ok &&
+			criteria.command === "issue.ac.add" &&
+			readFileSync(file44, "utf8").includes("\n- [ ] AC-1 Agents check this\n"),
+		"issue_criteria over MCP adds an acceptance criterion",
 	);
 	check(
 		lines().every((message) => message.jsonrpc === "2.0") && lines().length === nextId,

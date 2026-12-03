@@ -101,7 +101,12 @@ describe("adding a dependency", () => {
 		);
 		const shown = await t.show("ATL-42");
 		expect(shown.blockers.map((b) => b.id)).toStrictEqual(["ATL-31", "ATL-1", "ATL-2"]);
-		expect(shown.issue.diagnostics.map((d) => d.code)).toStrictEqual(["metadata.unknown_key"]);
+		// Its ID-less acceptance criteria are notes (ADR 0012).
+		expect(shown.issue.diagnostics.map((d) => d.code)).toStrictEqual([
+			"metadata.unknown_key",
+			"criteria.missing_id",
+			"criteria.missing_id",
+		]);
 	});
 
 	it("changes nothing and says so for an issue already listed", async () => {

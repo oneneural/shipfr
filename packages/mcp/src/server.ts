@@ -27,10 +27,11 @@ export interface McpServerOptions {
 const INSTRUCTIONS = `ShipFR keeps a developer's projects and issues as Markdown files. Every result is the JSON envelope \`shipfr --json\` prints: ok, data and meta.warnings, or error with a stable code to branch on.
 - Read before you write: issue_show (or issue_list) gives each issue's revision; pass it to issue_edit as expected_revision.
 - On conflict.stale_revision someone changed the issue since you read it: show it again, then decide whether to retry.
-- Give issue_create, issue_edit, issue_block, issue_unblock, issue_dep_add and issue_dep_remove a new idempotency_key (a UUID) per change. If a call's answer is lost (service.unavailable), send the same call with the same key: it is applied at most once.
+- Give issue_create, issue_edit, issue_block, issue_unblock, issue_dep_add, issue_dep_remove and issue_criteria a new idempotency_key (a UUID) per change. If a call's answer is lost (service.unavailable), send the same call with the same key: it is applied at most once.
 - Claim an issue with issue_claim before working on it. On conflict.claim_held someone else holds it until details.expires_at: pick other work. Renew with issue_renew before your lease ends, and issue_release when done.
 - When you can't go on (waiting on another issue, a person's decision, a credential or someone outside), block the issue with issue_block: a type, a note and the next action. It keeps its status; issue_unblock clears it. When it waits on another issue of the project, record that with issue_dep_add (issue_show lists blockers and blocks).
-- Only the holder of a live claim changes a claimed issue's status or blocks and unblocks it. If issue_edit, issue_block, issue_unblock or issue_renew answers conflict.claim_lost, your claim ended and another agent may own the work: stop, show the issue, then claim it again or pick other work. details.submitted has the values you sent.
+- issue_show lists the issue's acceptance criteria (AC-1, ...) and Definition of Done (DOD-1, ...) with progress. Check each with issue_criteria when it is really met (checked is self-reported, not evidence), and add or remove items there too; an item's ID never changes.
+- Only the holder of a live claim changes a claimed issue's status, blocks and unblocks it, or checks and unchecks its criteria. If issue_edit, issue_block, issue_unblock or issue_renew answers conflict.claim_lost, your claim ended and another agent may own the work: stop, show the issue, then claim it again or pick other work. details.submitted has the values you sent.
 - doc_list lists the project's documentation by path relative to the project root; pass a path from it to doc_show. A path outside the mounts is not_found.document: ShipFR never reads it.
 - search finds issues and documents by words, an ID or a path, always current; open a hit with issue_show (its id) or doc_show (its path).
 - Calls without project use the project the server's folder is in; name one by key, UID or path.`;
@@ -162,7 +163,7 @@ async function runTool(
 			"This is a bug in ShipFR. Please report it with the tool call you made.",
 		);
 	}
-	return toolResult(tool.command, outcome);
+	return toolResult(tool.commandOf?.(parsed.data) ?? tool.command, outcome);
 }
 
 /**

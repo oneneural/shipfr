@@ -1,6 +1,7 @@
 import {
 	CLAIM_PROTECTED_FIELDS,
 	type ClaimHolder,
+	type CriteriaEdit,
 	type DependencyEdit,
 	type EditIssueInput,
 	type Estimate,
@@ -13,7 +14,9 @@ import {
 	type ProjectDetail,
 	type TextField,
 } from "@shipfr/contracts";
+import { applyBodyLines, type BodyLineEdit } from "@shipfr/markdown";
 import { fenceCheck, parseActor, parseHolder } from "./claims.ts";
+import { criteriaEditOf, flipsABox, planCriteria, planHolds, readCriteria } from "./criteria.ts";
 import { nextBlockedBy } from "./dependencies.ts";
 import { findDocument, refusedDocument } from "./docs.ts";
 import {
@@ -62,7 +65,8 @@ interface EditPorts {
 
 /**
  * Changes an issue's title, status, blocked keys, priority, assignee, labels, estimate, due date, dependencies,
- * linked documents and body in one write (SHIP-25, SHIP-35, SHIP-64, SHIP-83, SHIP-76, SHIP-77). Every value is checked first. Under the project lock, core reads the project and every issue
+ * linked documents, body and acceptance criteria or Definition of Done items in one write (SHIP-25, SHIP-35, SHIP-64,
+ * SHIP-83, SHIP-76, SHIP-77, SHIP-84). Every value is checked first. Under the project lock, core reads the project and every issue
  * file again, refuses a file ShipFR must not write, checks the expected revision, and asks the writer to splice only
  * the values that differ into bytes that still have the revision core read, so no change made after that read is
  * ever overwritten. The write is recorded in the write journal (`journaledWrite`). With an idempotency key, a repeated
@@ -73,6 +77,8 @@ interface EditPorts {
  * An edit that sets a field a claim protects (status and the blocked keys; decision-28, ADR 0012) is fenced under the lock, before the revision is
  * checked (SHIP-39): on an issue someone holds only the holder may set it, and a caller whose own claim ended other
  * than by its release must claim again (`fenceCheck`). It gets its values back in the conflict; nothing is written.
+ * Checking or unchecking a criterion is fenced the same way, by a criteria command or by a new body that changes a
+ * box (ADR 0012); adding and removing items stay open.
  */
 export async function editIssue(
 	ports: EditPorts,
@@ -105,9 +111,12 @@ export async function editIssue(
 		actor = parsed.value;
 	}
 	const { holder: _holder, actor: _actor, idempotency_key: _key, ...submitted } = input;
-	const fenced = CLAIM_PROTECTED_FIELDS.filter(
+	const fenced: string[] = CLAIM_PROTECTED_FIELDS.filter(
 		(field) => (input as Readonly<Record<string, unknown>>)[field] !== undefined,
 	);
+	// Checking and unchecking criteria is the holder's on a claimed issue; adding and removing stay open (ADR 0012).
+	const criteria = asked.value.criteria;
+	if (criteria?.action === "check" || criteria?.action === "uncheck") fenced.push(criteria.section);
 	// The holder and actor say who asks, not what is asked: a retry from another session with the same key still matches.
 	const keyed =
 		key.value === null
@@ -151,14 +160,20 @@ export async function editIssue(
 				// A file without a readable `id` is named by the ID its file name starts with, as `issue show` finds it.
 				const shown = detail.id ?? fileNameId(name) ?? detail.uid ?? name;
 
+				// A new body that checks or unchecks an item is fenced like a criteria command (ADR 0012).
+				const guarded = [...fenced];
+				if (asked.value.body !== undefined && detail.body !== null) {
+					const flipped = flipsABox(readCriteria(detail.body), readCriteria(asked.value.body));
+					for (const section of flipped) if (!guarded.includes(section)) guarded.push(section);
+				}
 				// The fence, under the lock and before the revision: a new owner can't be granted until this write ends.
-				if (fenced.length > 0 && detail.uid !== null) {
+				if (guarded.length > 0 && detail.uid !== null) {
 					const state = await ports.runtime.readFence(
 						{ projectUid: current.uid, issueUid: detail.uid },
 						holder?.token ?? null,
 					);
 					const refused = fenceCheck<IssueEdit>(state, ports.clock.now(), {
-						fields: fenced,
+						fields: guarded,
 						submitted,
 						holder,
 						actor,
@@ -226,7 +241,36 @@ export async function editIssue(
 					blockedBy = next.value.list;
 					dependencies = next.value.dependencies;
 				}
-				const changes = changesOf(values, detail, documents, blockedBy);
+				let lines: readonly BodyLineEdit[] | undefined;
+				let criteriaBody: string | undefined;
+				let criteriaEdit: CriteriaEdit | undefined;
+				if (criteria !== undefined) {
+					const before = detail.body ?? "";
+					const plan = planCriteria(readCriteria(before), criteria, shown);
+					if (!plan.ok) return plan;
+					if (plan.value.lines.length > 0) {
+						const applied = applyBodyLines(before, plan.value.lines, "\n");
+						if (!applied.ok || !planHolds(readCriteria(applied.body), criteria, plan.value)) {
+							return failure(
+								"edit.refused",
+								`${shown} (${detail.file}) can't have its ${criteria.section.replace(/_/g, " ")} changed by editing only those lines, so nothing was written.`,
+								{
+									hint: "Look for an unclosed code block (```) above the section, and fix it in an editor.",
+									details: { file: detail.file },
+								},
+							);
+						}
+						lines = plan.value.lines;
+						criteriaBody = applied.body;
+					}
+					criteriaEdit = criteriaEditOf(
+						criteriaBody ?? before,
+						found.value.bodyLine ?? 1,
+						criteria,
+						plan.value,
+					);
+				}
+				const changes = changesOf(values, detail, documents, blockedBy, criteriaBody);
 				const result = (
 					changed: readonly FieldChange[],
 					now: string,
@@ -241,6 +285,7 @@ export async function editIssue(
 					change: changed.length === 0 ? "unchanged" : "replaced",
 					changes: changed,
 					...(dependencies === undefined ? {} : { dependencies }),
+					...(criteriaEdit === undefined ? {} : { criteria: criteriaEdit }),
 					previous_status: previousStatus,
 					previous_revision: revision,
 					revision: now,
@@ -253,7 +298,7 @@ export async function editIssue(
 					name,
 					{
 						fields: changes.flatMap(fieldEdit),
-						...(body === undefined ? {} : { body: body.value }),
+						...(lines !== undefined ? { lines } : body === undefined ? {} : { body: body.value }),
 						expectedRevision: revision,
 					},
 					session.attempt({
@@ -362,6 +407,7 @@ function changesOf(
 	detail: IssueDetail,
 	documents: readonly string[] | undefined,
 	blockedBy: readonly string[] | undefined,
+	criteriaBody: string | undefined,
 ): FieldChange[] {
 	const changes: FieldChange[] = [];
 	const text = (field: TextField): void => {
@@ -396,8 +442,9 @@ function changesOf(
 	if (documents !== undefined && !sameList(documents, detail.documents)) {
 		changes.push({ field: "documents", previous: detail.documents, value: documents });
 	}
-	if (asked.body !== undefined && asked.body !== detail.body) {
-		changes.push({ field: "body", previous: detail.body ?? "", value: asked.body });
+	const body = asked.body ?? criteriaBody;
+	if (body !== undefined && body !== detail.body) {
+		changes.push({ field: "body", previous: detail.body ?? "", value: body });
 	}
 	return changes;
 }

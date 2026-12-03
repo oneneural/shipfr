@@ -5,6 +5,11 @@ import {
 	type Blocker,
 	type ClaimsReset,
 	type ClaimView,
+	CRITERIA_SECTION_LABEL,
+	CRITERIA_SECTIONS,
+	type CriteriaList,
+	type CriteriaSection,
+	type Criterion,
 	type Diagnostic,
 	type DocList,
 	type DocMountResult,
@@ -390,12 +395,80 @@ export function issueShow(
 			? fileName(issue.file)
 			: `${shown(issue.id, "-")}  ${shown(issue.title, "(no title)")}`;
 	const lines = [style.bold(heading), ...labelled(fields, style)];
+	for (const section of CRITERIA_SECTIONS) {
+		const list = issue.criteria?.[section];
+		if (list !== undefined && list.items.length > 0)
+			lines.push("", ...criteriaLines(section, list, ctx));
+	}
 	if (issue.diagnostics.length > 0) {
 		lines.push("", style.bold("Problems"), diagnosticLines(issue.diagnostics, ctx));
 	}
 	const body = issue.body?.trim() ?? "";
 	if (body !== "") lines.push("", indent(body));
 	return `${lines.join("\n")}\n`;
+}
+
+/** A criteria section: its name and progress, then one line per item, a removed one struck and dimmed. */
+function criteriaLines(section: CriteriaSection, list: CriteriaList, ctx: HumanContext): string[] {
+	const { style } = ctx;
+	const width = Math.max(0, ...list.items.map((item) => (item.id ?? "").length));
+	return [
+		`${style.bold(CRITERIA_SECTION_LABEL[section])}  ${list.checked}/${list.total} checked ${style.dim("(self-reported)")}`,
+		...list.items.map((item) => `  ${criterionText(item, width, ctx)}`),
+	];
+}
+
+function criterionText(item: Criterion, width: number, { style }: HumanContext): string {
+	const id = (item.id ?? "").padEnd(width);
+	const box = item.checked ? "[x]" : "[ ]";
+	if (item.removed) return style.dim(`${box} ${id}  ~~${item.text}~~ (removed)`);
+	const text = item.id === null ? `${item.text} ${style.dim("(no ID)")}` : item.text;
+	return `${item.checked ? style.ok(box) : box} ${id}  ${text}`;
+}
+
+const CRITERIA_DONE: Readonly<Record<IssueEditCriteria["action"], [string, string]>> = {
+	add: ["added", "already there"],
+	check: ["checked", "already checked"],
+	uncheck: ["unchecked", "already unchecked"],
+	remove: ["removed (struck through)", "already removed"],
+};
+
+type IssueEditCriteria = NonNullable<IssueEdit["criteria"]>;
+
+/** `issue ac` and `issue dod`: what happened to each item named, the section after it, and the revision. */
+export function issueCriteria(result: IssueEdit, ctx: HumanContext): string {
+	const { style } = ctx;
+	const { issue } = result;
+	const name = shown(issue.id, issue.uid ?? fileName(issue.file));
+	const edit = result.criteria;
+	const lines: string[] = [];
+	if (edit !== undefined) {
+		const [done, already] = CRITERIA_DONE[edit.action];
+		for (const item of edit.changed) {
+			lines.push(
+				`${name} ${item.id ?? ""} ${done}${edit.action === "add" ? `: ${item.text}` : "."}`,
+			);
+		}
+		for (const item of edit.already)
+			lines.push(`${name} ${item.id ?? ""} ${already}; nothing to change.`);
+	}
+	if (result.change === "unchanged") lines.push("Nothing written.");
+	const section = edit === undefined ? [] : ["", ...criteriaLines(edit.section, edit.list, ctx)];
+	const fields: [string, string][] = [
+		[
+			"Revision",
+			result.change === "unchanged"
+				? shortRevision(result.revision)
+				: `${shortRevision(result.revision)} ${style.dim(`(was ${shortRevision(result.previous_revision)})`)}`,
+		],
+		["File", issue.file],
+	];
+	return `${style.bold(projectLine(result.project, ctx))}
+
+${[...lines, ...section].join("\n")}
+
+${labelled(fields, style).join("\n")}
+`;
 }
 
 /** One issue an issue waits on or blocks: its ID, title and status, or its UID when it matches no issue. */

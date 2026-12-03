@@ -1,5 +1,7 @@
 import {
 	type CreateIssueInput,
+	type CriteriaAction,
+	type CriteriaSection,
 	type EditIssueInput,
 	type ListDocsInput,
 	type ListIssuesInput,
@@ -78,11 +80,13 @@ type BlockedKeys =
 	| "blocked_next_action";
 /** The keys `issue_dep_add` and `issue_dep_remove` set: `issue_edit` leaves them to those tools. */
 type DependencyKeys = "add_blocked_by" | "remove_blocked_by";
+/** `issue_criteria` changes criteria items: `issue_edit` leaves them to it. */
+type CriteriaKeys = "criteria";
 /** As `EditIssueInput`, but the revision the agent read is required; the holder is the session's, never an argument. */
 export type IssueEditArgs = Project &
 	Omit<
 		EditIssueInput,
-		"scope" | "expected_revision" | "holder" | "actor" | BlockedKeys | DependencyKeys
+		"scope" | "expected_revision" | "holder" | "actor" | BlockedKeys | DependencyKeys | CriteriaKeys
 	> & {
 		readonly expected_revision: string;
 	};
@@ -100,6 +104,16 @@ export type IssueBlockArgs = Project & {
 export type IssueDepArgs = Project & {
 	readonly ref: string;
 	readonly on: readonly string[];
+	readonly expected_revision: string;
+	readonly idempotency_key?: string;
+};
+/** One criteria command (ADR 0012): add items by text, or check, uncheck or remove items by ID. */
+export type IssueCriteriaArgs = Project & {
+	readonly ref: string;
+	readonly section: CriteriaSection;
+	readonly action: CriteriaAction;
+	readonly ids?: readonly string[];
+	readonly texts?: readonly string[];
 	readonly expected_revision: string;
 	readonly idempotency_key?: string;
 };
@@ -240,6 +254,11 @@ export const issueCreateSchema = exact<IssueCreateArgs>()(
 		estimate: estimate.exactOptional(),
 		due: due.exactOptional(),
 		body: body.exactOptional(),
+		acceptance_criteria: list
+			.describe(
+				"Acceptance criteria, each a single line: written under ## Acceptance criteria as AC-1, AC-2 and so on. The project's Definition of Done, if its workflow has one, is added after them as DOD-1 up.",
+			)
+			.exactOptional(),
 		idempotency_key: idempotencyKey,
 	}),
 );
@@ -342,6 +361,37 @@ export const issueDepRemoveSchema = exact<IssueDepArgs>()(
 			.describe(
 				"The issues it no longer waits on: readable IDs, or UIDs as stored (an entry that matches no issue can be removed by its UID). One not listed changes nothing (dependencies.already).",
 			),
+		expected_revision: expectedRevision,
+		idempotency_key: idempotencyKey,
+	}),
+);
+
+export const issueCriteriaSchema = exact<IssueCriteriaArgs>()(
+	z.strictObject({
+		project,
+		ref,
+		section: z
+			.enum(["acceptance_criteria", "definition_of_done"])
+			.describe(
+				"acceptance_criteria (items AC-1, AC-2, ...) or definition_of_done (items DOD-1, DOD-2, ...).",
+			),
+		action: z
+			.enum(["add", "check", "uncheck", "remove"])
+			.describe(
+				"add (new items from texts), check or uncheck (items by ids; checked is self-reported, not evidence), or remove (strikes the items through, keeping their IDs).",
+			),
+		ids: z
+			.array(text)
+			.min(1)
+			.readonly()
+			.describe("check, uncheck, remove: the items' IDs as issue_show gives them (AC-2, DOD-1).")
+			.exactOptional(),
+		texts: z
+			.array(text)
+			.min(1)
+			.readonly()
+			.describe("add: the new items' texts, each one line, in order; they get the next free IDs.")
+			.exactOptional(),
 		expected_revision: expectedRevision,
 		idempotency_key: idempotencyKey,
 	}),

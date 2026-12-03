@@ -116,7 +116,7 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("tools/list", () => {
-	it("lists the seventeen tools with titles, annotations and object input schemas", async () => {
+	it("lists the eighteen tools with titles, annotations and object input schemas", async () => {
 		const client = await connect(fakeApi());
 		const { tools } = await client.listTools();
 		expect(tools.map((t) => t.name)).toStrictEqual([
@@ -134,6 +134,7 @@ describe("tools/list", () => {
 			"issue_unblock",
 			"issue_dep_add",
 			"issue_dep_remove",
+			"issue_criteria",
 			"issue_claim",
 			"issue_renew",
 			"issue_release",
@@ -214,6 +215,16 @@ describe("tools/list", () => {
 			expect(byName[name]?.inputSchema.required).toStrictEqual(["ref", "on", "expected_revision"]);
 			expect(byName[name]?.annotations).toMatchObject({ readOnlyHint: false });
 		}
+		expect(byName.issue_criteria?.inputSchema.required).toStrictEqual([
+			"ref",
+			"section",
+			"action",
+			"expected_revision",
+		]);
+		expect(byName.issue_criteria?.annotations).toMatchObject({ readOnlyHint: false });
+		expect(Object.keys(byName.issue_create?.inputSchema.properties ?? {})).toContain(
+			"acceptance_criteria",
+		);
 		expect(JSON.stringify(tools)).not.toContain(TOKEN);
 	});
 
@@ -317,6 +328,26 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 			},
 		],
 		[
+			"issue_criteria",
+			{
+				ref: "ATL-2",
+				section: "definition_of_done",
+				action: "add",
+				texts: ["Docs updated"],
+				expected_revision: "sha256:abcdefabcdef",
+				idempotency_key: "k-9",
+			},
+			"editIssue",
+			{
+				scope: { cwd: CWD },
+				ref: "ATL-2",
+				expected_revision: "sha256:abcdefabcdef",
+				criteria: { section: "definition_of_done", action: "add", texts: ["Docs updated"] },
+				idempotency_key: "k-9",
+				holder: { token: TOKEN, actor: "ship-cl", via: "mcp test" },
+			},
+		],
+		[
 			"issue_create",
 			{
 				title: "T",
@@ -388,7 +419,8 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 			expect(envelope).toStrictEqual({
 				schema_version: 1,
 				ok: true,
-				command: TOOLS.find((t) => t.name === name)?.command,
+				command:
+					name === "issue_criteria" ? "issue.dod.add" : TOOLS.find((t) => t.name === name)?.command,
 				data: { called: method },
 				meta: { warnings: [] },
 			});
@@ -488,6 +520,37 @@ describe("a wrong shape is invalid_input with its paths, and the API isn't calle
 		["issue_dep_add", { ref: "ATL-1", on: [], expected_revision: "x" }, "on"],
 		["issue_dep_add", { ref: "ATL-1", on: ["ATL-2"] }, "expected_revision"],
 		["issue_dep_remove", { ref: "ATL-1", expected_revision: "x" }, "on"],
+		// Criteria go through issue_criteria only.
+		[
+			"issue_edit",
+			{
+				ref: "ATL-1",
+				expected_revision: "x",
+				criteria: { section: "acceptance_criteria", action: "check", ids: ["AC-1"] },
+			},
+			"",
+		],
+		[
+			"issue_criteria",
+			{ ref: "ATL-1", expected_revision: "x", section: "ac", action: "check", ids: ["AC-1"] },
+			"section",
+		],
+		[
+			"issue_criteria",
+			{ ref: "ATL-1", expected_revision: "x", section: "acceptance_criteria", action: "tick" },
+			"action",
+		],
+		[
+			"issue_criteria",
+			{
+				ref: "ATL-1",
+				expected_revision: "x",
+				section: "acceptance_criteria",
+				action: "check",
+				ids: [],
+			},
+			"ids",
+		],
 		["issue_claim", { ref: "ATL-1", lease_minutes: 0 }, "lease_minutes"],
 		["issue_claim", { ref: "ATL-1", lease_minutes: 1441 }, "lease_minutes"],
 		["issue_claim", { ref: "ATL-1", token: "x" }, ""],

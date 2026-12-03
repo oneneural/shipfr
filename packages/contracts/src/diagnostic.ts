@@ -51,8 +51,15 @@ export type DocumentationCode =
 	| "documentation.landing_unresolved"
 	| "document.malformed_frontmatter";
 
+/**
+ * An acceptance criteria or Definition of Done item without a valid ID (a note), or two items sharing one (a warning;
+ * ADR 0012).
+ */
+export type CriteriaCode = "criteria.missing_id" | "criteria.duplicate_id";
+
 export type DiagnosticCode =
 	| MalformedCode
+	| CriteriaCode
 	| RefusedCode
 	| ValidationCode
 	| RegistryCode

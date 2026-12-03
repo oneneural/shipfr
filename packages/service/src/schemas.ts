@@ -110,6 +110,15 @@ const editIssue = exact<EditIssueInput>()(
 		remove_blocked_by: list.exactOptional(),
 		estimate: estimate.nullable().exactOptional(),
 		body: text.exactOptional(),
+		criteria: z
+			.strictObject({
+				section: z.enum(["acceptance_criteria", "definition_of_done"]),
+				action: z.enum(["add", "check", "uncheck", "remove"]),
+				ids: list.exactOptional(),
+				texts: list.exactOptional(),
+			})
+			.readonly()
+			.exactOptional(),
 		expected_revision: text.exactOptional(),
 		idempotency_key: text.exactOptional(),
 		holder: holder.exactOptional(),
@@ -128,6 +137,7 @@ const createIssue = exact<CreateIssueInput>()(
 		estimate: estimate.exactOptional(),
 		due: text.exactOptional(),
 		body: text.exactOptional(),
+		acceptance_criteria: list.exactOptional(),
 		idempotency_key: text.exactOptional(),
 	}),
 );

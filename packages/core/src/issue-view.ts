@@ -8,6 +8,7 @@ import type {
 	IssueSummary,
 	Priority,
 } from "@shipfr/contracts";
+import { criteriaDiagnostics, criteriaOf, readCriteria } from "./criteria.ts";
 import { hasError, sortDiagnostics } from "./frontmatter-rules.ts";
 import type { SourceRead } from "./ports.ts";
 import { validateIssue } from "./validate-issue.ts";
@@ -26,6 +27,8 @@ export interface IssueFile {
 	 * or the file can't be parsed. Numbering new issues counts it (ADR 0001).
 	 */
 	readonly rawId: string | number | null;
+	/** The 1-based file line the body starts on; null when the file can't be parsed. */
+	readonly bodyLine: number | null;
 }
 
 const FILE_NAME_ID = /^([A-Z][A-Z0-9]{1,9}-[1-9][0-9]*)(?:-.*)?\.md$/;
@@ -66,7 +69,13 @@ export function viewIssue(
 		blocked_by: [],
 		documents: [],
 	};
-	const none = { name, keyLines: new Map<string, number>(), newerSchema: false, rawId: null };
+	const none = {
+		name,
+		keyLines: new Map<string, number>(),
+		newerSchema: false,
+		rawId: null,
+		bodyLine: null,
+	};
 
 	if (read.kind === "unreadable") {
 		const diagnostics: Diagnostic[] = [
@@ -79,7 +88,7 @@ export function viewIssue(
 		return {
 			...none,
 			detail: complete(
-				{ ...empty, body: null, revision: null, updated_at: null },
+				{ ...empty, body: null, criteria: null, revision: null, updated_at: null },
 				diagnostics,
 				false,
 			),
@@ -91,7 +100,13 @@ export function viewIssue(
 		return {
 			...none,
 			detail: complete(
-				{ ...empty, body: null, revision: source.revision, updated_at: read.modifiedAt },
+				{
+					...empty,
+					body: null,
+					criteria: null,
+					revision: source.revision,
+					updated_at: read.modifiedAt,
+				},
 				source.diagnostics,
 				false,
 			),
@@ -99,6 +114,7 @@ export function viewIssue(
 	}
 
 	const validation = validateIssue(source, states ?? null);
+	const criteria = readCriteria(source.body);
 	const value = (key: string): unknown =>
 		validation.brokenKeys.has(key) ? null : (source.data[key] ?? null);
 	const detail = {
@@ -122,6 +138,7 @@ export function viewIssue(
 		blocked_by: (value("blocked_by") as string[] | null) ?? [],
 		documents: (value("documents") as string[] | null) ?? [],
 		body: source.body,
+		criteria: criteriaOf(criteria, source.bodyLine),
 		revision: source.revision,
 		updated_at: read.modifiedAt,
 	};
@@ -131,7 +148,12 @@ export function viewIssue(
 		keyLines: source.keyLines,
 		newerSchema: validation.newerSchema,
 		rawId: typeof rawId === "string" || typeof rawId === "number" ? rawId : null,
-		detail: complete(detail, validation.diagnostics, validation.newerSchema),
+		bodyLine: source.bodyLine,
+		detail: complete(
+			detail,
+			[...validation.diagnostics, ...criteriaDiagnostics(criteria, source.bodyLine)],
+			validation.newerSchema,
+		),
 	};
 }
 
@@ -218,6 +240,7 @@ function complete(
 		blocked_by,
 		documents,
 		body,
+		criteria,
 		revision,
 		updated_at,
 	} = fields;
@@ -246,6 +269,7 @@ function complete(
 		blocked_by,
 		documents,
 		body,
+		criteria,
 		revision,
 		updated_at,
 	};

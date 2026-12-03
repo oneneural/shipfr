@@ -2,6 +2,9 @@ import {
 	CLAIM_PROTECTED_FIELDS,
 	type ClaimHolder,
 	type CommandName,
+	CRITERIA_PREFIX,
+	type CriteriaAction,
+	type CriteriaSection,
 	type EditableField,
 	type EditIssueInput,
 	ENVELOPE_VERSION,
@@ -96,6 +99,9 @@ Start here:
   shipfr issue list --blocked
   shipfr issue dep add ATL-42 ATL-31    ATL-42 waits on ATL-31; issue show lists both ways
   shipfr issue dep remove ATL-42 ATL-31
+  shipfr issue create --title "Share a trip" --ac "The link opens it" --ac "Revoking works"
+  shipfr issue ac check ATL-42 AC-2     check acceptance criterion AC-2 (issue show lists them)
+  shipfr issue ac add ATL-42 "A revoked link says so"   also uncheck, remove; issue dod for Definition of Done
   shipfr issue claim ATL-42 --actor ship-cl   claim it for an hour; others get a conflict
   shipfr issue renew ATL-42 --for 2h    renew your claim; release ends it, revoke takes it back
   shipfr workflow show                  the project's workflow: its states, transitions and gates
@@ -392,6 +398,12 @@ export async function runCli(io: CliIo): Promise<number> {
 		.option("--due <date>", "the due date, YYYY-MM-DD")
 		.option("--body-file <path>", "the body: this file's text, or standard input with -")
 		.option(
+			"--ac <text>",
+			"an acceptance criterion, one line; repeat for more (written as AC-1, AC-2, ...)",
+			collect,
+			[] as string[],
+		)
+		.option(
 			"--idempotency-key <key>",
 			"apply this write at most once: running it again with the same key returns the first result",
 		)
@@ -432,6 +444,7 @@ export async function runCli(io: CliIo): Promise<number> {
 				...(estimate === undefined ? {} : { estimate }),
 				...(options.due === undefined ? {} : { due: options.due }),
 				...(body === undefined ? {} : { body }),
+				...(options.ac.length === 0 ? {} : { acceptance_criteria: options.ac }),
 				...keyOf(options),
 			});
 			report("issue.create", keyedHint(outcome, options), (value, here) =>
@@ -522,7 +535,8 @@ export async function runCli(io: CliIo): Promise<number> {
 					"issue edit needs a change: --title, --status, --priority, --assignee, --add-label, --remove-label, --labels, --add-doc, --remove-doc, --estimate, --due, --body-file or --clear, such as --status in_progress; or only --expected-revision to check it.",
 				);
 			}
-			const holder = await editHolder(fields, options);
+			// A new body may check or uncheck a criterion, which the holder's claim protects (ADR 0012).
+			const holder = await editHolder(fields, options, body !== undefined);
 			if (holder !== null && !holder.ok) return fail("issue.edit", holder.error);
 			const outcome = await io.api.editIssue({
 				scope: scopeOf(io.cwd, options.project),
@@ -668,6 +682,82 @@ export async function runCli(io: CliIo): Promise<number> {
 		ran = "issue.dep.remove";
 		await writeDep("issue.dep.remove", ref, on, command.optsWithGlobals<DepOptions>());
 	});
+	// Acceptance criteria and Definition of Done (SHIP-84, ADR 0012): items in the body, through the same edit.
+	const writeCriteria = async (
+		name: CommandName,
+		ref: string,
+		criteria: {
+			section: CriteriaSection;
+			action: CriteriaAction;
+			ids?: string[];
+			texts?: string[];
+		},
+		options: BlockOptions,
+	): Promise<void> => {
+		// Checking and unchecking go under the actor's claim; adding and removing need none.
+		const checks = criteria.action === "check" || criteria.action === "uncheck";
+		const holder = await editHolder({}, options, checks);
+		if (holder !== null && !holder.ok) return fail(name, holder.error);
+		const outcome = await io.api.editIssue({
+			scope: scopeOf(io.cwd, options.project),
+			ref,
+			...(holder === null ? {} : holder.value),
+			criteria,
+			...(options.expectedRevision === undefined
+				? {}
+				: { expected_revision: options.expectedRevision }),
+			...keyOf(options),
+		});
+		report(name, keyedHint(outcome, options), (value, here) => human.issueCriteria(value, here));
+	};
+	for (const [kind, section, what] of [
+		["ac", "acceptance_criteria", "acceptance criteria"],
+		["dod", "definition_of_done", "Definition of Done items"],
+	] as const) {
+		const prefix = CRITERIA_PREFIX[section];
+		const group = issue
+			.command(kind)
+			.description(
+				`add, check, uncheck or remove an issue's ${what} (${prefix}-1, ${prefix}-2, ...); issue show lists them`,
+			);
+		const add = group
+			.command("add <ref> <texts...>")
+			.description(
+				`add ${what}, one per argument, numbered after the highest ${prefix} ID (removed ones included)`,
+			);
+		for (const [flags, text] of BLOCK_WRITE_OPTIONS.slice(0, 2)) add.option(flags, text);
+		add.action(async (ref: string, texts: string[], _options: unknown, command: Command) => {
+			const name: CommandName = `issue.${kind}.add`;
+			ran = name;
+			await writeCriteria(
+				name,
+				ref,
+				{ section, action: "add", texts },
+				command.optsWithGlobals<BlockOptions>(),
+			);
+		});
+		for (const [action, description] of [
+			["check", `check ${what} by ID (${prefix}-2, or 2): checked is self-reported, not evidence`],
+			["uncheck", `uncheck ${what} by ID`],
+			["remove", `remove ${what} by ID: the text is struck through and the ID is never reused`],
+		] as const) {
+			const sub = group.command(`${action} <ref> <ids...>`).description(description);
+			const options = action === "remove" ? BLOCK_WRITE_OPTIONS.slice(0, 2) : BLOCK_WRITE_OPTIONS;
+			for (const [flags, text] of options) sub.option(flags, text);
+			sub.action(async (ref: string, ids: string[], _options: unknown, command: Command) => {
+				const name: CommandName = `issue.${kind}.${action}`;
+				ran = name;
+				// A bare number is the section's ID: `2` is AC-2 under `issue ac`.
+				const named = ids.map((id) => (/^\d+$/.test(id.trim()) ? `${prefix}-${id.trim()}` : id));
+				await writeCriteria(
+					name,
+					ref,
+					{ section, action, ids: named },
+					command.optsWithGlobals<BlockOptions>(),
+				);
+			});
+		}
+	}
 	// Documentation (SHIP-13.2, ADR 0010): mounts in the descriptor; documents stay where they are and are only read.
 	const doc = program
 		.command("doc")
@@ -875,13 +965,16 @@ export async function runCli(io: CliIo): Promise<number> {
 	};
 	/**
 	 * The claim an edit is made under (SHIP-39): the actor's own token, sent only when the edit sets a field a claim
-	 * protects and the actor has claimed before; never created by an edit.
+	 * protects (or `fenced` says it may check or uncheck a criterion, ADR 0012) and the actor has claimed before; never
+	 * created by an edit.
 	 */
 	const editHolder = async (
 		fields: Readonly<Record<string, unknown>>,
 		options: { readonly actor?: string },
+		fenced = false,
 	): Promise<Outcome<{ holder: ClaimHolder } | { actor: string }> | null> => {
-		if (!CLAIM_PROTECTED_FIELDS.some((field) => fields[field] !== undefined)) return null;
+		if (!fenced && !CLAIM_PROTECTED_FIELDS.some((field) => fields[field] !== undefined))
+			return null;
 		const actor = actorOf(options);
 		if (actor === null) return null;
 		const token = await io.holders.existingToken(actor);
@@ -1181,6 +1274,7 @@ interface CreateOptions {
 	readonly estimate?: string;
 	readonly due?: string;
 	readonly bodyFile?: string;
+	readonly ac: string[];
 	readonly idempotencyKey?: string;
 }
 

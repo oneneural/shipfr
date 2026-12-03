@@ -27,6 +27,7 @@ export function parseSource(bytes: Uint8Array): ParsedSource {
 		data: source.data,
 		keyLines: keyLines(source),
 		body: bodyOf(source),
+		bodyLine: bodyLine(source),
 	};
 }
 
@@ -34,6 +35,11 @@ export function parseSource(bytes: Uint8Array): ParsedSource {
 export function parseIssue(bytes: Uint8Array): ParseIssueResult {
 	const parsed = parseSource(bytes);
 	return parsed.ok ? { ...parsed, status: parsed.data.status } : parsed;
+}
+
+/** The 1-based line the body starts on: the line after the closing `---` line. */
+function bodyLine({ text, block }: IssueSource): number {
+	return positionAt(text, block.end).line + 1;
 }
 
 function keyLines({ text, block, root }: IssueSource): ReadonlyMap<string, number> {

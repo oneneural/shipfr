@@ -14,6 +14,7 @@ import {
 	type TextField,
 	type WorkflowState,
 } from "@shipfr/contracts";
+import { type CriteriaAsk, parseCriteriaAsk } from "./criteria.ts";
 import { type IssueRef, parseIssueRef } from "./issues.ts";
 import { failure, success } from "./outcome.ts";
 import { date, isSingleLine } from "./values.ts";
@@ -55,6 +56,8 @@ export interface AskedValues {
 	/** Null clears. */
 	readonly estimate?: Estimate | null;
 	readonly body?: string;
+	/** A criteria command (ADR 0012), planned against the body under the lock. Never with `body`. */
+	readonly criteria?: CriteriaAsk;
 }
 
 type FieldInput = Omit<EditIssueInput, "scope" | "ref" | "expected_revision">;
@@ -127,6 +130,15 @@ export function parseAskedValues(
 	if (!blockedBy.ok) return blockedBy;
 	const body = input.body === undefined ? undefined : parseBody(input.body);
 	if (body !== undefined && !body.ok) return body;
+	const criteria = input.criteria === undefined ? undefined : parseCriteriaAsk(input.criteria);
+	if (criteria !== undefined && !criteria.ok) return criteria;
+	if (criteria !== undefined && body !== undefined) {
+		return failure(
+			"invalid_input",
+			"Change the body or its criteria, not both in one edit: a criteria command edits only its items' lines.",
+			{ details: { field: "criteria" } },
+		);
+	}
 
 	const none =
 		text.size === 0 &&
@@ -135,7 +147,8 @@ export function parseAskedValues(
 		estimate === undefined &&
 		documents.value === null &&
 		blockedBy.value === null &&
-		body === undefined;
+		body === undefined &&
+		criteria === undefined;
 	if (none && !noneAllowed) {
 		return failure(
 			"invalid_input",
@@ -150,6 +163,7 @@ export function parseAskedValues(
 		...(documents.value === null ? {} : { documents: documents.value }),
 		...(blockedBy.value === null ? {} : { blockedBy: blockedBy.value }),
 		...(body === undefined ? {} : { body: body.value }),
+		...(criteria === undefined ? {} : { criteria: criteria.value }),
 	});
 }
 
@@ -243,6 +257,8 @@ export interface NewIssueValues {
 	readonly estimate?: Estimate;
 	readonly due?: string;
 	readonly body: string;
+	/** The acceptance criteria's texts, AC-1 up; empty for none. */
+	readonly acceptanceCriteria: readonly string[];
 }
 
 /**
@@ -276,6 +292,20 @@ export function parseNewIssueValues(
 	if (due !== undefined && !due.ok) return due;
 	const body = parseBody(input.body ?? "");
 	if (!body.ok) return body;
+	const criteria = input.acceptance_criteria ?? [];
+	if (!Array.isArray(criteria)) {
+		return failure("invalid_input", "`acceptance_criteria` must be a list of texts.", {
+			details: { field: "acceptance_criteria" },
+		});
+	}
+	if (criteria.length > 0) {
+		const asked = parseCriteriaAsk({
+			section: "acceptance_criteria",
+			action: "add",
+			texts: criteria,
+		});
+		if (!asked.ok) return asked;
+	}
 
 	const list = labels.value?.kind === "set" ? labels.value.labels : [];
 	return success({
@@ -287,6 +317,7 @@ export function parseNewIssueValues(
 		...(estimate === undefined || estimate.value === null ? {} : { estimate: estimate.value }),
 		...(due === undefined ? {} : { due: due.value }),
 		body: body.value,
+		acceptanceCriteria: criteria,
 	});
 }
 

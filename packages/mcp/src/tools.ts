@@ -20,6 +20,7 @@ import {
 	type IssueBlockArgs,
 	type IssueClaimArgs,
 	type IssueCreateArgs,
+	type IssueCriteriaArgs,
 	type IssueDepArgs,
 	type IssueEditArgs,
 	type IssueListArgs,
@@ -29,6 +30,7 @@ import {
 	issueBlockSchema,
 	issueClaimSchema,
 	issueCreateSchema,
+	issueCriteriaSchema,
 	issueDepAddSchema,
 	issueDepRemoveSchema,
 	issueEditSchema,
@@ -64,6 +66,8 @@ export interface Tool {
 	readonly description: string;
 	readonly schema: z.ZodType;
 	readonly command: CommandName;
+	/** The command for these (checked) arguments, when it depends on them; `command` otherwise. */
+	readonly commandOf?: (args: unknown) => CommandName;
 	readonly readOnly: boolean;
 	/** Runs the call with arguments the schema has checked; `cwd` is the server's working folder. */
 	call(api: ShipfrApi, args: unknown, cwd: string, session: McpSession): Promise<Outcome<unknown>>;
@@ -75,6 +79,7 @@ function tool<A>(definition: {
 	description: string;
 	schema: z.ZodType<A>;
 	command: CommandName;
+	commandOf?: (args: A) => CommandName;
 	readOnly: boolean;
 	call(api: ShipfrApi, args: A, cwd: string, session: McpSession): Promise<Outcome<unknown>>;
 }): Tool {
@@ -342,6 +347,31 @@ export const TOOLS: readonly Tool[] = [
 				expected_revision: args.expected_revision,
 				remove_blocked_by: args.on,
 				...(args.idempotency_key === undefined ? {} : { idempotency_key: args.idempotency_key }),
+			}),
+	}),
+	tool<IssueCriteriaArgs>({
+		name: "issue_criteria",
+		title: "Add or check acceptance criteria",
+		description:
+			"Adds, checks, unchecks or removes an issue's acceptance criteria (section acceptance_criteria, IDs AC-1 up) or Definition of Done items (definition_of_done, DOD-1 up), as `shipfr issue ac|dod <action> --json`. Only the item's characters change: one box character, a new line, or ~~ around a removed item's text; IDs are never reused or renumbered. issue_show lists the items with their IDs and progress. Check an item only when it is really met: checked is self-reported, not evidence. expected_revision is required, as for issue_edit. An item already in the asked state is in criteria.already. An ID no item has, a removed item, or an ID two items share is not_found.criterion with details.reason (missing, removed or duplicate). On a claimed issue only this session's live claim may check or uncheck (conflict.claim_held or conflict.claim_lost otherwise); adding and removing stay open. Pass a new idempotency_key (a UUID) so the call can be sent again safely.",
+		schema: issueCriteriaSchema,
+		command: "issue.ac.check",
+		commandOf: (args) =>
+			`issue.${args.section === "definition_of_done" ? "dod" : "ac"}.${args.action}`,
+		readOnly: false,
+		call: (api, args, cwd, session) =>
+			api.editIssue({
+				scope: scopeOf(cwd, args.project),
+				ref: args.ref,
+				expected_revision: args.expected_revision,
+				criteria: {
+					section: args.section,
+					action: args.action,
+					...(args.ids === undefined ? {} : { ids: args.ids }),
+					...(args.texts === undefined ? {} : { texts: args.texts }),
+				},
+				...(args.idempotency_key === undefined ? {} : { idempotency_key: args.idempotency_key }),
+				holder: session.holder(),
 			}),
 	}),
 	tool<IssueClaimArgs>({
