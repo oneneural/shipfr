@@ -1,13 +1,24 @@
-import type { IssueStatus, IssueSummary, ServiceEvent } from "@shipfr/contracts";
+import {
+	type IssueStatus,
+	type IssueSummary,
+	type ServiceEvent,
+	SOFTWARE_WORKFLOW,
+	type WorkflowState,
+} from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import {
+	countByStatus,
+	filterIssues,
 	findIssue,
 	groupIssues,
 	invalidationsFor,
 	issueRef,
 	moveSelection,
+	NO_FILTER,
 	panelLayout,
+	progressText,
 	relativeTime,
+	toggleState,
 	visibleLabels,
 } from "../src/issues.ts";
 
@@ -29,6 +40,7 @@ function issue(
 		blocked_next_action: null,
 		assignee: null,
 		labels: [],
+		criteria_progress: null,
 		file: `.shipfr/issues/ATL-${n}.md`,
 		state: "ok",
 		valid: true,
@@ -69,6 +81,116 @@ describe("groupIssues", () => {
 
 	it("is empty for no issues", () => {
 		expect(groupIssues([])).toStrictEqual([]);
+	});
+});
+
+describe("groupIssues with the project's states", () => {
+	it("follows the software preset's order and labels, then any status it lacks, then No status", () => {
+		const groups = groupIssues(
+			[
+				issue(1, "done"),
+				issue(2, "ready"),
+				issue(3, "validation"),
+				issue(4, "triage"),
+				issue(5, "todo"),
+				issue(6, null),
+			],
+			SOFTWARE_WORKFLOW.states,
+		);
+		expect(groups.map((g) => [g.status, g.label])).toStrictEqual([
+			["triage", "Triage"],
+			["ready", "Ready"],
+			["validation", "Validation"],
+			["done", "Done"],
+			// Left in a state of another workflow: shown by the presets' label, after the project's states.
+			["todo", "To Do"],
+			[null, "No status"],
+		]);
+	});
+
+	it("shows a workflow file's own labels and order", () => {
+		const states: WorkflowState[] = [
+			{
+				slug: "next",
+				label: "Up next",
+				category: "unstarted",
+				order: 1,
+				next: "any",
+				requires: [],
+			},
+			{ slug: "doing", label: "Doing", category: "started", order: 2, next: "any", requires: [] },
+			{ slug: "shipped", label: "Shipped", category: "done", order: 3, next: "any", requires: [] },
+		];
+		const groups = groupIssues([issue(1, "shipped"), issue(2, "next"), issue(3, "doing")], states);
+		expect(groups.map((g) => g.label)).toStrictEqual(["Up next", "Doing", "Shipped"]);
+	});
+});
+
+describe("filterIssues", () => {
+	const all = [
+		issue(1, "ready"),
+		issue(2, "in_progress", { blocked: true, blocked_type: "decision" }),
+		issue(3, "review"),
+		issue(4, null, { state: "invalid", valid: false }),
+		issue(5, "ready", { blocked: true }),
+	];
+	const ids = (list: readonly IssueSummary[]): (string | null)[] => list.map((i) => i.id);
+
+	it("keeps everything without a filter", () => {
+		expect(filterIssues(all, NO_FILTER)).toBe(all);
+	});
+
+	it("keeps the states chosen, and a file whose status can't be read, as issue list --status does", () => {
+		const filter = toggleState(toggleState(NO_FILTER, "ready"), "review");
+		expect(filter.states).toStrictEqual(["ready", "review"]);
+		expect(ids(filterIssues(all, filter))).toStrictEqual(["ATL-1", "ATL-3", "ATL-4", "ATL-5"]);
+		expect(toggleState(filter, "ready").states).toStrictEqual(["review"]);
+	});
+
+	it("keeps blocked issues, or those not blocked, and combines with states", () => {
+		expect(ids(filterIssues(all, { states: [], blocked: true }))).toStrictEqual(["ATL-2", "ATL-5"]);
+		expect(ids(filterIssues(all, { states: [], blocked: false }))).toStrictEqual([
+			"ATL-1",
+			"ATL-3",
+			"ATL-4",
+		]);
+		expect(ids(filterIssues(all, { states: ["ready"], blocked: true }))).toStrictEqual(["ATL-5"]);
+	});
+
+	it("counts each status for the menu", () => {
+		expect([...countByStatus(all)]).toStrictEqual([
+			["ready", 2],
+			["in_progress", 1],
+			["review", 1],
+		]);
+	});
+});
+
+describe("progressText", () => {
+	it("adds both sections, and names each that has items", () => {
+		expect(
+			progressText({
+				acceptance_criteria: { checked: 1, total: 3 },
+				definition_of_done: { checked: 1, total: 2 },
+			}),
+		).toStrictEqual({
+			checked: 2,
+			total: 5,
+			short: "2/5",
+			full: "Acceptance criteria 1/3, Definition of Done 1/2",
+		});
+		expect(
+			progressText({
+				acceptance_criteria: { checked: 2, total: 2 },
+				definition_of_done: { checked: 0, total: 0 },
+			})?.full,
+		).toBe("Acceptance criteria 2/2");
+	});
+
+	it("is null with nothing to check or no body", () => {
+		const none = { checked: 0, total: 0 };
+		expect(progressText({ acceptance_criteria: none, definition_of_done: none })).toBeNull();
+		expect(progressText(null)).toBeNull();
 	});
 });
 

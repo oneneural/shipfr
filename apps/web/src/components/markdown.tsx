@@ -1,9 +1,21 @@
-import { ImageOff } from "lucide-react";
-import { type ComponentProps, type MouseEvent, type ReactElement, useMemo } from "react";
+import { CRITERIA_SECTION_LABEL, type CriteriaSection } from "@shipfr/contracts";
+import { Check, ImageOff } from "lucide-react";
+import {
+	Children,
+	type ComponentProps,
+	cloneElement,
+	isValidElement,
+	type MouseEvent,
+	type ReactElement,
+	type ReactNode,
+	useMemo,
+} from "react";
 import ReactMarkdown, { type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { type BodyCriteria, type BodyCriterion, criterionLabel, withoutId } from "../criteria.ts";
 import { cn } from "../lib/cn.ts";
 import { highlightCode } from "./highlight.ts";
+import { Progress } from "./progress.tsx";
 
 /** The only addresses a link in an issue may open. */
 const LINK_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
@@ -120,13 +132,46 @@ const HEADINGS: Readonly<Record<MarkdownVariant, readonly string[]>> = {
  * Each element with the app's tokens; no typography plugin. `node` is react-markdown's, never passed to the DOM.
  * Built per variant and per set of document links.
  */
-function markdownComponents(variant: MarkdownVariant, docLinks: DocLinks | undefined): Components {
+function markdownComponents(
+	variant: MarkdownVariant,
+	docLinks: DocLinks | undefined,
+	criteria: BodyCriteria | undefined,
+): Components {
 	const h = HEADINGS[variant];
 	return {
 		...SHARED,
 		a: ({ node: _node, ...props }) => <SafeLink {...props} docLinks={docLinks} />,
 		h1: ({ node: _node, ...props }) => <h1 className={h[0]} {...props} />,
-		h2: ({ node: _node, ...props }) => <h2 className={h[1]} {...props} />,
+		h2: ({ node, children, ...props }) => {
+			const section = sectionOf(node?.properties?.[SECTION_PROPERTY]);
+			const progress = section === null ? undefined : criteria?.progress[section];
+			return (
+				<h2 className={cn(h[1], progress !== undefined && "flex items-center gap-2")} {...props}>
+					{children}
+					{section === null || progress === undefined ? null : (
+						<Progress
+							checked={progress.checked}
+							total={progress.total}
+							label={`${CRITERIA_SECTION_LABEL[section]}: ${progress.checked} of ${progress.total} checked`}
+							className="font-normal"
+						/>
+					)}
+				</h2>
+			);
+		},
+		li: ({ node, className, children, ...props }) => {
+			const line = node?.position?.start.line;
+			const item = line === undefined ? undefined : criteria?.items.get(line);
+			if (item !== undefined) return <CriterionItem item={item}>{children}</CriterionItem>;
+			return (
+				<li
+					className={className === "task-list-item" ? "relative pl-6 [&>p]:my-0" : "pl-0.5"}
+					{...props}
+				>
+					{children}
+				</li>
+			);
+		},
 		h3: ({ node: _node, ...props }) => <h3 className={h[2]} {...props} />,
 		h4: ({ node: _node, ...props }) => <h4 className={h[3]} {...props} />,
 		h5: ({ node: _node, ...props }) => <h5 className={h[4]} {...props} />,
@@ -152,12 +197,6 @@ const SHARED: Components = {
 	ol: ({ node: _node, ...props }) => (
 		<ol
 			className="my-2 flex list-decimal flex-col gap-1 pl-5 marker:text-muted-foreground"
-			{...props}
-		/>
-	),
-	li: ({ node: _node, className, ...props }) => (
-		<li
-			className={className === "task-list-item" ? "relative pl-6 [&>p]:my-0" : "pl-0.5"}
 			{...props}
 		/>
 	),
@@ -203,6 +242,132 @@ const SHARED: Components = {
 const keepUrl = (url: string): string => url;
 
 const REMARK: Options["remarkPlugins"] = [remarkGfm];
+
+/** The hast property a criteria section's heading carries (`markCriteriaHeadings`), read by the `h2` component. */
+const SECTION_PROPERTY = "dataCriteriaSection";
+
+function sectionOf(value: unknown): CriteriaSection | null {
+	return value === "acceptance_criteria" || value === "definition_of_done" ? value : null;
+}
+
+/** As much of an mdast node as `markCriteriaHeadings` reads. */
+interface MdNode {
+	type: string;
+	depth?: number;
+	position?: { start: { line: number } };
+	children?: MdNode[];
+	data?: { hProperties?: Record<string, unknown> };
+}
+
+/**
+ * Marks the heading of each criteria section, so it shows the section's progress: the last level-1 or level-2 heading
+ * before a list holding one of core's items. Core decided which lines are items (ADR 0012); this only finds the
+ * heading above them, since a level-1 or level-2 heading ends a section.
+ */
+function markCriteriaHeadings(criteria: BodyCriteria) {
+	return (tree: MdNode): void => {
+		let heading: MdNode | null = null;
+		for (const node of tree.children ?? []) {
+			if (node.type === "heading" && (node.depth ?? 0) <= 2) {
+				heading = node.depth === 2 ? node : null;
+				continue;
+			}
+			if (node.type !== "list" || heading === null) continue;
+			const item = (node.children ?? [])
+				.map((child) => criteria.items.get(child.position?.start.line ?? 0))
+				.find((found) => found !== undefined);
+			if (item === undefined) continue;
+			heading.data = {
+				...heading.data,
+				hProperties: { ...heading.data?.hProperties, [SECTION_PROPERTY]: item.section },
+			};
+		}
+	};
+}
+
+/**
+ * An item's rendered children without GFM's own box and the ID the file writes before the text, which the criterion
+ * shows apart. In a loose list they sit inside a paragraph, so one element deep is searched too.
+ */
+function withoutBoxAndId(
+	children: ReactNode,
+	item: BodyCriterion,
+	state: { leading: boolean },
+): ReactNode[] {
+	return Children.toArray(children).flatMap((child): ReactNode[] => {
+		if (!state.leading) return [child];
+		if (typeof child === "string") {
+			// GFM puts the space after the box in a text of its own.
+			if (child.trim() === "") return [];
+			state.leading = false;
+			const text = item.id === null ? child.trimStart() : withoutId(child);
+			return text === "" ? [] : [text];
+		}
+		if (!isValidElement<{ type?: unknown; children?: ReactNode }>(child)) return [child];
+		if (child.props.type === "checkbox") return [];
+		if (
+			child.type === "p" ||
+			(typeof child.type === "function" && child.props.children !== undefined)
+		) {
+			const inner = withoutBoxAndId(child.props.children, item, state);
+			state.leading = false;
+			return [cloneElement(child, undefined, ...inner)];
+		}
+		state.leading = false;
+		return [child];
+	});
+}
+
+/**
+ * One acceptance criterion or Definition of Done item, from core's reading of the body (ADR 0012): its box (read-only
+ * here; SHIP-271.8 makes it tick), its ID apart, then its text as rendered. A removed item is struck through and says
+ * so. The `data-*` attributes name the item for tests and for the box's later handler.
+ */
+function CriterionItem({
+	item,
+	children,
+}: {
+	item: BodyCriterion;
+	children: ReactNode;
+}): ReactElement {
+	const rest = withoutBoxAndId(children, item, { leading: true });
+	return (
+		<li
+			data-criterion={item.id ?? ""}
+			data-section={item.section}
+			data-line={item.line}
+			data-checked={item.checked ? "true" : "false"}
+			data-removed={item.removed ? "true" : "false"}
+			className="relative flex items-baseline gap-2 pl-6 [&>p]:my-0"
+		>
+			{/* A real checkbox, read-only for now, drawn by hand: a disabled native box greys out its check. */}
+			<span className={cn("absolute top-[4px] left-0 flex size-3.5", item.removed && "opacity-50")}>
+				<input
+					type="checkbox"
+					checked={item.checked}
+					disabled
+					readOnly
+					aria-label={criterionLabel(item)}
+					className="peer size-3.5 appearance-none rounded-[3px] border border-muted-foreground/60 bg-background checked:border-status-done checked:bg-status-done"
+				/>
+				<Check
+					className="pointer-events-none absolute inset-0 hidden size-3.5 p-0.5 text-background peer-checked:block"
+					strokeWidth={3}
+					aria-hidden="true"
+				/>
+			</span>
+			{item.id === null ? null : (
+				<span className="shrink-0 font-mono text-[12px] text-muted-foreground">{item.id}</span>
+			)}
+			<span className={cn("min-w-0", item.removed && "text-muted-foreground")}>{rest}</span>
+			{item.removed ? (
+				<span className="shrink-0 rounded-sm border px-1 text-muted-foreground text-xs leading-4">
+					Removed
+				</span>
+			) : null}
+		</li>
+	);
+}
 /** Fenced code in a pinned language is highlighted offline (./highlight.ts); everything else stays as written. */
 const REHYPE: Options["rehypePlugins"] = [highlightCode];
 
@@ -216,12 +381,23 @@ export function Markdown({
 	text,
 	variant = "issue",
 	docLinks,
+	criteria,
 }: {
 	text: string;
 	variant?: MarkdownVariant;
 	docLinks?: DocLinks;
+	/** An issue's criteria, placed on their body lines: each item shows as a criterion (ADR 0012). */
+	criteria?: BodyCriteria | null;
 }): ReactElement {
-	const components = useMemo(() => markdownComponents(variant, docLinks), [variant, docLinks]);
+	const placed = criteria ?? undefined;
+	const components = useMemo(
+		() => markdownComponents(variant, docLinks, placed),
+		[variant, docLinks, placed],
+	);
+	const remark = useMemo<Options["remarkPlugins"]>(
+		() => (placed === undefined ? REMARK : [remarkGfm, [markCriteriaHeadings, placed]]),
+		[placed],
+	);
 	return (
 		<div
 			className={cn(
@@ -230,7 +406,7 @@ export function Markdown({
 			)}
 		>
 			<ReactMarkdown
-				remarkPlugins={REMARK}
+				remarkPlugins={remark}
 				rehypePlugins={REHYPE}
 				components={components}
 				urlTransform={keepUrl}

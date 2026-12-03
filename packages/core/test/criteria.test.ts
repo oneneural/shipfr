@@ -159,6 +159,24 @@ describe("reading criteria", () => {
 			checked_is_self_reported: true,
 		});
 		expect(ATL_44.split("\n")[16]).toBe("- [x] AC-1 The link opens the trip without signing in.");
+		// The body starts after the closing `---` (line 9), so the page can place line 17 as the body's line 9.
+		expect(issue.body_line).toBe(10);
+		expect(issue.body?.split("\n")[17 - 10]).toBe(ATL_44.split("\n")[16]);
+	});
+
+	it("gives lists each issue's progress, removed items left out, and none for a body it can't read", async () => {
+		const t = atlas();
+		t.content.issue(ROOT, "ATL-44-share-a-trip-by-link.md", ATL_44);
+		t.content.issue(ROOT, "ATL-45-broken.md", "---\nnot: [closed\n---\n");
+		const listed = value(await t.api.listIssues({ scope: { cwd: ROOT } }));
+		const progress = Object.fromEntries(listed.issues.map((i) => [i.file, i.criteria_progress]));
+		expect(progress).toMatchObject({
+			".shipfr/issues/ATL-44-share-a-trip-by-link.md": {
+				acceptance_criteria: { checked: 1, total: 3 },
+				definition_of_done: { checked: 1, total: 2 },
+			},
+			".shipfr/issues/ATL-45-broken.md": null,
+		});
 	});
 
 	it("follows the section and item rules", async () => {

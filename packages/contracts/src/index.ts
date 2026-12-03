@@ -98,6 +98,7 @@ export {
 	type CriteriaEdit,
 	type CriteriaEditInput,
 	type CriteriaList,
+	type CriteriaProgress,
 	type CriteriaSection,
 	type Criterion,
 	type CriterionRefusal,
@@ -122,6 +123,7 @@ export {
 	PRIORITY_LABEL,
 	type Priority,
 	type ProjectRef,
+	type SectionProgress,
 	type TextField,
 } from "./issue.ts";
 export type { DocPage, IssuePage, McpControl, ProjectPage, SearchPage } from "./mcp.ts";

@@ -1,7 +1,9 @@
 import type {
 	BlockedType,
+	CriteriaProgress,
 	Diagnostic,
 	EstimateUnit,
+	IssueCriteria,
 	IssueDetail,
 	IssueState,
 	IssueStatus,
@@ -61,6 +63,7 @@ export function viewIssue(
 		blocked_next_action: null,
 		assignee: null,
 		labels: [],
+		criteria_progress: null,
 		file,
 		project_uid: null,
 		created_at: null,
@@ -88,7 +91,7 @@ export function viewIssue(
 		return {
 			...none,
 			detail: complete(
-				{ ...empty, body: null, criteria: null, revision: null, updated_at: null },
+				{ ...empty, body: null, body_line: null, criteria: null, revision: null, updated_at: null },
 				diagnostics,
 				false,
 			),
@@ -103,6 +106,7 @@ export function viewIssue(
 				{
 					...empty,
 					body: null,
+					body_line: null,
 					criteria: null,
 					revision: source.revision,
 					updated_at: read.modifiedAt,
@@ -115,6 +119,7 @@ export function viewIssue(
 
 	const validation = validateIssue(source, states ?? null);
 	const criteria = readCriteria(source.body);
+	const criteriaView = criteriaOf(criteria, source.bodyLine);
 	const value = (key: string): unknown =>
 		validation.brokenKeys.has(key) ? null : (source.data[key] ?? null);
 	const detail = {
@@ -130,6 +135,7 @@ export function viewIssue(
 		blocked_next_action: value("blocked_next_action") as string | null,
 		assignee: value("assignee") as string | null,
 		labels: (value("labels") as string[] | null) ?? [],
+		criteria_progress: progressOf(criteriaView),
 		file,
 		project_uid: value("project_uid") as string | null,
 		created_at: value("created_at") as string | null,
@@ -138,7 +144,8 @@ export function viewIssue(
 		blocked_by: (value("blocked_by") as string[] | null) ?? [],
 		documents: (value("documents") as string[] | null) ?? [],
 		body: source.body,
-		criteria: criteriaOf(criteria, source.bodyLine),
+		body_line: source.bodyLine,
+		criteria: criteriaView,
 		revision: source.revision,
 		updated_at: read.modifiedAt,
 	};
@@ -181,6 +188,7 @@ export function summarizeIssue(detail: IssueDetail): IssueSummary {
 		blocked_next_action,
 		assignee,
 		labels,
+		criteria_progress,
 		file,
 		state,
 		valid,
@@ -201,6 +209,7 @@ export function summarizeIssue(detail: IssueDetail): IssueSummary {
 		blocked_next_action,
 		assignee,
 		labels,
+		criteria_progress,
 		file,
 		state,
 		valid,
@@ -232,6 +241,7 @@ function complete(
 		blocked_next_action,
 		assignee,
 		labels,
+		criteria_progress,
 		file,
 		project_uid,
 		created_at,
@@ -240,6 +250,7 @@ function complete(
 		blocked_by,
 		documents,
 		body,
+		body_line,
 		criteria,
 		revision,
 		updated_at,
@@ -258,6 +269,7 @@ function complete(
 		blocked_next_action,
 		assignee,
 		labels,
+		criteria_progress,
 		file,
 		state,
 		valid: state === "ok",
@@ -269,8 +281,18 @@ function complete(
 		blocked_by,
 		documents,
 		body,
+		body_line,
 		criteria,
 		revision,
 		updated_at,
+	};
+}
+
+/** Both sections' progress, for lists: the counts `criteriaOf` derived. */
+function progressOf(criteria: IssueCriteria): CriteriaProgress {
+	const { acceptance_criteria: ac, definition_of_done: dod } = criteria;
+	return {
+		acceptance_criteria: { checked: ac.checked, total: ac.total },
+		definition_of_done: { checked: dod.checked, total: dod.total },
 	};
 }

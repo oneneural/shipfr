@@ -1,7 +1,7 @@
 import type { IssueStatus, WorkflowCategory } from "@shipfr/contracts";
 import type { ReactElement } from "react";
 import { cn } from "../lib/cn.ts";
-import { statusCategory, statusLabel } from "../statuses.ts";
+import { statusCategory, statusLabel, useStates } from "../statuses.ts";
 
 /** Drawn by the state's category (ADR 0012), so a renamed or added state still draws as what it means. */
 const COLOUR: Readonly<Record<WorkflowCategory, string>> = {
@@ -14,7 +14,7 @@ const COLOUR: Readonly<Record<WorkflowCategory, string>> = {
 };
 
 /**
- * A status as the design guide draws it: an empty circle (To Do), half-filled (In Progress), a circle with a dot
+ * A status as the design guide draws it, by its category in the project's states (`StatesContext`): an empty circle (To Do), half-filled (In Progress), a circle with a dot
  * (Review), filled with a check (Done), and a dashed circle when the status can't be read. The blocked flag is a small
  * red badge. Lucide has no half-filled circle, so these are drawn here. The label is the accessible name.
  */
@@ -27,8 +27,9 @@ export function StatusIcon({
 	blocked?: boolean;
 	className?: string;
 }): ReactElement {
-	const label = `${status === null ? "No status" : statusLabel(status)}${blocked ? ", blocked" : ""}`;
-	const category = status === null ? null : statusCategory(status);
+	const states = useStates();
+	const label = `${status === null ? "No status" : statusLabel(status, states)}${blocked ? ", blocked" : ""}`;
+	const category = status === null ? null : statusCategory(status, states);
 	return (
 		<svg
 			viewBox="0 0 16 16"

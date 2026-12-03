@@ -5,7 +5,7 @@ import { Button } from "../components/ui/button.tsx";
 import { Kbd } from "../components/ui/kbd.tsx";
 import { fileName } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
-import { goneText, IssueBody, Properties, useShownIssue } from "./issue-detail.tsx";
+import { goneText, IssueBody, IssueStates, Properties, useShownIssue } from "./issue-detail.tsx";
 
 /** The page's title in the browser while an issue is open, and once it closes. */
 const APP_TITLE = "ShipFR";
@@ -41,7 +41,7 @@ export function IssuePage({
 	/** Back to the list (Esc does the same). */
 	onBack: () => void;
 }): ReactElement {
-	const { shown, gone, error, heading, final } = useShownIssue(
+	const { shown, gone, error, heading, final, states } = useShownIssue(
 		projectUid,
 		issueRef,
 		row,
@@ -82,76 +82,83 @@ export function IssuePage({
 		);
 
 	return (
-		<section
-			aria-label={`Issue ${heading}`}
-			data-issue-page=""
-			className="absolute inset-0 z-20 flex flex-col bg-background animate-in fade-in [animation-duration:150ms]"
-		>
-			<div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b px-6">
-				<nav aria-label="Breadcrumb" className="min-w-0">
-					<ol className="flex min-w-0 items-center gap-1.5 text-muted-foreground text-sm">
-						<li className="flex items-center gap-1.5">
-							<ListLink project={project}>{projectName}</ListLink>
-						</li>
-						<li className="flex items-center gap-1.5">
-							<span aria-hidden="true">/</span>
-							<ListLink project={project}>Issues</ListLink>
-						</li>
-						<li className="flex min-w-0 items-center gap-1.5">
-							<span aria-hidden="true">/</span>
-							<span aria-current="page" className="truncate font-mono text-[13px] text-foreground">
-								{heading}
-							</span>
-						</li>
-					</ol>
-				</nav>
-				<Button variant="outline" size="sm" onClick={onBack} aria-keyshortcuts="Escape">
-					Back to issues
-					<Kbd>Esc</Kbd>
-				</Button>
-			</div>
-			<div
-				className={cn(
-					"min-h-0 flex-1",
-					wide ? "grid grid-cols-[minmax(0,1fr)_280px] grid-rows-[minmax(0,1fr)]" : "flex flex-col",
-				)}
+		<IssueStates states={states}>
+			<section
+				aria-label={`Issue ${heading}`}
+				data-issue-page=""
+				className="absolute inset-0 z-20 flex flex-col bg-background animate-in fade-in [animation-duration:150ms]"
 			>
-				<div
-					ref={body}
-					tabIndex={-1}
-					data-issue-page-body=""
-					className="min-h-0 min-w-0 flex-1 overflow-y-auto outline-none"
-				>
-					<article className="mx-auto flex max-w-[760px] flex-col gap-4 px-8 pt-6 pb-12">
-						<header className="flex flex-col gap-1 border-b pb-5">
-							<span data-issue-id="" className="font-mono text-muted-foreground text-xs">
-								{heading}
-							</span>
-							<h1
-								className={cn(
-									"font-semibold text-xl leading-7",
-									title === null && "text-muted-foreground",
-								)}
-							>
-								{title ?? (shown === null ? heading : fileName(shown.issue.file))}
-							</h1>
-						</header>
-						{wide || rail === null ? null : rail}
-						{gone ? (
-							<p className="text-muted-foreground">{goneText(heading, projectName)}</p>
-						) : error !== null ? (
-							<div role="alert">
-								<p className="font-medium">ShipFR couldn't read {heading}.</p>
-								<p className="text-muted-foreground">{error}</p>
-							</div>
-						) : shown === null ? null : (
-							<IssueBody shown={shown} final={final} />
-						)}
-					</article>
+				<div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b px-6">
+					<nav aria-label="Breadcrumb" className="min-w-0">
+						<ol className="flex min-w-0 items-center gap-1.5 text-muted-foreground text-sm">
+							<li className="flex items-center gap-1.5">
+								<ListLink project={project}>{projectName}</ListLink>
+							</li>
+							<li className="flex items-center gap-1.5">
+								<span aria-hidden="true">/</span>
+								<ListLink project={project}>Issues</ListLink>
+							</li>
+							<li className="flex min-w-0 items-center gap-1.5">
+								<span aria-hidden="true">/</span>
+								<span
+									aria-current="page"
+									className="truncate font-mono text-[13px] text-foreground"
+								>
+									{heading}
+								</span>
+							</li>
+						</ol>
+					</nav>
+					<Button variant="outline" size="sm" onClick={onBack} aria-keyshortcuts="Escape">
+						Back to issues
+						<Kbd>Esc</Kbd>
+					</Button>
 				</div>
-				{wide && rail !== null ? rail : null}
-			</div>
-		</section>
+				<div
+					className={cn(
+						"min-h-0 flex-1",
+						wide
+							? "grid grid-cols-[minmax(0,1fr)_280px] grid-rows-[minmax(0,1fr)]"
+							: "flex flex-col",
+					)}
+				>
+					<div
+						ref={body}
+						tabIndex={-1}
+						data-issue-page-body=""
+						className="min-h-0 min-w-0 flex-1 overflow-y-auto outline-none"
+					>
+						<article className="mx-auto flex max-w-[760px] flex-col gap-4 px-8 pt-6 pb-12">
+							<header className="flex flex-col gap-1 border-b pb-5">
+								<span data-issue-id="" className="font-mono text-muted-foreground text-xs">
+									{heading}
+								</span>
+								<h1
+									className={cn(
+										"font-semibold text-xl leading-7",
+										title === null && "text-muted-foreground",
+									)}
+								>
+									{title ?? (shown === null ? heading : fileName(shown.issue.file))}
+								</h1>
+							</header>
+							{wide || rail === null ? null : rail}
+							{gone ? (
+								<p className="text-muted-foreground">{goneText(heading, projectName)}</p>
+							) : error !== null ? (
+								<div role="alert">
+									<p className="font-medium">ShipFR couldn't read {heading}.</p>
+									<p className="text-muted-foreground">{error}</p>
+								</div>
+							) : shown === null ? null : (
+								<IssueBody shown={shown} final={final} />
+							)}
+						</article>
+					</div>
+					{wide && rail !== null ? rail : null}
+				</div>
+			</section>
+		</IssueStates>
 	);
 }
 
