@@ -1,18 +1,20 @@
 import type {
 	ClaimHolder,
 	ExecutionResume,
+	ExecutionSummary,
 	Outcome,
 	ProjectDetail,
 	ResumeExecutionInput,
 } from "@shipfr/contracts";
 import { attributionOf, decideResume, parseRequest } from "./claims.ts";
 import { publish } from "./events.ts";
-import { showExecution } from "./execution-reads.ts";
+import { sameName, shownExecution } from "./execution-reads.ts";
 import {
 	appendTo,
 	changeOf,
 	type ExecutionPorts,
 	findTarget,
+	summaryNow,
 	writeExecutions,
 } from "./execution-writes.ts";
 import {
@@ -108,6 +110,8 @@ export async function resumeExecution(
 				break;
 		}
 		const { claim, row } = decided;
+		// The answer is `execution show`'s, from the file as it stands after the entry and the store as the call left it.
+		let now: { readonly file: ExecutionFile; readonly summary: ExecutionSummary } | null = null;
 		if (decided.kind === "resumed") {
 			publish(ports.events, {
 				kind: "issue.claimed",
@@ -143,6 +147,7 @@ export async function resumeExecution(
 			// and the runtime store keeps the resume.
 			if (!appended.ok) return appended;
 			if (appended.value !== null) {
+				now = appended.value;
 				publish(ports.events, {
 					...changeOf(
 						project,
@@ -156,11 +161,8 @@ export async function resumeExecution(
 				});
 			}
 		}
-		const shown = await showExecution(
-			{ content: ports.content, claims: { reader: ports.runtime, clock: ports.clock } },
-			project,
-			{ ref: executionUid },
-		);
+		now ??= { file, summary: await summaryNow(ports, project, file, target.value) };
+		const shown = shownExecution(project, now.file, now.summary, {}, []);
 		if (!shown.ok) return shown;
 		return success(
 			{
@@ -196,14 +198,22 @@ async function findExecution(
 			},
 		);
 	}
-	const all = await loadExecutions(ports.content, project.path, project.uid);
-	if (!all.ok) return all;
-	const candidates = all.value.filter((file) =>
-		parsed.kind === "uid"
-			? file.uid === parsed.uid
-			: file.id === parsed.id ||
-				(file.id === null && file.name.toLowerCase() === `${parsed.id.toLowerCase()}.md`),
-	);
+	// By ID, the file of that name, else (renamed by hand) any file whose frontmatter says it; by UID, every file.
+	const named =
+		parsed.kind === "id"
+			? await loadExecutions(ports.content, project.path, project.uid, (name) =>
+					sameName(name, parsed.id),
+				)
+			: null;
+	if (named !== null && !named.ok) return named;
+	let candidates = named?.value ?? [];
+	if (candidates.length === 0) {
+		const all = await loadExecutions(ports.content, project.path, project.uid);
+		if (!all.ok) return all;
+		candidates = all.value.filter((file) =>
+			parsed.kind === "uid" ? file.uid === parsed.uid : file.id === parsed.id,
+		);
+	}
 	if (candidates.length === 1) return success(candidates[0] as ExecutionFile);
 	if (candidates.length === 0) {
 		return failure(

@@ -594,7 +594,7 @@ export async function appendTo(
 }
 
 /** An execution's summary as it stands now: its file, and the runtime store's row and claim, read again. */
-async function summaryNow(
+export async function summaryNow(
 	ports: Pick<ExecutionPorts, "runtime" | "clock">,
 	project: ProjectDetail,
 	file: ExecutionFile,
