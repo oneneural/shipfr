@@ -777,3 +777,26 @@ Limits accepted for M2: the token count is an estimate; a pack shows document te
 - `shipfr mcp setup` and `mcp doctor` take `--json`; only `mcp start` owns stdout for the protocol.
 
 **Speed, measured** on the installed build on macOS (Apple silicon, load average about 34), the service running, median of 11 interleaved runs: `project show` 171 ms, `mcp setup codex` printing 173 ms, `mcp setup codex --write` finding the entry the same 170 ms, one `shipfr mcp start` with its handshake, `tools/list` and `server_info` 203 ms, and `mcp doctor` 387 ms (budget: 171 + 203 + 200). An earlier pass of 7 runs in a busier minute gave `--version` 377 ms and setup printing 348 ms. Each is within its budget. A first `--write` that adds the entry wasn't timed apart from the tests.
+
+## 2026-12-03: The context pack as built (SHIP-278.3)
+
+**Claude Code's limit, confirmed on the installed client.** Claude Code 2.1.335's bundled code (read from its binary, with no model called) takes the limit for one MCP tool result from `MAX_MCP_OUTPUT_TOKENS` when it is set above 0, else from a remote setting, else 25,000 tokens. It estimates the text blocks' tokens, counts them exactly only above half the limit, and past the limit cuts the text to the limit times 4 characters with a note to page. It reads the `content` blocks, so the pack's text block is what counts: the default 49,152-byte pack (about 12,300 tokens by ShipFR's estimate, plus a header of a few hundred bytes) stays under it, as call 3 expected.
+
+**Refinements, within the record:**
+
+- Whether the claim is the caller's comes from the runtime store: `readClaim` takes the caller's holder token and answers `holds`, compared by digest, and never returns the token. `shipfr context` reads the actor's CLI token if one exists and never creates one, so an actor that never claimed sees the holder, not `yours`.
+- A document's text is its body after the frontmatter, as `doc show` gives it; its frontmatter's `title` is in the row heading.
+- A prerequisite's handoff summary that was cut at 1,000 bytes is followed, after its closing fence and a blank line, by `(cut)`.
+- An execution with no row in this machine's `runtime.sqlite` (a fresh clone, another machine) is `orphaned` in the handoff's `Execution` line, as `execution show` says.
+- The issue is found by the files whose name starts with its ID; every issue file is read only for a UID, a file name that doesn't carry the ID, or prerequisites (below).
+- The JSON form carries `token_estimate: "bytes/4"` beside `estimated_tokens`, and `sources` names a preset workflow by its name in `path`.
+
+**Speed, measured** on the installed build (`shipfr-0.7.0-pre.1.tgz` packed from this branch and installed with npm into a temporary prefix), macOS on Apple M4 Max, load average about 4 to 9, temporary `HOME` and `SHIPFR_HOME`, each command in its own process (start-up included), median of 11 interleaved runs after one warm-up:
+
+| Budget | Measured | Within |
+| --- | --- | --- |
+| `context` on an issue with 10 prerequisites and 10 linked documents of 64 KiB: at most `issue show` + 10 × `doc show` + 50 ms | `context` 176 ms (a 49,109-byte pack, 22 sources, 10 parts cut or left out); budget 169 + 10 × 109 + 50 = 1,309 ms | Yes |
+| The same pack in a 2,500-issue project within 10% of a 10-issue one | Without prerequisites: 104 ms against 99 ms (5%). With two prerequisites: 347 ms against 102 ms | Without prerequisites only |
+| MCP `issue_context` at most `context` through the service + 20 ms | One `issue_context` call in a running session 3.2 ms (`issue_show` 3.9 ms); `context` through the service 94 ms | Yes |
+
+**The budget the pack misses.** A prerequisite is stored as a UID, which no file name carries, so finding one reads every issue file once, as `issue show` does to derive what an issue blocks: in the 2,500-issue project the pack with prerequisites took about `issue show`'s time (344 ms). The pack still reads only the issue's own executions, its prerequisites' executions and its linked documents beyond that. Meeting the 10% budget with prerequisites needs a way from a UID to its file without reading the folder; that is a proposal for a later task, not part of this one.

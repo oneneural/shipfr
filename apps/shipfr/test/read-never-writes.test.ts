@@ -37,6 +37,10 @@ const READS: readonly (readonly string[])[] = [
 	["issue", "show", "MSY-50", "--project", "MSY"],
 	["issue", "show", "ATL-404"],
 	["issue", "show", "nope"],
+	["context", "ATL-42"],
+	["issue", "context", "ATL-42", "--budget", "2048"],
+	["context", "MSY-2", "--project", "MSY", "--format", "json"],
+	["context", "ATL-404"],
 	// SHIP-13.2: documents are read where they are, refused or not.
 	["doc", "list"],
 	["doc", "list", "--mount", "docs"],

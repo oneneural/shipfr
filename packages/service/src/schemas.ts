@@ -5,6 +5,7 @@ import type {
 	CreateIssueInput,
 	EditIssueInput,
 	IndexStatusInput,
+	IssueContextInput,
 	ListDocsInput,
 	ListExecutionsInput,
 	ListIssuesInput,
@@ -115,6 +116,17 @@ const holder = z
 		session: text.exactOptional(),
 	})
 	.readonly();
+
+// Bounds and the format are core's to check, so every client gets the same answer for a wrong one.
+const issueContext = exact<IssueContextInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		ref: text,
+		budget_bytes: z.number().exactOptional(),
+		format: z.enum(["markdown", "json"]).exactOptional(),
+		holder: holder.exactOptional(),
+	}),
+);
 
 const editIssue = exact<EditIssueInput>()(
 	z.strictObject({
@@ -384,6 +396,7 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	readyIssues,
 	nextIssue,
 	showIssue,
+	issueContext,
 	editIssue,
 	createIssue,
 	claimIssue,

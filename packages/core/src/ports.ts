@@ -723,6 +723,8 @@ export type ClaimRead =
 			readonly epoch: number;
 			/** The issue's executions, ended or not; none in a store from before them. */
 			readonly executions: readonly ExecutionRecord[];
+			/** Only when a token was given: whether it is the claim's holder's. */
+			readonly holds?: boolean;
 	  }
 	| { readonly kind: "unavailable"; readonly message: string };
 
@@ -756,7 +758,11 @@ export type ExecutionsRead =
 
 /** Reading claims. Reads get only this: it never creates, migrates or writes the runtime store (SHIP-45). */
 export interface ClaimReader {
-	readClaim(key: ClaimKey): Promise<ClaimRead>;
+	/**
+	 * One issue's claim, read-only. With `token`, also whether it is the token the claim was granted to (`holds`), so a
+	 * read can tell its caller the claim is theirs (ADR 0015); only a digest is compared.
+	 */
+	readClaim(key: ClaimKey, token?: string): Promise<ClaimRead>;
 	/** Every held claim of a project in one read (SHIP-273.2): one transaction, on one handle. */
 	readClaims(projectUid: string): Promise<ClaimsRead>;
 	/** Every execution of a project and the claims they run under, in one read. */

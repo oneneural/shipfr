@@ -143,6 +143,7 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 			readyIssues: through("readyIssues"),
 			nextIssue: through("nextIssue"),
 			showIssue: through("showIssue"),
+			issueContext: through("issueContext"),
 			editIssue: through("editIssue"),
 			createIssue: through("createIssue"),
 			claimIssue: through("claimIssue"),

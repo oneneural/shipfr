@@ -128,6 +128,21 @@ export function readExecutionBody(body: string): ExecutionBody {
 	};
 }
 
+/**
+ * One entry as written (ADR 0015's last handoff): from its heading at the body's 1-based `line` to the next level-1 or
+ * level-2 heading outside fenced code, without blank lines at its end. Pure.
+ */
+export function entrySource(body: string, line: number): string {
+	const lines = linesOf(body);
+	const kept: string[] = [];
+	for (let i = line - 1; i < lines.length; i++) {
+		const current = lines[i] as Line;
+		if (i > line - 1 && (current.level === 1 || current.level === 2)) break;
+		kept.push(current.text);
+	}
+	return trimmed(kept);
+}
+
 function partsOf(lines: readonly Line[]): Pick<ExecutionEntrySource, "facts" | "text" | "fields"> {
 	let i = 0;
 	while (i < lines.length && (lines[i] as Line).text.trim() === "") i++;

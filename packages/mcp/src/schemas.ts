@@ -76,6 +76,11 @@ export type WorkflowShowArgs = Project;
 export type IssueListArgs = Project & Omit<ListIssuesInput, "scope"> & Paging;
 export type IssueReadyArgs = Project & Omit<ReadyIssuesInput, "scope">;
 export type IssueShowArgs = Project & { readonly ref: string };
+export type IssueContextArgs = Project & {
+	readonly ref: string;
+	readonly budget_bytes?: number;
+	readonly format?: "markdown" | "json";
+};
 export type DocListArgs = Project & Omit<ListDocsInput, "scope"> & Paging;
 export type DocShowArgs = Project & { readonly path: string };
 export type SearchArgs = Project & {
@@ -290,6 +295,26 @@ export const issueReadySchema = exact<IssueReadyArgs>()(
 );
 
 export const issueShowSchema = exact<IssueShowArgs>()(z.strictObject({ project, ref }));
+
+export const issueContextSchema = exact<IssueContextArgs>()(
+	z.strictObject({
+		project,
+		ref,
+		budget_bytes: z
+			.number()
+			.int()
+			.describe(
+				"The most bytes the pack's content may take, 1024 to 1048576; 49152 (48 KiB, about 12,000 tokens) when left out.",
+			)
+			.exactOptional(),
+		format: z
+			.enum(["markdown", "json"])
+			.describe(
+				"markdown (the default) gives the pack as Markdown in data.markdown and as the text block; json gives the same content as data.sections.",
+			)
+			.exactOptional(),
+	}),
+);
 
 export const docListSchema = exact<DocListArgs>()(
 	z.strictObject({

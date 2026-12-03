@@ -135,6 +135,7 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
 		readyIssues: call("readyIssues"),
 		nextIssue: call("nextIssue"),
 		showIssue: call("showIssue"),
+		issueContext: call("issueContext"),
 		editIssue: call("editIssue"),
 		createIssue: call("createIssue"),
 		claimIssue: call("claimIssue"),

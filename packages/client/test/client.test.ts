@@ -44,6 +44,7 @@ const inputs: { [K in keyof ShipfrApi]: Parameters<ShipfrApi[K]> } = {
 	readyIssues: [{ scope: { cwd: "/a" }, limit: 5, cursor: "c" }],
 	nextIssue: [{ scope: { cwd: "/a" }, claim: true, holder: HOLDER, idempotency_key: "k-1" }],
 	showIssue: [{ scope: { cwd: "/a" }, ref: "ATL-1" }],
+	issueContext: [{ scope: { cwd: "/a" }, ref: "ATL-1", budget_bytes: 2048, format: "json" }],
 	editIssue: [{ scope: { cwd: "/a" }, ref: "ATL-1", priority: null }],
 	createIssue: [{ scope: { cwd: "/a" }, title: "T" }],
 	claimIssue: [{ scope: { cwd: "/a" }, ref: "ATL-1", holder: HOLDER, lease_minutes: 30 }],

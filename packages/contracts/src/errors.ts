@@ -59,6 +59,7 @@ export type ErrorCode =
 	| "mcp.not_on_path"
 	| "mcp.handshake_failed"
 	| "mcp.no_tools"
+	| "context.budget_too_small"
 	| "internal";
 
 export type ErrorCategory =
@@ -131,6 +132,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"mcp.not_on_path": "not_found",
 	"mcp.handshake_failed": "io_failure",
 	"mcp.no_tools": "internal",
+	"context.budget_too_small": "invalid_argument",
 	internal: "internal",
 };
 

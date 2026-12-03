@@ -621,7 +621,7 @@ export function createFileRuntimeStore(
 				};
 			});
 		},
-		async readClaim(key: ClaimKey): Promise<ClaimRead> {
+		async readClaim(key: ClaimKey, token?: string): Promise<ClaimRead> {
 			return readClaimTables((tables) => {
 				if (tables === null) {
 					return { kind: "read", record: null, highWater: null, epoch: 1, executions: [] };
@@ -641,6 +641,10 @@ export function createFileRuntimeStore(
 									.all(key.projectUid, key.issueUid) as unknown as ExecutionRow[]
 							).map((row) => executionOf(row, path))
 						: [],
+					// Only a digest of the token is compared, as a claim call compares it.
+					...(token === undefined
+						? {}
+						: { holds: row !== undefined && sameDigest(row.holder, sha256(token)) }),
 				};
 			});
 		},
