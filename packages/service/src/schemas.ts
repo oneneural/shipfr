@@ -10,6 +10,8 @@ import type {
 	ListIssuesInput,
 	MountDocsInput,
 	NextIssueInput,
+	PostHandoffInput,
+	PostProgressInput,
 	ReadyIssuesInput,
 	RebuildIndexInput,
 	ReleaseClaimInput,
@@ -315,6 +317,41 @@ const resumeExecution = exact<ResumeExecutionInput>()(
 	z.strictObject({ scope: scope.readonly(), ref: text, holder }),
 );
 
+const postProgress = exact<PostProgressInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		ref: text,
+		holder,
+		phase: text.exactOptional(),
+		summary: text.exactOptional(),
+		links: list.exactOptional(),
+		blocker: text.exactOptional(),
+		body: text.exactOptional(),
+		idempotency_key: text.exactOptional(),
+	}),
+);
+
+const postHandoff = exact<PostHandoffInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		ref: text,
+		holder,
+		branch: text.exactOptional(),
+		revision: text.exactOptional(),
+		summary: text.exactOptional(),
+		done: text.exactOptional(),
+		remaining: text.exactOptional(),
+		files: list.exactOptional(),
+		decisions: text.exactOptional(),
+		checks_run: list.exactOptional(),
+		problems: text.exactOptional(),
+		next_step: text.exactOptional(),
+		open_input: text.exactOptional(),
+		body: text.exactOptional(),
+		idempotency_key: text.exactOptional(),
+	}),
+);
+
 /** Methods that take no input get `{}` as their body. */
 const none = z.strictObject({});
 
@@ -354,4 +391,6 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	listExecutions,
 	showExecution,
 	resumeExecution,
+	postProgress,
+	postHandoff,
 };

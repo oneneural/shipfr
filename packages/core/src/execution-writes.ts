@@ -1,9 +1,11 @@
 import {
 	type ClaimHolder,
+	type ClaimView,
 	EXECUTIONS_FOLDER,
 	type ExecutionChange,
 	type ExecutionEntry,
 	type ExecutionOutcome,
+	type ExecutionPost,
 	type ExecutionStart,
 	type ExecutionSummary,
 	FORMAT_VERSION,
@@ -22,10 +24,8 @@ import {
 	claimWithExecutions,
 	type EndedExecution,
 	type ExecutionChanges,
-	holdsLiveClaim,
 	type NewExecution,
 	parseRequest,
-	supersededLoss,
 } from "./claims.ts";
 import { publish } from "./events.ts";
 import {
@@ -34,6 +34,7 @@ import {
 	type Liveness,
 	loadExecutions,
 	namesIssue,
+	parseExecutionRef,
 	splitExecutionId,
 	summarize,
 	viewExecution,
@@ -128,7 +129,8 @@ export async function startExecution(
 		const opened = await openExecution(ports, project, session, asked.value, target.value);
 		if (!opened.ok) return opened;
 		const { claim, execution } = opened.value;
-		if (claim.claim === null) throw new Error("a started execution has no claim");
+		if (claim.claim === null || execution === null)
+			throw new Error("a started execution has no claim");
 		return success(
 			{
 				project: claim.project,
@@ -154,8 +156,18 @@ async function openExecution(
 	session: WriteSession,
 	asked: Asked,
 	target: ClaimTarget,
-): Promise<Outcome<{ readonly claim: IssueClaim; readonly execution: ExecutionChange }>> {
-	if (target.id === null) {
+	how: { readonly operation: "claim" | "renew"; readonly start: boolean } = {
+		operation: "claim",
+		start: true,
+	},
+): Promise<
+	Outcome<{
+		readonly claim: IssueClaim;
+		readonly execution: ExecutionChange | null;
+		readonly ended: readonly ExecutionSummary[];
+	}>
+> {
+	if (target.id === null && how.start) {
 		return failure(
 			"validation.failed",
 			`${target.file} has no valid id, so an execution can't be named for it: an execution's ID is its issue's ID and a number.`,
@@ -169,16 +181,19 @@ async function openExecution(
 		ports.content,
 		project.path,
 		project.uid,
-		namesIssue(target.id),
+		// An issue without an ID has no execution named for it.
+		target.id === null ? () => false : namesIssue(target.id),
 	);
 	if (!files.ok) return files;
 	const before = await ports.runtime.readClaim({ projectUid: project.uid, issueUid: target.uid });
 	const rows = before.kind === "read" ? before.executions : [];
-	const n = nextNumber(target.id, files.value, rows);
-	const id = `${target.id}-e${n}`;
-	const start: NewExecution = { uid: ports.ids.uuid(), id, file: `${EXECUTIONS_FOLDER}/${id}.md` };
+	let start: NewExecution | null = null;
+	if (how.start && target.id !== null) {
+		const id = `${target.id}-e${nextNumber(target.id, files.value, rows)}`;
+		start = { uid: ports.ids.uuid(), id, file: `${EXECUTIONS_FOLDER}/${id}.md` };
+	}
 
-	const applied = await claimWithExecutions(ports, project, "claim", asked, target, start);
+	const applied = await claimWithExecutions(ports, project, how.operation, asked, target, start);
 	if (!applied.ok) return applied;
 	const { claim, executions } = applied.value;
 	// Ends this machine recorded before without writing the file (a paused project's release), closed now.
@@ -194,14 +209,18 @@ async function openExecution(
 	});
 	if (!written.ok) return written;
 	const opened = written.value.started ?? written.value.live;
-	if (opened === null) throw new Error("a claim with start opened no execution");
+	if (opened === null && how.start) throw new Error("a claim with start opened no execution");
 	return success(
 		{
 			claim,
-			execution: {
-				change: written.value.started === null ? "unchanged" : "started",
-				execution: opened,
-			},
+			execution:
+				opened === null
+					? null
+					: {
+							change: written.value.started === null ? "unchanged" : "started",
+							execution: opened,
+						},
+			ended: written.value.ended,
 		},
 		[...applied.warnings, ...written.warnings],
 	);
@@ -243,7 +262,8 @@ export async function claimAndRecord(
 		if (options.start && session !== null) {
 			const opened = await openExecution(ports, project, session, asked, target);
 			if (!opened.ok) return opened;
-			return success({ ...opened.value.claim, execution: opened.value.execution }, opened.warnings);
+			const { claim, execution } = opened.value;
+			return success(execution === null ? claim : { ...claim, execution }, opened.warnings);
 		}
 		const applied = await claimWithExecutions(ports, project, operation, asked, target, null);
 		if (!applied.ok) return applied;
@@ -472,6 +492,7 @@ export async function appendTo(
 	target: Pick<ClaimTarget, "uid" | "id">,
 	record: Pick<ExecutionRecord, "file" | "id">,
 	build: (file: ExecutionFile) => Appending,
+	planned?: (file: ExecutionFile, newRevision: string) => unknown,
 ): Promise<
 	Outcome<{
 		readonly summary: ExecutionSummary;
@@ -528,6 +549,7 @@ export async function appendTo(
 			issueUid: target.uid,
 			issueId: target.id,
 			expectedRevision: file.revision,
+			...(planned === undefined ? {} : { planned: (plan) => planned(file, plan.newRevision) }),
 		});
 		const write = await ports.content.appendExecutionFile(
 			project.path,
@@ -614,7 +636,7 @@ export async function summaryNow(
 	return summarize(file, liveness, target.id);
 }
 
-/** An entry an agent posts under its claim: its kind, facts after `At`, text and fields (ADR 0014). */
+/** An entry an agent posts under its claim: its kind, facts after `At`, text and fields (ADR 0014), checked. */
 export interface PostedEntry {
 	readonly kind: "Progress" | "Handoff";
 	readonly facts: readonly (readonly [label: string, value: string])[];
@@ -623,66 +645,243 @@ export interface PostedEntry {
 }
 
 /**
- * Appends an entry to the issue's live execution, as only its claim's live holder may (ADR 0014, writing safely):
- * under the project lock the caller holds and with the journal, the claim is checked, the file read again, and the
- * entry numbered from the file and appended after its last byte. It depends on nothing else in the file, so it takes
- * no expected revision, and two writers both land, in lock order. Counts as the holder's last call on the issue.
+ * Appends an entry to the caller's live execution (ADR 0014, progress and handoff), under the project lock the caller
+ * holds and with the journal. `ref` is the execution's ID or UID, or its issue. The caller's claim is renewed for its
+ * length from now in the runtime store's transaction (call 6), which is also the check that the caller holds the live
+ * claim: someone else's is `conflict.claim_held`, the caller's lapsed one `conflict.claim_lost` with its reason, and
+ * nothing is written. With no execution live under the claim, one is opened first (call 9), unless the ref named an
+ * execution that has ended. The entry is numbered from the file and appended after its last byte; it takes no
+ * expected revision, so two writers both land, in lock order. With a key, a resend returns the first answer, even
+ * after a crash once the entry was in place.
  */
 export async function appendEntry(
 	ports: ExecutionPorts,
 	project: ProjectDetail,
-	input: { readonly ref: string; readonly holder: ClaimHolder; readonly entry: PostedEntry },
-): Promise<Outcome<{ readonly execution: ExecutionSummary; readonly entry: ExecutionEntry }>> {
+	input: {
+		readonly ref: string;
+		readonly holder: ClaimHolder;
+		readonly entry: PostedEntry;
+		/** The idempotency key and the input it stands for, compared on a resend. */
+		readonly key?: { readonly key: string; readonly input: Readonly<Record<string, unknown>> };
+	},
+): Promise<Outcome<ExecutionPost>> {
 	const asked = parseRequest("renew", { holder: input.holder });
 	if (!asked.ok) return asked;
-	const holder = asked.value.holder as ClaimHolder;
-	return journaledWrite(ports, project, "execution.append", null, async (session) => {
-		const target = await findTarget(ports.content, project, input.ref, "Write to");
-		if (!target.ok) return target;
-		const state = await ports.runtime.readFence(
-			{ projectUid: project.uid, issueUid: target.value.uid },
-			holder.token,
-		);
-		const shown = target.value.id ?? target.value.file;
-		// A session whose claim a resume took (ADR 0014) hears that, with the execution that goes on.
-		const superseded = supersededLoss<never>(state, ports.clock.now(), shown, holder);
-		if (superseded !== null) return superseded;
-		if (!holdsLiveClaim(state, ports.clock.now()) || state.record === null) {
+	const keyed =
+		input.key === undefined
+			? null
+			: {
+					key: input.key.key,
+					operation: "execution.append" as const,
+					projectUid: project.uid,
+					input: input.key.input,
+				};
+	return journaledWrite(ports, project, "execution.append", keyed, async (session) => {
+		const found = await findPostTarget(ports.content, project, input.ref);
+		if (!found.ok) return found;
+		const { target, named } = found.value;
+		if (named !== null && named.outcome !== null) return endedFailure(named, named.outcome);
+		const opened = await openExecution(ports, project, session, asked.value, target, {
+			operation: "renew",
+			start: named === null,
+		});
+		if (!opened.ok) return refusedPost(opened, target);
+		const { claim, execution, ended } = opened.value;
+		if (claim.claim === null) throw new Error("a renewed claim is missing");
+		const live = execution?.execution ?? null;
+		if (named !== null && (live === null || live.uid !== named.uid)) {
+			const end = ended.find((summary) => summary.uid === named.uid);
+			if (end !== undefined) return endedFailure(named, end.state);
+			const now = await summaryNow(ports, project, named, target);
+			if (now.state !== "orphaned" && now.state !== "running" && now.state !== "waiting") {
+				return endedFailure(named, now.state);
+			}
 			return failure(
-				state.holds || state.record === null ? "conflict.claim_lost" : "conflict.claim_held",
-				`You hold no live claim on ${shown}, so nothing was written to its execution.`,
+				"not_found.execution",
+				`${named.id ?? named.file} is not your live execution${live === null ? "" : ` on ${target.id ?? target.file} (${live.id} is)`}: this machine has no record of it, so ShipFR never writes to it.`,
 				{
-					hint: `Claim it with \`shipfr execution start ${shown}\` (MCP: issue_claim with start).`,
-					details: { generation: state.record?.generation ?? null },
+					hint: `Post to ${target.id ?? target.file} to write to your live execution.`,
+					details: { ref: input.ref, reason: "missing", live: live?.id ?? null },
 				},
 			);
 		}
-		const generation = state.record.generation;
-		const row = state.executions.find((r) => r.endedAt === null && r.generation === generation);
-		if (row === undefined) {
-			return failure("not_found.execution", `${shown} has no live execution under your claim.`, {
-				hint: `Start one with \`shipfr execution start ${shown}\`.`,
-				details: { ref: input.ref, reason: "none" },
-			});
-		}
+		if (live === null || live.uid === null)
+			throw new Error("a renewed claim has no live execution");
+		const liveUid = live.uid;
 		const at = wholeSeconds(ports.clock.now());
-		const appended = await appendTo(ports, project, session, target.value, row, (file) => {
-			const n =
-				(file.body?.entries.filter((entry) => entry.kind === input.entry.kind).length ?? 0) + 1;
-			return {
-				entry: {
-					heading: `${input.entry.kind} ${n}`,
+		let written: ExecutionEntry | null = null;
+		const appended = await appendTo(
+			ports,
+			project,
+			session,
+			target,
+			live,
+			(file) => {
+				const n =
+					(file.body?.entries.filter((entry) => entry.kind === input.entry.kind).length ?? 0) + 1;
+				written = entryOf({
+					kind: input.entry.kind,
+					n,
+					line: 0,
 					facts: [["At", at], ...input.entry.facts],
-					...(input.entry.text === undefined ? {} : { text: input.entry.text }),
-					...(input.entry.fields === undefined ? {} : { fields: input.entry.fields }),
+					text: input.entry.text ?? "",
+					fields: (input.entry.fields ?? []).filter(([, value]) => value.trim() !== ""),
+				});
+				return {
+					entry: {
+						heading: `${input.entry.kind} ${n}`,
+						facts: [["At", at], ...input.entry.facts],
+						...(input.entry.text === undefined ? {} : { text: input.entry.text }),
+						...(input.entry.fields === undefined ? {} : { fields: input.entry.fields }),
+					},
+				};
+			},
+			// What a resend gets when the process stops after the entry is in place, before it answers.
+			(file, revision): ExecutionPost => ({
+				project: claim.project,
+				issue: claim.issue,
+				opened: execution?.change === "started",
+				claim: claim.claim as ClaimView,
+				execution: {
+					...live,
+					revision,
+					entries: (file.body?.entries.length ?? 0) + 1,
+					last_update: at,
+					state: asksForAnswer(input.entry) ? "waiting" : "running",
 				},
-			};
-		});
+				entry: written as unknown as ExecutionEntry,
+			}),
+		);
 		if (!appended.ok) return appended;
 		if (appended.value === null) throw new Error("an append was skipped");
-		await ports.runtime.touchExecution(row.uid, ports.clock.now().toISOString());
+		await ports.runtime.touchExecution(liveUid, ports.clock.now().toISOString());
+		publish(ports.events, {
+			...changeOf(
+				project,
+				target,
+				"execution.updated",
+				appended.value.revision,
+				asked.value.holder,
+				null,
+			),
+			execution: { uid: liveUid, id: live.id, file: live.file },
+		});
 		const last = appended.value.file.body?.entries.at(-1);
-		if (last === undefined) throw new Error("an appended entry is missing");
-		return success({ execution: appended.value.summary, entry: entryOf(last) });
+		return success(
+			{
+				project: claim.project,
+				issue: claim.issue,
+				opened: execution?.change === "started",
+				claim: claim.claim,
+				execution: appended.value.summary,
+				entry: last === undefined ? (written as unknown as ExecutionEntry) : entryOf(last),
+			},
+			opened.warnings,
+		);
 	});
+}
+
+/** A Progress with a Blocker, or a Handoff with Open input: the execution then waits for an answer. */
+function asksForAnswer(entry: PostedEntry): boolean {
+	const asks = entry.kind === "Progress" ? "Blocker" : "Open input";
+	return (entry.fields ?? []).some(([name, value]) => name === asks && value.trim() !== "");
+}
+
+/**
+ * What a post names: an execution by its ID or UID (then its issue), or an issue. An execution ID with no file is
+ * `not_found.execution`; two files with one ID, `not_found.execution` with `duplicate`.
+ */
+async function findPostTarget(
+	content: ContentStore,
+	project: ProjectDetail,
+	ref: string,
+): Promise<Outcome<{ readonly target: ClaimTarget; readonly named: ExecutionFile | null }>> {
+	const parsed = parseExecutionRef(ref);
+	if (parsed.kind !== "other") {
+		const matches = (file: ExecutionFile): boolean =>
+			parsed.kind === "uid"
+				? file.uid === parsed.uid
+				: file.id === parsed.id || file.name.toLowerCase() === `${parsed.id.toLowerCase()}.md`;
+		// An ID reads the file of that name first, as `execution show` does; every file only when none has it.
+		const byName =
+			parsed.kind === "id"
+				? await loadExecutions(
+						content,
+						project.path,
+						project.uid,
+						(name) => name.toLowerCase() === `${parsed.id.toLowerCase()}.md`,
+					)
+				: null;
+		if (byName !== null && !byName.ok) return byName;
+		let named = byName?.value.filter(matches) ?? [];
+		if (named.length === 0) {
+			const files = await loadExecutions(content, project.path, project.uid);
+			if (!files.ok) return files;
+			named = files.value.filter(matches);
+		}
+		const unique = [...new Map(named.map((file) => [file.file, file])).values()];
+		if (unique.length > 1) {
+			return failure(
+				"not_found.execution",
+				`${unique.length} files in ${EXECUTIONS_FOLDER} are ${ref}: ${unique.map((file) => file.file).join(", ")}.`,
+				{
+					hint: "Post to the issue instead, and give the copied file a new uid and id.",
+					details: { ref, reason: "duplicate" },
+				},
+			);
+		}
+		const file = unique[0];
+		if (file !== undefined) {
+			if (file.issueUid === null) {
+				return failure(
+					"validation.failed",
+					`${file.file} names no issue, so ShipFR won't write to it until it is fixed.`,
+					{ details: { file: file.file, diagnostics: file.diagnostics } },
+				);
+			}
+			const target = await findTarget(content, project, file.issueUid, "Write to");
+			if (!target.ok) return target;
+			return success({ target: target.value, named: file });
+		}
+		if (parsed.kind === "id") {
+			return failure(
+				"not_found.execution",
+				`No execution in ${project.key ?? project.path} is ${ref}.`,
+				{
+					hint: "Run `shipfr execution list` (MCP: execution_list), or post to the issue.",
+					details: { ref, reason: "missing" },
+				},
+			);
+		}
+	}
+	const target = await findTarget(content, project, ref, "Write to");
+	if (!target.ok) return target;
+	return success({ target: target.value, named: null });
+}
+
+function endedFailure<T>(file: ExecutionFile, outcome: string): Outcome<T> {
+	return failure(
+		"execution.ended",
+		`${file.id ?? file.file} ended (${outcome})${file.endedAt === null ? "" : ` at ${file.endedAt}`}, so nothing more is written to it.`,
+		{
+			hint: "Post to the issue instead: with its live claim held, ShipFR opens a new execution for it.",
+			details: { outcome, ended_at: file.endedAt, file: file.file },
+		},
+	);
+}
+
+/** A refused renewal, said as a refused post: the claim's reason stays in the code and details. */
+function refusedPost<T>(refused: Outcome<unknown>, target: ClaimTarget): Outcome<T> {
+	if (refused.ok) throw new Error("not a refusal");
+	const { error } = refused;
+	if (error.code !== "conflict.claim_held") return refused as Outcome<T>;
+	const shown = target.id ?? target.file;
+	const d = error.details as { actor?: string; via?: string; expires_at?: string } | undefined;
+	return {
+		ok: false,
+		error: {
+			...error,
+			message: `${shown} is claimed by ${d?.actor ?? "someone else"} (${d?.via ?? "?"}) until ${d?.expires_at ?? "its lease ends"}, so nothing was written to its execution.`,
+		},
+	};
 }

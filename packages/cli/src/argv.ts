@@ -53,6 +53,12 @@ export function commandOf(argv: readonly string[]): CommandName {
 		"--client",
 		"--notes",
 		"--agent",
+		"--phase",
+		"--summary",
+		"--link",
+		"--blocker",
+		"--branch",
+		"--revision",
 	]);
 	const words = argv.filter((arg, i) => !arg.startsWith("-") && !takesValue.has(argv[i - 1] ?? ""));
 	if (words[0] === "workspace") return "workspace";

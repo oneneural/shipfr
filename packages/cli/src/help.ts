@@ -29,6 +29,10 @@ Start here:
   shipfr issue ac add ATL-42 "A revoked link says so"   also uncheck, remove; issue dod for Definition of Done
   shipfr issue claim ATL-42 --actor ship-cl   claim it for an hour; others get a conflict
   shipfr issue renew ATL-42 --for 2h    renew your claim; release ends it, revoke takes it back
+  shipfr execution start ATL-42 --actor ship-cl   claim it and open an execution, a record of the work
+  shipfr execution progress ATL-42 --phase build --summary "The route works"   renews the claim
+  shipfr execution handoff ATL-42 --body-file handoff.md   ### Done, ### Remaining, ### Next step
+  shipfr execution show ATL-42          its state, the last handoff and every entry
   shipfr workflow show                  the project's workflow: its states, transitions and gates
   shipfr workflow use software          switch workflow (or simple, or a file in .shipfr/workflows/)
   shipfr workflow use software --map todo=ready   moving issues in states it lacks

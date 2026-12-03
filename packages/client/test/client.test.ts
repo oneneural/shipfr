@@ -69,6 +69,17 @@ const inputs: { [K in keyof ShipfrApi]: Parameters<ShipfrApi[K]> } = {
 	listExecutions: [{ scope: { cwd: "/a" }, live: true }],
 	showExecution: [{ scope: { cwd: "/a" }, ref: "ATL-1-e1" }],
 	resumeExecution: [{ scope: { cwd: "/a" }, ref: "ATL-1-e1", holder: HOLDER }],
+	postProgress: [{ scope: { cwd: "/a" }, ref: "ATL-1", holder: HOLDER, summary: "S" }],
+	postHandoff: [
+		{
+			scope: { cwd: "/a" },
+			ref: "ATL-1",
+			holder: HOLDER,
+			done: "D",
+			remaining: "R",
+			next_step: "N",
+		},
+	],
 };
 
 describe("the service client", () => {

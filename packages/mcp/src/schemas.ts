@@ -5,12 +5,17 @@ import {
 	type EditIssueInput,
 	EXECUTION_ENTRIES_DEFAULT,
 	EXECUTION_ENTRIES_MAX,
+	EXECUTION_FACT_MAX,
+	EXECUTION_ITEM_MAX,
+	EXECUTION_ITEMS_MAX,
 	EXECUTION_LIST_DEFAULT,
 	EXECUTION_LIST_MAX,
 	LIST_PAGE_DEFAULT,
 	LIST_PAGE_MAX,
 	type ListDocsInput,
 	type ListIssuesInput,
+	type PostHandoffInput,
+	type PostProgressInput,
 	READY_PAGE_DEFAULT,
 	READY_PAGE_MAX,
 	type ReadyIssuesInput,
@@ -98,6 +103,16 @@ export type ExecutionShowArgs = Project & {
 	readonly limit?: number;
 	readonly cursor?: string;
 };
+/** A progress report from Markdown fields: the holder is the session's, and `body` is the CLI's. */
+export type ExecutionProgressArgs = Project &
+	Omit<PostProgressInput, "scope" | "holder" | "body" | "summary"> & { readonly summary: string };
+/** A handoff from its parts: the holder is the session's, and `body` is the CLI's. */
+export type ExecutionHandoffArgs = Project &
+	Omit<PostHandoffInput, "scope" | "holder" | "body" | "done" | "remaining" | "next_step"> & {
+		readonly done: string;
+		readonly remaining: string;
+		readonly next_step: string;
+	};
 export type IssueReleaseArgs = Project & { readonly ref: string };
 /** Resumes an execution by its handle; the holder is this session's, never an argument. */
 export type ExecutionResumeArgs = Project & { readonly ref: string };
@@ -551,6 +566,75 @@ export const executionShowSchema = exact<ExecutionShowArgs>()(
 			)
 			.exactOptional(),
 		cursor,
+	}),
+);
+
+const executionRef = text.describe(
+	"Your live execution: its ID (ATL-44-e1, any case) or UID, or the issue's readable ID or UID. You need the issue's live claim; an execution is opened for it if none is live.",
+);
+const entryText = (what: string) =>
+	text
+		.describe(
+			`${what} Markdown, without headings of level 1 to 3 (use #### and below) and with every code fence closed.`,
+		)
+		.exactOptional();
+const fact = (what: string) =>
+	text.describe(`${what} One line, at most ${EXECUTION_FACT_MAX} characters.`).exactOptional();
+const items = (what: string) =>
+	z
+		.array(text)
+		.max(EXECUTION_ITEMS_MAX)
+		.readonly()
+		.describe(
+			`${what} One line each, at most ${EXECUTION_ITEM_MAX} characters, up to ${EXECUTION_ITEMS_MAX} items.`,
+		)
+		.exactOptional();
+const entryKey = text
+	.describe(
+		"Optional. A new value for each report, such as a UUID. If the answer is lost, send the same call with the same key: the entry is appended at most once.",
+	)
+	.exactOptional();
+
+export const executionProgressSchema = exact<ExecutionProgressArgs>()(
+	z.strictObject({
+		project,
+		ref: executionRef,
+		phase: fact("Where the work is: plan, build, test, or your own word."),
+		summary: text.describe(
+			"What happened since the last report, in Markdown, without headings of level 1 to 3 and with every code fence closed. Required.",
+		),
+		links: items("Related links: URLs, issue IDs (ATL-46) or paths relative to the project root."),
+		blocker: entryText(
+			"A question or obstacle you are waiting on; the execution is then waiting until your next entry.",
+		),
+		idempotency_key: entryKey,
+	}),
+);
+
+export const executionHandoffSchema = exact<ExecutionHandoffArgs>()(
+	z.strictObject({
+		project,
+		ref: executionRef,
+		branch: fact("The branch the work is on."),
+		revision: fact("The source revision reached, such as a commit."),
+		summary: entryText("Why you hand off, or anything else the next session should read first."),
+		done: text.describe(
+			"What is done, in Markdown (a list is fine), without headings of level 1 to 3. Required.",
+		),
+		remaining: text.describe(
+			"What remains, in Markdown, without headings of level 1 to 3. Required.",
+		),
+		files: items("Files the work touched, as paths relative to the project root."),
+		decisions: entryText("Decisions made, and by whom."),
+		checks_run: items("Checks you ran and their results (self-reported)."),
+		problems: entryText("Problems found and not fixed."),
+		next_step: text.describe(
+			"The first thing the next session should do, in Markdown, without headings of level 1 to 3. Required.",
+		),
+		open_input: entryText(
+			"A question a person or the next session must answer; the execution is then waiting.",
+		),
+		idempotency_key: entryKey,
 	}),
 );
 

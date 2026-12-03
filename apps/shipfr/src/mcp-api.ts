@@ -168,6 +168,8 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 			listExecutions: through("listExecutions"),
 			showExecution: through("showExecution"),
 			resumeExecution: through("resumeExecution"),
+			postProgress: through("postProgress"),
+			postHandoff: through("postHandoff"),
 		},
 		async ensure() {
 			const api = await client();
@@ -190,7 +192,9 @@ function isKeyedWrite(method: keyof ShipfrApi, input: unknown): boolean {
 			method === "nextIssue" ||
 			method === "mountDocs" ||
 			method === "unmountDocs" ||
-			method === "useWorkflow") &&
+			method === "useWorkflow" ||
+			method === "postProgress" ||
+			method === "postHandoff") &&
 		typeof input === "object" &&
 		input !== null &&
 		"idempotency_key" in input &&

@@ -162,7 +162,7 @@ Table `executions` (schema 5, SHIP-277.3): one row per execution started on this
 - **Reading** (`readExecutions`, for `execution list` and `show`) follows the rules of [reading claims](#claims): one read transaction, read-only when this process hasn't written, never creating or migrating the file; a file before schema 5 has no executions. It gives every row of the project, every claim of the project (ended ones too), the high water and the epoch. `readClaim` and the fence's `readFence` also give the issue's rows.
 - An outcome the store doesn't know reads as damaged (`store.runtime_invalid`).
 
-The files themselves are project content: `.shipfr/executions/<id>.md`, created by a hard link like a new issue (never replacing one) and appended to by an atomic replace guarded by the revision read under the lock, both journaled and settled like issue writes ([appending to an execution file](#appending-to-an-execution-file)).
+The files themselves are project content: `.shipfr/executions/<id>.md`, created by a hard link like a new issue (never replacing one) and appended to by an atomic replace guarded by the revision read under the lock, both journaled and settled like issue writes ([appending to an execution file](#appending-to-an-execution-file)). A rolled-forward execution write frees its key, except a keyed progress or handoff append (SHIP-277.4), whose entry carries the answer planned before the write: its key gets that answer, so a resend never appends twice.
 
 ### Holder tokens, `holders/`
 
