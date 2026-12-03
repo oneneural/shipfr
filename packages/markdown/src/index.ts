@@ -1,4 +1,11 @@
 export {
+	type AppliedLines,
+	applyBodyLines,
+	type BodyLine,
+	type BodyLineEdit,
+	bodyLines,
+} from "./body-lines.ts";
+export {
 	type EditListItemsInput,
 	editListItems,
 	type ItemData,

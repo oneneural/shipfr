@@ -141,7 +141,7 @@ The CLI's claim tokens: one file per actor, named by the SHA-256 of the actor's 
 
 ## Replacing an issue file
 
-`editIssueFields(root, name, { fields, body?, expectedRevision })`, called by core under the project lock with the values that differ and the body, if asked (one write for everything):
+`editIssueFields(root, name, { fields, body?, lines?, expectedRevision })`, called by core under the project lock with the values that differ and the body, if asked, or line edits of the body (acceptance criteria; one write for everything):
 
 1. **Check the entry** with lstat: it must be a regular file, not a symbolic link, with one hard link (a rename would split others from it), and writable by this user (a person's read-only file is respected). Otherwise `io.failure` naming why, and nothing is touched.
 2. **Read** it with `O_NOFOLLOW` and `O_NONBLOCK`, at most 1 MiB, and call `@shipfr/markdown`'s `editSource` with the expected revision: a revision mismatch is `stale`, a file the splice can't edit `refused`, the same values `unchanged`. An edit that would make the file larger than 1 MiB (the most ShipFR reads) is `io.failure`. Nothing is written in those cases. `written` carries the keys whose bytes changed and the body as written.

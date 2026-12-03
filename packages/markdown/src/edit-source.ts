@@ -1,9 +1,10 @@
 import { isDeepStrictEqual } from "node:util";
 import { isAlias, isMap, isScalar, isSeq, Scalar } from "yaml";
+import type { BodyLineEdit } from "./body-lines.ts";
 import { isMalformed, type SourceDiagnostic, sourceError } from "./diagnostic.ts";
 import { findPair, type IssueSource, readIssueSource } from "./issue-source.ts";
 import { inPlaceOfNull, keyPlan, type Planned, refusal, type Splice } from "./plan.ts";
-import { bodyOf, planBody } from "./plan-body.ts";
+import { bodyOf, type PlannedBody, planBody, planBodyLines } from "./plan-body.ts";
 import {
 	collectionProblem,
 	isCollection,
@@ -41,8 +42,13 @@ export interface FieldValue {
 export interface EditSourceInput {
 	/** Distinct top-level keys, in the order missing ones are inserted. May be empty when `body` is given. */
 	readonly fields: readonly FieldValue[];
-	/** The new body: everything after the closing `---` line. Left alone when omitted. */
+	/** The new body: everything after the closing `---` line. Left alone when omitted. Not with `lines`. */
 	readonly body?: string;
+	/**
+	 * Line edits in the body (ADR 0012): a range inside one line replaced, or whole lines inserted, every other byte of
+	 * the body kept, its line breaks included. At least one when given. Not with `body`.
+	 */
+	readonly lines?: readonly BodyLineEdit[];
 	/** The revision the caller read. The edit applies only if the file still has exactly this content. */
 	readonly expectedRevision: string;
 }
@@ -94,8 +100,8 @@ export const SIMPLE_KEY = /^[A-Za-z_][A-Za-z0-9_-]*$/;
  * bytes and never writes. Every byte outside the splices is the original byte. Everything is edited or nothing is.
  */
 export function editSource(bytes: Uint8Array, input: EditSourceInput): EditSourceResult {
-	const { fields, body, expectedRevision } = input;
-	const invalid = checkInput(fields, body);
+	const { fields, body, lines, expectedRevision } = input;
+	const invalid = checkInput(fields, body, lines);
 	if (invalid !== null) return fail({ code: "invalid_input", message: invalid });
 
 	const currentRevision = revisionOf(bytes);
@@ -137,7 +143,13 @@ export function editSource(bytes: Uint8Array, input: EditSourceInput): EditSourc
 				break;
 		}
 	}
-	const plannedBody = body === undefined ? null : planBody(source, body);
+	let plannedBody: PlannedBody | null = null;
+	if (body !== undefined) plannedBody = planBody(source, body);
+	if (lines !== undefined) {
+		const planned = planBodyLines(source, lines);
+		if (!planned.ok) return fail({ code: "invalid_input", message: planned.message });
+		plannedBody = planned.planned;
+	}
 	const newBody = plannedBody?.kind === "replace" ? plannedBody.body : null;
 	if (plannedBody?.kind === "replace") splices.push(plannedBody.splice);
 
@@ -173,9 +185,22 @@ export function editSource(bytes: Uint8Array, input: EditSourceInput): EditSourc
 	};
 }
 
-function checkInput(fields: readonly FieldValue[], body: string | undefined): string | null {
-	if (fields.length === 0 && body === undefined) return "Name at least one key to set, or a body.";
+function checkInput(
+	fields: readonly FieldValue[],
+	body: string | undefined,
+	lines: readonly BodyLineEdit[] | undefined,
+): string | null {
+	if (fields.length === 0 && body === undefined && lines === undefined) {
+		return "Name at least one key to set, or a body.";
+	}
+	if (body !== undefined && lines !== undefined) return "Give a body or line edits, not both.";
+	if (lines?.length === 0) return "Give at least one line edit.";
 	if (body?.includes("\0")) return "The body must not contain a NUL character.";
+	const texts = (lines ?? []).flatMap((edit) =>
+		edit.kind === "splice" ? [edit.text] : edit.lines,
+	);
+	if (texts.some((text) => text.includes("\0")))
+		return "A line edit must not contain a NUL character.";
 	const seen = new Set<string>();
 	for (const { key, value } of fields) {
 		if (!SIMPLE_KEY.test(key)) return `"${key}" is not a key ShipFR edits.`;

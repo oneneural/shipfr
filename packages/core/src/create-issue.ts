@@ -5,6 +5,7 @@ import {
 	type Outcome,
 	type ProjectDetail,
 } from "@shipfr/contracts";
+import { newIssueBody } from "./criteria.ts";
 import { type NewIssueValues, parseNewIssueValues, statusWord } from "./edit-values.ts";
 import { publish } from "./events.ts";
 import { parseIdempotencyKey } from "./idempotency.ts";
@@ -104,6 +105,12 @@ async function create(
 	const projectKey = current.key ?? "";
 	const uid = ports.ids.uuid();
 	const createdAt = wholeSeconds(ports.clock.now());
+	// The workflow's Definition of Done is copied into the new issue, after its acceptance criteria (ADR 0012).
+	const body = newIssueBody(
+		decided.body,
+		decided.acceptanceCriteria,
+		workflow.value.definition_of_done,
+	);
 
 	let name = "";
 	for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
@@ -115,7 +122,7 @@ async function create(
 		const write = await ports.content.createIssueFile(
 			current.path,
 			name,
-			{ fields, body: decided.body },
+			{ fields, body },
 			session.attempt({ issueUid: uid, issueId: id, expectedRevision: null }),
 		);
 		if (write.kind === "exists") {

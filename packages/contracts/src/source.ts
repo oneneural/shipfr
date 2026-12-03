@@ -13,5 +13,7 @@ export type ParsedSource =
 			readonly keyLines: ReadonlyMap<string, number>;
 			/** The text after the closing `---` line. */
 			readonly body: string;
+			/** The 1-based line the body starts on: the line after the closing `---` line. */
+			readonly bodyLine: number;
 	  }
 	| { readonly ok: false; readonly revision: string; readonly diagnostics: readonly Diagnostic[] };

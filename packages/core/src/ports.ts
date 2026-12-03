@@ -8,6 +8,7 @@ import type {
 	ParsedSource,
 	ShipfrError,
 } from "@shipfr/contracts";
+import type { BodyLineEdit } from "@shipfr/markdown";
 
 /**
  * The interfaces core needs from the outside world. Adapters implement them (the store for files, the app for the
@@ -188,8 +189,10 @@ export interface FieldEdit {
 /** An edit core decided on: the new values and body, and the exact revision the file must still have. */
 export interface FieldsEdit {
 	readonly fields: readonly FieldEdit[];
-	/** The new body, written with the file's newline; left alone when omitted. */
+	/** The new body, written with the file's newline; left alone when omitted. Not with `lines`. */
 	readonly body?: string;
+	/** Line edits in the body (ADR 0012's criteria): every other byte of the body is kept. Not with `body`. */
+	readonly lines?: readonly BodyLineEdit[];
 	readonly expectedRevision: string;
 }
 

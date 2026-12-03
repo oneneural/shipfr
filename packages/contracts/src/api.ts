@@ -19,7 +19,7 @@ import type {
 	UnmountDocsInput,
 } from "./docs.ts";
 import type { ShipfrError } from "./errors.ts";
-import type { IssueCreate, IssueEdit, IssueList, IssueShow } from "./issue.ts";
+import type { CriteriaEditInput, IssueCreate, IssueEdit, IssueList, IssueShow } from "./issue.ts";
 import type {
 	AddProjectResult,
 	ProjectDetail,
@@ -183,6 +183,12 @@ export interface EditIssueInput {
 	 */
 	readonly body?: string;
 	/**
+	 * Adds, checks, unchecks or removes acceptance criteria or Definition of Done items in the body (ADR 0012), changing
+	 * only their characters. Not with `body`. On an issue someone holds, checking and unchecking need the holder's
+	 * live claim, as a protected field does; adding and removing stay open.
+	 */
+	readonly criteria?: CriteriaEditInput;
+	/**
 	 * The revision the caller read: `sha256:` and the full hex digest, or at least its first 12 digits (as
 	 * `issue show` prints it). The edit applies only to a file that still has it. Without it, the edit applies to
 	 * the bytes ShipFR reads under the project lock.
@@ -230,6 +236,11 @@ export interface CreateIssueInput {
 	readonly due?: string;
 	/** Markdown text without NUL, at most 1 MiB in UTF-8, written after the closing `---` line with LF newlines. */
 	readonly body?: string;
+	/**
+	 * Acceptance criteria, numbered `AC-1` up and added to the body as ADR 0012 says: each a non-empty single line, as
+	 * for `CriteriaEditInput.texts`. The project's Definition of Done, if its workflow has one, is added after them.
+	 */
+	readonly acceptance_criteria?: readonly string[];
 	/**
 	 * A key that makes the write safe to send again (SHIP-36): 1 to 128 letters, digits, `.`, `_`, `:` or `-`, such
 	 * as a new UUID for each intended change. A second call with the same key and the same input returns the first

@@ -8,6 +8,7 @@ export type ErrorCode =
 	| "not_found.issue"
 	| "not_found.document"
 	| "not_found.mount"
+	| "not_found.criterion"
 	| "scope.no_project"
 	| "scope.ambiguous"
 	| "identity.ambiguous_id"
@@ -64,6 +65,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"not_found.issue": "not_found",
 	"not_found.document": "not_found",
 	"not_found.mount": "not_found",
+	"not_found.criterion": "not_found",
 	"scope.no_project": "not_found",
 	"scope.ambiguous": "ambiguous_project",
 	"identity.ambiguous_id": "ambiguous_issue",

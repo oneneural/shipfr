@@ -118,6 +118,92 @@ export interface IssueDetail extends IssueSummary {
 	readonly documents: readonly string[];
 	/** The text after the closing `---` line, as written; null when the file can't be parsed. */
 	readonly body: string | null;
+	/** The acceptance criteria and Definition of Done read from the body (ADR 0012); null when there is no body. */
+	readonly criteria: IssueCriteria | null;
+}
+
+/** The two task lists an issue's body may hold (ADR 0012), in the order they are shown. */
+export type CriteriaSection = "acceptance_criteria" | "definition_of_done";
+
+export const CRITERIA_SECTIONS: readonly CriteriaSection[] = [
+	"acceptance_criteria",
+	"definition_of_done",
+];
+
+/** The heading of each section in the body, and how text output names it. */
+export const CRITERIA_SECTION_LABEL: Readonly<Record<CriteriaSection, string>> = {
+	acceptance_criteria: "Acceptance criteria",
+	definition_of_done: "Definition of Done",
+};
+
+/** The prefix of each section's IDs: `AC-1`, `DOD-1`. */
+export const CRITERIA_PREFIX: Readonly<Record<CriteriaSection, "AC" | "DOD">> = {
+	acceptance_criteria: "AC",
+	definition_of_done: "DOD",
+};
+
+/** One item of a section: `- [ ] AC-1 text`. */
+export interface Criterion {
+	/** `AC-<n>` or `DOD-<n>`; null for an item without a valid ID (a `criteria.missing_id` note), which commands can't name. */
+	readonly id: string | null;
+	/** The item's text, trimmed, without the `~~` of a removed item. */
+	readonly text: string;
+	/** Self-reported: a box someone checked, not evidence that a test passed. */
+	readonly checked: boolean;
+	/** Struck through (`~~text~~`): kept with its ID, never counted, never checked. */
+	readonly removed: boolean;
+	/** The 1-based line of the item in the file. */
+	readonly line: number;
+}
+
+/** One section's items in body order, and the progress derived from them (never stored). */
+export interface CriteriaList {
+	readonly items: readonly Criterion[];
+	/** Checked items that are not removed. */
+	readonly checked: number;
+	/** Items that are not removed. */
+	readonly total: number;
+}
+
+export interface IssueCriteria {
+	readonly acceptance_criteria: CriteriaList;
+	readonly definition_of_done: CriteriaList;
+	/** Always true: checked means someone checked the box, not that it was verified. */
+	readonly checked_is_self_reported: true;
+}
+
+/** What a criteria command does: add new items, or check, uncheck or remove (strike through) items by ID. */
+export type CriteriaAction = "add" | "check" | "uncheck" | "remove";
+
+/** Why a criteria command can't change an item it names (`not_found.criterion`'s `details.reason`). */
+export type CriterionRefusal = "missing" | "removed" | "duplicate";
+
+/** One criteria command on one section, as part of an issue edit (ADR 0012). */
+export interface CriteriaEditInput {
+	readonly section: CriteriaSection;
+	readonly action: CriteriaAction;
+	/**
+	 * `check`, `uncheck`, `remove`: the items, as `AC-2` or `DOD-2` (the section's prefix, any case), each once, at
+	 * least one.
+	 */
+	readonly ids?: readonly string[];
+	/**
+	 * `add`: the new items' texts in order, each a non-empty single line without control characters, not wrapped in
+	 * `~~`; at least one. They are numbered from one more than the section's highest number, removed items included.
+	 */
+	readonly texts?: readonly string[];
+}
+
+/** What a criteria command did with each item, and the section after it. */
+export interface CriteriaEdit {
+	readonly section: CriteriaSection;
+	readonly action: CriteriaAction;
+	/** The items it added, checked, unchecked or removed, as they are now, in the order given. */
+	readonly changed: readonly Criterion[];
+	/** Items already in the asked state (checked for check, unchecked for uncheck): nothing to do for them. */
+	readonly already: readonly Criterion[];
+	/** The section after the command. */
+	readonly list: CriteriaList;
 }
 
 /** The project an issue command worked on. */
@@ -274,6 +360,8 @@ export interface IssueEdit {
 	 * What an edit that adds or removes dependencies did with each issue it named (ADR 0001); absent for other edits.
 	 */
 	readonly dependencies?: DependencyEdit;
+	/** What a criteria command did with each item it named (ADR 0012); absent for other edits. */
+	readonly criteria?: CriteriaEdit;
 	/** The status before the edit, whether or not it was edited. */
 	readonly previous_status: IssueStatus;
 	readonly previous_revision: string;
