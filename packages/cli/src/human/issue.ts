@@ -93,8 +93,7 @@ No issues match${filterText}${list.blocked_filter === true ? " (blocked)" : list
 	});
 
 	const troubled = issues.filter((issue) => issue.diagnostics.some((d) => d.severity !== "note"));
-	const filtered =
-		filter !== null || list.blocked_filter !== null || parentText !== "";
+	const filtered = filter !== null || list.blocked_filter !== null || parentText !== "";
 	const counted = filtered
 		? `${issues.length} of ${count(total, "issue")}${filterText}${list.blocked_filter === null ? "" : list.blocked_filter ? " (blocked)" : " (not blocked)"}`
 		: count(total, "issue");

@@ -275,7 +275,7 @@ describe("MCP issue_section", () => {
 });
 
 describe("shipfr issue list filters", () => {
-	it("combines --label, --assignee, --type, --status and --parent, in text and --json", async () => {
+	it("combines --label, --assignee, --type, --status, --parent and --milestone, in text and --json", async () => {
 		const { m, atlas } = await registered();
 		const create = async (args: readonly string[]): Promise<void> => {
 			const run = await m.run(["issue", "create", ...args], atlas);
@@ -352,5 +352,59 @@ describe("shipfr issue list filters", () => {
 		expect(text.stdout).toContain("ATL-42.1");
 		expect(text.stdout).not.toContain("ATL-42.2");
 		expect(text.stdout).toContain("(labelled backend) (assigned to dana)");
+
+		expect((await m.run(["milestone", "create", "--title", "Sign-in"], atlas)).code).toBe(0);
+		for (const ref of ["ATL-42.1", "ATL-42.3"]) {
+			const edit = await m.run(["issue", "edit", ref, "--milestone", "m-1"], atlas);
+			expect(edit.code, edit.stderr).toBe(0);
+		}
+		const all = [
+			"issue",
+			"list",
+			"--milestone",
+			"M-1",
+			"--parent",
+			"ATL-42",
+			"--label",
+			"backend",
+			"--assignee",
+			"dana",
+			"--status",
+			"todo",
+		];
+		const filed = success<IssueList>(await m.run([...all, "--json"], atlas)).data;
+		expect(filed.issues.map((issue) => issue.id)).toEqual(["ATL-42.1"]);
+		expect(filed).toMatchObject({
+			milestone_filter: { id: "m-1" },
+			parent_filter: { id: "ATL-42" },
+			label_filter: ["backend"],
+			assignee_filter: ["dana"],
+		});
+		const filedText = await m.run(all, atlas);
+		expect(filedText.code, filedText.stderr).toBe(0);
+		expect(filedText.stdout).toContain(
+			"(children of ATL-42) (milestone m-1) (labelled backend) (assigned to dana)",
+		);
+
+		const first = success<IssueList>(
+			await m.run(
+				["issue", "list", "--milestone", "m-1", "--label", "backend", "--limit", "1", "--json"],
+				atlas,
+			),
+		).data;
+		expect(first.issues.map((issue) => issue.id)).toEqual(["ATL-42.1"]);
+		const cursor = first.next_cursor ?? "";
+		const rest = success<IssueList>(
+			await m.run(
+				["issue", "list", "--milestone", "m-1", "--label", "backend", "--cursor", cursor, "--json"],
+				atlas,
+			),
+		).data;
+		expect(rest.issues.map((issue) => issue.id)).toEqual(["ATL-42.3"]);
+		const moved = await m.run(
+			["issue", "list", "--milestone", "m-1", "--label", "ux", "--cursor", cursor, "--json"],
+			atlas,
+		);
+		expect(moved.code).not.toBe(0);
 	});
 });
