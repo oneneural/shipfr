@@ -57,6 +57,54 @@ export async function readyIssues(
 		}
 	}
 
+	const work = await readyWork(content, claims, project);
+	if (!work.ok) return work;
+	const { ready, excluded, states } = work.value;
+	const rest = after === null ? ready : ready.filter(({ key }) => compareKeys(key, after) > 0);
+	const page = rest.slice(0, limit);
+	const last = page.at(-1);
+	return success(
+		{
+			project: refOf(project),
+			issues: page.map(({ row }) => row),
+			ready: ready.length,
+			excluded,
+			next_cursor:
+				rest.length > page.length && last !== undefined
+					? encodeCursor(project.uid, last.key)
+					: null,
+			states,
+		},
+		work.warnings,
+	);
+}
+
+/** One ready issue as core keeps it: where it sorts, its row, and its file's name in `.shipfr/issues/`. */
+interface ReadyEntry {
+	readonly key: SortKey;
+	readonly row: ReadyIssue;
+	readonly name: string;
+	/** Relative to the project root. */
+	readonly file: string;
+}
+
+/** A project's whole ready work, in order, with what was left out, and the warnings of reading its claims. */
+export interface ReadyWork {
+	readonly ready: readonly ReadyEntry[];
+	readonly excluded: Readonly<Record<ReadyExclusion, number>>;
+	readonly states: readonly WorkflowState[];
+}
+
+/**
+ * Every ready issue of a project in order, and the others counted under their first reason (ADR 0013): the one
+ * judgement `readyIssues` pages and `nextIssue` takes the first of. Reads the issue files and the live claims once,
+ * never creating or migrating the runtime store.
+ */
+export async function readyWork(
+	content: ContentReader,
+	claims: { readonly reader: ClaimReader; readonly clock: Clock },
+	project: ProjectDetail,
+): Promise<Outcome<ReadyWork>> {
 	const loaded = await loadProjectIssues(content, project);
 	if (!loaded.ok) return loaded;
 	const { files, workflow } = loaded.value;
@@ -74,31 +122,14 @@ export async function readyIssues(
 		waiting: 0,
 		claimed: 0,
 	};
-	const ready: { key: SortKey; row: ReadyIssue }[] = [];
-	for (const { detail } of files) {
+	const ready: ReadyEntry[] = [];
+	for (const { name, detail } of files) {
 		const judged = judge(detail, states, issues, live.claims);
-		if (judged.ok) ready.push(judged);
+		if (judged.ok) ready.push({ key: judged.key, row: judged.row, name, file: detail.file });
 		else excluded[judged.reason] += 1;
 	}
 	ready.sort((a, b) => compareKeys(a.key, b.key));
-
-	const rest = after === null ? ready : ready.filter(({ key }) => compareKeys(key, after) > 0);
-	const page = rest.slice(0, limit);
-	const last = page.at(-1);
-	return success(
-		{
-			project: refOf(project),
-			issues: page.map(({ row }) => row),
-			ready: ready.length,
-			excluded,
-			next_cursor:
-				rest.length > page.length && last !== undefined
-					? encodeCursor(project.uid, last.key)
-					: null,
-			states,
-		},
-		live.warnings.map(readyWarning),
-	);
+	return success({ ready, excluded, states }, live.warnings.map(readyWarning));
 }
 
 type Judged =

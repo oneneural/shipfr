@@ -60,6 +60,7 @@ function fakeApi(
 		workspace: answer("workspace"),
 		listIssues: answer("listIssues"),
 		readyIssues: answer("readyIssues"),
+		nextIssue: answer("nextIssue"),
 		showIssue: answer("showIssue"),
 		editIssue: answer("editIssue"),
 		createIssue: answer("createIssue"),
@@ -119,7 +120,7 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("tools/list", () => {
-	it("lists the twenty tools with titles, annotations and object input schemas", async () => {
+	it("lists the twenty-one tools with titles, annotations and object input schemas", async () => {
 		const client = await connect(fakeApi());
 		const { tools } = await client.listTools();
 		expect(tools.map((t) => t.name)).toStrictEqual([
@@ -128,6 +129,7 @@ describe("tools/list", () => {
 			"workflow_show",
 			"issue_list",
 			"issue_ready",
+			"issue_next",
 			"issue_show",
 			"doc_list",
 			"doc_show",
@@ -157,6 +159,13 @@ describe("tools/list", () => {
 			"project",
 			"limit",
 			"cursor",
+		]);
+		expect(byName.issue_next?.annotations?.readOnlyHint).toBe(false);
+		expect(Object.keys(byName.issue_next?.inputSchema.properties ?? {})).toStrictEqual([
+			"project",
+			"claim",
+			"lease_minutes",
+			"idempotency_key",
 		]);
 		expect(byName.workflow_show?.annotations?.readOnlyHint).toBe(true);
 		expect(byName.doc_list?.annotations?.readOnlyHint).toBe(true);
@@ -261,6 +270,7 @@ describe("tools/list", () => {
 		expect(client.getInstructions()).toContain("idempotency_key");
 		expect(client.getInstructions()).toContain("issue_claim");
 		expect(client.getInstructions()).toContain("issue_ready");
+		expect(client.getInstructions()).toContain("issue_next");
 		expect(client.getInstructions()).toContain("issue_block");
 		expect(client.getInstructions()).toContain("search");
 		expect(client.getServerVersion()).toMatchObject({ name: "shipfr", version: "1.2.3" });
@@ -281,6 +291,13 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 			{ project: "ATL", limit: 5, cursor: "c1" },
 			"readyIssues",
 			{ scope: { cwd: CWD, project: "ATL" }, limit: 5, cursor: "c1" },
+		],
+		["issue_next", {}, "nextIssue", { scope: { cwd: CWD } }],
+		[
+			"issue_next",
+			{ project: "ATL", lease_minutes: 30 },
+			"nextIssue",
+			{ scope: { cwd: CWD, project: "ATL" }, lease_minutes: 30 },
 		],
 		["doc_show", { path: "docs/a.md" }, "showDoc", { scope: { cwd: CWD }, path: "docs/a.md" }],
 		[
@@ -920,6 +937,72 @@ describe("claims", () => {
 			],
 		]);
 		expect(JSON.stringify(envelope)).not.toContain(TOKEN);
+	});
+
+	it("issue_next with claim takes it with the session's holder, and the session releases it at the end", async () => {
+		const calls: Calls = [];
+		const project = {
+			uid: "019b3fa1-2ce8-7000-8000-000000000001",
+			key: "ATL",
+			name: "Atlas",
+			path: CWD,
+			state: "ok",
+		};
+		const row = {
+			uid: "u7",
+			id: "ATL-7",
+			title: "T",
+			status: "todo",
+			status_label: "To Do",
+			priority: null,
+			labels: [],
+			criteria_progress: null,
+			revision: `sha256:${"0".repeat(64)}`,
+			prerequisites: 0,
+		};
+		const client = await connect(
+			fakeApi(
+				{
+					nextIssue: ok({ project, issue: row, claim: view }),
+					releaseClaim: held("u7", "released", null),
+				},
+				calls,
+			),
+		);
+		const { envelope, isError } = await call(client, "issue_next", {
+			claim: true,
+			lease_minutes: 30,
+			idempotency_key: "pick-1",
+		});
+		expect(isError).toBeFalsy();
+		expect(envelope.command).toBe("issue.next");
+		expect(calls).toStrictEqual([
+			[
+				"nextIssue",
+				{
+					scope: { cwd: CWD },
+					claim: true,
+					holder: { token: TOKEN, actor: "ship-cl", via: "mcp test" },
+					lease_minutes: 30,
+					idempotency_key: "pick-1",
+				},
+			],
+		]);
+		expect(JSON.stringify(envelope)).not.toContain(TOKEN);
+		calls.length = 0;
+		const server = open[0];
+		await client.close();
+		await server?.close();
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(
+			calls.filter(([name]) => name === "releaseClaim").map(([, input]) => input),
+		).toStrictEqual([
+			{
+				scope: { cwd: CWD, project: project.uid },
+				ref: "u7",
+				holder: { token: TOKEN, actor: "ship-cl", via: "mcp" },
+			},
+		]);
 	});
 
 	it("renews and releases with the same holder", async () => {

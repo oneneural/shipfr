@@ -436,6 +436,7 @@ export interface ProjectLocks {
 export type KeyedOperation =
 	| "issue.create"
 	| "issue.edit"
+	| "issue.next"
 	| "doc.mount"
 	| "doc.unmount"
 	| "workflow.use";

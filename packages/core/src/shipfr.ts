@@ -14,6 +14,7 @@ import { editIssue } from "./edit-issue.ts";
 import { indexStatus, rebuildIndex } from "./index-admin.ts";
 import { listIssues, showIssue } from "./issues.ts";
 import { mountDocs, unmountDocs } from "./mount-docs.ts";
+import { claimNext, peekNext } from "./next.ts";
 import { caught, success } from "./outcome.ts";
 import type {
 	ClaimReader,
@@ -137,6 +138,20 @@ export function createShipfr(ports: Ports): ShipfrApi {
 		readyIssues: ({ scope, ...ask }) =>
 			guard(() =>
 				inProject(scope, "read", (project) => readyIssues(reader.content, claims, project, ask)),
+			),
+		// Without claim, reads as readyIssues does. With it, the pick and the claim happen under the project lock, like
+		// `issue claim`, so a paused project refuses it and two callers never get the same issue (ADR 0013).
+		nextIssue: ({ scope, ...ask }) =>
+			guard(() =>
+				ask.claim === true
+					? inProject(scope, "write", (project) =>
+							ports.locks.withProjectLock(project.uid, async () => {
+								const gate = await gateWrite(ports, project);
+								if (!gate.ok) return gate;
+								return decorate(await claimNext(ports, project, ask), gate.value, undefined);
+							}),
+						)
+					: inProject(scope, "read", (project) => peekNext(reader.content, claims, project, ask)),
 			),
 		// The one write to issue files: it gets the writer and the project locks, and checks the branch under the lock.
 		editIssue: ({ scope, ...edit }) =>

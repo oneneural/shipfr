@@ -91,6 +91,7 @@ Start here:
   shipfr issue list                     the project's issues, by number
   shipfr issue list --status in_progress,review
   shipfr issue ready                    what you can start: ready issues, in order, with what was left out
+  shipfr next --claim --actor ship-cl   take the first ready issue and claim it in one step
   shipfr issue show ATL-42              one issue: fields, body and problems
   shipfr issue edit ATL-42 --status in_progress
   shipfr issue edit ATL-42 --priority high --assignee dana --due 2026-12-15
@@ -1200,6 +1201,47 @@ export async function runCli(io: CliIo): Promise<number> {
 			report("issue.revoke", outcome, (value, here) => human.issueClaim(value, "revoke", here));
 		});
 
+	// Next (ADR 0013): the first ready issue; with --claim, picked and claimed in one step, so two agents never get
+	// the same one. `shipfr next` is the same command.
+	const next = (parent: Command, name: string): void => {
+		parent
+			.command(name)
+			.description(
+				"the next issue to start: the first of issue ready; with --claim, claim it in the same step so no one else gets it",
+			)
+			.option("--claim", "claim it for you in the same step (the status is unchanged)")
+			.option(...LEASE_OPTION)
+			.option(...ACTOR_OPTION)
+			.option(
+				"--idempotency-key <key>",
+				"with --claim, claim at most once: running it again with the same key returns the same issue",
+			)
+			.action(async (_options: unknown, command: Command) => {
+				ran = "issue.next";
+				const options = command.optsWithGlobals<
+					ClaimOptions & { claim?: boolean; idempotencyKey?: string }
+				>();
+				const lease = leaseOf(options);
+				if (typeof lease === "string") return usage(lease);
+				let holder: ClaimHolder | undefined;
+				if (options.claim === true) {
+					const made = await holderOf("issue.next", options);
+					if (made === null) return;
+					holder = made;
+				}
+				const outcome = await io.api.nextIssue({
+					scope: scopeOf(io.cwd, options.project),
+					...(options.claim === true ? { claim: true } : {}),
+					...(holder === undefined ? {} : { holder }),
+					...lease,
+					...keyOf(options),
+				});
+				report("issue.next", outcome, (value, here) => human.nextIssue(value, here));
+			});
+	};
+	next(issue, "next");
+	next(program, "next");
+
 	program
 		.command("search <query...>")
 		.description(
@@ -1782,6 +1824,7 @@ function commandOf(argv: readonly string[]): CommandName {
 	if (words[0] === "workspace") return "workspace";
 	if (words[0] === "open") return "open";
 	if (words[0] === "search") return "search";
+	if (words[0] === "next") return "issue.next";
 	if (words[0] === "index") {
 		if (words[1] === "status") return "index.status";
 		if (words[1] === "rebuild") return "index.rebuild";
@@ -1806,6 +1849,7 @@ function commandOf(argv: readonly string[]): CommandName {
 	if (words[0] === "issue") {
 		if (words[1] === "list") return "issue.list";
 		if (words[1] === "ready") return "issue.ready";
+		if (words[1] === "next") return "issue.next";
 		if (words[1] === "show") return "issue.show";
 		if (words[1] === "edit") return "issue.edit";
 		if (words[1] === "block") return "issue.block";

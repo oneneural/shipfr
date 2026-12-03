@@ -27,7 +27,7 @@ import type {
 	IssueShow,
 	TaskItemInput,
 } from "./issue.ts";
-import type { ReadyIssuesInput, ReadyList } from "./ready.ts";
+import type { NextIssue, NextIssueInput, ReadyIssuesInput, ReadyList } from "./ready.ts";
 import type {
 	AddProjectResult,
 	ProjectDetail,
@@ -302,6 +302,11 @@ export interface ShipfrApi {
 	 * and why. Reads only: never a project file, never the runtime store's creation or migration.
 	 */
 	readyIssues(input: ReadyIssuesInput): Promise<Outcome<ReadyList>>;
+	/**
+	 * The next ready issue (ADR 0013): the first row of `readyIssues`, or `ready.none`. With `claim`, it is picked and
+	 * claimed for the holder in one step under the project lock; the status never changes.
+	 */
+	nextIssue(input: NextIssueInput): Promise<Outcome<NextIssue>>;
 	editIssue(input: EditIssueInput): Promise<Outcome<IssueEdit>>;
 	createIssue(input: CreateIssueInput): Promise<Outcome<IssueCreate>>;
 	/** Claims an issue for the holder, or renews the holder's own live claim (SHIP-37). */
