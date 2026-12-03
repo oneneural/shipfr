@@ -27,7 +27,7 @@ import { bin, shipfr } from "./service-harness.ts";
 
 // SHIP-277.3, ADR 0014: an execution opened by `execution start` or a claim with start, read by `execution list` and
 // `execution show`, shown by `issue show` over the CLI and MCP, and ended by a release or revoke. Every MCP client is
-// closed, and the service its `mcp start` started is stopped (service-harness's afterEach).
+// closed, and the service its `mcp start` started is stopped (harness.ts's afterEach).
 
 type M = ReturnType<typeof machine>;
 

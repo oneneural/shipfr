@@ -1,5 +1,5 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { cpSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
@@ -31,7 +31,7 @@ import {
 } from "./service-harness.ts";
 
 // SHIP-10.3: `shipfr mcp start` from the built binary, driven by the SDK's own client over stdio, as an agent's MCP
-// client runs it. Every service an MCP server starts is stopped after the test (service-harness's afterEach).
+// client runs it. Every service an MCP server starts is stopped after the test (harness.ts's afterEach).
 
 type M = ReturnType<typeof machine>;
 
@@ -43,7 +43,7 @@ interface Agent {
 
 const agents: Agent[] = [];
 const children: ChildProcess[] = [];
-/** Every machine an MCP server ran on: the service it may have started is stopped even if the test failed first. */
+/** Every machine an MCP server ran on in this test. */
 const machines = new Set<M>();
 
 afterEach(async () => {
@@ -53,17 +53,7 @@ afterEach(async () => {
 		if (child.exitCode === null && child.pid !== undefined && alive(child.pid))
 			child.kill("SIGKILL");
 	}
-	for (const m of machines) {
-		const files = serviceFiles(m);
-		// A start still under way has its lock and soon its record.
-		if (existsSync(files.lock))
-			await until(() => files.read() !== null, 5_000).catch(() => undefined);
-		const record = files.read();
-		if (record === null || !alive(record.pid)) continue;
-		shipfr(["service", "stop"], m.home, m);
-		// Only the pid this machine's record names, and only if asking it to stop didn't work.
-		if (alive(record.pid)) process.kill(record.pid, "SIGKILL");
-	}
+	// The services they started are stopped by harness.ts's afterEach, which runs after this one.
 	machines.clear();
 });
 
