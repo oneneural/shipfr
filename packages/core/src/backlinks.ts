@@ -1,13 +1,9 @@
-import {
-	ISSUE_STATUSES,
-	type IssueStatus,
-	type LinkedIssue,
-	type ProjectDetail,
-} from "@shipfr/contracts";
+import type { LinkedIssue, ProjectDetail } from "@shipfr/contracts";
 import { inBatches } from "./batches.ts";
 import { fileNameId, ISSUES_FOLDER, viewIssue } from "./issue-view.ts";
 import type { ContentReader, IndexedIssue, SearchIndex } from "./ports.ts";
 import { PortFailure } from "./ports.ts";
+import { isStateSlug } from "./values.ts";
 
 /** What finding a document's linked issues reads: the issue files and, only through its read, the search index. */
 export type BacklinkPorts = {
@@ -59,9 +55,7 @@ function linkedOf(
 		uid: issue.uid,
 		id: issue.id,
 		title: issue.title,
-		status: ISSUE_STATUSES.includes(issue.status as IssueStatus)
-			? (issue.status as IssueStatus)
-			: null,
+		status: isStateSlug(issue.status) ? issue.status : null,
 		file: `${ISSUES_FOLDER}/${name}`,
 	};
 }

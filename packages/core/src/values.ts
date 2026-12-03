@@ -1,10 +1,4 @@
-import {
-	BLOCKED_TYPES,
-	ESTIMATE_UNITS,
-	ISSUE_STATUSES,
-	PRIORITIES,
-	type ValidationCode,
-} from "@shipfr/contracts";
+import { BLOCKED_TYPES, ESTIMATE_UNITS, PRIORITIES, type ValidationCode } from "@shipfr/contracts";
 
 /** A value that breaks its key's rule: `wrong_type` or `bad_value`, and what the value must be. */
 interface ValueProblem {
@@ -80,8 +74,8 @@ export const readableId: ValueCheck = (value) => {
 	return isReadableId(value) ? null : badValue(expected);
 };
 
-/** One of a fixed set of plain strings, such as the statuses. */
-function oneOf(values: readonly string[]): ValueCheck {
+/** One of a fixed set of plain strings, such as the statuses of a project's workflow. */
+export function oneOf(values: readonly string[]): ValueCheck {
 	const expected = `one of ${values.join(", ")}`;
 	return (value) => {
 		if (typeof value !== "string") return wrongType(expected);
@@ -89,7 +83,19 @@ function oneOf(values: readonly string[]): ValueCheck {
 	};
 }
 
-export const status: ValueCheck = oneOf(ISSUE_STATUSES);
+/**
+ * A status checked only for its form, a state's slug (ADR 0012): where the workflow is invalid or not read. Where it
+ * is read, `oneOf` its states checks it.
+ */
+export function isStateSlug(value: unknown): value is string {
+	return typeof value === "string" && /^[a-z][a-z0-9_]{0,31}$/.test(value);
+}
+
+export const statusForm: ValueCheck = (value) => {
+	const expected = "a state's slug: a lowercase letter, then lowercase letters, digits and _";
+	if (typeof value !== "string") return wrongType(expected);
+	return /^[a-z][a-z0-9_]{0,31}$/.test(value) ? null : badValue(expected);
+};
 export const priority: ValueCheck = oneOf(PRIORITIES);
 export const blockedType: ValueCheck = oneOf(BLOCKED_TYPES);
 

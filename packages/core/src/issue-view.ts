@@ -35,8 +35,15 @@ export function fileNameId(name: string): string | null {
 	return FILE_NAME_ID.exec(name)?.[1] ?? null;
 }
 
-/** An issue file as it is on disk: its values where they follow their rule, and every problem on its own. */
-export function viewIssue(name: string, read: Exclude<SourceRead, { kind: "missing" }>): IssueFile {
+/**
+ * An issue file as it is on disk: its values where they follow their rule, and every problem on its own. `states`
+ * are the slugs of the project's workflow; without them the status is checked only for its form.
+ */
+export function viewIssue(
+	name: string,
+	read: Exclude<SourceRead, { kind: "missing" }>,
+	states?: readonly string[] | null,
+): IssueFile {
 	const file = `${ISSUES_FOLDER}/${name}`;
 	const empty = {
 		uid: null,
@@ -91,7 +98,7 @@ export function viewIssue(name: string, read: Exclude<SourceRead, { kind: "missi
 		};
 	}
 
-	const validation = validateIssue(source);
+	const validation = validateIssue(source, states ?? null);
 	const value = (key: string): unknown =>
 		validation.brokenKeys.has(key) ? null : (source.data[key] ?? null);
 	const detail = {

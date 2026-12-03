@@ -1,10 +1,5 @@
-import {
-	ISSUE_STATUSES,
-	type IssueStatus,
-	type IssueSummary,
-	type ServiceEvent,
-	STATUS_LABEL,
-} from "@shipfr/contracts";
+import type { IssueStatus, IssueSummary, ServiceEvent } from "@shipfr/contracts";
+import { KNOWN_STATUSES, statusLabel } from "./statuses.ts";
 
 /** One status's issues in the list, in the order the CLI lists them. `null` holds files whose status can't be read. */
 export interface IssueGroup {
@@ -14,13 +9,18 @@ export interface IssueGroup {
 }
 
 /**
- * The list's groups: the statuses in workflow order, then "No status" for files whose status can't be read. Issues
- * keep the order they came in (the CLI's: by readable number). Empty groups are left out.
+ * The list's groups: the statuses in workflow order (the presets' states, then any other in the order met), then
+ * "No status" for files whose status can't be read. Issues keep the order they came in (the CLI's: by readable
+ * number). Empty groups are left out.
  */
 export function groupIssues(issues: readonly IssueSummary[]): IssueGroup[] {
-	const groups: IssueGroup[] = [...ISSUE_STATUSES, null].map((status) => ({
+	const others = issues
+		.map((issue) => issue.status)
+		.filter((status): status is IssueStatus => status !== null && !KNOWN_STATUSES.includes(status));
+	const order = [...KNOWN_STATUSES, ...new Set(others), null];
+	const groups: IssueGroup[] = order.map((status) => ({
 		status,
-		label: status === null ? "No status" : STATUS_LABEL[status],
+		label: status === null ? "No status" : statusLabel(status),
 		issues: issues.filter((issue) => issue.status === status),
 	}));
 	return groups.filter((group) => group.issues.length > 0);

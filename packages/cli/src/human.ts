@@ -38,9 +38,13 @@ import {
 	type ServiceStatus,
 	type ServiceStop,
 	type ShipfrError,
-	STATUS_LABEL,
+	SIMPLE_WORKFLOW,
+	SOFTWARE_WORKFLOW,
 	type TextField,
 	type WebOpen,
+	type WorkflowState,
+	type WorkflowUse,
+	type WorkflowView,
 	type WorkspaceInfo,
 } from "@shipfr/contracts";
 import type { Style } from "./style.ts";
@@ -222,6 +226,18 @@ export function failure(error: ShipfrError, ctx: HumanContext): string {
 	if (Array.isArray(diagnostics) && diagnostics.length > 0) {
 		lines.push(diagnosticLines(diagnostics as Diagnostic[], ctx));
 	}
+	const issues = error.details?.issues;
+	if (Array.isArray(issues) && error.code === "workflow.unmapped_status") {
+		lines.push(
+			...columns(
+				(issues as Pick<IssueSummary, "id" | "status" | "title" | "file">[]).map((issue) => [
+					shown(issue.id, issue.file),
+					shown(issue.status, "-"),
+					shown(issue.title, "(no title)"),
+				]),
+			).map((line) => `  ${line}`),
+		);
+	}
 	const candidates = error.details?.candidates;
 	if (Array.isArray(candidates) && error.code === "identity.ambiguous_id") {
 		lines.push(
@@ -259,7 +275,8 @@ export function issueList(list: IssueList, ctx: HumanContext): string {
 	const { style } = ctx;
 	const { issues, total, status_filter: filter } = list;
 	const header = style.bold(projectLine(list.project, ctx));
-	const filterText = filter === null ? "" : ` (${filter.map((s) => STATUS_LABEL[s]).join(", ")})`;
+	const label = (status: IssueStatus | null): string => statusLabel(status, list.states);
+	const filterText = filter === null ? "" : ` (${filter.map((s) => label(s)).join(", ")})`;
 	if (total === 0) {
 		return `${header}
 
@@ -276,7 +293,7 @@ No issues match${filterText}${list.blocked_filter === true ? " (blocked)" : list
 	const markers = issues.map((issue) => issueMarkers(issue).join(", "));
 	const cells = issues.map((issue, i) => [
 		shown(issue.id, "-"),
-		statusLabel(issue.status),
+		label(issue.status),
 		issue.priority === null ? "-" : priorityLabel(issue.priority),
 		issue.title ?? fileName(issue.file),
 		markers[i] ?? "",
@@ -326,12 +343,12 @@ No issues match${filterText}${list.blocked_filter === true ? " (blocked)" : list
 }
 
 export function issueShow(
-	{ project, issue, blockers, blocks, documents, claim }: IssueShow,
+	{ project, issue, blockers, blocks, documents, claim, states }: IssueShow,
 	ctx: HumanContext,
 ): string {
 	const { style } = ctx;
 	const fields: [string, string][] = [
-		["Status", statusLabel(issue.status)],
+		["Status", statusLabel(issue.status, states)],
 		...optional("Priority", issue.priority === null ? null : priorityLabel(issue.priority)),
 		...blockedFields(issue),
 		...optional("Assignee", issue.assignee),
@@ -339,8 +356,14 @@ export function issueShow(
 		...optional("Labels", issue.labels.length === 0 ? null : issue.labels.join(", ")),
 		...optional("Estimate", estimateText(issue)),
 		...optional("Due", issue.due),
-		...blockers.map((b, i): [string, string] => [i === 0 ? "Waits on" : "", blockerText(b, ctx)]),
-		...blocks.map((b, i): [string, string] => [i === 0 ? "Blocks" : "", blockerText(b, ctx)]),
+		...blockers.map((b, i): [string, string] => [
+			i === 0 ? "Waits on" : "",
+			blockerText(b, ctx, states),
+		]),
+		...blocks.map((b, i): [string, string] => [
+			i === 0 ? "Blocks" : "",
+			blockerText(b, ctx, states),
+		]),
 		...documents.map((d, i): [string, string] => [
 			i === 0 ? "Documents" : "",
 			d.resolved
@@ -376,9 +399,13 @@ export function issueShow(
 }
 
 /** One issue an issue waits on or blocks: its ID, title and status, or its UID when it matches no issue. */
-function blockerText(b: Blocker, { style }: HumanContext): string {
+function blockerText(
+	b: Blocker,
+	{ style }: HumanContext,
+	states: readonly WorkflowState[] = [],
+): string {
 	return b.resolved
-		? `${shown(b.id, b.uid)}  ${shown(b.title, "(no title)")}  ${style.dim(`(${statusLabel(b.status)})`)}`
+		? `${shown(b.id, b.uid)}  ${shown(b.title, "(no title)")}  ${style.dim(`(${statusLabel(b.status, states)})`)}`
 		: `${b.uid}  ${style.dim("(no such issue in this project)")}`;
 }
 
@@ -675,6 +702,101 @@ ${labelled(fields, style).join("\n")}
 `;
 }
 
+/** `workflow show`: where the workflow comes from, its states in workflow order, and why it is invalid. */
+export function workflowShow(view: WorkflowView, ctx: HumanContext): string {
+	const { style } = ctx;
+	const source =
+		view.source === "preset"
+			? `the ${view.workflow ?? "simple"} preset${view.workflow === null ? " (no workflow in .shipfr/project.md)" : ""}`
+			: view.file !== null
+				? `${view.file}${view.revision === null ? "" : `  ${shortRevision(view.revision)}`}`
+				: JSON.stringify(view.workflow);
+	const lines = [style.bold(projectLine(view.project, ctx)), ""];
+	if (view.valid) {
+		lines.push(
+			style.bold(`Workflow  ${view.name ?? ""}`),
+			...labelled([["From", source], ...optional("About", view.description)], style),
+			"",
+			...workflowStates(view.states, ctx),
+		);
+		if (view.definition_of_done.length > 0) {
+			lines.push(
+				"",
+				style.bold("Definition of Done"),
+				...view.definition_of_done.map((item) => `  - ${item}`),
+			);
+		}
+	} else {
+		lines.push(
+			style.error("The workflow is invalid: ShipFR writes no issue until it is fixed."),
+			...labelled([["From", source]], style),
+		);
+	}
+	if (view.diagnostics.length > 0) {
+		lines.push("", style.bold("Problems"), diagnosticLines(view.diagnostics, ctx));
+	}
+	const body = view.body?.trim() ?? "";
+	if (body !== "") lines.push("", indent(body));
+	return `${lines.join("\n")}\n`;
+}
+
+/** The states as a table: order, slug, label, category, where each may move, and what entering it needs. */
+function workflowStates(states: readonly WorkflowState[], ctx: HumanContext): string[] {
+	const head = ["#", "STATE", "LABEL", "CATEGORY", "NEXT", "REQUIRES"];
+	const rows = states.map((state) => [
+		String(state.order),
+		state.slug,
+		state.label,
+		state.category,
+		state.next === "any" ? "any" : state.next.length === 0 ? "(none)" : state.next.join(", "),
+		state.requires.length === 0 ? "-" : state.requires.join(", "),
+	]);
+	return columns([head, ...rows]).map((line, index) => (index === 0 ? ctx.style.dim(line) : line));
+}
+
+/** `workflow validate`: a valid workflow, with any notes. An invalid one is an error, printed as one. */
+export function workflowValidate(view: WorkflowView, ctx: HumanContext): string {
+	const { style } = ctx;
+	const what = view.file ?? `the ${view.workflow ?? "simple"} preset`;
+	const notes =
+		view.diagnostics.length === 0 ? "" : `\n${diagnosticLines(view.diagnostics, ctx)}\n`;
+	return `${style.ok(`${what} is a valid workflow: ${count(view.states.length, "state")}.`)}\n${notes}`;
+}
+
+/** `workflow use`: the workflow chosen, the issues moved, and the descriptor's revision. */
+export function workflowUse(result: WorkflowUse, ctx: HumanContext): string {
+	const { style } = ctx;
+	const now = result.workflow.workflow ?? "simple";
+	const what =
+		result.change === "unchanged"
+			? `The project already uses ${now}; nothing written.`
+			: `The project now uses ${now}${result.workflow.name === null ? "" : ` (${result.workflow.name})`}; .shipfr/project.md was written.`;
+	const lines = [style.bold(projectLine(result.project, ctx)), "", style.ok(what)];
+	const label = (slug: string): string => statusLabel(slug, result.workflow.states);
+	if (result.moved.length > 0) {
+		lines.push(
+			"",
+			style.bold("Moved"),
+			...result.moved.map(
+				(move) =>
+					`  ${shown(move.id, move.file)}  ${move.from} -> ${label(move.to)}  ${style.dim(shortRevision(move.revision))}`,
+			),
+		);
+	}
+	lines.push(
+		...labelled(
+			[
+				[
+					"Revision",
+					`${shortRevision(result.revision)} ${style.dim(`(was ${shortRevision(result.previous_revision)})`)}`,
+				],
+			],
+			style,
+		),
+	);
+	return `${lines.join("\n")}\n`;
+}
+
 /** What `issue claim`, `renew`, `release` and `revoke` did; `asked` names the command for a call that did nothing. */
 export function issueClaim(
 	{ project, issue, change, claim }: IssueClaim,
@@ -850,7 +972,7 @@ function fieldValue(field: TextField, value: string | null): string {
 		case "title":
 			return JSON.stringify(value);
 		case "status":
-			return STATUS_LABEL[value as IssueStatus] ?? value;
+			return statusLabel(value);
 		case "priority":
 			return priorityLabel(value);
 		case "blocked_type":
@@ -941,8 +1063,17 @@ function issueMarkers(issue: IssueSummary): string[] {
 	];
 }
 
-function statusLabel(status: IssueStatus | null): string {
-	return status === null ? "-" : STATUS_LABEL[status];
+/**
+ * A status's label: from the project's states when the result carries them, else from the presets (results that
+ * don't carry the states), else the slug as written.
+ */
+function statusLabel(status: IssueStatus | null, states: readonly WorkflowState[] = []): string {
+	if (status === null) return "-";
+	for (const list of [states, SIMPLE_WORKFLOW.states, SOFTWARE_WORKFLOW.states]) {
+		const state = list.find((s) => s.slug === status);
+		if (state !== undefined) return state.label;
+	}
+	return status;
 }
 
 /** A priority's label; any other text (only from a broken file) as written. */

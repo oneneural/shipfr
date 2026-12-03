@@ -1,12 +1,16 @@
-import { type IssueStatus, STATUS_LABEL } from "@shipfr/contracts";
+import type { IssueStatus, WorkflowCategory } from "@shipfr/contracts";
 import type { ReactElement } from "react";
 import { cn } from "../lib/cn.ts";
+import { statusCategory, statusLabel } from "../statuses.ts";
 
-const COLOUR: Readonly<Record<IssueStatus, string>> = {
-	todo: "text-muted-foreground",
-	in_progress: "text-status-progress",
+/** Drawn by the state's category (ADR 0012), so a renamed or added state still draws as what it means. */
+const COLOUR: Readonly<Record<WorkflowCategory, string>> = {
+	backlog: "text-muted-foreground",
+	unstarted: "text-muted-foreground",
+	started: "text-status-progress",
 	review: "text-status-review",
 	done: "text-status-done",
+	canceled: "text-muted-foreground",
 };
 
 /**
@@ -23,7 +27,8 @@ export function StatusIcon({
 	blocked?: boolean;
 	className?: string;
 }): ReactElement {
-	const label = `${status === null ? "No status" : STATUS_LABEL[status]}${blocked ? ", blocked" : ""}`;
+	const label = `${status === null ? "No status" : statusLabel(status)}${blocked ? ", blocked" : ""}`;
+	const category = status === null ? null : statusCategory(status);
 	return (
 		<svg
 			viewBox="0 0 16 16"
@@ -31,12 +36,12 @@ export function StatusIcon({
 			aria-label={label}
 			className={cn(
 				"size-3.5 shrink-0",
-				status === null ? "text-muted-foreground" : COLOUR[status],
+				category === null ? "text-muted-foreground" : COLOUR[category],
 				className,
 			)}
 		>
 			<title>{label}</title>
-			<Shape status={status} />
+			<Shape category={status === null ? null : (category ?? "unstarted")} />
 			{blocked ? (
 				<circle
 					cx="13"
@@ -50,11 +55,11 @@ export function StatusIcon({
 	);
 }
 
-function Shape({ status }: { status: IssueStatus | null }): ReactElement {
+function Shape({ category }: { category: WorkflowCategory | null }): ReactElement {
 	const ring = (
 		<circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" strokeWidth="1.5" />
 	);
-	switch (status) {
+	switch (category) {
 		case null:
 			return (
 				<circle
@@ -67,9 +72,33 @@ function Shape({ status }: { status: IssueStatus | null }): ReactElement {
 					strokeDasharray="2.5 2.4"
 				/>
 			);
-		case "todo":
+		case "backlog":
+			return (
+				<circle
+					cx="8"
+					cy="8"
+					r="6.25"
+					fill="none"
+					stroke="currentColor"
+					strokeWidth="1.5"
+					strokeDasharray="1 2.2"
+				/>
+			);
+		case "unstarted":
 			return ring;
-		case "in_progress":
+		case "canceled":
+			return (
+				<>
+					{ring}
+					<path
+						d="M5.5 10.5 L10.5 5.5"
+						stroke="currentColor"
+						strokeWidth="1.5"
+						strokeLinecap="round"
+					/>
+				</>
+			);
+		case "started":
 			return (
 				<>
 					{ring}

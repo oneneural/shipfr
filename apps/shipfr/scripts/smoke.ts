@@ -739,6 +739,30 @@ try {
 		"the last entry's removal left blocked_by: null",
 	);
 
+	// Workflows (SHIP-271.4, ADR 0012): no workflow key is the simple preset; switching with unmapped statuses writes nothing.
+	const shownWorkflow = json(["workflow", "show"], atlas, "workflow.show", true);
+	const workflowData = shownWorkflow.data as
+		| { source: string; states: { slug: string }[] }
+		| undefined;
+	check(
+		workflowData?.source === "preset" &&
+			workflowData.states.map((s) => s.slug).join(",") === "todo,in_progress,review,done,canceled",
+		"workflow show gives the simple preset's five states",
+	);
+	const workflowDescriptor = join(atlas, ".shipfr", "project.md");
+	const beforeWorkflow = fileState(workflowDescriptor);
+	const unmapped = shipfr(["workflow", "use", "software", "--json"], atlas);
+	check(
+		unmapped.code === 4 &&
+			(JSON.parse(unmapped.stdout) as Envelope).error?.code === "workflow.unmapped_status",
+		"workflow use software is refused while issues have statuses it lacks, exit 4",
+		unmapped,
+	);
+	check(
+		fileState(workflowDescriptor).bytes === beforeWorkflow.bytes,
+		"the refused workflow switch wrote nothing",
+	);
+
 	// Claims (SHIP-12.5): one owner, a conflict naming them for a second actor, shown, then released.
 	const claimed = json(
 		["issue", "claim", "ATL-41", "--actor", "smoke-one"],
@@ -1635,8 +1659,9 @@ try {
 				"project_list",
 				"project_show",
 				"search",
+				"workflow_show",
 			]),
-		`tools/list gives the sixteen tools (${toolNames.join(", ")})`,
+		`tools/list gives the seventeen tools (${toolNames.join(", ")})`,
 	);
 	const mcpList = await tool("issue_list", {});
 	const mcpRows = (mcpList.data?.issues as { id: string; revision: string }[] | undefined) ?? [];

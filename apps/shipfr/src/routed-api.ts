@@ -67,6 +67,9 @@ export function routedApi(
 		search: through("search"),
 		indexStatus: through("indexStatus"),
 		rebuildIndex: through("rebuildIndex"),
+		showWorkflow: through("showWorkflow"),
+		useWorkflow: through("useWorkflow"),
+		validateWorkflow: through("validateWorkflow"),
 	};
 }
 

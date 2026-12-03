@@ -35,7 +35,7 @@ The app never sees the token. `shipfr open` signs the browser in with a one-time
 
 ## A project's issues
 
-- **Groups** in workflow order (To Do, In Progress, Review, Done), then "No status" for files whose status can't be read; empty groups are hidden. Rows inside are in the CLI's order. Invalid and read-only files are shown with their label, never hidden.
+- **Groups** in workflow order: the simple preset's states (To Do, In Progress, Review, Done, Canceled), then the software preset's others, then any other status by slug in the order met (the project's own workflow labels come with SHIP-271.7), then "No status" for files whose status can't be read; empty groups are hidden. Rows inside are in the CLI's order. Invalid and read-only files are shown with their label, never hidden.
 - **Columns:** status (with the blocked badge), ID, title, priority, labels (two, then `+n`; hidden when the list is under 600 px), assignee, updated. "Updated" is `updated_at`: when the file last changed on this machine.
 - **The open issue** is in the URL: the readable ID, else the UID, else `file:<name>` for a file with neither (shown from the list's row, since `showIssue` can't address it). It shows the row's values until its full read arrives. It opens as a full page (below) unless the switch says pane.
 - **Keys on the list:** ↑ ↓ (or J K), Home and End move the selection and focus; Enter opens the selected issue. No key acts while typing, in a menu or in a dialog. Rows are links, so a click, a middle-click or "open in a new tab" work too.

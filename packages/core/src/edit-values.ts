@@ -12,10 +12,12 @@ import {
 	PRIORITIES,
 	type Priority,
 	type TextField,
+	type WorkflowState,
 } from "@shipfr/contracts";
-import { type IssueRef, parseIssueRef, parseStatus } from "./issues.ts";
+import { type IssueRef, parseIssueRef } from "./issues.ts";
 import { failure, success } from "./outcome.ts";
 import { date, isSingleLine } from "./values.ts";
+import { parseState } from "./workflow.ts";
 
 /** How an edit changes the labels: a whole new list (`[]` clears it), or labels removed and then added. */
 export type LabelEdit =
@@ -96,13 +98,20 @@ const UNIT_WORDS: Readonly<Record<string, EstimateUnit>> = {
  */
 export function parseAskedValues(
 	input: FieldInput,
-	{ noneAllowed = false }: { readonly noneAllowed?: boolean } = {},
+	{
+		noneAllowed = false,
+		states = null,
+	}: {
+		readonly noneAllowed?: boolean;
+		/** The project's workflow states; null checks a status for its form only, to be resolved under the lock. */
+		readonly states?: readonly WorkflowState[] | null;
+	} = {},
 ): Outcome<AskedValues> {
 	const text = new Map<TextField, string | null>();
 	for (const field of TEXT_FIELDS) {
 		const given = input[field];
 		if (given === undefined) continue;
-		const parsed = parseField(field, given);
+		const parsed = parseField(field, given, states);
 		if (!parsed.ok) return parsed;
 		text.set(field, parsed.value);
 	}
@@ -225,7 +234,8 @@ function parseBlocked(
 /** The values of a new issue, as the file will hold them. Optional ones are left out when not given. */
 export interface NewIssueValues {
 	readonly title: string;
-	readonly status: IssueStatus;
+	/** The slug, or the word as given while the workflow isn't known; undefined for the workflow's first state. */
+	readonly status?: IssueStatus;
 	readonly priority?: Priority;
 	readonly assignee?: string;
 	/** At least one label, each once; left out when none was given. */
@@ -237,10 +247,12 @@ export interface NewIssueValues {
 
 /**
  * Checks every value of a new issue with the same rules as an edit, before anything is read for writing: a title is
- * required, the status defaults to `todo`, an empty list of labels is no labels, the body defaults to empty.
+ * required, the status defaults to the workflow's first state, an empty list of labels is no labels, the body
+ * defaults to empty. Without `states` a status is checked for its form only, to be resolved under the lock.
  */
 export function parseNewIssueValues(
 	input: Omit<CreateIssueInput, "scope">,
+	states: readonly WorkflowState[] | null = null,
 ): Outcome<NewIssueValues> {
 	if (typeof input.title !== "string" || input.title.trim() === "") {
 		return failure("invalid_input", "An issue needs a title: a non-empty single line.", {
@@ -250,9 +262,8 @@ export function parseNewIssueValues(
 	}
 	const title = text("title", input.title);
 	if (!title.ok) return title;
-	const status =
-		input.status === undefined ? success<IssueStatus>("todo") : parseStatus(input.status);
-	if (!status.ok) return status;
+	const status = input.status === undefined ? undefined : statusWord(input.status, states);
+	if (status !== undefined && !status.ok) return status;
 	const priority = input.priority === undefined ? undefined : parsePriority(input.priority);
 	if (priority !== undefined && !priority.ok) return priority;
 	const assignee = input.assignee === undefined ? undefined : text("assignee", input.assignee);
@@ -269,7 +280,7 @@ export function parseNewIssueValues(
 	const list = labels.value?.kind === "set" ? labels.value.labels : [];
 	return success({
 		title: title.value,
-		status: status.value,
+		...(status === undefined ? {} : { status: status.value }),
 		...(priority === undefined ? {} : { priority: priority.value }),
 		...(assignee === undefined ? {} : { assignee: assignee.value }),
 		...(list.length === 0 ? {} : { labels: list }),
@@ -287,7 +298,11 @@ export function nextLabels(current: readonly string[], edit: LabelEdit): readonl
 	return kept;
 }
 
-function parseField(field: TextField, given: string | null): Outcome<string | null> {
+function parseField(
+	field: TextField,
+	given: string | null,
+	states: readonly WorkflowState[] | null,
+): Outcome<string | null> {
 	switch (field) {
 		case "title":
 			if (given === null || given.trim() === "") {
@@ -304,7 +319,7 @@ function parseField(field: TextField, given: string | null): Outcome<string | nu
 					details: { field },
 				});
 			}
-			return parseStatus(given);
+			return statusWord(given, states);
 		case "priority":
 			return given === null ? success(null) : parsePriority(given);
 		case "assignee":
@@ -317,6 +332,23 @@ function parseField(field: TextField, given: string | null): Outcome<string | nu
 		case "due":
 			return given === null ? success(null) : parseDue(given);
 	}
+}
+
+/**
+ * A status as a state of the workflow (ADR 0012); without the states, a non-empty word, kept as given for the check
+ * under the lock.
+ */
+export function statusWord(
+	given: string,
+	states: readonly WorkflowState[] | null,
+): Outcome<string> {
+	if (states !== null) return parseState(given, states);
+	if (typeof given !== "string" || given.trim() === "") {
+		return failure("invalid_input", `${JSON.stringify(given)} is not a status.`, {
+			details: { field: "status", status: given },
+		});
+	}
+	return success(given);
 }
 
 /** A title, assignee, label or blocked note, owner or next action: a non-empty single line, written exactly as given (never trimmed). */

@@ -56,6 +56,9 @@ const inputs: { [K in keyof ShipfrApi]: Parameters<ShipfrApi[K]> } = {
 	search: [{ scope: { cwd: "/a" }, query: "import", all: true, limit: 5, offset: 10 }],
 	indexStatus: [{ scope: { cwd: "/a" } }],
 	rebuildIndex: [{ scope: { cwd: "/a", project: "ATL" } }],
+	showWorkflow: [{ scope: { cwd: "/a" } }],
+	useWorkflow: [{ scope: { cwd: "/a" }, workflow: "software", map: { todo: "ready" } }],
+	validateWorkflow: [{ scope: { cwd: "/a" }, workflow: "delivery.md" }],
 };
 
 describe("the service client", () => {

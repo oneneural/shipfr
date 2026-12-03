@@ -2,19 +2,13 @@ import type { ClaimView } from "./claim.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 import type { DocumentRefusal } from "./docs.ts";
 import type { ProjectSummary } from "./records.ts";
+import type { WorkflowState } from "./workflow.ts";
 
-/** The fixed M1 workflow (ADR 0001): stored as these slugs, shown with `STATUS_LABEL`. */
-export type IssueStatus = "todo" | "in_progress" | "review" | "done";
-
-/** In workflow order. */
-export const ISSUE_STATUSES: readonly IssueStatus[] = ["todo", "in_progress", "review", "done"];
-
-export const STATUS_LABEL: Readonly<Record<IssueStatus, string>> = {
-	todo: "To Do",
-	in_progress: "In Progress",
-	review: "Review",
-	done: "Done",
-};
+/**
+ * A state's slug (ADR 0012): one of the project's workflow states, shown with its label. A project without a
+ * workflow uses the simple preset: `todo`, `in_progress`, `review`, `done` and `canceled`.
+ */
+export type IssueStatus = string;
 
 /**
  * Why an issue is blocked (ADR 0012, brief section 9.3): it waits on another issue, a person's decision, a credential
@@ -131,7 +125,7 @@ export type ProjectRef = Pick<ProjectSummary, "uid" | "key" | "name" | "path" | 
 
 export interface IssueList {
 	readonly project: ProjectRef;
-	/** The statuses asked for, in workflow order, or null for every issue. */
+	/** The statuses asked for (slugs), in workflow order, or null for every issue. */
 	readonly status_filter: readonly IssueStatus[] | null;
 	/** True for only blocked issues, false for only issues not blocked, null for both. */
 	readonly blocked_filter: boolean | null;
@@ -139,6 +133,8 @@ export interface IssueList {
 	readonly issues: readonly IssueSummary[];
 	/** Every issue file in the project, before the filter. */
 	readonly total: number;
+	/** The project's workflow states, in workflow order, to show each status by its label; empty while invalid. */
+	readonly states: readonly WorkflowState[];
 }
 
 /** A `blocked_by` entry, with the issue it names when there is one. */
@@ -184,6 +180,8 @@ export interface IssueShow {
 	 * store can't be read (then with a `claims.unavailable` warning).
 	 */
 	readonly claim: ClaimView | null;
+	/** The project's workflow states, in workflow order, to show each status by its label; empty while invalid. */
+	readonly states: readonly WorkflowState[];
 }
 
 /** The fields `issue edit` changes, in the order they are shown and inserted. */

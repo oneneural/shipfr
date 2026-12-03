@@ -98,6 +98,10 @@ Start here:
   shipfr issue dep remove ATL-42 ATL-31
   shipfr issue claim ATL-42 --actor ship-cl   claim it for an hour; others get a conflict
   shipfr issue renew ATL-42 --for 2h    renew your claim; release ends it, revoke takes it back
+  shipfr workflow show                  the project's workflow: its states, transitions and gates
+  shipfr workflow use software          switch workflow (or simple, or a file in .shipfr/workflows/)
+  shipfr workflow use software --map todo=ready   moving issues in states it lacks
+  shipfr workflow validate delivery.md  check a workflow file without choosing it
   shipfr doc mount docs                 mount the docs folder where it is (also . or README.md)
   shipfr doc list                       the project's documents, by path
   shipfr doc show docs/guide.md         one document: title, linked issues and body
@@ -331,7 +335,7 @@ export async function runCli(io: CliIo): Promise<number> {
 		.description("the project's issues by readable number, with their problems")
 		.option(
 			"--status <status>",
-			"keep these statuses: todo, in_progress, review, done (or their labels); repeat or separate with commas",
+			"keep these statuses, states of the project's workflow (todo, in_progress, review, done, canceled unless it has another; or their labels); repeat or separate with commas",
 			(value: string, previous: string[]) => [...previous, value],
 			[] as string[],
 		)
@@ -371,10 +375,13 @@ export async function runCli(io: CliIo): Promise<number> {
 	issue
 		.command("create")
 		.description(
-			"create an issue with the next readable ID: .shipfr/issues/<id>-<slug>.md, status todo unless given",
+			"create an issue with the next readable ID: .shipfr/issues/<id>-<slug>.md, in the workflow's first state (todo) unless given",
 		)
 		.option("--title <title>", "the title (required)")
-		.option("--status <status>", "todo (default), in_progress, review or done (or a label)")
+		.option(
+			"--status <status>",
+			"a state of the project's workflow (shipfr workflow show), by slug or label; its first state by default",
+		)
 		.option("--priority <priority>", "urgent, high, medium or low")
 		.option("--assignee <name>", "the person or agent the issue is assigned to")
 		.option("--labels <labels>", "labels, separated with commas")
@@ -438,7 +445,10 @@ export async function runCli(io: CliIo): Promise<number> {
 			"change an issue by readable ID or UID, several fields in one write; only the changed values' bytes are written",
 		)
 		.option("--title <title>", "the new title")
-		.option("--status <status>", "the new status: todo, in_progress, review, done (or a label)")
+		.option(
+			"--status <status>",
+			"the new status: a state of the project's workflow (shipfr workflow show), by slug or label",
+		)
 		.option("--priority <priority>", "the new priority: urgent, high, medium or low")
 		.option("--assignee <name>", "the person or agent the issue is assigned to")
 		.option(
@@ -754,6 +764,94 @@ export async function runCli(io: CliIo): Promise<number> {
 			});
 			report("doc.unmount", keyedHint(outcome, options), (value, here) =>
 				human.docMount(value, here),
+			);
+		});
+
+	// Workflows (SHIP-79 to SHIP-81, ADR 0012): the project's states, from a preset or a file in .shipfr/workflows/.
+	// A workflow file is read as data; nothing it names is ever run (SHIP-106).
+	const workflow = program
+		.command("workflow")
+		.description("the project's workflow: its states, categories, transitions and gates");
+
+	workflow
+		.command("show")
+		.description("the project's workflow and its states, in workflow order")
+		.action(async (_options: unknown, command: Command) => {
+			ran = "workflow.show";
+			const { project: chosen } = command.optsWithGlobals<{ project?: string }>();
+			const outcome = await io.api.showWorkflow({ scope: scopeOf(io.cwd, chosen) });
+			report("workflow.show", outcome, (value, here) => human.workflowShow(value, here));
+		});
+
+	workflow
+		.command("validate [workflow]")
+		.description(
+			"check the project's workflow, or simple, software or a file in .shipfr/workflows/ (such as delivery.md), without choosing it",
+		)
+		.action(async (name: string | undefined, _options: unknown, command: Command) => {
+			ran = "workflow.validate";
+			const { project: chosen } = command.optsWithGlobals<{ project?: string }>();
+			const outcome = await io.api.validateWorkflow({
+				scope: scopeOf(io.cwd, chosen),
+				...(name === undefined ? {} : { workflow: name }),
+			});
+			report("workflow.validate", outcome, (value, here) => human.workflowValidate(value, here));
+		});
+
+	workflow
+		.command("use <workflow>")
+		.description(
+			"choose the project's workflow: simple, software or a file in .shipfr/workflows/ (such as delivery.md); writes only .shipfr/project.md",
+		)
+		.option(
+			"--map <old=new>",
+			"move issues in a status the new workflow lacks to one of its states, such as --map todo=ready; repeat for more",
+			collect,
+			[] as string[],
+		)
+		.option(
+			"--expected-revision <revision>",
+			"write only if the descriptor still has this revision",
+		)
+		.option(
+			"--idempotency-key <key>",
+			"run it again safely with the same key: it is applied at most once",
+		)
+		.option(
+			"--actor <name>",
+			"whose claims moving issues with --map is done under (default: SHIPFR_ACTOR, else your user name)",
+		)
+		.action(async (name: string, _options: unknown, command: Command) => {
+			ran = "workflow.use";
+			const options = command.optsWithGlobals<WorkflowUseOptions>();
+			const map: Record<string, string> = {};
+			for (const pair of options.map) {
+				const at = pair.indexOf("=");
+				const from = at === -1 ? "" : pair.slice(0, at).trim();
+				const to = at === -1 ? "" : pair.slice(at + 1).trim();
+				if (from === "" || to === "") {
+					return usage(
+						`--map ${pair}: give the old status and a new state, such as --map todo=ready.`,
+					);
+				}
+				if (Object.hasOwn(map, from)) return usage(`--map names ${from} twice.`);
+				map[from] = to;
+			}
+			const mapped = Object.keys(map).length > 0;
+			const holder = mapped ? await editHolder({ status: "" }, options) : null;
+			if (holder !== null && !holder.ok) return fail("workflow.use", holder.error);
+			const outcome = await io.api.useWorkflow({
+				scope: scopeOf(io.cwd, options.project),
+				workflow: name,
+				...(mapped ? { map } : {}),
+				...(holder === null ? {} : holder.value),
+				...(options.expectedRevision === undefined
+					? {}
+					: { expected_revision: options.expectedRevision }),
+				...keyOf(options),
+			});
+			report("workflow.use", keyedHint(outcome, options), (value, here) =>
+				human.workflowUse(value, here),
 			);
 		});
 
@@ -1132,6 +1230,14 @@ interface MountOptions {
 	readonly idempotencyKey?: string;
 }
 
+interface WorkflowUseOptions {
+	readonly project?: string;
+	readonly map: string[];
+	readonly expectedRevision?: string;
+	readonly idempotencyKey?: string;
+	readonly actor?: string;
+}
+
 interface ClaimOptions {
 	readonly project?: string;
 	readonly actor?: string;
@@ -1411,6 +1517,7 @@ function commandOf(argv: readonly string[]): CommandName {
 		"--owner",
 		"--limit",
 		"--offset",
+		"--map",
 	]);
 	const words = argv.filter((arg, i) => !arg.startsWith("-") && !takesValue.has(argv[i - 1] ?? ""));
 	if (words[0] === "workspace") return "workspace";
@@ -1431,6 +1538,11 @@ function commandOf(argv: readonly string[]): CommandName {
 		if (words[1] === "start") return "service.start";
 		if (words[1] === "status") return "service.status";
 		if (words[1] === "stop") return "service.stop";
+	}
+	if (words[0] === "workflow") {
+		if (words[1] === "show") return "workflow.show";
+		if (words[1] === "use") return "workflow.use";
+		if (words[1] === "validate") return "workflow.validate";
 	}
 	if (words[0] === "issue") {
 		if (words[1] === "list") return "issue.list";

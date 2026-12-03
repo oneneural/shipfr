@@ -1,3 +1,4 @@
+import { SIMPLE_WORKFLOW } from "@shipfr/contracts";
 import {
 	type FileRules,
 	type FileValidation,
@@ -12,21 +13,23 @@ import {
 	estimate,
 	extensions,
 	labels,
+	oneOf,
 	priority,
 	readableId,
 	singleLine,
-	status,
+	statusForm,
 	string,
 	timestamp,
 	uid,
 	uidList,
+	type ValueCheck,
 } from "./values.ts";
 
 /**
  * The issue keys of file format v1 (ADR 0001), in the order the ADR lists them, with the blocked keys ADR 0012 adds
  * beside `blocked` and `blocked_reason`.
  */
-const ISSUE_RULES: FileRules = {
+const issueRules = (status: ValueCheck): FileRules => ({
 	noun: "The issue",
 	keys: {
 		uid: { required: true, check: uid },
@@ -59,12 +62,22 @@ const ISSUE_RULES: FileRules = {
 		"updated_at",
 		"aliases",
 	]),
-};
+});
+
+const FORM_RULES = issueRules(statusForm);
+const SIMPLE_RULES = issueRules(oneOf(SIMPLE_WORKFLOW.states.map((state) => state.slug)));
 
 /**
  * Checks every rule of ADR 0001 that one issue file can break on its own. The rules that compare files (identity,
- * the project, links) are in `issue-set.ts`.
+ * the project, links) are in `issue-set.ts`. `status` must name one of `states`, the project's workflow states
+ * (ADR 0012), by default the simple preset's; with null (the workflow is invalid or not read here) only its form is
+ * checked.
  */
-export function validateIssue(source: ReadSource): FileValidation {
-	return validateFrontmatter(source, ISSUE_RULES);
+export function validateIssue(
+	source: ReadSource,
+	states?: readonly string[] | null,
+): FileValidation {
+	const rules =
+		states === undefined ? SIMPLE_RULES : states === null ? FORM_RULES : issueRules(oneOf(states));
+	return validateFrontmatter(source, rules);
 }

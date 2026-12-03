@@ -1,13 +1,12 @@
-import {
-	ISSUE_STATUSES,
-	type IssueDetail,
-	type IssueList,
-	type IssueShow,
-	type IssueStatus,
-	type Outcome,
-	type ProjectDetail,
-	type ProjectRef,
-	STATUS_LABEL,
+import type {
+	IssueDetail,
+	IssueList,
+	IssueShow,
+	IssueStatus,
+	Outcome,
+	ProjectDetail,
+	ProjectRef,
+	WorkflowState,
 } from "@shipfr/contracts";
 import { shownClaim } from "./claims.ts";
 import { blockerOf, blocksOf } from "./dependencies.ts";
@@ -23,6 +22,7 @@ import {
 import { resolveLinks } from "./links.ts";
 import { failure, success } from "./outcome.ts";
 import type { ClaimReader, Clock, ContentReader, SourceRead } from "./ports.ts";
+import { type ProjectWorkflow, parseState, readWorkflow, statesOf } from "./workflow.ts";
 
 /**
  * A project's issues, sorted by readable number, optionally kept to some statuses (SHIP-26) and to blocked issues or
@@ -34,18 +34,20 @@ export async function listIssues(
 	status: readonly string[] | undefined,
 	blocked?: boolean,
 ): Promise<Outcome<IssueList>> {
-	const filter = parseStatusFilter(status);
-	if (!filter.ok) return filter;
 	if (blocked !== undefined && typeof blocked !== "boolean") {
 		return failure("invalid_input", "The blocked filter must be true or false.", {
 			details: { field: "blocked", value: blocked },
 		});
 	}
-	const loaded = await loadIssues(content, project);
-	if (!loaded.ok) return loaded;
+	const read = await loadProjectIssues(content, project);
+	if (!read.ok) return read;
+	const { files, workflow } = read.value;
+	const states = statesOf(workflow);
+	const filter = parseStatusFilter(status, workflow);
+	if (!filter.ok) return filter;
 	const wanted = filter.value;
 	// A file whose status can't be read is kept by every filter, so a problem never hides behind one.
-	const kept = loaded.value.filter(
+	const kept = files.filter(
 		({ detail }) =>
 			(wanted === null || detail.status === null || wanted.includes(detail.status)) &&
 			(blocked === undefined || detail.blocked === blocked || blockedUnknown(detail)),
@@ -55,7 +57,8 @@ export async function listIssues(
 		status_filter: wanted,
 		blocked_filter: blocked ?? null,
 		issues: kept.map(({ detail }) => summarizeIssue(detail)),
-		total: loaded.value.length,
+		total: files.length,
+		states,
 	});
 }
 
@@ -77,9 +80,9 @@ export async function showIssue(
 ): Promise<Outcome<IssueShow>> {
 	const wanted = parseIssueRef(ref);
 	if (!wanted.ok) return wanted;
-	const loaded = await loadIssues(content, project);
+	const loaded = await loadProjectIssues(content, project);
 	if (!loaded.ok) return loaded;
-	const files = loaded.value;
+	const { files, workflow } = loaded.value;
 	const found = findIssue(files, wanted.value, project);
 	if (!found.ok) return found;
 	const links = await resolveLinks(
@@ -106,6 +109,7 @@ export async function showIssue(
 			blocks: blocksOf(files, match.detail.uid),
 			documents: links.documents,
 			claim: shown.claim,
+			states: statesOf(workflow),
 		},
 		shown.warnings,
 	);
@@ -173,6 +177,19 @@ export async function loadIssues(
 	content: ContentReader,
 	project: ProjectDetail,
 ): Promise<Outcome<IssueFile[]>> {
+	const loaded = await loadProjectIssues(content, project);
+	return loaded.ok ? { ...loaded, value: loaded.value.files } : loaded;
+}
+
+/**
+ * The project's issue files as `loadIssues` reads them, and the workflow their statuses were checked against (ADR
+ * 0012): each status must be one of its states, or, while the workflow is invalid, only have a slug's form.
+ */
+export async function loadProjectIssues(
+	content: ContentReader,
+	project: ProjectDetail,
+	known?: ProjectWorkflow,
+): Promise<Outcome<{ files: IssueFile[]; workflow: ProjectWorkflow }>> {
 	if (project.state === "missing") {
 		return failure(
 			"not_found.project",
@@ -193,6 +210,8 @@ export async function loadIssues(
 			},
 		);
 	}
+	const workflow = known ?? (await readWorkflow(content, project));
+	const slugs = workflow.definition === null ? null : statesOf(workflow).map((state) => state.slug);
 	const reads = await Promise.all(
 		folder.names.map(
 			async (name): Promise<[string, SourceRead]> => [
@@ -203,8 +222,10 @@ export async function loadIssues(
 	);
 	const files: IssueFile[] = [];
 	// A file removed between listing and reading is gone, not a problem.
-	for (const [name, read] of reads) if (read.kind !== "missing") files.push(viewIssue(name, read));
-	return success(checkIssueSet(project, files).sort(byNumber));
+	for (const [name, read] of reads) {
+		if (read.kind !== "missing") files.push(viewIssue(name, read, slugs));
+	}
+	return success({ files: checkIssueSet(project, files).sort(byNumber), workflow });
 }
 
 /** By readable number (from `id`, else from the file name; neither last), then ID, UID and file. */
@@ -259,43 +280,25 @@ export function parseIssueRef(ref: string): Outcome<IssueRef> {
 	return success({ kind: "id", id: `${(match[1] ?? "").toUpperCase()}-${match[2] ?? ""}`, ref });
 }
 
-const normalize = (word: string): string =>
-	word
-		.trim()
-		.toLowerCase()
-		.replace(/[\s-]+/g, "_");
-
-/** Each status by its slug and by its label, normalised: `todo`, `to_do`, `in_progress`... */
-const STATUS_WORDS: ReadonlyMap<string, IssueStatus> = new Map(
-	ISSUE_STATUSES.flatMap((status) => [
-		[status, status],
-		[normalize(STATUS_LABEL[status]), status],
-	]),
-);
-
-/** One status by its slug or label, in any case, with spaces or hyphens for underscores. */
-export function parseStatus(word: string): Outcome<IssueStatus> {
-	const status = STATUS_WORDS.get(normalize(word));
-	if (status !== undefined) return success(status);
-	const slugs = ISSUE_STATUSES.join(", ");
-	const labels = ISSUE_STATUSES.map((s) => STATUS_LABEL[s]).join(", ");
-	return failure(
-		"invalid_input",
-		`"${word.trim()}" is not a status. Use one of ${slugs} (or ${labels}).`,
-		{ details: { status: word.trim(), allowed: ISSUE_STATUSES } },
-	);
-}
-
-/** The statuses asked for, in workflow order, or null for all. Each value may hold several, comma-separated. */
-function parseStatusFilter(values: readonly string[] | undefined): Outcome<IssueStatus[] | null> {
+/**
+ * The statuses asked for, in workflow order, or null for all. Each value may hold several, comma-separated. While the
+ * workflow is invalid, a filter keeps the slugs asked for as written, in that order.
+ */
+function parseStatusFilter(
+	values: readonly string[] | undefined,
+	workflow: ProjectWorkflow,
+): Outcome<IssueStatus[] | null> {
 	if (values === undefined || values.length === 0) return success(null);
+	const states: readonly WorkflowState[] = statesOf(workflow);
+	const words = values.flatMap((value) => value.split(","));
+	if (workflow.definition === null) return success([...new Set(words.map((word) => word.trim()))]);
 	const wanted = new Set<IssueStatus>();
-	for (const word of values.flatMap((value) => value.split(","))) {
-		const status = parseStatus(word);
+	for (const word of words) {
+		const status = parseState(word, states);
 		if (!status.ok) return status;
 		wanted.add(status.value);
 	}
-	return success(ISSUE_STATUSES.filter((status) => wanted.has(status)));
+	return success(states.map((state) => state.slug).filter((status) => wanted.has(status)));
 }
 
 export function refOf({ uid, key, name, path, state }: ProjectDetail): ProjectRef {

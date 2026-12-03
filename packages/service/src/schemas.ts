@@ -17,7 +17,10 @@ import type {
 	ShipfrApi,
 	ShowDocInput,
 	ShowIssueInput,
+	ShowWorkflowInput,
 	UnmountDocsInput,
+	UseWorkflowInput,
+	ValidateWorkflowInput,
 } from "@shipfr/contracts";
 import { z } from "zod";
 
@@ -191,6 +194,24 @@ const indexStatus = exact<IndexStatusInput>()(z.strictObject({ scope: scope.read
 
 const rebuildIndex = exact<RebuildIndexInput>()(z.strictObject({ scope: scope.readonly() }));
 
+const showWorkflow = exact<ShowWorkflowInput>()(z.strictObject({ scope: scope.readonly() }));
+
+const validateWorkflow = exact<ValidateWorkflowInput>()(
+	z.strictObject({ scope: scope.readonly(), workflow: text.exactOptional() }),
+);
+
+const useWorkflow = exact<UseWorkflowInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		workflow: text,
+		map: z.record(text, text).readonly().exactOptional(),
+		expected_revision: text.exactOptional(),
+		idempotency_key: text.exactOptional(),
+		holder: holder.exactOptional(),
+		actor: text.exactOptional(),
+	}),
+);
+
 /** Methods that take no input get `{}` as their body. */
 const none = z.strictObject({});
 
@@ -217,4 +238,7 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	search,
 	indexStatus,
 	rebuildIndex,
+	showWorkflow,
+	useWorkflow,
+	validateWorkflow,
 };

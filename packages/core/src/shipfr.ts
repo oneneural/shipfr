@@ -28,6 +28,7 @@ import { markDuplicateKeys, summarize, viewProject } from "./project-view.ts";
 import { relocateProject } from "./relocate-project.ts";
 import { resolveProject } from "./scope.ts";
 import { checkSearchInput, type SearchScope, search } from "./search.ts";
+import { showWorkflow, useWorkflow, validateWorkflow } from "./use-workflow.ts";
 import { decorate, gateWrite, readWarnings } from "./worktree.ts";
 import { checkProjectReadable } from "./writable.ts";
 
@@ -209,6 +210,16 @@ export function createShipfr(ports: Ports): ShipfrApi {
 				);
 				return decorate(found, warnings, worktree);
 			}),
+		// The workflow is read from the registered checkout, never written by these two (ADR 0012).
+		showWorkflow: ({ scope }) =>
+			guard(() => inProject(scope, "read", (project) => showWorkflow(reader.content, project))),
+		validateWorkflow: ({ scope, ...input }) =>
+			guard(() =>
+				inProject(scope, "read", (project) => validateWorkflow(reader.content, project, input)),
+			),
+		// The third write to the descriptor: the writer, the project lock, the branch gate and the journal.
+		useWorkflow: ({ scope, ...input }) =>
+			guard(() => inProject(scope, "write", (project) => useWorkflow(ports, project, input))),
 		// Inspects the index and compares stamps; writes nothing, not even the index.
 		indexStatus: ({ scope }) =>
 			guard(async () => {
