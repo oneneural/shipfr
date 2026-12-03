@@ -2,12 +2,16 @@ import type { CommandName } from "@shipfr/contracts";
 
 // What the arguments say before Commander parses them: `mcp`, `--json`, and the command a failed parse was for.
 
-/** `shipfr mcp ...`: the first word that isn't an option is `mcp`. */
+/**
+ * `shipfr mcp start` (or `shipfr mcp` alone), which owns stdout for the protocol: the first word that isn't an option
+ * is `mcp`, and the next isn't `setup` or `doctor`, which print like any command.
+ */
 export function isMcp(argv: readonly string[]): boolean {
 	const end = argv.indexOf("--");
 	const args = end === -1 ? argv : argv.slice(0, end);
-	const words = args.filter((arg, i) => !arg.startsWith("-") && args[i - 1] !== "--project");
-	return words[0] === "mcp";
+	const values = new Set(["--project", "--actor", "--agent", "--client", "--name"]);
+	const words = args.filter((arg, i) => !arg.startsWith("-") && !values.has(args[i - 1] ?? ""));
+	return words[0] === "mcp" && words[1] !== "setup" && words[1] !== "doctor";
 }
 
 /** `--json` anywhere before a `--` separator. */
@@ -76,6 +80,10 @@ export function commandOf(argv: readonly string[]): CommandName {
 		if (words[1] === "start") return "service.start";
 		if (words[1] === "status") return "service.status";
 		if (words[1] === "stop") return "service.stop";
+	}
+	if (words[0] === "mcp") {
+		if (words[1] === "setup") return "mcp.setup";
+		if (words[1] === "doctor") return "mcp.doctor";
 	}
 	if (words[0] === "workflow") {
 		if (words[1] === "show") return "workflow.show";

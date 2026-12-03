@@ -761,3 +761,19 @@ Left for later milestones:
 | Secrets kept out of the pack (SHIP-104); general size limits (SHIP-107); help and completion grammar for the new commands (SHIP-99) | M5 |
 
 Limits accepted for M2: the token count is an estimate; a pack shows document text verbatim, so a secret written in a linked document is in the pack; the doctor can't see a client's own environment or how it shows tools; a profile named in a shared `.mcp.json` may not exist for another person.
+
+## 2026-12-03: Setup, the doctor and `server_info` as built (SHIP-278.2)
+
+**Where Codex starts the server.** Checked with Codex 0.172.0 under a temporary `HOME` and `CODEX_HOME`, with no model called: its only model request went to a provider on 127.0.0.1 that refused it, and an MCP server in its `config.toml` recorded its own folder. `codex exec` started the server in the folder it ran in, and with `-C <folder>` in that folder: Codex's working folder. The entry needs no `cwd` key, and one entry serves every project.
+
+**The real clients read what `--write` writes.** Claude Code 2.1.335: `claude mcp list` and `claude mcp get` read the `.mcp.json` entry setup wrote (pending the person's approval), and once the project's server was approved in the temporary `~/.claude.json` it started `shipfr mcp start` and reported it connected. Codex 0.172.0: `codex mcp list` and `codex mcp get` read the entry, and `codex mcp add` writes the same bytes `--write` adds (a golden test, `packages/store/test/client-config.test.ts`, on files both clients wrote).
+
+**Refinements, within the record:**
+
+- `server_info`'s envelope `command` is `server.info`; `session.id` is the session's UUIDv7 and `session.agent` its profile (ADR 0014, SHIP-277.2), null without one. `mcp start` reads `SHIPFR_AGENT` when `--agent` is not given (call 9), looked up as `--agent` is. `mcp setup --agent` and the doctor's `agent` check look the profile up too: an unknown one is `invalid_input` with `details.agents`, and the doctor then skips the `mcp` check.
+- `mcp.handshake_failed` has a fourth `details.reason`, `project`: the server answered but its `server_info` named another project than the doctor resolved (a client environment with another `SHIPFR_HOME`, say).
+- In `.mcp.json`, `--replace` rewrites `args` even when it spans several lines (as Claude Code writes it), indented as before; an entry without a `command` or `args` member, or a TOML `command` or `args` over several lines, is `setup.config_unsupported`.
+- The doctor's `client` check for Claude Code also reads `~/.claude.json`'s top-level `mcpServers` (Claude Code's user scope), read-only, beside the project's entry there.
+- `shipfr mcp setup` and `mcp doctor` take `--json`; only `mcp start` owns stdout for the protocol.
+
+**Speed, measured** on the installed build on macOS (Apple silicon, load average about 34), the service running, median of 11 interleaved runs: `project show` 171 ms, `mcp setup codex` printing 173 ms, `mcp setup codex --write` finding the entry the same 170 ms, one `shipfr mcp start` with its handshake, `tools/list` and `server_info` 203 ms, and `mcp doctor` 387 ms (budget: 171 + 203 + 200). An earlier pass of 7 runs in a busier minute gave `--version` 377 ms and setup printing 348 ms. Each is within its budget. A first `--write` that adds the entry wasn't timed apart from the tests.

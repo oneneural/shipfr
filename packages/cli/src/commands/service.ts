@@ -112,7 +112,7 @@ export function registerService(cli: Runner, program: Command): void {
 		)
 		.option(
 			"--agent <name>",
-			"the agent profile this session works under (`shipfr agent list`); every write it makes names it",
+			"the agent profile this session works under (`shipfr agent list`; default: SHIPFR_AGENT); every write it makes names it",
 		)
 		.action(async (_options: unknown, command: Command) => {
 			if (wantsJson(cli.io.argv)) {
@@ -124,20 +124,24 @@ export function registerService(cli: Runner, program: Command): void {
 				);
 			}
 			const options = command.optsWithGlobals<ClaimOptions & { agent?: string }>();
+			// SHIPFR_AGENT names the profile when --agent doesn't, so a shared .mcp.json names none (ADR 0015).
+			const envAgent = cli.io.env.SHIPFR_AGENT;
+			const agent =
+				options.agent ?? (envAgent === undefined || envAgent === "" ? undefined : envAgent);
 			const actor = cli.actorOf(options);
 			if (actor === null) return cli.usage(NO_ACTOR);
 			// The profile is looked up before anything is served (ADR 0014): an unknown one is a usage error.
-			if (options.agent !== undefined) {
-				const found = await cli.io.api.showAgent({ name: options.agent });
+			if (agent !== undefined) {
+				const found = await cli.io.api.showAgent({ name: agent });
 				if (!found.ok) {
 					if (found.error.code !== "not_found.agent") return cli.fail(cli.ran, found.error);
 					return cli.fail(cli.ran, {
 						code: "invalid_input",
-						message: `--agent ${options.agent} names no agent profile, so MCP was not started.`,
+						message: `${options.agent === undefined ? `SHIPFR_AGENT=${agent}` : `--agent ${agent}`} names no agent profile, so MCP was not started.`,
 						hint: found.error.hint ?? "Run `shipfr agent list`.",
 						details: {
 							field: "agent",
-							value: options.agent,
+							value: agent,
 							agents: found.error.details?.agents ?? [],
 						},
 					});
@@ -145,7 +149,7 @@ export function registerService(cli: Runner, program: Command): void {
 			}
 			const outcome = await cli.io.mcp.serve({
 				actor,
-				...(options.agent === undefined ? {} : { agent: options.agent }),
+				...(agent === undefined ? {} : { agent }),
 			});
 			if (!outcome.ok) return cli.fail(cli.ran, outcome.error);
 			cli.exitCode = EXIT_OK;

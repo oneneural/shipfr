@@ -78,7 +78,13 @@ export type DiagnosticCode =
 	| "project.git_unavailable"
 	| "project.home_branch_recorded"
 	| "index.bypassed"
-	| "index.rebuilt";
+	| "index.rebuilt"
+	| "setup.agent_shared"
+	| "mcp.path_mismatch"
+	| "mcp.client_not_configured"
+	| "mcp.client_entry_differs"
+	| "scope.no_project"
+	| "scope.unresolved";
 
 /** Errors make a file invalid; warnings and notes are shown and block nothing (ADR 0001). */
 export type Severity = "error" | "warning" | "note";

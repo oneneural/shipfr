@@ -1,0 +1,316 @@
+import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import type { McpDoctor, McpSetup, ServerInfo, SuccessEnvelope } from "@shipfr/contracts";
+import { afterEach, describe, expect, it } from "vitest";
+import { failed, machine, snapshot, success, VERSION } from "./harness.ts";
+import { bin, shipfr, startService } from "./service-harness.ts";
+
+// SHIP-278.2 (ADR 0015): `shipfr mcp setup` and `mcp doctor` from a project folder, and MCP `server_info` from the
+// built binary. HOME, CODEX_HOME and SHIPFR_HOME are temporary: no test reads or writes a real client's file.
+
+const ATLAS_UID = "019b3fa1-2ce8-7000-8000-000000000001";
+
+async function registered() {
+	const m = machine();
+	const atlas = m.project("atlas");
+	await m.run(["project", "add"], atlas);
+	return { m, atlas };
+}
+
+describe("shipfr mcp setup claude-code", () => {
+	it("prints the entry for the project's .mcp.json and writes nothing", async () => {
+		const { m, atlas } = await registered();
+		const before = snapshot(m.home);
+		const run = await m.run(["mcp", "setup", "claude-code", "--json"], join(atlas, "src"));
+		const { data } = success<McpSetup>(run);
+		expect(data).toStrictEqual({
+			client: "claude-code",
+			name: "shipfr",
+			entry: { command: "shipfr", args: ["mcp", "start"] },
+			client_command: [
+				"claude",
+				"mcp",
+				"add",
+				"--scope",
+				"project",
+				"shipfr",
+				"--",
+				"shipfr",
+				"mcp",
+				"start",
+			],
+			config: {
+				path: join(atlas, ".mcp.json"),
+				scope: "project",
+				state: "absent",
+				revision: null,
+				current: null,
+			},
+			snippet: '"shipfr": {\n  "command": "shipfr",\n  "args": [\n    "mcp",\n    "start"\n  ]\n}',
+			write: null,
+		});
+		expect(snapshot(m.home)).toStrictEqual(before);
+		const text = await m.run(["mcp", "setup", "claude-code"], atlas);
+		expect(text.code).toBe(0);
+		expect(text.stdout).toContain("claude mcp add --scope project shipfr -- shipfr mcp start");
+		expect(text.stdout).toContain(
+			"File: ~/dev/atlas/.mcp.json (this project's file, shared through its repository)",
+		);
+	});
+
+	it("adds the entry with --write, and a second run changes nothing", async () => {
+		const { m, atlas } = await registered();
+		const first = success<McpSetup>(
+			await m.run(["mcp", "setup", "claude-code", "--write", "--json"], atlas),
+		);
+		expect(first.data.write).toMatchObject({ change: "added", previous_revision: null });
+		expect(JSON.parse(readFileSync(join(atlas, ".mcp.json"), "utf8"))).toStrictEqual({
+			mcpServers: { shipfr: { command: "shipfr", args: ["mcp", "start"] } },
+		});
+		const before = snapshot(m.home);
+		const second = success<McpSetup>(
+			await m.run(["mcp", "setup", "claude-code", "--write", "--json"], atlas),
+		);
+		expect(second.data.config.state).toBe("same");
+		expect(second.data.write).toMatchObject({ change: "unchanged", lines: [] });
+		expect(snapshot(m.home)).toStrictEqual(before);
+		// Claude Code's own file is never written.
+		expect(existsSync(join(m.home, ".claude.json"))).toBe(false);
+	});
+
+	it("warns that a profile in .mcp.json is shared, and refuses one that doesn't exist", async () => {
+		const { m, atlas } = await registered();
+		const unknown = await m.run(
+			["mcp", "setup", "claude-code", "--agent", "ship-cl", "--json"],
+			atlas,
+		);
+		expect(unknown.code).toBe(2);
+		expect(JSON.parse(unknown.stdout)).toMatchObject({
+			ok: false,
+			error: { code: "invalid_input", details: { field: "agent", value: "ship-cl", agents: [] } },
+		});
+		expect((await m.run(["agent", "add", "ship-cl"], atlas)).code).toBe(0);
+		const run = success<McpSetup>(
+			await m.run(["mcp", "setup", "claude-code", "--agent", "ship-cl", "--json"], atlas),
+		);
+		expect(run.data.entry.args).toStrictEqual(["mcp", "start", "--agent", "ship-cl"]);
+		expect(run.meta.warnings).toMatchObject([{ code: "setup.agent_shared" }]);
+	});
+
+	it("needs a project", async () => {
+		const m = machine();
+		const run = await m.run(
+			["mcp", "setup", "claude-code", "--write", "--json"],
+			m.folder("elsewhere"),
+		);
+		expect(run.code).toBe(3);
+		expect(failed(run).error.code).toBe("scope.no_project");
+	});
+
+	it("refuses another entry of that name (exit 4) and a file that isn't JSON (exit 5), writing nothing", async () => {
+		const { m, atlas } = await registered();
+		const other = '{\n  "mcpServers": {\n    "shipfr": { "command": "old", "args": [] }\n  }\n}\n';
+		writeFileSync(join(atlas, ".mcp.json"), other);
+		const exists = await m.run(["mcp", "setup", "claude-code", "--write", "--json"], atlas);
+		expect(exists.code).toBe(4);
+		expect(failed(exists).error).toMatchObject({
+			code: "setup.entry_exists",
+			details: {
+				current: { command: "old", args: [] },
+				wanted: { command: "shipfr", args: ["mcp", "start"] },
+			},
+		});
+		expect(readFileSync(join(atlas, ".mcp.json"), "utf8")).toBe(other);
+		const replaced = await m.run(["mcp", "setup", "claude-code", "--write", "--replace"], atlas);
+		expect(replaced.code).toBe(0);
+		expect(readFileSync(join(atlas, ".mcp.json"), "utf8")).toBe(
+			'{\n  "mcpServers": {\n    "shipfr": { "command": "shipfr", "args": ["mcp", "start"] }\n  }\n}\n',
+		);
+
+		writeFileSync(join(atlas, ".mcp.json"), "{ not json");
+		const invalid = await m.run(["mcp", "setup", "claude-code", "--write", "--json"], atlas);
+		expect(invalid.code).toBe(5);
+		expect(failed(invalid).error.code).toBe("setup.config_invalid");
+		expect(readFileSync(join(atlas, ".mcp.json"), "utf8")).toBe("{ not json");
+	});
+});
+
+describe("shipfr mcp setup codex", () => {
+	it("writes ~/.codex/config.toml, 0600 in a folder 0700, from any folder, warning outside a project", async () => {
+		const m = machine();
+		const path = join(m.home, ".codex", "config.toml");
+		const run = await m.run(["mcp", "setup", "codex", "--write", "--json"], m.folder("elsewhere"));
+		const { data, meta } = success<McpSetup>(run);
+		expect(data.config).toMatchObject({ path, scope: "user", state: "absent" });
+		expect(data.write).toMatchObject({ change: "added" });
+		expect(meta.warnings).toMatchObject([{ code: "scope.no_project" }]);
+		expect(readFileSync(path, "utf8")).toBe(
+			'[mcp_servers.shipfr]\ncommand = "shipfr"\nargs = ["mcp", "start"]\n',
+		);
+		expect(statSync(path).mode & 0o777).toBe(0o600);
+		expect(statSync(dirname(path)).mode & 0o777).toBe(0o700);
+		const again = success<McpSetup>(
+			await m.run(["mcp", "setup", "codex", "--write", "--json"], m.home),
+		);
+		expect(again.data.write).toMatchObject({ change: "unchanged" });
+	});
+
+	it("keeps every other byte of an existing config.toml", async () => {
+		const { m, atlas } = await registered();
+		const path = join(m.home, ".codex", "config.toml");
+		await m.run(["mcp", "setup", "codex", "--write"], atlas);
+		const text = `model = "o3"\n\n${readFileSync(path, "utf8")}`;
+		writeFileSync(path, text);
+		const named = success<McpSetup>(
+			await m.run(["mcp", "setup", "codex", "--write", "--name", "sf", "--json"], atlas),
+		);
+		expect(named.meta.warnings).toStrictEqual([]);
+		expect(readFileSync(path, "utf8")).toBe(
+			`${text}\n[mcp_servers.sf]\ncommand = "shipfr"\nargs = ["mcp", "start"]\n`,
+		);
+		const bad = await m.run(["mcp", "setup", "codex", "--name", "a b", "--json"], atlas);
+		expect(bad.code).toBe(2);
+		expect(failed(bad).error.code).toBe("invalid_input");
+	});
+});
+
+// The built binary: `mcp doctor` starts `shipfr mcp start` from PATH, as a client would.
+
+interface Agent {
+	readonly client: Client;
+}
+const agents: Agent[] = [];
+afterEach(async () => {
+	for (const agent of agents.splice(0)) await agent.client.close().catch(() => undefined);
+});
+
+/** A machine with the built binary on PATH as `shipfr`, its service already running on a test port. */
+async function onPath() {
+	const { m, atlas } = await registered();
+	const folder = m.folder("bin");
+	writeFileSync(join(folder, "shipfr"), `#!/bin/sh\nexec "${process.execPath}" "${bin}" "$@"\n`);
+	chmodSync(join(folder, "shipfr"), 0o755);
+	const service = await startService(m);
+	const env = {
+		PATH: `${folder}:${process.env.PATH ?? ""}`,
+		SHIPFR_SERVICE_PORT: String(service.port),
+		CODEX_HOME: join(m.home, "codex-home"),
+	};
+	return { m, atlas, env };
+}
+
+describe("shipfr mcp doctor", () => {
+	it("checks shipfr on PATH, the project, the service and mcp start with its tools", async () => {
+		const { m, atlas, env } = await onPath();
+		const run = shipfr(
+			["mcp", "doctor", "--client", "codex", "--json"],
+			join(atlas, "src"),
+			m,
+			env,
+		);
+		expect(run.code, run.stdout).toBe(0);
+		const { data, meta } = JSON.parse(run.stdout) as SuccessEnvelope<McpDoctor>;
+		expect(data.checks.map((c) => [c.name, c.status])).toStrictEqual([
+			["shipfr", "warn"],
+			["project", "ok"],
+			["service", "ok"],
+			["mcp", "ok"],
+			["client", "warn"],
+		]);
+		expect(data.project).toMatchObject({
+			uid: ATLAS_UID,
+			key: "ATL",
+			path: atlas,
+			workflow: "simple",
+		});
+		expect(data.tools.count).toBe(22);
+		expect(data.tools.names).toContain("server_info");
+		expect(data.protocol_versions).toContain(data.protocol_version);
+		// The shim on PATH isn't the binary itself; the client has no entry yet.
+		expect(meta.warnings.map((w) => w.code)).toStrictEqual([
+			"mcp.path_mismatch",
+			"mcp.client_not_configured",
+		]);
+
+		shipfr(["mcp", "setup", "codex", "--write"], atlas, m, env);
+		const text = shipfr(["mcp", "doctor", "--client", "codex"], atlas, m, env);
+		expect(text.code).toBe(0);
+		expect(text.stdout).toMatch(/^ok\s+client\s+codex has the entry shipfr in /m);
+		expect(text.stdout).toContain(
+			`Ready: a client started here gets ShipFR's 22 tools for ATL over MCP ${data.protocol_version}.`,
+		);
+	});
+
+	it("fails outside a project, showing every check (exit 3)", async () => {
+		const { m, env } = await onPath();
+		const run = shipfr(["mcp", "doctor"], m.folder("elsewhere"), m, env);
+		expect(run.code).toBe(3);
+		expect(run.stdout).toMatch(/^fail\s+project\s+No registered project contains/m);
+		expect(run.stdout).toMatch(/^skipped\s+mcp\s+/m);
+		expect(run.stderr).toContain("(scope.no_project)");
+	});
+
+	it("fails when no shipfr is on PATH", async () => {
+		const { m, atlas, env } = await onPath();
+		const run = shipfr(["mcp", "doctor", "--json"], atlas, m, { ...env, PATH: "/usr/bin:/bin" });
+		expect(run.code).toBe(3);
+		expect(JSON.parse(run.stdout)).toMatchObject({ ok: false, error: { code: "mcp.not_on_path" } });
+	});
+});
+
+describe("MCP server_info", () => {
+	async function connect(
+		m: { home: string; data: string },
+		cwd: string,
+		env: Record<string, string>,
+	) {
+		const transport = new StdioClientTransport({
+			command: process.execPath,
+			args: [bin, "mcp", "start"],
+			cwd,
+			env: { HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1", ...env },
+			stderr: "pipe",
+		});
+		const client = new Client({ name: "probe", version: "9" });
+		await client.connect(transport);
+		agents.push({ client });
+		const result = await client.callTool({ name: "server_info", arguments: {} });
+		return result.structuredContent as unknown as SuccessEnvelope<ServerInfo>;
+	}
+
+	it("reports the project, the protocol, the client and the tools from a project folder", async () => {
+		const { m, atlas, env } = await onPath();
+		const envelope = await connect(m, join(atlas, "src"), env);
+		expect(envelope).toMatchObject({ ok: true, command: "server.info", meta: { warnings: [] } });
+		expect(envelope.data).toMatchObject({
+			shipfr_version: VERSION,
+			client: { name: "probe", version: "9" },
+			session: { agent: null, via: "mcp probe" },
+			cwd: join(atlas, "src"),
+			project: {
+				uid: ATLAS_UID,
+				key: "ATL",
+				path: atlas,
+				state: "ok",
+				workflow: "simple",
+				worktree: null,
+			},
+			project_problem: null,
+			service: { version: VERSION, current: true },
+			tools: { count: 22 },
+		});
+		expect(envelope.data.protocol_versions).toContain(envelope.data.protocol_version);
+		expect(envelope.data.session.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-/);
+	});
+
+	it("never fails outside a project: it says why", async () => {
+		const { m, env } = await onPath();
+		const envelope = await connect(m, m.folder("elsewhere"), env);
+		expect(envelope.ok).toBe(true);
+		expect(envelope.data.project).toBeNull();
+		expect(envelope.data.project_problem).toMatchObject({ code: "scope.no_project" });
+		expect(envelope.meta.warnings).toMatchObject([{ code: "scope.unresolved" }]);
+	});
+});

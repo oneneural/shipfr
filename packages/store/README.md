@@ -17,14 +17,15 @@ The filesystem adapters core runs on: the user data folder, the project registry
 - `scanMount(root, mount, filter)` (in `documents.ts`): the one synchronous walk of a mount that `listMount` (doc list and search), the watcher and its check share.
 - `isProcessAlive(pid)`: whether a process with that pid runs on this host, the same check the locks use for a dead holder; `shipfr service stop` uses it to answer only once the service has exited.
 
+- `readClientConfig(path, format)`, `entryState`, `planEntry`, `writeClientEntry({ path, format, name, entry, replace })` (in `client-config.ts`): an MCP client's own file, Claude Code's `.mcp.json` (`json`) or Codex's `config.toml` (`toml`), for `shipfr mcp setup` and `mcp doctor` ([ADR 0015](../../docs/adr/0015-the-context-pack-and-mcp-setup-and-preflight.md#with---write-add-the-entry-and-nothing-else)). JSON is read by a scanner that keeps each value's place and refuses duplicate keys, TOML 1.0 by `smol-toml`; a file that doesn't parse is `setup.config_invalid` with its line, and is never written. The write splices one entry into the file's text (the last member of `mcpServers`, indented as its first member; a `[mcp_servers.<name>]` table after one blank line; with `replace`, only the `command` and `args` values where they stand), checks that the new text parses to the old value plus that entry (else `internal`), and replaces the file atomically after reading it again (`conflict.stale_revision` if it changed), keeping its mode and following a symbolic link to its target. A missing file is created 0600 in a 0700 folder. `serversAt` and `entryOf` read entries for the doctor, which never writes.
 - `createHolderTokens(dataFolder)`: the CLI's claim tokens, one per actor in `holders/` (`HOLDERS_FOLDER`), 0600 files in a 0700 folder, created complete and never replaced; `tokenFor(actor)` never prints one; `existingToken(actor)` returns it only if it exists, and creates nothing.
 
 Paths, the registry format, locking, the runtime store and the write journal, the service's files, how an issue file is replaced and how writes stay atomic are in [docs/data-folder.md](docs/data-folder.md).
 
 ## Owns, and never
 
-- **Owns:** every read and write of a file, of `runtime.sqlite` and of `index.sqlite`, watching project folders, and making writes safe (locks, temp files, fsync, rename and link, the file's mode, a last revision check before a rename).
-- **Never:** decides a rule (core does), writes during a read, creates the data folder before the first write, overwrites a registry or descriptor it can't read, or writes through a symbolic link, over a hard-linked or read-only issue file.
+- **Owns:** every read and write of a file, of `runtime.sqlite` and of `index.sqlite` (an MCP client's configuration file included), watching project folders, and making writes safe (locks, temp files, fsync, rename and link, the file's mode, a last revision check before a rename).
+- **Never:** decides a rule (core does), writes during a read, creates the data folder before the first write, overwrites a registry or descriptor it can't read, or writes through a symbolic link, over a hard-linked or read-only issue file. (An MCP client's file is the client's: its link's target is written, as the client itself would.)
 
 ## Test
 

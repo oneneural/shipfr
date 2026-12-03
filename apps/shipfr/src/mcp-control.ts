@@ -1,6 +1,13 @@
 import { randomBytes, randomUUIDv7 } from "node:crypto";
 import type { Readable, Writable } from "node:stream";
-import type { McpControl } from "@shipfr/contracts";
+import type {
+	McpControl,
+	McpDoctor,
+	McpDoctorInput,
+	McpSetup,
+	McpSetupInput,
+	Outcome,
+} from "@shipfr/contracts";
 import { runMcpServer, stdioTransport } from "@shipfr/mcp";
 import type { McpApi } from "./mcp-api.ts";
 
@@ -12,6 +19,9 @@ export interface McpControlDeps {
 	readonly api: () => McpApi;
 	readonly log: (line: string) => void;
 	readonly onShutdownSignal?: (stop: () => void) => void;
+	/** `mcp setup` and `mcp doctor`, wired by the app (`mcp-setup.ts`, `mcp-doctor.ts`). */
+	readonly setup: (input: McpSetupInput) => Promise<Outcome<McpSetup>>;
+	readonly doctor: (input: McpDoctorInput) => Promise<Outcome<McpDoctor>>;
 }
 
 /** `shipfr mcp start`: MCP on stdio until the client closes it or a signal stops it. */
@@ -24,7 +34,7 @@ export function createMcpControl(deps: McpControlDeps): McpControl {
 					error: { code: "internal", message: "This shipfr can't serve MCP: it has no stdio." },
 				};
 			}
-			const { api, ensure } = deps.api();
+			const { api, ensure, serviceVersion } = deps.api();
 			// This session's claim token: random, held in this process only, never shown to the agent (SHIP-41).
 			const token = randomBytes(32).toString("base64url");
 			// This session's ID (ADR 0014): not a secret, shown in results and events, so it is logged.
@@ -37,6 +47,7 @@ export function createMcpControl(deps: McpControlDeps): McpControl {
 				cwd: deps.cwd,
 				version: deps.version,
 				holder: { token, actor, session, ...(agent === undefined ? {} : { agent }) },
+				serviceVersion,
 				transport: stdioTransport(deps.stdio.input, deps.stdio.output),
 				onError: (error) => deps.log(`shipfr mcp: ${error.message}`),
 			});
@@ -50,5 +61,7 @@ export function createMcpControl(deps: McpControlDeps): McpControl {
 			await server.closed;
 			return { ok: true, value: null, warnings: [] };
 		},
+		setup: (input) => deps.setup(input),
+		doctor: (input) => deps.doctor(input),
 	};
 }

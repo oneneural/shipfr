@@ -9,7 +9,10 @@ import {
 	type IssueListItem,
 	type IssueMove,
 	type IssueShow,
+	type McpCheck,
 	type McpControl,
+	type McpDoctor,
+	type McpSetup,
 	type Outcome,
 	type ProjectDetail,
 	type ReadyList,
@@ -80,6 +83,12 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 	};
 }
 
+const unused = async (): Promise<Outcome<never>> => ({
+	ok: false,
+	error: { code: "internal", message: "unused" },
+});
+const unusedMcp: McpControl = { serve: unused, setup: unused, doctor: unused };
+
 async function run(
 	argv: string[],
 	api: ShipfrApi,
@@ -91,7 +100,7 @@ async function run(
 		stdinTTY = false,
 		files = {},
 		service = fakeService(),
-		mcp = { serve: async () => ({ ok: false, error: { code: "internal", message: "unused" } }) },
+		mcp = unusedMcp,
 		browser = { open: async () => true },
 		holders = {
 			tokenFor: async (actor: string) => ({ ok: true, value: tokenOf(actor), warnings: [] }),
@@ -2005,6 +2014,7 @@ describe("agent profiles (ADR 0014)", () => {
 describe("mcp start", () => {
 	const ok = <T>(value: T): Outcome<T> => ({ ok: true, value, warnings: [] });
 	const serving = (outcome: Outcome<null>, calls: { n: number; actor?: string }): McpControl => ({
+		...unusedMcp,
 		serve: async ({ actor }) => {
 			calls.n += 1;
 			calls.actor = actor;
@@ -2064,6 +2074,7 @@ describe("mcp start", () => {
 		let served: unknown;
 		const result = await run(["mcp", "start", "--agent", "ship-cl", "--actor", "dana"], api, {
 			mcp: {
+				...unusedMcp,
 				serve: async (input) => {
 					served = input;
 					return ok(null);
@@ -2073,6 +2084,30 @@ describe("mcp start", () => {
 		expect(result).toStrictEqual({ code: 0, stdout: "", stderr: "" });
 		expect(seen).toStrictEqual([{ name: "ship-cl" }]);
 		expect(served).toStrictEqual({ actor: "dana", agent: "ship-cl" });
+	});
+
+	it("takes the profile from SHIPFR_AGENT when --agent is left out (ADR 0015)", async () => {
+		const seen: unknown[] = [];
+		const profile = { name: "ship-cx", client: "codex", notes: null, added_at: "2026-12-03" };
+		const api = { ...fakeApi(ok(profile)) };
+		api.showAgent = async (input) => {
+			seen.push(input);
+			return ok(profile);
+		};
+		let served: unknown;
+		const result = await run(["mcp", "start", "--actor", "dana"], api, {
+			env: { SHIPFR_AGENT: "ship-cx" },
+			mcp: {
+				...unusedMcp,
+				serve: async (input) => {
+					served = input;
+					return ok(null);
+				},
+			},
+		});
+		expect(result).toStrictEqual({ code: 0, stdout: "", stderr: "" });
+		expect(seen).toStrictEqual([{ name: "ship-cx" }]);
+		expect(served).toStrictEqual({ actor: "dana", agent: "ship-cx" });
 	});
 
 	it("refuses an unknown --agent as a usage error naming the known profiles, and serves nothing", async () => {
@@ -2112,6 +2147,234 @@ describe("mcp start", () => {
 		expect(result.stdout).toBe("");
 		expect(result.stderr).toContain(message);
 		expect(calls.n).toBe(0);
+	});
+});
+
+describe("mcp setup and mcp doctor", () => {
+	const ok = <T>(value: T): Outcome<T> => ({ ok: true, value, warnings: [] });
+	const setupResult: McpSetup = {
+		client: "codex",
+		name: "shipfr",
+		entry: { command: "shipfr", args: ["mcp", "start"] },
+		client_command: ["codex", "mcp", "add", "shipfr", "--", "shipfr", "mcp", "start"],
+		config: {
+			path: "/home/dana/.codex/config.toml",
+			scope: "user",
+			state: "missing_entry",
+			revision: "sha256:aaaa",
+			current: null,
+		},
+		snippet: '[mcp_servers.shipfr]\ncommand = "shipfr"\nargs = ["mcp", "start"]\n',
+		write: null,
+	};
+	const checks: McpCheck[] = [
+		{
+			name: "shipfr",
+			status: "ok",
+			message: "shipfr 1.0.0 is on PATH at /usr/bin/shipfr.",
+			hint: null,
+			details: {},
+		},
+		{
+			name: "project",
+			status: "ok",
+			message: "/home/dana/dev/atlas resolves to ATL.",
+			hint: null,
+			details: {},
+		},
+		{ name: "service", status: "ok", message: "The service runs.", hint: null, details: {} },
+		{
+			name: "mcp",
+			status: "ok",
+			message: "mcp start answered with 22 tools.",
+			hint: null,
+			details: {},
+		},
+	];
+	const control = (
+		answers: { setup?: Outcome<McpSetup>; doctor?: Outcome<McpDoctor> },
+		seen: unknown[] = [],
+	): McpControl => ({
+		...unusedMcp,
+		setup: async (input) => {
+			seen.push(input);
+			return answers.setup ?? ok(setupResult);
+		},
+		doctor: async (input) => {
+			seen.push(input);
+			return (
+				answers.doctor ??
+				ok({
+					checks,
+					project: null,
+					protocol_version: "2025-11-25",
+					protocol_versions: ["2026-07-28", "2025-11-25", "2025-06-18"],
+					tools: { count: 22, names: [] },
+				})
+			);
+		},
+	});
+
+	it("prints the client's own command, the file, what it holds and what --write adds", async () => {
+		const seen: unknown[] = [];
+		const result = await run(["mcp", "setup", "codex"], fakeApi(ok(null)), {
+			mcp: control({}, seen),
+		});
+		expect(result.code).toBe(0);
+		expect(seen).toStrictEqual([{ scope: { cwd: "/home/dana/dev/atlas" }, client: "codex" }]);
+		expect(result.stdout).toContain("codex mcp add shipfr -- shipfr mcp start");
+		expect(result.stdout).toContain("shipfr mcp setup codex --write");
+		expect(result.stdout).toContain(
+			"File: ~/.codex/config.toml (your own file, for every folder you run Codex in)",
+		);
+		expect(result.stdout).toContain("Now:  no server named shipfr");
+		expect(result.stdout).toContain('  args = ["mcp", "start"]');
+	});
+
+	it("passes --write, --replace, --name, --agent and --project, and prints the lines it added", async () => {
+		const seen: unknown[] = [];
+		const written: McpSetup = {
+			...setupResult,
+			write: {
+				change: "added",
+				previous_revision: null,
+				revision: "sha256:bbbb",
+				lines: ["[mcp_servers.x]"],
+			},
+		};
+		const result = await run(
+			[
+				"mcp",
+				"setup",
+				"codex",
+				"--write",
+				"--replace",
+				"--name",
+				"x",
+				"--agent",
+				"ship-cl",
+				"--project",
+				"ATL",
+			],
+			fakeApi(ok(null)),
+			{ mcp: control({ setup: ok(written) }, seen) },
+		);
+		expect(seen).toStrictEqual([
+			{
+				scope: { cwd: "/home/dana/dev/atlas", project: "ATL" },
+				client: "codex",
+				name: "x",
+				agent: "ship-cl",
+				write: true,
+				replace: true,
+			},
+		]);
+		expect(result.stdout).toContain(
+			"Added the MCP server shipfr in ~/.codex/config.toml:\n  [mcp_servers.x]\n",
+		);
+	});
+
+	it("answers --json with the setup envelope", async () => {
+		const result = await run(["mcp", "setup", "codex", "--json"], fakeApi(ok(null)), {
+			mcp: control({}),
+		});
+		expect(JSON.parse(result.stdout)).toMatchObject({
+			ok: true,
+			command: "mcp.setup",
+			data: setupResult,
+		});
+	});
+
+	it.each([
+		[["mcp", "setup", "cursor"], "can't set up cursor", 2],
+		[["mcp", "setup", "codex", "--replace"], "needs --write", 2],
+		[["mcp", "doctor", "--project", "ATL"], "takes no --project", 2],
+		[["mcp", "doctor", "--client", "cursor"], "isn't a client", 2],
+	])("refuses %j", async (argv, message, code) => {
+		const seen: unknown[] = [];
+		const result = await run(argv, fakeApi(ok(null)), { mcp: control({}, seen) });
+		expect(result.code).toBe(code);
+		expect(result.stderr).toContain(message);
+		expect(seen).toStrictEqual([]);
+		const json = await run([...argv, "--json"], fakeApi(ok(null)), { mcp: control({}) });
+		expect(JSON.parse(json.stdout)).toMatchObject({ ok: false, error: { code: "invalid_input" } });
+	});
+
+	it.each([
+		["setup.entry_exists", 4],
+		["setup.config_invalid", 5],
+		["setup.config_unsupported", 5],
+		["conflict.stale_revision", 4],
+	] as const)("exits on %s with its category's code", async (code, exit) => {
+		const result = await run(["mcp", "setup", "codex", "--write", "--json"], fakeApi(ok(null)), {
+			mcp: control({ setup: { ok: false, error: { code, message: "No." } } }),
+		});
+		expect(result.code).toBe(exit);
+		expect(JSON.parse(result.stdout)).toMatchObject({
+			ok: false,
+			command: "mcp.setup",
+			error: { code },
+		});
+	});
+
+	it("doctor prints one line per check and what a client gets", async () => {
+		const seen: unknown[] = [];
+		const result = await run(
+			["mcp", "doctor", "--client", "codex", "--agent", "ship-cl"],
+			fakeApi(ok(null)),
+			{
+				mcp: control({}, seen),
+			},
+		);
+		expect(seen).toStrictEqual([{ client: "codex", agent: "ship-cl" }]);
+		expect(result.code).toBe(0);
+		expect(result.stdout.split("\n").slice(0, 4)).toStrictEqual([
+			"ok  shipfr   shipfr 1.0.0 is on PATH at /usr/bin/shipfr.",
+			"ok  project  /home/dana/dev/atlas resolves to ATL.",
+			"ok  service  The service runs.",
+			"ok  mcp      mcp start answered with 22 tools.",
+		]);
+		expect(result.stdout).toContain(
+			"Ready: a client started here gets ShipFR's 22 tools over MCP 2025-11-25.",
+		);
+	});
+
+	it("doctor shows every check above the first failure, and exits with its category's code", async () => {
+		const failed: McpCheck[] = [
+			checks[0] as McpCheck,
+			checks[1] as McpCheck,
+			checks[2] as McpCheck,
+			{
+				name: "mcp",
+				status: "fail",
+				message: "mcp start exited.",
+				hint: "Run it yourself.",
+				details: {},
+			},
+		];
+		const doctor: Outcome<McpDoctor> = {
+			ok: false,
+			error: {
+				code: "mcp.handshake_failed",
+				message: "mcp start exited.",
+				hint: "Run it yourself.",
+				details: { reason: "exited", checks: failed },
+			},
+		};
+		const result = await run(["mcp", "doctor"], fakeApi(ok(null)), { mcp: control({ doctor }) });
+		expect(result.code).toBe(6);
+		expect(result.stdout).toContain("fail  mcp      mcp start exited.");
+		expect(result.stderr).toBe(
+			"error: mcp start exited. (mcp.handshake_failed)\nhint: Run it yourself.\n",
+		);
+		const json = await run(["mcp", "doctor", "--json"], fakeApi(ok(null)), {
+			mcp: control({ doctor }),
+		});
+		expect(JSON.parse(json.stdout)).toMatchObject({
+			ok: false,
+			command: "mcp.doctor",
+			error: { code: "mcp.handshake_failed", details: { checks: failed } },
+		});
 	});
 });
 

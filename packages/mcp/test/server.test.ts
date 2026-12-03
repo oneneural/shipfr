@@ -5,8 +5,10 @@ import type {
 	IssueList,
 	IssueListItem,
 	Outcome,
+	ProjectDetail,
 	ProjectList,
 	ProjectSummary,
+	ServerInfo,
 	ShipfrApi,
 } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
@@ -97,6 +99,7 @@ afterEach(async () => {
 async function connect(
 	api: ShipfrApi,
 	clientOptions: ConstructorParameters<typeof Client>[1] = {},
+	serviceVersion?: () => Promise<string | null>,
 ): Promise<Client> {
 	const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
 	const server = runMcpServer({
@@ -105,6 +108,7 @@ async function connect(
 		version: "1.2.3",
 		transport: serverSide,
 		holder: { token: TOKEN, actor: "ship-cl" },
+		...(serviceVersion === undefined ? {} : { serviceVersion }),
 	});
 	open.push(server);
 	const client = new Client({ name: "test", version: "0" }, clientOptions);
@@ -124,7 +128,7 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("tools/list", () => {
-	it("lists the twenty-one tools with titles, annotations and object input schemas", async () => {
+	it("lists the twenty-two tools with titles, annotations and object input schemas", async () => {
 		const client = await connect(fakeApi());
 		const { tools } = await client.listTools();
 		expect(tools.map((t) => t.name)).toStrictEqual([
@@ -149,6 +153,7 @@ describe("tools/list", () => {
 			"issue_claim",
 			"issue_renew",
 			"issue_release",
+			"server_info",
 		]);
 		for (const t of tools) {
 			expect(t.title).toBeTruthy();
@@ -172,6 +177,10 @@ describe("tools/list", () => {
 			"idempotency_key",
 		]);
 		expect(byName.workflow_show?.annotations?.readOnlyHint).toBe(true);
+		expect(byName.server_info?.annotations?.readOnlyHint).toBe(true);
+		expect(Object.keys(byName.server_info?.inputSchema.properties ?? {})).toStrictEqual([
+			"project",
+		]);
 		expect(byName.doc_list?.annotations?.readOnlyHint).toBe(true);
 		expect(byName.doc_show?.annotations?.readOnlyHint).toBe(true);
 		expect(byName.doc_show?.inputSchema.required).toStrictEqual(["path"]);
@@ -552,6 +561,22 @@ describe("attribution (ADR 0014)", () => {
 		open.push(client);
 		return client;
 	}
+
+	it("names the profile and session in server_info, and never the token", async () => {
+		const client = await withProfile(
+			fakeApi({
+				showProject: { ok: false, error: { code: "scope.no_project", message: "No project." } },
+			}),
+		);
+		const { envelope } = await call(client, "server_info");
+		expect((envelope.data as ServerInfo).session).toStrictEqual({
+			id: SESSION,
+			agent: "ship-cl",
+			actor: "dana",
+			via: "mcp claude-code",
+		});
+		expect(JSON.stringify(envelope)).not.toContain(TOKEN);
+	});
 
 	it("sends the profile and session with the holder, and names them in every write's result", async () => {
 		const calls: Calls = [];
@@ -1156,5 +1181,111 @@ describe("claims", () => {
 			ref: "u1",
 			holder: { token: TOKEN, actor: "ship-cl", via: "mcp" },
 		});
+	});
+});
+
+describe("server_info", () => {
+	const project: ProjectDetail = {
+		uid: "019b3fa1-2ce8-7000-8000-000000000001",
+		key: "ATL",
+		name: "Atlas",
+		path: CWD,
+		added_at: "2026-12-01T00:00:00.000Z",
+		state: "ok",
+		diagnostics: [],
+		issue_count: 3,
+		git: null,
+		description: null,
+		created_at: null,
+		overview: null,
+		documentation: [],
+		descriptor: { file: ".shipfr/project.md", revision: null },
+	};
+
+	it("reports ShipFR, the protocol, the client, the session, the project and the tools", async () => {
+		const calls: Calls = [];
+		const client = await connect(
+			fakeApi(
+				{
+					showProject: {
+						ok: true,
+						value: project,
+						warnings: [],
+						worktree: "/home/dana/dev/atlas-wt",
+					},
+					showWorkflow: ok({ workflow: "software" }),
+				},
+				calls,
+			),
+			{},
+			async () => "1.2.3",
+		);
+		const { envelope, isError } = await call(client, "server_info");
+		expect(isError).toBeUndefined();
+		expect(envelope).toMatchObject({ ok: true, command: "server.info", meta: { warnings: [] } });
+		const data = envelope.data as ServerInfo;
+		expect(data).toStrictEqual({
+			shipfr_version: "1.2.3",
+			protocol_version: MCP_PROTOCOL_VERSIONS[1],
+			protocol_versions: [...MCP_PROTOCOL_VERSIONS],
+			client: { name: "test", version: "0" },
+			session: { id: null, agent: null, actor: "ship-cl", via: "mcp test" },
+			cwd: CWD,
+			project: {
+				uid: project.uid,
+				key: "ATL",
+				name: "Atlas",
+				path: CWD,
+				state: "ok",
+				workflow: "software",
+				worktree: "/home/dana/dev/atlas-wt",
+			},
+			project_problem: null,
+			service: { version: "1.2.3", current: true },
+			tools: { count: TOOLS.length, names: TOOLS.map((t) => t.name) },
+		});
+		expect(data.tools.count).toBe(22);
+		expect(JSON.stringify(envelope)).not.toContain(TOKEN);
+		expect(calls).toContainEqual(["showProject", { cwd: CWD }]);
+	});
+
+	it("never fails for a missing project: it says why, and warns", async () => {
+		const client = await connect(
+			fakeApi({
+				showProject: {
+					ok: false,
+					error: {
+						code: "scope.no_project",
+						message: "No ShipFR project here.",
+						hint: "Run shipfr project add.",
+					},
+				},
+			}),
+			{},
+			async () => "1.0.0",
+		);
+		const { envelope, isError } = await call(client, "server_info");
+		expect(isError).toBeUndefined();
+		const data = envelope.data as ServerInfo;
+		expect(data.project).toBeNull();
+		expect(data.project_problem).toStrictEqual({
+			code: "scope.no_project",
+			message: "No ShipFR project here.",
+			hint: "Run shipfr project add.",
+			details: {},
+		});
+		expect(data.service).toStrictEqual({ version: "1.0.0", current: false });
+		expect(envelope.meta).toMatchObject({
+			warnings: [{ code: "scope.unresolved", severity: "warning" }],
+		});
+	});
+
+	it("passes project through, and reports no service when none answers and simple for no workflow", async () => {
+		const calls: Calls = [];
+		const client = await connect(fakeApi({ showProject: ok(project) }, calls));
+		const { envelope } = await call(client, "server_info", { project: "ATL" });
+		expect(calls).toContainEqual(["showProject", { cwd: CWD, project: "ATL" }]);
+		expect((envelope.data as ServerInfo).service).toStrictEqual({ version: null, current: false });
+		expect((envelope.data as ServerInfo).project?.workflow).toBe("simple");
 	});
 });

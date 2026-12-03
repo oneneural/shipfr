@@ -1,0 +1,7 @@
+[mcp_servers.other]
+command = "npx"
+args = ["other-server", "--flag"]
+
+[mcp_servers.shipfr]
+command = "shipfr"
+args = ["mcp", "start"]
