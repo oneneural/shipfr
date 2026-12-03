@@ -29,11 +29,13 @@ import {
 } from "./edit-values.ts";
 import { publish } from "./events.ts";
 import { parseIdempotencyKey } from "./idempotency.ts";
-import { fileNameId, summarizeIssue } from "./issue-view.ts";
-import { findIssue, loadProjectIssues, parseIssueRef, refOf } from "./issues.ts";
+import { fileNameId } from "./issue-ids.ts";
+import { type IssueFile, summarizeIssue } from "./issue-view.ts";
+import { findIssue, type IssueRef, loadProjectIssues, parseIssueRef, refOf } from "./issues.ts";
 import { interrupted, isDescriptorWrite, isExecutionWrite, journaledWrite } from "./journal.ts";
 import { moveReasons, overrideOf, parseMoveOptions, refusedMove } from "./move.ts";
 import { failure, success } from "./outcome.ts";
+import { parentCyclePath, resolveParent } from "./parents.ts";
 import type {
 	ClaimState,
 	Clock,
@@ -272,6 +274,13 @@ export async function editIssue(
 					if (!next.ok) return next;
 					documents = next.value;
 				}
+				// A new parent (ADR 0017): an issue of this project that is neither this one nor below it. Only
+				// `parent_uid` changes; the ID stays.
+				if (values.parent !== undefined) {
+					const parent = nextParent(loaded.value, found.value, current, values.parent, shown);
+					if (!parent.ok) return parent;
+					values = { ...values, text: new Map(values.text).set("parent_uid", parent.value) };
+				}
 				let blockedBy: readonly string[] | undefined;
 				let dependencies: DependencyEdit | undefined;
 				if (values.blockedBy !== undefined) {
@@ -442,6 +451,44 @@ export async function editIssue(
 }
 
 /**
+ * The UID an edit sets as the issue's `parent_uid` (ADR 0017), or null to clear it, from the files core read under the
+ * lock. The parent must be an issue of this project with a UID and an ID; the issue itself or one of its descendants
+ * is `invalid_input` with `details.reason` `cycle` and the path from the issue down to the asked parent.
+ */
+function nextParent(
+	files: readonly IssueFile[],
+	issue: IssueFile,
+	project: ProjectDetail,
+	ref: IssueRef | null,
+	shown: string,
+): Outcome<string | null> {
+	if (ref === null) return success(null);
+	const parent = resolveParent(files, ref, project);
+	if (!parent.ok) return parent;
+	const self = issue.detail.uid;
+	const path = self === null ? null : parentCyclePath(files, self, parent.value.uid);
+	if (path !== null) {
+		const ids = path.map((uid) => files.find((file) => file.detail.uid === uid)?.detail.id ?? uid);
+		return failure(
+			"invalid_input",
+			path.length === 1
+				? `${shown} can't be its own parent. Nothing was written.`
+				: `${shown} can't move under ${parent.value.id}: ${parent.value.id} is below it (${ids.join(" > ")}), so that would make a cycle. Nothing was written.`,
+			{
+				hint: "Choose a parent outside this issue's children, or move the child elsewhere first.",
+				details: {
+					field: "parent",
+					ref: ref.ref,
+					reason: "cycle",
+					path: path.map((uid, i) => ({ uid, id: ids[i] ?? null })),
+				},
+			},
+		);
+	}
+	return success(parent.value.uid);
+}
+
+/**
  * The issue's `documents` after an edit (ADR 0010), from the file's list as read under the lock. Each path the edit
  * links that the list doesn't hold yet must be a document of the project now, and is written in its listed spelling;
  * one that isn't is `not_found.document` with the reason, and nothing is written. A link already in the list is kept
@@ -497,6 +544,8 @@ function changesOf(
 		if (value !== undefined && value !== previous) changes.push({ field, previous, value });
 	};
 	text("title");
+	text("type");
+	text("parent_uid");
 	text("status");
 	if (asked.blocked !== undefined && asked.blocked !== detail.blocked) {
 		changes.push({ field: "blocked", previous: detail.blocked, value: asked.blocked });
@@ -534,6 +583,10 @@ function textValue(detail: IssueDetail, field: TextField): string | null {
 	switch (field) {
 		case "title":
 			return detail.title;
+		case "type":
+			return detail.type ?? null;
+		case "parent_uid":
+			return detail.parent_uid ?? null;
 		case "status":
 			return detail.status;
 		case "blocked_type":
@@ -580,6 +633,8 @@ function fieldEdit(change: FieldChange): FieldEdit[] {
 			];
 		case "due":
 			return [{ key: "due", value: change.value, quote: true }];
+		// A UID is double-quoted, as ADR 0017's example has it.
+		case "parent_uid":
 		// Free text is double-quoted where it is written new, as ADR 0012's example has it.
 		case "blocked_reason":
 		case "blocked_owner":

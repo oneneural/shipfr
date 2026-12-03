@@ -241,6 +241,9 @@ const idempotencyKey = text
 		"Optional. A new value for each intended change, such as a UUID (1 to 128 letters, digits, . _ : -). If the answer is lost, send the same call with the same key: it is applied at most once, and a repeat returns the first result with the warning idempotency.replayed. The same key with other values fails with conflict.idempotency_reused.",
 	)
 	.exactOptional();
+const issueType = text.describe(
+	"A free type slug (1 to 32 characters: a letter, then letters, digits and hyphens), such as feature or bug; written in lowercase.",
+);
 const estimate = z
 	.strictObject({
 		value: z.number().describe("A positive number."),
@@ -269,6 +272,11 @@ export const issueListSchema = exact<IssueListArgs>()(
 			.boolean()
 			.describe(
 				"true keeps only blocked issues, false only issues not blocked; leave it out for both.",
+			)
+			.exactOptional(),
+		parent: text
+			.describe(
+				"Keep only the children of this issue: its readable ID (ATL-42) or UID. data.parent_filter names it.",
 			)
 			.exactOptional(),
 		limit,
@@ -365,6 +373,12 @@ export const issueCreateSchema = exact<IssueCreateArgs>()(
 	z.strictObject({
 		project,
 		title,
+		parent: text
+			.describe(
+				"Create it as a child of this issue of the project, by readable ID (ATL-42) or UID: its ID is the parent's, a dot and the next number under it (ATL-42.3).",
+			)
+			.exactOptional(),
+		type: issueType.exactOptional(),
 		status: status.describe("The status; todo when left out.").exactOptional(),
 		priority: priority.exactOptional(),
 		assignee: assignee.exactOptional(),
@@ -389,6 +403,16 @@ export const issueEditSchema = exact<IssueEditArgs>()(
 			"The revision you read (from issue_show or issue_list): sha256: and the hex digest, or at least its first 12 digits. The edit applies only if the file still has it.",
 		),
 		title: title.exactOptional(),
+		type: issueType
+			.nullable()
+			.describe("A type slug, such as feature; null clears it.")
+			.exactOptional(),
+		parent: text
+			.nullable()
+			.describe(
+				"Move it under this issue of the project, by readable ID or UID; null makes it top-level. Only its parent changes: the ID stays. The issue itself or one of its descendants is invalid_input with details.reason cycle.",
+			)
+			.exactOptional(),
 		status: status.exactOptional(),
 		priority: priority
 			.nullable()

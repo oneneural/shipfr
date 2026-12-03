@@ -164,6 +164,7 @@ export {
 	BLOCKED_TYPES,
 	type BlockedType,
 	type Blocker,
+	type ChildrenProgress,
 	CRITERIA_PREFIX,
 	CRITERIA_SECTION_LABEL,
 	CRITERIA_SECTIONS,

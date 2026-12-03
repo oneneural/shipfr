@@ -1,6 +1,7 @@
 import type { LinkedIssue, ProjectDetail } from "@shipfr/contracts";
 import { inBatches } from "./batches.ts";
-import { fileNameId, ISSUES_FOLDER, viewIssue } from "./issue-view.ts";
+import { compareIssueIds, fileNameId } from "./issue-ids.ts";
+import { ISSUES_FOLDER, viewIssue } from "./issue-view.ts";
 import type { ContentReader, IndexedIssue, SearchIndex } from "./ports.ts";
 import { PortFailure } from "./ports.ts";
 import { isStateSlug } from "./values.ts";
@@ -67,12 +68,13 @@ function byNumber(a: LinkedIssue, b: LinkedIssue): number {
 	if (na !== nb) {
 		if (na === null) return 1;
 		if (nb === null) return -1;
-		return na - nb;
+		const order = compareIssueIds(na, nb);
+		if (order !== 0) return order;
 	}
 	return a.file < b.file ? -1 : a.file > b.file ? 1 : 0;
 }
 
-function numberOf(issue: LinkedIssue): number | null {
-	const id = issue.id ?? fileNameId(issue.file.slice(ISSUES_FOLDER.length + 1));
-	return id === null ? null : Number(id.slice(id.lastIndexOf("-") + 1));
+/** The issue's readable ID, from the ID, else the file name, to sort by its numbers (ADR 0017, Order). */
+function numberOf(issue: LinkedIssue): string | null {
+	return issue.id ?? fileNameId(issue.file.slice(ISSUES_FOLDER.length + 1));
 }

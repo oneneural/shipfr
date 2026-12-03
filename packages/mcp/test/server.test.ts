@@ -221,6 +221,8 @@ describe("tools/list", () => {
 			"ref",
 			"expected_revision",
 			"title",
+			"type",
+			"parent",
 			"status",
 			"priority",
 			"assignee",

@@ -130,6 +130,11 @@ export interface ListIssuesInput {
 	readonly status?: readonly string[];
 	/** True keeps only blocked issues, false only issues not blocked. */
 	readonly blocked?: boolean;
+	/**
+	 * Keeps only the children of this issue (ADR 0017): its readable ID (any case) or UID, an issue of the project.
+	 * `parent_filter` in the result names it.
+	 */
+	readonly parent?: string;
 	/** How many issues to return, 1 to `LIST_PAGE_MAX`; every issue from the cursor on when left out. */
 	readonly limit?: number;
 	/** `next_cursor` from the previous page of the same list (same project and filters); the start when left out. */
@@ -152,6 +157,18 @@ export interface EditIssueInput {
 	readonly ref: string;
 	/** The new title: a non-empty single line without control characters or surrounding spaces. Never cleared. */
 	readonly title?: string;
+	/**
+	 * The new type (ADR 0017): a slug of 1 to 32 characters, a lowercase letter, then lowercase letters, digits and
+	 * hyphens (`feature`, `bug`); given in any case, written in lowercase. Null clears it.
+	 */
+	readonly type?: string | null;
+	/**
+	 * The new parent (ADR 0017): an issue of the same project by readable ID (any case) or UID; the file gets its UID in
+	 * `parent_uid`. Null clears it, making the issue top-level. Only `parent_uid` changes: the ID stays, so links that
+	 * name it still resolve. The issue itself or one of its descendants is refused (`invalid_input`,
+	 * `details.reason` `cycle`, with `details.path`).
+	 */
+	readonly parent?: string | null;
 	/**
 	 * The new status: a state of the project's workflow (ADR 0012), by slug (`in_progress`) or label (`In Progress`),
 	 * any case. The file gets the slug.
@@ -281,6 +298,14 @@ export interface CreateIssueInput {
 	readonly scope: Scope;
 	/** A non-empty single line without control characters or surrounding spaces. */
 	readonly title: string;
+	/**
+	 * Creates the issue as a child of this one (ADR 0017): an issue of the same project by readable ID (any case) or UID.
+	 * The new ID is the parent's, `.` and one more than the highest number held under it (`SHIP-277.8`), and the file
+	 * gets the parent's UID in `parent_uid`.
+	 */
+	readonly parent?: string;
+	/** A slug, as for `EditIssueInput.type` (ADR 0017). */
+	readonly type?: string;
 	/** A state of the project's workflow, by slug or label, any case; the workflow's first state when left out. */
 	readonly status?: string;
 	/** `urgent`, `high`, `medium` or `low`, any case. */

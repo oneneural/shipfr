@@ -112,6 +112,16 @@ export interface IssueSummary {
 export interface IssueDetail extends IssueSummary {
 	readonly project_uid: string | null;
 	readonly created_at: string | null;
+	/**
+	 * A free slug (ADR 0017), such as `feature` or `bug`; ShipFR gives none a meaning. Null when the file has none.
+	 * Absent only from a service older than v0.10.
+	 */
+	readonly type?: string | null;
+	/**
+	 * The parent issue's UID (ADR 0017), as stored; null for a top-level issue. The parent's children are derived from
+	 * it. Absent only from a service older than v0.10.
+	 */
+	readonly parent_uid?: string | null;
 	readonly estimate: Estimate | null;
 	/** A `YYYY-MM-DD` date. */
 	readonly due: string | null;
@@ -257,6 +267,8 @@ export interface IssueList {
 	readonly status_filter: readonly IssueStatus[] | null;
 	/** True for only blocked issues, false for only issues not blocked, null for both. */
 	readonly blocked_filter: boolean | null;
+	/** The parent asked for (`parent`), with its UID and ID: only its children are listed. Absent when not asked. */
+	readonly parent_filter?: { readonly uid: string; readonly id: string };
 	/**
 	 * Sorted by readable number: this page's issues (every one when no limit was asked). A file whose status can't be
 	 * read is kept by any status filter.
@@ -270,7 +282,19 @@ export interface IssueList {
 	readonly states: readonly WorkflowState[];
 }
 
-/** A `blocked_by` entry, with the issue it names when there is one. */
+/**
+ * How far an issue's children are (ADR 0017): those in a state of the `done` category, out of every child not in the
+ * `canceled` category.
+ */
+export interface ChildrenProgress {
+	readonly done: number;
+	readonly total: number;
+}
+
+/**
+ * A link to another issue of the project, with the issue it names when there is one: a `blocked_by` entry, an issue
+ * this one blocks, its parent or one of its children.
+ */
 export interface Blocker {
 	readonly uid: string;
 	readonly resolved: boolean;
@@ -309,6 +333,18 @@ export interface IssueShow {
 	/** One per `documents` entry, in file order. */
 	readonly documents: readonly LinkedDocument[];
 	/**
+	 * The issue its `parent_uid` names (ADR 0017), with its ID, title and status; `resolved` false when it names no
+	 * issue; null for a top-level issue. Absent only from a service older than v0.10.
+	 */
+	readonly parent?: Blocker | null;
+	/**
+	 * The issues whose `parent_uid` names this one, by readable ID (ADR 0017, derived, never stored), from the same scan
+	 * as `blocks`. Absent only from a service older than v0.10.
+	 */
+	readonly children?: readonly Blocker[];
+	/** How far the children are: `3/12 done`. Absent only from a service older than v0.10. */
+	readonly children_progress?: ChildrenProgress;
+	/**
 	 * The issue's live claim, from the runtime store; null when no one holds it, its lease has ended, or the runtime
 	 * store can't be read (then with a `claims.unavailable` warning).
 	 */
@@ -325,6 +361,8 @@ export interface IssueShow {
 /** The fields `issue edit` changes, in the order they are shown and inserted. */
 export type EditableField =
 	| "title"
+	| "type"
+	| "parent_uid"
 	| "status"
 	| "blocked"
 	| "blocked_type"
@@ -342,6 +380,8 @@ export type EditableField =
 
 export const EDITABLE_FIELDS: readonly EditableField[] = [
 	"title",
+	"type",
+	"parent_uid",
 	"status",
 	"blocked",
 	"blocked_type",
@@ -361,6 +401,8 @@ export const EDITABLE_FIELDS: readonly EditableField[] = [
 /** The fields that hold one string. */
 export type TextField =
 	| "title"
+	| "type"
+	| "parent_uid"
 	| "status"
 	| "blocked_type"
 	| "blocked_reason"

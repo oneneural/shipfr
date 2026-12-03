@@ -18,7 +18,7 @@ import { type CriteriaAsk, parseCriteriaAsk } from "./criteria.ts";
 import { type IssueRef, parseIssueRef } from "./issues.ts";
 import { failure, success } from "./outcome.ts";
 import { parseTaskItemAsk, type TaskItemAsk } from "./task-items.ts";
-import { date, isSingleLine } from "./values.ts";
+import { date, isIssueType, isSingleLine } from "./values.ts";
 import { parseState } from "./workflow.ts";
 
 /** How an edit changes the labels: a whole new list (`[]` clears it), or labels removed and then added. */
@@ -61,12 +61,18 @@ export interface AskedValues {
 	readonly criteria?: CriteriaAsk;
 	/** One task item's box (SHIP-271.8), planned against the body under the lock. Never with `body` or `criteria`. */
 	readonly taskItem?: TaskItemAsk;
+	/**
+	 * The new parent (ADR 0017), as a reference resolved under the lock, where a cycle is checked and its UID set as
+	 * `parent_uid`; null clears it.
+	 */
+	readonly parent?: IssueRef | null;
 }
 
 type FieldInput = Omit<EditIssueInput, "scope" | "ref" | "expected_revision">;
 
-const TEXT_FIELDS: readonly TextField[] = [
+const TEXT_FIELDS: readonly Exclude<TextField, "parent_uid">[] = [
 	"title",
+	"type",
 	"status",
 	"blocked_type",
 	"blocked_reason",
@@ -123,6 +129,8 @@ export function parseAskedValues(
 	}
 	const blocked = parseBlocked(input.blocked, text);
 	if (!blocked.ok) return blocked;
+	const parent = input.parent === undefined ? undefined : parseParent(input.parent, true);
+	if (parent !== undefined && !parent.ok) return parent;
 	const labels = parseLabels(input);
 	if (!labels.ok) return labels;
 	const estimate = input.estimate === undefined ? undefined : parseEstimate(input.estimate);
@@ -161,7 +169,8 @@ export function parseAskedValues(
 		blockedBy.value === null &&
 		body === undefined &&
 		criteria === undefined &&
-		taskItem === undefined;
+		taskItem === undefined &&
+		parent === undefined;
 	if (none && !noneAllowed) {
 		return failure(
 			"invalid_input",
@@ -178,7 +187,25 @@ export function parseAskedValues(
 		...(body === undefined ? {} : { body: body.value }),
 		...(criteria === undefined ? {} : { criteria: criteria.value }),
 		...(taskItem === undefined ? {} : { taskItem: taskItem.value }),
+		...(parent === undefined ? {} : { parent: parent.value }),
 	});
+}
+
+/** A parent as a reference (ADR 0017): an issue's readable ID or UID; null clears it where an edit allows that. */
+function parseParent(given: string | null, clearable: boolean): Outcome<IssueRef | null> {
+	if (given === null && clearable) return success(null);
+	if (typeof given !== "string") {
+		return failure("invalid_input", "A parent must be an issue's readable ID or UID.", {
+			details: { field: "parent", value: given },
+		});
+	}
+	const ref = parseIssueRef(given);
+	if (!ref.ok) {
+		return failure("invalid_input", ref.error.message, {
+			details: { field: "parent", ref: given },
+		});
+	}
+	return ref;
 }
 
 /**
@@ -262,6 +289,9 @@ function parseBlocked(
 /** The values of a new issue, as the file will hold them. Optional ones are left out when not given. */
 export interface NewIssueValues {
 	readonly title: string;
+	/** The parent to create the issue under (ADR 0017), resolved under the lock. */
+	readonly parent?: IssueRef;
+	readonly type?: string;
 	/** The slug, or the word as given while the workflow isn't known; undefined for the workflow's first state. */
 	readonly status?: IssueStatus;
 	readonly priority?: Priority;
@@ -292,6 +322,10 @@ export function parseNewIssueValues(
 	}
 	const title = text("title", input.title);
 	if (!title.ok) return title;
+	const parent = input.parent === undefined ? undefined : parseParent(input.parent, false);
+	if (parent !== undefined && !parent.ok) return parent;
+	const type = input.type === undefined ? undefined : parseType(input.type);
+	if (type !== undefined && !type.ok) return type;
 	const status = input.status === undefined ? undefined : statusWord(input.status, states);
 	if (status !== undefined && !status.ok) return status;
 	const priority = input.priority === undefined ? undefined : parsePriority(input.priority);
@@ -324,6 +358,8 @@ export function parseNewIssueValues(
 	const list = labels.value?.kind === "set" ? labels.value.labels : [];
 	return success({
 		title: title.value,
+		...(parent === undefined || parent.value === null ? {} : { parent: parent.value }),
+		...(type === undefined ? {} : { type: type.value }),
 		...(status === undefined ? {} : { status: status.value }),
 		...(priority === undefined ? {} : { priority: priority.value }),
 		...(assignee === undefined ? {} : { assignee: assignee.value }),
@@ -365,6 +401,11 @@ function parseField(
 				});
 			}
 			return statusWord(given, states);
+		case "type":
+			return given === null ? success(null) : parseType(given);
+		case "parent_uid":
+			// Set from a resolved parent under the lock, never asked for as text.
+			return success(given);
 		case "priority":
 			return given === null ? success(null) : parsePriority(given);
 		case "assignee":
@@ -562,6 +603,17 @@ function parseBlockedType(value: string): Outcome<BlockedType> {
 		"invalid_input",
 		`${JSON.stringify(value)} is not a blocked type. Use one of ${BLOCKED_TYPES.join(", ")}.`,
 		{ details: { field: "blocked_type", value, allowed: BLOCKED_TYPES } },
+	);
+}
+
+/** An issue's type (ADR 0017): a slug, given in any case and written in lowercase. */
+function parseType(value: string): Outcome<string> {
+	const word = typeof value === "string" ? value.trim().toLowerCase() : "";
+	if (isIssueType(word)) return success(word);
+	return failure(
+		"invalid_input",
+		`${JSON.stringify(value)} is not a type: use 1 to 32 characters, a letter, then letters, digits and hyphens, such as feature or bug.`,
+		{ details: { field: "type", value } },
 	);
 }
 

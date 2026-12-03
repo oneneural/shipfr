@@ -181,7 +181,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "issue_list",
 		title: "List issues",
 		description:
-			"A project's issues by readable number, each with its status, whether it is blocked (with the type, note, owner and next action), priority, assignee, labels, who holds its live claim and until when (claim: actor, via, expires_at; null when no one does), problems and revision (as `shipfr issue list --json`). Filter by status, and by blocked. Paged: pass next_cursor back as cursor; total counts every issue file.",
+			"A project's issues by readable number, each with its status, whether it is blocked (with the type, note, owner and next action), priority, assignee, labels, who holds its live claim and until when (claim: actor, via, expires_at; null when no one does), problems and revision (as `shipfr issue list --json`). Filter by status, by blocked, and by parent (its children only). Paged: pass next_cursor back as cursor; total counts every issue file.",
 		schema: issueListSchema,
 		command: "issue.list",
 		readOnly: true,
@@ -236,7 +236,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "issue_show",
 		title: "Show an issue",
 		description:
-			"One issue by readable ID or UID: every field, the body, blockers (what it waits on) and blocks (what waits on it), each with ID, title and status, linked documents (each with its title, or why it doesn't resolve), problems and the revision to pass to issue_edit (as `shipfr issue show --json`).",
+			"One issue by readable ID or UID (dotted for a child, ATL-42.1): every field, the body, blockers (what it waits on) and blocks (what waits on it), its parent and children (with children_progress, done of those not canceled), each with ID, title and status, linked documents (each with its title, or why it doesn't resolve), problems and the revision to pass to issue_edit (as `shipfr issue show --json`).",
 		schema: issueShowSchema,
 		command: "issue.show",
 		readOnly: true,
@@ -337,7 +337,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "issue_create",
 		title: "Create an issue",
 		description:
-			"Creates an issue with the next readable ID in .shipfr/issues/ (as `shipfr issue create --json`); status todo unless given. Answers the new issue with its revision. Pass a new idempotency_key (a UUID) so the call can be sent again safely if its answer is lost.",
+			"Creates an issue with the next readable ID in .shipfr/issues/ (as `shipfr issue create --json`); status todo unless given. With parent it is a child: its ID is the parent's, a dot and the next number under it (ATL-42.3). Answers the new issue with its revision. Pass a new idempotency_key (a UUID) so the call can be sent again safely if its answer is lost.",
 		schema: issueCreateSchema,
 		command: "issue.create",
 		readOnly: false,
@@ -347,7 +347,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "issue_edit",
 		title: "Edit an issue",
 		description:
-			"Changes one issue's fields in one write, rewriting only those values in the file (as `shipfr issue edit --json`). expected_revision is required: the revision from issue_show or issue_list. A field left out is not touched; null clears priority, assignee, labels, documents, estimate or due. add_documents links documents by their doc_list path (a path that is not a document is not_found.document with details.reason). A stale revision is conflict.stale_revision with details.current_revision: show the issue again before retrying. A status change is a move along the workflow, checked as issue_move checks it (workflow.transition_refused with details.reasons). Changing status on a claimed issue needs this session's live claim: conflict.claim_held names the owner, and conflict.claim_lost says your claim ended (details.reason); nothing is written, details.submitted has your values, so claim it again with issue_claim or pick other work. Pass a new idempotency_key (a UUID) so the call can be sent again safely if its answer is lost.",
+			"Changes one issue's fields in one write, rewriting only those values in the file (as `shipfr issue edit --json`). expected_revision is required: the revision from issue_show or issue_list. A field left out is not touched; null clears type, parent, priority, assignee, labels, documents, estimate or due. parent moves the issue under another of the project (only parent_uid changes; the ID stays); one that is the issue or below it is invalid_input with details.reason cycle. add_documents links documents by their doc_list path (a path that is not a document is not_found.document with details.reason). A stale revision is conflict.stale_revision with details.current_revision: show the issue again before retrying. A status change is a move along the workflow, checked as issue_move checks it (workflow.transition_refused with details.reasons). Changing status on a claimed issue needs this session's live claim: conflict.claim_held names the owner, and conflict.claim_lost says your claim ended (details.reason); nothing is written, details.submitted has your values, so claim it again with issue_claim or pick other work. Pass a new idempotency_key (a UUID) so the call can be sent again safely if its answer is lost.",
 		schema: issueEditSchema,
 		command: "issue.edit",
 		readOnly: false,

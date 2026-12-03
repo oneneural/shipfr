@@ -9,11 +9,13 @@ import { newIssueBody } from "./criteria.ts";
 import { type NewIssueValues, parseNewIssueValues, statusWord } from "./edit-values.ts";
 import { publish } from "./events.ts";
 import { parseIdempotencyKey } from "./idempotency.ts";
+import { heldNumbers, numbersOfId } from "./issue-ids.ts";
 import { ISSUES_FOLDER, type IssueFile } from "./issue-view.ts";
 import { loadIssues, refOf } from "./issues.ts";
 import { journaledWrite, type WriteSession } from "./journal.ts";
 import { moveReasons, refusedMove } from "./move.ts";
 import { failure, success } from "./outcome.ts";
+import { resolveParent } from "./parents.ts";
 import type {
 	Clock,
 	ContentStore,
@@ -129,9 +131,26 @@ async function create(
 	for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
 		const loaded = await loadIssues(ports.content, current);
 		if (!loaded.ok) return loaded;
-		const id = `${projectKey}-${nextNumber(loaded.value, projectKey)}`;
+		// A child (ADR 0017) takes the parent's ID, `.` and the next number under it; a top-level issue the next
+		// first number.
+		let parent: { readonly uid: string; readonly id: string } | null = null;
+		if (values.parent !== undefined) {
+			const found = resolveParent(loaded.value, values.parent, current);
+			if (!found.ok) return found;
+			parent = found.value;
+		}
+		const id =
+			parent === null
+				? `${projectKey}-${nextNumber(loaded.value, projectKey)}`
+				: `${parent.id}.${nextChildNumber(loaded.value, parent.id, projectKey)}`;
 		name = fileName(id, values.title);
-		const fields = newIssueFields(decided, { uid, id, projectUid: current.uid, createdAt });
+		const fields = newIssueFields(decided, {
+			uid,
+			id,
+			projectUid: current.uid,
+			createdAt,
+			parentUid: parent?.uid ?? null,
+		});
 		const write = await ports.content.createIssueFile(
 			current.path,
 			name,
@@ -181,34 +200,49 @@ async function create(
  */
 function nextNumber(files: readonly IssueFile[], projectKey: string): bigint {
 	let highest = 0n;
-	for (const file of files) {
-		for (const held of [idNumber(file.rawId), nameNumber(file.name, projectKey)]) {
-			if (held !== null && held > highest) highest = held;
-		}
+	for (const numbers of heldIds(files, projectKey)) {
+		const first = numbers[0];
+		if (first !== undefined && first > highest) highest = first;
 	}
 	return highest + 1n;
 }
 
-const ID_NUMBER = /^\s*[A-Za-z][A-Za-z0-9]{1,9}-(\d+)\s*$/;
-const NAME_NUMBER = /^([A-Za-z][A-Za-z0-9]{1,9})-(\d+)(?=[-.])/;
-
-function idNumber(id: string | number | null): bigint | null {
-	if (typeof id === "number") return Number.isSafeInteger(id) && id > 0 ? BigInt(id) : null;
-	if (id === null) return null;
-	const digits = ID_NUMBER.exec(id)?.[1];
-	return digits === undefined ? null : BigInt(digits);
+/**
+ * One more than the highest last number of any ID that is `parent` plus exactly one `.m`, in a frontmatter `id` or a
+ * file name (ADR 0017, Allocation). It counts IDs, not current children, so a child moved to another parent still
+ * holds its number.
+ */
+function nextChildNumber(files: readonly IssueFile[], parent: string, projectKey: string): bigint {
+	const under = numbersOfId(parent).map((n) => BigInt(n));
+	let highest = 0n;
+	for (const numbers of heldIds(files, projectKey)) {
+		if (numbers.length !== under.length + 1) continue;
+		if (!under.every((n, i) => numbers[i] === n)) continue;
+		const last = numbers[under.length] as bigint;
+		if (last > highest) highest = last;
+	}
+	return highest + 1n;
 }
 
 /**
- * The number a file name's ID prefix holds: `ATL-42-...` or `ATL-042.md`. A lowercase prefix (`release-2026-plan.md`)
- * is not an ID unless it is the project's own key in another case (`atl-7-x.md`).
+ * The numbers each issue file holds: its frontmatter `id` as written, whatever its key or case and even when it breaks
+ * its rule, and its name's ID prefix (`ATL-42-...`, `ATL-042.md`, `ATL-42.1-...`). A lowercase prefix
+ * (`release-2026-plan.md`) is not an ID unless it is the project's own key in another case (`atl-7-x.md`).
  */
-function nameNumber(name: string, projectKey: string): bigint | null {
-	const match = NAME_NUMBER.exec(name);
-	if (match === null) return null;
-	const [, key = "", digits = ""] = match;
-	const isKey = key === key.toUpperCase() || key.toUpperCase() === projectKey;
-	return isKey ? BigInt(digits) : null;
+function* heldIds(files: readonly IssueFile[], projectKey: string): Generator<readonly bigint[]> {
+	for (const file of files) {
+		const { rawId } = file;
+		if (typeof rawId === "number") {
+			if (Number.isSafeInteger(rawId) && rawId > 0) yield [BigInt(rawId)];
+		} else if (rawId !== null) {
+			const held = heldNumbers(rawId, "id");
+			if (held !== null) yield held.numbers;
+		}
+		const named = heldNumbers(file.name, "name");
+		if (named === null) continue;
+		const { key } = named;
+		if (key === key.toUpperCase() || key.toUpperCase() === projectKey) yield named.numbers;
+	}
 }
 
 /** `<id>-<slug>.md`, or `<id>.md` when the title has no letters or digits ShipFR can use (ADR 0001 File names). */
@@ -243,6 +277,7 @@ function newIssueFields(
 		readonly id: string;
 		readonly projectUid: string;
 		readonly createdAt: string;
+		readonly parentUid: string | null;
 	},
 ): NewIssueField[] {
 	const fields: NewIssueField[] = [
@@ -254,6 +289,11 @@ function newIssueFields(
 		{ key: "status", value: values.status },
 		{ key: "created_at", value: identity.createdAt, quote: true },
 	];
+	// ADR 0017's order: `type` and `parent_uid` after `created_at`.
+	if (values.type !== undefined) fields.push({ key: "type", value: values.type });
+	if (identity.parentUid !== null) {
+		fields.push({ key: "parent_uid", value: identity.parentUid, quote: true });
+	}
 	if (values.priority !== undefined) fields.push({ key: "priority", value: values.priority });
 	if (values.assignee !== undefined) {
 		fields.push({ key: "assignee", value: values.assignee, quote: true });

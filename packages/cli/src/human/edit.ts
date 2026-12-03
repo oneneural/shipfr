@@ -204,6 +204,8 @@ ${labelled([["Revision", shortRevision(result.revision)]], style).join("\n")}
 
 const FIELD_LABEL: Readonly<Record<EditableField, string>> = {
 	title: "Title",
+	type: "Type",
+	parent_uid: "Parent",
 	status: "Status",
 	blocked: "Blocked",
 	blocked_type: "Blocked type",

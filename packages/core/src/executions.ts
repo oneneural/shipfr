@@ -20,6 +20,7 @@ import {
 	sortDiagnostics,
 	validateFrontmatter,
 } from "./frontmatter-rules.ts";
+import { ISSUE_ID_SOURCE, normalizeIssueId } from "./issue-ids.ts";
 import { failure, success } from "./outcome.ts";
 import type {
 	ClaimEpoch,
@@ -31,10 +32,14 @@ import type {
 } from "./ports.ts";
 import { extensions, singleLine, timestamp, uid, type ValueCheck } from "./values.ts";
 
-/** An execution's ID as ShipFR writes it: the issue's readable ID, `-e`, and a number (ADR 0014). */
-const EXECUTION_ID = /^([A-Z][A-Z0-9]{1,9}-[1-9][0-9]*)-e([1-9][0-9]*)$/;
+/**
+ * An execution's ID as ShipFR writes it: the issue's readable ID (dotted for a child, ADR 0017), `-e`, and a number
+ * (ADR 0014): `ATL-44-e1`, `SHIP-282.5-e1`.
+ */
+const EXECUTION_ID = new RegExp(`^(${ISSUE_ID_SOURCE})-e([1-9][0-9]*)$`);
 /** The same, as a person types it: any case, leading zeros allowed. */
-const EXECUTION_ID_ANY_CASE = /^([A-Za-z][A-Za-z0-9]{1,9})-0*([1-9][0-9]*)-[eE]0*([1-9][0-9]*)$/;
+const EXECUTION_ID_ANY_CASE =
+	/^([A-Za-z][A-Za-z0-9]{1,9}-[0-9]+(?:\.[0-9]+)*)-[eE]0*([1-9][0-9]*)$/;
 const UID_ANY_CASE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** The execution ID a file name is, `ATL-44-e1` for `ATL-44-e1.md`, or null. */
@@ -62,11 +67,9 @@ export function parseExecutionRef(ref: string): ExecutionRef {
 	const text = ref.trim();
 	if (UID_ANY_CASE.test(text)) return { kind: "uid", uid: text.toLowerCase() };
 	const match = EXECUTION_ID_ANY_CASE.exec(text);
-	if (match === null) return { kind: "other" };
-	return {
-		kind: "id",
-		id: `${(match[1] as string).toUpperCase()}-${match[2]}-e${match[3]}`,
-	};
+	const issue = match === null ? null : normalizeIssueId(match[1] as string);
+	if (match === null || issue === null) return { kind: "other" };
+	return { kind: "id", id: `${issue}-e${match[2]}` };
 }
 
 const executionId: ValueCheck = (value) =>

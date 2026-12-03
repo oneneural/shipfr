@@ -33,13 +33,6 @@ export interface IssueFile {
 	readonly bodyLine: number | null;
 }
 
-const FILE_NAME_ID = /^([A-Z][A-Z0-9]{1,9}-[1-9][0-9]*)(?:-.*)?\.md$/;
-
-/** The readable ID a file name starts with (`ATL-42` for `ATL-42-add-email-sign-in.md`), or null. */
-export function fileNameId(name: string): string | null {
-	return FILE_NAME_ID.exec(name)?.[1] ?? null;
-}
-
 /**
  * An issue file as it is on disk: its values where they follow their rule, and every problem on its own. `states`
  * are the slugs of the project's workflow; without them the status is checked only for its form.
@@ -67,6 +60,8 @@ export function viewIssue(
 		file,
 		project_uid: null,
 		created_at: null,
+		type: null,
+		parent_uid: null,
 		estimate: null,
 		due: null,
 		blocked_by: [],
@@ -139,6 +134,8 @@ export function viewIssue(
 		file,
 		project_uid: value("project_uid") as string | null,
 		created_at: value("created_at") as string | null,
+		type: value("type") as string | null,
+		parent_uid: value("parent_uid") as string | null,
 		estimate: value("estimate") as { value: number; unit: EstimateUnit } | null,
 		due: value("due") as string | null,
 		blocked_by: (value("blocked_by") as string[] | null) ?? [],
@@ -245,6 +242,8 @@ function complete(
 		file,
 		project_uid,
 		created_at,
+		type,
+		parent_uid,
 		estimate,
 		due,
 		blocked_by,
@@ -276,6 +275,8 @@ function complete(
 		diagnostics: sorted,
 		project_uid,
 		created_at,
+		type: type ?? null,
+		parent_uid: parent_uid ?? null,
 		estimate,
 		due,
 		blocked_by,

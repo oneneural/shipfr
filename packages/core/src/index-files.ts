@@ -1,6 +1,7 @@
 import type { ProjectDetail } from "@shipfr/contracts";
 import { inBatches } from "./batches.ts";
 import { collectDocuments, readDocumentFile, resolveMounts } from "./docs.ts";
+import { normalizeIssueId } from "./issue-ids.ts";
 import { viewIssue } from "./issue-view.ts";
 import type {
 	ContentReader,
@@ -116,10 +117,12 @@ export function countKeys(keys: Iterable<IndexKey>): { issues: number; documents
 	return { issues, documents };
 }
 
-/** `KEY-n` for a readable ID (any case, leading zeros dropped), or null when the text isn't one. */
+/**
+ * The readable ID as the index keys it, `KEY-n` or `KEY-n.m` (any case, leading zeros dropped), or null when the text
+ * isn't one.
+ */
 export function idKeyOf(text: string): string | null {
-	const match = /^([A-Za-z][A-Za-z0-9]{1,9})-0*(\d+)$/.exec(text);
-	return match === null ? null : `${match[1]?.toUpperCase()}-${match[2]}`;
+	return normalizeIssueId(text);
 }
 
 /** The search index's port as search and rebuild need it. */

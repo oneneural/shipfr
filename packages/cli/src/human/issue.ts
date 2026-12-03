@@ -49,7 +49,9 @@ export function issueList(list: IssueList, ctx: HumanContext): string {
 	const { issues, total, status_filter: filter } = list;
 	const header = style.bold(projectLine(list.project, ctx));
 	const label = (status: IssueStatus | null): string => statusLabel(status, list.states);
-	const filterText = filter === null ? "" : ` (${filter.map((s) => label(s)).join(", ")})`;
+	const parentText =
+		list.parent_filter === undefined ? "" : ` (children of ${list.parent_filter.id})`;
+	const filterText = `${filter === null ? "" : ` (${filter.map((s) => label(s)).join(", ")})`}${parentText}`;
 	if (total === 0) {
 		return `${header}
 
@@ -85,7 +87,7 @@ No issues match${filterText}${list.blocked_filter === true ? " (blocked)" : list
 	});
 
 	const troubled = issues.filter((issue) => issue.diagnostics.some((d) => d.severity !== "note"));
-	const filtered = filter !== null || list.blocked_filter !== null;
+	const filtered = filter !== null || list.blocked_filter !== null || parentText !== "";
 	const counted = filtered
 		? `${issues.length} of ${count(total, "issue")}${filterText}${list.blocked_filter === null ? "" : list.blocked_filter ? " (blocked)" : " (not blocked)"}`
 		: count(total, "issue");
@@ -174,12 +176,26 @@ Nothing is ready to start${leftOut}.
 }
 
 export function issueShow(
-	{ project, issue, blockers, blocks, documents, claim, execution, states }: IssueShow,
+	{
+		project,
+		issue,
+		blockers,
+		blocks,
+		documents,
+		claim,
+		execution,
+		states,
+		parent = null,
+		children = [],
+		children_progress: progress,
+	}: IssueShow,
 	ctx: HumanContext,
 ): string {
 	const { style } = ctx;
 	const fields: [string, string][] = [
 		["Status", statusLabel(issue.status, states)],
+		...optional("Type", issue.type ?? null),
+		...optional("Parent", parent === null ? null : blockerText(parent, ctx, states)),
 		...optional("Priority", issue.priority === null ? null : priorityLabel(issue.priority)),
 		...blockedFields(issue),
 		...optional("Assignee", issue.assignee),
@@ -196,6 +212,18 @@ export function issueShow(
 			i === 0 ? "Blocks" : "",
 			blockerText(b, ctx, states),
 		]),
+		// The children (ADR 0017), with how many are done: `Children  3/12 done` and one line each.
+		...(children.length === 0
+			? []
+			: [
+					[
+						"Children",
+						progress === undefined
+							? `${children.length}`
+							: `${progress.done}/${progress.total} done`,
+					] as [string, string],
+					...children.map((c): [string, string] => ["", blockerText(c, ctx, states)]),
+				]),
 		...documents.map((d, i): [string, string] => [
 			i === 0 ? "Documents" : "",
 			d.resolved

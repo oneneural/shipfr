@@ -12,9 +12,9 @@ import type {
 import { type LiveClaims, liveClaims, shownClaim } from "./claims.ts";
 import { blockerOf, blocksOf } from "./dependencies.ts";
 import { liveExecutionOf } from "./execution-reads.ts";
+import { compareIssueIds, fileNameId, normalizeIssueId } from "./issue-ids.ts";
 import { checkIssueSet } from "./issue-set.ts";
 import {
-	fileNameId,
 	ISSUES_FOLDER,
 	type IssueFile,
 	summarizeIssue,
@@ -24,6 +24,7 @@ import {
 import { resolveLinks } from "./links.ts";
 import { failure, success } from "./outcome.ts";
 import { checkPage, pageOf } from "./page.ts";
+import { childrenOf, childrenProgress, parentOf, resolveParent } from "./parents.ts";
 import type { ClaimReader, Clock, ContentReader, SourceRead } from "./ports.ts";
 import { type ProjectWorkflow, parseState, readWorkflow, statesOf } from "./workflow.ts";
 
@@ -46,6 +47,8 @@ export async function listIssues(
 	}
 	const checked = checkPage(ask);
 	if (!checked.ok) return checked;
+	const parentRef = ask.parent === undefined ? null : parseIssueRef(ask.parent);
+	if (parentRef !== null && !parentRef.ok) return parentRef;
 	const read = await loadProjectIssues(content, project);
 	if (!read.ok) return read;
 	const { files, workflow } = read.value;
@@ -53,14 +56,30 @@ export async function listIssues(
 	const filter = parseStatusFilter(status, workflow);
 	if (!filter.ok) return filter;
 	const wanted = filter.value;
+	// Only one issue's children (ADR 0017): the issues whose `parent_uid` is its UID.
+	let parent: { readonly uid: string; readonly id: string } | null = null;
+	if (parentRef !== null) {
+		const found = resolveParent(files, parentRef.value, project);
+		if (!found.ok) return found;
+		parent = { uid: found.value.uid, id: found.value.id };
+	}
 	// A file whose status can't be read is kept by every filter, so a problem never hides behind one.
 	const kept = files.filter(
 		({ detail }) =>
 			(wanted === null || detail.status === null || wanted.includes(detail.status)) &&
-			(blocked === undefined || detail.blocked === blocked || blockedUnknown(detail)),
+			(blocked === undefined || detail.blocked === blocked || blockedUnknown(detail)) &&
+			(parent === null || (detail.parent_uid === parent.uid && detail.uid !== parent.uid)),
 	);
 	// The order is the readable number's; the cursor is bound to the project and the filters as resolved.
-	const page = pageOf(kept, JSON.stringify(["issues", project.uid, wanted, blocked ?? null]), ask);
+	const page = pageOf(
+		kept,
+		JSON.stringify(
+			parent === null
+				? ["issues", project.uid, wanted, blocked ?? null]
+				: ["issues", project.uid, wanted, blocked ?? null, parent.uid],
+		),
+		ask,
+	);
 	if (!page.ok) return page;
 	const { rows } = page.value;
 	// No row a claim could be on: the runtime store isn't read.
@@ -72,6 +91,7 @@ export async function listIssues(
 			project: refOf(project),
 			status_filter: wanted,
 			blocked_filter: blocked ?? null,
+			...(parent === null ? {} : { parent_filter: parent }),
 			issues: rows.map(({ detail }) => ({
 				...summarizeIssue(detail),
 				claim: (detail.uid === null ? undefined : live.claims.get(detail.uid)) ?? null,
@@ -116,6 +136,7 @@ export async function showIssue(
 	const match = withDiagnostics(found.value, links.warnings);
 
 	const blockers = match.detail.blocked_by.map((uid) => blockerOf(files, uid));
+	const children = childrenOf(files, match.detail.uid);
 	const read =
 		match.detail.uid === null
 			? null
@@ -134,6 +155,9 @@ export async function showIssue(
 			blockers,
 			blocks: blocksOf(files, match.detail.uid),
 			documents: links.documents,
+			parent: parentOf(files, match.detail.parent_uid ?? null),
+			children,
+			children_progress: childrenProgress(children, statesOf(workflow)),
 			claim: shown.claim,
 			execution,
 			states: statesOf(workflow),
@@ -262,9 +286,9 @@ function byNumber(a: IssueFile, b: IssueFile): number {
 	if (na !== nb) {
 		if (na === null) return 1;
 		if (nb === null) return -1;
-		// Digit strings without leading zeros: a longer one is larger, so no number is too big to compare.
-		if (na.length !== nb.length) return na.length - nb.length;
-		return na < nb ? -1 : 1;
+		// By the numbers left to right (ADR 0017): ATL-42, ATL-42.1, ATL-42.2, ATL-42.10, ATL-43.
+		const order = compareIssueIds(na, nb);
+		if (order !== 0) return order;
 	}
 	return (
 		compare(a.detail.id, b.detail.id) ||
@@ -273,9 +297,9 @@ function byNumber(a: IssueFile, b: IssueFile): number {
 	);
 }
 
+/** The ID the file sorts by: its `id`, else its name's ID prefix. */
 function numberOf({ name, detail }: IssueFile): string | null {
-	const id = detail.id ?? fileNameId(name);
-	return id === null ? null : id.slice(id.lastIndexOf("-") + 1);
+	return detail.id ?? fileNameId(name);
 }
 
 function compare(a: string | null, b: string | null): number {
@@ -286,25 +310,27 @@ function compare(a: string | null, b: string | null): number {
 }
 
 const UID_ANY_CASE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const ID_ANY_CASE = /^([A-Za-z][A-Za-z0-9]{1,9})-0*([1-9][0-9]*)$/;
 
 export type IssueRef =
 	| { readonly kind: "uid"; readonly uid: string; readonly ref: string }
 	| { readonly kind: "id"; readonly id: string; readonly ref: string };
 
-/** A UID in any case, or a readable ID in any case (`atl-42`, and `ATL-042` for `ATL-42`). */
+/**
+ * A UID in any case, or a readable ID in any case, dotted or not (`atl-42`, `ATL-042` for `ATL-42`, `ship-271.4` for
+ * `SHIP-271.4`).
+ */
 export function parseIssueRef(ref: string): Outcome<IssueRef> {
-	const text = ref.trim();
+	const text = typeof ref === "string" ? ref.trim() : "";
 	if (UID_ANY_CASE.test(text)) return success({ kind: "uid", uid: text.toLowerCase(), ref });
-	const match = ID_ANY_CASE.exec(text);
-	if (match === null) {
+	const id = normalizeIssueId(text);
+	if (id === null) {
 		return failure(
 			"invalid_input",
-			`"${ref}" is not an issue reference: use a readable ID such as ATL-42, or a UID.`,
+			`"${ref}" is not an issue reference: use a readable ID such as ATL-42 or ATL-42.1, or a UID.`,
 			{ details: { ref } },
 		);
 	}
-	return success({ kind: "id", id: `${(match[1] ?? "").toUpperCase()}-${match[2] ?? ""}`, ref });
+	return success({ kind: "id", id, ref });
 }
 
 /**

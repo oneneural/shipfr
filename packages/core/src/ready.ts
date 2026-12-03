@@ -14,6 +14,7 @@ import {
 	type WorkflowState,
 } from "@shipfr/contracts";
 import { liveClaims } from "./claims.ts";
+import { compareNumbers, isNumberPath, numbersOfId } from "./issue-ids.ts";
 import { loadProjectIssues, refOf } from "./issues.ts";
 import { failure, success } from "./outcome.ts";
 import type { ClaimReader, Clock, ContentReader } from "./ports.ts";
@@ -22,7 +23,8 @@ import { checkWorkflowValid, statesOf } from "./workflow.ts";
 
 /**
  * Where a ready issue sorts (ADR 0013, Order): its priority's place (urgent 0 to low 3, none 4), the manual rank (0
- * until manual ordering lands, SHIP-131), its readable number (digits, no leading zeros) and its UID.
+ * until manual ordering lands, SHIP-131), its readable ID's numbers (`282` or `282.5`: dotted digits, no leading
+ * zeros, ADR 0017) and its UID.
  */
 type SortKey = readonly [priority: number, rank: number, number: string, uid: string];
 
@@ -165,7 +167,7 @@ function judge(
 		detail.priority === null ? PRIORITIES.length : PRIORITIES.indexOf(detail.priority);
 	return {
 		ok: true,
-		key: [priority, 0, id.slice(id.lastIndexOf("-") + 1), uid],
+		key: [priority, 0, numbersOfId(id).join("."), uid],
 		row: {
 			uid,
 			id,
@@ -184,11 +186,8 @@ function judge(
 function compareKeys(a: SortKey, b: SortKey): number {
 	if (a[0] !== b[0]) return a[0] - b[0];
 	if (a[1] !== b[1]) return a[1] - b[1];
-	// Digit strings without leading zeros: a longer one is larger, so no number is too big to compare.
-	if (a[2] !== b[2]) {
-		if (a[2].length !== b[2].length) return a[2].length - b[2].length;
-		return a[2] < b[2] ? -1 : 1;
-	}
+	// The ID's numbers left to right (ADR 0017): 42, 42.1, 42.2, 42.10, 43.
+	if (a[2] !== b[2]) return compareNumbers(a[2].split("."), b[2].split("."));
 	if (a[3] === b[3]) return 0;
 	return a[3] < b[3] ? -1 : 1;
 }
@@ -229,7 +228,7 @@ function decodeCursor(cursor: string, projectUid: string): SortKey | null {
 			!(Number.isSafeInteger(priority) && (priority as number) >= 0) ||
 			!(Number.isSafeInteger(rank) && (rank as number) >= 0) ||
 			typeof number !== "string" ||
-			!/^[1-9][0-9]*$/.test(number) ||
+			!isNumberPath(number) ||
 			typeof uid !== "string"
 		) {
 			return null;
