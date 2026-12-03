@@ -327,3 +327,14 @@ A sketch for the M3 importer (SHIP-143), not a specification. Imported data is n
 [ADR 0016](0016-the-shipfr-home-and-repository-bindings.md) gives the reserved descriptor key `repositories` its meaning: a list of the code repositories the project binds, each a mapping of `key`, an optional normalized `remote` and an optional `path_base` inside that repository. Every problem in it is a warning (`repositories.invalid`), as in `documentation`. Where each repository is on one machine stays in the registry (`bindings` in the project's entry), so project files still hold no machine path. The top-level `path_base` key stays reserved and unused: every descriptor path is already relative to the project root.
 
 A project may also live in the ShipFR home (`~/ShipFR/<folder>/`), made by `shipfr project create`; its layout is this record's, unchanged. Both changes meet the rule in [Versioning and safety](#versioning-and-safety): a v1 reader that ignores `repositories` can't misread or damage the file, so `schema_version` stays 1. The repository bindings row of [Deferred to later decisions](#deferred-to-later-decisions) is decided there, in M2.1.
+
+## 2026-12-03: Dotted IDs, parents, milestones and imported records (SHIP-282.2)
+
+[ADR 0017](0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md) (M2.1) gives meaning to keys and a folder this record reserved, and widens one form, all within `schema_version: 1`:
+
+- **Readable IDs** may carry dotted suffixes for child issues: `SHIP-282.2`, the key, `-`, a positive integer, then any number of `.` and a positive integer, none with leading zeros. They sort by their numbers from left to right. A new top-level ID counts only the first number of every ID, as v0.9 already does. A file name's ID prefix is the longest match followed by `-` or `.md`. A build that knows only `KEY-n` marks a dotted issue invalid and never writes it.
+- **`parent_uid` and `type`** are defined: the parent issue in the same project (children derived, no cycles), and a free lowercase slug.
+- **`milestone_uid`** points to a milestone file in **`.shipfr/milestones/`**, `m-<n>-<slug>.md`, with its own keys.
+- **Given identity:** only the Backlog.md import writes an issue with an ID, UID and `created_at` it did not allocate, and its UIDs are UUIDv5, which this record already accepts on read. ShipFR still generates UUIDv7 for everything it creates.
+- **The `backlog` extension namespace** is written by the import and read back only by it and its check. Everywhere else, [unknown keys and extensions](#unknown-keys-and-extensions) hold as written.
+- **The Backlog.md mapping sketch** above is replaced by ADR 0017's mapping, made from this workspace's tracker.

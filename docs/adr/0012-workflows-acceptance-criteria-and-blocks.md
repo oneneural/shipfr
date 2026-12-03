@@ -442,3 +442,12 @@ For the next tasks:
 - **Blocks** (SHIP-83) add the three keys, `issue block` and `unblock`, and widen `CLAIM_PROTECTED_FIELDS`.
 - **Moves** (SHIP-82, SHIP-103) add the transition and gate rule, `workflow.transition_refused` with every reason, check-only moves and the CLI override.
 - **Limits accepted for M2:** checked is self-reported; ShipFR never writes a workflow file; a hand-deleted highest criterion frees its number; an older build moves issues without the workflow's rules.
+
+## 2026-12-03: Body sections, the imported workflow and SHIP's workflow file (SHIP-282.2)
+
+[ADR 0017](0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md) (M2.1) builds on this record:
+
+- **Body sections.** The section rule for criteria (a level-2 heading, ignoring case, up to the next level-1 or level-2 heading outside fenced code) also names any section, for two new writes: append a dated, attributed entry, and replace one section's text. Both refuse the Acceptance criteria and Definition of Done sections, so checking an item still goes through the criteria commands and their claim fence.
+- **ShipFR writes a workflow file once.** Call 7 ("ShipFR never writes a workflow file in M2") gains one exception: the Backlog.md import writes `.shipfr/workflows/<key>.md` from Backlog.md's statuses when the project has no workflow, and sets `workflow`. Otherwise people still write workflow files.
+- **Imported issues keep their states without the gates.** The import writes each issue in the state it had in Backlog.md, so an imported In Progress task has no claim. Every later move follows this record.
+- **SHIP's workflow file** (`ship.md`: Backlog, To Do, In Progress, Review, Done and Canceled, with the `software` preset's gates) is ADR 0017's example.
