@@ -6,9 +6,9 @@ import {
 	type IssueCreate,
 	type IssueEdit,
 	type IssueList,
+	type IssueListItem,
 	type IssueMove,
 	type IssueShow,
-	type IssueSummary,
 	type McpControl,
 	type Outcome,
 	type ProjectDetail,
@@ -250,7 +250,7 @@ describe("output", () => {
 });
 
 describe("issue commands", () => {
-	const issue: IssueSummary = {
+	const issue: IssueListItem = {
 		uid: "019b3fa1-2ce8-7000-8000-000000000042",
 		id: "ATL-42",
 		title: "Add email sign-in with a one-time code sent to the address",
@@ -270,6 +270,7 @@ describe("issue commands", () => {
 		diagnostics: [],
 		revision: `sha256:${"a".repeat(64)}`,
 		updated_at: "2026-11-30T08:00:00.000Z",
+		claim: null,
 	};
 	const list: IssueList = {
 		project: { uid: detail.uid, key: "ATL", name: "Atlas", path: detail.path, state: "ok" },
@@ -378,6 +379,39 @@ describe("issue commands", () => {
 		const row = narrow.stdout.split("\n").find((line) => line.startsWith("ATL-42"));
 		expect(row).toBe("ATL-42  In Progress  High      Add email sign-in w\u2026  blocked");
 		expect(row?.length).toBe(60);
+	});
+
+	it("marks each claimed issue with its holder, and lists who holds it until when (SHIP-260)", async () => {
+		const claim = {
+			actor: "ship-cl",
+			via: "mcp claude-code",
+			generation: 2,
+			epoch: 1,
+			claimed_at: "2026-12-02T10:00:00.000Z",
+			renewed_at: "2026-12-02T10:00:00.000Z",
+			expires_at: "2026-12-02T11:00:00.000Z",
+		};
+		const free = { ...issue, uid: "u-43", id: "ATL-43", title: "Free", blocked: false };
+		const claimed = { ...issue, title: "Taken", blocked: false, claim };
+		const api = fakeApi({
+			ok: true,
+			value: { ...list, issues: [claimed, free], total: 2 },
+			warnings: [],
+		});
+		const listed = await run(["issue", "list"], api, { env: { NO_COLOR: "1" } });
+		expect(listed.stdout).toContain("ATL-42  In Progress  High      Taken  claimed by ship-cl\n");
+		expect(listed.stdout).toContain("ATL-43  In Progress  High      Free\n");
+		expect(listed.stdout).toContain(
+			"\nClaimed\nATL-42  ship-cl (mcp claude-code) until 2026-12-02T11:00:00.000Z\n",
+		);
+		const json = JSON.parse((await run(["issue", "list", "--json"], api)).stdout);
+		expect(json.data.issues.map((i: IssueListItem) => i.claim)).toStrictEqual([claim, null]);
+
+		const unclaimed = await run(
+			["issue", "list"],
+			fakeApi({ ok: true, value: list, warnings: [] }),
+		);
+		expect(unclaimed.stdout).not.toContain("Claimed");
 	});
 
 	it.each([

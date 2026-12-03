@@ -86,6 +86,7 @@ describe("listIssues", () => {
 			diagnostics: [],
 			revision: revisionOf(new TextEncoder().encode(nine)),
 			updated_at: MEMORY_MTIME,
+			claim: null,
 		});
 		expect(result.issues[1]).toMatchObject({ priority: "high", labels: ["a"], blocked: false });
 	});

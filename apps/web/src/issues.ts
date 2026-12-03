@@ -1,5 +1,7 @@
 import type {
+	ClaimView,
 	CriteriaProgress,
+	IssueListItem,
 	IssueStatus,
 	IssueSummary,
 	ServiceEvent,
@@ -11,7 +13,7 @@ import { PRESET_STATES, statusLabel } from "./statuses.ts";
 export interface IssueGroup {
 	readonly status: IssueStatus | null;
 	readonly label: string;
-	readonly issues: readonly IssueSummary[];
+	readonly issues: readonly IssueListItem[];
 }
 
 /**
@@ -20,7 +22,7 @@ export interface IssueGroup {
  * came in (the CLI's: by readable number). Empty groups are left out.
  */
 export function groupIssues(
-	issues: readonly IssueSummary[],
+	issues: readonly IssueListItem[],
 	states: readonly WorkflowState[] = PRESET_STATES,
 ): IssueGroup[] {
 	const known = states.map((state) => state.slug);
@@ -53,9 +55,9 @@ export function isFiltered(filter: IssueFilter): boolean {
  * by any status filter, so a broken file never hides behind one.
  */
 export function filterIssues(
-	issues: readonly IssueSummary[],
+	issues: readonly IssueListItem[],
 	filter: IssueFilter,
-): readonly IssueSummary[] {
+): readonly IssueListItem[] {
 	if (!isFiltered(filter)) return issues;
 	return issues.filter(
 		(issue) =>
@@ -179,6 +181,24 @@ export function fullTime(iso: string | null): string {
 	const at = new Date(iso);
 	return Number.isNaN(at.getTime())
 		? ""
+		: at.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+/**
+ * A row's claim while its lease runs by this browser's clock (SHIP-260): the service's list says who held it when it
+ * was read, and a lease that ends between updates goes without one.
+ */
+export function liveClaim(issue: Pick<IssueListItem, "claim">, now: number): ClaimView | null {
+	const { claim } = issue;
+	return claim !== null && Date.parse(claim.expires_at) > now ? claim : null;
+}
+
+/** A lease's end as the person reads it: the time today, else the date and time. */
+export function shortTime(iso: string): string {
+	const at = new Date(iso);
+	const today = at.toDateString() === new Date().toDateString();
+	return today
+		? at.toLocaleTimeString(undefined, { timeStyle: "short" })
 		: at.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 

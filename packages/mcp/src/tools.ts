@@ -149,7 +149,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "issue_list",
 		title: "List issues",
 		description:
-			"A project's issues by readable number, each with its status, whether it is blocked (with the type, note, owner and next action), priority, assignee, labels, problems and revision (as `shipfr issue list --json`). Filter by status, and by blocked. Paged: pass next_cursor back as cursor; total counts every issue file.",
+			"A project's issues by readable number, each with its status, whether it is blocked (with the type, note, owner and next action), priority, assignee, labels, who holds its live claim and until when (claim: actor, via, expires_at; null when no one does), problems and revision (as `shipfr issue list --json`). Filter by status, and by blocked. Paged: pass next_cursor back as cursor; total counts every issue file.",
 		schema: issueListSchema,
 		command: "issue.list",
 		readOnly: true,

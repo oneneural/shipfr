@@ -1,14 +1,14 @@
-import type { IssueList, IssueSummary } from "@shipfr/contracts";
+import type { IssueList, IssueListItem } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { issueTargets, projectsByKey } from "../src/issue-refs.ts";
 import { PRESET_STATES } from "../src/statuses.ts";
 
-function list(key: string | null, uid: string, issues: Partial<IssueSummary>[]): IssueList {
+function list(key: string | null, uid: string, issues: Partial<IssueListItem>[]): IssueList {
 	return {
 		project: { uid, key, name: null, path: "/p", state: "ok" },
 		status_filter: null,
 		blocked_filter: null,
-		issues: issues as IssueSummary[],
+		issues: issues as IssueListItem[],
 		total: issues.length,
 		next_cursor: null,
 		states: PRESET_STATES,

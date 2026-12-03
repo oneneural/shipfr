@@ -1,6 +1,6 @@
 import {
+	type IssueListItem,
 	type IssueStatus,
-	type IssueSummary,
 	type ServiceEvent,
 	SOFTWARE_WORKFLOW,
 	type WorkflowState,
@@ -13,6 +13,7 @@ import {
 	groupIssues,
 	invalidationsFor,
 	issueRef,
+	liveClaim,
 	moveSelection,
 	NO_FILTER,
 	panelLayout,
@@ -25,8 +26,8 @@ import {
 function issue(
 	n: number,
 	status: IssueStatus | null,
-	more: Partial<IssueSummary> = {},
-): IssueSummary {
+	more: Partial<IssueListItem> = {},
+): IssueListItem {
 	return {
 		uid: `uid-${n}`,
 		id: `ATL-${n}`,
@@ -47,6 +48,7 @@ function issue(
 		diagnostics: [],
 		revision: `sha256:${n}`,
 		updated_at: "2026-11-30T10:00:00.000Z",
+		claim: null,
 		...more,
 	};
 }
@@ -134,7 +136,7 @@ describe("filterIssues", () => {
 		issue(4, null, { state: "invalid", valid: false }),
 		issue(5, "ready", { blocked: true }),
 	];
-	const ids = (list: readonly IssueSummary[]): (string | null)[] => list.map((i) => i.id);
+	const ids = (list: readonly IssueListItem[]): (string | null)[] => list.map((i) => i.id);
 
 	it("keeps everything without a filter", () => {
 		expect(filterIssues(all, NO_FILTER)).toBe(all);
@@ -318,10 +320,44 @@ describe("invalidationsFor", () => {
 		}
 	});
 
+	it("refreshes the project's issues on a claim change, so the list shows who holds each (SHIP-260)", () => {
+		for (const kind of [
+			"issue.claimed",
+			"issue.claim_renewed",
+			"issue.claim_released",
+			"issue.claim_revoked",
+		]) {
+			expect(invalidationsFor(change(kind))).toStrictEqual([
+				["project", "p-1"],
+				["search"],
+				["index"],
+			]);
+		}
+	});
+
 	it("refreshes everything after a resync, and nothing for ready or stopped", () => {
 		expect(invalidationsFor({ type: "resync", cursor: "r.0", reason: "other_run" })).toBe("all");
 		expect(invalidationsFor({ type: "ready", cursor: "r.0" })).toStrictEqual([]);
 		expect(invalidationsFor({ type: "stopped", cursor: "r.0", reason: "asked" })).toStrictEqual([]);
+	});
+});
+
+describe("liveClaim", () => {
+	const claim = {
+		actor: "ship-cl",
+		via: "cli",
+		generation: 1,
+		epoch: 1,
+		claimed_at: "2026-12-02T10:00:00.000Z",
+		renewed_at: "2026-12-02T10:00:00.000Z",
+		expires_at: "2026-12-02T11:00:00.000Z",
+	};
+
+	it("gives a row's claim while its lease runs by this browser's clock, and none once it ends", () => {
+		const row = issue(1, "todo", { claim });
+		expect(liveClaim(row, Date.parse("2026-12-02T10:59:59.000Z"))).toBe(claim);
+		expect(liveClaim(row, Date.parse("2026-12-02T11:00:00.000Z"))).toBeNull();
+		expect(liveClaim(issue(2, "todo"), Date.parse("2026-12-02T10:00:00.000Z"))).toBeNull();
 	});
 });
 

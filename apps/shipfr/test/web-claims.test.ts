@@ -67,3 +67,51 @@ describe.skipIf(browser === null)("the owner of a claim in the web (SHIP-12.5)",
 		},
 	);
 });
+
+// SHIP-260: the list marks each claimed issue with its holder, live from the same claim events.
+describe.skipIf(browser === null)("the owner of a claim in the web's issue list (SHIP-260)", () => {
+	it("shows on the row within two seconds of a claim, with the lease's end on hover, and goes on release", async () => {
+		const m = machine();
+		const atlas = m.project("atlas");
+		expect(shipfr(["project", "add"], atlas, m).code).toBe(0);
+		await startService(m);
+		const open = JSON.parse(
+			shipfr(["open", "--no-browser", "--json"], atlas, m).stdout,
+		) as Envelope<WebOpen>;
+		if (!open.ok) throw new Error(JSON.stringify(open.error));
+		const context = await (browser as Browser).newContext({
+			viewport: { width: 1440, height: 800 },
+		});
+		const page = await context.newPage();
+		const badge = (issue: string): string =>
+			`document.querySelector('[data-issue="${issue}"] [data-claim-badge]')`;
+		try {
+			await page.goto(open.data.url);
+			await page.waitForSelector('[data-issue="ATL-42"]');
+			expect(await js<number>(page, "document.querySelectorAll('[data-claim-badge]').length")).toBe(
+				0,
+			);
+
+			const claim = shipfr(["issue", "claim", "ATL-42"], atlas, m, {
+				SHIPFR_ACTOR: "ship-cl",
+			});
+			expect(claim.code).toBe(0);
+			await shows(page, `${badge("ATL-42")}?.textContent.includes("ship-cl")`);
+			expect(await js<string>(page, `${badge("ATL-42")}.getAttribute("title")`)).toMatch(
+				/^Claimed by ship-cl \(cli\) until /,
+			);
+			expect(
+				await js<string | null>(page, `${badge("ATL-42")}.getAttribute("data-claim-badge")`),
+			).toBe("ship-cl");
+			expect(await js<number>(page, "document.querySelectorAll('[data-claim-badge]').length")).toBe(
+				1,
+			);
+
+			const release = shipfr(["issue", "release", "ATL-42"], atlas, m, { SHIPFR_ACTOR: "ship-cl" });
+			expect(release.code).toBe(0);
+			await shows(page, `${badge("ATL-42")} === null`);
+		} finally {
+			await context.close();
+		}
+	});
+});

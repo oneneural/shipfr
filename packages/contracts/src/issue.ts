@@ -241,6 +241,15 @@ export interface CriteriaEdit {
 /** The project an issue command worked on. */
 export type ProjectRef = Pick<ProjectSummary, "uid" | "key" | "name" | "path" | "state">;
 
+/** A row of `issue list`: the issue's summary and who holds it (SHIP-260). */
+export interface IssueListItem extends IssueSummary {
+	/**
+	 * The issue's live claim, from the runtime store, as `issue show` gives it; null when no one holds it, its lease has
+	 * ended, or the runtime store can't be read (then the list has a `claims.unavailable` warning).
+	 */
+	readonly claim: ClaimView | null;
+}
+
 export interface IssueList {
 	readonly project: ProjectRef;
 	/** The statuses asked for (slugs), in workflow order, or null for every issue. */
@@ -251,7 +260,7 @@ export interface IssueList {
 	 * Sorted by readable number: this page's issues (every one when no limit was asked). A file whose status can't be
 	 * read is kept by any status filter.
 	 */
-	readonly issues: readonly IssueSummary[];
+	readonly issues: readonly IssueListItem[];
 	/** Every issue file in the project, before the filter. */
 	readonly total: number;
 	/** The cursor for the next page, or null on the last. */

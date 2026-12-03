@@ -24,7 +24,7 @@ import { Kbd } from "../components/ui/kbd.tsx";
 import { bodyCriteria } from "../criteria.ts";
 import { REFUSAL_TEXT } from "../docs.ts";
 import { useIssueRefs } from "../issue-refs.ts";
-import { fileName, fullTime, isFileRef } from "../issues.ts";
+import { fileName, fullTime, isFileRef, shortTime } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { useNow } from "../lib/hooks.ts";
 import { ApiError } from "../state.ts";
@@ -570,15 +570,6 @@ function ClaimedBy({ claim }: { claim: ClaimView }): ReactElement | null {
 			</span>
 		</Property>
 	);
-}
-
-/** A lease's end as the person reads it: the time today, else the date and time. */
-function shortTime(iso: string): string {
-	const at = new Date(iso);
-	const today = at.toDateString() === new Date().toDateString();
-	return today
-		? at.toLocaleTimeString(undefined, { timeStyle: "short" })
-		: at.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
 function Property({ label, children }: { label: string; children: ReactNode }): ReactElement {
