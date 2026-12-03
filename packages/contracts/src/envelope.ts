@@ -49,6 +49,7 @@ export type CommandName =
 	| "execution.start"
 	| "execution.list"
 	| "execution.show"
+	| "execution.resume"
 	| "search"
 	| "index.status"
 	| "index.rebuild"

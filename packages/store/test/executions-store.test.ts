@@ -270,6 +270,40 @@ describe("execution rows in runtime.sqlite", () => {
 		expect(read.kind === "read" && read.claims.get(ISSUE)).toMatchObject({ actor: "dana" });
 	});
 
+	it("moves a live row with a resume's new grant, in one transaction, and never an ended one", async () => {
+		const data = tempFolder();
+		const store = open(data);
+		await store.updateClaim(KEY, TOKEN, decide({ start: row, end: [], touch: [] }));
+		const next = "n".repeat(43);
+		const session = "019b3fa1-2ce8-7000-8000-000000000a02";
+		const later = "2026-12-03T10:20:00.000Z";
+		const resume = { uid: row.uid, generation: 2, agent: "ship-cl", session };
+		await store.updateClaim(
+			KEY,
+			next,
+			decide(
+				{ start: null, end: [], touch: [], resume },
+				{ ...claim, generation: 2, session },
+				later,
+			),
+		);
+		const fence = await store.readFence(KEY, next);
+		expect(fence).toMatchObject({ holds: true, heldGeneration: 2, record: { generation: 2 } });
+		expect(fence.executions).toStrictEqual([{ ...row, generation: 2, session, lastSeenAt: later }]);
+		// The old token held generation 1: it is told it was superseded.
+		expect(await store.readFence(KEY, TOKEN)).toMatchObject({ holds: false, heldGeneration: 1 });
+		const end = { uid: row.uid, endedAt: later, outcome: "released" as const };
+		await store.updateClaim(KEY, null, decide({ start: null, end: [end], touch: [] }, null));
+		await store.updateClaim(
+			KEY,
+			TOKEN,
+			decide({ start: null, end: [], touch: [], resume: { ...resume, generation: 3 } }, null),
+		);
+		expect((await store.readFence(KEY, null)).executions).toMatchObject([
+			{ generation: 2, outcome: "released" },
+		]);
+	});
+
 	it("keeps nothing when the claim's decision fails", async () => {
 		const data = tempFolder();
 		const store = open(data);

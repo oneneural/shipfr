@@ -199,6 +199,7 @@ interface Statements {
 	readonly startExecution: StatementSync;
 	readonly endExecution: StatementSync;
 	readonly touchExecution: StatementSync;
+	readonly resumeExecution: StatementSync;
 }
 
 interface ExecutionRow {
@@ -533,6 +534,16 @@ export function createFileRuntimeStore(
 							statements.endExecution.run(end.endedAt, end.outcome, end.uid);
 						}
 						for (const uid of executions.touch) statements.touchExecution.run(decision.seen, uid);
+						const resume = executions.resume;
+						if (resume !== undefined) {
+							statements.resumeExecution.run(
+								resume.generation,
+								resume.agent,
+								resume.session,
+								decision.seen,
+								resume.uid,
+							);
+						}
 						const start = executions.start;
 						if (start !== null) {
 							statements.startExecution.run(
@@ -875,6 +886,11 @@ function prepare(db: DatabaseSync): Statements {
 		),
 		touchExecution: db.prepare(
 			"UPDATE executions SET last_seen_at = ? WHERE uid = ? AND ended_at IS NULL",
+		),
+		// A resume moves a live execution to the claim's next generation and the session that took it (ADR 0014).
+		resumeExecution: db.prepare(
+			`UPDATE executions SET generation = ?, agent = ?, session = ?, last_seen_at = ?
+				WHERE uid = ? AND ended_at IS NULL`,
 		),
 	};
 }

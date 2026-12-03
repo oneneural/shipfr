@@ -159,6 +159,7 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
 		startExecution: call("startExecution"),
 		listExecutions: call("listExecutions"),
 		showExecution: call("showExecution"),
+		resumeExecution: call("resumeExecution"),
 		status: () => request("GET", SERVICE_STATUS_ROUTE),
 		stop: () => request("POST", SERVICE_STOP_ROUTE, {}),
 		webCode: () => request("POST", WEB_CODE_ROUTE, {}),

@@ -13,6 +13,7 @@ import { createIssue } from "./create-issue.ts";
 import { listDocs, resolveMounts, showDoc } from "./docs.ts";
 import { editIssue } from "./edit-issue.ts";
 import { listExecutions, showExecution } from "./execution-reads.ts";
+import { resumeExecution } from "./execution-resume.ts";
 import { claimAndRecord, findTarget, startExecution } from "./execution-writes.ts";
 import { indexStatus, rebuildIndex } from "./index-admin.ts";
 import { listIssues, showIssue } from "./issues.ts";
@@ -325,6 +326,17 @@ export function createShipfr(ports: Ports): ShipfrApi {
 			guard(() =>
 				inProject(scope, "read", (project) =>
 					showExecution({ content: reader.content, claims }, project, ask),
+				),
+			),
+		// Takes over a live execution and its claim at the next generation, under the project lock (ADR 0014).
+		resumeExecution: ({ scope, ...input }) =>
+			guard(() =>
+				inProject(scope, "write", (project) =>
+					ports.locks.withProjectLock(project.uid, async () => {
+						const gate = await gateWrite(ports, project);
+						if (!gate.ok) return gate;
+						return decorate(await resumeExecution(ports, project, input), gate.value, undefined);
+					}),
 				),
 			),
 	};

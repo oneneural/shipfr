@@ -673,6 +673,16 @@ export interface ExecutionDecision {
 	}[];
 	/** Executions whose `lastSeenAt` becomes the decision's `seen`. */
 	readonly touch: readonly string[];
+	/**
+	 * A live execution a new session resumed (ADR 0014): its row takes the claim's new generation, the session's profile
+	 * and ID, and `seen` as its last call. Left out: none.
+	 */
+	readonly resume?: {
+		readonly uid: string;
+		readonly generation: number;
+		readonly agent: string | null;
+		readonly session: string | null;
+	};
 }
 
 /** What moving a project to its next claim epoch did. */

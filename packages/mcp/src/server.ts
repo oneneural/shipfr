@@ -24,6 +24,8 @@ export interface McpServerOptions {
 	readonly holder: Pick<ClaimHolder, "token" | "actor" | "agent" | "session">;
 	/** The version of the service calls go through, for `server_info`; null when none answers. */
 	readonly serviceVersion?: () => Promise<string | null>;
+	/** One line for stderr, such as the claims kept when the connection closed. */
+	readonly log?: (line: string) => void;
 }
 
 const INSTRUCTIONS = `ShipFR keeps a developer's projects and issues as Markdown files. Every result is the JSON envelope \`shipfr --json\` prints: ok, data and meta.warnings, or error with a stable code to branch on.
@@ -33,6 +35,7 @@ const INSTRUCTIONS = `ShipFR keeps a developer's projects and issues as Markdown
 - To find work, call issue_next with claim: true: it picks the first ready issue and claims it for you in one step, or answers ready.none when nothing is free. issue_ready lists all of them, in order.
 - Claim an issue with issue_claim before working on it. On conflict.claim_held someone else holds it until details.expires_at: pick other work. Renew with issue_renew before your lease ends, and issue_release when done.
 - Claim with start: true (issue_claim, or issue_next with claim) to open an execution, a record of your work on the issue in .shipfr/executions/; issue_show shows the live one, execution_show reads it and execution_list lists a project's executions.
+- After a restart (a new session), resume your work instead of claiming again: execution_list with live: true finds your live executions, then execution_resume with its ID takes over the execution and its claim and returns its last handoff. When a session ends, a claim with a live execution is kept until its lease ends for this; one whose lease ended can't be resumed: claim the issue again with start.
 - When you can't go on (waiting on another issue, a person's decision, a credential or someone outside), block the issue with issue_block: a type, a note and the next action. It keeps its status; issue_unblock clears it. When it waits on another issue of the project, record that with issue_dep_add (issue_show lists blockers and blocks).
 - issue_show lists the issue's acceptance criteria (AC-1, ...) and Definition of Done (DOD-1, ...) with progress. Check each with issue_criteria when it is really met (checked is self-reported, not evidence), and add or remove items there too; an item's ID never changes.
 - Move an issue with issue_move: only along its workflow (workflow_show), and into a state only when its gates hold (your claim, done prerequisites, every criterion checked). A refused move is workflow.transition_refused with every reason in details.reasons; fix them, or ask with check: true first. There is no override for agents.
@@ -103,22 +106,36 @@ function mcpSession(options: McpServerOptions, state: SessionState, server: McpS
 }
 
 /**
- * Releases what a session still holds once its connection has ended, best effort: its token ends with the process,
- * so a claim left behind could only expire or be revoked.
+ * Settles what a session still holds once its connection has ended, best effort (ADR 0014, call 8). A claim this
+ * session holds with a live execution under it is kept until its lease ends, so a new session can resume it, and
+ * stderr says so; any other claim is released, since its token ends with the process and a claim left behind could
+ * only expire or be revoked.
  */
 async function releaseHeld(options: McpServerOptions, state: SessionState): Promise<void> {
 	const held = [...state.held.values()];
 	state.held.clear();
 	await Promise.all(
-		held.map(({ project, ref }) =>
-			options.api
-				.releaseClaim({
-					scope: { cwd: options.cwd, project },
-					ref,
-					holder: { ...options.holder, via: "mcp" },
-				})
-				.catch(() => undefined),
-		),
+		held.map(async ({ project, ref }) => {
+			const scope = { cwd: options.cwd, project };
+			try {
+				const shown = await options.api.showIssue({ scope, ref });
+				const claim = shown.ok ? (shown.value.claim ?? null) : null;
+				const execution = shown.ok ? (shown.value.execution ?? null) : null;
+				const mine =
+					claim !== null &&
+					(options.holder.session === undefined || claim.session === options.holder.session);
+				if (shown.ok && mine && execution !== null) {
+					const issue = shown.value.issue.id ?? shown.value.issue.uid ?? ref;
+					options.log?.(
+						`shipfr mcp: kept the claim on ${issue} until ${claim.expires_at}: its execution ${execution.id} is live. A new session resumes it with execution_resume ${execution.id}.`,
+					);
+					return;
+				}
+				await options.api.releaseClaim({ scope, ref, holder: { ...options.holder, via: "mcp" } });
+			} catch {
+				// Best effort: the claim expires with its lease.
+			}
+		}),
 	);
 }
 

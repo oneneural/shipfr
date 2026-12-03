@@ -45,6 +45,7 @@ export interface ExecutionSummary {
 	readonly agent: string | null;
 	readonly actor: string | null;
 	readonly via: string | null;
+	/** The MCP session holding it now (a resume moves it, ADR 0014), else the one that started it; null for the CLI. */
 	readonly session: string | null;
 	/** The claim generation it started under. */
 	readonly generation: number | null;
@@ -175,4 +176,31 @@ export interface ExecutionShow {
 	readonly last_handoff: ExecutionEntry | null;
 	readonly entries: readonly ExecutionEntry[];
 	readonly next_cursor: string | null;
+}
+
+/**
+ * Resumes an execution in a new session after a restart (ADR 0014, the reconnect handle): the caller takes its claim
+ * at the next generation, so the session that held it before is fenced out.
+ */
+export interface ResumeExecutionInput {
+	readonly scope: Scope;
+	/** The handle: the execution's ID (`ATL-44-e1`, any case) or UID. Not a secret. */
+	readonly ref: string;
+	/** The new session: its own token (never shown), actor, `via`, and the profile and session ID it runs under. */
+	readonly holder: ClaimHolder;
+}
+
+/** What `execution resume` did: execution_show's answer, with the claim the caller holds now. */
+export interface ExecutionResume extends ExecutionShow {
+	/** `resumed`: the claim moved to the caller at the next generation; `unchanged`: the caller already held it. */
+	readonly change: "resumed" | "unchanged";
+	readonly issue: {
+		readonly uid: string;
+		readonly id: string | null;
+		readonly title: string | null;
+		/** Relative to the project root. */
+		readonly file: string;
+	};
+	/** The caller's claim now. */
+	readonly claim: ClaimView;
 }

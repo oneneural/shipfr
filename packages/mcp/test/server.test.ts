@@ -88,6 +88,7 @@ function fakeApi(
 		startExecution: answer("startExecution"),
 		listExecutions: answer("listExecutions"),
 		showExecution: answer("showExecution"),
+		resumeExecution: answer("resumeExecution"),
 	};
 }
 
@@ -131,7 +132,7 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("tools/list", () => {
-	it("lists the twenty-four tools with titles, annotations and object input schemas", async () => {
+	it("lists the twenty-five tools with titles, annotations and object input schemas", async () => {
 		const client = await connect(fakeApi());
 		const { tools } = await client.listTools();
 		expect(tools.map((t) => t.name)).toStrictEqual([
@@ -158,6 +159,7 @@ describe("tools/list", () => {
 			"issue_release",
 			"execution_list",
 			"execution_show",
+			"execution_resume",
 			"server_info",
 		]);
 		for (const t of tools) {
@@ -683,6 +685,181 @@ describe("attribution (ADR 0014)", () => {
 				holder: { token: TOKEN, actor: "dana", agent: "ship-cl", session: SESSION, via: "mcp" },
 			},
 		]);
+	});
+});
+
+describe("resume and the close rule (ADR 0014, SHIP-277.6)", () => {
+	const SESSION = "019b3fa1-2ce8-7000-8000-0000000000ab";
+	const OTHER = "019b3fa1-2ce8-7000-8000-0000000000cd";
+	const project = { uid: "p1", key: "ATL", name: "Atlas", path: CWD, state: "ok" };
+	const issue = { uid: "u1", id: "ATL-1", title: "T", file: ".shipfr/issues/ATL-1-t.md" };
+	const claimView = {
+		actor: "dana",
+		via: "mcp claude-code",
+		agent: "ship-cl",
+		session: SESSION,
+		generation: 2,
+		epoch: 1,
+		claimed_at: "2026-12-03T10:00:00.000Z",
+		renewed_at: "2026-12-03T10:00:00.000Z",
+		expires_at: "2026-12-03T11:00:00.000Z",
+	};
+	const live = {
+		uid: "e1",
+		id: "ATL-1-e1",
+		state: "running",
+		agent: "ship-cl",
+		actor: "dana",
+		session: SESSION,
+		last_update: "2026-12-03T10:00:00Z",
+	};
+	const claimed = ok({ project, issue, change: "claimed", claim: claimView });
+	const shownWith = (claim: unknown, execution: unknown) =>
+		ok({ project, issue: { ...issue, revision: "sha256:0" }, claim, execution });
+
+	/** Serves one session with a profile; `closed` resolves once its close has settled its claims. */
+	function serve(api: ShipfrApi, log: string[]) {
+		const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+		const server = runMcpServer({
+			api,
+			cwd: CWD,
+			version: "1.2.3",
+			transport: serverSide,
+			holder: { token: TOKEN, actor: "dana", agent: "ship-cl", session: SESSION },
+			log: (line) => log.push(line),
+		});
+		const client = new Client({ name: "claude-code", version: "0" }, {});
+		return {
+			client,
+			connected: client.connect(clientSide),
+			async close() {
+				await client.close();
+				await server.close();
+				await server.closed;
+			},
+		};
+	}
+
+	it("keeps a claim with a live execution when the connection closes, and says until when", async () => {
+		const calls: Calls = [];
+		const log: string[] = [];
+		const session = serve(
+			fakeApi({ claimIssue: claimed, showIssue: shownWith(claimView, live) }, calls),
+			log,
+		);
+		await session.connected;
+		await call(session.client, "issue_claim", { ref: "ATL-1", start: true });
+		await session.close();
+		expect(calls.map(([name]) => name)).toStrictEqual(["claimIssue", "showIssue"]);
+		expect(calls[1]?.[1]).toStrictEqual({ scope: { cwd: CWD, project: "p1" }, ref: "u1" });
+		expect(log).toStrictEqual([
+			"shipfr mcp: kept the claim on ATL-1 until 2026-12-03T11:00:00.000Z: its execution ATL-1-e1 is live. A new session resumes it with execution_resume ATL-1-e1.",
+		]);
+		expect(log.join("\n")).not.toContain(TOKEN);
+	});
+
+	it("releases a claim without a live execution, or one another session took over", async () => {
+		for (const [claim, execution] of [
+			[claimView, null],
+			[
+				{ ...claimView, session: OTHER },
+				{ ...live, session: OTHER },
+			],
+			[null, null],
+		] as const) {
+			const calls: Calls = [];
+			const log: string[] = [];
+			const session = serve(
+				fakeApi({ claimIssue: claimed, showIssue: shownWith(claim, execution) }, calls),
+				log,
+			);
+			await session.connected;
+			await call(session.client, "issue_claim", { ref: "ATL-1" });
+			await session.close();
+			expect(calls.map(([name]) => name)).toStrictEqual([
+				"claimIssue",
+				"showIssue",
+				"releaseClaim",
+			]);
+			expect(calls[2]?.[1]).toStrictEqual({
+				scope: { cwd: CWD, project: "p1" },
+				ref: "u1",
+				holder: { token: TOKEN, actor: "dana", agent: "ship-cl", session: SESSION, via: "mcp" },
+			});
+			expect(log).toStrictEqual([]);
+		}
+	});
+
+	it("execution_resume sends the handle with this session's holder, never shows the token, and holds the issue", async () => {
+		const calls: Calls = [];
+		const log: string[] = [];
+		const resumed = ok({
+			project,
+			execution: { id: "ATL-1-e1", state: "running", session: SESSION },
+			preamble: "",
+			last_handoff: null,
+			entries: [],
+			next_cursor: null,
+			change: "resumed",
+			issue,
+			claim: claimView,
+		});
+		const session = serve(
+			fakeApi({ resumeExecution: resumed, showIssue: shownWith(claimView, live) }, calls),
+			log,
+		);
+		await session.connected;
+		const { envelope, isError } = await call(session.client, "execution_resume", {
+			ref: "atl-1-E1",
+		});
+		expect(isError).toBeFalsy();
+		expect(envelope).toMatchObject({
+			ok: true,
+			command: "execution.resume",
+			data: { change: "resumed", claim: { session: SESSION } },
+			meta: { attribution: { agent: "ship-cl", actor: "dana", session: SESSION } },
+		});
+		expect(JSON.stringify(envelope)).not.toContain(TOKEN);
+		expect(calls[0]).toStrictEqual([
+			"resumeExecution",
+			{
+				scope: { cwd: CWD },
+				ref: "atl-1-E1",
+				holder: {
+					token: TOKEN,
+					actor: "dana",
+					agent: "ship-cl",
+					session: SESSION,
+					via: "mcp claude-code",
+				},
+			},
+		]);
+		// The resumed issue is this session's now: its close keeps it, as its execution is live.
+		await session.close();
+		expect(calls.map(([name]) => name)).toStrictEqual(["resumeExecution", "showIssue"]);
+		expect(log).toHaveLength(1);
+	});
+
+	it("passes a refusal on as the envelope's error", async () => {
+		const refused = {
+			ok: false,
+			error: {
+				code: "execution.wrong_agent",
+				message: "ATL-1-e1 runs under the agent profile ship-cx.",
+				details: { agent: "ship-cx", actor: "dana" },
+			},
+		} as Outcome<never>;
+		const calls: Calls = [];
+		const session = serve(fakeApi({ resumeExecution: refused }, calls), []);
+		await session.connected;
+		const { envelope, isError } = await call(session.client, "execution_resume", {
+			ref: "ATL-1-e1",
+		});
+		expect(isError).toBe(true);
+		expect(envelope).toMatchObject({ ok: false, error: { code: "execution.wrong_agent" } });
+		await session.close();
+		// Nothing held, so nothing to settle.
+		expect(calls.map(([name]) => name)).toStrictEqual(["resumeExecution"]);
 	});
 });
 
@@ -1306,7 +1483,7 @@ describe("server_info", () => {
 			service: { version: "1.2.3", current: true },
 			tools: { count: TOOLS.length, names: TOOLS.map((t) => t.name) },
 		});
-		expect(data.tools.count).toBe(24);
+		expect(data.tools.count).toBe(25);
 		expect(JSON.stringify(envelope)).not.toContain(TOKEN);
 		expect(calls).toContainEqual(["showProject", { cwd: CWD }]);
 	});

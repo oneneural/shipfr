@@ -33,6 +33,7 @@ export type ErrorCode =
 	| "conflict.agent_exists"
 	| "execution.ended"
 	| "execution.full"
+	| "execution.wrong_agent"
 	| "dependency.cycle"
 	| "dependency.cross_project"
 	| "validation.failed"
@@ -104,6 +105,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"conflict.agent_exists": "conflict",
 	"execution.ended": "conflict",
 	"execution.full": "conflict",
+	"execution.wrong_agent": "conflict",
 	"dependency.cycle": "conflict",
 	"dependency.cross_project": "invalid_argument",
 	"validation.failed": "validation_failed",

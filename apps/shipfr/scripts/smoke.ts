@@ -1839,6 +1839,7 @@ try {
 				"doc_list",
 				"doc_show",
 				"execution_list",
+				"execution_resume",
 				"execution_show",
 				"issue_block",
 				"issue_claim",
@@ -1861,7 +1862,7 @@ try {
 				"server_info",
 				"workflow_show",
 			]),
-		`tools/list gives the twenty-four tools (${toolNames.join(", ")})`,
+		`tools/list gives the twenty-five tools (${toolNames.join(", ")})`,
 	);
 	const mcpList = await tool("issue_list", {});
 	const mcpRows = (mcpList.data?.issues as { id: string; revision: string }[] | undefined) ?? [];

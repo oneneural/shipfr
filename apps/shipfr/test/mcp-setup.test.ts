@@ -225,7 +225,7 @@ describe("shipfr mcp doctor", () => {
 			path: atlas,
 			workflow: "simple",
 		});
-		expect(data.tools.count).toBe(24);
+		expect(data.tools.count).toBe(25);
 		expect(data.tools.names).toContain("server_info");
 		expect(data.protocol_versions).toContain(data.protocol_version);
 		// The shim on PATH isn't the binary itself; the client has no entry yet.
@@ -239,7 +239,7 @@ describe("shipfr mcp doctor", () => {
 		expect(text.code).toBe(0);
 		expect(text.stdout).toMatch(/^ok\s+client\s+codex has the entry shipfr in /m);
 		expect(text.stdout).toContain(
-			`Ready: a client started here gets ShipFR's 24 tools for ATL over MCP ${data.protocol_version}.`,
+			`Ready: a client started here gets ShipFR's 25 tools for ATL over MCP ${data.protocol_version}.`,
 		);
 	});
 

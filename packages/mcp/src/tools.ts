@@ -18,8 +18,10 @@ import {
 	docListSchema,
 	docShowSchema,
 	type ExecutionListArgs,
+	type ExecutionResumeArgs,
 	type ExecutionShowArgs,
 	executionListSchema,
+	executionResumeSchema,
 	executionShowSchema,
 	type IssueBlockArgs,
 	type IssueClaimArgs,
@@ -442,7 +444,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "issue_claim",
 		title: "Claim an issue",
 		description:
-			"Claims an issue for this session before you work on it (as `shipfr issue claim --json`): a lease of lease_minutes (default 60) that tells other agents and people you hold it. Claiming one you already hold renews it. If someone else holds it, conflict.claim_held names them and details.expires_at says when the lease ends: pick other work. With start: true it also opens an execution under the claim (as `shipfr execution start --json`), named like ATL-42-e1, and the answer's execution says started, or unchanged for your live one; execution_show reads it. Renew with issue_renew before expires_at; release with issue_release when done, which ends the execution as released. This session's claims are released when it ends.",
+			"Claims an issue for this session before you work on it (as `shipfr issue claim --json`): a lease of lease_minutes (default 60) that tells other agents and people you hold it. Claiming one you already hold renews it. If someone else holds it, conflict.claim_held names them and details.expires_at says when the lease ends: pick other work. With start: true it also opens an execution under the claim (as `shipfr execution start --json`), named like ATL-42-e1, and the answer's execution says started, or unchanged for your live one; execution_show reads it. Renew with issue_renew before expires_at; release with issue_release when done, which ends the execution as released. When this session ends, a claim with a live execution is kept until its lease ends, so a new session can take it over with execution_resume; other claims are released.",
 		schema: issueClaimSchema,
 		command: "issue.claim",
 		readOnly: false,
@@ -529,6 +531,29 @@ export const TOOLS: readonly Tool[] = [
 				...(args.limit === undefined ? {} : { limit: args.limit }),
 				...(args.cursor === undefined ? {} : { cursor: args.cursor }),
 			}),
+	}),
+	tool<ExecutionResumeArgs>({
+		name: "execution_resume",
+		title: "Resume an execution",
+		description:
+			"After a restart, takes over your live execution and its claim by its handle (as `shipfr execution resume --json`): the execution's ID (ATL-44-e1) or UID. Find it with execution_list (live: true, your agent) or issue_show. This session then holds the claim at the next generation, with a lease of the claim's length from now, and the execution gets a Resumed entry; the session that held it before is fenced out (its next write is conflict.claim_lost, reason superseded). The answer is execution_show's, last handoff included: carry on from its next step. change is unchanged when this session already holds it. Refused: not_found.execution (details.reason missing, duplicate or orphaned), execution.ended (details.outcome: claim the issue again with start, which opens a new execution) and execution.wrong_agent (another profile, or without one another actor).",
+		schema: executionResumeSchema,
+		command: "execution.resume",
+		readOnly: false,
+		call: async (api, args, cwd, session) => {
+			const outcome = await api.resumeExecution({
+				scope: scopeOf(cwd, args.project),
+				ref: args.ref,
+				holder: session.holder(),
+			});
+			if (outcome.ok) {
+				session.held.set(outcome.value.issue.uid, {
+					project: outcome.value.project.uid,
+					ref: outcome.value.issue.uid,
+				});
+			}
+			return outcome;
+		},
 	}),
 	tool<ServerInfoArgs>({
 		name: "server_info",
