@@ -84,6 +84,8 @@ const validInputs: Record<keyof ShipfrApi, unknown> = {
 		labels: ["a"],
 		estimate: { value: 2, unit: "days" },
 		body: "x\n",
+		status: "review",
+		override: { reason: "Reviewed in the meeting" },
 		expected_revision: "sha256:abc",
 		idempotency_key: "k-1",
 		holder: HOLDER,
@@ -196,6 +198,16 @@ describe("the service's API routes", () => {
 		[
 			"an idempotency key that isn't text",
 			{ scope, ref: "A-1", idempotency_key: 7 },
+			"The request body doesn't fit editIssue.",
+		],
+		[
+			"a check that isn't a boolean",
+			{ scope, ref: "A-1", status: "review", check: "yes" },
+			"The request body doesn't fit editIssue.",
+		],
+		[
+			"an override without a reason",
+			{ scope, ref: "A-1", status: "review", override: {} },
 			"The request body doesn't fit editIssue.",
 		],
 		[

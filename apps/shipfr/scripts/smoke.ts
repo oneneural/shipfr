@@ -763,6 +763,62 @@ try {
 		"the refused workflow switch wrote nothing",
 	);
 
+	// Moves (SHIP-271.6, ADR 0012): a project on the software preset; a refused move lists every reason and writes
+	// nothing, --check answers the same, an allowed move writes the status line, and a person's override is recorded.
+	const moves = join(home, "dev", "moves");
+	mkdirSync(moves, { recursive: true });
+	check(
+		shipfr(["project", "add", "--init", "--key", "MOV", "--name", "Moves"], moves).code === 0 &&
+			shipfr(["workflow", "use", "software"], moves).code === 0 &&
+			shipfr(["issue", "create", "--title", "Move me"], moves).code === 0,
+		"a new project on the software preset with one issue in Triage",
+	);
+	const moveFile = join(moves, ".shipfr", "issues", "MOV-1-move-me.md");
+	const beforeMove = fileState(moveFile);
+	const refusedMove = shipfr(["issue", "move", "MOV-1", "--to", "in_progress", "--json"], moves);
+	const refusedEnvelope = JSON.parse(refusedMove.stdout) as Envelope;
+	const reasonCodes = (
+		(refusedEnvelope.error?.details?.reasons as { code: string }[] | undefined) ?? []
+	).map((r) => r.code);
+	check(
+		refusedMove.code === 5 &&
+			refusedEnvelope.error?.code === "workflow.transition_refused" &&
+			reasonCodes.join(",") === "transition,claim" &&
+			fileState(moveFile).bytes === beforeMove.bytes,
+		"issue move Triage to In Progress is workflow.transition_refused with both reasons (transition, claim), exit 5, nothing written",
+		refusedMove,
+	);
+	const checkedMove = shipfr(
+		["issue", "move", "MOV-1", "--to", "in_progress", "--check", "--json"],
+		moves,
+	);
+	check(
+		JSON.stringify((JSON.parse(checkedMove.stdout) as Envelope).error) ===
+			JSON.stringify(refusedEnvelope.error),
+		"issue move --check gives the same refusal",
+		checkedMove,
+	);
+	const allowedMove = shipfr(["issue", "move", "MOV-1", "--to", "ready"], moves);
+	check(
+		allowedMove.code === 0 &&
+			allowedMove.stdout.includes("Moved from Triage to Ready.") &&
+			fileState(moveFile).bytes === beforeMove.bytes.replace("status: triage\n", "status: ready\n"),
+		"issue move Triage to Ready writes only the status line",
+		allowedMove,
+	);
+	const overrideMove = shipfr(
+		["issue", "move", "MOV-1", "--to", "done", "--override", "--reason", "Shipped by hand"],
+		moves,
+	);
+	check(
+		overrideMove.code === 0 &&
+			overrideMove.stdout.includes("skipping the workflow's rules") &&
+			overrideMove.stdout.includes("Override  Shipped by hand") &&
+			!fileState(moveFile).bytes.includes("Shipped by hand"),
+		"a person's --override --reason moves Ready to Done, recorded in the result and not in the file",
+		overrideMove,
+	);
+
 	// Acceptance criteria (SHIP-271.5, ADR 0012): items added to the body, one box character checked, IDs kept.
 	const beforeCriteria = fileState(file43);
 	const acAdded = shipfr(["issue", "ac", "add", "ATL-43", "Dates show", "Zones are right"], atlas);
@@ -1683,6 +1739,7 @@ try {
 				"issue_dep_remove",
 				"issue_edit",
 				"issue_list",
+				"issue_move",
 				"issue_release",
 				"issue_renew",
 				"issue_show",
@@ -1692,7 +1749,7 @@ try {
 				"search",
 				"workflow_show",
 			]),
-		`tools/list gives the eighteen tools (${toolNames.join(", ")})`,
+		`tools/list gives the nineteen tools (${toolNames.join(", ")})`,
 	);
 	const mcpList = await tool("issue_list", {});
 	const mcpRows = (mcpList.data?.issues as { id: string; revision: string }[] | undefined) ?? [];

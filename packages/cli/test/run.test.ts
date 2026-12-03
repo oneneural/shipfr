@@ -6,6 +6,7 @@ import {
 	type IssueCreate,
 	type IssueEdit,
 	type IssueList,
+	type IssueMove,
 	type IssueShow,
 	type IssueSummary,
 	type McpControl,
@@ -453,6 +454,190 @@ describe("issue commands", () => {
 		);
 		const coloured = await run(["issue", "edit", "ATL-42", "--status", "done"], api, { tty: true });
 		expect(coloured.stdout).toContain("\u001b[");
+	});
+
+	it("passes issue move's state, --check, --override with --reason, a revision, a key and the actor's claim", async () => {
+		const seen: unknown[] = [];
+		const api = fakeApi({ ok: true, value: null, warnings: [] });
+		api.editIssue = async (input) => {
+			seen.push(input);
+			return { ok: false, error: { code: "invalid_input", message: "Stop." } };
+		};
+		const env = { SHIPFR_ACTOR: "dana" };
+		await run(
+			[
+				"issue",
+				"move",
+				"ATL-42",
+				"--to",
+				"review",
+				"--expected-revision",
+				"sha256:abcdefabcdef",
+				"--idempotency-key",
+				"k-1",
+			],
+			api,
+			{ env },
+		);
+		await run(["issue", "move", "ATL-42", "--to", "In Progress", "--check"], api, { env });
+		await run(
+			["issue", "move", "ATL-42", "--to", "done", "--override", "--reason", "Shipped by hand"],
+			api,
+			{ env },
+		);
+		await run(
+			[
+				"issue",
+				"edit",
+				"ATL-42",
+				"--status",
+				"done",
+				"--override",
+				"--reason",
+				"Shipped",
+				"--check",
+			],
+			api,
+			{ env },
+		);
+		const holder = { token: tokenOf("dana"), actor: "dana", via: "cli" };
+		const scope = { cwd: "/home/dana/dev/atlas" };
+		expect(seen).toStrictEqual([
+			{
+				scope,
+				ref: "ATL-42",
+				holder,
+				status: "review",
+				expected_revision: "sha256:abcdefabcdef",
+				idempotency_key: "k-1",
+			},
+			{ scope, ref: "ATL-42", holder, status: "In Progress", check: true },
+			{ scope, ref: "ATL-42", holder, status: "done", override: { reason: "Shipped by hand" } },
+			{
+				scope,
+				ref: "ATL-42",
+				holder,
+				status: "done",
+				check: true,
+				override: { reason: "Shipped" },
+			},
+		]);
+	});
+
+	it("asks for --to, and for --override and --reason together, before issue move calls the API", async () => {
+		const api = fakeApi({ ok: true, value: null, warnings: [] });
+		let called = false;
+		api.editIssue = async () => {
+			called = true;
+			return { ok: false, error: { code: "invalid_input", message: "Stop." } };
+		};
+		for (const [args, text] of [
+			[["issue", "move", "ATL-42"], "issue move needs --to"],
+			[["issue", "move", "ATL-42", "--to", "done", "--override"], "--override needs --reason"],
+			[
+				["issue", "move", "ATL-42", "--to", "done", "--reason", "x"],
+				"--reason goes with --override",
+			],
+			[["issue", "edit", "ATL-42", "--status", "done", "--override"], "--override needs --reason"],
+		] as const) {
+			const result = await run([...args, "--json"], api);
+			expect(result.code, args.join(" ")).toBe(2);
+			const envelope = JSON.parse(result.stdout);
+			expect(envelope.command).toBe(args[1] === "move" ? "issue.move" : "issue.edit");
+			expect(envelope.error.message).toContain(text);
+		}
+		expect(called).toBe(false);
+	});
+
+	it("prints a move, a check and an override, and every reason of a refused move on its own line", async () => {
+		const moved = (move: IssueMove, changed: boolean): ShipfrApi =>
+			fakeApi({
+				ok: true,
+				value: {
+					project: list.project,
+					issue: { ...issue, status: changed ? "review" : "in_progress" },
+					change: changed ? "replaced" : "unchanged",
+					changes: changed ? [{ field: "status", previous: "in_progress", value: "review" }] : [],
+					move,
+					previous_status: "in_progress",
+					previous_revision: `sha256:${"a".repeat(64)}`,
+					revision: `sha256:${"b".repeat(64)}`,
+				} satisfies IssueEdit,
+				warnings: [],
+			});
+		const move = { from: "in_progress", to: "review", check: false, override: null };
+		const plain = await run(["issue", "move", "ATL-42", "--to", "review"], moved(move, true));
+		expect(plain.stdout).toBe(
+			[
+				"ATL  Atlas  ~/dev/atlas",
+				"",
+				"ATL-42  Add email sign-in with a one-time code sent to the address",
+				"Moved from In Progress to Review.",
+				`Revision  sha256:${"b".repeat(12)} (was sha256:${"a".repeat(12)})`,
+				"File      .shipfr/issues/ATL-42-add-email-sign-in.md",
+				"",
+			].join("\n"),
+		);
+		const checked = await run(
+			["issue", "move", "ATL-42", "--to", "review", "--check"],
+			moved({ ...move, check: true }, false),
+		);
+		expect(checked.stdout).toContain(
+			"ATL-42 can move from In Progress to Review. Nothing was written (--check).\n",
+		);
+		const overridden = await run(
+			["issue", "move", "ATL-42", "--to", "review", "--override", "--reason", "Reviewed live"],
+			moved({ ...move, override: { reason: "Reviewed live", actor: "dana" } }, true),
+		);
+		expect(overridden.stdout).toContain(
+			"Moved from In Progress to Review, skipping the workflow's rules.\nOverride  Reviewed live (by dana)\n",
+		);
+
+		const refusal = {
+			code: "workflow.transition_refused",
+			message:
+				"ATL-44 can't move from In Progress to Review: AC-2 is not checked; DOD-2 is not checked. Nothing was written.",
+			hint: "Fix each reason, then move it again; --check (check: true over MCP) answers without writing.",
+			details: {
+				issue: "ATL-44",
+				file: ".shipfr/issues/ATL-44-share-a-trip-by-link.md",
+				from: "in_progress",
+				to: "review",
+				labels: { from: "In Progress", to: "Review" },
+				reasons: [
+					{ code: "acceptance_criteria", message: "AC-2 is not checked", id: "AC-2", text: "x" },
+					{ code: "definition_of_done", message: "DOD-2 is not checked", id: "DOD-2", text: "y" },
+				],
+			},
+		} as const;
+		const refused = await run(
+			["issue", "move", "ATL-44", "--to", "review"],
+			fakeApi({ ok: false, error: refusal }),
+		);
+		expect(refused.code).toBe(5);
+		expect(refused.stderr).toBe(
+			[
+				"error: ATL-44 can't move from In Progress to Review (workflow.transition_refused)",
+				"  - AC-2 is not checked",
+				"  - DOD-2 is not checked",
+				"Nothing was written.",
+				`hint: ${refusal.hint}`,
+				"",
+			].join("\n"),
+		);
+		const json = await run(
+			["issue", "move", "ATL-44", "--to", "review", "--json"],
+			fakeApi({ ok: false, error: refusal }),
+		);
+		expect(JSON.parse(json.stdout)).toMatchObject({
+			ok: false,
+			command: "issue.move",
+			error: {
+				code: "workflow.transition_refused",
+				category: "validation_failed",
+				details: refusal.details,
+			},
+		});
 	});
 
 	it("passes issue block's and unblock's keys, a revision, a key and the actor's claim to the API", async () => {

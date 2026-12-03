@@ -12,6 +12,7 @@ import { parseIdempotencyKey } from "./idempotency.ts";
 import { ISSUES_FOLDER, type IssueFile } from "./issue-view.ts";
 import { loadIssues, refOf } from "./issues.ts";
 import { journaledWrite, type WriteSession } from "./journal.ts";
+import { moveReasons, refusedMove } from "./move.ts";
 import { failure, success } from "./outcome.ts";
 import type {
 	Clock,
@@ -111,6 +112,18 @@ async function create(
 		decided.acceptanceCriteria,
 		workflow.value.definition_of_done,
 	);
+	// Creating an issue in a state runs that state's gates against it (ADR 0012): it has no claim, and its items are
+	// unchecked.
+	const reasons = moveReasons(
+		workflow.value,
+		null,
+		decided.status,
+		{ blockedBy: [], body },
+		{ holdsClaim: false, files: [] },
+	);
+	if (reasons.length > 0) {
+		return refusedMove(workflow.value, { shown: null, file: null }, null, decided.status, reasons);
+	}
 
 	let name = "";
 	for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {

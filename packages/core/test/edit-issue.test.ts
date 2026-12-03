@@ -70,6 +70,7 @@ describe("editIssue", () => {
 			}),
 			change: "replaced",
 			changes: [{ field: "status", previous: "todo", value: "in_progress" }],
+			move: { from: "todo", to: "in_progress", check: false, override: null },
 			previous_status: "todo",
 			previous_revision: revisionOfText(original),
 			revision: revisionOfText(edited),

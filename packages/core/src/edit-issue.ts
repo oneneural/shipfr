@@ -8,6 +8,7 @@ import {
 	type FieldChange,
 	type IssueDetail,
 	type IssueEdit,
+	type IssueMove,
 	type IssueStatus,
 	type IssueSummary,
 	type Outcome,
@@ -15,7 +16,7 @@ import {
 	type TextField,
 } from "@shipfr/contracts";
 import { applyBodyLines, type BodyLineEdit } from "@shipfr/markdown";
-import { fenceCheck, parseActor, parseHolder } from "./claims.ts";
+import { fenceCheck, holdsLiveClaim, parseActor, parseHolder } from "./claims.ts";
 import { criteriaEditOf, flipsABox, planCriteria, planHolds, readCriteria } from "./criteria.ts";
 import { nextBlockedBy } from "./dependencies.ts";
 import { findDocument, refusedDocument } from "./docs.ts";
@@ -31,8 +32,10 @@ import { parseIdempotencyKey } from "./idempotency.ts";
 import { fileNameId, summarizeIssue } from "./issue-view.ts";
 import { findIssue, loadProjectIssues, parseIssueRef, refOf } from "./issues.ts";
 import { interrupted, isDescriptorWrite, journaledWrite } from "./journal.ts";
+import { moveReasons, overrideOf, parseMoveOptions, refusedMove } from "./move.ts";
 import { failure, success } from "./outcome.ts";
 import type {
+	ClaimState,
 	Clock,
 	ContentReader,
 	ContentStore,
@@ -98,6 +101,10 @@ export async function editIssue(
 	if (!expected.ok) return expected;
 	const key = parseIdempotencyKey(input.idempotency_key);
 	if (!key.ok) return key;
+	// A move only checked, or overridden by a person (ADR 0012, Moves and gates).
+	const moving = parseMoveOptions(input);
+	if (!moving.ok) return moving;
+	const { check, override } = moving.value;
 	let holder: ClaimHolder | null = null;
 	if (input.holder !== undefined) {
 		const parsed = parseHolder(input.holder);
@@ -110,7 +117,13 @@ export async function editIssue(
 		if (!parsed.ok) return parsed;
 		actor = parsed.value;
 	}
-	const { holder: _holder, actor: _actor, idempotency_key: _key, ...submitted } = input;
+	const {
+		holder: _holder,
+		actor: _actor,
+		idempotency_key: _key,
+		check: _check,
+		...submitted
+	} = input;
 	const fenced: string[] = CLAIM_PROTECTED_FIELDS.filter(
 		(field) => (input as Readonly<Record<string, unknown>>)[field] !== undefined,
 	);
@@ -167,6 +180,7 @@ export async function editIssue(
 					for (const section of flipped) if (!guarded.includes(section)) guarded.push(section);
 				}
 				// The fence, under the lock and before the revision: a new owner can't be granted until this write ends.
+				let fence: ClaimState | null = null;
 				if (guarded.length > 0 && detail.uid !== null) {
 					const state = await ports.runtime.readFence(
 						{ projectUid: current.uid, issueUid: detail.uid },
@@ -180,6 +194,7 @@ export async function editIssue(
 						shown,
 					});
 					if (refused !== null) return refused;
+					fence = state;
 				}
 
 				const blocks = session.blocked.filter(
@@ -271,6 +286,43 @@ export async function editIssue(
 					);
 				}
 				const changes = changesOf(values, detail, documents, blockedBy, criteriaBody);
+				// A status change is a move: the workflow's one rule, judged on the issue as this write would leave it.
+				let move: IssueMove | undefined;
+				const status = changes.find((change) => change.field === "status");
+				if (status !== undefined && status.field === "status" && status.value !== null) {
+					const to = status.value;
+					if (override === null) {
+						const after = changes.find((change) => change.field === "body");
+						const reasons = moveReasons(
+							workflow.value,
+							previousStatus,
+							to,
+							{
+								blockedBy: blockedBy ?? detail.blocked_by,
+								body: after?.field === "body" ? after.value : (detail.body ?? ""),
+							},
+							{
+								holdsClaim: fence !== null && holdsLiveClaim(fence, ports.clock.now()),
+								files: loaded.value,
+							},
+						);
+						if (reasons.length > 0) {
+							return refusedMove<IssueEdit>(
+								workflow.value,
+								{ shown, file: detail.file },
+								previousStatus,
+								to,
+								reasons,
+							);
+						}
+					}
+					move = {
+						from: previousStatus,
+						to,
+						check,
+						override: overrideOf(override, holder?.actor ?? actor),
+					};
+				}
 				const result = (
 					changed: readonly FieldChange[],
 					now: string,
@@ -286,11 +338,13 @@ export async function editIssue(
 					changes: changed,
 					...(dependencies === undefined ? {} : { dependencies }),
 					...(criteriaEdit === undefined ? {} : { criteria: criteriaEdit }),
+					...(move === undefined ? {} : { move }),
 					previous_status: previousStatus,
 					previous_revision: revision,
 					revision: now,
 				});
-				if (changes.length === 0) return success(result([], revision));
+				// A check writes nothing: the move would be allowed, and every other check passed.
+				if (changes.length === 0 || check) return success(result([], revision));
 
 				const body = changes.find((change) => change.field === "body");
 				const write = await ports.content.editIssueFields(
@@ -330,6 +384,7 @@ export async function editIssue(
 							},
 							revision: edited.revision,
 							fields: edited.changes.map((change) => change.field),
+							...(edited.move?.override == null ? {} : { override: edited.move.override }),
 						});
 						return success(edited);
 					}

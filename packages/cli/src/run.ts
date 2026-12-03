@@ -516,11 +516,22 @@ export async function runCli(io: CliIo): Promise<number> {
 			"--actor <name>",
 			"whose claim the edit is made under (default: SHIPFR_ACTOR, else your user name); on a claimed issue only the holder may change the status",
 		)
+		.option(
+			"--check",
+			"with --status, only check the move against the workflow and write nothing (as issue move --check)",
+		)
+		.option(
+			"--override",
+			"with --status and --reason, skip the workflow's transition and gates (never the claim, the revision or the file's checks)",
+		)
+		.option("--reason <text>", "why you override, one line; recorded in the result and the event")
 		.action(async (ref: string, _options: unknown, command: Command) => {
 			ran = "issue.edit";
 			const options = command.optsWithGlobals<EditOptions>();
 			const fields = editFields(options);
 			if (typeof fields === "string") return usage(fields);
+			const moveOptions = moveOptionsOf(options, "issue edit ATL-42 --status review");
+			if (typeof moveOptions === "string") return usage(moveOptions);
 			let body: string | undefined;
 			if (options.bodyFile !== undefined) {
 				const read = await readBody(io, `issue edit ${ref}`, options.bodyFile);
@@ -544,13 +555,74 @@ export async function runCli(io: CliIo): Promise<number> {
 				...(holder === null ? {} : holder.value),
 				...fields,
 				...(body === undefined ? {} : { body }),
+				...moveOptions,
 				...(options.expectedRevision === undefined
 					? {}
 					: { expected_revision: options.expectedRevision }),
 				...keyOf(options),
 			});
 			report("issue.edit", keyedHint(outcome, options), (value, here) =>
-				human.issueEdit(value, here),
+				// A plain status change prints as any edit; a check or an override says what it did.
+				value.move === undefined || (!value.move.check && value.move.override === null)
+					? human.issueEdit(value, here)
+					: human.issueMove(value, here),
+			);
+		});
+
+	// Moves (SHIP-82, ADR 0012 Moves and gates): the status only, through the same edit and the same rule.
+	issue
+		.command("move <ref>")
+		.description(
+			"move an issue to another state of its workflow; a refused move lists every reason and writes nothing",
+		)
+		.option(
+			"--to <state>",
+			"the state to move to, by slug or label (shipfr workflow show lists them)",
+		)
+		.option(
+			"--check",
+			"only check the move and write nothing: the same reasons, or that it can move",
+		)
+		.option(
+			"--override",
+			"with --reason, skip the workflow's transition and gates (never the claim, the revision or the file's checks)",
+		)
+		.option("--reason <text>", "why you override, one line; recorded in the result and the event")
+		.option(
+			"--expected-revision <revision>",
+			"move only if the file still has this revision (as issue show prints it)",
+		)
+		.option(
+			"--idempotency-key <key>",
+			"apply this write at most once: running it again with the same key returns the first result",
+		)
+		.option(
+			"--actor <name>",
+			"whose claim the move is made under (default: SHIPFR_ACTOR, else your user name); a gate may need your live claim",
+		)
+		.action(async (ref: string, _options: unknown, command: Command) => {
+			ran = "issue.move";
+			const options = command.optsWithGlobals<MoveOptions>();
+			if (options.to === undefined) {
+				return usage("issue move needs --to, such as --to in_progress.");
+			}
+			const moveOptions = moveOptionsOf(options, "issue move ATL-42 --to review");
+			if (typeof moveOptions === "string") return usage(moveOptions);
+			const holder = await editHolder({ status: options.to }, options);
+			if (holder !== null && !holder.ok) return fail("issue.move", holder.error);
+			const outcome = await io.api.editIssue({
+				scope: scopeOf(io.cwd, options.project),
+				ref,
+				...(holder === null ? {} : holder.value),
+				status: options.to,
+				...moveOptions,
+				...(options.expectedRevision === undefined
+					? {}
+					: { expected_revision: options.expectedRevision }),
+				...keyOf(options),
+			});
+			report("issue.move", keyedHint(outcome, options), (value, here) =>
+				human.issueMove(value, here),
 			);
 		});
 
@@ -1278,7 +1350,7 @@ interface CreateOptions {
 	readonly idempotencyKey?: string;
 }
 
-interface EditOptions {
+interface EditOptions extends MoveFlags {
 	readonly project?: string;
 	readonly title?: string;
 	readonly status?: string;
@@ -1296,6 +1368,39 @@ interface EditOptions {
 	readonly expectedRevision?: string;
 	readonly idempotencyKey?: string;
 	readonly actor?: string;
+}
+
+interface MoveFlags {
+	readonly check?: boolean;
+	readonly override?: boolean;
+	readonly reason?: string;
+}
+
+interface MoveOptions extends MoveFlags {
+	readonly project?: string;
+	readonly to?: string;
+	readonly expectedRevision?: string;
+	readonly idempotencyKey?: string;
+	readonly actor?: string;
+}
+
+/** `--check`, and `--override` with its `--reason`, as the edit takes them; a usage message when they don't fit. */
+function moveOptionsOf(
+	options: MoveFlags,
+	example: string,
+): { check?: true; override?: { reason: string } } | string {
+	if (options.override === true && options.reason === undefined) {
+		return `--override needs --reason saying why, such as ${example} --override --reason "Reviewed in the meeting".`;
+	}
+	if (options.reason !== undefined && options.override !== true) {
+		return "--reason goes with --override: it says why the workflow's rules are skipped.";
+	}
+	return {
+		...(options.check === true ? { check: true as const } : {}),
+		...(options.override === true && options.reason !== undefined
+			? { override: { reason: options.reason } }
+			: {}),
+	};
 }
 
 interface BlockOptions {

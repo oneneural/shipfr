@@ -82,14 +82,31 @@ type BlockedKeys =
 type DependencyKeys = "add_blocked_by" | "remove_blocked_by";
 /** `issue_criteria` changes criteria items: `issue_edit` leaves them to it. */
 type CriteriaKeys = "criteria";
+/** `issue_move` checks a move; nothing over MCP overrides one (ADR 0012). */
+type MoveKeys = "check" | "override";
 /** As `EditIssueInput`, but the revision the agent read is required; the holder is the session's, never an argument. */
 export type IssueEditArgs = Project &
 	Omit<
 		EditIssueInput,
-		"scope" | "expected_revision" | "holder" | "actor" | BlockedKeys | DependencyKeys | CriteriaKeys
+		| "scope"
+		| "expected_revision"
+		| "holder"
+		| "actor"
+		| BlockedKeys
+		| DependencyKeys
+		| CriteriaKeys
+		| MoveKeys
 	> & {
 		readonly expected_revision: string;
 	};
+/** Moves an issue along its workflow, or only checks the move (ADR 0012); there is no override over MCP. */
+export type IssueMoveArgs = Project & {
+	readonly ref: string;
+	readonly to: string;
+	readonly check?: boolean;
+	readonly expected_revision: string;
+	readonly idempotency_key?: string;
+};
 /** Blocks an issue (ADR 0012): a type, a note and the next action are required, the owner optional. */
 export type IssueBlockArgs = Project & {
 	readonly ref: string;
@@ -306,6 +323,24 @@ export const issueEditSchema = exact<IssueEditArgs>()(
 
 const expectedRevision = text.describe(
 	"The revision you read (from issue_show or issue_list): sha256: and the hex digest, or at least its first 12 digits. The change applies only if the file still has it.",
+);
+
+export const issueMoveSchema = exact<IssueMoveArgs>()(
+	z.strictObject({
+		project,
+		ref,
+		to: text.describe(
+			"The state to move to, by slug or label, any case (workflow_show lists the states, where each may move and what entering it requires).",
+		),
+		check: z
+			.boolean()
+			.describe(
+				"true: only check the move and write nothing. The answer is the same workflow.transition_refused with the same details.reasons, or ok with move.check true. Not with idempotency_key.",
+			)
+			.exactOptional(),
+		expected_revision: expectedRevision,
+		idempotency_key: idempotencyKey,
+	}),
 );
 
 export const issueBlockSchema = exact<IssueBlockArgs>()(
