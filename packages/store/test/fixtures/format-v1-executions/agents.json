@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "agents": [
+    {
+      "name": "ship-cl",
+      "client": "claude-code",
+      "notes": "Executor for code tasks.",
+      "added_at": "2026-12-03T09:00:00Z"
+    },
+    {
+      "name": "ship-cx",
+      "client": "codex",
+      "added_at": "2026-12-03T09:01:00Z"
+    }
+  ]
+}

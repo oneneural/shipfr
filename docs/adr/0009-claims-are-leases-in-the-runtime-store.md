@@ -55,3 +55,11 @@ Added 2026-12-02 (SHIP-12.6: SHIP-39, SHIP-40; decision-28). The coordinator app
 - **Edits carry the holder, outside the idempotency comparison.** `EditIssueInput.holder` is optional; MCP sends the session's on every edit, and the CLI sends its actor's (`issue edit --actor`) only for a protected field and only when that actor already has a token file, so an edit never creates one; an actor without one is sent as `actor` only, to name it in the hint. A replay of a keyed edit by another holder returns the first result.
 - **Every `claim_lost` and fenced `claim_held` hint ends with the exact command to claim again:** `shipfr issue claim ATL-42 --actor <actor>` for the CLI, `issue_claim with ref "ATL-42"` over MCP.
 - Schema v4 adds `claims.epoch`, `claim_epochs` and `claim_holders`; v3 claims are epoch 1.
+
+## 2026-12-03: Executions (SHIP-277.1)
+
+[ADR 0014](0014-agent-profiles-executions-handoffs-and-reconnects.md) runs each attempt at an issue as an execution under a claim. The lease, the holder token and the fence stay as above; three rules change:
+
+- **A clean MCP close keeps a claim that has a live execution** until its lease ends, so a restarted session can resume it. Claims without one are still released.
+- **A resume moves a live claim to the next generation** for the new session, with its own token. The old session then hears `conflict.claim_lost` with `superseded`, as for a claim granted after its own ended. A resume never revives an expired claim.
+- **Schema 5** adds `agent` and `session` to `claims` and an `executions` table; a claim and its execution change in one transaction.

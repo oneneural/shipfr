@@ -100,7 +100,7 @@ Reserved, preserved and not interpreted in v1: `workflow`, `path_base`, `reposit
 | `blocked_by` | no | List of issue UIDs in the same project |
 | `extensions` | no | Mapping of namespaces |
 
-Reserved, preserved and not interpreted in v1: `type`, `parent_uid`, `milestone_uid`, `cycle_uid`, `release_uid`, `documents`, `updated_at`, `aliases`. `updated_at` is not stored because every edit, and every merge of two branches, would then touch an extra line; the index derives it. Claims, leases and execution state are never stored in files: they live in `runtime.sqlite` (doc-3).
+Reserved, preserved and not interpreted in v1: `type`, `parent_uid`, `milestone_uid`, `cycle_uid`, `release_uid`, `documents`, `updated_at`, `aliases`. `updated_at` is not stored because every edit, and every merge of two branches, would then touch an extra line; the index derives it. Claims, leases and execution state are never stored in files: they live in `runtime.sqlite` (doc-3). The record of an execution, its progress and its handoffs is a file of its own in `executions/` ([ADR 0014](0014-agent-profiles-executions-handoffs-and-reconnects.md)), never a key in the issue.
 
 ### Identity
 
@@ -270,7 +270,7 @@ created_at: "2026-11-29T10:06:00Z"
 | Store across branches and worktrees | Coordinate slice, SHIP-12, by its own ADR | Nothing in files: the registry records each project's store path |
 | Workflows and transitions | M2, from SHIP-79: [ADR 0012](0012-workflows-acceptance-criteria-and-blocks.md), which also adds states to `status`, criteria sections in the body and blocked keys | `workflow`, `.shipfr/workflows/` |
 | Repository bindings | M2, SHIP-74 | `repositories`, `path_base` |
-| Agent and actor identities | M2, from SHIP-89 | The form of `assignee` |
+| Agent and actor identities, executions | M2, from SHIP-89: [ADR 0014](0014-agent-profiles-executions-handoffs-and-reconnects.md), which defines `.shipfr/executions/` and profiles in the data folder | The form of `assignee`, `executions/` |
 | Parent and subtasks, issue types | M3, SHIP-114 | `parent_uid`, `type` |
 | Milestones | M3, SHIP-115 | `milestone_uid`, `.shipfr/milestones/` |
 | Epics, cycles, releases | M4 | `cycle_uid`, `release_uid`, `.shipfr/epics/`, `cycles/`, `releases/` |

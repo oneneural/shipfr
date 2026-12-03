@@ -20,8 +20,9 @@ Lasting product and architecture choices for ShipFR, one record each (decision-6
 | [0006: Watching project files](0006-watching-project-files.md) | accepted; amended 2026-12-02 ([dropped events](0006-watching-project-files.md#2026-12-02-dropped-events-ship-1311), SHIP-13.11), 2026-12-03 ([mounted documents](0006-watching-project-files.md#2026-12-03-mounted-documents-ship-1312), SHIP-13.12; [workflow files](0006-watching-project-files.md#2026-12-03-workflow-files-ship-272), SHIP-272; [the stop's wait](0006-watching-project-files.md#2026-12-03-the-stop-waits-for-the-watchers-closes-ship-275), SHIP-275) |
 | [0007: The web app: packaging and sign-in](0007-the-web-app-packaging-and-sign-in.md) | accepted |
 | [0008: Worktrees share the registered checkout's issue queue](0008-worktrees-share-the-registered-checkouts-queue.md) | accepted |
-| [0009: Claims are leases in the runtime store](0009-claims-are-leases-in-the-runtime-store.md) | accepted |
+| [0009: Claims are leases in the runtime store](0009-claims-are-leases-in-the-runtime-store.md) | accepted; amended 2026-12-03 ([executions](0009-claims-are-leases-in-the-runtime-store.md#2026-12-03-executions-ship-2771), SHIP-277.1) |
 | [0010: Documents are mounted in place and linked by path](0010-documents-are-mounted-in-place-and-linked-by-path.md) | accepted |
 | [0011: Search through an index ShipFR can always rebuild](0011-search-through-a-rebuildable-index.md) | accepted |
 | [0012: Workflows, acceptance criteria and blocks in file format v1](0012-workflows-acceptance-criteria-and-blocks.md) | accepted |
 | [0013: Ready work, next, cross-project dependencies and archived projects](0013-ready-work-next-cross-project-dependencies-and-archived-projects.md) | accepted |
+| [0014: Agent profiles, executions, handoffs and reconnects](0014-agent-profiles-executions-handoffs-and-reconnects.md) | accepted by the coordinator (decision-40, 3-A); for the founder's later review |
