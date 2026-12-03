@@ -40,6 +40,8 @@ function list(mounts: MountView[], paths: string[]): DocList {
 		project: { uid: "p-1", key: "ATL", name: "Atlas", path: "/dev/atlas", state: "ok" },
 		mounts,
 		documents: paths.map((path) => doc(path)),
+		total: paths.length,
+		next_cursor: null,
 		skipped: [],
 	};
 }
