@@ -12,9 +12,9 @@ Pre-releases are tarballs on [GitHub releases](https://github.com/oneneural/ship
 
 ```bash
 cd "$(mktemp -d)"
-gh release download v0.11.0-pre.2 --repo oneneural/shipfr --pattern 'shipfr-*'
-shasum -a 256 -c shipfr-0.11.0-pre.2.tgz.sha256
-npm install -g ./shipfr-0.11.0-pre.2.tgz
+gh release download v0.11.0-pre.3 --repo oneneural/shipfr --pattern 'shipfr-*'
+shasum -a 256 -c shipfr-0.11.0-pre.3.tgz.sha256
+npm install -g ./shipfr-0.11.0-pre.3.tgz
 shipfr --version
 ```
 
