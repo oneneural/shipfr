@@ -33,6 +33,7 @@ describe("shipfr issue ready", () => {
 			state: 3,
 			blocked: 1,
 			waiting: 0,
+			sub_issues: 0,
 			claimed: 0,
 		});
 		expect(Object.keys(list.issues[0] ?? {}).sort()).toStrictEqual([
@@ -78,6 +79,7 @@ describe("shipfr issue ready", () => {
 			state: 3,
 			blocked: 1,
 			waiting: 0,
+			sub_issues: 0,
 			claimed: 0,
 		});
 	});
@@ -118,6 +120,35 @@ describe("shipfr issue ready", () => {
 		const third = await ready(m, queue, "--limit", "2", "--cursor", second.next_cursor ?? "");
 		expect(third.issues.map((issue) => issue.id)).toStrictEqual(["QUE-6"]);
 		expect(third.next_cursor).toBeNull();
+	});
+
+	it("leaves out a parent while a sub-issue is open, and says so; next takes it once they are done (SHIP-286)", async () => {
+		const m = machine();
+		const queue = m.folder("dev/queue");
+		expect((await m.run(["project", "add", "--init", "--key", "QUE"], queue)).code).toBe(0);
+		const create = async (...args: string[]) =>
+			expect((await m.run(["issue", "create", ...args], queue)).code).toBe(0);
+		await create("--title", "Parent", "--priority", "urgent");
+		await create("--title", "Other");
+		await create("--title", "Done part", "--parent", "QUE-1");
+		await create("--title", "Open part", "--parent", "QUE-1");
+		expect((await m.run(["issue", "move", "QUE-1.1", "--to", "done"], queue)).code).toBe(0);
+		expect((await m.run(["issue", "move", "QUE-1.2", "--to", "in_progress"], queue)).code).toBe(0);
+		const list = await ready(m, queue);
+		expect(list.issues.map((issue) => issue.id)).toStrictEqual(["QUE-2"]);
+		expect(list.excluded).toMatchObject({ state: 2, sub_issues: 1 });
+		expect((await m.run(["issue", "ready"], queue)).stdout).toContain(
+			"1 ready. Left out: 2 not in a ready state, 1 waiting on sub-issues\n",
+		);
+		const next = success<{ issue: { id: string } }>(
+			await m.run(["issue", "next", "--json"], queue),
+		);
+		expect(next.data.issue.id).toBe("QUE-2");
+		expect((await m.run(["issue", "move", "QUE-1.2", "--to", "done"], queue)).code).toBe(0);
+		const after = success<{ issue: { id: string } }>(
+			await m.run(["issue", "next", "--json"], queue),
+		);
+		expect(after.data.issue.id).toBe("QUE-1");
 	});
 
 	it("refuses another project's cursor, a bad limit, and an invalid workflow", async () => {

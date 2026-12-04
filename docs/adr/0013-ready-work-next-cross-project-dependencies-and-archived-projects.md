@@ -373,3 +373,9 @@ For the next tasks:
 ## 2026-12-04: The manual rank slot is filled (SHIP-289.1)
 
 [ADR 0018](0018-manual-order.md) (decision-46, 3-A) fills the [order](#order)'s reserved slot: after priority, ready work sorts by the issue's place in the project's manual order, its `rank`, else the number key of its readable ID, so a project with no ranks orders exactly as before. The slot holds that place as a string (null, last, for an issue with no place) where it held the integer 0, and the keyset cursor holds it the same way. A cursor made before this change doesn't parse and is `invalid_input`: start the ready work again. Ready rows gain `rank`, the stored rank or null.
+
+## 2026-12-05: A parent waits for its sub-issues (SHIP-286, SHIP-300.2)
+
+A parent issue was offered as ready work while its sub-issues were open, so an agent taking the next issue could start work its sub-issues already split. The founder chose to leave such a parent out until they are done (founder, 2026-12-04, "2-A" on SHIP-286). [Ready work](#ready-work) gains one condition, and `excluded` one reason after `waiting` and before `claimed`: `sub_issues`, when an issue whose `parent_uid` names it is in a state outside the `done` and `canceled` categories (the [prerequisite rule](#when-a-prerequisite-is-done)'s categories; a status that isn't a state counts as open). `issue next` and `issue_next` take the first ready issue as before, so they never take such a parent, and `ready.none`'s `details.excluded` counts it. The change is additive: a client that reads only the five earlier reasons keeps working, and a service older than v0.11 sends no `sub_issues`.
+
+A ready cursor's place may also be the number key of an issue with no rank however long it is (an ID of several long numbers has a number key longer than any rank), not only a rank (SHIP-292).

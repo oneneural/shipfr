@@ -278,7 +278,14 @@ describe("two agents asking at once never get the same issue (AC3)", () => {
 				category: "not_found",
 				details: {
 					ready: 0,
-					excluded: { invalid: 0, state: 0, blocked: 0, waiting: 0, claimed: round + 1 },
+					excluded: {
+						invalid: 0,
+						state: 0,
+						blocked: 0,
+						waiting: 0,
+						sub_issues: 0,
+						claimed: round + 1,
+					},
 				},
 			});
 		}
@@ -409,7 +416,7 @@ describe("nothing ready, and a paused project, over CLI, MCP and HTTP (AC5)", ()
 			expect(none.hint).toContain("ask again later");
 			expect(none.details).toStrictEqual({
 				ready: 0,
-				excluded: { invalid: 0, state: 3, blocked: 1, waiting: 0, claimed: 1 },
+				excluded: { invalid: 0, state: 3, blocked: 1, waiting: 0, sub_issues: 0, claimed: 1 },
 			});
 		}
 	});

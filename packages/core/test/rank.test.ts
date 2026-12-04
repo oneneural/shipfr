@@ -235,4 +235,71 @@ describe("planning a move", () => {
 		const plan = planRank([unranked("A11"), unranked(null)], 2, "A21");
 		expect(plan).toEqual({ kind: "rank", rank: "A2" });
 	});
+
+	/** Every rank a plan writes, the moved issue's last. */
+	const written = (plan: ReturnType<typeof planRank>): string[] =>
+		plan === null
+			? []
+			: [...(plan.kind === "rebalance" ? plan.writes.map(({ rank }) => rank) : []), plan.rank];
+
+	it("writes a valid rank next to a 64-character rank, or rebalances (SHIP-292)", () => {
+		const longest = (fill: string, last = fill) => `${fill.repeat(63)}${last}`;
+		const cases: { order: { place: string | null; ranked: boolean }[]; at: number }[] = [
+			// Below the lowest rank there is: stepping down passes 64 characters.
+			{ order: [ranked(longest("0", "1")), unranked("A11")], at: 0 },
+			// Above the highest: stepping up passes 64 characters.
+			{ order: [unranked("A11"), ranked(longest("z"))], at: 2 },
+			// Between two 64-character ranks one apart, and next to one before an unranked issue.
+			{ order: [ranked(longest("V", "1")), ranked(longest("V", "2")), unranked("A11")], at: 1 },
+			{ order: [unranked("A11"), ranked(`A1${"z".repeat(62)}`), unranked("A21")], at: 2 },
+			{ order: [unranked("A11"), ranked(`A11${"0".repeat(60)}1`), unranked("A21")], at: 1 },
+		];
+		for (const { order, at } of cases) {
+			const plan = planRank(order, at, "A31");
+			expect(plan).not.toBeNull();
+			for (const rank of written(plan)) expect(isRank(rank), rank).toBe(true);
+		}
+		// Any order of ranks up to 64 characters and issues with no rank: every rank a move writes is valid, and the
+		// order holds with the moved issue in its place.
+		const next = random(292);
+		for (let round = 0; round < 3000; round += 1) {
+			const order = Array.from({ length: 1 + Math.floor(next() * 7) }, () =>
+				next() < 0.6
+					? ranked(randomRank(next, next() < 0.5 ? 64 : 8))
+					: unranked(numberKey(`ATL-${1 + Math.floor(next() * 40)}`)),
+			).sort((a, b) => ((a.place as string) < (b.place as string) ? -1 : 1));
+			const at = Math.floor(next() * (order.length + 1));
+			const plan = planRank(order, at, numberKey("ATL-41"));
+			if (plan === null) throw new Error(`no plan for ${JSON.stringify({ order, at })}`);
+			for (const rank of written(plan)) expect(isRank(rank), rank).toBe(true);
+			const ranks = new Map(
+				plan.kind === "rebalance" ? plan.writes.map(({ index, rank }) => [index, rank]) : [],
+			);
+			const final = order.map((entry, i) => ranks.get(i) ?? (entry.place as string));
+			final.splice(at, 0, plan.rank);
+			expect([...final].sort()).toEqual(final);
+		}
+	});
+
+	it("is null where no rank of 64 characters fits: between number keys longer than that (SHIP-292)", () => {
+		const big = 10n ** 40n;
+		const deep = (n: bigint) => numberKey(`ATL-${big}.${big}.${big + n}`) as string;
+		expect(deep(1n).length).toBeGreaterThan(64);
+		// Between two such issues with no rank, after one at the end, and on the duplicate-number tie.
+		const after = (n: bigint) => numberKey(`ATL-${big + n}`);
+		expect(planRank([unranked(deep(1n)), unranked(deep(2n))], 1, after(1n))).toBeNull();
+		expect(
+			planRank([unranked(deep(1n))], 1, numberKey(`ATL-${big}.${big}.${big + 2n}`)),
+		).toBeNull();
+		expect(planRank([unranked(deep(1n)), unranked(deep(1n))], 1, null)).toBeNull();
+		// A rebalance whose bounds are such issues: the run between them can't be re-spaced.
+		const tied = `${deep(1n).slice(0, 40)}z`;
+		expect(
+			planRank([unranked("A11"), ranked(tied), ranked(tied), unranked("A21")], 2, null)?.kind,
+		).toBe("rebalance");
+		// Moves elsewhere in the same project still plan.
+		const plan = planRank([unranked("A11"), unranked(deep(1n))], 1, null);
+		expect(plan?.kind).toBe("rank");
+		expect(isRank(plan?.rank)).toBe(true);
+	});
 });

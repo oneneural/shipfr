@@ -43,15 +43,17 @@ export interface ReadyIssue {
 /**
  * Why an issue isn't ready, counted once under its first reason in this order (ADR 0013, call 5): its file is
  * invalid; its state isn't in the `unstarted` category; it is blocked; it waits on a prerequisite that isn't done;
- * someone holds a live claim on it.
+ * one of its sub-issues isn't done (SHIP-286; absent from a service older than v0.11); someone holds a live claim on
+ * it.
  */
-export type ReadyExclusion = "invalid" | "state" | "blocked" | "waiting" | "claimed";
+export type ReadyExclusion = "invalid" | "state" | "blocked" | "waiting" | "sub_issues" | "claimed";
 
 export const READY_EXCLUSIONS: readonly ReadyExclusion[] = [
 	"invalid",
 	"state",
 	"blocked",
 	"waiting",
+	"sub_issues",
 	"claimed",
 ];
 

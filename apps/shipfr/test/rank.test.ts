@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -137,6 +137,24 @@ describe("issue rank from a project folder", () => {
 		expect(data(cleared.envelope).rank).toBeNull();
 		// Out of the order, it sorts at its number: after ATL-9, whose rank from --bottom sits below ATL-47.
 		expect(order(w).slice(-2)).toEqual(["ATL-9", "ATL-46"]);
+	});
+
+	it("clears a rank value that isn't one, which --clear used to leave (SHIP-292)", () => {
+		const w = atlas();
+		const name = [...files(w).keys()].find((file) => file.startsWith("ATL-45-")) as string;
+		const path = join(w.atlas, ".shipfr", "issues", name);
+		const text = readFileSync(path, "utf8");
+		writeFileSync(path, text.replace("\n---\n", '\nrank: "bad rank"\n---\n'));
+		const human = shipfr(["issue", "rank", "ATL-45", "--clear"], w.atlas, w.m, {
+			SHIPFR_ACTOR: "dana",
+		});
+		expect(human.code, human.stderr).toBe(0);
+		expect(readFileSync(path, "utf8")).toBe(text.replace("\n---\n", "\nrank: null\n---\n"));
+		const again = cli<IssueRank>(w, ["issue", "rank", "ATL-45", "--clear"]);
+		expect(data(again.envelope).change).toBe("unchanged");
+		expect(data(cli<IssueShow>(w, ["issue", "show", "ATL-45"]).envelope).issue.diagnostics).toEqual(
+			[],
+		);
 	});
 
 	it("orders ready work by priority, then the manual order", () => {

@@ -3211,7 +3211,7 @@ describe("shipfr issue ready", () => {
 			},
 		],
 		ready: 2,
-		excluded: { invalid: 1, state: 4, blocked: 0, waiting: 2, claimed: 3 },
+		excluded: { invalid: 1, state: 4, blocked: 0, waiting: 2, sub_issues: 1, claimed: 3 },
 		next_cursor: null,
 		states: SIMPLE_WORKFLOW.states,
 	};
@@ -3259,7 +3259,7 @@ describe("shipfr issue ready", () => {
 				"ATL-46  To Do   High      Open a shared trip in the web app",
 				"ATL-3   To Do   -         Write the import guide",
 				"",
-				"2 ready. Left out: 1 invalid, 4 not in a ready state, 2 waiting on a prerequisite, 3 claimed",
+				"2 ready. Left out: 1 invalid, 4 not in a ready state, 2 waiting on a prerequisite, 1 waiting on sub-issues, 3 claimed",
 				"",
 			].join("\n"),
 		);
@@ -3281,7 +3281,7 @@ describe("shipfr issue ready", () => {
 					...READY,
 					issues: [],
 					ready: 0,
-					excluded: { invalid: 0, state: 2, blocked: 1, waiting: 0, claimed: 0 },
+					excluded: { invalid: 0, state: 2, blocked: 1, waiting: 0, sub_issues: 0, claimed: 0 },
 				},
 				warnings: [],
 			}),
@@ -3443,7 +3443,7 @@ describe("shipfr issue next (ADR 0013)", () => {
 					message: "Nothing in ATL is ready to start.",
 					details: {
 						ready: 0,
-						excluded: { invalid: 0, state: 2, blocked: 0, waiting: 0, claimed: 1 },
+						excluded: { invalid: 0, state: 2, blocked: 0, waiting: 0, sub_issues: 0, claimed: 1 },
 					},
 				},
 			}),

@@ -105,7 +105,7 @@ describe("issue next", () => {
 			code: "ready.none",
 			details: {
 				ready: 0,
-				excluded: { invalid: 0, state: 1, blocked: 1, waiting: 0, claimed: 3 },
+				excluded: { invalid: 0, state: 1, blocked: 1, waiting: 0, sub_issues: 0, claimed: 3 },
 			},
 		});
 		expect(none.message).toBe(
@@ -114,6 +114,27 @@ describe("issue next", () => {
 		expect(none.hint).toContain("ask again later");
 		// Without claim, the same answer.
 		expect(error(await t.next()).code).toBe("ready.none");
+	});
+
+	it("never gives or claims a parent while one of its sub-issues is open (SHIP-286)", async () => {
+		const t = atlas().put(1, { priority: "urgent" }).put(2);
+		const child = (n: number, id: string, status: string) =>
+			t.content.issue(
+				ROOT,
+				`ATL-${id}-i.md`,
+				issueText(n, { id: `"ATL-${id}"`, status, parent_uid: `"${uid(1)}"` }),
+			);
+		child(11, "1.1", "done");
+		child(12, "1.2", "in_progress");
+		expect(value(await t.next()).issue.id).toBe("ATL-2");
+		expect(value(await t.take(A)).issue.id).toBe("ATL-2");
+		const none = error(await t.take(B));
+		expect(none.details).toMatchObject({ excluded: { sub_issues: 1, claimed: 1 } });
+		expect(none.message).toBe(
+			"Nothing in ATL is ready to start: left out 2 not in a ready state, 1 waiting on sub-issues, 1 claimed.",
+		);
+		child(12, "1.2", "done");
+		expect(value(await t.take(B)).issue.id).toBe("ATL-1");
 	});
 
 	it("takes the lease asked for, and checks it, the holder and the key", async () => {

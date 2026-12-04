@@ -301,6 +301,40 @@ describe("checking and unchecking", () => {
 		expect(unchecked.criteria?.changed.map((item) => item.id)).toStrictEqual(["AC-1", "AC-2"]);
 	});
 
+	it("answers the issue's progress as the change left it, agreeing with the list (SHIP-288)", async () => {
+		const t = atlas(withBody(`${BODY}## Definition of Done\n\n- [ ] DOD-1 Docs\n`));
+		const progress = (edit: IssueEdit) => edit.issue.criteria_progress;
+		const checked = value(await t.criteria("acceptance_criteria", "check", ["AC-2"]));
+		expect(checked.criteria?.list).toMatchObject({ checked: 2, total: 2 });
+		expect(progress(checked)).toStrictEqual({
+			acceptance_criteria: { checked: 2, total: 2 },
+			definition_of_done: { checked: 0, total: 1 },
+		});
+		const unchecked = value(await t.criteria("acceptance_criteria", "uncheck", ["AC-1", "AC-2"]));
+		expect(progress(unchecked)?.acceptance_criteria).toStrictEqual({ checked: 0, total: 2 });
+		const done = value(await t.criteria("definition_of_done", "check", ["DOD-1"]));
+		expect(progress(done)?.definition_of_done).toStrictEqual({ checked: 1, total: 1 });
+		const added = value(await t.criteria("acceptance_criteria", "add", ["Four"]));
+		expect(progress(added)?.acceptance_criteria).toStrictEqual({ checked: 0, total: 3 });
+		const removed = value(await t.criteria("acceptance_criteria", "remove", ["AC-4"]));
+		expect(progress(removed)?.acceptance_criteria).toStrictEqual({ checked: 0, total: 2 });
+		// The answer agrees with a fresh read, and so does a keyed write's replay.
+		expect((await t.show()).criteria_progress).toStrictEqual(progress(removed));
+		const key = "progress-1";
+		const first = value(
+			await t.criteria("acceptance_criteria", "check", ["AC-1"], { idempotency_key: key }),
+		);
+		expect(progress(first)?.acceptance_criteria).toStrictEqual({ checked: 1, total: 2 });
+		const replayed = value(
+			await t.criteria("acceptance_criteria", "check", ["AC-1"], { idempotency_key: key }),
+		);
+		expect(progress(replayed)).toStrictEqual(progress(first));
+		// A body edit that flips a box answers its new progress too.
+		const body = (await t.show()).body ?? "";
+		const flipped = value(await t.edit({ body: body.replace("- [ ] AC-2", "- [x] AC-2") }));
+		expect(progress(flipped)?.acceptance_criteria).toStrictEqual({ checked: 2, total: 2 });
+	});
+
 	it("writes nothing for an item already in that state, and lists it as already", async () => {
 		const t = atlas();
 		const before = t.text();

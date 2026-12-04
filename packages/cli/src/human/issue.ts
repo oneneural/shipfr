@@ -141,6 +141,7 @@ const EXCLUSION_TEXT: Readonly<Record<ReadyExclusion, string>> = {
 	state: "not in a ready state",
 	blocked: "blocked",
 	waiting: "waiting on a prerequisite",
+	sub_issues: "waiting on sub-issues",
 	claimed: "claimed",
 };
 
