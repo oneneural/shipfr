@@ -6,7 +6,7 @@ import {
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
 	McpCheck,
@@ -82,6 +82,16 @@ const running: ServiceControl = {
 		}),
 } as unknown as ServiceControl;
 
+/**
+ * A PATH that can't hold any other `shipfr`: `bin`, a folder with only a link to this `node`, and the system's own
+ * folders. Never node's folder itself, where a global install puts `shipfr` too (SHIP-285).
+ */
+function pathWith(m: ReturnType<typeof machine>, bin: string): string {
+	const node = m.folder("node-bin");
+	symlinkSync(process.execPath, join(node, "node"));
+	return `${bin}:${node}:/usr/bin:/bin`;
+}
+
 /** A machine whose PATH folder holds `shipfr`: a shell script with this body. */
 function withShim(body: string | null) {
 	const m = machine();
@@ -90,9 +100,10 @@ function withShim(body: string | null) {
 		writeFileSync(join(bin, "shipfr"), `#!/bin/sh\n${body}\n`);
 		chmodSync(join(bin, "shipfr"), 0o755);
 	}
+	const PATH = pathWith(m, bin);
 	const deps = (extra: Partial<McpDoctorDeps> = {}): McpDoctorDeps => ({
 		cwd: m.home,
-		env: { PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`, HOME: m.home },
+		env: { PATH, HOME: m.home },
 		home: m.home,
 		version: "1.0.0",
 		api: api(),
@@ -171,7 +182,7 @@ describe("mcp doctor", () => {
 		chmodSync(join(bin, "shipfr"), 0o755);
 		const deps: McpDoctorDeps = {
 			cwd: m.home,
-			env: { PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`, HOME: m.home },
+			env: { PATH: pathWith(m, bin), HOME: m.home },
 			home: m.home,
 			version: "1.0.0",
 			entry: join(store, "bin.ts"),
@@ -297,13 +308,166 @@ describe("mcp doctor --client", () => {
 			ok: true,
 			warnings: [],
 		});
+		// The entry named shipfr is ShipFR's whatever it runs; another name running another command isn't (SHIP-287).
+		writeFileSync(
+			join(codexHome, "config.toml"),
+			'[mcp_servers.shipfr]\ncommand = "npx"\nargs = ["shipfr", "mcp", "start"]\n',
+		);
+		const differs = await mcpDoctor({ ...base, env }, { client: "codex" });
+		expect(differs).toMatchObject({ ok: true, warnings: [{ code: "mcp.client_entry_differs" }] });
+		expect(differs.ok && differs.value.checks.at(-1)?.hint).toBe(
+			"Run `shipfr mcp setup codex --write --replace --name shipfr` to point it at shipfr.",
+		);
 		writeFileSync(
 			join(codexHome, "config.toml"),
 			'[mcp_servers.sf]\ncommand = "npx"\nargs = ["shipfr", "mcp", "start"]\n',
 		);
 		expect(await mcpDoctor({ ...base, env }, { client: "codex" })).toMatchObject({
 			ok: true,
-			warnings: [{ code: "mcp.client_entry_differs" }],
+			warnings: [{ code: "mcp.client_not_configured" }],
+		});
+	});
+
+	it("leaves another tool's mcp start entry alone, beside ShipFR's or without it (SHIP-287)", async () => {
+		const { m, deps } = withShim(fakeServer("ok"));
+		const root = m.folder("dev/atlas");
+		const shown = ok({ ...project, path: root });
+		const backlog = { command: "backlog", args: ["mcp", "start"] };
+		const shipfr = { command: "shipfr", args: ["mcp", "start"] };
+		// Another project's tracker in the user scope, read before nothing else gives an entry.
+		writeFileSync(
+			join(m.home, ".claude.json"),
+			JSON.stringify({ mcpServers: { "backlog-studio": backlog } }),
+		);
+		writeFileSync(
+			join(root, ".mcp.json"),
+			JSON.stringify({ mcpServers: { "backlog-platform": backlog, shipfr } }),
+		);
+		const run = () => mcpDoctor(deps({ cwd: root, api: api(shown) }), { client: "claude-code" });
+		const beside = await run();
+		expect(beside).toMatchObject({ ok: true, warnings: [] });
+		expect(beside.ok && beside.value.checks.at(-1)).toMatchObject({
+			status: "ok",
+			details: { name: "shipfr", path: join(root, ".mcp.json") },
+		});
+		// Without ShipFR's entry: not configured, and never a fix that would replace the other tool's entry.
+		writeFileSync(
+			join(root, ".mcp.json"),
+			JSON.stringify({ mcpServers: { "backlog-platform": backlog } }),
+		);
+		const alone = await run();
+		expect(alone).toMatchObject({ ok: true, warnings: [{ code: "mcp.client_not_configured" }] });
+		expect(alone.ok && alone.value.checks.at(-1)?.hint).toBe(
+			"Run `shipfr mcp setup claude-code --write`.",
+		);
+		expect(JSON.stringify(alone)).not.toContain("--replace");
+	});
+
+	describe("in a repository bound to a home project (SHIP-284)", () => {
+		/** Atlas in the home, bound to `~/dev/code`; the doctor runs in `apps` of `here`, the checkout or a worktree. */
+		function bound(here: "checkout" | "worktree") {
+			const shim = withShim(fakeServer("ok"));
+			const { m } = shim;
+			const atlas = m.folder("ShipFR/atlas");
+			const code = m.folder("dev/code");
+			const wt = m.folder("dev/code-wt");
+			const root = here === "checkout" ? code : wt;
+			const shown: Outcome<ProjectDetail> = {
+				ok: true,
+				value: {
+					...project,
+					path: atlas,
+					repositories: [
+						{
+							key: "code",
+							remote: "github.com/example/code",
+							path_base: null,
+							local: { common_dir: join(code, ".git"), path: code },
+						},
+					],
+				},
+				warnings: [],
+				binding: { key: "code", path_base: null, root },
+			};
+			const run = () =>
+				mcpDoctor(
+					shim.deps({
+						cwd: m.folder(join(root === code ? "dev/code" : "dev/code-wt", "apps")),
+						api: api(shown),
+					}),
+					{
+						client: "claude-code",
+					},
+				);
+			return { m, atlas, code, wt, run };
+		}
+		const entry = JSON.stringify({
+			mcpServers: { shipfr: { command: "shipfr", args: ["mcp", "start"] } },
+		});
+
+		it("reads the .mcp.json of the bound checkout it runs in, not the project folder's", async () => {
+			const { code, run } = bound("checkout");
+			writeFileSync(join(code, ".mcp.json"), entry);
+			const outcome = await run();
+			expect(outcome).toMatchObject({ ok: true, warnings: [] });
+			expect(outcome.ok && outcome.value.checks.at(-1)).toMatchObject({
+				name: "client",
+				status: "ok",
+				details: { path: join(code, ".mcp.json"), name: "shipfr" },
+			});
+		});
+
+		it("reads the .mcp.json of a worktree it runs in", async () => {
+			const { wt, run } = bound("worktree");
+			writeFileSync(join(wt, ".mcp.json"), entry);
+			const outcome = await run();
+			expect(outcome).toMatchObject({ ok: true, warnings: [] });
+			expect(outcome.ok && outcome.value.checks.at(-1)?.details).toMatchObject({
+				path: join(wt, ".mcp.json"),
+			});
+		});
+
+		it("reads ~/.claude.json's local scope under the work tree it runs in", async () => {
+			const { m, wt, run } = bound("worktree");
+			writeFileSync(
+				join(m.home, ".claude.json"),
+				JSON.stringify({
+					projects: {
+						[wt]: { mcpServers: { shipfr: { command: "shipfr", args: ["mcp", "start"] } } },
+					},
+				}),
+			);
+			expect(await run()).toMatchObject({ ok: true, warnings: [] });
+		});
+
+		it("in a worktree without the file, says the bound checkout has it and to commit it", async () => {
+			const { code, wt, run } = bound("worktree");
+			writeFileSync(join(code, ".mcp.json"), entry);
+			const outcome = await run();
+			expect(outcome).toMatchObject({
+				ok: true,
+				warnings: [{ code: "mcp.client_not_configured" }],
+			});
+			const client = outcome.ok ? outcome.value.checks.at(-1) : undefined;
+			expect(client).toMatchObject({ name: "client", status: "warn" });
+			expect(client?.message).toContain(join(code, ".mcp.json"));
+			expect(client?.message).toContain(wt);
+			expect(client?.hint).toContain("Commit");
+			expect(client?.hint).not.toContain("mcp setup");
+		});
+
+		it("with no file anywhere, gives the setup command", async () => {
+			const { atlas, run } = bound("worktree");
+			writeFileSync(join(atlas, ".mcp.json"), entry);
+			// The project folder's file isn't one Claude Code reads in the repository.
+			const outcome = await run();
+			expect(outcome).toMatchObject({
+				ok: true,
+				warnings: [{ code: "mcp.client_not_configured" }],
+			});
+			expect(outcome.ok && outcome.value.checks.at(-1)?.hint).toBe(
+				"Run `shipfr mcp setup claude-code --write`.",
+			);
 		});
 	});
 
