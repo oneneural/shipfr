@@ -150,16 +150,13 @@ describe("shipfr import backlog --dry-run", () => {
 				kind: "task",
 				source: "tasks/atl-1 - Plan-the-launch.md",
 				path: ".shipfr/issues/ATL-1-plan-the-launch.md",
+				// The level-1 heading moves its section down two levels (SHIP-290), which the level-6 one can't.
 				diagnostics: [
 					expect.objectContaining({
 						code: "import.heading_unmovable",
 						severity: "error",
-						line: 20,
-					}),
-					expect.objectContaining({
-						code: "import.heading_unmovable",
-						severity: "error",
 						line: 24,
+						message: expect.stringContaining("two levels"),
 					}),
 				],
 			},

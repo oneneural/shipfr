@@ -8,7 +8,10 @@ import type { Diagnostic } from "./diagnostic.ts";
  */
 export interface ImportBacklogInput {
 	readonly scope: Scope;
-	/** The Backlog.md folder (the one holding `config.yml`, `tasks/` and the rest), relative to `scope.cwd`. */
+	/**
+	 * The Backlog.md folder (the one holding `tasks/` and the rest, with `config.yml` inside or Backlog.md 1.57's
+	 * `backlog.config.yml` beside it), or the project's root holding `backlog.config.yml`, relative to `scope.cwd`.
+	 */
 	readonly folder: string;
 	readonly mode: ImportMode;
 	/**
@@ -146,8 +149,10 @@ export type ImportLossyItem =
 	| "section_markers"
 	/** Criteria IDs `#n` become `AC-n` and `DOD-n`. */
 	| "criteria_ids"
-	/** Headings inside a marked section move down one level. */
+	/** Headings inside a marked section move down one level, or two in a section that holds a level-1 heading. */
 	| "headings_demoted"
+	/** A priority ShipFR names otherwise (MoSCoW's Must, Should, Could, Later): the value as written stays in the extension. */
+	| "priority"
 	/** A leading `@` (or a second entry) is dropped from `assignee`; the list stays in the extension. */
 	| "assignee"
 	/** `updated_date` becomes the file's modification time; the original stays in the extension. */
@@ -164,7 +169,7 @@ export type ImportLossyItem =
 	| "archived"
 	/** A draft becomes Backlog, flagged in the extension. */
 	| "draft"
-	/** `config.yml` settings with no meaning in ShipFR, which are not kept. */
+	/** Config settings with no meaning in ShipFR, which are not kept. */
 	| "config_settings"
 	/** `default_status` is kept in the extension, but new issues start in the workflow's first state. */
 	| "default_status"
@@ -267,6 +272,8 @@ export interface BacklogImportReport {
 	readonly mode: "dry_run";
 	readonly project: ImportProject;
 	readonly source: ImportSourceSummary & {
+		/** The file the settings were read from, relative to the folder: `config.yml`, or `../backlog.config.yml` (Backlog.md 1.57). */
+		readonly config: string;
 		readonly project_name: string | null;
 		readonly task_prefix: string | null;
 	};

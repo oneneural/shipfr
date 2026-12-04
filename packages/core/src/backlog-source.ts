@@ -1,6 +1,7 @@
 import type { Diagnostic, ImportRecordKind } from "@shipfr/contracts";
 import { parseSource, parseYamlFile } from "@shipfr/markdown";
 import type { BacklogFile } from "./ports.ts";
+import { isSingleLine } from "./values.ts";
 
 /**
  * A Backlog.md folder as the import reads it (ADR 0017): `config.yml` and one record per Markdown file of the folders
@@ -41,8 +42,15 @@ export interface BacklogConfig {
 	readonly projectName: string | null;
 	readonly taskPrefix: string | null;
 	readonly defaultStatus: string | null;
+	/** Backlog.md 1.57's `backlog_directory`: the records' folder, relative to the project's root. */
+	readonly backlogDirectory: string | null;
 	readonly statuses: readonly string[];
 	readonly labels: readonly string[];
+	/**
+	 * The project-wide Definition of Done (`definition_of_done`, Backlog.md 1.57), when it is a list of one-line
+	 * strings a workflow file can hold; empty otherwise. The setting itself is kept as written either way.
+	 */
+	readonly definitionOfDone: readonly string[];
 }
 
 /** Which folder a file is in, and what its records are. `docs/` is read with its subfolders. */
@@ -63,6 +71,8 @@ const FOLDERS: readonly {
 ];
 
 export const CONFIG_FILE = "config.yml";
+/** Backlog.md 1.57's config, at the project's root beside the backlog folder (SHIP-290). */
+export const ROOT_CONFIG_FILE = "backlog.config.yml";
 
 /** The kind of record a file of the source holds, by its folder; null outside the folders the import reads. */
 export function kindOf(path: string): ImportRecordKind | null {
@@ -81,20 +91,24 @@ export type ReadConfig =
 	| { readonly ok: true; readonly config: BacklogConfig }
 	| { readonly ok: false; readonly problem: SourceProblem };
 
-/** Reads `config.yml`: its settings, and the five the import keeps (ADR 0017). */
-export function readConfig(file: BacklogFile | undefined): ReadConfig {
+/**
+ * Reads the config, `config.yml` or Backlog.md 1.57's `backlog.config.yml` (`path`, as the reader names it): its
+ * settings, and those the import keeps (ADR 0017).
+ */
+export function readConfig(file: BacklogFile | undefined, path = CONFIG_FILE): ReadConfig {
+	const name = path.slice(path.lastIndexOf("/") + 1);
 	const problem = (message: string, diagnostics: readonly Diagnostic[] = []): ReadConfig => ({
 		ok: false,
 		problem: {
 			kind: "config",
-			path: CONFIG_FILE,
+			path,
 			record: null,
 			diagnostics: [{ code: "import.source_invalid", severity: "error", message }, ...diagnostics],
 		},
 	});
-	if (file === undefined) return problem(`The folder has no ${CONFIG_FILE}.`);
+	if (file === undefined) return problem(`${name} was not read.`);
 	const parsed = parseYamlFile(file.bytes);
-	if (!parsed.ok) return problem(`${CONFIG_FILE} is not YAML ShipFR can read.`, parsed.diagnostics);
+	if (!parsed.ok) return problem(`${name} is not YAML ShipFR can read.`, parsed.diagnostics);
 	const { data } = parsed;
 	const text = (key: string): string | null => {
 		const value = data[key];
@@ -108,9 +122,9 @@ export function readConfig(file: BacklogFile | undefined): ReadConfig {
 			: null;
 	};
 	const statuses = list("statuses");
-	if (statuses === null) return problem(`${CONFIG_FILE}: statuses must be a list of names.`);
+	if (statuses === null) return problem(`${name}: statuses must be a list of names.`);
 	const labels = list("labels");
-	if (labels === null) return problem(`${CONFIG_FILE}: labels must be a list of names.`);
+	if (labels === null) return problem(`${name}: labels must be a list of names.`);
 	return {
 		ok: true,
 		config: {
@@ -119,8 +133,10 @@ export function readConfig(file: BacklogFile | undefined): ReadConfig {
 			projectName: text("project_name"),
 			taskPrefix: text("task_prefix"),
 			defaultStatus: text("default_status"),
+			backlogDirectory: text("backlog_directory"),
 			statuses,
 			labels,
+			definitionOfDone: definitionOfDone(data.definition_of_done),
 		},
 	};
 }
@@ -189,4 +205,12 @@ export function readSourceRecords(files: readonly BacklogFile[]): {
 		});
 	}
 	return { records, problems };
+}
+
+/** The items of `definition_of_done` when every one is a non-empty string on one line, as a workflow file needs. */
+function definitionOfDone(value: unknown): readonly string[] {
+	if (!Array.isArray(value)) return [];
+	return value.every((item) => typeof item === "string" && isSingleLine(item))
+		? (value as string[])
+		: [];
 }

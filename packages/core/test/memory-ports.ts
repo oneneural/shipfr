@@ -1672,13 +1672,20 @@ export class MemoryBacklog implements BacklogReader {
 	async readBacklogFolder(base: string, path: string): Promise<BacklogFolderRead> {
 		this.reads += 1;
 		const folder = path.startsWith("/") ? path : `${base.replace(/\/$/, "")}/${path}`;
-		const files = this.folders.get(folder);
-		if (files === undefined) return { kind: "missing" };
-		if (!files.some((file) => file.path === "config.yml")) return { kind: "not_backlog" };
+		const stored = this.folders.get(folder);
+		if (stored === undefined) return { kind: "missing" };
+		// Backlog.md 1.57's backlog.config.yml beside the folder is given as `../backlog.config.yml`, and wins.
+		const beside = stored.some((file) => file.path === "../backlog.config.yml");
+		const files = beside ? stored.filter((file) => file.path !== "config.yml") : stored;
+		if (!beside && !files.some((file) => file.path === "config.yml")) {
+			const root = files.find((file) => file.path === "backlog.config.yml");
+			return root === undefined ? { kind: "not_backlog" } : { kind: "root", folder, config: root };
+		}
 		const sorted = [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 		return {
 			kind: "read",
 			folder,
+			config: beside ? "../backlog.config.yml" : "config.yml",
 			files: sorted,
 			skipped: [],
 			// A SHA-256 over every path and its bytes, as the store's is (not the same bytes hashed).

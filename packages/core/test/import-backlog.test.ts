@@ -358,9 +358,16 @@ describe("what the dry run reports", () => {
 			"## Implementation Plan",
 			"",
 			"<!-- SECTION:PLAN:BEGIN -->",
-			"# Top level",
+			"## Step",
 			"###### Deepest",
 			"<!-- SECTION:PLAN:END -->",
+			"",
+			"## Implementation Notes",
+			"",
+			"<!-- SECTION:NOTES:BEGIN -->",
+			"# Top level",
+			"##### Five",
+			"<!-- SECTION:NOTES:END -->",
 			"",
 		].join("\n");
 		const { api } = setup({ ...adrSource(), "tasks/ship-14 - X.md": task("SHIP-14", [], body) });
@@ -373,8 +380,13 @@ describe("what the dry run reports", () => {
 				record: "SHIP-14",
 				source: "tasks/ship-14 - X.md",
 				diagnostics: [
-					expect.objectContaining({ code: "import.heading_unmovable", line: 14 }),
 					expect.objectContaining({ code: "import.heading_unmovable", line: 15 }),
+					// A section holding a level-1 heading moves down two levels, so level 5 can't (SHIP-290).
+					expect.objectContaining({
+						code: "import.heading_unmovable",
+						line: 22,
+						message: expect.stringContaining("two levels"),
+					}),
 				],
 			}),
 		]);
@@ -890,5 +902,212 @@ describe("the import's check", () => {
 		const report = error(await verifyImport(api)).details?.report as BacklogImportCheck;
 		expect(report.origin).toBeNull();
 		expect(report.differences[0]).toMatchObject({ kind: "origin", field: "import" });
+	});
+});
+
+// SHIP-290: Backlog.md 1.57 folders, as the founder's projects are (decision-47), with synthetic content only.
+describe("Backlog.md 1.57 folders", () => {
+	const CONFIG_1_57 = [
+		'project_name: "Atlas"',
+		'default_status: "Backlog"',
+		'statuses: ["Backlog", "To Do", "In Progress", "Review", "Done"]',
+		"labels: []",
+		"auto_commit: false",
+		'task_prefix: "ship"',
+		'backlog_directory: "backlog"',
+		'priorities: ["Must", "Should", "Could", "Later"]',
+		'definition_of_done: ["Tests pass", "Docs updated"]',
+		"",
+	].join("\n");
+	const PLAN_BODY = [
+		"",
+		"## Description",
+		"",
+		"<!-- SECTION:DESCRIPTION:BEGIN -->",
+		"Text.",
+		"<!-- SECTION:DESCRIPTION:END -->",
+		"",
+		"## Implementation Plan",
+		"",
+		"<!-- SECTION:PLAN:BEGIN -->",
+		"# The plan",
+		"",
+		"## First step",
+		"",
+		"### A detail",
+		"<!-- SECTION:PLAN:END -->",
+		"",
+	].join("\n");
+
+	/** A 1.57 source: the records with `../backlog.config.yml`, as the reader gives a folder whose parent holds it. */
+	function source1_57(config = CONFIG_1_57): Record<string, string> {
+		return {
+			"../backlog.config.yml": config,
+			"tasks/ship-1 - One.md": task("SHIP-1", ["priority: must"]),
+			"tasks/ship-2 - Two.md": task("SHIP-2", ["priority: Should"]),
+			"tasks/ship-3 - Three.md": task("SHIP-3", ["priority: could"]),
+			"tasks/ship-4 - Four.md": task("SHIP-4", ["priority: later"]),
+			"tasks/ship-5 - Five.md": task("SHIP-5", ["priority: high"], PLAN_BODY),
+		};
+	}
+
+	const issueFile = (files: Map<string, string>, id: string): string =>
+		[...files].find(([path]) => path.startsWith(`.shipfr/issues/${id}-`))?.[1] ?? "";
+
+	it("reads backlog.config.yml beside the folder as it reads config.yml inside", async () => {
+		const beside = setup(source1_57());
+		const report = value(await run(beside.api));
+		expect(report.valid).toBe(true);
+		expect(report.source).toMatchObject({ config: "../backlog.config.yml", project_name: "Atlas" });
+		const { "../backlog.config.yml": config, ...records } = source1_57();
+		const inside = setup({ ...records, "config.yml": config as string });
+		expect(value(await run(inside.api)).source.config).toBe("config.yml");
+		expect(await writes(beside.ports)).toStrictEqual(await writes(inside.ports));
+	});
+
+	it("takes the project's root, holding backlog.config.yml, to its backlog folder", async () => {
+		const { api, backlog } = setup(source1_57());
+		backlog.folders.set("/work", [
+			{ path: "backlog.config.yml", bytes: encoder.encode(CONFIG_1_57), modifiedAt: MTIME },
+		]);
+		const fromRoot = value(await run(api, "/work"));
+		expect(fromRoot.source.folder).toBe(SOURCE);
+		expect(fromRoot).toStrictEqual(value(await run(api)));
+	});
+
+	it("refuses a folder that is not the one backlog.config.yml names", async () => {
+		const { api } = setup(source1_57(CONFIG_1_57.replace('"backlog"', '"tracker"')));
+		const failed = error(await run(api));
+		expect(failed.code).toBe("import.source_invalid");
+		expect(failed.details).toMatchObject({ reason: "other_backlog_directory" });
+	});
+
+	it("maps Must, Should, Could and Later to high, medium, low and none, keeping the value written", async () => {
+		const { api, ports } = setup(source1_57());
+		const files = await writes(ports);
+		expect(issueFile(files, "SHIP-1")).toContain("\npriority: high\n");
+		expect(issueFile(files, "SHIP-1")).toMatch(/\n {4}priority: "?must"?\n/);
+		expect(issueFile(files, "SHIP-2")).toContain("\npriority: medium\n");
+		expect(issueFile(files, "SHIP-2")).toMatch(/\n {4}priority: "?Should"?\n/);
+		expect(issueFile(files, "SHIP-3")).toContain("\npriority: low\n");
+		expect(issueFile(files, "SHIP-4")).not.toMatch(/\npriority:/);
+		expect(issueFile(files, "SHIP-4")).toMatch(/\n {4}priority: "?later"?\n/);
+		// ShipFR's own names stay as they are, with nothing in the extension.
+		expect(issueFile(files, "SHIP-5")).toContain("\npriority: high\n");
+		expect(issueFile(files, "SHIP-5")).not.toMatch(/\n {4}priority:/);
+		const report = value(await run(api));
+		expect(report.fields).toContainEqual(
+			expect.objectContaining({ kind: "task", from: "priority", to: "priority", kept: "changed" }),
+		);
+		expect(report.lossy).toContainEqual(expect.objectContaining({ item: "priority", records: 4 }));
+	});
+
+	it("moves a section holding a level-1 heading down two levels, and records it", async () => {
+		const { ports } = setup(source1_57());
+		const text = issueFile(await writes(ports), "SHIP-5");
+		expect(text).toContain(
+			"## Implementation Plan\n\n### The plan\n\n#### First step\n\n##### A detail\n",
+		);
+		expect(text).toMatch(/\n {4}headings_down_two:\n {6}- "?PLAN"?\n/);
+	});
+
+	it("keeps the config's definition_of_done in the extension and the workflow file it writes", async () => {
+		const { api, ports } = setup(source1_57());
+		const files = await writes(ports);
+		expect(files.get(".shipfr/workflows/ship.md")).toContain(
+			'definition_of_done:\n  - "Tests pass"\n  - "Docs updated"\n---\n',
+		);
+		const report = value(await run(api));
+		expect(report.fields).toContainEqual(
+			expect.objectContaining({
+				kind: "config",
+				from: "definition_of_done",
+				to: "extensions.backlog.config.definition_of_done",
+			}),
+		);
+		expect(report.fields).toContainEqual(
+			expect.objectContaining({
+				kind: "config",
+				from: "definition_of_done",
+				to: ".shipfr/workflows/ship.md definition_of_done",
+			}),
+		);
+		expect(report.lossy.find((l) => l.item === "config_settings")?.values ?? []).not.toContain(
+			"definition_of_done",
+		);
+	});
+
+	it("keeps definition_of_done in the extension only when the project has its own workflow", async () => {
+		const workflow = [
+			"---",
+			"schema_version: 1",
+			"name: Atlas",
+			"states:",
+			...[
+				"Backlog:backlog",
+				"Ready:unstarted",
+				"In Progress:started",
+				"Review:review",
+				"Done:done",
+			].flatMap((row) => {
+				const [label, category] = row.split(":") as [string, string];
+				return [
+					`  - slug: ${label.toLowerCase().replace(" ", "_")}`,
+					`    label: ${label}`,
+					`    category: ${category}`,
+					"    next: any",
+				];
+			}),
+			"  - slug: canceled",
+			"    label: Canceled",
+			"    category: canceled",
+			"    next: any",
+			"---",
+			"",
+		].join("\n");
+		const config = CONFIG_1_57.replace('"To Do"', '"Ready"');
+		const { api } = setup(source1_57(config), {
+			extra: (content) => {
+				content.descriptor(
+					ROOT,
+					descriptorText(SHIP_UID, "SHIP", "ShipFR", [...MOUNTS, "workflow: atlas.md"]),
+				);
+				content.workflow(ROOT, "atlas.md", workflow);
+			},
+		});
+		const report = value(await run(api));
+		expect(report.workflow).toBeNull();
+		const rows = report.fields.filter((f) => f.from === "definition_of_done");
+		expect(rows.map((f) => f.to)).toStrictEqual(["extensions.backlog.config.definition_of_done"]);
+	});
+
+	it("imports all of it and finds no difference, then finds a changed priority and heading", async () => {
+		const { api, content } = setup(source1_57());
+		value(await applyImport(api));
+		const descriptor = decoder.decode(content.descriptors.get(ROOT));
+		expect(descriptor).toMatch(
+			/\n {6}definition_of_done:\n {8}- "?Tests pass"?\n {8}- "?Docs updated"?\n/,
+		);
+		const check = value(await verifyImport(api));
+		expect(check.differences).toStrictEqual([]);
+		expect(check.counts.find((c) => c.kind === "task")).toMatchObject({
+			compared: 5,
+			differing: 0,
+		});
+
+		const issues = content.issues.get(ROOT) ?? new Map();
+		for (const [id, from, to] of [
+			["SHIP-1", "priority: high", "priority: low"],
+			["SHIP-5", "#### First step", "### First step"],
+		] as const) {
+			const name = [...issues.keys()].find((n) => n.startsWith(`${id}-`)) ?? "";
+			const text = decoder.decode(issues.get(name) as Uint8Array);
+			content.issue(ROOT, name, text.replace(from, to));
+		}
+		const report = error(await verifyImport(api)).details?.report as BacklogImportCheck;
+		expect(report.differences.map((d) => [d.record, d.field])).toStrictEqual([
+			["SHIP-1", "priority"],
+			["SHIP-5", "body"],
+		]);
 	});
 });

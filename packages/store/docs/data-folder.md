@@ -265,7 +265,8 @@ The local service ([ADR 0003](../../../docs/adr/0003-one-local-service-per-user.
 
 `createBacklogReader().readBacklogFolder(base, path)` (SHIP-282.9, [ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#the-backlogmd-import)) reads the source of `shipfr import backlog`. It never writes, creates, locks or changes a time in the source; the tests compare every path's bytes, mode and mtime before and after.
 
-- The folder is resolved to its real path; one without `config.yml` is `not_backlog`, a missing one `missing`.
-- It reads `config.yml` and the `.md` files directly in `tasks/`, `archive/tasks/`, `drafts/`, `archive/drafts/`, `milestones/`, `archive/milestones/` and `decisions/`, and in `docs/` with its subfolders. Other folders (`completed/`, subfolders of `tasks/`), other files and names starting with `.` are not read.
+- The folder is resolved to its real path; a missing one is `missing`.
+- Its config, as Backlog.md finds it (SHIP-290): `backlog.config.yml` in the folder's parent (Backlog.md 1.57), given in `files` as `../backlog.config.yml`, else `config.yml` inside; `config` names which. A folder with neither is `not_backlog`, unless it holds `backlog.config.yml` itself: then it is a project's root, `root` with that file, and core reads the backlog folder it names.
+- It reads the config and the `.md` files directly in `tasks/`, `archive/tasks/`, `drafts/`, `archive/drafts/`, `milestones/`, `archive/milestones/` and `decisions/`, and in `docs/` with its subfolders. Other folders (`completed/`, subfolders of `tasks/`), other files and names starting with `.` are not read.
 - Each file is opened read-only with `O_NOFOLLOW`, at most 1 MiB. A symbolic link, a file too large or one that can't be read is listed in `skipped` with its reason, and core refuses its record.
 - The revision is `sha256:` and the SHA-256 over, for each file read sorted by path, its path, a line feed, the hexadecimal SHA-256 of its bytes and a line feed. A byte changed anywhere in the files read changes it.

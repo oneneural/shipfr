@@ -88,7 +88,7 @@ shipfr doc mount docs --exclude drafts   # mount your docs folder where it is: o
 shipfr doc mount README.md            # a single Markdown file works too, and so does the project root (.)
 shipfr doc list                       # every mounted document by path, with its title
 shipfr doc show docs/guide.md         # one document, read in place, with the issues that link to it
-shipfr import backlog backlog --dry-run   # what importing a Backlog.md folder would write and what doesn't map; writes nothing
+shipfr import backlog backlog --dry-run   # what importing a Backlog.md folder (or a 1.57 project's root) would write and what doesn't map; writes nothing
 shipfr import backlog backlog --apply --source-revision sha256:…   # import it, once, all or nothing
 shipfr import backlog backlog --verify    # compare every imported record with the source
 shipfr doc create docs/setup.md --body-file setup.md   # a new document inside a mount, never over a file

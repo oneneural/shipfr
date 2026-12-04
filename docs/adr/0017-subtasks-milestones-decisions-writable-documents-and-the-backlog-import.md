@@ -861,3 +861,16 @@ So the import is within its 10 s budget and the check within 5 s. Most of the im
 ## 2026-12-04: Imported ordinals stay unused (SHIP-289.1)
 
 [ADR 0018](0018-manual-order.md) gives ShipFR a manual order, and imported issues start with no rank (5-A, decided by the coordinator under decision-46): Backlog.md's `ordinal` stays under `extensions.backlog`, unused, as call 8 says, and an imported issue sorts at its readable number until `issue rank` moves it.
+
+## 2026-12-04: Backlog.md 1.57 folders (SHIP-290)
+
+The decision stands. A dry run on copies of the founder's two Backlog.md 1.57 projects refused 153 and 96 records (decision-47), so the reader and the mapping take four more forms. Everything new goes in the `backlog` namespace this record already defines; file format v1 is unchanged.
+
+- **The config beside the folder.** Backlog.md 1.57 keeps its settings in `backlog.config.yml` at the project's root, beside `backlog/`, and reads it before `backlog/config.yml`. The import does the same. Given the backlog folder, it reads `backlog.config.yml` from the folder's parent when there is one, and `config.yml` inside otherwise. The file is part of the source's revision as `../backlog.config.yml`, so a folder with `config.yml` keeps its revision. Given the project's root, it reads the folder `backlog_directory` names. A backlog folder that `backlog.config.yml` doesn't name is `import.source_invalid`. The report's `source.config` names the file.
+- **MoSCoW priorities (decision-47 2-A).** Ignoring case, Must becomes `high`, Should `medium`, Could `low`, and Later no `priority`. The value as written stays in `extensions.backlog.priority`, the new lossy item `priority`. The check maps it back while `priority` still says what the import made of it.
+- **A level-1 heading inside a section** no longer refuses the record (amends [call 6](#calls-made-in-this-draft)). In each section that holds one, every heading moves down two levels instead of one: `# Plan` becomes `### Plan` and `## Step` becomes `#### Step`. So the section's `##` heading stays the only one that ends it, and the levels keep their order. The issue lists those sections by marker name in `extensions.backlog.headings_down_two` (`[PLAN]`), and the check moves them back up two. A heading that would pass level 6 still refuses the record: level 6 anywhere, or level 5 in a section that moves down two.
+- **The project-wide Definition of Done.** The config's `definition_of_done` is a sixth kept setting in `extensions.backlog.config`, and the check compares it. When the import writes the workflow file, the list is also the workflow's `definition_of_done` ([ADR 0012](0012-workflows-acceptance-criteria-and-blocks.md)), which ShipFR copies into new issues as Backlog.md does. A project with its own workflow keeps the list only in the extension: the person who wrote that workflow copies it in. The dry run's `fields` say where the list went.
+
+Out of scope here: the `docs` and `decisions` mounts and a workflow with every status (such as Ready) are still set up before the import. SHIP-291 designs the general import architecture this reader will sit on.
+
+The rules as built: [packages/core/docs/import.md](../../packages/core/docs/import.md#where-the-config-is).
