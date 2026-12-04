@@ -1,4 +1,4 @@
-import type { ProjectSummary } from "@shipfr/contracts";
+import type { ProjectSummary, WorkflowState } from "@shipfr/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import { AlertTriangle, List, Plus, SquareKanban, X } from "lucide-react";
@@ -60,11 +60,19 @@ import { rankRef, useRanking } from "../ranking.ts";
 import { issueCountLabel, projectName, projectRef, STATE_LABEL } from "../state.ts";
 import { StatesContext, statusLabel, viewStates } from "../statuses.ts";
 import {
+	backlogStates,
+	type IssueScope,
 	type IssueSort,
+	listKey,
 	MANUAL,
 	paramsOf,
 	reorderOffText,
+	SCOPE_ISSUE,
+	SCOPE_LABEL,
+	SCOPE_LIST,
 	SORT_LABEL,
+	scopeFilter,
+	scopeIssues,
 	sortIssues,
 	viewFromParams,
 	viewParams,
@@ -99,14 +107,18 @@ function ignored(event: KeyboardEvent): boolean {
 /**
  * A project's page, wireframe 01: its issues grouped by status, and the issue the URL names open as a full page over
  * them (`view` "page", wireframe 03) or in a pane beside them ("pane"). ↑ ↓ (or J K) move the selection, Enter opens
- * it, Esc returns to the list. In the pane, the open issue follows the selection.
+ * it, Esc returns to the list. In the pane, the open issue follows the selection. `scope` narrows it to the Backlog or
+ * Blocked view (SHIP-289.6), with the filter and sort on top.
  */
 export function ProjectIssues({
 	project,
+	scope,
 	openRef,
 	view,
 }: {
 	project: ProjectSummary;
+	/** Which issues the page holds: all (Issues), the Backlog view's or the Blocked view's. */
+	scope: IssueScope;
 	/** The issue the URL names, if any. */
 	openRef: string | undefined;
 	/** How an open issue shows (the `shipfr_issue_view` switch, `issue-view.ts`). */
@@ -123,10 +135,11 @@ export function ProjectIssues({
 	// The filter and the sort are the URL's (SHIP-289.5), so a reload or a shared link shows the same view.
 	const search = useSearch({ strict: false });
 	const viewKey = JSON.stringify(viewParams(search as Record<string, unknown>));
-	const { filter, sort } = useMemo(
-		() => viewFromParams(JSON.parse(viewKey) as Record<string, string>),
-		[viewKey],
-	);
+	const { filter, sort } = useMemo(() => {
+		const read = viewFromParams(JSON.parse(viewKey) as Record<string, string>);
+		// The view's own condition is never a filter on top of it (SHIP-289.6): Blocked has no blocked filter.
+		return { filter: scopeFilter(read.filter, scope), sort: read.sort };
+	}, [viewKey, scope]);
 	const setView = useCallback(
 		(next: { filter?: IssueFilter; sort?: IssueSort }): void => {
 			void navigate({
@@ -157,16 +170,26 @@ export function ProjectIssues({
 	/** The quick create row's status while it is open (C, New issue, or a group's +); null when closed. */
 	const [creating, setCreating] = useState<string | null>(null);
 	const writable = project.state === "ok" && list.data !== undefined;
+	/** The workflow's backlog states: the Backlog view's groups, and none on a workflow without a backlog. */
+	const backlog = useMemo(() => backlogStates(states), [states]);
+	/** The view's issues (SHIP-289.6), before the filter: every issue on Issues. */
+	const scoped = useMemo(() => scopeIssues(issues ?? [], scope, states), [issues, scope, states]);
+	const scopeTotal = scope === "all" ? list.data?.total : scoped.length;
+	/** Where C and New issue create: the workflow's first state, the backlog's first in Backlog; nowhere in Blocked. */
+	const createIn =
+		scope === "blocked" ? null : ((scope === "backlog" ? backlog[0] : states[0])?.slug ?? null);
+	const creatable = writable && createIn !== null;
 	/** The issues the filter keeps, in the sort's order: what the list groups and the board puts in columns. */
 	const shown = useMemo(
-		() => sortIssues(filterIssues(issues ?? [], filter, milestones), sort),
-		[issues, filter, milestones, sort],
+		() => sortIssues(filterIssues(scoped, filter, milestones), sort),
+		[scoped, filter, milestones, sort],
 	);
 	const groups = useMemo(() => groupIssues(shown, states), [shown, states]);
 	const flat = useMemo(() => groups.flatMap((group) => group.issues.map(issueRef)), [groups]);
 	/** List or board (SHIP-289.4), kept in its cookie. */
 	const [shownAs, setShownAs] = useState<IssuesLayout>(() => layoutFromCookie(document.cookie));
-	const board = shownAs === "board";
+	// The views are lists: the board stays on Issues (SHIP-289.6).
+	const board = shownAs === "board" && scope === "all";
 	const chooseLayout = useCallback((next: IssuesLayout): void => {
 		setShownAs(next);
 		writeCookie(cookieText(LAYOUT_COOKIE, next === "board" ? "board" : null));
@@ -209,22 +232,22 @@ export function ProjectIssues({
 	const openIssueAt = useCallback(
 		(key: string, replace: boolean) =>
 			navigate({
-				to: "/projects/$ref/issues/$issue",
+				to: SCOPE_ISSUE[scope],
 				params: { ref, issue: key },
 				replace,
-				state: { fromList: ref },
+				state: { fromList: listKey(ref, scope) },
 			}),
-		[navigate, ref],
+		[navigate, ref, scope],
 	);
 	const pageOpen = view === "page" && openRef !== undefined;
 	const close = useCallback(() => {
 		// The full page goes back when this list opened it, so Back and Forward stay as they were.
-		if (pageOpen && opensFromList(historyState, ref)) {
+		if (pageOpen && opensFromList(historyState, listKey(ref, scope))) {
 			router.history.back();
 			return;
 		}
-		void navigate({ to: "/projects/$ref", params: { ref } });
-	}, [navigate, router, historyState, pageOpen, ref]);
+		void navigate({ to: SCOPE_LIST[scope], params: { ref } });
+	}, [navigate, router, historyState, pageOpen, ref, scope]);
 
 	/**
 	 * Moves the row `key` names to index `to` among the other rows of its group (SHIP-289.3), as `issue rank` would:
@@ -454,9 +477,9 @@ export function ProjectIssues({
 				setFilterOpen(true);
 				return;
 			}
-			if ((event.key === "c" || event.key === "C") && writable) {
+			if ((event.key === "c" || event.key === "C") && creatable) {
 				event.preventDefault();
-				setCreating((now) => now ?? states[0]?.slug ?? null);
+				setCreating((now) => now ?? createIn);
 				return;
 			}
 			if (event.key === "Enter") {
@@ -500,6 +523,8 @@ export function ProjectIssues({
 		focusRow,
 		openIssueAt,
 		writable,
+		creatable,
+		createIn,
 		states,
 		groups,
 		reorder,
@@ -542,7 +567,10 @@ export function ProjectIssues({
 
 	const shownCount = groups.reduce((sum, group) => sum + group.issues.length, 0);
 	const state = STATE_LABEL[project.state];
-	const total = list.data?.total;
+	const label = SCOPE_LABEL[scope];
+	/** The workflow has no backlog state: the Backlog view says so instead of showing an empty list (SHIP-289.6). */
+	const noBacklog = scope === "backlog" && list.data !== undefined && backlog.length === 0;
+	const hasIssues = scopeTotal !== undefined && scopeTotal > 0 && !noBacklog;
 	return (
 		<StatesContext.Provider value={states}>
 			<div className="relative flex min-h-0 flex-1 flex-col">
@@ -553,26 +581,30 @@ export function ProjectIssues({
 					className={cn("flex min-h-0 flex-1 flex-col", pageOpen && "invisible")}
 				>
 					<ViewHeader
-						trail={[name, "Issues"]}
+						trail={[name, label]}
 						title={
-							<span className="flex items-baseline gap-2" title={project.path}>
-								Issues
-								{total === undefined ? null : (
+							<span
+								className="flex items-baseline gap-2"
+								title={project.path}
+								data-view-title={scope}
+							>
+								{label}
+								{scopeTotal === undefined || noBacklog ? null : (
 									<span className="font-normal text-muted-foreground text-sm tabular-nums">
 										{isFiltered(filter)
-											? `${shownCount} of ${issueCountLabel(total)}`
-											: issueCountLabel(total)}
+											? `${shownCount} of ${issueCountLabel(scopeTotal)}`
+											: issueCountLabel(scopeTotal)}
 									</span>
 								)}
 							</span>
 						}
 					>
-						{writable ? (
+						{creatable ? (
 							<Button
 								size="sm"
 								variant="outline"
 								data-new-issue=""
-								onClick={() => setCreating((now) => now ?? states[0]?.slug ?? null)}
+								onClick={() => setCreating((now) => now ?? createIn)}
 								className="order-last ml-auto"
 							>
 								<Plus aria-hidden="true" strokeWidth={1.5} />
@@ -580,21 +612,22 @@ export function ProjectIssues({
 								<Kbd>C</Kbd>
 							</Button>
 						) : null}
-						{list.data === undefined || list.data.total === 0 ? null : (
+						{!hasIssues || scope !== "all" ? null : (
 							<LayoutSwitch layout={shownAs} onChange={chooseLayout} />
 						)}
-						{list.data === undefined || list.data.total === 0 ? null : (
+						{!hasIssues ? null : (
 							<IssueFilterMenu
-								states={states}
-								issues={issues ?? []}
+								states={scope === "backlog" ? backlog : states}
+								issues={scoped}
 								milestones={milestones}
 								filter={filter}
 								onChange={setFilter}
 								open={filterOpen}
 								onOpenChange={setFilterOpen}
+								blockedField={scope !== "blocked"}
 							/>
 						)}
-						{list.data === undefined || list.data.total === 0 ? null : (
+						{!hasIssues ? null : (
 							<IssueSortMenu sort={sort} onChange={setSort} writable={writable} />
 						)}
 					</ViewHeader>
@@ -629,7 +662,7 @@ export function ProjectIssues({
 							{orderNotice === null ? null : (
 								<OrderNotice message={orderNotice} onDismiss={dismissOrder} />
 							)}
-							{manual || !writable || list.data === undefined || list.data.total === 0 ? null : (
+							{manual || !writable || !hasIssues ? null : (
 								<SortedNote sort={sort} onManual={() => setSort(MANUAL)} />
 							)}
 							{list.isError ? (
@@ -641,8 +674,14 @@ export function ProjectIssues({
 								slow ? (
 									<IssueListSkeleton />
 								) : null
-							) : list.data.total === 0 ? (
-								<NoIssues />
+							) : noBacklog ? (
+								<NoBacklog states={states} />
+							) : scopeTotal === 0 ? (
+								scope === "all" ? (
+									<NoIssues />
+								) : (
+									<EmptyView scope={scope} backlog={backlog} />
+								)
 							) : groups.length === 0 && isFiltered(filter) && !board ? (
 								<NoMatch onClear={() => setFilter(NO_FILTER)} />
 							) : board ? (
@@ -677,6 +716,7 @@ export function ProjectIssues({
 										reorder={writable && manual}
 										move={writable}
 										board
+										create={creatable}
 									/>
 								</>
 							) : (
@@ -684,12 +724,13 @@ export function ProjectIssues({
 									<IssueList
 										groups={groups}
 										project={ref}
+										scope={scope}
 										selected={selected}
 										open={open}
 										now={now}
 										rowRef={rowRef}
 										onFocusRow={setSelected}
-										{...(writable ? { onCreateIn: setCreating } : {})}
+										{...(creatable ? { onCreateIn: setCreating } : {})}
 										{...(writable ? { orderHintId } : {})}
 										{...(writable && manual ? { onReorder: reorder } : {})}
 									/>
@@ -703,6 +744,7 @@ export function ProjectIssues({
 										reorder={writable && manual}
 										move={false}
 										board={false}
+										create={creatable}
 									/>
 								</>
 							)}
@@ -756,6 +798,7 @@ export function ProjectIssues({
 						projectUid={project.uid}
 						project={ref}
 						projectName={name}
+						scope={scope}
 						issueRef={openRef}
 						row={openIssue}
 						listLoaded={issues !== undefined}
@@ -774,6 +817,7 @@ function KeyHints({
 	reorder,
 	move,
 	board,
+	create,
 }: {
 	pane: boolean;
 	/** Alt with ↑ ↓: only under the manual order. */
@@ -782,6 +826,8 @@ function KeyHints({
 	move: boolean;
 	/** The board's keys: ← → between columns, and Alt with them to change the status (SHIP-289.4). */
 	board: boolean;
+	/** C: not in the Blocked view, where a new issue wouldn't show. */
+	create: boolean;
 }): ReactElement {
 	const mac = /Mac|iPhone|iPad/.test(navigator.platform);
 	const alt = mac ? "⌥" : "Alt";
@@ -809,9 +855,11 @@ function KeyHints({
 			<span className="flex items-center gap-2">
 				<Kbd>F</Kbd>Filter
 			</span>
-			<span className="flex items-center gap-2">
-				<Kbd>C</Kbd>New issue
-			</span>
+			{create ? (
+				<span className="flex items-center gap-2">
+					<Kbd>C</Kbd>New issue
+				</span>
+			) : null}
 			{pane ? (
 				<span className="flex items-center gap-2">
 					<Kbd>Esc</Kbd>Close
@@ -944,4 +992,68 @@ function NoIssues(): ReactElement {
 			</div>
 		</div>
 	);
+}
+
+/** An empty Backlog or Blocked view (SHIP-289.6): what it holds, and how an issue gets there. */
+function EmptyView({
+	scope,
+	backlog,
+}: {
+	scope: "backlog" | "blocked";
+	backlog: readonly WorkflowState[];
+}): ReactElement {
+	const names = listText(backlog.map((state) => state.label));
+	return (
+		<div className="min-h-0 flex-1 overflow-y-auto px-6" data-empty-view={scope}>
+			<div className="mx-auto mt-[12vh] flex max-w-[520px] flex-col gap-4 animate-in fade-in duration-200">
+				{scope === "backlog" ? (
+					<>
+						<h2 className="font-semibold text-xl">The backlog is empty</h2>
+						<p className="text-muted-foreground">
+							The backlog holds the issues in {names}: work captured but not yet planned. An issue
+							comes here when it is created in {backlog.length === 1 ? "that state" : "one of them"}{" "}
+							or moved to {backlog.length === 1 ? "it" : "one"}, and leaves when it moves on. Create
+							one here with C, or from this project's folder:
+						</p>
+						<CopyCommand
+							command={`shipfr issue create --title "An idea" --status ${backlog[0]?.slug ?? "triage"}`}
+						/>
+					</>
+				) : (
+					<>
+						<h2 className="font-semibold text-xl">No blocked issues</h2>
+						<p className="text-muted-foreground">
+							An issue shows here while it is blocked, whatever its status, with why it is blocked,
+							who moves next and what they do. Block one from this project's folder:
+						</p>
+						<CopyCommand command='shipfr issue block <issue> --type decision --reason "Which provider?" --next "Dana picks one" --owner dana' />
+					</>
+				)}
+			</div>
+		</div>
+	);
+}
+
+/** The Backlog view of a workflow without a backlog state (the simple preset): it says so, rather than look empty. */
+function NoBacklog({ states }: { states: readonly WorkflowState[] }): ReactElement {
+	return (
+		<div className="min-h-0 flex-1 overflow-y-auto px-6" data-no-backlog="">
+			<div className="mx-auto mt-[12vh] flex max-w-[520px] flex-col gap-4 animate-in fade-in duration-200">
+				<h2 className="font-semibold text-xl">This workflow has no backlog</h2>
+				<p className="text-muted-foreground">
+					The backlog holds the issues in a workflow's backlog states, such as the software preset's
+					Triage and Specification. This project's states are{" "}
+					{listText(states.map((state) => state.label))}, and none of them is a backlog state, so
+					every issue is in Issues.
+				</p>
+				<CopyCommand command="shipfr workflow show" />
+			</div>
+		</div>
+	);
+}
+
+/** Names as a sentence lists them: `Triage`, `Triage and Specification`, `To Do, Review and Done`. */
+function listText(names: readonly string[]): string {
+	if (names.length <= 1) return names[0] ?? "";
+	return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }

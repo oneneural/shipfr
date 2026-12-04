@@ -1,4 +1,9 @@
-import { type IssueListItem, PRIORITIES, type Priority } from "@shipfr/contracts";
+import {
+	type IssueListItem,
+	PRIORITIES,
+	type Priority,
+	type WorkflowState,
+} from "@shipfr/contracts";
 import { type IssueFilter, NO_FILTER } from "./issues.ts";
 
 /**
@@ -236,4 +241,74 @@ export function paramsOf(filter: IssueFilter, sort: IssueSort): ViewParams {
 /** What the page says when a move in the order is asked for under another sort. */
 export function reorderOffText(sort: IssueSort): string {
 	return `Reordering is off while sorted by ${SORT_LABEL[sort.key]}. Choose Manual order to reorder.`;
+}
+
+/**
+ * Which of a project's issues a view holds (SHIP-289.6): all of them (Issues), those in the workflow's backlog-category
+ * states (Backlog), or every blocked one whatever its status (Blocked). The view's own condition, never a filter:
+ * SHIP-289.5's filter and sort apply on top of it.
+ */
+export type IssueScope = "all" | "backlog" | "blocked";
+
+export const SCOPE_LABEL: Readonly<Record<IssueScope, string>> = {
+	all: "Issues",
+	backlog: "Backlog",
+	blocked: "Blocked",
+};
+
+/** The workflow's backlog-category states, in its order: none on the simple preset, so it has no backlog. */
+export function backlogStates(states: readonly WorkflowState[]): readonly WorkflowState[] {
+	return states.filter((state) => state.category === "backlog");
+}
+
+/**
+ * The issues a view holds, in their order. Backlog keeps the issues whose status is one of the workflow's backlog
+ * states (`states`, the project's own); a file whose status can't be read is in none. Blocked keeps every blocked issue.
+ */
+export function scopeIssues<T extends Pick<IssueListItem, "status" | "blocked">>(
+	issues: readonly T[],
+	scope: IssueScope,
+	states: readonly WorkflowState[],
+): readonly T[] {
+	if (scope === "all") return issues;
+	if (scope === "blocked") return issues.filter((issue) => issue.blocked);
+	const backlog = new Set(backlogStates(states).map((state) => state.slug));
+	return issues.filter((issue) => issue.status !== null && backlog.has(issue.status));
+}
+
+/** How many issues each view holds; `backlog` is null when the workflow has no backlog state. */
+export function scopeCounts(
+	issues: readonly Pick<IssueListItem, "status" | "blocked">[],
+	states: readonly WorkflowState[],
+): { readonly all: number; readonly backlog: number | null; readonly blocked: number } {
+	return {
+		all: issues.length,
+		backlog:
+			backlogStates(states).length === 0 ? null : scopeIssues(issues, "backlog", states).length,
+		blocked: scopeIssues(issues, "blocked", states).length,
+	};
+}
+
+/** The filter a view applies on top of its condition: Blocked is the blocked filter already, so it drops its own. */
+export function scopeFilter(filter: IssueFilter, scope: IssueScope): IssueFilter {
+	return scope === "blocked" && filter.blocked !== null ? { ...filter, blocked: null } : filter;
+}
+
+/** A view's list path under its project: `/projects/$ref`, `/projects/$ref/backlog`, `/projects/$ref/blocked`. */
+export const SCOPE_LIST = {
+	all: "/projects/$ref",
+	backlog: "/projects/$ref/backlog",
+	blocked: "/projects/$ref/blocked",
+} as const satisfies Readonly<Record<IssueScope, string>>;
+
+/** An issue opened from a view: under the view's path, so the view stays under it and Esc goes back to it. */
+export const SCOPE_ISSUE = {
+	all: "/projects/$ref/issues/$issue",
+	backlog: "/projects/$ref/backlog/issues/$issue",
+	blocked: "/projects/$ref/blocked/issues/$issue",
+} as const satisfies Readonly<Record<IssueScope, string>>;
+
+/** What a view's list goes by in a history entry's `fromList` (`issue-view.ts`): `ATL`, `ATL/backlog`, `ATL/blocked`. */
+export function listKey(project: string, scope: IssueScope): string {
+	return scope === "all" ? project : `${project}/${scope}`;
 }

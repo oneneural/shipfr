@@ -1,11 +1,16 @@
-import type { IssueListItem } from "@shipfr/contracts";
+import { type IssueListItem, SIMPLE_WORKFLOW, SOFTWARE_WORKFLOW } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { NO_FILTER } from "../src/issues.ts";
 import {
+	backlogStates,
 	directionLabel,
+	listKey,
 	MANUAL,
 	paramsOf,
 	reorderOffText,
+	scopeCounts,
+	scopeFilter,
+	scopeIssues,
 	sortIssues,
 	sortOn,
 	viewFromParams,
@@ -171,5 +176,57 @@ describe("the view's URL", () => {
 			sort: "title",
 			dir: "desc",
 		});
+	});
+});
+
+// SHIP-289.6: the Backlog and Blocked views.
+describe("a view's issues", () => {
+	const software = SOFTWARE_WORKFLOW.states;
+	const simple = SIMPLE_WORKFLOW.states;
+	const issues = [
+		{ id: "ATL-1", status: "triage", blocked: false },
+		{ id: "ATL-2", status: "in_progress", blocked: true },
+		{ id: "ATL-3", status: "specification", blocked: true },
+		{ id: "ATL-4", status: null, blocked: false },
+		{ id: "ATL-5", status: "ready", blocked: false },
+		{ id: "ATL-6", status: "triage", blocked: false },
+	];
+	const ids = (rows: readonly { id: string }[]): string[] => rows.map((each) => each.id);
+
+	it("names the workflow's backlog states, and none on the simple preset", () => {
+		expect(backlogStates(software).map((state) => state.slug)).toStrictEqual([
+			"triage",
+			"specification",
+		]);
+		expect(backlogStates(simple)).toStrictEqual([]);
+	});
+
+	it("keeps the backlog states' issues, or every blocked one, in the order given", () => {
+		expect(ids(scopeIssues(issues, "all", software))).toStrictEqual(ids(issues));
+		expect(ids(scopeIssues(issues, "backlog", software))).toStrictEqual([
+			"ATL-1",
+			"ATL-3",
+			"ATL-6",
+		]);
+		expect(ids(scopeIssues(issues, "blocked", software))).toStrictEqual(["ATL-2", "ATL-3"]);
+		expect(ids(scopeIssues(issues, "backlog", simple))).toStrictEqual([]);
+	});
+
+	it("counts each view, the backlog as none when the workflow has no backlog state", () => {
+		expect(scopeCounts(issues, software)).toStrictEqual({ all: 6, backlog: 3, blocked: 2 });
+		expect(scopeCounts(issues, simple)).toStrictEqual({ all: 6, backlog: null, blocked: 2 });
+	});
+
+	it("drops the blocked filter in Blocked, where it is the view, and keeps every other filter", () => {
+		const filter = { ...NO_FILTER, blocked: false, labels: ["web"] };
+		expect(scopeFilter(filter, "blocked")).toStrictEqual({ ...filter, blocked: null });
+		expect(scopeFilter(filter, "backlog")).toBe(filter);
+		expect(scopeFilter(filter, "all")).toBe(filter);
+	});
+
+	it("names each view's list for the history entry an issue opens from", () => {
+		expect(listKey("ATL", "all")).toBe("ATL");
+		expect(listKey("ATL", "backlog")).toBe("ATL/backlog");
+		expect(listKey("ATL", "blocked")).toBe("ATL/blocked");
 	});
 });

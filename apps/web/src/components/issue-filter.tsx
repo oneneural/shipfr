@@ -98,16 +98,19 @@ export function IssueFilterMenu({
 	onChange,
 	open,
 	onOpenChange,
+	blockedField = true,
 }: {
-	/** The project's states, in workflow order. */
+	/** The states the State field offers, in workflow order: the project's, or the Backlog view's. */
 	states: readonly WorkflowState[];
-	/** Every issue of the project, for the values each field offers and their counts. */
+	/** Every issue of the view (the project's on Issues), for the values each field offers and their counts. */
 	issues: readonly IssueListItem[];
 	milestones: readonly MilestoneChoice[];
 	filter: IssueFilter;
 	onChange: (filter: IssueFilter) => void;
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
+	/** Whether Blocked is a field: not in the Blocked view, whose condition it is (SHIP-289.6). */
+	blockedField?: boolean;
 }): ReactElement {
 	const on = isFiltered(filter);
 	const counts = useMemo(() => countByStatus(issues), [issues]);
@@ -227,25 +230,27 @@ export function IssueFilterMenu({
 							</MenuCheckboxItem>
 						))}
 					</FieldMenu>
-					<FieldMenu field="blocked" label="Blocked">
-						<MenuRadioGroup
-							value={choiceOf(filter.blocked)}
-							onValueChange={(value: BlockedChoice) =>
-								onChange({ ...filter, blocked: blockedOf(value) })
-							}
-						>
-							{BLOCKED_CHOICES.map((choice) => (
-								<MenuRadioItem
-									key={choice.value}
-									value={choice.value}
-									closeOnClick={false}
-									data-filter-blocked={choice.value}
-								>
-									{choice.label}
-								</MenuRadioItem>
-							))}
-						</MenuRadioGroup>
-					</FieldMenu>
+					{blockedField ? (
+						<FieldMenu field="blocked" label="Blocked">
+							<MenuRadioGroup
+								value={choiceOf(filter.blocked)}
+								onValueChange={(value: BlockedChoice) =>
+									onChange({ ...filter, blocked: blockedOf(value) })
+								}
+							>
+								{BLOCKED_CHOICES.map((choice) => (
+									<MenuRadioItem
+										key={choice.value}
+										value={choice.value}
+										closeOnClick={false}
+										data-filter-blocked={choice.value}
+									>
+										{choice.label}
+									</MenuRadioItem>
+								))}
+							</MenuRadioGroup>
+						</FieldMenu>
+					) : null}
 					<MenuSeparator />
 					<FieldMenu field="labels" label="Label">
 						<Values
