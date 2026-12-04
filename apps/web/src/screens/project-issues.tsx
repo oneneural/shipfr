@@ -24,6 +24,7 @@ import {
 	movedToText,
 	statusStep,
 } from "../board.ts";
+import { shortcutEntry, shortcutSteps, shortcutWords } from "../commands.ts";
 import { CopyCommand } from "../components/copy-command.tsx";
 import { IssueBoard } from "../components/issue-board.tsx";
 import {
@@ -41,7 +42,9 @@ import {
 	clearFocusedIssue,
 	setFocusedIssue,
 	takeCreateRequest,
+	takeSelectRequest,
 	useCreateRequest,
+	useSelectRequest,
 } from "../issue-focus.ts";
 import { type IssueView, opensAnIssue, opensFromList } from "../issue-view.ts";
 import {
@@ -63,6 +66,7 @@ import { useDelayed, useNow, useWidth } from "../lib/hooks.ts";
 import { useStatusMoves } from "../moving.ts";
 import { keyTarget, movedText, placeInGroup } from "../order.ts";
 import { rankRef, useRanking } from "../ranking.ts";
+import { paletteRequest, useShortcuts } from "../shortcuts.ts";
 import { issueCountLabel, projectName, projectRef, STATE_LABEL } from "../state.ts";
 import { StatesContext, statusLabel, viewStates } from "../statuses.ts";
 import {
@@ -96,18 +100,6 @@ const KEY_STEP = 16;
 function storedWidth(): number | null {
 	const value = Number(cookieValue(document.cookie, WIDTH_COOKIE));
 	return Number.isFinite(value) && value > 0 ? value : null;
-}
-
-/** Keys the list handles never fire while typing, inside a menu or dialog (or on its open button), or on the panel's edge. */
-function ignored(event: KeyboardEvent): boolean {
-	if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return true;
-	const target = event.target instanceof HTMLElement ? event.target : null;
-	if (target === null) return false;
-	if (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return true;
-	// The panel's edge moves with ← and →; ↑ ↓, Enter and Esc still work there.
-	if (target.closest('[role="separator"]') !== null) return event.key.startsWith("Arrow");
-	// A menu's own button while it opens counts as the menu: its keys are the menu's, not the list's.
-	return target.closest('[role="menu"], [role="dialog"], [aria-expanded="true"]') !== null;
 }
 
 /**
@@ -342,9 +334,20 @@ export function ProjectIssues({
 	useLayoutEffect(() => {
 		restoreFocus();
 	});
+	/**
+	 * The row that has focus (SHIP-299.2): an edit from the palette or S, P and A that moves it to another group or column
+	 * makes it a new element, and focus that fell with the old one goes to the new one, so it is never lost.
+	 */
+	const focusedRow = useRef<HTMLElement | null>(null);
 	useEffect(() => {
 		// Focus the person moves (another row, a button, Tab) or a press anywhere ends the keeping.
 		const onFocusIn = (event: FocusEvent): void => {
+			const target = event.target instanceof HTMLElement ? event.target : null;
+			focusedRow.current =
+				target?.dataset.issue !== undefined &&
+				target.closest("[data-issue-list], [data-issue-board]") !== null
+					? target
+					: null;
 			const key = keepFocus.current;
 			if (key === null || !(event.target instanceof HTMLElement)) return;
 			if (
@@ -374,6 +377,14 @@ export function ProjectIssues({
 		// render removes it, the DOM change itself puts focus back (SHIP-289.4 review).
 		const removed = new MutationObserver(() => {
 			if (keepFocus.current !== null) restoreFocus();
+			const was = focusedRow.current;
+			const key = was?.dataset.issue;
+			if (was === null || was.isConnected || key === undefined) return;
+			const active = document.activeElement;
+			if (active !== null && active !== document.body && active !== document.documentElement)
+				return;
+			const row = rows.current.get(key);
+			if (row?.isConnected === true) row.focus({ preventScroll: true });
 		});
 		removed.observe(document.body, { childList: true, subtree: true });
 		window.addEventListener("focusin", onFocusIn);
@@ -415,147 +426,165 @@ export function ProjectIssues({
 		}
 	}, [open, flat, focusRow]);
 
+	// The list's and the board's keys, from the shortcut map (SHIP-299.2). No key fires while typing, in a menu or a
+	// dialog (`shortcuts.ts`); a handler that answers false leaves the key to the browser (a link's Enter, the page's
+	// scrolling over the full page).
+	/** Over the full page the list's keys are off: they scroll the page, and nothing here may change which issue it
+	 * shows. Checked against the route as it is at this key, not only this render's props (SHIP-11.8 review). */
+	const overPage = (): boolean =>
+		view === "page" && (pageOpen || opensAnIssue(router.state.location.pathname));
+	/** Alt and ↑ or ↓ move the focused row in its group, with Shift to its top or bottom (SHIP-289.3). */
+	const reorderKey = (event: KeyboardEvent): boolean => {
+		const row =
+			event.target instanceof HTMLElement
+				? event.target.closest<HTMLElement>("[data-issue-list] [data-issue]")
+				: null;
+		const key = row?.dataset.issue;
+		if (!writable || key === undefined) return false;
+		// Under another sort the rows aren't in the order a move places into (SHIP-289.5): say so instead.
+		if (!manual) {
+			setAnnouncement(reorderOffText(sort));
+			return true;
+		}
+		const group = groups.find(
+			(each) => each.status !== null && each.issues.some((issue) => issueRef(issue) === key),
+		);
+		if (group === undefined) return true;
+		const from = group.issues.findIndex((issue) => issueRef(issue) === key);
+		const to = keyTarget(event.key, event.shiftKey, from, group.issues.length);
+		if (to !== null) reorder(key, to);
+		return true;
+	};
+	/**
+	 * On the board, Alt and ← or → move the focused card, or with focus on the page the selected one, to the nearest
+	 * column its workflow allows (SHIP-289.4). The board keeps the keys there, so they never reach the browser's Back.
+	 */
+	const columnKey = (event: KeyboardEvent): boolean => {
+		if (!board || overPage()) return false;
+		const target = event.target instanceof HTMLElement ? event.target : null;
+		const card = target?.closest<HTMLElement>("[data-issue-board] [data-issue]") ?? null;
+		const onPage =
+			target === null || target === document.body || target === document.documentElement;
+		if (card === null && !onPage) return false;
+		const key = card?.dataset.issue ?? selected ?? undefined;
+		const row = key === undefined || issues === undefined ? undefined : findIssue(issues, key);
+		// A read-only or invalid file can't be moved, as it can't be dragged.
+		if (!writable || key === undefined || row === undefined || row.state !== "ok") return true;
+		const direction = event.key === "ArrowRight" ? "next" : "previous";
+		const to = statusStep(
+			states,
+			columns.map((column) => column.status),
+			row.status,
+			direction,
+		);
+		if (to === null) {
+			setAnnouncement(
+				`${row.id ?? key} has no column ${direction === "next" ? "to the right" : "to the left"} that its workflow allows.`,
+			);
+			return true;
+		}
+		moveTo(key, to);
+		return true;
+	};
+	/** ↑ ↓ (J K), Home and End, and on the board ← → (H L): the selection moves, and focus with it. */
+	const moveKey = (event: KeyboardEvent): boolean => {
+		if (overPage()) return false;
+		const key = board
+			? (boardStep(
+					columns.map((column) => column.issues.map(issueRef)),
+					selected,
+					event.key,
+				) ?? undefined)
+			: flat[
+					moveSelection(event.key, selected === null ? -1 : flat.indexOf(selected), flat.length) ??
+						-1
+				];
+		if (key === undefined) return false;
+		setSelected(key);
+		focusRow(key);
+		// Only the pane follows the selection; the full page never changes issue from the list.
+		if (view === "pane" && open !== null && key !== open) void openIssueAt(key, true);
+		return true;
+	};
+	/** The issue S, P and A act on: the open one, else the selection, when ShipFR would write it. */
+	const editableInFocus = (): string | null => {
+		const key = openRef ?? selected;
+		const row = key === null || issues === undefined ? undefined : findIssue(issues, key);
+		if (key === null || row === undefined || project.state !== "ok") return null;
+		return row.valid && row.revision !== null && (row.id ?? row.uid) !== null ? key : null;
+	};
+	/**
+	 * S, P or A: with an issue open, its own picker in the properties rail, as a click opens it (its save state and
+	 * notices beside it); with only a selected row, the palette at that command's choices.
+	 */
+	const pickKey = (field: "status" | "priority" | "assignee") => (): boolean => {
+		if (editableInFocus() === null) return false;
+		if (openRef !== undefined) {
+			const trigger = document.querySelector<HTMLElement>(
+				`[data-open-issue] [data-edit="${field}"]`,
+			);
+			if (trigger === null) return false;
+			trigger.focus({ preventScroll: true });
+			trigger.click();
+			return true;
+		}
+		paletteRequest.set({ command: `issue.${field}`, from: document.activeElement });
+		return true;
+	};
+	useShortcuts({
+		"order.up": reorderKey,
+		"order.down": reorderKey,
+		"order.top": reorderKey,
+		"order.bottom": reorderKey,
+		"board.move-left": columnKey,
+		"board.move-right": columnKey,
+		"list.close": () => {
+			if (open === null) return false;
+			close();
+			return true;
+		},
+		"list.filter": () => {
+			if (overPage()) return false;
+			setFilterOpen(true);
+			return true;
+		},
+		"create.issue": () => {
+			if (overPage() || !creatable) return false;
+			setCreating((now) => now ?? createIn);
+			return true;
+		},
+		"list.open": (event) => {
+			if (overPage()) return false;
+			// A focused row is a link: the browser follows it. Otherwise open the selection.
+			const onRow = event.target instanceof HTMLElement && event.target.closest("[data-issue]");
+			if (onRow || selected === null || open !== null) return false;
+			void openIssueAt(selected, false);
+			return true;
+		},
+		"list.down": moveKey,
+		"list.up": moveKey,
+		"list.first": moveKey,
+		"list.last": moveKey,
+		"board.left": (event) => board && moveKey(event),
+		"board.right": (event) => board && moveKey(event),
+		"issue.status": pickKey("status"),
+		"issue.priority": pickKey("priority"),
+		"issue.assignee": pickKey("assignee"),
+	});
+
+	// B came back to an issue of this list (SHIP-299.2): it is selected and focused again once the list has it. With
+	// an issue open, the URL says which is selected.
+	const selectAsked = useSelectRequest();
 	useEffect(() => {
-		const onKey = (event: KeyboardEvent): void => {
-			// Alt and ↑ or ↓ move the focused row in its group, with Shift to its top or bottom (SHIP-289.3).
-			if (
-				event.altKey &&
-				!event.metaKey &&
-				!event.ctrlKey &&
-				!event.defaultPrevented &&
-				(event.key === "ArrowUp" || event.key === "ArrowDown")
-			) {
-				const row =
-					event.target instanceof HTMLElement
-						? event.target.closest<HTMLElement>("[data-issue-list] [data-issue]")
-						: null;
-				const key = row?.dataset.issue;
-				if (!writable || key === undefined) return;
-				event.preventDefault();
-				// Under another sort the rows aren't in the order a move places into (SHIP-289.5): say so instead.
-				if (!manual) {
-					setAnnouncement(reorderOffText(sort));
-					return;
-				}
-				const group = groups.find(
-					(each) => each.status !== null && each.issues.some((issue) => issueRef(issue) === key),
-				);
-				if (group === undefined) return;
-				const from = group.issues.findIndex((issue) => issueRef(issue) === key);
-				const to = keyTarget(event.key, event.shiftKey, from, group.issues.length);
-				if (to !== null) reorder(key, to);
-				return;
-			}
-			// On the board, Alt and ← or → move the focused card, or with focus on the page the selected one, to the nearest
-			// column its workflow allows (SHIP-289.4). The board keeps the keys there, so they never reach the browser's Back.
-			if (
-				board &&
-				event.altKey &&
-				!event.metaKey &&
-				!event.ctrlKey &&
-				!event.defaultPrevented &&
-				(event.key === "ArrowLeft" || event.key === "ArrowRight") &&
-				!(view === "page" && (pageOpen || opensAnIssue(router.state.location.pathname)))
-			) {
-				const target = event.target instanceof HTMLElement ? event.target : null;
-				const card = target?.closest<HTMLElement>("[data-issue-board] [data-issue]") ?? null;
-				const onPage =
-					target === null || target === document.body || target === document.documentElement;
-				if (card === null && !onPage) return;
-				event.preventDefault();
-				const key = card?.dataset.issue ?? selected ?? undefined;
-				const row = key === undefined || issues === undefined ? undefined : findIssue(issues, key);
-				// A read-only or invalid file can't be moved, as it can't be dragged.
-				if (!writable || key === undefined || row === undefined || row.state !== "ok") return;
-				const direction = event.key === "ArrowRight" ? "next" : "previous";
-				const to = statusStep(
-					states,
-					columns.map((column) => column.status),
-					row.status,
-					direction,
-				);
-				if (to === null) {
-					setAnnouncement(
-						`${row.id ?? key} has no column ${direction === "next" ? "to the right" : "to the left"} that its workflow allows.`,
-					);
-					return;
-				}
-				moveTo(key, to);
-				return;
-			}
-			if (ignored(event)) return;
-			if (event.key === "Escape") {
-				if (open === null) return;
-				event.preventDefault();
-				close();
-				return;
-			}
-			// Over the full page, the list's keys are off: they scroll the page, and nothing here may change which issue
-			// it shows. Checked against the route as it is at this key, not only this render's props (SHIP-11.8 review).
-			if (view === "page" && (pageOpen || opensAnIssue(router.state.location.pathname))) return;
-			if (event.key === "f" || event.key === "F") {
-				event.preventDefault();
-				setFilterOpen(true);
-				return;
-			}
-			if ((event.key === "c" || event.key === "C") && creatable) {
-				event.preventDefault();
-				setCreating((now) => now ?? createIn);
-				return;
-			}
-			if (event.key === "Enter") {
-				// A focused row is a link: the browser follows it. Otherwise open the selection.
-				const onRow = event.target instanceof HTMLElement && event.target.closest("[data-issue]");
-				if (onRow || selected === null || open !== null) return;
-				event.preventDefault();
-				void openIssueAt(selected, false);
-				return;
-			}
-			const key = board
-				? (boardStep(
-						columns.map((column) => column.issues.map(issueRef)),
-						selected,
-						event.key,
-					) ?? undefined)
-				: flat[
-						moveSelection(
-							event.key,
-							selected === null ? -1 : flat.indexOf(selected),
-							flat.length,
-						) ?? -1
-					];
-			if (key === undefined) return;
-			event.preventDefault();
-			setSelected(key);
-			focusRow(key);
-			// Only the pane follows the selection; the full page never changes issue from the list.
-			if (view === "pane" && open !== null && key !== open) void openIssueAt(key, true);
-		};
-		window.addEventListener("keydown", onKey);
-		return () => window.removeEventListener("keydown", onKey);
-	}, [
-		flat,
-		selected,
-		open,
-		view,
-		pageOpen,
-		router,
-		close,
-		focusRow,
-		openIssueAt,
-		writable,
-		creatable,
-		createIn,
-		states,
-		groups,
-		reorder,
-		board,
-		columns,
-		issues,
-		moveTo,
-		manual,
-		sort,
-	]);
+		if (selectAsked?.projectUid !== project.uid || issues === undefined) return;
+		const asked = takeSelectRequest(project.uid);
+		if (asked === null || open !== null) return;
+		const row = findIssue(issues, asked.ref);
+		const key = row === undefined ? null : issueRef(row);
+		if (key === null || !flat.includes(key)) return;
+		setSelected(key);
+		focusRow(key);
+	}, [selectAsked, project.uid, issues, open, flat, focusRow]);
 
 	// The panel: beside the list, resizable, or a sheet over it when both don't fit.
 	const area = useRef<HTMLDivElement>(null);
@@ -850,43 +879,52 @@ function KeyHints({
 	/** C: not in the Blocked view, where a new issue wouldn't show. */
 	create: boolean;
 }): ReactElement {
-	const mac = /Mac|iPhone|iPad/.test(navigator.platform);
-	const alt = mac ? "⌥" : "Alt";
-	const altName = mac ? "Option" : "Alt";
 	return (
 		<div className="flex h-10 shrink-0 items-center gap-6 border-t px-4 text-muted-foreground text-xs max-md:hidden">
-			<span className="flex items-center gap-2">
-				<Kbd>{board ? "↑ ↓ ← →" : "↑ ↓"}</Kbd>Move
-			</span>
-			<span className="flex items-center gap-2">
-				<Kbd>Enter</Kbd>Open issue
-			</span>
+			<Hint
+				ids={
+					board ? ["list.up", "list.down", "board.left", "board.right"] : ["list.up", "list.down"]
+				}
+				which={1}
+			>
+				Move
+			</Hint>
+			<Hint ids={["list.open"]}>Open issue</Hint>
 			{move && board ? (
-				<span className="flex items-center gap-2">
-					<Kbd aria-label={`${altName} Left Right`}>{`${alt} ← →`}</Kbd>
-					Change status
-				</span>
+				<Hint ids={["board.move-left", "board.move-right"]}>Change status</Hint>
 			) : null}
-			{reorder ? (
-				<span className="flex items-center gap-2">
-					<Kbd aria-label={`${altName} Up Down`}>{`${alt} ↑ ↓`}</Kbd>
-					Reorder
-				</span>
-			) : null}
-			<span className="flex items-center gap-2">
-				<Kbd>F</Kbd>Filter
-			</span>
-			{create ? (
-				<span className="flex items-center gap-2">
-					<Kbd>C</Kbd>New issue
-				</span>
-			) : null}
-			{pane ? (
-				<span className="flex items-center gap-2">
-					<Kbd>Esc</Kbd>Close
-				</span>
-			) : null}
+			{reorder ? <Hint ids={["order.up", "order.down"]}>Reorder</Hint> : null}
+			<Hint ids={["list.filter"]}>Filter</Hint>
+			{create ? <Hint ids={["create.issue"]}>New issue</Hint> : null}
+			{pane ? <Hint ids={["list.close"]}>Close</Hint> : null}
+			<Hint ids={["reference"]}>Shortcuts</Hint>
 		</div>
+	);
+}
+
+/** A footer hint: the map's keys for these entries as one chip (its `which`th shortcut of each: ↓ is list.down's
+ * second), then what they do. */
+function Hint({
+	ids,
+	which = 0,
+	children,
+}: {
+	ids: readonly string[];
+	which?: number;
+	children: string;
+}): ReactElement {
+	const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+	const shortcuts = ids.flatMap((id) => {
+		const shortcut = shortcutEntry(id)?.keys[which];
+		return shortcut === undefined ? [] : [shortcut];
+	});
+	return (
+		<span className="flex items-center gap-2">
+			<Kbd aria-label={shortcuts.map((shortcut) => shortcutWords(shortcut, mac)).join(", ")}>
+				{shortcuts.map((shortcut) => shortcutSteps(shortcut, mac).join(" ")).join(" ")}
+			</Kbd>
+			{children}
+		</span>
 	);
 }
 

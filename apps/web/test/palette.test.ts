@@ -12,6 +12,7 @@ import {
 	type CommandContext,
 	commandsFor,
 	type IssueInFocus,
+	shortcutOf,
 	shortcutSteps,
 	shortcutWords,
 	viewHref,
@@ -150,10 +151,11 @@ const actions = () => ({
 	edit: vi.fn<CommandActions["edit"]>(),
 	setTheme: vi.fn<CommandActions["setTheme"]>(),
 	setIssueView: vi.fn<CommandActions["setIssueView"]>(),
+	showShortcuts: vi.fn<CommandActions["showShortcuts"]>(),
 });
 
 describe("the command registry (SHIP-299.1)", () => {
-	it("names each command once, with a shortcut only where one works today", () => {
+	it("names each command once, each shortcut read from the map (SHIP-299.2)", () => {
 		const all = COMMANDS.map((c) => c.id);
 		expect(new Set(all).size).toBe(all.length);
 		const withKeys = Object.fromEntries(
@@ -163,15 +165,24 @@ describe("the command registry (SHIP-299.1)", () => {
 			]),
 		);
 		expect(withKeys).toStrictEqual({
+			"issue.status": ["S"],
+			"issue.priority": ["P"],
+			"issue.assignee": ["A"],
 			"create.issue": ["C"],
 			"go.overview": ["G", "O"],
 			"go.issues": ["G", "I"],
 			"go.backlog": ["G", "B"],
+			"go.blocked": ["G", "X"],
 			"go.milestones": ["G", "M"],
 			"go.docs": ["G", "D"],
 			"go.search": ["/"],
 			"go.project": ["⌘⇧P"],
+			reference: ["?"],
 		});
+		// Every command's shortcut is its map entry's first.
+		for (const command of COMMANDS) {
+			if (command.shortcut !== null) expect(command.shortcut).toBe(shortcutOf(command.id));
+		}
 	});
 
 	it("writes shortcuts for a Mac and for other systems, in keys and in words", () => {

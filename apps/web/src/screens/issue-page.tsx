@@ -103,6 +103,7 @@ export function IssuePage({
 			<section
 				aria-label={`Issue ${heading}`}
 				data-issue-page=""
+				data-open-issue=""
 				className="absolute inset-0 z-20 flex flex-col bg-background animate-in fade-in [animation-duration:150ms]"
 			>
 				<div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b px-6">

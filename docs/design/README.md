@@ -146,11 +146,12 @@ Secondary detail (raw history, full evidence logs, settings) lives one level dow
 | `Enter` / `Esc` | Open the issue / back to the list or close the top layer |
 | `X` | Select a row for bulk actions |
 | `S`, `P`, `A`, `L` | Set status, priority, assignee, labels on the selection |
-| `G` then `I`, `B`, `D`, `A` | Go to issues, board, docs, agents |
+| `G` then `O`, `I`, `B`, `X`, `M`, `D`, `S` | Go to overview, issues, backlog, blocked, milestones, docs, search (`A` for agents when they come) |
 | `⌘ ⇧ P` | Switch project |
+| `B` | Back to the previous selection (the issue and view you came from) |
 | `?` | Show all shortcuts |
 
-Shortcuts appear in menus, tooltips and the palette as `Kbd` chips, so users learn them by using the app. Single-letter shortcuts never fire while typing in an input.
+The app's shortcuts are one map (`SHORTCUTS` in `apps/web/src/commands.ts`, SHIP-299.2): the reference, the palette's chips and the handlers all read it ([how it works](../../apps/web/docs/structure.md#keyboard)). Shortcuts appear in menus, tooltips and the palette as `Kbd` chips, so users learn them by using the app. Single-letter shortcuts never fire while typing in an input or while a menu or dialog is open, and none takes a browser's or the OS's own (no letter with ⌘, Ctrl or Alt).
 
 ### Editing
 

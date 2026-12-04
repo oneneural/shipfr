@@ -252,7 +252,7 @@ export function IssueDetailPanel({
 
 	return (
 		<IssueStates states={states}>
-			<div className="flex h-full min-h-0 flex-col">
+			<div data-open-issue="" className="flex h-full min-h-0 flex-col">
 				<div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b px-5">
 					<span className="truncate font-mono text-[13px]">{heading}</span>
 					<Button

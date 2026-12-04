@@ -20,14 +20,155 @@ import type { Theme } from "./theme.ts";
 
 /**
  * One step of a shortcut: keys pressed together, as written on the keys. `Mod` is ⌘ on a Mac and Ctrl elsewhere;
- * `Shift` and `Alt` are themselves; a letter is upper-case.
+ * `Shift` and `Alt` are themselves; a letter is upper-case; other keys go by their `KeyboardEvent.key` (`ArrowUp`,
+ * `Enter`, `Escape`, `Home`, `?`, `/`).
  */
 type Keys = readonly string[];
 /** A shortcut: one step (`[["C"]]`, `[["Mod", "K"]]`), or steps pressed in turn (G then B: `[["G"], ["B"]]`). */
 export type Shortcut = readonly Keys[];
 
+/** The reference's groups of shortcuts, in its order. */
+export type ShortcutGroup = "general" | "go" | "issue" | "list";
+
+export const SHORTCUT_GROUP_LABEL: Readonly<Record<ShortcutGroup, string>> = {
+	general: "General",
+	go: "Go to",
+	issue: "Issue",
+	list: "List and board",
+};
+
+/**
+ * One entry of the shortcut map (SHIP-299.2): the one place the app's keys are written. The palette's chips, the
+ * reference (`?`) and the handlers (`shortcuts.ts`) all read it, so they can't disagree.
+ */
+export interface ShortcutEntry {
+	/** Stable; a command with a shortcut has the same ID (`go.backlog`). */
+	readonly id: string;
+	readonly title: string;
+	readonly group: ShortcutGroup;
+	/** Its keys: the first is the one a command's chips show; each other one works too (J or ↓). */
+	readonly keys: readonly Shortcut[];
+	/** Fires while typing and over menus too: only ⌘K and ⌘⇧P, which no field or menu takes. */
+	readonly anywhere?: true;
+	/** A held key repeats it: the moves only. */
+	readonly repeats?: true;
+}
+
+/** The app's every shortcut, by group, in the reference's order. */
+export const SHORTCUTS: readonly ShortcutEntry[] = [
+	{
+		id: "palette",
+		title: "Command palette",
+		group: "general",
+		keys: [[["Mod", "K"]]],
+		anywhere: true,
+	},
+	{ id: "reference", title: "Keyboard shortcuts", group: "general", keys: [[["?"]]] },
+	{ id: "go.search", title: "Search", group: "general", keys: [[["/"]], [["G"], ["S"]]] },
+	{
+		id: "go.project",
+		title: "Switch project",
+		group: "general",
+		keys: [[["Mod", "Shift", "P"]]],
+		anywhere: true,
+	},
+	{ id: "back", title: "Back to the previous selection", group: "general", keys: [[["B"]]] },
+	{ id: "go.overview", title: "Overview", group: "go", keys: [[["G"], ["O"]]] },
+	{ id: "go.issues", title: "Issues", group: "go", keys: [[["G"], ["I"]]] },
+	{ id: "go.backlog", title: "Backlog", group: "go", keys: [[["G"], ["B"]]] },
+	// X, the blocked mark: B is the Backlog's.
+	{ id: "go.blocked", title: "Blocked", group: "go", keys: [[["G"], ["X"]]] },
+	{ id: "go.milestones", title: "Milestones", group: "go", keys: [[["G"], ["M"]]] },
+	{ id: "go.docs", title: "Docs", group: "go", keys: [[["G"], ["D"]]] },
+	{ id: "create.issue", title: "New issue", group: "issue", keys: [[["C"]]] },
+	{ id: "issue.status", title: "Change status", group: "issue", keys: [[["S"]]] },
+	{ id: "issue.priority", title: "Change priority", group: "issue", keys: [[["P"]]] },
+	{ id: "issue.assignee", title: "Change assignee", group: "issue", keys: [[["A"]]] },
+	{
+		id: "list.down",
+		title: "Next issue",
+		group: "list",
+		keys: [[["J"]], [["ArrowDown"]]],
+		repeats: true,
+	},
+	{
+		id: "list.up",
+		title: "Previous issue",
+		group: "list",
+		keys: [[["K"]], [["ArrowUp"]]],
+		repeats: true,
+	},
+	{ id: "list.first", title: "First issue", group: "list", keys: [[["Home"]]] },
+	{ id: "list.last", title: "Last issue", group: "list", keys: [[["End"]]] },
+	{
+		id: "board.left",
+		title: "Column to the left (board)",
+		group: "list",
+		keys: [[["H"]], [["ArrowLeft"]]],
+		repeats: true,
+	},
+	{
+		id: "board.right",
+		title: "Column to the right (board)",
+		group: "list",
+		keys: [[["L"]], [["ArrowRight"]]],
+		repeats: true,
+	},
+	{ id: "list.open", title: "Open the selected issue", group: "list", keys: [[["Enter"]]] },
+	{ id: "list.close", title: "Close the open issue", group: "list", keys: [[["Escape"]]] },
+	{ id: "list.filter", title: "Filter", group: "list", keys: [[["F"]]] },
+	{
+		id: "order.up",
+		title: "Move up in its group",
+		group: "list",
+		keys: [[["Alt", "ArrowUp"]]],
+		repeats: true,
+	},
+	{
+		id: "order.down",
+		title: "Move down in its group",
+		group: "list",
+		keys: [[["Alt", "ArrowDown"]]],
+		repeats: true,
+	},
+	{
+		id: "order.top",
+		title: "Move to its group's top",
+		group: "list",
+		keys: [[["Alt", "Shift", "ArrowUp"]]],
+	},
+	{
+		id: "order.bottom",
+		title: "Move to its group's bottom",
+		group: "list",
+		keys: [[["Alt", "Shift", "ArrowDown"]]],
+	},
+	{
+		id: "board.move-left",
+		title: "Move to the column to the left (board)",
+		group: "list",
+		keys: [[["Alt", "ArrowLeft"]]],
+	},
+	{
+		id: "board.move-right",
+		title: "Move to the column to the right (board)",
+		group: "list",
+		keys: [[["Alt", "ArrowRight"]]],
+	},
+];
+
+/** The entry with this ID; every ID the app binds is in the map. */
+export function shortcutEntry(id: string): ShortcutEntry | undefined {
+	return SHORTCUTS.find((entry) => entry.id === id);
+}
+
+/** An entry's first shortcut (the one chips show), or null when the map has none for the ID. */
+export function shortcutOf(id: string): Shortcut | null {
+	return shortcutEntry(id)?.keys[0] ?? null;
+}
+
 /** Opens and closes the palette, from anywhere, typing included. */
-export const PALETTE_SHORTCUT: Shortcut = [["Mod", "K"]];
+export const PALETTE_SHORTCUT: Shortcut = shortcutOf("palette") ?? [["Mod", "K"]];
 
 /** A project's views, in the sidebar's order. */
 export type ProjectView = "overview" | "issues" | "backlog" | "blocked" | "milestones" | "docs";
@@ -38,14 +179,14 @@ export interface ViewEntry {
 	readonly shortcut: Shortcut | null;
 }
 
-/** A project's views with their names and G chords (the sidebar's `useGoKeys`), in the sidebar's order. */
+/** A project's views with their names and G chords (from the map), in the sidebar's order. */
 export const PROJECT_VIEWS: readonly ViewEntry[] = [
-	{ view: "overview", label: "Overview", shortcut: [["G"], ["O"]] },
-	{ view: "issues", label: "Issues", shortcut: [["G"], ["I"]] },
-	{ view: "backlog", label: "Backlog", shortcut: [["G"], ["B"]] },
-	{ view: "blocked", label: "Blocked", shortcut: null },
-	{ view: "milestones", label: "Milestones", shortcut: [["G"], ["M"]] },
-	{ view: "docs", label: "Docs", shortcut: [["G"], ["D"]] },
+	{ view: "overview", label: "Overview", shortcut: shortcutOf("go.overview") },
+	{ view: "issues", label: "Issues", shortcut: shortcutOf("go.issues") },
+	{ view: "backlog", label: "Backlog", shortcut: shortcutOf("go.backlog") },
+	{ view: "blocked", label: "Blocked", shortcut: shortcutOf("go.blocked") },
+	{ view: "milestones", label: "Milestones", shortcut: shortcutOf("go.milestones") },
+	{ view: "docs", label: "Docs", shortcut: shortcutOf("go.docs") },
 ];
 
 /** Where a project's view is: `/projects/<ref>` for its issues, `/projects/<ref>/<view>` for the others. */
@@ -98,6 +239,8 @@ export interface CommandActions {
 	readonly edit: (issue: IssueInFocus, field: EditField, value: FieldValue) => void;
 	readonly setTheme: (theme: Theme) => void;
 	readonly setIssueView: (view: IssueView) => void;
+	/** Opens the shortcut reference (SHIP-299.2). */
+	readonly showShortcuts: () => void;
 }
 
 /** What draws beside an item: a status or priority as the list draws it, or a symbol (`palette.tsx` maps them). */
@@ -110,6 +253,7 @@ export type SymbolName =
 	| "assignee"
 	| "document"
 	| "issue"
+	| "keyboard"
 	| "new"
 	| "page"
 	| "pane"
@@ -158,7 +302,7 @@ interface CommandBase {
 	/** Other words that find it. */
 	readonly keywords: readonly string[];
 	readonly icon: ItemIcon;
-	/** Its key, where one works today; null when it has none. */
+	/** Its keys, from the map (`shortcutOf` its ID); null when it has none. */
 	readonly shortcut: Shortcut | null;
 	/** Whether it applies to what is in view. */
 	readonly when: (context: CommandContext) => boolean;
@@ -320,7 +464,7 @@ export const COMMANDS: readonly Command[] = [
 		group: "issue",
 		keywords: ["status", "move", "state"],
 		icon: symbol("issue"),
-		shortcut: null,
+		shortcut: shortcutOf("issue.status"),
 		when: (context) => editable(context) !== null,
 		choose: (context) => statusChoices(editable(context) as IssueInFocus),
 	},
@@ -330,7 +474,7 @@ export const COMMANDS: readonly Command[] = [
 		group: "issue",
 		keywords: ["priority"],
 		icon: { kind: "priority", priority: "high" },
-		shortcut: null,
+		shortcut: shortcutOf("issue.priority"),
 		when: (context) => editable(context) !== null,
 		choose: (context) => priorityChoices(editable(context) as IssueInFocus),
 	},
@@ -340,7 +484,7 @@ export const COMMANDS: readonly Command[] = [
 		group: "issue",
 		keywords: ["assign", "assignee", "owner"],
 		icon: symbol("assignee"),
-		shortcut: null,
+		shortcut: shortcutOf("issue.assignee"),
 		when: (context) => editable(context) !== null,
 		choose: (context) => assigneeChoices(editable(context) as IssueInFocus),
 	},
@@ -350,7 +494,7 @@ export const COMMANDS: readonly Command[] = [
 		group: "create",
 		keywords: ["create", "add", "issue"],
 		icon: symbol("new"),
-		shortcut: [["C"]],
+		shortcut: shortcutOf("create.issue"),
 		when: (context) => context.project !== null && context.project.state === "ok",
 		run: (context, actions) => {
 			if (context.project !== null) actions.createIssue(context.project);
@@ -363,7 +507,7 @@ export const COMMANDS: readonly Command[] = [
 		group: "navigation",
 		keywords: ["find", "issues", "documents"],
 		icon: symbol("search"),
-		shortcut: [["/"]],
+		shortcut: shortcutOf("go.search"),
 		when: () => true,
 		run: (context, actions) => actions.search(context.project),
 	},
@@ -373,9 +517,19 @@ export const COMMANDS: readonly Command[] = [
 		group: "navigation",
 		keywords: ["project", "switch", "open"],
 		icon: symbol("switch"),
-		shortcut: [["Mod", "Shift", "P"]],
+		shortcut: shortcutOf("go.project"),
 		when: (context) => context.projects.length > 1,
 		choose: projectChoices,
+	},
+	{
+		id: "reference",
+		title: "Keyboard shortcuts",
+		group: "settings",
+		keywords: ["keys", "keyboard", "shortcuts", "help", "reference"],
+		icon: symbol("keyboard"),
+		shortcut: shortcutOf("reference"),
+		when: () => true,
+		run: (_context, actions) => actions.showShortcuts(),
 	},
 	{
 		id: "settings.theme",
@@ -414,13 +568,33 @@ export function commandsFor(context: CommandContext): readonly Command[] {
 	return COMMANDS.filter((command) => command.when(context));
 }
 
+/** Keys whose name is long, as a chip shows them. */
+const KEY_GLYPH: Readonly<Record<string, string>> = {
+	ArrowUp: "↑",
+	ArrowDown: "↓",
+	ArrowLeft: "←",
+	ArrowRight: "→",
+	Enter: "↵",
+	Escape: "Esc",
+};
+
+/** The same keys in words. */
+const KEY_WORD: Readonly<Record<string, string>> = {
+	ArrowUp: "Up arrow",
+	ArrowDown: "Down arrow",
+	ArrowLeft: "Left arrow",
+	ArrowRight: "Right arrow",
+	"?": "Question mark",
+	"/": "Slash",
+};
+
 /** A shortcut as a Mac or another system writes it: each step's keys run together (⌘⇧P, Ctrl⇧P), steps apart. */
 export function shortcutSteps(shortcut: Shortcut, mac: boolean): readonly string[] {
 	const glyph = (key: string): string => {
 		if (key === "Mod") return mac ? "⌘" : "Ctrl";
 		if (key === "Shift") return "⇧";
 		if (key === "Alt") return mac ? "⌥" : "Alt";
-		return key;
+		return KEY_GLYPH[key] ?? key;
 	};
 	return shortcut.map((step) => step.map(glyph).join(""));
 }
@@ -430,7 +604,7 @@ export function shortcutWords(shortcut: Shortcut, mac: boolean): string {
 	const word = (key: string): string => {
 		if (key === "Mod") return mac ? "Command" : "Control";
 		if (key === "Alt") return mac ? "Option" : "Alt";
-		return key;
+		return KEY_WORD[key] ?? key;
 	};
 	return shortcut.map((step) => step.map(word).join(" ")).join(" then ");
 }

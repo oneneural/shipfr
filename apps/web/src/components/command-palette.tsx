@@ -11,6 +11,7 @@ import {
 	Flag,
 	Folder,
 	Info,
+	Keyboard,
 	ListTodo,
 	type LucideIcon,
 	Maximize2,
@@ -36,6 +37,7 @@ import {
 import { agentsQuery, issuesQuery, searchQuery } from "../api.ts";
 import {
 	type ChoiceList,
+	COMMANDS,
 	type CommandActions,
 	type CommandContext,
 	type IssueInFocus,
@@ -61,6 +63,7 @@ import {
 	paletteSections,
 } from "../palette.ts";
 import { queryOf } from "../search.ts";
+import { paletteRequest, reference, useShortcuts } from "../shortcuts.ts";
 import { projectName, projectRef } from "../state.ts";
 import { StatesContext, viewStates } from "../statuses.ts";
 import { chooseTheme, useTheme } from "../theme.ts";
@@ -78,6 +81,7 @@ const SYMBOL: Readonly<Record<SymbolName, LucideIcon>> = {
 	assignee: UserRound,
 	document: FileText,
 	issue: CircleDot,
+	keyboard: Keyboard,
 	new: Plus,
 	page: Maximize2,
 	pane: PanelRight,
@@ -96,16 +100,6 @@ const SYMBOL: Readonly<Record<SymbolName, LucideIcon>> = {
 };
 
 const mac = (): boolean => /Mac|iPhone|iPad/.test(navigator.platform);
-
-/** Whether a key press is ⌘K on a Mac or Ctrl+K elsewhere (either is taken on any system). */
-function isPaletteKey(event: KeyboardEvent): boolean {
-	return (
-		(event.metaKey || event.ctrlKey) &&
-		!event.shiftKey &&
-		!event.altKey &&
-		event.key.toLowerCase() === "k"
-	);
-}
 
 /** The editor of the issue in focus, so the palette's edits are ADR 0020's, with their save states and conflicts. */
 interface Editor {
@@ -177,32 +171,46 @@ export function CommandPalette({
 	const focused = useFocusedIssue();
 	const editor = useRef<Editor | null>(null);
 
-	// ⌘K or Ctrl+K opens it from anywhere, typing included, and closes it again. Caught before any menu takes the key.
+	// ⌘K or Ctrl+K (the map's `palette`) opens it from anywhere, typing included, and closes it again. Read before any
+	// menu takes the key (`shortcuts.ts`).
 	const isOpen = useRef(open);
 	isOpen.current = open;
-	useEffect(() => {
-		const onKey = (event: KeyboardEvent): void => {
-			if (!isPaletteKey(event) || event.repeat) return;
+	const show = useCallback((from: Element | null, at: ChoiceList | null): void => {
+		returnTo.current = from;
+		afterClose.current = null;
+		reference.set(false);
+		setText("");
+		setSent("");
+		setList(at);
+		setActiveKey(null);
+		setOpen(true);
+	}, []);
+	useShortcuts({
+		palette: (event) => {
+			if (event.repeat) return false;
 			// A confirmation waits for its answer first.
-			if (document.querySelector('[role="alertdialog"]') !== null) return;
-			event.preventDefault();
-			event.stopPropagation();
+			if (document.querySelector('[role="alertdialog"]') !== null) return false;
 			if (isOpen.current) {
 				afterClose.current = null;
 				setOpen(false);
-				return;
+				return true;
 			}
-			returnTo.current = document.activeElement;
-			afterClose.current = null;
-			setText("");
-			setSent("");
-			setList(null);
-			setActiveKey(null);
-			setOpen(true);
-		};
-		window.addEventListener("keydown", onKey, true);
-		return () => window.removeEventListener("keydown", onKey, true);
-	}, []);
+			show(document.activeElement, null);
+			return true;
+		},
+		// ⌘⇧P: straight at Switch project's choices, its input focused, so a project is a few keys away.
+		"go.project": (event) => {
+			if (event.repeat) return false;
+			if (document.querySelector('[role="alertdialog"]') !== null) return false;
+			if (isOpen.current) {
+				afterClose.current = null;
+				setOpen(false);
+				return true;
+			}
+			paletteRequest.set({ command: "go.project", from: document.activeElement });
+			return true;
+		},
+	});
 
 	// Closed: focus goes back where it was, then the chosen command runs.
 	useEffect(() => {
@@ -222,7 +230,11 @@ export function CommandPalette({
 		...issuesQuery(focused?.projectUid ?? ""),
 		enabled: focused !== null,
 	});
-	const agents = useQuery({ ...agentsQuery, enabled: open && focused !== null });
+	const request = paletteRequest.use();
+	const agents = useQuery({
+		...agentsQuery,
+		enabled: (open || request !== null) && focused !== null,
+	});
 	const issue = useMemo((): IssueInFocus | null => {
 		const data = focusedList.data;
 		if (focused === null || data === undefined) return null;
@@ -265,6 +277,23 @@ export function CommandPalette({
 		[projects, current, view, pathname, issue, theme, issueView],
 	);
 
+	// S, P or A on a selected issue, and ⌘⇧P (SHIP-299.2): opens straight at that command's choices, once the issue
+	// and, for the assignee, the names to suggest are read. A command that doesn't apply drops the request.
+	useEffect(() => {
+		if (request === null) return;
+		const command = COMMANDS.find((each) => each.id === request.command);
+		const ofIssue = command?.group === "issue";
+		if (command === undefined || command.choose === undefined || (ofIssue && focused === null)) {
+			paletteRequest.set(null);
+			return;
+		}
+		if (ofIssue && focusedList.isPending) return;
+		if (request.command === "issue.assignee" && agents.isPending) return;
+		paletteRequest.set(null);
+		if (!command.when(context)) return;
+		show(request.from, command.choose(context));
+	}, [request, focused, focusedList.isPending, agents.isPending, context, show]);
+
 	const actions = useMemo(
 		(): CommandActions => ({
 			open: (href) => void router.navigate({ href }),
@@ -288,6 +317,7 @@ export function CommandPalette({
 			},
 			setTheme: chooseTheme,
 			setIssueView: chooseIssueView,
+			showShortcuts: () => reference.set(true),
 		}),
 		[router, navigate, view, current],
 	);

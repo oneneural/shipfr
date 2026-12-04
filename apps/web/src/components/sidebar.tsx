@@ -1,6 +1,6 @@
 import type { ProjectListItem } from "@shipfr/contracts";
 import { useQuery } from "@tanstack/react-query";
-import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
+import { Link, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import {
 	AlertTriangle,
 	ChevronDown,
@@ -11,15 +11,23 @@ import {
 	FolderOpen,
 	House,
 	Info,
+	Keyboard,
 	ListTodo,
 	OctagonAlert,
 	Search,
 } from "lucide-react";
-import { type ReactElement, useEffect, useMemo, useState } from "react";
+import { type ReactElement, useMemo } from "react";
 import { issuesQuery } from "../api.ts";
-import type { ProjectView } from "../commands.ts";
+import {
+	type ProjectView,
+	shortcutOf,
+	shortcutSteps,
+	shortcutWords,
+	viewHref,
+} from "../commands.ts";
 import { cn } from "../lib/cn.ts";
 import { focusSearchInput } from "../screens/search.tsx";
+import { keepFocus, reference, useShortcuts } from "../shortcuts.ts";
 import { LOCATION_LABEL, locationText, projectName, projectRef, STATE_LABEL } from "../state.ts";
 import { viewStates } from "../statuses.ts";
 import { scopeCounts } from "../view.ts";
@@ -27,6 +35,7 @@ import { Lockup } from "./brand.tsx";
 import { ThemeMenu } from "./theme-menu.tsx";
 import { Kbd } from "./ui/kbd.tsx";
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger } from "./ui/menu.tsx";
+import { Tooltip } from "./ui/tooltip.tsx";
 
 /** The sidebar of wireframe 01: the brand, the project switcher, every registered project, and the theme at its foot. */
 export function Sidebar({
@@ -65,10 +74,36 @@ export function Sidebar({
 					</li>
 				))}
 			</ul>
-			<div className="shrink-0 px-2 py-2">
+			<div className="flex shrink-0 flex-col gap-px px-2 py-2">
+				<ShortcutsButton />
 				<ThemeMenu />
 			</div>
 		</nav>
+	);
+}
+
+/** Opens the shortcut reference, as `?` does (SHIP-299.2). */
+function ShortcutsButton(): ReactElement {
+	const keys = shortcutOf("reference");
+	return (
+		<Tooltip content={titled("Keyboard shortcuts", "reference")} className="md:hidden">
+			<button
+				type="button"
+				data-open-shortcuts=""
+				onClick={() => reference.set(true)}
+				aria-keyshortcuts={ariaKeys("reference")}
+				aria-label="Keyboard shortcuts"
+				className="flex h-7 w-full items-center gap-2 rounded-sm px-2 text-muted-foreground text-xs outline-none transition-colors duration-100 ease-out hover:bg-muted/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-2 max-md:justify-center"
+			>
+				<Keyboard className="size-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+				<span className="flex-1 text-left max-md:hidden">Keyboard shortcuts</span>
+				{keys === null ? null : (
+					<Kbd className="max-md:hidden" aria-hidden="true">
+						{shortcutSteps(keys, mac()).join(" ")}
+					</Kbd>
+				)}
+			</button>
+		</Tooltip>
 	);
 }
 
@@ -185,8 +220,8 @@ function ProjectViews({ project }: { project: ProjectListItem }): ReactElement {
 					params={{ ref }}
 					data-view="overview"
 					aria-current={view === "overview" ? "page" : undefined}
-					aria-keyshortcuts="G O"
-					title="Overview (G then O)"
+					aria-keyshortcuts={ariaKeys("go.overview")}
+					title={titled("Overview", "go.overview")}
 					className={style(view === "overview")}
 				>
 					<Info className="size-4 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
@@ -199,8 +234,8 @@ function ProjectViews({ project }: { project: ProjectListItem }): ReactElement {
 					params={{ ref }}
 					activeOptions={{ exact: false }}
 					aria-current={view === "issues" ? "page" : undefined}
-					aria-keyshortcuts="G I"
-					title="Issues (G then I)"
+					aria-keyshortcuts={ariaKeys("go.issues")}
+					title={titled("Issues", "go.issues")}
 					className={style(view === "issues")}
 				>
 					<ListTodo className="size-4 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
@@ -214,8 +249,8 @@ function ProjectViews({ project }: { project: ProjectListItem }): ReactElement {
 					params={{ ref }}
 					data-view="backlog"
 					aria-current={view === "backlog" ? "page" : undefined}
-					aria-keyshortcuts="G B"
-					title="Backlog (G then B)"
+					aria-keyshortcuts={ariaKeys("go.backlog")}
+					title={titled("Backlog", "go.backlog")}
 					className={style(view === "backlog")}
 				>
 					<CircleDashed
@@ -233,7 +268,8 @@ function ProjectViews({ project }: { project: ProjectListItem }): ReactElement {
 					params={{ ref }}
 					data-view="blocked"
 					aria-current={view === "blocked" ? "page" : undefined}
-					title="Blocked issues"
+					aria-keyshortcuts={ariaKeys("go.blocked")}
+					title={titled("Blocked issues", "go.blocked")}
 					className={style(view === "blocked")}
 				>
 					<OctagonAlert
@@ -251,8 +287,8 @@ function ProjectViews({ project }: { project: ProjectListItem }): ReactElement {
 					params={{ ref }}
 					data-view="milestones"
 					aria-current={view === "milestones" ? "page" : undefined}
-					aria-keyshortcuts="G M"
-					title="Milestones (G then M)"
+					aria-keyshortcuts={ariaKeys("go.milestones")}
+					title={titled("Milestones", "go.milestones")}
 					className={style(view === "milestones")}
 				>
 					<Flag className="size-4 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
@@ -265,8 +301,8 @@ function ProjectViews({ project }: { project: ProjectListItem }): ReactElement {
 					params={{ ref }}
 					data-view="docs"
 					aria-current={view === "docs" ? "page" : undefined}
-					aria-keyshortcuts="G D"
-					title="Docs (G then D)"
+					aria-keyshortcuts={ariaKeys("go.docs")}
+					title={titled("Docs", "go.docs")}
 					className={style(view === "docs")}
 				>
 					<FileText className="size-4 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
@@ -287,89 +323,67 @@ function ViewCount({ n }: { n: number | undefined }): ReactElement | null {
 	);
 }
 
-/** How long after G the second key of a chord counts (G then D). */
-const CHORD_MS = 1000;
-
 /**
- * The design guide's G chords for the project in view: G then I opens its issues, G then B its backlog (as in Linear),
- * G then D its docs, G then M its milestones, G then O its overview. Never while typing, with a modifier, or in a menu
- * or dialog.
+ * The G chords for the project in view (the map's `go.*`): G then O, I, B, X, M or D opens its Overview, Issues,
+ * Backlog, Blocked, Milestones or Docs; G then S and `/` open search (on the search view, `/` selects what is typed).
+ * Focus goes to the new view when the old one took it away.
  */
 function useGoKeys(current: ProjectListItem | undefined): void {
+	const router = useRouter();
 	const navigate = useNavigate();
-	const ref = current === undefined ? undefined : projectRef(current);
-	useEffect(() => {
-		let pressedG = 0;
-		const onKey = (event: KeyboardEvent): void => {
-			if (typingOrInLayer(event) || event.shiftKey) {
-				pressedG = 0;
-				return;
-			}
-			const key = event.key.toLowerCase();
-			const chord = Date.now() - pressedG <= CHORD_MS;
-			pressedG = 0;
-			if (key === "g") {
-				pressedG = Date.now();
-				return;
-			}
-			if (!chord || ref === undefined) return;
-			if (key === "d") {
-				event.preventDefault();
-				void navigate({ to: "/projects/$ref/docs", params: { ref } });
-			} else if (key === "i") {
-				event.preventDefault();
-				void navigate({ to: "/projects/$ref", params: { ref } });
-			} else if (key === "b") {
-				event.preventDefault();
-				void navigate({ to: "/projects/$ref/backlog", params: { ref } });
-			} else if (key === "m") {
-				event.preventDefault();
-				void navigate({ to: "/projects/$ref/milestones", params: { ref } });
-			} else if (key === "o") {
-				event.preventDefault();
-				void navigate({ to: "/projects/$ref/overview", params: { ref } });
-			}
-		};
-		window.addEventListener("keydown", onKey);
-		return () => window.removeEventListener("keydown", onKey);
-	}, [navigate, ref]);
+	const go = (view: ProjectView) => (): boolean => {
+		if (current === undefined) return false;
+		void router.navigate({ href: viewHref(current, view) }).then(keepFocus);
+		return true;
+	};
+	const project = current === undefined ? undefined : projectRef(current);
+	useShortcuts({
+		"go.overview": go("overview"),
+		"go.issues": go("issues"),
+		"go.backlog": go("backlog"),
+		"go.blocked": go("blocked"),
+		"go.milestones": go("milestones"),
+		"go.docs": go("docs"),
+		"go.search": () => {
+			if (focusSearchInput()) return true;
+			void navigate({ to: "/search", search: { q: "", project } }).then(() => {
+				focusSearchInput();
+				keepFocus();
+			});
+			return true;
+		},
+	});
 }
 
-/** Keys that never open search: with a modifier, while typing, or inside a menu or dialog. */
-function typingOrInLayer(event: KeyboardEvent): boolean {
-	if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return true;
-	const target = event.target instanceof HTMLElement ? event.target : null;
-	if (target === null) return false;
-	if (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return true;
-	// An open folder in the docs tree says aria-expanded too, but it is a row, not a layer.
-	if (target.closest("[data-tree-row]") !== null) return false;
-	return target.closest('[role="menu"], [role="dialog"], [aria-expanded="true"]') !== null;
+/** A shortcut as the sidebar's titles write it: "Backlog (G then B)". */
+function titled(label: string, id: string): string {
+	const shortcut = shortcutOf(id);
+	return shortcut === null ? label : `${label} (${shortcutWords(shortcut, mac())})`;
 }
+
+/** The keys of a map entry as `aria-keyshortcuts` writes them: "G B", "Meta+Shift+P". */
+function ariaKeys(id: string): string | undefined {
+	const shortcut = shortcutOf(id);
+	if (shortcut === null) return undefined;
+	const key = (each: string): string => (each === "Mod" ? (mac() ? "Meta" : "Control") : each);
+	return shortcut.map((step) => step.map(key).join("+")).join(" ");
+}
+
+const mac = (): boolean => /Mac|iPhone|iPad/.test(navigator.platform);
 
 /**
  * Search, as in wireframe 04: opens the search view in the current scope (the open project, else every project). `/`
  * does the same from anywhere, except while typing; on the search view it selects what is typed.
  */
 function SearchLink({ current }: { current: ProjectListItem | undefined }): ReactElement {
-	const navigate = useNavigate();
 	const project = current === undefined ? undefined : projectRef(current);
-	useEffect(() => {
-		const onKey = (event: KeyboardEvent): void => {
-			if (event.key !== "/" || typingOrInLayer(event)) return;
-			event.preventDefault();
-			if (focusSearchInput()) return;
-			void navigate({ to: "/search", search: { q: "", project } });
-		};
-		window.addEventListener("keydown", onKey);
-		return () => window.removeEventListener("keydown", onKey);
-	}, [navigate, project]);
 	return (
 		<Link
 			to="/search"
 			search={{ q: "", project }}
 			activeOptions={{ includeSearch: false }}
-			aria-keyshortcuts="/"
-			title="Search (/)"
+			aria-keyshortcuts={ariaKeys("go.search")}
+			title={titled("Search", "go.search")}
 			className="flex h-8 items-center gap-2 rounded-sm px-2 text-foreground/85 text-sm transition-colors duration-100 ease-out hover:bg-muted/70 hover:text-foreground data-[status=active]:bg-muted data-[status=active]:font-medium data-[status=active]:text-foreground max-md:justify-center"
 		>
 			<Search
@@ -385,7 +399,7 @@ function SearchLink({ current }: { current: ProjectListItem | undefined }): Reac
 	);
 }
 
-/** Switches project from anywhere: click it, or press ⌘⇧P (Ctrl+Shift+P elsewhere). */
+/** Switches project from anywhere: click it, or press ⌘⇧P (Ctrl+Shift+P elsewhere) for the palette's list. */
 function ProjectSwitcher({
 	projects,
 	current,
@@ -393,21 +407,11 @@ function ProjectSwitcher({
 	projects: readonly ProjectListItem[];
 	current: ProjectListItem | undefined;
 }): ReactElement {
-	const [open, setOpen] = useState(false);
 	const navigate = useNavigate();
-	useEffect(() => {
-		const onKey = (event: KeyboardEvent): void => {
-			if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === "p") {
-				event.preventDefault();
-				setOpen((was) => !was);
-			}
-		};
-		window.addEventListener("keydown", onKey);
-		return () => window.removeEventListener("keydown", onKey);
-	}, []);
-	const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+	// Its key (⌘⇧P) opens the palette at Switch project, a list to type in (command-palette.tsx).
+	const switchKeys = shortcutOf("go.project");
 	return (
-		<Menu open={open} onOpenChange={setOpen}>
+		<Menu>
 			<MenuTrigger
 				disabled={projects.length === 0}
 				className="flex h-9 w-full items-center gap-2 rounded-sm border border-input bg-background px-2.5 text-left text-sm outline-none transition-colors duration-100 hover:bg-muted focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-2 disabled:cursor-default disabled:hover:bg-background data-popup-open:bg-muted"
@@ -419,7 +423,11 @@ function ProjectSwitcher({
 						projectName(current)
 					)}
 				</span>
-				<Kbd aria-label={mac ? "Command Shift P" : "Control Shift P"}>{mac ? "⌘⇧P" : "Ctrl⇧P"}</Kbd>
+				{switchKeys === null ? null : (
+					<Kbd aria-label={shortcutWords(switchKeys, mac())}>
+						{shortcutSteps(switchKeys, mac()).join(" ")}
+					</Kbd>
+				)}
 				<ChevronDown
 					className="size-4 text-muted-foreground"
 					strokeWidth={1.5}
