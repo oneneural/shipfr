@@ -32,6 +32,8 @@ export interface HumanContext {
 	readonly worktree?: string;
 	/** The repository binding the command reached its project through (ADR 0016). */
 	readonly binding?: BindingRoute;
+	/** The IANA time zone lease ends are shown in (`TZ`); the system's when unset or unknown (SHIP-261). */
+	readonly timeZone?: string;
 }
 
 export const STATE_LABEL: Readonly<Record<ProjectState, string>> = {
@@ -61,6 +63,10 @@ export function failure(error: ShipfrError, ctx: HumanContext): string {
 		}
 		for (const reason of reasons as { message: string }[]) lines.push(`  - ${reason.message}`);
 		if (labels !== undefined) lines.push("Nothing was written.");
+	}
+	const expires = error.details?.expires_at;
+	if (error.code === "conflict.claim_held" && typeof expires === "string") {
+		lines.push(`  Lease ends ${leaseEnd(expires, ctx)}`);
 	}
 	const diagnostics = error.details?.diagnostics;
 	if (Array.isArray(diagnostics) && diagnostics.length > 0) {
@@ -271,6 +277,38 @@ export function indent(text: string): string {
 		.split(/\r?\n/)
 		.map((line) => (line === "" ? "" : `  ${line}`))
 		.join("\n");
+}
+
+/**
+ * When a lease ends, for a person (SHIP-261): the local date and time with the zone's short name, then the ISO 8601
+ * value as it came, such as `2026-12-02 16:30 GMT+5:30 (2026-12-02T11:00:00.000Z)`. A value that isn't a date is
+ * shown as it is.
+ */
+export function leaseEnd(iso: string, ctx: Pick<HumanContext, "timeZone">): string {
+	const at = new Date(iso);
+	if (Number.isNaN(at.getTime())) return iso;
+	const part = localParts(at, ctx.timeZone);
+	return `${part.year}-${part.month}-${part.day} ${part.hour}:${part.minute} ${part.timeZoneName} (${iso})`;
+}
+
+function localParts(at: Date, timeZone: string | undefined): Record<string, string> {
+	const options: Intl.DateTimeFormatOptions = {
+		year: "numeric",
+		month: "2-digit",
+		day: "2-digit",
+		hour: "2-digit",
+		minute: "2-digit",
+		hourCycle: "h23",
+		timeZoneName: "short",
+	};
+	let format: Intl.DateTimeFormat;
+	try {
+		format = new Intl.DateTimeFormat("en-US", { ...options, timeZone });
+	} catch {
+		// An unknown zone in TZ: the system's, as the rest of the process uses.
+		format = new Intl.DateTimeFormat("en-US", options);
+	}
+	return Object.fromEntries(format.formatToParts(at).map((p) => [p.type, p.value]));
 }
 
 /** A value from a file, or a placeholder when it is missing or empty. */

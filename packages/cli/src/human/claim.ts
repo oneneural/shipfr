@@ -4,6 +4,7 @@ import {
 	type HumanContext,
 	holderText,
 	labelled,
+	leaseEnd,
 	priorityLabel,
 	projectLine,
 	shown,
@@ -36,7 +37,7 @@ export function issueClaim(
 			? []
 			: [
 					["Claimed by", holderText(claim)],
-					["Until", claim.expires_at],
+					["Until", leaseEnd(claim.expires_at, ctx)],
 					["Generation", String(claim.generation)],
 				];
 	if (execution !== undefined) fields.push(executionChangeLine(execution));
@@ -60,7 +61,7 @@ export function nextIssue(
 		["Revision", issue.revision],
 	];
 	if (claim !== null) {
-		fields.push(["Claimed by", holderText(claim)], ["Until", claim.expires_at]);
+		fields.push(["Claimed by", holderText(claim)], ["Until", leaseEnd(claim.expires_at, ctx)]);
 	}
 	if (execution !== undefined) fields.push(executionChangeLine(execution));
 	const headline =

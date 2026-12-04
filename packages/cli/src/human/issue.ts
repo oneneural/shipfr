@@ -32,6 +32,7 @@ import {
 	holderText,
 	indent,
 	labelled,
+	leaseEnd,
 	lineCount,
 	moreLines,
 	optional,
@@ -111,7 +112,7 @@ No issues match${filterText}${list.blocked_filter === true ? " (blocked)" : list
 		});
 	// Who holds each claimed issue and until when (SHIP-260), as `issue show` says it.
 	const claimed = issues.flatMap(({ id, file, claim }) =>
-		claim === null ? [] : [`${style.bold(shown(id, fileName(file)))}  ${claimLine(claim)}`],
+		claim === null ? [] : [`${style.bold(shown(id, fileName(file)))}  ${claimLine(claim, ctx)}`],
 	);
 	const summary = `${counted}${troubled.length > 0 ? `, ${troubled.length} with problems` : ""}`;
 	const problems = issues
@@ -207,7 +208,7 @@ export function issueShow(
 		...optional("Priority", issue.priority === null ? null : priorityLabel(issue.priority)),
 		...blockedFields(issue),
 		...optional("Assignee", issue.assignee),
-		...optional("Claimed by", claim === null ? null : claimLine(claim)),
+		...optional("Claimed by", claim === null ? null : claimLine(claim, ctx)),
 		...optional("Execution", execution === null ? null : liveExecutionLine(execution)),
 		...optional("Labels", issue.labels.length === 0 ? null : issue.labels.join(", ")),
 		...optional("Estimate", estimateText(issue)),
@@ -317,8 +318,8 @@ const REFUSAL_TEXT: Readonly<Record<DocumentRefusal, string>> = {
 	duplicate: "a record ID on more than one document",
 };
 
-function claimLine(claim: ClaimView): string {
-	return `${holderText(claim)} until ${claim.expires_at}`;
+function claimLine(claim: ClaimView, ctx: HumanContext): string {
+	return `${holderText(claim)} until ${leaseEnd(claim.expires_at, ctx)}`;
 }
 
 export function issueCreate({ project, issue }: IssueCreate, ctx: HumanContext): string {

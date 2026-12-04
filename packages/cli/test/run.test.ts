@@ -150,7 +150,8 @@ async function run(
 	const code = await runCli({
 		argv,
 		cwd: "/home/dana/dev/atlas",
-		env: { HOME: "/home/dana", ...env },
+		// Lease ends read in local time (SHIP-261): one zone for every machine the tests run on.
+		env: { HOME: "/home/dana", TZ: "UTC", ...env },
 		stdin: { isTTY: stdinTTY, readAll: async () => stdin },
 		readFile: async (path: string) => {
 			const bytes = files[path];
@@ -444,7 +445,7 @@ describe("issue commands", () => {
 		expect(listed.stdout).toContain("ATL-42  In Progress  High      Taken  claimed by ship-cl\n");
 		expect(listed.stdout).toContain("ATL-43  In Progress  High      Free\n");
 		expect(listed.stdout).toContain(
-			"\nClaimed\nATL-42  ship-cl (mcp claude-code) until 2026-12-02T11:00:00.000Z\n",
+			"\nClaimed\nATL-42  ship-cl (mcp claude-code) until 2026-12-02 11:00 UTC (2026-12-02T11:00:00.000Z)\n",
 		);
 		const json = JSON.parse((await run(["issue", "list", "--json"], api)).stdout);
 		expect(json.data.issues.map((i: IssueListItem) => i.claim)).toStrictEqual([claim, null]);
@@ -2562,6 +2563,52 @@ describe("shipfr issue claim, renew, release and revoke", () => {
 		const done = await run(["issue", "claim", "ATL-42"], api, { user: "dana" });
 		expect(done.code).toBe(4);
 		expect(done.stderr).toContain("claimed by ship-cl (cli) until 2026-12-02T11:00:00.000Z");
+		expect(done.stderr).toContain(
+			"\n  Lease ends 2026-12-02 11:00 UTC (2026-12-02T11:00:00.000Z)\n",
+		);
+	});
+
+	it("gives a lease end in local time with the ISO 8601 value beside it; --json keeps the ISO value (SHIP-261)", async () => {
+		const env = { NO_COLOR: "1", TZ: "Asia/Kolkata" };
+		const held = recording({
+			ok: false,
+			error: {
+				code: "conflict.claim_held",
+				message:
+					"ATL-42 is claimed by ship-cl (cli) until 2026-12-02T11:00:00.000Z, so it was not claimed.",
+				hint: "Pick other work.",
+				details: { actor: "ship-cl", expires_at: "2026-12-02T11:00:00.000Z" },
+			},
+		});
+		const refused = await run(["issue", "claim", "ATL-42"], held.api, { user: "dana", env });
+		expect(refused.stderr).toContain(
+			"\n  Lease ends 2026-12-02 16:30 GMT+5:30 (2026-12-02T11:00:00.000Z)\n",
+		);
+		const refusedJson = JSON.parse(
+			(await run(["issue", "claim", "ATL-42", "--json"], held.api, { user: "dana", env })).stdout,
+		);
+		expect(refusedJson.error.details.expires_at).toBe("2026-12-02T11:00:00.000Z");
+		expect(JSON.stringify(refusedJson)).not.toContain("Lease ends");
+
+		const { api } = recording({ ok: true, value: claimed, warnings: [] });
+		const text = await run(["issue", "claim", "ATL-42"], api, { user: "dana", env });
+		expect(text.stdout).toContain(
+			"Until       2026-12-02 16:30 GMT+5:30 (2026-12-02T11:00:00.000Z)\n",
+		);
+		const json = JSON.parse(
+			(await run(["issue", "claim", "ATL-42", "--json"], api, { user: "dana", env })).stdout,
+		);
+		expect(json.data).toStrictEqual(claimed);
+
+		// An unknown zone in TZ falls back to the system's, and still gives the ISO value beside it.
+		const unknown = await run(["issue", "claim", "ATL-42"], api, {
+			user: "dana",
+			env: { NO_COLOR: "1", TZ: "Nowhere/Atlantis" },
+		});
+		expect(unknown.code).toBe(0);
+		expect(unknown.stdout).toMatch(
+			/Until {7}\d{4}-\d{2}-\d{2} \d{2}:\d{2} \S+ \(2026-12-02T11:00:00\.000Z\)\n/,
+		);
 	});
 
 	it("says when there was nothing to release, and shows the claim in issue show", async () => {
@@ -3380,7 +3427,7 @@ describe("shipfr issue next (ADR 0013)", () => {
 		);
 		expect(claimed.stdout).toContain("Claimed ATL-46  Open a shared trip in the web app\n");
 		expect(claimed.stdout).toContain(
-			"Claimed by  ship-cl (cli)\nUntil       2026-12-03T10:30:00.000Z\n",
+			"Claimed by  ship-cl (cli)\nUntil       2026-12-03 10:30 UTC (2026-12-03T10:30:00.000Z)\n",
 		);
 		expect(claimed.stdout).toContain("The status is unchanged");
 	});
