@@ -539,7 +539,8 @@ export function FieldNoticeView({
 				aria-hidden="true"
 			/>
 			<span className="flex min-w-0 flex-1 flex-col gap-1">
-				<span>{notice.message}</span>
+				{/* A message can name a long path (a paused project's checkout): it breaks anywhere rather than overflow. */}
+				<span className="wrap-anywhere">{notice.message}</span>
 				{notice.reasons.length === 0 ? null : (
 					<ul className="list-disc pl-4 text-muted-foreground">
 						{notice.reasons.map((reason) => (

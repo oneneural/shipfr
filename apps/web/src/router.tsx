@@ -12,10 +12,11 @@ import {
 } from "@tanstack/react-router";
 import type { ReactElement } from "react";
 import { projectsQuery } from "./api.ts";
+import { PausedNotice } from "./components/paused-notice.tsx";
 import { Sidebar } from "./components/sidebar.tsx";
 import { StatusBar } from "./components/status-bar.tsx";
 import { ViewHeader } from "./components/view-header.tsx";
-import { type FromList, issueViewFromCookie, keepsListMounted } from "./issue-view.ts";
+import { type FromList, keepsListMounted, useIssueView } from "./issue-view.ts";
 import { useLive } from "./live.ts";
 import { FirstRun } from "./screens/first-run.tsx";
 import { ProjectDocs } from "./screens/project-docs.tsx";
@@ -46,6 +47,7 @@ function Shell(): ReactElement {
 			<div className="flex min-h-0 flex-1">
 				<Sidebar projects={list} current={current} />
 				<main className="flex min-w-0 flex-1 flex-col">
+					{current === undefined ? null : <PausedNotice key={current.uid} project={current} />}
 					{projects.isError ? (
 						<Problem message={projects.error.message} />
 					) : list === undefined ? null : (
@@ -90,6 +92,7 @@ function Project(): ReactElement | null {
 		},
 	});
 	const { data } = useQuery(projectsQuery);
+	const issueView = useIssueView();
 	if (data === undefined) return null;
 	const project = findProject(data.projects, ref);
 	if (project === undefined) {
@@ -125,7 +128,7 @@ function Project(): ReactElement | null {
 			project={project}
 			scope={view}
 			openRef={issue}
-			view={issueViewFromCookie(document.cookie)}
+			view={issueView}
 		/>
 	);
 }
