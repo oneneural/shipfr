@@ -690,11 +690,13 @@ export function ProjectIssues({
 										rowRef={rowRef}
 										onFocusRow={setSelected}
 										{...(writable ? { onCreateIn: setCreating } : {})}
-										{...(writable && manual ? { onReorder: reorder, orderHintId } : {})}
+										{...(writable ? { orderHintId } : {})}
+										{...(writable && manual ? { onReorder: reorder } : {})}
 									/>
-									<p id={orderHintId} className="sr-only">
-										Alt with the up or down arrow moves the issue in its group, with Shift to its
-										top or bottom. Or drag it.
+									<p id={orderHintId} className="sr-only" data-order-hint="">
+										{manual
+											? "Alt with the up or down arrow moves the issue in its group, with Shift to its top or bottom. Or drag it."
+											: `Sorted by ${SORT_LABEL[sort.key]}, so reordering is off. Choose Manual order in Display to reorder.`}
 									</p>
 									<KeyHints
 										pane={view === "pane"}

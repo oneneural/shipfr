@@ -6,7 +6,14 @@ import {
 	type WorkflowState,
 } from "@shipfr/contracts";
 import { ArrowDownUp, ListFilter, X } from "lucide-react";
-import { type ReactElement, type ReactNode, useMemo } from "react";
+import {
+	type ReactElement,
+	type ReactNode,
+	useCallback,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+} from "react";
 import {
 	countByStatus,
 	hasValue,
@@ -139,8 +146,66 @@ export function IssueFilterMenu({
 					? milestoneTitle(value)
 					: value;
 
+	/** One chip per field that is on, in the menu's order, each with what removing it clears. */
+	const chips: readonly { key: string; label: string; cleared: Partial<IssueFilter> }[] = [
+		...(filter.states.length === 0
+			? []
+			: [
+					{
+						key: "state",
+						label: `State: ${filter.states.map((slug) => statusLabel(slug, states)).join(", ")}`,
+						cleared: { states: [] },
+					},
+				]),
+		...(filter.blocked === null
+			? []
+			: [
+					{
+						key: "blocked",
+						label: filter.blocked ? "Blocked" : "Not blocked",
+						cleared: { blocked: null },
+					},
+				]),
+		...(["labels", "priorities", "types", "assignees", "milestones"] as const).flatMap((field) =>
+			filter[field].length === 0
+				? []
+				: [
+						{
+							key: field,
+							label: `${FIELD[field].label}: ${filter[field].map((value) => valueText(field, value)).join(", ")}`,
+							cleared: { [field]: [] },
+						},
+					],
+		),
+	];
+
+	// A removed chip (or Clear) takes its focused button with it: once it is gone, focus goes where `afterRemoval` said,
+	// so the keyboard never drops to the page (SHIP-289.5 review).
+	const bar = useRef<HTMLDivElement>(null);
+	const pending = useRef<{ removed: string; focus: string | null } | null>(null);
+	const afterRemoval = useCallback((removed: string, focus: string | null): void => {
+		pending.current = { removed, focus };
+	}, []);
+	useLayoutEffect(() => {
+		const wanted = pending.current;
+		const root = bar.current;
+		if (wanted === null || root === null) return;
+		const gone =
+			wanted.removed === "clear"
+				? root.querySelector("[data-filter-clear]") === null
+				: root.querySelector(`[data-filter-chip="${wanted.removed}"]`) === null;
+		if (!gone) return;
+		pending.current = null;
+		const target =
+			(wanted.focus === null
+				? null
+				: root.querySelector<HTMLElement>(`[data-filter-chip="${wanted.focus}"] button`)) ??
+			root.querySelector<HTMLElement>("[data-issue-filter]");
+		target?.focus();
+	});
+
 	return (
-		<div className="flex min-w-0 flex-wrap items-center gap-2">
+		<div ref={bar} className="flex min-w-0 flex-wrap items-center gap-2">
 			<Menu open={open} onOpenChange={onOpenChange}>
 				<MenuTrigger data-issue-filter="" aria-keyshortcuts="F" className={TRIGGER}>
 					<ListFilter className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
@@ -232,32 +297,27 @@ export function IssueFilterMenu({
 					</FieldMenu>
 				</MenuContent>
 			</Menu>
-			{filter.states.length === 0 ? null : (
+			{chips.map((chip, index) => (
 				<Chip
-					label={`State: ${filter.states.map((slug) => statusLabel(slug, states)).join(", ")}`}
-					onRemove={() => onChange({ ...filter, states: [] })}
+					key={chip.key}
+					field={chip.key}
+					label={chip.label}
+					onRemove={() => {
+						// Focus goes to the next chip's ×, else the previous one's, else the Filter button.
+						const next = chips[index + 1] ?? chips[index - 1];
+						afterRemoval(chip.key, next?.key ?? null);
+						onChange({ ...filter, ...chip.cleared });
+					}}
 				/>
-			)}
-			{filter.blocked === null ? null : (
-				<Chip
-					label={filter.blocked ? "Blocked" : "Not blocked"}
-					onRemove={() => onChange({ ...filter, blocked: null })}
-				/>
-			)}
-			{(["labels", "priorities", "types", "assignees", "milestones"] as const).map((field) =>
-				filter[field].length === 0 ? null : (
-					<Chip
-						key={field}
-						label={`${FIELD[field].label}: ${filter[field].map((value) => valueText(field, value)).join(", ")}`}
-						onRemove={() => onChange({ ...filter, [field]: [] })}
-					/>
-				),
-			)}
+			))}
 			{on ? (
 				<button
 					type="button"
 					data-filter-clear=""
-					onClick={() => onChange(NO_FILTER)}
+					onClick={() => {
+						afterRemoval("clear", null);
+						onChange(NO_FILTER);
+					}}
 					className="rounded-sm px-1 text-muted-foreground text-xs underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
 				>
 					Clear
@@ -334,10 +394,18 @@ function Count({ n }: { n: number }): ReactElement {
 	return <span className="text-muted-foreground text-xs tabular-nums">{n}</span>;
 }
 
-function Chip({ label, onRemove }: { label: string; onRemove: () => void }): ReactElement {
+function Chip({
+	field,
+	label,
+	onRemove,
+}: {
+	field: string;
+	label: string;
+	onRemove: () => void;
+}): ReactElement {
 	return (
 		<span
-			data-filter-chip=""
+			data-filter-chip={field}
 			className="flex h-7 min-w-0 items-center gap-1 rounded-md bg-muted pr-0.5 pl-2 text-xs"
 		>
 			<span className="max-w-64 truncate" title={label}>

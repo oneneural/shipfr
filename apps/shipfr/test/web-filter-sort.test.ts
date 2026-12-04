@@ -392,6 +392,43 @@ describe.skipIf(browser === null)("filtering and sorting in the browser (SHIP-28
 		expect(errors()).toStrictEqual([]);
 	});
 
+	it("keeps focus on the filter bar as chips are removed from the keyboard, and on Filter after Clear", async () => {
+		const { open, errors } = await openAtlas();
+		const page = await open("?label=ui&type=bug&milestone=m-2");
+		await showsRows(page, ["ATL-43"]);
+		const focused = `document.activeElement?.closest("[data-filter-chip]")?.dataset.filterChip ?? (document.activeElement?.hasAttribute("data-issue-filter") ? "filter" : document.activeElement?.tagName)`;
+		// The middle chip's ×: focus goes to the next chip's ×.
+		await page.focus('[data-filter-chip="types"] button');
+		await page.keyboard.press("Enter");
+		await shows(page, `location.search === "?label=ui&milestone=m-2"`);
+		await shows(page, `${focused} === "milestones"`);
+		expect(search(page)).toBe("?label=ui&milestone=m-2");
+		// The last chip's ×: to the previous chip's.
+		await page.keyboard.press("Enter");
+		await shows(page, `${focused} === "labels"`);
+		expect(search(page)).toBe("?label=ui");
+		// The only chip's ×, by Space: to the Filter button, where F's menu opens from.
+		await page.keyboard.press(" ");
+		await shows(page, `${focused} === "filter"`);
+		expect(search(page)).toBe("");
+		await page.keyboard.press("Enter");
+		await page.waitForSelector("[data-filter-field]");
+		await closeMenus(page);
+
+		// A click on a chip's × does the same.
+		await page.goto(`${new URL(page.url()).origin}/projects/ATL?label=ui&type=bug`);
+		await showsRows(page, ["ATL-43", "ATL-44"]);
+		await page.click('[data-filter-chip="labels"] button');
+		await shows(page, `${focused} === "types"`);
+
+		// Clear: to the Filter button.
+		await page.focus("[data-filter-clear]");
+		await page.keyboard.press("Enter");
+		await shows(page, `${rowsExpression}.length === 8`);
+		await shows(page, `${focused} === "filter"`);
+		expect(errors()).toStrictEqual([]);
+	});
+
 	it("sorts the list and the board by each field, either way, ties in the manual order", async () => {
 		const { open, errors } = await openAtlas();
 		const page = await open();
@@ -434,6 +471,18 @@ describe.skipIf(browser === null)("filtering and sorting in the browser (SHIP-28
 			page,
 			`document.querySelector("[data-reorder-off]")?.textContent.includes("Sorted by Title, so reordering is off.")`,
 		);
+		// The rows' instructions say so too, for screen readers.
+		const hint =
+			"Sorted by Title, so reordering is off. Choose Manual order in Display to reorder.";
+		expect(await js<string>(page, `document.querySelector("[data-order-hint]").textContent`)).toBe(
+			hint,
+		);
+		expect(
+			await js<string>(
+				page,
+				`document.getElementById(document.querySelector('[data-issue="ATL-45"]').getAttribute("aria-describedby")).textContent`,
+			),
+		).toBe(hint);
 		// The keyboard's move says why and moves nothing; the footer no longer offers it.
 		await page.focus('[data-issue="ATL-45"]');
 		await page.keyboard.press("Alt+ArrowDown");
@@ -490,6 +539,9 @@ describe.skipIf(browser === null)("filtering and sorting in the browser (SHIP-28
 		await page.click('[data-layout="list"]');
 		await page.click("text=Use manual order");
 		await shows(page, `document.querySelector("[data-reorder-off]") === null`);
+		expect(await js<string>(page, `document.querySelector("[data-order-hint]").textContent`)).toBe(
+			"Alt with the up or down arrow moves the issue in its group, with Shift to its top or bottom. Or drag it.",
+		);
 		expect(search(page)).toBe("");
 		await page.focus('[data-issue="ATL-42"]');
 		await page.keyboard.press("Alt+ArrowDown");
