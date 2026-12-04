@@ -14,7 +14,7 @@ export function registerImport(cli: Runner, program: Command): void {
 	group
 		.command("backlog <folder>")
 		.description(
-			"map a Backlog.md folder (the one holding config.yml) into an empty project: --dry-run reports every file it would write, --apply writes them, --verify proves nothing was lost",
+			"map a Backlog.md folder (the one holding tasks/, with config.yml inside or backlog.config.yml beside it), or the project holding backlog.config.yml, into an empty project: --dry-run reports every file it would write, --apply writes them, --verify proves nothing was lost",
 		)
 		.option("--dry-run", "report the plan and write nothing")
 		.option(

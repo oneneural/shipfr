@@ -90,6 +90,8 @@ export interface ImportSource {
 	readonly folder: string;
 	readonly revision: string;
 	readonly files: number;
+	/** The config's path relative to the folder: `config.yml` or `../backlog.config.yml`. */
+	readonly configPath: string;
 	readonly config: BacklogConfig;
 	readonly records: readonly SourceRecord[];
 	readonly problems: readonly SourceProblem[];
@@ -144,15 +146,42 @@ const TASK_KEYS = new Set([
 const MILESTONE_KEYS = new Set(["id", "title"]);
 const DOCUMENT_KEYS = new Set(["id", "title", "type", "created_date", "updated_date"]);
 const DECISION_KEYS = new Set(["id", "title", "date", "status", "updated_date"]);
-/** The `config.yml` settings ShipFR keeps, in `extensions.backlog.config` (ADR 0017). */
-const KEPT_SETTINGS = ["project_name", "task_prefix", "default_status", "statuses", "labels"];
+/**
+ * The config settings ShipFR keeps, in `extensions.backlog.config` (ADR 0017); `definition_of_done` also goes into a
+ * workflow file the import writes (SHIP-290).
+ */
+export const KEPT_SETTINGS: readonly string[] = [
+	"project_name",
+	"task_prefix",
+	"default_status",
+	"statuses",
+	"labels",
+	"definition_of_done",
+];
+/**
+ * A task's priority as ShipFR writes it, by the source value in lower case: ShipFR's own four, and MoSCoW's (Backlog.md
+ * 1.57 projects): Must high, Should medium, Could low, Later none (decision-47 2-A).
+ */
+const PRIORITY_MAP: Readonly<Record<string, string | null>> = {
+	urgent: "urgent",
+	high: "high",
+	medium: "medium",
+	low: "low",
+	must: "high",
+	should: "medium",
+	could: "low",
+	later: null,
+};
 
 const LOSSY_MESSAGES: Readonly<Record<ImportLossyItem, string>> = {
 	file_name: "File names follow ShipFR's <id>-<slug>.md; nothing refers to a Backlog.md file name.",
 	frontmatter_style: "Frontmatter key order and quoting are ShipFR's; the values are equal.",
 	section_markers: "Backlog.md's section marker lines are removed.",
 	criteria_ids: "Criteria IDs #n become AC-n (and DOD-n).",
-	headings_demoted: "Headings inside a marked section move down one level.",
+	headings_demoted:
+		"Headings inside a marked section move down one level, or two in a section that holds a level-1 heading.",
+	priority:
+		"A priority written otherwise becomes ShipFR's (Must high, Should medium, Could low, Later none); the value as written stays in the extension.",
 	assignee:
 		"A leading @ (or a second entry) is dropped from assignee; the list stays in the extension.",
 	updated_date:
@@ -163,7 +192,7 @@ const LOSSY_MESSAGES: Readonly<Record<ImportLossyItem, string>> = {
 	document_type: "A document's type is kept in the extension.",
 	archived: "Archived tasks become Canceled (archived milestones done), flagged in the extension.",
 	draft: "Drafts become Backlog, flagged in the extension.",
-	config_settings: "config.yml settings with no meaning in ShipFR are not kept.",
+	config_settings: "Config settings with no meaning in ShipFR are not kept.",
 	default_status:
 		"default_status is kept in the extension, but new issues start in the workflow's first state.",
 	id_key:
@@ -218,7 +247,9 @@ export function planBacklogImport(source: ImportSource, target: ImportTarget): B
 	): void => {
 		const key = `${kind}\u0000${from}\u0000${to}`;
 		const now = fields.get(key);
-		fields.set(key, { kind, from, to, kept, records: (now?.records ?? 0) + 1 });
+		// One record changed is enough for the field to be changed (MoSCoW priorities beside ShipFR's own).
+		const sticky = now?.kept === "changed" ? "changed" : kept;
+		fields.set(key, { kind, from, to, kept: sticky, records: (now?.records ?? 0) + 1 });
 	};
 	const unresolved: ImportUnresolved[] = [];
 	const references: ImportReference[] = [];
@@ -578,9 +609,19 @@ export function planBacklogImport(source: ImportSource, target: ImportTarget): B
 		}
 		const labels = listOf(data.labels);
 		if (labels.length > 0) field("task", "labels", "labels", "exact");
-		const priority =
+		// priority: ShipFR's own four, or MoSCoW's (decision-47 2-A), case ignored; the value as written stays in the
+		// extension whenever `priority` doesn't say it exactly, Later (no priority) included.
+		const writtenPriority =
 			typeof data.priority === "string" && data.priority !== "" ? data.priority : null;
-		if (priority !== null) field("task", "priority", "priority", "exact");
+		let priority: string | null = null;
+		if (writtenPriority !== null) {
+			priority = mappedPriority(writtenPriority);
+			if (priority !== writtenPriority) {
+				ext.priority = writtenPriority;
+				entry.lossy.add("priority");
+			}
+			field("task", "priority", "priority", priority === writtenPriority ? "exact" : "changed");
+		}
 		const type = typeof data.type === "string" && data.type !== "" ? data.type : null;
 		if (type !== null) field("task", "type", "type", "exact");
 
@@ -702,11 +743,13 @@ export function planBacklogImport(source: ImportSource, target: ImportTarget): B
 		if (body.markers > 0) entry.lossy.add("section_markers");
 		if (body.criteria > 0) entry.lossy.add("criteria_ids");
 		if (body.demoted > 0) entry.lossy.add("headings_demoted");
+		// A section that holds a level-1 heading moves down two levels; the check moves it back up two (SHIP-290).
+		if (body.downTwo.length > 0) ext.headings_down_two = [...body.downTwo];
 		for (const heading of body.unmovable) {
 			refuse(entry, {
 				code: "import.heading_unmovable",
 				severity: "error",
-				message: `The level-${heading.level} heading ${JSON.stringify(heading.text)} inside a section can't move down a level (ADR 0017 call 6); fix it in Backlog.md first.`,
+				message: `The level-${heading.level} heading ${JSON.stringify(heading.text)} inside a section can't move down ${heading.down === 2 ? "two levels, as its section holds a level-1 heading" : "a level"} (ADR 0017 call 6); fix it in Backlog.md first.`,
 				line: record.bodyLine + heading.line - 1,
 			});
 		}
@@ -848,6 +891,9 @@ export function planBacklogImport(source: ImportSource, target: ImportTarget): B
 	}
 	const dropped = config.keys.filter((key) => !KEPT_SETTINGS.includes(key));
 	if (workflowFile !== null) field("config", "statuses", `${workflowFile.path}`, "changed");
+	if (workflowFile !== null && config.definitionOfDone.length > 0) {
+		field("config", "definition_of_done", `${workflowFile.path} definition_of_done`, "exact");
+	}
 
 	// The invalid records, the files and the report.
 	for (const entry of all) {
@@ -907,6 +953,7 @@ export function planBacklogImport(source: ImportSource, target: ImportTarget): B
 			folder: source.folder,
 			revision: source.revision,
 			files: source.files,
+			config: source.configPath,
 			project_name: config.projectName,
 			task_prefix: config.taskPrefix,
 		},
@@ -936,12 +983,22 @@ export function planBacklogImport(source: ImportSource, target: ImportTarget): B
 	};
 }
 
+/**
+ * The priority ShipFR writes for a Backlog.md one (`PRIORITY_MAP`), null for none; any other value as it is, which
+ * ShipFR's rules then refuse.
+ */
+export function mappedPriority(written: string): string | null {
+	const mapped = PRIORITY_MAP[written.trim().toLowerCase()];
+	return mapped === undefined ? written : mapped;
+}
+
 const LOSSY_ORDER: readonly ImportLossyItem[] = [
 	"file_name",
 	"frontmatter_style",
 	"section_markers",
 	"criteria_ids",
 	"headings_demoted",
+	"priority",
 	"assignee",
 	"updated_date",
 	"ordinal",
@@ -1002,6 +1059,12 @@ function workflowBytes(
 			{ slug: "canceled", label: "Canceled", category: "canceled" },
 			first === undefined ? [] : [first],
 		),
+		...(config.definitionOfDone.length === 0
+			? []
+			: [
+					"definition_of_done:",
+					...config.definitionOfDone.map((item) => `  - ${JSON.stringify(item)}`),
+				]),
 		"---",
 		"",
 		"Imported from Backlog.md: its statuses in order, then Canceled. Imported issues keep their states without their gates being checked, and archived tasks are Canceled.",

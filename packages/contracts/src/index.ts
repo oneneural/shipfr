@@ -309,6 +309,13 @@ export {
 	type ShowMilestoneInput,
 } from "./milestone.ts";
 export {
+	type IssueRank,
+	RANK_PLACES,
+	type RankedIssue,
+	type RankIssueInput,
+	type RankPlace,
+} from "./rank.ts";
+export {
 	type NextIssue,
 	type NextIssueInput,
 	READY_EXCLUSIONS,

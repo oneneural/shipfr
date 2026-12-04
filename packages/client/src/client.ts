@@ -175,6 +175,7 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
 		postProgress: call("postProgress"),
 		postHandoff: call("postHandoff"),
 		submitIssue: call("submitIssue"),
+		rankIssue: call("rankIssue"),
 		importBacklog: call("importBacklog"),
 		status: () => request("GET", SERVICE_STATUS_ROUTE),
 		stop: () => request("POST", SERVICE_STOP_ROUTE, {}),

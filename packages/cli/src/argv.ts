@@ -118,6 +118,7 @@ export function commandOf(argv: readonly string[]): CommandName {
 		if (words[1] === "show") return "issue.show";
 		if (words[1] === "context") return "issue.context";
 		if (words[1] === "edit") return "issue.edit";
+		if (words[1] === "rank") return "issue.rank";
 		if (words[1] === "block") return "issue.block";
 		if (words[1] === "unblock") return "issue.unblock";
 		if (words[1] === "dep" && words[2] === "add") return "issue.dep.add";

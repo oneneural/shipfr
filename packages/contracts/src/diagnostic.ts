@@ -113,6 +113,8 @@ export type DiagnosticCode =
 	| "project.home_branch_recorded"
 	| "project.binding_stale"
 	| "repositories.invalid"
+	/** A `rank` that isn't 1 to 64 base-62 digits ending in another digit than 0 (ADR 0018): it sorts at its number. */
+	| "rank.invalid"
 	| "home.overridden"
 	| "index.bypassed"
 	| "index.rebuilt"

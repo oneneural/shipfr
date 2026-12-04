@@ -20,6 +20,7 @@ import type {
 	NextIssueInput,
 	PostHandoffInput,
 	PostProgressInput,
+	RankIssueInput,
 	ReadyIssuesInput,
 	RebuildIndexInput,
 	ReleaseClaimInput,
@@ -223,6 +224,19 @@ const editIssue = exact<EditIssueInput>()(
 			.strictObject({ name: text, mode: z.enum(["append", "set"]), text: text })
 			.readonly()
 			.exactOptional(),
+		expected_revision: text.exactOptional(),
+		idempotency_key: text.exactOptional(),
+		holder: holder.exactOptional(),
+		actor: text.exactOptional(),
+	}),
+);
+
+const rankIssue = exact<RankIssueInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		ref: text,
+		to: z.enum(["top", "bottom", "before", "after", "none"]),
+		anchor: text.exactOptional(),
 		expected_revision: text.exactOptional(),
 		idempotency_key: text.exactOptional(),
 		holder: holder.exactOptional(),
@@ -562,5 +576,6 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	postProgress,
 	postHandoff,
 	submitIssue,
+	rankIssue,
 	importBacklog,
 };

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createBacklogReader } from "../src/index.ts";
@@ -85,5 +85,70 @@ describe("createBacklogReader", () => {
 		expect(await reader.readBacklogFolder(root, "nowhere")).toStrictEqual({ kind: "missing" });
 		expect(await reader.readBacklogFolder(root, "tasks")).toStrictEqual({ kind: "not_backlog" });
 		expect(await reader.readBacklogFolder(root, "config.yml")).toStrictEqual({ kind: "missing" });
+	});
+
+	it("names config.yml as the config of a folder that holds it", async () => {
+		const read = await createBacklogReader().readBacklogFolder(source(), ".");
+		if (read.kind !== "read") throw new Error(read.kind);
+		expect(read.config).toBe("config.yml");
+	});
+});
+
+// SHIP-290: Backlog.md 1.57 keeps its settings in backlog.config.yml beside the backlog folder, and that file wins over
+// config.yml inside, as Backlog.md reads it.
+describe("createBacklogReader with backlog.config.yml (Backlog.md 1.57)", () => {
+	function project(): string {
+		const root = join(tempFolder(), "project");
+		write(root, "backlog.config.yml", 'project_name: "Atlas"\nbacklog_directory: "backlog"\n');
+		write(root, "backlog/tasks/atl-1 - One.md", "---\nid: ATL-1\n---\n");
+		write(root, "backlog/docs/doc-1 - Guide.md", "---\nid: doc-1\n---\n");
+		return root;
+	}
+
+	it("reads backlog.config.yml beside the folder, writing nothing", async () => {
+		const root = project();
+		const before = snapshot(root);
+		const read = await createBacklogReader().readBacklogFolder(root, "backlog");
+		expect(snapshot(root)).toStrictEqual(before);
+		if (read.kind !== "read") throw new Error(read.kind);
+		expect(read.folder.endsWith("/project/backlog")).toBe(true);
+		expect(read.config).toBe("../backlog.config.yml");
+		expect(read.files.map((f) => f.path)).toStrictEqual([
+			"../backlog.config.yml",
+			"docs/doc-1 - Guide.md",
+			"tasks/atl-1 - One.md",
+		]);
+		expect(new TextDecoder().decode(read.files[0]?.bytes)).toContain("Atlas");
+	});
+
+	it("takes backlog.config.yml over a config.yml inside, as Backlog.md does", async () => {
+		const root = project();
+		write(root, "backlog/config.yml", 'project_name: "Old"\n');
+		const read = await createBacklogReader().readBacklogFolder(root, "backlog");
+		if (read.kind !== "read") throw new Error(read.kind);
+		expect(read.config).toBe("../backlog.config.yml");
+		expect(read.files.map((f) => f.path)).not.toContain("config.yml");
+	});
+
+	it("gives the project's root, with its config, when given the folder holding backlog.config.yml", async () => {
+		const root = project();
+		const read = await createBacklogReader().readBacklogFolder(root, ".");
+		if (read.kind !== "root") throw new Error(read.kind);
+		expect(read.folder.endsWith("/project")).toBe(true);
+		expect(read.config.path).toBe("backlog.config.yml");
+		expect(new TextDecoder().decode(read.config.bytes)).toContain("backlog_directory");
+	});
+
+	it("never reads backlog.config.yml through a symbolic link", async () => {
+		const root = project();
+		const real = join(root, "..", "real.yml");
+		writeFileSync(real, 'project_name: "Elsewhere"\n');
+		rmSync(join(root, "backlog.config.yml"));
+		symlinkSync(real, join(root, "backlog.config.yml"));
+		const read = await createBacklogReader().readBacklogFolder(root, "backlog");
+		if (read.kind !== "read") throw new Error(read.kind);
+		expect(read.config).toBe("../backlog.config.yml");
+		expect(read.files.map((f) => f.path)).not.toContain("../backlog.config.yml");
+		expect(read.skipped.map((s) => s.path)).toStrictEqual(["../backlog.config.yml"]);
 	});
 });

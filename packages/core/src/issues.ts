@@ -33,10 +33,11 @@ import { failure, success } from "./outcome.ts";
 import { checkPage, pageOf } from "./page.ts";
 import { childrenOf, childrenProgress, parentOf, resolveParent } from "./parents.ts";
 import type { ClaimReader, Clock, ContentReader, SourceRead } from "./ports.ts";
+import { numberKey } from "./rank.ts";
 import { type ProjectWorkflow, parseState, readWorkflow, statesOf } from "./workflow.ts";
 
 /**
- * A project's issues, sorted by readable number, optionally kept to some statuses (SHIP-26) and to blocked issues or
+ * A project's issues in its manual order (ADR 0018: by rank, an issue without one at its readable number), optionally kept to some statuses (SHIP-26) and to blocked issues or
  * the others (SHIP-83), one page at a time when asked (SHIP-273.2), each with its live claim (SHIP-260): the page's
  * claims come from one read-only pass over the runtime store, never creating or migrating it.
  */
@@ -89,22 +90,25 @@ export async function listIssues(
 		if (!found.ok) return found;
 		milestone = { uid: found.value.uid, id: found.value.id };
 	}
-	// A file whose status can't be read is kept by every filter, so a problem never hides behind one.
-	const kept = files.filter(
-		({ detail }) =>
-			(wanted === null || detail.status === null || wanted.includes(detail.status)) &&
-			(blocked === undefined || detail.blocked === blocked || blockedUnknown(detail)) &&
-			(parent === null || (detail.parent_uid === parent.uid && detail.uid !== parent.uid)) &&
-			(milestone === null || detail.milestone_uid === milestone.uid) &&
-			matches(labels.value, detail.labels, unreadable(detail, "labels")) &&
-			matches(
-				assignees.value,
-				detail.assignee === null ? [] : [detail.assignee],
-				unreadable(detail, "assignee"),
-			) &&
-			matches(types.value, detail.type == null ? [] : [detail.type], unreadable(detail, "type")),
-	);
-	// The order is the readable number's; the cursor is bound to the project and the filters as resolved.
+	// A file whose status can't be read is kept by every filter, so a problem never hides behind one. The order is the
+	// project's manual order (ADR 0018), the same in every view.
+	const kept = [...files]
+		.sort(byPlace)
+		.filter(
+			({ detail }) =>
+				(wanted === null || detail.status === null || wanted.includes(detail.status)) &&
+				(blocked === undefined || detail.blocked === blocked || blockedUnknown(detail)) &&
+				(parent === null || (detail.parent_uid === parent.uid && detail.uid !== parent.uid)) &&
+				(milestone === null || detail.milestone_uid === milestone.uid) &&
+				matches(labels.value, detail.labels, unreadable(detail, "labels")) &&
+				matches(
+					assignees.value,
+					detail.assignee === null ? [] : [detail.assignee],
+					unreadable(detail, "assignee"),
+				) &&
+				matches(types.value, detail.type == null ? [] : [detail.type], unreadable(detail, "type")),
+		);
+	// The cursor is bound to the project and the filters as resolved.
 	const page = pageOf(
 		kept,
 		JSON.stringify([
@@ -374,6 +378,21 @@ export async function loadProjectIssues(
 		if (read.kind !== "missing") files.push(viewIssue(name, read, slugs));
 	}
 	return success({ files: checkIssueSet(project, files).sort(byNumber), workflow });
+}
+
+/**
+ * Where an issue sorts in its project's manual order (ADR 0018): its rank, else the number key of its readable ID (from
+ * `id`, else from the file name); null when it has neither, so it sorts last.
+ */
+export function placeOf(file: IssueFile): string | null {
+	if (file.detail.rank != null) return file.detail.rank;
+	const id = numberOf(file);
+	return id === null ? null : numberKey(id);
+}
+
+/** The project's manual order (ADR 0018): by place (none last), then as `byNumber`. */
+export function byPlace(a: IssueFile, b: IssueFile): number {
+	return compare(placeOf(a), placeOf(b)) || byNumber(a, b);
 }
 
 /** By readable number (from `id`, else from the file name; neither last), then ID, UID and file. */

@@ -213,6 +213,7 @@ export function issueShow(
 		...optional("Labels", issue.labels.length === 0 ? null : issue.labels.join(", ")),
 		...optional("Estimate", estimateText(issue)),
 		...optional("Due", issue.due),
+		...optional("Rank", issue.rank ?? null),
 		...blockers.map((b, i): [string, string] => [
 			i === 0 ? "Waits on" : "",
 			blockerText(b, ctx, states),

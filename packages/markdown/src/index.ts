@@ -4,6 +4,7 @@ export {
 	type BacklogMarker,
 	backlogBody,
 	backlogMarkers,
+	type RestoreBacklogBodyOptions,
 	restoreBacklogBody,
 	type UnmovableHeading,
 } from "./backlog-body.ts";

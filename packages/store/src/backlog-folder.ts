@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { constants, type Dirent } from "node:fs";
 import { lstat, open, readdir, realpath, stat } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type { BacklogFile, BacklogFolderRead, BacklogReader } from "@shipfr/core";
 import { errorCode } from "./io-failure.ts";
 
@@ -9,6 +9,8 @@ import { errorCode } from "./io-failure.ts";
 const MAX_FILE_BYTES = 1024 * 1024;
 const NOT_THERE = new Set(["ENOENT", "ENOTDIR"]);
 const CONFIG = "config.yml";
+/** Backlog.md 1.57's config, beside the backlog folder; it wins over `config.yml` inside (SHIP-290). */
+const ROOT_CONFIG = "backlog.config.yml";
 /** The folders the import reads (ADR 0017); only `docs/` is read with its subfolders. */
 const FOLDERS: readonly { readonly path: string; readonly deep: boolean }[] = [
 	{ path: "tasks", deep: false },
@@ -23,9 +25,10 @@ const FOLDERS: readonly { readonly path: string; readonly deep: boolean }[] = [
 const READ_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 
 /**
- * Reads Backlog.md folders for the import (ADR 0017): `config.yml` and the `.md` files of the folders the import
- * maps, every file opened read-only without following a symbolic link. Nothing is created, changed or locked, so a
- * dry run leaves the source byte for byte as it was.
+ * Reads Backlog.md folders for the import (ADR 0017): the config (`backlog.config.yml` beside the folder, or
+ * `config.yml` inside) and the `.md` files of the folders the import maps, every file opened read-only without
+ * following a symbolic link. Nothing is created, changed or locked, so a dry run leaves the source byte for byte as it
+ * was.
  */
 export function createBacklogReader(): BacklogReader {
 	return {
@@ -41,16 +44,26 @@ export function createBacklogReader(): BacklogReader {
 			}
 			const files: BacklogFile[] = [];
 			const skipped: { path: string; reason: string }[] = [];
-			const config = await readFile(folder, CONFIG);
-			if (config.kind === "missing") return { kind: "not_backlog" };
-			if (config.kind === "skipped") skipped.push({ path: CONFIG, reason: config.reason });
-			else files.push(config.file);
+			// Backlog.md's own order: backlog.config.yml at the project's root when present, else config.yml inside.
+			let name = `../${ROOT_CONFIG}`;
+			let config = await readFile(dirname(folder), ROOT_CONFIG);
+			if (config.kind === "missing") {
+				name = CONFIG;
+				config = await readFile(folder, CONFIG);
+			}
+			if (config.kind === "missing") {
+				const root = await readFile(folder, ROOT_CONFIG);
+				if (root.kind === "read") return { kind: "root", folder, config: root.file };
+				return { kind: "not_backlog" };
+			}
+			if (config.kind === "skipped") skipped.push({ path: name, reason: config.reason });
+			else files.push({ ...config.file, path: name });
 			for (const { path: inside, deep } of FOLDERS) {
 				await walk(folder, inside, deep, files, skipped);
 			}
 			files.sort((a, b) => compare(a.path, b.path));
 			skipped.sort((a, b) => compare(a.path, b.path));
-			return { kind: "read", folder, files, skipped, revision: revisionOf(files) };
+			return { kind: "read", folder, config: name, files, skipped, revision: revisionOf(files) };
 		},
 	};
 }
