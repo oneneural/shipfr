@@ -327,7 +327,7 @@ describe("a signed-in browser's calls", () => {
 		expect(unnamed.inputs).toStrictEqual([withoutActor]);
 	});
 
-	it("calls only ADR 0020's list: the app's reads, createIssue, editIssue and rankIssue (SHIP-289.2, SHIP-289.3)", async () => {
+	it("calls only ADR 0020's list: the app's reads, createIssue, editIssue, rankIssue and resetClaims (SHIP-289.2, SHIP-289.3, SHIP-289.9)", async () => {
 		const { fromPage, cookie, calls } = await signedIn();
 		const allowed = [
 			"listProjects",
@@ -345,6 +345,7 @@ describe("a signed-in browser's calls", () => {
 			"createIssue",
 			"editIssue",
 			"rankIssue",
+			"resetClaims",
 		] as const;
 		for (const method of allowed) {
 			expect((await fromPage(API_ROUTES[method], cookie)).status, method).not.toBe(403);
@@ -353,7 +354,16 @@ describe("a signed-in browser's calls", () => {
 			(method) => !(allowed as readonly string[]).includes(method),
 		);
 		expect(others).toEqual(
-			expect.arrayContaining(["addProject", "setHome", "mountDocs", "importBacklog", "claimIssue"]),
+			expect.arrayContaining([
+				"addProject",
+				"setHome",
+				"mountDocs",
+				"importBacklog",
+				"claimIssue",
+				"releaseClaim",
+				"revokeClaim",
+				"renewClaim",
+			]),
 		);
 		for (const method of others) {
 			const response = await fromPage(API_ROUTES[method], cookie);
@@ -458,6 +468,45 @@ describe("a signed-in browser's calls", () => {
 			{ ...move, actor: "dana" },
 			{ ...move, actor: "ship-cl" },
 		]);
+	});
+
+	it("resets a project's claims as the local user, whatever actor the page sent (SHIP-289.9)", async () => {
+		const { request, cookie, inputs } = await signedIn("dana");
+		const reset = { scope: { cwd: "/", project: "ATL" } };
+		const page = await request(API_ROUTES.resetClaims, {
+			method: "POST",
+			headers: { "content-type": "application/json", cookie, origin: BASE },
+			body: JSON.stringify({ ...reset, actor: "mallory" }),
+		});
+		expect(page.status).toBe(200);
+		await request(API_ROUTES.resetClaims, {
+			method: "POST",
+			headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` },
+			body: JSON.stringify({ ...reset, actor: "ship-cl" }),
+		});
+		expect(inputs).toStrictEqual([
+			{ ...reset, actor: "dana" },
+			{ ...reset, actor: "ship-cl" },
+		]);
+	});
+
+	it("refuses a browser's reset when the service can't name the local user, changing nothing (SHIP-289.9)", async () => {
+		const { request, cookie, calls } = await signedIn();
+		const response = await request(API_ROUTES.resetClaims, {
+			method: "POST",
+			headers: { "content-type": "application/json", cookie, origin: BASE },
+			body: JSON.stringify({ scope: { cwd: "/", project: "ATL" }, actor: "mallory" }),
+		});
+		expect(response.status).toBe(400);
+		expect(await response.json()).toMatchObject({
+			ok: false,
+			error: {
+				code: "invalid_input",
+				message: expect.stringContaining("who reset the claims"),
+				hint: expect.stringContaining("shipfr project reset-claims"),
+			},
+		});
+		expect(calls).toEqual([]);
 	});
 
 	it("never lets the cookie stand in for a wrong token", async () => {
