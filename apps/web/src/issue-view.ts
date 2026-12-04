@@ -1,9 +1,9 @@
-import { cookieValue } from "./lib/cookies.ts";
+import { useSyncExternalStore } from "react";
+import { cookieText, cookieValue, writeCookie } from "./lib/cookies.ts";
 
 /**
  * How an opened issue shows: as a full page in place of the list (the default, decision-23), or in a pane beside it
- * (SHIP-11.5). The switch is a cookie like the theme (`lib/cookies.ts`); nothing in the app writes it yet. The setting
- * that will (SHIP-258) writes `pane` or clears it with `cookieText`.
+ * (SHIP-11.5). The choice is a cookie like the theme (`lib/cookies.ts`), made in the issues' Display menu (SHIP-289.8).
  */
 export type IssueView = "page" | "pane";
 
@@ -12,6 +12,29 @@ export const ISSUE_VIEW_COOKIE = "shipfr_issue_view";
 /** The pane when the cookie says exactly `pane`, otherwise the full page. */
 export function issueViewFromCookie(cookies: string): IssueView {
 	return cookieValue(cookies, ISSUE_VIEW_COOKIE) === "pane" ? "pane" : "page";
+}
+
+/** The cookie that keeps a choice; the full page, the default, is kept by clearing it. */
+export function issueViewCookie(view: IssueView): string {
+	return cookieText(ISSUE_VIEW_COOKIE, view === "pane" ? "pane" : null);
+}
+
+const listeners = new Set<() => void>();
+
+function subscribe(listener: () => void): () => void {
+	listeners.add(listener);
+	return () => listeners.delete(listener);
+}
+
+/** The chosen view, read from its cookie, so every part of the page shows the same one and follows a change at once. */
+export function useIssueView(): IssueView {
+	return useSyncExternalStore(subscribe, () => issueViewFromCookie(document.cookie));
+}
+
+/** Keeps a new choice and applies it at once: an issue open in the list's view shows the new way. */
+export function chooseIssueView(view: IssueView): void {
+	writeCookie(issueViewCookie(view));
+	for (const listener of listeners) listener();
 }
 
 /**

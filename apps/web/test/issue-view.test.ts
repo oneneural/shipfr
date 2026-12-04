@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	ISSUE_VIEW_COOKIE,
+	issueViewCookie,
 	issueViewFromCookie,
 	keepsListMounted,
 	opensAnIssue,
@@ -16,6 +17,17 @@ describe("the issue view switch", () => {
 		expect(issueViewFromCookie(`${ISSUE_VIEW_COOKIE}=Pane`)).toBe("page");
 		expect(issueViewFromCookie(`${ISSUE_VIEW_COOKIE}=panel`)).toBe("page");
 		expect(issueViewFromCookie(`x${ISSUE_VIEW_COOKIE}=pane`)).toBe("page");
+	});
+
+	it("keeps the pane in the cookie, and the full page, the default, by clearing it (SHIP-289.8)", () => {
+		expect(issueViewCookie("pane")).toBe(
+			"shipfr_issue_view=pane; Path=/; Max-Age=34560000; SameSite=Strict",
+		);
+		expect(issueViewCookie("page")).toBe("shipfr_issue_view=; Path=/; Max-Age=0; SameSite=Strict");
+		// What the setting writes reads back as the same choice.
+		for (const view of ["page", "pane"] as const) {
+			expect(issueViewFromCookie(issueViewCookie(view).split(";")[0] ?? "")).toBe(view);
+		}
 	});
 });
 

@@ -14,6 +14,7 @@ import {
 	useMemo,
 	useRef,
 } from "react";
+import { chooseIssueView, type IssueView, useIssueView } from "../issue-view.ts";
 import {
 	countByStatus,
 	hasValue,
@@ -434,9 +435,18 @@ function directionsOf(key: SortKey): readonly SortDirection[] {
 	return [first, first === "asc" ? "desc" : "asc"];
 }
 
+/** How an opened issue shows (SHIP-289.8): the full page, the default (decision-23), first. */
+const ISSUE_VIEWS: readonly { readonly view: IssueView; readonly label: string }[] = [
+	{ view: "page", label: "Full page" },
+	{ view: "pane", label: "Pane beside the list" },
+];
+
 /**
  * Display (wireframes 01 and 02, SHIP-289.5): what the issues are sorted by, the manual order or a field, and which
- * way. Under any sort but the manual order the issues can't be moved in the order, and the menu says so.
+ * way. Under any sort but the manual order the issues can't be moved in the order, and the menu says so. Below, how an
+ * issue opens, as a full page or in a pane beside the list (SHIP-289.8): this browser's choice for every project, kept
+ * in its cookie (`issue-view.ts`), where the sort is the URL's. Choosing one closes the menu: with an issue open in the
+ * pane, the full page takes the list's place, menu and all.
  */
 export function IssueSortMenu({
 	sort,
@@ -449,6 +459,7 @@ export function IssueSortMenu({
 	writable: boolean;
 }): ReactElement {
 	const manual = sort.key === "manual";
+	const issueView = useIssueView();
 	return (
 		<Menu>
 			<MenuTrigger data-issue-sort="" className={TRIGGER}>
@@ -493,6 +504,18 @@ export function IssueSortMenu({
 						) : null}
 					</>
 				)}
+				<MenuSeparator />
+				<MenuLabel>Open issues</MenuLabel>
+				<MenuRadioGroup
+					value={issueView}
+					onValueChange={(view: IssueView) => chooseIssueView(view)}
+				>
+					{ISSUE_VIEWS.map(({ view, label }) => (
+						<MenuRadioItem key={view} value={view} data-issue-view={view}>
+							{label}
+						</MenuRadioItem>
+					))}
+				</MenuRadioGroup>
 			</MenuContent>
 		</Menu>
 	);

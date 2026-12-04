@@ -10,10 +10,12 @@ import type {
 	MilestoneShow,
 	ProjectDetail,
 	ProjectList,
+	ProjectSummary,
 	SearchResult,
 } from "@shipfr/contracts";
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
-import { unwrap } from "./state.ts";
+import { PAUSE_POLL_MS, type Pause, pauseOf } from "./paused.ts";
+import { ApiError, unwrap } from "./state.ts";
 
 /**
  * The one way the app reaches ShipFR: the local service that served this page, with no token. The browser sends its
@@ -76,6 +78,24 @@ export const projectQuery = (projectUid: string) =>
 		queryKey: ["project", projectUid, "detail"],
 		queryFn: (): Promise<ProjectDetail> =>
 			unwrap(service.showProject({ cwd: NO_FOLDER, project: projectUid })),
+	});
+
+/**
+ * Whether a project is paused (`paused.ts`): the warnings of a read of the project. Under the project's key, so any
+ * change in it reads it again; a project in Git is also read again every `PAUSE_POLL_MS` while the page is in view,
+ * since a branch switch gives no event.
+ */
+export const pauseQuery = (project: Pick<ProjectSummary, "uid" | "git">) =>
+	queryOptions({
+		queryKey: ["project", project.uid, "pause"],
+		queryFn: async (): Promise<Pause | null> => {
+			const outcome = await service.showProject({ cwd: NO_FOLDER, project: project.uid });
+			if (!outcome.ok) throw new ApiError(outcome.error);
+			return pauseOf(outcome.warnings);
+		},
+		refetchInterval: project.git === null ? false : PAUSE_POLL_MS,
+		// The next poll asks again; a failed read shows no notice rather than retrying at once.
+		retry: false,
 	});
 
 /**
