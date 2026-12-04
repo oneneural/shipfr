@@ -1,6 +1,6 @@
 # Manual order
 
-How core keeps a project's one manual order (SHIP-289.1, [ADR 0018](../../../docs/adr/0018-manual-order.md), decision-46). The code is `src/rank.ts` (rank strings, number keys, the rank a move picks, the rebalance plan and its write order; pure), `src/rank-issue.ts` (`rankIssue`, behind `ShipfrApi.rankIssue`) and `placeOf` and `byPlace` in `src/issues.ts`.
+How core keeps a project's one manual order (SHIP-289.1, [ADR 0018](../../../docs/adr/0018-manual-order.md), decision-46). The code is `src/rank.ts` (rank strings, number keys, the rank a move picks, the rebalance plan and its write order; pure), `src/rank-issue.ts` (`rankIssue`, behind `ShipfrApi.rankIssue`, which the CLI's `issue rank`, MCP's `issue_rank` and the web list's drag and keys call) and `placeOf` and `byPlace` in `src/issues.ts`.
 
 ## Where an issue sorts
 

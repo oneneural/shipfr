@@ -327,7 +327,7 @@ describe("a signed-in browser's calls", () => {
 		expect(unnamed.inputs).toStrictEqual([withoutActor]);
 	});
 
-	it("calls only ADR 0020's list: the app's reads, createIssue and editIssue (SHIP-289.2)", async () => {
+	it("calls only ADR 0020's list: the app's reads, createIssue, editIssue and rankIssue (SHIP-289.2, SHIP-289.3)", async () => {
 		const { fromPage, cookie, calls } = await signedIn();
 		const allowed = [
 			"listProjects",
@@ -344,6 +344,7 @@ describe("a signed-in browser's calls", () => {
 			"listAgents",
 			"createIssue",
 			"editIssue",
+			"rankIssue",
 		] as const;
 		for (const method of allowed) {
 			expect((await fromPage(API_ROUTES[method], cookie)).status, method).not.toBe(403);
@@ -427,6 +428,36 @@ describe("a signed-in browser's calls", () => {
 			}),
 		});
 		expect(inputs).toStrictEqual([{ ...edit, actor: "dana" }]);
+	});
+
+	it("moves an issue in the order as the local user, dropping a claim holder the page sends (SHIP-289.3)", async () => {
+		const { request, cookie, inputs } = await signedIn("dana");
+		const move = {
+			scope: { cwd: "/" },
+			ref: "ATL-1",
+			to: "before",
+			anchor: "ATL-2",
+			expected_revision: `sha256:${"a".repeat(64)}`,
+			idempotency_key: "web-1",
+		};
+		await request(API_ROUTES.rankIssue, {
+			method: "POST",
+			headers: { "content-type": "application/json", cookie, origin: BASE },
+			body: JSON.stringify({
+				...move,
+				holder: { token: "x".repeat(43), actor: "ship-cl1", via: "cli" },
+				actor: "mallory",
+			}),
+		});
+		await request(API_ROUTES.rankIssue, {
+			method: "POST",
+			headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` },
+			body: JSON.stringify({ ...move, actor: "ship-cl" }),
+		});
+		expect(inputs).toStrictEqual([
+			{ ...move, actor: "dana" },
+			{ ...move, actor: "ship-cl" },
+		]);
 	});
 
 	it("never lets the cookie stand in for a wrong token", async () => {

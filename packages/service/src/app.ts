@@ -311,7 +311,8 @@ function refuse(c: Context, status: 401 | 403, reason: RefusedReason, message: s
 }
 
 /**
- * The methods a signed-in browser may call (ADR 0020): the reads the web app uses, creating an issue and editing one.
+ * The methods a signed-in browser may call (ADR 0020): the reads the web app uses, creating an issue, editing one and
+ * moving one in the manual order (SHIP-289.3).
  * Everything else, the project, home, binding, mount, import, workflow, document, milestone, claim, agent and
  * execution writes and the index rebuild, needs the token. A new browser feature amends ADR 0020 and this list.
  */
@@ -330,6 +331,7 @@ const BROWSER_METHODS: readonly Method[] = [
 	"listAgents",
 	"createIssue",
 	"editIssue",
+	"rankIssue",
 ];
 
 /** The routes a signed-in browser may call: ADR 0020's methods, the event stream and the status. */
@@ -340,9 +342,9 @@ const BROWSER_ROUTES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * A signed-in browser's request as the local user makes it: a create's or an edit's `actor` is the user the service
- * runs as, never a name the page sent, so the change event says who it was (SHIP-271.8, ADR 0020). A page holds no claim and has no override
- * (ADR 0020), so a `holder` or `override` it sends is dropped.
+ * A signed-in browser's request as the local user makes it: a create's, an edit's or a move's `actor` is the user the
+ * service runs as, never a name the page sent, so the change event says who it was (SHIP-271.8, ADR 0020). A page
+ * holds no claim and has no override (ADR 0020), so a `holder` or `override` it sends is dropped.
  */
 function asBrowser(method: Method, input: unknown, user: string | undefined): unknown {
 	if (typeof input !== "object" || input === null) return input;
@@ -350,7 +352,7 @@ function asBrowser(method: Method, input: unknown, user: string | undefined): un
 		const { actor: _actor, ...rest } = input as { readonly actor?: string };
 		return user === undefined ? rest : { ...rest, actor: user };
 	}
-	if (method !== "editIssue") return input;
+	if (method !== "editIssue" && method !== "rankIssue") return input;
 	const {
 		actor: _actor,
 		holder: _holder,

@@ -119,3 +119,16 @@ The web's own writes publish `issue.created` and `issue.edited` like the CLI's (
 The coordinator's review found that a browser's creates named no one, while this record says the web's writes carry the local user. `CreateIssueInput` takes an optional `actor`, named in the `issue.created` event and never written to the file or compared for the idempotency key, and for a cookie request the service sets it to the user it runs as, replacing any the page sent, as it does for `editIssue`. This replaces "passes `createIssue` as sent (it has no actor field)" above. MCP keeps naming its callers by their claim holder and sends none.
 
 The same reviews made three rules above exact in the code, with no change to them: an edit sends the revision the page showed when the person made it (an edit with no revision is not sent); what the person saw is the field's value when its editor opened (the title field, or a status, priority, assignee or labels picker), so a change that lands while the editor is open is a conflict, never written over; and a quick-create draft keeps one key until it is answered.
+
+## 2026-12-04: the browser moves issues in the order (SHIP-289.3)
+
+As this record planned, `rankIssue` joins the browser's list, the third write: the web list's drag and keyboard moves put an issue in the project's one manual order ([ADR 0018](0018-manual-order.md)), through the same `rankIssue` the CLI's `issue rank` calls. Nothing else is added.
+
+- **The checks are the other writes':** the Host check, a refused foreign `Origin`, `Sec-Fetch-Site` `same-origin` when sent, the service's own `Origin` and `Content-Type: application/json` on the POST, the HttpOnly `SameSite=Strict` cookie, no CORS.
+- **Who moves:** for a cookie request the service sets `actor` to the user it runs as, replacing any the page sent, and drops `holder`, as for `editIssue`. A move needs no claim (ADR 0018), so nothing else changes.
+- **Revisions:** every move sends `expected_revision`, the moved issue's revision as the page last had it from the service. The rank is the field the person saw: a move is sent only while the issue's rank is the one the page showed when they moved it. On `conflict.stale_revision` the web reads the issue again; with the rank unchanged (another field changed, a note was appended) it sends the move again with the new revision and a new key, as for an edit (answer 1-A); with the rank changed, someone moved the issue since, and the move stops. Nothing is written over a place the page has not shown.
+- **Idempotency keys:** each move gets one (`web-` and a UUID). A lost answer is sent once more with the same key; a second loss or `conflict.idempotency_pending` says the move may have been saved.
+- **Order of sending:** a project's moves go one at a time, in the order the person made them, since one move's anchor may be another's issue.
+- **A failed move** (moved since, refused, no answer) drops out of the list, which goes back to the order the service last gave and reads it again, and a notice above the list says why.
+
+The web moves an issue only within its state's group: `top` or `bottom` for the group's first or last place, otherwise `before` the row it passed moving up or `after` the row it passed moving down. Dropping into another state is not offered; changing status by drag belongs to the board.
