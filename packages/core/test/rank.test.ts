@@ -195,6 +195,12 @@ describe("the rebalance's write order", () => {
 describe("planning a move", () => {
 	const ranked = (place: string) => ({ place, ranked: true });
 	const unranked = (place: string | null) => ({ place, ranked: false });
+	/** The plan, where one is expected. */
+	const planned = (...args: Parameters<typeof planRank>) => {
+		const plan = planRank(...args);
+		if (plan === null) throw new Error(`no plan for ${JSON.stringify(args)}`);
+		return plan;
+	};
 
 	it("takes one rank between the neighbours", () => {
 		const plan = planRank([unranked("A11"), unranked("A21")], 1, "A31");
@@ -202,7 +208,7 @@ describe("planning a move", () => {
 	});
 
 	it("at the bottom, stays below the number the next new issue gets", () => {
-		const plan = planRank([unranked("A11"), unranked("Az1")], 2, "B101");
+		const plan = planned([unranked("A11"), unranked("Az1")], 2, "B101");
 		expect(plan.kind).toBe("rank");
 		const rank = plan.kind === "rank" ? plan.rank : "";
 		expect(rank > "Az1" && rank < "B101").toBe(true);
@@ -210,7 +216,7 @@ describe("planning a move", () => {
 
 	it("rebalances the run of ranked issues between unranked ones when neighbours tie", () => {
 		const others = [unranked("A11"), ranked("A1V"), ranked("A1V"), ranked("A1k"), unranked("A21")];
-		const plan = planRank(others, 2, "A31");
+		const plan = planned(others, 2, "A31");
 		expect(plan.kind).toBe("rebalance");
 		if (plan.kind !== "rebalance") return;
 		// Only the run (indexes 1 to 3) is touched, and the order holds with the moved issue at 2.
@@ -225,7 +231,7 @@ describe("planning a move", () => {
 	it("rebalances when the rank would pass the length bound", () => {
 		const lo = `A1${"V".repeat(RANK_WRITE_MAX)}`;
 		const hi = `A1${"V".repeat(RANK_WRITE_MAX)}1`;
-		const plan = planRank([unranked("A11"), ranked(lo), ranked(hi), unranked("A21")], 2, null);
+		const plan = planned([unranked("A11"), ranked(lo), ranked(hi), unranked("A21")], 2, null);
 		expect(plan.kind).toBe("rebalance");
 		if (plan.kind !== "rebalance") return;
 		for (const { rank } of plan.writes) expect(rank.length).toBeLessThanOrEqual(6);
