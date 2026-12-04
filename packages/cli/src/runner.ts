@@ -62,10 +62,12 @@ export interface Runner {
 export function createRunner(io: CliIo, json: boolean): Runner {
 	const colour = !json && io.stdout.isTTY === true && (io.env.NO_COLOR ?? "") === "";
 	const width = !json && io.stdout.isTTY === true ? io.stdout.columns : undefined;
+	const timeZone = io.env.TZ;
 	const ctx: human.HumanContext = {
 		style: createStyle(colour),
 		home: io.env.HOME,
 		...(width === undefined ? {} : { width }),
+		...(timeZone === undefined || timeZone === "" ? {} : { timeZone }),
 	};
 	const cli: Runner = {
 		io,

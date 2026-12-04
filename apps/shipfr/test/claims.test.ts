@@ -514,12 +514,15 @@ describe("who holds each issue in a list (SHIP-260)", () => {
 		expect(owners(data(await tool<IssueList>(agent, "issue_list", {})))).toStrictEqual(expected);
 		expect(theirs).toMatchObject({ actor: "ship-cx", via: "mcp agent-one" });
 
-		const text = shipfr(["issue", "list"], atlas, m);
+		const text = shipfr(["issue", "list"], atlas, m, { TZ: "UTC" });
 		seen.push(text.stdout);
 		expect(text.stdout).toMatch(/\nATL-42 .* claimed by ship-cl\n/);
 		expect(text.stdout).toMatch(/\nATL-43 .* claimed by ship-cx\n/);
+		// The lease end in local time, then the ISO 8601 value (SHIP-261).
+		const leaseText = (iso: string): string =>
+			`${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC (${iso})`;
 		expect(text.stdout).toContain(
-			`\nClaimed\nATL-42  ship-cl (cli) until ${mine.expires_at}\nATL-43  ship-cx (mcp agent-one) until ${theirs.expires_at}\n`,
+			`\nClaimed\nATL-42  ship-cl (cli) until ${leaseText(mine.expires_at)}\nATL-43  ship-cx (mcp agent-one) until ${leaseText(theirs.expires_at)}\n`,
 		);
 
 		data(json<IssueClaim>(["issue", "release", "ATL-42"], atlas, m, "ship-cl"));

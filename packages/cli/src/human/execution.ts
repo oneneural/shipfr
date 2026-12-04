@@ -18,6 +18,7 @@ import {
 	holderText,
 	indent,
 	labelled,
+	leaseEnd,
 	moreLines,
 	projectLine,
 	shortRevision,
@@ -45,7 +46,7 @@ export function executionStart(
 		...labelled(
 			[
 				["Claimed by", holderText(claim)],
-				["Until", claim.expires_at],
+				["Until", leaseEnd(claim.expires_at, ctx)],
 				["Generation", String(claim.generation)],
 				["File", execution.file],
 			],
@@ -79,7 +80,7 @@ export function executionPost(
 						][])
 					: []),
 				["Claimed by", holderText(claim)],
-				["Until", claim.expires_at],
+				["Until", leaseEnd(claim.expires_at, ctx)],
 				["File", execution.file],
 			],
 			style,
@@ -177,7 +178,7 @@ export function executionResume(value: ExecutionResume, ctx: HumanContext): stri
 		...labelled(
 			[
 				["Claimed by", holderText(claim)],
-				["Until", claim.expires_at],
+				["Until", leaseEnd(claim.expires_at, ctx)],
 				["Generation", String(claim.generation)],
 			],
 			style,
@@ -258,7 +259,9 @@ export function issueSubmit(result: IssueSubmit, ctx: HumanContext): string {
 						] as [string, string][])),
 				[
 					"Claim",
-					claim === null ? "released" : `kept by ${holderText(claim)} until ${claim.expires_at}`,
+					claim === null
+						? "released"
+						: `kept by ${holderText(claim)} until ${leaseEnd(claim.expires_at, ctx)}`,
 				],
 				[
 					"Revision",
