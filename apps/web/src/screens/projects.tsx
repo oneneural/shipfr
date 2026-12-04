@@ -34,7 +34,13 @@ const AHEAD = "200px";
 export function Projects(): ReactElement | null {
 	const { data } = useQuery(projectsQuery);
 	const router = useRouter();
-	const [selected, setSelected] = useState(0);
+	const [selected, setSelectedState] = useState(0);
+	// The selection as the last key left it: keys pressed faster than React renders each move from the one before.
+	const at = useRef(0);
+	const setSelected = (index: number): void => {
+		at.current = index;
+		setSelectedState(index);
+	};
 	const rows = useRef<(HTMLAnchorElement | null)[]>([]);
 	const scroller = useRef<HTMLDivElement>(null);
 	const projects = data?.projects ?? [];
@@ -42,7 +48,10 @@ export function Projects(): ReactElement | null {
 
 	// The selection stays on a project that is there as the list changes.
 	useEffect(() => {
-		if (selected >= count && count > 0) setSelected(count - 1);
+		if (selected >= count && count > 0) {
+			at.current = count - 1;
+			setSelectedState(count - 1);
+		}
 	}, [count, selected]);
 
 	const select = (index: number): boolean => {
@@ -54,12 +63,12 @@ export function Projects(): ReactElement | null {
 		return true;
 	};
 	useShortcuts({
-		"list.down": () => select(selected + 1),
-		"list.up": () => select(selected - 1),
+		"list.down": () => select(at.current + 1),
+		"list.up": () => select(at.current - 1),
 		"list.first": () => select(0),
 		"list.last": () => select(count - 1),
 		"list.open": () => {
-			const project = projects[selected];
+			const project = projects[at.current];
 			if (project === undefined) return false;
 			void router
 				.navigate({ to: "/projects/$ref", params: { ref: projectRef(project) } })

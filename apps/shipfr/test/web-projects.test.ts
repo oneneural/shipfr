@@ -194,6 +194,8 @@ describe.skipIf(browser === null)("the projects page (SHIP-299.3)", () => {
 		await page.keyboard.press("Enter");
 		await page.waitForSelector("[data-projects]");
 		expect(path(page)).toBe("/projects");
+		// Keys reach the page once the palette has closed and given focus back.
+		await shows(page, `document.querySelector("[data-palette]") === null`);
 
 		// J moves to the second row, K back, End to the last; Enter opens the selected project.
 		await page.keyboard.press("j");
