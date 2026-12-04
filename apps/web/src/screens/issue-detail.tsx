@@ -311,7 +311,7 @@ function Content({
 					<EditableTitle
 						as="h2"
 						value={issue.title}
-						onSave={(title) => editing.edit("title", title)}
+						onSave={(title, seen) => editing.edit("title", title, seen)}
 						className="font-semibold text-xl"
 					/>
 				) : (
@@ -518,7 +518,7 @@ export function Properties({
 					<StatusPicker
 						status={issue.status}
 						states={states}
-						onPick={(status) => editing.edit("status", status)}
+						onPick={(status, seen) => editing.edit("status", status, seen)}
 					/>
 				)}
 				<FieldExtras editing={editing} field="status" issue={issue} />
@@ -581,7 +581,7 @@ export function Properties({
 				) : (
 					<PriorityPicker
 						priority={issue.priority}
-						onPick={(priority) => editing.edit("priority", priority)}
+						onPick={(priority, seen) => editing.edit("priority", priority, seen)}
 					/>
 				)}
 				<FieldExtras editing={editing} field="priority" issue={issue} />
@@ -593,7 +593,7 @@ export function Properties({
 					<AssigneePicker
 						assignee={issue.assignee}
 						suggestions={editing.assignees}
-						onPick={(assignee) => editing.edit("assignee", assignee)}
+						onPick={(assignee, seen) => editing.edit("assignee", assignee, seen)}
 					/>
 				)}
 				<FieldExtras editing={editing} field="assignee" issue={issue} />
@@ -609,7 +609,7 @@ export function Properties({
 					<LabelsPicker
 						labels={issue.labels}
 						suggestions={editing.labels}
-						onChange={(labels) => editing.edit("labels", labels)}
+						onChange={(labels, seen) => editing.edit("labels", labels, seen)}
 					/>
 				) : issue.labels.length === 0 ? (
 					<span className="text-muted-foreground">None</span>

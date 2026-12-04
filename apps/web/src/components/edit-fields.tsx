@@ -31,7 +31,8 @@ const TRIGGER =
 
 /**
  * A title that edits in place: a click (or Enter while focused) turns it into a field; Enter or leaving it saves, Esc
- * puts it back. An empty title isn't saved, since a title is never cleared.
+ * puts it back. An empty title isn't saved, since a title is never cleared. The save carries the title as it was when
+ * the field opened, so a change that lands while it is open is a conflict, not overwritten (ADR 0020).
  */
 export function EditableTitle({
 	value,
@@ -40,20 +41,32 @@ export function EditableTitle({
 	className,
 }: {
 	value: string;
-	onSave: (title: string) => void;
+	/** The new title, and the one the person saw when the field opened. */
+	onSave: (title: string, seen: string) => void;
 	as: ElementType;
 	className: string;
 }): ReactElement {
 	const [editing, setEditing] = useState(false);
 	const [draft, setDraft] = useState(value);
+	const opened = useRef(value);
+	/** Whether this opening of the field is still to be saved or put back: Enter, leaving or Esc ends it once. */
+	const active = useRef(false);
 	const input = useRef<HTMLInputElement>(null);
+	const open = (): void => {
+		opened.current = value;
+		active.current = true;
+		setDraft(value);
+		setEditing(true);
+	};
 	useEffect(() => {
 		if (editing) input.current?.select();
 	}, [editing]);
 	const save = (): void => {
+		if (!active.current) return;
+		active.current = false;
 		setEditing(false);
 		const title = draft.replace(/\s+/g, " ").trim();
-		if (title !== "" && title !== value) onSave(title);
+		if (title !== "" && title !== opened.current) onSave(title, opened.current);
 	};
 	if (editing) {
 		return (
@@ -72,6 +85,7 @@ export function EditableTitle({
 						} else if (event.key === "Escape") {
 							event.preventDefault();
 							event.stopPropagation();
+							active.current = false;
 							setEditing(false);
 						}
 					}}
@@ -88,15 +102,11 @@ export function EditableTitle({
 				tabIndex={0}
 				data-edit-title-text=""
 				title="Edit the title"
-				onClick={() => {
-					setDraft(value);
-					setEditing(true);
-				}}
+				onClick={open}
 				onKeyDown={(event) => {
 					if (event.key !== "Enter") return;
 					event.preventDefault();
-					setDraft(value);
-					setEditing(true);
+					open();
 				}}
 				className="-mx-1.5 cursor-text rounded-sm px-1.5 outline-none transition-colors duration-100 hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
 			>
@@ -104,6 +114,25 @@ export function EditableTitle({
 			</span>
 		</Tag>
 	);
+}
+
+/**
+ * The field's value when its picker last opened: what the person saw while choosing, kept even if a live update
+ * changes the field under the open picker (ADR 0020). `onOpenChange` records it.
+ */
+function useSeenAtOpen<T>(value: T): {
+	readonly seen: () => T;
+	readonly onOpenChange: (open: boolean) => void;
+} {
+	const opened = useRef(value);
+	const current = useRef(value);
+	current.current = value;
+	return {
+		seen: () => opened.current,
+		onOpenChange: (open: boolean) => {
+			if (open) opened.current = current.current;
+		},
+	};
 }
 
 /** The status, as a menu of the moves the workflow allows from it (ADR 0020); the gates are checked by the write. */
@@ -114,11 +143,13 @@ export function StatusPicker({
 }: {
 	status: IssueStatus | null;
 	states: readonly WorkflowState[];
-	onPick: (status: string) => void;
+	/** The status picked, and the one the person saw when the menu opened. */
+	onPick: (status: string, seen: IssueStatus | null) => void;
 }): ReactElement {
 	const moves = allowedMoves(states, status);
+	const opened = useSeenAtOpen(status);
 	return (
-		<Menu>
+		<Menu onOpenChange={opened.onOpenChange}>
 			<MenuTrigger
 				data-edit="status"
 				data-value={status ?? ""}
@@ -132,7 +163,7 @@ export function StatusPicker({
 				<MenuRadioGroup
 					value={status ?? ""}
 					onValueChange={(value: string) => {
-						if (value !== status) onPick(value);
+						if (value !== opened.seen()) onPick(value, opened.seen());
 					}}
 				>
 					{moves.map((state) => (
@@ -153,10 +184,12 @@ export function PriorityPicker({
 	onPick,
 }: {
 	priority: Priority | null;
-	onPick: (priority: Priority | null) => void;
+	/** The priority picked, and the one the person saw when the menu opened. */
+	onPick: (priority: Priority | null, seen: Priority | null) => void;
 }): ReactElement {
+	const opened = useSeenAtOpen(priority);
 	return (
-		<Menu>
+		<Menu onOpenChange={opened.onOpenChange}>
 			<MenuTrigger
 				data-edit="priority"
 				data-value={priority ?? ""}
@@ -171,7 +204,7 @@ export function PriorityPicker({
 					value={priority ?? "none"}
 					onValueChange={(value: string) => {
 						const next = value === "none" ? null : (value as Priority);
-						if (next !== priority) onPick(next);
+						if (next !== opened.seen()) onPick(next, opened.seen());
 					}}
 				>
 					<MenuRadioItem value="none" data-priority-option="none">
@@ -200,6 +233,7 @@ function PickerPopover({
 	onEnter,
 	query,
 	onQuery,
+	onOpenChange,
 }: {
 	field: "assignee" | "labels";
 	trigger: ReactNode;
@@ -211,10 +245,13 @@ function PickerPopover({
 	onEnter: () => boolean;
 	query: string;
 	onQuery: (query: string) => void;
+	/** Opening or closing, to record what the person sees as it opens. */
+	onOpenChange: (open: boolean) => void;
 }): ReactElement {
 	const [open, setOpen] = useState(false);
 	const id = useId();
 	const change = (next: boolean): void => {
+		if (next !== open) onOpenChange(next);
 		setOpen(next);
 		if (!next) onQuery("");
 	};
@@ -293,18 +330,21 @@ export function AssigneePicker({
 }: {
 	assignee: string | null;
 	suggestions: readonly string[];
-	onPick: (assignee: string | null) => void;
+	/** The assignee picked, and the one the person saw when the picker opened. */
+	onPick: (assignee: string | null, seen: string | null) => void;
 }): ReactElement {
 	const [query, setQuery] = useState("");
+	const opened = useSeenAtOpen(assignee);
 	const typed = query.replace(/\s+/g, " ").trim();
 	const shown = suggestions.filter((name) => matches(name, query));
 	const pick = (value: string | null): void => {
 		setQuery("");
-		if (value !== assignee) onPick(value);
+		if (value !== opened.seen()) onPick(value, opened.seen());
 	};
 	return (
 		<PickerPopover
 			field="assignee"
+			onOpenChange={opened.onOpenChange}
 			label="Change the assignee"
 			placeholder="Assign to…"
 			query={query}
@@ -380,17 +420,34 @@ export function LabelsPicker({
 }: {
 	labels: readonly string[];
 	suggestions: readonly string[];
-	onChange: (labels: readonly string[]) => void;
+	/**
+	 * The whole new list, and the list the person saw before this change: the list when the picker opened, then each
+	 * list they chose since while it stayed open.
+	 */
+	onChange: (labels: readonly string[], seen: readonly string[]) => void;
 }): ReactElement {
 	const [query, setQuery] = useState("");
+	const opened = useSeenAtOpen(labels);
+	/** The list the person has in front of them in the open picker, built from the one it opened with. */
+	const mine = useRef(labels);
 	const typed = query.replace(/\s+/g, " ").trim();
+	const write = (next: readonly string[]): void => {
+		const seen = mine.current;
+		mine.current = next;
+		onChange(next, seen);
+	};
 	const toggle = (label: string): void => {
-		onChange(labels.includes(label) ? labels.filter((l) => l !== label) : [...labels, label]);
+		const now = mine.current;
+		write(now.includes(label) ? now.filter((l) => l !== label) : [...now, label]);
 	};
 	const others = suggestions.filter((label) => matches(label, query));
 	return (
 		<PickerPopover
 			field="labels"
+			onOpenChange={(open) => {
+				opened.onOpenChange(open);
+				if (open) mine.current = opened.seen();
+			}}
 			label="Change the labels"
 			placeholder="Add a label…"
 			query={query}
@@ -398,7 +455,7 @@ export function LabelsPicker({
 			onEnter={() => {
 				if (typed === "") return false;
 				setQuery("");
-				if (!labels.includes(typed)) onChange([...labels, typed]);
+				if (!mine.current.includes(typed)) write([...mine.current, typed]);
 				return false;
 			}}
 			trigger={
@@ -441,7 +498,7 @@ export function LabelsPicker({
 						<Choice
 							onClick={() => {
 								setQuery("");
-								onChange([...labels, typed]);
+								write([...mine.current, typed]);
 							}}
 							data-label-option={typed}
 						>

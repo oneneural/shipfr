@@ -164,7 +164,7 @@ export function IssuePage({
 									<EditableTitle
 										as="h1"
 										value={title}
-										onSave={(next) => editing.edit("title", next)}
+										onSave={(next, seen) => editing.edit("title", next, seen)}
 										className="font-semibold text-xl leading-7"
 									/>
 								) : (

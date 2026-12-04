@@ -42,8 +42,12 @@ export interface FieldNotice extends EditRefusal {
 }
 
 export interface IssueEdits {
-	/** Shows `value` at once and writes it under the revision the page read (ADR 0020). */
-	readonly edit: (field: EditField, value: FieldValue) => void;
+	/**
+	 * Shows `value` at once and writes it under the revision the page read (ADR 0020). `seen` is the field's value the
+	 * person saw when they opened its editor; a change that landed since (a live update under the open editor) is then
+	 * a conflict, never written over. Left out, it is the value the page shows now.
+	 */
+	readonly edit: (field: EditField, value: FieldValue, seen?: FieldValue) => void;
 	readonly conflict: FieldConflict | null;
 	readonly notice: FieldNotice | null;
 	/** Writes the person's value over theirs, under the revision the page now shows. */
@@ -141,10 +145,13 @@ export function useIssueEdits(projectUid: string, issueRef: string): IssueEdits 
 	}, []);
 
 	const edit = useCallback(
-		(field: EditField, value: FieldValue): void => {
+		(field: EditField, value: FieldValue, saw?: FieldValue): void => {
 			const before = shown();
 			if (before === undefined) return;
-			const seen = fieldValue(before, field);
+			// What the page shows now: put back if the write is refused.
+			const showing = fieldValue(before, field);
+			// What the person saw when they opened the editor, which a live update may have changed since.
+			const seen = saw === undefined ? showing : saw;
 			if (sameValue(seen, value)) return;
 			// With nothing pending, the page shows the server's issue as it is.
 			if (pending.current.length === 0) server.current = before;
@@ -162,7 +169,7 @@ export function useIssueEdits(projectUid: string, issueRef: string): IssueEdits 
 			const superseded = (): boolean => pending.current.some((p) => p.field === field);
 			const putBack = (): void => {
 				answered();
-				if (!superseded()) setBoth((issue) => withField(issue, field, seen));
+				if (!superseded()) setBoth((issue) => withField(issue, field, showing));
 				void queryClient.invalidateQueries({ queryKey: ["project", projectUid] });
 			};
 			const noRevision = (): void => {

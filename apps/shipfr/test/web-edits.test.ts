@@ -381,6 +381,73 @@ describe.skipIf(browser === null)("creating and editing issues in the browser (S
 		).toStrictEqual([]);
 	});
 
+	it("compares with what the person saw when the editor opened, so a change that lands while it is open is a conflict", async () => {
+		const { m, atlas: root, open, errors, show } = await openAtlas();
+		const page = await open("/projects/ATL/issues/ATL-43");
+		await page.waitForSelector('[data-issue-page] [data-edit="priority"]');
+		const conflict = `document.querySelector('[data-issue-page] [data-conflict]')`;
+		const agent = { SHIPFR_ACTOR: "agent-a" };
+
+		// The title editor is open on "Show trip dates in the header" when an agent renames the issue.
+		await page.click("[data-issue-page] [data-edit-title-text]");
+		expect(await page.inputValue("[data-issue-page] [data-edit-title]")).toBe(
+			"Show trip dates in the header",
+		);
+		expect(
+			shipfr(["issue", "edit", "ATL-43", "--title", "Renamed by an agent"], root, m, agent).code,
+		).toBe(0);
+		await shows(page, `document.title.includes("Renamed by an agent")`);
+		// The open field still shows what the person was editing; their save is a conflict, not an overwrite.
+		expect(await page.inputValue("[data-issue-page] [data-edit-title]")).toBe(
+			"Show trip dates in the header",
+		);
+		await page.fill("[data-issue-page] [data-edit-title]", "Renamed by the founder");
+		await page.keyboard.press("Enter");
+		await shows(page, `${conflict}?.dataset.conflict === "title"`);
+		expect(
+			await js<string>(page, `${conflict}.querySelector("[data-conflict-theirs]").textContent`),
+		).toBe("Renamed by an agent");
+		expect(
+			await js<string>(page, `${conflict}.querySelector("[data-conflict-yours]").textContent`),
+		).toBe("Renamed by the founder");
+		expect(show("ATL-43").title).toBe("Renamed by an agent");
+		await page.click("[data-issue-page] [data-take-theirs]");
+		await shows(page, `${conflict} === null`);
+		expect(show("ATL-43").title).toBe("Renamed by an agent");
+
+		// The priority menu is open on none when the agent sets Low; the person's High is a conflict.
+		await page.click('[data-issue-page] [data-edit="priority"]');
+		await page.waitForSelector('[data-priority-option="high"]');
+		expect(shipfr(["issue", "edit", "ATL-43", "--priority", "low"], root, m, agent).code).toBe(0);
+		await shows(page, `${value("priority")} === "low"`);
+		await page.click('[data-priority-option="high"]');
+		await shows(page, `${conflict}?.dataset.conflict === "priority"`);
+		expect(
+			await js<string>(page, `${conflict}.querySelector("[data-conflict-theirs]").textContent`),
+		).toBe("Low");
+		expect(
+			await js<string>(page, `${conflict}.querySelector("[data-conflict-yours]").textContent`),
+		).toBe("High");
+		expect(show("ATL-43").priority).toBe("low");
+		// Keep mine writes it, knowingly.
+		await page.click("[data-issue-page] [data-keep-mine]");
+		await until(() => show("ATL-43").priority === "high");
+		expect(show("ATL-43").title).toBe("Renamed by an agent");
+
+		// The labels picker opened on none; an agent adds one; the person's pick is a conflict, theirs kept.
+		await page.click('[data-issue-page] [data-edit="labels"]');
+		await page.waitForSelector('[data-picker="labels"] input');
+		expect(shipfr(["issue", "edit", "ATL-43", "--labels", "agent"], root, m, agent).code).toBe(0);
+		await until(() => show("ATL-43").labels.join() === "agent");
+		await shows(page, `document.querySelector('[data-label-option="agent"]')`);
+		await page.fill('[data-picker="labels"] input', "web");
+		await page.press('[data-picker="labels"] input', "Enter");
+		await shows(page, `${conflict}?.dataset.conflict === "labels"`);
+		expect(show("ATL-43").labels).toStrictEqual(["agent"]);
+		await page.keyboard.press("Escape");
+		expect(errors().filter((line) => !refusedStatus(line))).toStrictEqual([]);
+	});
+
 	it("never writes over a change the person didn't see, even one that came in under their own pending edit", async () => {
 		const { m, atlas: root, open, errors, show } = await openAtlas();
 		const page = await open("/projects/ATL/issues/ATL-43");
