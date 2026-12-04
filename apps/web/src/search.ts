@@ -1,12 +1,30 @@
 import {
+	type SearchHit as AnyHit,
+	type CommentHit,
 	type IndexFileState,
 	type IndexStatus,
 	SEARCH_QUERY_MAX,
-	type SearchHit,
+	type SearchResult,
 } from "@shipfr/contracts";
 import { docHref } from "./docs.ts";
 import { fileName } from "./issues.ts";
 import { projectRef } from "./state.ts";
+
+/**
+ * A hit the app shows: an issue or a document. Comment hits (ADR 0021) are left out until the issue page shows
+ * comments, which is its own task.
+ */
+export type SearchHit = Exclude<AnyHit, CommentHit>;
+
+/** The search results as the app shows them: without comment hits. */
+export interface ShownResult extends Omit<SearchResult, "hits"> {
+	readonly hits: readonly SearchHit[];
+}
+
+/** Leaves comment hits out of a search's results. */
+export function shownResult(result: SearchResult): ShownResult {
+	return { ...result, hits: result.hits.filter((hit): hit is SearchHit => hit.kind !== "comment") };
+}
 
 /** The search view's URL: `/search?q=<query>&project=<ref>` (SHIP-13.5's URL contract). */
 export interface SearchParams {

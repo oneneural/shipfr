@@ -8,6 +8,8 @@ export const CONTEXT_BUDGET_MIN = 1_024;
 export const CONTEXT_BUDGET_MAX = 1_048_576;
 /** At most this many prerequisites and documents each; the rest are one left-out entry (`limit`). */
 export const CONTEXT_ROW_LIMIT = 50;
+/** At most this many of an issue's comments, the latest; the earlier ones are one left-out entry (`limit`). */
+export const CONTEXT_COMMENT_LIMIT = 20;
 /** A prerequisite's handoff summary keeps at most this many bytes, cut at a line. */
 export const CONTEXT_PREREQUISITE_HANDOFF_BYTES = 1_000;
 /** A cut text keeps at least this many bytes, or the part is left out. */
@@ -35,6 +37,8 @@ export type ContextSourceKind =
 	| "workflow"
 	| "preset"
 	| "execution"
+	/** A comment file (ADR 0021). */
+	| "comment"
 	| "document"
 	/** The project's descriptor, read for its repositories (ADR 0016). */
 	| "descriptor";
@@ -53,6 +57,7 @@ export interface ContextSource {
 export type ContextOmittedSection =
 	| "issue"
 	| "handoff"
+	| "comments"
 	| "prerequisites"
 	| "documents"
 	| "repositories";
@@ -211,6 +216,17 @@ export interface ContextPrerequisite {
 	} | null;
 }
 
+/** One of the issue's comments (ADR 0021), whole: a comment is never cut. */
+export interface ContextComment {
+	readonly source: ContextSource;
+	readonly id: string;
+	readonly actor: string | null;
+	readonly agent: string | null;
+	readonly via: string | null;
+	readonly created_at: string | null;
+	readonly text: string;
+}
+
 export interface ContextDocument {
 	readonly source: ContextSource;
 	readonly path: string;
@@ -237,6 +253,8 @@ export interface ContextSections {
 	readonly criteria: ContextCriteriaSection;
 	readonly completion: ContextCompletionSection;
 	readonly handoff: ContextHandoffSection | null;
+	/** The latest comments that fit, oldest first (ADR 0021). Absent only from a service older than v0.11. */
+	readonly comments?: readonly ContextComment[];
 	readonly prerequisites: readonly ContextPrerequisite[];
 	readonly documents: readonly ContextDocument[];
 	/** The project's repositories (ADR 0016); present only when the descriptor lists one and the section is in. */

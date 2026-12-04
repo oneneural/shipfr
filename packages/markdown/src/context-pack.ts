@@ -1,5 +1,6 @@
 import {
 	CONTEXT_CUT_MIN_BYTES,
+	type ContextComment,
 	type ContextCompletionSection,
 	type ContextCriteriaList,
 	type ContextCriteriaSection,
@@ -49,6 +50,18 @@ export interface ContextPackParts {
 		readonly section: ContextHandoffSection;
 		readonly part: ContextTextPart;
 	} | null;
+	/**
+	 * The issue's latest comments (ADR 0021), oldest first, at most `CONTEXT_COMMENT_LIMIT`, and how many earlier ones
+	 * were not offered; absent or null when the issue has none, so the pack keeps its bytes.
+	 */
+	readonly comments?: {
+		readonly rows: readonly ContextComment[];
+		readonly more: number;
+		/** `issue_comments ATL-51`. */
+		readonly readWith: string;
+		/** Comment files that can't be used (`unreadable`), listed first among the comments' left-out entries. */
+		readonly unreadable: readonly ContextOmission[];
+	} | null;
 	readonly prerequisites: readonly ContextRow<{ readonly prerequisite: ContextPrerequisite }>[];
 	readonly documents: readonly ContextRow<{
 		readonly document: ContextDocument;
@@ -93,6 +106,8 @@ export type ContextPackResult =
 			}[];
 			/** Whether the Repositories section is in; false when there is none. */
 			readonly repositories: boolean;
+			/** Whether each comment row given (oldest first) is in. */
+			readonly comments: readonly boolean[];
 	  };
 
 const encoder = new TextEncoder();
@@ -204,6 +219,21 @@ export function renderContextPack(parts: ContextPackParts): ContextPackResult {
 	const body = fillText("", parts.body, room());
 	used += body.state === "whole" || body.state === "cut" ? size(body.rendered) + 1 : 0;
 
+	// 5b. The latest comments (ADR 0021), newest first, each whole or not at all; the heading counts with the first in.
+	const commentsHeading = "## Comments\n";
+	const commentRows = parts.comments?.rows ?? [];
+	const commentIn: boolean[] = commentRows.map(() => false);
+	let commentsIn = 0;
+	for (let i = commentRows.length - 1; i >= 0; i--) {
+		const part = commentPart(commentRows[i] as ContextComment);
+		const cost = size(part) + 1 + (commentsIn === 0 ? size(commentsHeading) + 1 : 0);
+		if (cost <= room()) {
+			used += cost;
+			commentsIn++;
+			commentIn[i] = true;
+		}
+	}
+
 	// 6. Each document's text, only for a document whose row is in.
 	const texts: Filled[] = parts.documents.map((entry, i) => {
 		if (entry.kind !== "row" || rows[i]?.row == null) return { state: "omitted" };
@@ -217,6 +247,12 @@ export function renderContextPack(parts: ContextPackParts): ContextPackResult {
 	if (isIn(body)) content.push(body.rendered);
 	content.push(criteria, completion);
 	if (isIn(handoff)) content.push(handoff.rendered);
+	if (commentsIn > 0) {
+		content.push(commentsHeading);
+		commentRows.forEach((comment, i) => {
+			if (commentIn[i] === true) content.push(commentPart(comment));
+		});
+	}
 	if (prerequisiteParts.length > 0) content.push(prerequisitesHeading, ...prerequisiteParts);
 	if (rowsIn > 0) {
 		content.push(documentsHeading);
@@ -239,6 +275,33 @@ export function renderContextPack(parts: ContextPackParts): ContextPackResult {
 	if (parts.handoff !== null) {
 		const { section, part } = parts.handoff;
 		pushText(omitted, handoff, part, "handoff", `${section.execution} ${section.entry}`);
+	}
+	if (parts.comments != null) {
+		const { more, readWith, unreadable } = parts.comments;
+		omitted.push(...unreadable);
+		if (more > 0) {
+			omitted.push({
+				section: "comments",
+				ref: parts.ref,
+				reason: "limit",
+				detail: `${more} more`,
+				bytes: null,
+				cut: null,
+				read_with: readWith,
+			});
+		}
+		commentRows.forEach((comment, i) => {
+			if (commentIn[i] === true) return;
+			omitted.push({
+				section: "comments",
+				ref: comment.id,
+				reason: "budget",
+				detail: null,
+				bytes: size(commentPart(comment)),
+				cut: null,
+				read_with: readWith,
+			});
+		});
 	}
 	parts.prerequisites.forEach((entry, i) => {
 		if (entry.kind !== "row") omitted.push(entry.omission);
@@ -330,6 +393,7 @@ export function renderContextPack(parts: ContextPackParts): ContextPackResult {
 			text: entry.kind === "row" ? outcomeOf(texts[i] as Filled) : { state: "omitted" },
 		})),
 		repositories: repositoriesIn,
+		comments: commentIn,
 	};
 }
 
@@ -435,6 +499,7 @@ function pushText(
 const SECTION_NAME: Readonly<Record<ContextOmission["section"], string>> = {
 	issue: "issue body",
 	handoff: "last handoff",
+	comments: "comment",
 	prerequisites: "prerequisite",
 	documents: "document",
 	repositories: "repositories",
@@ -691,6 +756,19 @@ function repositoriesBlock({
 		),
 	];
 	return `${lines.join("\n")}\n`;
+}
+
+/** A comment (ADR 0021): its ID, who and when, its source, then its text in a fence. */
+function commentPart(comment: ContextComment): string {
+	const lines = [
+		`### ${comment.id}`,
+		"",
+		`- Source: ${comment.source.path}`,
+		`- By: ${who(comment.agent, comment.actor, comment.via)}`,
+	];
+	if (comment.created_at !== null) lines.push(`- At: ${comment.created_at}`);
+	if (comment.source.revision !== null) lines.push(`- Revision: ${comment.source.revision}`);
+	return `${lines.join("\n")}\n\n${fenced(comment.text, fenceFor(comment.text))}`;
 }
 
 function documentRow(document: ContextDocument): string {

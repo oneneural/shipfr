@@ -1,4 +1,5 @@
 import {
+	COMMENTS_FOLDER,
 	type Diagnostic,
 	type Outcome,
 	type ProjectDetail,
@@ -193,6 +194,21 @@ function hitOf(row: IndexRow, project: ProjectRef, exact: boolean): SearchHit {
 			// The index holds the slug as the file has it, checked for its form only (ADR 0012).
 			status: isStateSlug(row.status) ? row.status : null,
 			file: `${ISSUES_FOLDER}/${row.path}`,
+		};
+	}
+	if (row.kind === "comment") {
+		return {
+			kind: "comment",
+			...common,
+			// A comment's title is its issue's, as indexed now.
+			title: row.comment?.issueTitle ?? null,
+			match: "text",
+			id: row.id ?? row.path.replace(/\.md$/, ""),
+			uid: row.uid,
+			issue: { uid: row.comment?.issueUid ?? null, id: row.comment?.issueId ?? null },
+			actor: row.comment?.actor ?? null,
+			created_at: row.comment?.createdAt ?? null,
+			file: `${COMMENTS_FOLDER}/${row.path}`,
 		};
 	}
 	return {

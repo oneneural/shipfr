@@ -1,5 +1,6 @@
 import type {
 	AddAgentInput,
+	AddCommentInput,
 	AddProjectInput,
 	BindRepositoryInput,
 	ClaimIssueInput,
@@ -12,6 +13,7 @@ import type {
 	ImportBacklogInput,
 	IndexStatusInput,
 	IssueContextInput,
+	ListCommentsInput,
 	ListDocsInput,
 	ListExecutionsInput,
 	ListIssuesInput,
@@ -260,6 +262,33 @@ const createIssue = exact<CreateIssueInput>()(
 		acceptance_criteria: list.exactOptional(),
 		idempotency_key: text.exactOptional(),
 		actor: text.exactOptional(),
+	}),
+);
+
+// A comment's author is a label, not proof (ADR 0021): no token, so nothing secret.
+const addComment = exact<AddCommentInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		ref: text,
+		body: text,
+		author: z
+			.strictObject({
+				actor: text,
+				via: text,
+				agent: text.exactOptional(),
+				session: text.exactOptional(),
+			})
+			.readonly(),
+		idempotency_key: text.exactOptional(),
+	}),
+);
+
+const listComments = exact<ListCommentsInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		ref: text,
+		limit: z.number().exactOptional(),
+		offset: z.number().exactOptional(),
 	}),
 );
 
@@ -545,6 +574,8 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	issueContext,
 	editIssue,
 	createIssue,
+	addComment,
+	listComments,
 	listMilestones,
 	showMilestone,
 	createMilestone,

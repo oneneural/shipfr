@@ -62,7 +62,21 @@ export interface DocumentHit extends HitBase {
 	readonly mount: string;
 }
 
-export type SearchHit = IssueHit | DocumentHit;
+/** A comment whose text matched (ADR 0021); `title` is its issue's. */
+export interface CommentHit extends HitBase {
+	readonly kind: "comment";
+	/** The comment's ID (`SHIP-9-c2`), from its file name when the frontmatter has no valid one. */
+	readonly id: string;
+	readonly uid: string | null;
+	/** The issue it is on; `id` is null when no issue of the project has its `issue_uid` now. */
+	readonly issue: { readonly uid: string | null; readonly id: string | null };
+	readonly actor: string | null;
+	readonly created_at: string | null;
+	/** Relative to the project root. */
+	readonly file: string;
+}
+
+export type SearchHit = IssueHit | DocumentHit | CommentHit;
 
 /**
  * Where the answer came from: `index.sqlite` (`file`), or an index built in memory for this process because the file

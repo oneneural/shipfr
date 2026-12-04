@@ -1,4 +1,5 @@
 import {
+	COMMENTS_FOLDER,
 	EXECUTIONS_FOLDER,
 	type IssueEdit,
 	MILESTONES_FOLDER,
@@ -316,26 +317,31 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 		const execution = isExecutionWrite(entry);
 		const milestone = isMilestoneWrite(entry);
 		const workflow = entry.operation === "workflow.create";
+		const comment = isCommentWrite(entry);
 		const read = descriptor
 			? await content.readDescriptor(project.path)
-			: execution
-				? await content.readExecutionFile(project.path, entry.file)
-				: milestone
-					? await content.readMilestoneFile(project.path, entry.file)
-					: workflow
-						? await content.readWorkflowFile(project.path, entry.file)
-						: await content.readIssueFile(project.path, entry.file);
+			: comment
+				? await content.readCommentFile(project.path, entry.file)
+				: execution
+					? await content.readExecutionFile(project.path, entry.file)
+					: milestone
+						? await content.readMilestoneFile(project.path, entry.file)
+						: workflow
+							? await content.readWorkflowFile(project.path, entry.file)
+							: await content.readIssueFile(project.path, entry.file);
 		// Only temporary files remain to settle for a descriptor write: it replaces the file by one rename.
 		const settle = (direction: "back" | "forward"): Promise<void> =>
 			descriptor
 				? content.settleDescriptorWrite(project.path, entry.temps)
-				: execution
-					? content.settleExecutionWrite(project.path, entry, direction)
-					: milestone
-						? content.settleMilestoneWrite(project.path, entry, direction)
-						: workflow
-							? content.settleWorkflowWrite(project.path, entry, direction)
-							: content.settleWrite(project.path, entry, direction);
+				: comment
+					? content.settleCommentWrite(project.path, entry, direction)
+					: execution
+						? content.settleExecutionWrite(project.path, entry, direction)
+						: milestone
+							? content.settleMilestoneWrite(project.path, entry, direction)
+							: workflow
+								? content.settleWorkflowWrite(project.path, entry, direction)
+								: content.settleWrite(project.path, entry, direction);
 		const now =
 			read.kind === "read" ? read.source.revision : read.kind === "missing" ? null : undefined;
 		const before =
@@ -346,14 +352,15 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 			// An execution write's key is freed, sent again to open or append from the claim as it is now, unless it is
 			// a keyed entry's append, planned in full: its key gets that answer, so a resend never appends twice. A
 			// submit's status is its first step of three: its key is freed, so the same submit runs again and finishes. A
-			// move in the manual order frees its key too, so the same move runs again from the order as it is then.
+			// move in the manual order frees its key too, so the same move runs again from the order as it is then. A
+			// comment was planned in full (ADR 0021): its key gets that answer, so a resend never adds it twice.
 			const receipt =
 				entry.key === null ||
-				(execution && entry.planned === null) ||
+				((execution || comment) && entry.planned === null) ||
 				entry.operation === "issue.submit" ||
 				entry.operation === "issue.rank"
 					? null
-					: execution
+					: execution || comment
 						? success(entry.planned)
 						: await receiptOf(ports, project, entry, read.kind === "read" ? read.modifiedAt : null);
 			await runtime.endWrite(entry.id, { key: entry.key, receipt }, clock.now());
@@ -446,28 +453,30 @@ export function interrupted<T>(
 	entry: InterruptedWrite,
 ): Outcome<T> {
 	const what =
-		entry.operation === "issue.create" ||
-		entry.operation === "doc.create" ||
-		entry.operation === "milestone.create" ||
-		entry.operation === "workflow.create"
-			? "creating"
-			: entry.operation === "import.backlog"
-				? "importing Backlog.md into"
-				: entry.operation === "doc.mount"
-					? "mounting documents in"
-					: entry.operation === "doc.unmount"
-						? "unmounting documents from"
-						: entry.operation === "workflow.use"
-							? "choosing the workflow of"
-							: entry.operation === "project.bind"
-								? "binding a repository to"
-								: entry.operation === "project.unbind"
-									? "unbinding a repository from"
-									: isExecutionWrite(entry)
-										? "writing the execution of"
-										: entry.operation === "issue.submit"
-											? "submitting"
-											: "editing";
+		entry.operation === "comment.add"
+			? "commenting on"
+			: entry.operation === "issue.create" ||
+					entry.operation === "doc.create" ||
+					entry.operation === "milestone.create" ||
+					entry.operation === "workflow.create"
+				? "creating"
+				: entry.operation === "import.backlog"
+					? "importing Backlog.md into"
+					: entry.operation === "doc.mount"
+						? "mounting documents in"
+						: entry.operation === "doc.unmount"
+							? "unmounting documents from"
+							: entry.operation === "workflow.use"
+								? "choosing the workflow of"
+								: entry.operation === "project.bind"
+									? "binding a repository to"
+									: entry.operation === "project.unbind"
+										? "unbinding a repository from"
+										: isExecutionWrite(entry)
+											? "writing the execution of"
+											: entry.operation === "issue.submit"
+												? "submitting"
+												: "editing";
 	const revisions =
 		entry.expectedRevision === null
 			? `it now holds other bytes than ShipFR was writing (${short(entry.newRevision)})`
@@ -526,6 +535,11 @@ export function isExecutionWrite(entry: Pick<WriteEntry, "operation">): boolean 
 	return entry.operation === "execution.start" || entry.operation === "execution.append";
 }
 
+/** True for an entry of a write to a comment file in `.shipfr/comments/` (ADR 0021). */
+function isCommentWrite(entry: Pick<WriteEntry, "operation">): boolean {
+	return entry.operation === "comment.add";
+}
+
 /** True for an entry of a write to a milestone file in `.shipfr/milestones/` (ADR 0017). */
 export function isMilestoneWrite(entry: Pick<WriteEntry, "operation">): boolean {
 	return entry.operation === "milestone.create" || entry.operation === "milestone.edit";
@@ -540,13 +554,15 @@ function noun(entry: Pick<WriteEntry, "operation">): "issue" | "milestone" {
 function journaledFile(entry: Pick<WriteEntry, "operation" | "file">): string {
 	if (isDescriptorWrite(entry)) return DESCRIPTOR_FILE;
 	if (isDocumentWrite(entry)) return entry.file;
-	const folder = isExecutionWrite(entry)
-		? EXECUTIONS_FOLDER
-		: isMilestoneWrite(entry)
-			? MILESTONES_FOLDER
-			: entry.operation === "workflow.create"
-				? WORKFLOWS_FOLDER
-				: ISSUES_FOLDER;
+	const folder = isCommentWrite(entry)
+		? COMMENTS_FOLDER
+		: isExecutionWrite(entry)
+			? EXECUTIONS_FOLDER
+			: isMilestoneWrite(entry)
+				? MILESTONES_FOLDER
+				: entry.operation === "workflow.create"
+					? WORKFLOWS_FOLDER
+					: ISSUES_FOLDER;
 	return `${folder}/${entry.file}`;
 }
 

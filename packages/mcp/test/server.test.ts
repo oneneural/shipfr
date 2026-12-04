@@ -72,6 +72,8 @@ function fakeApi(
 		issueContext: answer("issueContext"),
 		editIssue: answer("editIssue"),
 		createIssue: answer("createIssue"),
+		addComment: answer("addComment"),
+		listComments: answer("listComments"),
 		listMilestones: answer("listMilestones"),
 		showMilestone: answer("showMilestone"),
 		createMilestone: answer("createMilestone"),
@@ -151,7 +153,7 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("tools/list", () => {
-	it("lists the thirty-seven tools with titles, annotations and object input schemas", async () => {
+	it("lists the thirty-nine tools with titles, annotations and object input schemas", async () => {
 		const client = await connect(fakeApi());
 		const { tools } = await client.listTools();
 		expect(tools.map((t) => t.name)).toStrictEqual([
@@ -167,6 +169,8 @@ describe("tools/list", () => {
 			"doc_show",
 			"search",
 			"issue_create",
+			"issue_comment",
+			"issue_comments",
 			"issue_edit",
 			"issue_move",
 			"issue_rank",
@@ -835,6 +839,19 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 				idempotency_key: "k-1",
 				// The session's holder, never an argument (SHIP-39).
 				holder: { token: TOKEN, actor: "ship-cl", via: "mcp test" },
+			},
+		],
+		[
+			"issue_comment",
+			{ ref: "ATL-1", body: "Looks good.\n", idempotency_key: "k-c" },
+			"addComment",
+			{
+				scope: { cwd: CWD },
+				ref: "ATL-1",
+				body: "Looks good.\n",
+				// The session's attribution without its token (ADR 0021): never an argument.
+				author: { actor: "ship-cl", via: "mcp test" },
+				idempotency_key: "k-c",
 			},
 		],
 	])("%s %j", async (name, args, method, input) => {
@@ -1793,7 +1810,7 @@ describe("server_info", () => {
 			service: { version: "1.2.3", current: true },
 			tools: { count: TOOLS.length, names: TOOLS.map((t) => t.name) },
 		});
-		expect(data.tools.count).toBe(37);
+		expect(data.tools.count).toBe(39);
 		expect(JSON.stringify(envelope)).not.toContain(TOKEN);
 		expect(calls).toContainEqual(["showProject", { cwd: CWD }]);
 	});
@@ -1836,5 +1853,93 @@ describe("server_info", () => {
 		expect(calls).toContainEqual(["showProject", { cwd: CWD, project: "ATL" }]);
 		expect((envelope.data as ServerInfo).service).toStrictEqual({ version: null, current: false });
 		expect((envelope.data as ServerInfo).project?.workflow).toBe("simple");
+	});
+});
+
+describe("issue_comments (SHIP-300.4, ADR 0021)", () => {
+	const comment = (n: number) => ({
+		id: `ATL-1-c${n}`,
+		uid: null,
+		file: `.shipfr/comments/ATL-1-c${n}.md`,
+		actor: "dana",
+		agent: null,
+		via: "cli",
+		session: null,
+		created_at: `2026-12-05T03:0${n}:00Z`,
+		reply_to: null,
+		body: `Comment ${n}.`,
+		revision: null,
+		diagnostics: [],
+	});
+
+	it("pages oldest first through the service's offset, and refuses another issue's cursor", async () => {
+		const calls: Calls = [];
+		const all = [1, 2, 3].map(comment);
+		const api = fakeApi({}, calls);
+		api.listComments = async (input) => {
+			calls.push(["listComments", input]);
+			const offset = input.offset ?? 0;
+			const limit = input.limit ?? 50;
+			return ok({
+				project: { uid: "u", key: "ATL", name: "Atlas", path: CWD, state: "ok" },
+				issue: { uid: "u-1", id: "ATL-1" },
+				comments: all.slice(offset, offset + limit),
+				total: all.length,
+				offset,
+				limit,
+			}) as never;
+		};
+		const client = await connect(api);
+		const seen: string[] = [];
+		let cursor: string | undefined;
+		do {
+			const { envelope } = await call(client, "issue_comments", {
+				ref: "ATL-1",
+				limit: 2,
+				...(cursor === undefined ? {} : { cursor }),
+			});
+			expect(envelope).toMatchObject({
+				ok: true,
+				command: "issue.comments",
+				meta: { warnings: [] },
+			});
+			const data = envelope.data as {
+				comments: { id: string }[];
+				total: number;
+				next_cursor: string | null;
+			};
+			expect(data.total).toBe(3);
+			seen.push(...data.comments.map((c) => c.id));
+			cursor = data.next_cursor ?? undefined;
+		} while (cursor !== undefined);
+		expect(seen).toStrictEqual(["ATL-1-c1", "ATL-1-c2", "ATL-1-c3"]);
+		expect(calls.map(([, input]) => input)).toStrictEqual([
+			{ scope: { cwd: CWD }, ref: "ATL-1", limit: 2, offset: 0 },
+			{ scope: { cwd: CWD }, ref: "ATL-1", limit: 2, offset: 2 },
+		]);
+		const first = (await call(client, "issue_comments", { ref: "ATL-1", limit: 2 })).envelope
+			.data as {
+			next_cursor: string;
+		};
+		const other = await call(client, "issue_comments", { ref: "ATL-2", cursor: first.next_cursor });
+		expect(other.isError).toBe(true);
+		expect(other.envelope).toMatchObject({
+			error: { code: "invalid_input", details: { field: "cursor" } },
+		});
+	});
+
+	it("refuses issue_comment without a body or with an author argument", async () => {
+		const client = await connect(fakeApi());
+		for (const args of [
+			{ ref: "ATL-1" },
+			{ ref: "ATL-1", body: "x", author: { actor: "someone" } },
+		]) {
+			const { envelope, isError } = await call(client, "issue_comment", args);
+			expect(isError).toBe(true);
+			expect(envelope).toMatchObject({
+				command: "issue.comment",
+				error: { code: "invalid_input" },
+			});
+		}
 	});
 });

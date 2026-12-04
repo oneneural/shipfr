@@ -1,4 +1,4 @@
-import type { IndexStatus, ProjectRef, SearchHit } from "@shipfr/contracts";
+import type { IndexStatus, ProjectRef } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import {
 	groupHits,
@@ -7,7 +7,9 @@ import {
 	indexLabel,
 	plainSearch,
 	queryOf,
+	type SearchHit,
 	searchParams,
+	shownResult,
 	snippetParts,
 } from "../src/search.ts";
 
@@ -253,5 +255,36 @@ describe("indexLabel", () => {
 			label: "Search unavailable",
 			tone: "error",
 		});
+	});
+});
+
+describe("shownResult", () => {
+	it("leaves comment hits out until the issue page shows comments (ADR 0021)", () => {
+		const comment = {
+			kind: "comment",
+			project: ATLAS,
+			match: "text",
+			title: "Sign in",
+			snippet: "a comment",
+			highlights: [],
+			id: "ATL-1-c1",
+			uid: null,
+			issue: { uid: null, id: "ATL-1" },
+			actor: "dana",
+			created_at: "2026-12-05T03:00:00Z",
+			file: ".shipfr/comments/ATL-1-c1.md",
+		} as const;
+		const result = shownResult({
+			query: "comment",
+			scope: "project",
+			projects: [ATLAS],
+			hits: [issue("ATL-1"), comment, doc("docs/a.md")],
+			total: 3,
+			offset: 0,
+
+			index: "file",
+		});
+		expect(result.hits.map((hit) => hit.kind)).toEqual(["issue", "document"]);
+		expect(result.total).toBe(3);
 	});
 });

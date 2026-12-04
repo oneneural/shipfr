@@ -1,4 +1,4 @@
-import type { IssueListItem, SearchHit } from "@shipfr/contracts";
+import type { IssueListItem } from "@shipfr/contracts";
 import {
 	type ChoiceList,
 	type CommandActions,
@@ -10,7 +10,7 @@ import {
 	viewHref,
 } from "./commands.ts";
 import { issueRef } from "./issues.ts";
-import { hitHref, hitKey } from "./search.ts";
+import { hitHref, hitKey, type SearchHit } from "./search.ts";
 import { projectName } from "./state.ts";
 
 /**

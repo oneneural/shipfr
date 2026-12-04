@@ -276,6 +276,45 @@ export function createFileContentStore({
 			return readRegular(join(issuesPath(root), name));
 		},
 
+		listCommentFiles(root): Promise<IssueFolderRead> {
+			return listMarkdown(commentsPath(root));
+		},
+
+		readCommentFile(root, name): Promise<SourceRead> {
+			if (basename(name) !== name || name.startsWith(".") || !name.endsWith(".md")) {
+				return Promise.resolve({ kind: "unreadable", message: "it is not a comment file name" });
+			}
+			return readRegular(join(commentsPath(root), name));
+		},
+
+		async stampCommentFiles(root): Promise<IssueStampsRead> {
+			const listed = await listMarkdown(commentsPath(root));
+			if (listed.kind !== "read") return listed;
+			const folder = commentsPath(root);
+			const stamped = listed.names.map((name): { name: string; stamp: string } | null => {
+				try {
+					return { name, stamp: stampOf(lstatSync(`${folder}${sep}${name}`)) };
+				} catch (error) {
+					if (NOT_THERE.has(errorCode(error) ?? "")) return null;
+					return { name, stamp: `unreadable:${reason(error)}` };
+				}
+			});
+			return { kind: "read", files: stamped.filter((file) => file !== null) };
+		},
+
+		createCommentFile(
+			root,
+			name,
+			file: NewIssueFile,
+			journal?: WriteJournal,
+		): Promise<IssueCreateWrite> {
+			return createIn(commentsPath(root), name, "a comment", file, journal);
+		},
+
+		settleCommentWrite(root, write, direction): Promise<void> {
+			return settleIn(commentsPath(root), write, direction);
+		},
+
 		listMilestoneFiles(root): Promise<IssueFolderRead> {
 			return listMarkdown(milestonesPath(root));
 		},
@@ -1057,6 +1096,10 @@ function issuesPath(root: string): string {
 
 function executionsPath(root: string): string {
 	return join(root, ".shipfr", "executions");
+}
+
+function commentsPath(root: string): string {
+	return join(root, ".shipfr", "comments");
 }
 
 function milestonesPath(root: string): string {

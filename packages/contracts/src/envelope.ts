@@ -40,6 +40,8 @@ export type CommandName =
 	| "issue.dod.remove"
 	| "issue.note"
 	| "issue.create"
+	| "issue.comment"
+	| "issue.comments"
 	| "issue.claim"
 	| "issue.renew"
 	| "issue.release"

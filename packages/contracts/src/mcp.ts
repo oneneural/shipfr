@@ -1,5 +1,6 @@
 import type { Outcome, Scope } from "./api.ts";
 import type { BindingRoute, ProjectRoute } from "./bindings.ts";
+import type { CommentList } from "./comment.ts";
 import type { ErrorCode } from "./errors.ts";
 import type { MilestoneList } from "./milestone.ts";
 import type { ProjectList, ProjectSummary } from "./records.ts";
@@ -14,6 +15,11 @@ export interface ProjectPage extends ProjectList {
 
 /** `MilestoneList` a page at a time, for `milestone_list`; `total` counts every milestone file. */
 export interface MilestonePage extends MilestoneList {
+	readonly next_cursor: string | null;
+}
+
+/** `CommentList` with the cursor for the next page of comments, for `issue_comments`. */
+export interface CommentPage extends CommentList {
 	readonly next_cursor: string | null;
 }
 

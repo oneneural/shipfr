@@ -25,10 +25,15 @@ export function searchResult(result: SearchResult, ctx: HumanContext): string {
 		const where =
 			hit.kind === "issue"
 				? (hit.id ?? hit.file)
-				: workspace
-					? `${hit.project.key ?? hit.project.name ?? "?"}:${hit.path}`
-					: hit.path;
-		const title = hit.title ?? "(no title)";
+				: hit.kind === "comment"
+					? hit.id
+					: workspace
+						? `${hit.project.key ?? hit.project.name ?? "?"}:${hit.path}`
+						: hit.path;
+		const title =
+			hit.kind === "comment"
+				? `comment on ${hit.issue.id ?? hit.issue.uid ?? "an unknown issue"}${hit.title === null ? "" : `  ${hit.title}`}`
+				: (hit.title ?? "(no title)");
 		const tag =
 			hit.match === "text" ? "" : `  ${style.dim(hit.match === "id" ? "(the ID)" : "(the path)")}`;
 		lines.push(`${style.bold(where)}  ${title}${tag}`);

@@ -124,7 +124,9 @@ export type DiagnosticCode =
 	| "mcp.client_entry_differs"
 	| "scope.no_project"
 	| "scope.unresolved"
-	| "context.omitted";
+	| "context.omitted"
+	/** `.shipfr/comments/` can't be read: an issue is shown without its comments (ADR 0021). */
+	| "comments.unreadable";
 
 /** Errors make a file invalid; warnings and notes are shown and block nothing (ADR 0001). */
 export type Severity = "error" | "warning" | "note";

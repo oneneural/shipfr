@@ -18,6 +18,7 @@ import {
 	type ReadyList,
 	type WorkflowState,
 } from "@shipfr/contracts";
+import { issueCommentLines } from "./comment.ts";
 import { liveExecutionLine } from "./execution.ts";
 import {
 	blockedTypeText,
@@ -197,6 +198,7 @@ export function issueShow(
 		children = [],
 		children_progress: progress,
 		milestone = null,
+		comments,
 	}: IssueShow,
 	ctx: HumanContext,
 ): string {
@@ -271,6 +273,10 @@ export function issueShow(
 	}
 	const body = issue.body?.trim() ?? "";
 	if (body !== "") lines.push("", indent(body));
+	// The comments last (ADR 0021): the latest, oldest first.
+	if (comments !== undefined && comments.total > 0) {
+		lines.push("", ...issueCommentLines(comments, issue.id ?? issue.uid ?? issue.file, ctx));
+	}
 	return `${lines.join("\n")}\n`;
 }
 

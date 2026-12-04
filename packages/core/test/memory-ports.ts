@@ -708,6 +708,91 @@ export class MemoryContent implements ContentStore {
 		this.settled.push({ root, file: write.file, temps: write.temps, direction });
 	}
 
+	/** Comment files by project root, then file name (ADR 0021). */
+	readonly comments = new Map<string, Map<string, Uint8Array | string>>();
+	/** Every comment created, in order, with whether the project lock was held. */
+	readonly commentWrites: { name: string; locked: boolean }[] = [];
+	/** Runs between a comment create's journal entry and its write, as another writer without the lock would. */
+	duringCommentCreate: ((root: string, name: string) => Promise<void> | void) | undefined;
+	/** A comment folder that can't be listed, by root, and why. */
+	readonly unlistableComments = new Map<string, string>();
+
+	/** Puts a comment file in place, as a person would; a string that isn't bytes is an unreadable entry's reason. */
+	comment(root: string, name: string, text: string | Uint8Array, unreadable = false): this {
+		let files = this.comments.get(root);
+		if (files === undefined) {
+			files = new Map();
+			this.comments.set(root, files);
+		}
+		files.set(
+			name,
+			unreadable ? (text as string) : typeof text === "string" ? encoder.encode(text) : text,
+		);
+		return this;
+	}
+
+	/** The bytes of a comment file, as written now. */
+	commentText(root: string, name: string): string {
+		const bytes = this.comments.get(root)?.get(name);
+		if (bytes === undefined || typeof bytes === "string")
+			throw new Error(`no comment file ${name}`);
+		return new TextDecoder().decode(bytes);
+	}
+
+	async listCommentFiles(root: string): Promise<IssueFolderRead> {
+		const reason = this.unlistableComments.get(root);
+		if (reason !== undefined) return { kind: "unreadable", message: reason };
+		return { kind: "read", names: [...(this.comments.get(root)?.keys() ?? [])].sort() };
+	}
+
+	async readCommentFile(root: string, name: string): Promise<SourceRead> {
+		const entry = this.comments.get(root)?.get(name);
+		if (entry === undefined) return { kind: "missing" };
+		if (typeof entry === "string") return { kind: "unreadable", message: entry };
+		return { kind: "read", source: parseSource(entry), modifiedAt: MEMORY_MTIME };
+	}
+
+	async stampCommentFiles(root: string): Promise<IssueStampsRead> {
+		const reason = this.unlistableComments.get(root);
+		if (reason !== undefined) return { kind: "unreadable", message: reason };
+		const files = [...(this.comments.get(root) ?? new Map<string, Uint8Array | string>())]
+			.sort(([a], [b]) => (a < b ? -1 : 1))
+			.map(([name, entry]) => ({
+				name,
+				stamp: typeof entry === "string" ? `unreadable:${entry}` : stampOf(entry),
+			}));
+		return { kind: "read", files };
+	}
+
+	async createCommentFile(
+		root: string,
+		name: string,
+		file: NewIssueFile,
+		journal?: WriteJournal,
+	): Promise<IssueCreateWrite> {
+		const bytes = formatNewFile(file.fields, file.body);
+		await this.begin(journal, {
+			file: name,
+			newRevision: revisionOf(bytes),
+			temps: [`.${name}.1.0000000a.tmp`, `.${name}.1.0000000b.tmp`],
+			edited: file.fields.map(({ key }) => key),
+			body: null,
+		});
+		await this.duringCommentCreate?.(root, name);
+		if (this.comments.get(root)?.has(name) === true) return { kind: "exists" };
+		this.commentWrites.push({ name, locked: (this.locks?.held.size ?? 0) > 0 });
+		this.comment(root, name, bytes);
+		return { kind: "created", revision: revisionOf(bytes) };
+	}
+
+	async settleCommentWrite(
+		root: string,
+		write: Pick<WritePlan, "file" | "temps">,
+		direction: "back" | "forward",
+	): Promise<void> {
+		this.settled.push({ root, file: write.file, temps: write.temps, direction });
+	}
+
 	/** Milestone files by project root, then name (ADR 0017). */
 	readonly milestones = new Map<string, Map<string, Uint8Array>>();
 	readonly milestoneWrites: { name: string; kind: "create" | "edit"; locked: boolean }[] = [];
@@ -1610,7 +1695,8 @@ export class MemoryIndex implements SearchIndex {
 			entry.kind === "issue"
 				? (query.exact.idKey !== null && entry.idKey === query.exact.idKey) ||
 					(query.exact.uid !== null && entry.uid === query.exact.uid)
-				: entry.path.normalize("NFC").toLowerCase() === query.exact.pathFold,
+				: entry.kind === "document" &&
+					entry.path.normalize("NFC").toLowerCase() === query.exact.pathFold,
 		);
 		const fold = (text: string): string =>
 			text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
@@ -1632,6 +1718,12 @@ export class MemoryIndex implements SearchIndex {
 		matches.sort(
 			(a, b) => inTitle(a.entry) - inTitle(b.entry) || (a.entry.path < b.entry.path ? -1 : 1),
 		);
+		const issueOf = (uid: string, issueUid: string | null): IndexEntry | undefined =>
+			issueUid === null
+				? undefined
+				: [...(this.entries.get(uid)?.values() ?? [])].find(
+						(entry) => entry.kind === "issue" && entry.uid === issueUid,
+					);
 		const row = (uid: string, entry: IndexEntry, marked: boolean): IndexRow => {
 			const at = marked ? fold(entry.text.body).indexOf(fold(query.terms[0]?.text ?? "\0")) : -1;
 			const length = query.terms[0]?.text.length ?? 0;
@@ -1644,6 +1736,18 @@ export class MemoryIndex implements SearchIndex {
 				status: entry.status,
 				mount: entry.mount,
 				title: entry.title,
+				// A comment's issue as indexed now (ADR 0021), as the store's answer joins it.
+				...(entry.kind === "comment"
+					? {
+							comment: {
+								issueUid: entry.parentUid,
+								issueId: issueOf(uid, entry.parentUid)?.id ?? null,
+								issueTitle: issueOf(uid, entry.parentUid)?.title ?? null,
+								actor: entry.actor ?? null,
+								createdAt: entry.createdAt ?? null,
+							},
+						}
+					: {}),
 				snippets: marked
 					? {
 							body: { text: entry.text.body, highlights: at < 0 ? [] : [[at, at + length]] },

@@ -143,6 +143,8 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
 		issueContext: call("issueContext"),
 		editIssue: call("editIssue"),
 		createIssue: call("createIssue"),
+		addComment: call("addComment"),
+		listComments: call("listComments"),
 		listMilestones: call("listMilestones"),
 		showMilestone: call("showMilestone"),
 		createMilestone: call("createMilestone"),

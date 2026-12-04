@@ -50,6 +50,15 @@ const inputs: { [K in keyof ShipfrApi]: Parameters<ShipfrApi[K]> } = {
 	issueContext: [{ scope: { cwd: "/a" }, ref: "ATL-1", budget_bytes: 2048, format: "json" }],
 	editIssue: [{ scope: { cwd: "/a" }, ref: "ATL-1", priority: null }],
 	createIssue: [{ scope: { cwd: "/a" }, title: "T" }],
+	addComment: [
+		{
+			scope: { cwd: "/a" },
+			ref: "ATL-1",
+			body: "Looks good.",
+			author: { actor: "dana", via: "cli" },
+		},
+	],
+	listComments: [{ scope: { cwd: "/a" }, ref: "ATL-1" }],
 	listMilestones: [{ scope: { cwd: "/a" } }],
 	showMilestone: [{ scope: { cwd: "/a" }, ref: "m-1" }],
 	createMilestone: [{ scope: { cwd: "/a" }, title: "Launch", due: "2026-12-20" }],

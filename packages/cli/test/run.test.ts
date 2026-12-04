@@ -1,4 +1,7 @@
 import {
+	type CommentAdd,
+	type CommentList,
+	type CommentView,
 	type DocList,
 	ERROR_CATEGORY,
 	type ErrorCode,
@@ -65,6 +68,8 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 		issueContext: answer,
 		editIssue: answer,
 		createIssue: answer,
+		addComment: answer,
+		listComments: answer,
 		listMilestones: answer,
 		showMilestone: answer,
 		createMilestone: answer,
@@ -502,6 +507,53 @@ describe("issue commands", () => {
 			expect(JSON.parse(showJson.stdout).data.issue.priority).toBe(priority);
 		},
 	);
+
+	it("prints the latest comments last on issue show, and how to read the earlier ones (ADR 0021)", async () => {
+		const note = (n: number): CommentView => ({
+			id: `ATL-42-c${n}`,
+			uid: null,
+			file: `.shipfr/comments/ATL-42-c${n}.md`,
+			actor: "dana",
+			agent: null,
+			via: "cli",
+			session: null,
+			created_at: `2026-12-05T03:0${n}:00Z`,
+			reply_to: null,
+			body: `Comment ${n}.`,
+			revision: null,
+			diagnostics: [],
+		});
+		const showValue: IssueShow = {
+			project: list.project,
+			issue: {
+				...issue,
+				project_uid: null,
+				created_at: null,
+				blocked_reason: null,
+				estimate: null,
+				due: null,
+				blocked_by: [],
+				documents: [],
+				body: null,
+				body_line: null,
+				criteria: null,
+			},
+			blockers: [],
+			blocks: [],
+			documents: [],
+			claim: null,
+			execution: null,
+			states: SIMPLE_WORKFLOW.states,
+			comments: { total: 23, latest: [note(4), note(5)] },
+		};
+		const shown = await run(
+			["issue", "show", "ATL-42"],
+			fakeApi({ ok: true, value: showValue, warnings: [] }),
+		);
+		expect(shown.stdout).toMatch(
+			/\nComments {2}23\n21 earlier comments: shipfr issue comments ATL-42\n\nATL-42-c4 {2}dana \(cli\) {2}2026-12-05T03:04:00Z\n {2}Comment 4\.\n\nATL-42-c5 .*\n {2}Comment 5\.\n$/,
+		);
+	});
 
 	it("passes the ref, the status and the expected revision of issue edit to the API", async () => {
 		let seen: unknown;
@@ -3455,5 +3507,182 @@ describe("shipfr issue next (ADR 0013)", () => {
 			command: "issue.next",
 			error: { code: "ready.none", category: "not_found", details: { excluded: { claimed: 1 } } },
 		});
+	});
+});
+
+describe("issue comment and issue comments (SHIP-300.4, ADR 0021)", () => {
+	const project = {
+		uid: detail.uid,
+		key: "ATL",
+		name: "Atlas",
+		path: detail.path,
+		state: "ok",
+	} as const;
+	const comment = (n: number, more: Partial<CommentView> = {}): CommentView => ({
+		id: `ATL-1-c${n}`,
+		uid: `019b3fa1-2ce8-7000-8000-0000000c000${n}`,
+		file: `.shipfr/comments/ATL-1-c${n}.md`,
+		actor: "dana",
+		agent: null,
+		via: "cli",
+		session: null,
+		created_at: `2026-12-05T03:0${n}:00Z`,
+		reply_to: null,
+		body: `Comment ${n}.\nSecond line.`,
+		revision: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		diagnostics: [],
+		...more,
+	});
+	const added: CommentAdd = {
+		project,
+		issue: { uid: "019b3fa1-2ce8-7000-8000-000000000041", id: "ATL-1" },
+		comment: comment(1),
+	};
+
+	function recordingComments() {
+		const inputs: unknown[] = [];
+		const api = fakeApi({ ok: true, value: added, warnings: [] });
+		api.addComment = async (input) => {
+			inputs.push(input);
+			return { ok: true, value: added, warnings: [] };
+		};
+		return { api, inputs };
+	}
+
+	it("takes the text from the argument, a file or standard input, attributed to the actor", async () => {
+		const { api, inputs } = recordingComments();
+		const env = { SHIPFR_ACTOR: "dana" };
+		expect((await run(["issue", "comment", "ATL-1", "Looks good."], api, { env })).code).toBe(0);
+		expect(
+			(
+				await run(
+					["issue", "comment", "ATL-1", "--body-file", "c.md", "--idempotency-key", "k-1"],
+					api,
+					{
+						env,
+						files: { "c.md": new TextEncoder().encode("From a file.\n") },
+					},
+				)
+			).code,
+		).toBe(0);
+		expect(
+			(
+				await run(["issue", "comment", "ATL-1", "--body-file", "-", "--actor", "lee"], api, {
+					env,
+					stdin: new TextEncoder().encode("From a pipe.\n"),
+				})
+			).code,
+		).toBe(0);
+		expect(inputs).toStrictEqual([
+			{
+				scope: { cwd: "/home/dana/dev/atlas" },
+				ref: "ATL-1",
+				body: "Looks good.",
+				author: { actor: "dana", via: "cli" },
+			},
+			{
+				scope: { cwd: "/home/dana/dev/atlas" },
+				ref: "ATL-1",
+				body: "From a file.\n",
+				author: { actor: "dana", via: "cli" },
+				idempotency_key: "k-1",
+			},
+			{
+				scope: { cwd: "/home/dana/dev/atlas" },
+				ref: "ATL-1",
+				body: "From a pipe.\n",
+				author: { actor: "lee", via: "cli" },
+			},
+		]);
+	});
+
+	it.each([
+		[
+			["issue", "comment", "ATL-1", "Text", "--body-file", "c.md"],
+			"Give the text or --body-file, not both.",
+		],
+		[["issue", "comment", "ATL-1"], "Give the comment's text as an argument"],
+		[["issue", "comment", "ATL-1", "--body-file", "missing.md"], "Can't read the body"],
+	])("refuses %j as a usage error, exit 2, without calling the API", async (argv, message) => {
+		const { api, inputs } = recordingComments();
+		const result = await run([...argv, "--json"], api, {
+			env: { SHIPFR_ACTOR: "dana" },
+			files: { "c.md": new TextEncoder().encode("x") },
+		});
+		expect(result.code).toBe(2);
+		expect(JSON.parse(result.stdout)).toMatchObject({
+			command: "issue.comment",
+			error: { code: "invalid_input" },
+		});
+		expect(JSON.parse(result.stdout).error.message).toContain(message);
+		expect(inputs).toStrictEqual([]);
+	});
+
+	it("prints the comment added, and its envelope with --json", async () => {
+		const { api } = recordingComments();
+		const result = await run(["issue", "comment", "ATL-1", "Looks good."], api, {
+			env: { SHIPFR_ACTOR: "dana" },
+		});
+		expect(result.stdout).toContain("Added ATL-1-c1 to ATL-1\n");
+		expect(result.stdout).toContain("dana (cli)");
+		expect(result.stdout).toContain(".shipfr/comments/ATL-1-c1.md");
+		const json = await run(["issue", "comment", "ATL-1", "Looks good.", "--json"], api, {
+			env: { SHIPFR_ACTOR: "dana" },
+		});
+		expect(JSON.parse(json.stdout)).toMatchObject({
+			ok: true,
+			command: "issue.comment",
+			data: { comment: { id: "ATL-1-c1" } },
+		});
+	});
+
+	it("lists comments oldest first with author and time, pages, and says when there are none", async () => {
+		const list: CommentList = {
+			project,
+			issue: added.issue,
+			comments: [
+				comment(1),
+				comment(2, {
+					agent: "ship-cl",
+					actor: "ship-cl",
+					via: "mcp claude-code",
+					reply_to: "ATL-1-c1",
+				}),
+			],
+			total: 3,
+			offset: 0,
+			limit: 2,
+		};
+		const seen: unknown[] = [];
+		const api = fakeApi({ ok: true, value: list, warnings: [] });
+		api.listComments = async (input) => {
+			seen.push(input);
+			return { ok: true, value: list, warnings: [] };
+		};
+		const result = await run(["issue", "comments", "ATL-1", "--limit", "2"], api);
+		expect(seen).toStrictEqual([
+			{ scope: { cwd: "/home/dana/dev/atlas" }, ref: "ATL-1", limit: 2 },
+		]);
+		expect(result.stdout).toBe(
+			[
+				"ATL-1  3 comments",
+				"",
+				"ATL-1-c1  dana (cli)  2026-12-05T03:01:00Z",
+				"  Comment 1.",
+				"  Second line.",
+				"",
+				"ATL-1-c2  ship-cl (ship-cl, mcp claude-code)  2026-12-05T03:02:00Z  (in reply to ATL-1-c1)",
+				"  Comment 2.",
+				"  Second line.",
+				"",
+				"1 to 2 of 3 shown; --offset 2 for more.",
+				"",
+			].join("\n"),
+		);
+		const none = fakeApi({ ok: true, value: { ...list, comments: [], total: 0 }, warnings: [] });
+		expect((await run(["issue", "comments", "ATL-1"], none)).stdout).toBe(
+			"ATL-1 has no comments.\n",
+		);
+		expect((await run(["issue", "comments", "ATL-1", "--limit", "x"], none)).code).toBe(2);
 	});
 });

@@ -173,6 +173,12 @@ export interface ContentReader {
 	listExecutionFiles(root: string): Promise<IssueFolderRead>;
 	/** One entry of `.shipfr/executions/`, by name; symbolic links are not followed. */
 	readExecutionFile(root: string, name: string): Promise<SourceRead>;
+	/** The names of the `*.md` entries directly in `.shipfr/comments/`, except names starting with `.` (ADR 0021). */
+	listCommentFiles(root: string): Promise<IssueFolderRead>;
+	/** One entry of `.shipfr/comments/`, by name; symbolic links are not followed. */
+	readCommentFile(root: string, name: string): Promise<SourceRead>;
+	/** The same entries as `listCommentFiles`, each with its stamp; nothing is opened (ADR 0021, for search). */
+	stampCommentFiles(root: string): Promise<IssueStampsRead>;
 	/** The names of the `*.md` entries directly in `.shipfr/milestones/`, except names starting with `.` (ADR 0017). */
 	listMilestoneFiles(root: string): Promise<IssueFolderRead>;
 	/** One entry of `.shipfr/milestones/`, by name; symbolic links are not followed. */
@@ -466,6 +472,22 @@ export interface ContentWriter {
 	): Promise<ExecutionWrite>;
 	/** `settleWrite` for a write to `.shipfr/executions/`. */
 	settleExecutionWrite(
+		root: string,
+		write: Pick<WritePlan, "file" | "temps">,
+		direction: "back" | "forward",
+	): Promise<void>;
+	/**
+	 * Writes a new entry of `.shipfr/comments/` (creating the folder when missing) as `createIssueFile` writes an issue:
+	 * atomically, never over an existing file (ADR 0021).
+	 */
+	createCommentFile(
+		root: string,
+		name: string,
+		file: NewIssueFile,
+		journal?: WriteJournal,
+	): Promise<IssueCreateWrite>;
+	/** `settleWrite` for a write to `.shipfr/comments/`. */
+	settleCommentWrite(
 		root: string,
 		write: Pick<WritePlan, "file" | "temps">,
 		direction: "back" | "forward",
@@ -803,6 +825,8 @@ export type KeyedOperation =
 	 * are journaled as `execution.start` and `execution.append`.
 	 */
 	| "issue.submit"
+	/** A comment file made (ADR 0021): its key, and the journal entry of the new file. */
+	| "comment.add"
 	/** A milestone file made or edited (ADR 0017): its key, and the journal entry of the file. */
 	| "milestone.create"
 	| "milestone.edit"
@@ -1113,8 +1137,8 @@ export interface RuntimeStore extends ClaimReader {
 
 /** One file as the search index keeps it (ADR 0011): what is searched, and what a hit shows. */
 export interface IndexEntry {
-	readonly kind: "issue" | "document";
-	/** The issue file's name in `.shipfr/issues/`, or the document path. */
+	readonly kind: "issue" | "document" | "comment";
+	/** The issue file's name in `.shipfr/issues/`, the comment file's in `.shipfr/comments/`, or the document path. */
 	readonly path: string;
 	readonly stamp: string;
 	/** The readable ID, as written; null for a document or an issue without one. */
@@ -1132,8 +1156,13 @@ export interface IndexEntry {
 	readonly links: readonly string[];
 	/** An issue's `blocked_by` as its file holds it, for the lookup by UID (SHIP-300.3); empty for a document. */
 	readonly blockedBy: readonly string[];
-	/** An issue's `parent_uid`; null for a document or an issue without one. */
+	/**
+	 * An issue's `parent_uid`, or a comment's `issue_uid` (ADR 0021); null for a document or an issue without one.
+	 */
 	readonly parentUid: string | null;
+	/** A comment's `actor` and `created_at` (ADR 0021); absent for an issue or a document. */
+	readonly actor?: string | null;
+	readonly createdAt?: string | null;
 	/** The searched text: the ID or the path, the title, the labels, the body. */
 	readonly text: {
 		readonly ref: string;
@@ -1195,6 +1224,17 @@ export interface IndexRow {
 	readonly status: string | null;
 	readonly mount: string | null;
 	readonly title: string | null;
+	/**
+	 * For a comment (ADR 0021): its `issue_uid`, its `actor` and `created_at`, and the ID and title of the indexed issue
+	 * with that UID now; absent for an issue or a document.
+	 */
+	readonly comment?: {
+		readonly issueUid: string | null;
+		readonly issueId: string | null;
+		readonly issueTitle: string | null;
+		readonly actor: string | null;
+		readonly createdAt: string | null;
+	};
 	/** Snippets of the body and of the title around the matches, for a text match; null for an exact one. */
 	readonly snippets: { readonly body: MarkedText; readonly title: MarkedText } | null;
 	/** The first few hundred characters of the body. */

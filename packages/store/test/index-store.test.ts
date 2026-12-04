@@ -508,7 +508,7 @@ describe("links (SHIP-13.4)", () => {
 			"CREATE TABLE projects (uid TEXT PRIMARY KEY, indexed_at TEXT NOT NULL); CREATE TABLE entries (id INTEGER PRIMARY KEY); PRAGMA application_id = 1397248073; PRAGMA user_version = 1;",
 		);
 		v1.close();
-		expect(INDEX_SCHEMA_VERSION).toBe(4);
+		expect(INDEX_SCHEMA_VERSION).toBe(5);
 		expect(await createFileSearchIndex(folder).issueLinks(P)).toBeNull();
 		const index = createFileSearchIndex(folder);
 		const session = await index.open();
@@ -516,7 +516,7 @@ describe("links (SHIP-13.4)", () => {
 		await put(session, entry("ATL1-one.md", "x", { links: ["docs/a.md"] }));
 		expect((await index.issueLinks(P))?.get("ATL1-one.md")?.links).toStrictEqual(["docs/a.md"]);
 		index.close();
-		expect(header(path).version).toBe(4);
+		expect(header(path).version).toBe(INDEX_SCHEMA_VERSION);
 	});
 });
 
@@ -577,7 +577,7 @@ describe("the lookup by UID (SHIP-300.3)", () => {
 		expect(await createFileSearchIndex(folder).issueLinks(P)).toBeNull();
 		const session = await createFileSearchIndex(folder).open();
 		expect(session.notes).toMatchObject([{ kind: "rebuilt", reason: "older" }]);
-		expect(header(path).version).toBe(4);
+		expect(header(path).version).toBe(INDEX_SCHEMA_VERSION);
 	});
 });
 
@@ -591,5 +591,56 @@ describe("marked", () => {
 			],
 		});
 		expect(marked("")).toStrictEqual({ text: "", highlights: [] });
+	});
+});
+
+describe("comments (SHIP-300.4, ADR 0021)", () => {
+	it("takes a version 4 index (no comment columns) for an older one: emptied by the next open", async () => {
+		const folder = tempFolder();
+		const path = join(folder, INDEX_FILE);
+		const v4 = new DatabaseSync(path);
+		v4.exec(
+			"CREATE TABLE projects (uid TEXT PRIMARY KEY, indexed_at TEXT NOT NULL); CREATE TABLE entries (id INTEGER PRIMARY KEY, project_uid TEXT, kind TEXT, path TEXT, stamp TEXT); PRAGMA application_id = 1397248073; PRAGMA user_version = 4;",
+		);
+		v4.close();
+		const session = await createFileSearchIndex(folder).open();
+		expect(session.notes).toMatchObject([{ kind: "rebuilt", reason: "older" }]);
+		expect(header(path).version).toBe(5);
+	});
+
+	it("answers a comment's words with its issue's ID and title, its author and its time", async () => {
+		const index = createFileSearchIndex(tempFolder());
+		const session = await index.open();
+		await put(
+			session,
+			entry("ATL1-one.md", "the issue", { uid: "u-1", title: "Sign in", id: "ATL-1" }),
+			entry("ATL-1-c1.md", "the mail provider is flaky", {
+				kind: "comment",
+				id: "ATL-1-c1",
+				uid: "c-1",
+				status: null,
+				mount: null,
+				title: null,
+				parentUid: "u-1",
+				actor: "dana",
+				createdAt: "2026-12-05T03:00:00Z",
+			}),
+		);
+		const answer = await session.commit({ updates: [], query: query("flaky") });
+		expect(answer?.rows).toMatchObject([
+			{
+				kind: "comment",
+				path: "ATL-1-c1.md",
+				id: "ATL-1-c1",
+				comment: {
+					issueUid: "u-1",
+					issueId: "ATL-1",
+					issueTitle: "Sign in",
+					actor: "dana",
+					createdAt: "2026-12-05T03:00:00Z",
+				},
+			},
+		]);
+		index.close();
 	});
 });

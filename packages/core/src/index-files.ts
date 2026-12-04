@@ -1,5 +1,6 @@
 import type { IssueDetail, ProjectDetail } from "@shipfr/contracts";
 import { inBatches } from "./batches.ts";
+import { viewComment } from "./comments.ts";
 import { collectDocuments, readDocumentFile, resolveMounts } from "./docs.ts";
 import { normalizeIssueId } from "./issue-ids.ts";
 import { viewIssue } from "./issue-view.ts";
@@ -46,6 +47,18 @@ export async function currentFiles(
 			stamp,
 			load: async () => issueEntry(name, stamp, await content.readIssueFile(project.path, name)),
 		});
+	}
+	// Comment files (ADR 0021), by the same rule as issues: listed and stamped, opened only when they changed. A folder
+	// that can't be listed leaves comments out of this answer, not the project.
+	const comments = await content.stampCommentFiles(project.path);
+	if (comments.kind === "read") {
+		for (const { name, stamp } of comments.files) {
+			files.set(indexKey("comment", name), {
+				stamp,
+				load: async () =>
+					commentEntry(name, stamp, await content.readCommentFile(project.path, name), project.uid),
+			});
+		}
 	}
 	const { owner } = await collectDocuments(content, project, await resolveMounts(content, project));
 	for (const [path, { mount, file }] of owner) {
@@ -108,13 +121,13 @@ export function outOfDate(
 	return count;
 }
 
-/** The project's indexed issues and documents, counted from its keys. */
+/** The project's indexed issues and documents, counted from its keys; comments are neither. */
 export function countKeys(keys: Iterable<IndexKey>): { issues: number; documents: number } {
 	let issues = 0;
 	let documents = 0;
 	for (const key of keys) {
 		if (key.startsWith("issue:")) issues += 1;
-		else documents += 1;
+		else if (key.startsWith("document:")) documents += 1;
 	}
 	return { issues, documents };
 }
@@ -161,6 +174,36 @@ export function issueEntryOf(name: string, stamp: string, detail: IssueDetail): 
 			labels: detail.labels.join(" "),
 			body: detail.body ?? "",
 		},
+	};
+}
+
+/** A comment file's index entry (ADR 0021): its text, its ID, its issue's UID, who wrote it and when. */
+function commentEntry(
+	name: string,
+	stamp: string,
+	read: SourceRead,
+	projectUid: string,
+): IndexEntry {
+	if (read.kind === "missing") return unsearchable("comment", name, stamp, null);
+	const file = viewComment(name, read, projectUid);
+	const id = file.id ?? name.replace(/\.md$/, "");
+	return {
+		kind: "comment",
+		path: name,
+		stamp,
+		id,
+		idKey: null,
+		uid: file.uid,
+		status: null,
+		mount: null,
+		title: null,
+		searchable: file.body !== null,
+		links: [],
+		blockedBy: [],
+		parentUid: file.issueUid,
+		actor: file.actor,
+		createdAt: file.createdAt,
+		text: { ref: id, title: "", labels: "", body: file.body ?? "" },
 	};
 }
 

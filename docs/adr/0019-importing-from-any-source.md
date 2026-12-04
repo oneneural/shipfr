@@ -427,3 +427,12 @@ The draft asked nine questions. The founder answered on 2026-12-04: "1 - A 2 - A
 7. **Which sources first (7-A):** M3: the Backlog.md import onto the pipeline, then the bundle with `check`, `schema` and the config file, then non-empty projects and the generic CSV and JSON readers. M5: named readers from export files, in the order pilots ask (Linear and Jira first otherwise).
 8. **Command names (8-A, changed):** `shipfr import <source> <path>`. The Backlog.md source is named `backlog-md` ("keep it backlog-md, only backlog can be confusing"), with `backlog` kept as an alias for the released pre-releases.
 9. **Export (9-A):** SHIP-146's JSON export writes a bundle, so one format goes both ways.
+
+## 2026-12-05: How comments import (SHIP-300.4)
+
+SHIP-75's comment format is [ADR 0021](0021-comments-are-one-markdown-file-each.md): one Markdown file per comment in `.shipfr/comments/`, named `<issue ID>-c<n>.md`. Section 7's option A writes them so, once the bundle importer exists (none is on main yet):
+
+- A bundle `comment` record becomes a comment file of its imported issue: `issue_uid` the new issue's UID; `actor` the record's `author` through the config's people map (an unmapped author kept as text); `via` `import <source>`; `created_at` the record's; `reply_to` the UID of the comment its `parent` names; and `extensions.import: { source, id }` with the record's `id`.
+- The import numbers each issue's comments in the source's time order, writes them with given bytes through its write step, and undoes them with the rest of the run when it fails.
+- `comments: wait` becomes `write`, the default, when that importer lands; `skip` stays. The bundle's `comment` records don't change, as section 7 promised.
+- SHIP-146's export writes each comment file back as a `comment` record.

@@ -1,4 +1,4 @@
-import type { ProjectSummary, SearchHit } from "@shipfr/contracts";
+import type { ProjectSummary } from "@shipfr/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useRouter } from "@tanstack/react-router";
 import { ChevronDown, FileText, Search as SearchIcon } from "lucide-react";
@@ -29,7 +29,15 @@ import { ViewHeader } from "../components/view-header.tsx";
 import { moveSelection } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { useDelayed } from "../lib/hooks.ts";
-import { groupHits, hitHref, hitKey, queryOf, type SearchParams, snippetParts } from "../search.ts";
+import {
+	groupHits,
+	hitHref,
+	hitKey,
+	queryOf,
+	type SearchHit,
+	type SearchParams,
+	snippetParts,
+} from "../search.ts";
 import { findProject, projectName, projectRef } from "../state.ts";
 
 /** How long typing pauses before the search runs: fast enough to feel live, slow enough to skip mid-word queries. */

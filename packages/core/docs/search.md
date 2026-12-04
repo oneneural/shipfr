@@ -1,6 +1,6 @@
 # Search
 
-How core finds issues and documents (SHIP-13.3, [ADR 0011](../../../docs/adr/0011-search-through-a-rebuildable-index.md)). Code: `src/search.ts` (`search`, `checkSearchInput`), `src/search-query.ts` (words, phrases and exact references), `src/index-files.ts` (what each file contributes, stamps, updates) and `src/index-admin.ts` (`indexStatus`, `rebuildIndex`). The index itself is the store's `SearchIndex` port.
+How core finds issues, documents and comments (SHIP-13.3, [ADR 0011](../../../docs/adr/0011-search-through-a-rebuildable-index.md)). Code: `src/search.ts` (`search`, `checkSearchInput`), `src/search-query.ts` (words, phrases and exact references), `src/index-files.ts` (what each file contributes, stamps, updates) and `src/index-admin.ts` (`indexStatus`, `rebuildIndex`). The index itself is the store's `SearchIndex` port.
 
 ## Scope
 
@@ -11,6 +11,8 @@ How core finds issues and documents (SHIP-13.3, [ADR 0011](../../../docs/adr/001
 For each project in scope, `currentFiles` lists what the index should hold without opening a file: the issue files' stamps (`ContentReader.stampIssueFiles`) and every document `doc list` would list (`collectDocuments`, the same walk, so exclusions, links and mounts are the same rules). `updateOf` compares those stamps with the index's (`IndexSession.stamps`), reads only the files that are new or changed, 16 at a time, and drops the ones that are gone. Each change carries the stamp it expects to replace, so the store applies it only if no other search got there first.
 
 An issue contributes its ID, title, labels (joined by spaces) and body, and is indexed with its UID, status (checked for its form only, as `viewIssue` reads it with no workflow), `idKey` (`ATL-42`, upper case, no leading zeros), its `documents` in NFC as `links` (schema 2, SHIP-13.4), which `doc show` reads for its linked issues ([documents](documents.md#links)), and its `blocked_by` and `parent_uid` (schema 4, SHIP-300.3), which the lookup below reads. A document contributes its path, title and body, and its mount key. A file that can't be read or is too large is kept with its stamp and no text, so it isn't read again until it changes.
+
+A comment file (SHIP-300.4, [comments](comments.md)) is an entry of kind `comment`, listed and stamped with the issue files (`stampCommentFiles`; a comments folder that can't be listed leaves comments out, not the project). It contributes its body, with its ID as the reference, and keeps its issue's UID as `parentUid`, its `actor` and `created_at`. It is never an exact hit. Its row comes back with its issue's ID and title, and `hitOf` makes it a `CommentHit` whose title is the issue's. `countKeys` counts issues and documents only.
 
 ## The query
 

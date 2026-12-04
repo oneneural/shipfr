@@ -1,7 +1,6 @@
 import {
 	type IssueListItem,
 	type ProjectSummary,
-	type SearchHit,
 	SIMPLE_WORKFLOW,
 	SOFTWARE_WORKFLOW,
 } from "@shipfr/contracts";
@@ -25,6 +24,7 @@ import {
 	paletteSections,
 	wordScore,
 } from "../src/palette.ts";
+import type { SearchHit } from "../src/search.ts";
 
 const project = (
 	key: string,
