@@ -107,7 +107,8 @@ export interface RecordChange {
 	readonly override?: MoveOverride;
 	/**
 	 * Who made an `issue.edited` the service wrote, when the edit named someone: the claim holder's actor, else the
-	 * edit's `actor` (for a signed-in browser, the local user the service runs as); and who made a claim change (the
+	 * edit's `actor` (for a signed-in browser, the local user the service runs as); who made an `issue.created`, when
+	 * the create named an `actor` (a signed-in browser's is the local user, ADR 0020); and who made a claim change (the
 	 * holder, or the person who revoked it). Absent otherwise.
 	 */
 	readonly actor?: string;

@@ -1,6 +1,7 @@
 import type { ProjectSummary } from "@shipfr/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
+import { Plus } from "lucide-react";
 import {
 	type ReactElement,
 	type KeyboardEvent as ReactKeyboardEvent,
@@ -16,6 +17,8 @@ import { CopyCommand } from "../components/copy-command.tsx";
 import { IssueFilterMenu } from "../components/issue-filter.tsx";
 import { IssueList, IssueListSkeleton } from "../components/issue-list.tsx";
 import { Problems } from "../components/problems.tsx";
+import { QuickCreate } from "../components/quick-create.tsx";
+import { Button } from "../components/ui/button.tsx";
 import { Kbd } from "../components/ui/kbd.tsx";
 import { ViewHeader } from "../components/view-header.tsx";
 import { type IssueView, opensAnIssue, opensFromList } from "../issue-view.ts";
@@ -91,6 +94,9 @@ export function ProjectIssues({
 	const states = useMemo(() => viewStates(list.data?.states), [list.data?.states]);
 	const [filter, setFilter] = useState<IssueFilter>(NO_FILTER);
 	const [filterOpen, setFilterOpen] = useState(false);
+	/** The quick create row's status while it is open (C, New issue, or a group's +); null when closed. */
+	const [creating, setCreating] = useState<string | null>(null);
+	const writable = project.state === "ok" && list.data !== undefined;
 	const counts = useMemo(() => countByStatus(issues ?? []), [issues]);
 	const groups = useMemo(
 		() => groupIssues(filterIssues(issues ?? [], filter), states),
@@ -141,6 +147,15 @@ export function ProjectIssues({
 		void navigate({ to: "/projects/$ref", params: { ref } });
 	}, [navigate, router, historyState, pageOpen, ref]);
 
+	// A created issue is selected once the list has it (ADR 0020).
+	const [created, setCreated] = useState<string | null>(null);
+	useEffect(() => {
+		if (created === null || !flat.includes(created)) return;
+		setSelected(created);
+		focusRow(created);
+		setCreated(null);
+	}, [created, flat, focusRow]);
+
 	// However the issue closes (Esc, a button, the breadcrumb, the browser's Back), focus goes back to its row, once the
 	// row is there (on a page loaded at the issue's URL, the list may still be loading).
 	const wasOpen = useRef(open);
@@ -173,6 +188,11 @@ export function ProjectIssues({
 				setFilterOpen(true);
 				return;
 			}
+			if ((event.key === "c" || event.key === "C") && writable) {
+				event.preventDefault();
+				setCreating((now) => now ?? states[0]?.slug ?? null);
+				return;
+			}
 			if (event.key === "Enter") {
 				// A focused row is a link: the browser follows it. Otherwise open the selection.
 				const onRow = event.target instanceof HTMLElement && event.target.closest("[data-issue]");
@@ -197,7 +217,19 @@ export function ProjectIssues({
 		};
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
-	}, [flat, selected, open, view, pageOpen, router, close, focusRow, openIssueAt]);
+	}, [
+		flat,
+		selected,
+		open,
+		view,
+		pageOpen,
+		router,
+		close,
+		focusRow,
+		openIssueAt,
+		writable,
+		states,
+	]);
 
 	// The panel: beside the list, resizable, or a sheet over it when both don't fit.
 	const area = useRef<HTMLDivElement>(null);
@@ -255,6 +287,19 @@ export function ProjectIssues({
 							</span>
 						}
 					>
+						{writable ? (
+							<Button
+								size="sm"
+								variant="outline"
+								data-new-issue=""
+								onClick={() => setCreating((now) => now ?? states[0]?.slug ?? null)}
+								className="order-last ml-auto"
+							>
+								<Plus aria-hidden="true" strokeWidth={1.5} />
+								New issue
+								<Kbd>C</Kbd>
+							</Button>
+						) : null}
 						{list.data === undefined || list.data.total === 0 ? null : (
 							<IssueFilterMenu
 								states={states}
@@ -278,6 +323,19 @@ export function ProjectIssues({
 							aria-label={`${name} issues`}
 							className="@container flex min-w-0 flex-1 flex-col"
 						>
+							{creating === null ? null : (
+								<QuickCreate
+									projectUid={project.uid}
+									states={states}
+									status={creating}
+									onStatus={setCreating}
+									onCreated={(key) => {
+										setCreating(null);
+										setCreated(key);
+									}}
+									onClose={() => setCreating(null)}
+								/>
+							)}
 							{list.isError ? (
 								<div role="alert" className="px-6 py-6">
 									<p className="font-medium">ShipFR couldn't read {name}'s issues.</p>
@@ -301,6 +359,7 @@ export function ProjectIssues({
 										now={now}
 										rowRef={rowRef}
 										onFocusRow={setSelected}
+										{...(writable ? { onCreateIn: setCreating } : {})}
 									/>
 									<KeyHints pane={view === "pane"} />
 								</>
@@ -379,6 +438,9 @@ function KeyHints({ pane }: { pane: boolean }): ReactElement {
 			</span>
 			<span className="flex items-center gap-2">
 				<Kbd>F</Kbd>Filter
+			</span>
+			<span className="flex items-center gap-2">
+				<Kbd>C</Kbd>New issue
 			</span>
 			{pane ? (
 				<span className="flex items-center gap-2">

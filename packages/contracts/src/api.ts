@@ -388,6 +388,11 @@ export interface CreateIssueInput {
 	 * kept for 7 days.
 	 */
 	readonly idempotency_key?: string;
+	/**
+	 * Who creates: named in the `issue.created` change event, never written to the file (ADR 0020). A signed-in browser's
+	 * is always the local user the service runs as. Not part of the idempotency comparison.
+	 */
+	readonly actor?: string;
 }
 
 /**

@@ -259,6 +259,7 @@ const createIssue = exact<CreateIssueInput>()(
 		body: text.exactOptional(),
 		acceptance_criteria: list.exactOptional(),
 		idempotency_key: text.exactOptional(),
+		actor: text.exactOptional(),
 	}),
 );
 

@@ -5,6 +5,7 @@ import {
 	type Outcome,
 	type ProjectDetail,
 } from "@shipfr/contracts";
+import { attributionOf, parseActor } from "./claims.ts";
 import { newIssueBody } from "./criteria.ts";
 import { type NewIssueValues, parseNewIssueValues, statusWord } from "./edit-values.ts";
 import { publish } from "./events.ts";
@@ -65,10 +66,23 @@ export async function createIssue(
 	if (!values.ok) return values;
 	const key = parseIdempotencyKey(input.idempotency_key);
 	if (!key.ok) return key;
+	let actor: string | null = null;
+	if (input.actor !== undefined) {
+		const parsed = parseActor(input.actor);
+		if (!parsed.ok) return parsed;
+		actor = parsed.value;
+	}
+	// The actor says who asks, not what is asked: a retry from another caller with the same key still matches.
+	const { actor: _actor, ...asked } = input;
 	const keyed =
 		key.value === null
 			? null
-			: { key: key.value, operation: "issue.create" as const, projectUid: project.uid, input };
+			: {
+					key: key.value,
+					operation: "issue.create" as const,
+					projectUid: project.uid,
+					input: asked,
+				};
 
 	return ports.locks.withProjectLock(project.uid, async () => {
 		// A paused project writes nothing and settles no journal entry (ADR 0008).
@@ -76,7 +90,7 @@ export async function createIssue(
 		if (!gate.ok) return gate;
 		return decorate(
 			await journaledWrite(ports, project, "issue.create", keyed, (session) =>
-				create(ports, project, values.value, session),
+				create(ports, project, values.value, session, actor),
 			),
 			gate.value,
 			undefined,
@@ -90,6 +104,7 @@ async function create(
 	project: ProjectDetail,
 	values: NewIssueValues,
 	session: WriteSession,
+	actor: string | null,
 ): Promise<Outcome<IssueCreate>> {
 	// Read again under the lock: another writer may have changed the project since it was resolved.
 	const current = await viewProject(ports.content, entryOf(project));
@@ -180,6 +195,7 @@ async function create(
 			issue: { uid: created.detail.uid, id: created.detail.id, file: name, previous_file: null },
 			revision: created.detail.revision,
 			fields: null,
+			...attributionOf(null, actor),
 		});
 		return success({ project: refOf(current), issue: created.detail });
 	}

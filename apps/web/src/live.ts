@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { service } from "./api.ts";
+import { noteChange } from "./changes.ts";
 import { invalidationsFor } from "./issues.ts";
 import type { Connection } from "./state.ts";
 
@@ -26,6 +27,7 @@ export function useLive(): { connection: Connection; ended: LiveEnd } {
 				onEvent: (event) => {
 					// A `resync` takes the place of `ready` on a connect whose cursor can't be served, so it means live too.
 					if (event.type === "ready" || event.type === "resync") setConnection("live");
+					noteChange(event);
 					const stale = invalidationsFor(event);
 					if (stale === "all") void queryClient.invalidateQueries();
 					else for (const queryKey of stale) void queryClient.invalidateQueries({ queryKey });
