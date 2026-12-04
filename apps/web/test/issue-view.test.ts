@@ -24,6 +24,10 @@ describe("an open issue in the URL", () => {
 		expect(opensAnIssue("/projects/ATL/issues/ATL-9")).toBe(true);
 		expect(opensAnIssue("/projects/ATL/issues/file:ATL-50-broken.md")).toBe(true);
 		expect(opensAnIssue("/projects/ATL/issues/ATL-9/")).toBe(true);
+		expect(opensAnIssue("/projects/ATL/backlog/issues/ATL-9")).toBe(true);
+		expect(opensAnIssue("/projects/ATL/blocked/issues/ATL-9")).toBe(true);
+		expect(opensAnIssue("/projects/ATL/backlog")).toBe(false);
+		expect(opensAnIssue("/projects/ATL/docs/issues/x.md")).toBe(false);
 		expect(opensAnIssue("/projects/ATL")).toBe(false);
 		expect(opensAnIssue("/projects/ATL/issues")).toBe(false);
 		expect(opensAnIssue("/projects/ATL/issues/")).toBe(false);
@@ -35,6 +39,8 @@ describe("returning to the list", () => {
 	it("goes back in history only when this project's list opened the page", () => {
 		expect(opensFromList({ fromList: "ATL" }, "ATL")).toBe(true);
 		expect(opensFromList({ fromList: "STU" }, "ATL")).toBe(false);
+		expect(opensFromList({ fromList: "ATL/backlog" }, "ATL/backlog")).toBe(true);
+		expect(opensFromList({ fromList: "ATL" }, "ATL/backlog")).toBe(false);
 		expect(opensFromList({}, "ATL")).toBe(false);
 		expect(opensFromList(undefined, "ATL")).toBe(false);
 	});
@@ -55,5 +61,20 @@ describe("the list's own scroll", () => {
 		expect(keepsListMounted("/projects/ATL/docs/guide.md", "/projects/ATL")).toBe(false);
 		expect(keepsListMounted("/search", "/projects/ATL")).toBe(false);
 		expect(keepsListMounted("/projects/ATL", "/projects/ATL/issues")).toBe(false);
+	});
+
+	it("holds between a Backlog or Blocked view and the issues opened over it, not between views (SHIP-289.6)", () => {
+		expect(keepsListMounted("/projects/ATL/backlog", "/projects/ATL/backlog/issues/ATL-9")).toBe(
+			true,
+		);
+		expect(
+			keepsListMounted("/projects/ATL/blocked/issues/ATL-9", "/projects/ATL/blocked/issues/ATL-3"),
+		).toBe(true);
+		expect(keepsListMounted("/projects/ATL/blocked/issues/ATL-9", "/projects/ATL/blocked")).toBe(
+			true,
+		);
+		expect(keepsListMounted("/projects/ATL/backlog", "/projects/ATL/issues/ATL-9")).toBe(false);
+		expect(keepsListMounted("/projects/ATL", "/projects/ATL/backlog")).toBe(false);
+		expect(keepsListMounted("/projects/ATL/backlog", "/projects/ATL/blocked")).toBe(false);
 	});
 });

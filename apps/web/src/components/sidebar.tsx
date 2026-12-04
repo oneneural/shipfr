@@ -1,8 +1,10 @@
 import type { ProjectListItem } from "@shipfr/contracts";
+import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import {
 	AlertTriangle,
 	ChevronDown,
+	CircleDashed,
 	FileText,
 	Flag,
 	Folder,
@@ -10,12 +12,16 @@ import {
 	House,
 	Info,
 	ListTodo,
+	OctagonAlert,
 	Search,
 } from "lucide-react";
-import { type ReactElement, useEffect, useState } from "react";
+import { type ReactElement, useEffect, useMemo, useState } from "react";
+import { issuesQuery } from "../api.ts";
 import { cn } from "../lib/cn.ts";
 import { focusSearchInput } from "../screens/search.tsx";
 import { LOCATION_LABEL, locationText, projectName, projectRef, STATE_LABEL } from "../state.ts";
+import { viewStates } from "../statuses.ts";
+import { scopeCounts } from "../view.ts";
 import { Lockup } from "./brand.tsx";
 import { ThemeMenu } from "./theme-menu.tsx";
 import { Kbd } from "./ui/kbd.tsx";
@@ -132,12 +138,24 @@ function LocationIcon({
 }
 
 /** A project's views, in the sidebar's order. */
-type ProjectView = "overview" | "issues" | "milestones" | "docs";
+type ProjectView = "overview" | "issues" | "backlog" | "blocked" | "milestones" | "docs";
 
-/** Which of a project's views a path shows: its docs, milestones or overview, its issues (the list or an issue), or none (search). */
+/**
+ * Which of a project's views a path shows: its docs, milestones or overview, its Backlog or Blocked view (with an issue
+ * open over it or not), its issues (the list or an issue), or none (search).
+ */
 export function projectViewOf(pathname: string): ProjectView | null {
-	const view = /^\/projects\/[^/]+\/(docs|milestones|overview)(?:\/|$)/.exec(pathname)?.[1];
-	if (view === "docs" || view === "milestones" || view === "overview") return view;
+	const view = /^\/projects\/[^/]+\/(docs|milestones|overview|backlog|blocked)(?:\/|$)/.exec(
+		pathname,
+	)?.[1];
+	if (
+		view === "docs" ||
+		view === "milestones" ||
+		view === "overview" ||
+		view === "backlog" ||
+		view === "blocked"
+	)
+		return view;
 	if (/^\/projects\/[^/]+(?:\/|$)/.test(pathname)) return "issues";
 	return null;
 }
@@ -145,10 +163,20 @@ export function projectViewOf(pathname: string): ProjectView | null {
 const VIEW_LINK =
 	"flex h-8 items-center gap-2 rounded-sm px-2 text-sm transition-colors duration-100 ease-out hover:bg-muted/70 hover:text-foreground";
 
-/** The current project's views, nested under it as in wireframes 01 and 04: Overview, Issues, Milestones, then Docs. */
+/**
+ * The current project's views, nested under it as in wireframes 01 and 04: Overview, Issues, Backlog, Blocked,
+ * Milestones, then Docs. Issues, Backlog and Blocked show how many issues each holds (SHIP-289.6), from the same issue
+ * list the project's page reads; Backlog has none when the workflow has no backlog state.
+ */
 function ProjectViews({ project }: { project: ProjectListItem }): ReactElement {
 	const view = useRouterState({ select: (state) => projectViewOf(state.location.pathname) });
 	const ref = projectRef(project);
+	const list = useQuery(issuesQuery(project.uid));
+	const counts = useMemo(
+		() =>
+			list.data === undefined ? null : scopeCounts(list.data.issues, viewStates(list.data.states)),
+		[list.data],
+	);
 	const style = (active: boolean): string =>
 		cn(VIEW_LINK, active ? "bg-muted font-medium text-foreground" : "text-foreground/85");
 	return (
@@ -178,7 +206,45 @@ function ProjectViews({ project }: { project: ProjectListItem }): ReactElement {
 					className={style(view === "issues")}
 				>
 					<ListTodo className="size-4 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
-					Issues
+					<span className="flex-1">Issues</span>
+					<ViewCount n={counts?.all} />
+				</Link>
+			</li>
+			<li>
+				<Link
+					to="/projects/$ref/backlog"
+					params={{ ref }}
+					data-view="backlog"
+					aria-current={view === "backlog" ? "page" : undefined}
+					aria-keyshortcuts="G B"
+					title="Backlog (G then B)"
+					className={style(view === "backlog")}
+				>
+					<CircleDashed
+						className="size-4 text-muted-foreground"
+						strokeWidth={1.5}
+						aria-hidden="true"
+					/>
+					<span className="flex-1">Backlog</span>
+					<ViewCount n={counts?.backlog ?? undefined} />
+				</Link>
+			</li>
+			<li>
+				<Link
+					to="/projects/$ref/blocked"
+					params={{ ref }}
+					data-view="blocked"
+					aria-current={view === "blocked" ? "page" : undefined}
+					title="Blocked issues"
+					className={style(view === "blocked")}
+				>
+					<OctagonAlert
+						className="size-4 text-muted-foreground"
+						strokeWidth={1.5}
+						aria-hidden="true"
+					/>
+					<span className="flex-1">Blocked</span>
+					<ViewCount n={counts?.blocked} />
 				</Link>
 			</li>
 			<li>
@@ -213,12 +279,23 @@ function ProjectViews({ project }: { project: ProjectListItem }): ReactElement {
 	);
 }
 
+/** A view's issue count in the sidebar, once the list is read; nothing when there is none to give. */
+function ViewCount({ n }: { n: number | undefined }): ReactElement | null {
+	if (n === undefined) return null;
+	return (
+		<span data-view-count="" className="text-muted-foreground text-xs tabular-nums">
+			{n}
+		</span>
+	);
+}
+
 /** How long after G the second key of a chord counts (G then D). */
 const CHORD_MS = 1000;
 
 /**
- * The design guide's G chords for the project in view: G then I opens its issues, G then D its docs, G then M its
- * milestones, G then O its overview. Never while typing, with a modifier, or in a menu or dialog.
+ * The design guide's G chords for the project in view: G then I opens its issues, G then B its backlog (as in Linear),
+ * G then D its docs, G then M its milestones, G then O its overview. Never while typing, with a modifier, or in a menu
+ * or dialog.
  */
 function useGoKeys(current: ProjectListItem | undefined): void {
 	const navigate = useNavigate();
@@ -244,6 +321,9 @@ function useGoKeys(current: ProjectListItem | undefined): void {
 			} else if (key === "i") {
 				event.preventDefault();
 				void navigate({ to: "/projects/$ref", params: { ref } });
+			} else if (key === "b") {
+				event.preventDefault();
+				void navigate({ to: "/projects/$ref/backlog", params: { ref } });
 			} else if (key === "m") {
 				event.preventDefault();
 				void navigate({ to: "/projects/$ref/milestones", params: { ref } });

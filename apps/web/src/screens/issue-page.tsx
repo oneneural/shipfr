@@ -6,6 +6,7 @@ import { Button } from "../components/ui/button.tsx";
 import { Kbd } from "../components/ui/kbd.tsx";
 import { fileName } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
+import { type IssueScope, SCOPE_LABEL, SCOPE_LIST } from "../view.ts";
 import {
 	FieldExtras,
 	goneText,
@@ -30,6 +31,7 @@ export function IssuePage({
 	projectUid,
 	project,
 	projectName,
+	scope = "all",
 	issueRef,
 	row,
 	listLoaded,
@@ -40,6 +42,8 @@ export function IssuePage({
 	/** The project's ref in URLs. */
 	project: string;
 	projectName: string;
+	/** The view the page opened over (SHIP-289.6): the breadcrumb and Back return to it. */
+	scope?: IssueScope;
 	/** The issue as the URL names it. */
 	issueRef: string;
 	/** The list's row for it, when the list has one. */
@@ -105,11 +109,15 @@ export function IssuePage({
 					<nav aria-label="Breadcrumb" className="min-w-0">
 						<ol className="flex min-w-0 items-center gap-1.5 text-muted-foreground text-sm">
 							<li className="flex items-center gap-1.5">
-								<ListLink project={project}>{projectName}</ListLink>
+								<ListLink project={project} scope="all">
+									{projectName}
+								</ListLink>
 							</li>
 							<li className="flex items-center gap-1.5">
 								<span aria-hidden="true">/</span>
-								<ListLink project={project}>Issues</ListLink>
+								<ListLink project={project} scope={scope}>
+									{SCOPE_LABEL[scope]}
+								</ListLink>
 							</li>
 							{parent?.resolved && parent.id !== null ? (
 								<li className="flex items-center gap-1.5">
@@ -138,7 +146,7 @@ export function IssuePage({
 						</ol>
 					</nav>
 					<Button variant="outline" size="sm" onClick={onBack} aria-keyshortcuts="Escape">
-						Back to issues
+						{BACK_TEXT[scope]}
 						<Kbd>Esc</Kbd>
 					</Button>
 				</div>
@@ -208,11 +216,25 @@ export function IssuePage({
 	);
 }
 
-/** A link in the breadcrumb back to the project's issues; a plain link, so a middle-click opens a tab. */
-function ListLink({ project, children }: { project: string; children: string }): ReactElement {
+const BACK_TEXT: Readonly<Record<IssueScope, string>> = {
+	all: "Back to issues",
+	backlog: "Back to backlog",
+	blocked: "Back to blocked issues",
+};
+
+/** A link in the breadcrumb back to a list of the project's; a plain link, so a middle-click opens a tab. */
+function ListLink({
+	project,
+	scope,
+	children,
+}: {
+	project: string;
+	scope: IssueScope;
+	children: string;
+}): ReactElement {
 	return (
 		<Link
-			to="/projects/$ref"
+			to={SCOPE_LIST[scope]}
 			params={{ ref: project }}
 			search
 			className="rounded-sm transition-colors duration-100 ease-out hover:text-foreground"

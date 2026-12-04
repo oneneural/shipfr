@@ -26,7 +26,7 @@ import { SearchView } from "./screens/search.tsx";
 import { SignedOut } from "./screens/signed-out.tsx";
 import { plainSearch, searchParams } from "./search.ts";
 import { accessOf, findProject, projectRef } from "./state.ts";
-import { viewParams } from "./view.ts";
+import { type IssueScope, viewParams } from "./view.ts";
 
 /** The frame of wireframe 01: sidebar, main view and status bar; or the signed-out page in its place. */
 function Shell(): ReactElement {
@@ -69,6 +69,8 @@ function Home(): ReactElement | null {
 
 /**
  * `/projects/$ref` and `/projects/$ref/issues/$issue`: the project's issues, with the named one open.
+ * `/projects/$ref/backlog` and `/projects/$ref/blocked`, each with `/issues/$issue`: its Backlog and Blocked views
+ * (SHIP-289.6), with the named issue open over the view.
  * `/projects/$ref/docs` and `/projects/$ref/docs/<stored path>`: its docs, with the named document open (SHIP-13.5).
  * `/projects/$ref/milestones` and `/projects/$ref/milestones/$milestone`: its milestones, or one (SHIP-282.11).
  * `/projects/$ref/overview`: where it lives, its repositories and mounts (SHIP-282.11).
@@ -77,12 +79,14 @@ function Project(): ReactElement | null {
 	const { ref } = projectRoute.useParams();
 	const { issue, _splat, milestone } = useParams({ strict: false });
 	const view = useRouterState({
-		select: (state): "docs" | "milestones" | "overview" | "issues" => {
+		select: (state): "docs" | "milestones" | "overview" | IssueScope => {
 			const ids = state.matches.map((match) => match.routeId);
 			if (ids.includes(docsRoute.id) || ids.includes(docRoute.id)) return "docs";
 			if (ids.includes(milestonesRoute.id) || ids.includes(milestoneRoute.id)) return "milestones";
 			if (ids.includes(overviewRoute.id)) return "overview";
-			return "issues";
+			if (ids.includes(backlogRoute.id) || ids.includes(backlogIssueRoute.id)) return "backlog";
+			if (ids.includes(blockedRoute.id) || ids.includes(blockedIssueRoute.id)) return "blocked";
+			return "all";
 		},
 	});
 	const { data } = useQuery(projectsQuery);
@@ -114,10 +118,12 @@ function Project(): ReactElement | null {
 			/>
 		);
 	}
+	// Each view is a list of its own: its selection, scroll and quick create start afresh.
 	return (
 		<ProjectIssues
-			key={project.uid}
+			key={`${project.uid} ${view}`}
 			project={project}
+			scope={view}
 			openRef={issue}
 			view={issueViewFromCookie(document.cookie)}
 		/>
@@ -198,6 +204,31 @@ const milestoneRoute = createRoute({
 	component: () => null,
 });
 
+// The Backlog and Blocked views (SHIP-289.6), each with the issues opened over it.
+const backlogRoute = createRoute({
+	getParentRoute: () => projectRoute,
+	path: "backlog",
+	component: () => null,
+});
+
+const backlogIssueRoute = createRoute({
+	getParentRoute: () => projectRoute,
+	path: "backlog/issues/$issue",
+	component: () => null,
+});
+
+const blockedRoute = createRoute({
+	getParentRoute: () => projectRoute,
+	path: "blocked",
+	component: () => null,
+});
+
+const blockedIssueRoute = createRoute({
+	getParentRoute: () => projectRoute,
+	path: "blocked/issues/$issue",
+	component: () => null,
+});
+
 const overviewRoute = createRoute({
 	getParentRoute: () => projectRoute,
 	path: "overview",
@@ -220,6 +251,10 @@ export function createAppRouter(queryClient: QueryClient) {
 				milestonesRoute,
 				milestoneRoute,
 				overviewRoute,
+				backlogRoute,
+				backlogIssueRoute,
+				blockedRoute,
+				blockedIssueRoute,
 			]),
 		]),
 		context: { queryClient },

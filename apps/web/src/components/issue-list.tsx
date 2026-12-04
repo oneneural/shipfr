@@ -20,6 +20,7 @@ import {
 } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { dropIndex } from "../order.ts";
+import { type IssueScope, listKey, SCOPE_ISSUE } from "../view.ts";
 import { BlockedBadge } from "./blocked-badge.tsx";
 import { ClaimBadge } from "./claim-badge.tsx";
 import { PriorityIcon } from "./priority-icon.tsx";
@@ -51,6 +52,11 @@ const STATE_TEXT = { ok: null, read_only: "Read-only", invalid: "Invalid" } as c
 export interface IssueListProps {
 	readonly groups: readonly IssueGroup[];
 	readonly project: string;
+	/**
+	 * The view the list is (SHIP-289.6): its rows open issues over it, and in Blocked each row says under its title why
+	 * the issue is blocked, what is next and who does it.
+	 */
+	readonly scope?: IssueScope;
 	/** The selected row's ref (moved by the keyboard), and the open one's (in the detail). */
 	readonly selected: string | null;
 	readonly open: string | null;
@@ -76,6 +82,7 @@ export interface IssueListProps {
 export function IssueList({
 	groups,
 	project,
+	scope = "all",
 	selected,
 	open,
 	now,
@@ -166,6 +173,7 @@ export function IssueList({
 										<IssueRow
 											issue={issue}
 											project={project}
+											scope={scope}
 											issueRef={ref}
 											selected={ref === selected}
 											open={ref === open}
@@ -192,6 +200,7 @@ export function IssueList({
 function IssueRow({
 	issue,
 	project,
+	scope,
 	issueRef: ref,
 	selected,
 	open,
@@ -204,6 +213,7 @@ function IssueRow({
 }: {
 	issue: IssueListItem;
 	project: string;
+	scope: IssueScope;
 	issueRef: string;
 	selected: boolean;
 	open: boolean;
@@ -220,12 +230,13 @@ function IssueRow({
 	const stateText = STATE_TEXT[issue.state];
 	const troubled = issue.diagnostics.some((d) => d.severity !== "note");
 	const claim = liveClaim(issue, now);
+	const blockDetail = scope === "blocked" && issue.blocked;
 	return (
 		<Link
-			to="/projects/$ref/issues/$issue"
+			to={SCOPE_ISSUE[scope]}
 			search
 			params={{ ref: project, issue: ref }}
-			state={{ fromList: project }}
+			state={{ fromList: listKey(project, scope) }}
 			ref={(element) => rowRef(ref, element)}
 			tabIndex={tabbable ? 0 : -1}
 			aria-current={open ? "page" : undefined}
@@ -236,7 +247,8 @@ function IssueRow({
 			onFocus={() => onFocusRow(ref)}
 			className={cn(
 				GRID,
-				"h-9 border-b border-border/60 text-sm outline-none transition-colors duration-100 ease-out animate-in fade-in [animation-duration:150ms]",
+				blockDetail ? "min-h-9 py-1.5" : "h-9",
+				"border-b border-border/60 text-sm outline-none transition-colors duration-100 ease-out animate-in fade-in [animation-duration:150ms]",
 				"hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring",
 				(selected || open) && "bg-muted",
 				movable && "select-none",
@@ -304,7 +316,53 @@ function IssueRow({
 			>
 				{relativeTime(issue.updated_at, now)}
 			</time>
+			{blockDetail ? <BlockDetail issue={issue} /> : null}
 		</Link>
+	);
+}
+
+/**
+ * The Blocked view's second line of a row (SHIP-289.6), under its title: why it is blocked, the next action and who
+ * takes it, each saying so when the file doesn't. The type is the badge beside the title.
+ */
+function BlockDetail({
+	issue,
+}: {
+	issue: Pick<IssueListItem, "blocked_reason" | "blocked_next_action" | "blocked_owner">;
+}): ReactElement {
+	const missing = "text-muted-foreground/70 italic";
+	return (
+		<span
+			data-block-detail=""
+			className="col-start-3 col-end-[-1] flex min-w-0 items-baseline gap-4 pb-0.5 text-xs"
+		>
+			<span
+				data-block-reason=""
+				className={cn(
+					"min-w-0 flex-1 truncate",
+					issue.blocked_reason === null ? missing : "text-foreground/80",
+				)}
+				title={issue.blocked_reason ?? undefined}
+			>
+				{issue.blocked_reason ?? "No reason given"}
+			</span>
+			<span
+				data-block-next=""
+				className="min-w-0 max-w-[45%] truncate text-muted-foreground"
+				title={issue.blocked_next_action ?? undefined}
+			>
+				Next:{" "}
+				<span className={issue.blocked_next_action === null ? missing : "text-foreground/80"}>
+					{issue.blocked_next_action ?? "not named"}
+				</span>
+			</span>
+			<span data-block-owner="" className="shrink-0 text-muted-foreground">
+				Next by{" "}
+				<span className={issue.blocked_owner === null ? missing : "text-foreground/80"}>
+					{issue.blocked_owner ?? "no one named"}
+				</span>
+			</span>
+		</span>
 	);
 }
 
