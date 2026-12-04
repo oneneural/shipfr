@@ -47,14 +47,14 @@ function git(m: M, cwd: string, ...args: string[]): string {
 }
 
 /** Atlas in a repository on main, registered there, with a second worktree `wt-b` on `feat-b`. */
-function repository() {
+function repository(nested = false) {
 	const m = machine();
 	const repo = m.project("atlas");
 	git(m, repo, "init", "-q", "-b", "main");
 	git(m, repo, "add", "-A");
 	git(m, repo, "commit", "-q", "-m", "atlas");
 	expect(shipfr(["project", "add"], repo, m).code).toBe(0);
-	const wt = join(m.home, "dev", "wt-b");
+	const wt = nested ? join(repo, ".claude", "worktrees", "wt-b") : join(m.home, "dev", "wt-b");
 	git(m, repo, "worktree", "add", "-q", wt, "-b", "feat-b");
 	return { m, repo, wt };
 }
@@ -129,6 +129,22 @@ describe("from a second worktree of a registered project", () => {
 		const list = ok(json<IssueList>(["issue", "list"], wt, m));
 		expect(list.meta.worktree).toBe(wt);
 		expect(list.data.project.path).toBe(repo);
+	});
+
+	it("names a nested linked worktree without its own descriptor", () => {
+		const { m, repo, wt } = repository(true);
+		git(m, wt, "rm", "-q", "-r", ".shipfr");
+		git(m, wt, "commit", "-q", "-m", "no shipfr here");
+		const cwd = join(wt, "src");
+
+		const text = shipfr(["issue", "list"], cwd, m);
+		expect(text.code).toBe(0);
+		const list = ok(json<IssueList>(["issue", "list"], cwd, m));
+		expect(list.data.project.path).toBe(repo);
+		expect(list.meta.worktree).toBe(wt);
+		expect(text.stdout.split("\n")[0]).toBe(
+			"ATL  Atlas  ~/dev/atlas  (from worktree ~/dev/atlas/.claude/worktrees/wt-b)",
+		);
 	});
 
 	it("is seen at once from the other worktree, on the service's event stream and over MCP", async () => {

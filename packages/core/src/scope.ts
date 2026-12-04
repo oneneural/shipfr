@@ -145,6 +145,13 @@ async function inFolder(
 	// A registered root at or below the nearest descriptor is the project, also when its own descriptor is missing or
 	// broken now (it is shown with its problems).
 	if (registered !== undefined && (root === null || isInside(root, registered.path))) {
+		// A linked worktree can be inside the registered folder and inherit its descriptor.
+		if (folder !== registered.path) {
+			const here = await git.inspect(folder);
+			if (here.kind === "worktree" && (await otherWorktree(git, registered, here)) !== null) {
+				return { kind: "project", project: registered, worktree: here.root };
+			}
+		}
 		return { kind: "project", project: registered };
 	}
 	const project = root === null ? null : await folderProject(content, root);
