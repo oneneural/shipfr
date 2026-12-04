@@ -1,0 +1,347 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Envelope, WebOpen } from "@shipfr/contracts";
+import type { Browser, Page } from "playwright-core";
+import { describe, expect, it } from "vitest";
+import { machine } from "./harness.ts";
+import { type Machine, shipfr, startService } from "./service-harness.ts";
+import { browser, js, shows } from "./web-harness.ts";
+
+// SHIP-299.2: the shortcut map in a real browser (web-harness.ts), against the built binary and web build. `?` and
+// the sidebar open the reference of every shortcut by group; the G chords reach each view and search; ⌘⇧P switches
+// project; S, P and A open the selected issue's choices in the palette and the open issue's own pickers, which write
+// through ADR 0020's edits; B goes back to the issue and view you came from; no key fires while typing, in a menu or
+// in a dialog. Its writes are ShipFR's own, whose events need no file event, so this file runs with the rest.
+
+/** Every entry of the map (apps/web `SHORTCUTS`), by group, in the reference's order. */
+const MAP: Readonly<Record<string, readonly string[]>> = {
+	general: ["palette", "reference", "go.search", "go.project", "back"],
+	go: ["go.overview", "go.issues", "go.backlog", "go.blocked", "go.milestones", "go.docs"],
+	issue: ["create.issue", "issue.status", "issue.priority", "issue.assignee"],
+	list: [
+		"list.down",
+		"list.up",
+		"list.first",
+		"list.last",
+		"board.left",
+		"board.right",
+		"list.open",
+		"list.close",
+		"list.filter",
+		"order.up",
+		"order.down",
+		"order.top",
+		"order.bottom",
+		"board.move-left",
+		"board.move-right",
+	],
+};
+
+/** Atlas on the software workflow, and Studio with one issue. */
+async function signedIn(): Promise<{ m: Machine; atlas: string; page: Page; errors: string[] }> {
+	const m = machine();
+	const atlas = m.project("atlas");
+	const studio = m.folder("dev/studio");
+	expect(shipfr(["project", "add"], atlas, m).code).toBe(0);
+	expect(shipfr(["workflow", "use", "software", "--map", "todo=ready"], atlas, m).code).toBe(0);
+	expect(
+		shipfr(["project", "add", "--init", "--key", "STU", "--name", "Studio"], studio, m).code,
+	).toBe(0);
+	expect(shipfr(["issue", "create", "--title", "Sketch the sign-in page"], studio, m).code).toBe(0);
+	await startService(m);
+	const open = JSON.parse(
+		shipfr(["open", "--no-browser", "--json"], atlas, m).stdout,
+	) as Envelope<WebOpen>;
+	if (!open.ok) throw new Error(JSON.stringify(open.error));
+	const context = await (browser as Browser).newContext({ viewport: { width: 1440, height: 900 } });
+	const page = await context.newPage();
+	const errors: string[] = [];
+	page.on("pageerror", (error) => errors.push(error.message));
+	await page.goto(open.data.url);
+	await page.waitForSelector('[data-issue="ATL-42"]');
+	return { m, atlas, page, errors };
+}
+
+const REFERENCE = "[data-shortcut-reference]";
+const path = (page: Page): string => new URL(page.url()).pathname;
+const focusedIssue = (page: Page): Promise<string | undefined> =>
+	js(page, `document.activeElement?.dataset.issue`);
+/** Focus is somewhere real: never the page itself, and never an element that went. */
+const focusKept = (page: Page): Promise<boolean> =>
+	js(
+		page,
+		`document.activeElement !== null && document.activeElement !== document.body && document.activeElement.isConnected`,
+	);
+
+/** Presses keys in turn, as a person does (G then B). */
+async function chord(page: Page, ...keys: string[]): Promise<void> {
+	for (const key of keys) await page.keyboard.press(key);
+}
+
+/** The issue file's `key`, without quotes, once it reads `value` (the write lands just after the page shows it). */
+async function waitForField(
+	atlas: string,
+	id: string,
+	key: string,
+	value: string,
+): Promise<string> {
+	const dir = join(atlas, ".shipfr", "issues");
+	const name = readdirSync(dir).find((each) => each.startsWith(`${id}-`));
+	if (name === undefined) throw new Error(`no file for ${id}`);
+	const read = (): string | undefined =>
+		new RegExp(`^${key}: "?(.*?)"?$`, "m").exec(readFileSync(join(dir, name), "utf8"))?.[1];
+	const deadline = Date.now() + 5_000;
+	while (Date.now() < deadline && read() !== value) {
+		await new Promise((resolve) => setTimeout(resolve, 50));
+	}
+	return read() ?? "";
+}
+
+describe.skipIf(browser === null)("the shortcut map in a browser (SHIP-299.2)", () => {
+	it("lists every shortcut by group in the reference, from ? and the sidebar, and Esc gives focus back", async () => {
+		const { page, errors } = await signedIn();
+		await page.focus('[data-issue="ATL-42"]');
+		await page.keyboard.press("?");
+		await page.waitForSelector(REFERENCE);
+		const groups = await js<Record<string, string[]>>(
+			page,
+			`Object.fromEntries([...document.querySelectorAll("[data-shortcut-group]")].map((g) => [g.dataset.shortcutGroup, [...g.querySelectorAll("[data-shortcut-entry]")].map((e) => e.dataset.shortcutEntry)]))`,
+		);
+		expect(groups).toStrictEqual(MAP);
+		// The keys as words, as the palette shows them: one map.
+		expect(
+			await js(
+				page,
+				`[...document.querySelectorAll('[data-shortcut-entry="go.backlog"] [data-shortcut]')].map((e) => e.dataset.shortcut)`,
+			),
+		).toStrictEqual(["G then B"]);
+		expect(
+			await js(
+				page,
+				`[...document.querySelectorAll('[data-shortcut-entry="list.down"] [data-shortcut]')].map((e) => e.dataset.shortcut)`,
+			),
+		).toStrictEqual(["J", "Down arrow"]);
+		// Keys don't reach the list under it.
+		await page.keyboard.press("j");
+		await page.keyboard.press("Escape");
+		await shows(page, `document.querySelector(${JSON.stringify(REFERENCE)}) === null`);
+		expect(await focusedIssue(page)).toBe("ATL-42");
+
+		// ? again closes it.
+		await page.keyboard.press("?");
+		await page.waitForSelector(REFERENCE);
+		await page.keyboard.press("?");
+		await shows(page, `document.querySelector(${JSON.stringify(REFERENCE)}) === null`);
+
+		// The mouse: the sidebar's Keyboard shortcuts.
+		await page.click("[data-open-shortcuts]");
+		await page.waitForSelector(REFERENCE);
+		await page.keyboard.press("Escape");
+		await shows(page, `document.activeElement?.hasAttribute("data-open-shortcuts")`);
+
+		// The palette's command, which shows the same key.
+		await page.keyboard.press("Control+k");
+		await page.keyboard.type("keyboard shortcuts");
+		await shows(
+			page,
+			`document.querySelector('[data-palette-item="command:reference"][data-active] [data-shortcut]')?.dataset.shortcut === "Question mark"`,
+		);
+		await page.keyboard.press("Enter");
+		await page.waitForSelector(REFERENCE);
+		await page.keyboard.press("Escape");
+		expect(errors).toStrictEqual([]);
+	});
+
+	it("reaches every project view and search with G chords, and switches project with ⌘⇧P", async () => {
+		const { page, errors } = await signedIn();
+		await page.focus('[data-issue="ATL-42"]');
+		const views: readonly [string, string][] = [
+			["o", "/projects/ATL/overview"],
+			["b", "/projects/ATL/backlog"],
+			["x", "/projects/ATL/blocked"],
+			["m", "/projects/ATL/milestones"],
+			["d", "/projects/ATL/docs"],
+			["i", "/projects/ATL"],
+		];
+		for (const [key, to] of views) {
+			await chord(page, "g", key);
+			await shows(page, `location.pathname === ${JSON.stringify(to)}`);
+			// The row that had focus went with its view: focus is on the new view, never lost.
+			await shows(page, `document.activeElement !== document.body`);
+			expect(await focusKept(page)).toBe(true);
+		}
+		await chord(page, "g", "s");
+		await shows(page, `location.pathname === "/search"`);
+		await shows(page, `document.activeElement?.id === "search-input"`);
+		// Typing in the box is typing: G then D types, and goes nowhere.
+		await chord(page, "g", "d");
+		expect(path(page)).toBe("/search");
+		expect(await js(page, `document.activeElement.value`)).toBe("gd");
+
+		// ⌘⇧P (Ctrl+Shift+P) opens Switch project's list, typing included, its input focused: a project is a few keys away.
+		await page.keyboard.press("Control+Shift+P");
+		await shows(page, `document.activeElement?.hasAttribute("data-palette-input")`);
+		await shows(page, `document.querySelector('[data-palette-item^="choice:project:"]') !== null`);
+		await page.keyboard.type("studio");
+		await page.keyboard.press("Enter");
+		await shows(page, `location.pathname === "/projects/STU"`);
+		expect(errors).toStrictEqual([]);
+	});
+
+	it("opens the selected issue's status, priority and assignee choices with S, P and A, and saves", async () => {
+		const { atlas, page, errors } = await signedIn();
+		await page.focus('[data-issue="ATL-43"]');
+		await page.keyboard.press("s");
+		await shows(page, `document.activeElement?.hasAttribute("data-palette-input")`);
+		await shows(page, `document.querySelector('[data-palette-item^="choice:status:"]') !== null`);
+		expect(
+			await js(
+				page,
+				`[...document.querySelectorAll("[data-palette-item]")].map((e) => e.dataset.paletteItem)`,
+			),
+		).toStrictEqual([
+			"choice:status:specification",
+			"choice:status:ready",
+			"choice:status:in_progress",
+			"choice:status:canceled",
+		]);
+		// Specification: a move with no gate, so it lands (In Progress needs a claim on this workflow).
+		await page.keyboard.type("spec");
+		await page.keyboard.press("Enter");
+		await shows(page, `document.querySelector("[data-palette]") === null`);
+		await shows(page, `document.activeElement?.dataset.issue === "ATL-43"`);
+		expect(await waitForField(atlas, "ATL-43", "status", "specification")).toBe("specification");
+		// Saved, which rests as All saved after 2 s.
+		await shows(page, `/\\bSaved\\b|All saved/.test(document.body.innerText)`);
+
+		await page.keyboard.press("p");
+		await shows(page, `document.activeElement?.hasAttribute("data-palette-input")`);
+		await shows(
+			page,
+			`document.querySelector('[data-palette-item="choice:priority:low"]') !== null`,
+		);
+		await page.keyboard.type("low");
+		await page.keyboard.press("Enter");
+		expect(await waitForField(atlas, "ATL-43", "priority", "low")).toBe("low");
+		await shows(page, `document.activeElement?.dataset.issue === "ATL-43"`);
+
+		await page.keyboard.press("a");
+		await shows(page, `document.activeElement?.hasAttribute("data-palette-input")`);
+		await shows(page, `document.querySelector('[data-palette-item^="choice:assignee:"]') !== null`);
+		await page.keyboard.type("kim");
+		await shows(
+			page,
+			`document.querySelector('[data-palette-item="choice:assignee:kim"]') !== null`,
+		);
+		await page.keyboard.press("Enter");
+		expect(await waitForField(atlas, "ATL-43", "assignee", "kim")).toBe("kim");
+		await shows(page, `document.activeElement?.dataset.issue === "ATL-43"`);
+		expect(errors).toStrictEqual([]);
+	});
+
+	it("opens the open issue's own pickers with S, P and A, which write with their save states", async () => {
+		const { atlas, page, errors } = await signedIn();
+		await page.goto(new URL("/projects/ATL/issues/ATL-43", page.url()).href);
+		await page.waitForSelector('[data-issue-page] [data-edit="status"]');
+
+		await page.keyboard.press("s");
+		await page.waitForSelector('[role="menu"] [data-status-option="specification"]');
+		expect(
+			await js(
+				page,
+				`[...document.querySelectorAll("[data-status-option]")].map((e) => e.dataset.statusOption)`,
+			),
+		).toStrictEqual(["specification", "ready", "in_progress", "canceled"]);
+		await page.click('[data-status-option="specification"]');
+		await shows(
+			page,
+			`document.querySelector('[data-issue-page] [data-edit="status"]')?.dataset.value === "specification"`,
+		);
+		expect(await waitForField(atlas, "ATL-43", "status", "specification")).toBe("specification");
+		// The menu gave focus back to its field: never lost.
+		await shows(page, `document.activeElement?.dataset.edit === "status"`);
+
+		await page.keyboard.press("p");
+		await page.waitForSelector('[role="menu"] [data-priority-option="urgent"]');
+		await page.click('[data-priority-option="urgent"]');
+		expect(await waitForField(atlas, "ATL-43", "priority", "urgent")).toBe("urgent");
+		await shows(page, `document.querySelector('[role="menu"]') === null`);
+
+		await page.keyboard.press("a");
+		await page.waitForSelector('[data-picker="assignee"] input');
+		await shows(page, `document.activeElement?.closest('[data-picker="assignee"]') !== null`);
+		await page.keyboard.type("kim");
+		await page.keyboard.press("Enter");
+		expect(await waitForField(atlas, "ATL-43", "assignee", "kim")).toBe("kim");
+		// Saved, which rests as All saved after 2 s.
+		await shows(page, `/\\bSaved\\b|All saved/.test(document.body.innerText)`);
+		expect(errors).toStrictEqual([]);
+	});
+
+	it("goes back to the issue and the view you came from with B, focus on it", async () => {
+		const { page, errors } = await signedIn();
+		await page.focus('[data-issue="ATL-43"]');
+		await chord(page, "g", "d");
+		await shows(page, `location.pathname === "/projects/ATL/docs"`);
+		await page.keyboard.press("b");
+		await shows(page, `location.pathname === "/projects/ATL"`);
+		await shows(page, `document.activeElement?.dataset.issue === "ATL-43"`);
+
+		// Twice away: back to the milestones, then to the list and its issue.
+		await chord(page, "g", "m");
+		await shows(page, `location.pathname === "/projects/ATL/milestones"`);
+		await chord(page, "g", "o");
+		await shows(page, `location.pathname === "/projects/ATL/overview"`);
+		await page.keyboard.press("b");
+		await shows(page, `location.pathname === "/projects/ATL/milestones"`);
+		expect(await focusKept(page)).toBe(true);
+		await page.keyboard.press("b");
+		await shows(page, `location.pathname === "/projects/ATL"`);
+		await shows(page, `document.activeElement?.dataset.issue === "ATL-43"`);
+		// Nothing further back: B does nothing.
+		await page.keyboard.press("b");
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		expect(path(page)).toBe("/projects/ATL");
+		expect(errors).toStrictEqual([]);
+	});
+
+	it("fires nothing while typing in a field, in a menu or in a dialog", async () => {
+		const { page, errors } = await signedIn();
+		// Quick create's title: letters, ? and G chords are text.
+		await page.focus('[data-issue="ATL-42"]');
+		await page.keyboard.press("c");
+		await shows(page, `document.activeElement?.hasAttribute("data-create-title")`);
+		await page.keyboard.type("gd?sb");
+		expect(path(page)).toBe("/projects/ATL");
+		expect(await js(page, `document.querySelector(${JSON.stringify(REFERENCE)}) === null`)).toBe(
+			true,
+		);
+		expect(await js(page, `document.activeElement.value`)).toBe("gd?sb");
+		await page.keyboard.press("Escape");
+
+		// The filter menu: S and ? are the menu's (or nothing).
+		await page.focus('[data-issue="ATL-42"]');
+		await page.keyboard.press("f");
+		await page.waitForSelector('[role="menu"]');
+		await page.keyboard.press("?");
+		await page.keyboard.press("s");
+		expect(await js(page, `document.querySelector("[data-palette]") === null`)).toBe(true);
+		expect(await js(page, `document.querySelector(${JSON.stringify(REFERENCE)}) === null`)).toBe(
+			true,
+		);
+		await page.keyboard.press("Escape");
+
+		// The palette: typing G then D searches, and goes nowhere.
+		await page.keyboard.press("Control+k");
+		await shows(page, `document.activeElement?.hasAttribute("data-palette-input")`);
+		await chord(page, "g", "d");
+		expect(path(page)).toBe("/projects/ATL");
+		await page.keyboard.press("Escape");
+
+		// ⌘ with a letter is the browser's: ⌘C or Ctrl+C never creates an issue.
+		await page.focus('[data-issue="ATL-42"]');
+		await page.keyboard.press("Control+c");
+		expect(await js(page, `document.querySelector("[data-create-title]") === null`)).toBe(true);
+		expect(errors).toStrictEqual([]);
+	});
+});

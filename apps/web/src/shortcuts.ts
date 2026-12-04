@@ -1,0 +1,178 @@
+import { useEffect, useRef, useSyncExternalStore } from "react";
+import { SHORTCUTS, type ShortcutEntry } from "./commands.ts";
+import { keyReader } from "./keys.ts";
+
+/**
+ * The one place the app's keys are bound (SHIP-299.2). `useShortcutHost`, once in the shell, listens to the window and
+ * reads each press against the map (`SHORTCUTS` in `commands.ts`); a screen answers an entry with `useShortcuts`. The
+ * newest handler of an entry goes first, and the first that answers true takes the key (its default is prevented);
+ * one that answers false lets it go on, to an older handler and then the browser.
+ *
+ * No key fires while typing in a field, while a menu or dialog is open, or with a key already taken by what has focus
+ * (`defaultPrevented`), except the map's `anywhere` entries (⌘K, ⌘⇧P), which are read first, before any menu.
+ */
+
+/** Answers whether it took the key. */
+export type ShortcutHandler = (event: KeyboardEvent) => boolean;
+
+const handlers = new Map<string, ShortcutHandler[]>();
+
+/** Answers the entries named, while mounted. The latest handlers are used without registering again. */
+export function useShortcuts(answers: Readonly<Record<string, ShortcutHandler | null>>): void {
+	const latest = useRef(answers);
+	latest.current = answers;
+	const ids = Object.keys(answers).sort().join(" ");
+	useEffect(() => {
+		const mine = ids
+			.split(" ")
+			.map((id): [string, ShortcutHandler] => [
+				id,
+				(event) => latest.current[id]?.(event) ?? false,
+			]);
+		for (const [id, handler] of mine) handlers.set(id, [handler, ...(handlers.get(id) ?? [])]);
+		return () => {
+			for (const [id, handler] of mine) {
+				const rest = (handlers.get(id) ?? []).filter((each) => each !== handler);
+				if (rest.length === 0) handlers.delete(id);
+				else handlers.set(id, rest);
+			}
+		};
+	}, [ids]);
+}
+
+/** A menu or dialog that is open: not one on its way out (Base UI marks it while its closing animation runs). */
+const OPEN_LAYER = ["menu", "dialog", "alertdialog"]
+	.map((role) => `[role="${role}"]:not([data-ending-style]):not([data-closed])`)
+	.join(", ");
+
+/**
+ * Whether a key belongs to something else: typing in a field; a menu or dialog that is open, wherever focus is (one a
+ * key opened may not have taken focus yet, and keys never act behind it); a listbox or the button that opens a popup
+ * while it is open. A disclosure that is open (a docs folder, the decisions) is no layer: it has no popup. The arrows
+ * on the pane's edge move the edge.
+ */
+function typingOrInLayer(event: KeyboardEvent): boolean {
+	if (document.querySelector(OPEN_LAYER) !== null) return true;
+	const target = event.target instanceof HTMLElement ? event.target : null;
+	if (target === null) return false;
+	if (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return true;
+	if (target.closest('[role="separator"]') !== null && event.key.startsWith("Arrow")) return true;
+	return target.closest('[role="listbox"], [aria-haspopup][aria-expanded="true"]') !== null;
+}
+
+function dispatch(entry: ShortcutEntry, event: KeyboardEvent): boolean {
+	if (event.repeat && entry.repeats !== true) return false;
+	for (const handler of handlers.get(entry.id) ?? []) {
+		if (handler(event)) {
+			event.preventDefault();
+			return true;
+		}
+	}
+	return false;
+}
+
+const anywhere = SHORTCUTS.filter((entry) => entry.anywhere === true);
+const elsewhere = SHORTCUTS.filter((entry) => entry.anywhere !== true);
+
+/** Binds the map to the window: mounted once, in the shell. */
+export function useShortcutHost(): void {
+	useEffect(() => {
+		// ⌘K and ⌘⇧P: first, before a menu or field can take them, typing included.
+		const global = keyReader(anywhere);
+		const onCapture = (event: KeyboardEvent): void => {
+			if (event.isComposing) return;
+			const reading = global.read(event, Date.now());
+			if (reading.kind === "match" && dispatch(reading.entry, event)) event.stopPropagation();
+		};
+		// The rest: after what has focus had its chance (a field, the docs tree, a menu's own keys).
+		const reader = keyReader(elsewhere);
+		const onKey = (event: KeyboardEvent): void => {
+			if (event.isComposing || event.defaultPrevented || typingOrInLayer(event)) {
+				reader.reset();
+				return;
+			}
+			// A modifier alone starts nothing and keeps a chord waiting.
+			if (
+				event.key === "Shift" ||
+				event.key === "Alt" ||
+				event.key === "Meta" ||
+				event.key === "Control"
+			) {
+				return;
+			}
+			const reading = reader.read(event, Date.now());
+			if (reading.kind === "match") dispatch(reading.entry, event);
+		};
+		window.addEventListener("keydown", onCapture, true);
+		window.addEventListener("keydown", onKey);
+		return () => {
+			window.removeEventListener("keydown", onCapture, true);
+			window.removeEventListener("keydown", onKey);
+		};
+	}, []);
+}
+
+/**
+ * After a shortcut that changed the view: when focus fell to the page (its element went), it goes to the main view, so
+ * the next key and a screen reader start there, until the person clicks or moves it. Focus somewhere real is left
+ * alone.
+ */
+export function keepFocus(): void {
+	const active = document.activeElement;
+	if (
+		active !== null &&
+		active !== document.body &&
+		active !== document.documentElement &&
+		active.isConnected
+	) {
+		return;
+	}
+	const main = document.querySelector<HTMLElement>("main");
+	if (main === null) return;
+	// Focusable only while it holds focus: a click on its content later must not focus it, or the keys that scroll a
+	// pane would scroll the main view instead.
+	main.tabIndex = -1;
+	main.focus({ preventScroll: true });
+	const done = (): void => {
+		main.removeAttribute("tabindex");
+		main.removeEventListener("blur", done);
+		window.removeEventListener("pointerdown", done, true);
+	};
+	main.addEventListener("blur", done);
+	window.addEventListener("pointerdown", done, true);
+}
+
+/** A small store: one value, read with `useSyncExternalStore`. */
+function store<T>(initial: T): {
+	get: () => T;
+	set: (next: T) => void;
+	use: () => T;
+} {
+	let value = initial;
+	const listeners = new Set<() => void>();
+	const subscribe = (listener: () => void): (() => void) => {
+		listeners.add(listener);
+		return () => listeners.delete(listener);
+	};
+	return {
+		get: () => value,
+		set: (next) => {
+			if (Object.is(next, value)) return;
+			value = next;
+			for (const listener of listeners) listener();
+		},
+		use: () => useSyncExternalStore(subscribe, () => value),
+	};
+}
+
+/** Whether the shortcut reference is open: `?`, the sidebar's button and the palette's command open it. */
+export const reference = store(false);
+
+/**
+ * A command the palette is asked to open at (S, P or A on a selected issue: its choices), with where focus was to give
+ * it back; null when none waits.
+ */
+export const paletteRequest = store<{
+	readonly command: string;
+	readonly from: Element | null;
+} | null>(null);

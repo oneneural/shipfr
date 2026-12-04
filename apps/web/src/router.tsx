@@ -14,6 +14,7 @@ import type { ReactElement } from "react";
 import { projectsQuery } from "./api.ts";
 import { CommandPalette } from "./components/command-palette.tsx";
 import { PausedNotice } from "./components/paused-notice.tsx";
+import { ShortcutHost } from "./components/shortcut-host.tsx";
 import { Sidebar } from "./components/sidebar.tsx";
 import { StatusBar } from "./components/status-bar.tsx";
 import { ViewHeader } from "./components/view-header.tsx";
@@ -47,7 +48,8 @@ function Shell(): ReactElement {
 		<div className="flex h-dvh flex-col">
 			<div className="flex min-h-0 flex-1">
 				<Sidebar projects={list} current={current} />
-				<main className="flex min-w-0 flex-1 flex-col">
+				{/* Focus that a shortcut's view change dropped lands here for a moment (`keepFocus`), never in the void. */}
+				<main className="flex min-w-0 flex-1 flex-col outline-none">
 					{current === undefined ? null : <PausedNotice key={current.uid} project={current} />}
 					{projects.isError ? (
 						<Problem message={projects.error.message} />
@@ -58,6 +60,7 @@ function Shell(): ReactElement {
 			</div>
 			<StatusBar connection={live.connection} projects={list} current={current} />
 			{list === undefined ? null : <CommandPalette projects={list} current={current} />}
+			<ShortcutHost />
 		</div>
 	);
 }
