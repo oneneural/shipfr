@@ -12,6 +12,7 @@ import {
 } from "@tanstack/react-router";
 import type { ReactElement } from "react";
 import { projectsQuery } from "./api.ts";
+import { CommandPalette } from "./components/command-palette.tsx";
 import { PausedNotice } from "./components/paused-notice.tsx";
 import { Sidebar } from "./components/sidebar.tsx";
 import { StatusBar } from "./components/status-bar.tsx";
@@ -56,6 +57,7 @@ function Shell(): ReactElement {
 				</main>
 			</div>
 			<StatusBar connection={live.connection} projects={list} current={current} />
+			{list === undefined ? null : <CommandPalette projects={list} current={current} />}
 		</div>
 	);
 }

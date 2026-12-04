@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useSyncExternalStore } from "react";
 import { cookieText, cookieValue, writeCookie } from "./lib/cookies.ts";
 
 /**
@@ -54,13 +54,22 @@ export function followSystemTheme(): void {
 	});
 }
 
-/** The current choice, and a function that keeps and applies a new one at once. */
+const listeners = new Set<() => void>();
+
+function subscribe(listener: () => void): () => void {
+	listeners.add(listener);
+	return () => listeners.delete(listener);
+}
+
+/** Keeps a new choice and applies it at once, everywhere the page shows it (the sidebar's menu, the palette). */
+export function chooseTheme(theme: Theme): void {
+	writeCookie(themeCookie(theme));
+	show(isDark(theme, matchMedia(SYSTEM_DARK).matches));
+	for (const listener of listeners) listener();
+}
+
+/** The current choice, read from its cookie, and a function that keeps and applies a new one at once. */
 export function useTheme(): readonly [Theme, (theme: Theme) => void] {
-	const [theme, setTheme] = useState(() => themeFromCookie(document.cookie));
-	const choose = useCallback((next: Theme) => {
-		writeCookie(themeCookie(next));
-		show(isDark(next, matchMedia(SYSTEM_DARK).matches));
-		setTheme(next);
-	}, []);
-	return [theme, choose];
+	const theme = useSyncExternalStore(subscribe, () => themeFromCookie(document.cookie));
+	return [theme, chooseTheme];
 }

@@ -1,0 +1,381 @@
+import {
+	type IssueListItem,
+	type ProjectSummary,
+	type SearchHit,
+	SIMPLE_WORKFLOW,
+	SOFTWARE_WORKFLOW,
+} from "@shipfr/contracts";
+import { describe, expect, it, vi } from "vitest";
+import {
+	COMMANDS,
+	type CommandActions,
+	type CommandContext,
+	commandsFor,
+	type IssueInFocus,
+	shortcutSteps,
+	shortcutWords,
+	viewHref,
+} from "../src/commands.ts";
+import {
+	choiceSections,
+	itemScore,
+	type PaletteItem,
+	type PaletteSection,
+	paletteSections,
+	wordScore,
+} from "../src/palette.ts";
+
+const project = (
+	key: string,
+	name: string,
+	over: Partial<ProjectSummary> = {},
+): ProjectSummary => ({
+	uid: `uid-${key}`,
+	key,
+	name,
+	path: `/work/${name.toLowerCase()}`,
+	added_at: "2026-12-01T00:00:00Z",
+	state: "ok",
+	diagnostics: [],
+	issue_count: 3,
+	git: null,
+	...over,
+});
+
+const atlas = project("ATL", "Atlas");
+const studio = project("STU", "Studio");
+
+const focus = (over: Partial<IssueInFocus> = {}): IssueInFocus => ({
+	projectUid: atlas.uid,
+	ref: "ATL-42",
+	id: "ATL-42",
+	title: "Add email sign-in",
+	status: "ready",
+	priority: null,
+	assignee: null,
+	states: SOFTWARE_WORKFLOW.states,
+	assignees: ["dana", "ship-cl1"],
+	editable: true,
+	...over,
+});
+
+const context = (over: Partial<CommandContext> = {}): CommandContext => ({
+	projects: [atlas, studio],
+	project: atlas,
+	view: "issues",
+	issueOpen: false,
+	issue: null,
+	theme: "system",
+	issueView: "page",
+	...over,
+});
+
+const row = (id: string, title: string, over: Partial<IssueListItem> = {}): IssueListItem => ({
+	uid: `u-${id}`,
+	id,
+	title,
+	status: "todo",
+	priority: null,
+	blocked: false,
+	blocked_type: null,
+	blocked_reason: null,
+	blocked_owner: null,
+	blocked_next_action: null,
+	assignee: null,
+	labels: [],
+	criteria_progress: null,
+	file: `.shipfr/issues/${id}.md`,
+	state: "ok",
+	valid: true,
+	diagnostics: [],
+	revision: "sha256:aaa",
+	updated_at: null,
+	rank: null,
+	claim: null,
+	...over,
+});
+
+const ref = (p: ProjectSummary) => ({
+	uid: p.uid,
+	key: p.key,
+	name: p.name,
+	path: p.path,
+	state: p.state,
+});
+
+const issueHit = (
+	p: ProjectSummary,
+	id: string,
+	title: string,
+	match: SearchHit["match"] = "text",
+): SearchHit => ({
+	kind: "issue",
+	project: ref(p),
+	match,
+	title,
+	snippet: "",
+	highlights: [],
+	id,
+	uid: `u-${id}`,
+	status: "todo",
+	file: `.shipfr/issues/${id}.md`,
+});
+
+const docHit = (p: ProjectSummary, path: string, title: string): SearchHit => ({
+	kind: "document",
+	project: ref(p),
+	match: "text",
+	title,
+	snippet: "",
+	highlights: [],
+	path,
+	mount: "docs",
+});
+
+const ids = (context: CommandContext): string[] => commandsFor(context).map((c) => c.id);
+const keys = (sections: readonly PaletteSection[]): string[] =>
+	sections.flatMap((s) => s.items.map((i) => i.key));
+const titles = (sections: readonly PaletteSection[]): string[] =>
+	sections.flatMap((s) => s.items.map((i) => i.title));
+const find = (sections: readonly PaletteSection[], key: string): PaletteItem => {
+	const item = sections.flatMap((s) => s.items).find((i) => i.key === key);
+	if (item === undefined) throw new Error(`no item ${key}`);
+	return item;
+};
+
+const actions = () => ({
+	open: vi.fn<CommandActions["open"]>(),
+	search: vi.fn<CommandActions["search"]>(),
+	createIssue: vi.fn<CommandActions["createIssue"]>(),
+	edit: vi.fn<CommandActions["edit"]>(),
+	setTheme: vi.fn<CommandActions["setTheme"]>(),
+	setIssueView: vi.fn<CommandActions["setIssueView"]>(),
+});
+
+describe("the command registry (SHIP-299.1)", () => {
+	it("names each command once, with a shortcut only where one works today", () => {
+		const all = COMMANDS.map((c) => c.id);
+		expect(new Set(all).size).toBe(all.length);
+		const withKeys = Object.fromEntries(
+			COMMANDS.filter((c) => c.shortcut !== null).map((c) => [
+				c.id,
+				shortcutSteps(c.shortcut ?? [], true),
+			]),
+		);
+		expect(withKeys).toStrictEqual({
+			"create.issue": ["C"],
+			"go.overview": ["G", "O"],
+			"go.issues": ["G", "I"],
+			"go.backlog": ["G", "B"],
+			"go.milestones": ["G", "M"],
+			"go.docs": ["G", "D"],
+			"go.search": ["/"],
+			"go.project": ["⌘⇧P"],
+		});
+	});
+
+	it("writes shortcuts for a Mac and for other systems, in keys and in words", () => {
+		expect(shortcutSteps([["Mod", "Shift", "P"]], false)).toStrictEqual(["Ctrl⇧P"]);
+		expect(shortcutWords([["G"], ["B"]], true)).toBe("G then B");
+		expect(shortcutWords([["Mod", "K"]], true)).toBe("Command K");
+		expect(shortcutWords([["Mod", "K"]], false)).toBe("Control K");
+	});
+
+	it("applies the issue's commands only with an issue in focus that ShipFR would write", () => {
+		expect(ids(context())).not.toContain("issue.status");
+		expect(ids(context({ issue: focus() }))).toEqual(
+			expect.arrayContaining(["issue.status", "issue.priority", "issue.assignee"]),
+		);
+		expect(ids(context({ issue: focus({ editable: false }) }))).not.toContain("issue.status");
+	});
+
+	it("offers a project's views but the one in view, New issue only in a project that is ok, and the other issue view", () => {
+		const onIssues = ids(context());
+		expect(onIssues).not.toContain("go.issues");
+		expect(onIssues).toEqual(expect.arrayContaining(["go.backlog", "go.docs", "create.issue"]));
+		expect(ids(context({ view: "docs" }))).toContain("go.issues");
+		// With an issue open over the list, Go to Issues goes back to the list.
+		expect(ids(context({ issueOpen: true }))).toContain("go.issues");
+		expect(ids(context({ project: null, view: null }))).not.toContain("create.issue");
+		expect(
+			ids(context({ project: project("ATL", "Atlas", { state: "read_only" }) })),
+		).not.toContain("create.issue");
+		expect(ids(context())).toContain("settings.issue-pane");
+		expect(ids(context())).not.toContain("settings.issue-page");
+		expect(ids(context({ issueView: "pane" }))).toContain("settings.issue-page");
+		expect(ids(context({ projects: [atlas] }))).not.toContain("go.project");
+	});
+
+	it("offers only the moves the issue's workflow allows, and changes nothing for the current state", () => {
+		const status = COMMANDS.find((c) => c.id === "issue.status");
+		const list = status?.choose?.(context({ issue: focus() }));
+		expect(list?.choices.map((c) => c.id)).toStrictEqual([
+			"status:specification",
+			"status:ready",
+			"status:in_progress",
+			"status:canceled",
+		]);
+		expect(list?.choices.find((c) => c.current)?.id).toBe("status:ready");
+		const act = actions();
+		list?.choices[1]?.run(act);
+		expect(act.edit).not.toHaveBeenCalled();
+		list?.choices[2]?.run(act);
+		expect(act.edit).toHaveBeenCalledWith(
+			expect.objectContaining({ ref: "ATL-42" }),
+			"status",
+			"in_progress",
+		);
+	});
+
+	it("sets a priority or none, and assigns a known name, a typed one, or no one", () => {
+		const issue = focus({ priority: "high", assignee: "dana" });
+		const priority = COMMANDS.find((c) => c.id === "issue.priority")?.choose?.(context({ issue }));
+		expect(priority?.choices.map((c) => c.title)).toStrictEqual([
+			"Urgent",
+			"High",
+			"Medium",
+			"Low",
+			"No priority",
+		]);
+		const act = actions();
+		priority?.choices.at(-1)?.run(act);
+		expect(act.edit).toHaveBeenCalledWith(issue, "priority", null);
+
+		const assignee = COMMANDS.find((c) => c.id === "issue.assignee")?.choose?.(context({ issue }));
+		expect(assignee?.choices.map((c) => c.title)).toStrictEqual(["dana", "ship-cl1", "Unassigned"]);
+		expect(assignee?.typed?.("Dana")).toBeNull();
+		const typed = assignee?.typed?.("  kim  ");
+		expect(typed?.title).toBe("Assign to “kim”");
+		typed?.run(act);
+		expect(act.edit).toHaveBeenLastCalledWith(issue, "assignee", "kim");
+	});
+
+	it("goes to a project's views by their paths", () => {
+		expect(viewHref(atlas, "issues")).toBe("/projects/ATL");
+		expect(viewHref(atlas, "backlog")).toBe("/projects/ATL/backlog");
+		expect(viewHref(project("A B", "Odd"), "docs")).toBe("/projects/A%20B/docs");
+		const act = actions();
+		COMMANDS.find((c) => c.id === "go.milestones")?.run?.(context(), act);
+		expect(act.open).toHaveBeenCalledWith("/projects/ATL/milestones");
+	});
+});
+
+describe("ranking what is typed", () => {
+	it("scores the whole text, its start, a word's start, anywhere, then letters in order", () => {
+		expect(wordScore("backlog", "Backlog")).toBe(100);
+		expect(wordScore("back", "Backlog")).toBe(80);
+		expect(wordScore("42", "ATL-42")).toBe(60);
+		expect(wordScore("log", "Backlog")).toBe(40);
+		expect(wordScore("gtb", "Go to Backlog")).toBe(0);
+		expect(wordScore("gtb", "Go to Backlog", true)).toBe(10);
+		// Letters in order inside words are not initials: "sign" never finds "Set priority to Urgent".
+		expect(wordScore("sign", "Set priority to Urgent", true)).toBe(0);
+	});
+
+	it("puts an exact ID first and needs every word of a longer query", () => {
+		const item = { title: "Add email sign-in", hint: "ATL-42", keywords: [], detail: "ATL" };
+		expect(itemScore("atl-42", item)).toBe(1000);
+		expect(itemScore("email sign", item)).toBeGreaterThan(0);
+		expect(itemScore("email nothing", item)).toBe(0);
+		expect(
+			itemScore("backlog studio", { title: "Backlog", hint: null, keywords: [], detail: "Studio" }),
+		).toBe(100);
+		expect(
+			itemScore("studio", { title: "Backlog", hint: null, keywords: [], detail: "Studio" }),
+		).toBe(0);
+	});
+});
+
+describe("the palette's results", () => {
+	const issues = [
+		row("ATL-42", "Add email sign-in"),
+		row("ATL-9", "Write the README", { status: "done" }),
+	];
+
+	it("lists the commands that apply with nothing typed, the issue's first, and never their choices", () => {
+		const sections = paletteSections(context({ issue: focus() }), "", { issues, hits: undefined });
+		expect(sections.map((s) => s.group)).toStrictEqual([
+			"issue",
+			"create",
+			"navigation",
+			"settings",
+		]);
+		expect(titles(sections)).not.toContain("Change status to In Progress");
+		expect(keys(sections)).not.toContain("project:uid-STU");
+	});
+
+	it("finds a project, another project's view, and a command's choice by typing", () => {
+		const projects = paletteSections(context(), "studio", { issues, hits: undefined });
+		expect(projects[0]?.items[0]?.key).toBe("project:uid-STU");
+		expect(keys(projects)).not.toContain("view:uid-STU:backlog");
+		const view = paletteSections(context(), "studio backlog", { issues, hits: undefined });
+		expect(view[0]?.items[0]?.key).toBe("view:uid-STU:backlog");
+		expect(find(view, "view:uid-STU:backlog").select).toStrictEqual({
+			kind: "open",
+			href: "/projects/STU/backlog",
+		});
+
+		const status = paletteSections(context({ issue: focus() }), "progress", {
+			issues,
+			hits: undefined,
+		});
+		expect(status[0]?.items[0]?.title).toBe("Change status to In Progress");
+		// The current value is never offered as a change.
+		const ready = paletteSections(context({ issue: focus() }), "status ready", {
+			issues,
+			hits: undefined,
+		});
+		expect(titles(ready)).not.toContain("Change status to Ready");
+	});
+
+	it("finds the project's issues by ID or title, an exact ID in Go to, and opens them", () => {
+		const byId = paletteSections(context(), "atl-42", { issues, hits: undefined });
+		expect(byId[0]?.group).toBe("goto");
+		expect(byId[0]?.items[0]?.select).toStrictEqual({
+			kind: "open",
+			href: "/projects/ATL/issues/ATL-42",
+		});
+		const byTitle = paletteSections(context(), "readme", { issues, hits: undefined });
+		expect(byTitle[0]?.items[0]?.key).toBe("issue:uid-ATL:ATL-9");
+	});
+
+	it("adds the search's issues of other projects and its documents, without the project's own twice", () => {
+		const hits = [
+			issueHit(atlas, "ATL-42", "Add email sign-in"),
+			issueHit(studio, "STU-1", "Sketch the sign-in page"),
+			docHit(atlas, "docs/sessions.md", "Sessions"),
+		];
+		const sections = paletteSections(context(), "sign", { issues, hits });
+		const all = keys(sections);
+		expect(all.filter((key) => key.includes("ATL-42"))).toHaveLength(1);
+		expect(all).toContain("hit:uid-STU:issue:.shipfr/issues/STU-1.md");
+		// A document that matched in its body, not its title, still shows, after anything matched by name.
+		const docs = sections.find((s) => s.group === "documents");
+		expect(docs?.items[0]?.select).toStrictEqual({
+			kind: "open",
+			href: "/projects/ATL/docs/docs/sessions.md",
+		});
+		expect(sections.at(-1)?.items[0]?.title).toBe("Search everywhere for “sign”");
+	});
+
+	it("treats the search's exact ID as Go to", () => {
+		const hits = [issueHit(studio, "STU-1", "Sketch the sign-in page", "id")];
+		const sections = paletteSections(context(), "stu-1", { issues, hits });
+		expect(sections[0]?.group).toBe("goto");
+		expect(sections[0]?.items[0]?.hint).toBe("STU-1");
+	});
+
+	it("narrows a command's choices by what is typed and adds the typed one where the command allows", () => {
+		const list = COMMANDS.find((c) => c.id === "issue.assignee")?.choose?.(
+			context({ issue: focus() }),
+		);
+		if (list === undefined) throw new Error("no assignee list");
+		expect(titles(choiceSections(list, ""))).toStrictEqual(["dana", "ship-cl1", "Unassigned"]);
+		expect(titles(choiceSections(list, "ship"))).toStrictEqual(["ship-cl1", "Assign to “ship”"]);
+		const simple = COMMANDS.find((c) => c.id === "issue.status")?.choose?.(
+			context({ issue: focus({ status: "todo", states: SIMPLE_WORKFLOW.states }) }),
+		);
+		if (simple === undefined) throw new Error("no status list");
+		expect(choiceSections(simple, "zzz")).toStrictEqual([]);
+	});
+});
