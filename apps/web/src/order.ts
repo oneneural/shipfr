@@ -1,4 +1,5 @@
 import type { ShipfrError } from "@shipfr/contracts";
+import { unreachableText } from "./edits.ts";
 
 /** A move in the project's one manual order (ADR 0018), as `issue rank` sends it: no `none`, which the web doesn't offer. */
 export type OrderMove =
@@ -97,5 +98,5 @@ export function movedText(issue: string, position: number, count: number, group:
 
 /** The words for a refused move of `issue` (its ID). */
 export function rankRefusal(error: ShipfrError, issue: string): string {
-	return `${issue} wasn't moved: ${error.message}`;
+	return `${issue} wasn't moved: ${unreachableText(error) ?? error.message}`;
 }

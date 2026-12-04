@@ -141,7 +141,16 @@ export function editRefusal(error: ShipfrError, issue: string): EditRefusal {
 			reasons: [],
 		};
 	}
-	return { kind: "failed", message: error.message, reasons: [] };
+	return { kind: "failed", message: unreachableText(error) ?? error.message, reasons: [] };
+}
+
+/**
+ * A write the service never got, in words (SHIP-289.7): the client's own sentence names the service's address, which
+ * is the page's own and empty here. Null for every other error.
+ */
+export function unreachableText(error: ShipfrError): string | null {
+	if (error.code !== "service.unavailable" || error.details?.sent !== false) return null;
+	return "ShipFR can't be reached, so nothing was sent.";
 }
 
 /** A new idempotency key for one intended change (ADR 0020). */

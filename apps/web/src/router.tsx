@@ -53,7 +53,7 @@ function Shell(): ReactElement {
 					)}
 				</main>
 			</div>
-			<StatusBar connection={live.connection} projects={list?.length} />
+			<StatusBar connection={live.connection} projects={list} current={current} />
 		</div>
 	);
 }

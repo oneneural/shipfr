@@ -16,6 +16,7 @@ import {
 	type EditRefusal,
 	editInput,
 	editRefusal,
+	FIELD_LABEL,
 	type FieldValue,
 	fieldValue,
 	firstSend,
@@ -23,18 +24,19 @@ import {
 	sameValue,
 	withField,
 } from "./edits.ts";
+import {
+	beginSave,
+	type FieldConflict,
+	issueKey,
+	resolveConflict,
+	useFieldConflict,
+} from "./saves.ts";
 import { enqueueWrite } from "./write-queue.ts";
 
 /** How long a refusal's notice stays: long enough to read its reasons. */
 const NOTICE_MS = 8_000;
 /** How many times a write goes again after a stale revision with its field unchanged, before it stops. */
 const MAX_RESENDS = 3;
-
-/** A field whose value changed in the file since the page showed it (ADR 0020): theirs is in the file, yours is not. */
-export interface FieldConflict {
-	readonly field: EditField;
-	readonly yours: FieldValue;
-}
 
 /** Why the last edit of a field didn't land, beside that field. */
 export interface FieldNotice extends EditRefusal {
@@ -70,11 +72,14 @@ interface Pending {
  * pending value), and only when the field there is what the person saw (`firstSend`); an edit is never sent without a
  * revision. A lost answer is sent once more with the same key. A stale revision, or a field the server changed under
  * a pending value, reads the issue again: the edit goes again when its field is as the person saw it, and otherwise
- * becomes a conflict for them to settle. A refusal puts the value back and says why.
+ * becomes a conflict for them to settle. A refusal puts the value back and says why. Each edit reports its end to the
+ * status bar (`saves.ts`, SHIP-289.7), and its conflict lives there too, so it waits for the person when the issue is
+ * closed and opened again.
  */
 export function useIssueEdits(projectUid: string, issueRef: string): IssueEdits {
 	const queryClient = useQueryClient();
-	const [conflict, setConflict] = useState<FieldConflict | null>(null);
+	const conflict = useFieldConflict(projectUid, issueRef);
+	const conflictKey = issueKey(projectUid, issueRef);
 	const [notice, setNotice] = useState<FieldNotice | null>(null);
 	const pending = useRef<Pending[]>([]);
 	/** The issue as the server last gave it: its reads and this page's answered writes, without pending values. */
@@ -161,7 +166,9 @@ export function useIssueEdits(projectUid: string, issueRef: string): IssueEdits 
 			pending.current.push(entry);
 			setBoth((issue) => withField(issue, field, value));
 			setNotice(null);
-			if (conflict?.field === field) setConflict(null);
+			if (conflict?.field === field) resolveConflict(conflictKey);
+			const save = beginSave(projectUid, issueRef);
+			const label = before.id ?? issueRef;
 			const answered = (): void => {
 				pending.current = pending.current.filter((p) => p !== entry);
 			};
@@ -172,16 +179,23 @@ export function useIssueEdits(projectUid: string, issueRef: string): IssueEdits 
 				if (!superseded()) setBoth((issue) => withField(issue, field, showing));
 				void queryClient.invalidateQueries({ queryKey: ["project", projectUid] });
 			};
-			const noRevision = (): void => {
+			/** Puts the value back and says why, beside the field and in the status bar. */
+			const refused = (refusal: EditRefusal, lost = false): void => {
 				putBack();
-				setNotice({
-					field,
-					kind: "failed",
-					message:
-						"ShipFR can't tell which version of the file this page shows, so nothing was sent.",
-					reasons: [],
-				});
+				setNotice({ field, ...refusal });
+				// The status bar names the issue, unless the sentence already does.
+				const message = refusal.message.includes(label)
+					? refusal.message
+					: `${label}: ${refusal.message}`;
+				save.failed(message, lost);
 			};
+			const failed = (message: string): EditRefusal => ({ kind: "failed", message, reasons: [] });
+			const noRevision = (): void =>
+				refused(
+					failed(
+						"ShipFR can't tell which version of the file this page shows, so nothing was sent.",
+					),
+				);
 			enqueueWrite(projectUid, issueRef, async () => {
 				/**
 				 * Reads the issue again after a stale revision or a field changed on the server: the edit goes on with the
@@ -202,9 +216,20 @@ export function useIssueEdits(projectUid: string, issueRef: string): IssueEdits 
 						return null;
 					}
 					answered();
-					if (superseded()) return null;
+					if (superseded()) {
+						save.settled();
+						return null;
+					}
 					setBoth((issue) => withField({ ...issue, revision: fresh.issue.revision }, field, now));
-					if (next === "conflict") setConflict({ field, yours: value });
+					if (next === "conflict") {
+						save.conflict(
+							`${label}'s ${FIELD_LABEL[field].toLowerCase()} changed since you opened it.`,
+							{
+								field,
+								yours: value,
+							},
+						);
+					} else save.saved();
 					return null;
 				};
 				const start = firstSend(server.current, field, seen);
@@ -233,6 +258,7 @@ export function useIssueEdits(projectUid: string, issueRef: string): IssueEdits 
 						const base = server.current;
 						if (base !== null) server.current = { ...withField(base, field, value), revision: now };
 						setBoth((issue) => ({ ...issue, revision: now }));
+						save.saved();
 						return;
 					}
 					const { error } = outcome;
@@ -242,45 +268,40 @@ export function useIssueEdits(projectUid: string, issueRef: string): IssueEdits 
 						continue;
 					}
 					if (answerLost(outcome) || error.code === "conflict.idempotency_pending") {
-						putBack();
-						setNotice({
-							field,
-							kind: "failed",
-							message:
+						refused(
+							failed(
 								"ShipFR didn't answer, so the change may have been saved. This shows the file now.",
-							reasons: [],
-						});
+							),
+							true,
+						);
 						return;
 					}
-					putBack();
-					setNotice({ field, ...editRefusal(error, before.id ?? issueRef) });
+					refused(editRefusal(error, label));
 					return;
 				}
 				if (revision === null) return;
-				putBack();
-				setNotice({
-					field,
-					kind: "failed",
-					message: "The issue kept changing while this was saved, so it wasn't. Try again.",
-					reasons: [],
-				});
+				refused(
+					revision === "failed"
+						? failed("The issue changed and ShipFR couldn't read it again, so this wasn't saved.")
+						: failed("The issue kept changing while this was saved, so it wasn't. Try again."),
+				);
 			});
 		},
-		[queryClient, projectUid, issueRef, showKey, shown, setBoth, send, conflict],
+		[queryClient, projectUid, issueRef, showKey, shown, setBoth, send, conflict, conflictKey],
 	);
 
 	const keepMine = useCallback((): void => {
 		if (conflict === null) return;
-		setConflict(null);
+		resolveConflict(conflictKey);
 		edit(conflict.field, conflict.yours);
-	}, [conflict, edit]);
+	}, [conflict, conflictKey, edit]);
 
 	return {
 		edit,
 		conflict,
 		notice,
 		keepMine,
-		takeTheirs: () => setConflict(null),
+		takeTheirs: () => resolveConflict(conflictKey),
 		dismiss: () => setNotice(null),
 	};
 }

@@ -13,6 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { issueQuery, issuesQuery, NO_FOLDER, service } from "./api.ts";
 import { afterStale, type EditRefusal, editRefusal, firstSend, newKey } from "./edits.ts";
 import { issueRef } from "./issues.ts";
+import { beginSave } from "./saves.ts";
 import { statusLabel } from "./statuses.ts";
 import { enqueueWrite } from "./write-queue.ts";
 
@@ -146,6 +147,7 @@ export function useStatusMoves(projectUid: string): StatusMoves {
 			pending.current.push(entry);
 			setRow(row, { status });
 			setNotice(null);
+			const save = beginSave(projectUid, label);
 			const states = list.states;
 			const target = statusLabel(status, states);
 
@@ -154,12 +156,20 @@ export function useStatusMoves(projectUid: string): StatusMoves {
 			};
 			/** Whether a later move of this card is still on its way: it settles the column, so this one leaves it. */
 			const superseded = (): boolean => pending.current.some((each) => each.key === key);
-			/** Drops the move, puts the card in the column the service gives, reads the project again and says why. */
-			const putBack = (refusal: EditRefusal): void => {
+			/**
+			 * Drops the move, puts the card in the column the service gives, reads the project again and says why, under the
+			 * card and in the status bar: as a conflict when the card was moved since the page showed it.
+			 */
+			const putBack = (
+				refusal: EditRefusal,
+				end: "failed" | "lost" | "conflict" = "failed",
+			): void => {
 				answered();
 				if (!superseded()) setRow(row, { status: server.current.get(key)?.status ?? seen });
 				void queryClient.invalidateQueries({ queryKey: ["project", projectUid] });
 				setNotice({ ref: issueRef(row), ...refusal });
+				if (end === "conflict") save.conflict(refusal.message);
+				else save.failed(refusal.message, end === "lost");
 			};
 			const failed = (message: string): EditRefusal => ({ kind: "failed", message, reasons: [] });
 
@@ -184,16 +194,24 @@ export function useStatusMoves(projectUid: string): StatusMoves {
 					if (next === "done") {
 						answered();
 						if (!superseded()) setRow(row, { status, revision: fresh.issue.revision });
+						save.saved();
 						return null;
 					}
 					const now = fresh.issue.status;
-					putBack(
-						failed(
-							now === seen
-								? `ShipFR can't tell which version of ${label} this page shows, so it wasn't moved.`
-								: `${label} was moved to ${now === null ? "no status" : statusLabel(now, states)} since this page showed it, so it wasn't moved.`,
-						),
-					);
+					if (now === seen) {
+						putBack(
+							failed(
+								`ShipFR can't tell which version of ${label} this page shows, so it wasn't moved.`,
+							),
+						);
+					} else {
+						putBack(
+							failed(
+								`${label} was moved to ${now === null ? "no status" : statusLabel(now, states)} since this page showed it, so it wasn't moved.`,
+							),
+							"conflict",
+						);
+					}
 					return null;
 				};
 
@@ -222,6 +240,7 @@ export function useStatusMoves(projectUid: string): StatusMoves {
 						if (before !== undefined)
 							server.current.set(key, { ...before, status, revision: written });
 						setRow(row, { revision: written });
+						save.saved();
 						return;
 					}
 					const { error } = outcome;
@@ -234,6 +253,7 @@ export function useStatusMoves(projectUid: string): StatusMoves {
 							failed(
 								`ShipFR didn't answer, so ${label}'s move to ${target} may have been saved. This shows the board now.`,
 							),
+							"lost",
 						);
 						return;
 					}

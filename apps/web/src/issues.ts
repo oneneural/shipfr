@@ -348,6 +348,36 @@ export function liveClaim(issue: Pick<IssueListItem, "claim">, now: number): Cla
 	return claim !== null && Date.parse(claim.expires_at) > now ? claim : null;
 }
 
+/** One live claim in a project, with the issue it holds. */
+export interface HeldIssue {
+	readonly issue: IssueListItem;
+	readonly claim: ClaimView;
+}
+
+/**
+ * The project's live claims for the status bar (SHIP-289.7): every row whose lease still runs by this browser's clock,
+ * by holder and then by the lease's end.
+ */
+export function heldIssues(issues: readonly IssueListItem[], now: number): readonly HeldIssue[] {
+	const held: HeldIssue[] = [];
+	for (const issue of issues) {
+		const claim = liveClaim(issue, now);
+		if (claim !== null) held.push({ issue, claim });
+	}
+	return held.sort(
+		(a, b) =>
+			a.claim.actor.localeCompare(b.claim.actor) ||
+			Date.parse(a.claim.expires_at) - Date.parse(b.claim.expires_at),
+	);
+}
+
+/** How many holders work in the project, in words (wireframe 04's "2 agents active"). */
+export function agentsLabel(held: readonly HeldIssue[]): string {
+	const holders = new Set(held.map(({ claim }) => claim.actor)).size;
+	if (holders === 0) return "No agents active";
+	return holders === 1 ? "1 agent active" : `${holders} agents active`;
+}
+
 /** A lease's end as the person reads it: the time today, else the date and time. */
 export function shortTime(iso: string): string {
 	const at = new Date(iso);
