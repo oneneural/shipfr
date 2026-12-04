@@ -19,7 +19,7 @@ import { projectName } from "./state.ts";
  */
 
 /** The palette's groups, in the order they show when nothing is typed. */
-export type ResultGroup =
+type ResultGroup =
 	| "goto"
 	| "issue"
 	| "create"
@@ -30,7 +30,7 @@ export type ResultGroup =
 	| "settings"
 	| "search";
 
-export const GROUP_LABEL: Readonly<Record<ResultGroup, string>> = {
+const GROUP_LABEL: Readonly<Record<ResultGroup, string>> = {
 	goto: "Go to",
 	issue: "Issue",
 	create: "Create",
@@ -54,7 +54,7 @@ const GROUP_ORDER: readonly ResultGroup[] = [
 ];
 
 /** What choosing an item does: run something, show a command's choices, or go to a path. */
-export type PaletteSelect =
+type PaletteSelect =
 	| { readonly kind: "run"; readonly run: (actions: CommandActions) => void }
 	| { readonly kind: "choose"; readonly list: ChoiceList }
 	| { readonly kind: "open"; readonly href: string };
@@ -101,7 +101,7 @@ const NONE: Pick<PaletteItem, "hint" | "detail" | "shortcut" | "current"> = {
 };
 
 /** The query as matched: trimmed, lower-case, spaces folded. */
-export function normalize(query: string): string {
+function normalize(query: string): string {
 	return query.replace(/\s+/g, " ").trim().toLowerCase();
 }
 

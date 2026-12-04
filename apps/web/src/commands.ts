@@ -22,7 +22,7 @@ import type { Theme } from "./theme.ts";
  * One step of a shortcut: keys pressed together, as written on the keys. `Mod` is ⌘ on a Mac and Ctrl elsewhere;
  * `Shift` and `Alt` are themselves; a letter is upper-case.
  */
-export type Keys = readonly string[];
+type Keys = readonly string[];
 /** A shortcut: one step (`[["C"]]`, `[["Mod", "K"]]`), or steps pressed in turn (G then B: `[["G"], ["B"]]`). */
 export type Shortcut = readonly Keys[];
 
@@ -124,7 +124,7 @@ export type SymbolName =
 const symbol = (name: SymbolName): ItemIcon => ({ kind: "symbol", name });
 
 /** One choice in a command's list: a status, a priority, an assignee, a project, a theme. */
-export interface Choice {
+interface Choice {
 	readonly id: string;
 	/** As the list shows it: "Done". */
 	readonly title: string;
@@ -148,7 +148,7 @@ export interface ChoiceList {
 }
 
 /** The palette's groups of commands, in the order it shows them. */
-export type CommandGroup = "issue" | "create" | "navigation" | "settings";
+type CommandGroup = "issue" | "create" | "navigation" | "settings";
 
 interface CommandBase {
 	/** Stable, for tests and SHIP-299.2's map: `issue.status`, `go.backlog`. */
