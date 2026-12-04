@@ -259,7 +259,13 @@ export function ProjectIssues({
 		const onFocusIn = (event: FocusEvent): void => {
 			const key = keepFocus.current;
 			if (key === null || !(event.target instanceof HTMLElement)) return;
-			if (event.target === document.body || event.target.dataset.issue === key) return;
+			if (
+				event.target === document.body ||
+				event.target === document.documentElement ||
+				event.target.dataset.issue === key
+			) {
+				return;
+			}
 			if (
 				event.target.closest("[data-issue]") === null &&
 				event.target.closest("[data-issue-list]") !== null
@@ -276,10 +282,17 @@ export function ProjectIssues({
 			if (keepFocus.current === null || event.relatedTarget !== null) return;
 			setTimeout(restoreFocus, 0);
 		};
+		// A card that changes column is a new element, and Chrome sends no event when the focused one is removed: whichever
+		// render removes it, the DOM change itself puts focus back (SHIP-289.4 review).
+		const removed = new MutationObserver(() => {
+			if (keepFocus.current !== null) restoreFocus();
+		});
+		removed.observe(document.body, { childList: true, subtree: true });
 		window.addEventListener("focusin", onFocusIn);
 		window.addEventListener("focusout", onFocusOut);
 		window.addEventListener("pointerdown", onPointerDown, true);
 		return () => {
+			removed.disconnect();
 			window.removeEventListener("focusin", onFocusIn);
 			window.removeEventListener("focusout", onFocusOut);
 			window.removeEventListener("pointerdown", onPointerDown, true);
@@ -340,24 +353,27 @@ export function ProjectIssues({
 				if (to !== null) reorder(key, to);
 				return;
 			}
-			// On the board, Alt and ← or → move the focused card to the nearest column its workflow allows (SHIP-289.4).
+			// On the board, Alt and ← or → move the focused card, or with focus on the page the selected one, to the nearest
+			// column its workflow allows (SHIP-289.4). The board keeps the keys there, so they never reach the browser's Back.
 			if (
 				board &&
 				event.altKey &&
 				!event.metaKey &&
 				!event.ctrlKey &&
 				!event.defaultPrevented &&
-				(event.key === "ArrowLeft" || event.key === "ArrowRight")
+				(event.key === "ArrowLeft" || event.key === "ArrowRight") &&
+				!(view === "page" && (pageOpen || opensAnIssue(router.state.location.pathname)))
 			) {
-				const card =
-					event.target instanceof HTMLElement
-						? event.target.closest<HTMLElement>("[data-issue-board] [data-issue]")
-						: null;
-				const key = card?.dataset.issue;
+				const target = event.target instanceof HTMLElement ? event.target : null;
+				const card = target?.closest<HTMLElement>("[data-issue-board] [data-issue]") ?? null;
+				const onPage =
+					target === null || target === document.body || target === document.documentElement;
+				if (card === null && !onPage) return;
+				event.preventDefault();
+				const key = card?.dataset.issue ?? selected ?? undefined;
 				const row = key === undefined || issues === undefined ? undefined : findIssue(issues, key);
 				// A read-only or invalid file can't be moved, as it can't be dragged.
 				if (!writable || key === undefined || row === undefined || row.state !== "ok") return;
-				event.preventDefault();
 				const direction = event.key === "ArrowRight" ? "next" : "previous";
 				const to = statusStep(
 					states,

@@ -406,4 +406,80 @@ describe.skipIf(browser === null)("the board in the browser (SHIP-289.4)", () =>
 		expect(page.url()).toMatch(/\/projects\/ATL$/);
 		expect(errors()).toStrictEqual([]);
 	});
+
+	it("keeps focus on the card through repeated column moves, once each write and the re-read after its event land", async () => {
+		const { m, open, errors, show } = await openAtlas();
+		const events = await changes(m);
+		const page = await open();
+		const focused = `document.activeElement?.dataset.issue ?? document.activeElement?.tagName`;
+		let reads = 0;
+		page.on("response", (response) => {
+			if (response.url().endsWith("/v1/listIssues")) reads += 1;
+		});
+		await js(
+			page,
+			`(window.__focus = [], ["focusin", "focusout"].forEach((type) => window.addEventListener(type, (e) => window.__focus.push(type + ":" + (e.target.dataset?.issue ?? e.target.tagName) + ">" + (e.relatedTarget?.dataset?.issue ?? e.relatedTarget?.tagName ?? "null"))), true), 0)`,
+		);
+		/** Presses `key` on the focused card, then waits for its write, its event and the list read again after it. */
+		const press = async (key: string, status: string, step: number): Promise<void> => {
+			const seen = events().length;
+			const before = reads;
+			await page.keyboard.press(key);
+			await shows(
+				page,
+				`document.querySelector('[data-column="${status}"] [data-issue="ATL-43"]') !== null`,
+			);
+			await until(() => show("ATL-43").status === status);
+			await until(() => events().length > seen);
+			await until(() => reads > before);
+			// Long enough for the read to render and any effect after it to run.
+			await new Promise((resolve) => setTimeout(resolve, 400));
+			await shows(
+				page,
+				`document.querySelector('[data-column="${status}"] [data-issue="ATL-43"]') !== null`,
+			);
+			expect(
+				await js<string>(page, focused),
+				`${step}: ${key} to ${status}; ${await js<string>(page, "JSON.stringify(window.__focus.slice(-12))")}`,
+			).toBe("ATL-43");
+			expect(await js<string>(page, announced)).toBe(
+				`ATL-43 moved to ${status === "todo" ? "To Do" : status === "in_progress" ? "In Progress" : "Review"}.`,
+			);
+		};
+		await page.focus('[data-issue="ATL-43"]');
+		const moves: readonly [string, string][] = [
+			["Alt+ArrowRight", "in_progress"],
+			["Alt+ArrowLeft", "todo"],
+			["Alt+ArrowRight", "in_progress"],
+			["Alt+ArrowRight", "review"],
+			["Alt+ArrowLeft", "in_progress"],
+			["Alt+ArrowLeft", "todo"],
+			["Alt+ArrowRight", "in_progress"],
+			["Alt+ArrowLeft", "todo"],
+		];
+		for (const [index, [key, status]] of moves.entries()) await press(key, status, index + 1);
+		expect(page.url()).toMatch(/\/projects\/ATL$/);
+		expect(errors()).toStrictEqual([]);
+	});
+
+	it("never lets Alt and an arrow on the page reach the browser's Back while the board shows", async () => {
+		const { open, errors, show } = await openAtlas();
+		const page = await open();
+		// Another page first, so the board has a history entry to go back to.
+		await page.click('a[href="/projects/ATL/milestones"]');
+		await shows(page, `location.pathname === "/projects/ATL/milestones"`);
+		await page.goBack();
+		await page.waitForSelector('[data-issue-board] [data-issue="ATL-43"]');
+		await page.focus('[data-issue="ATL-43"]');
+		await js(page, `(document.activeElement.blur(), 0)`);
+		expect(await js<string>(page, `document.activeElement.tagName`)).toBe("BODY");
+		// Focus on the page: the keys move the selected card, as the arrows move the selection, and nothing navigates.
+		await page.keyboard.press("Alt+ArrowLeft");
+		await page.keyboard.press("Alt+ArrowRight");
+		await until(() => show("ATL-43").status === "in_progress");
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		expect(page.url()).toMatch(/\/projects\/ATL$/);
+		expect(await js<string>(page, `document.activeElement?.dataset.issue`)).toBe("ATL-43");
+		expect(errors()).toStrictEqual([]);
+	});
 });
