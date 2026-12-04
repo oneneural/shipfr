@@ -54,10 +54,10 @@ export function isFiltered(filter: IssueFilter): boolean {
  * The issues a filter keeps, in their order. As `issue list --status` does, a file whose status can't be read is kept
  * by any status filter, so a broken file never hides behind one.
  */
-export function filterIssues(
-	issues: readonly IssueListItem[],
+export function filterIssues<T extends Pick<IssueSummary, "status" | "blocked">>(
+	issues: readonly T[],
 	filter: IssueFilter,
-): readonly IssueListItem[] {
+): readonly T[] {
 	if (!isFiltered(filter)) return issues;
 	return issues.filter(
 		(issue) =>
