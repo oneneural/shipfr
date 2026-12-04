@@ -1,13 +1,15 @@
 import type { ProjectSummary } from "@shipfr/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
-import { Plus } from "lucide-react";
+import { AlertTriangle, Plus, X } from "lucide-react";
 import {
 	type ReactElement,
 	type KeyboardEvent as ReactKeyboardEvent,
 	type PointerEvent as ReactPointerEvent,
 	useCallback,
 	useEffect,
+	useId,
+	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
@@ -39,6 +41,8 @@ import {
 import { cn } from "../lib/cn.ts";
 import { cookieText, cookieValue, writeCookie } from "../lib/cookies.ts";
 import { useDelayed, useNow, useWidth } from "../lib/hooks.ts";
+import { keyTarget, movedText, placeInGroup } from "../order.ts";
+import { rankRef, useRanking } from "../ranking.ts";
 import { issueCountLabel, projectName, projectRef, STATE_LABEL } from "../state.ts";
 import { StatesContext, viewStates } from "../statuses.ts";
 import { IssueDetailPanel } from "./issue-detail.tsx";
@@ -109,6 +113,10 @@ export function ProjectIssues({
 	const [selected, setSelected] = useState<string | null>(open);
 	const now = useNow(30_000);
 	const slow = useDelayed(list.isPending, 150);
+	const { move: moveIssue, notice: orderNotice, dismiss: dismissOrder } = useRanking(project.uid);
+	/** The last move in words, for screen readers (SHIP-289.3). */
+	const [announcement, setAnnouncement] = useState("");
+	const orderHintId = useId();
 
 	// A link followed, a reload or Back: the selection goes where the URL is.
 	useEffect(() => {
@@ -147,6 +155,97 @@ export function ProjectIssues({
 		void navigate({ to: "/projects/$ref", params: { ref } });
 	}, [navigate, router, historyState, pageOpen, ref]);
 
+	/**
+	 * Moves the row `key` names to index `to` among the other rows of its group (SHIP-289.3), as `issue rank` would:
+	 * a drop or Alt and an arrow. The row stays selected and focused, and its new place is announced.
+	 */
+	const refocus = useRef<string | null>(null);
+	/**
+	 * The row a move keeps focus on (SHIP-289.3 review): until the person puts focus somewhere else, focus that falls to
+	 * the page (the body, or the list itself) while the move's write, its event and the reads after it land goes back to
+	 * the row, so the next Alt and arrow still moves it.
+	 */
+	const keepFocus = useRef<string | null>(null);
+	const reorder = useCallback(
+		(key: string, to: number): void => {
+			const group = groups.find(
+				(each) => each.status !== null && each.issues.some((issue) => issueRef(issue) === key),
+			);
+			if (group === undefined) return;
+			const from = group.issues.findIndex((issue) => issueRef(issue) === key);
+			const row = group.issues[from];
+			const place = placeInGroup(group.issues.map(rankRef), from, to);
+			if (row === undefined || place === null) return;
+			moveIssue(row, place);
+			setAnnouncement(movedText(row.id ?? key, to + 1, group.issues.length, group.label));
+			setSelected(key);
+			refocus.current = key;
+			keepFocus.current = key;
+		},
+		[groups, moveIssue],
+	);
+	useEffect(() => {
+		const key = refocus.current;
+		if (key === null || !flat.includes(key)) return;
+		refocus.current = null;
+		focusRow(key);
+	}, [flat, focusRow]);
+	/** Puts focus back on the kept row when it has fallen to the page; never takes it from anything the person chose. */
+	const restoreFocus = useCallback((): void => {
+		const key = keepFocus.current;
+		if (key === null) return;
+		const row = rows.current.get(key);
+		if (row === undefined || !row.isConnected) return;
+		const active = document.activeElement;
+		const fell =
+			active === null ||
+			active === document.body ||
+			active === document.documentElement ||
+			(active instanceof HTMLElement &&
+				active.closest("[data-issue]") === null &&
+				active.closest("[data-issue-list]") !== null);
+		if (fell) row.focus({ preventScroll: true });
+	}, []);
+	// After every render: a read that lands re-renders the list, and anything that dropped focus is put right before paint.
+	useLayoutEffect(() => {
+		restoreFocus();
+	});
+	useEffect(() => {
+		// Focus the person moves (another row, a button, Tab) or a press anywhere ends the keeping.
+		const onFocusIn = (event: FocusEvent): void => {
+			const key = keepFocus.current;
+			if (key === null || !(event.target instanceof HTMLElement)) return;
+			if (event.target === document.body || event.target.dataset.issue === key) return;
+			if (
+				event.target.closest("[data-issue]") === null &&
+				event.target.closest("[data-issue-list]") !== null
+			) {
+				return;
+			}
+			keepFocus.current = null;
+		};
+		const onPointerDown = (): void => {
+			keepFocus.current = null;
+		};
+		// Focus that leaves the row for nowhere, outside a render, is put back once the event is over.
+		const onFocusOut = (event: FocusEvent): void => {
+			if (keepFocus.current === null || event.relatedTarget !== null) return;
+			setTimeout(restoreFocus, 0);
+		};
+		window.addEventListener("focusin", onFocusIn);
+		window.addEventListener("focusout", onFocusOut);
+		window.addEventListener("pointerdown", onPointerDown, true);
+		return () => {
+			window.removeEventListener("focusin", onFocusIn);
+			window.removeEventListener("focusout", onFocusOut);
+			window.removeEventListener("pointerdown", onPointerDown, true);
+		};
+	}, [restoreFocus]);
+	// A failed move's notice speaks for it: the polite region no longer says it moved (SHIP-289.3 review).
+	useEffect(() => {
+		if (orderNotice !== null) setAnnouncement("");
+	}, [orderNotice]);
+
 	// A created issue is selected once the list has it (ADR 0020).
 	const [created, setCreated] = useState<string | null>(null);
 	useEffect(() => {
@@ -173,6 +272,30 @@ export function ProjectIssues({
 
 	useEffect(() => {
 		const onKey = (event: KeyboardEvent): void => {
+			// Alt and ↑ or ↓ move the focused row in its group, with Shift to its top or bottom (SHIP-289.3).
+			if (
+				event.altKey &&
+				!event.metaKey &&
+				!event.ctrlKey &&
+				!event.defaultPrevented &&
+				(event.key === "ArrowUp" || event.key === "ArrowDown")
+			) {
+				const row =
+					event.target instanceof HTMLElement
+						? event.target.closest<HTMLElement>("[data-issue-list] [data-issue]")
+						: null;
+				const key = row?.dataset.issue;
+				if (!writable || key === undefined) return;
+				event.preventDefault();
+				const group = groups.find(
+					(each) => each.status !== null && each.issues.some((issue) => issueRef(issue) === key),
+				);
+				if (group === undefined) return;
+				const from = group.issues.findIndex((issue) => issueRef(issue) === key);
+				const to = keyTarget(event.key, event.shiftKey, from, group.issues.length);
+				if (to !== null) reorder(key, to);
+				return;
+			}
 			if (ignored(event)) return;
 			if (event.key === "Escape") {
 				if (open === null) return;
@@ -229,6 +352,8 @@ export function ProjectIssues({
 		openIssueAt,
 		writable,
 		states,
+		groups,
+		reorder,
 	]);
 
 	// The panel: beside the list, resizable, or a sheet over it when both don't fit.
@@ -336,6 +461,12 @@ export function ProjectIssues({
 									onClose={() => setCreating(null)}
 								/>
 							)}
+							<p aria-live="polite" className="sr-only" data-order-announce="">
+								{announcement}
+							</p>
+							{orderNotice === null ? null : (
+								<OrderNotice message={orderNotice} onDismiss={dismissOrder} />
+							)}
 							{list.isError ? (
 								<div role="alert" className="px-6 py-6">
 									<p className="font-medium">ShipFR couldn't read {name}'s issues.</p>
@@ -359,9 +490,15 @@ export function ProjectIssues({
 										now={now}
 										rowRef={rowRef}
 										onFocusRow={setSelected}
-										{...(writable ? { onCreateIn: setCreating } : {})}
+										{...(writable
+											? { onCreateIn: setCreating, onReorder: reorder, orderHintId }
+											: {})}
 									/>
-									<KeyHints pane={view === "pane"} />
+									<p id={orderHintId} className="sr-only">
+										Alt with the up or down arrow moves the issue in its group, with Shift to its
+										top or bottom. Or drag it.
+									</p>
+									<KeyHints pane={view === "pane"} reorder={writable} />
 								</>
 							)}
 						</section>
@@ -427,7 +564,8 @@ export function ProjectIssues({
 }
 
 /** Wireframe 01's footer hints, for the keys that work here. Esc closes only the pane: the list itself has no Esc. */
-function KeyHints({ pane }: { pane: boolean }): ReactElement {
+function KeyHints({ pane, reorder }: { pane: boolean; reorder: boolean }): ReactElement {
+	const mac = /Mac|iPhone|iPad/.test(navigator.platform);
 	return (
 		<div className="flex h-10 shrink-0 items-center gap-6 border-t px-4 text-muted-foreground text-xs max-md:hidden">
 			<span className="flex items-center gap-2">
@@ -436,6 +574,12 @@ function KeyHints({ pane }: { pane: boolean }): ReactElement {
 			<span className="flex items-center gap-2">
 				<Kbd>Enter</Kbd>Open issue
 			</span>
+			{reorder ? (
+				<span className="flex items-center gap-2">
+					<Kbd aria-label={mac ? "Option Up Down" : "Alt Up Down"}>{mac ? "⌥ ↑ ↓" : "Alt ↑ ↓"}</Kbd>
+					Reorder
+				</span>
+			) : null}
 			<span className="flex items-center gap-2">
 				<Kbd>F</Kbd>Filter
 			</span>
@@ -447,6 +591,38 @@ function KeyHints({ pane }: { pane: boolean }): ReactElement {
 					<Kbd>Esc</Kbd>Close
 				</span>
 			) : null}
+		</div>
+	);
+}
+
+/** Why a move didn't land (SHIP-289.3): the list is back in the stored order. */
+function OrderNotice({
+	message,
+	onDismiss,
+}: {
+	message: string;
+	onDismiss: () => void;
+}): ReactElement {
+	return (
+		<div
+			role="alert"
+			data-order-notice=""
+			className="mx-4 mt-2 flex items-start gap-2 rounded-sm border px-2.5 py-2 text-[13px] animate-in fade-in [animation-duration:150ms]"
+		>
+			<AlertTriangle
+				className="mt-0.5 size-3.5 shrink-0 text-destructive"
+				strokeWidth={1.5}
+				aria-hidden="true"
+			/>
+			<span className="min-w-0 flex-1">{message}</span>
+			<button
+				type="button"
+				onClick={onDismiss}
+				aria-label="Dismiss"
+				className="rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 focus-visible:outline-solid"
+			>
+				<X className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+			</button>
 		</div>
 	);
 }
