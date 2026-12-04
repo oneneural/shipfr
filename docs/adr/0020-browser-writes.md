@@ -1,0 +1,115 @@
+# ADR 0020: Browser writes
+
+- **Status:** proposed
+- **Date:** 2026-12-04
+- **Task:** SHIP-289.2, M3 slice 1 (SHIP-289)
+- **Deciders:** drafted by the executor (ship-cl65), for the coordinator's review
+
+## Summary
+
+A signed-in browser may create an issue and edit its title, status, priority, assignee, labels and task-list boxes, through `@shipfr/client` and the service, and call only a fixed list of reads besides. Every edit sends the revision the page read and every write an idempotency key. A refused move shows the workflow's reasons. A file changed since the page read it is never overwritten without the person seeing both values and choosing. The web still never holds the token, and the service, not the page, decides who the browser writes as.
+
+## Context
+
+The web app was read-only until SHIP-271.8 let it tick task-list boxes (`editIssue` with `task_item` and `expected_revision`, `apps/web/src/ticking.ts`). M3's first slice (SHIP-289) needs the founder to create and edit issues in the browser (SHIP-134) and to see a collision instead of losing a change (SHIP-136), with Linear as the reference for how it feels (decision-2).
+
+What exists today:
+
+- **Sign-in** ([ADR 0007](0007-the-web-app-packaging-and-sign-in.md), decision-15): a one-time code swapped for an HttpOnly, `SameSite=Strict` cookie named for the port. Without a bearer header, a valid cookie passes for every `ShipfrApi` route except `rebuildIndex`, plus `GET /v1/events` and `GET /v1/service`, when `Sec-Fetch-Site` (if sent) is `same-origin` and a POST carries the service's own `Origin`. The Host check and the foreign-Origin refusal apply to every request; no CORS headers are sent.
+- **Who the browser is**: the local user who ran `shipfr open`. For `editIssue` the service replaces the page's `actor` with the user it runs as (SHIP-271.8), so change events name them.
+- **Writes** already carry everything a careful client needs: `expected_revision` (a stale one is `conflict.stale_revision` with `details.current_revision`, nothing written), `idempotency_key` (a repeat returns the first result), workflow transitions and gates (`workflow.transition_refused` with `details.reasons`), the claim fence on status (`conflict.claim_held`), and source-preserving splices (ADR 0001).
+- **Live changes** ([ADR 0005](0005-live-changes-from-the-local-service.md), [ADR 0006](0006-watching-project-files.md)): every write and every outside change to a project file is one event; the web reads the project again on each.
+
+So the browser can already reach nearly every write, including ones that touch folders outside any project (`addProject`, `setHome`, `mountDocs`, `importBacklog`). That is wider than the web needs, and a page is a softer place than a terminal: rendered Markdown, an extension or a future bug in the app could turn into calls.
+
+## Decision
+
+### What the web may call
+
+The cookie passes only for this list, kept in the service (`BROWSER_ROUTES`) and mirrored in the HTTP API doc. Anything else answers 403 `service.refused`, `reason: "token"`, as a cookie on a forbidden route does today.
+
+| Kind | Methods |
+| --- | --- |
+| Reads the app uses | `listProjects`, `showProject`, `listIssues`, `showIssue`, `listMilestones`, `showMilestone`, `listDocs`, `showDoc`, `search`, `indexStatus`, `showWorkflow`, `listAgents` (assignee suggestions) |
+| Writes | `createIssue`, `editIssue` |
+| Not API methods | `GET /v1/events`, `GET /v1/service` |
+
+`rankIssue` joins the list with SHIP-289.3, by a dated section in this record. Each later browser write is added the same way, so the list in this record is always the whole of what a page can do.
+
+Within `editIssue` the web sends `title`, `status`, `priority`, `assignee`, `labels` (the whole list), and `task_item` (SHIP-271.8). The service does not restrict the fields: the browser is the local user, who may edit any field from the CLI, and the method list is the boundary that matters (it keeps the page inside the projects' issue files). Body editing waits for SHIP-117.
+
+### How the cookie and Origin checks guard them
+
+ADR 0007's checks stand unchanged: the Host check, a refused foreign `Origin`, `Sec-Fetch-Site` `same-origin` when sent, a POST's own `Origin` required, an HttpOnly `SameSite=Strict` cookie, no CORS. One check is added: a cookie POST must send `Content-Type: application/json` (403, `reason: "origin"`, otherwise), so no form or `text/plain` request another page could send without a preflight is ever read as a write. `@shipfr/client` already sends it.
+
+The service decides who writes. For a cookie request it:
+
+- sets `actor` on `editIssue` to the user it runs as, as today;
+- drops `holder` and `override` from `editIssue`: the browser holds no claim and has no override in this slice, so a page can't present either;
+- passes `createIssue` as sent (it has no actor field).
+
+### Revisions
+
+- Every edit sends `expected_revision`: the full revision of the issue as the page last read it (the list row's or the issue page's `revision`).
+- Edits to one issue go one at a time, in the order the person made them, each with the revision the previous answer returned (the queue `ticking.ts` uses, shared by every field edit of that issue). The field shows its new value at once and goes back if the write is refused.
+- A read that lands while an edit is on its way (a live event refetches the issue) gets the pending values laid over it, so a field never flicks back before its write is answered (as SHIP-272 does for boxes).
+
+### Idempotency keys
+
+- Each create and each field edit gets one key when the person commits it: `web-` and `crypto.randomUUID()`.
+- If the answer was lost (`answerLost`: sent, no ShipFR outcome), the web sends the same input with the same key once more. A second loss shows "may have been saved" and reads the issue again; it never sends a new key for the same change.
+- `conflict.idempotency_pending` reads the issue again and shows the same message.
+- A choice in the conflict view (below) is a new change, with a new key.
+
+### Allowed moves and refusals
+
+- The status menu offers the current state and the states its `next` allows, from the workflow states that `listIssues` and `showIssue` already return (`any`: every state). Moves the transition forbids are not offered.
+- Gates (claim, prerequisites, criteria, Definition of Done) are checked by the write, not guessed in the page. `workflow.transition_refused` puts the status back and shows each reason's `message` (for example "AC-2 is not checked"), with a link to the prerequisite or the criterion where the reason names one.
+- `conflict.claim_held` on a status change shows who holds the issue and that only they can move it. The browser has no override; the notice shows the CLI command for one (`shipfr issue move ... --override --reason`).
+
+### The conflict view
+
+On `conflict.stale_revision` the web reads the issue again and compares the field it was writing:
+
+- **The field still has the value the person saw** (another field changed, or a section was appended): the web sends the same edit again with the new revision and a new key, without asking. Nothing is lost: an edit writes only its own key (ADR 0001 splices), and that key had not changed. *(Question 1: the alternative is to ask every time.)*
+- **The field changed:** the field shows a conflict in place: "Changed since you opened it", the value now in the file ("theirs", with who changed it when the last event for the issue names an actor, else "another client or an editor") and the person's value ("yours"). **Keep mine** sends the person's value with the revision just read; **Take theirs** drops it. Until one is chosen, the field shows theirs and nothing is written. A further change while the view is open updates "theirs" and the revision that Keep mine will send.
+
+Nothing is ever written over a value the page has not shown.
+
+### Quick create
+
+From the issue list, `C` (as in Linear) or the New issue button opens a row at the top of the list: a title and a status, defaulting to the workflow's first state, or to the state of the group whose `+` was clicked. Enter creates it (`createIssue`, with its key); Escape cancels. The new issue appears in place from the answer, is selected, and appears in other browsers and the CLI from its file and event like any other.
+
+### Live updates
+
+The web's own writes publish `issue.created` and `issue.edited` like the CLI's (ADR 0005), with the local user as `actor`. The web keeps reading the project again on each event, its own included; the revision from a write's answer is set at once, so the next edit does not wait for the event.
+
+### What the web still never does
+
+- Hold, see or send the service token; mint a sign-in code; stop the service; rebuild the index.
+- Call a method outside the list above: no project, home, binding, mount, import, workflow, document, milestone, claim, agent or execution writes.
+- Claim an issue, present a claim holder, or override a move.
+- Write a file, or an issue's body (SHIP-117).
+- Send an edit without the revision it read, or retry with a new key.
+
+## Alternatives considered
+
+| Option | Trade-off | Outcome |
+| --- | --- | --- |
+| **An allowlist of methods for the cookie** | A new browser feature amends this record | **Chosen** |
+| Keep today's rule (every method but `rebuildIndex`) | Nothing to maintain, but a page can add projects, mount folders and import | Rejected |
+| A separate browser API with its own routes | A second surface to keep in step with `ShipfrApi` | Rejected: same methods, fewer of them |
+| **Re-send without asking when the edited field is unchanged** | Quiet while agents append notes; relies on one-key splices | **Proposed** (question 1) |
+| A conflict for every stale revision | Simple, but every agent note between read and edit interrupts the person | Alternative to question 1 |
+| Let the service merge (edit without `expected_revision`) | No conflicts, but an edit lands over a value the page never showed | Rejected: AC-4 |
+| Pre-check every move with `check: true` when the menu opens | Gates visible before choosing, at one call per state | Not now; the refusal shows the same reasons |
+| An override in the browser | A person can force a move from the board | Not now: a later task, with its own amendment |
+
+## Consequences
+
+- `BROWSER_ROUTES` becomes an explicit list. A web feature that calls a new method fails with 403 until this record and the list are amended, which the service's tests pin.
+- The page can do less than today: none of the methods it may no longer call is used by the app (checked against `apps/web/src`).
+- A cookie POST without `Content-Type: application/json` is refused; `@shipfr/client` always sends it.
+- Edits and creates are safe to repeat after a lost answer, and never silently overwrite a changed value.
+- On the software preset, moving to In Progress from the browser is refused by the claim gate (the browser claims nothing): the refusal says so. A browser claim, an override and pre-checked moves are later tasks.
+- The web app's README, `apps/web/docs` and the service's HTTP API doc describe the write path.
