@@ -1280,7 +1280,10 @@ export interface Clock {
 
 /** One file of a Backlog.md folder, as read for the import (ADR 0017). */
 export interface BacklogFile {
-	/** Relative to the folder, `/`-separated: `config.yml`, `tasks/ship-1 - Title.md`, `archive/tasks/...`. */
+	/**
+	 * Relative to the folder, `/`-separated: `config.yml` (or `../backlog.config.yml`, beside it), `tasks/ship-1 -
+	 * Title.md`, `archive/tasks/...`.
+	 */
 	readonly path: string;
 	readonly bytes: Uint8Array;
 	/** The file's modification time, ISO 8601 in UTC. */
@@ -1293,7 +1296,13 @@ export type BacklogFolderRead =
 			readonly kind: "read";
 			/** The folder's real path. */
 			readonly folder: string;
-			/** `config.yml`, then every `.md` file of the folders the import reads, sorted by path. */
+			/**
+			 * Which file holds the settings, as its path in `files`: `../backlog.config.yml` when the folder's parent has
+			 * one (Backlog.md 1.57, which takes it over `config.yml` inside), `config.yml` otherwise (SHIP-290). It is
+			 * missing from `files` when it was skipped.
+			 */
+			readonly config: string;
+			/** The config, then every `.md` file of the folders the import reads, sorted by path. */
 			readonly files: readonly BacklogFile[];
 			/** Entries left out: a symbolic link, or anything that is not a regular file or folder. */
 			readonly skipped: readonly { readonly path: string; readonly reason: string }[];
@@ -1302,15 +1311,24 @@ export type BacklogFolderRead =
 	  }
 	| { readonly kind: "missing" }
 	| { readonly kind: "not_backlog" }
+	/**
+	 * A Backlog.md 1.57 project's root: the folder holds `backlog.config.yml` (`config`, with the path
+	 * `backlog.config.yml`) and no `config.yml`. Its records are in the folder `backlog_directory` names (SHIP-290).
+	 */
+	| { readonly kind: "root"; readonly folder: string; readonly config: BacklogFile }
 	| { readonly kind: "unreadable"; readonly message: string };
 
 /**
- * Reads a Backlog.md folder for the import (ADR 0017): `config.yml` and the Markdown files of `tasks/`,
+ * Reads a Backlog.md folder for the import (ADR 0017): its config (`backlog.config.yml` beside it, or `config.yml`
+ * inside) and the Markdown files of `tasks/`,
  * `archive/tasks/`, `drafts/`, `archive/drafts/`, `milestones/`, `archive/milestones/`, `docs/` (with its subfolders)
  * and `decisions/`. Opens every file read-only, follows no symbolic link and writes nothing.
  */
 export interface BacklogReader {
-	/** The folder at `path` resolved against `base`. `not_backlog` when it holds no `config.yml`. */
+	/**
+	 * The folder at `path` resolved against `base`. `not_backlog` when neither it holds `config.yml` nor its parent
+	 * `backlog.config.yml`; `root` when it holds `backlog.config.yml` instead.
+	 */
 	readBacklogFolder(base: string, path: string): Promise<BacklogFolderRead>;
 }
 

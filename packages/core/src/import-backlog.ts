@@ -9,6 +9,7 @@ import {
 	type BacklogConfig,
 	CONFIG_FILE,
 	kindOf,
+	ROOT_CONFIG_FILE,
 	readConfig,
 	readSourceRecords,
 	type SourceProblem,
@@ -73,6 +74,7 @@ export async function planImport(
 			folder: read.folder,
 			revision: read.revision,
 			files: read.files.length,
+			configPath: read.config,
 			config,
 			records,
 			problems,
@@ -144,7 +146,16 @@ export function refusedPlan<T>(report: BacklogImportReport): Outcome<T> | null {
 	return null;
 }
 
-/** The Backlog.md folder as the import reads it: the files, `config.yml` and the records, or why it can't. */
+/** The config can't be read (`import.source_invalid`), with its diagnostics. */
+function configFailure(folder: string, path: string, problem: SourceProblem): Outcome<never> {
+	const name = path.slice(path.lastIndexOf("/") + 1);
+	return failure("import.source_invalid", `${name} of ${folder} can't be read.`, {
+		hint: `Fix ${name} so Backlog.md itself reads it, then run the dry run again.`,
+		details: { path, diagnostics: problem.diagnostics },
+	});
+}
+
+/** The Backlog.md folder as the import reads it: the files, the config and the records, or why it can't. */
 export interface ReadBacklogSource {
 	readonly read: Extract<BacklogFolderRead, { kind: "read" }>;
 	readonly config: BacklogConfig;
@@ -163,25 +174,69 @@ export async function readBacklogSource(
 			details: { field: "folder" },
 		});
 	}
-	const read = await backlog.readBacklogFolder(cwd, input.folder);
+	let read = await backlog.readBacklogFolder(cwd, input.folder);
+	// A Backlog.md 1.57 project's root: its records are in the folder backlog.config.yml names (SHIP-290).
+	if (read.kind === "root") {
+		const root = readConfig(read.config, ROOT_CONFIG_FILE);
+		if (!root.ok) return configFailure(read.folder, ROOT_CONFIG_FILE, root.problem);
+		const named = root.config.backlogDirectory;
+		let inside: BacklogFolderRead = { kind: "missing" };
+		for (const folder of named === null ? ["backlog", ".backlog"] : [named]) {
+			inside = await backlog.readBacklogFolder(read.folder, folder);
+			if (inside.kind !== "missing") break;
+		}
+		if (inside.kind !== "read" || inside.config !== `../${ROOT_CONFIG_FILE}`) {
+			return failure(
+				"import.source_invalid",
+				`${input.folder} can't be imported: its ${ROOT_CONFIG_FILE} names ${named === null ? "no backlog_directory, and it has no backlog folder" : `the backlog folder ${named}, which is not a folder beside it`}.`,
+				{
+					hint: "Give the Backlog.md folder itself: the one holding tasks/ and the rest.",
+					details: { path: input.folder, reason: "no_backlog_directory" },
+				},
+			);
+		}
+		read = inside;
+	}
 	if (read.kind !== "read") {
 		const why =
 			read.kind === "missing"
 				? "there is no folder there"
 				: read.kind === "not_backlog"
-					? `it holds no ${CONFIG_FILE}, so it is not a Backlog.md folder`
+					? `it holds no ${CONFIG_FILE} and there is no ${ROOT_CONFIG_FILE} beside it, so it is not a Backlog.md folder`
 					: `it can't be read: ${read.message}`;
 		return failure("import.source_invalid", `${input.folder} can't be imported: ${why}.`, {
-			hint: "Give the Backlog.md folder itself: the one holding config.yml, tasks/ and the rest.",
+			hint: `Give the Backlog.md folder itself: the one holding tasks/ and the rest, with ${CONFIG_FILE} inside or ${ROOT_CONFIG_FILE} beside it.`,
 			details: { path: input.folder, reason: read.kind },
 		});
 	}
-	const config = readConfig(read.files.find((file) => file.path === CONFIG_FILE));
-	if (!config.ok) {
-		return failure("import.source_invalid", `${CONFIG_FILE} in ${read.folder} can't be read.`, {
-			hint: "Fix config.yml so Backlog.md itself reads it, then run the dry run again.",
-			details: { path: CONFIG_FILE, diagnostics: config.problem.diagnostics },
-		});
+	const configPath = read.config;
+	const configFile = read.files.find((file) => file.path === configPath);
+	const skippedConfig = read.skipped.find((entry) => entry.path === configPath);
+	if (configFile === undefined && skippedConfig !== undefined) {
+		return failure(
+			"import.source_invalid",
+			`${input.folder} can't be imported: ${configPath} was not read: ${skippedConfig.reason}.`,
+			{ details: { path: configPath, reason: "config_skipped" } },
+		);
+	}
+	const config = readConfig(configFile, configPath);
+	if (!config.ok) return configFailure(read.folder, configPath, config.problem);
+	// backlog.config.yml beside the folder applies only when its backlog_directory, if any, is this folder.
+	const directory = config.config.backlogDirectory?.replace(/^\.\//, "").replace(/\/+$/, "");
+	const name =
+		read.folder
+			.split(/[\\/]/)
+			.filter((part) => part !== "")
+			.pop() ?? "";
+	if (configPath !== CONFIG_FILE && directory !== undefined && directory !== name) {
+		return failure(
+			"import.source_invalid",
+			`${input.folder} can't be imported: the ${ROOT_CONFIG_FILE} beside it names the backlog folder ${config.config.backlogDirectory}.`,
+			{
+				hint: `Give the folder ${ROOT_CONFIG_FILE} names, or the folder holding ${ROOT_CONFIG_FILE}.`,
+				details: { path: input.folder, reason: "other_backlog_directory" },
+			},
+		);
 	}
 	const { records, problems } = readSourceRecords(read.files);
 	// A file the reader left out (a symbolic link, too large, unreadable) is a record that can't be imported.

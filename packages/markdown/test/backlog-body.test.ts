@@ -110,22 +110,78 @@ describe("backlogBody", () => {
 		expect(result.unmovable).toStrictEqual([]);
 	});
 
-	it("reports level-1 and level-6 headings inside a section and leaves them", () => {
+	it("reports a level-6 heading inside a section and leaves it", () => {
 		const source = [
 			"## Implementation Notes",
 			"<!-- SECTION:NOTES:BEGIN -->",
-			"# Top",
+			"## Fine",
 			"###### Deep",
 			"<!-- SECTION:NOTES:END -->",
 			"# Outside is fine",
 			"",
 		].join("\n");
 		const result = backlogBody(source, { demote: true });
-		expect(result.unmovable).toStrictEqual([
-			{ line: 3, level: 1, text: "# Top" },
-			{ line: 4, level: 6, text: "###### Deep" },
-		]);
-		expect(result.body).toBe("## Implementation Notes\n# Top\n###### Deep\n# Outside is fine\n");
+		expect(result.unmovable).toStrictEqual([{ line: 4, level: 6, down: 1, text: "###### Deep" }]);
+		expect(result.body).toBe("## Implementation Notes\n### Fine\n###### Deep\n# Outside is fine\n");
+		expect(result.downTwo).toStrictEqual([]);
+	});
+
+	it("moves every heading of a section that holds a level-1 heading down two levels (SHIP-290)", () => {
+		const source = [
+			"## Implementation Plan",
+			"",
+			"<!-- SECTION:PLAN:BEGIN -->",
+			"# Plan title",
+			"",
+			"## Step",
+			"### Detail",
+			"```",
+			"# In a fence",
+			"```",
+			"<!-- SECTION:PLAN:END -->",
+			"",
+			"## Implementation Notes",
+			"<!-- SECTION:NOTES:BEGIN -->",
+			"## Note heading",
+			"<!-- SECTION:NOTES:END -->",
+			"# Outside",
+			"",
+		].join("\n");
+		const result = backlogBody(source, { demote: true });
+		expect(result.body).toBe(
+			[
+				"## Implementation Plan",
+				"",
+				"### Plan title",
+				"",
+				"#### Step",
+				"##### Detail",
+				"```",
+				"# In a fence",
+				"```",
+				"",
+				"## Implementation Notes",
+				"### Note heading",
+				"# Outside",
+				"",
+			].join("\n"),
+		);
+		expect(result.downTwo).toStrictEqual(["PLAN"]);
+		expect(result.demoted).toBe(4);
+		expect(result.unmovable).toStrictEqual([]);
+	});
+
+	it("reports a level-5 heading in a section that moves down two levels", () => {
+		const source = [
+			"<!-- SECTION:PLAN:BEGIN -->",
+			"# Top",
+			"##### Five",
+			"<!-- SECTION:PLAN:END -->",
+			"",
+		].join("\n");
+		const result = backlogBody(source, { demote: true });
+		expect(result.unmovable).toStrictEqual([{ line: 3, level: 5, down: 2, text: "##### Five" }]);
+		expect(result.body).toBe("### Top\n##### Five\n");
 	});
 
 	it("keeps headings when told not to demote (decisions)", () => {
@@ -195,6 +251,34 @@ describe("restoreBacklogBody", () => {
 				demote: true,
 			}),
 		).not.toBe(source);
+	});
+
+	it("moves the sections it is given back up two levels and the others up one", () => {
+		const source = [
+			"## Implementation Plan",
+			"<!-- SECTION:PLAN:BEGIN -->",
+			"# Plan title",
+			"## Step",
+			"#### Four",
+			"<!-- SECTION:PLAN:END -->",
+			"",
+			"## Implementation Notes",
+			"<!-- SECTION:NOTES:BEGIN -->",
+			"## Note",
+			"<!-- SECTION:NOTES:END -->",
+			"",
+		].join("\n");
+		const result = backlogBody(source, { demote: true });
+		expect(
+			restoreBacklogBody(result.body, backlogMarkers(source), {
+				demote: true,
+				downTwo: result.downTwo,
+			}),
+		).toBe(source);
+		// Without the list, the plan's headings come back one level too deep.
+		expect(restoreBacklogBody(result.body, backlogMarkers(source), { demote: true })).not.toBe(
+			source,
+		);
 	});
 
 	it("puts back a marker that ended the body without a line break, and CRLF lines", () => {

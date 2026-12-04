@@ -204,7 +204,7 @@ function importReport(report: BacklogImportReport, ctx: HumanContext): string {
 				],
 				[
 					"Backlog.md",
-					`${shown(report.source.project_name, "(no name)")}, task prefix ${shown(report.source.task_prefix, "(none)")}`,
+					`${shown(report.source.project_name, "(no name)")}, task prefix ${shown(report.source.task_prefix, "(none)")}, settings in ${report.source.config}`,
 				],
 				[
 					"Target",

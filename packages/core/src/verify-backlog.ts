@@ -9,6 +9,7 @@ import type {
 } from "@shipfr/contracts";
 import { backlogMarkers, restoreBacklogBody } from "@shipfr/markdown";
 import { readOrigin } from "./apply-backlog.ts";
+import { KEPT_SETTINGS, mappedPriority } from "./backlog-plan.ts";
 import { collectDocuments, readDocumentFile, resolveMounts } from "./docs.ts";
 import { readBacklogSource } from "./import-backlog.ts";
 import { ISSUES_FOLDER } from "./issue-view.ts";
@@ -91,8 +92,9 @@ const TASK_EXTENSION_KEYS = new Set([
 	"references",
 	"modified_files",
 	"ordinal",
+	"priority",
+	"headings_down_two",
 ]);
-const KEPT_SETTINGS = ["project_name", "task_prefix", "default_status", "statuses", "labels"];
 const KINDS: readonly ImportRecordKind[] = [
 	"task",
 	"archived_task",
@@ -179,12 +181,12 @@ export async function verifyBacklogImport(
 			differ({
 				kind: "config",
 				record: null,
-				source: "config.yml",
+				source: read.config,
 				path: ".shipfr/project.md",
 				field: key,
 				expected: expected ?? null,
 				actual: actual ?? null,
-				message: `config.yml's ${key} is not what extensions.backlog.config.${key} holds.`,
+				message: `${read.config.slice(read.config.lastIndexOf("/") + 1)}'s ${key} is not what extensions.backlog.config.${key} holds.`,
 			});
 		}
 	}
@@ -306,7 +308,10 @@ export async function verifyBacklogImport(
 		// The body: the marker lines put back where the source had them, every other byte compared.
 		const body =
 			isTask || record.kind === "decision"
-				? restoreBacklogBody(imported.body, backlogMarkers(record.body), { demote: isTask })
+				? restoreBacklogBody(imported.body, backlogMarkers(record.body), {
+						demote: isTask,
+						downTwo: stringsOf(extensionOf(imported.data).headings_down_two),
+					})
 				: imported.body;
 		if (body !== record.body) {
 			const line = firstDifference(record.body, body);
@@ -418,7 +423,14 @@ function taskBack(
 	out.created_date = ext.created_date ?? data.created_at;
 	if (ext.updated_date !== undefined) out.updated_date = ext.updated_date;
 	out.labels = data.labels ?? [];
-	if (data.priority !== undefined) out.priority = data.priority;
+	// A priority written otherwise (MoSCoW's, SHIP-290) is kept as written, and maps back while `priority` is still
+	// what the import made of it (Later: none); a priority changed since shows as it is now.
+	const keptPriority = typeof ext.priority === "string" ? ext.priority : undefined;
+	const priority =
+		keptPriority !== undefined && mappedPriority(keptPriority) === (data.priority ?? null)
+			? keptPriority
+			: data.priority;
+	if (priority !== undefined) out.priority = priority;
 	if (data.type !== undefined) out.type = data.type;
 	const milestone =
 		typeof data.milestone_uid === "string" ? milestoneByUid.get(data.milestone_uid) : undefined;
@@ -524,6 +536,13 @@ async function readDocuments(
 
 function byUid(files: readonly Imported[]): Map<string, Imported> {
 	return new Map(files.flatMap((f) => (typeof f.data.uid === "string" ? [[f.data.uid, f]] : [])));
+}
+
+/** The strings of a list; anything else holds none. */
+function stringsOf(value: unknown): string[] {
+	return Array.isArray(value)
+		? value.filter((item): item is string => typeof item === "string")
+		: [];
 }
 
 function extensionOf(data: Readonly<Record<string, unknown>>): Record<string, unknown> {
