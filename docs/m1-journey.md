@@ -17,12 +17,12 @@ Each step lists what to do, what you should see, and about how long it takes. Co
 
 ```bash
 cd "$(mktemp -d)" && export DL=$PWD
-gh release download v0.11.0-pre.3 --repo oneneural/shipfr --pattern 'shipfr-*'
-shasum -a 256 -c shipfr-0.11.0-pre.3.tgz.sha256
-git -C <checkout> switch --detach v0.11.0-pre.3
+gh release download v0.11.0-pre.4 --repo oneneural/shipfr --pattern 'shipfr-*'
+shasum -a 256 -c shipfr-0.11.0-pre.4.tgz.sha256
+git -C <checkout> switch --detach v0.11.0-pre.4
 ```
 
-Expect `shipfr-0.11.0-pre.3.tgz: OK`. Quit apps you don't need, so nothing else reaches for the network during the run.
+Expect `shipfr-0.11.0-pre.4.tgz: OK`. Quit apps you don't need, so nothing else reaches for the network during the run.
 
 ### 2. Turn the network off and show it is off (2 min)
 
@@ -47,11 +47,11 @@ The helper then reports `EPERM` instead.
 export J="$(mktemp -d)"
 export HOME="$J/home" SHIPFR_HOME="$J/data" PATH="$J/prefix/bin:$PATH"
 mkdir -p "$HOME"
-npm install --global --prefix "$J/prefix" --cache "$J/npm-cache" --offline --no-audit --no-fund "$DL/shipfr-0.11.0-pre.3.tgz"
+npm install --global --prefix "$J/prefix" --cache "$J/npm-cache" --offline --no-audit --no-fund "$DL/shipfr-0.11.0-pre.4.tgz"
 shipfr --version
 ```
 
-Expect `added 1 package` and `0.11.0-pre.3`. Nothing outside `$J` is written from here on.
+Expect `added 1 package` and `0.11.0-pre.4`. Nothing outside `$J` is written from here on.
 
 ### 4. Two projects (3 min)
 
