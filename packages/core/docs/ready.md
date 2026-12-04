@@ -12,6 +12,7 @@ How core answers "what can I start?" for one project, and takes the next issue (
 | `state` | Its state isn't in the `unstarted` category of the project's workflow (`todo` in simple, `ready` in software) |
 | `blocked` | `blocked` is true |
 | `waiting` | A `blocked_by` entry isn't done by the prerequisite rule (below) |
+| `sub_issues` | One of its sub-issues (an issue whose `parent_uid` is its UID) isn't in a `done` or `canceled` state, by the prerequisite rule's categories: a parent waits for its sub-issues (SHIP-286, founder 2026-12-04) |
 | `claimed` | Someone holds a live claim on it, the caller included |
 
 A project whose workflow is invalid has no categories to judge: `workflow.invalid` (`checkWorkflowValid`), and nothing is listed.
@@ -24,7 +25,7 @@ A project whose workflow is invalid has no categories to judge: `workflow.invali
 
 - **Order:** priority (urgent, high, medium, low, then none), the issue's place in the manual order (its rank, else its number key; [order](order.md), ADR 0018), the readable number, then the UID.
 - **Rows** are bounded (`ReadyIssue`): no body and no diagnostics; `rank` is the stored rank or null.
-- **Pages:** `limit` 1 to 100, 20 when left out. The cursor is a keyset cursor: base64url JSON of the project's UID and the last row's sort key, the place as a string or null. The next page is every ready issue whose key sorts after it, judged again from the files and claims as they are now, so a claim between pages drops that issue without shifting the rest. A cursor that doesn't parse or names another project is `invalid_input` on `cursor`. Unlike `issue list`'s offset cursor (`page.ts`), it carries no filters, as ready work has none.
+- **Pages:** `limit` 1 to 100, 20 when left out. The cursor is a keyset cursor: base64url JSON of the project's UID and the last row's sort key, the place as a string or null. The next page is every ready issue whose key sorts after it, judged again from the files and claims as they are now, so a claim between pages drops that issue without shifting the rest. The place in a cursor is null, a rank, or the number key of the cursor's number, however long (an ID of several long numbers has a number key longer than any rank; SHIP-292). A cursor that doesn't parse or names another project is `invalid_input` on `cursor`. Unlike `issue list`'s offset cursor (`page.ts`), it carries no filters, as ready work has none.
 - **Counts** cover the whole project, not the page: `ready` and `excluded`.
 
 ## Reads stay reads

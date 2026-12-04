@@ -158,6 +158,52 @@ describe("issue rank", () => {
 		expect(await t.order()).toEqual(["ATL-3", "ATL-1", "ATL-2"]);
 	});
 
+	it("clears a bad rank with null, and replaces it on a move to where the issue already sorts (SHIP-292)", async () => {
+		const t = atlas(3);
+		t.put(3, {}, ['rank: "not-a-rank"']);
+		const cleared = value(await t.rank("ATL-3", "none"));
+		expect(cleared).toMatchObject({ change: "replaced", previous_rank: null, rank: null });
+		expect(t.text(3)).toContain("rank: null\n");
+		expect(
+			value(await t.api.showIssue({ scope: { cwd: ROOT }, ref: "ATL-3" })).issue.diagnostics,
+		).toEqual([]);
+		expect(value(await t.rank("ATL-3", "none")).change).toBe("unchanged");
+		// ATL-2 sorts between ATL-1 and ATL-3 at its number: a move there writes a rank in place of the bad value.
+		t.put(2, {}, ["rank: 5"]);
+		const moved = value(await t.rank("ATL-2", "after", { anchor: "ATL-1" }));
+		expect(moved.change).toBe("replaced");
+		// The value keeps the old one's plain style, and reads as a rank.
+		expect(t.text(2)).toContain(`rank: ${moved.rank}\n`);
+		const shown = value(await t.api.showIssue({ scope: { cwd: ROOT }, ref: "ATL-2" })).issue;
+		expect(shown.rank).toBe(moved.rank);
+		expect(shown.diagnostics).toEqual([]);
+		expect(await t.order()).toEqual(["ATL-1", "ATL-2", "ATL-3"]);
+	});
+
+	it("refuses a place between issues whose IDs are too long for a rank to fit, writing nothing (SHIP-292)", async () => {
+		const t = atlas(2);
+		const big = 10n ** 40n;
+		for (const [n, last] of [
+			[11, 1n],
+			[12, 2n],
+		] as const) {
+			const id = `ATL-${big}.${big}.${big + last}`;
+			t.content.issue(ROOT, `${id}-i.md`, issueText(n, { id: `"${id}"` }));
+		}
+		const writes = t.content.issueWrites.length;
+		const refused = error(
+			await t.rank("ATL-1", "after", { anchor: `ATL-${big}.${big}.${big + 1n}` }),
+		);
+		expect(refused).toMatchObject({
+			code: "invalid_input",
+			details: { field: "anchor", reason: "no_room" },
+		});
+		expect(refused.message).toContain("Nothing was written.");
+		expect(t.content.issueWrites.length).toBe(writes);
+		// Elsewhere it moves as ever.
+		expect(value(await t.rank("ATL-1", "bottom")).change).toBe("replaced");
+	});
+
 	it("orders ready work by priority, then the manual order", async () => {
 		const t = atlas(4);
 		t.put(4, { priority: "high" });

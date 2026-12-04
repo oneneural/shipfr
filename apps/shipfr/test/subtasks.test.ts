@@ -147,8 +147,9 @@ describe("search and ready work with dotted IDs", () => {
 			await m.run(["issue", "ready", "--limit", "50", "--json"], project),
 		).data;
 		const ids = ready.issues.map((i) => i.id).filter((id) => id.startsWith("ATL-43"));
+		// ATL-43 waits for its open sub-issues (SHIP-286).
+		expect(ready.excluded.sub_issues).toBe(1);
 		expect(ids).toStrictEqual([
-			"ATL-43",
 			"ATL-43.1",
 			"ATL-43.2",
 			"ATL-43.3",

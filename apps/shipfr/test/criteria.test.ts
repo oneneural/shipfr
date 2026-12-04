@@ -105,6 +105,11 @@ describe("acceptance criteria from a project folder", () => {
 		const checked = cli<IssueEdit>(w, ["issue", "ac", "check", "ATL-43", "2"]);
 		expect(checked.envelope.command).toBe("issue.ac.check");
 		expect(data(checked.envelope).criteria?.list).toMatchObject({ checked: 1, total: 2 });
+		// The issue's progress in the same answer agrees with the list (SHIP-288).
+		expect(data(checked.envelope).issue.criteria_progress?.acceptance_criteria).toStrictEqual({
+			checked: 1,
+			total: 2,
+		});
 		const withCheck = readFileSync(file, "utf8");
 		expect(withCheck).toBe(`${before}${section.replace("- [ ] AC-2", "- [x] AC-2")}`);
 		expect(human(w, ["issue", "ac", "check", "ATL-43", "AC-2"])).toContain(
@@ -112,7 +117,11 @@ describe("acceptance criteria from a project folder", () => {
 		);
 		expect(readFileSync(file, "utf8")).toBe(withCheck);
 
-		cli(w, ["issue", "ac", "uncheck", "ATL-43", "AC-2"]);
+		const unchecked = cli<IssueEdit>(w, ["issue", "ac", "uncheck", "ATL-43", "AC-2"]);
+		expect(data(unchecked.envelope).issue.criteria_progress?.acceptance_criteria).toStrictEqual({
+			checked: 0,
+			total: 2,
+		});
 		expect(readFileSync(file, "utf8")).toBe(`${before}${section}`);
 		expect(human(w, ["issue", "ac", "remove", "ATL-43", "AC-1"])).toContain(
 			"ATL-43 AC-1 removed (struck through).",
@@ -273,6 +282,12 @@ describe("on a claimed issue only the live holder checks or unchecks", () => {
 		// The holder checks over MCP, and by a body edit.
 		const checked = data(await check(a, "check", ["AC-1"]));
 		expect(checked.criteria?.changed.map((item) => item.id)).toStrictEqual(["AC-1"]);
+		// The issue's progress in the same answer agrees with the list (SHIP-288).
+		expect(checked.criteria?.list).toMatchObject({ checked: 1, total: 2 });
+		expect(checked.issue.criteria_progress?.acceptance_criteria).toStrictEqual({
+			checked: 1,
+			total: 2,
+		});
 		const now = data(await tool<IssueShow>(a, "issue_show", { ref: "ATL-43" })).issue.body ?? "";
 		data(
 			await tool(a, "issue_edit", {

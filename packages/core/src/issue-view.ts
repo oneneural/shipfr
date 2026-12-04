@@ -323,6 +323,11 @@ function complete(
 	};
 }
 
+/** Both sections' progress as a body reads: what an edit's answer says once the body has changed (SHIP-288). */
+export function progressOfBody(body: string): CriteriaProgress {
+	return progressOf(criteriaOf(readCriteria(body), 1));
+}
+
 /** Both sections' progress, for lists: the counts `criteriaOf` derived. */
 function progressOf(criteria: IssueCriteria): CriteriaProgress {
 	const { acceptance_criteria: ac, definition_of_done: dod } = criteria;

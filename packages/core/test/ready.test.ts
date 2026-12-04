@@ -100,6 +100,7 @@ describe("ready work", () => {
 			state: 3,
 			blocked: 1,
 			waiting: 1,
+			sub_issues: 0,
 			claimed: 1,
 		});
 		expect(list.next_cursor).toBeNull();
@@ -126,11 +127,12 @@ describe("ready work", () => {
 			state: 4,
 			blocked: 1,
 			waiting: 1,
+			sub_issues: 0,
 			claimed: 1,
 		});
 	});
 
-	it("counts an issue once, under the first reason: invalid, state, blocked, waiting, claimed", async () => {
+	it("counts an issue once, under the first reason: invalid, state, blocked, waiting, sub_issues, claimed", async () => {
 		const t = atlas();
 		// Blocked, waiting and claimed: blocked.
 		t.put(1, { blocked: "true" }, ["blocked_by:", `  - "${uid(2)}"`]);
@@ -149,8 +151,55 @@ describe("ready work", () => {
 			state: 2,
 			blocked: 1,
 			waiting: 1,
+			sub_issues: 0,
 			claimed: 0,
 		});
+	});
+
+	it("leaves out a parent while any of its sub-issues is open, and lists it once all are done (SHIP-286)", async () => {
+		const t = atlas();
+		const child = (n: number, id: string, parent: number, status = "todo") =>
+			t.content.issue(
+				ROOT,
+				`ATL-${id}-i.md`,
+				issueText(n, { id: `"ATL-${id}"`, status, parent_uid: `"${uid(parent)}"` }),
+			);
+		t.put(1, { priority: "urgent" });
+		child(11, "1.1", 1, "done");
+		child(12, "1.2", 1, "in_progress");
+		// A parent whose only sub-issue is canceled, and one whose sub-issue waits on a prerequisite.
+		t.put(2);
+		child(21, "2.1", 2, "canceled");
+		t.put(3).put(4, { status: "in_progress" });
+		child(31, "3.1", 3);
+		t.content.issue(
+			ROOT,
+			"ATL-3.2-i.md",
+			issueText(32, { id: '"ATL-3.2"', parent_uid: `"${uid(3)}"` }, [
+				"blocked_by:",
+				`  - "${uid(4)}"`,
+			]),
+		);
+		const list = value(await t.list());
+		expect(ids(list)).toStrictEqual(["ATL-2", "ATL-3.1"]);
+		expect(list.excluded).toStrictEqual({
+			invalid: 0,
+			state: 4,
+			blocked: 0,
+			waiting: 1,
+			sub_issues: 2,
+			claimed: 0,
+		});
+		// The open sub-issue is done: the parent is ready again, urgent first.
+		child(12, "1.2", 1, "done");
+		expect(ids(value(await t.list()))).toStrictEqual(["ATL-1", "ATL-2", "ATL-3.1"]);
+		// A parent that is blocked counts under blocked, its earlier reason; a claimed one with open sub-issues
+		// under sub_issues.
+		t.put(1, { priority: "urgent", blocked: "true" }, ['blocked_type: "decision"']);
+		child(13, "1.3", 1);
+		value(await t.claim(A, "ATL-3"));
+		const again = value(await t.list());
+		expect(again.excluded).toMatchObject({ blocked: 1, sub_issues: 1, claimed: 0 });
 	});
 
 	it("treats a prerequisite that names no issue, or one canceled, by the move gate's rule", async () => {
@@ -272,6 +321,37 @@ describe("ready work", () => {
 				details: { field: "limit" },
 			});
 		}
+	});
+
+	it("pages past an issue whose number key is longer than a rank, and one with no place (SHIP-292)", async () => {
+		const t = atlas();
+		const big = 10n ** 40n;
+		t.put(1);
+		// Two IDs whose number keys pass 64 characters, and one whose number has too many digits for a key at all.
+		for (const [n, id] of [
+			[11, `ATL-${big}.${big}.${big + 1n}`],
+			[12, `ATL-${big}.${big}.${big + 2n}`],
+			[13, `ATL-${10n ** 50n}`],
+		] as const) {
+			t.content.issue(ROOT, `${id}-i.md`, issueText(n, { id: `"${id}"` }));
+		}
+		const seen: (string | null)[] = [];
+		let cursor: string | undefined;
+		for (let page = 0; page < 5; page += 1) {
+			const list = value(await t.list({ limit: 1, ...(cursor === undefined ? {} : { cursor }) }));
+			seen.push(...ids(list));
+			if (list.next_cursor === null) break;
+			cursor = list.next_cursor;
+		}
+		expect(seen).toStrictEqual([
+			"ATL-1",
+			`ATL-${big}.${big}.${big + 1n}`,
+			`ATL-${big}.${big}.${big + 2n}`,
+			`ATL-${10n ** 50n}`,
+		]);
+		// A place that is neither a rank nor the number key of the cursor's number is still refused.
+		const forged = btoa(JSON.stringify({ p: ATLAS_UID, k: [4, "A1".repeat(40), "1", uid(1)] }));
+		expect(error(await t.list({ cursor: forged.replace(/=+$/, "") })).code).toBe("invalid_input");
 	});
 
 	it("refuses a cursor that doesn't parse, or one from another project", async () => {

@@ -4,6 +4,12 @@ import type { IssueFile } from "./issue-view.ts";
 /** A prerequisite in one of these categories is no longer open (ADR 0012, Categories; ADR 0013). */
 const FINISHED: readonly WorkflowCategory[] = ["done", "canceled"];
 
+/** True for a status in the `done` or `canceled` category of `states`: no longer open. */
+export function isFinished(status: string | null, states: readonly WorkflowState[]): boolean {
+	const state = states.find((s) => s.slug === status);
+	return state !== undefined && FINISHED.includes(state.category);
+}
+
 /** A `blocked_by` entry as the rule judged it: done, or open with what was found. */
 export type Prerequisite =
 	| { readonly done: true; readonly entry: string; readonly file: IssueFile }

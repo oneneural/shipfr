@@ -149,9 +149,22 @@ export type RankPlan =
  * `at`), ADR 0018. An issue with no place sorts last, so a move never lands after one. `nextNumber` is the number key
  * the next new issue gets: a move to the end stays below it, so new issues still arrive after it. When the rank would
  * pass `RANK_WRITE_MAX` or the neighbours tie, the run of ranked issues around `at`, up to the nearest issue without a
- * rank on each side, gets evenly spaced ranks in its order with the moved issue in its place.
+ * rank on each side, gets evenly spaced ranks in its order with the moved issue in its place. Null when a rank it
+ * would write isn't valid (SHIP-292): only beside issues with no rank whose number keys pass `RANK_READ_MAX`
+ * characters (IDs of several numbers of twenty-odd digits), between which no rank fits.
  */
 export function planRank(
+	order: readonly OrderEntry[],
+	at: number,
+	nextNumber: string | null,
+): RankPlan | null {
+	const plan = planAnyRank(order, at, nextNumber);
+	const ranks =
+		plan.kind === "rebalance" ? [...plan.writes.map(({ rank }) => rank), plan.rank] : [plan.rank];
+	return ranks.every(isRank) ? plan : null;
+}
+
+function planAnyRank(
 	order: readonly OrderEntry[],
 	at: number,
 	nextNumber: string | null,

@@ -31,7 +31,7 @@ import {
 import { publish } from "./events.ts";
 import { parseIdempotencyKey } from "./idempotency.ts";
 import { fileNameId } from "./issue-ids.ts";
-import { type IssueFile, summarizeIssue } from "./issue-view.ts";
+import { type IssueFile, progressOfBody, summarizeIssue } from "./issue-view.ts";
 import { findIssue, type IssueRef, loadProjectIssues, parseIssueRef, refOf } from "./issues.ts";
 import {
 	interrupted,
@@ -754,6 +754,10 @@ function applied(summary: IssueSummary, changes: readonly FieldChange[]): IssueS
 			case "blocked_owner":
 			case "blocked_next_action":
 				next = { ...next, [change.field]: change.value };
+				break;
+			// The criteria progress as the new body reads, so the answer agrees with the criteria it changed.
+			case "body":
+				next = { ...next, criteria_progress: progressOfBody(change.value) };
 				break;
 			default:
 				break;

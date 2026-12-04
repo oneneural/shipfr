@@ -180,3 +180,11 @@ Errors: `invalid_input` for a missing or unknown `to`, an anchor equal to the is
 ## Founder answers
 
 1-A, 2-A and 3-A: "Go with recommendation" (founder, 2026-12-04, decision-46). 4-A and 5-A: decided by the coordinator under decision-46, 2026-12-04.
+
+## 2026-12-05: Edge cases (SHIP-292, SHIP-300.2)
+
+Three rare cases from SHIP-289.1's review, settled within this record:
+
+- **No room between very long IDs.** Next to a rank of 64 characters a move already rebalances, like any move whose rank would pass 32 characters, so it always writes a valid rank. But between issues with no rank whose number keys pass 64 characters (readable IDs of several numbers of twenty-odd digits) no rank fits, and the midpoint, a rebalance or the duplicate-number tie would write one that isn't valid. Such a move is now refused: `invalid_input` with `details.reason` `no_room`, and nothing is written. Moving one of those issues elsewhere first gives it a rank and makes room.
+- **A bad rank value is replaced.** `none` (`--clear`) on an issue whose `rank` is a bad value (`rank.invalid`) writes `null` over it, where it used to answer `unchanged` and leave it; a move to the place the issue already sorts at writes a rank over it, as [the `rank` key](#the-rank-key-with-option-a) says a move does.
+- **The ready cursor** accepts the number key of an issue with no rank as its place however long it is ([ADR 0013](0013-ready-work-next-cross-project-dependencies-and-archived-projects.md#2026-12-05-a-parent-waits-for-its-sub-issues-ship-286-ship-3002)).

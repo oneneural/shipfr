@@ -18,7 +18,7 @@ import { compareNumbers, isNumberPath, numbersOfId } from "./issue-ids.ts";
 import { loadProjectIssues, refOf } from "./issues.ts";
 import { failure, success } from "./outcome.ts";
 import type { ClaimReader, Clock, ContentReader } from "./ports.ts";
-import { type IssuesByUid, issuesByUid, resolvePrerequisite } from "./prerequisites.ts";
+import { type IssuesByUid, isFinished, issuesByUid, resolvePrerequisite } from "./prerequisites.ts";
 import { isRank, numberKey } from "./rank.ts";
 import { checkWorkflowValid, statesOf } from "./workflow.ts";
 
@@ -31,9 +31,9 @@ type SortKey = readonly [priority: number, place: string | null, number: string,
 
 /**
  * A project's ready work (ADR 0013, SHIP-273.3): every issue that is valid, in an `unstarted` state, not blocked,
- * waiting on no open prerequisite and held by no live claim, in order, one page after the cursor's key. The other
- * issues are counted under their first reason. Reads only: the issue files, and the live claims in one read that
- * never creates or migrates the runtime store.
+ * waiting on no open prerequisite, with no open sub-issue (SHIP-286) and held by no live claim, in order, one page
+ * after the cursor's key. The other issues are counted under their first reason. Reads only: the issue files, and the
+ * live claims in one read that never creates or migrates the runtime store.
  */
 export async function readyIssues(
 	content: ContentReader,
@@ -117,17 +117,19 @@ export async function readyWork(
 	const states = statesOf(workflow);
 	const live = await liveClaims(claims.reader, claims.clock, project.uid);
 	const issues = issuesByUid(files);
+	const parents = withOpenSubIssues(files, states);
 
 	const excluded: Record<ReadyExclusion, number> = {
 		invalid: 0,
 		state: 0,
 		blocked: 0,
 		waiting: 0,
+		sub_issues: 0,
 		claimed: 0,
 	};
 	const ready: ReadyEntry[] = [];
 	for (const { name, detail } of files) {
-		const judged = judge(detail, states, issues, live.claims);
+		const judged = judge(detail, states, issues, parents, live.claims);
 		if (judged.ok) ready.push({ key: judged.key, row: judged.row, name, file: detail.file });
 		else excluded[judged.reason] += 1;
 	}
@@ -144,6 +146,7 @@ function judge(
 	detail: IssueDetail,
 	states: readonly WorkflowState[],
 	issues: IssuesByUid,
+	parents: ReadonlySet<string>,
 	claims: ReadonlyMap<string, unknown>,
 ): Judged {
 	const { uid, id, title, status, revision } = detail;
@@ -163,6 +166,7 @@ function judge(
 	if (detail.blocked_by.some((entry) => !resolvePrerequisite(entry, issues, states).done)) {
 		return { ok: false, reason: "waiting" };
 	}
+	if (parents.has(uid.toLowerCase())) return { ok: false, reason: "sub_issues" };
 	if (claims.has(uid)) return { ok: false, reason: "claimed" };
 	const priority =
 		detail.priority === null ? PRIORITIES.length : PRIORITIES.indexOf(detail.priority);
@@ -183,6 +187,24 @@ function judge(
 			rank: detail.rank ?? null,
 		},
 	};
+}
+
+/**
+ * The lowercase UIDs of the issues with a sub-issue (an issue whose `parent_uid` names it) that isn't done or
+ * canceled, by the prerequisite rule's categories: such a parent waits for its sub-issues (SHIP-286, founder
+ * 2026-12-04).
+ */
+function withOpenSubIssues(
+	files: readonly { readonly detail: IssueDetail }[],
+	states: readonly WorkflowState[],
+): ReadonlySet<string> {
+	const open = new Set<string>();
+	for (const { detail } of files) {
+		const parent = detail.parent_uid?.toLowerCase();
+		if (parent === undefined || parent === detail.uid?.toLowerCase()) continue;
+		if (!isFinished(detail.status, states)) open.add(parent);
+	}
+	return open;
 }
 
 function compareKeys(a: SortKey, b: SortKey): number {
@@ -206,6 +228,14 @@ function readyWarning(warning: Diagnostic): Diagnostic {
 		...warning,
 		message: `Claims can't be read, so an issue someone holds may be listed as ready: ${cause}`,
 	};
+}
+
+/**
+ * A place an issue numbered `number` can have (SHIP-292): null (no number key), a rank, or its number key, which for
+ * an ID of several long numbers is longer than any rank.
+ */
+function isPlace(place: unknown, number: string): place is string | null {
+	return place === null || isRank(place) || place === numberKey(`X-${number}`);
 }
 
 /** The cursor: the project's UID and the last row's key, as base64url JSON. Opaque to callers. */
@@ -232,9 +262,9 @@ function decodeCursor(cursor: string, projectUid: string): SortKey | null {
 		const [priority, rank, number, uid] = k as unknown[];
 		if (
 			!(Number.isSafeInteger(priority) && (priority as number) >= 0) ||
-			!(rank === null || isRank(rank)) ||
 			typeof number !== "string" ||
 			!isNumberPath(number) ||
+			!isPlace(rank, number) ||
 			typeof uid !== "string"
 		) {
 			return null;

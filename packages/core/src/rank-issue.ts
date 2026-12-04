@@ -189,7 +189,7 @@ export async function rankIssue(
 				let rank: string | null = null;
 				let writes: readonly { readonly file: IssueFile; readonly rank: string }[] = [];
 				if (place === "none") {
-					if (previousRank === null) return unchanged();
+					if (previousRank === null && !hasBadRank(moved)) return unchanged();
 				} else {
 					const at =
 						place === "top"
@@ -203,9 +203,12 @@ export async function rankIssue(
 					}));
 					const firstUnplaced = entries.findIndex((entry) => entry.place === null);
 					const target = Math.min(at, firstUnplaced === -1 ? entries.length : firstUnplaced);
-					// Already there: the same neighbours on both sides.
-					if (placeOf(moved) !== null && order.indexOf(moved) === target) return unchanged();
+					// Already there: the same neighbours on both sides. A bad rank is replaced all the same (ADR 0018).
+					if (placeOf(moved) !== null && order.indexOf(moved) === target && !hasBadRank(moved)) {
+						return unchanged();
+					}
 					const plan = planRank(entries, at, nextNumberKey(files));
+					if (plan === null) return noRoom(shown, place, anchor);
 					rank = plan.rank;
 					if (plan.kind === "rebalance") {
 						writes = plan.writes.map(({ index, rank: next }) => ({
@@ -324,7 +327,9 @@ async function writeRank(
 	const { detail, name } = file;
 	const shown = shownOf(file);
 	const revision = detail.revision as string;
-	if (rank === (detail.rank ?? null)) return success({ revision, modifiedAt: detail.updated_at });
+	if (rank === (detail.rank ?? null) && !hasBadRank(file)) {
+		return success({ revision, modifiedAt: detail.updated_at });
+	}
 	const write = await ports.content.editIssueFields(
 		project.path,
 		name,
@@ -377,6 +382,11 @@ function nextNumberKey(files: readonly IssueFile[]): string | null {
 	return numberKey(`X-${highest + 1n}`);
 }
 
+/** True when the file's `rank` is there but isn't a rank (`rank.invalid`): it reads as none, yet a write replaces it. */
+function hasBadRank({ detail }: IssueFile): boolean {
+	return detail.diagnostics.some((diagnostic) => diagnostic.code === "rank.invalid");
+}
+
 function shownOf({ name, detail }: IssueFile): string {
 	return detail.id ?? fileNameId(name) ?? detail.uid ?? name;
 }
@@ -405,6 +415,22 @@ function unwritable({ name, detail }: IssueFile): Outcome<never> | null {
 		);
 	}
 	return null;
+}
+
+/**
+ * No rank ShipFR can write sorts in the place asked (SHIP-292): its neighbours have no rank, and readable IDs so long
+ * their number keys pass the longest rank. Nothing is written.
+ */
+function noRoom(shown: string, place: RankPlace, anchor: IssueFile | null): Outcome<never> {
+	const where = anchor === null ? `to the ${place}` : `${place} ${shownOf(anchor)}`;
+	return failure(
+		"invalid_input",
+		`${shown} can't go ${where}: the issues on either side have no rank and IDs too long for a rank to fit between them. Nothing was written.`,
+		{
+			hint: "Move one of those issues first so it has a rank, or move this one somewhere else.",
+			details: { field: anchor === null ? "to" : "anchor", reason: "no_room" },
+		},
+	);
 }
 
 /** A rebalance would have to write a file ShipFR won't write: nothing is written. */
