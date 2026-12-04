@@ -341,14 +341,10 @@ describe("ready work with dotted IDs", () => {
 			"ATL-3-three.md": issue(3, "3"),
 		});
 		const all = value(await api.readyIssues({ scope }));
-		expect(all.issues.map((i) => i.id)).toStrictEqual([
-			"ATL-2",
-			"ATL-2.1",
-			"ATL-2.2",
-			"ATL-2.10",
-			"ATL-3",
-		]);
-		const first = value(await api.readyIssues({ scope, limit: 3 }));
+		// ATL-2 waits for its open sub-issues (SHIP-286).
+		expect(all.issues.map((i) => i.id)).toStrictEqual(["ATL-2.1", "ATL-2.2", "ATL-2.10", "ATL-3"]);
+		expect(all.excluded.sub_issues).toBe(1);
+		const first = value(await api.readyIssues({ scope, limit: 2 }));
 		expect(first.next_cursor).not.toBeNull();
 		const rest = value(await api.readyIssues({ scope, cursor: first.next_cursor ?? "" }));
 		expect(rest.issues.map((i) => i.id)).toStrictEqual(["ATL-2.10", "ATL-3"]);
