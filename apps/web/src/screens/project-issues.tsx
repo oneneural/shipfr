@@ -9,6 +9,7 @@ import {
 	useCallback,
 	useEffect,
 	useId,
+	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
@@ -159,6 +160,12 @@ export function ProjectIssues({
 	 * a drop or Alt and an arrow. The row stays selected and focused, and its new place is announced.
 	 */
 	const refocus = useRef<string | null>(null);
+	/**
+	 * The row a move keeps focus on (SHIP-289.3 review): until the person puts focus somewhere else, focus that falls to
+	 * the page (the body, or the list itself) while the move's write, its event and the reads after it land goes back to
+	 * the row, so the next Alt and arrow still moves it.
+	 */
+	const keepFocus = useRef<string | null>(null);
 	const reorder = useCallback(
 		(key: string, to: number): void => {
 			const group = groups.find(
@@ -173,6 +180,7 @@ export function ProjectIssues({
 			setAnnouncement(movedText(row.id ?? key, to + 1, group.issues.length, group.label));
 			setSelected(key);
 			refocus.current = key;
+			keepFocus.current = key;
 		},
 		[groups, moveIssue],
 	);
@@ -182,6 +190,61 @@ export function ProjectIssues({
 		refocus.current = null;
 		focusRow(key);
 	}, [flat, focusRow]);
+	/** Puts focus back on the kept row when it has fallen to the page; never takes it from anything the person chose. */
+	const restoreFocus = useCallback((): void => {
+		const key = keepFocus.current;
+		if (key === null) return;
+		const row = rows.current.get(key);
+		if (row === undefined || !row.isConnected) return;
+		const active = document.activeElement;
+		const fell =
+			active === null ||
+			active === document.body ||
+			active === document.documentElement ||
+			(active instanceof HTMLElement &&
+				active.closest("[data-issue]") === null &&
+				active.closest("[data-issue-list]") !== null);
+		if (fell) row.focus({ preventScroll: true });
+	}, []);
+	// After every render: a read that lands re-renders the list, and anything that dropped focus is put right before paint.
+	useLayoutEffect(() => {
+		restoreFocus();
+	});
+	useEffect(() => {
+		// Focus the person moves (another row, a button, Tab) or a press anywhere ends the keeping.
+		const onFocusIn = (event: FocusEvent): void => {
+			const key = keepFocus.current;
+			if (key === null || !(event.target instanceof HTMLElement)) return;
+			if (event.target === document.body || event.target.dataset.issue === key) return;
+			if (
+				event.target.closest("[data-issue]") === null &&
+				event.target.closest("[data-issue-list]") !== null
+			) {
+				return;
+			}
+			keepFocus.current = null;
+		};
+		const onPointerDown = (): void => {
+			keepFocus.current = null;
+		};
+		// Focus that leaves the row for nowhere, outside a render, is put back once the event is over.
+		const onFocusOut = (event: FocusEvent): void => {
+			if (keepFocus.current === null || event.relatedTarget !== null) return;
+			setTimeout(restoreFocus, 0);
+		};
+		window.addEventListener("focusin", onFocusIn);
+		window.addEventListener("focusout", onFocusOut);
+		window.addEventListener("pointerdown", onPointerDown, true);
+		return () => {
+			window.removeEventListener("focusin", onFocusIn);
+			window.removeEventListener("focusout", onFocusOut);
+			window.removeEventListener("pointerdown", onPointerDown, true);
+		};
+	}, [restoreFocus]);
+	// A failed move's notice speaks for it: the polite region no longer says it moved (SHIP-289.3 review).
+	useEffect(() => {
+		if (orderNotice !== null) setAnnouncement("");
+	}, [orderNotice]);
 
 	// A created issue is selected once the list has it (ADR 0020).
 	const [created, setCreated] = useState<string | null>(null);

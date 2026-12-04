@@ -110,6 +110,7 @@ async function changes(m: Machine) {
 }
 
 const notice = `document.querySelector("[data-order-notice]")?.textContent ?? ""`;
+const announced = `document.querySelector("[data-order-announce]").textContent`;
 
 describe.skipIf(browser === null)("putting issues in order in the browser (SHIP-289.3)", () => {
 	it("drags an issue within its group, as issue rank does, and another browser shows the order live", async () => {
@@ -216,6 +217,42 @@ describe.skipIf(browser === null)("putting issues in order in the browser (SHIP-
 		expect(errors()).toStrictEqual([]);
 	});
 
+	it("keeps focus on the moved row once each move's write and the re-read after its event land", async () => {
+		const { m, open, errors, cliTodo } = await openAtlas();
+		const events = await changes(m);
+		const page = await open();
+		const focused = `document.activeElement?.dataset.issue`;
+		// The page's reads of the list, counted as each answer arrives.
+		let reads = 0;
+		page.on("response", (response) => {
+			if (response.url().endsWith("/v1/listIssues")) reads += 1;
+		});
+		/** Presses `key` on the focused row, then waits for its write, its event and the list read again after it. */
+		const press = async (key: string, order: readonly string[]): Promise<void> => {
+			const seen = events().length;
+			const before = reads;
+			await page.keyboard.press(key);
+			await showsTodo(page, order);
+			await until(() => cliTodo().join() === order.join());
+			await until(() => events().length > seen);
+			await until(() => reads > before);
+			// Long enough for the read to render and any effect after it to run.
+			await new Promise((resolve) => setTimeout(resolve, 300));
+			await showsTodo(page, order);
+			expect(await js<string>(page, focused), key).toBe("ATL-43");
+		};
+		await page.focus('[data-issue="ATL-43"]');
+		await press("Alt+Shift+ArrowDown", ["ATL-42", "ATL-44", "ATL-45", "ATL-43"]);
+		await press("Alt+ArrowUp", ["ATL-42", "ATL-44", "ATL-43", "ATL-45"]);
+		await press("Alt+Shift+ArrowUp", ["ATL-43", "ATL-42", "ATL-44", "ATL-45"]);
+		await press("Alt+ArrowDown", ["ATL-42", "ATL-43", "ATL-44", "ATL-45"]);
+		await press("Alt+Shift+ArrowDown", ["ATL-42", "ATL-44", "ATL-45", "ATL-43"]);
+		await press("Alt+ArrowUp", ["ATL-42", "ATL-44", "ATL-43", "ATL-45"]);
+		await press("Alt+ArrowUp", ["ATL-42", "ATL-43", "ATL-44", "ATL-45"]);
+		await press("Alt+Shift+ArrowDown", ["ATL-42", "ATL-44", "ATL-45", "ATL-43"]);
+		expect(errors()).toStrictEqual([]);
+	});
+
 	it("moves again after a change that left the rank as the page showed it", async () => {
 		const { m, atlas, open, errors, cliTodo } = await openAtlas();
 		const page = await open({ live: false });
@@ -245,6 +282,8 @@ describe.skipIf(browser === null)("putting issues in order in the browser (SHIP-
 		await page.keyboard.press("Alt+ArrowDown");
 		await shows(page, `${notice}.includes("ATL-43 was moved elsewhere since this page showed it")`);
 		await showsTodo(page, ["ATL-43", "ATL-42", "ATL-44", "ATL-45"]);
+		// The polite region no longer says it moved: only the notice speaks.
+		expect(await js<string>(page, announced)).toBe("");
 		expect(cliTodo()).toStrictEqual(["ATL-43", "ATL-42", "ATL-44", "ATL-45"]);
 		await page.click('[data-order-notice] button[aria-label="Dismiss"]');
 		await shows(page, `document.querySelector("[data-order-notice]") === null`);
@@ -257,6 +296,7 @@ describe.skipIf(browser === null)("putting issues in order in the browser (SHIP-
 		await page.focus('[data-issue="ATL-42"]');
 		await page.keyboard.press("Alt+ArrowDown");
 		await shows(page, `${notice}.includes("ATL-42 wasn't moved:")`);
+		expect(await js<string>(page, announced)).toBe("");
 		await showsTodo(page, ["ATL-43", "ATL-42", "ATL-45"]);
 		expect(cliTodo()).toStrictEqual(["ATL-43", "ATL-42", "ATL-45"]);
 
@@ -272,6 +312,7 @@ describe.skipIf(browser === null)("putting issues in order in the browser (SHIP-
 			page,
 			`${notice}.includes("ShipFR didn't answer, so ATL-45's move may have been saved")`,
 		);
+		expect(await js<string>(page, announced)).toBe("");
 		await showsTodo(page, ["ATL-43", "ATL-42", "ATL-45"]);
 		expect(keys).toHaveLength(2);
 		expect(new Set(keys).size).toBe(1);
