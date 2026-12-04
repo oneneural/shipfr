@@ -100,6 +100,7 @@ const createProject = exact<CreateProjectInput>()(
 		name: text.exactOptional(),
 		folder: text.exactOptional(),
 		description: text.exactOptional(),
+		actor: text.exactOptional(),
 	}),
 );
 

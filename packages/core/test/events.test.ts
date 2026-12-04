@@ -117,6 +117,28 @@ describe("change events", () => {
 		]);
 	});
 
+	it("names createProject's actor in its project.added, never in the descriptor, and checks it (SHIP-299.3)", async () => {
+		const ports = memoryPorts();
+		const api = createShipfr(ports);
+		expect((await api.createProject({ key: "ATL", name: "Atlas", actor: "dana" })).ok).toBe(true);
+		const made = ports.content.descriptors.get("/home/dana/ShipFR/atlas") ?? new Uint8Array();
+		expect(new TextDecoder().decode(made)).not.toContain('dana"');
+		expect(ports.events.changes).toStrictEqual([
+			{
+				kind: "project.added",
+				origin: "shipfr",
+				project: { uid: NEW_UID, key: "ATL", path: "/home/dana/ShipFR/atlas" },
+				issue: null,
+				revision: revisionOf(made),
+				fields: null,
+				actor: "dana",
+			},
+		]);
+		const bad = await api.createProject({ key: "STU", actor: " " });
+		expect(bad.ok ? null : bad.error.code).toBe("invalid_input");
+		expect(ports.registry.entries).toHaveLength(1);
+	});
+
 	it("publishes project.relocated, under the project lock, with no revision", async () => {
 		const ports = memoryPorts(
 			new MemoryContent().descriptor("/work/atlas", ATLAS),

@@ -73,6 +73,7 @@ export const SHORTCUTS: readonly ShortcutEntry[] = [
 		anywhere: true,
 	},
 	{ id: "back", title: "Back to the previous selection", group: "general", keys: [[["B"]]] },
+	{ id: "go.projects", title: "Projects", group: "go", keys: [[["G"], ["P"]]] },
 	{ id: "go.overview", title: "Overview", group: "go", keys: [[["G"], ["O"]]] },
 	{ id: "go.issues", title: "Issues", group: "go", keys: [[["G"], ["I"]]] },
 	{ id: "go.backlog", title: "Backlog", group: "go", keys: [[["G"], ["B"]]] },
@@ -170,6 +171,9 @@ export function shortcutOf(id: string): Shortcut | null {
 /** Opens and closes the palette, from anywhere, typing included. */
 export const PALETTE_SHORTCUT: Shortcut = shortcutOf("palette") ?? [["Mod", "K"]];
 
+/** The projects page (SHIP-299.3): every registered project, with its health. */
+export const PROJECTS_HREF = "/projects";
+
 /** A project's views, in the sidebar's order. */
 export type ProjectView = "overview" | "issues" | "backlog" | "blocked" | "milestones" | "docs";
 
@@ -222,6 +226,8 @@ export interface CommandContext {
 	readonly view: ProjectView | null;
 	/** Whether an issue is open over the view (as a page or in the pane). */
 	readonly issueOpen: boolean;
+	/** Whether the projects page is in view (SHIP-299.3). */
+	readonly projectsPage: boolean;
 	readonly issue: IssueInFocus | null;
 	readonly theme: Theme;
 	readonly issueView: IssueView;
@@ -241,6 +247,8 @@ export interface CommandActions {
 	readonly setIssueView: (view: IssueView) => void;
 	/** Opens the shortcut reference (SHIP-299.2). */
 	readonly showShortcuts: () => void;
+	/** Opens the new-project dialog (SHIP-299.3, ADR 0020's `createProject`). */
+	readonly createProject: () => void;
 }
 
 /** What draws beside an item: a status or priority as the list draws it, or a symbol (`palette.tsx` maps them). */
@@ -499,6 +507,26 @@ export const COMMANDS: readonly Command[] = [
 		run: (context, actions) => {
 			if (context.project !== null) actions.createIssue(context.project);
 		},
+	},
+	{
+		id: "create.project",
+		title: "New project…",
+		group: "create",
+		keywords: ["create", "add", "project", "register"],
+		icon: symbol("new"),
+		shortcut: null,
+		when: () => true,
+		run: (_context, actions) => actions.createProject(),
+	},
+	{
+		id: "go.projects",
+		title: "Go to Projects",
+		group: "navigation",
+		keywords: ["projects", "all", "workspace", "health"],
+		icon: symbol("project"),
+		shortcut: shortcutOf("go.projects"),
+		when: (context) => !context.projectsPage,
+		run: (_context, actions) => actions.open(PROJECTS_HREF),
 	},
 	...PROJECT_VIEWS.map(goTo),
 	{

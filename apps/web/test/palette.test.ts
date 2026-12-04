@@ -65,6 +65,7 @@ const context = (over: Partial<CommandContext> = {}): CommandContext => ({
 	project: atlas,
 	view: "issues",
 	issueOpen: false,
+	projectsPage: false,
 	issue: null,
 	theme: "system",
 	issueView: "page",
@@ -152,6 +153,7 @@ const actions = () => ({
 	setTheme: vi.fn<CommandActions["setTheme"]>(),
 	setIssueView: vi.fn<CommandActions["setIssueView"]>(),
 	showShortcuts: vi.fn<CommandActions["showShortcuts"]>(),
+	createProject: vi.fn<CommandActions["createProject"]>(),
 });
 
 describe("the command registry (SHIP-299.1)", () => {
@@ -169,6 +171,7 @@ describe("the command registry (SHIP-299.1)", () => {
 			"issue.priority": ["P"],
 			"issue.assignee": ["A"],
 			"create.issue": ["C"],
+			"go.projects": ["G", "P"],
 			"go.overview": ["G", "O"],
 			"go.issues": ["G", "I"],
 			"go.backlog": ["G", "B"],
@@ -215,6 +218,19 @@ describe("the command registry (SHIP-299.1)", () => {
 		expect(ids(context())).not.toContain("settings.issue-page");
 		expect(ids(context({ issueView: "pane" }))).toContain("settings.issue-page");
 		expect(ids(context({ projects: [atlas] }))).not.toContain("go.project");
+	});
+
+	it("offers New project from anywhere, and Go to Projects but on the projects page (SHIP-299.3)", () => {
+		expect(ids(context())).toEqual(expect.arrayContaining(["create.project", "go.projects"]));
+		expect(ids(context({ project: null, view: null }))).toContain("create.project");
+		expect(ids(context({ project: null, view: null, projectsPage: true }))).not.toContain(
+			"go.projects",
+		);
+		const act = actions();
+		COMMANDS.find((c) => c.id === "create.project")?.run?.(context(), act);
+		expect(act.createProject).toHaveBeenCalledOnce();
+		COMMANDS.find((c) => c.id === "go.projects")?.run?.(context(), act);
+		expect(act.open).toHaveBeenCalledWith("/projects");
 	});
 
 	it("offers only the moves the issue's workflow allows, and changes nothing for the current state", () => {

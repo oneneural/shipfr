@@ -14,11 +14,13 @@ import {
 	Keyboard,
 	ListTodo,
 	OctagonAlert,
+	Plus,
 	Search,
 } from "lucide-react";
 import { type ReactElement, useMemo } from "react";
 import { issuesQuery } from "../api.ts";
 import {
+	PROJECTS_HREF,
 	type ProjectView,
 	shortcutOf,
 	shortcutSteps,
@@ -27,7 +29,7 @@ import {
 } from "../commands.ts";
 import { cn } from "../lib/cn.ts";
 import { focusSearchInput } from "../screens/search.tsx";
-import { keepFocus, reference, useShortcuts } from "../shortcuts.ts";
+import { keepFocus, newProject, reference, useShortcuts } from "../shortcuts.ts";
 import { LOCATION_LABEL, locationText, projectName, projectRef, STATE_LABEL } from "../state.ts";
 import { viewStates } from "../statuses.ts";
 import { scopeCounts } from "../view.ts";
@@ -63,9 +65,7 @@ export function Sidebar({
 				<SearchLink current={current} />
 			</div>
 			<div className="mx-3 mt-2 border-t max-md:mx-2" />
-			<div className="flex h-9 items-center px-4 pt-2 font-medium text-muted-foreground text-xs max-md:hidden">
-				Projects
-			</div>
+			<ProjectsHeading />
 			<ul className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto px-2 pb-2 max-md:pt-2">
 				{(projects ?? []).map((project) => (
 					<li key={project.uid}>
@@ -79,6 +79,38 @@ export function Sidebar({
 				<ThemeMenu />
 			</div>
 		</nav>
+	);
+}
+
+/**
+ * The Projects heading: a link to the projects page (SHIP-299.3), as G then P is, and a + that opens the new-project
+ * dialog.
+ */
+function ProjectsHeading(): ReactElement {
+	return (
+		<div className="flex h-9 items-center gap-1 px-2 pt-2 max-md:hidden">
+			<Link
+				to={PROJECTS_HREF}
+				data-projects-link=""
+				aria-keyshortcuts={ariaKeys("go.projects")}
+				title={titled("All projects", "go.projects")}
+				activeOptions={{ exact: true }}
+				className="flex h-7 flex-1 items-center rounded-sm px-2 font-medium text-muted-foreground text-xs outline-none transition-colors duration-100 ease-out hover:bg-muted/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring data-[status=active]:bg-muted data-[status=active]:text-foreground"
+			>
+				Projects
+			</Link>
+			<Tooltip content="New project">
+				<button
+					type="button"
+					aria-label="New project"
+					data-new-project-open=""
+					onClick={() => newProject.set(true)}
+					className="flex size-7 items-center justify-center rounded-sm text-muted-foreground outline-none transition-colors duration-100 ease-out hover:bg-muted/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+				>
+					<Plus className="size-4" strokeWidth={1.5} aria-hidden="true" />
+				</button>
+			</Tooltip>
+		</div>
 	);
 }
 
@@ -324,7 +356,7 @@ function ViewCount({ n }: { n: number | undefined }): ReactElement | null {
 }
 
 /**
- * The G chords for the project in view (the map's `go.*`): G then O, I, B, X, M or D opens its Overview, Issues,
+ * The G chords (the map's `go.*`): G then P opens the projects page (SHIP-299.3); for the project in view, G then O, I, B, X, M or D opens its Overview, Issues,
  * Backlog, Blocked, Milestones or Docs; G then S and `/` open search (on the search view, `/` selects what is typed).
  * Focus goes to the new view when the old one took it away.
  */
@@ -338,6 +370,10 @@ function useGoKeys(current: ProjectListItem | undefined): void {
 	};
 	const project = current === undefined ? undefined : projectRef(current);
 	useShortcuts({
+		"go.projects": () => {
+			void router.navigate({ href: PROJECTS_HREF }).then(keepFocus);
+			return true;
+		},
 		"go.overview": go("overview"),
 		"go.issues": go("issues"),
 		"go.backlog": go("backlog"),

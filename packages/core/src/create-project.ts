@@ -5,6 +5,7 @@ import {
 	type Outcome,
 } from "@shipfr/contracts";
 import { pathRegistered, registerProject } from "./add-project.ts";
+import { parseActor } from "./claims.ts";
 import { slugOf } from "./create-issue.ts";
 import { childPath, locateHome } from "./home.ts";
 import { failure, success } from "./outcome.ts";
@@ -33,7 +34,7 @@ export async function createProject(
 ): Promise<Outcome<CreateProjectResult>> {
 	const checked = checkInput(input);
 	if (!checked.ok) return checked;
-	const { key, name, folder, description } = checked.value;
+	const { key, name, folder, description, actor } = checked.value;
 
 	const located = await locateHome(ports);
 	if (!located.ok) return located;
@@ -90,7 +91,7 @@ export async function createProject(
 	}
 	if (written === "exists") return folderExists(made);
 
-	const registered = await registerProject(ports, made, "initialized");
+	const registered = await registerProject(ports, made, "initialized", actor);
 	if (!registered.ok) return registered;
 	const git = await ports.home.status(location.path);
 	return success(
@@ -104,6 +105,8 @@ interface CheckedInput {
 	readonly name: string;
 	readonly folder: string;
 	readonly description: string | undefined;
+	/** Who creates it, for the `project.added` event only; null when the caller named no one. */
+	readonly actor: string | null;
 }
 
 function checkInput(input: CreateProjectInput): Outcome<CheckedInput> {
@@ -139,7 +142,13 @@ function checkInput(input: CreateProjectInput): Outcome<CheckedInput> {
 			{ details: { folder } },
 		);
 	}
-	return success({ key, name, folder, description: input.description });
+	let actor: string | null = null;
+	if (input.actor !== undefined) {
+		const parsed = parseActor(input.actor);
+		if (!parsed.ok) return parsed;
+		actor = parsed.value;
+	}
+	return success({ key, name, folder, description: input.description, actor });
 }
 
 function folderExists<T>(path: string): Outcome<T> {

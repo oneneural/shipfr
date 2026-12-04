@@ -327,8 +327,8 @@ describe("a signed-in browser's calls", () => {
 		expect(unnamed.inputs).toStrictEqual([withoutActor]);
 	});
 
-	it("calls only ADR 0020's list: the app's reads, createIssue, editIssue, rankIssue and resetClaims (SHIP-289.2, SHIP-289.3, SHIP-289.9)", async () => {
-		const { fromPage, cookie, calls } = await signedIn();
+	it("calls only ADR 0020's list: the app's reads, createIssue, editIssue, rankIssue, resetClaims and createProject (SHIP-289.2, SHIP-289.3, SHIP-289.9, SHIP-299.3)", async () => {
+		const { fromPage, cookie, calls } = await signedIn("dana");
 		const allowed = [
 			"listProjects",
 			"showProject",
@@ -346,6 +346,7 @@ describe("a signed-in browser's calls", () => {
 			"editIssue",
 			"rankIssue",
 			"resetClaims",
+			"createProject",
 		] as const;
 		for (const method of allowed) {
 			expect((await fromPage(API_ROUTES[method], cookie)).status, method).not.toBe(403);
@@ -507,6 +508,85 @@ describe("a signed-in browser's calls", () => {
 				code: "invalid_input",
 				message: expect.stringContaining("who reset the claims"),
 				hint: expect.stringContaining("shipfr project reset-claims"),
+			},
+		});
+		expect(calls).toEqual([]);
+	});
+
+	const project = { key: "ATL", name: "Atlas", folder: "atlas" };
+
+	it("creates a project in the home as the local user, whatever actor the page sent (SHIP-299.3)", async () => {
+		const { request, cookie, inputs } = await signedIn("dana");
+		const page = await request(API_ROUTES.createProject, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				cookie,
+				origin: BASE,
+				"sec-fetch-site": "same-origin",
+			},
+			body: JSON.stringify({ ...project, actor: "mallory" }),
+		});
+		expect(page.status).toBe(200);
+		await request(API_ROUTES.createProject, {
+			method: "POST",
+			headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` },
+			body: JSON.stringify({ ...project, actor: "ship-cl" }),
+		});
+		expect(inputs).toStrictEqual([
+			{ ...project, actor: "dana" },
+			{ ...project, actor: "ship-cl" },
+		]);
+	});
+
+	it.each([
+		["no session", {}, 401],
+		["a forged cookie", { cookie: `${COOKIE}=forged` }, 401],
+		["a foreign Origin", { origin: "http://127.0.0.1:3000" }, 403],
+		["another site's page", { "sec-fetch-site": "cross-site" }, 403],
+		["no Origin", { origin: "" }, 403],
+		["a form", { "content-type": "application/x-www-form-urlencoded" }, 403],
+		["text/plain", { "content-type": "text/plain" }, 403],
+	] as const)(
+		"refuses a browser's createProject with %s, creating nothing (SHIP-299.3)",
+		async (_name, headers, code) => {
+			const { request, cookie, calls } = await signedIn("dana");
+			const sent: Record<string, string> = {
+				"content-type": "application/json",
+				origin: BASE,
+				"sec-fetch-site": "same-origin",
+				...(code === 401 && !("cookie" in headers) ? {} : { cookie }),
+				...headers,
+			};
+			for (const [name, value] of Object.entries(sent)) if (value === "") delete sent[name];
+			const response = await request(API_ROUTES.createProject, {
+				method: "POST",
+				headers: sent,
+				body: JSON.stringify(project),
+			});
+			expect(response.status).toBe(code);
+			expect(await response.json()).toMatchObject({
+				ok: false,
+				error: { code: "service.refused" },
+			});
+			expect(calls).toEqual([]);
+		},
+	);
+
+	it("refuses a browser's createProject when the service can't name the local user, creating nothing (SHIP-299.3)", async () => {
+		const { request, cookie, calls } = await signedIn();
+		const response = await request(API_ROUTES.createProject, {
+			method: "POST",
+			headers: { "content-type": "application/json", cookie, origin: BASE },
+			body: JSON.stringify({ ...project, actor: "mallory" }),
+		});
+		expect(response.status).toBe(400);
+		expect(await response.json()).toMatchObject({
+			ok: false,
+			error: {
+				code: "invalid_input",
+				message: expect.stringContaining("who created the project"),
+				hint: expect.stringContaining("shipfr project create"),
 			},
 		});
 		expect(calls).toEqual([]);

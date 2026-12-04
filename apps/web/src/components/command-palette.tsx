@@ -43,6 +43,7 @@ import {
 	type IssueInFocus,
 	type ItemIcon,
 	PALETTE_SHORTCUT,
+	PROJECTS_HREF,
 	type ProjectView,
 	type Shortcut,
 	type SymbolName,
@@ -63,7 +64,7 @@ import {
 	paletteSections,
 } from "../palette.ts";
 import { queryOf } from "../search.ts";
-import { paletteRequest, reference, useShortcuts } from "../shortcuts.ts";
+import { newProject, paletteRequest, reference, useShortcuts } from "../shortcuts.ts";
 import { projectName, projectRef } from "../state.ts";
 import { StatesContext, viewStates } from "../statuses.ts";
 import { chooseTheme, useTheme } from "../theme.ts";
@@ -270,6 +271,7 @@ export function CommandPalette({
 			project: current ?? null,
 			view,
 			issueOpen: opensAnIssue(pathname),
+			projectsPage: pathname === PROJECTS_HREF,
 			issue,
 			theme,
 			issueView,
@@ -318,6 +320,7 @@ export function CommandPalette({
 			setTheme: chooseTheme,
 			setIssueView: chooseIssueView,
 			showShortcuts: () => reference.set(true),
+			createProject: () => newProject.set(true),
 		}),
 		[router, navigate, view, current],
 	);

@@ -13,6 +13,7 @@ import {
 import type { ReactElement } from "react";
 import { projectsQuery } from "./api.ts";
 import { CommandPalette } from "./components/command-palette.tsx";
+import { NewProjectDialog } from "./components/new-project.tsx";
 import { PausedNotice } from "./components/paused-notice.tsx";
 import { ShortcutHost } from "./components/shortcut-host.tsx";
 import { Sidebar } from "./components/sidebar.tsx";
@@ -25,6 +26,7 @@ import { ProjectDocs } from "./screens/project-docs.tsx";
 import { ProjectIssues } from "./screens/project-issues.tsx";
 import { ProjectMilestones } from "./screens/project-milestones.tsx";
 import { ProjectOverview } from "./screens/project-overview.tsx";
+import { Projects } from "./screens/projects.tsx";
 import { SearchView } from "./screens/search.tsx";
 import { SignedOut } from "./screens/signed-out.tsx";
 import { plainSearch, searchParams } from "./search.ts";
@@ -61,6 +63,7 @@ function Shell(): ReactElement {
 			<StatusBar connection={live.connection} projects={list} current={current} />
 			{list === undefined ? null : <CommandPalette projects={list} current={current} />}
 			<ShortcutHost />
+			<NewProjectDialog />
 		</div>
 	);
 }
@@ -106,7 +109,7 @@ function Project(): ReactElement | null {
 				<ViewHeader trail={["Workspace", ref]} title="No such project" />
 				<div className="px-6 py-6 text-muted-foreground">
 					No registered project is called {ref}.{" "}
-					<Link to="/" className="text-foreground underline underline-offset-4">
+					<Link to="/projects" className="text-foreground underline underline-offset-4">
 						Go to your projects
 					</Link>
 				</div>
@@ -158,6 +161,13 @@ const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({
 });
 
 const homeRoute = createRoute({ getParentRoute: () => rootRoute, path: "/", component: Home });
+
+/** `/projects`: every registered project with its health, and registering a new one (SHIP-299.3). */
+const projectsRoute = createRoute({
+	getParentRoute: () => rootRoute,
+	path: "/projects",
+	component: Projects,
+});
 
 // The issues' filter and sort (SHIP-289.5, `view.ts`) are this route's search values, so its issues keep them.
 const projectRoute = createRoute({
@@ -250,6 +260,7 @@ export function createAppRouter(queryClient: QueryClient) {
 	const router = createRouter({
 		routeTree: rootRoute.addChildren([
 			homeRoute,
+			projectsRoute,
 			searchRoute,
 			projectRoute.addChildren([
 				projectIndexRoute,
