@@ -37,6 +37,8 @@ function entry(path: string, body: string, extra: Partial<IndexEntry> = {}): Ind
 		title: extra.title ?? path,
 		searchable: true,
 		links: [],
+		blockedBy: [],
+		parentUid: null,
 		text: { ref: path, title: extra.title ?? path, labels: "", body },
 		...extra,
 	};
@@ -448,6 +450,8 @@ describe("links (SHIP-13.4)", () => {
 			title: "ATL1-one.md",
 			status: "todo",
 			links: ["docs/a.md", "docs/café.md"],
+			blockedBy: [],
+			parentUid: null,
 		});
 		expect(links?.get("ATL2-two.md")?.links).toStrictEqual(["docs/a.md"]);
 		expect(links?.has("docs/a.md")).toBe(false);
@@ -504,7 +508,7 @@ describe("links (SHIP-13.4)", () => {
 			"CREATE TABLE projects (uid TEXT PRIMARY KEY, indexed_at TEXT NOT NULL); CREATE TABLE entries (id INTEGER PRIMARY KEY); PRAGMA application_id = 1397248073; PRAGMA user_version = 1;",
 		);
 		v1.close();
-		expect(INDEX_SCHEMA_VERSION).toBe(3);
+		expect(INDEX_SCHEMA_VERSION).toBe(4);
 		expect(await createFileSearchIndex(folder).issueLinks(P)).toBeNull();
 		const index = createFileSearchIndex(folder);
 		const session = await index.open();
@@ -512,7 +516,68 @@ describe("links (SHIP-13.4)", () => {
 		await put(session, entry("ATL1-one.md", "x", { links: ["docs/a.md"] }));
 		expect((await index.issueLinks(P))?.get("ATL1-one.md")?.links).toStrictEqual(["docs/a.md"]);
 		index.close();
-		expect(header(path).version).toBe(3);
+		expect(header(path).version).toBe(4);
+	});
+});
+
+describe("the lookup by UID (SHIP-300.3)", () => {
+	it("keeps each issue's blocked_by and parent_uid, replaced with the entry", async () => {
+		const folder = tempFolder();
+		const index = createFileSearchIndex(folder);
+		const session = await index.open();
+		await put(
+			session,
+			entry("ATL1-one.md", "x", { uid: "u1", blockedBy: ["u2", "u3"] }),
+			entry("ATL2-two.md", "y", { uid: "u2", parentUid: "u1" }),
+			entry("docs/a.md", "z"),
+		);
+		const rows = await index.issueLinks(P);
+		expect(rows?.get("ATL1-one.md")).toMatchObject({ blockedBy: ["u2", "u3"], parentUid: null });
+		expect(rows?.get("ATL2-two.md")).toMatchObject({ blockedBy: [], parentUid: "u1" });
+		await session.commit({
+			updates: [
+				{
+					projectUid: P,
+					indexedAt: "2026-12-05T00:00:00.000Z",
+					put: [{ entry: entry("ATL1-one.md", "xx", { uid: "u1" }), expected: "s-1" }],
+					drop: [],
+				},
+			],
+		});
+		expect((await index.issueLinks(P))?.get("ATL1-one.md")?.blockedBy).toStrictEqual([]);
+		index.close();
+	});
+
+	it("leaves out a row whose blocked_by can't be read, so that file is read instead", async () => {
+		const folder = tempFolder();
+		const index = createFileSearchIndex(folder);
+		await put(
+			await index.open(),
+			entry("ATL1-one.md", "x", { uid: "u1" }),
+			entry("ATL2-two.md", "y", { uid: "u2" }),
+		);
+		index.close();
+		const db = new DatabaseSync(join(folder, INDEX_FILE));
+		db.prepare("UPDATE entries SET blocked_by = ? WHERE path = ?").run("[1, 2", "ATL1-one.md");
+		db.prepare("UPDATE entries SET blocked_by = ? WHERE path = ?").run("[1]", "ATL2-two.md");
+		db.close();
+		expect([...((await createFileSearchIndex(folder).issueLinks(P))?.keys() ?? [])]).toStrictEqual(
+			[],
+		);
+	});
+
+	it("takes a version 3 index (no blocked_by) for an older one: unusable for reads, emptied by the next open", async () => {
+		const folder = tempFolder();
+		const path = join(folder, INDEX_FILE);
+		const v3 = new DatabaseSync(path);
+		v3.exec(
+			"CREATE TABLE projects (uid TEXT PRIMARY KEY, indexed_at TEXT NOT NULL); CREATE TABLE entries (id INTEGER PRIMARY KEY, project_uid TEXT, kind TEXT, path TEXT, stamp TEXT); PRAGMA application_id = 1397248073; PRAGMA user_version = 3;",
+		);
+		v3.close();
+		expect(await createFileSearchIndex(folder).issueLinks(P)).toBeNull();
+		const session = await createFileSearchIndex(folder).open();
+		expect(session.notes).toMatchObject([{ kind: "rebuilt", reason: "older" }]);
+		expect(header(path).version).toBe(4);
 	});
 });
 

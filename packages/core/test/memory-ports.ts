@@ -1546,6 +1546,8 @@ export class MemoryIndex implements SearchIndex {
 						title: e.title,
 						status: e.status,
 						links: e.links,
+						blockedBy: e.blockedBy,
+						parentUid: e.parentUid,
 					},
 				]),
 		);

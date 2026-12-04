@@ -33,9 +33,10 @@ import { errorCode } from "./io-failure.ts";
 
 /**
  * `PRAGMA user_version`: a schema change raises it, and an older file is emptied and built again, never migrated. 3
- * (SHIP-282.5): an earlier build indexed a dotted ID (`ATL-42.1`, ADR 0017) as no ID, so its rows are built again.
+ * (SHIP-282.5): an earlier build indexed a dotted ID (`ATL-42.1`, ADR 0017) as no ID, so its rows are built again. 4
+ * (SHIP-300.3): each issue's `blocked_by` and `parent_uid`, for finding issues by UID without reading every file.
  */
-export const INDEX_SCHEMA_VERSION = 3;
+export const INDEX_SCHEMA_VERSION = 4;
 
 /** `PRAGMA application_id`, "SHPI": tells the index from the runtime store ("SHPR") and any other database. */
 const APPLICATION_ID = 0x53485049;
@@ -534,8 +535,8 @@ function apply(db: DatabaseSync, batch: IndexBatch): IndexAnswer | null {
 	};
 	const insertLink = db.prepare("INSERT OR IGNORE INTO links (entry_id, path) VALUES (?, ?)");
 	const insertEntry = db.prepare(
-		`INSERT INTO entries (project_uid, key, kind, path, stamp, ref_id, id_key, uid, status, mount, title, path_fold,
-			searchable, head) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+		`INSERT INTO entries (project_uid, key, kind, path, stamp, ref_id, id_key, uid, status, mount, title, blocked_by,
+			parent_uid, path_fold, searchable, head) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
 	);
 	const insertText = db.prepare(
 		"INSERT INTO texts (rowid, ref, title, labels, body) VALUES (?, ?, ?, ?, ?)",
@@ -588,6 +589,8 @@ function put(
 		entry.status,
 		entry.mount,
 		entry.title,
+		JSON.stringify(entry.blockedBy),
+		entry.parentUid,
 		entry.path.normalize("NFC").toLowerCase(),
 		entry.searchable ? 1 : 0,
 		body.slice(0, HEAD_CHARS),
@@ -712,12 +715,15 @@ export function marked(snippet: string): MarkedText {
 	return { text, highlights };
 }
 
-/** A project's indexed issues by file name, each with its links (`doc show`'s reverse side). */
+/**
+ * A project's indexed issues by file name, each with its links (`doc show`'s reverse side), its `blocked_by` and its
+ * `parent_uid` (the lookup by UID).
+ */
 function readIssueLinks(db: DatabaseSync, projectUid: string): Map<string, IndexedIssue> {
 	const issues = new Map<string, { -readonly [K in keyof IndexedIssue]: IndexedIssue[K] }>();
 	const rows = db
 		.prepare(
-			`SELECT id, path, stamp, ref_id, uid, status, title FROM entries
+			`SELECT id, path, stamp, ref_id, uid, status, title, blocked_by, parent_uid FROM entries
 			WHERE project_uid = ? AND kind = 'issue'`,
 		)
 		.all(projectUid) as {
@@ -728,9 +734,14 @@ function readIssueLinks(db: DatabaseSync, projectUid: string): Map<string, Index
 		uid: string | null;
 		status: string | null;
 		title: string | null;
+		blocked_by: string;
+		parent_uid: string | null;
 	}[];
 	const byId = new Map<number, string[]>();
 	for (const row of rows) {
+		const blockedBy = listOf(row.blocked_by);
+		// A row whose list can't be read stands in for nothing: the caller reads that file.
+		if (blockedBy === null) continue;
 		const links: string[] = [];
 		byId.set(row.id, links);
 		issues.set(row.path, {
@@ -740,6 +751,8 @@ function readIssueLinks(db: DatabaseSync, projectUid: string): Map<string, Index
 			title: row.title,
 			status: row.status,
 			links,
+			blockedBy,
+			parentUid: row.parent_uid,
 		});
 	}
 	const links = db
@@ -750,6 +763,16 @@ function readIssueLinks(db: DatabaseSync, projectUid: string): Map<string, Index
 		.all(projectUid) as { entry_id: number; path: string }[];
 	for (const link of links) byId.get(link.entry_id)?.push(link.path);
 	return issues;
+}
+
+/** A JSON list of strings as `put` writes it; null for anything else. */
+function listOf(json: string): string[] | null {
+	try {
+		const value: unknown = JSON.parse(json);
+		return Array.isArray(value) && value.every((item) => typeof item === "string") ? value : null;
+	} catch {
+		return null;
+	}
 }
 
 function readProjects(db: DatabaseSync): IndexInspection["projects"] {
@@ -797,6 +820,8 @@ function createSchema(db: DatabaseSync): void {
 			status TEXT,
 			mount TEXT,
 			title TEXT,
+			blocked_by TEXT NOT NULL DEFAULT '[]',
+			parent_uid TEXT,
 			path_fold TEXT NOT NULL,
 			searchable INTEGER NOT NULL,
 			head TEXT NOT NULL,

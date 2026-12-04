@@ -540,9 +540,13 @@ describe("reads with claims present", () => {
 		data(json<IssueClaim>(["issue", "claim", "ATL-42"], atlas, m, "ship-cl"));
 		const runtime = join(m.data, "runtime.sqlite");
 		// A read-only SQLite connection to a WAL database leaves its -wal and -shm files, which changes the data
-		// folder's own entry; nothing else may change.
+		// folder's own entry, and issue show brings the search index's issue rows up to date (SHIP-300.3); nothing else
+		// may change.
 		const side = (path: string) =>
-			path.endsWith("-wal") || path.endsWith("-shm") || path === "./shipfr-data";
+			path.endsWith("-wal") ||
+			path.endsWith("-shm") ||
+			path === "./shipfr-data" ||
+			path === "./shipfr-data/index.sqlite";
 		const without = (shot: Record<string, string>) =>
 			Object.fromEntries(Object.entries(shot).filter(([path]) => !side(path)));
 		const before = without(snapshot(m.home));
@@ -561,7 +565,9 @@ describe("reads with claims present", () => {
 				.filter((name) => !names.includes(name))
 				.sort(),
 		).toStrictEqual(
-			["runtime.sqlite-shm", "runtime.sqlite-wal"].filter((name) => !names.includes(name)),
+			["index.sqlite", "runtime.sqlite-shm", "runtime.sqlite-wal"].filter(
+				(name) => !names.includes(name),
+			),
 		);
 		expect(existsSync(runtime)).toBe(true);
 	});

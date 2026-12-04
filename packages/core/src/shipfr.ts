@@ -262,15 +262,25 @@ export function createShipfr(ports: Ports): ShipfrApi {
 			guard(() =>
 				inProject(scope, "read", (project) => listIssues(reader.content, claims, project, ask)),
 			),
+		// The other issues through the lookup (SHIP-300.3): the search index's rows stand in for unchanged files, and
+		// the rows of files read here are brought up to date; never a project file or the runtime store.
 		showIssue: ({ scope, ref }) =>
 			guard(() =>
-				inProject(scope, "read", (project) => showIssue(reader.content, claims, project, ref)),
+				inProject(scope, "read", (project) =>
+					showIssue(
+						{ content: reader.content, index: ports.index, clock: ports.clock },
+						claims,
+						project,
+						ref,
+					),
+				),
 			),
-		// The context pack (ADR 0015): only the files it names, and the runtime store read-only; never the search index.
+		// The context pack (ADR 0015): only the files it names, and the runtime store read-only; a prerequisite found
+		// through the lookup, as issue show's issues are.
 		issueContext: ({ scope, ...ask }) =>
 			guard(() =>
 				inProject(scope, "read", (project) =>
-					issueContext({ content: reader.content, claims }, project, ask),
+					issueContext({ content: reader.content, index: ports.index, claims }, project, ask),
 				),
 			),
 		// Reads the issue files and the live claims in one read-only pass: never a project file or the runtime store.

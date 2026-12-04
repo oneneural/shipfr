@@ -1130,6 +1130,10 @@ export interface IndexEntry {
 	readonly searchable: boolean;
 	/** An issue's `documents`, in NFC (ADR 0010): the reverse links `doc show` reads; empty for a document. */
 	readonly links: readonly string[];
+	/** An issue's `blocked_by` as its file holds it, for the lookup by UID (SHIP-300.3); empty for a document. */
+	readonly blockedBy: readonly string[];
+	/** An issue's `parent_uid`; null for a document or an issue without one. */
+	readonly parentUid: string | null;
 	/** The searched text: the ID or the path, the title, the labels, the body. */
 	readonly text: {
 		readonly ref: string;
@@ -1235,7 +1239,11 @@ export interface IndexSession {
 	count(projectUid: string): Promise<{ readonly issues: number; readonly documents: number }>;
 }
 
-/** An issue as the index holds it, for the reverse side of its document links (`doc show`). */
+/**
+ * An issue as the index holds it: for the reverse side of its document links (`doc show`) and for finding issues by
+ * UID without reading every file (SHIP-300.3). Each value is as `viewIssue` reads the file with no workflow: the
+ * status is checked for its form only.
+ */
 export interface IndexedIssue {
 	/** The stamp the issue file had when it was indexed. */
 	readonly stamp: string;
@@ -1245,6 +1253,8 @@ export interface IndexedIssue {
 	readonly status: string | null;
 	/** Its `documents`, in NFC. */
 	readonly links: readonly string[];
+	readonly blockedBy: readonly string[];
+	readonly parentUid: string | null;
 }
 
 /** What `inspect` finds: the file's state and, when it can be read, each project's stamps and time. */
@@ -1260,7 +1270,8 @@ export interface IndexInspection {
 
 /**
  * The search index, `index.sqlite` in the data folder (ADR 0011): derived from the files, so it can be deleted at any
- * time. Only search and rebuild write it; it never touches a project file or the runtime store. A failure is
+ * time. Search and rebuild write it, and so do `issue show` and the context pack, only to bring a project's issue rows
+ * up to date with files they read anyway (SHIP-300.3); it never touches a project file or the runtime store. A failure is
  * `PortFailure`: `store.index_unavailable` (no FTS5, or a file `index rebuild` must not replace) or `store.locked`
  * (another process held it too long).
  */

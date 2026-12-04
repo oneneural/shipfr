@@ -5,7 +5,9 @@ import { machine, snapshot } from "./harness.ts";
 import { serviceFiles, shipfr, startLogged, startService } from "./service-harness.ts";
 
 // SHIP-45: read commands never change a byte or an mtime, in a project or in the data folder, even when they fail.
-// Issue commands run against Atlas (valid issues) and Messy (every problem v1 reports) from every folder.
+// Issue commands run against Atlas (valid issues) and Messy (every problem v1 reports) from every folder. One
+// exception (SHIP-300.3): issue show and the context pack bring the search index's rows for the issue files they read
+// up to date, so they may write index.sqlite (only it, and only while a row is missing or stale).
 const READS: readonly (readonly string[])[] = [
 	["project", "list"],
 	["project", "show"],
@@ -60,6 +62,22 @@ const READS: readonly (readonly string[])[] = [
 	["index", "status", "--project", "ATL"],
 	["index", "status", "--project", "NOPE"],
 ];
+
+/** The reads that may write index.sqlite, and nothing else (SHIP-300.3). */
+const INDEXED = READS.filter(
+	([command, sub]) =>
+		command === "context" || (command === "issue" && (sub === "show" || sub === "context")),
+);
+
+/** The paths of `root` that differ between two snapshots: changed, added or gone. */
+function changedPaths(before: Record<string, string>, after: Record<string, string>): string[] {
+	return [...new Set([...Object.keys(before), ...Object.keys(after)])]
+		.filter((path) => before[path] !== after[path])
+		.sort();
+}
+
+/** What issue show and the context pack may change: the index, and the data folder it is in. */
+const INDEX_ONLY = ["./shipfr-data", "./shipfr-data/index.sqlite"];
 
 /** Mounts documentation in Atlas through its descriptor, as `doc mount` would, with files the reads must leave alone. */
 function withDocs(atlas: string, home: string): void {
@@ -139,25 +157,20 @@ describe("read commands never write", () => {
 		const before = snapshot(m.home);
 
 		const codes: number[] = [];
-		for (const cwd of [
-			atlas,
-			join(atlas, "src"),
-			messy,
-			invalid,
-			newer,
-			plain,
-			copy,
-			moved,
-			m.home,
-		]) {
+		const folders = [atlas, join(atlas, "src"), messy, invalid, newer, plain, copy, moved, m.home];
+		for (const cwd of folders) {
 			for (const args of READS) {
 				codes.push((await m.run(args, cwd)).code, (await m.run([...args, "--json"], cwd)).code);
 			}
 		}
 
-		expect(snapshot(m.home)).toStrictEqual(before);
+		const after = snapshot(m.home);
+		expect(changedPaths(before, after)).toStrictEqual(INDEX_ONLY);
 		// The runs include successes and failures (bad input, not found, ambiguous), so every path is covered.
 		expect(new Set(codes)).toStrictEqual(new Set([0, 2, 3, 4]));
+		// Once the rows are current, they write nothing at all.
+		for (const cwd of folders) for (const args of INDEXED) await m.run(args, cwd);
+		expect(snapshot(m.home)).toStrictEqual(after);
 	});
 
 	it("never create the data folder, the registry or a lock", async () => {
@@ -236,6 +249,12 @@ describe("read commands never write", () => {
 		// Its start lines reach service.log just after it answers: the snapshot comes after them.
 		await startLogged(m, service);
 		const reads = [...READS, ["service", "status"]];
+		// Issue show and the context pack bring the index's rows up to date first (SHIP-300.3): only the index changes.
+		const unindexed = snapshot(m.home);
+		for (const cwd of [atlas, messy, m.home]) for (const args of INDEXED) await m.run(args, cwd);
+		expect(
+			changedPaths(unindexed, snapshot(m.home)).filter((path) => !path.includes("/service/")),
+		).toStrictEqual(INDEX_ONLY);
 
 		let before = snapshot(m.home);
 		for (const cwd of [atlas, messy, m.home]) {

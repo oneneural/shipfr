@@ -47,11 +47,12 @@ import {
 	summarize,
 } from "./executions.ts";
 import { fileNameId } from "./issue-ids.ts";
+import { type IssueLookup, lookupIssues } from "./issue-lookup.ts";
 import { type IssueFile, viewIssue } from "./issue-view.ts";
 import { findIssue, loadProjectIssues, parseIssueRef } from "./issues.ts";
 import { moveReasons } from "./move.ts";
 import { failure, success } from "./outcome.ts";
-import type { ClaimRead, ClaimReader, Clock, ContentReader } from "./ports.ts";
+import type { ClaimRead, ClaimReader, Clock, ContentReader, SearchIndex } from "./ports.ts";
 import { issuesByUid, resolvePrerequisite } from "./prerequisites.ts";
 import { DESCRIPTOR_FILE } from "./project-view.ts";
 import { submitTarget } from "./submit.ts";
@@ -59,19 +60,36 @@ import { type ProjectWorkflow, readWorkflow, statesOf } from "./workflow.ts";
 
 interface ContextPorts {
 	readonly content: ContentReader;
+	readonly index: Pick<SearchIndex, "issueLinks" | "open">;
 	readonly claims: { readonly reader: ClaimReader; readonly clock: Clock };
 }
 
 /**
  * The context pack (ADR 0015): one issue, its criteria, its completion policy, its last handoff, its prerequisites and
- * its linked documents, each named by its source, within a byte budget. A read: it writes nothing, reads the runtime
- * store read-only, never the search index, and only the files it names (all issue files only when a prerequisite's UID
- * has to be found, or the issue's file name doesn't carry its ID).
+ * its linked documents, each named by its source, within a byte budget. A read: it writes no project file, reads the
+ * runtime store read-only, and reads only the files it names. A prerequisite's UID, or an issue whose file name doesn't
+ * carry its ID, is found through the lookup (SHIP-300.3): the search index's rows stand in for the issue files whose
+ * stamps it still holds, so only the files that changed are read, and those rows are then brought up to date (the
+ * only write, and only to the index).
  */
 export async function issueContext(
-	{ content, claims }: ContextPorts,
+	ports: ContextPorts,
 	project: ProjectDetail,
 	input: Omit<IssueContextInput, "scope">,
+): Promise<Outcome<IssueContext>> {
+	const held: { lookup: IssueLookup | null } = { lookup: null };
+	try {
+		return await packIssue(ports, project, input, held);
+	} finally {
+		await held.lookup?.repair();
+	}
+}
+
+async function packIssue(
+	{ content, index, claims }: ContextPorts,
+	project: ProjectDetail,
+	input: Omit<IssueContextInput, "scope">,
+	held: { lookup: IssueLookup | null },
 ): Promise<Outcome<IssueContext>> {
 	const asked = checkInput(input);
 	if (!asked.ok) return asked;
@@ -86,17 +104,16 @@ export async function issueContext(
 	const states = statesOf(workflow);
 	const slugs = workflow.definition === null ? null : states.map((state) => state.slug);
 
-	// Every issue file, read once and only when needed.
-	let all: IssueFile[] | null = null;
-	const loadAll = async (): Promise<Outcome<IssueFile[]>> => {
-		if (all !== null) return success(all);
-		const loaded = await loadProjectIssues(content, project, workflow);
-		if (!loaded.ok) return loaded;
-		all = loaded.value.files;
-		return success(all);
+	// Every issue file through the lookup, listed once and only when needed.
+	const lookupAll = async (): Promise<Outcome<IssueLookup>> => {
+		if (held.lookup !== null) return success(held.lookup);
+		const found = await lookupIssues({ content, index, clock: claims.clock }, project, workflow);
+		if (!found.ok) return found;
+		held.lookup = found.value;
+		return success(found.value);
 	};
 
-	// The issue: by the files whose name starts with its ID, else by every file.
+	// The issue: by the files whose name starts with its ID, else through the lookup.
 	let issue: IssueFile | null = null;
 	if (wanted.value.kind === "id") {
 		const id = wanted.value.id;
@@ -114,9 +131,13 @@ export async function issueContext(
 		}
 	}
 	if (issue === null) {
-		const loaded = await loadAll();
-		if (!loaded.ok) return loaded;
-		const found = findIssue(loaded.value, wanted.value, project);
+		const lookup = await lookupAll();
+		if (!lookup.ok) return lookup;
+		const named = findIssue(lookup.value.files, wanted.value, project);
+		if (!named.ok) return named;
+		const completed = await lookup.value.complete([named.value.name]);
+		if (!completed.ok) return completed;
+		const found = findIssue(completed.value, wanted.value, project);
 		if (!found.ok) return found;
 		issue = found.value;
 	}
@@ -137,13 +158,20 @@ export async function issueContext(
 		read !== null && read.kind === "read" && read.holds === true && shown.claim !== null;
 	const warnings: Diagnostic[] = [...shown.warnings];
 
-	// Prerequisites: each entry by its UID, in list order, at most the row limit.
+	// Prerequisites: each entry by its UID, in list order, at most the row limit. The files within the limit are read;
+	// the others stand in with the values the completion policy reads (their UIDs and statuses).
 	const entries = detail.blocked_by;
 	let prerequisiteFiles: readonly IssueFile[] = [];
 	if (entries.length > 0) {
-		const loaded = await loadAll();
-		if (!loaded.ok) return loaded;
-		prerequisiteFiles = loaded.value;
+		const lookup = await lookupAll();
+		if (!lookup.ok) return lookup;
+		const byUid = issuesByUid(lookup.value.files);
+		const names = entries
+			.slice(0, CONTEXT_ROW_LIMIT)
+			.flatMap((entry) => byUid.get(entry.toLowerCase())?.name ?? []);
+		const completed = await lookup.value.complete(names);
+		if (!completed.ok) return completed;
+		prerequisiteFiles = completed.value;
 	}
 
 	const state = states.find((s) => s.slug === detail.status) ?? null;
