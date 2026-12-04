@@ -58,7 +58,10 @@ The doctor starts `shipfr mcp start` from `PATH`, as the client would, and talks
 | `mcp.handshake_failed` (exit 6) | `mcp start` exited, timed out (10 s) or resolved another project; `details.stderr` has its last 2 KiB | Run `shipfr mcp start` there yourself and read its stderr |
 | `mcp.no_tools` (exit 1) | The server listed no tools | A bug: report it |
 
-Warnings don't fail the doctor: a `shipfr` on `PATH` that isn't the one you ran (`mcp.path_mismatch`; a wrapper script that runs this one, as some package and version managers install, counts as this one), and with `--client` no entry for ShipFR (`mcp.client_not_configured`) or one that runs another command (`mcp.client_entry_differs`). For Claude Code the client check also reads, never writes, `~/.claude.json` for entries added with `claude mcp add` without `--scope project`.
+Warnings don't fail the doctor: a `shipfr` on `PATH` that isn't the one you ran (`mcp.path_mismatch`; a wrapper script that runs this one, as some package and version managers install, counts as this one), and with `--client` no entry for ShipFR (`mcp.client_not_configured`) or ShipFR's entry running something other than `shipfr mcp start` (`mcp.client_entry_differs`).
+
+- **ShipFR's entry** is one whose command is `shipfr` (or a path to it) or whose name is `shipfr`. Other servers, such as another tool's `backlog mcp start`, are left alone: the doctor never suggests replacing them.
+- **For Claude Code** the doctor reads `.mcp.json` in the folder it runs in and each folder above it up to the root of its work tree: the project folder, the Git worktree, or the bound repository's checkout or worktree when the project lives in the ShipFR home. It also reads, never writes, `~/.claude.json` for entries added with `claude mcp add` without `--scope project`. In a worktree whose `.mcp.json` is missing while the checkout setup wrote it in has the entry, the warning says so: commit the file and bring it into the worktree.
 
 The doctor can't see the `PATH` and environment of a client started some other way (from the Dock, or by another launcher). Inside a session an agent calls the MCP tool `server_info` to see the same from its side: ShipFR's version, the protocol agreed, its session, the folder, the project its calls use (or `project_problem` with the fix) and the tools.
 

@@ -12,6 +12,7 @@ import type {
 	McpClientName,
 	McpDoctor,
 	McpDoctorInput,
+	McpEntry,
 	McpProject,
 	McpTools,
 	Outcome,
@@ -20,6 +21,7 @@ import type {
 	ShipfrApi,
 	ShipfrError,
 } from "@shipfr/contracts";
+import { MCP_ENTRY_NAME } from "@shipfr/contracts";
 import { MCP_PROTOCOL_VERSIONS } from "@shipfr/mcp";
 import {
 	type ClientConfigFormat,
@@ -181,9 +183,13 @@ export async function mcpDoctor(
 	}
 
 	// client: only with --client; read-only.
-	if (input.client !== undefined) {
-		if (input.client === "claude-code" && project.value === null) skip("client", "project");
-		else ran.push(await clientCheck(deps, input.client, project.value?.path ?? null));
+	if (input.client === "codex") ran.push(await clientCheck(deps, "codex", null));
+	else if (input.client === "claude-code") {
+		if (project.value === null) skip("client", "project");
+		else {
+			const folders = claudeCodeFolders(deps.cwd, project.value, project.bound);
+			ran.push(await clientCheck(deps, "claude-code", folders));
+		}
 	}
 
 	const checks = ran.map((r) => r.check);
@@ -270,7 +276,9 @@ async function shipfrCheck(deps: McpDoctorDeps, found: string | null): Promise<R
 	};
 }
 
-async function projectCheck(deps: McpDoctorDeps): Promise<{ ran: Ran; value: McpProject | null }> {
+async function projectCheck(
+	deps: McpDoctorDeps,
+): Promise<{ ran: Ran; value: McpProject | null; bound?: string }> {
 	const scope = { cwd: deps.cwd };
 	const [shown, workflow] = await Promise.all([
 		deps.api.showProject(scope),
@@ -333,6 +341,7 @@ async function projectCheck(deps: McpDoctorDeps): Promise<{ ran: Ran; value: Mcp
 			),
 		},
 		value,
+		...(bound === undefined ? {} : { bound }),
 	};
 }
 
@@ -452,30 +461,61 @@ async function closeServer(
 	}
 }
 
-/** Read-only: does the client's file hold an entry that runs `shipfr mcp start`? */
-async function clientCheck(
-	deps: McpDoctorDeps,
-	client: McpClientName,
-	projectPath: string | null,
-): Promise<Ran> {
-	const places: { path: string; format: ClientConfigFormat; at: string[] }[] =
-		client === "claude-code"
-			? [
-					{ path: join(projectPath ?? deps.cwd, ".mcp.json"), format: "json", at: ["mcpServers"] },
-					// Claude Code's own file, read only: its local and user scopes.
-					...(projectPath === null
-						? []
-						: [
-								{
-									path: join(deps.home, ".claude.json"),
-									format: "json" as const,
-									at: ["projects", projectPath, "mcpServers"],
-								},
-							]),
-					{ path: join(deps.home, ".claude.json"), format: "json", at: ["mcpServers"] },
-				]
-			: [{ path: codexConfigPath(deps.env, deps.home), format: "toml", at: ["mcp_servers"] }];
-	let other: { path: string; name: string; command: string } | null = null;
+/**
+ * Where Claude Code started in `cwd` looks for its entry (SHIP-284): `.mcp.json` in each folder from `cwd` up to the
+ * root of the work tree it runs in (a binding's root, another worktree's root, or the project folder). `written` is
+ * where `mcp setup` writes it, the bound or registered checkout, which another worktree gets only through Git.
+ */
+interface ClaudeCodeFolders {
+	readonly reads: readonly string[];
+	readonly written: string;
+	readonly checkout: "bound" | "registered";
+}
+
+function claudeCodeFolders(
+	cwd: string,
+	project: McpProject,
+	bound: string | undefined,
+): ClaudeCodeFolders {
+	const root = project.binding?.root ?? project.worktree ?? project.path;
+	return {
+		reads: foldersUp(cwd, root),
+		written: project.binding === null ? project.path : (bound ?? project.path),
+		checkout: project.binding === null ? "registered" : "bound",
+	};
+}
+
+/** `from` and each folder above it up to `root`, nearest first; only `root` when `from` isn't inside it. */
+function foldersUp(from: string, root: string): string[] {
+	const top = resolve(root);
+	const out: string[] = [];
+	for (let at = resolve(from); ; at = dirname(at)) {
+		out.push(at);
+		if (at === top) return out;
+		if (dirname(at) === at) return [top];
+	}
+}
+
+interface Place {
+	readonly path: string;
+	readonly format: ClientConfigFormat;
+	readonly at: string[];
+}
+
+interface Found {
+	readonly runs: boolean;
+	readonly place: Place;
+	readonly name: string;
+	readonly entry: McpEntry;
+}
+
+/**
+ * ShipFR's entry in these files: the first that runs `shipfr mcp start`, else the first other entry that is ShipFR's.
+ * An entry is ShipFR's only when its command is `shipfr` or its name is the one setup writes (SHIP-287): another
+ * tool's server, such as `backlog mcp start`, is never ShipFR's, whatever its args.
+ */
+async function findEntry(places: readonly Place[]): Promise<Found | null> {
+	let other: Found | null = null;
 	for (const place of places) {
 		const read = await readClientConfig(place.path, place.format);
 		// A missing or broken file holds no entry; it is the client's, and the doctor only reads it.
@@ -483,39 +523,94 @@ async function clientCheck(
 		const servers = serversAt(read.value.value, place.at) ?? {};
 		for (const [name, value] of Object.entries(servers)) {
 			const entry = entryOf(value);
-			if (entry === null || !startsMcp(entry.args)) continue;
-			if (entry.command === "shipfr" || /[/\\]shipfr$/.test(entry.command)) {
-				return {
-					check: check("client", "ok", `${client} has the entry ${name} in ${place.path}.`, null, {
-						client,
-						path: place.path,
-						name,
-						entry,
-					}),
-				};
+			if (entry === null || !(runsShipfr(entry.command) || name === MCP_ENTRY_NAME)) continue;
+			if (runsShipfr(entry.command) && startsMcp(entry.args)) {
+				return { runs: true, place, name, entry };
 			}
-			other ??= { path: place.path, name, command: entry.command };
+			other ??= { runs: false, place, name, entry };
 		}
 	}
-	if (other !== null) {
+	return other;
+}
+
+/** Read-only: does the client's file hold ShipFR's entry, running `shipfr mcp start`? */
+async function clientCheck(
+	deps: McpDoctorDeps,
+	client: McpClientName,
+	folders: ClaudeCodeFolders | null,
+): Promise<Ran> {
+	const claude = join(deps.home, ".claude.json");
+	const places: Place[] =
+		folders === null
+			? [{ path: codexConfigPath(deps.env, deps.home), format: "toml", at: ["mcp_servers"] }]
+			: [
+					...folders.reads.map((folder) => ({
+						path: join(folder, ".mcp.json"),
+						format: "json" as const,
+						at: ["mcpServers"],
+					})),
+					// Claude Code's own file, read only: its local scope, under the folder it starts in, and its user scope.
+					...folders.reads.map((folder) => ({
+						path: claude,
+						format: "json" as const,
+						at: ["projects", folder, "mcpServers"],
+					})),
+					{ path: claude, format: "json", at: ["mcpServers"] },
+				];
+	const found = await findEntry(places);
+	if (found?.runs === true) {
+		return {
+			check: check(
+				"client",
+				"ok",
+				`${client} has the entry ${found.name} in ${found.place.path}.`,
+				null,
+				{ client, path: found.place.path, name: found.name, entry: found.entry },
+			),
+		};
+	}
+	if (found !== null) {
+		const runs = [found.entry.command, ...found.entry.args].join(" ");
 		return warned(
 			"client",
 			"mcp.client_entry_differs",
-			`${client}'s entry ${other.name} in ${other.path} runs mcp start with ${other.command}, not shipfr.`,
-			`Run \`shipfr mcp setup ${client} --write --replace --name ${other.name}\` to point it at shipfr.`,
-			{ client, ...other },
+			`${client}'s entry ${found.name} in ${found.place.path} runs \`${runs}\`, not \`shipfr mcp start\`.`,
+			`Run \`shipfr mcp setup ${client} --write --replace --name ${found.name}\` to point it at shipfr.`,
+			{ client, path: found.place.path, name: found.name, command: found.entry.command },
 		);
+	}
+	const paths = places.map((p) => p.path).filter((p, i, all) => all.indexOf(p) === i);
+	// The file setup wrote, in a checkout this worktree gets it from only through Git.
+	if (folders !== null && !folders.reads.includes(resolve(folders.written))) {
+		const written: Place = {
+			path: join(folders.written, ".mcp.json"),
+			format: "json",
+			at: ["mcpServers"],
+		};
+		const there = await findEntry([written]);
+		if (there?.runs === true) {
+			const here = join(folders.reads.at(-1) ?? deps.cwd, ".mcp.json");
+			return warned(
+				"client",
+				"mcp.client_not_configured",
+				`${client} has the entry ${there.name} in ${written.path}, the ${folders.checkout} checkout's, but started here it reads ${here}, which has none.`,
+				`Commit ${written.path} and bring that commit into this worktree: a worktree gets .mcp.json only through Git.`,
+				{ client, paths, written: written.path },
+			);
+		}
 	}
 	return warned(
 		"client",
 		"mcp.client_not_configured",
-		`${client} has no entry that starts shipfr mcp start (looked in ${places
-			.map((p) => p.path)
-			.filter((p, i, all) => all.indexOf(p) === i)
-			.join(", ")}).`,
+		`${client} has no entry that starts shipfr mcp start (looked in ${paths.join(", ")}).`,
 		`Run \`shipfr mcp setup ${client} --write\`.`,
-		{ client, paths: places.map((p) => p.path) },
+		{ client, paths },
 	);
+}
+
+/** The command of ShipFR's entry: `shipfr`, or a path to it. */
+function runsShipfr(command: string): boolean {
+	return command === "shipfr" || /[/\\]shipfr$/.test(command);
 }
 
 /** `mcp` followed by `start` among the args. */

@@ -296,4 +296,39 @@ describe("MCP in a bound repository", () => {
 		);
 		expect(dirname(join(code, ".mcp.json"))).toBe(code);
 	});
+
+	it("mcp doctor --client claude-code reads the repository's .mcp.json, in the checkout and in a worktree once Git brings it (SHIP-284)", async () => {
+		const { m, code, wt, env } = await onPath();
+		expect(shipfr(["mcp", "setup", "claude-code", "--write"], code, m, env).code).toBe(0);
+		const doctor = (cwd: string) => {
+			const run = shipfr(["mcp", "doctor", "--client", "claude-code", "--json"], cwd, m, env);
+			expect(run.code, run.stdout).toBe(0);
+			const envelope = ok(JSON.parse(run.stdout) as Envelope<McpDoctor>);
+			return { client: envelope.data.checks.at(-1), warnings: envelope.meta.warnings };
+		};
+
+		const inCheckout = doctor(join(code, "apps"));
+		expect(inCheckout.warnings).toStrictEqual([]);
+		expect(inCheckout.client).toMatchObject({
+			name: "client",
+			status: "ok",
+			details: { path: join(code, ".mcp.json"), name: "shipfr" },
+		});
+
+		// The worktree has no .mcp.json yet: the doctor says where it is and how the worktree gets it.
+		const before = doctor(join(wt, "apps", "web"));
+		expect(before.warnings.map((w) => w.code)).toStrictEqual(["mcp.client_not_configured"]);
+		expect(before.client?.message).toContain(`${join(code, ".mcp.json")}, the bound checkout's`);
+		expect(before.client?.hint).toMatch(/^Commit /);
+
+		git(m, code, "add", ".mcp.json");
+		git(m, code, "commit", "-q", "-m", "mcp");
+		git(m, wt, "merge", "-q", "--ff-only", "main");
+		const after = doctor(join(wt, "apps", "web"));
+		expect(after.warnings).toStrictEqual([]);
+		expect(after.client).toMatchObject({
+			status: "ok",
+			details: { path: join(wt, ".mcp.json"), name: "shipfr" },
+		});
+	});
 });
