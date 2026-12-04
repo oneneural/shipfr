@@ -1,9 +1,9 @@
 # ADR 0020: Browser writes
 
-- **Status:** proposed
+- **Status:** accepted, 2026-12-04, by the coordinator under decision-34 (answers 1-A, 2-A, 3-A); listed for the founder's review
 - **Date:** 2026-12-04
 - **Task:** SHIP-289.2, M3 slice 1 (SHIP-289)
-- **Deciders:** drafted by the executor (ship-cl65), for the coordinator's review
+- **Deciders:** drafted by the executor (ship-cl65), accepted by the coordinator (ship-cord-4)
 
 ## Summary
 
@@ -71,7 +71,7 @@ The service decides who writes. For a cookie request it:
 
 On `conflict.stale_revision` the web reads the issue again and compares the field it was writing:
 
-- **The field still has the value the person saw** (another field changed, or a section was appended): the web sends the same edit again with the new revision and a new key, without asking. Nothing is lost: an edit writes only its own key (ADR 0001 splices), and that key had not changed. *(Question 1: the alternative is to ask every time.)*
+- **The field still has the value the person saw** (another field changed, or a section was appended): the web sends the same edit again with the new revision and a new key, without asking. Nothing is lost: an edit writes only its own key (ADR 0001 splices), and that key had not changed. (answer 1-A)
 - **The field changed:** the field shows a conflict in place: "Changed since you opened it", the value now in the file ("theirs", with who changed it when the last event for the issue names an actor, else "another client or an editor") and the person's value ("yours"). **Keep mine** sends the person's value with the revision just read; **Take theirs** drops it. Until one is chosen, the field shows theirs and nothing is written. A further change while the view is open updates "theirs" and the revision that Keep mine will send.
 
 Nothing is ever written over a value the page has not shown.
@@ -96,11 +96,11 @@ The web's own writes publish `issue.created` and `issue.edited` like the CLI's (
 
 | Option | Trade-off | Outcome |
 | --- | --- | --- |
-| **An allowlist of methods for the cookie** | A new browser feature amends this record | **Chosen** |
+| **An allowlist of methods for the cookie** | A new browser feature amends this record | **Chosen** (answer 2-A) |
 | Keep today's rule (every method but `rebuildIndex`) | Nothing to maintain, but a page can add projects, mount folders and import | Rejected |
 | A separate browser API with its own routes | A second surface to keep in step with `ShipfrApi` | Rejected: same methods, fewer of them |
-| **Re-send without asking when the edited field is unchanged** | Quiet while agents append notes; relies on one-key splices | **Proposed** (question 1) |
-| A conflict for every stale revision | Simple, but every agent note between read and edit interrupts the person | Alternative to question 1 |
+| **Re-send without asking when the edited field is unchanged** | Quiet while agents append notes; relies on one-key splices | **Chosen** (answer 1-A) |
+| A conflict for every stale revision | Simple, but every agent note between read and edit interrupts the person | Rejected (answer 1-A) |
 | Let the service merge (edit without `expected_revision`) | No conflicts, but an edit lands over a value the page never showed | Rejected: AC-4 |
 | Pre-check every move with `check: true` when the menu opens | Gates visible before choosing, at one call per state | Not now; the refusal shows the same reasons |
 | An override in the browser | A person can force a move from the board | Not now: a later task, with its own amendment |

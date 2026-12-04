@@ -1,11 +1,20 @@
 import type { IssueSummary } from "@shipfr/contracts";
 import { Link } from "@tanstack/react-router";
 import { type ReactElement, useEffect, useRef } from "react";
+import { EditableTitle } from "../components/edit-fields.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Kbd } from "../components/ui/kbd.tsx";
 import { fileName } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
-import { goneText, IssueBody, IssueStates, Properties, useShownIssue } from "./issue-detail.tsx";
+import {
+	FieldExtras,
+	goneText,
+	IssueBody,
+	IssueStates,
+	Properties,
+	useEditing,
+	useShownIssue,
+} from "./issue-detail.tsx";
 
 /** The page's title in the browser while an issue is open, and once it closes. */
 const APP_TITLE = "ShipFR";
@@ -48,6 +57,7 @@ export function IssuePage({
 		listLoaded,
 	);
 	const title = shown === null ? null : (shown.issue.title ?? null);
+	const editing = useEditing(projectUid, issueRef, gone || error !== null ? null : shown, final);
 	// A sub-issue's breadcrumb goes through its parent, as in Linear.
 	const parent = shown?.kind === "full" ? shown.parent : null;
 
@@ -78,6 +88,7 @@ export function IssuePage({
 				<Properties
 					shown={shown}
 					project={project}
+					editing={editing}
 					className={wide ? "flex flex-col px-4 pt-1 pb-5" : "grid grid-cols-2 gap-x-6 pt-1"}
 				/>
 			</section>
@@ -149,14 +160,26 @@ export function IssuePage({
 								<span data-issue-id="" className="font-mono text-muted-foreground text-xs">
 									{heading}
 								</span>
-								<h1
-									className={cn(
-										"font-semibold text-xl leading-7",
-										title === null && "text-muted-foreground",
-									)}
-								>
-									{title ?? (shown === null ? heading : fileName(shown.issue.file))}
-								</h1>
+								{editing !== null && title !== null ? (
+									<EditableTitle
+										as="h1"
+										value={title}
+										onSave={(next) => editing.edit("title", next)}
+										className="font-semibold text-xl leading-7"
+									/>
+								) : (
+									<h1
+										className={cn(
+											"font-semibold text-xl leading-7",
+											title === null && "text-muted-foreground",
+										)}
+									>
+										{title ?? (shown === null ? heading : fileName(shown.issue.file))}
+									</h1>
+								)}
+								{shown === null ? null : (
+									<FieldExtras editing={editing} field="title" issue={shown.issue} />
+								)}
 							</header>
 							{wide || rail === null ? null : rail}
 							{gone ? (

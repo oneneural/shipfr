@@ -89,8 +89,9 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 
 	/**
 	 * The service token in `Authorization` works everywhere under `/v1/`. Without one, a signed-in browser's cookie
-	 * works for the API, the event stream and the status, and only from the service's own pages: a POST must carry
-	 * the service's Origin, and `Sec-Fetch-Site`, when sent, must be `same-origin`.
+	 * works for ADR 0020's list of methods, the event stream and the status, and only from the service's own pages: a
+	 * POST must carry the service's Origin and a JSON body (no form another page could send without a preflight), and
+	 * `Sec-Fetch-Site`, when sent, must be `same-origin`.
 	 */
 	const authenticate = (c: Context): Via | Response => {
 		const authorization = c.req.header("authorization");
@@ -107,7 +108,8 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 		const site = c.req.header("sec-fetch-site");
 		if (
 			(site !== undefined && site !== "same-origin") ||
-			(c.req.method !== "GET" && c.req.header("origin") === undefined)
+			(c.req.method !== "GET" &&
+				(c.req.header("origin") === undefined || !isJson(c.req.header("content-type"))))
 		) {
 			return refuse(c, 403, "origin", "A browser may call the service only from its own pages.");
 		}
@@ -309,25 +311,53 @@ function refuse(c: Context, status: 401 | 403, reason: RefusedReason, message: s
 }
 
 /**
- * The routes a signed-in browser may call: the API, the event stream and the status, never stop, a new code or a
- * rebuild of the index (a maintenance step, taken from the CLI).
+ * The methods a signed-in browser may call (ADR 0020): the reads the web app uses, creating an issue and editing one.
+ * Everything else, the project, home, binding, mount, import, workflow, document, milestone, claim, agent and
+ * execution writes and the index rebuild, needs the token. A new browser feature amends ADR 0020 and this list.
  */
+const BROWSER_METHODS: readonly Method[] = [
+	"listProjects",
+	"showProject",
+	"listIssues",
+	"showIssue",
+	"listMilestones",
+	"showMilestone",
+	"listDocs",
+	"showDoc",
+	"search",
+	"indexStatus",
+	"showWorkflow",
+	"listAgents",
+	"createIssue",
+	"editIssue",
+];
+
+/** The routes a signed-in browser may call: ADR 0020's methods, the event stream and the status. */
 const BROWSER_ROUTES: ReadonlySet<string> = new Set([
-	...Object.entries(API_ROUTES)
-		.filter(([method]) => method !== "rebuildIndex")
-		.map(([, path]) => `POST ${path}`),
+	...BROWSER_METHODS.map((method) => `POST ${API_ROUTES[method]}`),
 	`GET ${EVENTS_ROUTE}`,
 	`GET ${SERVICE_STATUS_ROUTE}`,
 ]);
 
 /**
  * A signed-in browser's request as the local user makes it: an edit's `actor` is the user the service runs as, never
- * a name the page sent, so the change event says who it was (SHIP-271.8).
+ * a name the page sent, so the change event says who it was (SHIP-271.8). A page holds no claim and has no override
+ * (ADR 0020), so a `holder` or `override` it sends is dropped.
  */
 function asBrowser(method: Method, input: unknown, user: string | undefined): unknown {
 	if (method !== "editIssue" || typeof input !== "object" || input === null) return input;
-	const { actor: _sent, ...rest } = input as { readonly actor?: string };
+	const {
+		actor: _actor,
+		holder: _holder,
+		override: _override,
+		...rest
+	} = input as { readonly actor?: string; readonly holder?: unknown; readonly override?: unknown };
 	return user === undefined ? rest : { ...rest, actor: user };
+}
+
+/** Whether a `Content-Type` names JSON: `application/json`, with or without parameters. */
+function isJson(type: string | undefined): boolean {
+	return type?.split(";")[0]?.trim().toLowerCase() === "application/json";
 }
 
 /** The value of one cookie in a `Cookie` header. */

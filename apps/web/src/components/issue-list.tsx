@@ -1,6 +1,6 @@
 import type { IssueListItem } from "@shipfr/contracts";
 import { Link } from "@tanstack/react-router";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, Plus } from "lucide-react";
 import type { ReactElement } from "react";
 import {
 	fileName,
@@ -39,6 +39,8 @@ export interface IssueListProps {
 	/** Keeps each row's element, for focus and scrolling, by ref. */
 	readonly rowRef: (ref: string, element: HTMLAnchorElement | null) => void;
 	readonly onFocusRow: (ref: string) => void;
+	/** Opens quick create in a group's state (its +); none while the project can't be written. */
+	readonly onCreateIn?: (status: string) => void;
 }
 
 /** Wireframe 01's list: one section per status, then a row per issue. Every row is a link to its detail. */
@@ -50,6 +52,7 @@ export function IssueList({
 	now,
 	rowRef,
 	onFocusRow,
+	onCreateIn,
 }: IssueListProps): ReactElement {
 	const tabbable = selected ?? (groups[0]?.issues[0] ? issueRef(groups[0].issues[0]) : null);
 	return (
@@ -79,6 +82,18 @@ export function IssueList({
 							<span className="font-normal text-muted-foreground tabular-nums">
 								{group.issues.length}
 							</span>
+							{onCreateIn === undefined || group.status === null ? null : (
+								<button
+									type="button"
+									data-create-in={group.status}
+									aria-label={`New issue in ${group.label}`}
+									title={`New issue in ${group.label}`}
+									onClick={() => onCreateIn(group.status as string)}
+									className="ml-auto rounded-sm p-1 text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+								>
+									<Plus className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+								</button>
+							)}
 						</h2>
 						<ul>
 							{group.issues.map((issue) => {

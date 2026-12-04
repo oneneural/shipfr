@@ -1,5 +1,6 @@
 import { createServiceClient, type ServiceClient } from "@shipfr/client";
 import type {
+	AgentList,
 	DocList,
 	DocShow,
 	IndexStatus,
@@ -120,6 +121,13 @@ export const searchQuery = (query: string, projectUid: string | null) =>
 		placeholderData: keepPreviousData,
 		retry: false,
 	});
+
+/** The agent profiles (`agents.json`), whose names the assignee picker suggests (ADR 0020). */
+export const agentsQuery = queryOptions({
+	queryKey: ["agents"],
+	queryFn: (): Promise<AgentList> => unwrap(service.listAgents()),
+	retry: false,
+});
 
 /** How current the index is for every project (read-only); the status bar shows it. */
 export const indexStatusQuery = queryOptions({

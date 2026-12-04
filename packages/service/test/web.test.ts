@@ -327,6 +327,89 @@ describe("a signed-in browser's calls", () => {
 		expect(unnamed.inputs).toStrictEqual([withoutActor]);
 	});
 
+	it("calls only ADR 0020's list: the app's reads, createIssue and editIssue (SHIP-289.2)", async () => {
+		const { fromPage, cookie, calls } = await signedIn();
+		const allowed = [
+			"listProjects",
+			"showProject",
+			"listIssues",
+			"showIssue",
+			"listMilestones",
+			"showMilestone",
+			"listDocs",
+			"showDoc",
+			"search",
+			"indexStatus",
+			"showWorkflow",
+			"listAgents",
+			"createIssue",
+			"editIssue",
+		] as const;
+		for (const method of allowed) {
+			expect((await fromPage(API_ROUTES[method], cookie)).status, method).not.toBe(403);
+		}
+		const others = (Object.keys(API_ROUTES) as (keyof typeof API_ROUTES)[]).filter(
+			(method) => !(allowed as readonly string[]).includes(method),
+		);
+		expect(others).toEqual(
+			expect.arrayContaining(["addProject", "setHome", "mountDocs", "importBacklog", "claimIssue"]),
+		);
+		for (const method of others) {
+			const response = await fromPage(API_ROUTES[method], cookie);
+			expect(response.status, method).toBe(403);
+			expect(await response.json()).toMatchObject({
+				error: { code: "service.refused", details: { reason: "token" } },
+			});
+		}
+		expect(calls.filter((name) => !(allowed as readonly string[]).includes(name))).toEqual([]);
+	});
+
+	it("still lets the token call every method", async () => {
+		const { request } = setup();
+		for (const path of [API_ROUTES.addProject, API_ROUTES.claimIssue, API_ROUTES.mountDocs]) {
+			const response = await request(path, {
+				method: "POST",
+				headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+				body: "{}",
+			});
+			// Past the checks: the body is judged by the method's schema.
+			expect(await response.json()).toMatchObject({ error: { code: "invalid_input" } });
+		}
+	});
+
+	it.each([
+		["text/plain", { "content-type": "text/plain" }],
+		["a form", { "content-type": "application/x-www-form-urlencoded" }],
+		["no content type", { "content-type": "" }],
+	])("refuses a cookie POST sent as %s with 403", async (_name, headers) => {
+		const { request, cookie, calls } = await signedIn();
+		const response = await request(API_ROUTES.listProjects, {
+			method: "POST",
+			headers: { origin: BASE, "sec-fetch-site": "same-origin", cookie, ...headers },
+			body: "{}",
+		});
+		expect(response.status).toBe(403);
+		expect(await response.json()).toMatchObject({
+			error: { code: "service.refused", details: { reason: "origin" } },
+		});
+		expect(calls).toEqual([]);
+	});
+
+	it("drops a claim holder and an override a page sends with an edit", async () => {
+		const { request, cookie, inputs } = await signedIn("dana");
+		const edit = { scope: { cwd: "/" }, ref: "ATL-1", status: "done" };
+		await request(API_ROUTES.editIssue, {
+			method: "POST",
+			headers: { "content-type": "application/json", cookie, origin: BASE },
+			body: JSON.stringify({
+				...edit,
+				holder: { token: "x".repeat(43), actor: "ship-cl1", via: "cli" },
+				override: { reason: "because" },
+			}),
+		});
+		expect(inputs).toStrictEqual([{ ...edit, actor: "dana" }]);
+	});
+
 	it("never lets the cookie stand in for a wrong token", async () => {
 		const { fromPage, cookie } = await signedIn();
 		const response = await fromPage(API_ROUTES.listProjects, cookie, {

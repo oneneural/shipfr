@@ -15,7 +15,17 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { AlertTriangle, FileText, Flag, X } from "lucide-react";
 import { type ReactElement, type ReactNode, useMemo } from "react";
-import { issueQuery } from "../api.ts";
+import { agentsQuery, issueQuery, issuesQuery } from "../api.ts";
+import { lastChangeBy } from "../changes.ts";
+import {
+	AssigneePicker,
+	ConflictView,
+	EditableTitle,
+	FieldNoticeView,
+	LabelsPicker,
+	PriorityPicker,
+	StatusPicker,
+} from "../components/edit-fields.tsx";
 import { Markdown } from "../components/markdown.tsx";
 import { PriorityIcon, priorityText } from "../components/priority-icon.tsx";
 import { Problems } from "../components/problems.tsx";
@@ -25,6 +35,8 @@ import { Button } from "../components/ui/button.tsx";
 import { Kbd } from "../components/ui/kbd.tsx";
 import { bodyCriteria } from "../criteria.ts";
 import { REFUSAL_TEXT } from "../docs.ts";
+import { type IssueEdits, useIssueEdits } from "../editing.ts";
+import { type EditField, fieldValue, suggestions } from "../edits.ts";
 import { useIssueRefs } from "../issue-refs.ts";
 import { fileName, fullTime, holderVia, isFileRef, shortTime } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
@@ -129,6 +141,79 @@ export function IssueStates({
 	return <StatesContext.Provider value={value}>{children}</StatesContext.Provider>;
 }
 
+/** Editing the shown issue in place (ADR 0020), with what its pickers suggest; null while it can't be edited. */
+export interface Editing extends IssueEdits {
+	readonly assignees: readonly string[];
+	readonly labels: readonly string[];
+}
+
+/**
+ * The shown issue's editing: open once it has an ID or UID, a revision, and a valid file (a read-only or invalid file
+ * is never written). The pickers suggest the values the project's issues use, and the agent profiles' names.
+ */
+export function useEditing(
+	projectUid: string,
+	issueRef: string,
+	shown: Shown | null,
+	final: boolean,
+): Editing | null {
+	const edits = useIssueEdits(projectUid, issueRef);
+	const issues = useQuery(issuesQuery(projectUid)).data?.issues;
+	const agents = useQuery(agentsQuery).data?.agents;
+	const issue = shown?.issue;
+	const assignees = useMemo(
+		() =>
+			suggestions(
+				issues ?? [],
+				"assignee",
+				(agents ?? []).map((agent) => agent.name),
+				[],
+			),
+		[issues, agents],
+	);
+	const labels = useMemo(
+		() => suggestions(issues ?? [], "labels", [], issue?.labels ?? []),
+		[issues, issue?.labels],
+	);
+	const editable =
+		!final &&
+		issue !== undefined &&
+		issue.valid &&
+		issue.revision !== null &&
+		(issue.id ?? issue.uid) !== null;
+	return editable ? { ...edits, assignees, labels } : null;
+}
+
+/** Under an edited field: why its last edit didn't land, or its conflict to settle. */
+export function FieldExtras({
+	editing,
+	field,
+	issue,
+}: {
+	editing: Editing | null;
+	field: EditField;
+	issue: IssueSummary;
+}): ReactElement | null {
+	const states = useStates();
+	if (editing === null) return null;
+	if (editing.conflict?.field === field) {
+		return (
+			<ConflictView
+				conflict={editing.conflict}
+				theirs={fieldValue(issue, field)}
+				by={lastChangeBy(issue.uid)}
+				states={states}
+				onKeepMine={editing.keepMine}
+				onTakeTheirs={editing.takeTheirs}
+			/>
+		);
+	}
+	if (editing.notice?.field === field) {
+		return <FieldNoticeView notice={editing.notice} onDismiss={editing.dismiss} />;
+	}
+	return null;
+}
+
 /** The pane's and the page's words for an issue that is gone. */
 export function goneText(heading: string, projectName: string): string {
 	return `${heading} is no longer in ${projectName}: it was deleted, renamed to another ID or moved.`;
@@ -218,16 +303,26 @@ function Content({
 	issueRef: string;
 }): ReactElement {
 	const { issue } = shown;
+	const editing = useEditing(projectUid, issueRef, shown, final);
 	return (
 		<article className="flex flex-col animate-in fade-in [animation-duration:150ms]">
-			<h2
-				className={cn(
-					"border-b px-5 pt-5 pb-4 font-semibold text-xl",
-					issue.title === null && "text-muted-foreground",
+			<div className="border-b px-5 pt-5 pb-4">
+				{editing !== null && issue.title !== null ? (
+					<EditableTitle
+						as="h2"
+						value={issue.title}
+						onSave={(title) => editing.edit("title", title)}
+						className="font-semibold text-xl"
+					/>
+				) : (
+					<h2
+						className={cn("font-semibold text-xl", issue.title === null && "text-muted-foreground")}
+					>
+						{issue.title ?? fileName(issue.file)}
+					</h2>
 				)}
-			>
-				{issue.title ?? fileName(issue.file)}
-			</h2>
+				<FieldExtras editing={editing} field="title" issue={issue} />
+			</div>
 			<div className="grid grid-cols-1 @min-[520px]:grid-cols-[minmax(0,1fr)_196px]">
 				<div className="order-2 flex min-w-0 flex-col gap-4 px-5 py-5 @min-[520px]:order-1">
 					<IssueBody
@@ -241,6 +336,7 @@ function Content({
 				<Properties
 					shown={shown}
 					project={project}
+					editing={editing}
 					className="order-1 grid grid-cols-2 gap-x-6 border-b px-5 py-3 @min-[520px]:order-2 @min-[520px]:flex @min-[520px]:flex-col @min-[520px]:border-b-0 @min-[520px]:border-l @min-[520px]:px-4 @min-[520px]:py-5"
 				/>
 			</div>
@@ -398,10 +494,13 @@ function SubIssues({
 export function Properties({
 	shown,
 	project,
+	editing = null,
 	className,
 }: {
 	shown: Shown;
 	project: string;
+	/** Editing in place (ADR 0020); without it, the properties only read. */
+	editing?: Editing | null;
 	className: string;
 }): ReactElement {
 	const { issue } = shown;
@@ -410,10 +509,19 @@ export function Properties({
 	return (
 		<dl className={className}>
 			<Property label="Status">
-				<span className="flex items-center gap-1.5">
-					<StatusIcon status={issue.status} />
-					{issue.status === null ? "None" : statusLabel(issue.status, states)}
-				</span>
+				{editing === null ? (
+					<span className="flex items-center gap-1.5">
+						<StatusIcon status={issue.status} />
+						{issue.status === null ? "None" : statusLabel(issue.status, states)}
+					</span>
+				) : (
+					<StatusPicker
+						status={issue.status}
+						states={states}
+						onPick={(status) => editing.edit("status", status)}
+					/>
+				)}
+				<FieldExtras editing={editing} field="status" issue={issue} />
 			</Property>
 			{shown.kind === "full" && shown.parent !== null ? (
 				<Property label="Parent">
@@ -465,13 +573,30 @@ export function Properties({
 				);
 			})}
 			<Property label="Priority">
-				<span className="flex items-center gap-1.5">
-					<PriorityIcon priority={issue.priority} />
-					{priorityText(issue.priority)}
-				</span>
+				{editing === null ? (
+					<span className="flex items-center gap-1.5">
+						<PriorityIcon priority={issue.priority} />
+						{priorityText(issue.priority)}
+					</span>
+				) : (
+					<PriorityPicker
+						priority={issue.priority}
+						onPick={(priority) => editing.edit("priority", priority)}
+					/>
+				)}
+				<FieldExtras editing={editing} field="priority" issue={issue} />
 			</Property>
 			<Property label="Assignee">
-				{issue.assignee ?? <span className="text-muted-foreground">Unassigned</span>}
+				{editing === null ? (
+					(issue.assignee ?? <span className="text-muted-foreground">Unassigned</span>)
+				) : (
+					<AssigneePicker
+						assignee={issue.assignee}
+						suggestions={editing.assignees}
+						onPick={(assignee) => editing.edit("assignee", assignee)}
+					/>
+				)}
+				<FieldExtras editing={editing} field="assignee" issue={issue} />
 			</Property>
 			{shown.kind === "full" && shown.claim !== null ? <ClaimedBy claim={shown.claim} /> : null}
 			{shown.kind === "full" && shown.milestone !== null ? (
@@ -480,7 +605,13 @@ export function Properties({
 				</Property>
 			) : null}
 			<Property label="Labels">
-				{issue.labels.length === 0 ? (
+				{editing !== null ? (
+					<LabelsPicker
+						labels={issue.labels}
+						suggestions={editing.labels}
+						onChange={(labels) => editing.edit("labels", labels)}
+					/>
+				) : issue.labels.length === 0 ? (
 					<span className="text-muted-foreground">None</span>
 				) : (
 					<span className="flex flex-wrap gap-1">
@@ -494,6 +625,7 @@ export function Properties({
 						))}
 					</span>
 				)}
+				<FieldExtras editing={editing} field="labels" issue={issue} />
 			</Property>
 			{full?.estimate ? (
 				<Property label="Estimate">
