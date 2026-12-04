@@ -71,4 +71,13 @@ Checked on 2026-12-03 under a temporary `HOME` and `CODEX_HOME`, with no model c
 | Claude Code | 2.1.335 | `claude mcp add --scope project` writes the `.mcp.json` shape ShipFR reads and writes (its `type` and `env` keys kept); `claude mcp list` reads the entry `--write` added and, once the project's server is approved, starts `shipfr mcp start` and reports it connected |
 | Codex | 0.172.0 | `codex mcp add` writes the same bytes `--write` adds to its `config.toml`; `codex mcp list` reads the entry; `codex exec` starts the server in its working folder (where it runs, or `-C`) |
 
-The run with the real clients and a model is M2.1's (decision-36).
+On 2026-12-04, both clients used a model and ShipFR MCP in the real ShipFR workspace (decision-36, SHIP-283.6). Each ran `issue_next` with `claim: true` and `start: true`, then `issue_context`, `issue_move`, `issue_section` for the plan, `execution_progress`, `issue_criteria`, `execution_handoff` and `issue_submit`.
+
+| Client | Version | Agent | How it connected | Result |
+| --- | --- | --- | --- | --- |
+| Claude Code | 2.1.336 | `ship-cl59` | Started in a product repo worktree with `--mcp-config .mcp.json --strict-mcp-config`. The server received `SHIPFR_AGENT` and `SHIPFR_ACTOR` from the client environment. | Submitted SHIP-261 for review ([PR 98](https://github.com/oneneural/shipfr/pull/98)). |
+| Codex | 0.172.0 | `ship-cx1` | Used the user-level `shipfr` entry in `config.toml` and overrode its args with `-c` to run `mcp start --agent ship-cx1 --actor ship-cx1`. The server started in Codex's working folder, `~/Projects/shipfr`, and resolved SHIP through the workspace's repository binding. The server reported `codex-mcp-client`. | Submitted SHIP-263 for review ([PR 99](https://github.com/oneneural/shipfr/pull/99)). A separate `issue_claim` on SHIP-261 returned `conflict.claim_held`. |
+
+- Codex asked to trust the repository root when started in a linked worktree of an untrusted repository. A `-c projects.<path>.trust_level` override did not skip the prompt.
+- The Codex `workspace-write` sandbox blocked the test suite's `ps` scan and the smoke test's `sandbox-exec`.
+- The run found SHIP-288. The `issue_criteria` response showed stale issue progress after both criteria were checked. A fresh `issue_show` reported the correct progress.
