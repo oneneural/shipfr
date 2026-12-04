@@ -1,4 +1,5 @@
 import type { ClaimView } from "./claim.ts";
+import type { IssueComments } from "./comment.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 import type { DocumentRefusal } from "./docs.ts";
 import type { ExecutionView } from "./execution.ts";
@@ -437,6 +438,11 @@ export interface IssueShow {
 	 * there is none or the runtime store can't be read.
 	 */
 	readonly execution: ExecutionView | null;
+	/**
+	 * The issue's comments (ADR 0021): how many there are and the latest `COMMENTS_SHOWN`, oldest first. Absent only
+	 * from a service older than v0.11.
+	 */
+	readonly comments?: IssueComments;
 	/** The project's workflow states, in workflow order, to show each status by its label; empty while invalid. */
 	readonly states: readonly WorkflowState[];
 }

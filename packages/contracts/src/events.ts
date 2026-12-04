@@ -9,7 +9,8 @@ import type { EditableField, MoveOverride } from "./issue.ts";
  * `project.edited`, and a mounted document's file `document.changed`; `doc create` and `doc update` give
  * `document.changed` with origin `shipfr` (ADR 0017). Opening an execution, appending an entry to it (a progress report, a handoff or a resume)
  * and ending it give `execution.started`, `execution.updated` and `execution.ended` (ADR 0014), naming the execution
- * and its issue. A client meeting a kind it doesn't know reads the project again.
+ * and its issue. Adding a comment gives `comment.added` (ADR 0021), naming the comment and its issue. A client meeting
+ * a kind it doesn't know reads the project again.
  */
 export type ChangeKind =
 	| "issue.created"
@@ -27,6 +28,7 @@ export type ChangeKind =
 	| "execution.started"
 	| "execution.updated"
 	| "execution.ended"
+	| "comment.added"
 	| "document.changed";
 
 /** Who made a change: the service itself (through the CLI, MCP or the API), or something else (an editor, git). */
@@ -118,6 +120,13 @@ export interface RecordChange {
 	 */
 	readonly agent?: string;
 	readonly session?: string;
+	/** The comment a `comment.added` is about (ADR 0021); absent otherwise. */
+	readonly comment?: {
+		readonly uid: string;
+		readonly id: string;
+		/** Relative to the project root. */
+		readonly file: string;
+	};
 	/** The execution an `execution.*` change is about; absent otherwise. */
 	readonly execution?: {
 		readonly uid: string;

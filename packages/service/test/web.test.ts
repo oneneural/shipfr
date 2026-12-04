@@ -363,6 +363,9 @@ describe("a signed-in browser's calls", () => {
 				"releaseClaim",
 				"revokeClaim",
 				"renewClaim",
+				// Comments need the token until the browser shows them (ADR 0021).
+				"addComment",
+				"listComments",
 			]),
 		);
 		for (const method of others) {

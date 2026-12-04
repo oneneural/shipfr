@@ -13,7 +13,7 @@ shipfr issue edit MYP-1 --priority high --assignee dana --due 2026-12-15
 shipfr issue edit MYP-1 --clear assignee
 shipfr doc mount docs   # your docs, read where they are; doc list, doc show
 shipfr issue edit MYP-1 --add-doc docs/guide.md
-shipfr search login     # issues and documents, offline
+shipfr search login     # issues, documents and comments, offline
 shipfr open       # ShipFR in your browser, signed in, on this project
 shipfr mcp start   # for a coding agent: an MCP server on stdio, in its MCP configuration
 shipfr --help

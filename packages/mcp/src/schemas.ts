@@ -1,4 +1,7 @@
 import {
+	COMMENT_BODY_MAX,
+	COMMENTS_LIMIT_DEFAULT,
+	COMMENTS_LIMIT_MAX,
 	type CreateDocInput,
 	type CreateIssueInput,
 	type CreateMilestoneInput,
@@ -98,6 +101,16 @@ export type SearchArgs = Project & {
 	readonly cursor?: string;
 };
 export type IssueCreateArgs = Project & Omit<CreateIssueInput, "scope" | "actor">;
+export type IssueCommentArgs = Project & {
+	readonly ref: string;
+	readonly body: string;
+	readonly idempotency_key?: string;
+};
+export type IssueCommentsArgs = Project & {
+	readonly ref: string;
+	readonly limit?: number;
+	readonly cursor?: string;
+};
 export type MilestoneListArgs = Project & Paging;
 export type MilestoneShowArgs = Project & { readonly ref: string };
 export type MilestoneCreateArgs = Project & Omit<CreateMilestoneInput, "scope">;
@@ -508,6 +521,34 @@ export const issueCreateSchema = exact<IssueCreateArgs>()(
 			)
 			.exactOptional(),
 		idempotency_key: idempotencyKey,
+	}),
+);
+
+export const issueCommentSchema = exact<IssueCommentArgs>()(
+	z.strictObject({
+		project,
+		ref,
+		body: text.describe(
+			`The comment, Markdown: at least one character that isn't white space, at most ${COMMENT_BODY_MAX} bytes.`,
+		),
+		idempotency_key: idempotencyKey,
+	}),
+);
+
+export const issueCommentsSchema = exact<IssueCommentsArgs>()(
+	z.strictObject({
+		project,
+		ref,
+		limit: z
+			.number()
+			.int()
+			.min(1)
+			.max(COMMENTS_LIMIT_MAX)
+			.describe(
+				`How many comments to return, 1 to ${COMMENTS_LIMIT_MAX}; default ${COMMENTS_LIMIT_DEFAULT}.`,
+			)
+			.exactOptional(),
+		cursor,
 	}),
 );
 

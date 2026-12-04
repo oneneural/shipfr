@@ -11,10 +11,10 @@ import type {
 	ProjectDetail,
 	ProjectList,
 	ProjectSummary,
-	SearchResult,
 } from "@shipfr/contracts";
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
 import { PAUSE_POLL_MS, type Pause, pauseOf } from "./paused.ts";
+import { type ShownResult, shownResult } from "./search.ts";
 import { ApiError, unwrap } from "./state.ts";
 
 /**
@@ -130,12 +130,14 @@ export const SEARCH_VIEW_LIMIT = 50;
 export const searchQuery = (query: string, projectUid: string | null) =>
 	queryOptions({
 		queryKey: ["search", projectUid ?? "all", query],
-		queryFn: (): Promise<SearchResult> =>
-			unwrap(
-				service.search(
-					projectUid === null
-						? { scope: { cwd: NO_FOLDER }, all: true, query, limit: SEARCH_VIEW_LIMIT }
-						: { scope: { cwd: NO_FOLDER, project: projectUid }, query, limit: SEARCH_VIEW_LIMIT },
+		queryFn: async (): Promise<ShownResult> =>
+			shownResult(
+				await unwrap(
+					service.search(
+						projectUid === null
+							? { scope: { cwd: NO_FOLDER }, all: true, query, limit: SEARCH_VIEW_LIMIT }
+							: { scope: { cwd: NO_FOLDER, project: projectUid }, query, limit: SEARCH_VIEW_LIMIT },
+					),
 				),
 			),
 		placeholderData: keepPreviousData,

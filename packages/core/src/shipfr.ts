@@ -13,6 +13,8 @@ import { addAgent, listAgents, removeAgent, showAgent } from "./agents.ts";
 import { applyBacklogImport } from "./apply-backlog.ts";
 import { bindRepository, unbindRepository } from "./bind-repository.ts";
 import { type ClaimOperation, type ClaimRequest, parseRequest, resetClaims } from "./claims.ts";
+import { listComments } from "./comment-reads.ts";
+import { addComment } from "./comment-writes.ts";
 import { issueContext } from "./context.ts";
 import { createIssue } from "./create-issue.ts";
 import { createProject } from "./create-project.ts";
@@ -311,6 +313,14 @@ export function createShipfr(ports: Ports): ShipfrApi {
 			guard(() => inProject(scope, "write", (project) => rankIssue(ports, project, input))),
 		createIssue: ({ scope, ...input }) =>
 			guard(() => inProject(scope, "write", (project) => createIssue(ports, project, input))),
+		// A comment is a new file in `.shipfr/comments/` (ADR 0021): the writer, the project lock, the branch gate and the
+		// journal, as a create; the issue file is never written.
+		addComment: ({ scope, ...input }) =>
+			guard(() => inProject(scope, "write", (project) => addComment(ports, project, input))),
+		listComments: ({ scope, ...input }) =>
+			guard(() =>
+				inProject(scope, "read", (project) => listComments(reader.content, project, input)),
+			),
 		// Milestone files and the issues whose progress they derive: read through the reader only (ADR 0017).
 		listMilestones: ({ scope }) =>
 			guard(() => inProject(scope, "read", (project) => listMilestones(reader.content, project))),

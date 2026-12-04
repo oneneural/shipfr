@@ -48,7 +48,9 @@ async function atlasWithDocs(m: M): Promise<string> {
 }
 
 const where = (result: SearchResult): string[] =>
-	result.hits.map((hit) => (hit.kind === "issue" ? (hit.id ?? hit.file) : hit.path));
+	result.hits.map((hit) =>
+		hit.kind === "issue" ? (hit.id ?? hit.file) : hit.kind === "comment" ? hit.id : hit.path,
+	);
 
 async function search(m: M, cwd: string, ...args: string[]): Promise<SearchResult> {
 	return success<SearchResult>(await m.run(["search", ...args, "--json"], cwd)).data;

@@ -34,9 +34,10 @@ import { errorCode } from "./io-failure.ts";
 /**
  * `PRAGMA user_version`: a schema change raises it, and an older file is emptied and built again, never migrated. 3
  * (SHIP-282.5): an earlier build indexed a dotted ID (`ATL-42.1`, ADR 0017) as no ID, so its rows are built again. 4
- * (SHIP-300.3): each issue's `blocked_by` and `parent_uid`, for finding issues by UID without reading every file.
+ * (SHIP-300.3): each issue's `blocked_by` and `parent_uid`, for finding issues by UID without reading every file. 5
+ * (SHIP-300.4, ADR 0021): comment files, each with its issue's UID (in `parent_uid`), its `actor` and `created_at`.
  */
-export const INDEX_SCHEMA_VERSION = 4;
+export const INDEX_SCHEMA_VERSION = 5;
 
 /** `PRAGMA application_id`, "SHPI": tells the index from the runtime store ("SHPR") and any other database. */
 const APPLICATION_ID = 0x53485049;
@@ -536,7 +537,8 @@ function apply(db: DatabaseSync, batch: IndexBatch): IndexAnswer | null {
 	const insertLink = db.prepare("INSERT OR IGNORE INTO links (entry_id, path) VALUES (?, ?)");
 	const insertEntry = db.prepare(
 		`INSERT INTO entries (project_uid, key, kind, path, stamp, ref_id, id_key, uid, status, mount, title, blocked_by,
-			parent_uid, path_fold, searchable, head) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+			parent_uid, actor, created_at, path_fold, searchable, head)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
 	);
 	const insertText = db.prepare(
 		"INSERT INTO texts (rowid, ref, title, labels, body) VALUES (?, ?, ?, ?, ?)",
@@ -591,6 +593,8 @@ function put(
 		entry.title,
 		JSON.stringify(entry.blockedBy),
 		entry.parentUid,
+		entry.actor ?? null,
+		entry.createdAt ?? null,
 		entry.path.normalize("NFC").toLowerCase(),
 		entry.searchable ? 1 : 0,
 		body.slice(0, HEAD_CHARS),
@@ -617,12 +621,22 @@ interface RowData {
 	readonly mount: string | null;
 	readonly title: string | null;
 	readonly head: string;
+	readonly parent_uid: string | null;
+	readonly actor: string | null;
+	readonly created_at: string | null;
+	readonly issue_id: string | null;
+	readonly issue_title: string | null;
 	readonly sb?: string;
 	readonly st?: string;
 }
 
-const COLUMNS =
-	"e.id, e.project_uid, e.kind, e.path, e.ref_id, e.uid, e.status, e.mount, e.title, e.head";
+/** A comment's issue as indexed now (ADR 0021): the first issue row with its UID, read at answer time. */
+const COMMENT_ISSUE = (column: string): string =>
+	`CASE WHEN e.kind = 'comment' THEN (SELECT i.${column} FROM entries i WHERE i.project_uid = e.project_uid
+		AND i.kind = 'issue' AND i.uid = e.parent_uid ORDER BY i.path LIMIT 1) END`;
+
+const COLUMNS = `e.id, e.project_uid, e.kind, e.path, e.ref_id, e.uid, e.status, e.mount, e.title, e.head,
+	e.parent_uid, e.actor, e.created_at, ${COMMENT_ISSUE("ref_id")} AS issue_id, ${COMMENT_ISSUE("title")} AS issue_title`;
 
 function answer(db: DatabaseSync, query: IndexQuery): IndexAnswer {
 	const projects = JSON.stringify(query.projectUids);
@@ -679,6 +693,17 @@ function rowOf(row: RowData): IndexRow {
 		status: row.status,
 		mount: row.mount,
 		title: row.title,
+		...(row.kind === "comment"
+			? {
+					comment: {
+						issueUid: row.parent_uid,
+						issueId: row.issue_id,
+						issueTitle: row.issue_title,
+						actor: row.actor,
+						createdAt: row.created_at,
+					},
+				}
+			: {}),
 		snippets:
 			row.sb === undefined || row.st === undefined
 				? null
@@ -822,6 +847,8 @@ function createSchema(db: DatabaseSync): void {
 			title TEXT,
 			blocked_by TEXT NOT NULL DEFAULT '[]',
 			parent_uid TEXT,
+			actor TEXT,
+			created_at TEXT,
 			path_fold TEXT NOT NULL,
 			searchable INTEGER NOT NULL,
 			head TEXT NOT NULL,

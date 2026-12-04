@@ -10,6 +10,7 @@ import type {
 	WorkflowState,
 } from "@shipfr/contracts";
 import { type LiveClaims, liveClaims, shownClaim } from "./claims.ts";
+import { issueCommentsOf } from "./comments.ts";
 import { blockerOf, blocksOf } from "./dependencies.ts";
 import { liveExecutionOf } from "./execution-reads.ts";
 import {
@@ -285,6 +286,17 @@ async function showFound(
 		read === null
 			? null
 			: await liveExecutionOf(content, project, match.detail.id, read, shown.claim, now);
+	// Only the issue's comment files (ADR 0021); a folder that can't be read is a warning, not a failed show.
+	const comments = await issueCommentsOf(content, project, match.detail);
+	const commentWarnings = comments.ok
+		? []
+		: [
+				{
+					code: "comments.unreadable" as const,
+					severity: "warning" as const,
+					message: comments.error.message,
+				},
+			];
 	return success(
 		{
 			project: refOf(project),
@@ -298,9 +310,10 @@ async function showFound(
 			milestone: milestoneLinkOf(milestones.value, match.detail.milestone_uid ?? null),
 			claim: shown.claim,
 			execution,
+			comments: comments.ok ? comments.value : { total: 0, latest: [] },
 			states: statesOf(workflow),
 		},
-		shown.warnings,
+		[...shown.warnings, ...commentWarnings],
 	);
 }
 

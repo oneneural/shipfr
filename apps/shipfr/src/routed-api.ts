@@ -63,6 +63,8 @@ export function routedApi(
 		issueContext: through("issueContext"),
 		editIssue: through("editIssue"),
 		createIssue: through("createIssue"),
+		addComment: through("addComment"),
+		listComments: through("listComments"),
 		listMilestones: through("listMilestones"),
 		showMilestone: through("showMilestone"),
 		createMilestone: through("createMilestone"),

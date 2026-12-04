@@ -70,7 +70,9 @@ function error<T>(outcome: Outcome<T>): ShipfrError {
 }
 
 const where = (result: SearchResult): string[] =>
-	result.hits.map((hit) => (hit.kind === "issue" ? (hit.id ?? hit.file) : hit.path));
+	result.hits.map((hit) =>
+		hit.kind === "issue" ? (hit.id ?? hit.file) : hit.kind === "comment" ? hit.id : hit.path,
+	);
 
 describe("search", () => {
 	it("finds issues and documents by their words, case and accents ignored", async () => {

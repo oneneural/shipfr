@@ -22,6 +22,7 @@ import type {
 	ResetClaimsInput,
 	RevokeClaimInput,
 } from "./claim.ts";
+import type { AddCommentInput, CommentAdd, CommentList, ListCommentsInput } from "./comment.ts";
 import type { IssueContext, IssueContextInput } from "./context.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 import type {
@@ -442,6 +443,13 @@ export interface ShipfrApi {
 	 */
 	rankIssue(input: RankIssueInput): Promise<Outcome<IssueRank>>;
 	createIssue(input: CreateIssueInput): Promise<Outcome<IssueCreate>>;
+	/**
+	 * Adds a comment to an issue (ADR 0021): one new file in `.shipfr/comments/`, numbered `<issue ID>-c<n>` under the
+	 * project lock and never written over another, attributed to its author. The issue file doesn't change.
+	 */
+	addComment(input: AddCommentInput): Promise<Outcome<CommentAdd>>;
+	/** An issue's comments, oldest first, paged; reads only. */
+	listComments(input: ListCommentsInput): Promise<Outcome<CommentList>>;
 	/** The project's milestones (ADR 0017), each with its progress derived from its issues; reads only. */
 	listMilestones(input: ListMilestonesInput): Promise<Outcome<MilestoneList>>;
 	/** One milestone by ID or UID, with its issues by state; reads only. */

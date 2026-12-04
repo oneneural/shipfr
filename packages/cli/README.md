@@ -43,6 +43,8 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
 | `shipfr issue ac check\|uncheck <ref> <id>... [--expected-revision R] [--idempotency-key K] [--actor NAME]` | Checks or unchecks items by ID (`AC-2`, or `2`), changing one character each; `issue dod` for `DOD` items. Checked is self-reported, not evidence. A missing, removed or duplicate ID exits 3 with `not_found.criterion` and the reason. On a claimed issue only the holder may |
 | `shipfr issue ac remove <ref> <id>... [--expected-revision R] [--idempotency-key K]` | Strikes the items' text through (`~~text~~`), keeping the line and the ID, which is never given again; `issue dod remove` for `DOD` items |
 | `shipfr issue note <ref> [--section NAME] --body-file PATH\|- [--set] [--expected-revision R] [--idempotency-key K] [--actor NAME]` | Appends `<date> <actor>: <text>` to a `##` section of the body (`notes` by default; `plan` and `summary` also match Backlog.md's headings), or with `--set` replaces the section's text; a missing section is added at the end, and no other byte changes. The text comes only from a file or standard input ([plans, notes and summaries](docs/output.md#plans-notes-and-summaries)) |
+| `shipfr issue comment <ref> [TEXT] [--body-file PATH\|-] [--idempotency-key K] [--actor NAME]` | Adds an attributed comment, its own file `.shipfr/comments/<ID>-c<n>.md`: no claim, no revision, the issue file untouched. The text is the argument or a file or standard input, never both ([comments](docs/output.md#comments)) |
+| `shipfr issue comments <ref> [--limit N] [--offset N]` | Lists the issue's comments, oldest first, with author and time; `issue show` lists the latest 20 |
 | `shipfr issue claim <ref> [--start] [--for 30m\|2h] [--actor NAME]` | With `--start`, also opens an execution under the claim, as `execution start` does. Claims the issue for the actor (`--actor`, else `SHIPFR_ACTOR`, else the OS user) with a lease (default 60 minutes, 1 minute to 24 hours); claiming one you hold renews it. Someone else's live claim exits 4 naming them and when it ends. CLI commands by one actor share its claims, so give each agent its own actor ([claims](docs/output.md#claiming-an-issue)) |
 | `shipfr issue renew <ref> [--for 30m\|2h] [--actor NAME]` | Extends the actor's live claim from now (default: its own length); a lease that already ended exits 4 with `conflict.claim_lost` |
 | `shipfr issue release <ref> [--actor NAME]` | Ends the actor's claim, and the execution under it as `released`; nothing to release is exit 0 |
@@ -96,6 +98,7 @@ Global options: `--json`, `--project <ref>` (a key, a UID or a path), `--version
 | `issue block`, `unblock`, `dep` | `issue-block.ts` | `edit.ts` |
 | `issue ac`, `issue dod` | `issue-criteria.ts` | `edit.ts` |
 | `issue note` | `issue-note.ts` | `edit.ts` |
+| `issue comment`, `issue comments` | `issue-comment.ts` | `comment.ts` |
 | `issue claim`, `renew`, `release`, `revoke`, `next`, `project reset-claims` | `claim.ts` (`reset-claims` is in `project.ts`) | `claim.ts` |
 | `doc` | `doc.ts` | `doc.ts` |
 | `workflow` | `workflow.ts` | `workflow.ts` |

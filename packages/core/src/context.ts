@@ -3,6 +3,7 @@ import {
 	CONTEXT_BUDGET_DEFAULT,
 	CONTEXT_BUDGET_MAX,
 	CONTEXT_BUDGET_MIN,
+	CONTEXT_COMMENT_LIMIT,
 	CONTEXT_FORMATS,
 	CONTEXT_PREREQUISITE_HANDOFF_BYTES,
 	CONTEXT_ROW_LIMIT,
@@ -37,6 +38,7 @@ import {
 	renderContextPack,
 } from "@shipfr/markdown";
 import { claimTime, shownClaim } from "./claims.ts";
+import { commentViewOf, loadIssueComments } from "./comments.ts";
 import { findDocument } from "./docs.ts";
 import {
 	type ExecutionFile,
@@ -238,6 +240,47 @@ async function packIssue(
 			: await lastHandoff(content, project, detail.id, detail.uid, liveness, true);
 	if (handoff !== null && !handoff.ok) return handoff;
 
+	// The issue's latest comments (ADR 0021): only its comment files, the latest that can be read.
+	const commentFiles = await loadIssueComments(content, project.path, project.uid, detail);
+	if (!commentFiles.ok) return commentFiles;
+	const readable = commentFiles.value.filter((file) => file.body !== null);
+	const comments: ContextPackParts["comments"] =
+		commentFiles.value.length === 0
+			? null
+			: {
+					rows: readable.slice(-CONTEXT_COMMENT_LIMIT).map((file) => {
+						const view = commentViewOf(file, commentFiles.value);
+						return {
+							source: {
+								kind: "comment",
+								path: file.file,
+								uid: file.uid,
+								revision: file.revision,
+								included: "whole",
+							},
+							id: view.id,
+							actor: view.actor,
+							agent: view.agent,
+							via: view.via,
+							created_at: view.created_at,
+							text: contextText(file.body ?? ""),
+						};
+					}),
+					more: Math.max(0, readable.length - CONTEXT_COMMENT_LIMIT),
+					readWith: `issue_comments ${ref}`,
+					unreadable: commentFiles.value
+						.filter((file) => file.body === null)
+						.map((file) => ({
+							section: "comments",
+							ref: commentViewOf(file, commentFiles.value).id,
+							reason: "unreadable",
+							detail: file.diagnostics[0]?.code ?? null,
+							bytes: null,
+							cut: null,
+							read_with: `issue_comments ${ref}`,
+						})),
+				};
+
 	const prerequisites: ContextRow<{ readonly prerequisite: ContextPrerequisite }>[] = [];
 	const byUid = issuesByUid(prerequisiteFiles);
 	for (const entry of entries.slice(0, CONTEXT_ROW_LIMIT)) {
@@ -390,6 +433,7 @@ async function packIssue(
 		criteria,
 		completion,
 		handoff: handoff === null || handoff.value === null ? null : handoff.value,
+		comments,
 		prerequisites,
 		documents,
 		repositories,
@@ -414,6 +458,9 @@ async function packIssue(
 	if (parts.handoff !== null) {
 		sources.push({ ...parts.handoff.section.source, included: includedOf(pack.handoff) });
 	}
+	comments?.rows.forEach((comment, i) => {
+		sources.push({ ...comment.source, included: pack.comments[i] === true ? "whole" : "omitted" });
+	});
 	prerequisites.forEach((entry, i) => {
 		if (entry.kind !== "row") return;
 		const isIn = pack.prerequisites[i] === true;
@@ -473,6 +520,9 @@ async function packIssue(
 						text: pack.handoff.text,
 						cut: pack.handoff.state === "cut" ? pack.handoff.cut : null,
 					},
+		...(comments === null
+			? {}
+			: { comments: comments.rows.filter((_, i) => pack.comments[i] === true) }),
 		prerequisites: prerequisites.flatMap((entry, i) =>
 			entry.kind === "row" && pack.prerequisites[i] === true ? [entry.prerequisite] : [],
 		),

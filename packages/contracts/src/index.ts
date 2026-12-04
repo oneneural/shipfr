@@ -48,14 +48,30 @@ export {
 	type RevokeClaimInput,
 } from "./claim.ts";
 export {
+	type AddCommentInput,
+	COMMENT_BODY_MAX,
+	COMMENTS_FOLDER,
+	COMMENTS_LIMIT_DEFAULT,
+	COMMENTS_LIMIT_MAX,
+	COMMENTS_SHOWN,
+	type CommentAdd,
+	type CommentAuthor,
+	type CommentList,
+	type CommentView,
+	type IssueComments,
+	type ListCommentsInput,
+} from "./comment.ts";
+export {
 	CONTEXT_BUDGET_DEFAULT,
 	CONTEXT_BUDGET_MAX,
 	CONTEXT_BUDGET_MIN,
+	CONTEXT_COMMENT_LIMIT,
 	CONTEXT_CUT_MIN_BYTES,
 	CONTEXT_FORMATS,
 	CONTEXT_PREREQUISITE_HANDOFF_BYTES,
 	CONTEXT_ROW_LIMIT,
 	type ContextClaim,
+	type ContextComment,
 	type ContextCompletionSection,
 	type ContextCriteriaList,
 	type ContextCriteriaSection,
@@ -265,6 +281,7 @@ export {
 	type TextField,
 } from "./issue.ts";
 export {
+	type CommentPage,
 	MCP_CLIENTS,
 	MCP_ENTRY_NAME,
 	MCP_ENTRY_NAME_PATTERN,
@@ -342,6 +359,7 @@ export type {
 	WorkspaceInfo,
 } from "./records.ts";
 export {
+	type CommentHit,
 	type DocumentHit,
 	type IndexFileState,
 	type IndexFileView,

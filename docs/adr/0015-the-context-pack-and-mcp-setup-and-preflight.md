@@ -835,3 +835,11 @@ The doctor's `shipfr` check compared the `shipfr` on `PATH` with its own script 
 | The same pack in a 2,500-issue project within 10% of a 10-issue one | Without prerequisites 96 against 94 ms (2%). With two prerequisites 116 ms against 95 ms (22%); it was 347 against 102 ms | Without prerequisites only |
 
 **What is left.** With the index, the pack with prerequisites still lists and stamps every issue file, reads every row and checks the set across files, about 8 microseconds per issue file: 21 ms on 2,500. Meeting 10% there would mean trusting a row without its file's stamp, which misses a UID copied into another existing file by hand until that file is read for another reason; the coordinator chose to record the result instead (SHIP-300.3 plan, answer 4-A, 2026-12-05). `issue show` by UID now costs the same as by ID, both about a third of what they cost before on 2,500 issues. The first read of a project with no rows reads every file and writes them: 372 ms on 2,500 issues, once. MCP `issue_context` goes through the same lookup in the service and was not measured again.
+
+## 2026-12-05: Comments in the pack (SHIP-300.4)
+
+Comments, deferred to M3 above, are in the pack ([ADR 0021](0021-comments-are-one-markdown-file-each.md)):
+
+- **Where:** a `## Comments` section after the handoff, each comment a `###` heading with its ID, then its source (`.shipfr/comments/<ID>.md`), author, time and revision, then its text fenced like the other texts. The JSON pack carries the same as `sections.comments` (`id`, `actor`, `agent`, `via`, `created_at`, `text`), and each comment in is a source of kind `comment`.
+- **What fits:** at most the latest 20 (`CONTEXT_COMMENT_LIMIT`), filled after the issue's body and before document texts, newest first, each whole or not at all; the section's heading counts with the first comment in. Shown oldest first.
+- **What is left out is named:** an unreadable comment file (`reason: unreadable`), the comments past 20 as one entry (`reason: limit`, "N more"), and each comment the budget left out (`reason: budget`), all with `section: comments` and `read_with: issue_comments <ref>`. An issue with no comments has no section.
