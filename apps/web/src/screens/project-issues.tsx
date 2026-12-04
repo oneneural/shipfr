@@ -355,7 +355,8 @@ export function ProjectIssues({
 						: null;
 				const key = card?.dataset.issue;
 				const row = key === undefined || issues === undefined ? undefined : findIssue(issues, key);
-				if (!writable || key === undefined || row === undefined) return;
+				// A read-only or invalid file can't be moved, as it can't be dragged.
+				if (!writable || key === undefined || row === undefined || row.state !== "ok") return;
 				event.preventDefault();
 				const direction = event.key === "ArrowRight" ? "next" : "previous";
 				const to = statusStep(
