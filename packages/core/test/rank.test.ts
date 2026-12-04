@@ -1,0 +1,238 @@
+import { describe, expect, it } from "vitest";
+import { compareIssueIds } from "../src/issue-ids.ts";
+import {
+	isRank,
+	numberKey,
+	planRank,
+	RANK_DIGITS,
+	RANK_WRITE_MAX,
+	rankBetween,
+	rebalanceOrder,
+	spreadRanks,
+} from "../src/rank.ts";
+
+// SHIP-289.1 (ADR 0018): the rank strings, number keys, the rank a move picks and the rebalance's write order.
+
+/** A small seeded generator, so a failing case repeats. */
+function random(seed: number): () => number {
+	let state = seed >>> 0;
+	return () => {
+		state = (state * 1664525 + 1013904223) >>> 0;
+		return state / 2 ** 32;
+	};
+}
+
+function randomRank(next: () => number, max = 6): string {
+	const length = 1 + Math.floor(next() * max);
+	let text = "";
+	for (let i = 0; i < length; i += 1) text += RANK_DIGITS[Math.floor(next() * 62)];
+	return text.endsWith("0") ? `${text.slice(0, -1)}1` : text;
+}
+
+describe("rank strings", () => {
+	it("are 1 to 64 base-62 digits not ending in 0", () => {
+		expect(isRank("V")).toBe(true);
+		expect(isRank("a0V")).toBe(true);
+		expect(isRank("z".repeat(64))).toBe(true);
+		expect(isRank("z".repeat(65))).toBe(false);
+		expect(isRank("")).toBe(false);
+		expect(isRank("50")).toBe(false);
+		expect(isRank("a-b")).toBe(false);
+		expect(isRank(5)).toBe(false);
+		expect(isRank(null)).toBe(false);
+	});
+
+	it("digits are in byte order", () => {
+		expect([...RANK_DIGITS].sort().join("")).toBe(RANK_DIGITS);
+	});
+});
+
+describe("number keys", () => {
+	it("match ADR 0018's table", () => {
+		expect(numberKey("SHIP-7")).toBe("A71");
+		expect(numberKey("SHIP-10")).toBe("AA1");
+		expect(numberKey("SHIP-42")).toBe("Ag1");
+		expect(numberKey("SHIP-62")).toBe("B101");
+		expect(numberKey("SHIP-289")).toBe("B4f1");
+		expect(numberKey("SHIP-289.1")).toBe("B4fA11");
+		expect(numberKey("SHIP-289.3")).toBe("B4fA31");
+		expect(numberKey("SHIP-290")).toBe("B4g1");
+	});
+
+	it("sort exactly as readable IDs do, and are valid ranks", () => {
+		const next = random(7);
+		const ids = [
+			"X-1",
+			"X-61",
+			"X-62",
+			"X-3843",
+			"X-3844",
+			"X-282",
+			"X-282.9",
+			"X-282.10",
+			"X-283",
+		];
+		for (let i = 0; i < 2000; i += 1) {
+			const parts = 1 + Math.floor(next() * 3);
+			const numbers = Array.from({ length: parts }, () =>
+				String(1 + Math.floor(next() ** 3 * 10 ** (1 + Math.floor(next() * 12)))),
+			);
+			ids.push(`X-${numbers.join(".")}`);
+		}
+		const byId = [...ids].sort(compareIssueIds);
+		const byKey = [...ids].sort((a, b) => {
+			const x = numberKey(a) as string;
+			const y = numberKey(b) as string;
+			return x === y ? 0 : x < y ? -1 : 1;
+		});
+		expect(byKey).toEqual(byId);
+		for (const id of ids) expect(isRank(numberKey(id))).toBe(true);
+	});
+
+	it("are null for a number too long to write", () => {
+		expect(numberKey(`X-${"9".repeat(60)}`)).toBeNull();
+	});
+});
+
+describe("the rank between two places", () => {
+	it("is strictly between, valid, and the same every time", () => {
+		const next = random(11);
+		for (let i = 0; i < 20000; i += 1) {
+			let a = randomRank(next);
+			let b = randomRank(next);
+			if (a === b) continue;
+			if (a > b) [a, b] = [b, a];
+			const mid = rankBetween(a, b);
+			expect((mid as string) > a && (mid as string) < b, `${a} < ${mid} < ${b}`).toBe(true);
+			expect(isRank(mid)).toBe(true);
+			expect(rankBetween(a, b)).toBe(mid);
+		}
+	});
+
+	it("steps one digit toward the ends while there is room", () => {
+		expect(rankBetween(null, null)).toBe("V");
+		expect(rankBetween(null, "A71")).toBe("9");
+		expect(rankBetween("A71", null)).toBe("B");
+		const next = random(13);
+		for (let i = 0; i < 5000; i += 1) {
+			const k = randomRank(next);
+			const before = rankBetween(null, k);
+			const after = rankBetween(k, null);
+			expect((before as string) < k && isRank(before), `${before} < ${k}`).toBe(true);
+			expect((after as string) > k && isRank(after), `${after} > ${k}`).toBe(true);
+		}
+	});
+
+	it("keeps ranks short over many moves to the top", () => {
+		let top = "V";
+		for (let i = 0; i < 30; i += 1) top = rankBetween(null, top) as string;
+		expect(top).toBe("1");
+		for (let i = 0; i < 60; i += 1) top = rankBetween(null, top) as string;
+		expect(top.length).toBe(2);
+		let bottom = "V";
+		for (let i = 0; i < 90; i += 1) bottom = rankBetween(bottom, null) as string;
+		expect(bottom.length).toBe(2);
+	});
+
+	it("is null when nothing fits", () => {
+		expect(rankBetween("A71", "A71")).toBeNull();
+		expect(rankBetween("B", "A")).toBeNull();
+	});
+});
+
+describe("spreading ranks", () => {
+	it("gives evenly spaced short ranks between the bounds", () => {
+		const next = random(17);
+		for (let i = 0; i < 300; i += 1) {
+			let lo: string | null = next() < 0.3 ? null : randomRank(next, 4);
+			let hi: string | null = next() < 0.3 ? null : randomRank(next, 4);
+			if (lo !== null && hi !== null) {
+				if (lo === hi) continue;
+				if (lo > hi) [lo, hi] = [hi, lo];
+			}
+			const count = 1 + Math.floor(next() * 400);
+			const ranks = spreadRanks(lo, hi, count);
+			expect(ranks).toHaveLength(count);
+			for (let k = 0; k < ranks.length; k += 1) {
+				const rank = ranks[k] as string;
+				expect(isRank(rank)).toBe(true);
+				expect(rank.length).toBeLessThanOrEqual(RANK_WRITE_MAX);
+				if (k > 0) expect(rank > (ranks[k - 1] as string)).toBe(true);
+				if (lo !== null) expect(rank > lo).toBe(true);
+				if (hi !== null) expect(rank < hi).toBe(true);
+			}
+		}
+		expect(spreadRanks(null, null, 3)).toEqual(["F", "V", "k"]);
+	});
+});
+
+describe("the rebalance's write order", () => {
+	it("keeps the relative order after every single write", () => {
+		const next = random(19);
+		for (let i = 0; i < 20000; i += 1) {
+			const n = 2 + Math.floor(next() * 10);
+			// Old ranks may tie (a merge); the order between ties is the index's.
+			const old = Array.from({ length: n }, () => randomRank(next, 2)).sort();
+			const fresh = spreadRanks(null, null, n);
+			const current = [...old];
+			for (const index of rebalanceOrder(old, fresh)) {
+				current[index] = fresh[index] as string;
+				for (let k = 0; k + 1 < n; k += 1) {
+					expect((current[k] as string) <= (current[k + 1] as string), `${old} ${current}`).toBe(
+						true,
+					);
+				}
+			}
+			expect(current).toEqual(fresh);
+		}
+	});
+
+	it("leaves out ranks that don't change", () => {
+		expect(rebalanceOrder(["A", "B", "C"], ["9", "B", "D"])).toEqual([0, 2]);
+	});
+});
+
+describe("planning a move", () => {
+	const ranked = (place: string) => ({ place, ranked: true });
+	const unranked = (place: string | null) => ({ place, ranked: false });
+
+	it("takes one rank between the neighbours", () => {
+		const plan = planRank([unranked("A11"), unranked("A21")], 1, "A31");
+		expect(plan).toEqual({ kind: "rank", rank: "A2" });
+	});
+
+	it("at the bottom, stays below the number the next new issue gets", () => {
+		const plan = planRank([unranked("A11"), unranked("Az1")], 2, "B101");
+		expect(plan.kind).toBe("rank");
+		const rank = plan.kind === "rank" ? plan.rank : "";
+		expect(rank > "Az1" && rank < "B101").toBe(true);
+	});
+
+	it("rebalances the run of ranked issues between unranked ones when neighbours tie", () => {
+		const others = [unranked("A11"), ranked("A1V"), ranked("A1V"), ranked("A1k"), unranked("A21")];
+		const plan = planRank(others, 2, "A31");
+		expect(plan.kind).toBe("rebalance");
+		if (plan.kind !== "rebalance") return;
+		// Only the run (indexes 1 to 3) is touched, and the order holds with the moved issue at 2.
+		const ranks = new Map(plan.writes.map(({ index, rank }) => [index, rank]));
+		const final = others.map((entry, i) => ranks.get(i) ?? entry.place);
+		const order = [final[0], final[1], plan.rank, final[2], final[3], final[4]] as string[];
+		expect([...order].sort()).toEqual(order);
+		expect(new Set(order).size).toBe(order.length);
+		expect(plan.writes.every(({ index }) => index >= 1 && index <= 3)).toBe(true);
+	});
+
+	it("rebalances when the rank would pass the length bound", () => {
+		const lo = `A1${"V".repeat(RANK_WRITE_MAX)}`;
+		const hi = `A1${"V".repeat(RANK_WRITE_MAX)}1`;
+		const plan = planRank([unranked("A11"), ranked(lo), ranked(hi), unranked("A21")], 2, null);
+		expect(plan.kind).toBe("rebalance");
+		if (plan.kind !== "rebalance") return;
+		for (const { rank } of plan.writes) expect(rank.length).toBeLessThanOrEqual(6);
+	});
+
+	it("places before issues with no place", () => {
+		const plan = planRank([unranked("A11"), unranked(null)], 2, "A21");
+		expect(plan).toEqual({ kind: "rank", rank: "A2" });
+	});
+});

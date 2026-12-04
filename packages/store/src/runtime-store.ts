@@ -902,6 +902,7 @@ function prepare(db: DatabaseSync): Statements {
 const OPERATIONS: ReadonlySet<string> = new Set<KeyedOperation>([
 	"issue.create",
 	"issue.edit",
+	"issue.rank",
 	"doc.mount",
 	"doc.unmount",
 	"doc.create",

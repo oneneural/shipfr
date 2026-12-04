@@ -24,6 +24,7 @@ export type CommandName =
 	| "issue.ready"
 	| "issue.next"
 	| "issue.edit"
+	| "issue.rank"
 	| "issue.move"
 	| "issue.block"
 	| "issue.unblock"

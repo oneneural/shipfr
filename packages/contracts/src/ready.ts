@@ -32,6 +32,8 @@ export interface ReadyIssue {
 	readonly priority: Priority | null;
 	readonly labels: readonly string[];
 	readonly criteria_progress: CriteriaProgress | null;
+	/** Its stored rank (ADR 0018), or null when it sorts at its readable number. Absent from a service older than v0.11. */
+	readonly rank?: string | null;
 	/** The revision of the file's bytes, to pass to an edit as `expected_revision`. */
 	readonly revision: string;
 	/** How many entries `blocked_by` holds; every one is done, or the issue wouldn't be ready. */
@@ -56,7 +58,7 @@ export const READY_EXCLUSIONS: readonly ReadyExclusion[] = [
 /** A project's ready work: one page of it, how many issues are ready in all, and what was left out and why. */
 export interface ReadyList {
 	readonly project: ProjectRef;
-	/** By priority (urgent first, none last), then readable number, then UID. */
+	/** By priority (urgent first, none last), then the manual order (ADR 0018: rank, else the readable number), then readable number and UID. */
 	readonly issues: readonly ReadyIssue[];
 	/** How many issues of the whole project are ready, on every page. */
 	readonly ready: number;

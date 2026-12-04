@@ -80,7 +80,8 @@ export interface RecordChange {
 	 */
 	readonly revision: string | null;
 	/**
-	 * The fields whose value changed, in `EDITABLE_FIELDS` order, for an `issue.edited` the service made, and
+	 * The fields whose value changed, in `EDITABLE_FIELDS` order, for an `issue.edited` the service made (`["rank"]` for
+	 * a move in the manual order, ADR 0018), and
 	 * `["documentation"]` for a `project.edited` that a mount or unmount made (ADR 0010), `["workflow"]` for one that
 	 * `workflow use` made (ADR 0012) or that an outside change to the workflow file the descriptor names gave, with the
 	 * descriptor unchanged (SHIP-272), and `["milestones"]` for one that a milestone file gave, written by ShipFR or
@@ -92,6 +93,7 @@ export interface RecordChange {
 	readonly fields:
 		| readonly (
 				| EditableField
+				| "rank"
 				| "documentation"
 				| "workflow"
 				| "repositories"

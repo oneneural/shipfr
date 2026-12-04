@@ -41,6 +41,7 @@ import type {
 	RegistryReader,
 } from "./ports.ts";
 import { markDuplicateKeys, summarize, viewProject } from "./project-view.ts";
+import { rankIssue } from "./rank-issue.ts";
 import { readyIssues } from "./ready.ts";
 import { relocateProject } from "./relocate-project.ts";
 import { staleWarning } from "./repositories.ts";
@@ -295,6 +296,9 @@ export function createShipfr(ports: Ports): ShipfrApi {
 		editIssue: ({ scope, ...edit }) =>
 			guard(() => inProject(scope, "write", (project) => editIssue(ports, project, edit))),
 		// The one write that adds an issue file: the writer, the project locks, the clock and new UIDs.
+		// A move in the manual order (ADR 0018): the project lock, the branch gate and the journal, as for an edit.
+		rankIssue: ({ scope, ...input }) =>
+			guard(() => inProject(scope, "write", (project) => rankIssue(ports, project, input))),
 		createIssue: ({ scope, ...input }) =>
 			guard(() => inProject(scope, "write", (project) => createIssue(ports, project, input))),
 		// Milestone files and the issues whose progress they derive: read through the reader only (ADR 0017).

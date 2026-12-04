@@ -218,6 +218,16 @@ const validInputs: Record<keyof ShipfrApi, unknown> = {
 		idempotency_key: "k-6",
 	},
 	importBacklog: { scope, folder: "backlog", mode: "dry_run" },
+	rankIssue: {
+		scope,
+		ref: "ATL-42",
+		to: "before",
+		anchor: "ATL-7",
+		expected_revision: "sha256:0123456789ab",
+		idempotency_key: "k-7",
+		holder: HOLDER,
+		actor: "dana",
+	},
 	bindRepository: {
 		cwd: "/home/dana/dev/atlas-code",
 		path: "apps/web",
