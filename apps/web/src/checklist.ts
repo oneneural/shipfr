@@ -1,4 +1,5 @@
 import type { CriteriaList, IssueShow, ShipfrError } from "@shipfr/contracts";
+import { unreachableText } from "./edits.ts";
 
 /**
  * A task-list item's first line as core reads it (packages/core/src/task-items.ts): optional block-quote markers, any
@@ -81,5 +82,5 @@ export function tickRefusal(error: ShipfrError, issue: string, item: string | nu
 			message: `${actor}${via} holds ${issue}'s claim, so only they can tick ${item ?? "its criteria"}.`,
 		};
 	}
-	return { kind: "failed", message: error.message };
+	return { kind: "failed", message: unreachableText(error) ?? error.message };
 }

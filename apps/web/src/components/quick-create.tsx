@@ -4,7 +4,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle } from "lucide-react";
 import { type ReactElement, useRef, useState } from "react";
 import { NO_FOLDER, service } from "../api.ts";
-import { newKey } from "../edits.ts";
+import { newKey, unreachableText } from "../edits.ts";
+import { beginSave } from "../saves.ts";
 import { statusLabel } from "../statuses.ts";
 import { StatusIcon } from "./status-icon.tsx";
 import { Button } from "./ui/button.tsx";
@@ -16,7 +17,8 @@ import { Menu, MenuContent, MenuRadioGroup, MenuRadioItem, MenuTrigger } from ".
  * state unless a group's + chose another. Enter creates the issue and selects it; Esc closes the row. A refusal stays
  * in the row, with the title. The draft keeps one idempotency key until ShipFR answers it (ADR 0020): a lost answer is
  * sent once more with it, and pressing Enter again on the same title and status sends it again, so a create that did
- * land is never made twice. A changed title or status is a new draft, with a new key.
+ * land is never made twice. A changed title or status is a new draft, with a new key. The status bar shows it saving
+ * until ShipFR answers (`saves.ts`).
  */
 export function QuickCreate({
 	projectUid,
@@ -50,6 +52,7 @@ export function QuickCreate({
 		const key =
 			draft !== null && draft.title === text && draft.status === status ? draft.key : newKey();
 		unanswered.current = { key, title: text, status };
+		const save = beginSave(projectUid, key);
 		const input = {
 			scope: { cwd: NO_FOLDER, project: projectUid },
 			title: text,
@@ -63,13 +66,15 @@ export function QuickCreate({
 			!answerLost(outcome) && (outcome.ok || outcome.error.code !== "conflict.idempotency_pending");
 		if (answered) unanswered.current = null;
 		if (!outcome.ok) {
-			setError(
-				answerLost(outcome)
-					? "ShipFR didn't answer, so the issue may have been created. Check the list before trying again."
-					: outcome.error.message,
-			);
+			const lost = answerLost(outcome);
+			const message = lost
+				? "ShipFR didn't answer, so the issue may have been created. Check the list before trying again."
+				: (unreachableText(outcome.error) ?? outcome.error.message);
+			setError(message);
+			save.failed(lost ? message : `The issue wasn't created: ${message}`, lost);
 			return;
 		}
+		save.saved();
 		const { issue } = outcome.value;
 		await queryClient.invalidateQueries({ queryKey: ["project", projectUid] });
 		setTitle("");

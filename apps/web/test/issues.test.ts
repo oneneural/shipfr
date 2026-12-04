@@ -7,10 +7,12 @@ import {
 } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import {
+	agentsLabel,
 	countByStatus,
 	filterIssues,
 	findIssue,
 	groupIssues,
+	heldIssues,
 	holderVia,
 	invalidationsFor,
 	issueRef,
@@ -438,6 +440,40 @@ describe("liveClaim", () => {
 		expect(liveClaim(row, Date.parse("2026-12-02T10:59:59.000Z"))).toBe(claim);
 		expect(liveClaim(row, Date.parse("2026-12-02T11:00:00.000Z"))).toBeNull();
 		expect(liveClaim(issue(2, "todo"), Date.parse("2026-12-02T10:00:00.000Z"))).toBeNull();
+	});
+});
+
+describe("heldIssues and agentsLabel", () => {
+	const claim = (actor: string, expires: string) => ({
+		actor,
+		via: "cli",
+		agent: null,
+		session: null,
+		generation: 1,
+		epoch: 1,
+		claimed_at: "2026-12-02T10:00:00.000Z",
+		renewed_at: "2026-12-02T10:00:00.000Z",
+		expires_at: expires,
+	});
+	const at = Date.parse("2026-12-02T10:30:00.000Z");
+
+	it("lists the live claims by holder, then by the lease's end, and counts each holder once", () => {
+		const rows = [
+			issue(1, "todo", { claim: claim("zoe", "2026-12-02T11:00:00.000Z") }),
+			issue(2, "todo"),
+			issue(3, "todo", { claim: claim("ann", "2026-12-02T12:00:00.000Z") }),
+			issue(4, "todo", { claim: claim("ann", "2026-12-02T11:00:00.000Z") }),
+			issue(5, "todo", { claim: claim("old", "2026-12-02T10:00:00.000Z") }),
+		];
+		const held = heldIssues(rows, at);
+		expect(held.map(({ issue, claim }) => `${claim.actor} ${issue.id}`)).toStrictEqual([
+			"ann ATL-4",
+			"ann ATL-3",
+			"zoe ATL-1",
+		]);
+		expect(agentsLabel(held)).toBe("2 agents active");
+		expect(agentsLabel(held.slice(0, 2))).toBe("1 agent active");
+		expect(agentsLabel([])).toBe("No agents active");
 	});
 });
 

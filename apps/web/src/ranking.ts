@@ -11,6 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { issueQuery, issuesQuery, NO_FOLDER, service } from "./api.ts";
 import { newKey } from "./edits.ts";
 import { applyMove, type OrderMove, rankRefusal, restoreOrder } from "./order.ts";
+import { beginSave } from "./saves.ts";
 import { enqueueWrite } from "./write-queue.ts";
 
 /** How long a failed move's notice stays: long enough to read why. */
@@ -128,17 +129,23 @@ export function useRanking(projectUid: string): Ranking {
 			pending.current.push(entry);
 			setList((rows) => applyMove(rows, ref, place));
 			setNotice(null);
+			const save = beginSave(projectUid, label);
 
 			const answered = (): void => {
 				pending.current = pending.current.filter((each) => each !== entry);
 			};
-			/** Drops the move, puts the list back in the stored order with the other moves over it, and reads it again. */
-			const putBack = (message: string): void => {
+			/**
+			 * Drops the move, puts the list back in the stored order with the other moves over it, reads it again, and says
+			 * why above the list and in the status bar: as a conflict when the issue was moved since the page showed it.
+			 */
+			const putBack = (message: string, end: "failed" | "lost" | "conflict" = "failed"): void => {
 				answered();
 				const order = stored.current?.map((each) => each.file);
 				if (order !== undefined) setList((rows) => overlay(restoreOrder(rows, order)));
 				void queryClient.invalidateQueries({ queryKey: ["project", projectUid] });
 				setNotice(message);
+				if (end === "conflict") save.conflict(message);
+				else save.failed(message, end === "lost");
 			};
 			const movedSince = `${label} was moved elsewhere since this page showed it, so it wasn't moved. This is the order now.`;
 			/** The moved issue's row: by UID, which a renamed file keeps, else by file. */
@@ -157,7 +164,7 @@ export function useRanking(projectUid: string): Ranking {
 					return;
 				}
 				if ((now.rank ?? null) !== entry.seen) {
-					putBack(movedSince);
+					putBack(movedSince, "conflict");
 					return;
 				}
 				let revision: string = now.revision;
@@ -179,6 +186,7 @@ export function useRanking(projectUid: string): Ranking {
 						setList((rows) =>
 							rows.map((each) => (isThis(each) ? { ...each, rank, revision: written } : each)),
 						);
+						save.saved();
 						return;
 					}
 					const { error } = outcome;
@@ -193,8 +201,14 @@ export function useRanking(projectUid: string): Ranking {
 							);
 							return;
 						}
-						if ((fresh.issue.rank ?? null) !== entry.seen || fresh.issue.revision === null) {
-							putBack(movedSince);
+						if ((fresh.issue.rank ?? null) !== entry.seen) {
+							putBack(movedSince, "conflict");
+							return;
+						}
+						if (fresh.issue.revision === null) {
+							putBack(
+								`ShipFR can't tell which version of ${label} this page shows, so it wasn't moved.`,
+							);
 							return;
 						}
 						revision = fresh.issue.revision;
@@ -203,6 +217,7 @@ export function useRanking(projectUid: string): Ranking {
 					if (answerLost(outcome) || error.code === "conflict.idempotency_pending") {
 						putBack(
 							`ShipFR didn't answer, so ${label}'s move may have been saved. This shows the order now.`,
+							"lost",
 						);
 						return;
 					}

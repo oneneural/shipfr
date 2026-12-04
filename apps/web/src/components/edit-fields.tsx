@@ -16,9 +16,10 @@ import {
 	useRef,
 	useState,
 } from "react";
-import type { FieldConflict, FieldNotice } from "../editing.ts";
+import type { FieldNotice } from "../editing.ts";
 import { allowedMoves, type EditField, FIELD_LABEL, valueText } from "../edits.ts";
 import { cn } from "../lib/cn.ts";
+import type { FieldConflict } from "../saves.ts";
 import { statusLabel } from "../statuses.ts";
 import { PriorityIcon } from "./priority-icon.tsx";
 import { StatusIcon } from "./status-icon.tsx";

@@ -1,9 +1,11 @@
+import { answerLost } from "@shipfr/client";
 import type { IssueShow } from "@shipfr/contracts";
 import { hashKey, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { issueQuery, NO_FOLDER, service } from "./api.ts";
 import { type TickRefusal, tickedShow, tickRefusal } from "./checklist.ts";
 import type { BoxTicking } from "./components/markdown.tsx";
+import { beginSave } from "./saves.ts";
 import { enqueueWrite } from "./write-queue.ts";
 
 /** How long a tick's notice stays: long enough to read its sentence. */
@@ -74,6 +76,7 @@ export function useTicking(
 				setNotice(null);
 				const tick = { line, checked };
 				pending.current.push(tick);
+				const save = beginSave(projectUid, shown.issue.id ?? issueRef);
 				const answered = (): void => {
 					pending.current = pending.current.filter((entry) => entry !== tick);
 				};
@@ -89,9 +92,12 @@ export function useTicking(
 					if (outcome.ok) {
 						const now = outcome.value.revision;
 						set((show) => ({ ...show, issue: { ...show.issue, revision: now } }));
+						save.saved();
 						return;
 					}
 					const refusal = tickRefusal(outcome.error, read()?.issue.id ?? issueRef, id);
+					if (refusal.kind === "stale") save.conflict(refusal.message);
+					else save.failed(refusal.message, answerLost(outcome));
 					if (refusal.kind === "stale") await queryClient.invalidateQueries({ queryKey });
 					else set((show) => tickedShow(show, line, !checked));
 					setNotice(refusal);
