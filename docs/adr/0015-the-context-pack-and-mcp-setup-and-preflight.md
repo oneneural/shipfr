@@ -812,3 +812,26 @@ The doctor's `shipfr` check compared the `shipfr` on `PATH` with its own script 
 - **Call 8, refined:** `mcp setup claude-code` in a folder resolved through a repository binding prints, and with `--write` writes, `.mcp.json` at the bound checkout's root (the binding's `path` on this machine), not the home project's root. The entry is unchanged and serves every project bound in that repository. Elsewhere it is still the project root.
 - **`mcp doctor` and `server_info`** report the route: `server_info`'s `project` gains `route` (`option`, `descriptor`, `worktree` or `binding`) and `binding`, and the doctor's `project` check shows both.
 - **The pack's reserved repository place** becomes a `## Repositories` section after the documents, present only when the descriptor lists a valid repository, so every pack of a project without one (both examples above included) keeps its bytes. Its source is the descriptor (`kind: "descriptor"`); one line per repository with its key, remote, `path_base` and where it is bound on this machine. It is filled after the documents' rows and before the issue body, whole or not at all, at most 50 repositories; left out, its `omitted` entry has `section: "repositories"`. This machine's bindings join the pack's determinism inputs.
+
+## 2026-12-05: Prerequisites and UIDs found through the index, measured (SHIP-300.3)
+
+**The issue and its prerequisites, refined.** The refinement above that read every issue file for a UID, a file name that doesn't carry the ID, or prerequisites now goes through the lookup ([ADR 0011, 2026-12-05](0011-search-through-a-rebuildable-index.md#2026-12-05-issue-show-and-the-context-pack-read-and-repair-the-issue-rows-ship-3003)): the issue folder is listed and stamped, the search index's row stands in for each issue file whose stamp it still holds, and the pack reads only the issue's own file and its prerequisites' files (within the row limit), with every new or changed file. The pack's bytes are the ones reading every file gives, after a hand edit, a rename, a Git checkout or a copied UID (`packages/core/test/issue-lookup.test.ts`, `apps/shipfr/test/uid-lookup.test.ts`). The pack still writes no project file; it may bring the index's issue rows up to date afterwards, as `issue show` does. A pack whose issue is named by an ID its file name carries, and that has no prerequisites, never opens the index.
+
+**Speed, measured** on the installed build (`shipfr-0.11.0-pre.4.tgz` packed from this branch and installed with npm into a temporary prefix), macOS 27.0.1 on Apple M4 Max, Node 26.13.1, load average about 4 to 7, temporary `HOME` and `SHIPFR_HOME`, each command in its own process (start-up included), median of 11 interleaved runs after one warm-up. The projects are SHIP-278.3's: ATL-5 links two documents and has no prerequisite, ATL-6 links one and waits on two issues. "Index" is with the project's rows current; "no index" is with `index.sqlite` made a folder, so nothing is used or written and every file is read, as before this change.
+
+| ms | 10 issues | 1,000 issues | 2,500 issues |
+| --- | --- | --- | --- |
+| `context ATL-5`, index | 94 | 94 | 96 |
+| `context ATL-6`, index | 95 | 104 | 116 |
+| `context <ATL-6's UID>`, index | 95 | 105 | 117 |
+| `issue show ATL-6`, index | 92 | 101 | 113 |
+| `issue show <ATL-6's UID>`, index | 93 | 102 | 112 |
+| `context ATL-6`, no index | 97 | 190 | 322 |
+| `issue show ATL-6`, no index | 95 | 187 | 322 |
+
+| Budget | Measured | Within |
+| --- | --- | --- |
+| The same pack in a 1,000-issue project within 10% of a 10-issue one | With prerequisites 104 ms against 95 ms (9%, half a millisecond inside; an earlier run of the same code gave 8%); without, 94 against 94 | Yes, narrowly |
+| The same pack in a 2,500-issue project within 10% of a 10-issue one | Without prerequisites 96 against 94 ms (2%). With two prerequisites 116 ms against 95 ms (22%); it was 347 against 102 ms | Without prerequisites only |
+
+**What is left.** With the index, the pack with prerequisites still lists and stamps every issue file, reads every row and checks the set across files, about 8 microseconds per issue file: 21 ms on 2,500. Meeting 10% there would mean trusting a row without its file's stamp, which misses a UID copied into another existing file by hand until that file is read for another reason; the coordinator chose to record the result instead (SHIP-300.3 plan, answer 4-A, 2026-12-05). `issue show` by UID now costs the same as by ID, both about a third of what they cost before on 2,500 issues. The first read of a project with no rows reads every file and writes them: 372 ms on 2,500 issues, once. MCP `issue_context` goes through the same lookup in the service and was not measured again.

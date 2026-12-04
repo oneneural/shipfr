@@ -1,4 +1,4 @@
-import { constants } from "node:fs";
+import { constants, lstatSync } from "node:fs";
 import {
 	access,
 	lstat,
@@ -254,17 +254,19 @@ export function createFileContentStore({
 		async stampIssueFiles(root): Promise<IssueStampsRead> {
 			const listed = await this.listIssueFiles(root);
 			if (listed.kind !== "read") return listed;
-			const files: { name: string; stamp: string }[] = [];
-			for (const name of listed.names) {
+			// One synchronous lstat each, on a path joined once: 2,500 awaited one after another take about five times as
+			// long, and all at once still wait on the thread pool (SHIP-300.3).
+			const folder = issuesPath(root);
+			const stamped = listed.names.map((name): { name: string; stamp: string } | null => {
 				try {
-					files.push({ name, stamp: stampOf(await lstat(join(issuesPath(root), name))) });
+					return { name, stamp: stampOf(lstatSync(`${folder}${sep}${name}`)) };
 				} catch (error) {
 					// Gone since the listing: it is no longer an issue file.
-					if (NOT_THERE.has(errorCode(error) ?? "")) continue;
-					files.push({ name, stamp: `unreadable:${reason(error)}` });
+					if (NOT_THERE.has(errorCode(error) ?? "")) return null;
+					return { name, stamp: `unreadable:${reason(error)}` };
 				}
-			}
-			return { kind: "read", files };
+			});
+			return { kind: "read", files: stamped.filter((file) => file !== null) };
 		},
 
 		readIssueFile(root, name): Promise<SourceRead> {

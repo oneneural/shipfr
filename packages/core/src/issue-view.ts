@@ -44,32 +44,7 @@ export function viewIssue(
 	states?: readonly string[] | null,
 ): IssueFile {
 	const file = `${ISSUES_FOLDER}/${name}`;
-	const empty = {
-		uid: null,
-		id: null,
-		title: null,
-		status: null,
-		priority: null,
-		blocked: false,
-		blocked_type: null,
-		blocked_reason: null,
-		blocked_owner: null,
-		blocked_next_action: null,
-		assignee: null,
-		labels: [],
-		criteria_progress: null,
-		file,
-		project_uid: null,
-		created_at: null,
-		type: null,
-		parent_uid: null,
-		milestone_uid: null,
-		estimate: null,
-		due: null,
-		blocked_by: [],
-		documents: [],
-		rank: null,
-	};
+	const empty = emptyFields(file);
 	const none = {
 		name,
 		keyLines: new Map<string, number>(),
@@ -166,6 +141,76 @@ export function viewIssue(
 				...criteriaDiagnostics(criteria, source.bodyLine),
 			],
 			validation.newerSchema,
+		),
+	};
+}
+
+/** Every value of a view that a file has none of: what an unreadable file, or a stand-in, starts from. */
+function emptyFields(file: string) {
+	return {
+		uid: null,
+		id: null,
+		title: null,
+		status: null,
+		priority: null,
+		blocked: false,
+		blocked_type: null,
+		blocked_reason: null,
+		blocked_owner: null,
+		blocked_next_action: null,
+		assignee: null,
+		labels: [],
+		criteria_progress: null,
+		file,
+		project_uid: null,
+		created_at: null,
+		type: null,
+		parent_uid: null,
+		milestone_uid: null,
+		estimate: null,
+		due: null,
+		blocked_by: [],
+		documents: [],
+		rank: null,
+	} satisfies Partial<Fields>;
+}
+
+/** The values of an issue file the lookup by UID takes from the search index's row (SHIP-300.3). */
+export interface StandInValues {
+	readonly uid: string | null;
+	readonly id: string | null;
+	readonly title: string | null;
+	readonly status: IssueStatus | null;
+	readonly blocked_by: readonly string[];
+	readonly parent_uid: string | null;
+}
+
+/**
+ * An issue file known only from its index row, standing in for it in the set: it carries what other issues' views and
+ * the checks across files read (uid, id, title, status, `blocked_by`, `parent_uid`) and nothing else, so it is never
+ * the issue a read shows or edits; that one is always read from its file.
+ */
+export function standInIssue(name: string, values: StandInValues): IssueFile {
+	const file = `${ISSUES_FOLDER}/${name}`;
+	return {
+		name,
+		keyLines: new Map(),
+		newerSchema: false,
+		rawId: null,
+		bodyLine: null,
+		detail: complete(
+			{
+				...emptyFields(file),
+				...values,
+				blocked_by: [...values.blocked_by],
+				body: null,
+				body_line: null,
+				criteria: null,
+				revision: null,
+				updated_at: null,
+			},
+			[],
+			false,
 		),
 	};
 }

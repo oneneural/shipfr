@@ -1,4 +1,4 @@
-import type { ProjectDetail } from "@shipfr/contracts";
+import type { IssueDetail, ProjectDetail } from "@shipfr/contracts";
 import { inBatches } from "./batches.ts";
 import { collectDocuments, readDocumentFile, resolveMounts } from "./docs.ts";
 import { normalizeIssueId } from "./issue-ids.ts";
@@ -68,6 +68,8 @@ export async function currentFiles(
 					title,
 					searchable: true,
 					links: [],
+					blockedBy: [],
+					parentUid: null,
 					text: { ref: path, title, labels: "", body },
 				};
 			},
@@ -130,7 +132,14 @@ export type IndexPorts = { readonly content: ContentReader; readonly index: Sear
 
 function issueEntry(name: string, stamp: string, read: SourceRead): IndexEntry {
 	if (read.kind === "missing") return unsearchable("issue", name, stamp, null);
-	const { detail } = viewIssue(name, read);
+	return issueEntryOf(name, stamp, viewIssue(name, read).detail);
+}
+
+/**
+ * An issue file's index entry from its view. The view must have been read with no workflow (`viewIssue` without
+ * states), so its status is checked for its form only, as every row's is.
+ */
+export function issueEntryOf(name: string, stamp: string, detail: IssueDetail): IndexEntry {
 	const searchable = detail.title !== null || detail.body !== null;
 	return {
 		kind: "issue",
@@ -144,6 +153,8 @@ function issueEntry(name: string, stamp: string, read: SourceRead): IndexEntry {
 		title: detail.title,
 		searchable,
 		links: detail.documents.map((path) => path.normalize("NFC")),
+		blockedBy: detail.blocked_by,
+		parentUid: detail.parent_uid ?? null,
 		text: {
 			ref: detail.id ?? "",
 			title: detail.title ?? "",
@@ -171,6 +182,8 @@ function unsearchable(
 		title: null,
 		searchable: false,
 		links: [],
+		blockedBy: [],
+		parentUid: null,
 		text: { ref: "", title: "", labels: "", body: "" },
 	};
 }

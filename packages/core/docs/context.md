@@ -4,16 +4,16 @@ How core builds an issue's context pack (SHIP-278.3, [ADR 0015](../../../docs/ad
 
 ## Files
 
-- `context.ts`: `issueContext`, which gathers the parts through the reading ports and returns `IssueContext`. `createShipfr` runs it as a project read (`inProject(scope, "read")`), so it never takes the project lock and never writes.
+- `context.ts`: `issueContext`, which gathers the parts through the reading ports and returns `IssueContext`. `createShipfr` runs it as a project read (`inProject(scope, "read")`), so it never takes the project lock and never writes a project file; its only write is the lookup's repair of the search index's issue rows ([finding issues by UID](search.md#finding-issues-by-uid)).
 - `@shipfr/markdown`'s `context-pack.ts`: `renderContextPack`, which fills the budget by the ADR's order and renders the Markdown, and the text rules (`contextText`, `fenceFor`, `capText`). Core decides what goes in; the renderer decides only bytes.
 
 ## What it reads
 
 1. **The input:** `budget_bytes` an integer from `CONTEXT_BUDGET_MIN` to `CONTEXT_BUDGET_MAX` (default `CONTEXT_BUDGET_DEFAULT`), `format` `markdown` or `json`, and a well-formed `holder` if one is given; otherwise `invalid_input`.
 2. **The workflow** (`readWorkflow`), as `workflow show` reads it.
-3. **The issue:** by readable ID, only the files whose name starts with that ID (`fileNameId`); every issue file only when none of them is the issue, or for a UID. The same `findIssue` rules as `issue show`, so a duplicate ID is `identity.ambiguous_id`.
+3. **The issue:** by readable ID, only the files whose name starts with that ID (`fileNameId`); through the lookup when none of them is the issue, or for a UID ([finding issues by UID](search.md#finding-issues-by-uid)), which reads only that issue's file once the index holds the others. The same `findIssue` rules as `issue show`, so a duplicate ID or UID is `identity.ambiguous_id`.
 4. **The claim:** one `readClaim` with the caller's holder token, which answers `holds` from a digest comparison and never returns the token. A missing runtime store gives `unknown`; `shownClaim` makes the same claim view `issue show` gives.
-5. **Prerequisites:** every issue file, once, when `blocked_by` is not empty (a UID isn't in a file name), then `resolvePrerequisite` for each entry in list order, up to `CONTEXT_ROW_LIMIT`. One that names no issue is left out as `unreadable`.
+5. **Prerequisites:** through the lookup, once, when `blocked_by` is not empty (a UID isn't in a file name): the files of the entries up to `CONTEXT_ROW_LIMIT` are read, every other issue stands in by its index row, then `resolvePrerequisite` for each entry in list order. One that names no issue is left out as `unreadable`. The answer is the one reading every issue file gives (`packages/core/test/issue-lookup.test.ts`).
 6. **Executions:** `loadExecutions` for the issue and for each prerequisite, newest first; the last `## Handoff` entry of the newest execution that has one, as written (`entrySource`). A prerequisite's summary is capped at `CONTEXT_PREREQUISITE_HANDOFF_BYTES` at a line.
 7. **Documents:** each linked path through `findDocument`, as `doc show` resolves it; its text is the body after the frontmatter. One that is not a document is left out as `too_large`, `unreadable` or `unresolved` with the reason.
 8. **Repositories** ([ADR 0016](../../../docs/adr/0016-the-shipfr-home-and-repository-bindings.md#mcp-setup-and-the-context-pack)): the project's valid `repositories` items, already read with the project, each with this machine's binding from the registry. None, no section and the pack keeps its bytes; else `## Repositories` after the documents, with the descriptor as its source (`kind: "descriptor"`), filled whole or left out after the documents' rows and before the body, at most `CONTEXT_ROW_LIMIT` rows (the rest one `limit` omission, read with `project_show`).

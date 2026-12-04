@@ -12,7 +12,14 @@ import type {
 import { type LiveClaims, liveClaims, shownClaim } from "./claims.ts";
 import { blockerOf, blocksOf } from "./dependencies.ts";
 import { liveExecutionOf } from "./execution-reads.ts";
-import { compareIssueIds, fileNameId, normalizeIssueId } from "./issue-ids.ts";
+import {
+	compareIssueIds,
+	compareNumbers,
+	fileNameId,
+	normalizeIssueId,
+	numbersOfId,
+} from "./issue-ids.ts";
+import { type IssueLookup, type LookupPorts, lookupIssues } from "./issue-lookup.ts";
 import { checkIssueSet } from "./issue-set.ts";
 import {
 	ISSUES_FOLDER,
@@ -211,24 +218,51 @@ function blockedUnknown(detail: IssueDetail): boolean {
 
 /**
  * One issue by readable ID or UID, with its blockers and the issues it blocks (SHIP-24, SHIP-27, SHIP-76; derived
- * from the same scan, so current without the index), its linked documents (ADR 0010; one that
+ * from every issue file, current without the index), its linked documents (ADR 0010; one that
  * doesn't resolve is a warning on the issue) and its live claim (SHIP-37). Invalid files are shown, not refused.
+ * The other issues come through the lookup (SHIP-300.3): a file whose stamp the search index still holds is stood in
+ * for by its row, so only the shown issue and the files that changed are read; the answer is the one reading every
+ * file gives. The index's rows for files read here are then brought up to date.
  */
 export async function showIssue(
-	content: ContentReader,
+	ports: LookupPorts,
 	claims: { readonly reader: ClaimReader; readonly clock: Clock },
 	project: ProjectDetail,
 	ref: string,
 ): Promise<Outcome<IssueShow>> {
+	const { content } = ports;
 	const wanted = parseIssueRef(ref);
 	if (!wanted.ok) return wanted;
-	const loaded = await loadProjectIssues(content, project);
-	if (!loaded.ok) return loaded;
+	if (project.state === "missing") {
+		const refused = await loadProjectIssues(content, project);
+		if (!refused.ok) return refused;
+	}
+	const workflow = await readWorkflow(content, project);
+	const lookup = await lookupIssues(ports, project, workflow);
+	if (!lookup.ok) return lookup;
+	try {
+		return await showFound(ports, claims, project, wanted.value, workflow, lookup.value);
+	} finally {
+		await lookup.value.repair();
+	}
+}
+
+async function showFound(
+	{ content }: LookupPorts,
+	claims: { readonly reader: ClaimReader; readonly clock: Clock },
+	project: ProjectDetail,
+	wanted: IssueRef,
+	workflow: ProjectWorkflow,
+	lookup: IssueLookup,
+): Promise<Outcome<IssueShow>> {
+	const named = findIssue(lookup.files, wanted, project);
+	if (!named.ok) return named;
+	const completed = await lookup.complete([named.value.name]);
+	if (!completed.ok) return completed;
 	const milestones = await loadMilestones(content, project);
 	if (!milestones.ok) return milestones;
-	const { workflow } = loaded.value;
-	const files = withMilestoneLinks(loaded.value.files, milestones.value);
-	const found = findIssue(files, wanted.value, project);
+	const files = withMilestoneLinks(completed.value, milestones.value);
+	const found = findIssue(files, wanted, project);
 	if (!found.ok) return found;
 	const links = await resolveLinks(
 		content,
@@ -380,7 +414,7 @@ export async function loadProjectIssues(
 	for (const [name, read] of reads) {
 		if (read.kind !== "missing") files.push(viewIssue(name, read, slugs));
 	}
-	return success({ files: checkIssueSet(project, files).sort(byNumber), workflow });
+	return success({ files: sortByNumber(checkIssueSet(project, files)), workflow });
 }
 
 /**
@@ -414,6 +448,31 @@ function byNumber(a: IssueFile, b: IssueFile): number {
 		compare(a.detail.uid, b.detail.uid) ||
 		compare(a.detail.file, b.detail.file)
 	);
+}
+
+/**
+ * The files sorted as `byNumber` sorts them, each ID's numbers taken apart once rather than at every comparison: on
+ * 2,500 issues that is most of the sort's time (SHIP-300.3).
+ */
+export function sortByNumber(files: readonly IssueFile[]): IssueFile[] {
+	const keyed = files.map((file) => {
+		const id = numberOf(file);
+		return { file, id, numbers: id === null ? [] : numbersOfId(id) };
+	});
+	keyed.sort((a, b) => {
+		if (a.id !== b.id) {
+			if (a.id === null) return 1;
+			if (b.id === null) return -1;
+			const order = compareNumbers(a.numbers, b.numbers);
+			if (order !== 0) return order;
+		}
+		return (
+			compare(a.file.detail.id, b.file.detail.id) ||
+			compare(a.file.detail.uid, b.file.detail.uid) ||
+			compare(a.file.detail.file, b.file.detail.file)
+		);
+	});
+	return keyed.map(({ file }) => file);
 }
 
 /** The ID the file sorts by: its `id`, else its name's ID prefix. */
