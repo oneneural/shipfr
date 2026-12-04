@@ -22,9 +22,9 @@ A project whose workflow is invalid has no categories to judge: `workflow.invali
 
 ## Order and pages
 
-- **Order:** priority (urgent, high, medium, low, then none), a manual rank slot (0 for every issue until manual ordering lands, SHIP-131), the readable number, then the UID.
-- **Rows** are bounded (`ReadyIssue`): no body and no diagnostics.
-- **Pages:** `limit` 1 to 100, 20 when left out. The cursor is a keyset cursor: base64url JSON of the project's UID and the last row's sort key. The next page is every ready issue whose key sorts after it, judged again from the files and claims as they are now, so a claim between pages drops that issue without shifting the rest. A cursor that doesn't parse or names another project is `invalid_input` on `cursor`. Unlike `issue list`'s offset cursor (`page.ts`), it carries no filters, as ready work has none.
+- **Order:** priority (urgent, high, medium, low, then none), the issue's place in the manual order (its rank, else its number key; [order](order.md), ADR 0018), the readable number, then the UID.
+- **Rows** are bounded (`ReadyIssue`): no body and no diagnostics; `rank` is the stored rank or null.
+- **Pages:** `limit` 1 to 100, 20 when left out. The cursor is a keyset cursor: base64url JSON of the project's UID and the last row's sort key, the place as a string or null. The next page is every ready issue whose key sorts after it, judged again from the files and claims as they are now, so a claim between pages drops that issue without shifting the rest. A cursor that doesn't parse or names another project is `invalid_input` on `cursor`. Unlike `issue list`'s offset cursor (`page.ts`), it carries no filters, as ready work has none.
 - **Counts** cover the whole project, not the page: `ready` and `excluded`.
 
 ## Reads stay reads

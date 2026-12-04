@@ -95,6 +95,7 @@ export function routedApi(
 		postProgress: through("postProgress"),
 		postHandoff: through("postHandoff"),
 		submitIssue: through("submitIssue"),
+		rankIssue: through("rankIssue"),
 		importBacklog: through("importBacklog"),
 	};
 }

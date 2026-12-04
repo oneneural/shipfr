@@ -104,6 +104,7 @@ function fakeApi(
 		postProgress: answer("postProgress"),
 		postHandoff: answer("postHandoff"),
 		submitIssue: answer("submitIssue"),
+		rankIssue: answer("rankIssue"),
 		importBacklog: answer("importBacklog"),
 		bindRepository: answer("bindRepository"),
 		unbindRepository: answer("unbindRepository"),
@@ -150,7 +151,7 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("tools/list", () => {
-	it("lists the thirty-six tools with titles, annotations and object input schemas", async () => {
+	it("lists the thirty-seven tools with titles, annotations and object input schemas", async () => {
 		const client = await connect(fakeApi());
 		const { tools } = await client.listTools();
 		expect(tools.map((t) => t.name)).toStrictEqual([
@@ -168,6 +169,7 @@ describe("tools/list", () => {
 			"issue_create",
 			"issue_edit",
 			"issue_move",
+			"issue_rank",
 			"issue_block",
 			"issue_unblock",
 			"issue_dep_add",
@@ -703,6 +705,19 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 				status: "In Progress",
 				expected_revision: "sha256:abcdefabcdef",
 				check: true,
+				holder: { token: TOKEN, actor: "ship-cl", via: "mcp test" },
+			},
+		],
+		[
+			"issue_rank",
+			{ ref: "ATL-1", to: "after", anchor: "ATL-2", idempotency_key: "k-r" },
+			"rankIssue",
+			{
+				scope: { cwd: CWD },
+				ref: "ATL-1",
+				to: "after",
+				anchor: "ATL-2",
+				idempotency_key: "k-r",
 				holder: { token: TOKEN, actor: "ship-cl", via: "mcp test" },
 			},
 		],
@@ -1778,7 +1793,7 @@ describe("server_info", () => {
 			service: { version: "1.2.3", current: true },
 			tools: { count: TOOLS.length, names: TOOLS.map((t) => t.name) },
 		});
-		expect(data.tools.count).toBe(36);
+		expect(data.tools.count).toBe(37);
 		expect(JSON.stringify(envelope)).not.toContain(TOKEN);
 		expect(calls).toContainEqual(["showProject", { cwd: CWD }]);
 	});

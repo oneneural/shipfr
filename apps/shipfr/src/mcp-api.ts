@@ -183,6 +183,7 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 			postProgress: through("postProgress"),
 			postHandoff: through("postHandoff"),
 			submitIssue: through("submitIssue"),
+			rankIssue: through("rankIssue"),
 			importBacklog: through("importBacklog"),
 		},
 		async ensure() {
@@ -213,7 +214,8 @@ function isKeyedWrite(method: keyof ShipfrApi, input: unknown): boolean {
 			method === "useWorkflow" ||
 			method === "postProgress" ||
 			method === "postHandoff" ||
-			method === "submitIssue") &&
+			method === "submitIssue" ||
+			method === "rankIssue") &&
 		typeof input === "object" &&
 		input !== null &&
 		"idempotency_key" in input &&

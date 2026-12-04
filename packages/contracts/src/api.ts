@@ -79,6 +79,7 @@ import type {
 	MilestoneShow,
 	ShowMilestoneInput,
 } from "./milestone.ts";
+import type { IssueRank, RankIssueInput } from "./rank.ts";
 import type { NextIssue, NextIssueInput, ReadyIssuesInput, ReadyList } from "./ready.ts";
 import type {
 	AddProjectResult,
@@ -430,6 +431,11 @@ export interface ShipfrApi {
 	 */
 	nextIssue(input: NextIssueInput): Promise<Outcome<NextIssue>>;
 	editIssue(input: EditIssueInput): Promise<Outcome<IssueEdit>>;
+	/**
+	 * Moves an issue in its project's manual order (ADR 0018): to the top or bottom, before or after another issue, or
+	 * out of the order. Writes only its `rank`, but for a rebalance.
+	 */
+	rankIssue(input: RankIssueInput): Promise<Outcome<IssueRank>>;
 	createIssue(input: CreateIssueInput): Promise<Outcome<IssueCreate>>;
 	/** The project's milestones (ADR 0017), each with its progress derived from its issues; reads only. */
 	listMilestones(input: ListMilestonesInput): Promise<Outcome<MilestoneList>>;

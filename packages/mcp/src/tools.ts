@@ -42,6 +42,7 @@ import {
 	type IssueListArgs,
 	type IssueMoveArgs,
 	type IssueNextArgs,
+	type IssueRankArgs,
 	type IssueReadyArgs,
 	type IssueReleaseArgs,
 	type IssueRenewArgs,
@@ -60,6 +61,7 @@ import {
 	issueListSchema,
 	issueMoveSchema,
 	issueNextSchema,
+	issueRankSchema,
 	issueReadySchema,
 	issueReleaseSchema,
 	issueRenewSchema,
@@ -197,7 +199,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "issue_list",
 		title: "List issues",
 		description:
-			"A project's issues by readable number, each with its status, whether it is blocked (with the type, note, owner and next action), priority, assignee, labels, who holds its live claim and until when (claim: actor, via, expires_at; null when no one does), problems and revision (as `shipfr issue list --json`). Filter by status, by blocked, by parent (its children only), by milestone (its issues only), and by label, assignee and type (any of the values given, any case); filters combine. Paged: pass next_cursor back as cursor; total counts every issue file.",
+			"A project's issues in its manual order (issue_rank; an issue never ranked sorts at its readable number), each with its status, whether it is blocked (with the type, note, owner and next action), priority, assignee, labels, who holds its live claim and until when (claim: actor, via, expires_at; null when no one does), problems and revision (as `shipfr issue list --json`). Filter by status, by blocked, by parent (its children only), by milestone (its issues only), and by label, assignee and type (any of the values given, any case); filters combine. Paged: pass next_cursor back as cursor; total counts every issue file.",
 		schema: issueListSchema,
 		command: "issue.list",
 		readOnly: true,
@@ -213,7 +215,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "issue_ready",
 		title: "List ready work",
 		description:
-			"What you can start now: the project's issues that are valid, in a state of the unstarted category (todo, or ready in the software workflow), not blocked, waiting on no unfinished prerequisite and claimed by no one, you included (as `shipfr issue ready --json`). Ordered by priority (urgent first, none last), then readable number. Each row is short (no body): ID, title, status, priority, labels, criteria progress, revision and how many prerequisites it has; issue_show gives the rest. ready counts every ready issue; excluded counts the others once each under their first reason: invalid, state, blocked, waiting, claimed. Take one with issue_claim; if someone got there first, ask again. Paged: pass next_cursor back as cursor; an issue claimed between pages shifts nothing.",
+			"What you can start now: the project's issues that are valid, in a state of the unstarted category (todo, or ready in the software workflow), not blocked, waiting on no unfinished prerequisite and claimed by no one, you included (as `shipfr issue ready --json`). Ordered by priority (urgent first, none last), then the project's manual order (issue_rank; an issue never ranked at its readable number). Each row is short (no body): ID, title, status, priority, labels, criteria progress, revision, how many prerequisites it has and its rank; issue_show gives the rest. ready counts every ready issue; excluded counts the others once each under their first reason: invalid, state, blocked, waiting, claimed. Take one with issue_claim; if someone got there first, ask again. Paged: pass next_cursor back as cursor; an issue claimed between pages shifts nothing.",
 		schema: issueReadySchema,
 		command: "issue.ready",
 		readOnly: true,
@@ -389,6 +391,17 @@ export const TOOLS: readonly Tool[] = [
 				...(args.idempotency_key === undefined ? {} : { idempotency_key: args.idempotency_key }),
 				holder: session.holder(),
 			}),
+	}),
+	tool<IssueRankArgs>({
+		name: "issue_rank",
+		title: "Put an issue in the project's order",
+		description:
+			"Moves an issue in its project's one manual order (as `shipfr issue rank --json`): to: top, bottom, before or after anchor (another issue of the project), or none to take it out of the order. issue_list lists issues in this order, and issue_ready by priority and then this order. Writes only the issue's rank; when the place has no room left, a rebalance also re-ranks the ranked issues around it (listed in rebalanced). The answer gives the issue's position and its previous and next issues now. An issue already in that place is change unchanged, nothing written. The anchor is found where it is now, so two agents moving at once each land as asked. With expected_revision, a changed file is conflict.stale_revision. Claims don't guard the order. Pass a new idempotency_key (a UUID) so the call can be sent again safely.",
+		schema: issueRankSchema,
+		command: "issue.rank",
+		readOnly: false,
+		call: (api, args, cwd, session) =>
+			api.rankIssue({ scope: scopeOf(cwd, args.project), ...rest(args), holder: session.holder() }),
 	}),
 	tool<IssueBlockArgs>({
 		name: "issue_block",

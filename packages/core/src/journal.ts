@@ -345,11 +345,13 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 			await settle("forward");
 			// An execution write's key is freed, sent again to open or append from the claim as it is now, unless it is
 			// a keyed entry's append, planned in full: its key gets that answer, so a resend never appends twice. A
-			// submit's status is its first step of three: its key is freed, so the same submit runs again and finishes.
+			// submit's status is its first step of three: its key is freed, so the same submit runs again and finishes. A
+			// move in the manual order frees its key too, so the same move runs again from the order as it is then.
 			const receipt =
 				entry.key === null ||
 				(execution && entry.planned === null) ||
-				entry.operation === "issue.submit"
+				entry.operation === "issue.submit" ||
+				entry.operation === "issue.rank"
 					? null
 					: execution
 						? success(entry.planned)

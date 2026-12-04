@@ -369,3 +369,7 @@ For the next tasks:
 - **Ready work and next** (SHIP-85 to SHIP-87, SHIP-98, SHIP-100) add the bulk claim read, the rule, the order, the keyset cursor, `ready.none`, `issue_ready`, `issue_next` and the measurement of the budget.
 - **The dependency view** (SHIP-88) adds `issue deps` and the cross-project "waits on" and "blocks" to `issue show`, `issue_show` and the web.
 - **Limits accepted:** an older build writes and claims in an archived project; ready work covers one project at a time; a key can't name an unavailable project.
+
+## 2026-12-04: The manual rank slot is filled (SHIP-289.1)
+
+[ADR 0018](0018-manual-order.md) (decision-46, 3-A) fills the [order](#order)'s reserved slot: after priority, ready work sorts by the issue's place in the project's manual order, its `rank`, else the number key of its readable ID, so a project with no ranks orders exactly as before. The slot holds that place as a string (null, last, for an issue with no place) where it held the integer 0, and the keyset cursor holds it the same way. A cursor made before this change doesn't parse and is `invalid_input`: start the ready work again. Ready rows gain `rank`, the stored rank or null.

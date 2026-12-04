@@ -60,7 +60,8 @@ const issueRules = (status: ValueCheck): FileRules => ({
 		documents: { required: false, check: documentPaths },
 		extensions: { required: false, check: extensions },
 	},
-	reserved: new Set(["cycle_uid", "release_uid", "updated_at", "aliases"]),
+	// `rank` (ADR 0018) is known but checked where the issue is viewed: a bad one is a warning, not an error.
+	reserved: new Set(["cycle_uid", "release_uid", "updated_at", "aliases", "rank"]),
 });
 
 const FORM_RULES = issueRules(statusForm);

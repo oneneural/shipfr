@@ -108,6 +108,11 @@ export interface IssueSummary {
 	 * here, not when its content was last decided.
 	 */
 	readonly updated_at: string | null;
+	/**
+	 * Its place in the project's manual order (ADR 0018), as stored; null when it has none (or a bad one, with a
+	 * `rank.invalid` warning), so it sorts at its readable number. Absent only from a service older than v0.11.
+	 */
+	readonly rank?: string | null;
 }
 
 export interface IssueDetail extends IssueSummary {
@@ -333,8 +338,9 @@ export interface IssueList {
 	/** The types asked for (`type`), in lowercase, as for `label_filter`. Absent when not asked. */
 	readonly type_filter?: readonly string[];
 	/**
-	 * Sorted by readable number: this page's issues (every one when no limit was asked). A file whose status can't be
-	 * read is kept by any status filter.
+	 * In the project's manual order (ADR 0018): by rank, an issue with no rank at its readable number, then by number
+	 * and UID; this page's issues (every one when no limit was asked). A file whose status can't be read is kept by any
+	 * status filter.
 	 */
 	readonly issues: readonly IssueListItem[];
 	/** Every issue file in the project, before the filter. */
