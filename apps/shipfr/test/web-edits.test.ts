@@ -101,6 +101,7 @@ async function pick(page: Page, field: string, option: string): Promise<void> {
 describe.skipIf(browser === null)("creating and editing issues in the browser (SHIP-289.2)", () => {
 	it("creates an issue from the list with a title and a status, shown in another browser and the CLI", async () => {
 		const { m, atlas, open, errors, show } = await openAtlas();
+		const events = await changes(m);
 		const first = await open("/projects/ATL");
 		const second = await open("/projects/ATL");
 
@@ -144,7 +145,54 @@ describe.skipIf(browser === null)("creating and editing issues in the browser (S
 		await first.keyboard.press("Enter");
 		await shows(first, `document.querySelector('[data-issue="ATL-45"]')`);
 		expect(show("ATL-45").status).toBe("todo");
+		// Each create names the local user the service runs as (ADR 0020), never written to the file.
+		await until(() => events().length >= 2);
+		const me = userInfo().username;
+		expect(
+			events().map((e) => [e.kind, e.issue?.id, "actor" in e ? e.actor : undefined]),
+		).toStrictEqual([
+			["issue.created", "ATL-44", me],
+			["issue.created", "ATL-45", me],
+		]);
 		expect(errors()).toStrictEqual([]);
+	});
+
+	it("keeps a draft's key until it is answered, so pressing Enter again after a lost answer creates one issue", async () => {
+		const { m, atlas, open, errors, show } = await openAtlas();
+		const page = await open("/projects/ATL");
+		// The service gets the first two sends (the press and the page's own resend) but their answers are lost.
+		const keys: string[] = [];
+		await page.route("**/v1/createIssue", async (route) => {
+			keys.push((route.request().postDataJSON() as { idempotency_key: string }).idempotency_key);
+			if (keys.length > 2) return route.continue();
+			await route.fetch();
+			return route.abort("connectionreset");
+		});
+		await page.keyboard.press("c");
+		await page.fill("[data-create-title]", "Book the ferry");
+		await page.keyboard.press("Enter");
+		await shows(
+			page,
+			`document.querySelector("[data-create-error]")?.textContent.includes("may have been created")`,
+		);
+		expect(show("ATL-44").title).toBe("Book the ferry");
+		// Enter again on the same draft: the same key, so ShipFR answers with the issue it already made.
+		await page.focus("[data-create-title]");
+		await page.keyboard.press("Enter");
+		await shows(page, `document.querySelector('[data-issue="ATL-44"]')?.dataset.selected === ""`);
+		expect(keys).toHaveLength(3);
+		expect(new Set(keys).size).toBe(1);
+		const listed = shipfr(["issue", "list", "--json"], atlas, m).stdout;
+		expect(listed.match(/Book the ferry/g)).toHaveLength(1);
+		expect(listed).not.toContain("ATL-45");
+		// A changed title is a new draft, with a new key.
+		await page.keyboard.press("c");
+		await page.fill("[data-create-title]", "Book the bus");
+		await page.keyboard.press("Enter");
+		await shows(page, `document.querySelector('[data-issue="ATL-45"]')`);
+		expect(keys).toHaveLength(4);
+		expect(keys[3]).not.toBe(keys[0]);
+		expect(errors().filter((line) => !line.includes("ERR_"))).toStrictEqual([]);
 	});
 
 	it("edits the title, status, priority, assignee and labels in place, each as the local user", async () => {
@@ -331,5 +379,48 @@ describe.skipIf(browser === null)("creating and editing issues in the browser (S
 		expect(
 			errors().filter((line) => !refusedStatus(line) && !line.includes("ERR_FAILED")),
 		).toStrictEqual([]);
+	});
+
+	it("never writes over a change the person didn't see, even one that came in under their own pending edit", async () => {
+		const { m, atlas: root, open, errors, show } = await openAtlas();
+		const page = await open("/projects/ATL/issues/ATL-43");
+		await page.waitForSelector('[data-issue-page] [data-edit="priority"]');
+		const conflict = `document.querySelector('[data-issue-page] [data-conflict]')`;
+		// The page's writes wait until the test lets them go.
+		let release = (): void => undefined;
+		const held = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		await page.route("**/v1/editIssue", async (route) => {
+			await held;
+			await route.continue();
+		});
+
+		// The person picks High; before it is written another client sets Low (and an assignee, to see the read land).
+		await pick(page, "priority", '[data-priority-option="high"]');
+		expect(
+			shipfr(["issue", "edit", "ATL-43", "--priority", "low", "--assignee", "dana"], root, m).code,
+		).toBe(0);
+		await shows(page, `${inPage('[data-edit="assignee"]')}?.textContent.includes("dana")`);
+		// The read came in under the pending High, so the page still shows High, and the person picks Urgent from it.
+		expect(await js<string>(page, value("priority"))).toBe("high");
+		await pick(page, "priority", '[data-priority-option="urgent"]');
+		release();
+
+		// Neither is written over Low: the page shows the conflict with both values.
+		await shows(page, `${conflict}?.dataset.conflict === "priority"`);
+		await shows(page, `${value("priority")} === "low"`);
+		expect(
+			await js<string>(page, `${conflict}.querySelector("[data-conflict-theirs]").textContent`),
+		).toBe("Low");
+		expect(
+			await js<string>(page, `${conflict}.querySelector("[data-conflict-yours]").textContent`),
+		).toBe("Urgent");
+		expect(show("ATL-43").priority).toBe("low");
+		// Keep mine writes it, knowingly.
+		await page.click("[data-issue-page] [data-keep-mine]");
+		await until(() => show("ATL-43").priority === "urgent");
+		expect(show("ATL-43").assignee).toBe("dana");
+		expect(errors().filter((line) => !refusedStatus(line))).toStrictEqual([]);
 	});
 });

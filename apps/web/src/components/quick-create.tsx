@@ -2,7 +2,7 @@ import { answerLost } from "@shipfr/client";
 import type { IssueCreate, Outcome, WorkflowState } from "@shipfr/contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle } from "lucide-react";
-import { type ReactElement, useState } from "react";
+import { type ReactElement, useRef, useState } from "react";
 import { NO_FOLDER, service } from "../api.ts";
 import { newKey } from "../edits.ts";
 import { statusLabel } from "../statuses.ts";
@@ -13,8 +13,10 @@ import { Menu, MenuContent, MenuRadioGroup, MenuRadioItem, MenuTrigger } from ".
 
 /**
  * Quick create (ADR 0020), as in Linear: a row at the top of the list with a title and a status, the workflow's first
- * state unless a group's + chose another. Enter creates the issue with its own idempotency key (sent once more with
- * the same key if the answer is lost) and selects it; Esc closes the row. A refusal stays in the row, with the title.
+ * state unless a group's + chose another. Enter creates the issue and selects it; Esc closes the row. A refusal stays
+ * in the row, with the title. The draft keeps one idempotency key until ShipFR answers it (ADR 0020): a lost answer is
+ * sent once more with it, and pressing Enter again on the same title and status sends it again, so a create that did
+ * land is never made twice. A changed title or status is a new draft, with a new key.
  */
 export function QuickCreate({
 	projectUid,
@@ -36,21 +38,30 @@ export function QuickCreate({
 	const [title, setTitle] = useState("");
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
+	/** The draft still waiting for an answer: its key and what it asked for. */
+	const unanswered = useRef<{ key: string; title: string; status: string } | null>(null);
 
 	const create = async (): Promise<void> => {
 		const text = title.replace(/\s+/g, " ").trim();
 		if (text === "" || busy) return;
 		setBusy(true);
 		setError(null);
+		const draft = unanswered.current;
+		const key =
+			draft !== null && draft.title === text && draft.status === status ? draft.key : newKey();
+		unanswered.current = { key, title: text, status };
 		const input = {
 			scope: { cwd: NO_FOLDER, project: projectUid },
 			title: text,
 			status,
-			idempotency_key: newKey(),
+			idempotency_key: key,
 		};
 		let outcome: Outcome<IssueCreate> = await service.createIssue(input);
 		if (answerLost(outcome)) outcome = await service.createIssue(input);
 		setBusy(false);
+		const answered =
+			!answerLost(outcome) && (outcome.ok || outcome.error.code !== "conflict.idempotency_pending");
+		if (answered) unanswered.current = null;
 		if (!outcome.ok) {
 			setError(
 				answerLost(outcome)

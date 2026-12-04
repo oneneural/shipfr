@@ -94,6 +94,24 @@ export function afterStale(
 	return "conflict";
 }
 
+/**
+ * How an edit's first send starts (ADR 0020), from the issue as the server last gave it (its reads and the page's own
+ * answered writes, never a pending value laid over them): with that revision when the field there is what the person
+ * saw; a check against a fresh read (`afterStale`) when it isn't, so a change the person never saw is never written
+ * over; and nothing at all without a revision, since an edit is never sent unconditionally.
+ */
+export function firstSend(
+	server: IssueSummary | null,
+	field: EditField,
+	seen: FieldValue,
+):
+	| { readonly kind: "send"; readonly revision: string }
+	| { readonly kind: "recheck" | "no_revision" } {
+	if (server === null || server.revision === null) return { kind: "no_revision" };
+	if (!sameValue(fieldValue(server, field), seen)) return { kind: "recheck" };
+	return { kind: "send", revision: server.revision };
+}
+
 /** A refused edit, as the page says it beside the field. */
 export interface EditRefusal {
 	readonly kind: "refused" | "claimed" | "failed";

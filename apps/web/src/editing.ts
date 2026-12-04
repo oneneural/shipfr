@@ -18,6 +18,7 @@ import {
 	editRefusal,
 	type FieldValue,
 	fieldValue,
+	firstSend,
 	newKey,
 	sameValue,
 	withField,
@@ -60,16 +61,20 @@ interface Pending {
 
 /**
  * Editing one issue's fields in place (ADR 0020), as in Linear: the field shows its new value at once, in the pane or
- * page and in the list's row, and the write follows through the issue's write queue with the revision the page read
- * and a new idempotency key. A lost answer is sent once more with the same key. A stale revision reads the issue
- * again: the edit goes again when its field is as the person saw it, and otherwise becomes a conflict for them to
- * settle. A refusal puts the value back and says why.
+ * page and in the list's row, and the write follows through the issue's write queue with a new idempotency key and
+ * the revision of the issue as the server last gave it (`server`: its reads and this page's answered writes, never a
+ * pending value), and only when the field there is what the person saw (`firstSend`); an edit is never sent without a
+ * revision. A lost answer is sent once more with the same key. A stale revision, or a field the server changed under
+ * a pending value, reads the issue again: the edit goes again when its field is as the person saw it, and otherwise
+ * becomes a conflict for them to settle. A refusal puts the value back and says why.
  */
 export function useIssueEdits(projectUid: string, issueRef: string): IssueEdits {
 	const queryClient = useQueryClient();
 	const [conflict, setConflict] = useState<FieldConflict | null>(null);
 	const [notice, setNotice] = useState<FieldNotice | null>(null);
 	const pending = useRef<Pending[]>([]);
+	/** The issue as the server last gave it: its reads and this page's answered writes, without pending values. */
+	const server = useRef<IssueSummary | null>(null);
 	const showKey = useMemo(() => issueQuery(projectUid, issueRef).queryKey, [projectUid, issueRef]);
 	const listKey = useMemo(() => issuesQuery(projectUid).queryKey, [projectUid]);
 
@@ -107,14 +112,20 @@ export function useIssueEdits(projectUid: string, issueRef: string): IssueEdits 
 	useEffect(() => {
 		const hashes = new Set([hashKey(showKey), hashKey(listKey)]);
 		return queryClient.getQueryCache().subscribe((event) => {
-			if (pending.current.length === 0 || event.type !== "updated") return;
+			if (event.type !== "updated") return;
 			if (event.action.type !== "success" || event.action.manual === true) return;
 			if (!hashes.has(event.query.queryHash)) return;
+			// A read from the service, before any pending value is laid over it.
+			const data = event.query.state.data as IssueShow | IssueList | undefined;
+			const read =
+				data === undefined ? undefined : "issue" in data ? data.issue : data.issues.find(isThis);
+			if (read !== undefined) server.current = read;
+			if (pending.current.length === 0) return;
 			const overlay = <T extends IssueSummary>(issue: T): T =>
 				pending.current.reduce((now, { field, value }) => withField(now, field, value), issue);
 			setBoth(overlay);
 		});
-	}, [queryClient, showKey, listKey, setBoth]);
+	}, [queryClient, showKey, listKey, setBoth, isThis]);
 
 	/** The issue as the page shows it now: the full read, else the list's row. */
 	const shown = useCallback((): IssueSummary | undefined => {
@@ -135,6 +146,8 @@ export function useIssueEdits(projectUid: string, issueRef: string): IssueEdits 
 			if (before === undefined) return;
 			const seen = fieldValue(before, field);
 			if (sameValue(seen, value)) return;
+			// With nothing pending, the page shows the server's issue as it is.
+			if (pending.current.length === 0) server.current = before;
 			// A read on its way would put the old value back over the new one.
 			void queryClient.cancelQueries({ queryKey: showKey });
 			const entry: Pending = { field, value };
@@ -150,40 +163,73 @@ export function useIssueEdits(projectUid: string, issueRef: string): IssueEdits 
 				setBoth((issue) => withField(issue, field, seen));
 				void queryClient.invalidateQueries({ queryKey: ["project", projectUid] });
 			};
+			const noRevision = (): void => {
+				putBack();
+				setNotice({
+					field,
+					kind: "failed",
+					message:
+						"ShipFR can't tell which version of the file this page shows, so nothing was sent.",
+					reasons: [],
+				});
+			};
 			enqueueWrite(projectUid, issueRef, async () => {
-				let revision = shown()?.revision ?? null;
-				let saw = seen;
-				for (let attempt = 0; attempt <= MAX_RESENDS; attempt += 1) {
+				/**
+				 * Reads the issue again after a stale revision or a field changed on the server: the edit goes on with the
+				 * fresh revision when its field is still as the person saw it, else stops (done, or a conflict). Answers the
+				 * revision to send, or null when it stopped.
+				 */
+				const recheck = async (saw: FieldValue): Promise<string | null | "failed"> => {
+					const fresh = await queryClient
+						.fetchQuery({ ...issueQuery(projectUid, issueRef), staleTime: 0 })
+						.catch(() => undefined);
+					if (fresh === undefined) return "failed";
+					server.current = fresh.issue;
+					const now = fieldValue(fresh.issue, field);
+					const next = afterStale(saw, value, now);
+					if (next === "resend") {
+						if (fresh.issue.revision !== null) return fresh.issue.revision;
+						noRevision();
+						return null;
+					}
+					answered();
+					setBoth((issue) => withField({ ...issue, revision: fresh.issue.revision }, field, now));
+					if (next === "conflict") setConflict({ field, yours: value });
+					return null;
+				};
+				const start = firstSend(server.current, field, seen);
+				if (start.kind === "no_revision") {
+					noRevision();
+					return;
+				}
+				let revision: string | null | "failed" =
+					start.kind === "send" ? start.revision : await recheck(seen);
+				for (
+					let attempt = 0;
+					attempt <= MAX_RESENDS && typeof revision === "string";
+					attempt += 1
+				) {
+					if (revision === "failed") break;
 					const outcome = await send({
 						scope: { cwd: NO_FOLDER, project: projectUid },
 						ref: issueRef,
 						...editInput(field, value),
-						...(revision === null ? {} : { expected_revision: revision }),
+						expected_revision: revision,
 						idempotency_key: newKey(),
 					});
 					if (outcome.ok) {
 						answered();
 						const now = outcome.value.revision;
+						const base = server.current;
+						if (base !== null) server.current = { ...withField(base, field, value), revision: now };
 						setBoth((issue) => ({ ...issue, revision: now }));
 						return;
 					}
 					const { error } = outcome;
 					if (error.code === "conflict.stale_revision") {
-						const fresh = await queryClient
-							.fetchQuery({ ...issueQuery(projectUid, issueRef), staleTime: 0 })
-							.catch(() => undefined);
-						if (fresh === undefined) break;
-						const now = fieldValue(fresh.issue, field);
-						const next = afterStale(saw, value, now);
-						if (next === "resend") {
-							revision = fresh.issue.revision;
-							saw = now;
-							continue;
-						}
-						answered();
-						setBoth((issue) => withField({ ...issue, revision: fresh.issue.revision }, field, now));
-						if (next === "conflict") setConflict({ field, yours: value });
-						return;
+						// Compared with what the person saw, never with a read that landed since: that may hold a change they never saw.
+						revision = await recheck(seen);
+						continue;
 					}
 					if (answerLost(outcome) || error.code === "conflict.idempotency_pending") {
 						putBack();
@@ -200,6 +246,7 @@ export function useIssueEdits(projectUid: string, issueRef: string): IssueEdits 
 					setNotice({ field, ...editRefusal(error, before.id ?? issueRef) });
 					return;
 				}
+				if (revision === null) return;
 				putBack();
 				setNotice({
 					field,

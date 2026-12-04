@@ -395,6 +395,25 @@ describe("a signed-in browser's calls", () => {
 		expect(calls).toEqual([]);
 	});
 
+	it("creates as the local user the service runs as, whatever actor the page sent (ADR 0020)", async () => {
+		const { request, cookie, inputs } = await signedIn("dana");
+		const create = { scope: { cwd: "/" }, title: "Plan the trip", idempotency_key: "web-1" };
+		await request(API_ROUTES.createIssue, {
+			method: "POST",
+			headers: { "content-type": "application/json", cookie, origin: BASE },
+			body: JSON.stringify({ ...create, actor: "mallory" }),
+		});
+		await request(API_ROUTES.createIssue, {
+			method: "POST",
+			headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` },
+			body: JSON.stringify({ ...create, actor: "ship-cl" }),
+		});
+		expect(inputs).toStrictEqual([
+			{ ...create, actor: "dana" },
+			{ ...create, actor: "ship-cl" },
+		]);
+	});
+
 	it("drops a claim holder and an override a page sends with an edit", async () => {
 		const { request, cookie, inputs } = await signedIn("dana");
 		const edit = { scope: { cwd: "/" }, ref: "ATL-1", status: "done" };

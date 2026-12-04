@@ -97,7 +97,7 @@ export type SearchArgs = Project & {
 	readonly limit?: number;
 	readonly cursor?: string;
 };
-export type IssueCreateArgs = Project & Omit<CreateIssueInput, "scope">;
+export type IssueCreateArgs = Project & Omit<CreateIssueInput, "scope" | "actor">;
 export type MilestoneListArgs = Project & Paging;
 export type MilestoneShowArgs = Project & { readonly ref: string };
 export type MilestoneCreateArgs = Project & Omit<CreateMilestoneInput, "scope">;

@@ -340,12 +340,17 @@ const BROWSER_ROUTES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * A signed-in browser's request as the local user makes it: an edit's `actor` is the user the service runs as, never
- * a name the page sent, so the change event says who it was (SHIP-271.8). A page holds no claim and has no override
+ * A signed-in browser's request as the local user makes it: a create's or an edit's `actor` is the user the service
+ * runs as, never a name the page sent, so the change event says who it was (SHIP-271.8, ADR 0020). A page holds no claim and has no override
  * (ADR 0020), so a `holder` or `override` it sends is dropped.
  */
 function asBrowser(method: Method, input: unknown, user: string | undefined): unknown {
-	if (method !== "editIssue" || typeof input !== "object" || input === null) return input;
+	if (typeof input !== "object" || input === null) return input;
+	if (method === "createIssue") {
+		const { actor: _actor, ...rest } = input as { readonly actor?: string };
+		return user === undefined ? rest : { ...rest, actor: user };
+	}
+	if (method !== "editIssue") return input;
 	const {
 		actor: _actor,
 		holder: _holder,

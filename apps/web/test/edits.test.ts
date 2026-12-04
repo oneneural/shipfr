@@ -6,6 +6,7 @@ import {
 	editInput,
 	editRefusal,
 	fieldValue,
+	firstSend,
 	newKey,
 	sameValue,
 	suggestions,
@@ -117,6 +118,32 @@ describe("after a stale revision", () => {
 	it("is a conflict when the field changed to something else", () => {
 		expect(afterStale("high", "low", "medium")).toBe("conflict");
 		expect(afterStale(["a"], ["a", "b"], ["c"])).toBe("conflict");
+	});
+});
+
+describe("an edit's first send", () => {
+	it("goes with the server's revision when the field there is what the person saw", () => {
+		expect(firstSend(issue({ priority: "high" }), "priority", "high")).toStrictEqual({
+			kind: "send",
+			revision: "sha256:aaa",
+		});
+	});
+
+	it("is checked against a fresh read when the field changed under the page's own pending value", () => {
+		// The person saw High (their own pending edit); a read since brought Low from someone else.
+		expect(firstSend(issue({ priority: "low" }), "priority", "high")).toStrictEqual({
+			kind: "recheck",
+		});
+		expect(firstSend(issue({ labels: ["a", "b"] }), "labels", ["a"])).toStrictEqual({
+			kind: "recheck",
+		});
+	});
+
+	it("is never sent without a revision", () => {
+		expect(firstSend(issue({ revision: null }), "title", "Show dates")).toStrictEqual({
+			kind: "no_revision",
+		});
+		expect(firstSend(null, "title", "Show dates")).toStrictEqual({ kind: "no_revision" });
 	});
 });
 

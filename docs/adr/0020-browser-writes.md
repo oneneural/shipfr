@@ -113,3 +113,9 @@ The web's own writes publish `issue.created` and `issue.edited` like the CLI's (
 - Edits and creates are safe to repeat after a lost answer, and never silently overwrite a changed value.
 - On the software preset, moving to In Progress from the browser is refused by the claim gate (the browser claims nothing): the refusal says so. A browser claim, an override and pre-checked moves are later tasks.
 - The web app's README, `apps/web/docs` and the service's HTTP API doc describe the write path.
+
+## 2026-12-04: a browser's creates name the local user (SHIP-289.2)
+
+The coordinator's review found that a browser's creates named no one, while this record says the web's writes carry the local user. `CreateIssueInput` takes an optional `actor`, named in the `issue.created` event and never written to the file or compared for the idempotency key, and for a cookie request the service sets it to the user it runs as, replacing any the page sent, as it does for `editIssue`. This replaces "passes `createIssue` as sent (it has no actor field)" above. MCP keeps naming its callers by their claim holder and sends none.
+
+The same review made two rules above exact in the code, with no change to them: an edit sends the revision the page showed when the person made it (an edit with no revision is not sent), and a quick-create draft keeps one key until it is answered.
