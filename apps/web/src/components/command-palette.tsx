@@ -1,0 +1,607 @@
+import { Dialog } from "@base-ui/react/dialog";
+import type { ProjectListItem } from "@shipfr/contracts";
+import { useQuery } from "@tanstack/react-query";
+import { useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
+import {
+	ArrowLeftRight,
+	Check,
+	CircleDashed,
+	CircleDot,
+	FileText,
+	Flag,
+	Folder,
+	Info,
+	ListTodo,
+	type LucideIcon,
+	Maximize2,
+	Monitor,
+	Moon,
+	OctagonAlert,
+	PanelRight,
+	Plus,
+	Search,
+	Sun,
+	UserRound,
+} from "lucide-react";
+import {
+	type ReactElement,
+	type KeyboardEvent as ReactKeyboardEvent,
+	useCallback,
+	useEffect,
+	useId,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
+import { agentsQuery, issuesQuery, searchQuery } from "../api.ts";
+import {
+	type ChoiceList,
+	type CommandActions,
+	type CommandContext,
+	type IssueInFocus,
+	type ItemIcon,
+	PALETTE_SHORTCUT,
+	type ProjectView,
+	type Shortcut,
+	type SymbolName,
+	shortcutSteps,
+	shortcutWords,
+	viewHref,
+} from "../commands.ts";
+import { useIssueEdits } from "../editing.ts";
+import { type EditField, type FieldValue, suggestions } from "../edits.ts";
+import { type FocusedIssue, requestCreate, useFocusedIssue } from "../issue-focus.ts";
+import { chooseIssueView, opensAnIssue, useIssueView } from "../issue-view.ts";
+import { findIssue } from "../issues.ts";
+import { cn } from "../lib/cn.ts";
+import {
+	choiceSections,
+	type PaletteItem,
+	type PaletteSection,
+	paletteSections,
+} from "../palette.ts";
+import { queryOf } from "../search.ts";
+import { projectName, projectRef } from "../state.ts";
+import { StatesContext, viewStates } from "../statuses.ts";
+import { chooseTheme, useTheme } from "../theme.ts";
+import { PriorityIcon } from "./priority-icon.tsx";
+import { projectViewOf } from "./sidebar.tsx";
+import { StatusIcon } from "./status-icon.tsx";
+import { Kbd } from "./ui/kbd.tsx";
+
+/** How long typing pauses before the palette searches every project: as the search view does. */
+const TYPING_PAUSE_MS = 120;
+/** Searching every project starts at two characters: one finds too much to be worth a read. */
+const SEARCH_FROM = 2;
+
+const SYMBOL: Readonly<Record<SymbolName, LucideIcon>> = {
+	assignee: UserRound,
+	document: FileText,
+	issue: CircleDot,
+	new: Plus,
+	page: Maximize2,
+	pane: PanelRight,
+	project: Folder,
+	search: Search,
+	switch: ArrowLeftRight,
+	"theme-light": Sun,
+	"theme-dark": Moon,
+	"theme-system": Monitor,
+	overview: Info,
+	issues: ListTodo,
+	backlog: CircleDashed,
+	blocked: OctagonAlert,
+	milestones: Flag,
+	docs: FileText,
+};
+
+const mac = (): boolean => /Mac|iPhone|iPad/.test(navigator.platform);
+
+/** Whether a key press is ⌘K on a Mac or Ctrl+K elsewhere (either is taken on any system). */
+function isPaletteKey(event: KeyboardEvent): boolean {
+	return (
+		(event.metaKey || event.ctrlKey) &&
+		!event.shiftKey &&
+		!event.altKey &&
+		event.key.toLowerCase() === "k"
+	);
+}
+
+/** The editor of the issue in focus, so the palette's edits are ADR 0020's, with their save states and conflicts. */
+interface Editor {
+	readonly projectUid: string;
+	readonly ref: string;
+	readonly edit: (field: EditField, value: FieldValue, seen: FieldValue) => void;
+}
+
+/**
+ * Holds `useIssueEdits` for the issue in focus while it is in focus, whether the palette is open or not, so an edit
+ * made from the palette keeps laying its value over reads until it is answered, after the palette closes.
+ */
+function IssueEditor({
+	focused,
+	into,
+}: {
+	focused: FocusedIssue;
+	into: { current: Editor | null };
+}): null {
+	const { edit } = useIssueEdits(focused.projectUid, focused.ref);
+	useEffect(() => {
+		const editor = { projectUid: focused.projectUid, ref: focused.ref, edit };
+		into.current = editor;
+		return () => {
+			if (into.current === editor) into.current = null;
+		};
+	}, [focused, edit, into]);
+	return null;
+}
+
+/** The value of a field as the palette showed it: what an edit from it compares with (ADR 0020). */
+function seenValue(issue: IssueInFocus, field: EditField): FieldValue {
+	if (field === "status") return issue.status;
+	if (field === "priority") return issue.priority;
+	if (field === "assignee") return issue.assignee;
+	return null;
+}
+
+/**
+ * The command palette (SHIP-299.1, wireframe 07): ⌘K (Ctrl+K elsewhere) from any screen opens it with the input
+ * focused. Typing finds commands, projects and their views, issues by ID or title, and documents (`palette.ts`); ↑ ↓
+ * move, Enter runs, a click runs. A command with choices (status, priority, assignee, project, theme) shows them in
+ * its place; Esc or Backspace on an empty input goes back. Esc closes it, and focus goes back where it was before a
+ * command runs, so a command that moves focus itself (quick create) keeps it.
+ */
+export function CommandPalette({
+	projects,
+	current,
+}: {
+	projects: readonly ProjectListItem[];
+	current: ProjectListItem | undefined;
+}): ReactElement {
+	const [open, setOpen] = useState(false);
+	const [text, setText] = useState("");
+	const [list, setList] = useState<ChoiceList | null>(null);
+	const [activeKey, setActiveKey] = useState<string | null>(null);
+	/** What was typed when the last pause came: what the palette searches every project for. */
+	const [sent, setSent] = useState("");
+	/** Where focus was when it opened, and what to run once it is back there. */
+	const returnTo = useRef<Element | null>(null);
+	const afterClose = useRef<(() => void) | null>(null);
+	const input = useRef<HTMLInputElement>(null);
+	const navigate = useNavigate();
+	const router = useRouter();
+	const pathname = useRouterState({ select: (state) => state.location.pathname });
+	const view = projectViewOf(pathname);
+	const [theme] = useTheme();
+	const issueView = useIssueView();
+	const focused = useFocusedIssue();
+	const editor = useRef<Editor | null>(null);
+
+	// ⌘K or Ctrl+K opens it from anywhere, typing included, and closes it again. Caught before any menu takes the key.
+	const isOpen = useRef(open);
+	isOpen.current = open;
+	useEffect(() => {
+		const onKey = (event: KeyboardEvent): void => {
+			if (!isPaletteKey(event) || event.repeat) return;
+			// A confirmation waits for its answer first.
+			if (document.querySelector('[role="alertdialog"]') !== null) return;
+			event.preventDefault();
+			event.stopPropagation();
+			if (isOpen.current) {
+				afterClose.current = null;
+				setOpen(false);
+				return;
+			}
+			returnTo.current = document.activeElement;
+			afterClose.current = null;
+			setText("");
+			setSent("");
+			setList(null);
+			setActiveKey(null);
+			setOpen(true);
+		};
+		window.addEventListener("keydown", onKey, true);
+		return () => window.removeEventListener("keydown", onKey, true);
+	}, []);
+
+	// Closed: focus goes back where it was, then the chosen command runs.
+	useEffect(() => {
+		if (open) return;
+		const back = returnTo.current;
+		returnTo.current = null;
+		if (back instanceof HTMLElement && back.isConnected && back !== document.body) {
+			back.focus({ preventScroll: true });
+		}
+		const run = afterClose.current;
+		afterClose.current = null;
+		run?.();
+	}, [open]);
+
+	// The issue in focus, as its project's list reads it.
+	const focusedList = useQuery({
+		...issuesQuery(focused?.projectUid ?? ""),
+		enabled: focused !== null,
+	});
+	const agents = useQuery({ ...agentsQuery, enabled: open && focused !== null });
+	const issue = useMemo((): IssueInFocus | null => {
+		const data = focusedList.data;
+		if (focused === null || data === undefined) return null;
+		const row = findIssue(data.issues, focused.ref);
+		if (row === undefined) return null;
+		const project = projects.find((each) => each.uid === focused.projectUid);
+		return {
+			projectUid: focused.projectUid,
+			ref: focused.ref,
+			id: row.id,
+			title: row.title,
+			status: row.status,
+			priority: row.priority,
+			assignee: row.assignee,
+			states: viewStates(data.states),
+			assignees: suggestions(
+				data.issues,
+				"assignee",
+				(agents.data?.agents ?? []).map((agent) => agent.name),
+				[],
+			),
+			editable:
+				project?.state === "ok" &&
+				row.valid &&
+				row.revision !== null &&
+				(row.id ?? row.uid) !== null,
+		};
+	}, [focused, focusedList.data, agents.data, projects]);
+
+	const context = useMemo(
+		(): CommandContext => ({
+			projects,
+			project: current ?? null,
+			view,
+			issueOpen: opensAnIssue(pathname),
+			issue,
+			theme,
+			issueView,
+		}),
+		[projects, current, view, pathname, issue, theme, issueView],
+	);
+
+	const actions = useMemo(
+		(): CommandActions => ({
+			open: (href) => void router.navigate({ href }),
+			search: (project) =>
+				void navigate({
+					to: "/search",
+					search: { q: "", project: project === null ? undefined : projectRef(project) },
+				}),
+			createIssue: (project) => {
+				// Quick create lives on the list: the Backlog's when it is in view, else Issues.
+				const target: ProjectView =
+					view === "backlog" && current?.uid === project.uid ? "backlog" : "issues";
+				const href = viewHref(project, target);
+				if (router.state.location.pathname !== href) void router.navigate({ href });
+				requestCreate(project.uid);
+			},
+			edit: (target, field, value) => {
+				const now = editor.current;
+				if (now === null || now.projectUid !== target.projectUid || now.ref !== target.ref) return;
+				now.edit(field, value, seenValue(target, field));
+			},
+			setTheme: chooseTheme,
+			setIssueView: chooseIssueView,
+		}),
+		[router, navigate, view, current],
+	);
+
+	// Searching every project, on a pause in typing, while the main list shows.
+	useEffect(() => {
+		if (text === sent) return;
+		const timer = setTimeout(() => setSent(text), TYPING_PAUSE_MS);
+		return () => clearTimeout(timer);
+	}, [text, sent]);
+	const query = queryOf(sent);
+	const searching = open && list === null && query !== null && query.length >= SEARCH_FROM;
+	const search = useQuery({ ...searchQuery(query ?? "", null), enabled: searching });
+	const currentList = useQuery({
+		...issuesQuery(current?.uid ?? ""),
+		enabled: open && current !== undefined,
+	});
+
+	const sections = useMemo((): PaletteSection[] => {
+		if (!open) return [];
+		if (list !== null) return choiceSections(list, text);
+		return paletteSections(context, text, {
+			issues: current === undefined ? [] : (currentList.data?.issues ?? []),
+			hits: searching ? search.data?.hits : undefined,
+		});
+	}, [open, list, text, context, current, currentList.data, searching, search.data]);
+	const flat = useMemo(() => sections.flatMap((section) => section.items), [sections]);
+	const active =
+		flat.find((item) => item.key === activeKey) ??
+		(list === null ? undefined : flat.find((item) => item.current)) ??
+		flat[0];
+
+	const ids = useId();
+	const optionId = (item: PaletteItem): string => `${ids}-${item.key}`;
+	useEffect(() => {
+		if (active === undefined) return;
+		document.getElementById(optionId(active))?.scrollIntoView({ block: "nearest" });
+	});
+
+	const close = useCallback((then?: () => void): void => {
+		afterClose.current = then ?? null;
+		setOpen(false);
+	}, []);
+
+	const choose = (item: PaletteItem): void => {
+		const select = item.select;
+		if (select.kind === "choose") {
+			setList(select.list);
+			setText("");
+			setActiveKey(null);
+			return;
+		}
+		if (select.kind === "open") close(() => actions.open(select.href));
+		else close(() => select.run(actions));
+	};
+
+	const back = (): void => {
+		setList(null);
+		setText("");
+		setActiveKey(null);
+	};
+
+	const onKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>): void => {
+		if (event.nativeEvent.isComposing) return;
+		if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+			event.preventDefault();
+			if (flat.length === 0) return;
+			const at = active === undefined ? -1 : flat.indexOf(active);
+			const step = event.key === "ArrowDown" ? 1 : -1;
+			const next = flat[(at + step + flat.length) % flat.length];
+			if (next !== undefined) setActiveKey(next.key);
+			return;
+		}
+		if (event.key === "Enter") {
+			event.preventDefault();
+			if (active !== undefined) choose(active);
+			return;
+		}
+		if (event.key === "Backspace" && text === "" && list !== null) {
+			event.preventDefault();
+			back();
+		}
+	};
+
+	const states = issue?.states ?? viewStates(currentList.data?.states);
+	const placeholder =
+		list?.placeholder ??
+		(current === undefined
+			? "Type a command, or search every project"
+			: `Type a command, or search ${projectName(current)} and every project`);
+
+	return (
+		<Dialog.Root
+			open={open}
+			onOpenChange={(next, details) => {
+				// Esc in a command's choices goes back to the commands.
+				if (!next && details.reason === "escape-key" && list !== null) {
+					details.cancel();
+					back();
+					return;
+				}
+				if (!next) close();
+			}}
+		>
+			{focused === null ? null : (
+				<IssueEditor key={`${focused.projectUid} ${focused.ref}`} focused={focused} into={editor} />
+			)}
+			<Dialog.Portal>
+				<Dialog.Backdrop className="fixed inset-0 z-50 bg-black/20 transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0" />
+				<Dialog.Popup
+					data-palette=""
+					aria-label="Command palette"
+					initialFocus={input}
+					finalFocus={false}
+					className={cn(
+						"fixed top-[12vh] left-1/2 z-50 flex max-h-[min(34rem,76vh)] w-[40rem] max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-col overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground text-sm shadow-popover outline-none",
+						"transition-[opacity,scale] duration-150 ease-out-expo data-ending-style:duration-100 data-ending-style:ease-in",
+						"data-ending-style:scale-[0.98] data-starting-style:scale-[0.98] data-ending-style:opacity-0 data-starting-style:opacity-0",
+					)}
+				>
+					<StatesContext.Provider value={states}>
+						<div className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
+							{list === null ? (
+								<Search
+									className="size-4 shrink-0 text-muted-foreground"
+									strokeWidth={1.5}
+									aria-hidden="true"
+								/>
+							) : (
+								<button
+									type="button"
+									data-palette-back=""
+									onClick={() => {
+										back();
+										input.current?.focus();
+									}}
+									title="Back to the commands (Esc)"
+									className="flex h-6 shrink-0 items-center rounded-sm bg-muted px-2 text-muted-foreground text-xs outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+								>
+									{list.title}
+								</button>
+							)}
+							<input
+								ref={input}
+								data-palette-input=""
+								role="combobox"
+								aria-label={list?.title ?? "Command palette"}
+								aria-expanded={flat.length > 0}
+								aria-controls={`${ids}-list`}
+								aria-autocomplete="list"
+								aria-activedescendant={active === undefined ? undefined : optionId(active)}
+								autoComplete="off"
+								spellCheck={false}
+								placeholder={placeholder}
+								value={text}
+								onChange={(event) => {
+									setText(event.target.value);
+									setActiveKey(null);
+								}}
+								onKeyDown={onKeyDown}
+								className="h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
+							/>
+							<Kbd aria-hidden="true">Esc</Kbd>
+						</div>
+						<div
+							id={`${ids}-list`}
+							role="listbox"
+							aria-label="Results"
+							className="min-h-0 flex-1 overflow-y-auto p-1"
+						>
+							{flat.length === 0 ? (
+								<p role="status" className="px-3 py-6 text-center text-muted-foreground">
+									{list === null && searching && search.isFetching
+										? "Searching…"
+										: "Nothing matches."}
+								</p>
+							) : (
+								sections.map((section, index) => (
+									// biome-ignore lint/a11y/useSemanticElements: a listbox's groups are ARIA groups; a fieldset is for form controls.
+									<div
+										key={section.group}
+										role="group"
+										aria-labelledby={`${ids}-group-${index}`}
+										data-palette-group={section.group}
+									>
+										<div
+											id={`${ids}-group-${index}`}
+											// A command's choices are under its title already, in the input's chip.
+											className={cn(
+												"flex h-7 items-center px-3 pt-1 font-medium text-muted-foreground text-xs",
+												list !== null && "sr-only",
+											)}
+										>
+											{section.label}
+										</div>
+										{section.items.map((item) => (
+											<Row
+												key={item.key}
+												id={optionId(item)}
+												item={item}
+												active={item === active}
+												onHover={() => setActiveKey(item.key)}
+												onChoose={() => choose(item)}
+											/>
+										))}
+									</div>
+								))
+							)}
+						</div>
+						<div className="flex h-9 shrink-0 items-center gap-4 border-t px-4 text-muted-foreground text-xs">
+							<span className="flex items-center gap-1.5">
+								<Kbd aria-hidden="true">↑↓</Kbd> Move
+							</span>
+							<span className="flex items-center gap-1.5">
+								<Kbd aria-hidden="true">↵</Kbd> Run
+							</span>
+							<span className="flex items-center gap-1.5">
+								<Kbd aria-hidden="true">Esc</Kbd> {list === null ? "Close" : "Back"}
+							</span>
+							<span className="ml-auto flex items-center gap-1.5">
+								<ShortcutKeys shortcut={PALETTE_SHORTCUT} /> Toggle
+							</span>
+						</div>
+					</StatesContext.Provider>
+				</Dialog.Popup>
+			</Dialog.Portal>
+		</Dialog.Root>
+	);
+}
+
+/** One result: its icon, ID or path, title and where it is, the current value's check, and its shortcut. */
+function Row({
+	id,
+	item,
+	active,
+	onHover,
+	onChoose,
+}: {
+	id: string;
+	item: PaletteItem;
+	active: boolean;
+	onHover: () => void;
+	onChoose: () => void;
+}): ReactElement {
+	return (
+		// biome-ignore lint/a11y/useFocusableInteractive: the input keeps focus and names the active option (aria-activedescendant), as a combobox does.
+		// biome-ignore lint/a11y/useKeyWithClickEvents: the input's keys choose it (Enter); the click is for the pointer.
+		<div
+			id={id}
+			role="option"
+			aria-selected={active}
+			data-palette-item={item.key}
+			data-active={active ? "" : undefined}
+			data-current={item.current ? "" : undefined}
+			onPointerMove={active ? undefined : onHover}
+			onClick={onChoose}
+			className={cn(
+				"flex h-9 cursor-default items-center gap-3 rounded-sm px-3",
+				active && "bg-muted",
+			)}
+		>
+			<Icon icon={item.icon} />
+			{item.hint === null ? null : (
+				<span
+					className={cn(
+						"shrink-0 font-mono text-muted-foreground text-xs tabular-nums",
+						item.group === "documents" && "max-w-[45%] truncate",
+					)}
+				>
+					{item.hint}
+				</span>
+			)}
+			<span className="min-w-0 flex-1 truncate">{item.title}</span>
+			{item.detail === null ? null : (
+				<span className="shrink-0 truncate text-muted-foreground text-xs">{item.detail}</span>
+			)}
+			{item.current ? (
+				<Check className="size-4 shrink-0" strokeWidth={1.5} aria-label="Current" />
+			) : null}
+			{item.shortcut === null ? null : <ShortcutKeys shortcut={item.shortcut} />}
+		</div>
+	);
+}
+
+function Icon({ icon }: { icon: ItemIcon }): ReactElement {
+	if (icon.kind === "status") return <StatusIcon status={icon.status} />;
+	if (icon.kind === "priority") {
+		return <PriorityIcon priority={icon.priority} className="size-3.5" />;
+	}
+	const Glyph = SYMBOL[icon.name];
+	return (
+		<Glyph
+			className="size-3.5 shrink-0 text-muted-foreground"
+			strokeWidth={1.5}
+			aria-hidden="true"
+		/>
+	);
+}
+
+/** A shortcut as Kbd chips, one per step (G then B), with the words for screen readers. */
+function ShortcutKeys({ shortcut }: { shortcut: Shortcut }): ReactElement {
+	const onMac = mac();
+	return (
+		<span
+			data-shortcut={shortcutWords(shortcut, onMac)}
+			className="flex shrink-0 items-center gap-1"
+		>
+			<span className="sr-only">{shortcutWords(shortcut, onMac)}</span>
+			{shortcutSteps(shortcut, onMac).map((step, index) => (
+				// biome-ignore lint/suspicious/noArrayIndexKey: a shortcut's steps never move.
+				<Kbd key={index} aria-hidden="true">
+					{step}
+				</Kbd>
+			))}
+		</span>
+	);
+}

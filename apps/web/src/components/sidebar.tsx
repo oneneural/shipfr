@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { type ReactElement, useEffect, useMemo, useState } from "react";
 import { issuesQuery } from "../api.ts";
+import type { ProjectView } from "../commands.ts";
 import { cn } from "../lib/cn.ts";
 import { focusSearchInput } from "../screens/search.tsx";
 import { LOCATION_LABEL, locationText, projectName, projectRef, STATE_LABEL } from "../state.ts";
@@ -136,9 +137,6 @@ function LocationIcon({
 		/>
 	);
 }
-
-/** A project's views, in the sidebar's order. */
-type ProjectView = "overview" | "issues" | "backlog" | "blocked" | "milestones" | "docs";
 
 /**
  * Which of a project's views a path shows: its docs, milestones or overview, its Backlog or Blocked view (with an issue

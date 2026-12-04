@@ -37,6 +37,12 @@ import { QuickCreate } from "../components/quick-create.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Kbd } from "../components/ui/kbd.tsx";
 import { ViewHeader } from "../components/view-header.tsx";
+import {
+	clearFocusedIssue,
+	setFocusedIssue,
+	takeCreateRequest,
+	useCreateRequest,
+} from "../issue-focus.ts";
 import { type IssueView, opensAnIssue, opensFromList } from "../issue-view.ts";
 import {
 	filterIssues,
@@ -216,6 +222,21 @@ export function ProjectIssues({
 	useEffect(() => {
 		if (open !== null) setSelected(open);
 	}, [open]);
+
+	// The issue the command palette acts on (SHIP-299.1): the open one, by the ref its editors use, else the selection.
+	const inFocus = openRef ?? selected;
+	useEffect(() => {
+		if (inFocus === null) return;
+		const mine = { projectUid: project.uid, ref: inFocus };
+		setFocusedIssue(mine);
+		return () => clearFocusedIssue(mine);
+	}, [project.uid, inFocus]);
+	// New issue from the palette opens the quick create row here, once the list can take it.
+	const createAsked = useCreateRequest();
+	useEffect(() => {
+		if (createAsked !== project.uid || !creatable || createIn === null) return;
+		if (takeCreateRequest(project.uid)) setCreating((now) => now ?? createIn);
+	}, [createAsked, project.uid, creatable, createIn]);
 
 	const rows = useRef(new Map<string, HTMLAnchorElement>());
 	const rowRef = useCallback((key: string, element: HTMLAnchorElement | null) => {

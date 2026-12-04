@@ -22,12 +22,12 @@ Status: the founder chose Tailwind CSS and shadcn/ui and asked for a modern UI w
 | Icons | Lucide, 16 px, 1.5 stroke; 14 px inside dense rows |
 | Enter and exit animation | `tw-animate-css` utilities used by shadcn |
 | Layout animation (list reorder, board moves) | Motion (`motion/react`), only where CSS transitions can't express it |
-| Command palette | shadcn `Command` (cmdk) |
+| Command palette | Base UI `Dialog` with a combobox and ranking of ShipFR's own (`apps/web/src/palette.ts`), so no cmdk (SHIP-299.1) |
 | Tables and lists | TanStack Table with virtualised rows for long lists |
 | Toasts | shadcn `Sonner` |
 | Fonts | Inter for UI (it also sets the wordmark) and Geist Mono for IDs, paths and code (both OFL) |
 
-The versions in use are in `apps/web/package.json` (first set in SHIP-11.4). Motion, cmdk, TanStack Table and Sonner come with the tasks that first need them.
+The versions in use are in `apps/web/package.json` (first set in SHIP-11.4). Motion, TanStack Table and Sonner come with the tasks that first need them.
 
 ## Tokens
 
