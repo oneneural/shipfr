@@ -5,8 +5,8 @@ import type { Connection } from "./state.ts";
 /**
  * The browser's own writes as the status bar shows them (SHIP-289.7, SHIP-135): how many are on their way, when the
  * last was answered, the last that failed, and the conflicts waiting for the person. Every write (a field edit, a
- * box tick, a board move, a move in the order, a quick create) takes a `Save` when the person makes the change and
- * ends it once, from the service's answer, so "saved" is never shown before ShipFR answered.
+ * box tick, a board move, a move in the order, a quick create, a reset of claims) takes a `Save` when the person makes
+ * the change and ends it once, from the service's answer, so "saved" is never shown before ShipFR answered.
  */
 
 /** A field changed in the file since the page showed it (ADR 0020): theirs is in the file, the person's value is not. */
@@ -98,17 +98,34 @@ function set(next: Saves): void {
 	for (const listener of listeners) listener();
 }
 
-/** Starts one write of `issue` (its ID or UID) in `projectUid`. */
-export function beginSave(projectUid: string, issue: string): Save {
-	set(step.begin(state));
+/** Ends a write only once, whichever end comes first. */
+function onceOnly(): <A extends unknown[]>(end: (...args: A) => void) => (...args: A) => void {
 	let done = false;
-	const once =
-		<A extends unknown[]>(end: (...args: A) => void) =>
-		(...args: A): void => {
+	return (end) =>
+		(...args) => {
 			if (done) return;
 			done = true;
 			end(...args);
 		};
+}
+
+/**
+ * Starts one write of a whole project, not of one issue (resetting its claims, SHIP-289.9): it saves or fails, and
+ * never conflicts, since it sends no revision.
+ */
+export function beginProjectSave(): Pick<Save, "saved" | "failed"> {
+	set(step.begin(state));
+	const once = onceOnly();
+	return {
+		saved: once(() => set(step.saved(state, Date.now()))),
+		failed: once((message: string, lost = false) => set(step.failed(state, { message, lost }))),
+	};
+}
+
+/** Starts one write of `issue` (its ID or UID) in `projectUid`. */
+export function beginSave(projectUid: string, issue: string): Save {
+	set(step.begin(state));
+	const once = onceOnly();
 	return {
 		saved: once(() => set(step.saved(state, Date.now()))),
 		failed: once((message: string, lost = false) => set(step.failed(state, { message, lost }))),

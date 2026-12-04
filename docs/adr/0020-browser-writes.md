@@ -34,7 +34,7 @@ The cookie passes only for this list, kept in the service (`BROWSER_ROUTES`) and
 | Writes | `createIssue`, `editIssue` |
 | Not API methods | `GET /v1/events`, `GET /v1/service` |
 
-`rankIssue` joins the list with SHIP-289.3, by a dated section in this record. Each later browser write is added the same way, so the list in this record is always the whole of what a page can do.
+`rankIssue` joins the list with SHIP-289.3 and `resetClaims` with SHIP-289.9, each by a dated section in this record. Each later browser write is added the same way, so the list in this record is always the whole of what a page can do.
 
 Within `editIssue` the web sends `title`, `status`, `priority`, `assignee`, `labels` (the whole list), and `task_item` (SHIP-271.8). The service does not restrict the fields: the browser is the local user, who may edit any field from the CLI, and the method list is the boundary that matters (it keeps the page inside the projects' issue files). Body editing waits for SHIP-117.
 
@@ -138,3 +138,14 @@ The web moves an issue only within its state's group: `top` or `bottom` for the 
 The web filters and sorts a project's issues in the page, over the one `listIssues` read it already makes: no write and no read is added to the list above. For that read to carry what the filters and sorts need, each row of `IssueList` gains `type`, `milestone_uid` and `created_at`, optional and additive as `rank` is, with the values `showIssue` gives (coordinator, 2026-12-04, answer 1-A). The CLI's text output is unchanged; its `--json` and MCP's `issue_list` carry the three keys on every row.
 
 While the view is sorted by anything but the manual order, the web offers no move in the order (no drag, no Alt and ↑ or ↓), since the rows are not in the one order a move places into; status moves on the board are unchanged.
+
+## 2026-12-05: the browser resets a project's claims (SHIP-289.9)
+
+`resetClaims` joins the browser's list, the fourth write: the founder ends a project's stale claims from the status bar, as `shipfr project reset-claims` does ([ADR 0009](0009-claims-are-leases-in-the-runtime-store.md), SHIP-40), after a confirmation. Nothing else is added. This amends "What the web still never does" above: resetting every claim of one project is the one claim write a page may make.
+
+- **The checks are the other writes':** the Host check, a refused foreign `Origin`, `Sec-Fetch-Site` `same-origin` when sent, the service's own `Origin` and `Content-Type: application/json` on the POST, the HttpOnly `SameSite=Strict` cookie, no CORS.
+- **Who resets:** the local user. For a cookie request the service sets `actor` to the user it runs as, replacing the placeholder the page sends to fill the field, so the epoch's record and the `project.claims_reset` event name them. A service that can't name its user refuses a browser's reset (`invalid_input`, its hint naming `shipfr project reset-claims`) rather than record a name the page chose.
+- **What it still may not do:** claim an issue, present a holder, renew, release or revoke one claim, or override a move. A reset ends every live claim of the one project the request names, and only that.
+- **Why a confirmation:** a reset ends other agents' work at once and can't be undone; each must claim again, and its next write answers `conflict.claim_lost` with `reason: "reset"`. So the web asks first, naming how many live claims it ends and whose (each holder with its issues), counted from the project's `listIssues` read afresh as the dialog opens and kept live while it is open. Focus starts on Cancel, so a stray Enter ends nothing, and Escape cancels. With no live claims it says there is nothing to reset and sends nothing. The answer's `ended` is the truth: when it differs from the number shown (a claim taken while the person confirmed, or a lease the browser's clock still counted), the dialog says so.
+- **No key, no repeat:** `ResetClaimsInput` has no idempotency key, and a second reset would end claims taken since the first. So a lost answer is never sent again: the web reads the list again and says the claims may have been reset. A refusal changes nothing (the epoch moves in one runtime-store write) and the dialog says why.
+- **Live updates:** core publishes `project.claims_reset` when a reset ends any claim; the web reads the project again on it, as on every project event, so the holders go from the list, the board and the status bar together. The web reads the list itself after its own reset too, for a reset that ended none.

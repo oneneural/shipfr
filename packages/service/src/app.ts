@@ -191,8 +191,20 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 					}),
 				);
 			}
-			const input =
-				vias.get(c) === "cookie" ? asBrowser(method, parsed.data, options.user) : parsed.data;
+			const browser = vias.get(c) === "cookie";
+			if (browser && method === "resetClaims" && options.user === undefined) {
+				// A page never names who resets (ADR 0020): with no local user to record, the browser can't reset.
+				return answer(
+					c,
+					fail(
+						"invalid_input",
+						"This service can't tell which user it runs as, so it can't record who reset the claims.",
+						{ field: "actor" },
+						"Run `shipfr project reset-claims` in a terminal instead.",
+					),
+				);
+			}
+			const input = browser ? asBrowser(method, parsed.data, options.user) : parsed.data;
 			return answer(c, await call(api, method, input));
 		});
 	}
@@ -311,10 +323,11 @@ function refuse(c: Context, status: 401 | 403, reason: RefusedReason, message: s
 }
 
 /**
- * The methods a signed-in browser may call (ADR 0020): the reads the web app uses, creating an issue, editing one and
- * moving one in the manual order (SHIP-289.3).
- * Everything else, the project, home, binding, mount, import, workflow, document, milestone, claim, agent and
- * execution writes and the index rebuild, needs the token. A new browser feature amends ADR 0020 and this list.
+ * The methods a signed-in browser may call (ADR 0020): the reads the web app uses, creating an issue, editing one,
+ * moving one in the manual order (SHIP-289.3) and ending a project's claims after a confirmation (SHIP-289.9).
+ * Everything else, the project, home, binding, mount, import, workflow, document, milestone, agent and execution
+ * writes, every other claim write and the index rebuild, needs the token. A new browser feature amends ADR 0020 and
+ * this list.
  */
 const BROWSER_METHODS: readonly Method[] = [
 	"listProjects",
@@ -332,6 +345,7 @@ const BROWSER_METHODS: readonly Method[] = [
 	"createIssue",
 	"editIssue",
 	"rankIssue",
+	"resetClaims",
 ];
 
 /** The routes a signed-in browser may call: ADR 0020's methods, the event stream and the status. */
@@ -342,13 +356,14 @@ const BROWSER_ROUTES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * A signed-in browser's request as the local user makes it: a create's, an edit's or a move's `actor` is the user the
- * service runs as, never a name the page sent, so the change event says who it was (SHIP-271.8, ADR 0020). A page
- * holds no claim and has no override (ADR 0020), so a `holder` or `override` it sends is dropped.
+ * A signed-in browser's request as the local user makes it: a create's, an edit's, a move's or a reset's `actor` is
+ * the user the service runs as, never a name the page sent, so the change event and the epoch's record say who it was
+ * (SHIP-271.8, ADR 0020). A page holds no claim and has no override (ADR 0020), so a `holder` or `override` it sends
+ * is dropped.
  */
 function asBrowser(method: Method, input: unknown, user: string | undefined): unknown {
 	if (typeof input !== "object" || input === null) return input;
-	if (method === "createIssue") {
+	if (method === "createIssue" || method === "resetClaims") {
 		const { actor: _actor, ...rest } = input as { readonly actor?: string };
 		return user === undefined ? rest : { ...rest, actor: user };
 	}
