@@ -77,9 +77,9 @@ describe("change events", () => {
 		const input = { scope, title: "Plan the trip", idempotency_key: "web-1" };
 		const result = await api.createIssue({ ...input, actor: "dana" });
 		if (!result.ok) throw new Error(result.error.message);
-		expect(events.changes.map((change) => [change.kind, change.actor])).toStrictEqual([
-			["issue.created", "dana"],
-		]);
+		expect(
+			events.changes.map((change) => [change.kind, "actor" in change ? change.actor : undefined]),
+		).toStrictEqual([["issue.created", "dana"]]);
 		const text = new TextDecoder().decode(ports.content.issueBytes(ROOT, "ATL-2-plan-the-trip.md"));
 		expect(text).not.toContain("dana");
 		// The same key and values from another caller is the same create: no second issue, no second event.
