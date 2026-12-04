@@ -61,12 +61,10 @@ describe("boardColumns: one column per workflow state (SHIP-289.4)", () => {
 		expect(columns.at(-1)?.label).toBe("No status");
 	});
 
-	it("narrows the columns to a status filter's states, and the cards to its blocked choice", () => {
-		const columns = boardColumns(
-			[card("A-1", "todo", true), card("A-2", "todo"), card("A-3", "done")],
-			simple,
-			{ states: ["done", "todo"], blocked: false },
-		);
+	it("narrows the columns to a status filter's states, keeping the cards it is given", () => {
+		const columns = boardColumns([card("A-2", "todo"), card("A-3", "done")], simple, {
+			states: ["done", "todo"],
+		});
 		expect(
 			columns.map((column) => [column.status, column.issues.map((each) => each.id)]),
 		).toStrictEqual([

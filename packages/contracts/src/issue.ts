@@ -315,6 +315,15 @@ export type ProjectRef = Pick<ProjectSummary, "uid" | "key" | "name" | "path" | 
 /** A row of `issue list`: the issue's summary and who holds it (SHIP-260). */
 export interface IssueListItem extends IssueSummary {
 	/**
+	 * The issue's type slug (ADR 0017), as `IssueDetail` gives it; null when the file has none. So a list can be
+	 * filtered and grouped by type without reading each issue (SHIP-289.5). Absent only from a service older than v0.11.
+	 */
+	readonly type?: string | null;
+	/** The UID of the milestone the issue is filed under, as stored; null when it has none. Absent as for `type`. */
+	readonly milestone_uid?: string | null;
+	/** When the issue was created, as stored (ISO 8601); null when the file has none. Absent as for `type`. */
+	readonly created_at?: string | null;
+	/**
 	 * The issue's live claim, from the runtime store, as `issue show` gives it; null when no one holds it, its lease has
 	 * ended, or the runtime store can't be read (then the list has a `claims.unavailable` warning).
 	 */

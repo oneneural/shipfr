@@ -1,11 +1,37 @@
 import { Menu as BaseMenu } from "@base-ui/react/menu";
-import { Check } from "lucide-react";
+import { Check, ChevronRight } from "lucide-react";
 import type { ComponentProps, ReactElement } from "react";
 import { cn } from "../../lib/cn.ts";
 
 export const Menu = BaseMenu.Root;
 export const MenuTrigger = BaseMenu.Trigger;
 export const MenuRadioGroup = BaseMenu.RadioGroup;
+export const MenuSubmenu = BaseMenu.SubmenuRoot;
+
+/** An item that opens a submenu beside it (→, Enter or hover), with a chevron. */
+export function MenuSubmenuTrigger({
+	className,
+	children,
+	...props
+}: ComponentProps<typeof BaseMenu.SubmenuTrigger>): ReactElement {
+	return (
+		<BaseMenu.SubmenuTrigger
+			data-slot="menu-submenu-trigger"
+			className={cn(
+				"flex h-8 cursor-default select-none items-center gap-2 rounded-sm px-2 text-sm outline-none data-highlighted:bg-muted data-popup-open:bg-muted",
+				className,
+			)}
+			{...props}
+		>
+			{children}
+			<ChevronRight
+				className="ml-auto size-3.5 text-muted-foreground"
+				strokeWidth={1.5}
+				aria-hidden="true"
+			/>
+		</BaseMenu.SubmenuTrigger>
+	);
+}
 
 /** The floating list: fades and scales in from its trigger, 4 px towards where it opens (150 ms in, 100 ms out). */
 export function MenuContent({
@@ -15,7 +41,8 @@ export function MenuContent({
 	sideOffset = 4,
 	...props
 }: ComponentProps<typeof BaseMenu.Popup> & {
-	side?: "top" | "bottom";
+	/** `inline-end` for a submenu, beside its item. */
+	side?: "top" | "bottom" | "inline-end";
 	align?: "start" | "center" | "end";
 	sideOffset?: number;
 }): ReactElement {

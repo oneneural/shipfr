@@ -220,6 +220,7 @@ function IssueRow({
 	return (
 		<Link
 			to="/projects/$ref/issues/$issue"
+			search
 			params={{ ref: project, issue: ref }}
 			state={{ fromList: project }}
 			ref={(element) => rowRef(ref, element)}

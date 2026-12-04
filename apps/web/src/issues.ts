@@ -4,6 +4,7 @@ import type {
 	IssueListItem,
 	IssueStatus,
 	IssueSummary,
+	Priority,
 	ServiceEvent,
 	WorkflowState,
 } from "@shipfr/contracts";
@@ -38,33 +39,119 @@ export function groupIssues<T extends Pick<IssueSummary, "status"> = IssueListIt
 	return groups.filter((group) => group.issues.length > 0);
 }
 
-/** What the list keeps: issues in any of `states` (all when empty), and blocked ones, others, or both (null). */
+/**
+ * What the list and the board keep (SHIP-289.5): issues in any of `states` (all when empty), blocked ones, others, or
+ * both (null), and for each other field any of its values (all when empty). `null` in a field's values is "none": no
+ * label, no priority, no type, unassigned, no milestone. The fields combine: an issue is kept when every one keeps it.
+ * Labels, types and assignees compare ignoring case, as `issue list` does; milestones are named by ID (`m-2`).
+ */
 export interface IssueFilter {
 	readonly states: readonly IssueStatus[];
 	readonly blocked: boolean | null;
+	readonly labels: readonly (string | null)[];
+	readonly priorities: readonly (Priority | null)[];
+	readonly types: readonly (string | null)[];
+	readonly assignees: readonly (string | null)[];
+	readonly milestones: readonly (string | null)[];
 }
 
-export const NO_FILTER: IssueFilter = { states: [], blocked: null };
+export const NO_FILTER: IssueFilter = {
+	states: [],
+	blocked: null,
+	labels: [],
+	priorities: [],
+	types: [],
+	assignees: [],
+	milestones: [],
+};
+
+/** The fields that hold a list of values, each with what the filter's chips and menus call it. */
+export type ValueField = "labels" | "priorities" | "types" | "assignees" | "milestones";
+
+const VALUE_FIELDS: readonly ValueField[] = [
+	"labels",
+	"priorities",
+	"types",
+	"assignees",
+	"milestones",
+];
 
 export function isFiltered(filter: IssueFilter): boolean {
-	return filter.states.length > 0 || filter.blocked !== null;
+	return (
+		filter.states.length > 0 ||
+		filter.blocked !== null ||
+		VALUE_FIELDS.some((field) => filter[field].length > 0)
+	);
+}
+
+/** What `filterIssues` reads of an issue. */
+export type FilteredIssue = Pick<
+	IssueListItem,
+	"status" | "blocked" | "labels" | "priority" | "assignee" | "diagnostics" | "revision"
+> &
+	Pick<IssueListItem, "type" | "milestone_uid">;
+
+/** A milestone as the filter names it (its ID) and as an issue stores it (its UID). */
+export interface MilestoneName {
+	readonly id: string;
+	readonly uid: string;
 }
 
 /**
- * The issues a filter keeps, in their order. As `issue list --status` does, a file whose status can't be read is kept
- * by any status filter, so a broken file never hides behind one.
+ * The issues a filter keeps, in their order. As `issue list` does, a file whose value can't be read is kept by that
+ * field's filter (a status, or a key with a problem, or a file that can't be parsed), so a broken file never hides
+ * behind one. `milestones` maps the filter's milestone IDs to the UIDs issues store; an ID it lacks matches nothing.
  */
-export function filterIssues<T extends Pick<IssueSummary, "status" | "blocked">>(
+export function filterIssues<T extends FilteredIssue>(
 	issues: readonly T[],
 	filter: IssueFilter,
+	milestones: readonly MilestoneName[] = [],
 ): readonly T[] {
 	if (!isFiltered(filter)) return issues;
+	const wantedMilestones = new Set(
+		filter.milestones.map((id) =>
+			id === null
+				? null
+				: (milestones.find((each) => each.id.toLowerCase() === id.toLowerCase())?.uid ?? `?${id}`),
+		),
+	);
 	return issues.filter(
 		(issue) =>
 			(filter.states.length === 0 ||
 				issue.status === null ||
 				filter.states.includes(issue.status)) &&
-			(filter.blocked === null || issue.blocked === filter.blocked),
+			(filter.blocked === null || issue.blocked === filter.blocked) &&
+			keeps(filter.labels, issue.labels, unreadable(issue, "labels")) &&
+			keeps(filter.priorities, [issue.priority], unreadable(issue, "priority")) &&
+			keeps(filter.types, [issue.type ?? null], unreadable(issue, "type")) &&
+			keeps(filter.assignees, [issue.assignee], unreadable(issue, "assignee")) &&
+			(filter.milestones.length === 0 ||
+				unreadable(issue, "milestone_uid") ||
+				wantedMilestones.has(issue.milestone_uid ?? null)),
+	);
+}
+
+/** Whether an issue's values (none: `[]` or `[null]`) hold any wanted one, ignoring case. */
+function keeps(
+	wanted: readonly (string | null)[],
+	values: readonly (string | null)[],
+	unknown: boolean,
+): boolean {
+	if (wanted.length === 0 || unknown) return true;
+	const held = values.filter((value) => value !== null).map((value) => value.toLowerCase());
+	return wanted.some((value) =>
+		value === null ? held.length === 0 : held.includes(value.toLowerCase()),
+	);
+}
+
+/** The file can't be read or parsed, or its `key` breaks its rule: a filter on that key keeps it. */
+function unreadable(issue: FilteredIssue, key: string): boolean {
+	return (
+		issue.revision === null ||
+		issue.diagnostics.some(
+			(d) =>
+				d.key === key || d.code.startsWith("malformed.") || d.code === "refused.no_frontmatter",
+		)
 	);
 }
 
@@ -76,6 +163,69 @@ export function toggleState(filter: IssueFilter, status: IssueStatus): IssueFilt
 			? filter.states.filter((each) => each !== status)
 			: [...filter.states, status],
 	};
+}
+
+/** The filter with a field's value added, or taken away when it is there (ignoring case). */
+export function toggleValue<F extends ValueField>(
+	filter: IssueFilter,
+	field: F,
+	value: IssueFilter[F][number],
+): IssueFilter {
+	const values = filter[field] as readonly (string | null)[];
+	const same = (each: string | null): boolean =>
+		each === null || value === null ? each === value : each.toLowerCase() === value.toLowerCase();
+	return {
+		...filter,
+		[field]: values.some(same) ? values.filter((each) => !same(each)) : [...values, value],
+	};
+}
+
+/** Whether a field's values hold `value` (ignoring case). */
+export function hasValue(values: readonly (string | null)[], value: string | null): boolean {
+	return values.some((each) =>
+		each === null || value === null ? each === value : each.toLowerCase() === value.toLowerCase(),
+	);
+}
+
+const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
+/**
+ * The values a field's menu offers, each with how many issues have it: the ones the project's issues hold (ignoring
+ * case, keeping the first spelling met) and those the filter has that no issue does, so each can still be taken away,
+ * in alphabetical order; `null` ("none") first when an issue has none or it is chosen.
+ */
+export function valueCounts(
+	issues: readonly FilteredIssue[],
+	field: "labels" | "types" | "assignees",
+	chosen: readonly (string | null)[] = [],
+): readonly { readonly value: string | null; readonly count: number }[] {
+	const counts = new Map<string, { value: string; count: number }>();
+	let none = 0;
+	for (const issue of issues) {
+		const values =
+			field === "labels"
+				? issue.labels
+				: field === "types"
+					? issue.type == null
+						? []
+						: [issue.type]
+					: issue.assignee === null
+						? []
+						: [issue.assignee];
+		if (values.length === 0) none += 1;
+		for (const value of new Set(values.map((each) => each.toLowerCase()))) {
+			const original = values.find((each) => each.toLowerCase() === value) ?? value;
+			const entry = counts.get(value) ?? { value: original, count: 0 };
+			entry.count += 1;
+			counts.set(value, entry);
+		}
+	}
+	for (const value of chosen) {
+		if (value !== null && !counts.has(value.toLowerCase()))
+			counts.set(value.toLowerCase(), { value, count: 0 });
+	}
+	const values = [...counts.values()].sort((a, b) => byName.compare(a.value, b.value));
+	return [...(none > 0 || chosen.includes(null) ? [{ value: null, count: none }] : []), ...values];
 }
 
 /** How many issues are in each status, for the filter menu. */

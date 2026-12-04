@@ -26,6 +26,7 @@ import { SearchView } from "./screens/search.tsx";
 import { SignedOut } from "./screens/signed-out.tsx";
 import { plainSearch, searchParams } from "./search.ts";
 import { accessOf, findProject, projectRef } from "./state.ts";
+import { viewParams } from "./view.ts";
 
 /** The frame of wireframe 01: sidebar, main view and status bar; or the signed-out page in its place. */
 function Shell(): ReactElement {
@@ -144,9 +145,11 @@ const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({
 
 const homeRoute = createRoute({ getParentRoute: () => rootRoute, path: "/", component: Home });
 
+// The issues' filter and sort (SHIP-289.5, `view.ts`) are this route's search values, so its issues keep them.
 const projectRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/projects/$ref",
+	validateSearch: viewParams,
 	component: Project,
 });
 

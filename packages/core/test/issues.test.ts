@@ -87,9 +87,32 @@ describe("listIssues", () => {
 			revision: revisionOf(new TextEncoder().encode(nine)),
 			updated_at: MEMORY_MTIME,
 			rank: null,
+			type: null,
+			milestone_uid: null,
+			created_at: "2026-11-29T10:00:00Z",
 			claim: null,
 		});
 		expect(result.issues[1]).toMatchObject({ priority: "high", labels: ["a"], blocked: false });
+	});
+
+	it("gives each issue its type, milestone and created time, so a list filters and sorts by them (SHIP-289.5)", async () => {
+		const result = await list({
+			"ATL-1-one.md": issueText(1, {
+				type: "bug",
+				milestone_uid: `"${uid(900)}"`,
+				created_at: '"2026-11-30T08:15:00Z"',
+			}),
+			"ATL-2-two.md": issueText(2, { created_at: null }),
+		});
+		const fields = result.issues.map(({ type, milestone_uid, created_at }) => ({
+			type,
+			milestone_uid,
+			created_at,
+		}));
+		expect(fields).toStrictEqual([
+			{ type: "bug", milestone_uid: uid(900), created_at: "2026-11-30T08:15:00Z" },
+			{ type: null, milestone_uid: null, created_at: null },
+		]);
 	});
 
 	it("gives each issue its file's modification time as updated_at, and null for a file it can't read", async () => {

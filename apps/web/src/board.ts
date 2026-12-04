@@ -1,6 +1,6 @@
 import type { IssueStatus, IssueSummary, WorkflowState } from "@shipfr/contracts";
 import { allowedMoves } from "./edits.ts";
-import { filterIssues, groupIssues, type IssueFilter, type IssueGroup } from "./issues.ts";
+import { groupIssues, type IssueFilter, type IssueGroup } from "./issues.ts";
 import { cookieValue } from "./lib/cookies.ts";
 import { PRESET_STATES } from "./statuses.ts";
 
@@ -18,19 +18,18 @@ export function layoutFromCookie(cookies: string): IssuesLayout {
 /**
  * The board's columns: every state of the workflow in its order, empty ones too since a card may be dropped there (a
  * status filter narrows them to its states), then any other status and "No status" when they hold cards. Cards keep
- * the order they came in, the project's manual order, and the filter's blocked choice.
+ * the order they came in: the caller filters and sorts them (the project's manual order unless sorted otherwise).
  */
-export function boardColumns<T extends Pick<IssueSummary, "status" | "blocked">>(
+export function boardColumns<T extends Pick<IssueSummary, "status">>(
 	issues: readonly T[],
 	states: readonly WorkflowState[] = PRESET_STATES,
-	filter: IssueFilter,
+	filter: Pick<IssueFilter, "states">,
 ): IssueGroup<T>[] {
-	const kept = filterIssues(issues, filter);
 	const shown =
 		filter.states.length === 0
 			? states
 			: states.filter((state) => filter.states.includes(state.slug));
-	const byStatus = new Map(groupIssues(kept, states).map((group) => [group.status, group]));
+	const byStatus = new Map(groupIssues(issues, states).map((group) => [group.status, group]));
 	const columns: IssueGroup<T>[] = shown.map(
 		(state) => byStatus.get(state.slug) ?? { status: state.slug, label: state.label, issues: [] },
 	);

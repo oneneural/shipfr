@@ -116,6 +116,7 @@ export function IssuePage({
 									<span aria-hidden="true">/</span>
 									<Link
 										to="/projects/$ref/issues/$issue"
+										search
 										params={{ ref: project, issue: parent.id }}
 										title={parent.title ?? undefined}
 										data-breadcrumb-parent=""
@@ -213,6 +214,7 @@ function ListLink({ project, children }: { project: string; children: string }):
 		<Link
 			to="/projects/$ref"
 			params={{ ref: project }}
+			search
 			className="rounded-sm transition-colors duration-100 ease-out hover:text-foreground"
 		>
 			{children}

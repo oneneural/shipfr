@@ -69,6 +69,9 @@ describe("searchParams and plainSearch", () => {
 		);
 		expect(plainSearch.stringifySearch({ q: "docs/café.md" })).toBe("?q=docs%2Fcaf%C3%A9.md");
 		expect(plainSearch.stringifySearch({ q: "", project: undefined })).toBe("");
+		// Commas read as typed, and parse back the same (SHIP-289.5's lists).
+		expect(plainSearch.stringifySearch({ type: "bug,feature" })).toBe("?type=bug,feature");
+		expect(plainSearch.parseSearch("?type=bug%2Cfeature")).toStrictEqual({ type: "bug,feature" });
 		const round = plainSearch.parseSearch(plainSearch.stringifySearch({ q: 'a&b=c "d" #e' }));
 		expect(round).toStrictEqual({ q: 'a&b=c "d" #e' });
 	});

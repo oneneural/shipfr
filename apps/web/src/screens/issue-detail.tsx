@@ -463,6 +463,7 @@ function SubIssues({
 						{child.resolved && child.id !== null ? (
 							<Link
 								to="/projects/$ref/issues/$issue"
+								search
 								params={{ ref: project, issue: child.id }}
 								className="grid h-9 grid-cols-[16px_auto_minmax(0,1fr)_auto] items-center gap-x-3 rounded-sm px-2 text-sm transition-colors duration-100 ease-out hover:bg-muted/70"
 							>
@@ -709,6 +710,7 @@ function IssueLinks({
 							<StatusIcon status={b.status} />
 							<Link
 								to="/projects/$ref/issues/$issue"
+								search
 								params={{ ref: project, issue: b.id }}
 								className="font-mono text-[13px] underline-offset-4 hover:underline"
 								title={b.title ?? undefined}

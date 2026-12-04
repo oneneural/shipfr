@@ -87,6 +87,31 @@ describe("shipfr milestone create, list, show and edit", () => {
 		const filtered = await json<IssueList>("issue", "list", "--milestone", "m-1");
 		expect(filtered.issues.map((i) => i.id)).toStrictEqual(["ATL-31", "ATL-41", "ATL-42"]);
 		expect(filtered.milestone_filter).toMatchObject({ id: "m-1" });
+		// SHIP-289.5: each listed issue names its milestone, type and created time, for the browser's filters and sorts.
+		await json<IssueEdit>("issue", "edit", "ATL-31", "--type", "bug");
+		const fields = (await json<IssueList>("issue", "list", "--milestone", "m-1")).issues.map(
+			({ id, type, milestone_uid, created_at }) => ({ id, type, milestone_uid, created_at }),
+		);
+		expect(fields).toStrictEqual([
+			{
+				id: "ATL-31",
+				type: "bug",
+				milestone_uid: shown.milestone.uid,
+				created_at: "2026-11-20T09:00:00Z",
+			},
+			{
+				id: "ATL-41",
+				type: null,
+				milestone_uid: shown.milestone.uid,
+				created_at: "2026-11-25T14:30:00Z",
+			},
+			{
+				id: "ATL-42",
+				type: null,
+				milestone_uid: shown.milestone.uid,
+				created_at: "2026-11-29T10:05:00Z",
+			},
+		]);
 		expect(await text("issue", "show", "ATL-42")).toMatch(
 			/Milestone +m-1 {2}Email sign-in {2}\(open\)/,
 		);

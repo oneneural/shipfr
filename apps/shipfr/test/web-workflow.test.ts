@@ -105,8 +105,9 @@ describe.skipIf(browser === null)("workflows, blocks and criteria in the web (SH
 		expect(result.isError).toBeUndefined();
 		await shows(page, `${rowText("ATL-43")}.includes("0/1")`);
 
-		// F opens the filter: the states in workflow order with their counts; Review keeps only ATL-9.
+		// F opens the filter; its State field the states in workflow order with their counts; Review keeps only ATL-9.
 		await page.keyboard.press("f");
+		await page.hover('[data-filter-field="state"]');
 		await page.waitForSelector("[data-filter-state]");
 		expect(
 			await js<string[]>(
@@ -128,6 +129,7 @@ describe.skipIf(browser === null)("workflows, blocks and criteria in the web (SH
 		// A second state adds to it.
 		await page.click('[data-filter-state="ready"]');
 		await shows(page, `JSON.stringify(${rows}) === '["ATL-42","ATL-43","ATL-9"]'`);
+		await page.hover('[data-filter-field="blocked"]');
 		await page.click('[data-filter-blocked="blocked"]');
 		await shows(page, `JSON.stringify(${rows}) === '["ATL-42"]'`);
 		await page.keyboard.press("Escape");
