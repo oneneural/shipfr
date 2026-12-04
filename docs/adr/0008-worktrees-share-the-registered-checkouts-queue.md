@@ -35,6 +35,8 @@ A folder is a registered project's when either holds:
 
 The first rule works when the other worktree has no `.shipfr/` at all (a branch older than the project, a sparse checkout, a deleted folder); the second when the project folder moved inside the repository on that branch. Either way the scope is the registered entry and its path. A folder in another repository, or outside Git, with the registered UID stays `conflict.project_moved`, as today. `--project` resolves as today.
 
+A linked worktree can sit inside the registered checkout and inherit its descriptor. When the containing registered project wins, ShipFR checks Git for the same repository and a different worktree root and reports that root (SHIP-263).
+
 **The output names the store it used.** The human project line already prints the registered path; from another worktree it adds "(from worktree `<root>`)". In `--json`, `data`'s project path is the registered checkout, and the envelope's `meta.worktree` is the root of the worktree the command ran from, present only then (SHIP-12.4).
 
 ### A branch switch

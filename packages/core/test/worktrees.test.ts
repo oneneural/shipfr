@@ -119,6 +119,19 @@ describe("a command in another worktree", () => {
 		);
 	});
 
+	it("names a nested linked worktree even for a project registered before ADR 0008", async () => {
+		const t = setup({ recorded: false, copy: false });
+		const nested = `${REPO}/.claude/worktrees/feat`;
+		const cwd = `${nested}/src`;
+		t.content.folder(cwd);
+		t.ports.git.add(nested, COMMON, "feat");
+		expect(await t.api.listIssues({ scope: t.from(cwd) })).toMatchObject({
+			ok: true,
+			worktree: nested,
+			value: { project: { path: REPO } },
+		});
+	});
+
 	it("is still a copy in another repository, outside Git, or when Git can't be run", async () => {
 		const other = setup();
 		other.ports.git.worktrees.splice(1, 1);
