@@ -144,6 +144,9 @@ export async function listIssues(
 				: { type_filter: types.value.map((type) => type.toLowerCase()) }),
 			issues: rows.map(({ detail }) => ({
 				...summarizeIssue(detail),
+				type: detail.type ?? null,
+				milestone_uid: detail.milestone_uid ?? null,
+				created_at: detail.created_at,
 				claim: (detail.uid === null ? undefined : live.claims.get(detail.uid)) ?? null,
 			})),
 			total: files.length,

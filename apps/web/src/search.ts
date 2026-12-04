@@ -26,7 +26,7 @@ export function searchParams(raw: Record<string, unknown>): SearchParams {
 
 /**
  * The URL's search values as plain strings, both ways: `?q=42` is the text "42", never a number, and nothing is
- * JSON-quoted (`?q=ATL-42`, not `?q=%22ATL-42%22`). The router's options `parseSearch` and `stringifySearch`.
+ * JSON-quoted (`?q=ATL-42`, not `?q=%22ATL-42%22`) or has its commas escaped. The router's options `parseSearch` and `stringifySearch`.
  */
 export const plainSearch = {
 	parseSearch: (text: string): Record<string, unknown> =>
@@ -36,7 +36,8 @@ export const plainSearch = {
 		for (const [key, value] of Object.entries(values)) {
 			if (typeof value === "string" && value !== "") params.set(key, value);
 		}
-		const text = params.toString();
+		// Commas stay as they are, so a list reads as typed (`?type=bug,feature`, SHIP-289.5); both parse the same.
+		const text = params.toString().replaceAll("%2C", ",");
 		return text === "" ? "" : `?${text}`;
 	},
 };

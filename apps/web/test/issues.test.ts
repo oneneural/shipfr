@@ -21,6 +21,8 @@ import {
 	progressText,
 	relativeTime,
 	toggleState,
+	toggleValue,
+	valueCounts,
 	visibleLabels,
 } from "../src/issues.ts";
 
@@ -151,13 +153,88 @@ describe("filterIssues", () => {
 	});
 
 	it("keeps blocked issues, or those not blocked, and combines with states", () => {
-		expect(ids(filterIssues(all, { states: [], blocked: true }))).toStrictEqual(["ATL-2", "ATL-5"]);
-		expect(ids(filterIssues(all, { states: [], blocked: false }))).toStrictEqual([
+		expect(ids(filterIssues(all, { ...NO_FILTER, blocked: true }))).toStrictEqual([
+			"ATL-2",
+			"ATL-5",
+		]);
+		expect(ids(filterIssues(all, { ...NO_FILTER, blocked: false }))).toStrictEqual([
 			"ATL-1",
 			"ATL-3",
 			"ATL-4",
 		]);
-		expect(ids(filterIssues(all, { states: ["ready"], blocked: true }))).toStrictEqual(["ATL-5"]);
+		expect(
+			ids(filterIssues(all, { ...NO_FILTER, states: ["ready"], blocked: true })),
+		).toStrictEqual(["ATL-5"]);
+	});
+
+	describe("by label, priority, type, assignee and milestone (SHIP-289.5)", () => {
+		const m1 = { id: "m-1", uid: "mu-1" };
+		const m2 = { id: "m-2", uid: "mu-2" };
+		const many = [
+			issue(1, "todo", { labels: ["Web", "cli"], priority: "high", type: "bug", assignee: "dana" }),
+			issue(2, "todo", { labels: ["web"], priority: "urgent", milestone_uid: "mu-1" }),
+			issue(3, "done", {
+				priority: "low",
+				type: "Feature",
+				assignee: "Dana",
+				milestone_uid: "mu-2",
+			}),
+			issue(4, "todo", { type: "bug", assignee: "ship-cl", milestone_uid: "mu-1" }),
+			// Its labels break their rule: a label filter keeps it, as issue list does.
+			issue(5, "todo", {
+				diagnostics: [
+					{ code: "validation.wrong_type", severity: "error", message: "x", key: "labels" },
+				],
+			}),
+		];
+		const keep = (filter: Partial<typeof NO_FILTER>): (string | null)[] =>
+			ids(filterIssues(many, { ...NO_FILTER, ...filter }, [m1, m2]));
+
+		it("keeps issues with any of a field's values, ignoring case, and none for null", () => {
+			expect(keep({ labels: ["WEB"] })).toStrictEqual(["ATL-1", "ATL-2", "ATL-5"]);
+			expect(keep({ labels: [null] })).toStrictEqual(["ATL-3", "ATL-4", "ATL-5"]);
+			expect(keep({ priorities: ["urgent", "low"] })).toStrictEqual(["ATL-2", "ATL-3"]);
+			expect(keep({ priorities: [null] })).toStrictEqual(["ATL-4", "ATL-5"]);
+			expect(keep({ types: ["feature"] })).toStrictEqual(["ATL-3"]);
+			expect(keep({ types: ["bug", null] })).toStrictEqual(["ATL-1", "ATL-2", "ATL-4", "ATL-5"]);
+			expect(keep({ assignees: ["DANA"] })).toStrictEqual(["ATL-1", "ATL-3"]);
+			expect(keep({ assignees: [null] })).toStrictEqual(["ATL-2", "ATL-5"]);
+		});
+
+		it("names milestones by ID in any case; an ID no milestone has keeps nothing", () => {
+			expect(keep({ milestones: ["M-1"] })).toStrictEqual(["ATL-2", "ATL-4"]);
+			expect(keep({ milestones: ["m-2", null] })).toStrictEqual(["ATL-1", "ATL-3", "ATL-5"]);
+			expect(keep({ milestones: ["m-9"] })).toStrictEqual([]);
+		});
+
+		it("combines the fields with each other and with states and blocked", () => {
+			expect(keep({ types: ["bug"], milestones: ["m-1"] })).toStrictEqual(["ATL-4"]);
+			expect(keep({ assignees: ["dana"], states: ["todo"] })).toStrictEqual(["ATL-1"]);
+			expect(keep({ labels: ["web"], priorities: ["urgent"], blocked: false })).toStrictEqual([
+				"ATL-2",
+			]);
+		});
+
+		it("toggles a value in and out, ignoring case", () => {
+			const on = toggleValue(toggleValue(NO_FILTER, "labels", "web"), "labels", null);
+			expect(on.labels).toStrictEqual(["web", null]);
+			expect(toggleValue(on, "labels", "WEB").labels).toStrictEqual([null]);
+			expect(toggleValue(on, "labels", null).labels).toStrictEqual(["web"]);
+		});
+
+		it("offers each field's values with counts, none first, and chosen values no issue has", () => {
+			expect(valueCounts(many, "labels")).toStrictEqual([
+				{ value: null, count: 3 },
+				{ value: "cli", count: 1 },
+				{ value: "Web", count: 2 },
+			]);
+			expect(valueCounts(many, "assignees", ["nobody"])).toStrictEqual([
+				{ value: null, count: 2 },
+				{ value: "dana", count: 2 },
+				{ value: "nobody", count: 0 },
+				{ value: "ship-cl", count: 1 },
+			]);
+		});
 	});
 
 	it("counts each status for the menu", () => {

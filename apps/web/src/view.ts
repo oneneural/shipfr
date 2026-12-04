@@ -1,0 +1,239 @@
+import { type IssueListItem, PRIORITIES, type Priority } from "@shipfr/contracts";
+import { type IssueFilter, NO_FILTER } from "./issues.ts";
+
+/**
+ * What a project's issues are sorted by (SHIP-289.5): the project's manual order (the default, ADR 0018), or a field.
+ * Under any but the manual order the list and the board offer no move in the order.
+ */
+export type SortKey = "manual" | "priority" | "created" | "updated" | "title" | "id";
+export type SortDirection = "asc" | "desc";
+
+export interface IssueSort {
+	readonly key: SortKey;
+	readonly direction: SortDirection;
+}
+
+export const SORT_KEYS: readonly SortKey[] = [
+	"manual",
+	"priority",
+	"created",
+	"updated",
+	"title",
+	"id",
+];
+
+export const SORT_LABEL: Readonly<Record<SortKey, string>> = {
+	manual: "Manual order",
+	priority: "Priority",
+	created: "Created",
+	updated: "Updated",
+	title: "Title",
+	id: "ID",
+};
+
+/** Each field's first direction: the highest priority, the newest times, titles and IDs from the start. */
+const DEFAULT_DIRECTION: Readonly<Record<SortKey, SortDirection>> = {
+	manual: "asc",
+	priority: "desc",
+	created: "desc",
+	updated: "desc",
+	title: "asc",
+	id: "asc",
+};
+
+export const MANUAL: IssueSort = { key: "manual", direction: "asc" };
+
+/** A sort on `key` in its first direction. */
+export function sortOn(key: SortKey): IssueSort {
+	return { key, direction: DEFAULT_DIRECTION[key] };
+}
+
+/** How a direction reads for a field: `Urgent first`, `Newest first`, `A to Z`, `Lowest first`. */
+export function directionLabel(key: SortKey, direction: SortDirection): string {
+	const desc = direction === "desc";
+	switch (key) {
+		case "priority":
+			return desc ? "Urgent first" : "Low first";
+		case "created":
+		case "updated":
+			return desc ? "Newest first" : "Oldest first";
+		case "title":
+			return desc ? "Z to A" : "A to Z";
+		case "id":
+			return desc ? "Highest first" : "Lowest first";
+		case "manual":
+			return "As placed";
+	}
+}
+
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
+type Sorted = Pick<IssueListItem, "id" | "title" | "priority" | "updated_at" | "created_at">;
+
+/** An issue's value for a sort, null when it has none: missing values go last in either direction. */
+function sortValue(issue: Sorted, key: Exclude<SortKey, "manual">): string | number | null {
+	switch (key) {
+		case "priority":
+			// Urgent is the highest: 4 down to 1.
+			return issue.priority === null
+				? null
+				: PRIORITIES.length - PRIORITIES.indexOf(issue.priority);
+		case "created":
+			return timeOf(issue.created_at ?? null);
+		case "updated":
+			return timeOf(issue.updated_at);
+		case "title":
+			return issue.title;
+		case "id":
+			return issue.id;
+	}
+}
+
+function timeOf(iso: string | null): number | null {
+	if (iso === null) return null;
+	const at = Date.parse(iso);
+	return Number.isNaN(at) ? null : at;
+}
+
+/**
+ * The issues in a sort's order: as given for the manual order; otherwise by the field in its direction, issues without
+ * a value last, and issues with the same value in the order given (the manual order). Titles and IDs compare as people
+ * read them: `ATL-9` before `ATL-10`, case ignored.
+ */
+export function sortIssues<T extends Sorted>(issues: readonly T[], sort: IssueSort): readonly T[] {
+	const { key } = sort;
+	if (key === "manual") return issues;
+	const sign = sort.direction === "asc" ? 1 : -1;
+	return issues
+		.map((issue, index) => ({ issue, index, value: sortValue(issue, key) }))
+		.sort((a, b) => {
+			if (a.value === null || b.value === null) {
+				return a.value === b.value ? a.index - b.index : a.value === null ? 1 : -1;
+			}
+			const order =
+				typeof a.value === "number" && typeof b.value === "number"
+					? a.value - b.value
+					: collator.compare(String(a.value), String(b.value));
+			return order === 0 ? a.index - b.index : sign * order;
+		})
+		.map(({ issue }) => issue);
+}
+
+/**
+ * The view's part of a project's URL (SHIP-289.5): the filter and the sort as plain text, each list comma-separated,
+ * each left out when empty or the default. `none` is a field's "none" choice; milestones go by ID.
+ *
+ * `?state=todo,in_progress&blocked=yes&label=web,none&priority=urgent,high&type=bug&assignee=dana&milestone=m-2&sort=priority&dir=asc`
+ */
+export interface ViewParams {
+	readonly state?: string;
+	readonly blocked?: string;
+	readonly label?: string;
+	readonly priority?: string;
+	readonly type?: string;
+	readonly assignee?: string;
+	readonly milestone?: string;
+	readonly sort?: string;
+	readonly dir?: string;
+}
+
+const PARAM_KEYS = [
+	"state",
+	"blocked",
+	"label",
+	"priority",
+	"type",
+	"assignee",
+	"milestone",
+	"sort",
+	"dir",
+] as const;
+
+const NONE = "none";
+
+/** The URL's view values, whatever the address bar holds: anything else is dropped. */
+export function viewParams(raw: Record<string, unknown>): ViewParams {
+	const params: Record<string, string> = {};
+	for (const key of PARAM_KEYS) {
+		const value = raw[key];
+		if (typeof value === "string" && value.trim() !== "") params[key] = value;
+	}
+	return params;
+}
+
+function valuesOf(text: string | undefined): (string | null)[] {
+	if (text === undefined) return [];
+	const values: (string | null)[] = [];
+	for (const part of text.split(",")) {
+		const value = part.trim();
+		if (value === "") continue;
+		const each = value.toLowerCase() === NONE ? null : value;
+		if (
+			!values.some((held) =>
+				held === null || each === null ? held === each : held.toLowerCase() === each.toLowerCase(),
+			)
+		) {
+			values.push(each);
+		}
+	}
+	return values;
+}
+
+function textOf(values: readonly (string | null)[]): string | undefined {
+	return values.length === 0 ? undefined : values.map((value) => value ?? NONE).join(",");
+}
+
+/**
+ * The filter and sort a URL names. Values are kept as written (a label no issue has still filters, to nothing);
+ * priorities that aren't one are dropped, and so are an unknown blocked choice, sort or direction.
+ */
+export function viewFromParams(params: ViewParams): { filter: IssueFilter; sort: IssueSort } {
+	const blocked =
+		params.blocked === "yes" ? true : params.blocked === "no" ? false : NO_FILTER.blocked;
+	const key = SORT_KEYS.find((each) => each === params.sort) ?? "manual";
+	const direction =
+		params.dir === "asc" || params.dir === "desc" ? params.dir : DEFAULT_DIRECTION[key];
+	return {
+		filter: {
+			states: valuesOf(params.state).filter((value): value is string => value !== null),
+			blocked,
+			labels: valuesOf(params.label),
+			priorities: valuesOf(params.priority)
+				.map((value) => (value === null ? null : value.toLowerCase()))
+				.filter(
+					(value): value is Priority | null =>
+						value === null || PRIORITIES.includes(value as Priority),
+				),
+			types: valuesOf(params.type),
+			assignees: valuesOf(params.assignee),
+			milestones: valuesOf(params.milestone),
+		},
+		sort: key === "manual" ? MANUAL : { key, direction },
+	};
+}
+
+/** The URL values for a filter and sort: only what isn't the default. */
+export function paramsOf(filter: IssueFilter, sort: IssueSort): ViewParams {
+	const entries: [keyof ViewParams, string | undefined][] = [
+		["state", textOf(filter.states)],
+		["blocked", filter.blocked === null ? undefined : filter.blocked ? "yes" : "no"],
+		["label", textOf(filter.labels)],
+		["priority", textOf(filter.priorities)],
+		["type", textOf(filter.types)],
+		["assignee", textOf(filter.assignees)],
+		["milestone", textOf(filter.milestones)],
+		["sort", sort.key === "manual" ? undefined : sort.key],
+		[
+			"dir",
+			sort.key === "manual" || sort.direction === DEFAULT_DIRECTION[sort.key]
+				? undefined
+				: sort.direction,
+		],
+	];
+	return Object.fromEntries(entries.filter((entry) => entry[1] !== undefined));
+}
+
+/** What the page says when a move in the order is asked for under another sort. */
+export function reorderOffText(sort: IssueSort): string {
+	return `Reordering is off while sorted by ${SORT_LABEL[sort.key]}. Choose Manual order to reorder.`;
+}

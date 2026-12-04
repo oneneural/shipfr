@@ -132,3 +132,9 @@ As this record planned, `rankIssue` joins the browser's list, the third write: t
 - **A failed move** (moved since, refused, no answer) drops out of the list, which goes back to the order the service last gave and reads it again, and a notice above the list says why.
 
 The web moves an issue only within its state's group: `top` or `bottom` for the group's first or last place, otherwise `before` the row it passed moving up or `after` the row it passed moving down. Dropping into another state is not offered; changing status by drag belongs to the board.
+
+## 2026-12-04: filters and sorts read the list (SHIP-289.5)
+
+The web filters and sorts a project's issues in the page, over the one `listIssues` read it already makes: no write and no read is added to the list above. For that read to carry what the filters and sorts need, each row of `IssueList` gains `type`, `milestone_uid` and `created_at`, optional and additive as `rank` is, with the values `showIssue` gives (coordinator, 2026-12-04, answer 1-A). The CLI's text output is unchanged; its `--json` and MCP's `issue_list` carry the three keys on every row.
+
+While the view is sorted by anything but the manual order, the web offers no move in the order (no drag, no Alt and ↑ or ↓), since the rows are not in the one order a move places into; status moves on the board are unchanged.

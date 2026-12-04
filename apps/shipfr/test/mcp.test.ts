@@ -230,6 +230,12 @@ describe("shipfr mcp start (AC1)", () => {
 				"ATL-42",
 				"ATL-43",
 			]);
+			// SHIP-289.5: the list names each issue's type, milestone and created time.
+			expect(listed.issues[0]).toMatchObject({
+				type: null,
+				milestone_uid: null,
+				created_at: "2026-11-02T08:00:00Z",
+			});
 			// SHIP-273.3: ready work through the service: ATL-43 alone, then nothing once this session claims it.
 			const ready = data(await call<ReadyList>(agent, "issue_ready", { limit: 5 }));
 			expect(ready.issues.map((i) => i.id)).toStrictEqual(["ATL-43"]);

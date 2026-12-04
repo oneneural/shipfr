@@ -1,6 +1,6 @@
 import type { ProjectSummary } from "@shipfr/contracts";
 import { useQuery } from "@tanstack/react-query";
-import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
+import { useLocation, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import { AlertTriangle, List, Plus, SquareKanban, X } from "lucide-react";
 import {
 	type ReactElement,
@@ -14,7 +14,7 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { issuesQuery } from "../api.ts";
+import { issuesQuery, milestonesQuery } from "../api.ts";
 import {
 	boardColumns,
 	boardStep,
@@ -26,7 +26,11 @@ import {
 } from "../board.ts";
 import { CopyCommand } from "../components/copy-command.tsx";
 import { IssueBoard } from "../components/issue-board.tsx";
-import { IssueFilterMenu } from "../components/issue-filter.tsx";
+import {
+	IssueFilterMenu,
+	IssueSortMenu,
+	type MilestoneChoice,
+} from "../components/issue-filter.tsx";
 import { IssueList, IssueListSkeleton } from "../components/issue-list.tsx";
 import { Problems } from "../components/problems.tsx";
 import { QuickCreate } from "../components/quick-create.tsx";
@@ -35,7 +39,6 @@ import { Kbd } from "../components/ui/kbd.tsx";
 import { ViewHeader } from "../components/view-header.tsx";
 import { type IssueView, opensAnIssue, opensFromList } from "../issue-view.ts";
 import {
-	countByStatus,
 	filterIssues,
 	findIssue,
 	groupIssues,
@@ -56,6 +59,16 @@ import { keyTarget, movedText, placeInGroup } from "../order.ts";
 import { rankRef, useRanking } from "../ranking.ts";
 import { issueCountLabel, projectName, projectRef, STATE_LABEL } from "../state.ts";
 import { StatesContext, statusLabel, viewStates } from "../statuses.ts";
+import {
+	type IssueSort,
+	MANUAL,
+	paramsOf,
+	reorderOffText,
+	SORT_LABEL,
+	sortIssues,
+	viewFromParams,
+	viewParams,
+} from "../view.ts";
 import { IssueDetailPanel } from "./issue-detail.tsx";
 import { IssuePage } from "./issue-page.tsx";
 
@@ -107,16 +120,49 @@ export function ProjectIssues({
 	const list = useQuery(issuesQuery(project.uid));
 	const issues = list.data?.issues;
 	const states = useMemo(() => viewStates(list.data?.states), [list.data?.states]);
-	const [filter, setFilter] = useState<IssueFilter>(NO_FILTER);
+	// The filter and the sort are the URL's (SHIP-289.5), so a reload or a shared link shows the same view.
+	const search = useSearch({ strict: false });
+	const viewKey = JSON.stringify(viewParams(search as Record<string, unknown>));
+	const { filter, sort } = useMemo(
+		() => viewFromParams(JSON.parse(viewKey) as Record<string, string>),
+		[viewKey],
+	);
+	const setView = useCallback(
+		(next: { filter?: IssueFilter; sort?: IssueSort }): void => {
+			void navigate({
+				to: ".",
+				search: paramsOf(next.filter ?? filter, next.sort ?? sort),
+				replace: true,
+				resetScroll: false,
+				state: true,
+			});
+		},
+		[navigate, filter, sort],
+	);
+	const setFilter = useCallback((next: IssueFilter) => setView({ filter: next }), [setView]);
+	const setSort = useCallback((next: IssueSort) => setView({ sort: next }), [setView]);
+	/** Only the manual order can be moved in: another sort turns reordering off (SHIP-289.5). */
+	const manual = sort.key === "manual";
 	const [filterOpen, setFilterOpen] = useState(false);
+	const milestoneList = useQuery(milestonesQuery(project.uid));
+	const milestones = useMemo<MilestoneChoice[]>(
+		() =>
+			(milestoneList.data?.milestones ?? []).flatMap((each) =>
+				each.id === null || each.uid === null
+					? []
+					: [{ id: each.id, uid: each.uid, title: each.title }],
+			),
+		[milestoneList.data],
+	);
 	/** The quick create row's status while it is open (C, New issue, or a group's +); null when closed. */
 	const [creating, setCreating] = useState<string | null>(null);
 	const writable = project.state === "ok" && list.data !== undefined;
-	const counts = useMemo(() => countByStatus(issues ?? []), [issues]);
-	const groups = useMemo(
-		() => groupIssues(filterIssues(issues ?? [], filter), states),
-		[issues, filter, states],
+	/** The issues the filter keeps, in the sort's order: what the list groups and the board puts in columns. */
+	const shown = useMemo(
+		() => sortIssues(filterIssues(issues ?? [], filter, milestones), sort),
+		[issues, filter, milestones, sort],
 	);
+	const groups = useMemo(() => groupIssues(shown, states), [shown, states]);
 	const flat = useMemo(() => groups.flatMap((group) => group.issues.map(issueRef)), [groups]);
 	/** List or board (SHIP-289.4), kept in its cookie. */
 	const [shownAs, setShownAs] = useState<IssuesLayout>(() => layoutFromCookie(document.cookie));
@@ -125,10 +171,7 @@ export function ProjectIssues({
 		setShownAs(next);
 		writeCookie(cookieText(LAYOUT_COOKIE, next === "board" ? "board" : null));
 	}, []);
-	const columns = useMemo(
-		() => boardColumns(issues ?? [], states, filter),
-		[issues, states, filter],
-	);
+	const columns = useMemo(() => boardColumns(shown, states, filter), [shown, states, filter]);
 	const openIssue =
 		openRef === undefined || issues === undefined ? undefined : findIssue(issues, openRef);
 	const open = openIssue === undefined ? (openRef ?? null) : issueRef(openIssue);
@@ -196,6 +239,7 @@ export function ProjectIssues({
 	const keepFocus = useRef<string | null>(null);
 	const reorder = useCallback(
 		(key: string, to: number): void => {
+			if (!manual) return;
 			const group = groups.find(
 				(each) => each.status !== null && each.issues.some((issue) => issueRef(issue) === key),
 			);
@@ -210,7 +254,7 @@ export function ProjectIssues({
 			refocus.current = key;
 			keepFocus.current = key;
 		},
-		[groups, moveIssue],
+		[groups, moveIssue, manual],
 	);
 	/**
 	 * Moves the card `key` names to the column of `status` (SHIP-289.4): its status edit, as the status menu makes it. The
@@ -344,6 +388,11 @@ export function ProjectIssues({
 				const key = row?.dataset.issue;
 				if (!writable || key === undefined) return;
 				event.preventDefault();
+				// Under another sort the rows aren't in the order a move places into (SHIP-289.5): say so instead.
+				if (!manual) {
+					setAnnouncement(reorderOffText(sort));
+					return;
+				}
 				const group = groups.find(
 					(each) => each.status !== null && each.issues.some((issue) => issueRef(issue) === key),
 				);
@@ -458,6 +507,8 @@ export function ProjectIssues({
 		columns,
 		issues,
 		moveTo,
+		manual,
+		sort,
 	]);
 
 	// The panel: beside the list, resizable, or a sheet over it when both don't fit.
@@ -535,12 +586,16 @@ export function ProjectIssues({
 						{list.data === undefined || list.data.total === 0 ? null : (
 							<IssueFilterMenu
 								states={states}
-								counts={counts}
+								issues={issues ?? []}
+								milestones={milestones}
 								filter={filter}
 								onChange={setFilter}
 								open={filterOpen}
 								onOpenChange={setFilterOpen}
 							/>
+						)}
+						{list.data === undefined || list.data.total === 0 ? null : (
+							<IssueSortMenu sort={sort} onChange={setSort} writable={writable} />
 						)}
 					</ViewHeader>
 					{state === null && project.diagnostics.length === 0 ? null : (
@@ -574,6 +629,9 @@ export function ProjectIssues({
 							{orderNotice === null ? null : (
 								<OrderNotice message={orderNotice} onDismiss={dismissOrder} />
 							)}
+							{manual || !writable || list.data === undefined || list.data.total === 0 ? null : (
+								<SortedNote sort={sort} onManual={() => setSort(MANUAL)} />
+							)}
 							{list.isError ? (
 								<div role="alert" className="px-6 py-6">
 									<p className="font-medium">ShipFR couldn't read {name}'s issues.</p>
@@ -603,18 +661,23 @@ export function ProjectIssues({
 										{...(writable
 											? {
 													onCreateIn: setCreating,
-													onReorder: reorder,
 													onMove: moveTo,
 													hintId: boardHintId,
+													...(manual ? { onReorder: reorder } : {}),
 												}
 											: {})}
 									/>
 									<p id={boardHintId} className="sr-only">
-										Alt with the left or right arrow moves the issue to the nearest status its
-										workflow allows; Alt with the up or down arrow moves it in its column, with
-										Shift to its top or bottom. Or drag it.
+										{manual
+											? "Alt with the left or right arrow moves the issue to the nearest status its workflow allows; Alt with the up or down arrow moves it in its column, with Shift to its top or bottom. Or drag it."
+											: "Alt with the left or right arrow moves the issue to the nearest status its workflow allows, or drag it to another column."}
 									</p>
-									<KeyHints pane={view === "pane"} reorder={writable} board />
+									<KeyHints
+										pane={view === "pane"}
+										reorder={writable && manual}
+										move={writable}
+										board
+									/>
 								</>
 							) : (
 								<>
@@ -626,15 +689,21 @@ export function ProjectIssues({
 										now={now}
 										rowRef={rowRef}
 										onFocusRow={setSelected}
-										{...(writable
-											? { onCreateIn: setCreating, onReorder: reorder, orderHintId }
-											: {})}
+										{...(writable ? { onCreateIn: setCreating } : {})}
+										{...(writable ? { orderHintId } : {})}
+										{...(writable && manual ? { onReorder: reorder } : {})}
 									/>
-									<p id={orderHintId} className="sr-only">
-										Alt with the up or down arrow moves the issue in its group, with Shift to its
-										top or bottom. Or drag it.
+									<p id={orderHintId} className="sr-only" data-order-hint="">
+										{manual
+											? "Alt with the up or down arrow moves the issue in its group, with Shift to its top or bottom. Or drag it."
+											: `Sorted by ${SORT_LABEL[sort.key]}, so reordering is off. Choose Manual order in Display to reorder.`}
 									</p>
-									<KeyHints pane={view === "pane"} reorder={writable} board={false} />
+									<KeyHints
+										pane={view === "pane"}
+										reorder={writable && manual}
+										move={false}
+										board={false}
+									/>
 								</>
 							)}
 						</section>
@@ -703,10 +772,14 @@ export function ProjectIssues({
 function KeyHints({
 	pane,
 	reorder,
+	move,
 	board,
 }: {
 	pane: boolean;
+	/** Alt with ↑ ↓: only under the manual order. */
 	reorder: boolean;
+	/** Alt with ← →: the board's status moves. */
+	move: boolean;
 	/** The board's keys: ← → between columns, and Alt with them to change the status (SHIP-289.4). */
 	board: boolean;
 }): ReactElement {
@@ -721,7 +794,7 @@ function KeyHints({
 			<span className="flex items-center gap-2">
 				<Kbd>Enter</Kbd>Open issue
 			</span>
-			{reorder && board ? (
+			{move && board ? (
 				<span className="flex items-center gap-2">
 					<Kbd aria-label={`${altName} Left Right`}>{`${alt} ← →`}</Kbd>
 					Change status
@@ -786,6 +859,25 @@ function LayoutSwitch({
 				</button>
 			))}
 		</fieldset>
+	);
+}
+
+/** Under a sort other than the manual order (SHIP-289.5): what it is, that reordering is off, and the way back. */
+function SortedNote({ sort, onManual }: { sort: IssueSort; onManual: () => void }): ReactElement {
+	return (
+		<p
+			data-reorder-off=""
+			className="mx-4 mt-2 flex items-center gap-2 text-muted-foreground text-xs"
+		>
+			<span>Sorted by {SORT_LABEL[sort.key]}, so reordering is off.</span>
+			<button
+				type="button"
+				onClick={onManual}
+				className="rounded-sm underline underline-offset-4 outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+			>
+				Use manual order
+			</button>
+		</p>
 	);
 }
 

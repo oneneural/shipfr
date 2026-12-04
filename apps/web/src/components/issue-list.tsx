@@ -65,7 +65,10 @@ export interface IssueListProps {
 	 * project can't be written. The "No status" group is never reordered.
 	 */
 	readonly onReorder?: (key: string, to: number) => void;
-	/** The element that says how to move a row from the keyboard, for the rows' `aria-describedby`. */
+	/**
+	 * The element that says how to move a row from the keyboard, or why it can't be moved under a sort, for the rows'
+	 * `aria-describedby`.
+	 */
 	readonly orderHintId?: string;
 }
 
@@ -171,7 +174,7 @@ export function IssueList({
 											rowRef={rowRef}
 											onFocusRow={onFocusRow}
 											movable={reorderable}
-											{...(reorderable && orderHintId !== undefined
+											{...(group.status !== null && orderHintId !== undefined
 												? { describedBy: orderHintId }
 												: {})}
 										/>
@@ -220,6 +223,7 @@ function IssueRow({
 	return (
 		<Link
 			to="/projects/$ref/issues/$issue"
+			search
 			params={{ ref: project, issue: ref }}
 			state={{ fromList: project }}
 			ref={(element) => rowRef(ref, element)}

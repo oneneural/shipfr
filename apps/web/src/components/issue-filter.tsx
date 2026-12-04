@@ -1,8 +1,42 @@
-import type { IssueStatus, WorkflowState } from "@shipfr/contracts";
-import { ListFilter, X } from "lucide-react";
-import type { ReactElement } from "react";
-import { type IssueFilter, isFiltered, NO_FILTER, toggleState } from "../issues.ts";
+import {
+	type IssueListItem,
+	PRIORITIES,
+	PRIORITY_LABEL,
+	type Priority,
+	type WorkflowState,
+} from "@shipfr/contracts";
+import { ArrowDownUp, ListFilter, X } from "lucide-react";
+import {
+	type ReactElement,
+	type ReactNode,
+	useCallback,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+} from "react";
+import {
+	countByStatus,
+	hasValue,
+	type IssueFilter,
+	isFiltered,
+	type MilestoneName,
+	NO_FILTER,
+	toggleState,
+	toggleValue,
+	type ValueField,
+	valueCounts,
+} from "../issues.ts";
 import { statusLabel } from "../statuses.ts";
+import {
+	directionLabel,
+	type IssueSort,
+	SORT_KEYS,
+	SORT_LABEL,
+	type SortDirection,
+	type SortKey,
+	sortOn,
+} from "../view.ts";
+import { PriorityIcon } from "./priority-icon.tsx";
 import { StatusIcon } from "./status-icon.tsx";
 import { Kbd } from "./ui/kbd.tsx";
 import {
@@ -13,6 +47,8 @@ import {
 	MenuRadioGroup,
 	MenuRadioItem,
 	MenuSeparator,
+	MenuSubmenu,
+	MenuSubmenuTrigger,
 	MenuTrigger,
 } from "./ui/menu.tsx";
 
@@ -32,13 +68,32 @@ function blockedOf(choice: BlockedChoice): boolean | null {
 	return choice === "any" ? null : choice === "blocked";
 }
 
+/** A field as the menu and its chip name it, and its "none" choice. */
+const FIELD: Readonly<Record<ValueField, { label: string; none: string }>> = {
+	labels: { label: "Label", none: "No label" },
+	priorities: { label: "Priority", none: "No priority" },
+	types: { label: "Type", none: "No type" },
+	assignees: { label: "Assignee", none: "Unassigned" },
+	milestones: { label: "Milestone", none: "No milestone" },
+};
+
+/** A milestone the filter can offer: its ID, UID and title. */
+export interface MilestoneChoice extends MilestoneName {
+	readonly title: string | null;
+}
+
+const TRIGGER =
+	"flex h-7 items-center gap-1.5 rounded-md border px-2 text-muted-foreground text-xs outline-none transition-colors duration-100 ease-out hover:bg-muted/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-2 data-popup-open:bg-muted data-popup-open:text-foreground";
+
 /**
- * The list's filter (F): the project's states in workflow order, each with its count, and blocked or not. What is on
- * shows beside it as chips that each take one part away, and Clear takes all.
+ * The filter (F, SHIP-289.5): a menu of fields (State, Blocked, Label, Priority, Type, Assignee, Milestone), each
+ * opening its values with their counts (→ or Enter, or hover; type a letter to jump). Values of one field add up;
+ * fields narrow each other. What is on shows beside it as chips that each take one field away, and Clear takes all.
  */
 export function IssueFilterMenu({
 	states,
-	counts,
+	issues,
+	milestones,
 	filter,
 	onChange,
 	open,
@@ -46,78 +101,223 @@ export function IssueFilterMenu({
 }: {
 	/** The project's states, in workflow order. */
 	states: readonly WorkflowState[];
-	counts: ReadonlyMap<IssueStatus, number>;
+	/** Every issue of the project, for the values each field offers and their counts. */
+	issues: readonly IssueListItem[];
+	milestones: readonly MilestoneChoice[];
 	filter: IssueFilter;
 	onChange: (filter: IssueFilter) => void;
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 }): ReactElement {
 	const on = isFiltered(filter);
+	const counts = useMemo(() => countByStatus(issues), [issues]);
+	const labels = useMemo(
+		() => valueCounts(issues, "labels", filter.labels),
+		[issues, filter.labels],
+	);
+	const types = useMemo(() => valueCounts(issues, "types", filter.types), [issues, filter.types]);
+	const assignees = useMemo(
+		() => valueCounts(issues, "assignees", filter.assignees),
+		[issues, filter.assignees],
+	);
+	const priorities = useMemo(() => {
+		const count = (value: Priority | null): number =>
+			issues.filter((issue) => issue.priority === value).length;
+		return [...PRIORITIES, null].map((value) => ({ value, count: count(value) }));
+	}, [issues]);
+	const milestoneCounts = useMemo(() => {
+		const count = (uid: string | null): number =>
+			issues.filter((issue) => (issue.milestone_uid ?? null) === uid).length;
+		return [
+			{ value: null, count: count(null), title: null },
+			...milestones.map((each) => ({ value: each.id, count: count(each.uid), title: each.title })),
+		];
+	}, [issues, milestones]);
+	const milestoneTitle = (id: string): string => {
+		const found = milestones.find((each) => each.id.toLowerCase() === id.toLowerCase());
+		return found?.title == null ? id : `${found.id} ${found.title}`;
+	};
+	const valueText = (field: ValueField, value: string | null): string =>
+		value === null
+			? FIELD[field].none
+			: field === "priorities"
+				? (PRIORITY_LABEL[value as Priority] ?? value)
+				: field === "milestones"
+					? milestoneTitle(value)
+					: value;
+
+	/** One chip per field that is on, in the menu's order, each with what removing it clears. */
+	const chips: readonly { key: string; label: string; cleared: Partial<IssueFilter> }[] = [
+		...(filter.states.length === 0
+			? []
+			: [
+					{
+						key: "state",
+						label: `State: ${filter.states.map((slug) => statusLabel(slug, states)).join(", ")}`,
+						cleared: { states: [] },
+					},
+				]),
+		...(filter.blocked === null
+			? []
+			: [
+					{
+						key: "blocked",
+						label: filter.blocked ? "Blocked" : "Not blocked",
+						cleared: { blocked: null },
+					},
+				]),
+		...(["labels", "priorities", "types", "assignees", "milestones"] as const).flatMap((field) =>
+			filter[field].length === 0
+				? []
+				: [
+						{
+							key: field,
+							label: `${FIELD[field].label}: ${filter[field].map((value) => valueText(field, value)).join(", ")}`,
+							cleared: { [field]: [] },
+						},
+					],
+		),
+	];
+
+	// A removed chip (or Clear) takes its focused button with it: once it is gone, focus goes where `afterRemoval` said,
+	// so the keyboard never drops to the page (SHIP-289.5 review).
+	const bar = useRef<HTMLDivElement>(null);
+	const pending = useRef<{ removed: string; focus: string | null } | null>(null);
+	const afterRemoval = useCallback((removed: string, focus: string | null): void => {
+		pending.current = { removed, focus };
+	}, []);
+	useLayoutEffect(() => {
+		const wanted = pending.current;
+		const root = bar.current;
+		if (wanted === null || root === null) return;
+		const gone =
+			wanted.removed === "clear"
+				? root.querySelector("[data-filter-clear]") === null
+				: root.querySelector(`[data-filter-chip="${wanted.removed}"]`) === null;
+		if (!gone) return;
+		pending.current = null;
+		const target =
+			(wanted.focus === null
+				? null
+				: root.querySelector<HTMLElement>(`[data-filter-chip="${wanted.focus}"] button`)) ??
+			root.querySelector<HTMLElement>("[data-issue-filter]");
+		target?.focus();
+	});
+
 	return (
-		<div className="flex min-w-0 flex-wrap items-center gap-2">
+		<div ref={bar} className="flex min-w-0 flex-wrap items-center gap-2">
 			<Menu open={open} onOpenChange={onOpenChange}>
-				<MenuTrigger
-					data-issue-filter=""
-					aria-keyshortcuts="F"
-					className="flex h-7 items-center gap-1.5 rounded-md border px-2 text-muted-foreground text-xs outline-none transition-colors duration-100 ease-out hover:bg-muted/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-2 data-popup-open:bg-muted data-popup-open:text-foreground"
-				>
+				<MenuTrigger data-issue-filter="" aria-keyshortcuts="F" className={TRIGGER}>
 					<ListFilter className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
 					Filter
 					<Kbd>F</Kbd>
 				</MenuTrigger>
-				<MenuContent className="min-w-56">
-					<MenuLabel>State</MenuLabel>
-					{states.map((state) => (
-						<MenuCheckboxItem
-							key={state.slug}
-							data-filter-state={state.slug}
-							checked={filter.states.includes(state.slug)}
-							onCheckedChange={() => onChange(toggleState(filter, state.slug))}
-						>
-							<StatusIcon status={state.slug} />
-							<span className="flex-1">{state.label}</span>
-							<span className="text-muted-foreground text-xs tabular-nums">
-								{counts.get(state.slug) ?? 0}
-							</span>
-						</MenuCheckboxItem>
-					))}
-					<MenuSeparator />
-					<MenuLabel>Blocked</MenuLabel>
-					<MenuRadioGroup
-						value={choiceOf(filter.blocked)}
-						onValueChange={(value: BlockedChoice) =>
-							onChange({ ...filter, blocked: blockedOf(value) })
-						}
-					>
-						{BLOCKED_CHOICES.map((choice) => (
-							<MenuRadioItem
-								key={choice.value}
-								value={choice.value}
-								closeOnClick={false}
-								data-filter-blocked={choice.value}
+				<MenuContent className="min-w-44">
+					<FieldMenu field="state" label="State">
+						{states.map((state) => (
+							<MenuCheckboxItem
+								key={state.slug}
+								data-filter-state={state.slug}
+								checked={filter.states.includes(state.slug)}
+								onCheckedChange={() => onChange(toggleState(filter, state.slug))}
 							>
-								{choice.label}
-							</MenuRadioItem>
+								<StatusIcon status={state.slug} />
+								<span className="flex-1">{state.label}</span>
+								<Count n={counts.get(state.slug) ?? 0} />
+							</MenuCheckboxItem>
 						))}
-					</MenuRadioGroup>
+					</FieldMenu>
+					<FieldMenu field="blocked" label="Blocked">
+						<MenuRadioGroup
+							value={choiceOf(filter.blocked)}
+							onValueChange={(value: BlockedChoice) =>
+								onChange({ ...filter, blocked: blockedOf(value) })
+							}
+						>
+							{BLOCKED_CHOICES.map((choice) => (
+								<MenuRadioItem
+									key={choice.value}
+									value={choice.value}
+									closeOnClick={false}
+									data-filter-blocked={choice.value}
+								>
+									{choice.label}
+								</MenuRadioItem>
+							))}
+						</MenuRadioGroup>
+					</FieldMenu>
+					<MenuSeparator />
+					<FieldMenu field="labels" label="Label">
+						<Values
+							field="labels"
+							values={labels}
+							chosen={filter.labels}
+							text={(value) => valueText("labels", value)}
+							onToggle={(value) => onChange(toggleValue(filter, "labels", value))}
+						/>
+					</FieldMenu>
+					<FieldMenu field="priorities" label="Priority">
+						<Values
+							field="priorities"
+							values={priorities}
+							chosen={filter.priorities}
+							text={(value) => valueText("priorities", value)}
+							icon={(value) => <PriorityIcon priority={value as Priority | null} />}
+							onToggle={(value) =>
+								onChange(toggleValue(filter, "priorities", value as Priority | null))
+							}
+						/>
+					</FieldMenu>
+					<FieldMenu field="types" label="Type">
+						<Values
+							field="types"
+							values={types}
+							chosen={filter.types}
+							text={(value) => valueText("types", value)}
+							onToggle={(value) => onChange(toggleValue(filter, "types", value))}
+						/>
+					</FieldMenu>
+					<FieldMenu field="assignees" label="Assignee">
+						<Values
+							field="assignees"
+							values={assignees}
+							chosen={filter.assignees}
+							text={(value) => valueText("assignees", value)}
+							onToggle={(value) => onChange(toggleValue(filter, "assignees", value))}
+						/>
+					</FieldMenu>
+					<FieldMenu field="milestones" label="Milestone">
+						<Values
+							field="milestones"
+							values={milestoneCounts}
+							chosen={filter.milestones}
+							text={(value) => valueText("milestones", value)}
+							onToggle={(value) => onChange(toggleValue(filter, "milestones", value))}
+						/>
+					</FieldMenu>
 				</MenuContent>
 			</Menu>
-			{filter.states.length === 0 ? null : (
+			{chips.map((chip, index) => (
 				<Chip
-					label={`State: ${filter.states.map((slug) => statusLabel(slug, states)).join(", ")}`}
-					onRemove={() => onChange({ ...filter, states: [] })}
+					key={chip.key}
+					field={chip.key}
+					label={chip.label}
+					onRemove={() => {
+						// Focus goes to the next chip's ×, else the previous one's, else the Filter button.
+						const next = chips[index + 1] ?? chips[index - 1];
+						afterRemoval(chip.key, next?.key ?? null);
+						onChange({ ...filter, ...chip.cleared });
+					}}
 				/>
-			)}
-			{filter.blocked === null ? null : (
-				<Chip
-					label={filter.blocked ? "Blocked" : "Not blocked"}
-					onRemove={() => onChange({ ...filter, blocked: null })}
-				/>
-			)}
+			))}
 			{on ? (
 				<button
 					type="button"
-					onClick={() => onChange(NO_FILTER)}
+					data-filter-clear=""
+					onClick={() => {
+						afterRemoval("clear", null);
+						onChange(NO_FILTER);
+					}}
 					className="rounded-sm px-1 text-muted-foreground text-xs underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
 				>
 					Clear
@@ -127,13 +327,90 @@ export function IssueFilterMenu({
 	);
 }
 
-function Chip({ label, onRemove }: { label: string; onRemove: () => void }): ReactElement {
+/** One field of the filter: its item in the first menu, opening its values beside it. */
+function FieldMenu({
+	field,
+	label,
+	children,
+}: {
+	field: string;
+	label: string;
+	children: ReactNode;
+}): ReactElement {
+	return (
+		// Esc closes the whole filter, ← only this field's values.
+		<MenuSubmenu closeParentOnEsc>
+			<MenuSubmenuTrigger data-filter-field={field}>{label}</MenuSubmenuTrigger>
+			<MenuContent
+				side="inline-end"
+				align="start"
+				sideOffset={2}
+				className="max-h-80 min-w-52 overflow-y-auto"
+			>
+				{children}
+			</MenuContent>
+		</MenuSubmenu>
+	);
+}
+
+/** A field's values, each a checkbox with its count; "none" first. Empty when no issue has one and none is chosen. */
+function Values({
+	field,
+	values,
+	chosen,
+	text,
+	icon,
+	onToggle,
+}: {
+	field: ValueField;
+	values: readonly { readonly value: string | null; readonly count: number }[];
+	chosen: readonly (string | null)[];
+	text: (value: string | null) => string;
+	icon?: (value: string | null) => ReactNode;
+	onToggle: (value: string | null) => void;
+}): ReactElement {
+	if (values.length === 0) return <MenuLabel>Nothing to filter by</MenuLabel>;
+	return (
+		<>
+			{values.map(({ value, count }) => (
+				<MenuCheckboxItem
+					key={value ?? ""}
+					data-filter-value={`${field}:${value ?? "none"}`}
+					checked={hasValue(chosen, value)}
+					onCheckedChange={() => onToggle(value)}
+				>
+					{icon?.(value)}
+					<span className={value === null ? "flex-1 text-muted-foreground" : "flex-1 truncate"}>
+						{text(value)}
+					</span>
+					<Count n={count} />
+				</MenuCheckboxItem>
+			))}
+		</>
+	);
+}
+
+function Count({ n }: { n: number }): ReactElement {
+	return <span className="text-muted-foreground text-xs tabular-nums">{n}</span>;
+}
+
+function Chip({
+	field,
+	label,
+	onRemove,
+}: {
+	field: string;
+	label: string;
+	onRemove: () => void;
+}): ReactElement {
 	return (
 		<span
-			data-filter-chip=""
+			data-filter-chip={field}
 			className="flex h-7 min-w-0 items-center gap-1 rounded-md bg-muted pr-0.5 pl-2 text-xs"
 		>
-			<span className="truncate">{label}</span>
+			<span className="max-w-64 truncate" title={label}>
+				{label}
+			</span>
 			<button
 				type="button"
 				onClick={onRemove}
@@ -143,5 +420,75 @@ function Chip({ label, onRemove }: { label: string; onRemove: () => void }): Rea
 				<X className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
 			</button>
 		</span>
+	);
+}
+
+/** A field's two directions, its first one first. */
+function directionsOf(key: SortKey): readonly SortDirection[] {
+	const first = sortOn(key).direction;
+	return [first, first === "asc" ? "desc" : "asc"];
+}
+
+/**
+ * Display (wireframes 01 and 02, SHIP-289.5): what the issues are sorted by, the manual order or a field, and which
+ * way. Under any sort but the manual order the issues can't be moved in the order, and the menu says so.
+ */
+export function IssueSortMenu({
+	sort,
+	onChange,
+	writable,
+}: {
+	sort: IssueSort;
+	onChange: (sort: IssueSort) => void;
+	/** Whether the project's order could be changed here: the menu then says that a sort turns it off. */
+	writable: boolean;
+}): ReactElement {
+	const manual = sort.key === "manual";
+	return (
+		<Menu>
+			<MenuTrigger data-issue-sort="" className={TRIGGER}>
+				<ArrowDownUp className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+				{manual ? "Display" : `${SORT_LABEL[sort.key]}`}
+			</MenuTrigger>
+			<MenuContent className="min-w-56" align="end">
+				<MenuLabel>Order by</MenuLabel>
+				<MenuRadioGroup
+					value={sort.key}
+					onValueChange={(key: SortKey) => onChange(key === sort.key ? sort : sortOn(key))}
+				>
+					{SORT_KEYS.map((key) => (
+						<MenuRadioItem key={key} value={key} closeOnClick={false} data-sort={key}>
+							{SORT_LABEL[key]}
+						</MenuRadioItem>
+					))}
+				</MenuRadioGroup>
+				{manual ? null : (
+					<>
+						<MenuSeparator />
+						<MenuLabel>Direction</MenuLabel>
+						<MenuRadioGroup
+							value={sort.direction}
+							onValueChange={(direction: SortDirection) => onChange({ ...sort, direction })}
+						>
+							{directionsOf(sort.key).map((direction) => (
+								<MenuRadioItem
+									key={direction}
+									value={direction}
+									closeOnClick={false}
+									data-sort-direction={direction}
+								>
+									{directionLabel(sort.key, direction)}
+								</MenuRadioItem>
+							))}
+						</MenuRadioGroup>
+						{writable ? (
+							<p className="max-w-56 px-2 pt-2 pb-1 text-muted-foreground text-xs">
+								Reordering is off while sorted by {SORT_LABEL[sort.key]}.
+							</p>
+						) : null}
+					</>
+				)}
+			</MenuContent>
+		</Menu>
 	);
 }

@@ -66,7 +66,10 @@ export interface IssueBoardProps {
 	readonly onFocusRow: (ref: string) => void;
 	/** Opens quick create in a column's state (its +); none while the project can't be written. */
 	readonly onCreateIn?: (status: string) => void;
-	/** Moves the card `key` names to index `to` among the other cards of its column (`rankIssue`, as the list does). */
+	/**
+	 * Moves the card `key` names to index `to` among the other cards of its column (`rankIssue`, as the list does). None
+	 * while the board is sorted by anything but the manual order (SHIP-289.5): cards still move between columns.
+	 */
 	readonly onReorder?: (key: string, to: number) => void;
 	/** Moves the card `key` names to another column (`editIssue` with `status`). */
 	readonly onMove?: (key: string, status: IssueStatus) => void;
@@ -101,7 +104,7 @@ export function IssueBoard({
 	const first = columns.find((column) => column.issues.length > 0)?.issues[0];
 	const tabbable = selected ?? (first === undefined ? null : issueRef(first));
 	const { drag, startDrag, swallowClick } = useCardDrag(states, onReorder, onMove);
-	const writable = onReorder !== undefined && onMove !== undefined;
+	const writable = onMove !== undefined;
 	const dragged =
 		drag === null
 			? undefined
@@ -136,7 +139,14 @@ export function IssueBoard({
 					// A column another card is dragged over says whether it takes it; the others wait, dimmed if they wouldn't.
 					const takes = drag === null || own ? null : acceptsDrop(states, drag.from, column.status);
 					const lineAt = (index: number): "before" | "after" | null => {
-						if (drag === null || !over || from < 0 || drag.to === from || index === from)
+						if (
+							drag === null ||
+							onReorder === undefined ||
+							!over ||
+							from < 0 ||
+							drag.to === from ||
+							index === from
+						)
 							return null;
 						const among = index < from ? index : index - 1;
 						if (among === drag.to) return "before";
@@ -282,6 +292,7 @@ function IssueCard({
 	return (
 		<Link
 			to="/projects/$ref/issues/$issue"
+			search
 			params={{ ref: project, issue: ref }}
 			state={{ fromList: project }}
 			ref={(element) => rowRef(ref, element)}
@@ -407,7 +418,7 @@ function useCardDrag(
 
 	const startDrag = useCallback(
 		(event: ReactPointerEvent<HTMLElement>, key: string, from: IssueStatus | null): void => {
-			if (onReorder === undefined || onMove === undefined) return;
+			if (onMove === undefined) return;
 			if (event.button !== 0 || event.pointerType === "touch") return;
 			if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
 			const item = event.currentTarget;
@@ -448,7 +459,7 @@ function useCardDrag(
 				const over = column?.dataset.column ?? null;
 				let to = current?.to ?? 0;
 				let accepts = false;
-				if (column !== null && over === home) {
+				if (column !== null && over === home && onReorder !== undefined) {
 					const cards = column.querySelector<HTMLElement>("[data-column-cards]");
 					if (cards !== null) {
 						const edge = cards.getBoundingClientRect();
@@ -486,7 +497,7 @@ function useCardDrag(
 				if (!drop || cancelled) return;
 				const { over, to, accepts } = current;
 				if (over === home) {
-					onReorder(key, to);
+					onReorder?.(key, to);
 				} else if (over !== null && over !== "" && accepts) {
 					onMove(key, over);
 				}
