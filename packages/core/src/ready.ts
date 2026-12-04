@@ -19,14 +19,15 @@ import { loadProjectIssues, refOf } from "./issues.ts";
 import { failure, success } from "./outcome.ts";
 import type { ClaimReader, Clock, ContentReader } from "./ports.ts";
 import { type IssuesByUid, issuesByUid, resolvePrerequisite } from "./prerequisites.ts";
+import { isRank, numberKey } from "./rank.ts";
 import { checkWorkflowValid, statesOf } from "./workflow.ts";
 
 /**
- * Where a ready issue sorts (ADR 0013, Order): its priority's place (urgent 0 to low 3, none 4), the manual rank (0
- * until manual ordering lands, SHIP-131), its readable ID's numbers (`282` or `282.5`: dotted digits, no leading
- * zeros, ADR 0017) and its UID.
+ * Where a ready issue sorts (ADR 0013, Order; ADR 0018): its priority's place (urgent 0 to low 3, none 4), its place in
+ * the manual order (its rank, else its number key; null, last, for a number too long to have one), its readable ID's
+ * numbers (`282` or `282.5`: dotted digits, no leading zeros, ADR 0017) and its UID.
  */
-type SortKey = readonly [priority: number, rank: number, number: string, uid: string];
+type SortKey = readonly [priority: number, place: string | null, number: string, uid: string];
 
 /**
  * A project's ready work (ADR 0013, SHIP-273.3): every issue that is valid, in an `unstarted` state, not blocked,
@@ -167,7 +168,7 @@ function judge(
 		detail.priority === null ? PRIORITIES.length : PRIORITIES.indexOf(detail.priority);
 	return {
 		ok: true,
-		key: [priority, 0, numbersOfId(id).join("."), uid],
+		key: [priority, detail.rank ?? numberKey(id), numbersOfId(id).join("."), uid],
 		row: {
 			uid,
 			id,
@@ -179,13 +180,18 @@ function judge(
 			criteria_progress: detail.criteria_progress,
 			revision,
 			prerequisites: detail.blocked_by.length,
+			rank: detail.rank ?? null,
 		},
 	};
 }
 
 function compareKeys(a: SortKey, b: SortKey): number {
 	if (a[0] !== b[0]) return a[0] - b[0];
-	if (a[1] !== b[1]) return a[1] - b[1];
+	if (a[1] !== b[1]) {
+		if (a[1] === null) return 1;
+		if (b[1] === null) return -1;
+		return a[1] < b[1] ? -1 : 1;
+	}
 	// The ID's numbers left to right (ADR 0017): 42, 42.1, 42.2, 42.10, 43.
 	if (a[2] !== b[2]) return compareNumbers(a[2].split("."), b[2].split("."));
 	if (a[3] === b[3]) return 0;
@@ -226,14 +232,14 @@ function decodeCursor(cursor: string, projectUid: string): SortKey | null {
 		const [priority, rank, number, uid] = k as unknown[];
 		if (
 			!(Number.isSafeInteger(priority) && (priority as number) >= 0) ||
-			!(Number.isSafeInteger(rank) && (rank as number) >= 0) ||
+			!(rank === null || isRank(rank)) ||
 			typeof number !== "string" ||
 			!isNumberPath(number) ||
 			typeof uid !== "string"
 		) {
 			return null;
 		}
-		return [priority as number, rank as number, number, uid];
+		return [priority as number, rank, number, uid];
 	} catch {
 		return null;
 	}

@@ -41,6 +41,7 @@ describe("shipfr issue ready", () => {
 			"labels",
 			"prerequisites",
 			"priority",
+			"rank",
 			"revision",
 			"status",
 			"status_label",

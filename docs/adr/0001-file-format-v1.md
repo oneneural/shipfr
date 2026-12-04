@@ -338,3 +338,7 @@ A project may also live in the ShipFR home (`~/ShipFR/<folder>/`), made by `ship
 - **Given identity:** only the Backlog.md import writes an issue with an ID, UID and `created_at` it did not allocate, and its UIDs are UUIDv5, which this record already accepts on read. ShipFR still generates UUIDv7 for everything it creates.
 - **The `backlog` extension namespace** is written by the import and read back only by it and its check. Everywhere else, [unknown keys and extensions](#unknown-keys-and-extensions) hold as written.
 - **The Backlog.md mapping sketch** above is replaced by ADR 0017's mapping, made from this workspace's tracker.
+
+## 2026-12-04: The `rank` key (SHIP-289.1)
+
+[ADR 0018](0018-manual-order.md) (decision-46) adds one optional issue key, `rank`: the issue's place in its project's manual order, a string of 1 to 64 base-62 digits (`0-9`, `A-Z`, `a-z`) not ending in `0`, compared byte by byte. ShipFR writes it double-quoted, only through `issue rank`, as one value splice or one inserted line; clearing it writes `null`. A bad value is the warning `rank.invalid`, never an error: the issue stays valid and sorts at its readable number. A v1 reader that doesn't know `rank` keeps it and reports `metadata.unknown_key`, so it can't misread or damage the file and `schema_version` stays 1 ([Versioning and safety](#versioning-and-safety)).

@@ -192,7 +192,8 @@ export interface DescriptorField {
  * and unit, or null to clear it.
  */
 export interface FieldEdit {
-	readonly key: Exclude<EditableField, "body">;
+	/** A field `issue edit` changes, or the manual order's `rank` (ADR 0018), which only `issue rank` writes. */
+	readonly key: Exclude<EditableField, "body"> | "rank";
 	readonly value:
 		| string
 		| boolean
@@ -778,6 +779,11 @@ export interface ProjectLocks {
 export type KeyedOperation =
 	| "issue.create"
 	| "issue.edit"
+	/**
+	 * A move in the manual order (ADR 0018): its key, and the journal entry of each file whose `rank` it writes. Settling
+	 * frees its key, so the same move runs again from the order as it is then.
+	 */
+	| "issue.rank"
 	| "issue.next"
 	| "doc.mount"
 	| "doc.unmount"

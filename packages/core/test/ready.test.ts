@@ -215,6 +215,7 @@ describe("ready work", () => {
 				},
 				revision,
 				prerequisites: 1,
+				rank: null,
 			},
 		]);
 		expect(list.states.map((state) => state.slug)).toStrictEqual([

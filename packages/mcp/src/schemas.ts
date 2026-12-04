@@ -19,6 +19,7 @@ import {
 	type ListIssuesInput,
 	type PostHandoffInput,
 	type PostProgressInput,
+	type RankPlace,
 	READY_PAGE_DEFAULT,
 	READY_PAGE_MAX,
 	type ReadyIssuesInput,
@@ -185,6 +186,14 @@ export type IssueMoveArgs = Project & {
 	readonly to: string;
 	readonly check?: boolean;
 	readonly expected_revision: string;
+	readonly idempotency_key?: string;
+};
+/** Moves an issue in its project's manual order (ADR 0018). */
+export type IssueRankArgs = Project & {
+	readonly ref: string;
+	readonly to: RankPlace;
+	readonly anchor?: string;
+	readonly expected_revision?: string;
 	readonly idempotency_key?: string;
 };
 /** Blocks an issue (ADR 0012): a type, a note and the next action are required, the owner optional. */
@@ -577,6 +586,29 @@ export const issueMoveSchema = exact<IssueMoveArgs>()(
 			)
 			.exactOptional(),
 		expected_revision: expectedRevision,
+		idempotency_key: idempotencyKey,
+	}),
+);
+
+export const issueRankSchema = exact<IssueRankArgs>()(
+	z.strictObject({
+		project,
+		ref,
+		to: z
+			.enum(["top", "bottom", "before", "after", "none"])
+			.describe(
+				"Where the issue goes in the project's one order: top, bottom (new issues still arrive after it), before or after the anchor issue, or none to clear its rank so it sorts at its readable number again.",
+			),
+		anchor: text
+			.describe(
+				"For before and after only, and needed there: the issue to go next to, by readable ID or UID, found where it is now.",
+			)
+			.exactOptional(),
+		expected_revision: expectedRevision
+			.describe(
+				"Optional. The moved issue's revision you read (from issue_show or issue_list); the move applies only if its file still has it.",
+			)
+			.exactOptional(),
 		idempotency_key: idempotencyKey,
 	}),
 );

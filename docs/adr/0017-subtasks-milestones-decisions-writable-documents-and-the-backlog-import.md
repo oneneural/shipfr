@@ -858,6 +858,10 @@ SHIP-282.10, on the installed binary (`shipfr-0.9.0-pre.1.tgz` packed from the b
 
 So the import is within its 10 s budget and the check within 5 s. Most of the import's time is one fsync per file and per journal entry. The source was not written: the copy's SHA-256 list was the same before and after a run, and the copy equalled the tracker after the last round. Through a running service, the import took 8.5 to 9.7 s, published one change, and the service logged none or one `a change came with no file event` line across three runs. On the same machine, `fs.watch` delivered the events of 430 fsynced files written in a row with a median delay of 0.6 s, a 90th percentile of 2.7 s and one never delivered.
 
+## 2026-12-04: Imported ordinals stay unused (SHIP-289.1)
+
+[ADR 0018](0018-manual-order.md) gives ShipFR a manual order, and imported issues start with no rank (5-A, decided by the coordinator under decision-46): Backlog.md's `ordinal` stays under `extensions.backlog`, unused, as call 8 says, and an imported issue sorts at its readable number until `issue rank` moves it.
+
 ## 2026-12-04: Backlog.md 1.57 folders (SHIP-290)
 
 The decision stands. A dry run on copies of the founder's two Backlog.md 1.57 projects refused 153 and 96 records (decision-47), so the reader and the mapping take four more forms. Everything new goes in the `backlog` namespace this record already defines; file format v1 is unchanged.

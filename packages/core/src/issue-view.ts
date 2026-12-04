@@ -11,8 +11,9 @@ import type {
 	Priority,
 } from "@shipfr/contracts";
 import { criteriaDiagnostics, criteriaOf, readCriteria } from "./criteria.ts";
-import { hasError, sortDiagnostics } from "./frontmatter-rules.ts";
+import { hasError, locate, sortDiagnostics } from "./frontmatter-rules.ts";
 import type { SourceRead } from "./ports.ts";
+import { isRank, RANK_READ_MAX } from "./rank.ts";
 import { validateIssue } from "./validate-issue.ts";
 
 export const ISSUES_FOLDER = ".shipfr/issues";
@@ -67,6 +68,7 @@ export function viewIssue(
 		due: null,
 		blocked_by: [],
 		documents: [],
+		rank: null,
 	};
 	const none = {
 		name,
@@ -147,6 +149,7 @@ export function viewIssue(
 		criteria: criteriaView,
 		revision: source.revision,
 		updated_at: read.modifiedAt,
+		rank: isRank(source.data.rank) ? source.data.rank : null,
 	};
 	const rawId = source.data.id;
 	return {
@@ -157,10 +160,33 @@ export function viewIssue(
 		bodyLine: source.bodyLine,
 		detail: complete(
 			detail,
-			[...validation.diagnostics, ...criteriaDiagnostics(criteria, source.bodyLine)],
+			[
+				...validation.diagnostics,
+				...rankDiagnostics(source),
+				...criteriaDiagnostics(criteria, source.bodyLine),
+			],
 			validation.newerSchema,
 		),
 	};
+}
+
+/**
+ * A `rank` that isn't one (ADR 0018) is a warning, never an error: the issue stays valid and ready, and sorts at its
+ * readable number until a move gives it a rank.
+ */
+function rankDiagnostics(
+	source: Parameters<typeof locate>[0] & { data: Readonly<Record<string, unknown>> },
+): Diagnostic[] {
+	const rank = source.data.rank;
+	if (rank === undefined || rank === null || isRank(rank)) return [];
+	return [
+		{
+			code: "rank.invalid",
+			severity: "warning",
+			message: `\`rank\` must be 1 to ${RANK_READ_MAX} of the digits 0-9, A-Z and a-z, not ending in 0; found ${JSON.stringify(rank) ?? String(rank)}. The issue sorts at its readable number until \`shipfr issue rank\` moves it.`,
+			...locate(source)("rank"),
+		},
+	];
 }
 
 /** The file with more diagnostics, such as those the cross-file checks found, and its state recomputed. */
@@ -194,6 +220,7 @@ export function summarizeIssue(detail: IssueDetail): IssueSummary {
 		diagnostics,
 		revision,
 		updated_at,
+		rank,
 	} = detail;
 	return {
 		uid,
@@ -215,6 +242,7 @@ export function summarizeIssue(detail: IssueDetail): IssueSummary {
 		diagnostics,
 		revision,
 		updated_at,
+		rank: rank ?? null,
 	};
 }
 
@@ -256,6 +284,7 @@ function complete(
 		criteria,
 		revision,
 		updated_at,
+		rank,
 	} = fields;
 	// Key order is the JSON order: the summary fields first, then the rest of the file.
 	return {
@@ -290,6 +319,7 @@ function complete(
 		criteria,
 		revision,
 		updated_at,
+		rank: rank ?? null,
 	};
 }
 
