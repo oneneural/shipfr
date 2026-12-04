@@ -171,7 +171,7 @@ export function createInput(values: NewProject): CreateProjectInput {
 }
 
 /** Where a refusal shows: under one of the form's fields, or above its buttons. */
-export type RefusalField = "key" | "name" | "folder" | "form";
+type RefusalField = "key" | "name" | "folder" | "form";
 
 export interface Refusal {
 	readonly field: RefusalField;

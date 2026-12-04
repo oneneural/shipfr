@@ -92,7 +92,7 @@ const fieldProblem = (field: string): string =>
 /** What a refused create must leave alone: the registry's bytes and the home's folders. */
 function snapshot(w: Workspace): { readonly registry: string; readonly home: readonly string[] } {
 	return {
-		registry: readFileSync(w.m.registryPath, "utf8"),
+		registry: readFileSync(join(w.m.data, "config.json"), "utf8"),
 		home: readdirSync(w.home).sort(),
 	};
 }
