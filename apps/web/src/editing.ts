@@ -158,9 +158,11 @@ export function useIssueEdits(projectUid: string, issueRef: string): IssueEdits 
 			const answered = (): void => {
 				pending.current = pending.current.filter((p) => p !== entry);
 			};
+			/** Whether a later edit of this field is still on its way: it settles the field, so this one leaves it. */
+			const superseded = (): boolean => pending.current.some((p) => p.field === field);
 			const putBack = (): void => {
 				answered();
-				setBoth((issue) => withField(issue, field, seen));
+				if (!superseded()) setBoth((issue) => withField(issue, field, seen));
 				void queryClient.invalidateQueries({ queryKey: ["project", projectUid] });
 			};
 			const noRevision = (): void => {
@@ -193,6 +195,7 @@ export function useIssueEdits(projectUid: string, issueRef: string): IssueEdits 
 						return null;
 					}
 					answered();
+					if (superseded()) return null;
 					setBoth((issue) => withField({ ...issue, revision: fresh.issue.revision }, field, now));
 					if (next === "conflict") setConflict({ field, yours: value });
 					return null;

@@ -407,15 +407,15 @@ describe.skipIf(browser === null)("creating and editing issues in the browser (S
 		await pick(page, "priority", '[data-priority-option="urgent"]');
 		release();
 
-		// Neither is written over Low: the page shows the conflict with both values.
-		await shows(page, `${conflict}?.dataset.conflict === "priority"`);
+		// Neither is written over Low: the page shows the conflict with both values, the person's last pick as yours.
+		await shows(
+			page,
+			`${conflict}?.dataset.conflict === "priority" && ${conflict}.querySelector("[data-conflict-yours]").textContent === "Urgent"`,
+		);
 		await shows(page, `${value("priority")} === "low"`);
 		expect(
 			await js<string>(page, `${conflict}.querySelector("[data-conflict-theirs]").textContent`),
 		).toBe("Low");
-		expect(
-			await js<string>(page, `${conflict}.querySelector("[data-conflict-yours]").textContent`),
-		).toBe("Urgent");
 		expect(show("ATL-43").priority).toBe("low");
 		// Keep mine writes it, knowingly.
 		await page.click("[data-issue-page] [data-keep-mine]");
