@@ -1,0 +1,329 @@
+import type { CreateIssueInput, EditIssueInput, ShipfrError } from "@shipfr/contracts";
+import { z } from "zod";
+import type { CliIo } from "../io.ts";
+import { readText } from "./issue-input.ts";
+
+// `issue create --input` and `issue edit --input` (SHIP-300.6): a change as one JSON object, in the API's own field
+// names. The shape is checked here, strictly; the values' rules (a unit, a ref, a state) are core's, as for flags.
+
+/**
+ * What `issue create --input` takes: `CreateIssueInput` without who, where or how (the scope, the actor, the key and
+ * the dry run stay flags). The title may come from `--title` instead.
+ */
+export type CreateJson = Partial<Pick<CreateIssueInput, "title">> &
+	Omit<CreateIssueInput, "scope" | "actor" | "idempotency_key" | "dry_run" | "title">;
+
+/**
+ * What `issue edit --input` takes: `EditIssueInput`'s values. The ref, revision, key, actor, check, override and dry
+ * run stay flags; a section entry has `issue note`, and a box by its line is the web page's.
+ */
+export type EditJson = Omit<
+	EditIssueInput,
+	| "scope"
+	| "ref"
+	| "holder"
+	| "actor"
+	| "idempotency_key"
+	| "expected_revision"
+	| "check"
+	| "override"
+	| "dry_run"
+	| "section"
+	| "task_item"
+>;
+
+/** A and B are assignable both ways. */
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+
+type Keys<T> = T extends readonly unknown[] ? never : T extends object ? keyof T : never;
+
+/** A and B are the same type with the same keys at every level (as `@shipfr/mcp`'s schemas check theirs). */
+type Exact<A, B> =
+	Same<A, B> extends true
+		? Same<Keys<A>, Keys<B>> extends true
+			? A extends readonly unknown[]
+				? true
+				: A extends object
+					? {
+							[K in keyof A & keyof B]-?: Exact<NonNullable<A[K]>, NonNullable<B[K]>>;
+						}[keyof A & keyof B] extends true
+						? true
+						: false
+					: true
+			: false
+		: false;
+
+/** The schema unchanged; fails to compile unless its output is exactly `T`, so a contracts field can't be missed. */
+function exact<T>() {
+	return <S extends z.ZodType>(
+		schema: S,
+		..._check: Exact<z.output<S>, T> extends true ? [] : [never]
+	): S => schema;
+}
+
+const text = z.string();
+const list = z.array(text).readonly();
+const estimate = z.strictObject({ value: z.number(), unit: text }).readonly();
+
+const createSchema = exact<CreateJson>()(
+	z.strictObject({
+		title: text.exactOptional(),
+		parent: text.exactOptional(),
+		type: text.exactOptional(),
+		status: text.exactOptional(),
+		priority: text.exactOptional(),
+		assignee: text.exactOptional(),
+		labels: list.exactOptional(),
+		estimate: estimate.exactOptional(),
+		due: text.exactOptional(),
+		body: text.exactOptional(),
+		acceptance_criteria: list.exactOptional(),
+	}),
+);
+
+const editSchema = exact<EditJson>()(
+	z.strictObject({
+		title: text.exactOptional(),
+		type: text.nullable().exactOptional(),
+		parent: text.nullable().exactOptional(),
+		milestone: text.nullable().exactOptional(),
+		status: text.exactOptional(),
+		blocked: z.boolean().exactOptional(),
+		blocked_type: text.nullable().exactOptional(),
+		blocked_reason: text.nullable().exactOptional(),
+		blocked_owner: text.nullable().exactOptional(),
+		blocked_next_action: text.nullable().exactOptional(),
+		priority: text.nullable().exactOptional(),
+		assignee: text.nullable().exactOptional(),
+		due: text.nullable().exactOptional(),
+		labels: list.nullable().exactOptional(),
+		add_labels: list.exactOptional(),
+		remove_labels: list.exactOptional(),
+		documents: list.nullable().exactOptional(),
+		add_documents: list.exactOptional(),
+		remove_documents: list.exactOptional(),
+		add_blocked_by: list.exactOptional(),
+		remove_blocked_by: list.exactOptional(),
+		estimate: estimate.nullable().exactOptional(),
+		body: text.exactOptional(),
+		criteria: z
+			.strictObject({
+				section: z.enum(["acceptance_criteria", "definition_of_done"]),
+				action: z.enum(["add", "check", "uncheck", "remove"]),
+				ids: list.exactOptional(),
+				texts: list.exactOptional(),
+			})
+			.readonly()
+			.exactOptional(),
+	}),
+);
+
+const STRING = "a string";
+const STRING_OR_NULL = "a string, or null to clear it";
+const LIST = "a list of strings";
+const LIST_OR_NULL = "a list of strings, or null to clear it";
+const ESTIMATE = 'an object such as {"value": 3, "unit": "points"}';
+const CRITERIA =
+	'an object such as {"section": "acceptance_criteria", "action": "add", "texts": ["..."]}';
+
+/** What each key of `issue create --input` takes, for a wrong type's message; in the order the docs list them. */
+const CREATE_TAKES = {
+	title: STRING,
+	parent: STRING,
+	type: STRING,
+	status: STRING,
+	priority: STRING,
+	assignee: STRING,
+	labels: LIST,
+	estimate: ESTIMATE,
+	due: STRING,
+	body: STRING,
+	acceptance_criteria: LIST,
+} as const satisfies Record<keyof CreateJson, string>;
+
+/** What each key of `issue edit --input` takes, for a wrong type's message; in the order the docs list them. */
+const EDIT_TAKES = {
+	title: STRING,
+	type: STRING_OR_NULL,
+	parent: STRING_OR_NULL,
+	milestone: STRING_OR_NULL,
+	status: STRING,
+	priority: STRING_OR_NULL,
+	assignee: STRING_OR_NULL,
+	due: STRING_OR_NULL,
+	labels: LIST_OR_NULL,
+	add_labels: LIST,
+	remove_labels: LIST,
+	documents: LIST_OR_NULL,
+	add_documents: LIST,
+	remove_documents: LIST,
+	add_blocked_by: LIST,
+	remove_blocked_by: LIST,
+	blocked: "true or false",
+	blocked_type: STRING_OR_NULL,
+	blocked_reason: STRING_OR_NULL,
+	blocked_owner: STRING_OR_NULL,
+	blocked_next_action: STRING_OR_NULL,
+	estimate: `${ESTIMATE}, or null to clear it`,
+	body: STRING,
+	criteria: CRITERIA,
+} as const satisfies Record<keyof EditJson, string>;
+
+/** The flags that set each key, for the message when a key is given both ways. */
+const FLAGS: Readonly<Record<string, string>> = {
+	title: "--title",
+	parent: "--parent or --no-parent",
+	type: "--type or --no-type",
+	milestone: "--milestone or --no-milestone",
+	status: "--status",
+	priority: "--priority or --clear priority",
+	assignee: "--assignee or --clear assignee",
+	labels: "--labels or --clear labels",
+	add_labels: "--add-label",
+	remove_labels: "--remove-label",
+	documents: "--clear documents",
+	add_documents: "--add-doc",
+	remove_documents: "--remove-doc",
+	estimate: "--estimate or --clear estimate",
+	due: "--due or --clear due",
+	body: "--body-file",
+	acceptance_criteria: "--ac",
+};
+
+/** The most an input can be: a body of 1 MiB, escaped, and the other fields. */
+const MAX_INPUT_BYTES = 4 * 1024 * 1024;
+
+type Read<T> = { ok: true; value: T } | { ok: false; error: ShipfrError };
+
+/** `issue create --input`: the file's or standard input's JSON object, checked against the shape. */
+export function readCreateJson(io: CliIo, shown: string, path: string): Promise<Read<CreateJson>> {
+	return readJson(io, shown, path, createSchema, CREATE_TAKES);
+}
+
+/** `issue edit --input`: the file's or standard input's JSON object, checked against the shape. */
+export function readEditJson(io: CliIo, shown: string, path: string): Promise<Read<EditJson>> {
+	return readJson(io, shown, path, editSchema, EDIT_TAKES);
+}
+
+/**
+ * The usage message when the input and the flags both give a key, or null. `flagged` are the keys the flags set.
+ */
+export function bothWays(
+	input: Readonly<Record<string, unknown>>,
+	flagged: readonly string[],
+	path: string,
+): string | null {
+	const twice = flagged.filter((key) => input[key] !== undefined);
+	if (twice.length === 0) return null;
+	const from = path === "-" ? "standard input" : path;
+	const named = twice.map((key) => `"${key}" (${FLAGS[key] ?? `--${key}`})`).join(", ");
+	return `Give each value once: ${named} ${twice.length === 1 ? "is" : "are"} in ${from} and in a flag too. Nothing was written.`;
+}
+
+async function readJson<T>(
+	io: CliIo,
+	shown: string,
+	path: string,
+	schema: z.ZodType<T>,
+	takes: Readonly<Record<string, string>>,
+): Promise<Read<T>> {
+	const from = path === "-" ? "standard input" : path;
+	const bad = (
+		message: string,
+		details: Readonly<Record<string, unknown>> = {},
+		hint?: string,
+	): Read<T> => ({
+		ok: false,
+		error: {
+			code: "invalid_input",
+			message,
+			...(hint === undefined ? {} : { hint }),
+			details: { field: "input", path, ...details },
+		},
+	});
+	const read = await readText(io, {
+		path,
+		flag: "--input",
+		field: "input",
+		what: "the input",
+		max: MAX_INPUT_BYTES,
+		hint: `Pipe or redirect the JSON: shipfr ${shown} --input - < change.json`,
+	});
+	if (!read.ok) return read;
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(read.text);
+	} catch (error) {
+		return bad(
+			`The input in ${from} is not JSON: ${error instanceof Error ? error.message : String(error)}. Nothing was written.`,
+		);
+	}
+	if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+		return bad(
+			`The input in ${from} must be one JSON object, such as {"status": "in_progress"}, not ${kindOf(parsed)}. Nothing was written.`,
+		);
+	}
+	const checked = schema.safeParse(parsed);
+	if (checked.success) return { ok: true, value: checked.data };
+	const problems = checked.error.issues.map((issue) =>
+		problemOf(issue, parsed as Record<string, unknown>, takes),
+	);
+	return bad(
+		`The input in ${from} doesn't fit: ${problems.map((p) => p.message).join(" ")} Nothing was written.`,
+		{ problems },
+		`The keys are ${Object.keys(takes).join(", ")}.`,
+	);
+}
+
+interface Problem {
+	/** The key, with a dot before each nested key or index (`criteria.section`). */
+	readonly key: string;
+	readonly reason: "unknown_key" | "wrong_type" | "invalid";
+	readonly message: string;
+}
+
+function problemOf(
+	issue: z.core.$ZodIssue,
+	input: Readonly<Record<string, unknown>>,
+	takes: Readonly<Record<string, string>>,
+): Problem {
+	const at = issue.path.map(String);
+	if (issue.code === "unrecognized_keys") {
+		const keys = issue.keys.map((key) => [...at, key].join("."));
+		return {
+			key: keys[0] ?? "",
+			reason: "unknown_key",
+			message: `${keys.length === 1 ? "Unknown key" : "Unknown keys"} ${keys.map((k) => `"${k}"`).join(", ")}.`,
+		};
+	}
+	const key = at.join(".");
+	const top = at.length === 1 ? takes[at[0] ?? ""] : undefined;
+	if (issue.code === "invalid_type" && top !== undefined) {
+		return {
+			key,
+			reason: "wrong_type",
+			message: `"${key}" must be ${top}, not ${kindOf(input[at[0] ?? ""])}.`,
+		};
+	}
+	return {
+		key,
+		reason: issue.code === "invalid_type" ? "wrong_type" : "invalid",
+		message: `"${key}": ${issue.message}.`,
+	};
+}
+
+/** A JSON value's kind, as a message names it. */
+function kindOf(value: unknown): string {
+	if (value === null) return "null";
+	if (Array.isArray(value)) return "a list";
+	switch (typeof value) {
+		case "string":
+			return "a string";
+		case "number":
+			return "a number";
+		case "boolean":
+			return value ? "true" : "false";
+		default:
+			return "an object";
+	}
+}

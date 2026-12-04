@@ -404,6 +404,36 @@ describe("an entry registered before ADR 0008", () => {
 		);
 	});
 
+	it("doesn't get it recorded by a dry run, which writes nothing (SHIP-300.6)", async () => {
+		const t = setup({ recorded: false });
+		const dry = await t.api.createIssue({ scope: t.from(REPO), title: "First", dry_run: true });
+		expect(dry).toMatchObject({ ok: true, warnings: [], value: { dry_run: true } });
+		const edit = await t.api.editIssue({
+			scope: t.from(REPO),
+			ref: "ATL-1",
+			title: "New",
+			dry_run: true,
+		});
+		expect(edit).toMatchObject({ ok: true, warnings: [], value: { dry_run: true } });
+		expect(t.ports.registry.writes).toBe(0);
+		expect(t.ports.registry.entries).toStrictEqual([
+			{ uid: ATLAS_UID, path: REPO, added_at: ADDED },
+		]);
+		// A recorded home branch still pauses a dry run as it pauses the write.
+		const paused = setup();
+		MemoryGit.switch(paused.main, "feature-x");
+		expect(
+			error(
+				await paused.api.editIssue({
+					scope: paused.from(REPO),
+					ref: "ATL-1",
+					title: "New",
+					dry_run: true,
+				}),
+			).code,
+		).toBe("conflict.branch_switched");
+	});
+
 	it("gets it recorded by a first claim too, which takes the project lock only for that", async () => {
 		const t = setup({ recorded: false });
 		expect(await t.api.claimIssue({ scope: t.from(REPO), ref: "ATL-1", holder: A })).toMatchObject({

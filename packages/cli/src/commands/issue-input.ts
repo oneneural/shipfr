@@ -16,6 +16,8 @@ export interface CreateOptions {
 	readonly due?: string;
 	readonly bodyFile?: string;
 	readonly ac: string[];
+	readonly input?: string;
+	readonly dryRun?: boolean;
 	readonly idempotencyKey?: string;
 }
 
@@ -40,6 +42,8 @@ export interface EditOptions extends MoveFlags {
 	readonly due?: string;
 	readonly bodyFile?: string;
 	readonly clear: string[];
+	readonly input?: string;
+	readonly dryRun?: boolean;
 	readonly expectedRevision?: string;
 	readonly idempotencyKey?: string;
 	readonly actor?: string;
@@ -232,20 +236,55 @@ export async function readBody(
 	shown: string,
 	path: string,
 ): Promise<{ ok: true; body: string } | { ok: false; error: ShipfrError }> {
+	const read = await readText(io, {
+		path,
+		flag: "--body-file",
+		field: "body",
+		what: "the body",
+		max: MAX_BODY_BYTES,
+		hint: `Pipe or redirect the body: shipfr ${shown} --body-file - < notes.md`,
+		tooLarge: "the most an issue file can hold",
+	});
+	return read.ok ? { ok: true, body: read.text } : read;
+}
+
+/**
+ * The text a flag names: a file, or standard input for `-` (refused when it is a terminal, so the CLI never waits for
+ * typed input). It must be UTF-8 and at most `max` bytes; a leading byte order mark is dropped.
+ */
+export async function readText(
+	io: CliIo,
+	what: {
+		readonly path: string;
+		/** The flag, such as `--body-file`. */
+		readonly flag: string;
+		/** The error's `details.field`. */
+		readonly field: string;
+		/** What is read, as the messages name it: `the body`. */
+		readonly what: string;
+		readonly max: number;
+		/** How to give it on standard input, when that is a terminal. */
+		readonly hint: string;
+		/** Why `max` is the most, in the message: `the most an issue file can hold`. */
+		readonly tooLarge?: string;
+	},
+): Promise<{ ok: true; text: string } | { ok: false; error: ShipfrError }> {
+	const { path } = what;
 	const bad = (message: string, hint?: string): { ok: false; error: ShipfrError } => ({
 		ok: false,
 		error: {
 			code: "invalid_input",
 			message,
 			...(hint === undefined ? {} : { hint }),
-			details: { field: "body", path },
+			details: { field: what.field, path },
 		},
 	});
 	const from = path === "-" ? "standard input" : path;
+	const What = `${what.what.charAt(0).toUpperCase()}${what.what.slice(1)}`;
 	if (path === "-" && io.stdin.isTTY === true) {
 		return bad(
-			"--body-file - reads the body from standard input, which is a terminal here.",
-			`Pipe or redirect the body: shipfr ${shown} --body-file - < notes.md`,
+			`${what.flag} - reads ${what.what} from standard input, which is a terminal here.`,
+			what.hint,
 		);
 	}
 	let bytes: Uint8Array;
@@ -253,17 +292,17 @@ export async function readBody(
 		bytes = path === "-" ? await io.stdin.readAll() : await io.readFile(path);
 	} catch (error) {
 		return bad(
-			`Can't read the body from ${from}: ${error instanceof Error ? error.message : String(error)}`,
+			`Can't read ${what.what} from ${from}: ${error instanceof Error ? error.message : String(error)}`,
 		);
 	}
-	if (bytes.length > MAX_BODY_BYTES) {
+	if (bytes.length > what.max) {
 		return bad(
-			`The body in ${from} is larger than ${MAX_BODY_BYTES} bytes, the most an issue file can hold.`,
+			`${What} in ${from} is larger than ${what.max} bytes${what.tooLarge === undefined ? "" : `, ${what.tooLarge}`}.`,
 		);
 	}
 	try {
-		return { ok: true, body: new TextDecoder("utf-8", { fatal: true }).decode(bytes) };
+		return { ok: true, text: new TextDecoder("utf-8", { fatal: true }).decode(bytes) };
 	} catch {
-		return bad(`The body in ${from} is not valid UTF-8 text.`);
+		return bad(`${What} in ${from} is not valid UTF-8 text.`);
 	}
 }

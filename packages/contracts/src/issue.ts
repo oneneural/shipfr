@@ -560,6 +560,11 @@ export interface IssueEdit {
 	readonly previous_revision: string;
 	/** The revision of the file's bytes now (the same as `previous_revision` when unchanged). */
 	readonly revision: string;
+	/**
+	 * True for a dry run (SHIP-300.6): `change`, `changes` and `issue` say what the edit would do, and nothing was
+	 * written, so `revision` is still `previous_revision`. Absent for a write.
+	 */
+	readonly dry_run?: true;
 }
 
 /** A person's override of a move (ADR 0012): the transition and the gates were skipped, for this reason. */
@@ -635,4 +640,9 @@ export type MoveReason =
 export interface IssueCreate {
 	readonly project: ProjectRef;
 	readonly issue: IssueDetail;
+	/**
+	 * True for a dry run (SHIP-300.6): `issue` is what the new file would hold, with the ID it would take now, and
+	 * nothing was written. Absent for a create.
+	 */
+	readonly dry_run?: true;
 }

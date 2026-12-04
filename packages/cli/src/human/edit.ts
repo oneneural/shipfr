@@ -142,10 +142,11 @@ export function issueEdit(result: IssueEdit, ctx: HumanContext): string {
 	const { issue } = result;
 	const name = shown(issue.id, issue.uid ?? fileName(issue.file));
 	const header = style.bold(projectLine(result.project, ctx));
+	const dry = result.dry_run === true;
 	if (result.change === "unchanged") {
 		return `${header}
 
-${name} already has these values; nothing written.
+${name} already has these values; ${dry ? "nothing would change (--dry-run)" : "nothing written"}.
 ${labelled([["Revision", shortRevision(result.revision)]], style).join("\n")}
 `;
 	}
@@ -156,14 +157,16 @@ ${labelled([["Revision", shortRevision(result.revision)]], style).join("\n")}
 		}),
 		[
 			"Revision",
-			`${shortRevision(result.revision)} ${style.dim(`(was ${shortRevision(result.previous_revision)})`)}`,
+			dry
+				? shortRevision(result.revision)
+				: `${shortRevision(result.revision)} ${style.dim(`(was ${shortRevision(result.previous_revision)})`)}`,
 		],
 		["File", issue.file],
 	];
 	return `${header}
 
 ${style.bold(`${name}  ${shown(issue.title, "(no title)")}`)}
-${labelled(fields, style).join("\n")}
+${dry ? `${style.warning("Would change")} these values. Nothing was written (--dry-run).\n` : ""}${labelled(fields, style).join("\n")}
 `;
 }
 

@@ -217,6 +217,7 @@ const editIssue = exact<EditIssueInput>()(
 			.readonly()
 			.exactOptional(),
 		check: z.boolean().exactOptional(),
+		dry_run: z.boolean().exactOptional(),
 		// A person's override from the CLI (ADR 0012); MCP's tools never send one.
 		override: z.strictObject({ reason: text }).readonly().exactOptional(),
 		task_item: z
@@ -262,6 +263,7 @@ const createIssue = exact<CreateIssueInput>()(
 		body: text.exactOptional(),
 		acceptance_criteria: list.exactOptional(),
 		idempotency_key: text.exactOptional(),
+		dry_run: z.boolean().exactOptional(),
 		actor: text.exactOptional(),
 	}),
 );

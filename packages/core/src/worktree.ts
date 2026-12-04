@@ -126,6 +126,7 @@ async function guardWrite(
 	ports: Pick<Ports, "git" | "registry">,
 	project: Registered,
 	locks?: ProjectLocks,
+	dryRun = false,
 ): Promise<Outcome<Diagnostic[]>> {
 	const entry = (await ports.registry.read()).entries.find((e) => e.uid === project.uid);
 	// Unregistered meanwhile: the write's own checks report the project as it is.
@@ -138,7 +139,9 @@ async function guardWrite(
 				? null
 				: { common_dir: entry.git.common_dir, home_branch: entry.git.branch },
 	};
-	if (current.git === null) return recordHomeBranch(ports, current, entry, locks);
+	// A dry run writes nothing, the registry included: the write records the home branch.
+	if (current.git === null)
+		return dryRun ? success([]) : recordHomeBranch(ports, current, entry, locks);
 	const state = await branchState(ports.git, current);
 	switch (state.kind) {
 		case "live":
@@ -163,10 +166,12 @@ export function gateWrite(
 	ports: Pick<Ports, "git" | "registry">,
 	project: Registered & Pick<ProjectSummary, "state">,
 	locks?: ProjectLocks,
+	/** A dry run (SHIP-300.6): refused as the write would be, but a home branch is not recorded. */
+	dryRun = false,
 ): Promise<Outcome<Diagnostic[]>> {
 	return project.state === "missing"
 		? Promise.resolve(success([]))
-		: guardWrite(ports, project, locks);
+		: guardWrite(ports, project, locks, dryRun);
 }
 
 async function recordHomeBranch(

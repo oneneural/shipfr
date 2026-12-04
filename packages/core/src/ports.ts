@@ -1104,6 +1104,11 @@ export interface RuntimeStore extends ClaimReader {
 	 * nothing was ever written.
 	 */
 	projectsWithOpenWrites(): Promise<readonly string[]>;
+	/**
+	 * `interruptedWrites` for a dry run (SHIP-300.6): reads only, never creating, migrating or writing the store; none
+	 * when it doesn't exist.
+	 */
+	peekInterruptedWrites(projectUid: string): Promise<readonly InterruptedWrite[]>;
 	/** Marks an entry `blocked`: its file changed to `currentRevision` meanwhile, so ShipFR leaves it alone. */
 	blockWrite(id: string, currentRevision: string | null, now: Date): Promise<void>;
 	/** Removes a blocked entry once someone has seen the file as it is; its key stays as it was. */
@@ -1123,6 +1128,11 @@ export interface RuntimeStore extends ClaimReader {
 	 * generation `token` was granted on it, and the project's epoch, read in one snapshot. Writes nothing.
 	 */
 	readFence(key: ClaimKey, token: string | null): Promise<ClaimState>;
+	/**
+	 * `readFence` for a dry run (SHIP-300.6): the same state, read only, never creating, migrating or writing the
+	 * store; no claim when it doesn't exist.
+	 */
+	peekFence(key: ClaimKey, token: string | null): Promise<ClaimState>;
 	/**
 	 * Moves a project to its next claim epoch, under the project lock, ending every claim from before (SHIP-40).
 	 * `at` is the time leases are judged by, to count the ones it ended.

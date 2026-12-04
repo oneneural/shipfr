@@ -5,16 +5,17 @@ import {
 	type Outcome,
 	type ProjectDetail,
 } from "@shipfr/contracts";
+import { formatNewFile, parseSource } from "@shipfr/markdown";
 import { attributionOf, parseActor } from "./claims.ts";
 import { newIssueBody } from "./criteria.ts";
 import { type NewIssueValues, parseNewIssueValues, statusWord } from "./edit-values.ts";
 import { publish } from "./events.ts";
 import { parseIdempotencyKey } from "./idempotency.ts";
 import { heldNumbers, numbersOfId } from "./issue-ids.ts";
-import { ISSUES_FOLDER, type IssueFile } from "./issue-view.ts";
+import { ISSUES_FOLDER, type IssueFile, viewIssue } from "./issue-view.ts";
 import { loadIssues, refOf } from "./issues.ts";
-import { journaledWrite, type WriteSession } from "./journal.ts";
-import { moveReasons, refusedMove } from "./move.ts";
+import { dryRunWrite, journaledWrite, unlocked, type WriteSession } from "./journal.ts";
+import { moveReasons, parseDryRun, refusedMove } from "./move.ts";
 import { failure, success } from "./outcome.ts";
 import { resolveParent } from "./parents.ts";
 import type {
@@ -72,10 +73,14 @@ export async function createIssue(
 		if (!parsed.ok) return parsed;
 		actor = parsed.value;
 	}
+	// A dry run (SHIP-300.6): every check, nothing written, and a key neither recorded nor replayed.
+	const dry = parseDryRun(input.dry_run);
+	if (!dry.ok) return dry;
+	const dryRun = dry.value;
 	// The actor says who asks, not what is asked: a retry from another caller with the same key still matches.
-	const { actor: _actor, ...asked } = input;
+	const { actor: _actor, dry_run: _dryRun, ...asked } = input;
 	const keyed =
-		key.value === null
+		key.value === null || dryRun
 			? null
 			: {
 					key: key.value,
@@ -84,18 +89,24 @@ export async function createIssue(
 					input: asked,
 				};
 
-	return ports.locks.withProjectLock(project.uid, async () => {
-		// A paused project writes nothing and settles no journal entry (ADR 0008).
-		const gate = await gateWrite(ports, project);
-		if (!gate.ok) return gate;
-		return decorate(
-			await journaledWrite(ports, project, "issue.create", keyed, (session) =>
-				create(ports, project, values.value, session, actor),
-			),
-			gate.value,
-			undefined,
-		);
-	});
+	// A dry run reads as `issue show` does, without the lock (whose file it would create); the write checks again.
+	return (dryRun ? unlocked : ports.locks.withProjectLock.bind(ports.locks))(
+		project.uid,
+		async () => {
+			// A paused project writes nothing and settles no journal entry (ADR 0008).
+			const gate = await gateWrite(ports, project, undefined, dryRun);
+			if (!gate.ok) return gate;
+			const run = (session: WriteSession): Promise<Outcome<IssueCreate>> =>
+				create(ports, project, values.value, session, actor, dryRun);
+			return decorate(
+				await (dryRun
+					? dryRunWrite(ports, project, run)
+					: journaledWrite(ports, project, "issue.create", keyed, run)),
+				gate.value,
+				undefined,
+			);
+		},
+	);
 }
 
 /** The create itself, under the project lock, each attempt at a name recorded in the write journal. */
@@ -105,6 +116,7 @@ async function create(
 	values: NewIssueValues,
 	session: WriteSession,
 	actor: string | null,
+	dryRun: boolean,
 ): Promise<Outcome<IssueCreate>> {
 	// Read again under the lock: another writer may have changed the project since it was resolved.
 	const current = await viewProject(ports.content, entryOf(project));
@@ -166,6 +178,17 @@ async function create(
 			createdAt,
 			parentUid: parent?.uid ?? null,
 		});
+		if (dryRun) {
+			// The issue as the file would read: the bytes the writer would make, read as `issue show` reads a file.
+			const bytes = formatNewFile(fields, body);
+			const read = { kind: "read" as const, source: parseSource(bytes), modifiedAt: null };
+			const would = viewIssue(
+				name,
+				read,
+				states.map((state) => state.slug),
+			);
+			return success({ project: refOf(current), issue: would.detail, dry_run: true as const });
+		}
 		const write = await ports.content.createIssueFile(
 			current.path,
 			name,

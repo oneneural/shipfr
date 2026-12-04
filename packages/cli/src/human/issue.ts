@@ -330,7 +330,7 @@ function claimLine(claim: ClaimView, ctx: HumanContext): string {
 	return `${holderText(claim)} until ${leaseEnd(claim.expires_at, ctx)}`;
 }
 
-export function issueCreate({ project, issue }: IssueCreate, ctx: HumanContext): string {
+export function issueCreate({ project, issue, dry_run }: IssueCreate, ctx: HumanContext): string {
 	const { style } = ctx;
 	const fields: [string, string][] = [
 		["Status", statusLabel(issue.status)],
@@ -350,8 +350,13 @@ export function issueCreate({ project, issue }: IssueCreate, ctx: HumanContext):
 		style.bold(projectLine(project, ctx)),
 		"",
 		style.bold(
-			`Created ${shown(issue.id, issue.uid ?? fileName(issue.file))}  ${shown(issue.title, "(no title)")}`,
+			`${dry_run === true ? "Would create" : "Created"} ${shown(issue.id, issue.uid ?? fileName(issue.file))}  ${shown(issue.title, "(no title)")}`,
 		),
+		...(dry_run === true
+			? [
+					"Nothing was written (--dry-run). The ID is the next free one now: another create first would take it.",
+				]
+			: []),
 		...labelled(fields, style),
 	];
 	if (issue.diagnostics.length > 0) {

@@ -34,14 +34,17 @@ import { fileNameId } from "./issue-ids.ts";
 import { type IssueFile, progressOfBody, summarizeIssue } from "./issue-view.ts";
 import { findIssue, type IssueRef, loadProjectIssues, parseIssueRef, refOf } from "./issues.ts";
 import {
+	dryRunWrite,
 	interrupted,
 	isDescriptorWrite,
 	isExecutionWrite,
 	isMilestoneWrite,
 	journaledWrite,
+	unlocked,
+	type WriteSession,
 } from "./journal.ts";
 import { loadMilestones, resolveMilestone } from "./milestones.ts";
-import { moveReasons, overrideOf, parseMoveOptions, refusedMove } from "./move.ts";
+import { moveReasons, overrideOf, parseDryRun, parseMoveOptions, refusedMove } from "./move.ts";
 import { failure, success } from "./outcome.ts";
 import { parentCyclePath, resolveParent } from "./parents.ts";
 import type {
@@ -117,6 +120,10 @@ export async function editIssue(
 	const moving = parseMoveOptions(input);
 	if (!moving.ok) return moving;
 	const { check, override } = moving.value;
+	// A dry run (SHIP-300.6): every check, nothing written.
+	const dry = parseDryRun(input.dry_run, check);
+	if (!dry.ok) return dry;
+	const dryRun = dry.value;
 	let holder: ClaimHolder | null = null;
 	if (input.holder !== undefined) {
 		const parsed = parseHolder(input.holder);
@@ -134,6 +141,7 @@ export async function editIssue(
 		actor: _actor,
 		idempotency_key: _key,
 		check: _check,
+		dry_run: _dryRun,
 		...submitted
 	} = input;
 	// Who the change event names: the holder (with its profile and session), else the caller's actor (a signed-in
@@ -158,8 +166,9 @@ export async function editIssue(
 	const criteria = asked.value.criteria;
 	if (criteria?.action === "check" || criteria?.action === "uncheck") fenced.push(criteria.section);
 	// The holder and actor say who asks, not what is asked: a retry from another session with the same key still matches.
+	// A dry run neither records nor replays a key.
 	const keyed =
-		key.value === null
+		key.value === null || dryRun
 			? null
 			: {
 					key: key.value,
@@ -168,16 +177,20 @@ export async function editIssue(
 					input: { ...submitted, idempotency_key: key.value },
 				};
 
-	return ports.locks.withProjectLock(project.uid, async () => {
-		// A paused project writes nothing and settles no journal entry (ADR 0008).
-		const gate = await gateWrite(ports, project);
-		if (!gate.ok) return gate;
-		const written = await journaledWrite<IssueEdit>(
-			ports,
-			project,
-			"issue.edit",
-			keyed,
-			async (session) => {
+	// A dry run reads as `issue show` does, without the lock (whose file it would create); the write checks again.
+	return (dryRun ? unlocked : ports.locks.withProjectLock.bind(ports.locks))(
+		project.uid,
+		async () => {
+			// A paused project writes nothing and settles no journal entry (ADR 0008).
+			const gate = await gateWrite(ports, project, undefined, dryRun);
+			if (!gate.ok) return gate;
+			const write = (
+				run: (session: WriteSession) => Promise<Outcome<IssueEdit>>,
+			): Promise<Outcome<IssueEdit>> =>
+				dryRun
+					? dryRunWrite(ports, project, run)
+					: journaledWrite(ports, project, "issue.edit", keyed, run);
+			const written = await write(async (session) => {
 				// Read again under the lock: another writer may have changed the project since it was resolved.
 				const current = await viewProject(ports.content, entryOf(project));
 				const writable = checkProjectWritable(current);
@@ -227,10 +240,12 @@ export async function editIssue(
 				// The fence, under the lock and before the revision: a new owner can't be granted until this write ends.
 				let fence: ClaimState | null = null;
 				if (guarded.length > 0 && detail.uid !== null) {
-					const state = await ports.runtime.readFence(
-						{ projectUid: current.uid, issueUid: detail.uid },
-						holder?.token ?? null,
-					);
+					// A dry run reads the fence without opening the store to write (SHIP-300.6).
+					const key = { projectUid: current.uid, issueUid: detail.uid };
+					const token = holder?.token ?? null;
+					const state = await (dryRun
+						? ports.runtime.peekFence(key, token)
+						: ports.runtime.readFence(key, token));
 					const refused = fenceCheck<IssueEdit>(state, ports.clock.now(), {
 						fields: guarded,
 						submitted,
@@ -254,7 +269,8 @@ export async function editIssue(
 						expected.value !== null && (detail.revision?.startsWith(expected.value) ?? false);
 					const first = blocks[0] as InterruptedWrite;
 					if (!acknowledged) return interrupted(shown, detail.file, detail.revision, first);
-					for (const entry of blocks) await ports.runtime.dropWrite(entry.id);
+					// A dry run leaves the entries for the write that names the revision.
+					if (!dryRun) for (const entry of blocks) await ports.runtime.dropWrite(entry.id);
 				}
 
 				if (detail.state === "read_only") {
@@ -437,6 +453,8 @@ export async function editIssue(
 					previous_revision: revision,
 					revision: now,
 				});
+				// A dry run answers what the write would: every check passed, and nothing is written.
+				if (dryRun) return success({ ...result(changes, revision), dry_run: true as const });
 				// A check writes nothing: the move would be allowed, and every other check passed.
 				if (changes.length === 0 || check) return success(result([], revision));
 
@@ -504,10 +522,10 @@ export async function editIssue(
 						);
 					}
 				}
-			},
-		);
-		return decorate(written, gate.value, undefined);
-	});
+			});
+			return decorate(written, gate.value, undefined);
+		},
+	);
 }
 
 /**

@@ -1345,6 +1345,14 @@ export class MemoryRuntime implements RuntimeStore {
 			.map(({ locked: _locked, ...write }) => structuredClone(write));
 	}
 
+	async peekInterruptedWrites(projectUid: string): Promise<readonly InterruptedWrite[]> {
+		this.calls.push(`peek interrupted ${projectUid}`);
+		if (this.failure !== undefined) throw this.failure;
+		return [...this.writes.values()]
+			.filter((write) => write.projectUid === projectUid)
+			.map(({ locked: _locked, ...write }) => structuredClone(write));
+	}
+
 	async projectsWithOpenWrites(): Promise<readonly string[]> {
 		this.calls.push("open projects");
 		if (this.failure !== undefined) throw this.failure;
@@ -1472,6 +1480,12 @@ export class MemoryRuntime implements RuntimeStore {
 
 	async readFence(key: ClaimKey, token: string | null): Promise<ClaimState> {
 		this.calls.push(`fence ${key.issueUid}${(this.locks?.held.size ?? 0) > 0 ? " locked" : ""}`);
+		if (this.failure !== undefined) throw this.failure;
+		return this.stateOf(key, token);
+	}
+
+	async peekFence(key: ClaimKey, token: string | null): Promise<ClaimState> {
+		this.calls.push(`peek fence ${key.issueUid}`);
 		if (this.failure !== undefined) throw this.failure;
 		return this.stateOf(key, token);
 	}

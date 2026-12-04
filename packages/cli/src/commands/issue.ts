@@ -12,6 +12,17 @@ import {
 	parseEstimate,
 	readBody,
 } from "./issue-input.ts";
+import {
+	bothWays,
+	type CreateJson,
+	type EditJson,
+	readCreateJson,
+	readEditJson,
+} from "./issue-json.ts";
+
+/** Standard input is read once: one of `--input -` and `--body-file -`. */
+const STDIN_TWICE =
+	'Standard input can be read only once: give the body in the input\'s "body" key, or --input a file.';
 
 interface RankOptions {
 	readonly project?: string;
@@ -174,14 +185,36 @@ export function registerIssue(cli: Runner, program: Command): Command {
 			[] as string[],
 		)
 		.option(
+			"--input <path>",
+			"the issue as one JSON object, from this file or standard input with -, in the API's field names (title, status, labels, acceptance_criteria, ...); a key given here and in a flag is refused",
+		)
+		.option(
+			"--dry-run",
+			"make every check and show the issue it would create, with the ID it would take now; write nothing",
+		)
+		.option(
 			"--idempotency-key <key>",
-			"apply this write at most once: running it again with the same key returns the first result",
+			"apply this write at most once: running it again with the same key returns the first result (a dry run neither records nor replays it)",
 		)
 		.action(async (_options: unknown, command: Command) => {
 			cli.ran = "issue.create";
 			const options = command.optsWithGlobals<CreateOptions>();
-			if (options.title === undefined) {
-				return cli.usage('issue create needs --title, such as --title "Add email sign-in".');
+			let json: CreateJson = {};
+			if (options.input !== undefined) {
+				if (options.input === "-" && options.bodyFile === "-") return cli.usage(STDIN_TWICE);
+				const read = await readCreateJson(cli.io, "issue create", options.input);
+				if (!read.ok) return cli.fail("issue.create", read.error);
+				json = read.value;
+				const both = bothWays(json, createFlagged(options), options.input);
+				if (both !== null) return cli.usage(both);
+			}
+			const title = options.title ?? json.title;
+			if (title === undefined) {
+				return cli.usage(
+					options.input === undefined
+						? 'issue create needs --title, such as --title "Add email sign-in".'
+						: 'issue create needs a title: "title" in the input, or --title.',
+				);
 			}
 			let labels: string[] | undefined;
 			if (options.labels !== undefined) {
@@ -206,7 +239,8 @@ export function registerIssue(cli: Runner, program: Command): Command {
 			}
 			const outcome = await cli.io.api.createIssue({
 				scope: scopeOf(cli.io.cwd, options.project),
-				title: options.title,
+				...json,
+				title,
 				...(options.parent === undefined ? {} : { parent: options.parent }),
 				...(options.type === undefined ? {} : { type: options.type }),
 				...(options.status === undefined ? {} : { status: options.status }),
@@ -217,6 +251,7 @@ export function registerIssue(cli: Runner, program: Command): Command {
 				...(options.due === undefined ? {} : { due: options.due }),
 				...(body === undefined ? {} : { body }),
 				...(options.ac.length === 0 ? {} : { acceptance_criteria: options.ac }),
+				...(options.dryRun === true ? { dry_run: true } : {}),
 				...keyOf(options),
 			});
 			cli.report("issue.create", keyedHint(outcome, options), (value, here) =>
@@ -286,6 +321,14 @@ export function registerIssue(cli: Runner, program: Command): Command {
 			[] as string[],
 		)
 		.option(
+			"--input <path>",
+			"the change as one JSON object, from this file or standard input with -: several fields, criteria and links in one write, in the API's field names (status, add_labels, criteria, ...); a key given here and in a flag is refused",
+		)
+		.option(
+			"--dry-run",
+			"make every check and show what would change; write nothing (an idempotency key is neither recorded nor replayed)",
+		)
+		.option(
 			"--expected-revision <revision>",
 			"edit only if the file still has this revision (as issue show prints it); alone, only check it",
 		)
@@ -309,10 +352,25 @@ export function registerIssue(cli: Runner, program: Command): Command {
 		.action(async (ref: string, _options: unknown, command: Command) => {
 			cli.ran = "issue.edit";
 			const options = command.optsWithGlobals<EditOptions>();
-			const fields = editFields(options);
-			if (typeof fields === "string") return cli.usage(fields);
+			const flags = editFields(options);
+			if (typeof flags === "string") return cli.usage(flags);
 			const moveOptions = moveOptionsOf(options, "issue edit ATL-42 --status review");
 			if (typeof moveOptions === "string") return cli.usage(moveOptions);
+			let json: EditJson = {};
+			if (options.input !== undefined) {
+				if (options.input === "-" && options.bodyFile === "-") return cli.usage(STDIN_TWICE);
+				const read = await readEditJson(cli.io, `issue edit ${ref}`, options.input);
+				if (!read.ok) return cli.fail("issue.edit", read.error);
+				json = read.value;
+				const flagged = [
+					...Object.keys(flags),
+					...(options.bodyFile === undefined ? [] : ["body"]),
+				];
+				const both = bothWays(json, flagged, options.input);
+				if (both !== null) return cli.usage(both);
+			}
+			// The input's keys and the flags' are apart (a key given both ways is refused), so this is one edit.
+			const fields: EditJson = { ...json, ...flags };
 			let body: string | undefined;
 			if (options.bodyFile !== undefined) {
 				const read = await readBody(cli.io, `issue edit ${ref}`, options.bodyFile);
@@ -324,11 +382,19 @@ export function registerIssue(cli: Runner, program: Command): Command {
 			const none = Object.keys(fields).length === 0 && body === undefined;
 			if (none && options.expectedRevision === undefined) {
 				return cli.usage(
-					"issue edit needs a change: --title, --milestone, --no-milestone, --status, --priority, --assignee, --add-label, --remove-label, --labels, --add-doc, --remove-doc, --estimate, --due, --body-file or --clear, such as --status in_progress; or only --expected-revision to check it.",
+					options.input === undefined
+						? "issue edit needs a change: --title, --milestone, --no-milestone, --status, --priority, --assignee, --add-label, --remove-label, --labels, --add-doc, --remove-doc, --estimate, --due, --body-file, --clear or --input, such as --status in_progress; or only --expected-revision to check it."
+						: 'The input has no change: give at least one key, such as {"status": "in_progress"}; or only --expected-revision to check it.',
 				);
 			}
-			// A new body may check or uncheck a criterion, which the holder's claim protects (ADR 0012).
-			const holder = await cli.editHolder(fields, options, body !== undefined);
+			// A new body, or a criteria check, may check or uncheck a criterion, which the holder's claim protects
+			// (ADR 0012).
+			const checks = fields.criteria?.action === "check" || fields.criteria?.action === "uncheck";
+			const holder = await cli.editHolder(
+				fields,
+				options,
+				body !== undefined || fields.body !== undefined || checks,
+			);
 			if (holder !== null && !holder.ok) return cli.fail("issue.edit", holder.error);
 			const outcome = await cli.io.api.editIssue({
 				scope: scopeOf(cli.io.cwd, options.project),
@@ -337,14 +403,17 @@ export function registerIssue(cli: Runner, program: Command): Command {
 				...fields,
 				...(body === undefined ? {} : { body }),
 				...moveOptions,
+				...(options.dryRun === true ? { dry_run: true } : {}),
 				...(options.expectedRevision === undefined
 					? {}
 					: { expected_revision: options.expectedRevision }),
 				...keyOf(options),
 			});
 			cli.report("issue.edit", keyedHint(outcome, options), (value, here) =>
-				// A plain status change prints as any edit; a check or an override says what it did.
-				value.move === undefined || (!value.move.check && value.move.override === null)
+				// A plain status change, or a dry run, prints as any edit; a check or an override says what it did.
+				value.dry_run === true ||
+				value.move === undefined ||
+				(!value.move.check && value.move.override === null)
 					? human.issueEdit(value, here)
 					: human.issueMove(value, here),
 			);
@@ -462,4 +531,22 @@ export function registerIssue(cli: Runner, program: Command): Command {
 			);
 		});
 	return issue;
+}
+
+/** The keys of `issue create --input` its flags set, to refuse one given both ways. */
+function createFlagged(options: CreateOptions): string[] {
+	const set: [string, boolean][] = [
+		["title", options.title !== undefined],
+		["parent", options.parent !== undefined],
+		["type", options.type !== undefined],
+		["status", options.status !== undefined],
+		["priority", options.priority !== undefined],
+		["assignee", options.assignee !== undefined],
+		["labels", options.labels !== undefined],
+		["estimate", options.estimate !== undefined],
+		["due", options.due !== undefined],
+		["body", options.bodyFile !== undefined],
+		["acceptance_criteria", options.ac.length > 0],
+	];
+	return set.filter(([, given]) => given).map(([key]) => key);
 }

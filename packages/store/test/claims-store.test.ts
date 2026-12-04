@@ -464,6 +464,30 @@ describe("holder tokens", () => {
 describe("fencing in runtime.sqlite", () => {
 	const OTHER_PROJECT = "019b3fa1-2ce8-7000-8000-000000000002";
 
+	it("peeks at the same fence for a dry run, read only, creating nothing (SHIP-300.6)", async () => {
+		const data = tempFolder();
+		const none = await open(data).peekFence(KEY, TOKEN);
+		expect(none).toStrictEqual({
+			record: null,
+			holds: false,
+			highWater: null,
+			epoch: EPOCH_1,
+			heldGeneration: null,
+			executions: [],
+		});
+		expect(existsSync(join(data, RUNTIME_FILE))).toBe(false);
+		const writer = open(data);
+		await writer.updateClaim(KEY, TOKEN, keep(record(), true));
+		await writer.updateClaim(KEY, OTHER_TOKEN, keep(record({ generation: 2 }), true));
+		// The writer's own handle, and another process that has written nothing.
+		for (const token of [TOKEN, OTHER_TOKEN, null]) {
+			const fence = await writer.readFence(KEY, token);
+			expect(await writer.peekFence(KEY, token)).toStrictEqual(fence);
+			expect(await open(data).peekFence(KEY, token)).toStrictEqual(fence);
+		}
+		writer.close();
+	});
+
 	it("reads what a fenced edit checks in one snapshot: the claim, the holder, its last generation, the epoch", async () => {
 		const data = tempFolder();
 		const store = open(data);
