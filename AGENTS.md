@@ -4,7 +4,11 @@ Rules for every agent and person building this repo. How we work, money, keys, G
 
 ## What this repo is
 
-The ShipFR product: one engine, three clients (CLI, MCP server, web UI) over Markdown files that stay the user's. The architecture is doc-3 in the workspace tracker; the milestones are doc-1. Read [README.md](README.md) first.
+The ShipFR product: one engine, three clients (CLI, MCP server, web UI) over Markdown files that stay the user's. The architecture is doc-3 in the tracker; the milestones are doc-1. Read [README.md](README.md) first.
+
+## The tracker
+
+ShipFR's own tracker is the ShipFR project SHIP, in the ShipFR home (`~/ShipFR/shipfr`): issues `SHIP-n`, its docs (`doc-n`) and the founder's decisions (`decision-n`). This repo is bound to it, so `shipfr` commands run in any checkout or worktree of this repo reach SHIP without `--project`. Coding agents get ShipFR's MCP server through the committed [`.mcp.json`](.mcp.json) (`shipfr mcp start`; `shipfr mcp doctor --client claude-code` checks it). Backlog.md under the workspace's `work/` is frozen: never write it.
 
 ## Docs
 
