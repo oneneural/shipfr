@@ -34,10 +34,10 @@ const GRID =
 	"grid grid-cols-[16px_64px_minmax(0,1fr)_16px_152px_104px_44px] @max-[600px]:grid-cols-[16px_64px_minmax(0,1fr)_16px_104px_44px] items-center gap-x-3 px-4";
 
 /** How far the pointer goes with the button down before a row starts to move: less is a click. */
-const DRAG_START_PX = 4;
+export const DRAG_START_PX = 4;
 /** Within this distance of the list's top or bottom edge a drag scrolls the list. */
-const SCROLL_EDGE_PX = 40;
-const SCROLL_STEP_PX = 12;
+export const SCROLL_EDGE_PX = 40;
+export const SCROLL_STEP_PX = 12;
 
 /** A row being dragged: its ref and the index it would land at among the other rows of its group. */
 interface Drag {

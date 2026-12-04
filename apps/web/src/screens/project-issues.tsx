@@ -1,7 +1,7 @@
 import type { ProjectSummary } from "@shipfr/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
-import { AlertTriangle, Plus, X } from "lucide-react";
+import { AlertTriangle, List, Plus, SquareKanban, X } from "lucide-react";
 import {
 	type ReactElement,
 	type KeyboardEvent as ReactKeyboardEvent,
@@ -15,7 +15,17 @@ import {
 	useState,
 } from "react";
 import { issuesQuery } from "../api.ts";
+import {
+	boardColumns,
+	boardStep,
+	type IssuesLayout,
+	LAYOUT_COOKIE,
+	layoutFromCookie,
+	movedToText,
+	statusStep,
+} from "../board.ts";
 import { CopyCommand } from "../components/copy-command.tsx";
+import { IssueBoard } from "../components/issue-board.tsx";
 import { IssueFilterMenu } from "../components/issue-filter.tsx";
 import { IssueList, IssueListSkeleton } from "../components/issue-list.tsx";
 import { Problems } from "../components/problems.tsx";
@@ -41,10 +51,11 @@ import {
 import { cn } from "../lib/cn.ts";
 import { cookieText, cookieValue, writeCookie } from "../lib/cookies.ts";
 import { useDelayed, useNow, useWidth } from "../lib/hooks.ts";
+import { useStatusMoves } from "../moving.ts";
 import { keyTarget, movedText, placeInGroup } from "../order.ts";
 import { rankRef, useRanking } from "../ranking.ts";
 import { issueCountLabel, projectName, projectRef, STATE_LABEL } from "../state.ts";
-import { StatesContext, viewStates } from "../statuses.ts";
+import { StatesContext, statusLabel, viewStates } from "../statuses.ts";
 import { IssueDetailPanel } from "./issue-detail.tsx";
 import { IssuePage } from "./issue-page.tsx";
 
@@ -107,6 +118,17 @@ export function ProjectIssues({
 		[issues, filter, states],
 	);
 	const flat = useMemo(() => groups.flatMap((group) => group.issues.map(issueRef)), [groups]);
+	/** List or board (SHIP-289.4), kept in its cookie. */
+	const [shownAs, setShownAs] = useState<IssuesLayout>(() => layoutFromCookie(document.cookie));
+	const board = shownAs === "board";
+	const chooseLayout = useCallback((next: IssuesLayout): void => {
+		setShownAs(next);
+		writeCookie(cookieText(LAYOUT_COOKIE, next === "board" ? "board" : null));
+	}, []);
+	const columns = useMemo(
+		() => boardColumns(issues ?? [], states, filter),
+		[issues, states, filter],
+	);
 	const openIssue =
 		openRef === undefined || issues === undefined ? undefined : findIssue(issues, openRef);
 	const open = openIssue === undefined ? (openRef ?? null) : issueRef(openIssue);
@@ -114,9 +136,15 @@ export function ProjectIssues({
 	const now = useNow(30_000);
 	const slow = useDelayed(list.isPending, 150);
 	const { move: moveIssue, notice: orderNotice, dismiss: dismissOrder } = useRanking(project.uid);
+	const {
+		move: moveStatus,
+		notice: moveNotice,
+		dismiss: dismissMove,
+	} = useStatusMoves(project.uid);
 	/** The last move in words, for screen readers (SHIP-289.3). */
 	const [announcement, setAnnouncement] = useState("");
 	const orderHintId = useId();
+	const boardHintId = useId();
 
 	// A link followed, a reload or Back: the selection goes where the URL is.
 	useEffect(() => {
@@ -184,6 +212,22 @@ export function ProjectIssues({
 		},
 		[groups, moveIssue],
 	);
+	/**
+	 * Moves the card `key` names to the column of `status` (SHIP-289.4): its status edit, as the status menu makes it. The
+	 * card stays selected and focused, and its new column is announced.
+	 */
+	const moveTo = useCallback(
+		(key: string, status: string): void => {
+			const row = issues === undefined ? undefined : findIssue(issues, key);
+			if (row === undefined || row.status === status) return;
+			moveStatus(row, status, row.status);
+			setAnnouncement(movedToText(row.id ?? key, statusLabel(status, states)));
+			setSelected(key);
+			refocus.current = key;
+			keepFocus.current = key;
+		},
+		[issues, moveStatus, states],
+	);
 	useEffect(() => {
 		const key = refocus.current;
 		if (key === null || !flat.includes(key)) return;
@@ -215,7 +259,13 @@ export function ProjectIssues({
 		const onFocusIn = (event: FocusEvent): void => {
 			const key = keepFocus.current;
 			if (key === null || !(event.target instanceof HTMLElement)) return;
-			if (event.target === document.body || event.target.dataset.issue === key) return;
+			if (
+				event.target === document.body ||
+				event.target === document.documentElement ||
+				event.target.dataset.issue === key
+			) {
+				return;
+			}
 			if (
 				event.target.closest("[data-issue]") === null &&
 				event.target.closest("[data-issue-list]") !== null
@@ -232,10 +282,17 @@ export function ProjectIssues({
 			if (keepFocus.current === null || event.relatedTarget !== null) return;
 			setTimeout(restoreFocus, 0);
 		};
+		// A card that changes column is a new element, and Chrome sends no event when the focused one is removed: whichever
+		// render removes it, the DOM change itself puts focus back (SHIP-289.4 review).
+		const removed = new MutationObserver(() => {
+			if (keepFocus.current !== null) restoreFocus();
+		});
+		removed.observe(document.body, { childList: true, subtree: true });
 		window.addEventListener("focusin", onFocusIn);
 		window.addEventListener("focusout", onFocusOut);
 		window.addEventListener("pointerdown", onPointerDown, true);
 		return () => {
+			removed.disconnect();
 			window.removeEventListener("focusin", onFocusIn);
 			window.removeEventListener("focusout", onFocusOut);
 			window.removeEventListener("pointerdown", onPointerDown, true);
@@ -243,8 +300,8 @@ export function ProjectIssues({
 	}, [restoreFocus]);
 	// A failed move's notice speaks for it: the polite region no longer says it moved (SHIP-289.3 review).
 	useEffect(() => {
-		if (orderNotice !== null) setAnnouncement("");
-	}, [orderNotice]);
+		if (orderNotice !== null || moveNotice !== null) setAnnouncement("");
+	}, [orderNotice, moveNotice]);
 
 	// A created issue is selected once the list has it (ADR 0020).
 	const [created, setCreated] = useState<string | null>(null);
@@ -296,6 +353,43 @@ export function ProjectIssues({
 				if (to !== null) reorder(key, to);
 				return;
 			}
+			// On the board, Alt and ← or → move the focused card, or with focus on the page the selected one, to the nearest
+			// column its workflow allows (SHIP-289.4). The board keeps the keys there, so they never reach the browser's Back.
+			if (
+				board &&
+				event.altKey &&
+				!event.metaKey &&
+				!event.ctrlKey &&
+				!event.defaultPrevented &&
+				(event.key === "ArrowLeft" || event.key === "ArrowRight") &&
+				!(view === "page" && (pageOpen || opensAnIssue(router.state.location.pathname)))
+			) {
+				const target = event.target instanceof HTMLElement ? event.target : null;
+				const card = target?.closest<HTMLElement>("[data-issue-board] [data-issue]") ?? null;
+				const onPage =
+					target === null || target === document.body || target === document.documentElement;
+				if (card === null && !onPage) return;
+				event.preventDefault();
+				const key = card?.dataset.issue ?? selected ?? undefined;
+				const row = key === undefined || issues === undefined ? undefined : findIssue(issues, key);
+				// A read-only or invalid file can't be moved, as it can't be dragged.
+				if (!writable || key === undefined || row === undefined || row.state !== "ok") return;
+				const direction = event.key === "ArrowRight" ? "next" : "previous";
+				const to = statusStep(
+					states,
+					columns.map((column) => column.status),
+					row.status,
+					direction,
+				);
+				if (to === null) {
+					setAnnouncement(
+						`${row.id ?? key} has no column ${direction === "next" ? "to the right" : "to the left"} that its workflow allows.`,
+					);
+					return;
+				}
+				moveTo(key, to);
+				return;
+			}
 			if (ignored(event)) return;
 			if (event.key === "Escape") {
 				if (open === null) return;
@@ -324,15 +418,21 @@ export function ProjectIssues({
 				void openIssueAt(selected, false);
 				return;
 			}
-			const next = moveSelection(
-				event.key,
-				selected === null ? -1 : flat.indexOf(selected),
-				flat.length,
-			);
-			if (next === null) return;
-			event.preventDefault();
-			const key = flat[next];
+			const key = board
+				? (boardStep(
+						columns.map((column) => column.issues.map(issueRef)),
+						selected,
+						event.key,
+					) ?? undefined)
+				: flat[
+						moveSelection(
+							event.key,
+							selected === null ? -1 : flat.indexOf(selected),
+							flat.length,
+						) ?? -1
+					];
 			if (key === undefined) return;
+			event.preventDefault();
 			setSelected(key);
 			focusRow(key);
 			// Only the pane follows the selection; the full page never changes issue from the list.
@@ -354,6 +454,10 @@ export function ProjectIssues({
 		states,
 		groups,
 		reorder,
+		board,
+		columns,
+		issues,
+		moveTo,
 	]);
 
 	// The panel: beside the list, resizable, or a sheet over it when both don't fit.
@@ -426,6 +530,9 @@ export function ProjectIssues({
 							</Button>
 						) : null}
 						{list.data === undefined || list.data.total === 0 ? null : (
+							<LayoutSwitch layout={shownAs} onChange={chooseLayout} />
+						)}
+						{list.data === undefined || list.data.total === 0 ? null : (
 							<IssueFilterMenu
 								states={states}
 								counts={counts}
@@ -478,8 +585,37 @@ export function ProjectIssues({
 								) : null
 							) : list.data.total === 0 ? (
 								<NoIssues />
-							) : groups.length === 0 && isFiltered(filter) ? (
+							) : groups.length === 0 && isFiltered(filter) && !board ? (
 								<NoMatch onClear={() => setFilter(NO_FILTER)} />
+							) : board ? (
+								<>
+									<IssueBoard
+										columns={columns}
+										states={states}
+										project={ref}
+										selected={selected}
+										open={open}
+										now={now}
+										rowRef={rowRef}
+										onFocusRow={setSelected}
+										notice={moveNotice}
+										onDismissNotice={dismissMove}
+										{...(writable
+											? {
+													onCreateIn: setCreating,
+													onReorder: reorder,
+													onMove: moveTo,
+													hintId: boardHintId,
+												}
+											: {})}
+									/>
+									<p id={boardHintId} className="sr-only">
+										Alt with the left or right arrow moves the issue to the nearest status its
+										workflow allows; Alt with the up or down arrow moves it in its column, with
+										Shift to its top or bottom. Or drag it.
+									</p>
+									<KeyHints pane={view === "pane"} reorder={writable} board />
+								</>
 							) : (
 								<>
 									<IssueList
@@ -498,7 +634,7 @@ export function ProjectIssues({
 										Alt with the up or down arrow moves the issue in its group, with Shift to its
 										top or bottom. Or drag it.
 									</p>
-									<KeyHints pane={view === "pane"} reorder={writable} />
+									<KeyHints pane={view === "pane"} reorder={writable} board={false} />
 								</>
 							)}
 						</section>
@@ -564,19 +700,36 @@ export function ProjectIssues({
 }
 
 /** Wireframe 01's footer hints, for the keys that work here. Esc closes only the pane: the list itself has no Esc. */
-function KeyHints({ pane, reorder }: { pane: boolean; reorder: boolean }): ReactElement {
+function KeyHints({
+	pane,
+	reorder,
+	board,
+}: {
+	pane: boolean;
+	reorder: boolean;
+	/** The board's keys: ← → between columns, and Alt with them to change the status (SHIP-289.4). */
+	board: boolean;
+}): ReactElement {
 	const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+	const alt = mac ? "⌥" : "Alt";
+	const altName = mac ? "Option" : "Alt";
 	return (
 		<div className="flex h-10 shrink-0 items-center gap-6 border-t px-4 text-muted-foreground text-xs max-md:hidden">
 			<span className="flex items-center gap-2">
-				<Kbd>↑ ↓</Kbd>Move
+				<Kbd>{board ? "↑ ↓ ← →" : "↑ ↓"}</Kbd>Move
 			</span>
 			<span className="flex items-center gap-2">
 				<Kbd>Enter</Kbd>Open issue
 			</span>
+			{reorder && board ? (
+				<span className="flex items-center gap-2">
+					<Kbd aria-label={`${altName} Left Right`}>{`${alt} ← →`}</Kbd>
+					Change status
+				</span>
+			) : null}
 			{reorder ? (
 				<span className="flex items-center gap-2">
-					<Kbd aria-label={mac ? "Option Up Down" : "Alt Up Down"}>{mac ? "⌥ ↑ ↓" : "Alt ↑ ↓"}</Kbd>
+					<Kbd aria-label={`${altName} Up Down`}>{`${alt} ↑ ↓`}</Kbd>
 					Reorder
 				</span>
 			) : null}
@@ -592,6 +745,47 @@ function KeyHints({ pane, reorder }: { pane: boolean; reorder: boolean }): React
 				</span>
 			) : null}
 		</div>
+	);
+}
+
+/** Wireframe 02's List and Board switch (SHIP-289.4): two toggle buttons, the current one pressed. */
+function LayoutSwitch({
+	layout,
+	onChange,
+}: {
+	layout: IssuesLayout;
+	onChange: (layout: IssuesLayout) => void;
+}): ReactElement {
+	const options = [
+		{ value: "list", label: "List", Icon: List },
+		{ value: "board", label: "Board", Icon: SquareKanban },
+	] as const;
+	return (
+		<fieldset
+			aria-label="Show issues as"
+			data-layout-switch=""
+			className="flex items-center rounded-sm border p-0.5"
+		>
+			{options.map(({ value, label, Icon }) => (
+				<button
+					key={value}
+					type="button"
+					aria-pressed={layout === value}
+					data-layout={value}
+					onClick={() => onChange(value)}
+					className={cn(
+						"flex h-6 items-center gap-1.5 rounded-xs px-2 font-medium text-xs outline-none transition-colors duration-100 ease-out",
+						"focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
+						layout === value
+							? "bg-muted text-foreground"
+							: "text-muted-foreground hover:text-foreground",
+					)}
+				>
+					<Icon className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+					{label}
+				</button>
+			))}
+		</fieldset>
 	);
 }
 
