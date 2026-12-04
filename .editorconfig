@@ -11,6 +11,11 @@ trim_trailing_whitespace = true
 indent_style = space
 indent_size = 2
 
+# .mcp.json is written by `shipfr mcp setup claude-code --write` (2 spaces), as Claude Code writes it.
+[.mcp.json]
+indent_style = space
+indent_size = 2
+
 # Test fixtures keep their exact bytes (CRLF, BOM, no final newline).
 [**/test/fixtures/**]
 charset = unset

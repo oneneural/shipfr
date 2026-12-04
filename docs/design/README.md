@@ -218,4 +218,4 @@ Rules:
 
 ## Where this lives
 
-This guide and the token file live in the product repo since SHIP-11.4 (this file and `apps/web/src/styles.css`). The brand source files and the wireframes stay in the ShipFR workspace's `docs/design/`.
+This guide and the token file live in the product repo since SHIP-11.4 (this file and `apps/web/src/styles.css`). The brand source files and the wireframes are in the tracker, the ShipFR project SHIP, under `docs/design/` (`~/ShipFR/shipfr/docs/design/`).

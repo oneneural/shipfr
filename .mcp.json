@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "shipfr": {
+      "command": "shipfr",
+      "args": [
+        "mcp",
+        "start"
+      ]
+    }
+  }
+}

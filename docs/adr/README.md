@@ -1,6 +1,6 @@
 # Architecture decision records
 
-Lasting product and architecture choices for ShipFR, one record each (decision-6 in the workspace tracker). The tracker keeps the founder's decisions and links to these records.
+Lasting product and architecture choices for ShipFR, one record each (decision-6). The tracker, the ShipFR project SHIP ([AGENTS.md](../../AGENTS.md#the-tracker)), keeps the founder's decisions and links to these records. Older records name decisions "in the workspace tracker": the same IDs, moved into SHIP with their history.
 
 ## Writing one
 
