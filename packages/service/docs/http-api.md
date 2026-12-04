@@ -24,7 +24,7 @@ The answer is the same `Outcome` the in-process API returns, warnings included, 
 | 200 | Success |
 | 400 | `invalid_argument` |
 | 401 | No `Authorization: Bearer <token>` and no valid session cookie, or the wrong token (`service.refused`, `details.reason: "token"`) |
-| 403 | A `Host` other than `127.0.0.1:<port>` or `localhost:<port>` (`reason: "host"`), an `Origin` other than `http://127.0.0.1:<port>` or `http://localhost:<port>`, or a cookie request from another site or without `Origin` on a POST (`reason: "origin"`), or a cookie on a route it may not call (`reason: "token"`) (`service.refused`) |
+| 403 | A `Host` other than `127.0.0.1:<port>` or `localhost:<port>` (`reason: "host"`), an `Origin` other than `http://127.0.0.1:<port>` or `http://localhost:<port>`, or a cookie request from another site, or a cookie POST without `Origin` or a JSON `Content-Type` (`reason: "origin"`), or a cookie on a route it may not call (`reason: "token"`) (`service.refused`) |
 | 404 | `not_found`, or an unknown route |
 | 409 | `ambiguous_project`, `ambiguous_issue`, `recovery_required`, `conflict` |
 | 413 | A body over 8 MiB (`invalid_input`) |
@@ -39,7 +39,7 @@ The body of every answer is an `Outcome`; clients read it and not the status.
 - **Token:** 32 random bytes, base64url, new at each start, in the record (`service/service.json`, mode 0600 in a 0700 folder). Compared through SHA-256 in constant time.
 - **Host and Origin:** the Host check stops DNS rebinding (a page that points its own name at 127.0.0.1). A browser Origin that is not the service's own is refused even with the token. No CORS headers are sent.
 - **Loopback only:** the server listens on 127.0.0.1, never 0.0.0.0 or `::`.
-- **Browser session:** a request with no `Authorization` header may carry the session cookie instead ([sign-in](#sign-in)). The browser is the local user who signed it in, so an `editIssue` it sends is made as the user the service runs as: the service sets its `actor` to that name, replacing any the page sent (SHIP-271.8). It passes only for the `ShipfrApi` routes except `rebuildIndex` (a maintenance step, from the CLI), `GET /v1/events` and `GET /v1/service`, with `Sec-Fetch-Site`, if sent, `same-origin`, and with `Origin` (the service's own) on every POST. A request with a bearer header is judged on the token alone.
+- **Browser session:** a request with no `Authorization` header may carry the session cookie instead ([sign-in](#sign-in)). It passes only for [ADR 0020](../../../docs/adr/0020-browser-writes.md)'s methods: the reads the web app uses (`listProjects`, `showProject`, `listIssues`, `showIssue`, `listMilestones`, `showMilestone`, `listDocs`, `showDoc`, `search`, `indexStatus`, `showWorkflow`, `listAgents`) and the writes `createIssue` and `editIssue`; plus `GET /v1/events` and `GET /v1/service`. Every other method, `rebuildIndex`, stop and a new sign-in code need the token (403, `reason: "token"`). `Sec-Fetch-Site`, if sent, must be `same-origin`, and every POST must carry `Origin` (the service's own) and `Content-Type: application/json`, so no form another page could send without a preflight is read (403, `reason: "origin"`). The browser is the local user who signed it in, so an `editIssue` it sends is made as the user the service runs as: the service sets its `actor` to that name, replacing any the page sent (SHIP-271.8), and drops any `holder` or `override`, since a page holds no claim and has no override (ADR 0020). A request with a bearer header is judged on the token alone.
 
 ## Sign-in
 

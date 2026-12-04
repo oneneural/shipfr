@@ -491,8 +491,8 @@ export function FieldNoticeView({
 				)}
 				{notice.kind === "refused" || notice.kind === "claimed" ? (
 					<span className="text-muted-foreground text-xs">
-						A person can override a move from the CLI:{" "}
-						<code className="font-mono">shipfr issue move … --override --reason "…"</code>
+						Override from the CLI with{" "}
+						<code className="font-mono">shipfr issue move --override</code>.
 					</span>
 				) : null}
 			</span>

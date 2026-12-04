@@ -142,6 +142,21 @@ describe("a refused edit's words", () => {
 		});
 	});
 
+	it("leaves out a reason the message already says", () => {
+		const text = editRefusal(
+			{
+				code: "workflow.transition_refused",
+				message:
+					"ATL-1 can't move from Ready to In Progress: Moving to In Progress needs your live claim. Nothing was written.",
+				details: {
+					reasons: [{ code: "claim", message: "Moving to In Progress needs your live claim" }],
+				},
+			},
+			"ATL-1",
+		);
+		expect(text.reasons).toStrictEqual([]);
+	});
+
 	it("names who holds the claim and how to override from the CLI", () => {
 		const text = editRefusal(
 			{

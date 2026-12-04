@@ -109,6 +109,8 @@ export function editRefusal(error: ShipfrError, issue: string): EditRefusal {
 			? (error.details.reasons as readonly { readonly message?: unknown }[])
 					.map((reason) => reason.message)
 					.filter((message): message is string => typeof message === "string")
+					// The message already says a single reason: list only the ones it doesn't.
+					.filter((message) => !error.message.includes(message.replace(/\.$/, "")))
 			: [];
 		return { kind: "refused", message: error.message, reasons };
 	}
