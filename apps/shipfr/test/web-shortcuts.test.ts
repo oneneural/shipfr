@@ -321,7 +321,7 @@ describe.skipIf(browser === null)("the shortcut map in a browser (SHIP-299.2)", 
 	});
 
 	it("acts on the issue open in the pane with S, P and A, P right after a status change included", async () => {
-		const { atlas, page, errors } = await signedIn();
+		const { m, atlas, page, errors } = await signedIn();
 		await page.context().addCookies([PANE_COOKIE]);
 		await page.reload();
 		await page.waitForSelector('[data-issue="ATL-42"]');
@@ -348,6 +348,22 @@ describe.skipIf(browser === null)("the shortcut map in a browser (SHIP-299.2)", 
 		expect(await waitForField(atlas, "ATL-42", "priority", "medium")).toBe("medium");
 		expect(await waitForField(atlas, "ATL-42", "assignee", "kim")).toBe("kim");
 		// Focus went back to the row it came from.
+		await shows(page, `document.activeElement?.dataset.issue === "ATL-42"`);
+
+		// The row becomes a new element while the palette is open: here a move from the CLI takes it to another group, as
+		// an agent's would, or the palette's own edit when its render lands after the next key (SHIP-306.1). Closing the
+		// palette still puts focus on the row, never on the page.
+		await js(page, `(window.shipfrRow = document.activeElement, true)`);
+		await page.keyboard.press("p");
+		await choices(page, "priority");
+		expect(shipfr(["issue", "move", "ATL-42", "--to", "ready"], atlas, m).code).toBe(0);
+		await shows(
+			page,
+			`!window.shipfrRow.isConnected && document.querySelector('[data-issue="ATL-42"]') !== null`,
+		);
+		await page.keyboard.press("Escape");
+		await page.keyboard.press("Escape");
+		await shows(page, `document.querySelector("[data-palette]") === null`);
 		await shows(page, `document.activeElement?.dataset.issue === "ATL-42"`);
 
 		// A task-list box in the issue has focus: S still opens the issue's status choices.
