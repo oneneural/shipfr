@@ -29,6 +29,18 @@ function randomRank(next: () => number, max = 6): string {
 	return text.endsWith("0") ? `${text.slice(0, -1)}1` : text;
 }
 
+// The property loops below make up to a million checks. Each runs as a plain comparison, and expect() is called on a
+// failure (with its message built then) or once per case: an expect() with a message per check made them CPU-bound
+// enough to pass Vitest's 5 s default on a loaded machine (SHIP-313). The seeds, cases and checks are unchanged.
+
+/** Whether `list` never goes down. */
+function ascending(list: readonly string[]): boolean {
+	for (let k = 0; k + 1 < list.length; k += 1) {
+		if ((list[k] as string) > (list[k + 1] as string)) return false;
+	}
+	return true;
+}
+
 describe("rank strings", () => {
 	it("are 1 to 64 base-62 digits not ending in 0", () => {
 		expect(isRank("V")).toBe(true);
@@ -103,9 +115,10 @@ describe("the rank between two places", () => {
 			if (a === b) continue;
 			if (a > b) [a, b] = [b, a];
 			const mid = rankBetween(a, b);
-			expect((mid as string) > a && (mid as string) < b, `${a} < ${mid} < ${b}`).toBe(true);
-			expect(isRank(mid)).toBe(true);
-			expect(rankBetween(a, b)).toBe(mid);
+			const fits = (mid as string) > a && (mid as string) < b && isRank(mid);
+			if (!fits || rankBetween(a, b) !== mid) {
+				expect.fail(`${a} < ${mid} < ${b}, valid, the same twice`);
+			}
 		}
 	});
 
@@ -118,8 +131,8 @@ describe("the rank between two places", () => {
 			const k = randomRank(next);
 			const before = rankBetween(null, k);
 			const after = rankBetween(k, null);
-			expect((before as string) < k && isRank(before), `${before} < ${k}`).toBe(true);
-			expect((after as string) > k && isRank(after), `${after} > ${k}`).toBe(true);
+			if (!((before as string) < k && isRank(before))) expect.fail(`${before} < ${k}`);
+			if (!((after as string) > k && isRank(after))) expect.fail(`${after} > ${k}`);
 		}
 	});
 
@@ -155,11 +168,13 @@ describe("spreading ranks", () => {
 			expect(ranks).toHaveLength(count);
 			for (let k = 0; k < ranks.length; k += 1) {
 				const rank = ranks[k] as string;
-				expect(isRank(rank)).toBe(true);
-				expect(rank.length).toBeLessThanOrEqual(RANK_WRITE_MAX);
-				if (k > 0) expect(rank > (ranks[k - 1] as string)).toBe(true);
-				if (lo !== null) expect(rank > lo).toBe(true);
-				if (hi !== null) expect(rank < hi).toBe(true);
+				const fits =
+					isRank(rank) &&
+					rank.length <= RANK_WRITE_MAX &&
+					(k === 0 || rank > (ranks[k - 1] as string)) &&
+					(lo === null || rank > lo) &&
+					(hi === null || rank < hi);
+				if (!fits) expect.fail(`rank ${k} of ${count} between ${lo} and ${hi}: ${ranks.join(" ")}`);
 			}
 		}
 		expect(spreadRanks(null, null, 3)).toEqual(["F", "V", "k"]);
@@ -177,11 +192,7 @@ describe("the rebalance's write order", () => {
 			const current = [...old];
 			for (const index of rebalanceOrder(old, fresh)) {
 				current[index] = fresh[index] as string;
-				for (let k = 0; k + 1 < n; k += 1) {
-					expect((current[k] as string) <= (current[k + 1] as string), `${old} ${current}`).toBe(
-						true,
-					);
-				}
+				if (!ascending(current)) expect.fail(`${old} ${current}`);
 			}
 			expect(current).toEqual(fresh);
 		}
