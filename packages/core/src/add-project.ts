@@ -108,6 +108,8 @@ export async function registerProject(
 	ports: Ports,
 	root: string,
 	outcome: "registered" | "initialized",
+	/** Who registers it, named in the `project.added` event (`project create`'s actor, SHIP-299.3); null for none. */
+	actor: string | null = null,
 ): Promise<Outcome<AddProjectResult>> {
 	const { content, registry, clock } = ports;
 	const checked = await registrableDescriptor(content, root, "registered");
@@ -168,6 +170,7 @@ export async function registerProject(
 			issue: null,
 			revision: project.descriptor.revision,
 			fields: null,
+			...(actor === null ? {} : { actor }),
 		});
 	}
 	return success(

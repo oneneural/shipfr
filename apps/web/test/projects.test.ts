@@ -1,0 +1,185 @@
+import type { Diagnostic, IssueListItem, WorkflowState } from "@shipfr/contracts";
+import { describe, expect, it } from "vitest";
+import {
+	createInput,
+	defaultFolder,
+	folderProblem,
+	joinPath,
+	keyProblem,
+	projectProblem,
+	projectStats,
+	refusalOf,
+} from "../src/projects.ts";
+
+const state = (slug: string, category: WorkflowState["category"]): WorkflowState =>
+	({ slug, label: slug, category, next: "any", requires: [] }) as unknown as WorkflowState;
+const STATES = [
+	state("backlog", "backlog"),
+	state("todo", "unstarted"),
+	state("in_progress", "started"),
+	state("done", "done"),
+	state("canceled", "canceled"),
+];
+const issue = (status: string | null, updated_at: string | null): IssueListItem =>
+	({ status, updated_at }) as IssueListItem;
+
+describe("projectStats", () => {
+	it("counts every issue not done or canceled as open, and gives the newest change", () => {
+		expect(
+			projectStats({
+				states: STATES,
+				issues: [
+					issue("backlog", "2026-12-01T10:00:00Z"),
+					issue("in_progress", "2026-12-04T09:30:00Z"),
+					issue("done", "2026-12-05T08:00:00Z"),
+					issue("canceled", null),
+					issue("todo", "2026-12-03T00:00:00Z"),
+				],
+			}),
+		).toStrictEqual({ open: 3, lastChange: "2026-12-05T08:00:00Z" });
+	});
+
+	it("counts an issue with no status, or one the workflow lacks, as open", () => {
+		expect(
+			projectStats({ states: STATES, issues: [issue(null, null), issue("triage", "nonsense")] }),
+		).toStrictEqual({ open: 2, lastChange: null });
+	});
+
+	it("gives none for a project with no issues", () => {
+		expect(projectStats({ states: STATES, issues: [] })).toStrictEqual({
+			open: 0,
+			lastChange: null,
+		});
+	});
+});
+
+const project = (state: "ok" | "missing" | "invalid" | "read_only", diagnostics: Diagnostic[]) => ({
+	state,
+	diagnostics,
+	key: "ATL",
+	path: "/home/dana/dev/atlas",
+});
+
+describe("projectProblem", () => {
+	it("has none for an ok project", () => {
+		expect(projectProblem(project("ok", []))).toBeNull();
+	});
+
+	it("says a missing project's folder is gone and gives relocate, without repeating its line", () => {
+		const problem = projectProblem(
+			project("missing", [
+				{
+					code: "registry.project_missing",
+					severity: "error",
+					message:
+						"There is no .shipfr/project.md at /home/dana/dev/atlas. The folder was moved, deleted or is not mounted. If it moved, run `shipfr project relocate` in its new folder.",
+				},
+			]),
+		);
+		expect(problem).toStrictEqual({
+			message:
+				"There is no .shipfr/project.md at /home/dana/dev/atlas. The folder was moved, deleted or is not mounted.",
+			fix: "If it moved, run this in its new folder. If it was deleted, put it back.",
+			command: "shipfr project relocate",
+		});
+	});
+
+	it("offers no relocate for a folder that can't be read", () => {
+		const problem = projectProblem(
+			project("missing", [
+				{ code: "registry.project_unreadable", severity: "error", message: "EACCES" },
+			]),
+		);
+		expect(problem?.command).toBeNull();
+	});
+
+	it("gives an invalid project's first error with its line, and the command that lists every one", () => {
+		const problem = projectProblem(
+			project("invalid", [
+				{ code: "metadata.unknown_key", severity: "note", message: "kept as written" },
+				{
+					code: "schema.unsupported",
+					severity: "error",
+					message: "key must be 2 to 10 characters",
+					line: 4,
+				},
+			] as Diagnostic[]),
+		);
+		expect(problem).toMatchObject({
+			message: "key must be 2 to 10 characters (line 4)",
+			command: "shipfr project show ATL",
+		});
+	});
+
+	it("names an invalid project by its path when its key isn't one, quoted when it must be", () => {
+		const bad = { ...project("invalid", []), key: "brk!" };
+		expect(projectProblem(bad)?.command).toBe("shipfr project show /home/dana/dev/atlas");
+		expect(projectProblem({ ...bad, path: "/home/dana/my trips" })?.command).toBe(
+			"shipfr project show '/home/dana/my trips'",
+		);
+	});
+
+	it("says a read-only project needs a newer ShipFR", () => {
+		expect(projectProblem(project("read_only", []))?.fix).toBe("Update ShipFR to edit it.");
+	});
+});
+
+describe("the new-project form", () => {
+	it("checks a key as core does", () => {
+		expect(keyProblem("ATL")).toBeNull();
+		expect(keyProblem("A1B2C3D4E5")).toBeNull();
+		expect(keyProblem("")).toMatch(/Give it a key/);
+		for (const bad of ["A", "atl", "1AB", "ABCDEFGHIJK", "AT-L"])
+			expect(keyProblem(bad)).not.toBeNull();
+	});
+
+	it("defaults the folder to the name's slug, else the key in lowercase", () => {
+		expect(defaultFolder("Atlas Trips", "ATL")).toBe("atlas-trips");
+		expect(defaultFolder("Café Ünder", "CAF")).toBe("cafe-under");
+		expect(defaultFolder("", "ATL")).toBe("atl");
+		expect(defaultFolder("!!!", "ATL")).toBe("atl");
+		expect(defaultFolder(`${"word ".repeat(12)}`, "W").length).toBeLessThanOrEqual(50);
+	});
+
+	it("takes one folder name inside the home and nothing else", () => {
+		expect(folderProblem("atlas")).toBeNull();
+		expect(folderProblem("")).toBeNull();
+		for (const bad of ["../atlas", "a/b", "a\\b", ".hidden", "..", "x".repeat(65)]) {
+			expect(folderProblem(bad), bad).not.toBeNull();
+		}
+	});
+
+	it("sends the name and folder only when typed", () => {
+		expect(createInput({ key: "ATL", name: " ", folder: "" })).toStrictEqual({ key: "ATL" });
+		expect(createInput({ key: "ATL", name: "Atlas ", folder: " atlas" })).toStrictEqual({
+			key: "ATL",
+			name: "Atlas",
+			folder: "atlas",
+		});
+	});
+
+	it("puts each refusal under its field", () => {
+		expect(refusalOf({ code: "conflict.key_taken", message: "taken" }).field).toBe("key");
+		expect(refusalOf({ code: "conflict.folder_exists", message: "exists" })).toMatchObject({
+			field: "folder",
+			hint: expect.stringContaining("shipfr project add"),
+		});
+		expect(
+			refusalOf({ code: "invalid_input", message: "bad", details: { folder: "../x" } }).field,
+		).toBe("folder");
+		expect(refusalOf({ code: "invalid_input", message: "bad", details: { name: "" } }).field).toBe(
+			"name",
+		);
+		expect(
+			refusalOf({ code: "invalid_input", message: "no home", details: { reason: "not_a_folder" } })
+				.field,
+		).toBe("form");
+		expect(refusalOf({ code: "service.unavailable", message: "down" }).field).toBe("form");
+	});
+
+	it("joins a folder to the home", () => {
+		expect(joinPath("/home/dana/ShipFR", "atlas")).toBe("/home/dana/ShipFR/atlas");
+		expect(joinPath("/home/dana/ShipFR/", "atlas")).toBe("/home/dana/ShipFR/atlas");
+		expect(joinPath("C:\\Users\\dana\\ShipFR", "atlas")).toBe("C:\\Users\\dana\\ShipFR\\atlas");
+	});
+});

@@ -192,15 +192,16 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 				);
 			}
 			const browser = vias.get(c) === "cookie";
-			if (browser && method === "resetClaims" && options.user === undefined) {
-				// A page never names who resets (ADR 0020): with no local user to record, the browser can't reset.
+			const unnamed = browser && options.user === undefined ? NEEDS_USER[method] : undefined;
+			if (unnamed !== undefined) {
+				// A page never names who acts (ADR 0020): with no local user to record, the browser can't make this write.
 				return answer(
 					c,
 					fail(
 						"invalid_input",
-						"This service can't tell which user it runs as, so it can't record who reset the claims.",
+						`This service can't tell which user it runs as, so it can't record ${unnamed.who}.`,
 						{ field: "actor" },
-						"Run `shipfr project reset-claims` in a terminal instead.",
+						`Run \`${unnamed.command}\` in a terminal instead.`,
 					),
 				);
 			}
@@ -324,10 +325,10 @@ function refuse(c: Context, status: 401 | 403, reason: RefusedReason, message: s
 
 /**
  * The methods a signed-in browser may call (ADR 0020): the reads the web app uses, creating an issue, editing one,
- * moving one in the manual order (SHIP-289.3) and ending a project's claims after a confirmation (SHIP-289.9).
- * Everything else, the project, home, binding, mount, import, workflow, document, milestone, agent and execution
- * writes, every other claim write and the index rebuild, needs the token. A new browser feature amends ADR 0020 and
- * this list.
+ * moving one in the manual order (SHIP-289.3), ending a project's claims after a confirmation (SHIP-289.9) and
+ * creating a project in the home (SHIP-299.3). Everything else, adding an existing folder, the home, binding, mount,
+ * import, workflow, document, milestone, agent and execution writes, every other claim write and the index rebuild,
+ * needs the token. A new browser feature amends ADR 0020 and this list.
  */
 const BROWSER_METHODS: readonly Method[] = [
 	"listProjects",
@@ -346,7 +347,17 @@ const BROWSER_METHODS: readonly Method[] = [
 	"editIssue",
 	"rankIssue",
 	"resetClaims",
+	"createProject",
 ];
+
+/**
+ * The browser writes that must name the local user, and the terminal command to use instead: a service that can't
+ * name its user refuses them from a page rather than record a name the page chose (ADR 0020).
+ */
+const NEEDS_USER: Partial<Record<Method, { readonly who: string; readonly command: string }>> = {
+	resetClaims: { who: "who reset the claims", command: "shipfr project reset-claims" },
+	createProject: { who: "who created the project", command: "shipfr project create" },
+};
 
 /** The routes a signed-in browser may call: ADR 0020's methods, the event stream and the status. */
 const BROWSER_ROUTES: ReadonlySet<string> = new Set([
@@ -356,14 +367,14 @@ const BROWSER_ROUTES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * A signed-in browser's request as the local user makes it: a create's, an edit's, a move's or a reset's `actor` is
+ * A signed-in browser's request as the local user makes it: a create's (issue or project), an edit's, a move's or a reset's `actor` is
  * the user the service runs as, never a name the page sent, so the change event and the epoch's record say who it was
  * (SHIP-271.8, ADR 0020). A page holds no claim and has no override (ADR 0020), so a `holder` or `override` it sends
  * is dropped.
  */
 function asBrowser(method: Method, input: unknown, user: string | undefined): unknown {
 	if (typeof input !== "object" || input === null) return input;
-	if (method === "createIssue" || method === "resetClaims") {
+	if (method === "createIssue" || method === "resetClaims" || method === "createProject") {
 		const { actor: _actor, ...rest } = input as { readonly actor?: string };
 		return user === undefined ? rest : { ...rest, actor: user };
 	}

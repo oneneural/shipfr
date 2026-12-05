@@ -1,0 +1,216 @@
+import type {
+	CreateProjectInput,
+	IssueList,
+	ProjectListItem,
+	ShipfrError,
+	WorkflowCategory,
+} from "@shipfr/contracts";
+
+/**
+ * The projects page and registering a project from the browser (SHIP-299.3): what a row shows beside the registry's
+ * own fields, what a project's problem says and how to fix it, and the new-project form's checks and refusals. Plain
+ * data, so the rules are tested without a page.
+ */
+
+/** The categories of a closed issue: every other one is open (ADR 0012). */
+const CLOSED: ReadonlySet<WorkflowCategory> = new Set(["done", "canceled"]);
+
+/** A project's open issues and when one last changed, from its issue list. */
+export interface ProjectStats {
+	/** Issues whose state's category isn't done or canceled; one with no status, or one the workflow lacks, is open. */
+	readonly open: number;
+	/** The newest `updated_at` among its issues; null with none. */
+	readonly lastChange: string | null;
+}
+
+export function projectStats(list: Pick<IssueList, "issues" | "states">): ProjectStats {
+	const category = new Map(list.states.map((state) => [state.slug, state.category]));
+	let open = 0;
+	let newest: string | null = null;
+	let newestAt = Number.NEGATIVE_INFINITY;
+	for (const issue of list.issues) {
+		const at = issue.status === null ? undefined : category.get(issue.status);
+		if (at === undefined || !CLOSED.has(at)) open += 1;
+		const time = issue.updated_at === null ? Number.NaN : Date.parse(issue.updated_at);
+		if (!Number.isNaN(time) && time > newestAt) {
+			newestAt = time;
+			newest = issue.updated_at;
+		}
+	}
+	return { open, lastChange: newest };
+}
+
+/** Whether a project's issues can be read at all: a missing project has none to read. */
+export function hasIssues(project: Pick<ProjectListItem, "state">): boolean {
+	return project.state !== "missing";
+}
+
+/** What is wrong with a project, in words, and how to fix it. */
+export interface ProjectProblem {
+	/** What is wrong: the descriptor's first problem as ShipFR words it. */
+	readonly message: string;
+	/** How to fix it, in words. */
+	readonly fix: string;
+	/** The command that fixes it or shows more, to copy; null when none does. */
+	readonly command: string | null;
+}
+
+/** Ends a missing project's message; a moved folder's fix says it already. */
+const RELOCATE = "If it moved, run `shipfr project relocate` in its new folder.";
+
+/** A project key (ADR 0001): an uppercase letter, then 1 to 9 uppercase letters or digits. */
+const PROJECT_KEY = /^[A-Z][A-Z0-9]{1,9}$/;
+
+/** How a command names a project: its key when it is a valid one, else its path, quoted when it needs to be. */
+function projectArgument(project: Pick<ProjectListItem, "key" | "path">): string {
+	if (project.key !== null && PROJECT_KEY.test(project.key)) return project.key;
+	return /^[\w./~-]+$/.test(project.path)
+		? project.path
+		: `'${project.path.replaceAll("'", "'\\''")}'`;
+}
+
+/** The problem a project that isn't ok has: none for an ok one. */
+export function projectProblem(
+	project: Pick<ProjectListItem, "state" | "diagnostics" | "key" | "path">,
+): ProjectProblem | null {
+	if (project.state === "ok") return null;
+	const first =
+		project.diagnostics.find((d) => d.severity === "error") ?? project.diagnostics[0] ?? null;
+	const where = first?.line === undefined ? "" : ` (line ${first.line})`;
+	if (project.state === "missing") {
+		const message = (first?.message ?? `There is no project at ${project.path}.`)
+			.replace(RELOCATE, "")
+			.trim();
+		if (first?.code === "registry.project_unreadable") {
+			return {
+				message,
+				fix: "Check that the folder is there and that you can read it; it is read again at once.",
+				command: null,
+			};
+		}
+		return {
+			message,
+			fix: "If it moved, run this in its new folder. If it was deleted, put it back.",
+			command: "shipfr project relocate",
+		};
+	}
+	if (project.state === "invalid") {
+		return {
+			message: `${first?.message ?? "Its descriptor breaks the file format."}${where}`,
+			fix: "Fix .shipfr/project.md in an editor; ShipFR reads it again as soon as it is saved. To see every problem in a terminal:",
+			command: `shipfr project show ${projectArgument(project)}`,
+		};
+	}
+	return {
+		message: "A newer version of ShipFR made it: it is shown as far as this version reads it.",
+		fix: "Update ShipFR to edit it.",
+		command: null,
+	};
+}
+
+/** What is wrong with a typed key, or null when it is one. Uniqueness is the service's to check. */
+export function keyProblem(key: string): string | null {
+	if (key === "") return "Give it a key for its issue IDs, such as ATL.";
+	return PROJECT_KEY.test(key)
+		? null
+		: "2 to 10 characters: an uppercase letter, then letters or digits (ATL).";
+}
+
+/** What is wrong with a typed name, or null when it is fine (empty: the key is the name). */
+export function nameProblem(name: string): string | null {
+	return /[\r\n]/.test(name) ? "One line." : null;
+}
+
+const FOLDER_MAX = 64;
+const FOLDER_FORBIDDEN = /[/\\\p{Cc}]/u;
+const SLUG_MAX = 50;
+
+/** The folder a new project gets when none is typed: its name's slug, else its key in lowercase (as core does). */
+export function defaultFolder(name: string, key: string): string {
+	const words = name
+		.normalize("NFKD")
+		.replace(/\p{M}/gu, "")
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, "-")
+		.replace(/^-+|-+$/g, "");
+	let slug = words;
+	if (words.length > SLUG_MAX) {
+		const head = words.slice(0, SLUG_MAX);
+		const boundary = head.lastIndexOf("-");
+		slug = words[SLUG_MAX] === "-" || boundary <= 0 ? head : head.slice(0, boundary);
+	}
+	return slug === "" ? key.toLowerCase() : slug;
+}
+
+/** What is wrong with a typed folder, or null when it is one folder name inside the home. */
+export function folderProblem(folder: string): string | null {
+	if (folder === "") return null;
+	if (folder.length > FOLDER_MAX) return `At most ${FOLDER_MAX} characters.`;
+	if (folder.startsWith(".") || FOLDER_FORBIDDEN.test(folder)) {
+		return "One folder name inside the home: no / or \\, and not starting with a dot.";
+	}
+	return null;
+}
+
+/** The form's values as typed. */
+export interface NewProject {
+	readonly key: string;
+	readonly name: string;
+	readonly folder: string;
+}
+
+/** The `createProject` input for the form's values: the name and folder only when typed. */
+export function createInput(values: NewProject): CreateProjectInput {
+	const name = values.name.trim();
+	const folder = values.folder.trim();
+	return {
+		key: values.key,
+		...(name === "" ? {} : { name }),
+		...(folder === "" ? {} : { folder }),
+	};
+}
+
+/** Where a refusal shows: under one of the form's fields, or above its buttons. */
+type RefusalField = "key" | "name" | "folder" | "form";
+
+export interface Refusal {
+	readonly field: RefusalField;
+	readonly message: string;
+	readonly hint: string | null;
+}
+
+/** A refused `createProject`, placed under the field it is about, with a hint for the browser rather than the CLI. */
+export function refusalOf(error: ShipfrError): Refusal {
+	const details = error.details ?? {};
+	switch (error.code) {
+		case "conflict.key_taken":
+			return { field: "key", message: error.message, hint: "Choose another key." };
+		case "conflict.folder_exists":
+			return {
+				field: "folder",
+				message: error.message,
+				hint: "Choose another folder. If it holds a project, register it with `shipfr project add` in a terminal.",
+			};
+		case "conflict.path_registered":
+			return { field: "folder", message: error.message, hint: "Choose another folder." };
+		case "invalid_input": {
+			const field: RefusalField =
+				"key" in details
+					? "key"
+					: "name" in details
+						? "name"
+						: "folder" in details
+							? "folder"
+							: "form";
+			return { field, message: error.message, hint: error.hint ?? null };
+		}
+		default:
+			return { field: "form", message: error.message, hint: error.hint ?? null };
+	}
+}
+
+/** Where a folder of the home is: the home's path and the folder, with the home's own separator. */
+export function joinPath(home: string, folder: string): string {
+	const separator = home.includes("\\") && !home.includes("/") ? "\\" : "/";
+	return home.endsWith(separator) ? `${home}${folder}` : `${home}${separator}${folder}`;
+}

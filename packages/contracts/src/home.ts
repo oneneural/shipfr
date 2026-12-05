@@ -78,6 +78,11 @@ export interface CreateProjectInput {
 	/** The folder in the home: one path segment. Defaults to the name's slug, else the key in lowercase. */
 	readonly folder?: string;
 	readonly description?: string;
+	/**
+	 * Who creates it, named in the `project.added` event and never written to a file. For a signed-in browser the
+	 * service sets it to the local user it runs as, replacing any the page sent (ADR 0020, SHIP-299.3).
+	 */
+	readonly actor?: string;
 }
 
 export interface CreateProjectResult {
