@@ -7,7 +7,10 @@
 
 <p align="center">Local-first issues and docs for developers and their coding agents.</p>
 
-![ShipFR's web app: a project's issues grouped by status, with one issue open beside the list](docs/assets/web-app.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.webp">
+  <img src="docs/assets/hero-light.webp" alt="ShipFR's web app: a project's issues grouped by status, with one issue open beside the list">
+</picture>
 
 ## What it is
 

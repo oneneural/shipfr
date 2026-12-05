@@ -317,7 +317,7 @@ Use the shared components in `apps/web/src/components/ui/`; change a component t
 - Do show a visible focus ring on every interactive element: a 2 px accent outline with a 2 px offset on `focus-visible`.
 - Do give every drag a keyboard path and keep lists and the board usable with a screen reader.
 - Do follow the system theme by default, with Light or Dark by choice; keep the layout intact at 200% zoom.
-- Do include screenshots in both themes, and a short recording of the key interaction, in any pull request that changes the UI.
+- Do include screenshots in both themes, and a short recording of the key interaction, in any pull request that changes the UI. The docs' own images use one frame and backdrop from these tokens and are made by `pnpm docs:images` (`@docs/assets/README.md`).
 - Don't add a second accent colour, decorative cards, gradients or illustrations.
 - Don't animate longer than 300 ms or block input during an animation.
 - Don't use the lime accent for large fills or body text on light backgrounds.

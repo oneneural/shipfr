@@ -17,6 +17,7 @@ pnpm test             # every test (after a build)
 pnpm format           # fix formatting and import order
 pnpm release:pack     # pack the installable tarball
 pnpm release:smoke    # install that tarball in a temporary prefix and run it end to end, offline
+pnpm docs:images      # make the docs' screenshots again (docs/assets/README.md says when)
 ```
 
 `pnpm check` runs, in order: `tsc -b`, `pnpm build:web`, each package's `tsc --noEmit` over its source and tests, `biome ci`, `sherif`, `knip`, then Vitest. Run one package's tests with `pnpm vitest run --project core`.
