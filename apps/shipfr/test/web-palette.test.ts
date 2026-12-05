@@ -56,10 +56,13 @@ async function signedIn(): Promise<{
 
 const INPUT = "[data-palette-input]";
 
-/** Opens the palette with Ctrl+K (⌘K works the same; either is taken on any system) and waits for its input's focus. */
+/**
+ * Opens the palette with Ctrl+K (⌘K works the same; either is taken on any system). Its input has focus as it opens,
+ * not a frame later, so keys typed at once land in it (SHIP-304).
+ */
 async function openPalette(page: Page): Promise<void> {
 	await page.keyboard.press("Control+k");
-	await shows(page, `document.activeElement?.hasAttribute("data-palette-input")`);
+	expect(await js(page, `document.activeElement?.hasAttribute("data-palette-input")`)).toBe(true);
 }
 
 const items = (page: Page): Promise<string[]> =>

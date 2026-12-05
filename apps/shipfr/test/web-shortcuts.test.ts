@@ -149,8 +149,10 @@ describe.skipIf(browser === null)("the shortcut map in a browser (SHIP-299.2)", 
 		await page.keyboard.press("Escape");
 		await shows(page, `document.activeElement?.hasAttribute("data-open-shortcuts")`);
 
-		// The palette's command, which shows the same key.
+		// The palette's command, which shows the same key. Keys typed at once after Ctrl+K reach its input: it has focus
+		// as it opens, not a frame later (SHIP-304).
 		await page.keyboard.press("Control+k");
+		expect(await js(page, `document.activeElement?.hasAttribute("data-palette-input")`)).toBe(true);
 		await page.keyboard.type("keyboard shortcuts");
 		await shows(
 			page,

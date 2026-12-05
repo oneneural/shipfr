@@ -31,6 +31,7 @@ import {
 	useCallback,
 	useEffect,
 	useId,
+	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
@@ -168,6 +169,17 @@ export function CommandPalette({
 	const returnTo = useRef<Element | null>(null);
 	const afterClose = useRef<(() => void) | null>(null);
 	const input = useRef<HTMLInputElement>(null);
+	// The input takes focus in the same commit as the key that opened the palette, so keys typed straight after ⌘K land
+	// in it. Base UI's `initialFocus` waits for the next animation frame, and keys pressed before it went to the element
+	// behind the palette (SHIP-304); finding focus inside, it leaves it. The input mounts a render after the portal does,
+	// so it focuses itself as it mounts; reopened while it is still closing, it is mounted already (the layout effect).
+	const inputRef = useCallback((element: HTMLInputElement | null): void => {
+		input.current = element;
+		element?.focus({ preventScroll: true });
+	}, []);
+	useLayoutEffect(() => {
+		if (open) input.current?.focus({ preventScroll: true });
+	}, [open]);
 	const navigate = useNavigate();
 	const router = useRouter();
 	const pathname = useRouterState({ select: (state) => state.location.pathname });
@@ -471,7 +483,7 @@ export function CommandPalette({
 								</button>
 							)}
 							<input
-								ref={input}
+								ref={inputRef}
 								data-palette-input=""
 								role="combobox"
 								aria-label={list?.title ?? "Command palette"}
