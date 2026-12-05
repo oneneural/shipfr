@@ -6,6 +6,7 @@ import {
 	type ReactElement,
 	type KeyboardEvent as ReactKeyboardEvent,
 	type PointerEvent as ReactPointerEvent,
+	Suspense,
 	useCallback,
 	useEffect,
 	useId,
@@ -65,6 +66,7 @@ import { cn } from "../lib/cn.ts";
 import { cookieText, cookieValue, writeCookie } from "../lib/cookies.ts";
 import { useDelayed, useNow, useWidth } from "../lib/hooks.ts";
 import { useStatusMoves } from "../moving.ts";
+import { IssueDetailPanel, IssuePage } from "../open-issue.ts";
 import { keyTarget, movedText, placeInGroup } from "../order.ts";
 import { rankRef, useRanking } from "../ranking.ts";
 import { paletteRequest, useShortcuts } from "../shortcuts.ts";
@@ -88,8 +90,6 @@ import {
 	viewFromParams,
 	viewParams,
 } from "../view.ts";
-import { IssueDetailPanel } from "./issue-detail.tsx";
-import { IssuePage } from "./issue-page.tsx";
 
 /** The cookie that keeps a dragged panel width, per browser, across service restarts (lib/cookies.ts). */
 const WIDTH_COOKIE = "shipfr_detail_width";
@@ -842,34 +842,38 @@ export function ProjectIssues({
 										layout.mode === "sheet" && "absolute inset-y-0 right-0 z-20",
 									)}
 								>
-									<IssueDetailPanel
-										key={openRef}
-										projectUid={project.uid}
-										project={ref}
-										projectName={name}
-										issueRef={openRef}
-										row={openIssue}
-										listLoaded={issues !== undefined}
-										onClose={close}
-									/>
+									<Suspense fallback={null}>
+										<IssueDetailPanel
+											key={openRef}
+											projectUid={project.uid}
+											project={ref}
+											projectName={name}
+											issueRef={openRef}
+											row={openIssue}
+											listLoaded={issues !== undefined}
+											onClose={close}
+										/>
+									</Suspense>
 								</aside>
 							</>
 						)}
 					</div>
 				</div>
 				{pageOpen ? (
-					<IssuePage
-						key={openRef}
-						projectUid={project.uid}
-						project={ref}
-						projectName={name}
-						scope={scope}
-						issueRef={openRef}
-						row={openIssue}
-						listLoaded={issues !== undefined}
-						wide={areaWidth >= PAGE_RAIL_BESIDE}
-						onBack={close}
-					/>
+					<Suspense fallback={null}>
+						<IssuePage
+							key={openRef}
+							projectUid={project.uid}
+							project={ref}
+							projectName={name}
+							scope={scope}
+							issueRef={openRef}
+							row={openIssue}
+							listLoaded={issues !== undefined}
+							wide={areaWidth >= PAGE_RAIL_BESIDE}
+							onBack={close}
+						/>
+					</Suspense>
 				) : null}
 			</div>
 		</StatesContext.Provider>

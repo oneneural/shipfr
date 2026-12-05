@@ -10,7 +10,7 @@ import {
 	useRouterState,
 	useSearch,
 } from "@tanstack/react-router";
-import type { ReactElement } from "react";
+import { type ReactElement, Suspense, useEffect } from "react";
 import { projectsQuery } from "./api.ts";
 import { CommandPalette } from "./components/command-palette.tsx";
 import { NewProjectDialog } from "./components/new-project.tsx";
@@ -22,22 +22,42 @@ import { StatusBar } from "./components/status-bar.tsx";
 import { ViewHeader } from "./components/view-header.tsx";
 import { docPageScrolls } from "./docs.ts";
 import { type FromList, keepsListMounted, useIssueView } from "./issue-view.ts";
+import { lazyScreen, preloadAll, preloadScreens } from "./lazy.ts";
 import { useLive } from "./live.ts";
-import { AgentsView } from "./screens/agents.tsx";
-import { ExecutionPage } from "./screens/execution.tsx";
-import { FirstRun } from "./screens/first-run.tsx";
-import { Home } from "./screens/home.tsx";
-import { MyWork } from "./screens/my-work.tsx";
-import { ProjectDocs } from "./screens/project-docs.tsx";
-import { ProjectIssues } from "./screens/project-issues.tsx";
-import { ProjectMilestones } from "./screens/project-milestones.tsx";
-import { ProjectOverview } from "./screens/project-overview.tsx";
-import { Projects } from "./screens/projects.tsx";
-import { SearchView } from "./screens/search.tsx";
+import { preloadOpenIssue } from "./open-issue.ts";
 import { Unavailable } from "./screens/unavailable.tsx";
 import { plainSearch, searchParams } from "./search.ts";
 import { accessOf, findProject, isArchived, offeredProjects } from "./state.ts";
 import { type IssueScope, viewParams } from "./view.ts";
+
+// Each screen is a chunk of its own (SHIP-148): the first load carries the frame and the view it opens, not every
+// screen. Each route's loader fetches its view's chunk, so the router shows the frame and the view together.
+const AgentsView = lazyScreen(() => import("./screens/agents.tsx").then((m) => m.AgentsView));
+const ExecutionPage = lazyScreen(() =>
+	import("./screens/execution.tsx").then((m) => m.ExecutionPage),
+);
+const FirstRun = lazyScreen(() => import("./screens/first-run.tsx").then((m) => m.FirstRun));
+const Home = lazyScreen(() => import("./screens/home.tsx").then((m) => m.Home));
+const MyWork = lazyScreen(() => import("./screens/my-work.tsx").then((m) => m.MyWork));
+const ProjectDocs = lazyScreen(() =>
+	import("./screens/project-docs.tsx").then((m) => m.ProjectDocs),
+);
+const ProjectIssues = lazyScreen(() =>
+	import("./screens/project-issues.tsx").then((m) => m.ProjectIssues),
+);
+const ProjectMilestones = lazyScreen(() =>
+	import("./screens/project-milestones.tsx").then((m) => m.ProjectMilestones),
+);
+const ProjectOverview = lazyScreen(() =>
+	import("./screens/project-overview.tsx").then((m) => m.ProjectOverview),
+);
+const Projects = lazyScreen(() => import("./screens/projects.tsx").then((m) => m.Projects));
+const SearchView = lazyScreen(() => import("./screens/search.tsx").then((m) => m.SearchView));
+
+/** A project's issues with one open: the list's chunk and the open issue's. */
+function issueOpen(): Promise<void> | undefined {
+	return preloadAll(ProjectIssues.preload(), preloadOpenIssue());
+}
 
 /** The frame of wireframe 01: sidebar, main view and status bar; or, when the service can't be used, why. */
 function Shell(): ReactElement {
@@ -45,6 +65,7 @@ function Shell(): ReactElement {
 	const live = useLive();
 	const params = useParams({ strict: false });
 	const searchProject = useSearch({ strict: false, select: (search) => search.project });
+	useEffect(preloadScreens, []);
 	const access = projects.isError ? accessOf(projects.error) : null;
 	if (live.ended !== null) return <Unavailable reason={live.ended} />;
 	if (access === "refused" || access === "unreachable") return <Unavailable reason={access} />;
@@ -66,7 +87,9 @@ function Shell(): ReactElement {
 					{projects.isError ? (
 						<Problem message={projects.error.message} />
 					) : list === undefined ? null : (
-						<Outlet />
+						<Suspense fallback={null}>
+							<Outlet />
+						</Suspense>
 					)}
 				</main>
 			</div>
@@ -186,13 +209,15 @@ const homeRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/",
 	component: HomeScreen,
+	loader: () => preloadAll(Home.preload(), FirstRun.preload()),
 });
 
 /** `/my-work`: the issues assigned to or claimed by you, across every project (SHIP-299.4). */
 const myWorkRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/my-work",
-	component: MyWork,
+	component: () => <MyWork />,
+	loader: MyWork.preload,
 });
 
 /** `/agents`: every agent at work across the projects, and what ended lately (SHIP-314.1). */
@@ -200,13 +225,15 @@ const agentsRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/agents",
 	component: () => <AgentsView project={null} />,
+	loader: AgentsView.preload,
 });
 
 /** `/projects`: every registered project with its health, and registering a new one (SHIP-299.3). */
 const projectsRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/projects",
-	component: Projects,
+	component: () => <Projects />,
+	loader: Projects.preload,
 });
 
 // The issues' filter and sort (SHIP-289.5, `view.ts`) are this route's search values, so its issues keep them.
@@ -222,6 +249,7 @@ const projectIndexRoute = createRoute({
 	getParentRoute: () => projectRoute,
 	path: "/",
 	component: () => null,
+	loader: ProjectIssues.preload,
 });
 
 const searchRoute = createRoute({
@@ -229,18 +257,21 @@ const searchRoute = createRoute({
 	path: "/search",
 	validateSearch: searchParams,
 	component: SearchScreen,
+	loader: SearchView.preload,
 });
 
 const issueRoute = createRoute({
 	getParentRoute: () => projectRoute,
 	path: "issues/$issue",
 	component: () => null,
+	loader: issueOpen,
 });
 
 const docsRoute = createRoute({
 	getParentRoute: () => projectRoute,
 	path: "docs",
 	component: () => null,
+	loader: ProjectDocs.preload,
 });
 
 // The stored path, `/`-separated, each segment URL-encoded (the URL contract shared with search, SHIP-13.6).
@@ -248,18 +279,21 @@ const docRoute = createRoute({
 	getParentRoute: () => projectRoute,
 	path: "docs/$",
 	component: () => null,
+	loader: ProjectDocs.preload,
 });
 
 const milestonesRoute = createRoute({
 	getParentRoute: () => projectRoute,
 	path: "milestones",
 	component: () => null,
+	loader: ProjectMilestones.preload,
 });
 
 const milestoneRoute = createRoute({
 	getParentRoute: () => projectRoute,
 	path: "milestones/$milestone",
 	component: () => null,
+	loader: ProjectMilestones.preload,
 });
 
 // The Backlog and Blocked views (SHIP-289.6), each with the issues opened over it.
@@ -267,36 +301,42 @@ const backlogRoute = createRoute({
 	getParentRoute: () => projectRoute,
 	path: "backlog",
 	component: () => null,
+	loader: ProjectIssues.preload,
 });
 
 const backlogIssueRoute = createRoute({
 	getParentRoute: () => projectRoute,
 	path: "backlog/issues/$issue",
 	component: () => null,
+	loader: issueOpen,
 });
 
 const blockedRoute = createRoute({
 	getParentRoute: () => projectRoute,
 	path: "blocked",
 	component: () => null,
+	loader: ProjectIssues.preload,
 });
 
 const blockedIssueRoute = createRoute({
 	getParentRoute: () => projectRoute,
 	path: "blocked/issues/$issue",
 	component: () => null,
+	loader: issueOpen,
 });
 
 const overviewRoute = createRoute({
 	getParentRoute: () => projectRoute,
 	path: "overview",
 	component: () => null,
+	loader: ProjectOverview.preload,
 });
 
 const projectAgentsRoute = createRoute({
 	getParentRoute: () => projectRoute,
 	path: "agents",
 	component: () => null,
+	loader: AgentsView.preload,
 });
 
 // One execution's record, by its ID (`ATL-44-e1`) or UID.
@@ -304,6 +344,7 @@ const executionRoute = createRoute({
 	getParentRoute: () => projectRoute,
 	path: "executions/$execution",
 	component: () => null,
+	loader: ExecutionPage.preload,
 });
 
 export function createAppRouter(queryClient: QueryClient) {

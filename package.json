@@ -22,7 +22,9 @@
 		"check": "pnpm build && pnpm build:web && pnpm typecheck && pnpm lint && pnpm test",
 		"release:pack": "pnpm build && pnpm build:web && node apps/shipfr/scripts/pack.ts",
 		"release:smoke": "node apps/shipfr/scripts/smoke.ts",
-		"docs:images": "node apps/shipfr/scripts/screenshots.ts"
+		"docs:images": "node apps/shipfr/scripts/screenshots.ts",
+		"bench": "node apps/shipfr/scripts/bench.ts",
+		"bench:fixture": "node apps/shipfr/scripts/bench-fixture.ts"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^2.6.9",

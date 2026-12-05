@@ -265,7 +265,10 @@ describe.skipIf(browser === null)("the status bar (SHIP-289.7)", () => {
 	it("says writes wait while the page isn't connected, and that one may not have been saved when no answer comes", async () => {
 		const { open, errors, show } = await openAtlas();
 		const page = await open("/projects/ATL/issues/ATL-43", { live: false });
-		await shows(page, `document.querySelector("footer").textContent.includes("Reconnecting…")`);
+		await shows(
+			page,
+			`document.querySelector("footer")?.textContent.includes("Reconnecting…") === true`,
+		);
 
 		// The first send waits, as one to a service that doesn't answer would; then every send fails on the way.
 		let letGo: () => void = () => undefined;

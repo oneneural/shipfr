@@ -1,0 +1,441 @@
+// The performance fixture (SHIP-148): the workspace the product brief's section 19.7 names, ten projects with 10,000
+// issues and 1,000 documents in all, written from a seed into a new temporary HOME and registered with the built
+// `shipfr`. The same seed and sizes give the same bytes in every file, so two runs measure the same workspace; the
+// digest it prints says so. `pnpm bench` makes one and measures it (docs/performance.md).
+//
+//   pnpm build
+//   pnpm bench:fixture                    # node apps/shipfr/scripts/bench-fixture.ts [--seed <n>] [--projects <n>]
+//                                         #   [--issues <n>] [--docs <n>] [--home <empty folder>]
+//
+// It prints the HOME and SHIPFR_HOME to export to use the fixture, and never removes them: delete the folder when done.
+// It needs no network and never reads your own HOME.
+
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, relative, resolve } from "node:path";
+import process from "node:process";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+
+const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+
+/** The tsc build of `shipfr` (`pnpm build`), which registers the fixture's projects unless told another. */
+export const DEV_BIN = join(repo, "apps/shipfr/dist/bin.js");
+
+export interface FixtureOptions {
+	readonly seed: number;
+	readonly projects: number;
+	/** Issues in all, shared evenly between the projects. */
+	readonly issues: number;
+	/** Documents in all, shared evenly between the projects. */
+	readonly docs: number;
+	/** An empty folder to use as HOME; a new temporary one when left out. */
+	readonly home?: string;
+	/** The `shipfr` that registers the projects; `DEV_BIN` when left out. */
+	readonly bin?: string;
+}
+
+export interface Fixture {
+	readonly home: string;
+	readonly dataHome: string;
+	/** The environment every `shipfr` run on the fixture gets: its HOME and SHIPFR_HOME, and none of the caller's SHIPFR_*. */
+	readonly env: NodeJS.ProcessEnv;
+	readonly projects: readonly FixtureProject[];
+	/** SHA-256 over every file's path and bytes, in path order: equal for equal seeds and sizes. */
+	readonly digest: string;
+	readonly files: number;
+	readonly bytes: number;
+}
+
+export interface FixtureProject {
+	readonly key: string;
+	readonly name: string;
+	readonly path: string;
+	readonly issues: number;
+	readonly docs: readonly string[];
+}
+
+/** The brief's 19.7 workspace. */
+export const FULL: Omit<FixtureOptions, "seed"> = { projects: 10, issues: 10_000, docs: 1_000 };
+export const DEFAULT_SEED = 148;
+
+const NAMES = [
+	"Atlas",
+	"Boreal",
+	"Cedar",
+	"Dune",
+	"Ember",
+	"Fjord",
+	"Grove",
+	"Harbor",
+	"Isle",
+	"Juniper",
+	"Kestrel",
+	"Lumen",
+] as const;
+
+const WORDS = (
+	"account active adapter agent alert align anchor answer archive array audit avatar backlog badge balance banner " +
+	"batch billing binding block board border bounce branch browser budget buffer build bundle button cache calendar " +
+	"cancel canvas caption card cascade catalog channel chart checkout claim client cluster column command comment " +
+	"commit config conflict console contract cookie counter cursor dashboard database deadline debounce default " +
+	"delete deploy descriptor detail dialog digest document domain draft drawer editor email encode endpoint engine " +
+	"error event export failure feature feedback field filter folder footer format frame gateway gesture gradient " +
+	"graph handler header health history hook icon image import index inline input invite invoice issue journal " +
+	"keyboard label layout lease ledger limit link listener loader locale lock login logout manifest margin markdown " +
+	"merge message metric migration milestone mobile modal monitor mount network notice offline onboarding option " +
+	"order outline overflow overview owner package padding page palette panel parser password patch payload " +
+	"permission picker pipeline placeholder plugin policy popover port preview pricing printer profile project " +
+	"prompt provider query queue quota range rank reader receipt record redirect refresh region release render " +
+	"replay report request resize retry revision role router runtime sample schedule schema scroll search section " +
+	"selector session settings shortcut sidebar signal signup sitemap snapshot socket sorting source spinner splice " +
+	"status storage stream summary support switch sync tab table template tenant theme thread ticket timeline " +
+	"timestamp toast token toolbar tooltip trace tracker transfer trigger upload usage user validation vendor " +
+	"version viewport watcher webhook widget window workflow worker workspace"
+).split(" ");
+
+const VERBS = [
+	"Add",
+	"Fix",
+	"Refactor",
+	"Speed up",
+	"Document",
+	"Remove",
+	"Test",
+	"Rename",
+	"Split",
+	"Cache",
+	"Validate",
+	"Migrate",
+	"Show",
+	"Hide",
+	"Retry",
+	"Log",
+] as const;
+
+const LABELS = [
+	"web",
+	"cli",
+	"api",
+	"docs",
+	"bug",
+	"perf",
+	"security",
+	"design",
+	"infra",
+	"mobile",
+	"search",
+	"sync",
+] as const;
+const PEOPLE = ["dana", "ravi", "mei", "sam", "agent-1", "agent-2"] as const;
+const PRIORITIES = ["urgent", "high", "medium", "low"] as const;
+const AREAS = ["guide", "reference", "adr", "specs", "runbooks", "design", "api", "notes"] as const;
+
+/** Mulberry32: small, fast and the same on every platform; good enough to vary a fixture. */
+function prng(seed: number): () => number {
+	let a = seed >>> 0;
+	return () => {
+		a = (a + 0x6d2b79f5) >>> 0;
+		let t = a;
+		t = Math.imul(t ^ (t >>> 15), t | 1);
+		t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+		return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+	};
+}
+
+class Draw {
+	readonly #next: () => number;
+	constructor(seed: number) {
+		this.#next = prng(seed);
+	}
+	/** An integer in [min, max]. */
+	int(min: number, max: number): number {
+		return min + Math.floor(this.#next() * (max - min + 1));
+	}
+	chance(p: number): boolean {
+		return this.#next() < p;
+	}
+	pick<T>(items: readonly T[]): T {
+		return items[this.int(0, items.length - 1)] as T;
+	}
+	some<T>(items: readonly T[], count: number): T[] {
+		const out: T[] = [];
+		while (out.length < Math.min(count, items.length)) {
+			const item = this.pick(items);
+			if (!out.includes(item)) out.push(item);
+		}
+		return out;
+	}
+	words(count: number): string {
+		return Array.from({ length: count }, () => this.pick(WORDS)).join(" ");
+	}
+	sentence(): string {
+		const text = this.words(this.int(6, 16));
+		return `${text[0]?.toUpperCase()}${text.slice(1)}.`;
+	}
+	paragraph(): string {
+		return Array.from({ length: this.int(2, 6) }, () => this.sentence()).join(" ");
+	}
+	/** A UUIDv7 for a moment, its random bits from the seed. */
+	uid(ms: number): string {
+		const hex = (n: number, digits: number): string => n.toString(16).padStart(digits, "0");
+		const random = (digits: number): string =>
+			Array.from({ length: digits }, () => hex(this.int(0, 15), 1)).join("");
+		const time = hex(ms, 12);
+		return `${time.slice(0, 8)}-${time.slice(8, 12)}-7${random(3)}-${hex(8 + this.int(0, 3), 1)}${random(3)}-${random(12)}`;
+	}
+}
+
+/** 2026-01-01T00:00:00Z: every created_at counts from here, so no clock reaches the files. */
+const EPOCH = Date.UTC(2026, 0, 1);
+
+function timestamp(ms: number): string {
+	return `${new Date(ms).toISOString().slice(0, 19)}Z`;
+}
+
+function slug(title: string): string {
+	const words = title
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, " ")
+		.trim()
+		.split(" ");
+	let out = "";
+	for (const word of words) {
+		const next = out === "" ? word : `${out}-${word}`;
+		if (next.length > 50) break;
+		out = next;
+	}
+	return out;
+}
+
+function capital(text: string): string {
+	return `${text[0]?.toUpperCase()}${text.slice(1)}`;
+}
+
+function write(path: string, text: string): void {
+	mkdirSync(dirname(path), { recursive: true });
+	writeFileSync(path, text);
+}
+
+function keyOf(name: string): string {
+	return name.slice(0, 3).toUpperCase();
+}
+
+/** Writes one project's descriptor, issues and documents. */
+function writeProject(
+	root: string,
+	draw: Draw,
+	index: number,
+	issues: number,
+	docs: number,
+): FixtureProject {
+	const name = NAMES[index % NAMES.length] ?? "Project";
+	const key =
+		index < NAMES.length ? keyOf(name) : `${keyOf(name)}${Math.floor(index / NAMES.length)}`;
+	const folder = index < NAMES.length ? name.toLowerCase() : `${name.toLowerCase()}-${index}`;
+	const path = join(root, folder);
+	const projectUid = draw.uid(EPOCH + index * 1000);
+
+	write(
+		join(path, ".shipfr/project.md"),
+		[
+			"---",
+			"schema_version: 1",
+			`uid: "${projectUid}"`,
+			`key: "${key}"`,
+			`name: "${name}"`,
+			`description: "The ${name} project of the ShipFR performance fixture."`,
+			`created_at: "${timestamp(EPOCH + index * 1000)}"`,
+			"documentation:",
+			"  - key: docs",
+			"    path: docs",
+			"    landing: README.md",
+			"---",
+			"",
+			draw.paragraph(),
+			"",
+		].join("\n"),
+	);
+
+	// Documents first, so issues can link them.
+	const docPaths: string[] = [];
+	for (let n = 0; n < docs; n++) {
+		const title = capital(draw.words(draw.int(2, 5)));
+		const file = n === 0 ? "README.md" : `${draw.pick(AREAS)}/${n}-${slug(title) || "doc"}.md`;
+		docPaths.push(`docs/${file}`);
+		const sections = Array.from({ length: draw.int(2, 6) }, () => {
+			const heading = `## ${capital(draw.words(draw.int(1, 4)))}`;
+			const body = Array.from({ length: draw.int(1, 4) }, () => draw.paragraph()).join("\n\n");
+			const mention = draw.chance(0.3) ? `\n\nSee ${key}-${draw.int(1, Math.max(1, issues))}.` : "";
+			return `${heading}\n\n${body}${mention}`;
+		});
+		write(
+			join(path, "docs", file),
+			`# ${title}\n\n${draw.paragraph()}\n\n${sections.join("\n\n")}\n`,
+		);
+	}
+
+	const uids: string[] = [];
+	for (let n = 1; n <= issues; n++) {
+		const created = EPOCH + index * 1000 + n * 60_000;
+		const uid = draw.uid(created);
+		uids.push(uid);
+		const title = `${draw.pick(VERBS)} ${draw.words(draw.int(2, 6))}`;
+		const roll = draw.int(1, 100);
+		const status =
+			roll <= 40 ? "todo" : roll <= 55 ? "in_progress" : roll <= 65 ? "review" : "done";
+		const lines = [
+			"---",
+			"schema_version: 1",
+			`uid: "${uid}"`,
+			`id: "${key}-${n}"`,
+			`project_uid: "${projectUid}"`,
+			`title: "${title}"`,
+			`status: ${status}`,
+			`created_at: "${timestamp(created)}"`,
+		];
+		if (draw.chance(0.7)) lines.push(`priority: ${draw.pick(PRIORITIES)}`);
+		if (draw.chance(0.5)) lines.push(`assignee: "${draw.pick(PEOPLE)}"`);
+		const labels = draw.some(LABELS, draw.int(0, 3));
+		if (labels.length > 0) lines.push("labels:", ...labels.map((label) => `  - ${label}`));
+		if (n > 1 && draw.chance(0.1)) {
+			const on = new Set(
+				Array.from({ length: draw.int(1, 2) }, () => uids[draw.int(0, n - 2)] ?? ""),
+			);
+			lines.push("blocked_by:", ...[...on].map((u) => `  - "${u}"`));
+		}
+		if (docPaths.length > 0 && draw.chance(0.1)) {
+			lines.push("documents:", ...draw.some(docPaths, draw.int(1, 2)).map((d) => `  - "${d}"`));
+		}
+		lines.push("---", "");
+		const body = Array.from({ length: draw.int(1, 4) }, () => draw.paragraph());
+		if (draw.chance(0.3)) {
+			body.push(
+				"## Notes",
+				Array.from(
+					{ length: draw.int(2, 4) },
+					() => `- [${draw.chance(0.5) ? "x" : " "}] ${draw.sentence()}`,
+				).join("\n"),
+			);
+		}
+		write(
+			join(path, ".shipfr/issues", `${key}-${n}-${slug(title)}.md`),
+			`${lines.join("\n")}\n${body.join("\n\n")}\n`,
+		);
+	}
+	return { key, name, path, issues, docs: docPaths };
+}
+
+function listFiles(folder: string): string[] {
+	const out: string[] = [];
+	for (const entry of readdirSync(folder, { withFileTypes: true })) {
+		const path = join(folder, entry.name);
+		if (entry.isDirectory()) out.push(...listFiles(path));
+		else out.push(path);
+	}
+	return out;
+}
+
+/** Writes the fixture and registers its projects. Throws if the built `shipfr` refuses one. */
+export function makeFixture(options: FixtureOptions): Fixture {
+	const home = options.home ?? mkdtempSync(join(tmpdir(), "shipfr-bench-"));
+	const dataHome = join(home, ".shipfr-data");
+	const root = join(home, "ShipFR");
+	const env: NodeJS.ProcessEnv = {
+		...Object.fromEntries(
+			Object.entries(process.env).filter(([key]) => !key.startsWith("SHIPFR_")),
+		),
+		HOME: home,
+		SHIPFR_HOME: dataHome,
+		SHIPFR_ACTOR: "bench",
+	};
+	const draw = new Draw(options.seed);
+	const share = (total: number, i: number): number =>
+		Math.floor(total / options.projects) + (i < total % options.projects ? 1 : 0);
+	const projects: FixtureProject[] = [];
+	for (let i = 0; i < options.projects; i++) {
+		projects.push(writeProject(root, draw, i, share(options.issues, i), share(options.docs, i)));
+	}
+	for (const project of projects) {
+		const added = spawnSync(
+			process.execPath,
+			[options.bin ?? DEV_BIN, "project", "add", project.path, "--json"],
+			{
+				cwd: home,
+				env,
+				encoding: "utf8",
+			},
+		);
+		if (added.status !== 0) {
+			throw new Error(`shipfr project add ${project.path} failed:\n${added.stdout}${added.stderr}`);
+		}
+	}
+	const hash = createHash("sha256");
+	let bytes = 0;
+	const files = listFiles(root)
+		.map((path) => relative(root, path))
+		.sort();
+	for (const file of files) {
+		const content = readFileSync(join(root, file));
+		bytes += content.length;
+		hash.update(`${file}\0`).update(content).update("\0");
+	}
+	return { home, dataHome, env, projects, digest: hash.digest("hex"), files: files.length, bytes };
+}
+
+/** Reads `--seed`, `--projects`, `--issues`, `--docs` and `--home` from argv-style options. */
+export function fixtureOptions(values: {
+	seed?: string | undefined;
+	projects?: string | undefined;
+	issues?: string | undefined;
+	docs?: string | undefined;
+	home?: string | undefined;
+}): FixtureOptions {
+	const number = (text: string | undefined, fallback: number, name: string): number => {
+		if (text === undefined) return fallback;
+		const n = Number(text);
+		if (!Number.isInteger(n) || n < 0)
+			throw new Error(`--${name} must be a whole number, not ${text}`);
+		return n;
+	};
+	const projects = number(values.projects, FULL.projects, "projects");
+	if (projects < 1) throw new Error("--projects must be at least 1");
+	return {
+		seed: number(values.seed, DEFAULT_SEED, "seed"),
+		projects,
+		issues: number(values.issues, FULL.issues, "issues"),
+		docs: number(values.docs, FULL.docs, "docs"),
+		...(values.home === undefined ? {} : { home: resolve(values.home) }),
+	};
+}
+
+export const FIXTURE_ARGS = {
+	seed: { type: "string" },
+	projects: { type: "string" },
+	issues: { type: "string" },
+	docs: { type: "string" },
+} as const;
+
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+	const { values } = parseArgs({ options: { ...FIXTURE_ARGS, home: { type: "string" } } });
+	const options = fixtureOptions(values);
+	const started = performance.now();
+	const fixture = makeFixture(options);
+	const seconds = ((performance.now() - started) / 1000).toFixed(1);
+	const issues = fixture.projects.reduce((sum, p) => sum + p.issues, 0);
+	const docs = fixture.projects.reduce((sum, p) => sum + p.docs.length, 0);
+	process.stdout.write(
+		[
+			`Fixture: seed ${options.seed}, ${fixture.projects.length} projects, ${issues} issues, ${docs} documents`,
+			`  ${fixture.files} files, ${(fixture.bytes / 1e6).toFixed(1)} MB, sha256 ${fixture.digest}, written in ${seconds} s`,
+			`  projects: ${fixture.projects.map((p) => p.key).join(" ")}`,
+			"",
+			"Use it (and delete the folder when done):",
+			`  export HOME=${fixture.home}`,
+			`  export SHIPFR_HOME=${fixture.dataHome}`,
+			"",
+		].join("\n"),
+	);
+}

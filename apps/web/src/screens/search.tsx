@@ -37,6 +37,7 @@ import {
 	hitHref,
 	hitKey,
 	queryOf,
+	SEARCH_INPUT_ID,
 	type SearchHit,
 	type SearchParams,
 	snippetParts,
@@ -45,18 +46,7 @@ import { findProject, projectName, projectRef } from "../state.ts";
 
 /** How long typing pauses before the search runs: fast enough to feel live, slow enough to skip mid-word queries. */
 const TYPING_PAUSE_MS = 120;
-/** The input's id, so `/` can focus it from anywhere (`focusSearchInput`). */
-const SEARCH_INPUT_ID = "search-input";
 const ALL = "all";
-
-/** Focuses the search view's input and selects its text, if the view is open; false otherwise. */
-export function focusSearchInput(): boolean {
-	const input = document.getElementById(SEARCH_INPUT_ID);
-	if (!(input instanceof HTMLInputElement)) return false;
-	input.focus();
-	input.select();
-	return true;
-}
 
 /**
  * The search view (SHIP-13.6): one box over every project or one, the results grouped as you type (an exact ID or path

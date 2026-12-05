@@ -1,0 +1,518 @@
+// The performance benchmark (SHIP-148): measures the built `shipfr` on the product brief's 19.7 workspace and prints
+// each measure beside its budget and the hardware it ran on. It is not part of `pnpm check`: it takes minutes and its
+// numbers belong to the machine. docs/performance.md has the budgets, the last results and how to read them.
+//
+//   pnpm build && pnpm build:web
+//   pnpm bench                            # node apps/shipfr/scripts/bench.ts [--runs <n>] [--cli-runs <n>] [--port <n>]
+//                                         #   [--seed <n>] [--projects <n>] [--issues <n>] [--docs <n>] [--json] [--keep]
+//
+// It writes the fixture (bench-fixture.ts) in a new temporary HOME and SHIPFR_HOME, so it never touches your data,
+// starts its own service on --port (4500 by default; a free port at or after it) and drives the installed Google Chrome
+// through playwright-core for the board (SHIPFR_BENCH_CHROME names another). Nothing reaches the network. At the end it
+// stops its service and removes the folder, unless --keep. The machine should be quiet: it prints the load average at
+// the start and the end, and a load above the core count makes every number worse.
+import { execFile, spawnSync } from "node:child_process";
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { cpus, loadavg, platform, release, totalmem } from "node:os";
+import { join, relative, resolve } from "node:path";
+import process from "node:process";
+import { fileURLToPath } from "node:url";
+import { parseArgs, promisify } from "node:util";
+import { type Browser, chromium } from "playwright-core";
+import {
+	DEV_BIN,
+	FIXTURE_ARGS,
+	type Fixture,
+	type FixtureProject,
+	fixtureOptions,
+	makeFixture,
+} from "./bench-fixture.ts";
+
+const run = promisify(execFile);
+
+const { values } = parseArgs({
+	options: {
+		...FIXTURE_ARGS,
+		runs: { type: "string", default: "50" },
+		"cli-runs": { type: "string", default: "20" },
+		port: { type: "string", default: "4500" },
+		bin: { type: "string" },
+		json: { type: "boolean", default: false },
+		keep: { type: "boolean", default: false },
+	},
+});
+const runs = Number(values.runs);
+const cliRuns = Number(values["cli-runs"]);
+const firstPort = Number(values.port);
+
+/**
+ * The `shipfr` measured: --bin, else the release bundle `pnpm release:pack` staged (what a person installs: one file,
+ * so it starts faster than the tsc build), else the tsc build, with a note.
+ */
+const RELEASE_BIN = fileURLToPath(new URL("../release/package/dist/bin.js", import.meta.url));
+const bin =
+	values.bin !== undefined ? resolve(values.bin) : existsSync(RELEASE_BIN) ? RELEASE_BIN : DEV_BIN;
+
+/** The brief's 19.7 budgets: most searches and operations within 200 ms, a useful board within a few seconds. */
+const OPERATION_MS = 200;
+const BOARD_MS = 3000;
+
+interface Row {
+	readonly group: string;
+	readonly name: string;
+	readonly samples: readonly number[];
+	/** The budget p95 is held to, in ms; none for a measure without one. */
+	readonly budget?: number;
+	readonly unit?: "ms" | "MB";
+}
+
+const rows: Row[] = [];
+const notes: string[] = [];
+
+function quantile(sorted: readonly number[], q: number): number {
+	if (sorted.length === 0) return Number.NaN;
+	const at = Math.min(sorted.length - 1, Math.ceil(q * sorted.length) - 1);
+	return sorted[Math.max(0, at)] as number;
+}
+
+function stats(samples: readonly number[]): { p50: number; p95: number; max: number } {
+	const sorted = [...samples].sort((a, b) => a - b);
+	return {
+		p50: quantile(sorted, 0.5),
+		p95: quantile(sorted, 0.95),
+		max: sorted.at(-1) ?? Number.NaN,
+	};
+}
+
+function progress(text: string): void {
+	process.stderr.write(`${text}\n`);
+}
+
+// --- the fixture and the service --------------------------------------------------------------------------------------
+
+const options = fixtureOptions(values);
+const loadBefore = loadavg();
+progress(
+	`Writing the fixture (seed ${options.seed}, ${options.projects} projects, ${options.issues} issues, ${options.docs} documents)...`,
+);
+const fixtureStart = performance.now();
+const fixture: Fixture = makeFixture({ ...options, bin });
+const fixtureSeconds = (performance.now() - fixtureStart) / 1000;
+const project = fixture.projects[0] as FixtureProject;
+const issueCount = fixture.projects.reduce((sum, p) => sum + p.issues, 0);
+const docCount = fixture.projects.reduce((sum, p) => sum + p.docs.length, 0);
+const cwd = fixture.home;
+
+interface Service {
+	readonly address: string;
+	readonly token: string;
+	readonly pid: number;
+}
+
+function shipfr(args: readonly string[], where = cwd): { ms: number; stdout: string } {
+	const started = performance.now();
+	const result = spawnSync(process.execPath, [bin, ...args], {
+		cwd: where,
+		env: fixture.env,
+		encoding: "utf8",
+		// A whole project's list as JSON is several MB.
+		maxBuffer: 256 * 2 ** 20,
+	});
+	const ms = performance.now() - started;
+	if (result.status !== 0) {
+		throw new Error(
+			`shipfr ${args.join(" ")} failed (${result.status}):\n${result.stdout}${result.stderr}`,
+		);
+	}
+	return { ms, stdout: result.stdout };
+}
+
+/** Starts the service on the first free port from --port, as `shipfr open` would on a stopped one. */
+function startService(): { ms: number; service: Service } {
+	let lastError: unknown;
+	for (let port = firstPort; port < firstPort + 20; port++) {
+		try {
+			const { ms } = shipfr(["service", "start", "--port", String(port)]);
+			const record = JSON.parse(
+				readFileSync(join(fixture.dataHome, "service", "service.json"), "utf8"),
+			) as Service;
+			return { ms, service: record };
+		} catch (error) {
+			lastError = error;
+		}
+	}
+	throw lastError;
+}
+
+function stopService(): void {
+	spawnSync(process.execPath, [bin, "service", "stop"], { cwd, env: fixture.env });
+}
+
+let service: Service | null = null;
+
+function running(): Service {
+	if (service === null) throw new Error("The service isn't running.");
+	return service;
+}
+
+async function call(method: string, input: unknown): Promise<{ ms: number; data: unknown }> {
+	const { address, token } = running();
+	const started = performance.now();
+	const response = await fetch(`${address}/v1/${method}`, {
+		method: "POST",
+		headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+		body: JSON.stringify(input),
+	});
+	const outcome = (await response.json()) as { ok: boolean; data?: unknown; error?: unknown };
+	const ms = performance.now() - started;
+	if (!outcome.ok) throw new Error(`${method} failed: ${JSON.stringify(outcome.error)}`);
+	return { ms, data: outcome.data };
+}
+
+/** The service's resident memory in MB, from `ps` (macOS and Linux). */
+async function rss(pid: number): Promise<number> {
+	const { stdout } = await run("ps", ["-o", "rss=", "-p", String(pid)]);
+	return Number(stdout.trim()) / 1024;
+}
+
+// --- the board ---------------------------------------------------------------------------------------------------------
+
+async function launchChrome(): Promise<Browser | null> {
+	const path = process.env.SHIPFR_BENCH_CHROME;
+	try {
+		return await chromium.launch(
+			path === undefined
+				? { channel: "chrome", headless: true }
+				: { executablePath: path, headless: true },
+		);
+	} catch (error) {
+		notes.push(
+			`No board measures: Chrome could not start (${(error as Error).message.split("\n")[0]}).`,
+		);
+		return null;
+	}
+}
+
+/** Opens the board in a new browser profile (no cache) from a sign-in link: the ms to the first issue row on screen. */
+async function board(browser: Browser, link: string): Promise<number> {
+	const context = await browser.newContext();
+	try {
+		const page = await context.newPage();
+		const since = performance.now();
+		await page.goto(link);
+		await page.locator("[data-issue]").first().waitFor({ state: "visible", timeout: 60_000 });
+		return performance.now() - since;
+	} finally {
+		await context.close();
+	}
+}
+
+/** A fresh one-time sign-in link to the first project's board, from `shipfr open --no-browser`. */
+function open(): { ms: number; url: string } {
+	const { ms, stdout } = shipfr(["open", "--no-browser", "--project", project.key, "--json"]);
+	return { ms, url: (JSON.parse(stdout) as { data: { url: string } }).data.url };
+}
+
+/**
+ * A start from a stopped service, as a person makes it: the service starts (`shipfr open` starts it the same way, on
+ * --port here), `shipfr open` makes the link, and the board shows in the browser. Cold has no search index (the first
+ * search builds it); warm keeps the one the last run left.
+ */
+async function start(kind: "cold" | "warm", browser: Browser | null): Promise<void> {
+	const group = kind === "cold" ? "Cold start (no search index)" : "Warm start (index kept)";
+	stopService();
+	if (kind === "cold") rmSync(join(fixture.dataHome, "index.sqlite"), { force: true });
+	const since = performance.now();
+	const started = startService();
+	service = started.service;
+	rows.push({ group, name: "service start", samples: [started.ms] });
+	const opened = open();
+	rows.push({ group, name: "shipfr open (the sign-in link)", samples: [opened.ms] });
+	if (browser !== null) {
+		const page = await board(browser, opened.url);
+		rows.push({ group, name: "board: sign-in link to issue rows", samples: [page] });
+		rows.push({
+			group,
+			name: "useful board from a stopped service",
+			samples: [performance.now() - since],
+			budget: BOARD_MS,
+		});
+		rows.push({
+			group,
+			name: "board again, service running",
+			samples: [await board(browser, open().url)],
+		});
+	}
+	const search = await call("search", { scope: { cwd, project: project.key }, query: "checkout" });
+	rows.push({ group, name: "first search in a project", samples: [search.ms] });
+	const all = await call("search", { scope: { cwd }, query: "webhook", all: true });
+	rows.push({ group, name: "first workspace search", samples: [all.ms] });
+}
+
+// --- operations ----------------------------------------------------------------------------------------------------------
+
+/** A deterministic sequence of issue numbers in the first project, so runs touch different files. */
+function issueNumber(n: number): number {
+	return ((n * 7919) % project.issues) + 1;
+}
+
+const scope = { cwd, project: project.key };
+
+interface Operation {
+	readonly name: string;
+	readonly service: (n: number) => Promise<number>;
+	readonly cli: (n: number) => readonly string[];
+}
+
+const SEARCHES: readonly {
+	name: string;
+	input: Record<string, unknown>;
+	cli: readonly string[];
+}[] = [
+	{ name: "search: one word", input: { query: "checkout" }, cli: ["checkout"] },
+	{ name: "search: two words", input: { query: "session token" }, cli: ["session", "token"] },
+	{ name: "search: phrase", input: { query: '"merge conflict"' }, cli: ['"merge conflict"'] },
+	{ name: "search: word start", input: { query: "migr" }, cli: ["migr"] },
+	{ name: "search: an ID", input: { query: `${project.key}-512` }, cli: [`${project.key}-512`] },
+	{
+		name: "search: word and filter",
+		input: { query: "cache", status: "todo" },
+		cli: ["cache", "--status", "todo"],
+	},
+];
+
+const operations: Operation[] = [
+	...SEARCHES.map((s) => ({
+		name: s.name,
+		service: async () => (await call("search", { scope, ...s.input })).ms,
+		cli: () => ["search", ...s.cli, "--project", project.key],
+	})),
+	{
+		name: "search: workspace, one word",
+		service: async () => (await call("search", { scope: { cwd }, query: "webhook", all: true })).ms,
+		cli: () => ["search", "webhook", "--all"],
+	},
+	{
+		name: "issue show",
+		service: async (n) =>
+			(await call("showIssue", { scope, ref: `${project.key}-${issueNumber(n)}` })).ms,
+		cli: (n) => ["issue", "show", `${project.key}-${issueNumber(n)}`, "--project", project.key],
+	},
+	{
+		name: "issue list: first page (50)",
+		service: async () => (await call("listIssues", { scope, limit: 50 })).ms,
+		cli: () => ["issue", "list", "--limit", "50", "--project", project.key],
+	},
+	{
+		name: `issue list: whole project (${project.issues})`,
+		service: async () => (await call("listIssues", { scope })).ms,
+		cli: () => ["issue", "list", "--project", project.key],
+	},
+	{
+		name: "issue create",
+		service: async (n) => (await call("createIssue", { scope, title: `Bench issue ${n}` })).ms,
+		cli: (n) => ["issue", "create", "--title", `Bench CLI issue ${n}`, "--project", project.key],
+	},
+	{
+		name: "issue edit (title)",
+		service: async (n) =>
+			(
+				await call("editIssue", {
+					scope,
+					ref: `${project.key}-${issueNumber(n)}`,
+					title: `Edited ${n}`,
+				})
+			).ms,
+		cli: (n) => [
+			"issue",
+			"edit",
+			`${project.key}-${issueNumber(n + 500)}`,
+			"--title",
+			`CLI edited ${n}`,
+			"--project",
+			project.key,
+		],
+	},
+	{
+		name: "issue move (status)",
+		service: async (n) =>
+			(
+				await call("editIssue", {
+					scope,
+					ref: `${project.key}-${issueNumber(n + 250)}`,
+					status: n % 2 === 0 ? "review" : "in_progress",
+				})
+			).ms,
+		cli: (n) => [
+			"issue",
+			"move",
+			`${project.key}-${issueNumber(n + 750)}`,
+			"--to",
+			n % 2 === 0 ? "review" : "in_progress",
+			"--project",
+			project.key,
+		],
+	},
+];
+
+async function measureService(): Promise<number> {
+	let peak = 0;
+	const pid = running().pid;
+	let sampling = true;
+	const sampler = (async () => {
+		while (sampling) {
+			peak = Math.max(peak, await rss(pid));
+			await new Promise((resolve) => setTimeout(resolve, 200));
+		}
+	})();
+	for (const operation of operations) {
+		progress(`  service: ${operation.name}`);
+		for (let n = 0; n < 3; n++) await operation.service(10_000 + n); // warm-up, not counted
+		const samples: number[] = [];
+		for (let n = 0; n < runs; n++) samples.push(await operation.service(n));
+		rows.push({
+			group: "At the service (HTTP)",
+			name: operation.name,
+			samples,
+			budget: OPERATION_MS,
+		});
+	}
+	sampling = false;
+	await sampler;
+	return peak;
+}
+
+function measureCli(): void {
+	const floor: number[] = [];
+	for (let n = 0; n < cliRuns; n++) floor.push(shipfr(["--version"]).ms);
+	rows.push({
+		group: "Through the CLI (service running)",
+		name: "shipfr --version (Node start, no work)",
+		samples: floor,
+	});
+	for (const operation of operations) {
+		progress(`  cli: ${operation.name}`);
+		shipfr([...operation.cli(20_000), "--json"]); // warm-up
+		const samples: number[] = [];
+		for (let n = 0; n < cliRuns; n++)
+			samples.push(shipfr([...operation.cli(1_000 + n), "--json"]).ms);
+		rows.push({
+			group: "Through the CLI (service running)",
+			name: operation.name,
+			samples,
+			budget: OPERATION_MS,
+		});
+	}
+}
+
+// --- the run ------------------------------------------------------------------------------------------------------------
+
+const version = shipfr(["--version"]).stdout.trim();
+let browser: Browser | null = null;
+try {
+	browser = await launchChrome();
+	progress("Cold start...");
+	await start("cold", browser);
+	await new Promise((resolve) => setTimeout(resolve, 3000));
+	const idle = await rss(running().pid);
+	progress("Operations at the service...");
+	const peak = await measureService();
+	progress("Operations through the CLI...");
+	measureCli();
+	const after = await rss(running().pid);
+	rows.push({
+		group: "Memory (service RSS)",
+		name: "idle, after a cold start and the board",
+		samples: [idle],
+		unit: "MB",
+	});
+	rows.push({
+		group: "Memory (service RSS)",
+		name: "loaded: peak during the operations",
+		samples: [peak],
+		unit: "MB",
+	});
+	rows.push({
+		group: "Memory (service RSS)",
+		name: "after every operation",
+		samples: [after],
+		unit: "MB",
+	});
+	progress("Warm start...");
+	await start("warm", browser);
+} finally {
+	stopService();
+	await browser?.close();
+	if (!values.keep) rmSync(fixture.home, { recursive: true, force: true });
+}
+const loadAfter = loadavg();
+
+// --- the report -----------------------------------------------------------------------------------------------------------
+
+const cpu = cpus();
+const hardware = {
+	cpu: `${cpu[0]?.model.trim() ?? "unknown"}, ${cpu.length} threads`,
+	memory: `${(totalmem() / 2 ** 30).toFixed(0)} GiB`,
+	os: `${platform()} ${release()}`,
+	node: process.version,
+	shipfr: version,
+	load: `${loadBefore.map((l) => l.toFixed(1)).join(" ")} before, ${loadAfter.map((l) => l.toFixed(1)).join(" ")} after`,
+};
+
+if (values.json) {
+	process.stdout.write(
+		`${JSON.stringify(
+			{
+				hardware,
+				fixture: { ...options, digest: fixture.digest, files: fixture.files, bytes: fixture.bytes },
+				runs,
+				cli_runs: cliRuns,
+				rows: rows.map((row) => ({ ...row, ...stats(row.samples) })),
+				notes,
+			},
+			null,
+			"\t",
+		)}\n`,
+	);
+} else {
+	const out: string[] = [
+		`## ShipFR benchmark, ${new Date().toISOString().slice(0, 10)}`,
+		"",
+		`- Binary: ${relative(process.cwd(), bin)}${bin === DEV_BIN ? " (the tsc build: `pnpm release:pack` stages the bundle a person installs, which starts faster)" : ""}`,
+		`- CPU: ${hardware.cpu}; memory ${hardware.memory}; ${hardware.os}; Node ${hardware.node}; shipfr ${hardware.shipfr}`,
+		`- Load average (1, 5, 15 min): ${hardware.load}`,
+		`- Fixture: seed ${options.seed}, ${fixture.projects.length} projects, ${issueCount} issues, ${docCount} documents; ${fixture.files} files, ${(fixture.bytes / 1e6).toFixed(1)} MB, sha256 ${fixture.digest.slice(0, 16)}, written in ${fixtureSeconds.toFixed(1)} s`,
+		`- Runs: ${runs} per operation at the service, ${cliRuns} through the CLI, each after a warm-up; operations in project ${project.key} (${project.issues} issues)`,
+		"",
+	];
+	let group = "";
+	for (const row of rows) {
+		if (row.group !== group) {
+			group = row.group;
+			const single = row.samples.length === 1;
+			out.push(
+				`### ${group}`,
+				"",
+				single ? "| Measure | Value | Budget |" : "| Measure | p50 | p95 | max | Budget |",
+			);
+			out.push(single ? "| --- | ---: | --- |" : "| --- | ---: | ---: | ---: | --- |");
+		}
+		const unit = row.unit ?? "ms";
+		const show = (n: number): string => `${n.toFixed(unit === "MB" ? 0 : n < 10 ? 1 : 0)} ${unit}`;
+		const s = stats(row.samples);
+		const verdict =
+			row.budget === undefined
+				? ""
+				: `${row.budget} ms: ${s.p95 <= row.budget ? "met" : s.p50 <= row.budget ? "p50 only" : "missed"}`;
+		out.push(
+			row.samples.length === 1
+				? `| ${row.name} | ${show(s.p50)} | ${verdict} |`
+				: `| ${row.name} | ${show(s.p50)} | ${show(s.p95)} | ${show(s.max)} | ${verdict} |`,
+		);
+		const next = rows[rows.indexOf(row) + 1];
+		if (next === undefined || next.group !== group) out.push("");
+	}
+	for (const note of notes) out.push(`- ${note}`);
+	if (existsSync(fixture.home)) out.push(`Fixture kept in ${fixture.home}`);
+	process.stdout.write(`${out.join("\n")}\n`);
+}

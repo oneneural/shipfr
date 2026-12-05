@@ -98,7 +98,7 @@ pnpm check                                # build, types, lint, then every test 
 pnpm release:pack && pnpm release:smoke   # pack the installable tarball and smoke-test it
 ```
 
-How to contribute: [CONTRIBUTING.md](CONTRIBUTING.md). The rules for agents and people changing the code: [AGENTS.md](AGENTS.md). How it is built: [ARCHITECTURE.md](ARCHITECTURE.md). Cutting a release: [docs/releasing.md](docs/releasing.md).
+How to contribute: [CONTRIBUTING.md](CONTRIBUTING.md). The rules for agents and people changing the code: [AGENTS.md](AGENTS.md). How it is built: [ARCHITECTURE.md](ARCHITECTURE.md). Cutting a release: [docs/releasing.md](docs/releasing.md). The performance budgets and their benchmark: [docs/performance.md](docs/performance.md).
 
 ## License
 
