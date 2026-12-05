@@ -132,6 +132,10 @@ With `--without-git` it runs only the agent loop, outside Git.
 
 Checks a tag against the version.
 
+### `scripts/private-refs.ts`
+
+Not a release script: `pnpm lint` runs it. It fails on a private reference in any Markdown file Git tracks or would add (test fixtures aside), printing `file:line:column  rule  match`. The rules are shapes, so the file names nothing private: a maintainer's agent names, home paths and folders, the organisation's other repositories, email addresses, tracker IDs and process roles (the last two allowed in the ADRs, whose README explains them). Product examples such as `m-1`, `decision-1` and `/Users/dana` are allowlisted there.
+
 ## The installable package
 
 The installable package is one tarball, `shipfr-<version>.tgz`, attached to each GitHub pre-release ([ADR 0002](../../../docs/adr/0002-ship-shipfr-as-one-bundled-file.md)). It holds:

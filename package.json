@@ -16,7 +16,7 @@
 		"build": "tsc -b",
 		"build:web": "pnpm --filter @shipfr/web build",
 		"typecheck": "pnpm -r --workspace-concurrency=1 run typecheck",
-		"lint": "biome ci . && sherif && knip",
+		"lint": "biome ci . && sherif && knip && node apps/shipfr/scripts/private-refs.ts",
 		"format": "biome check --write .",
 		"test": "vitest run",
 		"check": "pnpm build && pnpm build:web && pnpm typecheck && pnpm lint && pnpm test",
