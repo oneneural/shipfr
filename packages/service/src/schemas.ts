@@ -4,6 +4,7 @@ import type {
 	AddProjectInput,
 	ArchiveProjectInput,
 	BindRepositoryInput,
+	CheckImportBundleInput,
 	ClaimIssueInput,
 	CreateDocInput,
 	CreateIssueInput,
@@ -565,6 +566,14 @@ const importBacklog = exact<ImportBacklogInput>()(
 	}),
 );
 
+// `import check` (ADR 0019): the bundle to read, relative to the scope's folder.
+const checkImportBundle = exact<CheckImportBundleInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		bundle: text,
+	}),
+);
+
 /** Methods that take no input get `{}` as their body. */
 const none = z.strictObject({});
 
@@ -627,4 +636,5 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	submitIssue,
 	rankIssue,
 	importBacklog,
+	checkImportBundle,
 };

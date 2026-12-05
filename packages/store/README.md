@@ -23,6 +23,7 @@ The filesystem adapters core runs on: the user data folder, the project registry
   `settleDocumentWrite`) and writes one item of the descriptor's `documentation` (`editDescriptorList`, journaled like an issue edit; `settleDescriptorWrite`) ([data folder](docs/data-folder.md#reading-project-files)); `openDocument` is for tests that record which files a read opens.
 - `createBacklogReader()`: core's `BacklogReader` for the Backlog.md import:
   the config (`config.yml` inside, or Backlog.md 1.57's `backlog.config.yml` beside the folder) and the `.md` files of the folders the import reads, read-only and never through a symbolic link, with the source's revision ([data folder](docs/data-folder.md#reading-a-backlogmd-folder)).
+- `createBundleReader()`: core's `BundleReader` for `import check`: a bundle file, or a folder's `bundle.jsonl`, read-only and at most 64 MiB, with its revision over the bundle and `files/` beside it, never through a symbolic link ([data folder](docs/data-folder.md#reading-an-import-bundle)).
 - `createFileProjectLocks(dataFolder)`: core's `ProjectLocks`, one lock file per project in the data folder's `locks/`.
 - `createFileRuntimeStore(dataFolder, { retentionMs?, busyTimeoutMs? })`: core's `RuntimeStore` over `runtime.sqlite` (`node:sqlite`, loaded only when a write first opens it):
   the receipts of keyed writes, pruned after `RECEIPT_RETENTION_MS` (7 days), the write journal, claims, the claim epoch and earlier generations' holders (schema 4); `readFence` and `rotateEpoch` for the fence.

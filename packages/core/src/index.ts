@@ -9,6 +9,8 @@ export type {
 	BacklogFile,
 	BacklogFolderRead,
 	BacklogReader,
+	BundleRead,
+	BundleReader,
 	ClaimDecision,
 	ClaimEpoch,
 	ClaimKey,

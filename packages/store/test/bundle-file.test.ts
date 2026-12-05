@@ -1,0 +1,111 @@
+import { createHash } from "node:crypto";
+import { mkdirSync, realpathSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { BUNDLE_MAX_BYTES } from "@shipfr/contracts";
+import { describe, expect, it } from "vitest";
+import { createBundleReader } from "../src/index.ts";
+import { snapshot, tempFolder } from "./temp.ts";
+
+// SHIP-293.2, ADR 0019: the import reads a bundle file read-only, and names its revision over the bundle and every file
+// under files/ beside it, never through a symbolic link.
+
+function write(root: string, path: string, text: string): void {
+	mkdirSync(join(root, path, ".."), { recursive: true });
+	writeFileSync(join(root, path), text);
+}
+
+const sha = (text: string): string => createHash("sha256").update(text).digest("hex");
+const revision = (entries: [string, string][]): string =>
+	`sha256:${createHash("sha256")
+		.update(entries.map(([path, text]) => `${path}\n${sha(text)}\n`).join(""))
+		.digest("hex")}`;
+
+const BUNDLE = '{"shipfr_import":1,"source":{"name":"tickets"}}\n';
+
+describe("createBundleReader", () => {
+	it("reads a folder's bundle.jsonl and hashes files/ into the revision, writing nothing", async () => {
+		const root = realpathSync(tempFolder());
+		write(root, "export/bundle.jsonl", BUNDLE);
+		write(root, "export/files/a.png", "A");
+		write(root, "export/files/deep/b.pdf", "B");
+		write(root, "export/notes.txt", "not part of the bundle");
+		const before = snapshot(root);
+		const read = await createBundleReader().readBundle(root, "export");
+		expect(snapshot(root)).toStrictEqual(before);
+		expect(read).toStrictEqual({
+			kind: "read",
+			path: join(root, "export", "bundle.jsonl"),
+			bytes: new Uint8Array(Buffer.from(BUNDLE)),
+			files: 2,
+			skipped: [],
+			revision: revision([
+				["bundle.jsonl", BUNDLE],
+				["files/a.png", "A"],
+				["files/deep/b.pdf", "B"],
+			]),
+		});
+	});
+
+	it("reads a bundle file of any name; its revision names it as it is", async () => {
+		const root = realpathSync(tempFolder());
+		write(root, "acme.jsonl", BUNDLE);
+		const read = await createBundleReader().readBundle(root, "acme.jsonl");
+		if (read.kind !== "read") throw new Error(read.kind);
+		expect([read.path, read.files, read.revision]).toStrictEqual([
+			join(root, "acme.jsonl"),
+			0,
+			revision([["acme.jsonl", BUNDLE]]),
+		]);
+	});
+
+	it("leaves symbolic links under files/ out of the revision, listing them", async () => {
+		const root = realpathSync(tempFolder());
+		write(root, "b/bundle.jsonl", BUNDLE);
+		write(root, "b/files/a.png", "A");
+		write(root, "secret.txt", "S");
+		symlinkSync(join(root, "secret.txt"), join(root, "b/files/link.txt"));
+		const read = await createBundleReader().readBundle(root, "b");
+		if (read.kind !== "read") throw new Error(read.kind);
+		expect(read.files).toBe(1);
+		expect(read.skipped).toStrictEqual([
+			{ path: "files/link.txt", reason: "it is a symbolic link, which the import doesn't follow" },
+		]);
+		expect(read.revision).toBe(
+			revision([
+				["bundle.jsonl", BUNDLE],
+				["files/a.png", "A"],
+			]),
+		);
+	});
+
+	it("refuses a bundle.jsonl in a folder that is a symbolic link", async () => {
+		const root = realpathSync(tempFolder());
+		write(root, "elsewhere.jsonl", BUNDLE);
+		mkdirSync(join(root, "b"));
+		symlinkSync(join(root, "elsewhere.jsonl"), join(root, "b/bundle.jsonl"));
+		const read = await createBundleReader().readBundle(root, "b");
+		expect(read.kind).toBe("unreadable");
+	});
+
+	it("says what is missing: no path, or a folder without bundle.jsonl", async () => {
+		const root = realpathSync(tempFolder());
+		mkdirSync(join(root, "empty"));
+		const reader = createBundleReader();
+		expect(await reader.readBundle(root, "nope.jsonl")).toStrictEqual({ kind: "missing" });
+		expect(await reader.readBundle(root, "empty")).toStrictEqual({
+			kind: "no_bundle",
+			folder: join(root, "empty"),
+		});
+	});
+
+	it("refuses a bundle larger than BUNDLE_MAX_BYTES without reading it", async () => {
+		const root = realpathSync(tempFolder());
+		write(root, "big.jsonl", "");
+		truncateSync(join(root, "big.jsonl"), BUNDLE_MAX_BYTES + 1);
+		expect(await createBundleReader().readBundle(root, "big.jsonl")).toStrictEqual({
+			kind: "too_large",
+			path: join(root, "big.jsonl"),
+			size: BUNDLE_MAX_BYTES + 1,
+		});
+	});
+});

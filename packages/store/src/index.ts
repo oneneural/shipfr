@@ -1,5 +1,6 @@
 export { type AgentsFileOptions, createFileAgents } from "./agents.ts";
 export { createBacklogReader } from "./backlog-folder.ts";
+export { createBundleReader } from "./bundle-file.ts";
 export {
 	type ClientConfigFile,
 	type ClientConfigFormat,

@@ -1417,6 +1417,41 @@ export interface BacklogReader {
 	readBacklogFolder(base: string, path: string): Promise<BacklogFolderRead>;
 }
 
+/**
+ * An import bundle as the import reads it (ADR 0019, SHIP-293.2): `bundle.jsonl`'s bytes, and the revision over it and
+ * the files under `files/` beside it.
+ */
+export type BundleRead =
+	| {
+			readonly kind: "read";
+			/** The bundle file's real path. */
+			readonly path: string;
+			readonly bytes: Uint8Array;
+			/** How many files `files/` holds (read for the revision only). */
+			readonly files: number;
+			/** Entries of `files/` left out of the revision: a symbolic link, or anything that is not a file or folder. */
+			readonly skipped: readonly { readonly path: string; readonly reason: string }[];
+			/**
+			 * `sha256:` over the bundle file and each file under `files/`: for each, sorted by path, its path, a line feed,
+			 * its hexadecimal SHA-256 and a line feed.
+			 */
+			readonly revision: string;
+	  }
+	| { readonly kind: "missing" }
+	/** A folder that holds no `bundle.jsonl`. */
+	| { readonly kind: "no_bundle"; readonly folder: string }
+	| { readonly kind: "too_large"; readonly path: string; readonly size: number }
+	| { readonly kind: "unreadable"; readonly message: string };
+
+/** Reads import bundles, read-only, never creating, changing or locking anything (ADR 0019). */
+export interface BundleReader {
+	/**
+	 * The bundle at `path` resolved against `base`: a file, or a folder holding `bundle.jsonl`. `files/` is the folder
+	 * beside the bundle file. Larger than `BUNDLE_MAX_BYTES` is `too_large`.
+	 */
+	readBundle(base: string, path: string): Promise<BundleRead>;
+}
+
 export interface IdGenerator {
 	/** A new UUIDv7 in lowercase canonical form. */
 	uuid(): string;
@@ -1450,6 +1485,8 @@ export interface Ports {
 	readonly index: SearchIndex;
 	/** Backlog.md folders, read for the import (ADR 0017). */
 	readonly backlog: BacklogReader;
+	/** Reads import bundles for `import check` (ADR 0019). */
+	readonly bundle: BundleReader;
 	/** None: no one to tell (the CLI in-process). */
 	readonly events?: EventSink;
 }

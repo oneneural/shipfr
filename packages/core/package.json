@@ -28,5 +28,8 @@
 	"dependencies": {
 		"@shipfr/contracts": "workspace:*",
 		"@shipfr/markdown": "workspace:*"
+	},
+	"devDependencies": {
+		"ajv": "^8.20.0"
 	}
 }

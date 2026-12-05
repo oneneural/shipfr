@@ -3,6 +3,8 @@ import type {
 	BacklogImportCheck,
 	BacklogImportReport,
 	BacklogImportResult,
+	BundleCheck,
+	BundleRecordKind,
 	ImportCheckKind,
 	ImportRecordKind,
 } from "@shipfr/contracts";
@@ -345,4 +347,91 @@ function indentLines(text: string): string {
 		.split("\n")
 		.map((line) => `  ${line}`)
 		.join("\n");
+}
+
+/** The most problems `import check` prints; `--json` has every one the check lists. */
+const PROBLEMS_PRINTED = 50;
+
+const RECORD_NOUN: Readonly<Record<BundleRecordKind, string>> = {
+	issue: "issue",
+	milestone: "milestone",
+	document: "document",
+	person: "person",
+	comment: "comment",
+	attachment: "attachment",
+};
+
+/** `import check`: what the bundle is, its records, and each problem by line (ADR 0019). */
+export function bundleCheck(check: BundleCheck, ctx: HumanContext): string {
+	const { style } = ctx;
+	const { bundle, source } = check;
+	const held = check.counts.filter((c) => c.records > 0);
+	const about =
+		source === null
+			? []
+			: [
+					source.title,
+					source.converter === undefined ? undefined : `converter ${source.converter}`,
+					source.exported_at === undefined ? undefined : `exported ${source.exported_at}`,
+				].filter((v): v is string => v !== undefined);
+	const lines = [
+		...labelled(
+			[
+				[
+					"Bundle",
+					`${tilde(bundle.path, ctx.home)}  ${count(bundle.lines, "line")}  ${count(bundle.files, "file")} in files/  ${shortRevision(bundle.revision)}`,
+				],
+				["Source", source === null ? "(no valid header)" : [source.name, ...about].join("  ")],
+				[
+					"Records",
+					held.length === 0
+						? "none"
+						: held
+								.map((c) =>
+									count(c.records, RECORD_NOUN[c.kind], c.kind === "person" ? "people" : undefined),
+								)
+								.join(", "),
+				],
+			],
+			style,
+		),
+	];
+	if (check.problems.length > 0) {
+		const shownProblems = check.problems.slice(0, PROBLEMS_PRINTED);
+		const cut = (text: string): string => (text.length > 16 ? `${text.slice(0, 15)}…` : text);
+		const rows = columns(
+			shownProblems.map((p) => [
+				`line ${p.line}`,
+				p.kind ?? "-",
+				p.record === null ? "-" : cut(p.record),
+				"",
+			]),
+		);
+		lines.push("");
+		shownProblems.forEach((p, i) => {
+			const paint = p.severity === "error" ? style.error : style.warning;
+			lines.push(
+				`${rows[i] ?? ""}  ${paint(p.severity.padEnd(7))}  ${p.message} ${style.dim(`(${p.code})`)}`,
+			);
+		});
+		const more = check.errors + check.warnings - shownProblems.length;
+		if (more > 0) {
+			lines.push(
+				style.dim(
+					`and ${more} more; \`shipfr import check --json\` lists ${check.truncated ? `the first ${check.problems.length}` : "them all"}.`,
+				),
+			);
+		}
+	}
+	lines.push("");
+	lines.push(
+		check.valid
+			? style.ok(
+					`The bundle matches the import bundle schema${check.warnings > 0 ? `, with ${count(check.warnings, "warning")}` : ""}. Nothing was written.`,
+				)
+			: style.bold(
+					`${count(check.errors, "error")}, ${count(check.warnings, "warning")}. Nothing was written.`,
+				),
+	);
+	return `${lines.join("\n")}\n`;
 }

@@ -6,7 +6,7 @@ The ShipFR engine. Every rule lives here once, as pure commands and queries over
 
 - `createShipfr(ports)`: the in-process `ShipfrApi`, with `readImage` beside it (`Shipfr`, the service's `ImageReader`): `addProject`, `relocateProject`, `archiveProject`, `unarchiveProject`, `unregisterProject`, `listProjects`, `showProject`, `workspace`, `listIssues`, `readyIssues`, `nextIssue`, `showIssue`, `issueContext`, `editIssue`, `createIssue`,
   `addComment`, `listComments`, `claimIssue`, `renewClaim`, `releaseClaim`, `revokeClaim`, `resetClaims`, `listDocs`, `showDoc`, `showImage`, `mountDocs`, `unmountDocs`, `search`, `indexStatus`, `rebuildIndex`, `listAgents`, `showAgent`, `addAgent`, `removeAgent`, `startExecution`, `listExecutions`,
-  `showExecution`, `resumeExecution`, `postProgress`, `postHandoff`, `submitIssue` and `importBacklog`.
+  `showExecution`, `resumeExecution`, `postProgress`, `postHandoff`, `submitIssue`, `importBacklog` and `checkImportBundle`.
   Read operations get only the reading half of each port, so they can't write; `showIssue` and `issueContext` also get the search index, which they write only to repair its issue rows.
 - **Ports** that adapters implement: `ContentStore` (`ContentReader` and `ContentWriter`), `Registry` (`RegistryReader` and `RegistryWriter`), `AgentStore` (the user's agent profiles), `GitReader` (which work tree, repository and branch a folder is in), `ProjectLocks`, `Clock`, `IdGenerator`,
   `RuntimeStore` (receipts of keyed writes: `reserveKey`, `completeKey`, `releaseKey`; the write journal; claims: `updateClaim`, and `readClaim` and `readClaims` (a project's held claims in one read) from its reading half, `ClaimReader`; executions: their rows change in `updateClaim`'s transaction,
@@ -200,6 +200,8 @@ The ShipFR engine. Every rule lives here once, as pure commands and queries over
   the import applies (`import-apply.ts`) and the check plans again (`import-verify.ts`, level 1, with the reader's level 2).
   UIDs are UUIDv5 (`nameUid`).
   The rules are in [docs/import.md](docs/import.md).
+- **The import bundle's check** ([ADR 0019](../../docs/adr/0019-importing-from-any-source.md)): `checkImportBundle` reads a bundle through the `BundleReader` port, and `parseBundle` (`bundle-check.ts`) checks each line against `IMPORT_BUNDLE_SCHEMA` by reading the schema itself,
+  plus the rules one line can't say ([docs/import.md](docs/import.md#checking-a-bundle)).
 - **Search** ([ADR 0011](../../docs/adr/0011-search-through-a-rebuildable-index.md)): `search` brings the index up to date with every file in scope (comparing stamps, reading only changed files) and answers in the same commit: exact ID, UID or path first, then text matches.
   It writes only the index, through the `SearchIndex` port; `showIssue` and `issueContext` read its issue rows to find issues by UID and repair the rows of files they read; `indexStatus` only inspects it; `rebuildIndex` replaces all of it or one project's part.
   The rules are in [docs/search.md](docs/search.md).

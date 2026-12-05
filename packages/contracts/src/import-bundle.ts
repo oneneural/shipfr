@@ -1,3 +1,5 @@
+import type { Scope } from "./api.ts";
+import type { Diagnostic } from "./diagnostic.ts";
 import type { WorkflowCategory } from "./workflow.ts";
 
 /**
@@ -210,3 +212,62 @@ export const BUNDLE_RECORD_KEYS: Readonly<
 		optional: ["title", "url", "file", "sha256"],
 	},
 };
+
+/**
+ * `shipfr import check <bundle>` (ADR 0019, SHIP-293.2): reads a bundle and checks every line against the published
+ * schema (`IMPORT_BUNDLE_SCHEMA`) and the rules one line can't say, writing nothing.
+ */
+export interface CheckImportBundleInput {
+	readonly scope: Scope;
+	/** The bundle: a `.jsonl` file, or a folder holding `bundle.jsonl`, relative to `scope.cwd`. */
+	readonly bundle: string;
+}
+
+/** One problem of a bundle, at its 1-based line. */
+export interface BundleProblem extends Diagnostic {
+	readonly line: number;
+	/** What the line is, when that much could be read: the header or a record kind. */
+	readonly kind: BundleRecordKind | "header" | null;
+	/** The record's `id`, when it has a string one. */
+	readonly record: string | null;
+	/** The key the problem is about, as a path into the line (`source.name`, `relations[1].target`). */
+	readonly key?: string;
+}
+
+/** The bundle file a check or an import read. */
+export interface ImportBundleSummary {
+	/** The bundle file's real path. */
+	readonly path: string;
+	/**
+	 * `sha256:` over `bundle.jsonl` and each file under `files/` beside it: for each, sorted by path, its path, a line
+	 * feed, its hexadecimal SHA-256 and a line feed (ADR 0019, as the Backlog.md source's revision).
+	 */
+	readonly revision: string;
+	/** How many lines the bundle has, blank ones included. */
+	readonly lines: number;
+	/** How many files `files/` holds. */
+	readonly files: number;
+}
+
+/** What `import check` found. */
+export interface BundleCheck {
+	readonly bundle: ImportBundleSummary;
+	/** The header's `source`, when line 1 is a valid header. */
+	readonly source: ImportBundleHeader["source"] | null;
+	/** How many records of each kind the bundle holds, valid or not, in the schema's order. */
+	readonly counts: readonly { readonly kind: BundleRecordKind; readonly records: number }[];
+	/** Every problem in line order, at most `BUNDLE_PROBLEMS_SHOWN`; `errors` and `warnings` count them all. */
+	readonly problems: readonly BundleProblem[];
+	readonly errors: number;
+	readonly warnings: number;
+	/** True when there were more problems than `problems` lists. */
+	readonly truncated: boolean;
+	/** True when there is no error; warnings don't count. */
+	readonly valid: boolean;
+}
+
+/** The most problems a check lists. */
+export const BUNDLE_PROBLEMS_SHOWN = 1000;
+
+/** The largest `bundle.jsonl` ShipFR reads, in bytes. */
+export const BUNDLE_MAX_BYTES = 64 * 1024 * 1024;

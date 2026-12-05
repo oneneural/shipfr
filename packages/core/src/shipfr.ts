@@ -20,6 +20,7 @@ import {
 	unregisterProject,
 } from "./archive-project.ts";
 import { bindRepository, unbindRepository } from "./bind-repository.ts";
+import { checkImportBundle } from "./bundle-check.ts";
 import { type ClaimOperation, type ClaimRequest, parseRequest, resetClaims } from "./claims.ts";
 import { listComments } from "./comment-reads.ts";
 import { addComment } from "./comment-writes.ts";
@@ -590,6 +591,9 @@ export function createShipfr(ports: Ports): Shipfr {
 						});
 				}
 			}),
+		// `import check` (ADR 0019): reads the bundle, never a project, and writes nothing.
+		checkImportBundle: ({ scope, ...input }) =>
+			guard(() => checkImportBundle(ports.bundle, input, scope.cwd)),
 	};
 
 	/** The project a command that changes its registration names: required, by key, UID or path. */

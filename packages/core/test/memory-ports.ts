@@ -16,6 +16,8 @@ import type {
 	BacklogFile,
 	BacklogFolderRead,
 	BacklogReader,
+	BundleRead,
+	BundleReader,
 	ClaimDecision,
 	ClaimEpoch,
 	ClaimKey,
@@ -1834,6 +1836,21 @@ export class MemoryBacklog implements BacklogReader {
 	}
 }
 
+/** Bundles by their absolute path: a file's bytes; `reads` counts every read. */
+export class MemoryBundles implements BundleReader {
+	readonly files = new Map<string, Uint8Array>();
+	reads = 0;
+
+	async readBundle(base: string, path: string): Promise<BundleRead> {
+		this.reads += 1;
+		const absolute = path.startsWith("/") ? path : `${base.replace(/\/$/, "")}/${path}`;
+		const bytes = this.files.get(absolute) ?? this.files.get(`${absolute}/bundle.jsonl`);
+		if (bytes === undefined) return { kind: "missing" };
+		const file = this.files.has(absolute) ? absolute : `${absolute}/bundle.jsonl`;
+		return { kind: "read", path: file, bytes, files: 0, skipped: [], revision: revisionOf(bytes) };
+	}
+}
+
 const NOW = new Date("2026-11-29T12:34:56.789Z");
 export const NEW_UID = "019b3fa1-2ce8-7000-8000-0000000000aa";
 
@@ -1848,6 +1865,7 @@ export function memoryPorts(
 	agents = new MemoryAgents(),
 	home = new MemoryHome(),
 	backlog = new MemoryBacklog(),
+	bundle = new MemoryBundles(),
 ): Ports & {
 	content: MemoryContent;
 	registry: MemoryRegistry;
@@ -1859,6 +1877,7 @@ export function memoryPorts(
 	runtime: MemoryRuntime;
 	index: MemoryIndex;
 	backlog: MemoryBacklog;
+	bundle: MemoryBundles;
 } {
 	content.locks = locks;
 	registry.locks = locks;
@@ -1875,6 +1894,7 @@ export function memoryPorts(
 		runtime,
 		index,
 		backlog,
+		bundle,
 		clock: { now: () => NOW },
 		ids: { uuid: () => NEW_UID },
 	};

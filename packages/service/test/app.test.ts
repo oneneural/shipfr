@@ -230,6 +230,7 @@ const validInputs: Record<keyof ShipfrApi, unknown> = {
 		idempotency_key: "k-6",
 	},
 	importBacklog: { scope, folder: "backlog", mode: "dry_run" },
+	checkImportBundle: { scope, bundle: "bundle.jsonl" },
 	rankIssue: {
 		scope,
 		ref: "ATL-42",

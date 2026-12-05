@@ -76,7 +76,7 @@ export type ExecutionCode =
 	/** A submit for review without the changed source revision (ADR 0014): a warning in its result. */
 	| "execution.no_revision";
 
-/** Why the Backlog.md import refuses a record (ADR 0017). */
+/** Why an import refuses a record (ADR 0017), and what `import check` finds in a bundle (ADR 0019). */
 export type ImportCode =
 	/** A source file the import can't read: no frontmatter, invalid YAML, a missing `id` or `title`. */
 	| "import.source_invalid"
@@ -87,7 +87,23 @@ export type ImportCode =
 	/** The project has no mount for the record (`docs` for documents, `decisions` for decisions). */
 	| "import.mount_missing"
 	/** Two source records with the same ID. */
-	| "import.duplicate_id";
+	| "import.duplicate_id"
+	/** A bundle line that is not UTF-8, or a byte order mark before the header (SHIP-293.2). */
+	| "import.bundle_encoding"
+	/** A bundle line that is not a JSON object. */
+	| "import.bundle_json"
+	/** No header on line 1, or a header on another line. */
+	| "import.bundle_header"
+	/** A header whose `shipfr_import` this ShipFR doesn't read. */
+	| "import.bundle_version"
+	/** A key the schema doesn't name. */
+	| "import.bundle_key_unknown"
+	/** A required key that is missing. */
+	| "import.bundle_key_missing"
+	/** A value of the wrong type or form. */
+	| "import.bundle_value"
+	/** A warning: a link to a record the bundle doesn't hold; it is kept and reported as unresolved. */
+	| "import.bundle_unresolved";
 
 export type DiagnosticCode =
 	| MalformedCode
