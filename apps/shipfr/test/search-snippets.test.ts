@@ -87,8 +87,16 @@ describe("search results say why they matched (SHIP-311.1)", () => {
 		expect(result.hits.find((hit) => name(hit) === "FND-2")).toMatchObject({
 			title: "Plan the backup",
 			status: "todo",
+			status_label: "To Do",
+			status_category: "unstarted",
 			heading: "Recovery",
 			snippet: "Recovery Run the restore on a spare machine.",
+		});
+		// A state the presets don't have: its label is the project's workflow's, not its slug.
+		expect(result.hits.find((hit) => name(hit) === "FND-5")).toMatchObject({
+			status: "someday",
+			status_label: "Someday maybe",
+			status_category: "backlog",
 		});
 
 		const human = await m.run(["search", "recovery"], cwd);
@@ -98,6 +106,8 @@ describe("search results say why they matched (SHIP-311.1)", () => {
 			/^docs\/runbook\.md {2}Runbook › Restoring a backup\n {4}Follow the recovery steps, then run shipfr index rebuild\.\n/m,
 		);
 		expect(human.stdout).toMatch(/^FND-2 {2}Plan the backup › Recovery {2}\(To Do\)\n/m);
+		expect(human.stdout).toMatch(/^FND-5 {2}Tidy the repo {2}\(Someday maybe\)\n/m);
+		expect(human.stdout).not.toContain("(someday)");
 		expect(human.stdout).toMatch(/7 matches\.\n$/);
 
 		const mcp = (await mcpCall(m, cwd, "search", { query: "recovery" })) as {

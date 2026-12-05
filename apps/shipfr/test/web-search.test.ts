@@ -196,6 +196,32 @@ describe.skipIf(browser === null)("search in a browser (SHIP-13.6)", () => {
 		);
 	});
 
+	it("names each issue hit's status as its project's workflow labels it, a backlog state included (SHIP-311.1)", async () => {
+		const m = machine();
+		const finder = m.project("finder");
+		expect(shipfr(["project", "add"], finder, m).code).toBe(0);
+		await startService(m);
+		const open = JSON.parse(
+			shipfr(["open", "--no-browser", "--json"], finder, m).stdout,
+		) as Envelope<WebOpen>;
+		if (!open.ok) throw new Error(JSON.stringify(open.error));
+		const context = await (browser as Browser).newContext({
+			viewport: { width: 1440, height: 900 },
+		});
+		const page = await context.newPage();
+		await page.goto(open.data.url);
+		await page.waitForSelector('[data-issue="FND-1"]');
+		await page.goto(new URL("/search?q=recovery", page.url()).href);
+		await shows(page, `document.querySelectorAll("[data-hit]").length === 7`);
+		const status = (id: string): Promise<string> =>
+			js(
+				page,
+				`document.querySelector('[data-hit="${id}"] svg[role="img"]').getAttribute("aria-label")`,
+			);
+		expect(await status("FND-5")).toBe("Someday maybe");
+		expect(await status("FND-1")).toBe("To Do");
+	});
+
 	it("puts an exact ID or path first and opens it with Enter; ↑ ↓ and Enter work on the results", async () => {
 		const { page } = await signedIn();
 		const seen = visits(page);

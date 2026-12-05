@@ -56,6 +56,8 @@ For a text hit, the store gives the whole plain body and title with every match 
 `heading` names that section's heading (the matched heading itself when the match is in one); it is null above every heading and when the heading is the title.
 With no match in the body, the snippet is the title when it matched, else the start of the body; an exact hit's is the start of the body, leaving out a first heading that is the title.
 
+An issue hit's `status_label` and `status_category` are its state's in its project's workflow (`readWorkflow`, read only for the projects with issue hits on the page); null when the status isn't one of its states or the workflow can't be read.
+
 `archived` is true for every hit of an archived project (ADR 0013): a workspace search leaves those projects out unless `archived`, and a search of the project finds them.
 
 If the commit fails with `store.locked` on the file, the search runs again on `open({ memory: true })` and warns `index.bypassed`. The index's own notes (rebuilt, bypassed) become warnings. Search writes nothing but the index.

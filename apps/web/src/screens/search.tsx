@@ -440,7 +440,14 @@ function HitRow({
 		>
 			<span className="flex min-w-0 items-center gap-3 text-sm">
 				{hit.kind === "issue" ? (
-					<StatusIcon status={hit.status} />
+					<StatusIcon
+						status={hit.status}
+						state={
+							hit.status_label === null || hit.status_category === null
+								? null
+								: { label: hit.status_label, category: hit.status_category }
+						}
+					/>
 				) : hit.kind === "comment" ? (
 					<MessageSquare
 						className="size-3.5 shrink-0 text-muted-foreground"

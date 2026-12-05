@@ -22,14 +22,18 @@ export function StatusIcon({
 	status,
 	blocked = false,
 	className,
+	state,
 }: {
 	status: IssueStatus | null;
 	blocked?: boolean;
 	className?: string;
+	/** The state's label and category as the service gave them (a search hit's), over `StatesContext`'s. */
+	state?: { readonly label: string; readonly category: WorkflowCategory } | null;
 }): ReactElement {
 	const states = useStates();
-	const label = `${status === null ? "No status" : statusLabel(status, states)}${blocked ? ", blocked" : ""}`;
-	const category = status === null ? null : statusCategory(status, states);
+	const named = status === null ? "No status" : (state?.label ?? statusLabel(status, states));
+	const label = `${named}${blocked ? ", blocked" : ""}`;
+	const category = status === null ? null : (state?.category ?? statusCategory(status, states));
 	return (
 		<svg
 			viewBox="0 0 16 16"

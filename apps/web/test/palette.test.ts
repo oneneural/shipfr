@@ -125,6 +125,8 @@ const issueHit = (
 	id,
 	uid: `u-${id}`,
 	status: "todo",
+	status_label: "To Do",
+	status_category: "unstarted",
 	file: `.shipfr/issues/${id}.md`,
 });
 

@@ -5,6 +5,7 @@ key: "FND"
 name: "Finder"
 description: "Search ranking and snippets, for the search tests."
 created_at: "2026-12-05T09:00:00Z"
+workflow: finder.md
 documentation:
   - key: docs
     path: docs

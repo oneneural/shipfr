@@ -35,6 +35,8 @@ function issue(id: string | null, more: Partial<SearchHit> = {}): SearchHit {
 		id,
 		uid: id === null ? null : `uid-${id}`,
 		status: "todo",
+		status_label: "To Do",
+		status_category: "unstarted",
 		file: `.shipfr/issues/${id ?? "loose"}.md`,
 		...more,
 	} as SearchHit;

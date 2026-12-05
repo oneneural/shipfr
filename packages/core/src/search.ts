@@ -10,6 +10,7 @@ import {
 	type SearchHit,
 	type SearchInput,
 	type SearchResult,
+	type WorkflowState,
 } from "@shipfr/contracts";
 import { currentFiles, type IndexPorts, idKeyOf, updateOf } from "./index-files.ts";
 import { ISSUES_FOLDER } from "./issue-view.ts";
@@ -27,6 +28,7 @@ import { PortFailure } from "./ports.ts";
 import { exactOf, parseTerms } from "./search-query.ts";
 import { type Snippet, snippetAround, snippetHead } from "./snippet.ts";
 import { isStateSlug } from "./values.ts";
+import { readWorkflow } from "./workflow.ts";
 
 /** What a search runs over: the projects in scope, and whether that is the whole workspace. */
 export interface SearchScope {
@@ -193,9 +195,20 @@ export async function search(
 		...answer.exact.slice(offset, offset + limit).map((row) => ({ row, exact: true })),
 		...answer.rows.map((row) => ({ row, exact: false })),
 	];
+	// Each issue hit's status as its project's workflow labels it; read only for the projects with issue hits shown.
+	const states = new Map<string, readonly WorkflowState[]>();
+	for (const uid of new Set(
+		page.filter(({ row }) => row.kind === "issue").map(({ row }) => row.projectUid),
+	)) {
+		const project = byUid.get(uid);
+		if (project === undefined) continue;
+		states.set(uid, (await readWorkflow(ports.content, project)).definition?.states ?? []);
+	}
 	const hits = page.flatMap(({ row, exact }) => {
 		const project = byUid.get(row.projectUid);
-		return project === undefined ? [] : [hitOf(row, project, exact)];
+		return project === undefined
+			? []
+			: [hitOf(row, project, exact, states.get(row.projectUid) ?? [])];
 	});
 	return success(
 		{
@@ -217,7 +230,12 @@ export function noteWarning(note: IndexNote): Diagnostic {
 	};
 }
 
-function hitOf(row: IndexRow, detail: ProjectDetail, exact: boolean): SearchHit {
+function hitOf(
+	row: IndexRow,
+	detail: ProjectDetail,
+	exact: boolean,
+	states: readonly WorkflowState[],
+): SearchHit {
 	const project: ProjectRef = refOf(detail);
 	// A comment's title is its issue's, as indexed now.
 	const title = row.kind === "comment" ? (row.comment?.issueTitle ?? null) : row.title;
@@ -231,6 +249,7 @@ function hitOf(row: IndexRow, detail: ProjectDetail, exact: boolean): SearchHit 
 		archived: detail.archived_at !== null,
 	};
 	if (row.kind === "issue") {
+		const state = states.find((s) => s.slug === row.status);
 		return {
 			kind: "issue",
 			...common,
@@ -239,6 +258,8 @@ function hitOf(row: IndexRow, detail: ProjectDetail, exact: boolean): SearchHit 
 			uid: row.uid,
 			// The index holds the slug as the file has it, checked for its form only (ADR 0012).
 			status: isStateSlug(row.status) ? row.status : null,
+			status_label: state?.label ?? null,
+			status_category: state?.category ?? null,
 			file: `${ISSUES_FOLDER}/${row.path}`,
 		};
 	}

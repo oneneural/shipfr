@@ -46,7 +46,11 @@ export function searchResult(result: SearchResult, ctx: HumanContext): string {
 				? `comment on ${hit.issue.id ?? hit.issue.uid ?? "an unknown issue"}${hit.title === null ? "" : `  ${hit.title}`}`
 				: (hit.title ?? "(no title)");
 		const heading = hit.heading === null ? "" : style.dim(` › ${hit.heading}`);
-		const status = hit.kind === "issue" ? `  ${style.dim(`(${statusLabel(hit.status)})`)}` : "";
+		// The project's workflow names the state; a status it doesn't have reads as the presets name it, or as written.
+		const status =
+			hit.kind === "issue"
+				? `  ${style.dim(`(${hit.status_label ?? statusLabel(hit.status)})`)}`
+				: "";
 		const archived = hit.archived ? `  ${style.warning("archived")}` : "";
 		const tag =
 			hit.match === "text" ? "" : `  ${style.dim(hit.match === "id" ? "(the ID)" : "(the path)")}`;

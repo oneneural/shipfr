@@ -1,5 +1,6 @@
 import type { Scope } from "./api.ts";
 import type { IssueStatus, ProjectRef } from "./issue.ts";
+import type { WorkflowCategory } from "./workflow.ts";
 
 /** How many hits a search returns when it isn't told, and the most it returns at once. */
 export const SEARCH_LIMIT_DEFAULT = 20;
@@ -67,6 +68,12 @@ export interface IssueHit extends HitBase {
 	readonly id: string | null;
 	readonly uid: string | null;
 	readonly status: IssueStatus | null;
+	/**
+	 * The label and category of its status in its project's workflow (`Backlog`, `backlog`); null when the status is
+	 * none, isn't one of the workflow's states, or the workflow can't be read.
+	 */
+	readonly status_label: string | null;
+	readonly status_category: WorkflowCategory | null;
 	/** Relative to the project root, as in `IssueSummary`. */
 	readonly file: string;
 }
