@@ -1,30 +1,44 @@
 # The context pack
 
-How core builds an issue's context pack (SHIP-278.3, [ADR 0015](../../../docs/adr/0015-the-context-pack-and-mcp-setup-and-preflight.md#the-context-pack)). The output and its fields are in [the CLI's output reference](../../cli/docs/output.md#the-context-pack); the MCP tool is `issue_context` ([tools](../../mcp/docs/tools.md)).
+How core builds an issue's context pack ([ADR 0015](../../../docs/adr/0015-the-context-pack-and-mcp-setup-and-preflight.md#the-context-pack)).
+The output and its fields are in [the CLI's output reference](../../cli/docs/output.md#the-context-pack); the MCP tool is `issue_context` ([tools](../../mcp/docs/tools.md)).
 
 ## Files
 
-- `context.ts`: `issueContext`, which gathers the parts through the reading ports and returns `IssueContext`. `createShipfr` runs it as a project read (`inProject(scope, "read")`), so it never takes the project lock and never writes a project file; its only write is the lookup's repair of the search index's issue rows ([finding issues by UID](search.md#finding-issues-by-uid)).
+- `context.ts`: `issueContext`, which gathers the parts through the reading ports and returns `IssueContext`.
+  `createShipfr` runs it as a project read (`inProject(scope, "read")`), so it never takes the project lock and never writes a project file; its only write is the lookup's repair of the search index's issue rows ([finding issues by UID](search.md#finding-issues-by-uid)).
 - `@shipfr/markdown`'s `context-pack.ts`: `renderContextPack`, which fills the budget by the ADR's order and renders the Markdown, and the text rules (`contextText`, `fenceFor`, `capText`). Core decides what goes in; the renderer decides only bytes.
 
 ## What it reads
 
 1. **The input:** `budget_bytes` an integer from `CONTEXT_BUDGET_MIN` to `CONTEXT_BUDGET_MAX` (default `CONTEXT_BUDGET_DEFAULT`), `format` `markdown` or `json`, and a well-formed `holder` if one is given; otherwise `invalid_input`.
 2. **The workflow** (`readWorkflow`), as `workflow show` reads it.
-3. **The issue:** by readable ID, only the files whose name starts with that ID (`fileNameId`); through the lookup when none of them is the issue, or for a UID ([finding issues by UID](search.md#finding-issues-by-uid)), which reads only that issue's file once the index holds the others. The same `findIssue` rules as `issue show`, so a duplicate ID or UID is `identity.ambiguous_id`.
+3. **The issue:** by readable ID, only the files whose name starts with that ID (`fileNameId`); through the lookup when none of them is the issue, or for a UID ([finding issues by UID](search.md#finding-issues-by-uid)), which reads only that issue's file once the index holds the others.
+   The same `findIssue` rules as `issue show`, so a duplicate ID or UID is `identity.ambiguous_id`.
 4. **The claim:** one `readClaim` with the caller's holder token, which answers `holds` from a digest comparison and never returns the token. A missing runtime store gives `unknown`; `shownClaim` makes the same claim view `issue show` gives.
-5. **Prerequisites:** through the lookup, once, when `blocked_by` is not empty (a UID isn't in a file name): the files of the entries up to `CONTEXT_ROW_LIMIT` are read, every other issue stands in by its index row, then `resolvePrerequisite` for each entry in list order. One that names no issue is left out as `unreadable`. The answer is the one reading every issue file gives (`packages/core/test/issue-lookup.test.ts`).
+5. **Prerequisites:** through the lookup, once, when `blocked_by` is not empty (a UID isn't in a file name): the files of the entries up to `CONTEXT_ROW_LIMIT` are read, every other issue stands in by its index row, then `resolvePrerequisite` for each entry in list order.
+   One that names no issue is left out as `unreadable`.
+   The answer is the one reading every issue file gives (`packages/core/test/issue-lookup.test.ts`).
 6. **Executions:** `loadExecutions` for the issue and for each prerequisite, newest first; the last `## Handoff` entry of the newest execution that has one, as written (`entrySource`). A prerequisite's summary is capped at `CONTEXT_PREREQUISITE_HANDOFF_BYTES` at a line.
-7. **Comments** ([comments](comments.md)): the issue's comments, oldest first; the latest `CONTEXT_COMMENT_LIMIT` (20) readable ones are candidates, the rest one `limit` omission ("N more", read with `issue_comments <ref>`), and each unreadable file an `unreadable` omission. `## Comments` comes after the last handoff; the comments are filled after the body and before document texts, newest first, each whole or left out (`budget`), and shown oldest first. Each comment in is a source of kind `comment`, and `sections.comments` holds them in the JSON form.
+7. **Comments** ([comments](comments.md)): the issue's comments, oldest first; the latest `CONTEXT_COMMENT_LIMIT` (20) readable ones are candidates, the rest one `limit` omission ("N more", read with `issue_comments <ref>`), and each unreadable file an `unreadable` omission.
+   `## Comments` comes after the last handoff; the comments are filled after the body and before document texts, newest first, each whole or left out (`budget`), and shown oldest first.
+   Each comment in is a source of kind `comment`, and `sections.comments` holds them in the JSON form.
 8. **Documents:** each linked path through `findDocument`, as `doc show` resolves it; its text is the body after the frontmatter. One that is not a document is left out as `too_large`, `unreadable` or `unresolved` with the reason.
-9. **Repositories** ([ADR 0016](../../../docs/adr/0016-the-shipfr-home-and-repository-bindings.md#mcp-setup-and-the-context-pack)): the project's valid `repositories` items, already read with the project, each with this machine's binding from the registry. None, no section and the pack keeps its bytes; else `## Repositories` after the documents, with the descriptor as its source (`kind: "descriptor"`), filled whole or left out after the documents' rows and before the body, at most `CONTEXT_ROW_LIMIT` rows (the rest one `limit` omission, read with `project_show`).
+9. **Repositories** ([ADR 0016](../../../docs/adr/0016-the-shipfr-home-and-repository-bindings.md#mcp-setup-and-the-context-pack)): the project's valid `repositories` items, already read with the project, each with this machine's binding from the registry.
+   None, no section and the pack keeps its bytes;
+   else `## Repositories` after the documents, with the descriptor as its source (`kind: "descriptor"`), filled whole or left out after the documents' rows and before the body, at most `CONTEXT_ROW_LIMIT` rows (the rest one `limit` omission, read with `project_show`).
 
 ## What it decides
 
-- **Completion:** each state in the current state's `next` (every other state, in workflow order, for `any`) with its gates and whether the move is allowed now, judged by `moveReasons` with the caller's claim; the submit target, the first `review`-category state reachable now; the route to done, the shortest path by `next` to a `done`-category state, ties broken by workflow order.
+- **Completion:** each state in the current state's `next` (every other state, in workflow order, for `any`) with its gates and whether the move is allowed now, judged by `moveReasons` with the caller's claim; the submit target, the first `review`-category state reachable now;
+  the route to done, the shortest path by `next` to a `done`-category state, ties broken by workflow order.
 - **Left out by limit:** rows past `CONTEXT_ROW_LIMIT` are one `limit` omission per section.
-- **The answer:** `renderContextPack` returns the Markdown, its size, the pack revision and what it left out or cut; `context.budget_too_small` (with `details.required_bytes`) when the required parts alone don't fit. `sources` lists every file read in the pack's order with `included` (`whole`, `cut` or `omitted`), and the `context.omitted` warning is added when anything was left out or cut. The JSON form carries the same content as `sections`, with the same `pack_revision`.
+- **The answer:** `renderContextPack` returns the Markdown, its size, the pack revision and what it left out or cut; `context.budget_too_small` (with `details.required_bytes`) when the required parts alone don't fit.
+  `sources` lists every file read in the pack's order with `included` (`whole`, `cut` or `omitted`), and the `context.omitted` warning is added when anything was left out or cut.
+  The JSON form carries the same content as `sections`, with the same `pack_revision`.
 
 ## Same inputs, same bytes
 
-Nothing in the pack depends on time beyond the claim's liveness, on the session, or on a path outside the project other than the bound checkouts this machine's registry records (as it holds `runtime.sqlite`'s claims), never on the folder the call came from: the same files, claims, caller and arguments give the same bytes. `packages/core/test/context.test.ts` checks the ADR's two examples byte for byte, the cut and omission rules, and that a run writes nothing; `apps/shipfr/test/context.test.ts` checks the same bytes in-process, through the service and over MCP.
+Nothing in the pack depends on time beyond the claim's liveness, on the session, or on a path outside the project other than the bound checkouts this machine's registry records (as it holds `runtime.sqlite`'s claims), never on the folder the call came from:
+the same files, claims, caller and arguments give the same bytes.
+`packages/core/test/context.test.ts` checks the ADR's two examples byte for byte, the cut and omission rules, and that a run writes nothing; `apps/shipfr/test/context.test.ts` checks the same bytes in-process, through the service and over MCP.

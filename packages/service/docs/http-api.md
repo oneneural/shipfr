@@ -1,12 +1,14 @@
 # The service's HTTP API
 
-Version 1, on `http://127.0.0.1:<port>` only. The route table and the statuses are constants in `@shipfr/contracts` (`API_ROUTES`, `HTTP_STATUS`, `WEB_CODE_ROUTE`, `WEB_SIGN_IN_ROUTE`); `@shipfr/client` is the one client. The same port serves the web app ([below](#the-web-app), [ADR 0007](../../../docs/adr/0007-the-web-app-packaging-and-sign-in.md)).
+Version 1, on `http://127.0.0.1:<port>` only.
+The route table and the statuses are constants in `@shipfr/contracts` (`API_ROUTES`, `HTTP_STATUS`, `WEB_CODE_ROUTE`, `WEB_SIGN_IN_ROUTE`); `@shipfr/client` is the one client.
+The same port serves the web app ([below](#the-web-app), [ADR 0007](../../../docs/adr/0007-the-web-app-packaging-and-sign-in.md)).
 
 ## Routes
 
 | Route | Body | Answer |
 | --- | --- | --- |
-| `POST /v1/addProject`, `createProject`, `setHome`, `relocateProject`, `archiveProject`, `unarchiveProject`, `unregisterProject`, `showProject`, `listIssues`, `readyIssues`, `nextIssue`, `showIssue`, `issueContext`, `editIssue`, `createIssue`, `addComment`, `listComments`, `listMilestones`, `showMilestone`, `createMilestone`, `editMilestone`, `claimIssue`, `renewClaim`, `releaseClaim`, `revokeClaim`, `resetClaims`, `listDocs`, `showDoc`, `createDoc`, `updateDoc`, `mountDocs`, `unmountDocs`, `showWorkflow`, `validateWorkflow`, `useWorkflow`, `search`, `indexStatus`, `rebuildIndex`, `addAgent`, `showAgent`, `removeAgent`, `startExecution`, `listExecutions`, `showExecution`, `resumeExecution`, `postProgress`, `postHandoff`, `submitIssue`, `importBacklog` | The method's input as JSON (`AddProjectInput`, `ArchiveProjectInput` (`cwd`, `ref`), `ScopeInput`, `EditIssueInput`, `ClaimIssueInput`, `ShowDocInput` and the rest) | The method's `Outcome` |
+| `POST /v1/<method>`, for each method listed below | The method's input as JSON (`AddProjectInput`, `ArchiveProjectInput` (`cwd`, `ref`), `ScopeInput`, `EditIssueInput`, `ClaimIssueInput`, `ShowDocInput` and the rest) | The method's `Outcome` |
 | `POST /v1/listProjects`, `POST /v1/workspace`, `POST /v1/home`, `POST /v1/listAgents` | `{}` | The method's `Outcome` |
 | `GET /v1/service` | none | `Outcome<ServiceStatus>`; `requests` counts the requests answered before this one |
 | `GET /v1/events` | none; optionally `Last-Event-ID: <cursor>` | `text/event-stream` of `ServiceEvent`s ([events](#events)) |
@@ -15,7 +17,36 @@ Version 1, on `http://127.0.0.1:<port>` only. The route table and the statuses a
 | `GET /signin?code=<code>&to=<path>` | none | `303` to `to`, with the session cookie when the code was good ([sign-in](#sign-in)) |
 | `GET` anything else outside `/v1/` | none | The web app ([below](#the-web-app)) |
 
-The answer is the same `Outcome` the in-process API returns, warnings included, so a client sees the same contract either way. `home`, `setHome`, `createProject`, `listProjects` and `workspace` resolve the ShipFR home with the service's own environment (`SHIPFR_PROJECTS_HOME`, else the registry's `home`, else `~/ShipFR`; [ADR 0016](../../../docs/adr/0016-the-shipfr-home-and-repository-bindings.md)); the CLI runs them in-process when its own environment sets the variable. A project `createProject` makes is followed by the watching before the answer, as for `addProject`. `listIssues` and `listDocs` take optional `limit` (1 to 200) and `cursor` and answer with `next_cursor`: the same pages as the CLI's `--limit` and `--cursor` ([paging](../../cli/docs/output.md#paging-a-list)); without them the list is whole. `readyIssues` (`ReadyIssuesInput`: `scope`, `limit?` 1 to 100, `cursor?`) answers `ReadyList`, the CLI's `issue ready` ([ready work](../../cli/docs/output.md#ready-work)); it reads only. `nextIssue` (`NextIssueInput`: `scope`, `claim?`, `holder?`, `lease_minutes?`, `idempotency_key?`) answers `NextIssue`, the CLI's `issue next` ([next](../../cli/docs/output.md#next)): without `claim` a read, with `claim` and the caller's `holder` the first ready issue claimed in one step, safe to send again with its key; nothing ready is `ready.none` (404). `createDoc` (`CreateDocInput`) and `updateDoc` (`UpdateDocInput`, whose `expected_revision` is required) write a document inside a mount and answer `DocWriteResult`, the CLI's `doc create` and `doc update` ([documents](../../cli/docs/output.md#documents)). `importBacklog` (`ImportBacklogInput`: `scope`, `folder` relative to the scope's `cwd`, `mode` `dry_run`, `apply` or `verify`, and with `apply` the dry run's `source_revision`) reads a Backlog.md folder with the service's own permissions and answers the CLI's `import backlog` ([the import](../../cli/docs/output.md#importing-from-backlogmd)): `dry_run` and `verify` write nothing; `apply` writes the plan into an empty project under its lock and publishes one `project.edited` with `fields: ["import"]` for the whole import. `editIssue`, `createIssue`, `createDoc` and `updateDoc` take an optional `idempotency_key`: a request sent again with the same key and body is applied at most once and answers the first `Outcome` (with the warning `idempotency.replayed`), so a client whose answer was lost may send it again ([MCP does once](../../mcp/docs/tools.md#the-service)). `claimIssue`, `renewClaim` and `releaseClaim` take the caller's `holder` (`token`, `actor`, `via`), and `editIssue` an optional one, which a status change or a block on a claimed issue needs (SHIP-12.6, SHIP-83: `blocked`, `blocked_type`, `blocked_reason`, `blocked_owner` and `blocked_next_action` on `EditIssueInput`), and an optional `actor` that only names a caller without one in a refusal's hint; `add_blocked_by` and `remove_blocked_by` change dependencies and need no claim; `criteria` (`section`, `action`, `ids` or `texts`) adds, checks, unchecks or removes acceptance criteria and Definition of Done items, and checking or unchecking one on a claimed issue needs the holder, as does a new `body` that changes a box (SHIP-84); `task_item` (`line`, `checked`) sets one task-list box by its file line, the web page's tick, fenced the same way when the box is a criterion (SHIP-271.8, [criteria](../../core/docs/criteria.md#one-box-by-its-line)); `section` (`name`, `mode` `append` or `set`, `text`) writes one `##` section of the body, open on a claimed issue, and names the holder's profile or the `actor` in an appended entry (SHIP-282.8, [sections](../../core/docs/sections.md)); `listIssues` also takes `label`, `assignee` and `type` lists; `createIssue` takes `acceptance_criteria`; `editIssue` and `createIssue` take `dry_run`, which makes every check and writes nothing, answering what the write would with `dry_run: true` (SHIP-300.6, [dry runs](../../cli/docs/output.md#dry-runs)); `check` (only check, write nothing) and `override` (`{ reason }`, a person's override of the workflow's transition and gates, which the CLI sends and MCP never does) go with a `status` (SHIP-82, [moves](../../core/docs/moves.md)); a refused move is `workflow.transition_refused` with every reason in `details.reasons`; the holder and actor are not part of a key's request; the service keeps only the token's SHA-256 and never answers, logs or streams it ([ADR 0009](../../../docs/adr/0009-claims-are-leases-in-the-runtime-store.md)). A repeat by the same holder changes nothing more, so these may be sent again too. A body that isn't JSON, or doesn't fit the method's input exactly (a missing or unknown key, a wrong type, `null` for a key that is absent when unset), is `invalid_input` with the paths in `details.issues`, and the method isn't called. Core still checks every value.
+The methods with an input: `addProject`, `createProject`, `setHome`, `relocateProject`, `archiveProject`, `unarchiveProject`, `unregisterProject`, `showProject`, `listIssues`, `readyIssues`, `nextIssue`, `showIssue`, `issueContext`, `editIssue`, `createIssue`, `addComment`, `listComments`,
+`listMilestones`, `showMilestone`, `createMilestone`, `editMilestone`, `claimIssue`, `renewClaim`, `releaseClaim`, `revokeClaim`, `resetClaims`, `listDocs`, `showDoc`, `createDoc`, `updateDoc`, `mountDocs`, `unmountDocs`, `showWorkflow`, `validateWorkflow`, `useWorkflow`, `search`, `indexStatus`,
+`rebuildIndex`, `addAgent`, `showAgent`, `removeAgent`, `startExecution`, `listExecutions`, `showExecution`, `resumeExecution`, `postProgress`, `postHandoff`, `submitIssue`, `importBacklog`.
+
+The answer is the same `Outcome` the in-process API returns, warnings included, so a client sees the same contract either way.
+`home`, `setHome`, `createProject`, `listProjects` and `workspace` resolve the ShipFR home with the service's own environment (`SHIPFR_PROJECTS_HOME`, else the registry's `home`, else `~/ShipFR`; [ADR 0016](../../../docs/adr/0016-the-shipfr-home-and-repository-bindings.md));
+the CLI runs them in-process when its own environment sets the variable.
+A project `createProject` makes is followed by the watching before the answer, as for `addProject`.
+`listIssues` and `listDocs` take optional `limit` (1 to 200) and `cursor` and answer with `next_cursor`: the same pages as the CLI's `--limit` and `--cursor` ([paging](../../cli/docs/output.md#paging-a-list)); without them the list is whole.
+`readyIssues` (`ReadyIssuesInput`: `scope`, `limit?` 1 to 100, `cursor?`) answers `ReadyList`, the CLI's `issue ready` ([ready work](../../cli/docs/output.md#ready-work)); it reads only.
+`nextIssue` (`NextIssueInput`: `scope`, `claim?`, `holder?`, `lease_minutes?`, `idempotency_key?`) answers `NextIssue`, the CLI's `issue next` ([next](../../cli/docs/output.md#next)):
+without `claim` a read, with `claim` and the caller's `holder` the first ready issue claimed in one step, safe to send again with its key; nothing ready is `ready.none` (404).
+`createDoc` (`CreateDocInput`) and `updateDoc` (`UpdateDocInput`, whose `expected_revision` is required) write a document inside a mount and answer `DocWriteResult`, the CLI's `doc create` and `doc update` ([documents](../../cli/docs/output.md#documents)).
+`importBacklog` (`ImportBacklogInput`: `scope`, `folder` relative to the scope's `cwd`, `mode` `dry_run`, `apply` or `verify`,
+and with `apply` the dry run's `source_revision`) reads a Backlog.md folder with the service's own permissions and answers the CLI's `import backlog` ([the import](../../cli/docs/output.md#importing-from-backlogmd)): `dry_run` and `verify` write nothing;
+`apply` writes the plan into an empty project under its lock and publishes one `project.edited` with `fields: ["import"]` for the whole import.
+`editIssue`, `createIssue`, `createDoc` and `updateDoc` take an optional `idempotency_key`:
+a request sent again with the same key and body is applied at most once and answers the first `Outcome` (with the warning `idempotency.replayed`), so a client whose answer was lost may send it again ([MCP does once](../../mcp/docs/tools.md#the-service)).
+`claimIssue`, `renewClaim` and `releaseClaim` take the caller's `holder` (`token`, `actor`, `via`), and `editIssue` an optional one, which a status change or a block on a claimed issue needs (`blocked`, `blocked_type`, `blocked_reason`, `blocked_owner` and `blocked_next_action` on `EditIssueInput`),
+and an optional `actor` that only names a caller without one in a refusal's hint; `add_blocked_by` and `remove_blocked_by` change dependencies and need no claim; `criteria` (`section`, `action`, `ids` or `texts`) adds, checks, unchecks or removes acceptance criteria and Definition of Done items,
+and checking or unchecking one on a claimed issue needs the holder, as does a new `body` that changes a box; `task_item` (`line`, `checked`) sets one task-list box by its file line, the web page's tick,
+fenced the same way when the box is a criterion ([criteria](../../core/docs/criteria.md#one-box-by-its-line)); `section` (`name`, `mode` `append` or `set`, `text`) writes one `##` section of the body, open on a claimed issue,
+and names the holder's profile or the `actor` in an appended entry ([sections](../../core/docs/sections.md)); `listIssues` also takes `label`, `assignee` and `type` lists; `createIssue` takes `acceptance_criteria`; `editIssue` and `createIssue` take `dry_run`,
+which makes every check and writes nothing, answering what the write would with `dry_run: true` ([dry runs](../../cli/docs/output.md#dry-runs));
+`check` (only check, write nothing) and `override` (`{ reason }`, a person's override of the workflow's transition and gates, which the CLI sends and MCP never does) go with a `status` ([moves](../../core/docs/moves.md));
+a refused move is `workflow.transition_refused` with every reason in `details.reasons`; the holder and actor are not part of a key's request; the service keeps only the token's SHA-256 and never answers,
+logs or streams it ([ADR 0009](../../../docs/adr/0009-claims-are-leases-in-the-runtime-store.md)).
+A repeat by the same holder changes nothing more, so these may be sent again too.
+A body that isn't JSON, or doesn't fit the method's input exactly (a missing or unknown key, a wrong type, `null` for a key that is absent when unset), is `invalid_input` with the paths in `details.issues`, and the method isn't called.
+Core still checks every value.
 
 ## Statuses
 
@@ -24,13 +55,19 @@ The answer is the same `Outcome` the in-process API returns, warnings included, 
 | 200 | Success |
 | 400 | `invalid_argument` |
 | 401 | No `Authorization: Bearer <token>` and no valid session cookie, or the wrong token (`service.refused`, `details.reason: "token"`) |
-| 403 | A `Host` other than `127.0.0.1:<port>` or `localhost:<port>` (`reason: "host"`), an `Origin` other than `http://127.0.0.1:<port>` or `http://localhost:<port>`, or a cookie request from another site, or a cookie POST without `Origin` or a JSON `Content-Type` (`reason: "origin"`), or a cookie on a route it may not call (`reason: "token"`) (`service.refused`) |
+| 403 | `service.refused`: a wrong `Host` or `Origin`, or a cookie request the service doesn't take ([below](#what-403-refuses)) |
 | 404 | `not_found`, or an unknown route |
 | 409 | `ambiguous_project`, `ambiguous_issue`, `recovery_required`, `conflict` |
 | 413 | A body over 8 MiB (`invalid_input`) |
 | 422 | `validation_failed`, `schema_unsupported` |
 | 503 | `store_unavailable` |
 | 500 | `io_failure`, `internal` (a method that throws is `internal`) |
+
+### What 403 refuses
+
+- A `Host` other than `127.0.0.1:<port>` or `localhost:<port>` (`reason: "host"`).
+- An `Origin` other than `http://127.0.0.1:<port>` or `http://localhost:<port>`, a cookie request from another site, or a cookie POST without `Origin` or a JSON `Content-Type` (`reason: "origin"`).
+- A cookie on a route it may not call (`reason: "token"`).
 
 The body of every answer is an `Outcome`; clients read it and not the status.
 
@@ -39,14 +76,27 @@ The body of every answer is an `Outcome`; clients read it and not the status.
 - **Token:** 32 random bytes, base64url, new at each start, in the record (`service/service.json`, mode 0600 in a 0700 folder). Compared through SHA-256 in constant time.
 - **Host and Origin:** the Host check stops DNS rebinding (a page that points its own name at 127.0.0.1). A browser Origin that is not the service's own is refused even with the token. No CORS headers are sent.
 - **Loopback only:** the server listens on 127.0.0.1, never 0.0.0.0 or `::`.
-- **Browser session:** a request with no `Authorization` header may carry the session cookie instead ([sign-in](#sign-in)). It passes only for [ADR 0020](../../../docs/adr/0020-browser-writes.md)'s methods: the reads the web app uses (`listProjects`, `showProject`, `listIssues`, `showIssue`, `listComments` (SHIP-300.5), `listMilestones`, `showMilestone`, `listDocs`, `showDoc`, `search`, `indexStatus`, `showWorkflow`, `listAgents`, and `readyIssues` and `listExecutions` for Home (SHIP-299.4)) and the writes `createIssue`, `editIssue`, `rankIssue` (SHIP-289.3), `resetClaims` (SHIP-289.9) and `createProject` (SHIP-299.3, a new folder in the home only: `addProject` and `setHome` still need the token); plus `GET /v1/events` and `GET /v1/service`. Every other method (`addComment` among them: the browser reads comments, never writes one; `nextIssue` and the execution writes too: it reads ready work and executions, never takes or works one), `rebuildIndex`, stop and a new sign-in code need the token (403, `reason: "token"`). `Sec-Fetch-Site`, if sent, must be `same-origin`, and every POST must carry `Origin` (the service's own) and `Content-Type: application/json`, so no form another page could send without a preflight is read (403, `reason: "origin"`). The browser is the local user who signed it in, so a `createIssue`, `editIssue`, `rankIssue`, `resetClaims` or `createProject` it sends is made as the user the service runs as: the service sets its `actor` to that name, replacing any the page sent (SHIP-271.8, ADR 0020), and drops any `holder` (and an edit's `override`), since a page holds no claim and has no override (ADR 0020). A service that can't name its user refuses a browser's `resetClaims` and `createProject` (`invalid_input`, the hint naming `shipfr project reset-claims` or `shipfr project create`), since each records who made it and a page never says. A request with a bearer header is judged on the token alone.
+- **Browser session:** a request with no `Authorization` header may carry the session cookie instead ([sign-in](#sign-in)).
+  It passes only for [ADR 0020](../../../docs/adr/0020-browser-writes.md)'s methods:
+  the reads the web app uses (`listProjects`, `showProject`, `listIssues`, `showIssue`, `listComments`, `listMilestones`, `showMilestone`, `listDocs`, `showDoc`, `search`, `indexStatus`, `showWorkflow`, `listAgents`, and `readyIssues` and `listExecutions` for Home) and the writes `createIssue`,
+  `editIssue`, `rankIssue`, `resetClaims` and `createProject` (a new folder in the home only: `addProject` and `setHome` still need the token); plus `GET /v1/events` and `GET /v1/service`.
+  Every other method (`addComment` among them: the browser reads comments, never writes one; `nextIssue` and the execution writes too: it reads ready work and executions, never takes or works one), `rebuildIndex`, stop and a new sign-in code need the token (403, `reason: "token"`).
+  `Sec-Fetch-Site`, if sent, must be `same-origin`, and every POST must carry `Origin` (the service's own) and `Content-Type: application/json`, so no form another page could send without a preflight is read (403, `reason: "origin"`).
+  The browser is the local user who signed it in, so a `createIssue`, `editIssue`, `rankIssue`, `resetClaims` or `createProject` it sends is made as the user the service runs as:
+  the service sets its `actor` to that name, replacing any the page sent (ADR 0020), and drops any `holder` (and an edit's `override`), since a page holds no claim and has no override (ADR 0020).
+  A service that can't name its user refuses a browser's `resetClaims` and `createProject` (`invalid_input`, the hint naming `shipfr project reset-claims` or `shipfr project create`), since each records who made it and a page never says.
+  A request with a bearer header is judged on the token alone.
 
 ## Sign-in
 
-How a browser signs in without ever holding the token (decision-15):
+How a browser signs in without ever holding the token ([ADR 0007](../../../docs/adr/0007-the-web-app-packaging-and-sign-in.md)):
 
 1. `shipfr open` asks for a code: `POST /v1/web/code` with the bearer token answers `{ code, expires_at }`. The code is 32 random bytes, base64url; it works once and for 60 s. The service keeps its SHA-256 only, at most 16 waiting (a 17th drops the oldest). A cookie can't ask for one.
-2. The browser opens `/signin?code=<code>&to=/projects/ATL`. A good code answers `303` to `to` (a path on this origin; anything else becomes `/`) with `Set-Cookie: shipfr_session_<port>=<id>; Path=/; HttpOnly; SameSite=Strict`. The id is 32 random bytes; the service keeps its digest, at most 64 (signing in a 65th signs the oldest out). A used, expired or unknown code answers the same `303` with no cookie. Either answer is `no-store`, sends `Referrer-Policy: no-referrer` and has no body.
+2. The browser opens `/signin?code=<code>&to=/projects/ATL`.
+   A good code answers `303` to `to` (a path on this origin; anything else becomes `/`) with `Set-Cookie: shipfr_session_<port>=<id>; Path=/; HttpOnly; SameSite=Strict`.
+   The id is 32 random bytes; the service keeps its digest, at most 64 (signing in a 65th signs the oldest out).
+   A used, expired or unknown code answers the same `303` with no cookie.
+   Either answer is `no-store`, sends `Referrer-Policy: no-referrer` and has no body.
 3. The app calls the API and follows `/v1/events` with the cookie. Sessions live in memory: a restart signs every browser out, and `shipfr open` signs in again.
 
 ## The web app
@@ -55,33 +105,54 @@ The service serves the built app from the `web/` folder beside its code (`apps/s
 
 - `GET /`, and any path that isn't a file, answers `index.html` (the app's routes), `cache-control: no-store`.
 - `/assets/<name>` and `/<name>` at the root answer that file, if the name is a single segment of letters, digits, `.`, `_` and `-` (not starting with `.`); `assets/` files are content-hashed and `immutable`. No other path reaches the disk.
-- Every page and file carries `content-security-policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`, `x-content-type-options: nosniff` and `referrer-policy: no-referrer`.
+- Every page and file carries `content-security-policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
+  `x-content-type-options: nosniff` and `referrer-policy: no-referrer`.
 - The page and files need no cookie (the app itself shows the signed-out page); the Host check applies as everywhere.
 - A build without `web/` answers a short page that says so.
 
 ## Events
 
-`GET /v1/events` streams every change the service makes, and every change made to a registered project's files outside ShipFR while it runs, as Server-Sent Events ([ADR 0005](../../../docs/adr/0005-live-changes-from-the-local-service.md), [ADR 0006](../../../docs/adr/0006-watching-project-files.md)). It passes the same token (or session cookie), Host and Origin checks as every route and is refused the same way (401 or 403 with a `service.refused` outcome). It sends no CORS headers, and the answer is `cache-control: no-store`.
+`GET /v1/events` streams every change the service makes, and every change made to a registered project's files outside ShipFR while it runs,
+as Server-Sent Events ([ADR 0005](../../../docs/adr/0005-live-changes-from-the-local-service.md), [ADR 0006](../../../docs/adr/0006-watching-project-files.md)).
+It passes the same token (or session cookie), Host and Origin checks as every route and is refused the same way (401 or 403 with a `service.refused` outcome).
+It sends no CORS headers, and the answer is `cache-control: no-store`.
 
 - **Frames.** `retry: 1000` once at the start. Then each event as `id: <cursor>`, `event: <type>` and `data: <the event as one line of JSON>`. A `: ping` comment line comes every 15 s while nothing else does.
 - **Events** (`ServiceEvent` in `@shipfr/contracts`). Each has `type` and `cursor`:
 
-  | `type` | When | Other fields |
-  | --- | --- | --- |
-  | `change` | One write through the service, or one file changed outside ShipFR ([below](#changes-made-outside-shipfr)) | `at`, `kind`, `origin` (`shipfr` or `external`), `project` (`uid`, `key`, `path`), `issue` (`uid`, `id`, `file`, `previous_file`, or null for a project or document change), `document` (only for `document.changed`: `path`, `mount`, `previous_path`), `revision` (the file's new revision; null for a relocate, a delete, an unreadable file, a gone descriptor or a document that is no longer one), `fields` (the changed fields of an edit the service made, else null), and on an `issue.edited` the service made, `actor` when the edit named someone (the claim holder's actor, else the edit's `actor`; a signed-in browser's is the local user), and on an `issue.created`, `actor` when the create named one (a signed-in browser's is the local user, ADR 0020) and `override` for an overridden move. A claim change carries `actor` too (the holder's, or the person who revoked it), and both carry `agent` and `session` when the holder sent them: an MCP session's profile and ID ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#sessions-and-attribution)). A client tells the shapes apart by `kind`, and treats a kind it doesn't know as "something in this project changed" |
-  | `ready` | On every connect, after any replay | none |
-  | `resync` | The changes after the client's cursor can't be given | `reason`: `other_run`, `too_old`, `ahead` or `malformed` |
-  | `stopped` | The service is stopping; the stream ends after it | `reason`: `asked`, `idle` or `signal` |
+  - `change`: one write through the service, or one file changed outside ShipFR ([below](#changes-made-outside-shipfr)).
+    Other fields: `at`, `kind`, `origin` (`shipfr` or `external`), `project` (`uid`, `key`, `path`), `issue` (`uid`, `id`, `file`, `previous_file`, or null for a project or document change), `document` (only for `document.changed`: `path`, `mount`, `previous_path`),
+    `revision` (the file's new revision; null for a relocate, a delete, an unreadable file, a gone descriptor or a document that is no longer one), `fields` (the changed fields of an edit the service made, else null), and on an `issue.edited` the service made,
+    `actor` when the edit named someone (the claim holder's actor, else the edit's `actor`; a signed-in browser's is the local user), and on an `issue.created`, `actor` when the create named one (a signed-in browser's is the local user, ADR 0020) and `override` for an overridden move.
+    A claim change carries `actor` too (the holder's, or the person who revoked it), and both carry `agent` and `session` when the holder sent them: an MCP session's profile and ID ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#sessions-and-attribution)).
+    A client tells the shapes apart by `kind`, and treats a kind it doesn't know as "something in this project changed".
+  - `ready`: on every connect, after any replay.
+  - `resync`: the changes after the client's cursor can't be given.
+    Other fields: `reason`: `other_run`, `too_old`, `ahead` or `malformed`.
+  - `stopped`: the service is stopping; the stream ends after it.
+    Other fields: `reason`: `asked`, `idle` or `signal`.
 
 - **Cursor.** `<run>.<seq>`: run is 16 hex digits, new at each start, and seq counts that run's changes from 1. A `ready`, `resync` or `stopped` event carries the latest change's cursor (`.0` before the first).
 - **Reconnecting.** Send the last cursor as `Last-Event-ID`. A cursor within the last 1000 changes of this run gets every change after it, in order, then `ready`. Any other cursor gets one `resync`: read everything again, then follow the live events after it.
-- **What counts.** Only writes that changed something: a refused or failed write, an edit that already had its values, and an add or relocate that was already registered send nothing. The service's own writes have `origin: "shipfr"` and kinds `issue.created`, `issue.edited`, `project.added` and `project.relocated`, and claim changes `issue.claimed`, `issue.claim_renewed`, `issue.claim_released` and `issue.claim_revoked` (with `revision` and `fields` null: no file changed), and `project.claims_reset` (`issue` null too) when a reset or a recovery ended live claims. A milestone created or edited (ADR 0017) is `project.edited` with `fields: ["milestones"]` and the descriptor's revision, which it leaves as it was (SHIP-282.11). An execution opened, posted to (a progress report or a handoff, SHIP-277.4) or ended (ADR 0014) is `execution.started`, `execution.updated` or `execution.ended`, with `execution` (`uid`, `id`, `file`, and `outcome` for an end), the execution file's `revision` and the poster's `actor`, `agent` and `session`; `.shipfr/executions/` is not watched, so a change made there outside ShipFR sends nothing. A comment added (SHIP-300.4, [ADR 0021](../../../docs/adr/0021-comments-are-one-markdown-file-each.md)) is `comment.added`, with `issue` (its `uid`, `id` and `file`), `comment` (`uid`, `id`, `file`), the comment file's `revision` and the author's `actor`, `agent` and `session`; a comment file changed outside ShipFR is `comment.changed` ([below](#changes-made-outside-shipfr)). An execution or comment write never stands for a change of its issue's file, so the issue is never then reported as edited outside ShipFR (fixed in SHIP-300.5). A claim change never stands for a file change, so a claimed issue is never then reported as edited outside ShipFR (fixed in SHIP-12.6). A lease that runs out sends nothing; clients judge it by `expires_at`. Writes made in-process while no service ran send nothing; the next start takes the files as they are.
+- **What counts.** Only writes that changed something: a refused or failed write, an edit that already had its values, and an add or relocate that was already registered send nothing.
+  The service's own writes have `origin: "shipfr"` and kinds `issue.created`, `issue.edited`, `project.added` and `project.relocated`, and claim changes `issue.claimed`, `issue.claim_renewed`, `issue.claim_released` and `issue.claim_revoked` (with `revision` and `fields` null: no file changed),
+  and `project.claims_reset` (`issue` null too) when a reset or a recovery ended live claims.
+  A milestone created or edited (ADR 0017) is `project.edited` with `fields: ["milestones"]` and the descriptor's revision, which it leaves as it was.
+  An execution opened, posted to (a progress report or a handoff) or ended (ADR 0014) is `execution.started`, `execution.updated` or `execution.ended`, with `execution` (`uid`, `id`, `file`, and `outcome` for an end), the execution file's `revision` and the poster's `actor`, `agent` and `session`;
+  `.shipfr/executions/` is not watched, so a change made there outside ShipFR sends nothing.
+  A comment added ([ADR 0021](../../../docs/adr/0021-comments-are-one-markdown-file-each.md)) is `comment.added`, with `issue` (its `uid`, `id` and `file`), `comment` (`uid`, `id`, `file`), the comment file's `revision` and the author's `actor`, `agent` and `session`;
+  a comment file changed outside ShipFR is `comment.changed` ([below](#changes-made-outside-shipfr)).
+  An execution or comment write never stands for a change of its issue's file, so the issue is never then reported as edited outside ShipFR.
+  A claim change never stands for a file change, so a claimed issue is never then reported as edited outside ShipFR.
+  A lease that runs out sends nothing; clients judge it by `expires_at`.
+  Writes made in-process while no service ran send nothing; the next start takes the files as they are.
 - **Slow readers.** A stream more than 1000 events behind gets `resync` in place of the backlog.
 - **Idle and stop.** An open stream keeps the idle timer from running. On a stop, each stream gets `stopped` and ends; one that isn't read is cut off after 2 s.
 
 ### Changes made outside ShipFR
 
-While the service runs it watches `.shipfr/`, `.shipfr/issues/`, `.shipfr/workflows/`, `.shipfr/milestones/` and `.shipfr/comments/` of every registered project, and the folders of its mounted documents ([below](#mounted-documents)). A file changed there by anything but the service (an editor, `mv`, `rm`, git) gives one `change` with `origin: "external"`, usually within half a second:
+While the service runs it watches `.shipfr/`, `.shipfr/issues/`, `.shipfr/workflows/`, `.shipfr/milestones/` and `.shipfr/comments/` of every registered project, and the folders of its mounted documents (see **Mounted documents** below).
+A file changed there by anything but the service (an editor, `mv`, `rm`, git) gives one `change` with `origin: "external"`, usually within half a second:
 
 | On disk, compared with what the service last saw | `kind` | `issue` and `revision` |
 | --- | --- | --- |
@@ -90,23 +161,43 @@ While the service runs it watches `.shipfr/`, `.shipfr/issues/`, `.shipfr/workfl
 | A file gone and a new name with the same uid | `issue.renamed` | `file` the new name, `previous_file` the old; the revision now |
 | A file gone | `issue.deleted` | the uid, id and file it had; `revision` null |
 | `project.md` changed | `project.edited` | `issue` null; the descriptor's revision |
-| The workflow file `project.md` names changed, appeared or went (SHIP-272) | `project.edited` | `issue` null; the descriptor's revision; `fields` `["workflow"]` |
-| A milestone file in `.shipfr/milestones/` changed, appeared or went (SHIP-282.11) | `project.edited` | `issue` null; the descriptor's revision; `fields` `["milestones"]` (both changes in one event, `["workflow", "milestones"]`, when they come together) |
-| A comment file in `.shipfr/comments/` created, edited or removed (SHIP-300.5, ADR 0021) | `comment.changed` | `issue` the comment's issue (by `issue_uid`, else by the ID its name starts with; null when no issue file the service has seen is it); `comment` its `uid` (null when its file has none), `id` and `file`; the comment file's revision now, or null once it is removed. A start only stamps the comment files, opening none, so a `touch` of one not read since may give one event; a comment ShipFR wrote gives only its `comment.added` |
+| The workflow file `project.md` names changed, appeared or went | `project.edited` | `issue` null; the descriptor's revision; `fields` `["workflow"]` |
+| A milestone file in `.shipfr/milestones/` changed, appeared or went | `project.edited` | `issue` null; the descriptor's revision; `fields` `["milestones"]` (both changes in one event, `["workflow", "milestones"]`, when they come together) |
+| A comment file in `.shipfr/comments/` created, edited or removed (ADR 0021) | `comment.changed` | `issue` the comment's issue (see below); `comment` its `uid` (null when its file has none), `id` and `file`; the comment file's revision now, or null once it is removed |
 | `project.md` gone (the folder moved or was deleted) | `project.edited` | `issue` null, `revision` null; issue changes wait until the project is back or relocated, and are then compared with what was seen |
 | A mounted document created, edited, renamed or deleted | `document.changed` | `issue` null; `document` its `path` (relative to the project root), `mount` (its mount's key) and `previous_path` (the old path for a rename, else null); its revision now, or null when it is no longer a document |
 
 - **Never twice.** A write through the service gives its own event only: the service records what it wrote before the watcher can see it.
+  A comment's issue is found by its `issue_uid`, else by the ID its name starts with, and is null when no issue file the service has seen is it.
+  A start only stamps the comment files, opening none, so a `touch` of one not read since may give one event; a comment ShipFR wrote gives only its `comment.added`.
 - **Bursts.** Watch events only say where to look. The service waits for 50 ms of quiet (250 ms at most), then compares the files, so a `git checkout` gives one event per changed file and none for the others, and a file written twice quickly gives one or two.
-- **When file events go missing.** macOS's `fseventsd`, when busy (another program writing many files at once), can delay file events by seconds or drop them without any sign to the watcher (SHIP-13.10). So the service also compares every watched file's size, times and inode with what it saw a moment before, reading no content: every 5 s, and every second for a minute after it finds a change that no event announced. A change younger than a file event's usual delay (1 s) that no event announced yet is looked at at once but counted as unannounced only if no event names it by the next check, so a burst of writes, such as a Backlog.md import, is not taken for dropped events (SHIP-282.10). What you can rely on: an outside change shows within 5 s even while the system drops events, and within about a second once the service has seen events go missing. A change made just as a watcher starts or stops (a project added, relocated or watched again, a mount added or a folder made in one), which macOS can lose for the process's other watchers or the new one's first moments, shows within about half a second, and one made in the next 10 s within about a second, as the checks run every second then. These checks cost about 10 µs per watched file, so 5 projects of 500 issues add about half a percent of one core ([ADR 0006](../../../docs/adr/0006-watching-project-files.md#2026-12-02-dropped-events-ship-1311)).
-- **Watchers that fail or go quiet.** When a watcher fails it is started again after 500 ms and every file is compared. Every 60 s the service also compares every file of every project by content and restarts any watcher whose folder moved or was replaced (macOS goes quiet after a folder move, with no error), so such a watcher costs at most a minute; its changes are still found by the checks above.
-- **Mounted documents** (SHIP-13.12, [ADR 0010](../../../docs/adr/0010-documents-are-mounted-in-place-and-linked-by-path.md)). The documents are the ones `doc list` lists, and the service watches each mount, never acting on an excluded path (`.git`, `node_modules`, hidden folders and the mount's own exclusions): on macOS by one recursive watcher per mount whose events under an excluded path are dropped, elsewhere by a watcher on each folder, never an excluded one. A new document, a changed one, a renamed one (the same bytes at a new path, with `previous_path`) and one that is gone (deleted, moved out of view, too large, not text) each give one `document.changed`, with the same bounds as issue files above; a `touch` that changes no byte gives none. Mounting or unmounting (through ShipFR or by editing `documentation` by hand) gives only `project.edited`: documents that come into or leave view that way give no event, and the watching follows the new mounts at once. A mount or unmount through the service answers only once it has, so a document edited after the answer gives its event. Off macOS, a mount with more than 256 folders has its shallowest 256 watched; changes in the others show within 5 s. A document ShipFR writes (`createDoc`, `updateDoc`) gives one `document.changed` from `shipfr` and none from the watcher after it; every other is `external`.
+- **When file events go missing.** macOS's `fseventsd`, when busy (another program writing many files at once), can delay file events by seconds or drop them without any sign to the watcher.
+  So the service also compares every watched file's size, times and inode with what it saw a moment before, reading no content: every 5 s, and every second for a minute after it finds a change that no event announced.
+  A change younger than a file event's usual delay (1 s) that no event announced yet is looked at at once but counted as unannounced only if no event names it by the next check, so a burst of writes, such as a Backlog.md import, is not taken for dropped events.
+  What you can rely on: an outside change shows within 5 s even while the system drops events, and within about a second once the service has seen events go missing.
+  A change made just as a watcher starts or stops (a project added, relocated or watched again, a mount added or a folder made in one), which macOS can lose for the process's other watchers or the new one's first moments, shows within about half a second,
+  and one made in the next 10 s within about a second, as the checks run every second then.
+  These checks cost about 10 µs per watched file, so 5 projects of 500 issues add about half a percent of one core ([ADR 0006](../../../docs/adr/0006-watching-project-files.md#2026-12-02-dropped-events-ship-1311)).
+- **Watchers that fail or go quiet.** When a watcher fails it is started again after 500 ms and every file is compared.
+  Every 60 s the service also compares every file of every project by content and restarts any watcher whose folder moved or was replaced (macOS goes quiet after a folder move, with no error), so such a watcher costs at most a minute; its changes are still found by the checks above.
+- **Mounted documents** ([ADR 0010](../../../docs/adr/0010-documents-are-mounted-in-place-and-linked-by-path.md)).
+  The documents are the ones `doc list` lists, and the service watches each mount, never acting on an excluded path (`.git`, `node_modules`, hidden folders and the mount's own exclusions):
+  on macOS by one recursive watcher per mount whose events under an excluded path are dropped, elsewhere by a watcher on each folder, never an excluded one.
+  A new document, a changed one, a renamed one (the same bytes at a new path, with `previous_path`) and one that is gone (deleted, moved out of view, too large, not text) each give one `document.changed`, with the same bounds as issue files above; a `touch` that changes no byte gives none.
+  Mounting or unmounting (through ShipFR or by editing `documentation` by hand) gives only `project.edited`: documents that come into or leave view that way give no event, and the watching follows the new mounts at once.
+  A mount or unmount through the service answers only once it has, so a document edited after the answer gives its event.
+  Off macOS, a mount with more than 256 folders has its shallowest 256 watched; changes in the others show within 5 s.
+  A document ShipFR writes (`createDoc`, `updateDoc`) gives one `document.changed` from `shipfr` and none from the watcher after it; every other is `external`.
 - **Projects added or relocated** through the service are watched from the moment the command answers; a relocated project's old folder no longer is.
 - An outside change doesn't count as activity for the idle timer.
 
 ## Lifecycle
 
-- **Start:** take `service/service.lock` (O_EXCL), listen, settle the writes a killed process left open in any project ([the write journal](../../store/docs/data-folder.md#the-write-journal), SHIP-262), start watching every registered project (and read each one's files once, as the baseline), then write the record. So a record always has a listener behind it until the stop begins, and a running service is already watching.
-- **Stop** (on `POST /v1/service/stop`, SIGTERM, SIGINT or the idle timer): stop watching, remove the record, send `stopped` to every event stream and end it, stop taking connections, finish requests in flight, close, release the lock. The log gets one line, `stopped: <why>`. `shipfr service stop` answers once the process has exited.
+- **Start:** take `service/service.lock` (O_EXCL), listen, settle the writes a killed process left open in any project ([the write journal](../../store/docs/data-folder.md#the-write-journal)), start watching every registered project (and read each one's files once, as the baseline),
+  then write the record.
+  So a record always has a listener behind it until the stop begins, and a running service is already watching.
+- **Stop** (on `POST /v1/service/stop`, SIGTERM, SIGINT or the idle timer): stop watching, remove the record, send `stopped` to every event stream and end it, stop taking connections, finish requests in flight, close, release the lock.
+  The log gets one line, `stopped: <why>`.
+  `shipfr service stop` answers once the process has exited.
 - **Idle:** the timer starts when the service starts and again when each request ends or the last event stream closes; it doesn't run while a request is in flight or a stream is open. `SHIPFR_SERVICE_IDLE_MS` sets it (default 30 minutes).
 - **The log** (`service/service.log`, 0600, replaced each start) holds the start line, the stop line, errors, a line for each project whose interrupted writes were settled or left at the start, and a line for each watcher that failed, never a request body, a file's content or the token.

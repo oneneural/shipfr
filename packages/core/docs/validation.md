@@ -1,6 +1,7 @@
 # Validation
 
-How core checks project files against [file format v1](../../../docs/adr/0001-file-format-v1.md) (ADR 0001): the descriptor `.shipfr/project.md`, each issue in `.shipfr/issues/`, and the rules that compare issue files. Reads report every problem and never refuse or change a file; writes refuse invalid and newer files ([what blocks a write](#what-blocks-a-write)).
+How core checks project files against [file format v1](../../../docs/adr/0001-file-format-v1.md) (ADR 0001): the descriptor `.shipfr/project.md`, each issue in `.shipfr/issues/`, and the rules that compare issue files.
+Reads report every problem and never refuse or change a file; writes refuse invalid and newer files ([what blocks a write](#what-blocks-a-write)).
 
 The shared checks (`schema_version`, required keys, value rules, unknown keys) are in `src/frontmatter-rules.ts`; the key tables in `src/validate-descriptor.ts` and `src/validate-issue.ts`; the value checks in `src/values.ts`; the cross-file rules in `src/issue-set.ts`.
 
@@ -24,10 +25,13 @@ The shared checks (`schema_version`, required keys, value rules, unknown keys) a
 | `description` | no | A string |
 | `created_at` | no | A timestamp |
 | `extensions` | no | A mapping of namespaces: lowercase letters, digits, hyphens and dots, starting with a letter; `shipfr` reserved. Values inside a namespace are never checked |
-| `workflow` | no | `simple`, `software` or `<name>.md` (a lowercase letter, then lowercase letters, digits and hyphens): the project's workflow ([below](#workflow-files)). Any other value, a missing file or a file with errors makes the workflow invalid: `workflow.invalid` (error) on this line, which refuses issue writes and nothing else |
+| `workflow` | no | `simple`, `software` or `<name>.md` (a lowercase letter, then lowercase letters, digits and hyphens): the project's workflow ([below](#workflow-files)) |
 | `documentation` | no | A list of mounts (ADR 0010). Every problem is a warning (`documentation.invalid_mount`) and the mount is skipped; never an error ([documents](documents.md#mounts)) |
+| `repositories` | no | A list of repository bindings' shared halves (ADR 0016): `key` (as a mount key), `remote` (normalized: `github.com/owner/name`) and `path_base` (a folder inside the repository, ADR 0010's path rules) |
 
-| `repositories` | no | A list of repository bindings' shared halves (ADR 0016): `key` (as a mount key), `remote` (normalized: `github.com/owner/name`) and `path_base` (a folder inside the repository, ADR 0010's path rules). Every problem is a warning (`repositories.invalid`) and the item is skipped; unknown keys in an item are notes (`metadata.unknown_key`). A registry binding whose key the descriptor no longer lists is the warning `project.binding_stale` |
+Any other `workflow` value, a missing file or a file with errors makes the workflow invalid: `workflow.invalid` (error) on that line, which refuses issue writes and nothing else.
+Every problem in `repositories` is a warning (`repositories.invalid`) and the item is skipped; unknown keys in an item are notes (`metadata.unknown_key`).
+A registry binding whose key the descriptor no longer lists is the warning `project.binding_stale`.
 
 Reserved: `path_base`, `aliases`.
 
@@ -36,7 +40,7 @@ Reserved: `path_base`, `aliases`.
 | Key | Required | Rule |
 | --- | --- | --- |
 | `uid` | yes | A UID |
-| `id` | yes | A readable ID: a project key, `-`, a positive integer, then zero or more `.` and a positive integer for a child, none with leading zeros (`ATL-42`, `ATL-42.1`; [ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md)). `ATL-42.`, `ATL-42.07` or `ATL-42.0` is `validation.bad_value`, never read as another ID |
+| `id` | yes | A readable ID: a project key, `-`, a positive integer, then zero or more `.` and a positive integer for a child, none with leading zeros (`ATL-42`, `ATL-42.1`; [ADR 0017][adr-0017]). `ATL-42.`, `ATL-42.07` or `ATL-42.0` is `validation.bad_value`, never read as another ID |
 | `project_uid` | yes | A UID (compared with the descriptor below) |
 | `title` | yes | Single line |
 | `status` | yes | A state slug of the project's workflow: without one, `todo`, `in_progress`, `review`, `done` or `canceled`. While the workflow is invalid, only the slug's form is checked (a lowercase letter, then lowercase letters, digits and `_`) |
@@ -55,7 +59,7 @@ Reserved: `path_base`, `aliases`.
 | `estimate` | no | A mapping of exactly `value`, a positive number, and `unit`, one of `points`, `hours`, `days` |
 | `due` | no | A `YYYY-MM-DD` string that is a real calendar date |
 | `blocked_by` | no | A list of UIDs |
-| `documents` | no | A list of strings: linked document paths (ADR 0010, SHIP-13.4). Only the shape is an error; an entry that is not a document of the project is the warning `link.document_unresolved`, reported by `issue show` ([documents](documents.md#links)) |
+| `documents` | no | A list of strings: linked document paths (ADR 0010). Only the shape is an error; an entry that is not a document of the project is the warning `link.document_unresolved`, reported by `issue show` ([documents](documents.md#links)) |
 | `extensions` | no | As for the descriptor |
 
 Reserved: `cycle_uid`, `release_uid`, `updated_at`, `aliases`.
@@ -64,7 +68,7 @@ A value that breaks its rule is shown as missing (null, an empty list or `false`
 
 ## Workflow files
 
-`.shipfr/workflows/<name>.md` (ADR 0012, SHIP-271.4) is checked when the descriptor names it and by `workflow validate`. `validate-workflow.ts`; the file is read with the same parser as every other, and never followed through a symlink.
+`.shipfr/workflows/<name>.md` (ADR 0012) is checked when the descriptor names it and by `workflow validate`. `validate-workflow.ts`; the file is read with the same parser as every other, and never followed through a symlink.
 
 | Key | Required | Rule |
 | --- | --- | --- |
@@ -74,7 +78,12 @@ A value that breaks its rule is shown as missing (null, an empty list or `false`
 | `definition_of_done` | no | A list of single-line strings |
 | `extensions` | no | As for the descriptor |
 
-Each state needs `slug` (1 to 32 characters: a lowercase letter, then lowercase letters, digits and `_`; not `any`; unique), `label` (single line; unique ignoring case), `category` (`backlog`, `unstarted`, `started`, `review`, `done` or `canceled`) and `next` (`any`, or a list of this workflow's slugs), and may have `requires` (gates, each once: `claim`, `prerequisites`, `acceptance_criteria`, `definition_of_done`). A state's errors say `State N (\`slug\`): ...` on the `states` line. Reserved at the top and in a state: `checks`, `approvals`, `evidence` (kept, not reported). Any other key, at the top or in a state, is a `metadata.unknown_key` note, kept as written: a key that looks like a hook or a command is data like any other, and nothing it names is ever run (SHIP-106). The presets are the same tables in `@shipfr/contracts` (`SIMPLE_WORKFLOW`, `SOFTWARE_WORKFLOW`).
+Each state needs `slug` (1 to 32 characters: a lowercase letter, then lowercase letters, digits and `_`; not `any`; unique), `label` (single line; unique ignoring case),
+`category` (`backlog`, `unstarted`, `started`, `review`, `done` or `canceled`) and `next` (`any`, or a list of this workflow's slugs), and may have `requires` (gates, each once: `claim`, `prerequisites`, `acceptance_criteria`, `definition_of_done`).
+A state's errors say `State N (\`slug\`): ...` on the `states` line.
+Reserved at the top and in a state: `checks`, `approvals`, `evidence` (kept, not reported).
+Any other key, at the top or in a state, is a `metadata.unknown_key` note, kept as written: a key that looks like a hook or a command is data like any other, and nothing it names is ever run.
+The presets are the same tables in `@shipfr/contracts` (`SIMPLE_WORKFLOW`, `SOFTWARE_WORKFLOW`).
 
 ## Across issue files
 
@@ -95,16 +104,22 @@ Checked over every file in `.shipfr/issues/` each time issues are read. A value 
 
 ## Readable IDs, parents and children
 
-One parser reads readable IDs for every use (`src/issue-ids.ts`, ADR 0017): lookups and references in commands (any case, leading zeros dropped: `atl-042.01` is `ATL-42.1`), search's exact-ID match, the order of lists and ready work, execution IDs (`ATL-42.1-e1`) and the ID prefix of a file name (the longest ID followed by `-` or `.md`). IDs sort by their numbers left to right: `ATL-42`, `ATL-42.1`, `ATL-42.2`, `ATL-42.10`, `ATL-43`.
+One parser reads readable IDs for every use (`src/issue-ids.ts`, ADR 0017):
+lookups and references in commands (any case, leading zeros dropped: `atl-042.01` is `ATL-42.1`), search's exact-ID match, the order of lists and ready work, execution IDs (`ATL-42.1-e1`) and the ID prefix of a file name (the longest ID followed by `-` or `.md`).
+IDs sort by their numbers left to right: `ATL-42`, `ATL-42.1`, `ATL-42.2`, `ATL-42.10`, `ATL-43`.
 
-- **Allocation**, under the project lock, without a stored counter: a top-level issue takes one more than the highest first number of any ID in a frontmatter `id` or a file name (`ATL-50.1` counts as 50); a child of `P` takes `P.<m+1>`, where `m` is the highest last number of any ID that is `P` plus exactly one number. It counts IDs, not current children, so a child moved to another parent still holds its number (`src/create-issue.ts`).
-- **Parents** (`src/parents.ts`): a parent is an issue of the same project with a UID and an ID. `issue edit` changes `parent_uid` only, so the ID and the file name stay; a parent that is the issue itself or one of its descendants is `invalid_input` with `details.reason` `cycle` and `details.path` (each `{ uid, id }`, from the issue down to the asked parent).
-- **Children** are derived from the same scan as `blocks`, never stored: the issues whose `parent_uid` is the issue's UID, by readable ID, and `children_progress`, those in a `done` state out of those not `canceled`. A parent is not a prerequisite: its state never stops a child from being ready, nor the other way round.
+- **Allocation**, under the project lock, without a stored counter: a top-level issue takes one more than the highest first number of any ID in a frontmatter `id` or a file name (`ATL-50.1` counts as 50);
+  a child of `P` takes `P.<m+1>`, where `m` is the highest last number of any ID that is `P` plus exactly one number.
+  It counts IDs, not current children, so a child moved to another parent still holds its number (`src/create-issue.ts`).
+- **Parents** (`src/parents.ts`): a parent is an issue of the same project with a UID and an ID.
+  `issue edit` changes `parent_uid` only, so the ID and the file name stay; a parent that is the issue itself or one of its descendants is `invalid_input` with `details.reason` `cycle` and `details.path` (each `{ uid, id }`, from the issue down to the asked parent).
+- **Children** are derived from the same scan as `blocks`, never stored: the issues whose `parent_uid` is the issue's UID, by readable ID, and `children_progress`, those in a `done` state out of those not `canceled`.
+  A parent is not a prerequisite: its state never stops a child from being ready, nor the other way round.
 
 ## Reading issue files
 
 - The store lists the `*.md` entries directly in `.shipfr/issues/`. Names starting with `.` (editor lock files), subfolders and other extensions are skipped silently, as the ADR reserves them.
-- A listed entry that is a symbolic link (not followed until path boundaries, SHIP-60), not a regular file, or over 1 MiB is an error, `file.unreadable`, and the issue is `invalid`.
+- A listed entry that is a symbolic link (not followed until path boundaries), not a regular file, or over 1 MiB is an error, `file.unreadable`, and the issue is `invalid`.
 - A missing `issues/` folder is an empty project. One that can't be listed fails the issue commands with `io.failure`, and the project's `issue_count` is null.
 
 ## States
@@ -159,8 +174,14 @@ The branch checks of [ADR 0008](../../../docs/adr/0008-worktrees-share-the-regis
 | An issue with a newer `schema_version` | `schema.unsupported` | 5 |
 | A valid issue with a field to change that the splice can't change (an alias, anchor, tag or folded value, or a comment inside a list or estimate: the editing profile's `refused.value_*`, naming the key) | `edit.refused`, that diagnostic | 5 |
 
-Before the lock, every asked value is checked (`invalid_input`, exit 2): labels are non-empty single lines without control characters or leading or trailing spaces, a whole new list names each label once, and a label is never both added and removed; the estimate is a finite number above 0 and a unit, `points`, `hours` or `days` (any case, singular or plural; written as the plural); the body has no NUL character and is at most 1 MiB in UTF-8, the most an issue file is read up to.
+Before the lock, every asked value is checked (`invalid_input`, exit 2): labels are non-empty single lines without control characters or leading or trailing spaces, a whole new list names each label once, and a label is never both added and removed;
+the estimate is a finite number above 0 and a unit, `points`, `hours` or `days` (any case, singular or plural; written as the plural); the body has no NUL character and is at most 1 MiB in UTF-8, the most an issue file is read up to.
 
 Warnings and notes never block a write: a duplicate readable ID (edit by UID; by ID it is `identity.ambiguous_id`), a file name that doesn't match, an unresolved or cyclic `blocked_by`, an unknown key.
 
-ShipFR's own dependency edits (`add_blocked_by`, SHIP-76, SHIP-77) refuse what these rules only warn about when it is found in a file: an issue waiting on itself, or an entry that would close a cycle, is `dependency.cycle` with the path; an issue of another project is `dependency.cross_project`; a reference that names no issue here is `not_found.issue`. The cycle check follows every issue's `blocked_by` as read under the lock, hand-made entries included, from the new entry back to the issue (breadth first, so the path is the shortest). Removing (`remove_blocked_by`) matches a UID as stored, so an unresolved entry can always go.
+ShipFR's own dependency edits (`add_blocked_by`) refuse what these rules only warn about when it is found in a file: an issue waiting on itself, or an entry that would close a cycle, is `dependency.cycle` with the path; an issue of another project is `dependency.cross_project`;
+a reference that names no issue here is `not_found.issue`.
+The cycle check follows every issue's `blocked_by` as read under the lock, hand-made entries included, from the new entry back to the issue (breadth first, so the path is the shortest).
+Removing (`remove_blocked_by`) matches a UID as stored, so an unresolved entry can always go.
+
+[adr-0017]: ../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md

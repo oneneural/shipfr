@@ -1,6 +1,6 @@
 # Moves and gates
 
-How core decides whether an issue may change state (SHIP-82, SHIP-103, [ADR 0012](../../../docs/adr/0012-workflows-acceptance-criteria-and-blocks.md#moves-and-gates)). The code is `src/move.ts`, called by `editIssue` and `createIssue`.
+How core decides whether an issue may change state ([ADR 0012](../../../docs/adr/0012-workflows-acceptance-criteria-and-blocks.md#moves-and-gates)). The code is `src/move.ts`, called by `editIssue` and `createIssue`.
 
 ## One rule
 
@@ -22,7 +22,10 @@ Moving to the current state is not a move: nothing is checked or written. The si
 
 ## Order in an edit
 
-Under the project lock, in this order: the workflow's validity (`workflow.invalid`), the claim fence (`conflict.claim_held`, `conflict.claim_lost`), an interrupted write's block, the file's validity (`validation.failed`, `schema.unsupported`), the revision (`conflict.stale_revision`), the other values (documents, dependencies, criteria), and then the move. The gates are judged on the issue **as this write would leave it**: the `blocked_by` and body after the same edit. So one edit can check the last item and enter Review, and one that unchecks an item while entering Review is refused.
+Under the project lock, in this order: the workflow's validity (`workflow.invalid`), the claim fence (`conflict.claim_held`, `conflict.claim_lost`), an interrupted write's block, the file's validity (`validation.failed`, `schema.unsupported`), the revision (`conflict.stale_revision`),
+the other values (documents, dependencies, criteria), and then the move.
+The gates are judged on the issue **as this write would leave it**: the `blocked_by` and body after the same edit.
+So one edit can check the last item and enter Review, and one that unchecks an item while entering Review is refused.
 
 ## Refused
 
@@ -37,15 +40,21 @@ Under the project lock, in this order: the workflow's validity (`workflow.invali
 
 ## Check only
 
-`check: true` (`--check` on the CLI) runs the same edit to the end and writes nothing: the same refusal with the same reasons, or `change: "unchanged"` with `move.check` true. It needs `status`, and takes no `idempotency_key` and no `override` (`invalid_input`). The fence and the revision check still run, so a check on someone else's claimed issue is `conflict.claim_held`.
+`check: true` (`--check` on the CLI) runs the same edit to the end and writes nothing: the same refusal with the same reasons, or `change: "unchanged"` with `move.check` true.
+It needs `status`, and takes no `idempotency_key` and no `override` (`invalid_input`).
+The fence and the revision check still run, so a check on someone else's claimed issue is `conflict.claim_held`.
 
 ## A person's override
 
-`override: { reason }` (`--override --reason` on the CLI) skips the transition and the gates. It never skips the workflow's validity, the claim fence, the revision check or the file's validity. The result's `move.override` and the `issue.edited` event's `override` carry `{ reason, actor }` (the holder's or the CLI actor's name); the file gets only the status. MCP's tools have no override; the HTTP API takes one because the CLI goes through it.
+`override: { reason }` (`--override --reason` on the CLI) skips the transition and the gates.
+It never skips the workflow's validity, the claim fence, the revision check or the file's validity.
+The result's `move.override` and the `issue.edited` event's `override` carry `{ reason, actor }` (the holder's or the CLI actor's name); the file gets only the status.
+MCP's tools have no override; the HTTP API takes one because the CLI goes through it.
 
 ## Creating an issue in a state
 
-`createIssue` runs the gates of the state it starts in against the new issue, with no claim and its new items unchecked: refused as above with `from` null and the hint to start in the workflow's first state. The software preset therefore refuses `issue create --status in_progress`, and `--status review` with any `--ac`.
+`createIssue` runs the gates of the state it starts in against the new issue, with no claim and its new items unchecked: refused as above with `from` null and the hint to start in the workflow's first state.
+The software preset therefore refuses `issue create --status in_progress`, and `--status review` with any `--ac`.
 
 ## What is not a move
 

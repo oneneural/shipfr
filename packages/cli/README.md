@@ -4,86 +4,243 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
 
 ## Interface
 
-- `runCli({ argv, cwd, env, stdin, readFile, stdout, stderr, api, service, mcp, browser, holders, user?, version })`: runs one command and returns the exit code. `api` is in-process or the service client (`apps/shipfr` decides per command); `service` is the `ServiceControl` the `service` commands call; `mcp` is the `McpControl` whose `serve()` `mcp start` runs, and whose `setup()` and `doctor()` `mcp setup` and `mcp doctor` run; `browser` (`{ open(url) }`, answering whether a browser started) is what `open` opens the link with. `holders` (`HolderTokens`: `tokenFor(actor)`, and `existingToken(actor)`, which `issue edit --status` uses and which never creates one) gives the claim commands the actor's token, and `user` is the OS user name, the actor when neither `--actor` nor `SHIPFR_ACTOR` names one. It reads nothing from `process` or the filesystem; `apps/shipfr` passes the real values and tests pass their own. `stdin` (`{ isTTY, readAll() }`) and `readFile(path)` are read only for `--body-file` and `--input` (`issue create` and `issue edit`). On a TTY, `stdout.columns` sets the width long issue titles are cut to.
+- `runCli({ argv, cwd, env, stdin, readFile, stdout, stderr, api, service, mcp, browser, holders, user?, version })`: runs one command and returns the exit code.
+  `api` is in-process or the service client (`apps/shipfr` decides per command); `service` is the `ServiceControl` the `service` commands call; `mcp` is the `McpControl` whose `serve()` `mcp start` runs, and whose `setup()` and `doctor()` `mcp setup` and `mcp doctor` run;
+  `browser` (`{ open(url) }`, answering whether a browser started) is what `open` opens the link with.
+  `holders` (`HolderTokens`: `tokenFor(actor)`, and `existingToken(actor)`, which `issue edit --status` uses and which never creates one) gives the claim commands the actor's token, and `user` is the OS user name, the actor when neither `--actor` nor `SHIPFR_ACTOR` names one.
+  It reads nothing from `process` or the filesystem; `apps/shipfr` passes the real values and tests pass their own.
+  `stdin` (`{ isTTY, readAll() }`) and `readFile(path)` are read only for `--body-file` and `--input` (`issue create` and `issue edit`).
+  On a TTY, `stdout.columns` sets the width long issue titles are cut to.
 
 ## Commands
 
-| Command | Does |
-| --- | --- |
-| `shipfr project add [path]` | Registers the project at or above the folder (default: here). Writes only the registry |
-| `shipfr project add --init --key KEY [--name NAME]` | Writes a new `.shipfr/project.md` at exactly the folder, only where none exists, then registers it |
-| `shipfr project create KEY [--name NAME] [--folder F] [--description TEXT]` | Makes a project in the home (`~/ShipFR/<folder>`, folder from the name or key) with `docs/` and `decisions/` mounted, and registers it. Refuses a key a registered project has and an existing folder, writing nothing ([ADR 0016](../../docs/adr/0016-the-shipfr-home-and-repository-bindings.md)) |
-| `shipfr home` | The home: its path and where it came from, its Git state, and its projects, registered or not, with the `project add` command for each not registered here. Writes nothing |
-| `shipfr home set PATH` | Records the home in the registry; projects already registered stay where they are. `SHIPFR_PROJECTS_HOME` overrides it |
-| `shipfr project relocate [path]` | After moving or renaming a project's folder: points its registration at the folder (default: here), found upward like `add`. Prints the old and new path and what the old path holds now. Writes only the registry; refused when the old path still holds the project (a copy) or its descriptor can't be read |
-| `shipfr project bind [path] [--key K] [--path-base DIR] [--remote URL \| --no-remote] [--project P]` | Binds the Git repository holding the folder (default: here) to the project ([ADR 0016](../../docs/adr/0016-the-shipfr-home-and-repository-bindings.md)): an item in the descriptor's `repositories` (key, normalized remote, `path_base`), then this machine's half in the registry. Commands in the repository, its worktrees or inside `path_base` then reach the project. `bound`, `bound_here` (the descriptor already listed it) or `unchanged`. Refused with `conflict.binding_taken` (exit 4) for a repository and `path_base` another binding has, a key the descriptor lists differently, or a folder inside a registered project; outside Git `binding.not_a_repository` (exit 2) |
-| `shipfr project unbind <key> [--local] [--project P]` | Removes the descriptor's item and this machine's half; `--local` only this machine's (also a stale one). An unknown key is `not_found.binding` (exit 3) |
-| `shipfr project list` | Every registered project: key, name, issue count, path, and any problems; archived and unavailable projects are marked |
-| `shipfr project archive [ref]`, `project unarchive [ref]` | Archives a project on this machine, or brings it back ([ADR 0013](../../docs/adr/0013-ready-work-next-cross-project-dependencies-and-archived-projects.md)): an archived project is read as ever but never written or claimed, offers no ready work and is left out of `search --all` unless `--archived`. Writes only the registry; archiving is refused while a claim is live. Prints the undo |
-| `shipfr project unregister [ref]` | Forgets a project on this machine: deletes its registry entry, never a file. `project add` in its folder brings it back with the same UID. Works on an unavailable project; refused while a claim is live otherwise. Prints the undo |
-| `shipfr project show [ref]` | One project: the one you are in, or a key, UID or path; its repositories, each bound here (with the path) or not bound on this machine, and a stale binding as a warning |
-| `shipfr workflow show` | The project's workflow ([ADR 0012](../../docs/adr/0012-workflows-acceptance-criteria-and-blocks.md)): where it comes from (no `workflow` key is the simple preset; `simple`, `software` or `<name>.md` in `.shipfr/workflows/`, with its revision), its states in workflow order (slug, label, category, next, the gates entering it requires), the Definition of Done, and why it is invalid. Writes nothing |
-| `shipfr workflow validate [workflow]` | Checks the project's workflow, or the one named (`simple`, `software`, `<name>.md`), with ADR 0012's diagnostics. Invalid exits 5 with `workflow.invalid` and the problems. A key like a hook or command is kept and reported as `metadata.unknown_key`; nothing in a workflow file is ever run |
-| `shipfr workflow use <workflow> [--map OLD=NEW]... [--expected-revision R] [--idempotency-key K] [--actor NAME]` | Chooses the workflow: writes only the `workflow` value in `.shipfr/project.md` (inserted before the closing `---` when missing), journaled and safe to repeat; the same value writes nothing. While any issue's status isn't a state of the new workflow it exits 4 with `workflow.unmapped_status`, listing those issues, and writes nothing. `--map todo=ready` (slug or label, repeated) first moves those issues' status lines, each its own write, claim-fenced like `issue edit --status`. A target that is itself invalid exits 5 with `workflow.invalid` ([workflows](docs/output.md#workflows)) |
-| `shipfr issue list [--status S]... [--blocked] [--parent REF] [--milestone REF] [--label L]... [--assignee A]... [--type T]... [--limit N] [--cursor C]` | The project's issues in its manual order (`issue rank`), an issue never ranked at its readable ID (`ATL-42`, `ATL-42.1`, `ATL-42.2`, `ATL-42.10`, `ATL-43`): ID, status, priority, title and markers (blocked with its type, claimed by its holder, invalid, read-only), then each claimed issue's holder and lease end, each blocked issue's type, note, next action and owner, then every file's problems. `--status` takes slugs or labels, repeated or comma-separated; `--blocked` keeps only blocked issues; `--parent` keeps only that issue's children; `--milestone` (`m-1` or a UID) keeps only the issues filed under it; `--label`, `--assignee` and `--type` keep issues with any of their values, ignoring case, repeated or comma-separated, and every filter combines; `--limit` and `--cursor` page it ([paging](docs/output.md#paging-a-list)) |
-| `shipfr issue next [--claim [--start]] [--for 30m\|2h] [--actor NAME] [--idempotency-key K]`, or `shipfr next` | The issue to start: the first of `issue ready`. With `--claim`, picks and claims it for the actor in one step, so two agents never get the same one; the status is unchanged. `--start` also opens an execution under the claim. Nothing ready exits 3 with `ready.none` and what was left out ([next](docs/output.md#next)) |
-| `shipfr issue ready [--limit N] [--cursor C]` | What can be started now (ADR 0013): the project's valid, unblocked, unclaimed issues in an unstarted state whose prerequisites are done, by priority then number; then how many are ready and how many were left out by reason. 20 a page by default |
-| `shipfr issue create --title T [--parent REF] [--type TYPE] [--status S] [--priority P] [--assignee A] [--labels L[,L]] [--estimate "N UNIT"] [--due YYYY-MM-DD] [--body-file PATH] [--ac TEXT]... [--input PATH] [--dry-run]` | Creates `.shipfr/issues/<id>-<slug>.md` with the next readable ID (with `--parent`, the parent's ID, a dot and the next number under it: `ATL-42.3`, and the parent's UID in `parent_uid`; ADR 0017), a new UUIDv7, `created_at` now and the workflow's first state (`todo` without a workflow) unless given, and prints the ID, title, the fields given, the revision and the file. Takes the same values as `issue edit` (labels comma-separated; `--body-file -` reads standard input); a bad value exits 2 and creates nothing. Creates `.shipfr/issues/` when it is missing. Each `--ac` is an acceptance criterion, written under `## Acceptance criteria` as `AC-1` up, and the workflow's Definition of Done follows as `DOD-1` up ([criteria](docs/output.md#acceptance-criteria-and-definition-of-done)). `--input` takes the issue as one JSON object (a file, or `-` for standard input) and `--dry-run` shows the issue it would create, writing nothing ([JSON input and dry runs](docs/output.md#changes-from-a-json-file)). `--clear` and `--expected-revision` don't apply |
-| `shipfr issue show <ref>` | One issue by readable ID (`ATL-42` or `ATL-42.1`, any case) or UID: its fields, its type, its parent, what it waits on and what it blocks, and its children with how many are done (`Children  1/2 done`; each with ID, title and status), revision, its acceptance criteria and Definition of Done with progress (`1/3 checked (self-reported)`), problems and body |
-| `shipfr issue edit <ref> [--title T] [--type TYPE\|--no-type] [--parent REF\|--no-parent] [--milestone REF\|--no-milestone] [--status S] [--priority P] [--assignee A] [--add-label L[,L]] [--remove-label L[,L]] [--labels L[,L]] [--add-doc PATH] [--remove-doc PATH] [--estimate "N UNIT"] [--due YYYY-MM-DD] [--body-file PATH] [--clear F[,F]] [--input PATH] [--dry-run] [--expected-revision R] [--actor NAME] [--check] [--override --reason TEXT]` | Changes any of these in one write, changing only their values' bytes. `--parent` moves the issue under another of the project and `--no-parent` makes it top-level: only `parent_uid` changes, the ID and file name stay, and a parent that is the issue or one of its descendants exits 2 with `invalid_input` (`details.reason` `cycle`) (a missing key gets one line before the closing `---`; see [the editing profile](../markdown/docs/editing-profile.md)). `--milestone` (`m-1` or a UID, open or done) files it under a milestone, writing its UID in `milestone_uid`, and `--no-milestone` writes `null`; an unknown milestone exits 3 with `not_found.milestone`. Status takes a slug or label of the project's workflow and priority any case; the file gets the slug and the lowercase priority. Labels: `--add-label` appends, `--remove-label` removes (both repeated or comma-separated), `--labels` replaces the whole list; names match exactly. `--estimate` takes a number above 0 and `points`, `hours` or `days` in any case, singular or plural (`3 points`, `3points`, `2.5 hours`, `1 day`; abbreviations such as `2.5h` are refused); the file gets the plural. `--body-file` replaces the body with a file's UTF-8 text, or standard input's with `-` (refused when standard input is a terminal); its line breaks become the file's newline. `--add-doc` and `--remove-doc` link and unlink a document by its path from `doc list` (repeated; a path that isn't a mounted document is `not_found.document`, exit 3, and `--remove-doc` also removes a link that no longer resolves). `--input` takes the change as one JSON object (a file, or `-` for standard input): several fields, criteria and links in one write; a key it gives that a flag gives too is refused. `--dry-run` makes every check and shows what would change, writing nothing ([JSON input and dry runs](docs/output.md#changes-from-a-json-file)). `--clear` takes `priority`, `assignee`, `labels`, `documents`, `estimate` or `due`, repeated or comma-separated, and writes `null` in place of the value; the title, status and body can't be cleared, and setting and clearing one field is a usage error. With `--expected-revision` (as `issue show` prints it, or the full one from `--json`), only if the file still has it. Prints each changed field's old and new value (the body as line counts) and the new revision; when nothing differs, writes nothing. On a claimed issue only the holder changes `--status`: the actor's claim is sent (`--actor`, else `SHIPFR_ACTOR`, else the OS user), and someone else's or a lapsed one exits 4 with `conflict.claim_held` or `conflict.claim_lost` ([fencing](docs/output.md#changing-the-status-of-a-claimed-issue)). A status change is a move, checked against the workflow as `issue move` checks it; `--check` and `--override --reason` work as there |
-| `shipfr milestone create --title T [--status open\|done] [--due YYYY-MM-DD] [--body-file PATH] [--idempotency-key K]` | Creates `.shipfr/milestones/m-<n>-<slug>.md` with the next ID (`m-1` in a project without one), a new UUIDv7, `created_at` now and status `open` unless given (ADR 0017, [milestones](../core/docs/milestones.md)) |
-| `shipfr milestone list` | The project's milestones by number: ID, status, progress (`1/3 done`, the issues in a done state out of those not canceled; a done milestone with open issues adds `, 2 open issues`), due date and title |
-| `shipfr milestone show <ref>` | One milestone by ID (`m-1`, any case) or UID: status, progress, due date, revision, body, then its issues grouped by state in workflow order |
-| `shipfr milestone edit <ref> [--title T] [--status open\|done] [--due YYYY-MM-DD\|--no-due] [--body-file PATH] [--expected-revision R] [--idempotency-key K]` | Changes the values given in one write, splicing only them into the file. Done is a person's call: a milestone may be done with open issues. Without a change it exits 2; with only `--expected-revision` it checks the revision |
-| `shipfr issue move <ref> --to STATE [--check] [--override --reason TEXT] [--expected-revision R] [--idempotency-key K] [--actor NAME]` | Moves the issue to another state of its workflow, writing only its status line: only along a transition (`next`), and only when the gates of the state entered hold (the actor's live claim, done prerequisites, every acceptance criterion and Definition of Done item checked; the simple preset has none). A refused move exits 5 with `workflow.transition_refused`, prints every reason on its own line and writes nothing. `--check` answers the same without writing. `--override --reason` is a person's override: it skips the transition and the gates (never the claim fence or the revision), and the reason is in the result and the service's event, not the file ([moving](docs/output.md#moving-an-issue)) |
-| `shipfr issue rank <ref> (--top\|--bottom\|--before REF\|--after REF\|--clear) [--expected-revision R] [--idempotency-key K] [--actor NAME]` | Puts the issue in the project's one manual order, which `issue list` follows and `issue ready` follows after priority, writing only its `rank` (a rebalance re-ranks the ranked issues around the place when it has no room). `--bottom` stays above new issues; `--clear` takes it out of the order, back to its readable number. Already in place writes nothing ([putting issues in order](docs/output.md#putting-issues-in-order)) |
-| `shipfr issue block <ref> --type T --reason NOTE --next ACTION [--owner NAME] [--expected-revision R] [--idempotency-key K] [--actor NAME]` | Marks the issue blocked, keeping its status: `--type` is `prerequisite`, `decision`, `environment`, `external` or `conflict`; writes only the blocked keys, inserting missing ones before the closing `---` ([blocks](docs/output.md#blocking-an-issue)). On a claimed issue only the holder may |
-| `shipfr issue unblock <ref> [--expected-revision R] [--idempotency-key K] [--actor NAME]` | Clears the block, keeping the status: `blocked: false` and `null` in place of the type, note, owner and next action; no line is deleted. On a claimed issue only the holder may |
-| `shipfr issue dep add <ref> <on>... [--expected-revision R] [--idempotency-key K]` | Records that the issue waits on each issue named (readable IDs or UIDs of the same project): adds their UIDs to `blocked_by` and changes nothing else. One already listed changes nothing and says so. Waiting on itself, or closing a cycle, exits 4 with `dependency.cycle` and the path; another project's issue exits 2 with `dependency.cross_project`. No claim is needed ([dependencies](docs/output.md#dependencies)) |
-| `shipfr issue dep remove <ref> <on>... [--expected-revision R] [--idempotency-key K]` | Removes those issues from `blocked_by` (a UID is matched as stored, so an entry that names no issue can go); the last one leaves `blocked_by: null` |
-| `shipfr issue ac add <ref> <text>... [--expected-revision R] [--idempotency-key K]` | Adds acceptance criteria to the body, one per argument, numbered after the highest `AC` ID (removed ones included), after the section's last item; the section is created when missing. `issue dod add` does the same for Definition of Done items (`DOD-1` up) ([criteria](docs/output.md#acceptance-criteria-and-definition-of-done)) |
-| `shipfr issue ac check\|uncheck <ref> <id>... [--expected-revision R] [--idempotency-key K] [--actor NAME]` | Checks or unchecks items by ID (`AC-2`, or `2`), changing one character each; `issue dod` for `DOD` items. Checked is self-reported, not evidence. A missing, removed or duplicate ID exits 3 with `not_found.criterion` and the reason. On a claimed issue only the holder may |
-| `shipfr issue ac remove <ref> <id>... [--expected-revision R] [--idempotency-key K]` | Strikes the items' text through (`~~text~~`), keeping the line and the ID, which is never given again; `issue dod remove` for `DOD` items |
-| `shipfr issue note <ref> [--section NAME] --body-file PATH\|- [--set] [--expected-revision R] [--idempotency-key K] [--actor NAME]` | Appends `<date> <actor>: <text>` to a `##` section of the body (`notes` by default; `plan` and `summary` also match Backlog.md's headings), or with `--set` replaces the section's text; a missing section is added at the end, and no other byte changes. The text comes only from a file or standard input ([plans, notes and summaries](docs/output.md#plans-notes-and-summaries)) |
-| `shipfr issue comment <ref> [TEXT] [--body-file PATH\|-] [--idempotency-key K] [--actor NAME]` | Adds an attributed comment, its own file `.shipfr/comments/<ID>-c<n>.md`: no claim, no revision, the issue file untouched. The text is the argument or a file or standard input, never both ([comments](docs/output.md#comments)) |
-| `shipfr issue comments <ref> [--limit N] [--offset N]` | Lists the issue's comments, oldest first, with author and time; `issue show` lists the latest 20 |
-| `shipfr issue claim <ref> [--start] [--for 30m\|2h] [--actor NAME]` | With `--start`, also opens an execution under the claim, as `execution start` does. Claims the issue for the actor (`--actor`, else `SHIPFR_ACTOR`, else the OS user) with a lease (default 60 minutes, 1 minute to 24 hours); claiming one you hold renews it. Someone else's live claim exits 4 naming them and when it ends. CLI commands by one actor share its claims, so give each agent its own actor ([claims](docs/output.md#claiming-an-issue)) |
-| `shipfr issue renew <ref> [--for 30m\|2h] [--actor NAME]` | Extends the actor's live claim from now (default: its own length); a lease that already ended exits 4 with `conflict.claim_lost` |
-| `shipfr issue release <ref> [--actor NAME]` | Ends the actor's claim, and the execution under it as `released`; nothing to release is exit 0 |
-| `shipfr issue revoke <ref> [--actor NAME]` | Takes back an issue someone else holds, recording who did; its execution ends as `revoked` |
-| `shipfr execution start <issue> [--for 30m\|2h] [--actor NAME] [--idempotency-key K]` | Claims the issue (or renews the actor's claim) and opens an execution under it ([ADR 0014](../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md)): `.shipfr/executions/<issue>-e<n>.md`, its frontmatter and no entries. The actor's live one is returned as it is; someone else's claim exits 4 ([executions](docs/output.md#executions)) |
-| `shipfr execution list [--issue REF] [--agent NAME] [--live\|--ended] [--limit N] [--cursor C]` | The project's executions, newest first: ID, state (`running`, `waiting`, `submitted`, `released`, `revoked`, `expired`, `reset`, `orphaned`), who, start, last update, entry count. 20 a page by default. Writes nothing |
-| `shipfr execution show <ref> [--limit N] [--cursor C]` | One execution by ID (`ATL-44-e1`, any case) or UID, or an issue's live one (else its latest): its state, last handoff and entries, newest first, 10 a page. Writes nothing |
-| `shipfr context <ref> [--budget BYTES] [--format markdown\|json] [--actor NAME]` (also `shipfr issue context`) | The context pack (ADR 0015): the issue's facts and body, its criteria, its completion policy, its last handoff, its prerequisites and its linked documents in one bounded read, each part with its source path or UID and revision. `--budget` is 1,024 to 1,048,576 bytes (default 49,152); what doesn't fit is listed with its reason and how to read it. Prints the Markdown pack; with `--json`, `--format json` gives the structured sections instead. Writes nothing ([the context pack](docs/output.md#the-context-pack)) |
-| `shipfr execution progress <ref> [--phase P] [--summary TEXT \| --body-file PATH\|-] [--link L]... [--blocker TEXT] [--actor NAME] [--idempotency-key K]` | Appends a progress report to the actor's live execution (its ID, or the issue), under the live claim, which it renews; opens an execution when none is live. Without the live claim exits 4 with the claim's reason, writing nothing ([executions](docs/output.md#executions)) |
-| `shipfr execution handoff <ref> --body-file PATH\|- [--branch B] [--revision R] [--actor NAME] [--idempotency-key K]` | Appends a handoff for the next session from a Markdown body: the summary, then `### Done`, `### Remaining`, `### Next step` and the optional sections. Same claim rules as progress; `execution show` prints it as the last handoff |
-| `shipfr issue submit <ref> (--summary TEXT \| --body-file PATH\|-) [--revision R] [--branch B] [--to STATE] [--keep-claim] [--check] [--expected-revision REV] [--actor NAME] [--idempotency-key K]` | Submits the issue for review under the actor's live claim: moves it to a review state by the workflow's rules, records the summary and source revision on its execution as `## Submitted`, ends the execution as `submitted` and releases the claim (`--keep-claim` keeps it). A refusal lists every reason, including `review_state`, and writes nothing (exit 5) ([ADR 0014](../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#submit-for-review)) |
-| `shipfr execution resume <handle> [--actor NAME]` | Takes over a live execution and its claim by its ID (`ATL-44-e1`) or UID after a restart: the claim moves to you at the next generation and the file gets a `Resumed` entry. Needs the execution's profile, or, without one, its actor ([output](docs/output.md#executions)) |
-| `shipfr project reset-claims [--actor NAME]` | Ends every live claim in the project at once by moving its claim epoch on, and prints how many ended; earlier holders must claim again ([reset](docs/output.md#resetting-a-projects-claims)) |
-| `shipfr doc mount <path> [--key K] [--exclude PATTERN]... [--landing PATH] [--expected-revision R]` | Mounts a folder, the project root (`.`) or one Markdown file, relative to the project root, where it is: adds one item to `documentation` in `.shipfr/project.md` and touches nothing else ([ADR 0010](../../docs/adr/0010-documents-are-mounted-in-place-and-linked-by-path.md)). `--exclude` leaves out matching paths (`*`, `?`, `**`; repeat for more) |
-| `shipfr doc unmount <key> [--expected-revision R]` | Removes that mount's item from `documentation`; its files are not touched |
-| `shipfr doc list [--mount KEY] [--series S] [--status S] [--limit N] [--cursor C]` | The project's mounts and every document under them by path, with its title (frontmatter `title`, the first H1, or the file name), its record ID and status when it has them, and any mount problems. `--series decision` keeps the records of that series, `--status proposed` those with that status; `--limit` and `--cursor` page it. A record ID two documents share is a `document.duplicate_id` warning naming both paths. Writes nothing |
-| `shipfr doc show <path\|id>` | One document by its path from the project root, or by its record ID (`decision-42`, `doc-1`): title, frontmatter, body and the issues that link to it, read in place. A path outside a mount, excluded, not Markdown or over 1 MiB, an ID no document has, or one two documents share (both paths in `details.paths`), is `not_found.document` with its reason (exit 3). Writes nothing |
-| `shipfr doc create <path> [--body-file PATH\|-] [--series S --title T [--status S]] [--idempotency-key K]` | Writes a new Markdown document inside a writable mount ([ADR 0017](../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#writable-documents)), making its missing folders, the mount's own included, and never over an existing file (`conflict.document_exists`, exit 4). With `--series`, `<path>` is a folder: ShipFR takes the next number in the project (`decision-8`), names the file `<id>-<slug>.md` and writes `id`, `title`, `date` and `status` (a decision starts `proposed`). An unsafe path, a path outside every mount or in an `editable: false` one is `invalid_input` with its reason (exit 2) |
-| `shipfr doc update <path\|id> [--body-file PATH\|-] [--title T] [--status S] [--date D] [--superseded-by ID] [--clear KEY]... [--expected-revision R] [--idempotency-key K]` (also `doc edit`) | Replaces a document's body, keeping its frontmatter, and sets or clears its record keys by splicing those lines. Without `--expected-revision` it reads the document first and uses that revision. A document changed since that read is `conflict.stale_revision` (exit 4), nothing written |
-| `shipfr import backlog-md <folder> --dry-run` (alias `import backlog`) | Reports what importing a Backlog.md folder into the project would write, by [ADR 0017](../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#the-backlogmd-import): counts per kind and status, every mapped and lossy field, collisions, unresolved links, workspace paths and every invalid record, then the command that imports it ([output](docs/output.md#importing-from-backlogmd)). Writes nothing; a record it would refuse exits 5 with `import.records_invalid` |
-| `shipfr import backlog-md <folder> --apply --source-revision <revision>` | Imports what the dry run reported for that revision into an empty project, once, all or nothing: a failure part-way is undone, a killed run resumes. A changed source, a non-empty project or a second import exits 4 and writes nothing |
-| `shipfr import backlog-md <folder> --verify` | Checks the import in two levels: the project against what the import makes of the source, and the source as read against the Backlog.md files, every value and body byte; lists each difference and exits 5 on any (`import.differences`). Writes nothing |
-| `shipfr search <words...> [--all] [--limit N] [--offset N]` | Issues and mounted documents with those words (all must match; `"a phrase"`; the last word also as a prefix), an ID (`ATL-42`) or a path: in the project you are in, or every project with `--all` or outside any. The exact ID or path first, then text matches, each with a snippet. Always current; writes only the search index ([search](docs/output.md#search)) |
-| `shipfr index status` | How current the search index is for each project (or `--project`'s), and its file's state. Writes nothing |
-| `shipfr index rebuild` | Empties the search index (or `--project`'s part) and builds it again from the files |
-| `shipfr workspace` | The data folder, the registry path, the project count and the home |
-| `shipfr service start [--port N] [--foreground]` | Starts one background service for the user on 127.0.0.1 and prints its address and pid; when one runs, reports it and changes nothing. The OS picks the port unless `--port` or `SHIPFR_SERVICE_PORT` sets it. `--foreground` runs the service in this process until it stops (what the background start runs). The three `service` commands take no `--project` |
-| `shipfr service status` | Whether the service runs: status, address, pid, version, start time and uptime, requests answered and the data folder; not running exits 0 and says whether a stopped service left files behind |
-| `shipfr service stop` | Asks the service to stop and waits until it has; not running is exit 0, and files a stopped service left are removed |
-| `shipfr open [--no-browser]` | Opens ShipFR in your browser, signed in, on the project you are in (or `--project`; the workspace outside one): starts the service if none runs, asks it for a one-time sign-in link and opens it. The link works once, within 60 s, and the browser keeps a session until the service stops. `--no-browser` prints the link instead. When no browser starts, it prints the link with a `browser.open_failed` warning and exits 0 |
-| `shipfr agent add <name> [--client C] [--notes TEXT]` | Adds an agent profile (ADR 0014) to `agents.json` in the data folder: a unique lowercase name (`ship-cl`), what it runs in, and notes. A name in use exits 4 with `conflict.agent_exists` ([agent profiles](docs/output.md#agent-profiles)) |
-| `shipfr agent list`, `shipfr agent show <name>`, `shipfr agent remove <name>` | Lists the profiles in the order they were added, shows one, or removes one (claims keep its name as text). An unknown name exits 3 with `not_found.agent` and the known names |
-| `shipfr mcp start [--actor NAME] [--agent NAME]` | Serves MCP on stdio for a coding agent, claiming as the actor (else `SHIPFR_ACTOR`, else the OS user) under the agent profile `--agent` (else `SHIPFR_AGENT`) names (looked up first: an unknown one exits 2 naming the known ones), with a token and a session ID of its own, every write's result naming them in `meta.attribution`; which runs it from its MCP configuration, until the agent closes the connection (exit 0). Stdout carries only protocol messages; logs go to stderr. Takes no `--json` or `--project` (exit 2). The tools: [the MCP tools](../mcp/docs/tools.md) |
-| `shipfr mcp setup claude-code\|codex [--write] [--replace] [--name NAME] [--agent NAME]` | Prints the client's own command and the entry for its file (Claude Code's project `.mcp.json`, Codex's `config.toml`); `--write` adds the entry and keeps every other byte, and a second run changes nothing. An entry of that name running something else is exit 4 unless `--replace`; a file it can't parse is exit 5 and never written ([setting up a client](docs/output.md#setting-up-an-mcp-client), [the guide](../../docs/mcp-setup.md)) |
-| `shipfr mcp doctor [--client claude-code\|codex] [--agent NAME]` | In the folder a client starts the server in: `shipfr` on `PATH`, the project, the service, `shipfr mcp start` from `PATH` with its handshake, tools and `server_info`, and with `--client` that client's entry (read only). One line per check; the first failed check is the error, with its fix and exit code |
+- `shipfr project add [path]`: registers the project at or above the folder (default: here).
+  Writes only the registry.
+- `shipfr project add --init --key KEY [--name NAME]`: writes a new `.shipfr/project.md` at exactly the folder, only where none exists, then registers it.
+- `shipfr project create KEY [--name NAME] [--folder F] [--description TEXT]`: makes a project in the home (`~/ShipFR/<folder>`, folder from the name or key) with `docs/` and `decisions/` mounted, and registers it.
+  Refuses a key a registered project has and an existing folder, writing nothing ([ADR 0016](../../docs/adr/0016-the-shipfr-home-and-repository-bindings.md)).
+- `shipfr home`: the home: its path and where it came from, its Git state, and its projects, registered or not, with the `project add` command for each not registered here.
+  Writes nothing.
+- `shipfr home set PATH`: records the home in the registry; projects already registered stay where they are.
+  `SHIPFR_PROJECTS_HOME` overrides it.
+- `shipfr project relocate [path]`: after moving or renaming a project's folder: points its registration at the folder (default: here), found upward like `add`.
+  Prints the old and new path and what the old path holds now.
+  Writes only the registry; refused when the old path still holds the project (a copy) or its descriptor can't be read.
+- `shipfr project bind [path] [--key K] [--path-base DIR] [--remote URL | --no-remote] [--project P]`: binds the Git repository holding the folder (default: here) to the project ([ADR 0016](../../docs/adr/0016-the-shipfr-home-and-repository-bindings.md)):
+  an item in the descriptor's `repositories` (key, normalized remote, `path_base`), then this machine's half in the registry.
+  Commands in the repository, its worktrees or inside `path_base` then reach the project.
+  `bound`, `bound_here` (the descriptor already listed it) or `unchanged`.
+  Refused with `conflict.binding_taken` (exit 4) for a repository and `path_base` another binding has, a key the descriptor lists differently, or a folder inside a registered project; outside Git `binding.not_a_repository` (exit 2).
+- `shipfr project unbind <key> [--local] [--project P]`: removes the descriptor's item and this machine's half; `--local` only this machine's (also a stale one).
+  An unknown key is `not_found.binding` (exit 3).
+- `shipfr project list`: every registered project: key, name, issue count, path, and any problems; archived and unavailable projects are marked.
+- `shipfr project archive [ref]`, `project unarchive [ref]`: archives a project on this machine, or brings it back ([ADR 0013](../../docs/adr/0013-ready-work-next-cross-project-dependencies-and-archived-projects.md)):
+  an archived project is read as ever but never written or claimed, offers no ready work and is left out of `search --all` unless `--archived`.
+  Writes only the registry; archiving is refused while a claim is live.
+  Prints the undo.
+- `shipfr project unregister [ref]`: forgets a project on this machine: deletes its registry entry, never a file.
+  `project add` in its folder brings it back with the same UID.
+  Works on an unavailable project; refused while a claim is live otherwise.
+  Prints the undo.
+- `shipfr project show [ref]`: one project: the one you are in, or a key, UID or path; its repositories, each bound here (with the path) or not bound on this machine, and a stale binding as a warning.
+- `shipfr workflow show`: the project's workflow ([ADR 0012](../../docs/adr/0012-workflows-acceptance-criteria-and-blocks.md)):
+  where it comes from (no `workflow` key is the simple preset; `simple`, `software` or `<name>.md` in `.shipfr/workflows/`, with its revision), its states in workflow order (slug, label, category, next, the gates entering it requires), the Definition of Done, and why it is invalid.
+  Writes nothing.
+- `shipfr workflow validate [workflow]`: checks the project's workflow, or the one named (`simple`, `software`, `<name>.md`), with ADR 0012's diagnostics.
+  Invalid exits 5 with `workflow.invalid` and the problems.
+  A key like a hook or command is kept and reported as `metadata.unknown_key`; nothing in a workflow file is ever run.
+- `shipfr workflow use <workflow> [--map OLD=NEW]... [--expected-revision R] [--idempotency-key K]
+  [--actor NAME]`:
+  chooses the workflow: writes only the `workflow` value in `.shipfr/project.md` (inserted before the closing `---` when missing), journaled and safe to repeat; the same value writes nothing.
+  While any issue's status isn't a state of the new workflow it exits 4 with `workflow.unmapped_status`, listing those issues, and writes nothing.
+  `--map todo=ready` (slug or label, repeated) first moves those issues' status lines, each its own write, claim-fenced like `issue edit --status`.
+  A target that is itself invalid exits 5 with `workflow.invalid` ([workflows](docs/output.md#workflows)).
+- `shipfr issue list [--status S]... [--blocked] [--parent REF] [--milestone REF] [--label L]...
+  [--assignee A]... [--type T]... [--limit N] [--cursor C]`:
+  the project's issues in its manual order (`issue rank`), an issue never ranked at its readable ID (`ATL-42`, `ATL-42.1`, `ATL-42.2`, `ATL-42.10`, `ATL-43`):
+  ID, status, priority, title and markers (blocked with its type, claimed by its holder, invalid, read-only), then each claimed issue's holder and lease end, each blocked issue's type, note, next action and owner, then every file's problems.
+  `--status` takes slugs or labels, repeated or comma-separated; `--blocked` keeps only blocked issues; `--parent` keeps only that issue's children; `--milestone` (`m-1` or a UID) keeps only the issues filed under it;
+  `--label`, `--assignee` and `--type` keep issues with any of their values, ignoring case, repeated or comma-separated, and every filter combines; `--limit` and `--cursor` page it ([paging](docs/output.md#paging-a-list)).
+- `shipfr issue next [--claim [--start]] [--for 30m|2h] [--actor NAME] [--idempotency-key K]`, or `shipfr next`: the issue to start: the first of `issue ready`.
+  With `--claim`, picks and claims it for the actor in one step, so two agents never get the same one; the status is unchanged.
+  `--start` also opens an execution under the claim.
+  Nothing ready exits 3 with `ready.none` and what was left out ([next](docs/output.md#next)).
+- `shipfr issue ready [--limit N] [--cursor C]`: what can be started now (ADR 0013): the project's valid, unblocked, unclaimed issues in an unstarted state whose prerequisites are done, by priority then number; then how many are ready and how many were left out by reason. 20 a page by default.
+- `shipfr issue create --title T [--parent REF] [--type TYPE] [--status S] [--priority P] [--assignee A]
+  [--labels L[,L]] [--estimate "N UNIT"] [--due YYYY-MM-DD] [--body-file PATH] [--ac TEXT]... [--input PATH]
+  [--dry-run]`:
+  creates `.shipfr/issues/<id>-<slug>.md` with the next readable ID (with `--parent`, the parent's ID, a dot and the next number under it: `ATL-42.3`, and the parent's UID in `parent_uid`; ADR 0017), a new UUIDv7,
+  `created_at` now and the workflow's first state (`todo` without a workflow) unless given, and prints the ID, title, the fields given, the revision and the file.
+  Takes the same values as `issue edit` (labels comma-separated; `--body-file -` reads standard input); a bad value exits 2 and creates nothing.
+  Creates `.shipfr/issues/` when it is missing.
+  Each `--ac` is an acceptance criterion, written under `## Acceptance criteria` as `AC-1` up, and the workflow's Definition of Done follows as `DOD-1` up ([criteria](docs/output.md#acceptance-criteria-and-definition-of-done)).
+  `--input` takes the issue as one JSON object (a file, or `-` for standard input) and `--dry-run` shows the issue it would create, writing nothing ([JSON input and dry runs](docs/output.md#changes-from-a-json-file)).
+  `--clear` and `--expected-revision` don't apply.
+- `shipfr issue show <ref>`: one issue by readable ID (`ATL-42` or `ATL-42.1`, any case) or UID:
+  its fields, its type, its parent, what it waits on and what it blocks, and its children with how many are done (`Children  1/2 done`; each with ID, title and status), revision, its acceptance criteria and Definition of Done with progress (`1/3 checked (self-reported)`), problems and body.
+- `shipfr issue edit <ref> [--title T] [--type TYPE|--no-type] [--parent REF|--no-parent]
+  [--milestone REF|--no-milestone] [--status S] [--priority P] [--assignee A] [--add-label L[,L]]
+  [--remove-label L[,L]] [--labels L[,L]] [--add-doc PATH] [--remove-doc PATH] [--estimate "N UNIT"]
+  [--due YYYY-MM-DD] [--body-file PATH] [--clear F[,F]] [--input PATH] [--dry-run] [--expected-revision R]
+  [--actor NAME] [--check] [--override --reason TEXT]`:
+  changes any of these in one write, changing only their values' bytes.
+  `--parent` moves the issue under another of the project and `--no-parent` makes it top-level:
+  only `parent_uid` changes, the ID and file name stay, and a parent that is the issue or one of its descendants exits 2 with `invalid_input` (`details.reason` `cycle`) (a missing key gets one line before the closing `---`; see [the editing profile](../markdown/docs/editing-profile.md)).
+  `--milestone` (`m-1` or a UID, open or done) files it under a milestone, writing its UID in `milestone_uid`, and `--no-milestone` writes `null`; an unknown milestone exits 3 with `not_found.milestone`.
+  Status takes a slug or label of the project's workflow and priority any case; the file gets the slug and the lowercase priority.
+  Labels: `--add-label` appends, `--remove-label` removes (both repeated or comma-separated), `--labels` replaces the whole list; names match exactly.
+  `--estimate` takes a number above 0 and `points`, `hours` or `days` in any case, singular or plural (`3 points`, `3points`, `2.5 hours`, `1 day`; abbreviations such as `2.5h` are refused); the file gets the plural.
+  `--body-file` replaces the body with a file's UTF-8 text, or standard input's with `-` (refused when standard input is a terminal); its line breaks become the file's newline.
+  `--add-doc` and `--remove-doc` link and unlink a document by its path from `doc list` (repeated; a path that isn't a mounted document is `not_found.document`, exit 3, and `--remove-doc` also removes a link that no longer resolves).
+  `--input` takes the change as one JSON object (a file, or `-` for standard input): several fields, criteria and links in one write; a key it gives that a flag gives too is refused.
+  `--dry-run` makes every check and shows what would change, writing nothing ([JSON input and dry runs](docs/output.md#changes-from-a-json-file)).
+  `--clear` takes `priority`, `assignee`, `labels`, `documents`, `estimate` or `due`, repeated or comma-separated, and writes `null` in place of the value; the title, status and body can't be cleared, and setting and clearing one field is a usage error.
+  With `--expected-revision` (as `issue show` prints it, or the full one from `--json`), only if the file still has it.
+  Prints each changed field's old and new value (the body as line counts) and the new revision; when nothing differs, writes nothing.
+  On a claimed issue only the holder changes `--status`: the actor's claim is sent (`--actor`, else `SHIPFR_ACTOR`, else the OS user), and someone else's or a lapsed one exits 4 with `conflict.claim_held` or `conflict.claim_lost` ([fencing](docs/output.md#changing-the-status-of-a-claimed-issue)).
+  A status change is a move, checked against the workflow as `issue move` checks it; `--check` and `--override --reason` work as there.
+- `shipfr milestone create --title T [--status open|done] [--due YYYY-MM-DD] [--body-file PATH]
+  [--idempotency-key K]`:
+  creates `.shipfr/milestones/m-<n>-<slug>.md` with the next ID (`m-1` in a project without one), a new UUIDv7, `created_at` now and status `open` unless given (ADR 0017, [milestones](../core/docs/milestones.md)).
+- `shipfr milestone list`: the project's milestones by number: ID, status, progress (`1/3 done`, the issues in a done state out of those not canceled; a done milestone with open issues adds `, 2 open issues`), due date and title.
+- `shipfr milestone show <ref>`: one milestone by ID (`m-1`, any case) or UID: status, progress, due date, revision, body, then its issues grouped by state in workflow order.
+- `shipfr milestone edit <ref> [--title T] [--status open|done] [--due YYYY-MM-DD|--no-due] [--body-file PATH]
+  [--expected-revision R] [--idempotency-key K]`:
+  changes the values given in one write, splicing only them into the file.
+  Done is a person's call: a milestone may be done with open issues.
+  Without a change it exits 2; with only `--expected-revision` it checks the revision.
+- `shipfr issue move <ref> --to STATE [--check] [--override --reason TEXT] [--expected-revision R]
+  [--idempotency-key K] [--actor NAME]`:
+  moves the issue to another state of its workflow, writing only its status line:
+  only along a transition (`next`), and only when the gates of the state entered hold (the actor's live claim, done prerequisites, every acceptance criterion and Definition of Done item checked; the simple preset has none).
+  A refused move exits 5 with `workflow.transition_refused`, prints every reason on its own line and writes nothing.
+  `--check` answers the same without writing.
+  `--override --reason` is a person's override: it skips the transition and the gates (never the claim fence or the revision), and the reason is in the result and the service's event, not the file ([moving](docs/output.md#moving-an-issue)).
+- `shipfr issue rank <ref> (--top|--bottom|--before REF|--after REF|--clear) [--expected-revision R]
+  [--idempotency-key K] [--actor NAME]`:
+  puts the issue in the project's one manual order, which `issue list` follows and `issue ready` follows after priority, writing only its `rank` (a rebalance re-ranks the ranked issues around the place when it has no room).
+  `--bottom` stays above new issues; `--clear` takes it out of the order, back to its readable number.
+  Already in place writes nothing ([putting issues in order](docs/output.md#putting-issues-in-order)).
+- `shipfr issue block <ref> --type T --reason NOTE --next ACTION [--owner NAME] [--expected-revision R]
+  [--idempotency-key K] [--actor NAME]`:
+  marks the issue blocked, keeping its status: `--type` is `prerequisite`, `decision`, `environment`, `external` or `conflict`; writes only the blocked keys, inserting missing ones before the closing `---` ([blocks](docs/output.md#blocking-an-issue)).
+  On a claimed issue only the holder may.
+- `shipfr issue unblock <ref> [--expected-revision R] [--idempotency-key K] [--actor NAME]`: clears the block, keeping the status: `blocked: false` and `null` in place of the type, note, owner and next action; no line is deleted.
+  On a claimed issue only the holder may.
+- `shipfr issue dep add <ref> <on>... [--expected-revision R] [--idempotency-key K]`: records that the issue waits on each issue named (readable IDs or UIDs of the same project): adds their UIDs to `blocked_by` and changes nothing else.
+  One already listed changes nothing and says so.
+  Waiting on itself, or closing a cycle, exits 4 with `dependency.cycle` and the path; another project's issue exits 2 with `dependency.cross_project`.
+  No claim is needed ([dependencies](docs/output.md#dependencies)).
+- `shipfr issue dep remove <ref> <on>... [--expected-revision R] [--idempotency-key K]`: removes those issues from `blocked_by` (a UID is matched as stored, so an entry that names no issue can go); the last one leaves `blocked_by: null`.
+- `shipfr issue ac add <ref> <text>... [--expected-revision R] [--idempotency-key K]`: adds acceptance criteria to the body, one per argument, numbered after the highest `AC` ID (removed ones included), after the section's last item; the section is created when missing.
+  `issue dod add` does the same for Definition of Done items (`DOD-1` up) ([criteria](docs/output.md#acceptance-criteria-and-definition-of-done)).
+- `shipfr issue ac check|uncheck <ref> <id>... [--expected-revision R] [--idempotency-key K] [--actor NAME]`: checks or unchecks items by ID (`AC-2`, or `2`), changing one character each; `issue dod` for `DOD` items.
+  Checked is self-reported, not evidence.
+  A missing, removed or duplicate ID exits 3 with `not_found.criterion` and the reason.
+  On a claimed issue only the holder may.
+- `shipfr issue ac remove <ref> <id>... [--expected-revision R] [--idempotency-key K]`: strikes the items' text through (`~~text~~`), keeping the line and the ID, which is never given again; `issue dod remove` for `DOD` items.
+- `shipfr issue note <ref> [--section NAME] --body-file PATH|- [--set] [--expected-revision R]
+  [--idempotency-key K] [--actor NAME]`:
+  appends `<date> <actor>: <text>` to a `##` section of the body (`notes` by default; `plan` and `summary` also match Backlog.md's headings), or with `--set` replaces the section's text; a missing section is added at the end, and no other byte changes.
+  The text comes only from a file or standard input ([plans, notes and summaries](docs/output.md#plans-notes-and-summaries)).
+- `shipfr issue comment <ref> [TEXT] [--body-file PATH|-] [--idempotency-key K] [--actor NAME]`: adds an attributed comment, its own file `.shipfr/comments/<ID>-c<n>.md`: no claim, no revision, the issue file untouched.
+  The text is the argument or a file or standard input, never both ([comments](docs/output.md#comments)).
+- `shipfr issue comments <ref> [--limit N] [--offset N]`: lists the issue's comments, oldest first, with author and time; `issue show` lists the latest 20.
+- `shipfr issue claim <ref> [--start] [--for 30m|2h] [--actor NAME]`: with `--start`, also opens an execution under the claim, as `execution start` does.
+  Claims the issue for the actor (`--actor`, else `SHIPFR_ACTOR`, else the OS user) with a lease (default 60 minutes, 1 minute to 24 hours); claiming one you hold renews it.
+  Someone else's live claim exits 4 naming them and when it ends.
+  CLI commands by one actor share its claims, so give each agent its own actor ([claims](docs/output.md#claiming-an-issue)).
+- `shipfr issue renew <ref> [--for 30m|2h] [--actor NAME]`: extends the actor's live claim from now (default: its own length); a lease that already ended exits 4 with `conflict.claim_lost`.
+- `shipfr issue release <ref> [--actor NAME]`: ends the actor's claim, and the execution under it as `released`; nothing to release is exit 0.
+- `shipfr issue revoke <ref> [--actor NAME]`: takes back an issue someone else holds, recording who did; its execution ends as `revoked`.
+- `shipfr execution start <issue> [--for 30m|2h] [--actor NAME] [--idempotency-key K]`: claims the issue (or renews the actor's claim) and opens an execution under it ([ADR 0014](../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md)):
+  `.shipfr/executions/<issue>-e<n>.md`, its frontmatter and no entries.
+  The actor's live one is returned as it is; someone else's claim exits 4 ([executions](docs/output.md#executions)).
+- `shipfr execution list [--issue REF] [--agent NAME] [--live|--ended] [--limit N] [--cursor C]`: the project's executions, newest first: ID, state (`running`, `waiting`, `submitted`, `released`, `revoked`, `expired`, `reset`, `orphaned`), who, start, last update, entry count. 20 a page by default.
+  Writes nothing.
+- `shipfr execution show <ref> [--limit N] [--cursor C]`: one execution by ID (`ATL-44-e1`, any case) or UID, or an issue's live one (else its latest): its state, last handoff and entries, newest first, 10 a page.
+  Writes nothing.
+- `shipfr context <ref> [--budget BYTES] [--format markdown|json] [--actor NAME]` (also `shipfr issue context`): the context pack (ADR 0015):
+  the issue's facts and body, its criteria, its completion policy, its last handoff, its prerequisites and its linked documents in one bounded read, each part with its source path or UID and revision.
+  `--budget` is 1,024 to 1,048,576 bytes (default 49,152); what doesn't fit is listed with its reason and how to read it.
+  Prints the Markdown pack; with `--json`, `--format json` gives the structured sections instead.
+  Writes nothing ([the context pack](docs/output.md#the-context-pack)).
+- `shipfr execution progress <ref> [--phase P] [--summary TEXT | --body-file PATH|-] [--link L]...
+  [--blocker TEXT] [--actor NAME] [--idempotency-key K]`:
+  appends a progress report to the actor's live execution (its ID, or the issue), under the live claim, which it renews; opens an execution when none is live.
+  Without the live claim exits 4 with the claim's reason, writing nothing ([executions](docs/output.md#executions)).
+- `shipfr execution handoff <ref> --body-file PATH|- [--branch B] [--revision R] [--actor NAME]
+  [--idempotency-key K]`:
+  appends a handoff for the next session from a Markdown body: the summary, then `### Done`, `### Remaining`, `### Next step` and the optional sections.
+  Same claim rules as progress; `execution show` prints it as the last handoff.
+- `shipfr issue submit <ref> (--summary TEXT | --body-file PATH|-) [--revision R] [--branch B] [--to STATE]
+  [--keep-claim] [--check] [--expected-revision REV] [--actor NAME] [--idempotency-key K]`:
+  submits the issue for review under the actor's live claim: moves it to a review state by the workflow's rules, records the summary and source revision on its execution as `## Submitted`, ends the execution as `submitted` and releases the claim (`--keep-claim` keeps it).
+  A refusal lists every reason, including `review_state`, and writes nothing (exit 5) ([ADR 0014](../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#submit-for-review)).
+- `shipfr execution resume <handle> [--actor NAME]`: takes over a live execution and its claim by its ID (`ATL-44-e1`) or UID after a restart: the claim moves to you at the next generation and the file gets a `Resumed` entry.
+  Needs the execution's profile, or, without one, its actor ([output](docs/output.md#executions)).
+- `shipfr project reset-claims [--actor NAME]`: ends every live claim in the project at once by moving its claim epoch on, and prints how many ended; earlier holders must claim again ([reset](docs/output.md#resetting-a-projects-claims)).
+- `shipfr doc mount <path> [--key K] [--exclude PATTERN]... [--landing PATH] [--expected-revision R]`: mounts a folder, the project root (`.`) or one Markdown file, relative to the project root, where it is:
+  adds one item to `documentation` in `.shipfr/project.md` and touches nothing else ([ADR 0010](../../docs/adr/0010-documents-are-mounted-in-place-and-linked-by-path.md)).
+  `--exclude` leaves out matching paths (`*`, `?`, `**`; repeat for more).
+- `shipfr doc unmount <key> [--expected-revision R]`: removes that mount's item from `documentation`; its files are not touched.
+- `shipfr doc list [--mount KEY] [--series S] [--status S] [--limit N] [--cursor C]`: the project's mounts and every document under them by path, with its title (frontmatter `title`, the first H1, or the file name), its record ID and status when it has them, and any mount problems.
+  `--series decision` keeps the records of that series, `--status proposed` those with that status; `--limit` and `--cursor` page it.
+  A record ID two documents share is a `document.duplicate_id` warning naming both paths.
+  Writes nothing.
+- `shipfr doc show <path|id>`: one document by its path from the project root, or by its record ID (`decision-1`, `doc-1`): title, frontmatter, body and the issues that link to it, read in place.
+  A path outside a mount, excluded, not Markdown or over 1 MiB, an ID no document has, or one two documents share (both paths in `details.paths`), is `not_found.document` with its reason (exit 3).
+  Writes nothing.
+- `shipfr doc create <path> [--body-file PATH|-] [--series S --title T [--status S]] [--idempotency-key K]`: writes a new Markdown document inside a writable mount ([ADR 0017](../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#writable-documents)),
+  making its missing folders, the mount's own included, and never over an existing file (`conflict.document_exists`, exit 4).
+  With `--series`, `<path>` is a folder: ShipFR takes the next number in the project (`decision-2`), names the file `<id>-<slug>.md` and writes `id`, `title`, `date` and `status` (a decision starts `proposed`).
+  An unsafe path, a path outside every mount or in an `editable: false` one is `invalid_input` with its reason (exit 2).
+- `shipfr doc update <path|id> [--body-file PATH|-] [--title T] [--status S] [--date D] [--superseded-by ID]
+  [--clear KEY]... [--expected-revision R] [--idempotency-key K]` (also `doc edit`):
+  replaces a document's body, keeping its frontmatter, and sets or clears its record keys by splicing those lines.
+  Without `--expected-revision` it reads the document first and uses that revision.
+  A document changed since that read is `conflict.stale_revision` (exit 4), nothing written.
+- `shipfr import backlog-md <folder> --dry-run` (alias `import backlog`): reports what importing a Backlog.md folder into the project would write, by [ADR 0017](../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#the-backlogmd-import):
+  counts per kind and status, every mapped and lossy field, collisions, unresolved links, workspace paths and every invalid record, then the command that imports it ([output](docs/output.md#importing-from-backlogmd)).
+  Writes nothing; a record it would refuse exits 5 with `import.records_invalid`.
+- `shipfr import backlog-md <folder> --apply --source-revision <revision>`: imports what the dry run reported for that revision into an empty project, once, all or nothing: a failure part-way is undone, a killed run resumes.
+  A changed source, a non-empty project or a second import exits 4 and writes nothing.
+- `shipfr import backlog-md <folder> --verify`: checks the import in two levels: the project against what the import makes of the source, and the source as read against the Backlog.md files, every value and body byte; lists each difference and exits 5 on any (`import.differences`).
+  Writes nothing.
+- `shipfr search <words...> [--all] [--limit N] [--offset N]`: issues and mounted documents with those words (all must match; `"a phrase"`; the last word also as a prefix), an ID (`ATL-42`) or a path: in the project you are in, or every project with `--all` or outside any.
+  The exact ID or path first, then text matches, each with a snippet.
+  Always current; writes only the search index ([search](docs/output.md#search)).
+- `shipfr index status`: how current the search index is for each project (or `--project`'s), and its file's state.
+  Writes nothing.
+- `shipfr index rebuild`: empties the search index (or `--project`'s part) and builds it again from the files.
+- `shipfr workspace`: the data folder, the registry path, the project count and the home.
+- `shipfr service start [--port N] [--foreground]`: starts one background service for the user on 127.0.0.1 and prints its address and pid; when one runs, reports it and changes nothing.
+  The OS picks the port unless `--port` or `SHIPFR_SERVICE_PORT` sets it.
+  `--foreground` runs the service in this process until it stops (what the background start runs).
+  The three `service` commands take no `--project`.
+- `shipfr service status`: whether the service runs: status, address, pid, version, start time and uptime, requests answered and the data folder; not running exits 0 and says whether a stopped service left files behind.
+- `shipfr service stop`: asks the service to stop and waits until it has; not running is exit 0, and files a stopped service left are removed.
+- `shipfr open [--no-browser]`: opens ShipFR in your browser, signed in, on the project you are in (or `--project`; the workspace outside one): starts the service if none runs, asks it for a one-time sign-in link and opens it.
+  The link works once, within 60 s, and the browser keeps a session until the service stops.
+  `--no-browser` prints the link instead.
+  When no browser starts, it prints the link with a `browser.open_failed` warning and exits 0.
+- `shipfr agent add <name> [--client C] [--notes TEXT]`: adds an agent profile (ADR 0014) to `agents.json` in the data folder: a unique lowercase name (`claude-1`), what it runs in, and notes.
+  A name in use exits 4 with `conflict.agent_exists` ([agent profiles](docs/output.md#agent-profiles)).
+- `shipfr agent list`, `shipfr agent show <name>`, `shipfr agent remove <name>`: lists the profiles in the order they were added, shows one, or removes one (claims keep its name as text).
+  An unknown name exits 3 with `not_found.agent` and the known names.
+- `shipfr mcp start [--actor NAME] [--agent NAME]`: serves MCP on stdio for a coding agent, claiming as the actor (else `SHIPFR_ACTOR`, else the OS user) under the agent profile `--agent` (else `SHIPFR_AGENT`) names (looked up first: an unknown one exits 2 naming the known ones),
+  with a token and a session ID of its own, every write's result naming them in `meta.attribution`; which runs it from its MCP configuration, until the agent closes the connection (exit 0).
+  Stdout carries only protocol messages; logs go to stderr.
+  Takes no `--json` or `--project` (exit 2).
+  The tools: [the MCP tools](../mcp/docs/tools.md).
+- `shipfr mcp setup claude-code|codex [--write] [--replace] [--name NAME] [--agent NAME]`: prints the client's own command and the entry for its file (Claude Code's project `.mcp.json`, Codex's `config.toml`); `--write` adds the entry and keeps every other byte, and a second run changes nothing.
+  An entry of that name running something else is exit 4 unless `--replace`; a file it can't parse is exit 5 and never written ([setting up a client](docs/output.md#setting-up-an-mcp-client), [the guide](../../docs/mcp-setup.md)).
+- `shipfr mcp doctor [--client claude-code|codex] [--agent NAME]`: in the folder a client starts the server in: `shipfr` on `PATH`, the project, the service, `shipfr mcp start` from `PATH` with its handshake, tools and `server_info`, and with `--client` that client's entry (read only).
+  One line per check; the first failed check is the error, with its fix and exit code.
 
-While a service runs, every other command goes through it and prints exactly what it prints in-process; when it can't be reached before a request is sent, the command runs in-process. A service of another version is not used: the command runs in-process with a `service.version_mismatch` warning. `SHIPFR_SERVICE_IDLE_MS` sets the service's idle exit (default 30 minutes).
+While a service runs, every other command goes through it and prints exactly what it prints in-process; when it can't be reached before a request is sent, the command runs in-process.
+A service of another version is not used: the command runs in-process with a `service.version_mismatch` warning.
+`SHIPFR_SERVICE_IDLE_MS` sets the service's idle exit (default 30 minutes).
 
 Label names are split at commas and trimmed, so a label containing a comma can't be named from the CLI; a client of `ShipfrApi` (such as MCP) passes real lists.
 
@@ -109,11 +266,14 @@ Global options: `--json`, `--project <ref>` (a key, a UID or a path), `--version
 | `open`, `service`, `mcp start` | `service.ts` | `service.ts` |
 | `mcp setup`, `mcp doctor` | `mcp.ts` | `mcp.ts` |
 
-A new command goes in its group's module, its renderer in the matching `src/human/` module (re-exported by `src/human.ts`, so commands call `human.<renderer>`), and its name in `commandOf` (`src/argv.ts`) so a usage error names it. A new group gets its own pair of modules and one `register...` call in `run.ts`. What every command shares is in `src/runner.ts` (reporting an outcome, usage errors, `--limit` and `--cursor`, the actor, claim and lease options, `--idempotency-key`) and `src/human/format.ts` (columns, labels, diagnostics, failures, values). Keep each file under 600 lines.
+A new command goes in its group's module, its renderer in the matching `src/human/` module (re-exported by `src/human.ts`, so commands call `human.<renderer>`), and its name in `commandOf` (`src/argv.ts`) so a usage error names it.
+A new group gets its own pair of modules and one `register...` call in `run.ts`.
+What every command shares is in `src/runner.ts` (reporting an outcome, usage errors, `--limit` and `--cursor`, the actor, claim and lease options, `--idempotency-key`) and `src/human/format.ts` (columns, labels, diagnostics, failures, values).
+Keep each file under 600 lines.
 
 ## Owns, and never
 
-- **Owns:** argument parsing, human output (decision-2: the project first, the important facts in aligned columns, problems grouped by project or file, colour and title cutting only on a TTY, colour only without `NO_COLOR`), the envelope and exit codes.
+- **Owns:** argument parsing, human output (the project first, the important facts in aligned columns, problems grouped by project or file, colour and title cutting only on a TTY, colour only without `NO_COLOR`), the envelope and exit codes.
 - **Never:** reads `process`, decides a rule, or calls core or the store directly; it only knows `ShipfrApi`, so the service client replaces the in-process engine without the CLI knowing.
 
 ## Test

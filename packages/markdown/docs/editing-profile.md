@@ -1,14 +1,20 @@
 # Editing profile
 
-What `@shipfr/markdown` preserves, edits and refuses when it sets or clears top-level frontmatter values (an issue's title, status, priority, assignee and due date; its labels, a list; its estimate, a mapping) and when it replaces the body. This is the proof behind ShipFR's promise that it changes only the fields it was asked to change and leaves every other byte of a person's file alone (SHIP-1, SHIP-9.6, SHIP-9.7, SHIP-9.9). The issue format itself is [file format v1](../../../docs/adr/0001-file-format-v1.md) (ADR 0001, accepted), which stays within this profile.
+What `@shipfr/markdown` preserves, edits and refuses when it sets or clears top-level frontmatter values (an issue's title, status, priority, assignee and due date; its labels, a list; its estimate, a mapping) and when it replaces the body.
+This is the proof behind ShipFR's promise that it changes only the fields it was asked to change and leaves every other byte of a person's file alone.
+The issue format itself is [file format v1](../../../docs/adr/0001-file-format-v1.md) (ADR 0001, accepted), which stays within this profile.
 
 ## Libraries
 
 | Library | Version | Why |
 | --- | --- | --- |
-| [`yaml`](https://eemeli.org/yaml/) | 2.9.1, pinned exactly | Its document model gives each node's exact source range, keeps comments, anchors and scalar styles, and reports duplicate keys with positions. Pinned because edits rely on its ranges; a version change is reviewed against the golden tests. |
-| [`mdast-util-from-markdown`](https://github.com/syntax-tree/mdast-util-from-markdown), [`mdast-util-to-string`](https://github.com/syntax-tree/mdast-util-to-string) | 2.1.0, 4.0.0, pinned exactly | CommonMark parsing for a document's title only: the first top-level `#` heading as plain text (SHIP-13.2). The remark parser of doc-3, without its plugin pipeline. |
+| [`yaml`][yaml] | 2.9.1, pinned exactly | Its document model gives each node's exact source range, keeps comments, anchors and scalar styles, and reports duplicate keys with positions. Pinned because edits rely on its ranges; a version change is reviewed against the golden tests. |
+| [`mdast-util-from-markdown`][from-markdown], [`mdast-util-to-string`][to-string] | 2.1.0, 4.0.0, pinned exactly | CommonMark parsing for a document's title only: the first top-level `#` heading as plain text. The remark parser, without its plugin pipeline. |
 | Node `node:crypto` | Node 26.13.1 | SHA-256 for revisions. |
+
+[yaml]: https://eemeli.org/yaml/
+[from-markdown]: https://github.com/syntax-tree/mdast-util-from-markdown
+[to-string]: https://github.com/syntax-tree/mdast-util-to-string
 
 Edits never parse the body: field edits don't touch it, and a body edit replaces it whole, so the body is opaque text. Only `parseDocument` parses Markdown, to find a document's title.
 
@@ -16,7 +22,9 @@ Edits never parse the body: field edits don't touch it, and a body edit replaces
 
 `editSource(bytes, { fields: [{ key, value, quote? }], body?, expectedRevision })` edits several keys and the body in one call: all of them or none.
 
-1. Check the input: distinct keys of letters, digits, `_` and `-`; each value `null` (clear), a string (a non-empty single line, without control characters, line separators or surrounding spaces), a finite number, a boolean, a list of at least one such string, or a mapping of such keys to strings or finite numbers; a body without NUL. Otherwise `invalid_input`.
+1. Check the input: distinct keys of letters, digits, `_` and `-`;
+   each value `null` (clear), a string (a non-empty single line, without control characters, line separators or surrounding spaces), a finite number, a boolean, a list of at least one such string, or a mapping of such keys to strings or finite numbers; a body without NUL.
+   Otherwise `invalid_input`.
 2. Compare the file's revision with the expected revision. A mismatch returns `conflict.stale_revision` with both revisions, before the file is even parsed.
 3. Decode and parse (below). A problem returns `malformed` or `refused` with diagnostics.
 4. Plan each key and the body (below). One refusal refuses the whole edit. A key that already holds the value is left alone; when every key and the body do, the result is `unchanged` with the original bytes.
@@ -27,18 +35,34 @@ The functions are pure: they take bytes and return bytes. The caller writes, and
 
 ## Revisions
 
-A revision is `sha256:` followed by the hex SHA-256 of the file's exact bytes. Any byte change, including whitespace or line endings, is a new revision. An edit that changes nothing (each key already has its value, however it is written) returns `change: "unchanged"` and the same revision. Otherwise `change` is `edited`, `edited` lists each changed key and whether it was `replaced` or `inserted`, and `body` is the body as written when it changed (null otherwise).
+A revision is `sha256:` followed by the hex SHA-256 of the file's exact bytes.
+Any byte change, including whitespace or line endings, is a new revision.
+An edit that changes nothing (each key already has its value, however it is written) returns `change: "unchanged"` and the same revision.
+Otherwise `change` is `edited`, `edited` lists each changed key and whether it was `replaced` or `inserted`, and `body` is the body as written when it changed (null otherwise).
 
 ## Reading a file
 
 - **Encoding:** UTF-8. A byte order mark is kept. A NUL byte is `malformed.binary`; invalid UTF-8 is `malformed.encoding`. Both name the line of the first bad byte.
-- **Frontmatter:** the first line (after a BOM) is `---`, and the block ends at the next line that is exactly `---`. Trailing spaces or tabs on either delimiter line are allowed. The closing line may end in LF, CRLF or the end of the file. No closing line is `malformed.unterminated_frontmatter` (line 1). A file that doesn't start with `---` is `refused.no_frontmatter`: it is a plain document, not an issue.
-- **YAML:** 1.2 core schema, strict, no custom tags, so nothing but plain data (strings, numbers, booleans, null, lists, mappings) is ever built. An unknown tag such as `!js/function` stays a string. At most 100 alias expansions, so an alias bomb is `malformed.yaml`. Duplicate keys are `malformed.duplicate_key`, naming the key. Any other YAML error is `malformed.yaml` with yaml's message, at the line where the parser detects it (an unclosed `[` is reported on the line after it). Frontmatter that is not a mapping is `malformed.not_a_mapping`. Empty or comment-only frontmatter is an empty mapping.
+- **Frontmatter:** the first line (after a BOM) is `---`, and the block ends at the next line that is exactly `---`.
+  Trailing spaces or tabs on either delimiter line are allowed.
+  The closing line may end in LF, CRLF or the end of the file.
+  No closing line is `malformed.unterminated_frontmatter` (line 1).
+  A file that doesn't start with `---` is `refused.no_frontmatter`: it is a plain document, not an issue.
+- **YAML:** 1.2 core schema, strict, no custom tags, so nothing but plain data (strings, numbers, booleans, null, lists, mappings) is ever built.
+  An unknown tag such as `!js/function` stays a string.
+  At most 100 alias expansions, so an alias bomb is `malformed.yaml`.
+  Duplicate keys are `malformed.duplicate_key`, naming the key.
+  Any other YAML error is `malformed.yaml` with yaml's message, at the line where the parser detects it (an unclosed `[` is reported on the line after it).
+  Frontmatter that is not a mapping is `malformed.not_a_mapping`.
+  Empty or comment-only frontmatter is an empty mapping.
 - **Keys:** only top-level keys are edited. A `status` or `title` nested deeper, for example under `extensions`, is not the issue's.
 
 ## What is preserved
 
-Every byte outside the edited values (and outside the inserted lines). The golden tests check this on every editable fixture, both against a checked-in expected file and against an independent byte replacement of the edited lines: the status goldens here, one golden per field, quote style and newline variant through the CLI (`apps/shipfr/test/fixtures/fields-expected/`), and one per list, estimate and body form (`apps/shipfr/test/fixtures/lists-expected/`). That covers:
+Every byte outside the edited values (and outside the inserted lines).
+The golden tests check this on every editable fixture, both against a checked-in expected file and against an independent byte replacement of the edited lines:
+the status goldens here, one golden per field, quote style and newline variant through the CLI (`apps/shipfr/test/fixtures/fields-expected/`), and one per list, estimate and body form (`apps/shipfr/test/fixtures/lists-expected/`).
+That covers:
 
 - LF, CRLF and mixed line endings; a BOM; emoji, CJK, right-to-left text and combining marks; a missing final newline; a closing delimiter at the end of the file; an empty body.
 - YAML comments (head, inline after the status, between keys, before the closing delimiter), key order, unknown keys, quoted and unquoted scalars, block and flow lists, literal and folded block scalars, multi-line plain and quoted scalars, explicit keys, anchors and aliases on other keys.
@@ -57,26 +81,53 @@ For any key (`status` in the examples):
 | `status: ready # note` (a trailing comment) | the value only; the comment stays |
 | no top-level `status` | one line, `status: <value>` with the file's newline, just before the closing `---`, double-quoted when the caller asks; several missing keys give one line each, in the order asked |
 
-**YAML 1.1 booleans.** `y`, `yes`, `n`, `no`, `on`, `off`, `true` and `false`, in any case, are written double-quoted wherever ShipFR writes a new plain string: a replaced or inserted value, a value in place of a null, a new list item (block or flow), a new `labels: [...]` or `estimate: {...}` line, and a new file. YAML 1.2, which ShipFR reads, takes most of them as strings, but YAML 1.1 tools read them as true or false; ShipFR quotes the dates it writes for the same reason (ADR 0001). A value already in the file keeps its style: a plain `assignee: yes` stays plain when another key changes, setting it to `yes` again changes nothing, and a kept or reordered list item keeps its own text. A single- or double-quoted value keeps its quotes.
+**YAML 1.1 booleans.** `y`, `yes`, `n`, `no`, `on`, `off`, `true` and `false`, in any case, are written double-quoted wherever ShipFR writes a new plain string:
+a replaced or inserted value, a value in place of a null, a new list item (block or flow), a new `labels: [...]` or `estimate: {...}` line, and a new file.
+YAML 1.2, which ShipFR reads, takes most of them as strings, but YAML 1.1 tools read them as true or false; ShipFR quotes the dates it writes for the same reason (ADR 0001).
+A value already in the file keeps its style: a plain `assignee: yes` stays plain when another key changes, setting it to `yes` again changes nothing, and a kept or reordered list item keeps its own text.
+A single- or double-quoted value keeps its quotes.
 
-**Clearing** (a `null` value) writes plain `null` in place of the value, whatever its quotes were (a quoted `"null"` would be a string), and keeps a trailing comment. A key that already reads as null (`null`, `~`, no value) or is missing is left as it is: omitted and null mean the same (ADR 0001), so a clear never adds or removes a line.
+**Clearing** (a `null` value) writes plain `null` in place of the value, whatever its quotes were (a quoted `"null"` would be a string), and keeps a trailing comment.
+A key that already reads as null (`null`, `~`, no value) or is missing is left as it is: omitted and null mean the same (ADR 0001), so a clear never adds or removes a line.
 
 ## Lists, mappings and the body
 
-| The file has | ShipFR writes |
-| --- | --- |
-| A block list (`labels:` then `  - a` lines, indented or not) | Item lines only: a kept item's line stays byte for byte, a removed item's line is deleted, a new item is one line after the last item, with the first item's indent and dash and the newline of the last item's line. A new item reuses the text of an old item with the same value, else it is plain when it reads back as the same string after `- ` and is not a YAML 1.1 boolean, otherwise double-quoted. A reorder moves an item by deleting its line and adding it after the last item, in its old text |
-| A flow list (`labels: [a, b]`, on one line) | Only the `[...]` text: kept items in their own text, new ones at the end, with the list's first separator (`, ` when it had none) and its inner padding; a new item is plain when it reads back inside a flow list (no `,`, brackets, `#` and the like) and is not a YAML 1.1 boolean, otherwise double-quoted. A comment after `]` stays |
-| No list (missing, `null`, `~`, no value, `[]`) | One flow line, `labels: [a, b]`, inserted before the closing `---` or in place of the null |
-| A mapping (`estimate:` with `  value:` and `  unit:` lines, or `{value: 3, unit: points}`) with exactly the asked keys | Each entry's value spliced as a single value, keeping its style, so the form stays. Other keys, or keys missing, are `refused.value_shape` |
-| No mapping (missing, `null`, no value) | One flow line, `estimate: { value: 3, unit: points }`, inserted or in place of the null |
-| A clear of a list or mapping | `null` in place of the whole value: for a block value that means in place of its entry lines, which are the value; the key's line stays and nothing else moves. An empty or missing one is left as it is. Callers clear rather than write an empty list |
-| A single value where the file has a list or mapping, with `replaceCollection` (only `workflow use`, for a `workflow` written that way, SHIP-272) | The value in place of the whole list or mapping, as a clear puts `null`: a flow one where it stands, a block one in place of its entry lines, the key's line kept. Without `replaceCollection` it is `refused.value_not_scalar`, and either way a list or mapping with a comment inside, an anchor, a tag or a nested value is refused as for any edit of it |
-| A body | The text after the closing `---` line is replaced; every frontmatter byte stays. The new body's line breaks (LF or CRLF) become the newline that ends the closing line, so a CRLF file stays CRLF; a lone CR is left as it is. Nothing is added: no final newline the caller didn't give. When the closing `---` ends the file with no newline, a non-empty body goes after one newline (the file's), the only byte outside the body this adds. A body that differs from the file's only in its line breaks is unchanged. A heading in the body is never the title (ADR 0001) |
+What ShipFR writes, by what the file has:
 
-**Line edits of the body** (SHIP-271.5, acceptance criteria and Definition of Done): instead of a new body, `editSource` takes `lines`, a list of `splice` edits (replace characters `start` to `end` within one body line, never its line break) and `insert` edits (whole new lines before a body line, or at the end). They apply to the body as it is, in order, and must not overlap; one out of range, crossing a line break or holding one is refused as `invalid_input`. A new line takes the newline of the line above it, else the line below, else the closing `---` line's; at the end of a body with no final newline, the new lines go after one such newline and the body still ends without one. Nothing else moves: no line break is normalized, so a mixed or CRLF file keeps every byte outside the edit. `bodyLines(body)` gives each line's range and newline (a CR before the LF belongs to the break), and `applyBodyLines` does the same on a body alone. A body and line edits in one call are refused. A `replace` edit (SHIP-282.8, a section set) swaps whole lines `from` to `to` for new ones: they end in the last replaced line's break, or, at the end of a body with no final newline, are joined by the break before them and the body still ends without one.
+- **A block list (`labels:` then `  - a` lines, indented or not):** item lines only: a kept item's line stays byte for byte, a removed item's line is deleted, a new item is one line after the last item, with the first item's indent and dash and the newline of the last item's line.
+  A new item reuses the text of an old item with the same value, else it is plain when it reads back as the same string after `- ` and is not a YAML 1.1 boolean, otherwise double-quoted.
+  A reorder moves an item by deleting its line and adding it after the last item, in its old text.
+- **A flow list (`labels: [a, b]`, on one line):** only the `[...]` text: kept items in their own text, new ones at the end, with the list's first separator (`, ` when it had none) and its inner padding;
+  a new item is plain when it reads back inside a flow list (no `,`, brackets, `#` and the like) and is not a YAML 1.1 boolean, otherwise double-quoted.
+  A comment after `]` stays.
+- **No list (missing, `null`, `~`, no value, `[]`):** one flow line, `labels: [a, b]`, inserted before the closing `---` or in place of the null.
+- **A mapping (`estimate:` with `  value:` and `  unit:` lines, or `{value: 3, unit: points}`) with exactly the asked keys:** each entry's value spliced as a single value, keeping its style, so the form stays.
+  Other keys, or keys missing, are `refused.value_shape`.
+- **No mapping (missing, `null`, no value):** one flow line, `estimate: { value: 3, unit: points }`, inserted or in place of the null.
+- **A clear of a list or mapping:** `null` in place of the whole value: for a block value that means in place of its entry lines, which are the value; the key's line stays and nothing else moves.
+  An empty or missing one is left as it is.
+  Callers clear rather than write an empty list.
+- **A single value where the file has a list or mapping, with `replaceCollection` (only `workflow use`, for a `workflow` written that way):** the value in place of the whole list or mapping, as a clear puts `null`:
+  a flow one where it stands, a block one in place of its entry lines, the key's line kept.
+  Without `replaceCollection` it is `refused.value_not_scalar`, and either way a list or mapping with a comment inside, an anchor, a tag or a nested value is refused as for any edit of it.
+- **A body:** the text after the closing `---` line is replaced; every frontmatter byte stays.
+  The new body's line breaks (LF or CRLF) become the newline that ends the closing line, so a CRLF file stays CRLF; a lone CR is left as it is.
+  Nothing is added: no final newline the caller didn't give.
+  When the closing `---` ends the file with no newline, a non-empty body goes after one newline (the file's), the only byte outside the body this adds.
+  A body that differs from the file's only in its line breaks is unchanged.
+  A heading in the body is never the title (ADR 0001).
 
-**Sections** (SHIP-282.8, ADR 0017): `readSections(body)` lists the `##` sections by ADR 0012's rule (a `## ` line outside fenced code, to the next level-1 or level-2 heading outside fenced code), `planSection(body, write)` turns an append or a set into those line edits, and `sectionTextProblem(lines)` finds a heading or an open fence in new text that would end the section early ([the rules](../../core/docs/sections.md)).
+**Line edits of the body** (acceptance criteria and Definition of Done):
+instead of a new body, `editSource` takes `lines`, a list of `splice` edits (replace characters `start` to `end` within one body line, never its line break) and `insert` edits (whole new lines before a body line, or at the end).
+They apply to the body as it is, in order, and must not overlap; one out of range, crossing a line break or holding one is refused as `invalid_input`.
+A new line takes the newline of the line above it, else the line below, else the closing `---` line's; at the end of a body with no final newline, the new lines go after one such newline and the body still ends without one.
+Nothing else moves: no line break is normalized, so a mixed or CRLF file keeps every byte outside the edit.
+`bodyLines(body)` gives each line's range and newline (a CR before the LF belongs to the break), and `applyBodyLines` does the same on a body alone.
+A body and line edits in one call are refused.
+A `replace` edit (a section set) swaps whole lines `from` to `to` for new ones: they end in the last replaced line's break, or, at the end of a body with no final newline, are joined by the break before them and the body still ends without one.
+
+**Sections** (ADR 0017): `readSections(body)` lists the `##` sections by ADR 0012's rule (a `## ` line outside fenced code, to the next level-1 or level-2 heading outside fenced code), `planSection(body, write)` turns an append or a set into those line edits,
+and `sectionTextProblem(lines)` finds a heading or an open fence in new text that would end the section early ([the rules](../../core/docs/sections.md)).
 
 Numbers are written as the shortest decimal that reads back as the same number (`3`, `2.5`). Booleans are written plain, `true` or `false` (ShipFR's `blocked`, ADR 0012); a value that already reads as the same boolean (`True`) is left alone.
 
@@ -101,7 +152,9 @@ Until v0.1.0-pre.1 these codes named the status (`refused.status_alias` and the 
 
 ## Lists of mappings
 
-`editListItems(bytes, { key, append?, removeAt?, expectedRevision })` adds or removes one whole item of a top-level block list of block mappings, such as the descriptor's `documentation` (SHIP-13.2, [ADR 0010](../../../docs/adr/0010-documents-are-mounted-in-place-and-linked-by-path.md#editing-the-two-keys)). An item's values are strings or lists of strings. The goldens are in `test/fixtures/documentation/`.
+`editListItems(bytes, { key, append?, removeAt?, expectedRevision })` adds or removes one whole item of a top-level block list of block mappings, such as the descriptor's `documentation` ([ADR 0010](../../../docs/adr/0010-documents-are-mounted-in-place-and-linked-by-path.md#editing-the-two-keys)).
+An item's values are strings or lists of strings.
+The goldens are in `test/fixtures/documentation/`.
 
 | The file has | ShipFR writes |
 | --- | --- |
@@ -110,33 +163,48 @@ Until v0.1.0-pre.1 these codes named the status (`refused.status_alias` and the 
 | A block list of block mappings, indented or not | Append: the item's lines after the last item, with the first item's dash and indent and the file's newline. Remove: the item's lines, from its dash to the next item's dash (or the end of the list). Every other byte stays |
 | One item, removed | `null` in place of the list, as a clear does |
 
-Refused, with the codes above: a flow list or a flow item (`refused.value_shape`), an item that is not a mapping or holds a nested mapping or a list of non-strings (`refused.value_shape`), a comment anywhere inside the list (`refused.value_comment`), an anchor, alias or tag on the list, an item or an entry, and a multi-line scalar. Each new value is plain when it reads back the same and is not a YAML 1.1 boolean, otherwise double-quoted. The result is read back as for any edit (`refused.unsafe_edit`).
+Refused, with the codes above: a flow list or a flow item (`refused.value_shape`), an item that is not a mapping or holds a nested mapping or a list of non-strings (`refused.value_shape`), a comment anywhere inside the list (`refused.value_comment`), an anchor, alias or tag on the list,
+an item or an entry, and a multi-line scalar.
+Each new value is plain when it reads back the same and is not a YAML 1.1 boolean, otherwise double-quoted.
+The result is read back as for any edit (`refused.unsafe_edit`).
 
 ## Reading a document
 
-`parseDocument(bytes, fileName)` reads any Markdown file for `doc list` and `doc show`. NUL or invalid UTF-8 is `not_markdown`. Frontmatter is optional; when it doesn't parse, the warning `document.malformed_frontmatter` is given and the whole text (without a BOM) is the body. The title is the frontmatter's `title` (a non-empty single line), else the first top-level `#` heading (ATX or Setext) as plain text with whitespace collapsed, else the file name without `.md` or `.markdown`. The revision is that of the exact bytes.
+`parseDocument(bytes, fileName)` reads any Markdown file for `doc list` and `doc show`.
+NUL or invalid UTF-8 is `not_markdown`.
+Frontmatter is optional; when it doesn't parse, the warning `document.malformed_frontmatter` is given and the whole text (without a BOM) is the body.
+The title is the frontmatter's `title` (a non-empty single line), else the first top-level `#` heading (ATX or Setext) as plain text with whitespace collapsed, else the file name without `.md` or `.markdown`.
+The revision is that of the exact bytes.
 
 ## Execution files
 
 An execution file (ADR 0014) is a frontmatter written once by `formatNewFile` and entries appended after it; nothing above the last byte is ever changed, except `ended_at` and `outcome`, inserted once before the closing `---` with the last entry.
 
-- **Reading** (`readExecutionBody`): level-2 ATX headings outside code fences start entries: `Progress <n>`, `Handoff <n>`, `Resumed <n>`, `Submitted`, `Ended`. Each entry's leading `- Label: value` lines are its facts, then its text up to the first level-3 heading, then one field per level-3 heading. Text before the first entry is the preamble. Any other level-1 or level-2 heading ends the entry and is listed as unknown (core reports it as `execution.unknown_entry`); its text belongs to no entry.
-- **Agent text** (`readEntryText`): the text of a progress report or handoff before it is written, split at level-3 ATX headings outside code fences (CommonMark's fence rule, as for reading) into the text and fields. It reports every ATX heading outside fences with its level and line, each setext underline (a line of `=` or `-` under a paragraph line, not under a list item, a quote or an indented line), and the line of a fence never closed. Core refuses what would break the entries around it.
+- **Reading** (`readExecutionBody`): level-2 ATX headings outside code fences start entries: `Progress <n>`, `Handoff <n>`, `Resumed <n>`, `Submitted`, `Ended`.
+  Each entry's leading `- Label: value` lines are its facts, then its text up to the first level-3 heading, then one field per level-3 heading.
+  Text before the first entry is the preamble.
+  Any other level-1 or level-2 heading ends the entry and is listed as unknown (core reports it as `execution.unknown_entry`); its text belongs to no entry.
+- **Agent text** (`readEntryText`): the text of a progress report or handoff before it is written, split at level-3 ATX headings outside code fences (CommonMark's fence rule, as for reading) into the text and fields.
+  It reports every ATX heading outside fences with its level and line, each setext underline (a line of `=` or `-` under a paragraph line, not under a list item, a quote or an indented line), and the line of a fence never closed.
+  Core refuses what would break the entries around it.
 - **Formatting** (`formatExecutionEntry`): `## Heading`, a blank line, the facts as `- Label: value`, a blank line, the text, then each field as `### Name`, a blank line and its value; every part ends with one newline.
-- **Appending** (`appendExecutionEntry`): a newline first when the file doesn't end with one, then a blank line, then the entry, in the file's own newline (the one ending its first line). With `end`, `ended_at` (quoted) and `outcome` are inserted before the closing `---` by the same splice as an edit, before the append. The result's revision is the new bytes'; the store checks the old one.
+- **Appending** (`appendExecutionEntry`): a newline first when the file doesn't end with one, then a blank line, then the entry, in the file's own newline (the one ending its first line).
+  With `end`, `ended_at` (quoted) and `outcome` are inserted before the closing `---` by the same splice as an edit, before the append.
+  The result's revision is the new bytes'; the store checks the old one.
 
 ## Not covered yet
 
 - Lines ending in a lone CR (classic Mac) are not recognised as line breaks.
 - Lists of strings and mappings of single values are edited; nested lists and mappings are not.
 - YAML 1.1's other readings of plain text, such as `1:30` (a base-60 number) or `1_000` (a number), are written plain when YAML 1.2 reads them as the same string. Only the YAML 1.1 booleans are quoted.
-- The diagnostic codes are types in `@shipfr/contracts`, where each client maps them once (doc-3). Every diagnostic this package reports has severity `error`.
+- The diagnostic codes are types in `@shipfr/contracts`, where each client maps them once. Every diagnostic this package reports has severity `error`.
 
 ## Writing a new file
 
 `formatNewFile` writes a file nobody has edited yet, such as the descriptor `project add --init` creates and the issue `issue create` creates: `---`, the entries in the given order, `---`, then the body, as UTF-8 without a byte order mark, with LF newlines and a final newline.
 
-- **Scalars** are one `key: value` line. Strings are plain when they read back as the same string and are not a YAML 1.1 boolean, and double-quoted otherwise (JSON escaping); an entry can ask for quotes, as ShipFR does for UIDs, IDs, keys, names, titles, assignees, timestamps and dates (ADR 0001's example).
+- **Scalars** are one `key: value` line.
+  Strings are plain when they read back as the same string and are not a YAML 1.1 boolean, and double-quoted otherwise (JSON escaping); an entry can ask for quotes, as ShipFR does for UIDs, IDs, keys, names, titles, assignees, timestamps and dates (ADR 0001's example).
 - **A list** (labels) is a block list: `labels:`, then one `  - item` line per item, each plain when it reads back after `- ` and is not a YAML 1.1 boolean, otherwise double-quoted (`  - "no"`, `  - "#x"`). An empty list is not written; callers leave the key out.
 - **A mapping** (the estimate) is a block mapping: `estimate:`, then `  value: 3` and `  unit: points`, in the given key order.
 - **The body** follows the closing `---` line exactly as given, with CRLF line breaks written as LF, and a final newline added when a non-empty body lacks one. Nothing else is added: no blank line, no H1.
