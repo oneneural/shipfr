@@ -3,10 +3,24 @@ import { ApiError } from "./state.ts";
 
 /**
  * A document's page in the app: `/projects/<ref>/docs/<stored path>`, each segment URL-encoded (the URL contract
- * shared with search, SHIP-13.6).
+ * shared with search, SHIP-13.6), and with a section, its heading's slug as the hash (`#set-up`, SHIP-305.2).
  */
-export function docHref(projectRef: string, path: string): string {
-	return `/projects/${encodeURIComponent(projectRef)}/docs/${path.split("/").map(encodeURIComponent).join("/")}`;
+export function docHref(projectRef: string, path: string, section: string | null = null): string {
+	const page = `/projects/${encodeURIComponent(projectRef)}/docs/${path.split("/").map(encodeURIComponent).join("/")}`;
+	return section === null || section === "" ? page : `${page}#${encodeURIComponent(section)}`;
+}
+
+/**
+ * Whether a navigation is one the document page scrolls for itself (SHIP-305.2): to a document at a section (the URL
+ * has a hash), or within one document (only the hash changed). The router then leaves the scroll alone rather than
+ * restoring a position it kept, which would undo the page's.
+ */
+export function docPageScrolls(
+	fromPathname: string | undefined,
+	to: { readonly pathname: string; readonly hash: string },
+): boolean {
+	if (!/^\/projects\/[^/]+\/docs\/./.test(to.pathname)) return false;
+	return to.hash !== "" || fromPathname === to.pathname;
 }
 
 /** A row of the mounted-files tree: a folder with what it holds, or a document. */
@@ -79,22 +93,42 @@ export function foldersOf(path: string): string[] {
 	return parts.map((_, i) => parts.slice(0, i + 1).join("/"));
 }
 
+/** Where a link in a document leads: one of the project's documents, and the section it names, if any. */
+export interface DocLinkTarget {
+	readonly path: string;
+	/** The link's fragment, percent-decoded (`install` for `guide.md#install`); null when it names none. */
+	readonly section: string | null;
+}
+
+/** A fragment as written, percent-decoded; null when it is empty or isn't valid percent-encoding. */
+function sectionOf(fragment: string | undefined): string | null {
+	if (fragment === undefined || fragment === "") return null;
+	try {
+		return decodeURIComponent(fragment);
+	} catch {
+		return null;
+	}
+}
+
 /**
  * Where a link in the document at `from` leads, when it leads to one of the project's documents: a relative address
- * (`b.md`, `./b.md`, `../guides/b.md`, percent-encoded or not, with any `?` or `#` part dropped) resolved against the
- * document's folder. Null for anything else: an address with a scheme, `/` or `//` first, a backslash, a climb past
- * the project root, or a path that is not a listed document. The page then never asks for a path that isn't one.
+ * (`b.md`, `./b.md`, `../guides/b.md`, percent-encoded or not, any `?` part dropped) resolved against the document's
+ * folder, with the section its `#` part names; `#section` alone is a section of `from` itself. Null for anything
+ * else: an address with a scheme, `/` or `//` first, a backslash, a climb past the project root, or a path that is not
+ * a listed document. The page then never asks for a path that isn't one.
  */
 export function resolveDocLink(
 	from: string,
 	href: string | undefined,
 	listed: ReadonlySet<string>,
-): string | null {
+): DocLinkTarget | null {
 	if (href === undefined) return null;
-	const address = href.trim().replace(/[?#].*$/s, "");
-	if (address === "" || /^[a-z][a-z0-9+.-]*:/i.test(address) || address.startsWith("/")) {
-		return null;
-	}
+	const trimmed = href.trim();
+	const hashAt = trimmed.indexOf("#");
+	const section = hashAt < 0 ? null : sectionOf(trimmed.slice(hashAt + 1));
+	const address = (hashAt < 0 ? trimmed : trimmed.slice(0, hashAt)).replace(/\?.*$/s, "");
+	if (address === "") return section === null ? null : { path: from, section };
+	if (/^[a-z][a-z0-9+.-]*:/i.test(address) || address.startsWith("/")) return null;
 	if (address.includes("\\")) return null;
 	const parts = from.split("/").slice(0, -1);
 	for (const raw of address.split("/")) {
@@ -114,7 +148,83 @@ export function resolveDocLink(
 		parts.push(segment);
 	}
 	const path = parts.join("/").normalize("NFC");
-	return listed.has(path) ? path : null;
+	return listed.has(path) ? { path, section } : null;
+}
+
+/** A heading of a rendered document, as the table of contents reads it. */
+export interface DocHeading {
+	/** The heading element's ID (`md-<slug>`). */
+	readonly id: string;
+	/** 1 to 6. */
+	readonly level: number;
+	readonly text: string;
+}
+
+/** An entry of a document's table of contents, with the headings under it. */
+export interface TocEntry extends DocHeading {
+	readonly children: readonly TocEntry[];
+}
+
+/** Fewer headings than this, and a document shows no table of contents: it is short enough to read through. */
+const TOC_MIN = 3;
+
+/**
+ * A document's table of contents from its headings in order (SHIP-305.2): a lone `#` heading at the top is the
+ * document's title and is left out; each heading nests under the nearest one before it of a higher level. Empty when
+ * fewer than `TOC_MIN` headings are left.
+ */
+export function tableOfContents(headings: readonly DocHeading[]): TocEntry[] {
+	const titled =
+		headings[0]?.level === 1 && headings.filter((heading) => heading.level === 1).length === 1;
+	const listed = titled ? headings.slice(1) : headings;
+	if (listed.length < TOC_MIN) return [];
+	interface Building extends DocHeading {
+		children: Building[];
+	}
+	const root: Building[] = [];
+	const open: Building[] = [];
+	for (const heading of listed) {
+		const entry: Building = { ...heading, children: [] };
+		while (open.length > 0 && (open.at(-1) as Building).level >= heading.level) open.pop();
+		(open.at(-1)?.children ?? root).push(entry);
+		open.push(entry);
+	}
+	return root;
+}
+
+/** How many entries a table of contents holds, every level counted. */
+export function tocSize(entries: readonly TocEntry[]): number {
+	return entries.reduce((sum, entry) => sum + 1 + tocSize(entry.children), 0);
+}
+
+/** The first `count` entries of a table of contents in reading order, nested as they were. */
+export function tocFirst(entries: readonly TocEntry[], count: number): TocEntry[] {
+	let left = count;
+	const take = (from: readonly TocEntry[]): TocEntry[] => {
+		const kept: TocEntry[] = [];
+		for (const entry of from) {
+			if (left <= 0) break;
+			left -= 1;
+			kept.push({ ...entry, children: take(entry.children) });
+		}
+		return kept;
+	};
+	return take(entries);
+}
+
+/**
+ * The heading IDs a URL's section may name, in order: its own heading (`md-<section>`), the same in lower case, and an
+ * `md-` ID as written (a heading anchor's own address).
+ */
+export function sectionIds(section: string): string[] {
+	const ids = [`md-${section}`, `md-${section.toLowerCase()}`];
+	if (section.startsWith("md-")) ids.push(section);
+	return [...new Set(ids)];
+}
+
+/** The slug a heading ID carries: `set-up` for `md-set-up`. */
+export function sectionOfId(id: string): string {
+	return id.startsWith("md-") ? id.slice(3) : id;
 }
 
 /** How a frontmatter value shows in the properties rail. */
