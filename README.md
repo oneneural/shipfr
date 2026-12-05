@@ -20,8 +20,7 @@ Plan your work in the web app or CLI. Connect your coding agent over MCP and it 
 *In the Atlas demo, ATL-2 is assigned to dana and claimed by claude-1. Its acceptance criteria are open beside the list.*
 
 Project management grew up for teams of fifty. You are one person with three agents and a deadline.<br>
-ShipFR skips the ceremony: issues in Markdown, agents that claim work, and you reviewing what comes back.<br>
-This ship is for real.
+ShipFR skips the ceremony: issues in Markdown, agents that claim work, and you reviewing what comes back.
 
 ## Why ShipFR
 
