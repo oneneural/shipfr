@@ -1,4 +1,5 @@
 import type { IssueDetail, ProjectDetail } from "@shipfr/contracts";
+import { plainText } from "@shipfr/markdown";
 import { inBatches } from "./batches.ts";
 import { viewComment } from "./comments.ts";
 import { collectDocuments, readDocumentFile, resolveMounts } from "./docs.ts";
@@ -7,6 +8,7 @@ import { viewIssue } from "./issue-view.ts";
 import type {
 	ContentReader,
 	IndexEntry,
+	IndexHeading,
 	IndexKey,
 	IndexUpdate,
 	SearchIndex,
@@ -83,7 +85,7 @@ export async function currentFiles(
 					links: [],
 					blockedBy: [],
 					parentUid: null,
-					text: { ref: path, title, labels: "", body },
+					...searched({ ref: path, title, labels: "", body }),
 				};
 			},
 		});
@@ -168,12 +170,12 @@ export function issueEntryOf(name: string, stamp: string, detail: IssueDetail): 
 		links: detail.documents.map((path) => path.normalize("NFC")),
 		blockedBy: detail.blocked_by,
 		parentUid: detail.parent_uid ?? null,
-		text: {
+		...searched({
 			ref: detail.id ?? "",
 			title: detail.title ?? "",
 			labels: detail.labels.join(" "),
 			body: detail.body ?? "",
-		},
+		}),
 	};
 }
 
@@ -203,7 +205,7 @@ function commentEntry(
 		parentUid: file.issueUid,
 		actor: file.actor,
 		createdAt: file.createdAt,
-		text: { ref: id, title: "", labels: "", body: file.body ?? "" },
+		...searched({ ref: id, title: "", labels: "", body: file.body ?? "" }),
 	};
 }
 
@@ -227,6 +229,33 @@ function unsearchable(
 		links: [],
 		blockedBy: [],
 		parentUid: null,
-		text: { ref: "", title: "", labels: "", body: "" },
+		headings: [],
+		text: { ref: "", title: "", labels: "", headings: "", body: "" },
+	};
+}
+
+/**
+ * What an entry searches and shows of its text (SHIP-311.1): the body as plain text in NFC (so the headings' places
+ * stay true in the index, which keeps text in NFC), its headings one per line, and where each heading is.
+ */
+function searched(text: {
+	readonly ref: string;
+	readonly title: string;
+	readonly labels: string;
+	readonly body: string;
+}): Pick<IndexEntry, "text" | "headings"> {
+	const plain = plainText(text.body.normalize("NFC"));
+	const headings: IndexHeading[] = plain.headings.map(({ at, end, text: heading }) => ({
+		at,
+		end,
+		text: heading,
+	}));
+	return {
+		text: {
+			...text,
+			headings: headings.map((heading) => heading.text).join("\n"),
+			body: plain.text,
+		},
+		headings,
 	};
 }

@@ -15,6 +15,7 @@ import {
 	type IndexBatch,
 	type IndexEntry,
 	type IndexedIssue,
+	type IndexHeading,
 	type IndexInspection,
 	type IndexKey,
 	type IndexNote,
@@ -35,9 +36,11 @@ import { errorCode } from "./io-failure.ts";
  * `PRAGMA user_version`: a schema change raises it, and an older file is emptied and built again, never migrated. 3
  * (SHIP-282.5): an earlier build indexed a dotted ID (`ATL-42.1`, ADR 0017) as no ID, so its rows are built again. 4
  * (SHIP-300.3): each issue's `blocked_by` and `parent_uid`, for finding issues by UID without reading every file. 5
- * (SHIP-300.4, ADR 0021): comment files, each with its issue's UID (in `parent_uid`), its `actor` and `created_at`.
+ * (SHIP-300.4, ADR 0021): comment files, each with its issue's UID (in `parent_uid`), its `actor` and `created_at`. 6
+ * (SHIP-311.1): bodies as plain text with their headings (a column of their own and their places), and each issue's
+ * `blocked_by` as rows, for ranking by links.
  */
-export const INDEX_SCHEMA_VERSION = 5;
+export const INDEX_SCHEMA_VERSION = 6;
 
 /** `PRAGMA application_id`, "SHPI": tells the index from the runtime store ("SHPR") and any other database. */
 const APPLICATION_ID = 0x53485049;
@@ -55,8 +58,8 @@ const MARKS = /[]/gu;
 /** How many characters of a body are kept to show for an exact hit. */
 const HEAD_CHARS = 400;
 
-/** bm25 weights, in column order: the ID or path, the title, the labels, the body. */
-const WEIGHTS = "5.0, 10.0, 3.0, 1.0";
+/** bm25 weights, in column order: the ID or path, the title, the labels, the headings, the body. */
+const WEIGHTS = "5.0, 10.0, 3.0, 4.0, 1.0";
 
 export interface FileSearchIndex extends SearchIndex {
 	/** Closes the file, if open. The index in memory, if any, goes with it. */
@@ -512,11 +515,16 @@ function apply(db: DatabaseSync, batch: IndexBatch): IndexAnswer | null {
 		db.prepare(`DELETE FROM links WHERE entry_id IN (SELECT id FROM entries WHERE ${where})`).run(
 			...args,
 		);
+		db.prepare(`DELETE FROM deps WHERE entry_id IN (SELECT id FROM entries WHERE ${where})`).run(
+			...args,
+		);
 		db.prepare(`DELETE FROM entries WHERE ${where}`).run(...args);
 		db.prepare(`DELETE FROM projects WHERE ${where.replaceAll("project_uid", "uid")}`).run(...args);
 	};
 	if (batch.clear === "all") {
-		db.exec("DELETE FROM texts; DELETE FROM links; DELETE FROM entries; DELETE FROM projects;");
+		db.exec(
+			"DELETE FROM texts; DELETE FROM links; DELETE FROM deps; DELETE FROM entries; DELETE FROM projects;",
+		);
 	} else if (batch.clear !== undefined) {
 		for (const uid of batch.clear) forget("project_uid = ?", uid);
 	}
@@ -527,22 +535,27 @@ function apply(db: DatabaseSync, batch: IndexBatch): IndexAnswer | null {
 	const find = db.prepare("SELECT id, stamp FROM entries WHERE project_uid = ? AND key = ?");
 	const removeText = db.prepare("DELETE FROM texts WHERE rowid = ?");
 	const removeLinks = db.prepare("DELETE FROM links WHERE entry_id = ?");
+	const removeDeps = db.prepare("DELETE FROM deps WHERE entry_id = ?");
 	const removeEntryRow = db.prepare("DELETE FROM entries WHERE id = ?");
 	const removeEntry = {
 		run(id: number): void {
 			removeLinks.run(id);
+			removeDeps.run(id);
 			removeEntryRow.run(id);
 		},
 	};
-	const insertLink = db.prepare("INSERT OR IGNORE INTO links (entry_id, path) VALUES (?, ?)");
-	const insertEntry = db.prepare(
-		`INSERT INTO entries (project_uid, key, kind, path, stamp, ref_id, id_key, uid, status, mount, title, blocked_by,
-			parent_uid, actor, created_at, path_fold, searchable, head)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-	);
-	const insertText = db.prepare(
-		"INSERT INTO texts (rowid, ref, title, labels, body) VALUES (?, ?, ?, ?, ?)",
-	);
+	const insert: Inserts = {
+		link: db.prepare("INSERT OR IGNORE INTO links (entry_id, path) VALUES (?, ?)"),
+		dep: db.prepare("INSERT OR IGNORE INTO deps (entry_id, uid) VALUES (?, ?)"),
+		entry: db.prepare(
+			`INSERT INTO entries (project_uid, key, kind, path, stamp, ref_id, id_key, uid, status, mount, title, blocked_by,
+			parent_uid, actor, created_at, path_fold, path_nfc, searchable, head, headings)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+		),
+		text: db.prepare(
+			"INSERT INTO texts (rowid, ref, title, labels, headings, body) VALUES (?, ?, ?, ?, ?, ?)",
+		),
+	};
 	const touch = db.prepare(
 		"INSERT INTO projects (uid, indexed_at) VALUES (?, ?) ON CONFLICT (uid) DO UPDATE SET indexed_at = excluded.indexed_at",
 	);
@@ -556,7 +569,7 @@ function apply(db: DatabaseSync, batch: IndexBatch): IndexAnswer | null {
 				removeText.run(row.id);
 				removeEntry.run(row.id);
 			}
-			put(insertEntry, insertText, insertLink, update.projectUid, key, entry);
+			put(insert, update.projectUid, key, entry);
 		}
 		for (const { key, expected } of update.drop) {
 			const row = find.get(update.projectUid, key) as { id: number; stamp: string } | undefined;
@@ -569,17 +582,19 @@ function apply(db: DatabaseSync, batch: IndexBatch): IndexAnswer | null {
 	return batch.query === undefined ? null : answer(db, batch.query);
 }
 
-function put(
-	insertEntry: StatementSync,
-	insertText: StatementSync,
-	insertLink: StatementSync,
-	projectUid: string,
-	key: IndexKey,
-	entry: IndexEntry,
-): void {
+/** The statements that write one entry. */
+interface Inserts {
+	readonly link: StatementSync;
+	readonly dep: StatementSync;
+	readonly entry: StatementSync;
+	readonly text: StatementSync;
+}
+
+function put(insert: Inserts, projectUid: string, key: IndexKey, entry: IndexEntry): void {
+	// NFC and a marker replaced by a space keep the length, so the headings' places stay true in the body.
 	const clean = (text: string): string => text.normalize("NFC").replace(MARKS, " ");
 	const body = clean(entry.text.body);
-	const { id } = insertEntry.get(
+	const { id } = insert.entry.get(
 		projectUid,
 		key,
 		entry.kind,
@@ -596,16 +611,20 @@ function put(
 		entry.actor ?? null,
 		entry.createdAt ?? null,
 		entry.path.normalize("NFC").toLowerCase(),
+		entry.path.normalize("NFC"),
 		entry.searchable ? 1 : 0,
 		body.slice(0, HEAD_CHARS),
+		JSON.stringify(entry.headings.map(({ at, end, text }) => [at, end, text])),
 	) as { id: number };
-	for (const link of entry.links) insertLink.run(id, link.normalize("NFC"));
+	for (const link of entry.links) insert.link.run(id, link.normalize("NFC"));
+	for (const uid of entry.blockedBy) insert.dep.run(id, uid);
 	if (!entry.searchable) return;
-	insertText.run(
+	insert.text.run(
 		id,
 		clean(entry.text.ref),
 		clean(entry.text.title),
 		clean(entry.text.labels),
+		clean(entry.text.headings),
 		body,
 	);
 }
@@ -626,8 +645,9 @@ interface RowData {
 	readonly created_at: string | null;
 	readonly issue_id: string | null;
 	readonly issue_title: string | null;
-	readonly sb?: string;
-	readonly st?: string;
+	readonly headings: string;
+	readonly hb?: string;
+	readonly ht?: string;
 }
 
 /** A comment's issue as indexed now (ADR 0021): the first issue row with its UID, read at answer time. */
@@ -636,7 +656,25 @@ const COMMENT_ISSUE = (column: string): string =>
 		AND i.kind = 'issue' AND i.uid = e.parent_uid ORDER BY i.path LIMIT 1) END`;
 
 const COLUMNS = `e.id, e.project_uid, e.kind, e.path, e.ref_id, e.uid, e.status, e.mount, e.title, e.head,
-	e.parent_uid, e.actor, e.created_at, ${COMMENT_ISSUE("ref_id")} AS issue_id, ${COMMENT_ISSUE("title")} AS issue_title`;
+	e.headings, e.parent_uid, e.actor, e.created_at, ${COMMENT_ISSUE("ref_id")} AS issue_id,
+	${COMMENT_ISSUE("title")} AS issue_title`;
+
+/**
+ * How linked an entry is (SHIP-311.1), for ranking between equals: an issue's linked documents, its `blocked_by` and
+ * the issues of its project it blocks; the issues of its project that link a document; nothing for a comment.
+ */
+const LINKS = `CASE e.kind
+	WHEN 'issue' THEN (SELECT count(*) FROM links l WHERE l.entry_id = e.id)
+		+ (SELECT count(*) FROM deps d WHERE d.entry_id = e.id)
+		+ (SELECT count(*) FROM deps d JOIN entries o ON o.id = d.entry_id
+			WHERE d.uid = e.uid AND o.project_uid = e.project_uid)
+	WHEN 'document' THEN (SELECT count(*) FROM links l JOIN entries o ON o.id = l.entry_id
+		WHERE l.path = e.path_nfc AND o.project_uid = e.project_uid)
+	ELSE 0 END`;
+
+/** 1 when every term is in the ID or path or the title, 2 when in the headings or labels, else 3 (SHIP-311.1). */
+const TIER = `CASE WHEN e.id IN (SELECT rowid FROM texts WHERE texts MATCH ?) THEN 1
+	WHEN e.id IN (SELECT rowid FROM texts WHERE texts MATCH ?) THEN 2 ELSE 3 END`;
 
 function answer(db: DatabaseSync, query: IndexQuery): IndexAnswer {
 	const projects = JSON.stringify(query.projectUids);
@@ -656,7 +694,7 @@ function answer(db: DatabaseSync, query: IndexQuery): IndexAnswer {
 		) as unknown as RowData[];
 	if (query.terms.length === 0) return { exact: exact.map(rowOf), rows: [], total: 0 };
 
-	const match = query.terms
+	const terms = query.terms
 		.map((term) => `"${term.text.replaceAll('"', '""')}"${term.prefix ? "*" : ""}`)
 		.join(" ");
 	const skip = JSON.stringify(exact.map((row) => row.id));
@@ -668,19 +706,48 @@ function answer(db: DatabaseSync, query: IndexQuery): IndexAnswer {
 				.prepare(
 					`SELECT count(*) AS n FROM texts JOIN entries e ON e.id = texts.rowid WHERE ${where}`,
 				)
-				.get(match, projects, skip) as { n: number }
+				.get(terms, projects, skip) as { n: number }
 		).n,
 	);
-	const rows = db
-		.prepare(
-			`SELECT ${COLUMNS},
-				snippet(texts, 3, '${OPEN_MARK}', '${CLOSE_MARK}', '…', 12) AS sb,
-				snippet(texts, 1, '${OPEN_MARK}', '${CLOSE_MARK}', '…', 12) AS st
-			FROM texts JOIN entries e ON e.id = texts.rowid WHERE ${where}
-			ORDER BY bm25(texts, ${WEIGHTS}), e.project_uid, e.path LIMIT ? OFFSET ?`,
-		)
-		.all(match, projects, skip, query.limit, query.offset) as unknown as RowData[];
-	return { exact: exact.map(rowOf), rows: rows.map(rowOf), total };
+	// The page is of the whole answer, the exact rows first.
+	const offset = Math.max(0, query.offset - exact.length);
+	const limit = query.limit - Math.max(0, Math.min(exact.length - query.offset, query.limit));
+	if (limit <= 0) return { exact: exact.map(rowOf), rows: [], total };
+	const page = (
+		db
+			.prepare(
+				`SELECT e.id FROM texts JOIN entries e ON e.id = texts.rowid WHERE ${where}
+				ORDER BY ${TIER}, ${LINKS} DESC, bm25(texts, ${WEIGHTS}), e.project_uid, e.path LIMIT ? OFFSET ?`,
+			)
+			.all(
+				terms,
+				projects,
+				skip,
+				`{ref title} : (${terms})`,
+				`{headings labels} : (${terms})`,
+				limit,
+				offset,
+			) as { id: number }[]
+	).map((row) => row.id);
+	// Marked only for the rows shown: highlight() returns a whole column.
+	const marked = new Map(
+		(
+			db
+				.prepare(
+					`SELECT ${COLUMNS},
+					highlight(texts, 4, '${OPEN_MARK}', '${CLOSE_MARK}') AS hb,
+					highlight(texts, 1, '${OPEN_MARK}', '${CLOSE_MARK}') AS ht
+				FROM texts JOIN entries e ON e.id = texts.rowid
+				WHERE texts MATCH ? AND e.id IN (SELECT value FROM json_each(?))`,
+				)
+				.all(terms, JSON.stringify(page)) as unknown as RowData[]
+		).map((row) => [row.id, row]),
+	);
+	const rows = page.flatMap((id) => {
+		const row = marked.get(id);
+		return row === undefined ? [] : [rowOf(row)];
+	});
+	return { exact: exact.map(rowOf), rows, total };
 }
 
 function rowOf(row: RowData): IndexRow {
@@ -704,12 +771,52 @@ function rowOf(row: RowData): IndexRow {
 					},
 				}
 			: {}),
-		snippets:
-			row.sb === undefined || row.st === undefined
+		matches:
+			row.hb === undefined || row.ht === undefined
 				? null
-				: { body: marked(row.sb), title: marked(row.st) },
+				: { body: unmarked(row.hb), title: marked(row.ht) },
 		head: row.head,
+		headings: headingsOf(row.headings),
 	};
+}
+
+/**
+ * A highlighted column with its markers taken out, as it was indexed (white space kept, so the headings' places hold),
+ * and each marked match as a `[start, end)` range of it.
+ */
+export function unmarked(highlighted: string): MarkedText {
+	let text = "";
+	const highlights: [number, number][] = [];
+	let start = -1;
+	for (const char of highlighted) {
+		if (char === OPEN_MARK) {
+			start = text.length;
+		} else if (char === CLOSE_MARK) {
+			if (start >= 0 && text.length > start) highlights.push([start, text.length]);
+			start = -1;
+		} else {
+			text += char;
+		}
+	}
+	return { text, highlights };
+}
+
+/** The headings `put` wrote; none for anything else. */
+function headingsOf(json: string): IndexHeading[] {
+	try {
+		const value: unknown = JSON.parse(json);
+		if (!Array.isArray(value)) return [];
+		return value.flatMap((item: unknown) =>
+			Array.isArray(item) &&
+			typeof item[0] === "number" &&
+			typeof item[1] === "number" &&
+			typeof item[2] === "string"
+				? [{ at: item[0], end: item[1], text: item[2] }]
+				: [],
+		);
+	} catch {
+		return [];
+	}
 }
 
 /**
@@ -850,8 +957,10 @@ function createSchema(db: DatabaseSync): void {
 			actor TEXT,
 			created_at TEXT,
 			path_fold TEXT NOT NULL,
+			path_nfc TEXT NOT NULL,
 			searchable INTEGER NOT NULL,
 			head TEXT NOT NULL,
+			headings TEXT NOT NULL DEFAULT '[]',
 			UNIQUE (project_uid, key)
 		);
 		CREATE INDEX entries_id_key ON entries (id_key);
@@ -859,7 +968,10 @@ function createSchema(db: DatabaseSync): void {
 		CREATE INDEX entries_path_fold ON entries (path_fold);
 		CREATE TABLE links (entry_id INTEGER NOT NULL, path TEXT NOT NULL, UNIQUE (entry_id, path));
 		CREATE INDEX links_path ON links (path);
-		CREATE VIRTUAL TABLE texts USING fts5(ref, title, labels, body, tokenize = 'unicode61 remove_diacritics 2');
+		CREATE TABLE deps (entry_id INTEGER NOT NULL, uid TEXT NOT NULL, UNIQUE (entry_id, uid));
+		CREATE INDEX deps_uid ON deps (uid);
+		CREATE VIRTUAL TABLE texts USING fts5(ref, title, labels, headings, body,
+			tokenize = 'unicode61 remove_diacritics 2');
 		PRAGMA application_id = ${APPLICATION_ID};
 		PRAGMA user_version = ${INDEX_SCHEMA_VERSION};
 	`);

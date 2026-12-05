@@ -1191,13 +1191,26 @@ export interface IndexEntry {
 	/** A comment's `actor` and `created_at` (ADR 0021); absent for an issue or a document. */
 	readonly actor?: string | null;
 	readonly createdAt?: string | null;
-	/** The searched text: the ID or the path, the title, the labels, the body. */
+	/**
+	 * The searched text: the ID or the path, the title, the labels, the body's headings (one per line) and the body, all
+	 * plain text (SHIP-311.1): the body without its Markdown syntax, in NFC, each block on its own line.
+	 */
 	readonly text: {
 		readonly ref: string;
 		readonly title: string;
 		readonly labels: string;
+		readonly headings: string;
 		readonly body: string;
 	};
+	/** Where each heading is in `text.body`, for naming the section a match is in. */
+	readonly headings: readonly IndexHeading[];
+}
+
+/** A heading of an indexed body: its text, at `[at, end)` of the plain body in UTF-16 code units. */
+export interface IndexHeading {
+	readonly at: number;
+	readonly end: number;
+	readonly text: string;
 }
 
 /** A key for one file of a project in the index: its kind and its path. */
@@ -1232,7 +1245,10 @@ export interface IndexQuery {
 		readonly uid: string | null;
 		readonly pathFold: string;
 	};
-	/** Text matches wanted: the first `limit` after skipping `offset`. */
+	/**
+	 * The page of the whole answer, the exact rows first and then the text matches in order (SHIP-311.1): the store
+	 * returns every exact row and the text matches that fall in `[offset, offset + limit)` of it.
+	 */
 	readonly limit: number;
 	readonly offset: number;
 }
@@ -1263,16 +1279,27 @@ export interface IndexRow {
 		readonly actor: string | null;
 		readonly createdAt: string | null;
 	};
-	/** Snippets of the body and of the title around the matches, for a text match; null for an exact one. */
-	readonly snippets: { readonly body: MarkedText; readonly title: MarkedText } | null;
-	/** The first few hundred characters of the body. */
+	/**
+	 * For a text match, the whole plain body and the title with every matched word marked, for core to cut the snippet
+	 * from (SHIP-311.1); null for an exact one.
+	 */
+	readonly matches: { readonly body: MarkedText; readonly title: MarkedText } | null;
+	/** The first few hundred characters of the plain body. */
 	readonly head: string;
+	/** The body's headings, as indexed. */
+	readonly headings: readonly IndexHeading[];
 }
 
 export interface IndexAnswer {
 	/** Rows the query names exactly (by ID, UID or path), every one. */
 	readonly exact: readonly IndexRow[];
-	/** Text matches, best first, other than the exact ones, `limit` of them after `offset`. */
+	/**
+	 * The text matches other than the exact ones that fall in the query's page, best first (SHIP-311.1): those whose
+	 * every word is in the ID or path or the title, then those whose every word is in the headings or the labels, then
+	 * the rest; in each, more links first (an issue's linked documents, its `blocked_by` and the issues it blocks; the
+	 * issues that link a document; none for a comment), then bm25 (ID or path 5, title 10, labels 3, headings 4, body
+	 * 1), then the project and the path.
+	 */
 	readonly rows: readonly IndexRow[];
 	/** Every text match other than the exact ones. */
 	readonly total: number;

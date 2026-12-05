@@ -184,6 +184,63 @@ describe("search", () => {
 		expect(second.offset).toBe(1);
 	});
 
+	it("shows plain text under the nearest heading, never Markdown syntax (SHIP-311.1)", async () => {
+		const { api, content } = workspace();
+		content.document(
+			ROOT,
+			"docs/runbook.md",
+			"# Runbook\n\nStart here.\n\n## Restoring a *backup*\n\n- Run `shipfr index rebuild` after the [zebra-proof](https://example.com) restore.\n",
+		);
+		const result = value(await api.search({ scope: { cwd: ROOT }, query: "zebra proof" }));
+		expect(result.hits).toMatchObject([
+			{
+				kind: "document",
+				path: "docs/runbook.md",
+				title: "Runbook",
+				heading: "Restoring a backup",
+				snippet: "Run shipfr index rebuild after the zebra-proof restore.",
+				archived: false,
+			},
+		]);
+		const [hit] = result.hits;
+		expect(hit?.highlights.map(([s, e]) => hit.snippet.slice(s, e))).toStrictEqual([
+			"zebra",
+			"proof",
+		]);
+
+		// The title's own heading is no section to name; an exact path shows the body after it.
+		const intro = value(await api.search({ scope: { cwd: ROOT }, query: "start" }));
+		expect(intro.hits).toMatchObject([{ path: "docs/runbook.md", heading: null }]);
+		const exact = value(await api.search({ scope: { cwd: ROOT }, query: "docs/runbook.md" }));
+		expect(exact.hits[0]).toMatchObject({ match: "path", heading: null });
+		expect(exact.hits[0]?.snippet.startsWith("Start here. Restoring a backup Run shipfr")).toBe(
+			true,
+		);
+	});
+
+	it("marks the hits of an archived project, which a search of it still finds (ADR 0013)", async () => {
+		const { content } = workspace();
+		const registry = new MemoryRegistry().with(
+			{ uid: ATLAS_UID, path: ROOT, added_at: ADDED, archived_at: "2026-12-01T00:00:00Z" },
+			{ uid: RESEARCH_UID, path: OTHER, added_at: ADDED },
+		);
+		const api = createShipfr(memoryPorts(content, registry));
+		const one = value(await api.search({ scope: { cwd: ROOT }, query: "imports" }));
+		expect(one.hits.map((hit) => [where({ ...one, hits: [hit] })[0], hit.archived])).toStrictEqual([
+			["ATL-1", true],
+		]);
+		const every = value(
+			await api.search({ scope: { cwd: "/elsewhere" }, query: "imports", archived: true }),
+		);
+		expect(every.hits.map((hit) => [hit.project.key, hit.archived])).toStrictEqual([
+			["ATL", true],
+			["RES", false],
+		]);
+		const left = value(await api.search({ scope: { cwd: "/elsewhere" }, query: "imports" }));
+		expect(left.hits.map((hit) => hit.project.key)).toStrictEqual(["RES"]);
+		expect(left.archived_left_out).toBe(1);
+	});
+
 	it.each([
 		[{ query: "" }, "query"],
 		[{ query: "   " }, "query"],

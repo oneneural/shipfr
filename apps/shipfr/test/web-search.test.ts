@@ -164,6 +164,64 @@ describe.skipIf(browser === null)("search in a browser (SHIP-13.6)", () => {
 		);
 	});
 
+	it("shows plain snippets with the matched words in bold, a document's heading, and an archived project's hits marked (SHIP-311.1)", async () => {
+		const { m, atlas, page } = await signedIn();
+		writeFileSync(
+			join(atlas, "docs", "runbook.md"),
+			"# Runbook\n\nRead this first.\n\n## Restoring a *backup*\n\n- Follow the [walrus](https://example.com) steps, then run `shipfr index rebuild`.\n",
+		);
+		await page.goto(new URL("/search?q=walrus&project=ATL", page.url()).href);
+		await shows(page, `document.querySelectorAll("[data-hit]").length === 1`);
+		const row = `document.querySelector('[data-hit="docs/runbook.md"]')`;
+		expect(await js(page, `${row}.querySelector("[data-hit-heading]").textContent`)).toBe(
+			" › Restoring a backup",
+		);
+		expect(await js(page, `${row}.querySelector("[data-snippet]").textContent`)).toBe(
+			"Follow the walrus steps, then run shipfr index rebuild.",
+		);
+		expect(
+			await js(
+				page,
+				`[...${row}.querySelectorAll("mark")].map((m) => [m.textContent, Number(getComputedStyle(m).fontWeight) >= 600])`,
+			),
+		).toStrictEqual([["walrus", true]]);
+		expect(await js(page, `${row}.querySelector("[data-hit-archived]") === null`)).toBe(true);
+
+		// Archived, the project's hits are still found by a search of it, and say so.
+		expect(shipfr(["project", "archive", "ATL"], atlas, m).code).toBe(0);
+		await page.goto(new URL("/search?q=walrus&project=ATL", page.url()).href);
+		await shows(page, `document.querySelector("[data-hit-archived]") !== null`);
+		expect(await js(page, `${row}.querySelector("[data-hit-archived]").textContent`)).toBe(
+			"Archived",
+		);
+	});
+
+	it("names each issue hit's status as its project's workflow labels it, a backlog state included (SHIP-311.1)", async () => {
+		const m = machine();
+		const finder = m.project("finder");
+		expect(shipfr(["project", "add"], finder, m).code).toBe(0);
+		await startService(m);
+		const open = JSON.parse(
+			shipfr(["open", "--no-browser", "--json"], finder, m).stdout,
+		) as Envelope<WebOpen>;
+		if (!open.ok) throw new Error(JSON.stringify(open.error));
+		const context = await (browser as Browser).newContext({
+			viewport: { width: 1440, height: 900 },
+		});
+		const page = await context.newPage();
+		await page.goto(open.data.url);
+		await page.waitForSelector('[data-issue="FND-1"]');
+		await page.goto(new URL("/search?q=recovery", page.url()).href);
+		await shows(page, `document.querySelectorAll("[data-hit]").length === 7`);
+		const status = (id: string): Promise<string> =>
+			js(
+				page,
+				`document.querySelector('[data-hit="${id}"] svg[role="img"]').getAttribute("aria-label")`,
+			);
+		expect(await status("FND-5")).toBe("Someday maybe");
+		expect(await status("FND-1")).toBe("To Do");
+	});
+
 	it("puts an exact ID or path first and opens it with Enter; ↑ ↓ and Enter work on the results", async () => {
 		const { page } = await signedIn();
 		const seen = visits(page);

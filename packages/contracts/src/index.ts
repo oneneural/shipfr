@@ -419,6 +419,7 @@ export {
 	SEARCH_LIMIT_DEFAULT,
 	SEARCH_LIMIT_MAX,
 	SEARCH_QUERY_MAX,
+	SEARCH_SNIPPET_CHARS,
 	type SearchHit,
 	type SearchInput,
 	type SearchMatch,

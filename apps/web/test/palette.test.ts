@@ -120,9 +120,13 @@ const issueHit = (
 	title,
 	snippet: "",
 	highlights: [],
+	heading: null,
+	archived: false,
 	id,
 	uid: `u-${id}`,
 	status: "todo",
+	status_label: "To Do",
+	status_category: "unstarted",
 	file: `.shipfr/issues/${id}.md`,
 });
 
@@ -133,6 +137,8 @@ const docHit = (p: ProjectSummary, path: string, title: string): SearchHit => ({
 	title,
 	snippet: "",
 	highlights: [],
+	heading: null,
+	archived: false,
 	path,
 	mount: "docs",
 });

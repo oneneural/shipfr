@@ -1,7 +1,7 @@
 import type { ProjectSummary, SearchResult } from "@shipfr/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useRouter } from "@tanstack/react-router";
-import { ChevronDown, FileText, MessageSquare, Search as SearchIcon } from "lucide-react";
+import { Archive, ChevronDown, FileText, MessageSquare, Search as SearchIcon } from "lucide-react";
 import {
 	type ReactElement,
 	type KeyboardEvent as ReactKeyboardEvent,
@@ -401,7 +401,10 @@ function LeftOut({
 	);
 }
 
-/** One result: what it is (status or file), its ID or path, its title and project, then the words around the match. */
+/**
+ * One result: what it is (status or file), its ID or path, its title and the heading the match is under, whether its
+ * project is archived, its project, then the plain words around the match with the matched ones marked (SHIP-311.1).
+ */
 function HitRow({
 	id,
 	hit,
@@ -437,7 +440,14 @@ function HitRow({
 		>
 			<span className="flex min-w-0 items-center gap-3 text-sm">
 				{hit.kind === "issue" ? (
-					<StatusIcon status={hit.status} />
+					<StatusIcon
+						status={hit.status}
+						state={
+							hit.status_label === null || hit.status_category === null
+								? null
+								: { label: hit.status_label, category: hit.status_category }
+						}
+					/>
 				) : hit.kind === "comment" ? (
 					<MessageSquare
 						className="size-3.5 shrink-0 text-muted-foreground"
@@ -461,10 +471,26 @@ function HitRow({
 				</span>
 				<span className="min-w-0 flex-1 truncate">
 					{hit.title ?? <span className="text-muted-foreground">Untitled</span>}
+					{hit.heading === null ? null : (
+						<span className="text-muted-foreground" data-hit-heading="">
+							{" "}
+							› {hit.heading}
+						</span>
+					)}
 					{hit.kind === "comment" && hit.actor !== null ? (
 						<span className="text-muted-foreground"> · {hit.actor}</span>
 					) : null}
 				</span>
+				{hit.archived ? (
+					<span
+						className="flex shrink-0 items-center gap-1 text-muted-foreground text-xs"
+						data-hit-archived=""
+						title="Its project is archived: readable, never written"
+					>
+						<Archive className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+						Archived
+					</span>
+				) : null}
 				<span
 					className="shrink-0 font-mono text-muted-foreground text-xs"
 					title={projectName(hit.project)}
@@ -477,7 +503,7 @@ function HitRow({
 					{parts.map((part, i) =>
 						part.marked ? (
 							// biome-ignore lint/suspicious/noArrayIndexKey: the parts of one snippet never move.
-							<mark key={i} className="rounded-[2px] bg-primary/25 text-foreground">
+							<mark key={i} className="rounded-[2px] bg-primary/25 font-semibold text-foreground">
 								{part.text}
 							</mark>
 						) : (
