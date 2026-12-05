@@ -41,13 +41,15 @@ export function groupIssues<T extends Pick<IssueSummary, "status"> = IssueListIt
 
 /**
  * What the list and the board keep (SHIP-289.5): issues in any of `states` (all when empty), blocked ones, others, or
- * both (null), and for each other field any of its values (all when empty). `null` in a field's values is "none": no
+ * both (null), those with a live claim, without one, or both (null, SHIP-299.5), and for each other field any of its
+ * values (all when empty). `null` in a field's values is "none": no
  * label, no priority, no type, unassigned, no milestone. The fields combine: an issue is kept when every one keeps it.
  * Labels, types and assignees compare ignoring case, as `issue list` does; milestones are named by ID (`m-2`).
  */
 export interface IssueFilter {
 	readonly states: readonly IssueStatus[];
 	readonly blocked: boolean | null;
+	readonly claimed: boolean | null;
 	readonly labels: readonly (string | null)[];
 	readonly priorities: readonly (Priority | null)[];
 	readonly types: readonly (string | null)[];
@@ -58,6 +60,7 @@ export interface IssueFilter {
 export const NO_FILTER: IssueFilter = {
 	states: [],
 	blocked: null,
+	claimed: null,
 	labels: [],
 	priorities: [],
 	types: [],
@@ -80,6 +83,7 @@ export function isFiltered(filter: IssueFilter): boolean {
 	return (
 		filter.states.length > 0 ||
 		filter.blocked !== null ||
+		filter.claimed !== null ||
 		VALUE_FIELDS.some((field) => filter[field].length > 0)
 	);
 }
@@ -87,7 +91,7 @@ export function isFiltered(filter: IssueFilter): boolean {
 /** What `filterIssues` reads of an issue. */
 export type FilteredIssue = Pick<
 	IssueListItem,
-	"status" | "blocked" | "labels" | "priority" | "assignee" | "diagnostics" | "revision"
+	"status" | "blocked" | "labels" | "priority" | "assignee" | "diagnostics" | "revision" | "claim"
 > &
 	Pick<IssueListItem, "type" | "milestone_uid">;
 
@@ -101,11 +105,13 @@ export interface MilestoneName {
  * The issues a filter keeps, in their order. As `issue list` does, a file whose value can't be read is kept by that
  * field's filter (a status, or a key with a problem, or a file that can't be parsed), so a broken file never hides
  * behind one. `milestones` maps the filter's milestone IDs to the UIDs issues store; an ID it lacks matches nothing.
+ * A claim counts while its lease runs by `now`, as the claim badges show it.
  */
 export function filterIssues<T extends FilteredIssue>(
 	issues: readonly T[],
 	filter: IssueFilter,
 	milestones: readonly MilestoneName[] = [],
+	now: number = Date.now(),
 ): readonly T[] {
 	if (!isFiltered(filter)) return issues;
 	const wantedMilestones = new Set(
@@ -121,6 +127,7 @@ export function filterIssues<T extends FilteredIssue>(
 				issue.status === null ||
 				filter.states.includes(issue.status)) &&
 			(filter.blocked === null || issue.blocked === filter.blocked) &&
+			(filter.claimed === null || (liveClaim(issue, now) !== null) === filter.claimed) &&
 			keeps(filter.labels, issue.labels, unreadable(issue, "labels")) &&
 			keeps(filter.priorities, [issue.priority], unreadable(issue, "priority")) &&
 			keeps(filter.types, [issue.type ?? null], unreadable(issue, "type")) &&

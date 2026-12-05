@@ -186,7 +186,16 @@ describe.skipIf(browser === null)(
 					page,
 					`[...document.querySelectorAll("[data-filter-field]")].map((each) => each.textContent)`,
 				),
-			).toStrictEqual(["State", "Blocked", "Label", "Priority", "Type", "Assignee", "Milestone"]);
+			).toStrictEqual([
+				"State",
+				"Blocked",
+				"Claimed",
+				"Label",
+				"Priority",
+				"Type",
+				"Assignee",
+				"Milestone",
+			]);
 			await page.hover('[data-filter-field="state"]');
 			await page.waitForSelector("[data-filter-state]");
 			expect(
@@ -315,7 +324,7 @@ describe.skipIf(browser === null)(
 					page,
 					`[...document.querySelectorAll("[data-filter-field]")].map((each) => each.textContent)`,
 				),
-			).toStrictEqual(["State", "Label", "Priority", "Type", "Assignee", "Milestone"]);
+			).toStrictEqual(["State", "Claimed", "Label", "Priority", "Type", "Assignee", "Milestone"]);
 			expect(await js<unknown>(page, `document.querySelector("[data-quick-create]")`)).toBe(null);
 			await page.hover('[data-filter-field="priorities"]');
 			await page.click('[data-filter-value="priorities:high"]');

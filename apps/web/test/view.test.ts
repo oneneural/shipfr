@@ -130,6 +130,7 @@ describe("the view's URL", () => {
 		const { filter, sort } = viewFromParams({
 			state: "todo,in_progress",
 			blocked: "yes",
+			claimed: "yes",
 			label: "web, none,WEB",
 			priority: "Urgent,someday,none",
 			type: "bug",
@@ -141,6 +142,7 @@ describe("the view's URL", () => {
 		expect(filter).toStrictEqual({
 			states: ["todo", "in_progress"],
 			blocked: true,
+			claimed: true,
 			labels: ["web", null],
 			priorities: ["urgent", null],
 			types: ["bug"],
@@ -151,7 +153,9 @@ describe("the view's URL", () => {
 	});
 
 	it("falls back to no filter and the manual order for anything it doesn't know", () => {
-		expect(viewFromParams({ blocked: "maybe", sort: "size", dir: "up" })).toStrictEqual({
+		expect(
+			viewFromParams({ blocked: "maybe", claimed: "maybe", sort: "size", dir: "up" }),
+		).toStrictEqual({
 			filter: NO_FILTER,
 			sort: MANUAL,
 		});
@@ -163,10 +167,17 @@ describe("the view's URL", () => {
 
 	it("writes only what isn't the default, and reads back what it wrote", () => {
 		expect(paramsOf(NO_FILTER, MANUAL)).toStrictEqual({});
-		const filter = { ...NO_FILTER, blocked: false, labels: ["web", null], milestones: ["m-1"] };
+		const filter = {
+			...NO_FILTER,
+			blocked: false,
+			claimed: false,
+			labels: ["web", null],
+			milestones: ["m-1"],
+		};
 		const params = paramsOf(filter, sortOn("updated"));
 		expect(params).toStrictEqual({
 			blocked: "no",
+			claimed: "no",
 			label: "web,none",
 			milestone: "m-1",
 			sort: "updated",

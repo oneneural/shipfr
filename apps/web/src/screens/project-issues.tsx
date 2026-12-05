@@ -181,10 +181,12 @@ export function ProjectIssues({
 	const createIn =
 		scope === "blocked" ? null : ((scope === "backlog" ? backlog[0] : states[0])?.slug ?? null);
 	const creatable = writable && createIn !== null;
+	/** This browser's clock, for the claim badges and the Claimed filter (a lease that runs out leaves it). */
+	const now = useNow(30_000);
 	/** The issues the filter keeps, in the sort's order: what the list groups and the board puts in columns. */
 	const shown = useMemo(
-		() => sortIssues(filterIssues(scoped, filter, milestones), sort),
-		[scoped, filter, milestones, sort],
+		() => sortIssues(filterIssues(scoped, filter, milestones, now), sort),
+		[scoped, filter, milestones, now, sort],
 	);
 	const groups = useMemo(() => groupIssues(shown, states), [shown, states]);
 	const flat = useMemo(() => groups.flatMap((group) => group.issues.map(issueRef)), [groups]);
@@ -201,7 +203,6 @@ export function ProjectIssues({
 		openRef === undefined || issues === undefined ? undefined : findIssue(issues, openRef);
 	const open = openIssue === undefined ? (openRef ?? null) : issueRef(openIssue);
 	const [selected, setSelected] = useState<string | null>(open);
-	const now = useNow(30_000);
 	const slow = useDelayed(list.isPending, 150);
 	const { move: moveIssue, notice: orderNotice, dismiss: dismissOrder } = useRanking(project.uid);
 	const {

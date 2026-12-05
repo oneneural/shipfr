@@ -217,7 +217,7 @@ describe.skipIf(browser === null)("filtering and sorting in the browser (SHIP-28
 			"ATL-41",
 		]);
 
-		// The keyboard alone: F, ↓ to Label, → into its values, ↓ to ui, Space; Esc closes the whole filter.
+		// The keyboard alone: F, ↓ to Label (past State, Blocked and Claimed), → into its values, ↓ to ui, Space; Esc closes the whole filter.
 		await page.keyboard.press("f");
 		await page.waitForSelector("[data-filter-field]");
 		expect(
@@ -225,8 +225,17 @@ describe.skipIf(browser === null)("filtering and sorting in the browser (SHIP-28
 				page,
 				`[...document.querySelectorAll("[data-filter-field]")].map((each) => each.textContent)`,
 			),
-		).toStrictEqual(["State", "Blocked", "Label", "Priority", "Type", "Assignee", "Milestone"]);
-		for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowDown");
+		).toStrictEqual([
+			"State",
+			"Blocked",
+			"Claimed",
+			"Label",
+			"Priority",
+			"Type",
+			"Assignee",
+			"Milestone",
+		]);
+		for (let i = 0; i < 4; i++) await page.keyboard.press("ArrowDown");
 		await page.keyboard.press("ArrowRight");
 		await page.waitForSelector("[data-filter-value]");
 		const labels = await js<string[]>(
