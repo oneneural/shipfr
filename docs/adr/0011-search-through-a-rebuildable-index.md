@@ -1,9 +1,9 @@
 # ADR 0011: Search through an index ShipFR can always rebuild
 
-- **Status:** accepted (founder, 2026-12-03, decision-37 in the workspace tracker)
+- **Status:** Accepted, 2026-12-03
 - **Date:** 2026-12-03
 - **Task:** SHIP-13.3 (SHIP-31, SHIP-32, SHIP-69), the Know slice (SHIP-13)
-- **Deciders:** drafted by the executor, reviewed by the coordinator
+- **Deciders:** the maintainers
 
 ## Summary
 
@@ -72,7 +72,7 @@ Deleted while a process has it open, it is opened again on the next search. With
 
 ## 2026-12-05: Issue show and the context pack read and repair the issue rows (SHIP-300.3)
 
-A UID is in no file name, so finding one read every issue file: about 340 ms for `issue show` and for a context pack with prerequisites on 2,500 issues (ADR 0015). The index already holds each issue file's stamp, UID, ID, title and status, so it becomes the lookup from a UID to its file. The coordinator chose where it lives and how it is repaired (SHIP-300.3 plan, answers 1-A and 2-A, 2026-12-05), within the founder's direction for M3's daily-use slice (doc-1, decision-45).
+A UID is in no file name, so finding one read every issue file: about 340 ms for `issue show` and for a context pack with prerequisites on 2,500 issues (ADR 0015). The index already holds each issue file's stamp, UID, ID, title and status, so it becomes the lookup from a UID to its file. The maintainers chose where it lives and how it is repaired (SHIP-300.3 plan, answers 1-A and 2-A, 2026-12-05), within the direction for M3's daily-use slice (doc-1, decision-45).
 
 **What is indexed.** Schema 4 (`user_version` 4) adds each issue's `blocked_by` (a JSON list) and `parent_uid` to its entry, which `issue show` needs for what an issue blocks, its children and the checks across files. As before, an older file is emptied and built again by the next writer; until then reads treat it as no index. A row whose `blocked_by` isn't a list of texts is left out of the rows a read gets, so that file is read.
 

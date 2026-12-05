@@ -1,9 +1,9 @@
 # ADR 0004: MCP through the local service
 
-- **Status:** accepted (decision-16, founder 2026-11-30; before that, the coordinator approved the plan in SHIP-10.3's review, 2026-11-30)
+- **Status:** Accepted, 2026-11-30
 - **Date:** 2026-11-30
 - **Task:** SHIP-10.3, the Agents slice (SHIP-10)
-- **Deciders:** drafted by the executor, reviewed by the coordinator
+- **Deciders:** the maintainers
 
 ## Summary
 
@@ -35,7 +35,7 @@ Coding agents are ShipFR's other users (decision-5). Doc-3 asks for the official
 | **Through the service, started on demand** | One write authority for every agent; a call may wait for a start | **Chosen** (doc-3) |
 | In-process fallback when the service can't start | Works without the service, but a second path to keep equal, and none for claims later | Rejected |
 | Stop an old-version service and start this one | No error for this agent, but other agents' older servers then hit the mismatch | Rejected |
-| Ping the service while an agent is connected | Matches "no connected clients", but a forgotten session keeps a process alive for days | Rejected for now (founder to confirm) |
+| Ping the service while an agent is connected | Matches "no connected clients", but a forgotten session keeps a process alive for days | Rejected for now (the maintainers to confirm) |
 | A readable text summary beside the envelope | Friendlier text, but a second rendering, and text-only clients lose the codes | Rejected |
 | `expected_revision` optional, as in the CLI | Fewer calls, but agents could overwrite a person's edit blind | Rejected |
 | Keyset pagination in core | Stable under deletes, but `ShipfrApi`, the service, the client and the CLI change | Rejected for now |

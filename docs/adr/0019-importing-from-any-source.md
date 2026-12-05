@@ -1,13 +1,13 @@
 # ADR 0019: Importing from any source, known or not
 
-- **Status:** accepted, 2026-12-04, by the founder (decision-48): every recommendation, with the Backlog.md source named `backlog-md`
+- **Status:** Accepted, 2026-12-04 (every recommendation, with the Backlog.md source named `backlog-md`)
 - **Date:** 2026-12-04
 - **Task:** SHIP-291; the design behind SHIP-232 (more importers), and the base SHIP-203 (relationship-level audit) builds on
-- **Deciders:** the founder (decision-48); drafted by the executor, reviewed by the coordinator
+- **Deciders:** the maintainers
 
 ## Summary
 
-ShipFR imports issues, milestones, documents and their links from any tracker: the ones named today (Backlog.md, and the brief's Linear, Jira, Asana, GitHub, CSV and JSON) and ones nobody has named yet (founder, 2026-12-04: "We need to think of an architecture where we can import issues from anywhere, some targets are known today like backlog.md - some are unknown").
+ShipFR imports issues, milestones, documents and their links from any tracker: the ones named today (Backlog.md, and the brief's Linear, Jira, Asana, GitHub, CSV and JSON) and ones nobody has named yet (the maintainers, 2026-12-04: "We need to think of an architecture where we can import issues from anywhere, some targets are known today like backlog.md - some are unknown").
 
 This record decides (decision-48):
 
@@ -18,9 +18,9 @@ This record decides (decision-48):
 - **Files first. The import never opens the network.** A live API is read by a separate, explicit fetch step that writes a bundle; the import then reads that file. Tokens never enter the config or the bundle.
 - **Identity:** UIDs are name-based on the source's stable ID, readable keys are kept when they fit the project (`ENG-123` into project `ENG`), and every source key stays in `extensions.<namespace>`.
 - **Non-empty projects** take an import as additions only: nothing existing is changed, a colliding ID is renumbered, and a repeat run is refused. Import is not sync.
-- **Comments** wait for SHIP-75's comment format, which the founder wants as Markdown files, **attachments** are kept as links, and **history** is not imported beyond creation and update times.
+- **Comments** wait for SHIP-75's comment format, which the maintainers want as Markdown files, **attachments** are kept as links, and **history** is not imported beyond creation and update times.
 
-Every choice below lists its options and the one chosen. The founder's answers close the record ([decision-48](#the-founders-answers-decision-48)).
+Every choice below lists its options and the one chosen. The maintainers' answers close the record ([decision-48](#the-maintainers-answers-decision-48)).
 
 ## Context
 
@@ -36,7 +36,7 @@ Every choice below lists its options and the one chosen. The founder's answers c
 | Apply | `apply-backlog.ts` | The origin's place (`extensions.backlog.import` in the descriptor) | Under the project lock, one journaled write, all or nothing, resumable, a source revision the dry run printed, one `project.edited` event |
 | Verify | `verify-backlog.ts` | The map back to Backlog.md form | Comparing every value and body byte, every record, the origin |
 
-It runs once, into an empty project, and proves afterwards that nothing was lost. SHIP's own tracker moved with zero differences (SHIP-283.2). Decision-47 moves the Cenori projects the same way after SHIP-290 widens the Backlog.md reader. SHIP-290's brief keeps that fix inside the Backlog.md reader, because this record designs the general shape it will later sit on.
+It runs once, into an empty project, and proves afterwards that nothing was lost. SHIP's own tracker moved with zero differences (SHIP-283.2). Decision-47 moves two other Backlog.md projects the same way after SHIP-290 widens the Backlog.md reader. SHIP-290's brief keeps that fix inside the Backlog.md reader, because this record designs the general shape it will later sit on.
 
 ### The rules any design must keep
 
@@ -147,7 +147,7 @@ A bundle is UTF-8 JSON Lines. Line 1 is the header; every other line is one reco
 2. `csv` and `json`: generic. The config's `columns` (CSV) or `paths` (JSON) say which column or JSON path is which bundle key. This covers spreadsheets and many trackers' exports with no code.
 3. Named sources as pilots need them, each reading that tracker's own export file: `linear` (its CSV), `jira`, `asana`, `github`. A reader is a pure function from files to bundle records, with fixtures from the tracker's documented format.
 
-The founder proposed `shipfr import jira|linear|asana|backlogmd`. This design keeps that shape: each built-in source is a subcommand. The Backlog.md source is `backlog-md` (founder, 2026-12-04: "keep it backlog-md, only backlog can be confusing"; decision-48, 8-A). `backlog`, the name v0.10.0-pre.1 and pre.2 released, stays as an alias. The rename is of the command and the reader only: the `backlog` extensions namespace and its UID names (`task:<id>`, `milestone:<id>`) stay, so the projects already imported verify unchanged.
+The maintainers proposed `shipfr import jira|linear|asana|backlogmd`. This design keeps that shape: each built-in source is a subcommand. The Backlog.md source is `backlog-md` (2026-12-04: "keep it backlog-md, only backlog can be confusing"; decision-48, 8-A). `backlog`, the name v0.10.0-pre.1 and pre.2 released, stays as an alias. The rename is of the command and the reader only: the `backlog` extensions namespace and its UID names (`task:<id>`, `milestone:<id>`) stay, so the projects already imported verify unchanged.
 
 **Commands:**
 
@@ -221,7 +221,7 @@ Imported from Linear's CSV export of team ENG, 2026-12-04.
 | B. In the data folder | Machine-local; lost on another machine, so `--verify` can't run there |
 | C. Beside the source | The person's choice of place; the project has no record of how it was made |
 
-**Decided: A** (decision-48, 2-A). The file holds no machine path, no token and no email unless a person writes one into `people`. Backlog.md imports keep working with no config: today's mapping becomes the `backlog-md` reader's defaults, and the origin of an existing Backlog.md import stays in the descriptor's `extensions.backlog.import`, where SHIP's own and the Cenori projects' imports already put it.
+**Decided: A** (decision-48, 2-A). The file holds no machine path, no token and no email unless a person writes one into `people`. Backlog.md imports keep working with no config: today's mapping becomes the `backlog-md` reader's defaults, and the origin of an existing Backlog.md import stays in the descriptor's `extensions.backlog.import`, where SHIP's own and two other projects' imports already put it.
 
 ### 5. Files and exports first, or live APIs
 
@@ -231,7 +231,7 @@ Imported from Linear's CSV export of team ENG, 2026-12-04.
 | B. The import calls the APIs itself | Everything reachable in one command; the import opens the network, its source changes between dry run and apply, and `--source-revision` no longer means anything |
 | **C. A separate fetch step writes a bundle; the import reads only files (chosen)** | The import stays offline, repeatable and verifiable; the network is one explicit step that can be run, inspected and kept |
 
-**Decided: C** (decision-48, 3-A). The fetch is the converter's job at first: a script or an agent calls the tracker's API with the person's token and writes `bundle.jsonl`, and the bundle is the snapshot every later step reads. A built-in fetch (`shipfr import linear --fetch`) comes only when the founder decides a source earns it, and then:
+**Decided: C** (decision-48, 3-A). The fetch is the converter's job at first: a script or an agent calls the tracker's API with the person's token and writes `bundle.jsonl`, and the bundle is the snapshot every later step reads. A built-in fetch (`shipfr import linear --fetch`) comes only when the maintainers decide a source earns it, and then:
 
 - **It is the only command that opens a connection,** to the one host it names. The no-network test keeps proving that every other command, the service and MCP never reach out; a separate test proves fetch talks only to its host.
 - **Tokens** come from an environment variable named by the source (`LINEAR_API_KEY`) or the OS keychain, never from the config, the bundle, the command line or a log.
@@ -260,7 +260,7 @@ ShipFR has no comments yet: SHIP-75 adds them in M3 and decides their format.
 
 | Topic | Options | Decided |
 | --- | --- | --- |
-| Comments | A. Wait for SHIP-75 and write SHIP-75's comments, which the founder wants as Markdown files (decision-48, 5-A); SHIP-75 decides their layout. B. Append them now to a `## Comments` body section as dated, attributed entries (`2026-11-02 asha: …`), as plans and notes are written. C. Skip them | **A** (decision-48, 5-A). The bundle carries comments from the start, so converters never change; the import keeps them out (`comments: wait`) and reports their count until SHIP-75 lands. B would make a second comment format to migrate later |
+| Comments | A. Wait for SHIP-75 and write SHIP-75's comments, which the maintainers want as Markdown files (decision-48, 5-A); SHIP-75 decides their layout. B. Append them now to a `## Comments` body section as dated, attributed entries (`2026-11-02 asha: …`), as plans and notes are written. C. Skip them | **A** (decision-48, 5-A). The bundle carries comments from the start, so converters never change; the import keeps them out (`comments: wait`) and reports their count until SHIP-75 lands. B would make a second comment format to migrate later |
 | Attachments | A. Keep each as a link (title and URL) in `extensions.<namespace>.attachments`, listed in the report. B. Copy the files into the project (an `attachments` folder), from the bundle's `files/`. C. Skip | **A now** (decision-48, 6-A). Source files are behind authentication (Linear [L6]) or their URLs expire within minutes (Asana [A4]), so copying needs the fetch step, and ShipFR has no design yet for non-Markdown files in a project (brief 21.4's asset references). B follows that design |
 | History | A. Keep `created_at`, and `updated_at` as the file's modification time (as ADR 0017 does). B. Also import status changes and edits | **A.** ShipFR has no activity log to put them in (`activity/` is reserved, ADR 0001). The report says how many history entries were left out. An imported Done is never read as verified evidence (brief 21.1): imported states skip the workflow's gates, as today |
 
@@ -292,7 +292,7 @@ ShipFR has no comments yet: SHIP-75 adds them in M3 and decides their format.
 | Plan, apply | `planBacklogImport`, `applyBacklogImport` | The shared planner and apply, with the origin in `extensions.backlog.import` for this reader only |
 | Verify | `verifyBacklogImport` | Level 1, shared: the project against the bundle. Level 2, the reader's: the bundle mapped back to Backlog.md form against the source, byte for byte, as today |
 
-Nothing changes for a person but the name: `shipfr import backlog-md <folder> --dry-run` (or `backlog`, the alias) works with no config file, and the same source plans the same bytes. The refactor is done when SHIP's own tracker and the Cenori projects verify with zero differences before and after it, and the ADR 0017 fixtures plan byte for byte.
+Nothing changes for a person but the name: `shipfr import backlog-md <folder> --dry-run` (or `backlog`, the alias) works with no config file, and the same source plans the same bytes. The refactor is done when SHIP's own tracker and the two other Backlog.md projects verify with zero differences before and after it, and the ADR 0017 fixtures plan byte for byte.
 
 #### Linear, from its CSV export
 
@@ -355,7 +355,7 @@ A spreadsheet tracker with no API is the same with the `csv` reader: `--init` li
 
 ## Consequences
 
-What the founder will notice:
+What a user will notice:
 
 - **Any tracker can come in** without waiting for ShipFR: an agent writes a converter to a published schema, checks it with `shipfr import check`, and imports with the same dry run, apply and verify as Backlog.md.
 - **Each import leaves a file in the project** saying how it was mapped and when, reviewable in Git, so `--verify` can run again later.
@@ -364,20 +364,20 @@ What the founder will notice:
 - **ShipFR itself still never opens the network.** API access is a step the person runs, first through converters.
 - **Comments arrive after SHIP-75, as Markdown files in the layout SHIP-75 decides; attachments stay links.**
 
-Format changes this record makes, accepted by the founder (decision-48, under decision-34):
+Format changes this record makes, accepted with decision-48 (under decision-34):
 
 - **`.shipfr/imports/` becomes a file kind:** one Markdown config per import, `schema_version: 1`. An older ShipFR ignores the folder, as ADR 0001 says of every reserved name, so the project's `schema_version` stays 1.
 - **The bundle is a new published format,** `shipfr_import: 1`, with its JSON Schema in `@shipfr/contracts`.
 - **`extensions.<namespace>`** is written by each import, read back only by that import's verify, as ADR 0001's amendment allows for the `backlog` namespace, which keeps its name.
 
-For the next tasks (the coordinator writes them under one M3 slice, decision-48):
+For the next tasks (written under one M3 slice, decision-48):
 
-1. **Move the Backlog.md import onto the pipeline,** after SHIP-290 is merged: bundle records in `@shipfr/contracts`, the shared planner, apply and level-1 verify, the `backlog-md` reader with its level-2 check, and `backlog-md` as the command with `backlog` as its alias. Done when SHIP's tracker, the Cenori projects and ADR 0017's fixtures verify and plan exactly as before.
+1. **Move the Backlog.md import onto the pipeline,** after SHIP-290 is merged: bundle records in `@shipfr/contracts`, the shared planner, apply and level-1 verify, the `backlog-md` reader with its level-2 check, and `backlog-md` as the command with `backlog` as its alias. Done when SHIP's tracker, the two other Backlog.md projects and ADR 0017's fixtures verify and plan exactly as before.
 2. **The bundle as a source:** `import bundle`, `import check`, `import schema`, the config file, `--init` and `import.config_incomplete`.
 3. **Non-empty projects** (section 8).
 4. **The generic `csv` and `json` readers.**
 5. **Named sources** in M5, in the order pilots ask (Linear and Jira first otherwise), each from its own export file, with fixtures from its documented format.
-6. **Comments** once SHIP-75's format exists; **attachments as files** after an attachments design; **a built-in fetch** only on the founder's word.
+6. **Comments** once SHIP-75's format exists; **attachments as files** after an attachments design; **a built-in fetch** only on the maintainers' word.
 7. **SHIP-203's relationship audit** builds on level-1 verify: every link the bundle names, resolved or reported.
 8. **SHIP-146's JSON export** writes a bundle, so an export imports into another ShipFR with zero differences (decision-48, 9-A).
 
@@ -414,15 +414,15 @@ Public pages read on 2026-12-04, without signing in. Pages that returned nothing
 
 Not confirmed from public pages in this draft, left for the task that builds each source: Jira's issue CSV export (columns, limits, comments), its current search endpoint and paging, its custom field IDs and maximum key length; Asana's in-app project export; Linear's numeric priority values and its team identifier's length rules.
 
-## The founder's answers (decision-48)
+## The maintainers' answers (decision-48)
 
-The draft asked nine questions. The founder answered on 2026-12-04: "1 - A 2 - A 3 - a 4-a 5-a ... 6-a 7-a 8-a, keep it backlog-md, only backlog can be confusing 9-a" (decision-48).
+The draft asked nine questions. The maintainers answered on 2026-12-04: "1 - A 2 - A 3 - a 4-a 5-a ... 6-a 7-a 8-a, keep it backlog-md, only backlog can be confusing 9-a" (decision-48).
 
 1. **The shape (1-A):** one pipeline (read, map, plan, apply, verify), with the import bundle (JSON Lines) as the one contract every source produces.
 2. **The config's place (2-A):** each import's config lives in the project, `.shipfr/imports/<name>.md`.
 3. **The network (3-A):** the import reads only files. A live API is read by a separate fetch step that writes a bundle, first through converters the person runs. Tokens never go in a file.
 4. **Non-empty projects (4-A):** additions only, colliding IDs renumbered, once per config. Never sync.
-5. **Comments (5-A):** imported once SHIP-75's comment format exists. The founder adds that comments should be Markdown files ("are comments also markdown files in our system, im hoping it is, since markdown is a first class candidate"). SHIP-75 decides their layout; the bundle's `comment` records don't change with it.
+5. **Comments (5-A):** imported once SHIP-75's comment format exists. The maintainers add that comments should be Markdown files ("are comments also markdown files in our system, im hoping it is, since markdown is a first class candidate"). SHIP-75 decides their layout; the bundle's `comment` records don't change with it.
 6. **Attachments (6-A):** kept as links for now; copying files waits for an attachments design.
 7. **Which sources first (7-A):** M3: the Backlog.md import onto the pipeline, then the bundle with `check`, `schema` and the config file, then non-empty projects and the generic CSV and JSON readers. M5: named readers from export files, in the order pilots ask (Linear and Jira first otherwise).
 8. **Command names (8-A, changed):** `shipfr import <source> <path>`. The Backlog.md source is named `backlog-md` ("keep it backlog-md, only backlog can be confusing"), with `backlog` kept as an alias for the released pre-releases.
@@ -437,9 +437,9 @@ SHIP-75's comment format is [ADR 0021](0021-comments-are-one-markdown-file-each.
 - `comments: wait` becomes `write`, the default, when that importer lands; `skip` stays. The bundle's `comment` records don't change, as section 7 promised.
 - SHIP-146's export writes each comment file back as a `comment` record.
 
-## 2026-12-05: Amendment to the bundle, for the founder's review (SHIP-293.1)
+## 2026-12-05: Amendment to the bundle, proposed (SHIP-293.1)
 
-**Status:** proposed by the executor and approved by the coordinator on 2026-12-05 (SHIP-293.1, questions 1-A and 2-A); **for the founder's review**, since it extends the bundle the founder accepted (decision-48). Moving the Backlog.md import onto the pipeline needed two things section 2's table can't hold:
+**Status:** Proposed, 2026-12-05 (SHIP-293.1, questions 1-A and 2-A). It waits for review, since it extends the bundle this record accepted (decision-48). Moving the Backlog.md import onto the pipeline needed two things section 2's table can't hold:
 
 1. **`updated_at` on `document` records,** RFC 3339, optional: the document's modification time, as an issue's `updated_at` is. A Backlog.md document's or decision's `updated_date` has set the file's modification time since ADR 0017 (call 3).
 2. **A `documents` relation may name a path in the project** instead of a record `id`: Backlog.md's `documentation` and `references` entries that are paths link the issue to a document the project already has. Such a path links only when it is a project path: relative, `/`-separated, with no `.` or `..` segment, inside one of the project's mounts, and a document of the project. Any other path links nothing and is listed in the report's `references`, as the Backlog.md import has always listed it.
@@ -453,5 +453,5 @@ The Backlog.md import runs on the pipeline. `shipfr import backlog-md <folder>` 
 - **Read:** `backlog-md-reader.ts` turns the folder (`backlog-source.ts`) into a header and bundle records, with `source.name` `backlog-md`, `exported_at` and `converter` nested in `source` as section 2's example shows them. Beside each record the reader gives facts that are not record content: its kind for the report, its source file, the order of `extensions.backlog`'s keys, the field table's rows and lossy items, and its own diagnostics. Tasks' criteria stay in the body text, since rendering `criteria` can't put them back where Backlog.md had them byte for byte; drafts carry `fields.draft`.
 - **Map and plan:** `planBundleImport` (`import-plan.ts`) takes the records and an `ImportMapping`, today only the reader's defaults (the config file is SHIP-293.2's): UID names (`task:<id>`, `milestone:<id>`, as section 6 kept them), the key's number under the project key (ADR 0017's rule), priorities with MoSCoW's, relation types to `blocked_by` and `documents`, drafts in the first backlog state, and the workflow file ADR 0017 writes. The planner keeps the source's word under its own name whenever the mapped value doesn't give it back (`id`, `status`, `priority`, a link outside the bundle). A record holding something it can't place yet (`criteria`, `estimate`, `due`, `url`, comments, attachments, persons, another relation type) is refused with a diagnostic naming SHIP-293.2, never dropped.
 - **Apply:** `import-apply.ts`, unchanged rules, with the namespace from the plan.
-- **Verify:** level 1 (`import-verify.ts`) plans the bundle again against the project as it was before the import and compares each planned file with the project's, so a difference an edit makes is named in ShipFR's terms (coordinator, 2026-12-05, 3-A); level 2 (`checkBacklogBundle`) maps the bundle back to Backlog.md form against the source, byte for byte. `BacklogImportCheck` gains `levels` and each difference `level`.
-- **Proof:** SHIP's frozen Backlog.md source (the workspace repo's `work/shipfr` at 55fe97a, revision `sha256:de38bec…`) imported with v0.11.0-pre.4's importer and with the pipeline into byte-equal empty projects gives 431 files with zero byte differences (the descriptor's `started_at` and `completed_at` aside), the same 238 planned modification times, the same dry-run report, and a check with zero differences at both levels. ADR 0017's fixtures still plan byte for byte. The Cenori projects are left for their own move (decision-47).
+- **Verify:** level 1 (`import-verify.ts`) plans the bundle again against the project as it was before the import and compares each planned file with the project's, so a difference an edit makes is named in ShipFR's terms (2026-12-05, 3-A); level 2 (`checkBacklogBundle`) maps the bundle back to Backlog.md form against the source, byte for byte. `BacklogImportCheck` gains `levels` and each difference `level`.
+- **Proof:** SHIP's frozen Backlog.md source (revision `sha256:de38bec…`) imported with v0.11.0-pre.4's importer and with the pipeline into byte-equal empty projects gives 431 files with zero byte differences (the descriptor's `started_at` and `completed_at` aside), the same 238 planned modification times, the same dry-run report, and a check with zero differences at both levels. ADR 0017's fixtures still plan byte for byte. The two other Backlog.md projects are left for their own move (decision-47).

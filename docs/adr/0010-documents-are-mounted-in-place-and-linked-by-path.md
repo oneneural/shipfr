@@ -1,9 +1,9 @@
 # ADR 0010: Documents are mounted in place and linked by path
 
-- **Status:** accepted (founder, 2026-12-03, decision-37 in the workspace tracker)
+- **Status:** Accepted, 2026-12-03
 - **Date:** 2026-12-02
 - **Task:** SHIP-13.1 (the format for SHIP-28 and SHIP-30, the rules for SHIP-60), the Know slice (SHIP-13); SHIP-13.2 builds on it
-- **Deciders:** the founder chose the substance; drafted by the executor, reviewed by the coordinator
+- **Deciders:** the maintainers
 
 ## Summary
 
@@ -20,7 +20,7 @@ A project keeps its documentation where it already is. The project descriptor li
 
 Most projects already have documentation: a `docs/` folder, ADRs, specifications, a README. The Know slice (SHIP-13) links issues to it where it lives instead of copying it, so a person or an agent on an issue can read the spec it implements. ADR 0001 reserved two keys for this, `documentation` on the descriptor and `documents` on the issue, preserved and not interpreted in v1. Before any code reads a person's documents, this record fixes those keys, what counts as a document, and the path rules every client shares, so the CLI, MCP and the web never disagree about what a path means or what it may reach.
 
-The founder settled the substance on 2026-12-02 (decision-29 to decision-32): the mount is declared in the project file, it stays inside the project root, issues link through a list of paths, and documents show no images in M1. The product brief describes a mount as a stable key, an allowed root, a read and write policy, patterns and exclusions, and an optional landing page (brief section 11.2), and its descriptor example lists mounts as mappings (section 10.3). The design guide's document page (wireframe 04) shows a mounted-files tree holding a `docs` folder and a root `README.md`, the stored path, a preview and the linked issues.
+The maintainers settled the substance on 2026-12-02 (decision-29 to decision-32): the mount is declared in the project file, it stays inside the project root, issues link through a list of paths, and documents show no images in M1. The product brief describes a mount as a stable key, an allowed root, a read and write policy, patterns and exclusions, and an optional landing page (brief section 11.2), and its descriptor example lists mounts as mappings (section 10.3). The design guide's document page (wireframe 04) shows a mounted-files tree holding a `docs` folder and a root `README.md`, the stored path, a preview and the linked issues.
 
 ADR 0008 makes the registered checkout's `.shipfr/` the one live queue for every Git worktree of a project. Documents follow the same checkout.
 
@@ -289,7 +289,7 @@ Case 2 also shows that the splice writes a path as given, so core normalizes to 
 
 ## Consequences
 
-What the founder will notice:
+What a user will notice:
 
 - **Renaming or moving a document breaks the issues' links to it** until rename with link updates arrives (SHIP-163, M4). ShipFR shows each broken link as a warning on the issue, and the issue keeps working.
 - **Documents show the home branch's version.** Every client reads documents from the registered checkout (ADR 0008), so a document changed in a feature worktree appears in ShipFR once it is merged and the registered checkout has it. An agent can't preview its own branch's document edit through ShipFR in M1.

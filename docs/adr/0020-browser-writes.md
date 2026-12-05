@@ -1,9 +1,9 @@
 # ADR 0020: Browser writes
 
-- **Status:** accepted, 2026-12-04, by the coordinator under decision-34 (answers 1-A, 2-A, 3-A); listed for the founder's review
+- **Status:** Proposed, 2026-12-04 (answers 1-A, 2-A, 3-A)
 - **Date:** 2026-12-04
 - **Task:** SHIP-289.2, M3 slice 1 (SHIP-289)
-- **Deciders:** drafted by the executor (ship-cl65), accepted by the coordinator (ship-cord-4)
+- **Deciders:** the maintainers
 
 ## Summary
 
@@ -11,7 +11,7 @@ A signed-in browser may create an issue and edit its title, status, priority, as
 
 ## Context
 
-The web app was read-only until SHIP-271.8 let it tick task-list boxes (`editIssue` with `task_item` and `expected_revision`, `apps/web/src/ticking.ts`). M3's first slice (SHIP-289) needs the founder to create and edit issues in the browser (SHIP-134) and to see a collision instead of losing a change (SHIP-136), with Linear as the reference for how it feels (decision-2).
+The web app was read-only until SHIP-271.8 let it tick task-list boxes (`editIssue` with `task_item` and `expected_revision`, `apps/web/src/ticking.ts`). M3's first slice (SHIP-289) needs the user to create and edit issues in the browser (SHIP-134) and to see a collision instead of losing a change (SHIP-136), with Linear as the reference for how it feels (decision-2).
 
 What exists today:
 
@@ -116,7 +116,7 @@ The web's own writes publish `issue.created` and `issue.edited` like the CLI's (
 
 ## 2026-12-04: a browser's creates name the local user (SHIP-289.2)
 
-The coordinator's review found that a browser's creates named no one, while this record says the web's writes carry the local user. `CreateIssueInput` takes an optional `actor`, named in the `issue.created` event and never written to the file or compared for the idempotency key, and for a cookie request the service sets it to the user it runs as, replacing any the page sent, as it does for `editIssue`. This replaces "passes `createIssue` as sent (it has no actor field)" above. MCP keeps naming its callers by their claim holder and sends none.
+Review found that a browser's creates named no one, while this record says the web's writes carry the local user. `CreateIssueInput` takes an optional `actor`, named in the `issue.created` event and never written to the file or compared for the idempotency key, and for a cookie request the service sets it to the user it runs as, replacing any the page sent, as it does for `editIssue`. This replaces "passes `createIssue` as sent (it has no actor field)" above. MCP keeps naming its callers by their claim holder and sends none.
 
 The same reviews made three rules above exact in the code, with no change to them: an edit sends the revision the page showed when the person made it (an edit with no revision is not sent); what the person saw is the field's value when its editor opened (the title field, or a status, priority, assignee or labels picker), so a change that lands while the editor is open is a conflict, never written over; and a quick-create draft keeps one key until it is answered.
 
@@ -135,13 +135,13 @@ The web moves an issue only within its state's group: `top` or `bottom` for the 
 
 ## 2026-12-04: filters and sorts read the list (SHIP-289.5)
 
-The web filters and sorts a project's issues in the page, over the one `listIssues` read it already makes: no write and no read is added to the list above. For that read to carry what the filters and sorts need, each row of `IssueList` gains `type`, `milestone_uid` and `created_at`, optional and additive as `rank` is, with the values `showIssue` gives (coordinator, 2026-12-04, answer 1-A). The CLI's text output is unchanged; its `--json` and MCP's `issue_list` carry the three keys on every row.
+The web filters and sorts a project's issues in the page, over the one `listIssues` read it already makes: no write and no read is added to the list above. For that read to carry what the filters and sorts need, each row of `IssueList` gains `type`, `milestone_uid` and `created_at`, optional and additive as `rank` is, with the values `showIssue` gives (2026-12-04, answer 1-A). The CLI's text output is unchanged; its `--json` and MCP's `issue_list` carry the three keys on every row.
 
 While the view is sorted by anything but the manual order, the web offers no move in the order (no drag, no Alt and ↑ or ↓), since the rows are not in the one order a move places into; status moves on the board are unchanged.
 
 ## 2026-12-05: the browser resets a project's claims (SHIP-289.9)
 
-`resetClaims` joins the browser's list, the fourth write: the founder ends a project's stale claims from the status bar, as `shipfr project reset-claims` does ([ADR 0009](0009-claims-are-leases-in-the-runtime-store.md), SHIP-40), after a confirmation. Nothing else is added. This amends "What the web still never does" above: resetting every claim of one project is the one claim write a page may make.
+`resetClaims` joins the browser's list, the fourth write: the user ends a project's stale claims from the status bar, as `shipfr project reset-claims` does ([ADR 0009](0009-claims-are-leases-in-the-runtime-store.md), SHIP-40), after a confirmation. Nothing else is added. This amends "What the web still never does" above: resetting every claim of one project is the one claim write a page may make.
 
 - **The checks are the other writes':** the Host check, a refused foreign `Origin`, `Sec-Fetch-Site` `same-origin` when sent, the service's own `Origin` and `Content-Type: application/json` on the POST, the HttpOnly `SameSite=Strict` cookie, no CORS.
 - **Who resets:** the local user. For a cookie request the service sets `actor` to the user it runs as, replacing the placeholder the page sends to fill the field, so the epoch's record and the `project.claims_reset` event name them. A service that can't name its user refuses a browser's reset (`invalid_input`, its hint naming `shipfr project reset-claims`) rather than record a name the page chose.
@@ -152,7 +152,7 @@ While the view is sorted by anything but the manual order, the web offers no mov
 
 ## 2026-12-05: the browser creates a project in the home (SHIP-299.3)
 
-`createProject` joins the browser's list, the fifth write: the founder registers a new project from the projects page, the sidebar or the palette, and from the first-run screen, as `shipfr project create` does ([ADR 0016](0016-the-shipfr-home-and-repository-bindings.md)), and lands in it (coordinator, 2026-12-05, answers 1-A, 2-A, 3-A). Nothing else is added. This amends "What the web still never does" above: making one new project folder inside the home is the one project write a page may make.
+`createProject` joins the browser's list, the fifth write: the user registers a new project from the projects page, the sidebar or the palette, and from the first-run screen, as `shipfr project create` does ([ADR 0016](0016-the-shipfr-home-and-repository-bindings.md)), and lands in it (2026-12-05, answers 1-A, 2-A, 3-A). Nothing else is added. This amends "What the web still never does" above: making one new project folder inside the home is the one project write a page may make.
 
 - **Only a new folder in the home.** The page sends a key, a name and a folder; the home is the service's own, never sent by the page. Core checks everything before it writes: the key's form, a key any registered project has (`conflict.key_taken`), the folder as one name of at most 64 characters with no `/`, `\` or control character and no leading `.` (`invalid_input`), a folder that exists in the home (`conflict.folder_exists`) and a path a gone project's registration holds (`conflict.path_registered`). Each refusal writes nothing.
 - **Not `addProject`.** Adding an existing folder takes any path on the machine and, with `init`, writes a descriptor into any folder, which is the reach this record took away from pages. It stays the terminal's (`shipfr project add`), and the page shows that command to copy. `setHome`, bindings, mounts and imports stay with the token too.
@@ -167,4 +167,4 @@ While the view is sorted by anything but the manual order, the web offers no mov
 
 ## 2026-12-05: the browser reads ready work and executions for Home (SHIP-299.4)
 
-`readyIssues` and `listExecutions` join the browser's list as reads (coordinator, 2026-12-05, answer 1-A). Home shows each project's next ready work, which only core's rule decides (the list read lacks prerequisites and sub-issues), and the claims whose lease ran out with the work unfinished, which only an execution's derived `expired` state records. No write is added: `nextIssue`, every execution write (`startExecution`, `resumeExecution`, `postProgress`, `postHandoff`, `submitIssue`) and every claim write but a reset still need the token, so the browser makes only the five writes above. The service's tests pin both.
+`readyIssues` and `listExecutions` join the browser's list as reads (2026-12-05, answer 1-A). Home shows each project's next ready work, which only core's rule decides (the list read lacks prerequisites and sub-issues), and the claims whose lease ran out with the work unfinished, which only an execution's derived `expired` state records. No write is added: `nextIssue`, every execution write (`startExecution`, `resumeExecution`, `postProgress`, `postHandoff`, `submitIssue`) and every claim write but a reset still need the token, so the browser makes only the five writes above. The service's tests pin both.

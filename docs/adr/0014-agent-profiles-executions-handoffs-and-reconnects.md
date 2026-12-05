@@ -1,9 +1,9 @@
 # ADR 0014: Agent profiles, executions, handoffs and reconnects
 
-- **Status:** accepted, 2026-12-03 (coordinator acceptance under founder answer 3-A, workspace decision-40; it follows founder answers 6-A and 7-A, decision-35). Listed for the founder's later review
+- **Status:** Proposed, 2026-12-03 (it follows answers 6-A and 7-A, decision-35)
 - **Date:** 2026-12-03
 - **Task:** SHIP-277.1, in the Record the work slice (SHIP-277); the format and rules for SHIP-89 to SHIP-93, SHIP-101, SHIP-113 and the CLI and MCP part of SHIP-110
-- **Deciders:** the coordinator accepts; drafted by the executor
+- **Deciders:** the maintainers
 
 ## Summary
 
@@ -20,7 +20,7 @@ An agent works under a named **profile**. Each attempt at an issue is an **execu
 
 ### Calls made in this draft
 
-The coordinator accepted these with the record; each is open to the founder's later review.
+These are proposed with the record, and each is open to review.
 
 1. **Profiles live in their own file,** `agents.json` in the data folder, not in the registry and not in the project (6-A).
 2. **A session ID is a UUIDv7 per MCP process and is not a secret.** The holder token stays the only proof of a claim, and stays inside the process.
@@ -37,7 +37,7 @@ The coordinator accepted these with the record; each is open to the founder's la
 
 ## Context
 
-Slice 3 (SHIP-277) makes two clauses of doc-1's M2 done-when true: an agent "posts progress, and hands off for review", and "every step is attributable to a named agent profile". The founder chose descriptive profiles with no authentication (6-A) and one Markdown file per execution with liveness in `runtime.sqlite` (7-A, decision-35). Decision-40 moved comments and JSON input to M3, general size limits to M5 and the browser execution view to M3, so this record covers the CLI, MCP and HTTP only.
+Slice 3 (SHIP-277) makes two clauses of doc-1's M2 done-when true: an agent "posts progress, and hands off for review", and "every step is attributable to a named agent profile". The maintainers chose descriptive profiles with no authentication (6-A) and one Markdown file per execution with liveness in `runtime.sqlite` (7-A, decision-35). Decision-40 moved comments and JSON input to M3, general size limits to M5 and the browser execution view to M3, so this record covers the CLI, MCP and HTTP only.
 
 ADR 0001 reserved `.shipfr/executions/` and said execution state is never stored in issue files. ADR 0009 made claims leases with a holder token per MCP process that no output carries, and released an MCP session's claims when its connection closes, so a Claude Code or Codex restart loses the claim (SHIP-113). ADR 0012 gave the workflow's states, categories and gates, and ADR 0013 the ready list and `issue next --claim`. Decision-42 moves projects into a ShipFR home (`~/ShipFR`, M2.1); an execution file sits in its project's `.shipfr/` wherever the project lives.
 
@@ -573,7 +573,7 @@ What it shows:
 
 ## Consequences
 
-What the founder will notice:
+What a user will notice:
 
 - **Agents have names.** `shipfr agent add ship-cl` once, then `shipfr mcp start --agent ship-cl` in the client's configuration; claims, events and executions say which agent did what.
 - **Every attempt at an issue leaves a file** in `.shipfr/executions/`, readable in any editor and in Git: what the agent did, what it handed off, and how it ended.

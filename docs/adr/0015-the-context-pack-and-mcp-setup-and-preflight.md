@@ -1,9 +1,9 @@
 # ADR 0015: The context pack, and MCP setup and preflight
 
-- **Status:** accepted, 2026-12-03 (coordinator acceptance under founder answer 3-A, workspace decision-40; it follows founder answer 8-A of the M2 plan, decision-35, as trimmed by decision-40). Listed for the founder's later review
+- **Status:** Proposed, 2026-12-03 (it follows answer 8-A of the M2 plan, decision-35, as trimmed by decision-40)
 - **Date:** 2026-12-03
 - **Task:** SHIP-278.1, in the Connect and get context slice (SHIP-278); the rules for SHIP-94, SHIP-95, SHIP-102 and SHIP-112, built by SHIP-278.2 and SHIP-278.3
-- **Deciders:** the coordinator accepts; drafted by the executor
+- **Deciders:** the maintainers
 
 ## Summary
 
@@ -20,7 +20,7 @@ An agent gets everything it needs for one issue in one call, the **context pack*
 
 ### Calls made in this draft
 
-The coordinator accepted these with the record; each is open to the founder's later review.
+These are proposed with the record, and each is open to review.
 
 1. **No project instructions and no repository bindings in M2's pack.** Decision-40 moved project instructions (SHIP-96) to M3 and repository bindings (SHIP-74) to M2.1 (decision-42). The pack reserves their places in the order.
 2. **The budget is measured on the Markdown form,** from the first section heading to the end. The JSON form carries the same texts, so it is bounded by the same number.
@@ -35,7 +35,7 @@ The coordinator accepted these with the record; each is open to the founder's la
 
 ## Context
 
-Slice 4 (SHIP-278) closes doc-1's M2 done-when with two clauses: "from a fresh install, Claude Code and Codex connect over MCP; a preflight shows the resolved project and tools", and an agent "gets its context pack". The M2 plan's question 8 chose a deterministic pack of the issue, criteria, Definition of Done, completion policy, project instructions, linked docs, prerequisites, the last handoff and repository bindings, with a byte budget, a labelled token estimate and omissions listed, as Markdown and JSON, with no search-picked extras (8-A, decision-35). Decision-40 then moved project instructions to M3 and repository bindings to M4, and decision-42 pulled repository bindings into M2.1 with the ShipFR home (`~/ShipFR`). Decision-36 moved the run with the real clients to M2.1, when ShipFR's own workspace moves into ShipFR, so M2 is proved by scripted MCP agents offline.
+Slice 4 (SHIP-278) closes doc-1's M2 done-when with two clauses: "from a fresh install, Claude Code and Codex connect over MCP; a preflight shows the resolved project and tools", and an agent "gets its context pack". The M2 plan's question 8 chose a deterministic pack of the issue, criteria, Definition of Done, completion policy, project instructions, linked docs, prerequisites, the last handoff and repository bindings, with a byte budget, a labelled token estimate and omissions listed, as Markdown and JSON, with no search-picked extras (8-A, decision-35). Decision-40 then moved project instructions to M3 and repository bindings to M4, and decision-42 pulled repository bindings into M2.1 with the ShipFR home (`~/ShipFR`). Decision-36 moved the run with the real clients to M2.1, when ShipFR's own tracker moves into ShipFR, so M2 is proved by scripted MCP agents offline.
 
 The pack reads what earlier records defined: linked documents and their path rules ([ADR 0010](0010-documents-are-mounted-in-place-and-linked-by-path.md)), the workflow, its gates and the criteria sections ([ADR 0012](0012-workflows-acceptance-criteria-and-blocks.md)), prerequisites and when one is done ([ADR 0013](0013-ready-work-next-cross-project-dependencies-and-archived-projects.md)), and executions and their handoffs ([ADR 0014](0014-agent-profiles-executions-handoffs-and-reconnects.md)). ADR 0014's code (SHIP-277.2 to SHIP-277.7) lands before SHIP-278.3.
 
@@ -736,7 +736,7 @@ Fix: run `shipfr project add` in the project's folder, or start the client in on
 
 ## Consequences
 
-What the founder will notice:
+What a user will notice:
 
 - **`shipfr mcp setup claude-code`** (or `codex`) shows exactly what to add, and `--write` adds it without touching anything else. Running it twice changes nothing.
 - **`shipfr mcp doctor`** says in one screen whether an agent started here would reach the right project, and what to fix if not.
@@ -834,7 +834,7 @@ The doctor's `shipfr` check compared the `shipfr` on `PATH` with its own script 
 | The same pack in a 1,000-issue project within 10% of a 10-issue one | With prerequisites 104 ms against 95 ms (9%, half a millisecond inside; an earlier run of the same code gave 8%); without, 94 against 94 | Yes, narrowly |
 | The same pack in a 2,500-issue project within 10% of a 10-issue one | Without prerequisites 96 against 94 ms (2%). With two prerequisites 116 ms against 95 ms (22%); it was 347 against 102 ms | Without prerequisites only |
 
-**What is left.** With the index, the pack with prerequisites still lists and stamps every issue file, reads every row and checks the set across files, about 8 microseconds per issue file: 21 ms on 2,500. Meeting 10% there would mean trusting a row without its file's stamp, which misses a UID copied into another existing file by hand until that file is read for another reason; the coordinator chose to record the result instead (SHIP-300.3 plan, answer 4-A, 2026-12-05). `issue show` by UID now costs the same as by ID, both about a third of what they cost before on 2,500 issues. The first read of a project with no rows reads every file and writes them: 372 ms on 2,500 issues, once. MCP `issue_context` goes through the same lookup in the service and was not measured again.
+**What is left.** With the index, the pack with prerequisites still lists and stamps every issue file, reads every row and checks the set across files, about 8 microseconds per issue file: 21 ms on 2,500. Meeting 10% there would mean trusting a row without its file's stamp, which misses a UID copied into another existing file by hand until that file is read for another reason; the maintainers chose to record the result instead (SHIP-300.3 plan, answer 4-A, 2026-12-05). `issue show` by UID now costs the same as by ID, both about a third of what they cost before on 2,500 issues. The first read of a project with no rows reads every file and writes them: 372 ms on 2,500 issues, once. MCP `issue_context` goes through the same lookup in the service and was not measured again.
 
 ## 2026-12-05: Comments in the pack (SHIP-300.4)
 

@@ -1,9 +1,9 @@
 # ADR 0016: The ShipFR home and repository bindings
 
-- **Status:** accepted, 2026-12-03, by the coordinator under founder answer 3-A (decision-40); listed for the founder's review. It follows founder decisions 42 and 43
+- **Status:** Proposed, 2026-12-03. It follows decisions 42 and 43
 - **Date:** 2026-12-03
 - **Task:** SHIP-282.1, in M2.1's slice A (SHIP-282); the rules for SHIP-282.3 (the home) and SHIP-282.4 (bindings)
-- **Deciders:** the coordinator accepts; drafted by the executor
+- **Deciders:** the maintainers
 
 ## Summary
 
@@ -20,7 +20,7 @@ Projects can live in one folder for project content, **the ShipFR home** (`~/Shi
 
 ### Calls made in this draft
 
-The coordinator's design points (SHIP-282.1's notes) are followed, except where a call below says otherwise. Each is open to the coordinator's acceptance and the founder's later review.
+The design points in SHIP-282.1's notes are followed, except where a call below says otherwise. Each is open to review.
 
 1. **Repository items are named by `key`, not `name`,** and the CLI takes `--key`, as mounts are (`documentation` items, `doc mount --key`, `doc unmount <key>`, [ADR 0010](0010-documents-are-mounted-in-place-and-linked-by-path.md)). Two lists of the same descriptor should not name their items two ways.
 2. **The local half's `path` is the checkout `project bind` ran in,** not always the main worktree, and `mcp setup` writes `.mcp.json` there. It is the binding's equivalent of ADR 0008's registered checkout: the one the person chose, found without parsing `git worktree list`, and the bind's output names it. In the usual case it is the main checkout.
@@ -34,7 +34,7 @@ The coordinator's design points (SHIP-282.1's notes) are followed, except where 
 
 Today a project is a `.shipfr/` folder, usually inside a code repository, registered in the data folder's `config.json`, and one instance (one service, one registry) serves every registered project. The nearest `.shipfr/project.md` at or above a folder decides its project; ADR 0008 adds every other Git worktree of a registered checkout's repository.
 
-The founder decided that projects live in one home instead, so one instance holds many projects and their knowledge, with no code repository needed (decision-42): "we should initialize a global store like ~/ShipFR / this way we can add many proejcts in one instance", and "Imagine one harness for docs and pm". The coordinator's reading, which the founder's later answers build on: `shipfr project create` makes a project in the home; a project binds its code repositories so commands and agents in a bound repository or its worktrees reach it; projects already in a repository keep working; the home holds content only, machine-local state stays in the data folder. Decision-42 1-A makes `~/ShipFR` one Git repository holding every project, pushed to `oneneural/shipfr-home` (decision-43, 4-A); 2-A keeps `project add` beside `project create`. Decision-43 keeps `SHIPFR_HOME` for the data folder (1-A) and leaves the product repository's ADRs referenced, not mounted (2-A).
+The maintainers decided that projects live in one home instead, so one instance holds many projects and their knowledge, with no code repository needed (decision-42): "we should initialize a global store like ~/ShipFR / this way we can add many proejcts in one instance", and "Imagine one harness for docs and pm". The maintainers' reading, which the later answers build on: `shipfr project create` makes a project in the home; a project binds its code repositories so commands and agents in a bound repository or its worktrees reach it; projects already in a repository keep working; the home holds content only, machine-local state stays in the data folder. Decision-42 1-A makes `~/ShipFR` one Git repository holding every project, pushed to a private remote (decision-43, 4-A); 2-A keeps `project add` beside `project create`. Decision-43 keeps `SHIPFR_HOME` for the data folder (1-A) and leaves the product repository's ADRs referenced, not mounted (2-A).
 
 ADR 0001 reserved the descriptor keys `repositories` and `path_base` for repository bindings, then planned for M2 (SHIP-74); decision-40 moved them to M4 and decision-42 pulled them into M2.1. ADR 0015 reserved a place in the context pack for repository bindings, and left `mcp setup` in a bound repository to M2.1.
 
@@ -78,7 +78,7 @@ Prints the home and what is in it, and writes nothing:
 
 ```text
 ~/ShipFR/                     the home: the Git root, holding only project folders
-├── .git/                     the person's repository (oneneural/shipfr-home here)
+├── .git/                     the person's repository
 ├── shipfr/                   one project folder; its name is not its identity
 │   ├── .shipfr/
 │   │   ├── project.md        the descriptor: uid, key SHIP, mounts, repositories
@@ -184,7 +184,7 @@ A crash between steps 4 and 5 leaves a repository `not bound on this machine`; t
 
 ### The home's Git repository
 
-- **ShipFR never writes Git.** No `git init`, `add`, `commit` or `push`, in the home or anywhere. ADR 0008 only reads Git and leaves committing to people ("Committing issue changes on the user's behalf" is out of its scope), and ShipFR runs no command on its own (SHIP-106). Making the home a repository, committing and pushing it are the person's; in this workspace the coordinator commits `~/ShipFR` as the work moves and pushes it to `oneneural/shipfr-home`.
+- **ShipFR never writes Git.** No `git init`, `add`, `commit` or `push`, in the home or anywhere. ADR 0008 only reads Git and leaves committing to people ("Committing issue changes on the user's behalf" is out of its scope), and ShipFR runs no command on its own (SHIP-106). Making the home a repository, committing and pushing it are the person's.
 - **`shipfr home` shows the state** (not a repository, or the branch and the number of uncommitted paths) so a person sees what is waiting to be committed.
 - **A home project's `git` is the home repository** (ADR 0008). So **keep the home on its home branch**: a branch switch in `~/ShipFR` pauses writes and claims in every home project at once, with ADR 0008's `conflict.branch_switched` and its hint. A worktree of the home repository works on the home's queue, by ADR 0008's rules.
 - **A home that becomes a repository later** (`git init` after `project create`): each project's first write records the home branch, with ADR 0008's warning `project.home_branch_recorded`. Nothing else changes.
@@ -451,7 +451,7 @@ The pack's section for a SHIP issue, on Dana's machine:
 
 ## Consequences
 
-What the founder will notice:
+What a user will notice:
 
 - **`shipfr project create SHIP`** makes a project in `~/ShipFR` with its docs and decisions folders, and `shipfr home` shows every project there and what is uncommitted.
 - **`shipfr project bind`** in a code repository, once per machine, and from then on every command and agent in that repository or any of its worktrees works on the home project, and says so.

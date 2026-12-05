@@ -1,9 +1,9 @@
 # ADR 0017: Subtasks, milestones, decisions, writable documents and the Backlog.md import
 
-- **Status:** accepted, 2026-12-03, by the coordinator under founder answer 3-A (decision-40); listed for the founder's review. It follows founder decisions 39, 42 and 43, and the coordinator's proposals in decision-41
+- **Status:** Proposed, 2026-12-03. It follows decisions 39, 42 and 43, and the proposals in decision-41
 - **Date:** 2026-12-03
 - **Task:** SHIP-282.2, in M2.1 slice A (SHIP-282); the format and rules for SHIP-282.5 to SHIP-282.11
-- **Deciders:** the coordinator accepts; drafted by the executor
+- **Deciders:** the maintainers
 
 ## Summary
 
@@ -13,17 +13,17 @@ M2.1 moves ShipFR's own tracker and knowledge from Backlog.md into ShipFR, with 
 - **Milestones are files,** `.shipfr/milestones/m-<n>-<slug>.md`, with an `id` (`m-6`), a `title`, a `status` (`open` or `done`) and a Markdown body. An issue points to its milestone with `milestone_uid`. Progress is derived.
 - **Decisions are documents** in the project's `decisions` mount, with `id`, `title`, `date` and `status` in their frontmatter. Any document whose `id` has the form `<series>-<n>` (`decision-42`, `doc-1`) can be looked up by that ID, filtered by series and status, and numbered by ShipFR. Tracker documents sit at the top of the `docs` mount. Research and design notes are documents known by their path only.
 - **Documents are writable.** ShipFR creates and updates documents inside a mount, under the project lock, with the revision read before. It never deletes or moves them in M2.1. This amends ADR 0010's read-only rule. A mount opts out with `editable: false`.
-- **Issue body sections.** A person or an agent appends a dated, attributed entry to a `##` section of an issue (`2026-12-03 ship-cl46: ...`), or replaces one section's text. Every other byte stays.
+- **Issue body sections.** A person or an agent appends a dated, attributed entry to a `##` section of an issue (`2026-12-03 claude-1: ...`), or replaces one section's text. Every other byte stays.
 - **The Backlog.md import** maps every key and section this tracker uses, and names each item that is not kept byte for byte. It runs once, into an empty project. Its dry run repeats freely and writes nothing, and the import can prove afterwards that nothing was lost.
 - **ShipFR's own workflow** is a workflow file under [ADR 0012](0012-workflows-acceptance-criteria-and-blocks.md): Backlog, To Do, In Progress, Review, Done and Canceled, with M2's gates.
 
 ### Calls made in this draft
 
-The coordinator's design points (SHIP-282.2's notes, plan v2) are kept, except where a call below says otherwise. Each is open to the founder's later review.
+The design points in SHIP-282.2's notes (plan v2) are kept, except where a call below says otherwise. Each is open to review.
 
-1. **Every mount is writable unless it says `editable: false`.** The coordinator's plan made every mount writable. The opt-out uses the key ADR 0010 reserved, so a project that mounts its repository's root or its README can keep ShipFR from writing there. ADR 0016's `project create` then needs no extra key.
+1. **Every mount is writable unless it says `editable: false`.** SHIP-282.2's plan made every mount writable. The opt-out uses the key ADR 0010 reserved, so a project that mounts its repository's root or its README can keep ShipFR from writing there. ADR 0016's `project create` then needs no extra key.
 2. **Imported UIDs are name-based:** a UUIDv5 of the Backlog.md ID in the project's UID as namespace. The dry run then shows the UIDs the import will write, a second dry run gives the same plan, and an interrupted import resumes by writing only the files that are missing. ADR 0001 accepts any UUID version on read. ShipFR keeps generating UUIDv7 for everything it creates.
-3. **Imported files keep Backlog.md's `updated_date` as their modification time.** Today `updated_at` is the file's modification time. Setting it at import shows the Backlog.md date until the first edit, with no special rule in the index. The coordinator's plan had the index read the extension instead.
+3. **Imported files keep Backlog.md's `updated_date` as their modification time.** Today `updated_at` is the file's modification time. Setting it at import shows the Backlog.md date until the first edit, with no special rule in the index. SHIP-282.2's plan had the index read the extension instead.
 4. **A decision's `status` may also be `rejected`,** Backlog.md's fourth decision status. **Its `date` is a date or a timestamp,** so imported decisions keep their full timestamp. ShipFR writes a date when it creates one.
 5. **The original `references` and `documentation` lists stay verbatim** in `extensions.backlog`, beside the `documents` derived from them. Proving that nothing was lost then needs no reverse mapping.
 6. **Headings inside an imported section move down one level** (`## Open points` becomes `### Open points`). 43 plans and 14 notes in this tracker hold 354 `##` headings of their own. Left as they are, each would end its section, and an append to Implementation Plan would land in the middle of the plan. A heading the demotion can't reverse is not changed: a level-1 heading would become a section heading, and a level-6 heading can't move down. The dry run reports it as an item the import can't keep, and the record is refused (`import.heading_unmovable`). This tracker has none.
@@ -37,9 +37,9 @@ Decision-39 moves ShipFR's own work from Backlog.md into ShipFR in M2.1, with ev
 
 ADR 0001 reserved `type`, `parent_uid`, `milestone_uid` and `.shipfr/milestones/`, and fixed readable IDs as `KEY-n`. ADR 0010 made documents read-only and identified them by path. ADR 0012 gave the body meaning only for acceptance criteria and Definition of Done, and kept ShipFR from writing workflow files. ADR 0001 also sketched a Backlog.md mapping for an importer, which this record replaces.
 
-Decision-41, the coordinator's proposal applied for the founder's later review, chose dotted IDs (point 2), decisions as Markdown documents in a `decisions/` mount (point 3), the project's own workflow file (point 4), ShipFR-native imported text with every other byte kept (point 5), and plans, notes and final summaries as body sections with commands to append and set one (point 6).
+Decision-41, a proposal applied pending review, chose dotted IDs (point 2), decisions as Markdown documents in a `decisions/` mount (point 3), the project's own workflow file (point 4), ShipFR-native imported text with every other byte kept (point 5), and plans, notes and final summaries as body sections with commands to append and set one (point 6).
 
-The mapping's source is this workspace's tracker, `work/shipfr/backlog`, read without writing on 2026-12-03:
+The mapping's source is the project's own Backlog.md tracker, read without writing on 2026-12-03:
 
 | Folder | Files | Frontmatter keys (files that have the key) |
 | --- | --- | --- |
@@ -57,10 +57,10 @@ Values seen:
 - **Types:** feature 287, chore 4, docs 2, bug 1. Priority: high 1, medium 7.
 - **Milestones:** `m-0` to `m-6`.
 - **IDs:** 283 top-level and 90 dotted IDs, all one level deep (`SHIP-282.2`). Every `dependencies` entry and every `parent_task_id` names a task that exists.
-- **Assignees:** each list has at most one entry; 35 are written with a leading `@` (`'@ship-cl'`, `'@ship-cord-2'`), the other 47 without.
+- **Assignees:** each list has at most one entry; 35 are written with a leading `@` (`'@claude-1'`), the other 47 without.
 - **Dates:** every `created_date` and `updated_date` is a quoted RFC 3339 UTC timestamp with seconds; every decision `date` is one too.
 - **Labels:** 37 distinct, 18 of them not in `config.yml`'s list.
-- **References:** 80 task IDs, 40 decision IDs, 3 doc IDs and 2 workspace paths (`docs/research/product-brief-and-research.md` and the wireframe `docs/design/wireframes/03-issue-full.svg`). **`documentation`:** `doc-1` and `doc-3`.
+- **References:** 80 task IDs, 40 decision IDs, 3 doc IDs and 2 file paths (`docs/research/product-brief-and-research.md` and the wireframe `docs/design/wireframes/03-issue-full.svg`). **`documentation`:** `doc-1` and `doc-3`.
 
 Task bodies have five sections, each wrapped in Backlog.md's hidden markers:
 
@@ -152,7 +152,7 @@ A document keeps ADR 0010's identity, its path. A document may also carry these 
 - **A value of the wrong form** (an `id` that is not `<series>-<n>`, a `date` that is neither form, a decision `status` outside its four values) is the warning `document.bad_value`, and the key is ignored. Documents still never become invalid (ADR 0010). A `superseded_by` that names no record is `link.document_unresolved`.
 - **Documents without an `id`** (research and design notes, a README) are documents as before, known by their path.
 
-**Where they live in a home project** (agreed with ADR 0016): the `decisions` mount (`decisions/`) holds decision records, `decisions/decision-42-projects-live-in-one-shipfr-home-shipfr-not-inside.md`. The `docs` mount (`docs/`) holds the tracker documents at its top level (`docs/doc-1-product-scope-and-release-roadmap.md`), and research and design notes below it (`docs/research/`, `docs/design/`), as in this workspace. The product repository's ADRs are not mounted (decision-43, 2-A).
+**Where they live in a home project** (agreed with ADR 0016): the `decisions` mount (`decisions/`) holds decision records, `decisions/decision-42-projects-live-in-one-shipfr-home-shipfr-not-inside.md`. The `docs` mount (`docs/`) holds the tracker documents at its top level (`docs/doc-1-product-scope-and-release-roadmap.md`), and research and design notes below it (`docs/research/`, `docs/design/`). The product repository's ADRs are not mounted (decision-43, 2-A).
 
 ### Writable documents
 
@@ -206,14 +206,14 @@ ShipFR's own project follows `.shipfr/workflows/ship.md` (decision-41, point 4),
 | `done` | Done | `done` | `todo` | |
 | `canceled` | Canceled | `canceled` | `backlog` | |
 
-- **The executor claims, then starts.** Moving a task to In Progress needs the mover's live claim, so the executor takes it with `issue claim` (or `issue next --claim`) and then moves it, rather than the coordinator setting the status. SHIP-283.4 rewrites the rules to say so.
-- **A failed review** returns from Review to In Progress, as the workspace rules say. Done goes back to To Do when work reopens.
+- **The agent doing the work claims, then starts.** Moving a task to In Progress needs the mover's live claim, so the agent takes it with `issue claim` (or `issue next --claim`) and then moves it, rather than someone else setting the status. SHIP-283.4 rewrites the rules to say so.
+- **A failed review** returns from Review to In Progress, as the project's rules say. Done goes back to To Do when work reopens.
 - **New issues start in Backlog,** the first state. Backlog.md's `default_status: To Do` has no equivalent in a workflow file: `issue create --status todo` gives it.
 - **No Definition of Done.** The tracker has none today (`config.yml` sets none, and no task has one).
 
 ### The Backlog.md import
 
-`shipfr import backlog <folder> [--project <ref>] [--dry-run | --verify] [--json]` reads a Backlog.md folder (the one holding `config.yml`, `tasks/` and the rest) and maps it into a ShipFR project. It reads the source and never writes it. It imports Backlog.md's records only: copying the workspace's `docs/design/` and `docs/research/` folders into the project is a separate step of the move (SHIP-283.2), done first so that references to them resolve.
+`shipfr import backlog <folder> [--project <ref>] [--dry-run | --verify] [--json]` reads a Backlog.md folder (the one holding `config.yml`, `tasks/` and the rest) and maps it into a ShipFR project. It reads the source and never writes it. It imports Backlog.md's records only: copying the `docs/design/` and `docs/research/` folders beside the tracker into the project is a separate step of the move (SHIP-283.2), done first so that references to them resolve.
 
 #### Tasks
 
@@ -252,7 +252,7 @@ ShipFR's own project follows `.shipfr/workflows/ship.md` (decision-41, point 4),
 | Definition of Done items `- [ ] #1 text`, between `DOD` markers (none here) | `- [ ] DOD-1 text` under `## Definition of Done` |
 | A heading inside a marked section, outside fenced code (354 at level 2, 7 at level 3) | One level lower: `## Open points` becomes `### Open points`, `###` becomes `####`, up to level 5. A level-1 or level-6 heading there refuses the record ([call 6](#calls-made-in-this-draft)) |
 
-The section headings themselves (`## Description`, `## Implementation Plan`, `## Implementation Notes`, `## Final Summary`) are kept, so `issue section append SHIP-13.7 "Implementation Notes"` appends a note as Backlog.md's notes were written (`2026-12-03 ship-cord-4: ...`).
+The section headings themselves (`## Description`, `## Implementation Plan`, `## Implementation Notes`, `## Final Summary`) are kept, so `issue section append SHIP-13.7 "Implementation Notes"` appends a note as Backlog.md's notes were written (`2026-12-03 claude-1: ...`).
 
 #### Milestones, documents and decisions
 
@@ -786,12 +786,12 @@ Accepted direction for M1.
 | | A new record kind in `.shipfr/decisions/` | Validated like issues, but hidden from the docs view and its links | Rejected |
 | Writable mounts | **Every mount, unless `editable: false`** | Home projects need nothing more; a repo-local project can protect a mount | **Chosen** (call 1) |
 | | Only mounts with `editable: true` | Safer by default, but every home project and ADR 0016's `create` must say it | Rejected |
-| | Every mount, with no opt-out | The coordinator's plan; no way to protect a README mount | Rejected |
+| | Every mount, with no opt-out | SHIP-282.2's plan; no way to protect a README mount | Rejected |
 | Document writes | **Create and update, revision-guarded** | Enough for decisions and the roadmap; a rename stays a hand edit | **Chosen** (M2.1 scope) |
 | | Also delete and move | Moves would have to update every link (SHIP-163, M4) | Later |
 | Plans, notes, summaries | **Body sections with append and set** | Readable in any editor, as in Backlog.md | **Chosen** (decision-41, point 6) |
 | | Frontmatter keys | Easy to parse, unreadable for long text | Rejected |
-| | Execution entries (ADR 0014) | Already attributed, but a plan exists before any execution, and the coordinator writes notes too | Rejected |
+| | Execution entries (ADR 0014) | Already attributed, but a plan exists before any execution, and a reviewer writes notes too | Rejected |
 | Headings inside imported sections | **Move down one level** | A `##` section then holds its own headings; reversible | **Chosen** (call 6) |
 | | Keep them | Byte for byte, but 57 tasks' sections would end early and appends would land mid-plan | Rejected |
 | | End a section only at a known heading | No change to the text, but a section rule that depends on a list of names | Rejected |
@@ -804,14 +804,14 @@ Accepted direction for M1.
 
 ## Consequences
 
-What the founder will notice:
+What the maintainers will notice:
 
 - **Subtasks keep their dotted IDs,** `SHIP-282.2` everywhere, and `issue create --parent SHIP-282` makes the next one. Moving a subtask to another parent keeps its ID.
 - **Milestones have their own files and progress.** Imported milestones, M1 included, start open until someone closes them (SHIP-283.9 organizes the roadmap).
 - **Decisions and the roadmap are documents** in `decisions/` and `docs/`, read by `doc show decision-42`, written by `doc create` and `doc update` from the CLI and MCP.
-- **Plans and notes are sections in the issue,** appended with a date and a name, as the workspace writes them today.
+- **Plans and notes are sections in the issue,** appended with a date and a name, as the project writes them today.
 - **The import** has a dry run, refuses a second run, resumes an interrupted one and proves nothing was lost. Backlog.md's markers, ordinals and file names don't survive, as listed.
-- **In ShipFR's own workflow an executor claims before it starts,** and Review needs every criterion checked.
+- **In ShipFR's own workflow an agent claims before it starts,** and Review needs every criterion checked.
 - **An older ShipFR can't use subtasks.** Upgrade every copy before the import.
 
 For the next tasks:
@@ -860,11 +860,11 @@ So the import is within its 10 s budget and the check within 5 s. Most of the im
 
 ## 2026-12-04: Imported ordinals stay unused (SHIP-289.1)
 
-[ADR 0018](0018-manual-order.md) gives ShipFR a manual order, and imported issues start with no rank (5-A, decided by the coordinator under decision-46): Backlog.md's `ordinal` stays under `extensions.backlog`, unused, as call 8 says, and an imported issue sorts at its readable number until `issue rank` moves it.
+[ADR 0018](0018-manual-order.md) gives ShipFR a manual order, and imported issues start with no rank (5-A, decided by the maintainers under decision-46): Backlog.md's `ordinal` stays under `extensions.backlog`, unused, as call 8 says, and an imported issue sorts at its readable number until `issue rank` moves it.
 
 ## 2026-12-04: Backlog.md 1.57 folders (SHIP-290)
 
-The decision stands. A dry run on copies of the founder's two Backlog.md 1.57 projects refused 153 and 96 records (decision-47), so the reader and the mapping take four more forms. Everything new goes in the `backlog` namespace this record already defines; file format v1 is unchanged.
+The decision stands. A dry run on copies of two other Backlog.md 1.57 projects refused 153 and 96 records (decision-47), so the reader and the mapping take four more forms. Everything new goes in the `backlog` namespace this record already defines; file format v1 is unchanged.
 
 - **The config beside the folder.** Backlog.md 1.57 keeps its settings in `backlog.config.yml` at the project's root, beside `backlog/`, and reads it before `backlog/config.yml`. The import does the same. Given the backlog folder, it reads `backlog.config.yml` from the folder's parent when there is one, and `config.yml` inside otherwise. The file is part of the source's revision as `../backlog.config.yml`, so a folder with `config.yml` keeps its revision. Given the project's root, it reads the folder `backlog_directory` names. A backlog folder that `backlog.config.yml` doesn't name is `import.source_invalid`. The report's `source.config` names the file.
 - **MoSCoW priorities (decision-47 2-A).** Ignoring case, Must becomes `high`, Should `medium`, Could `low`, and Later no `priority`. The value as written stays in `extensions.backlog.priority`, the new lossy item `priority`. The check maps it back while `priority` still says what the import made of it.
