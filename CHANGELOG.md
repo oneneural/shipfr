@@ -9,6 +9,6 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 - `shipfr service set` saves the port or network setting while a service from 0.11.0-pre.5 or earlier still runs, and says it needs a restart, instead of failing with an internal error.
 - The board opens without signing in, at `http://127.0.0.1:<port>/` and, with network listening on, from another machine on your network. Anyone who can reach the service can read and edit its projects ([ADR 0023](docs/adr/0023-the-board-opens-without-signing-in.md)).
 
-## 0.1.0-pre.1 to 0.11.0-pre.6 (2026-11-30 to 2026-12-05)
+## 0.1.0-pre.1 to 0.11.0-pre.7 (2026-11-30 to 2026-12-05)
 
 - Pre-releases: issues and docs as Markdown files in your project, the `shipfr` CLI with `--json` output, an MCP server for coding agents, a local service and a web app, with claims, workflows, acceptance criteria, dependencies, search and imports.
