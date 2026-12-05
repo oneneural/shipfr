@@ -371,10 +371,10 @@ function refuse(c: Context, status: 401 | 403, reason: RefusedReason, message: s
  * SHIP-300.5; adding one needs the token; a project's ready work and its executions for Home, SHIP-299.4; the images
  * documents and issue bodies show, SHIP-305.3, with `GET /v1/image`), creating
  * an issue, editing one,
- * moving one in the manual order (SHIP-289.3), ending a project's claims after a confirmation (SHIP-289.9) and
- * creating a project in the home (SHIP-299.3). Everything else, adding an existing folder, the home, binding, mount,
- * import, workflow, document, milestone, agent and execution writes, every other claim write and the index rebuild,
- * needs the token. A new browser feature amends ADR 0020 and this list.
+ * moving one in the manual order (SHIP-289.3), ending a project's claims after a confirmation (SHIP-289.9),
+ * creating a project in the home (SHIP-299.3) and saving a document in a writable mount (SHIP-305.5). Everything else,
+ * adding an existing folder, the home, binding, mount, import, workflow, document create, milestone, agent and
+ * execution writes, every other claim write and the index rebuild, needs the token. A new browser feature amends ADR 0020 and this list.
  */
 const BROWSER_METHODS: readonly Method[] = [
 	"listProjects",
@@ -398,6 +398,7 @@ const BROWSER_METHODS: readonly Method[] = [
 	"rankIssue",
 	"resetClaims",
 	"createProject",
+	"updateDoc",
 ];
 
 /**

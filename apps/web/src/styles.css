@@ -58,6 +58,9 @@
 	--callout-important: oklch(0.5 0.17 300);
 	--callout-warning: oklch(0.52 0.12 70);
 	--callout-caution: oklch(0.52 0.19 25);
+	/* The source editor's conflict view (src/components/doc-editor.tsx): lines only in theirs, and only in yours. */
+	--diff-theirs: oklch(0.55 0.21 25 / 12%);
+	--diff-mine: oklch(0.55 0.15 145 / 14%);
 }
 
 :root.dark {
@@ -85,6 +88,8 @@
 	--callout-important: oklch(0.78 0.12 300);
 	--callout-warning: oklch(0.82 0.13 80);
 	--callout-caution: oklch(0.74 0.15 25);
+	--diff-theirs: oklch(0.65 0.2 25 / 18%);
+	--diff-mine: oklch(0.75 0.15 145 / 16%);
 }
 
 @theme inline {
@@ -113,6 +118,8 @@
 	--color-callout-important: var(--callout-important);
 	--color-callout-warning: var(--callout-warning);
 	--color-callout-caution: var(--callout-caution);
+	--color-diff-theirs: var(--diff-theirs);
+	--color-diff-mine: var(--diff-mine);
 }
 
 @theme {
@@ -236,5 +243,84 @@
 	}
 	.hljs-strong {
 		font-weight: 600;
+	}
+}
+
+/*
+ * The source editor (SHIP-305.5, src/code-editor.ts): CodeMirror's own classes, styled from the theme, so light and
+ * dark follow the app. Monospace at the code block's size, line numbers in the muted colour, and the Markdown tokens in
+ * the fenced-code colours above (each at least 4.5:1 on --muted, so more on the background). Outside any layer, one
+ * class deeper than CodeMirror's own theme: it injects its styles unlayered, and an unlayered rule beats a layered one.
+ */
+.doc-source .cm-editor {
+	height: 100%;
+	background: var(--background);
+	color: var(--foreground);
+	font-family: var(--font-mono);
+	font-size: 13px;
+}
+.doc-source .cm-editor.cm-focused {
+	outline: none;
+}
+.doc-source .cm-editor .cm-scroller {
+	overflow: auto;
+	font-family: inherit;
+	line-height: 1.6;
+}
+.doc-source .cm-editor .cm-content {
+	padding: 16px 0 48px;
+	caret-color: var(--foreground);
+}
+.doc-source .cm-editor .cm-line {
+	padding: 0 24px 0 12px;
+}
+.doc-source .cm-editor .cm-gutters {
+	background: var(--background);
+	color: var(--muted-foreground);
+	border-right: 1px solid var(--border);
+}
+.doc-source .cm-editor .cm-lineNumbers .cm-gutterElement {
+	padding: 0 8px 0 16px;
+}
+.doc-source .cm-editor .cm-cursor {
+	border-left-color: var(--foreground);
+}
+.doc-source .cm-editor .cm-selectionBackground,
+.doc-source .cm-editor.cm-focused .cm-selectionBackground {
+	background: color-mix(in oklch, var(--primary) 22%, transparent);
+}
+.doc-source .cm-editor .cm-specialChar {
+	color: var(--code-deletion);
+}
+
+@layer components {
+	.tok-meta {
+		color: var(--code-comment);
+	}
+	.tok-heading {
+		color: var(--code-title);
+		font-weight: 600;
+	}
+	.tok-emphasis {
+		font-style: italic;
+	}
+	.tok-strong {
+		font-weight: 600;
+	}
+	.tok-strike {
+		text-decoration: line-through;
+	}
+	.tok-link {
+		color: var(--code-type);
+	}
+	.tok-code {
+		color: var(--code-string);
+	}
+	.tok-quote {
+		color: var(--code-comment);
+		font-style: italic;
+	}
+	.tok-mark {
+		color: var(--code-keyword);
 	}
 }

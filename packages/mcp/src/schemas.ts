@@ -95,7 +95,8 @@ export type IssueContextArgs = Project & {
 export type DocListArgs = Project & Omit<ListDocsInput, "scope"> & Paging;
 export type DocShowArgs = Project & { readonly path: string };
 export type DocCreateArgs = Project & Omit<CreateDocInput, "scope">;
-export type DocUpdateArgs = Project & Omit<UpdateDocInput, "scope">;
+// A whole source (SHIP-305.5) is the browser's: the tool replaces a body or sets keys.
+export type DocUpdateArgs = Project & Omit<UpdateDocInput, "scope" | "source">;
 export type DocMountArgs = Project & Omit<MountDocsInput, "scope">;
 export type DocUnmountArgs = Project & Omit<UnmountDocsInput, "scope">;
 export type SearchArgs = Project & {

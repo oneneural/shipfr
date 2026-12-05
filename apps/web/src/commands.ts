@@ -28,13 +28,14 @@ type Keys = readonly string[];
 export type Shortcut = readonly Keys[];
 
 /** The reference's groups of shortcuts, in its order. */
-export type ShortcutGroup = "general" | "go" | "issue" | "list";
+export type ShortcutGroup = "general" | "go" | "issue" | "list" | "document";
 
 export const SHORTCUT_GROUP_LABEL: Readonly<Record<ShortcutGroup, string>> = {
 	general: "General",
 	go: "Go to",
 	issue: "Issue",
 	list: "List and board",
+	document: "Document",
 };
 
 /**
@@ -122,6 +123,8 @@ export const SHORTCUTS: readonly ShortcutEntry[] = [
 	{ id: "list.open", title: "Open the selected issue", group: "list", keys: [[["Enter"]]] },
 	{ id: "list.close", title: "Close the open issue", group: "list", keys: [[["Escape"]]] },
 	{ id: "list.filter", title: "Filter", group: "list", keys: [[["F"]]] },
+	// Saving (⌘S) and leaving (Escape) belong to the editor itself (SHIP-305.5): it has focus while they matter.
+	{ id: "doc.edit", title: "Edit the document's source", group: "document", keys: [[["E"]]] },
 	{
 		id: "order.up",
 		title: "Move up in its group",

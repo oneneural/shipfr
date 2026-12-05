@@ -18,6 +18,11 @@ export type ParsedDocument =
 			readonly frontmatter: Readonly<Record<string, unknown>> | null;
 			/** The text after the frontmatter, or the whole text (without a byte order mark) when there is none to use. */
 			readonly body: string;
+			/**
+			 * The frontmatter as it is in the file, from the opening `---` to the end of the closing line, without a byte
+			 * order mark; null when there is none to use. With the body it is the whole text: the document's source.
+			 */
+			readonly frontmatterSource: string | null;
 			readonly title: string;
 			readonly titleFrom: TitleSource;
 			/** `document.malformed_frontmatter` when the frontmatter can't be read. Warnings only. */
@@ -42,11 +47,13 @@ export function parseDocument(bytes: Uint8Array, fileName: string): ParsedDocume
 
 	let frontmatter: Readonly<Record<string, unknown>> | null = null;
 	let body = whole;
+	let frontmatterSource: string | null = null;
 	const diagnostics: Diagnostic[] = [];
 	const read = readIssueSource(bytes);
 	if (read.ok) {
 		frontmatter = read.source.data;
 		body = bodyOf(read.source);
+		frontmatterSource = whole.slice(0, whole.length - body.length);
 	} else {
 		const problem = read.diagnostics[0];
 		if (problem !== undefined && problem.code !== "refused.no_frontmatter") {
@@ -66,6 +73,7 @@ export function parseDocument(bytes: Uint8Array, fileName: string): ParsedDocume
 			revision,
 			frontmatter,
 			body,
+			frontmatterSource,
 			title: fromFrontmatter,
 			titleFrom: "frontmatter",
 			diagnostics,
@@ -78,13 +86,23 @@ export function parseDocument(bytes: Uint8Array, fileName: string): ParsedDocume
 			revision,
 			frontmatter,
 			body,
+			frontmatterSource,
 			title: heading,
 			titleFrom: "heading",
 			diagnostics,
 		};
 	}
 	const title = fileName.replace(MARKDOWN_EXTENSION, "") || fileName;
-	return { ok: true, revision, frontmatter, body, title, titleFrom: "file_name", diagnostics };
+	return {
+		ok: true,
+		revision,
+		frontmatter,
+		body,
+		frontmatterSource,
+		title,
+		titleFrom: "file_name",
+		diagnostics,
+	};
 }
 
 function frontmatterTitle(data: Readonly<Record<string, unknown>> | null): string | null {

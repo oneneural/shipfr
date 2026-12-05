@@ -83,11 +83,12 @@ The body of every answer is an `Outcome`; clients read it and not the status.
 - **Browser session:** a request with no `Authorization` header may carry the session cookie instead ([sign-in](#sign-in)).
   It passes only for [ADR 0020](../../../docs/adr/0020-browser-writes.md)'s methods:
   the reads the web app uses (`listProjects`, `showProject`, `listIssues`, `showIssue`, `listComments`, `listMilestones`, `showMilestone`, `listDocs`, `showDoc`, `showImage`, `search`, `indexStatus`, `showWorkflow`, `listAgents`, and `readyIssues` and `listExecutions` for Home) and the writes `createIssue`,
-  `editIssue`, `rankIssue`, `resetClaims` and `createProject` (a new folder in the home only: `addProject` and `setHome` still need the token); plus `GET /v1/image`, `GET /v1/events` and `GET /v1/service`.
+  `editIssue`, `rankIssue`, `resetClaims`, `createProject` (a new folder in the home only: `addProject` and `setHome` still need the token) and `updateDoc` (a document in a writable mount: `createDoc` and the mount writes still need the token); plus `GET /v1/image`, `GET /v1/events` and `GET /v1/service`.
   Every other method (`addComment` among them: the browser reads comments, never writes one; `nextIssue` and the execution writes too: it reads ready work and executions, never takes or works one), `rebuildIndex`, stop and a new sign-in code need the token (403, `reason: "token"`).
   `Sec-Fetch-Site`, if sent, must be `same-origin`, and every POST must carry `Origin` (the service's own) and `Content-Type: application/json`, so no form another page could send without a preflight is read (403, `reason: "origin"`).
   The browser is the local user who signed it in, so a `createIssue`, `editIssue`, `rankIssue`, `resetClaims` or `createProject` it sends is made as the user the service runs as:
   the service sets its `actor` to that name, replacing any the page sent (ADR 0020), and drops any `holder` (and an edit's `override`), since a page holds no claim and has no override (ADR 0020).
+  `updateDoc` has no `actor`, so it passes as sent; its `document.changed` event says origin `shipfr`, as the CLI's does.
   A service that can't name its user refuses a browser's `resetClaims` and `createProject` (`invalid_input`, the hint naming `shipfr project reset-claims` or `shipfr project create`), since each records who made it and a page never says.
   A request with a bearer header is judged on the token alone.
 

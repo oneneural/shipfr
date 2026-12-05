@@ -95,6 +95,7 @@ export async function listDocs(
 		const {
 			body: _body,
 			frontmatter: _frontmatter,
+			frontmatter_source: _source,
 			diagnostics: _diagnostics,
 			...summary
 		} = document;
@@ -479,6 +480,7 @@ export async function readDocumentFile(
 			status: record.status,
 			frontmatter: parsed.frontmatter,
 			body: parsed.body,
+			frontmatter_source: parsed.frontmatterSource,
 			diagnostics: [...parsed.diagnostics, ...record.diagnostics],
 		},
 	};

@@ -32,6 +32,7 @@ const fileEvents = {
 			"test/web-issue-page.test.ts",
 			"test/web-issue-comments.test.ts",
 			"test/web-doc-live.test.ts",
+			"test/web-doc-edit-live.test.ts",
 			"test/web-workflow-live.test.ts",
 			"test/web-milestone-live.test.ts",
 			"test/web-import-live.test.ts",

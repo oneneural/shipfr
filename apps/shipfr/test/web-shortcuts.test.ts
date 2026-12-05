@@ -45,6 +45,7 @@ const MAP: Readonly<Record<string, readonly string[]>> = {
 		"board.move-left",
 		"board.move-right",
 	],
+	document: ["doc.edit"],
 };
 
 /** Atlas on the software workflow, and Studio with one issue. */

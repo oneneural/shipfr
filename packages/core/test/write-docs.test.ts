@@ -410,6 +410,161 @@ describe("updateDoc", () => {
 	});
 });
 
+describe("updateDoc with a whole source (SHIP-305.5)", () => {
+	const path = "docs/doc-1-roadmap.md";
+
+	it("reads the source as frontmatter_source and body, and writes the text exactly as given", async () => {
+		const { api, ports, text } = atlas();
+		const read = value(await api.showDoc({ scope, path })).document;
+		expect(read.frontmatter_source).toBe("---\nid: doc-1\ntitle: Roadmap\n---\n");
+		expect((read.frontmatter_source ?? "") + read.body).toBe(text(path));
+		const plain = value(await api.showDoc({ scope, path: "docs/plain.md" })).document;
+		expect(plain.frontmatter_source).toBeNull();
+		const source =
+			"---\nid: doc-1\ntitle: Roadmap, fixed\nowner: dana\n---\n\nThe plan, and more.\n";
+		const updated = value(
+			await api.updateDoc({ scope, path, expected_revision: read.revision, source }),
+		);
+		expect(updated.change).toBe("updated");
+		expect(updated.previous_revision).toBe(read.revision);
+		expect(updated.document.revision).toBe(revisionOf(encoder.encode(source)));
+		expect(updated.document.title).toBe("Roadmap, fixed");
+		expect(text(path)).toBe(source);
+		expect(ports.events.changes.map((c) => [c.kind, c.origin])).toStrictEqual([
+			["document.changed", "shipfr"],
+		]);
+	});
+
+	it("keeps a CRLF file's line endings, and answers unchanged for only other line endings", async () => {
+		const { api, content, text } = atlas();
+		const read = value(await api.showDoc({ scope, path: "docs/plain.md" })).document;
+		const same = value(
+			await api.updateDoc({
+				scope,
+				path: "docs/plain.md",
+				expected_revision: read.revision,
+				source: "No frontmatter.\nSecond line.\n",
+			}),
+		);
+		expect(same.change).toBe("unchanged");
+		expect(content.documentWrites).toStrictEqual([]);
+		value(
+			await api.updateDoc({
+				scope,
+				path: "docs/plain.md",
+				expected_revision: read.revision,
+				source: "No frontmatter.\nSecond line, edited.\nThird.\n",
+			}),
+		);
+		expect(text("docs/plain.md")).toBe("No frontmatter.\r\nSecond line, edited.\r\nThird.\r\n");
+	});
+
+	it("refuses a stale revision, and a change made outside ShipFR between the read and the write", async () => {
+		const { api, content, text } = atlas();
+		const read = value(await api.showDoc({ scope, path })).document;
+		const stale = error(
+			await api.updateDoc({
+				scope,
+				path,
+				expected_revision: `sha256:${"0".repeat(64)}`,
+				source: "Mine.\n",
+			}),
+		);
+		expect(stale.code).toBe("conflict.stale_revision");
+		expect(stale.details).toMatchObject({ path, current_revision: read.revision });
+		content.beforeDocumentWrite = (root, at) => {
+			content.document(root, at, "---\nid: doc-1\ntitle: Roadmap\n---\n\nEdited by hand.\n");
+		};
+		const raced = error(
+			await api.updateDoc({ scope, path, expected_revision: read.revision, source: "Mine.\n" }),
+		);
+		expect(raced.code).toBe("conflict.stale_revision");
+		expect(text(path)).toContain("Edited by hand.");
+		expect(content.documentWrites).toStrictEqual([]);
+	});
+
+	it("refuses a file removed meanwhile, writing nothing", async () => {
+		const { api, content } = atlas();
+		const read = value(await api.showDoc({ scope, path })).document;
+		content.beforeDocumentWrite = (root, at) => {
+			content.documents.delete(`${root}/${at}`);
+		};
+		const gone = error(
+			await api.updateDoc({ scope, path, expected_revision: read.revision, source: "Mine.\n" }),
+		);
+		expect(gone.code).toBe("not_found.document");
+		expect(gone.details).toMatchObject({ path, reason: "missing" });
+		expect(content.documentWrites).toStrictEqual([]);
+	});
+
+	it("refuses a read-only mount, a source with a body or a key, a NUL and too large a text", async () => {
+		const { api, content } = atlas();
+		const old = value(await api.showDoc({ scope, path: "archive/old.md" })).document;
+		expect(
+			error(
+				await api.updateDoc({
+					scope,
+					path: "archive/old.md",
+					expected_revision: old.revision,
+					source: "x\n",
+				}),
+			).details?.reason,
+		).toBe("read_only");
+		const read = value(await api.showDoc({ scope, path })).document;
+		const ask = { scope, path, expected_revision: read.revision };
+		expect(error(await api.updateDoc({ ...ask, source: "x", body: "y" })).details?.reason).toBe(
+			"source_with_others",
+		);
+		expect(error(await api.updateDoc({ ...ask, source: "x", title: "T" })).details?.reason).toBe(
+			"source_with_others",
+		);
+		expect(error(await api.updateDoc({ ...ask, source: "a\0b" })).details?.reason).toBe("source");
+		expect(error(await api.updateDoc({ ...ask, source: 7 } as never)).details?.reason).toBe(
+			"source",
+		);
+		expect(
+			error(await api.updateDoc({ ...ask, source: "x".repeat(1024 * 1024 + 1) })).details?.reason,
+		).toBe("too_large");
+		expect(content.documentWrites).toStrictEqual([]);
+	});
+
+	it("refuses a document of an archived project", async () => {
+		const { api, ports } = atlas();
+		const read = value(await api.showDoc({ scope, path })).document;
+		value(await api.archiveProject({ cwd: ROOT, ref: "ATL" }));
+		const refused = error(
+			await api.updateDoc({ scope, path, expected_revision: read.revision, source: "Mine.\n" }),
+		);
+		expect(refused.code).toBe("project.archived");
+		expect(ports.events.changes.filter((c) => c.kind === "document.changed")).toStrictEqual([]);
+	});
+
+	it("repeats a keyed save once, and a killed save is rolled forward for the retry", async () => {
+		const { api, ports, content, text } = atlas();
+		const read = value(await api.showDoc({ scope, path })).document;
+		const ask = {
+			scope,
+			path,
+			expected_revision: read.revision,
+			source: "# Landed\n",
+			idempotency_key: KEY,
+		};
+		ports.runtime.endFailure = new PortFailure({
+			code: "store.locked",
+			message: "the process stopped here",
+		});
+		expect(error(await api.updateDoc(ask)).code).toBe("store.locked");
+		ports.runtime.endFailure = undefined;
+		expect(text(path)).toBe("# Landed\n");
+		const again = await api.updateDoc(ask);
+		expect(value(again)).toMatchObject({ change: "updated", previous_revision: read.revision });
+		expect(again.ok && again.warnings.map((w) => w.code)).toStrictEqual(["idempotency.replayed"]);
+		expect(value(await api.updateDoc(ask)).change).toBe("updated");
+		expect(content.documentWrites).toHaveLength(1);
+		expect(content.settledDocuments).toStrictEqual([{ file: path, direction: "forward" }]);
+	});
+});
+
 describe("a document write that stopped mid-way", () => {
 	const stopped = (): PortFailure =>
 		new PortFailure({ code: "store.locked", message: "the process stopped here" });

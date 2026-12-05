@@ -94,6 +94,7 @@ shipfr project reset-claims --actor dana   # ends every live claim in the projec
 ### Documents, decisions and search
 
 A project's docs are mounted where they are, never copied, and linked from its issues. In the web app a long document has a table of contents beside it, and a link to `other.md#section` or `#section` lands on that heading.
+Edit (or E) opens a document's Markdown source, frontmatter included; ⌘S saves exactly what you typed, keeping the file's line endings. If the file changes on disk while you edit, your text is kept and the editor offers theirs. A mount with `editable: false` stays read-only and says so.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/doc-dark.webp">

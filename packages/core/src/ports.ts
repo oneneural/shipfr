@@ -347,6 +347,8 @@ export interface DocumentEdit {
 		readonly quote?: boolean;
 	}[];
 	readonly body?: string;
+	/** The whole new text, without a byte order mark, in place of `fields` and `body` (SHIP-305.5). */
+	readonly source?: string;
 	readonly expectedRevision: string;
 }
 

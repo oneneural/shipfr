@@ -83,6 +83,9 @@ the form checked before the lock, then under the project lock the branch gate (A
 - **Update** needs the revision the caller read (`expected_revision`; the CLI reads it when not given).
   It replaces the body and keeps the frontmatter byte for byte (`editDocument` in markdown), and sets or clears `title`, `status`, `date` and `superseded_by`, one splice each.
   A file without frontmatter can change only its body.
+  Or it replaces the whole text with `source` (the browser's editor, [ADR 0020](../../../docs/adr/0020-browser-writes.md#2026-12-05-the-browser-edits-a-documents-source-ship-3055)): alone, without a body or a key (`source_with_others`), without a NUL, within the size limit, and in a writable mount as any update.
+  It is written as given, frontmatter included (`editDocument` with `source`): the file's BOM stays, the lines the edit left alone keep their own line endings, new lines take the file's newline, and a source that differs only in line endings is `unchanged`.
+  The read gives `frontmatter_source`, the frontmatter as it is in the file, so `frontmatter_source` and `body` are the whole text the editor opens.
   A revision that no longer matches is `conflict.stale_revision` with `details.current_revision`, checked under the lock and again just before the rename, so a change made by anything since the read is never overwritten.
 - **Interrupted writes** settle as issue writes do ([the journal](../src/journal.ts)): forward when the file has the new revision, back when it still has the old, and otherwise the document is blocked (`conflict.write_interrupted`) until a write names its revision now.
 

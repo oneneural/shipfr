@@ -401,6 +401,7 @@ const updateDoc = exact<UpdateDocInput>()(
 		path: text,
 		expected_revision: text,
 		body: z.string().exactOptional(),
+		source: z.string().exactOptional(),
 		title: text.nullable().exactOptional(),
 		status: text.nullable().exactOptional(),
 		date: text.nullable().exactOptional(),

@@ -17,7 +17,7 @@ import { Kbd } from "./ui/kbd.tsx";
 
 const mac = (): boolean => /Mac|iPhone|iPad/.test(navigator.platform);
 
-const GROUPS: readonly ShortcutGroup[] = ["general", "go", "issue", "list"];
+const GROUPS: readonly ShortcutGroup[] = ["general", "go", "issue", "list", "document"];
 
 /**
  * The shortcut reference (SHIP-299.2): every entry of the map, by group, with its keys as chips. `?` opens it, as do

@@ -94,6 +94,12 @@ export interface DocumentDetail extends DocumentSummary {
 	readonly frontmatter: Readonly<Record<string, unknown>> | null;
 	/** The text after the frontmatter, or the whole text when there is no readable frontmatter. */
 	readonly body: string;
+	/**
+	 * The frontmatter as it is in the file, from the opening `---` to the end of the closing line, without a byte order
+	 * mark; null when the file has none, or one that can't be read. `frontmatter_source` and `body` together are the
+	 * document's source, its whole text (SHIP-305.5).
+	 */
+	readonly frontmatter_source: string | null;
 	/** Problems with the document itself, such as `document.malformed_frontmatter`. */
 	readonly diagnostics: readonly Diagnostic[];
 }
@@ -191,7 +197,8 @@ export interface CreateDocInput {
 
 /**
  * Updates a document (ADR 0017): replaces its body, keeping its frontmatter byte for byte, and sets or clears record
- * keys, each one value splice. Only if it still has the revision the caller read.
+ * keys, each one value splice; or replaces its whole text with `source` (SHIP-305.5). Only if it still has the
+ * revision the caller read.
  */
 export interface UpdateDocInput {
 	readonly scope: Scope;
@@ -201,6 +208,12 @@ export interface UpdateDocInput {
 	readonly expected_revision: string;
 	/** The new body: the text after the frontmatter, or the whole text of a document without one. */
 	readonly body?: string;
+	/**
+	 * The document's whole new text, frontmatter included, without a byte order mark (SHIP-305.5): written as given,
+	 * keeping the file's byte order mark, and the line endings of the lines it leaves alone, new lines taking the
+	 * file's newline. Only alone: not with `body` or a key.
+	 */
+	readonly source?: string;
 	/** A single line; null clears the key. */
 	readonly title?: string | null;
 	readonly status?: string | null;
