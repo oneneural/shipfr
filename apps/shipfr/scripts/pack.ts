@@ -31,7 +31,7 @@ const web = join(app, "web");
 /** The web build's list of every `node_modules` file it took in, which the pack names in the notices. */
 const webBundled = join(web, ".vite", "bundled.json");
 
-// Licenses that keep ShipFR's own license choice open (workspace doc-2): permissive, compatible with AGPL-3.0.
+// Licenses a bundled package may carry: permissive, compatible with ShipFR's own AGPL-3.0-or-later.
 const ALLOWED_LICENSES = new Set([
 	"MIT",
 	"ISC",
@@ -60,6 +60,8 @@ interface Manifest {
 	readonly version: string;
 	readonly description?: string;
 	readonly license?: string;
+	readonly homepage?: string;
+	readonly repository?: Readonly<Record<string, string>>;
 	readonly engines?: Readonly<Record<string, string>>;
 }
 
@@ -259,11 +261,14 @@ function stageManifest(source: Manifest): void {
 		name: source.name,
 		version: source.version,
 		description: source.description,
+		license: source.license,
+		homepage: source.homepage,
+		repository: source.repository,
 		// npm refuses to publish a private package; pre-releases go to GitHub releases only (ADR 0002).
 		private: true,
 		type: "module",
 		bin: { shipfr: "./dist/bin.js" },
-		files: ["dist", "web", "THIRD-PARTY-NOTICES.md"],
+		files: ["dist", "web", "LICENSE", "THIRD-PARTY-NOTICES.md"],
 		engines: source.engines,
 	};
 	writeFileSync(join(stage, "package.json"), `${JSON.stringify(manifest, null, "\t")}\n`);
@@ -294,6 +299,7 @@ if (!existsSync(entry))
 const source = readManifest(app);
 const engines = source.engines?.node;
 if (engines === undefined) fail("apps/shipfr/package.json has no engines.node");
+if (source.license === undefined) fail("apps/shipfr/package.json has no license");
 
 rmSync(out, { recursive: true, force: true });
 mkdirSync(join(stage, "dist"), { recursive: true });
@@ -301,6 +307,7 @@ const packages = await bundle();
 const webPackages = stageWeb();
 writeFileSync(join(stage, "THIRD-PARTY-NOTICES.md"), notices(packages, webPackages));
 copyFileSync(join(app, "README.md"), join(stage, "README.md"));
+copyFileSync(join(app, "..", "..", "LICENSE"), join(stage, "LICENSE"));
 stageManifest(source);
 
 const packed = npmPack();

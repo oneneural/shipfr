@@ -1,0 +1,11 @@
+# Changelog
+
+User-visible changes, newest first: one line each, grouped by version. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
+
+## Unreleased
+
+- ShipFR is open source under AGPL-3.0-or-later.
+
+## 0.1.0-pre.1 to 0.11.0-pre.4 (2026-11-30 to 2026-12-05)
+
+- Pre-releases: issues and docs as Markdown files in your project, the `shipfr` CLI with `--json` output, an MCP server for coding agents, a local service and a web app, with claims, workflows, acceptance criteria, dependencies, search and imports.

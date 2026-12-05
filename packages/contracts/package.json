@@ -4,6 +4,13 @@
 	"private": true,
 	"type": "module",
 	"description": "Types and constants every ShipFR package shares: records, diagnostics, error codes, the API and the JSON envelope",
+	"license": "AGPL-3.0-or-later",
+	"homepage": "https://shipfr.sh",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/oneneural/shipfr.git",
+		"directory": "packages/contracts"
+	},
 	"exports": {
 		".": {
 			"types": "./dist/index.d.ts",
