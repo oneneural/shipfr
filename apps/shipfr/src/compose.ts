@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { type Browser, type InputStream, type OutputStream, runCli } from "@shipfr/cli";
-import type { ShipfrApi } from "@shipfr/contracts";
+import type { ImageReader, ShipfrApi } from "@shipfr/contracts";
 import {
 	type Clock,
 	createReconciler,
@@ -139,6 +139,7 @@ export function createServing(
 	log: (line: string) => unknown,
 ): (events: EventSink) => {
 	api: ShipfrApi;
+	images: ImageReader;
 	watching: ProjectWatching;
 	recover: () => Promise<void>;
 	close: () => void;
@@ -150,8 +151,10 @@ export function createServing(
 			io.watch?.hold === undefined ? {} : { hold: io.watch.hold },
 		);
 		const stamp = (line: string): void => void log(`${new Date().toISOString()} ${line}`);
+		const shipfr = createShipfr({ ...ports, events: reconciler.sink });
 		return {
-			api: createShipfr({ ...ports, events: reconciler.sink }),
+			api: shipfr,
+			images: shipfr,
 			// Settled as each project's next write would settle it, its claim changes published like a write's.
 			recover: async () => {
 				for (const result of await settleOnStart({ ...ports, events: reconciler.sink })) {

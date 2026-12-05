@@ -20,7 +20,7 @@ Render-only: the file stays plain Markdown that reads the same in any editor, an
 ## What never is
 
 - **No HTML from the file.** Raw HTML (`<script>`, `<img onerror>`, `<iframe>`, `<style>`, attributes) is shown as text; the one exception is the exact `<details>` shape above, which becomes elements the app builds, never the file's. There is no rehype-raw and no `dangerouslySetInnerHTML` anywhere in the app.
-- **No images.** An image is a small chip with its alt text and its address as text. Nothing is fetched, whether the address is remote, relative or `data:`.
+- **No remote or embedded images.** An `http`, `https`, `//` or `data:` image, or one with any other scheme, is a small chip with its alt text, why, and its address as text; the page asks nothing for it. Local images show only in documents and issue bodies ([below](#local-images)); everywhere else (comments, milestone bodies, the project overview) every image is a chip.
 - **Links only to `http`, `https` and `mailto`.** A link's address is read as the browser reads it (`new URL`), so tabs, newlines, percent-encoding and HTML entities can't hide another scheme. A safe link opens in a new tab with `rel="noopener noreferrer"`. Anything else (`javascript:`, `data:`, `vbscript:`, `file:`, a relative path, `//host`) is plain text with the address in its tooltip.
 - **No change to addresses.** react-markdown's own URL rewriting is turned off (`urlTransform` keeps the address as written) so the components above judge the real address.
 
@@ -40,9 +40,18 @@ Sections: a link's `#` part names a section by its heading's slug, as on GitHub.
 
 An issue's criteria render in place, where the body has them (ADR 0012), not as a second list. Core decides which lines are items: `IssueDetail.criteria` gives each item's file line, and `body_line` the file line the body starts on, so `bodyCriteria` (`src/criteria.ts`) places each on its body line, and the renderer swaps that task item for a criterion: its box (a real `<input type="checkbox">`, drawn by hand; it ticks, [below](#ticking-a-box), unless the item was removed), its ID in Geist Mono apart from the text, then the text as rendered; a removed item is struck through with a Removed tag. Each `li` carries `data-criterion` (the ID, empty for an item without one), `data-section`, `data-line`, `data-checked` and `data-removed`. The level-2 heading above a section's items shows the section's progress (`1/3`). Other task lists, such as one under `## Notes`, render as ordinary task lists.
 
+## Local images
+
+On a document's page and an issue's page and pane, `Markdown` takes `images` (`ImageSource`: the project, and the document's path, none for an issue body), read through a context like the issue IDs ([ADR 0010](../../../docs/adr/0010-documents-are-mounted-in-place-and-linked-by-path.md#2026-12-05-local-images-in-documents-and-issue-bodies-ship-3053)). The code is `src/images.ts` (pure: which addresses are asked for, the URL, the chips' words) and `LocalImage` in `src/components/markdown.tsx`.
+
+- **A relative address** (`./img/flow.png`, `../img/a%20b.png`) is sent to the service as written: core resolves it against the document's folder (an issue body: the project root), bounds it to the document's mount (the project) and reads its type and size from its bytes.
+- **First its size** (`showImage`, `imageQuery`, under the project's key, not retried): while it loads, a one-line grey placeholder holds the place. Then `<img src="/v1/image?…" width height alt decoding="async">`, `max-w-full h-auto`, so the box is reserved at the image's aspect ratio before its bytes arrive and the text below doesn't jump, and it never overflows the column. A thin border and the `sm` radius, as code blocks have, in both themes; the image itself is shown as drawn.
+- **A chip that says why** (`data-image-chip` names the reason): "Not found", "Outside this doc's mounted folder", "Outside the project", "In an excluded folder", "Not a PNG, JPEG, GIF or WebP image", "SVG images aren't shown yet", "Git LFS file not fetched: run git lfs pull", "Too large to show", "Remote images aren't loaded", "Embedded images aren't loaded", and "Couldn't be loaded" for bytes that failed after their size was read. It shows the alt text, the reason and the resolved path when there is one (else the address); its tooltip is the service's message.
+- **Live:** a change in the project reads every image's size again; the bytes are read again when the page shows the image anew (the service sends them `no-store`). Image files themselves are not watched.
+
 ## Later
 
-Diagrams (Mermaid) and local images.
+Diagrams (Mermaid).
 
 ## Ticking a box
 

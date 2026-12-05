@@ -167,6 +167,7 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 			resetClaims: through("resetClaims"),
 			listDocs: through("listDocs"),
 			showDoc: through("showDoc"),
+			showImage: through("showImage"),
 			createDoc: through("createDoc"),
 			updateDoc: through("updateDoc"),
 			mountDocs: through("mountDocs"),

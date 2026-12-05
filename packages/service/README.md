@@ -5,14 +5,14 @@ It also serves the web app and signs a browser in ([ADR 0007](../../docs/adr/000
 
 ## Interface
 
-- `createServiceApp({ api, token, port, status, onStop, activity?, events?, heartbeatMs?, web?, sessions?, now? })`: the Hono app.
-  One `POST /v1/<method>` route per `ShipfrApi` method, `GET /v1/service` (status), `POST /v1/service/stop`, `GET /v1/events` (the event stream) and `POST /v1/web/code`, behind the token, Host and Origin checks and an 8 MiB body limit (`MAX_REQUEST_BYTES`).
+- `createServiceApp({ api, token, port, status, onStop, activity?, events?, heartbeatMs?, web?, images?, sessions?, now? })`: the Hono app.
+  One `POST /v1/<method>` route per `ShipfrApi` method, `GET /v1/service` (status), `POST /v1/service/stop`, `GET /v1/events` (the event stream), `GET /v1/image` (an image's bytes from `images`, core's `ImageReader`, [images](docs/http-api.md#images)) and `POST /v1/web/code`, behind the token, Host and Origin checks and an 8 MiB body limit (`MAX_REQUEST_BYTES`).
   `GET /signin` swaps a one-time code for the session cookie (`sessionCookieName(port)`), which then passes for ADR 0020's methods (the web app's reads, `createIssue` and `editIssue`), the event stream and the status only,
   on a POST with the service's `Origin` and a JSON body ([ADR 0020](../../docs/adr/0020-browser-writes.md)); every other `GET` serves the web app from `web` (`createWebApp(root)`).
   Request bodies are checked with Zod schemas (`src/schemas.ts`) typed against the contracts inputs, so a contracts change a schema misses fails `tsc`.
 - `createWebSessions({ now, ttlMs? })`: the browser sign-in in memory: codes that work once for 60 s (`WEB_CODE_TTL_MS`) and the session ids they were swapped for, kept as SHA-256 digests (at most 16 codes and 64 sessions, the oldest dropped).
 - `createWebApp(root)`: the built web app in a folder: `file(path)` for `/<name>` and `/assets/<name>` only, and `page()` (`index.html`), or none when the folder has no build.
-- `runService({ api, events?, watching?, recover?, web?, files, port, idleMs, version, pid, heartbeatMs?, now?, onShutdownSignal?, log? })`: takes the service lock, listens on `LOOPBACK` (127.0.0.1), runs `recover` (settling interrupted writes; a failure is logged and the start goes on),
+- `runService({ api, events?, watching?, recover?, web?, images?, files, port, idleMs, version, pid, heartbeatMs?, now?, onShutdownSignal?, log? })`: takes the service lock, listens on `LOOPBACK` (127.0.0.1), runs `recover` (settling interrupted writes; a failure is logged and the start goes on),
   starts `watching`, writes the record, and stops on request, on a signal or after `idleMs` with no request and no open event stream (`DEFAULT_IDLE_MS`: 30 minutes).
   On a stop, every event stream gets `stopped` and ends.
   Answers `started` (with `stopped` and `stop`), `held` (another service has the lock) or `failed` (`service.start_failed`).

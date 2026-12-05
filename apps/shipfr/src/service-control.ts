@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createServiceClient, neverSent } from "@shipfr/client";
 import {
+	type ImageReader,
 	type Outcome,
 	type ServiceControl,
 	type ServiceStart,
@@ -42,6 +43,8 @@ export interface ServiceControlDeps {
 	 */
 	readonly serving: (events: EventLog) => {
 		readonly api: ShipfrApi;
+		/** Reads the images documents and issue bodies show (SHIP-305.3), for the service's image route. */
+		readonly images?: ImageReader;
 		readonly watching?: ProjectWatching;
 		/** Settles the writes processes left open when they died, as the service starts (SHIP-262). */
 		readonly recover?: () => Promise<void>;
@@ -232,9 +235,10 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 				if (before.kind === "busy") return unresponsive(before, files);
 				await files.removeStale({ unreachable: before.unreachable });
 				const events = createEventLog();
-				const { api, watching, recover, close } = deps.serving(events);
+				const { api, images, watching, recover, close } = deps.serving(events);
 				const result = await runService({
 					api,
+					...(images === undefined ? {} : { images }),
 					events,
 					...(watching === undefined ? {} : { watching }),
 					...(recover === undefined ? {} : { recover }),

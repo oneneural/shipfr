@@ -90,6 +90,7 @@ function fakeApi(
 		createDoc: answer("createDoc"),
 		updateDoc: answer("updateDoc"),
 		showDoc: answer("showDoc"),
+		showImage: answer("showImage"),
 		mountDocs: answer("mountDocs"),
 		unmountDocs: answer("unmountDocs"),
 		search: answer("search"),

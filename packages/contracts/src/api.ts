@@ -60,6 +60,7 @@ import type {
 	SetHomeInput,
 	SetHomeResult,
 } from "./home.ts";
+import type { ImageShow, ShowImageInput } from "./images.ts";
 import type { BacklogImportResult, ImportBacklogInput } from "./import.ts";
 import type {
 	CriteriaEditInput,
@@ -522,6 +523,11 @@ export interface ShipfrApi {
 	 * `not_found.document`.
 	 */
 	showDoc(input: ShowDocInput): Promise<Outcome<DocShow>>;
+	/**
+	 * An image a document or an issue body shows (SHIP-305.3): its address resolved and bounded by ADR 0010's rules,
+	 * its type and pixel size read from its bytes; any refusal is `not_found.image`. Reads only.
+	 */
+	showImage(input: ShowImageInput): Promise<Outcome<ImageShow>>;
 	/** Creates a document inside a writable mount, or numbers a new record of a series (ADR 0017). */
 	createDoc(input: CreateDocInput): Promise<Outcome<DocWriteResult>>;
 	/** Replaces a document's body or sets its record keys, guarded by the revision read (ADR 0017). */

@@ -11,6 +11,7 @@ The same port serves the web app ([below](#the-web-app), [ADR 0007](../../../doc
 | `POST /v1/<method>`, for each method listed below | The method's input as JSON (`AddProjectInput`, `ArchiveProjectInput` (`cwd`, `ref`), `ScopeInput`, `EditIssueInput`, `ClaimIssueInput`, `ShowDocInput` and the rest) | The method's `Outcome` |
 | `POST /v1/listProjects`, `POST /v1/workspace`, `POST /v1/home`, `POST /v1/listAgents` | `{}` | The method's `Outcome` |
 | `GET /v1/service` | none | `Outcome<ServiceStatus>`; `requests` counts the requests answered before this one |
+| `GET /v1/image?project=<ref>&src=<address>[&document=<path>]` | none | An image's bytes, or its refusal as an `Outcome` ([images](#images)) |
 | `GET /v1/events` | none; optionally `Last-Event-ID: <cursor>` | `text/event-stream` of `ServiceEvent`s ([events](#events)) |
 | `POST /v1/service/stop` | `{}` | `Outcome<ServiceStop>`, then the service stops |
 | `POST /v1/web/code` | `{}` | `Outcome<WebCode>`: a one-time sign-in code for a browser ([sign-in](#sign-in)); the bearer token only |
@@ -18,7 +19,7 @@ The same port serves the web app ([below](#the-web-app), [ADR 0007](../../../doc
 | `GET` anything else outside `/v1/` | none | The web app ([below](#the-web-app)) |
 
 The methods with an input: `addProject`, `createProject`, `setHome`, `relocateProject`, `archiveProject`, `unarchiveProject`, `unregisterProject`, `showProject`, `listIssues`, `readyIssues`, `nextIssue`, `showIssue`, `issueContext`, `editIssue`, `createIssue`, `addComment`, `listComments`,
-`listMilestones`, `showMilestone`, `createMilestone`, `editMilestone`, `claimIssue`, `renewClaim`, `releaseClaim`, `revokeClaim`, `resetClaims`, `listDocs`, `showDoc`, `createDoc`, `updateDoc`, `mountDocs`, `unmountDocs`, `showWorkflow`, `validateWorkflow`, `useWorkflow`, `search`, `indexStatus`,
+`listMilestones`, `showMilestone`, `createMilestone`, `editMilestone`, `claimIssue`, `renewClaim`, `releaseClaim`, `revokeClaim`, `resetClaims`, `listDocs`, `showDoc`, `showImage`, `createDoc`, `updateDoc`, `mountDocs`, `unmountDocs`, `showWorkflow`, `validateWorkflow`, `useWorkflow`, `search`, `indexStatus`,
 `rebuildIndex`, `addAgent`, `showAgent`, `removeAgent`, `startExecution`, `listExecutions`, `showExecution`, `resumeExecution`, `postProgress`, `postHandoff`, `submitIssue`, `importBacklog`.
 
 The answer is the same `Outcome` the in-process API returns, warnings included, so a client sees the same contract either way.
@@ -78,8 +79,8 @@ The body of every answer is an `Outcome`; clients read it and not the status.
 - **Loopback only:** the server listens on 127.0.0.1, never 0.0.0.0 or `::`.
 - **Browser session:** a request with no `Authorization` header may carry the session cookie instead ([sign-in](#sign-in)).
   It passes only for [ADR 0020](../../../docs/adr/0020-browser-writes.md)'s methods:
-  the reads the web app uses (`listProjects`, `showProject`, `listIssues`, `showIssue`, `listComments`, `listMilestones`, `showMilestone`, `listDocs`, `showDoc`, `search`, `indexStatus`, `showWorkflow`, `listAgents`, and `readyIssues` and `listExecutions` for Home) and the writes `createIssue`,
-  `editIssue`, `rankIssue`, `resetClaims` and `createProject` (a new folder in the home only: `addProject` and `setHome` still need the token); plus `GET /v1/events` and `GET /v1/service`.
+  the reads the web app uses (`listProjects`, `showProject`, `listIssues`, `showIssue`, `listComments`, `listMilestones`, `showMilestone`, `listDocs`, `showDoc`, `showImage`, `search`, `indexStatus`, `showWorkflow`, `listAgents`, and `readyIssues` and `listExecutions` for Home) and the writes `createIssue`,
+  `editIssue`, `rankIssue`, `resetClaims` and `createProject` (a new folder in the home only: `addProject` and `setHome` still need the token); plus `GET /v1/image`, `GET /v1/events` and `GET /v1/service`.
   Every other method (`addComment` among them: the browser reads comments, never writes one; `nextIssue` and the execution writes too: it reads ready work and executions, never takes or works one), `rebuildIndex`, stop and a new sign-in code need the token (403, `reason: "token"`).
   `Sec-Fetch-Site`, if sent, must be `same-origin`, and every POST must carry `Origin` (the service's own) and `Content-Type: application/json`, so no form another page could send without a preflight is read (403, `reason: "origin"`).
   The browser is the local user who signed it in, so a `createIssue`, `editIssue`, `rankIssue`, `resetClaims` or `createProject` it sends is made as the user the service runs as:
@@ -109,6 +110,18 @@ The service serves the built app from the `web/` folder beside its code (`apps/s
   `x-content-type-options: nosniff` and `referrer-policy: no-referrer`.
 - The page and files need no cookie (the app itself shows the signed-out page); the Host check applies as everywhere.
 - A build without `web/` answers a short page that says so.
+
+## Images
+
+The images a document or an issue body shows ([ADR 0010](../../../docs/adr/0010-documents-are-mounted-in-place-and-linked-by-path.md#2026-12-05-local-images-in-documents-and-issue-bodies-ship-3053)). Core decides everything; the service only answers.
+
+- **`showImage`** (`POST /v1/showImage`, `ShowImageInput`: `scope`, `src` the address as written in the Markdown, `document` the document path it is in, absent for an issue body) answers `ImageShow`: `path` (listed spelling), `mount` (null for an issue body), `type`, `size`, `width` and `height`. The web reserves the image's box from these before its bytes load.
+- **`GET /v1/image?project=<ref>&src=<address>[&document=<path>]`** takes the same input, each parameter once (`project` and `src` required; a missing or repeated one is `invalid_input`, 400, before anything is read), and answers the bytes from core's `ImageReader`, typed as core read them from the bytes, with
+  `content-length`, `x-content-type-options: nosniff`, `content-security-policy: default-src 'none'; sandbox` (nothing loads or runs even if the image is opened as a page), `cross-origin-resource-policy: same-origin`, `referrer-policy: no-referrer` and `cache-control: no-store`, and no `content-disposition`.
+- **A refusal** is `not_found.image` (404) as JSON, with `details.path`, `details.resolved` (once there is a project path) and `details.reason`: `path_form`, `remote`, `outside_root`, `outside_mount`, `excluded`, `missing`, `not_image`, `svg`, `lfs_pointer` or `too_large`; a `document` that is not one is `not_found.document`.
+- **Limits:** PNG, JPEG, GIF and WebP only, by their bytes; a file named otherwise is never opened. At most 10 MiB (`MAX_IMAGE_BYTES`) and 16384 px a side (`MAX_IMAGE_SIDE`).
+- **Checks:** the Host, Origin and token or session checks of every route. A signed-in browser may call both: an `<img>` on the app's page sends the cookie with `Sec-Fetch-Site: same-origin`. Nothing is written, nothing reaches the network, and the log gets no path.
+- A service started without an image reader answers `GET /v1/image` as an unknown route (404).
 
 ## Events
 

@@ -211,13 +211,29 @@ The browser signs in with a one-time code swapped for a cookie, so the service's
 
 - **Home and My work:** what needs attention, what is ready and what changed across every project, and your issues across them.
 - **Issues:** a project's issues grouped by workflow state, filtered and sorted, as a list or a board. Drag (or ⌥ ↑ ↓) to put issues in order; drag a card to another column to change its status where the workflow allows.
-- **An issue** opens as a full page or in a pane beside the list: its body rendered as Markdown (safely: no HTML, images or unsafe links), criteria you can tick, sub-issues, milestone, links, claims and comments.
+- **An issue** opens as a full page or in a pane beside the list: its body rendered as Markdown (safely: no HTML, remote images or unsafe links; local images show, [below](#images-in-docs-and-issues)), criteria you can tick, sub-issues, milestone, links, claims and comments.
 - **Edit in place:** title, status, priority, assignee and labels. A field someone else changed since you opened it shows both values; nothing is overwritten silently ([ADR 0020](adr/0020-browser-writes.md)).
 - **Backlog, Blocked, Milestones, Docs, Overview and Projects** views, and search across issues, documents and comments (`/`).
 - **Keyboard first:** ⌘K (Ctrl+K) opens the command palette; `?` lists every shortcut; `C` creates an issue; G then a letter goes to a view.
 - **The status bar** says whether your edits saved, which conflicts wait, whether the page is live, the index's state and which agents hold claims.
 
 It follows your system's light or dark theme, or the one you pick, and updates live. How it works: [ADR 0007](adr/0007-the-web-app-packaging-and-sign-in.md) and [apps/web](../apps/web/README.md).
+
+### Images in docs and issues
+
+An image saved in your project shows where a document or an issue body links it, by a path relative to the file:
+
+```markdown
+![Import flow](./img/flow.png)       <!-- in docs/guides/import.md: docs/guides/img/flow.png -->
+![Sign-in screen](docs/img/signin.png)  <!-- in an issue body: relative to the project root -->
+```
+
+- **Where an image may be.** A document's image must be inside the same mounted folder as the document, and not in a folder its mount excludes. An issue's image can be anywhere in the project, except `.shipfr/`, hidden folders (`.git/`) and `node_modules`.
+- **What shows.** PNG, JPEG, GIF and WebP, up to 10 MiB and 16384 px a side. SVG images don't show yet.
+- **What doesn't.** Remote images (`https://…`) stay a chip with their address, because ShipFR never reaches the network. A missing file, one in the wrong place, one too large or one that isn't really an image shows a chip that says why, with its path.
+- **Large media belongs in [Git LFS](https://git-lfs.com).** Keep screenshots and diagrams small, and track larger files with LFS so the repository stays light (`git lfs track "docs/media/**"`, then commit `.gitattributes`). A checkout that hasn't fetched them holds small pointer files instead, and their chips say "Git LFS file not fetched": run `git lfs pull` in the project, then reload the page.
+
+An image you change on disk shows the next time its page reads the document or issue again. The rules: [ADR 0010](adr/0010-documents-are-mounted-in-place-and-linked-by-path.md#2026-12-05-local-images-in-documents-and-issue-bodies-ship-3053).
 
 ## Use ShipFR from a coding agent
 

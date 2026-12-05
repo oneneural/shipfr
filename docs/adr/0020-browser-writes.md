@@ -168,3 +168,7 @@ While the view is sorted by anything but the manual order, the web offers no mov
 ## 2026-12-05: the browser reads ready work and executions for Home (SHIP-299.4)
 
 `readyIssues` and `listExecutions` join the browser's list as reads (2026-12-05, answer 1-A). Home shows each project's next ready work, which only core's rule decides (the list read lacks prerequisites and sub-issues), and the claims whose lease ran out with the work unfinished, which only an execution's derived `expired` state records. No write is added: `nextIssue`, every execution write (`startExecution`, `resumeExecution`, `postProgress`, `postHandoff`, `submitIssue`) and every claim write but a reset still need the token, so the browser makes only the five writes above. The service's tests pin both.
+
+## 2026-12-05: the browser reads the images documents and issue bodies show (SHIP-305.3)
+
+`showImage` joins the browser's list as a read, with one route that is not an API method, `GET /v1/image`, which answers an image's bytes ([ADR 0010](0010-documents-are-mounted-in-place-and-linked-by-path.md#2026-12-05-local-images-in-documents-and-issue-bodies-ship-3053)). An `<img>` on the app's own page sends the cookie with `Sec-Fetch-Site: same-origin` and no `Origin`, which the existing checks accept for a GET; a request from another site is 403 and one without the session 401, and neither reaches core. No write is added: core resolves and bounds the address and reads the bytes through the reader ports only.

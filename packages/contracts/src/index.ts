@@ -205,6 +205,18 @@ export type {
 	SetHomeInput,
 	SetHomeResult,
 } from "./home.ts";
+export {
+	IMAGE_EXTENSIONS,
+	IMAGE_TYPES,
+	type ImageFile,
+	type ImageReader,
+	type ImageRefusal,
+	type ImageShow,
+	type ImageType,
+	MAX_IMAGE_BYTES,
+	MAX_IMAGE_SIDE,
+	type ShowImageInput,
+} from "./images.ts";
 export type {
 	BacklogImportApplied,
 	BacklogImportCheck,
@@ -404,6 +416,7 @@ export {
 export {
 	API_ROUTES,
 	HTTP_STATUS,
+	IMAGE_ROUTE,
 	SERVICE_STATUS_ROUTE,
 	SERVICE_STOP_ROUTE,
 	type ServiceControl,
