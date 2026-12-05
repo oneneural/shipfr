@@ -67,6 +67,7 @@ const context = (over: Partial<CommandContext> = {}): CommandContext => ({
 	view: "issues",
 	issueOpen: false,
 	projectsPage: false,
+	workspacePage: null,
 	issue: null,
 	theme: "system",
 	issueView: "page",
@@ -172,6 +173,8 @@ describe("the command registry (SHIP-299.1)", () => {
 			"issue.priority": ["P"],
 			"issue.assignee": ["A"],
 			"create.issue": ["C"],
+			"go.home": ["G", "H"],
+			"go.my-work": ["G", "W"],
 			"go.projects": ["G", "P"],
 			"go.overview": ["G", "O"],
 			"go.issues": ["G", "I"],
@@ -232,6 +235,21 @@ describe("the command registry (SHIP-299.1)", () => {
 		expect(act.createProject).toHaveBeenCalledOnce();
 		COMMANDS.find((c) => c.id === "go.projects")?.run?.(context(), act);
 		expect(act.open).toHaveBeenCalledWith("/projects");
+	});
+
+	it("offers Go to Home and Go to My work from anywhere but themselves (SHIP-299.4)", () => {
+		expect(ids(context())).toEqual(expect.arrayContaining(["go.home", "go.my-work"]));
+		const home = ids(context({ project: null, view: null, workspacePage: "home" }));
+		expect(home).toContain("go.my-work");
+		expect(home).not.toContain("go.home");
+		const mine = ids(context({ project: null, view: null, workspacePage: "my-work" }));
+		expect(mine).toContain("go.home");
+		expect(mine).not.toContain("go.my-work");
+		const act = actions();
+		COMMANDS.find((c) => c.id === "go.home")?.run?.(context(), act);
+		expect(act.open).toHaveBeenCalledWith("/");
+		COMMANDS.find((c) => c.id === "go.my-work")?.run?.(context(), act);
+		expect(act.open).toHaveBeenCalledWith("/my-work");
 	});
 
 	it("offers only the moves the issue's workflow allows, and changes nothing for the current state", () => {

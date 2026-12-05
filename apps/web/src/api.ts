@@ -5,6 +5,8 @@ import {
 	type CommentView,
 	type DocList,
 	type DocShow,
+	EXECUTION_LIST_MAX,
+	type ExecutionList,
 	type IndexStatus,
 	type IssueList,
 	type IssueShow,
@@ -13,6 +15,7 @@ import {
 	type ProjectDetail,
 	type ProjectList,
 	type ProjectSummary,
+	type ReadyList,
 	type SearchResult,
 } from "@shipfr/contracts";
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
@@ -88,6 +91,42 @@ export const commentsQuery = (projectUid: string, ref: string) =>
 				if (page.comments.length === 0 || all.length >= page.total) return all;
 			}
 		},
+	});
+
+/** How many of a project's ready issues Home reads: enough for its section, whichever project they come from. */
+const HOME_READY_LIMIT = 10;
+
+/**
+ * A project's next ready work (ADR 0013), its first page, for Home (SHIP-299.4). Under the project's key, so any change
+ * in it (a claim included) reads it again.
+ */
+export const readyQuery = (projectUid: string) =>
+	queryOptions({
+		queryKey: ["project", projectUid, "ready"],
+		queryFn: (): Promise<ReadyList> =>
+			unwrap(
+				service.readyIssues({
+					scope: { cwd: NO_FOLDER, project: projectUid },
+					limit: HOME_READY_LIMIT,
+				}),
+			),
+	});
+
+/**
+ * A project's newest ended executions (ADR 0014), for Home's claims whose lease ran out (SHIP-299.4). Under the
+ * project's key, so an execution's end or a claim reads them again.
+ */
+export const endedExecutionsQuery = (projectUid: string) =>
+	queryOptions({
+		queryKey: ["project", projectUid, "executions", "ended"],
+		queryFn: (): Promise<ExecutionList> =>
+			unwrap(
+				service.listExecutions({
+					scope: { cwd: NO_FOLDER, project: projectUid },
+					live: false,
+					limit: EXECUTION_LIST_MAX,
+				}),
+			),
 	});
 
 /** A project's mounts and documents (`listDocs`): the docs view's tree. */

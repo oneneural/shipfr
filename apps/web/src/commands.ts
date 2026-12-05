@@ -73,6 +73,8 @@ export const SHORTCUTS: readonly ShortcutEntry[] = [
 		anywhere: true,
 	},
 	{ id: "back", title: "Back to the previous selection", group: "general", keys: [[["B"]]] },
+	{ id: "go.home", title: "Home", group: "go", keys: [[["G"], ["H"]]] },
+	{ id: "go.my-work", title: "My work", group: "go", keys: [[["G"], ["W"]]] },
 	{ id: "go.projects", title: "Projects", group: "go", keys: [[["G"], ["P"]]] },
 	{ id: "go.overview", title: "Overview", group: "go", keys: [[["G"], ["O"]]] },
 	{ id: "go.issues", title: "Issues", group: "go", keys: [[["G"], ["I"]]] },
@@ -174,6 +176,12 @@ export const PALETTE_SHORTCUT: Shortcut = shortcutOf("palette") ?? [["Mod", "K"]
 /** The projects page (SHIP-299.3): every registered project, with its health. */
 export const PROJECTS_HREF = "/projects";
 
+/** Home (SHIP-299.4): what needs attention, what is ready and what changed, across every project. */
+export const HOME_HREF = "/";
+
+/** My work (SHIP-299.4): the issues assigned to or claimed by you, across every project. */
+export const MY_WORK_HREF = "/my-work";
+
 /** A project's views, in the sidebar's order. */
 export type ProjectView = "overview" | "issues" | "backlog" | "blocked" | "milestones" | "docs";
 
@@ -228,6 +236,8 @@ export interface CommandContext {
 	readonly issueOpen: boolean;
 	/** Whether the projects page is in view (SHIP-299.3). */
 	readonly projectsPage: boolean;
+	/** Whether Home or My work is in view (SHIP-299.4); null for any other screen. */
+	readonly workspacePage: "home" | "my-work" | null;
 	readonly issue: IssueInFocus | null;
 	readonly theme: Theme;
 	readonly issueView: IssueView;
@@ -260,6 +270,8 @@ export type ItemIcon =
 export type SymbolName =
 	| "assignee"
 	| "document"
+	| "home"
+	| "my-work"
 	| "issue"
 	| "keyboard"
 	| "new"
@@ -518,6 +530,26 @@ export const COMMANDS: readonly Command[] = [
 		shortcut: null,
 		when: () => true,
 		run: (_context, actions) => actions.createProject(),
+	},
+	{
+		id: "go.home",
+		title: "Go to Home",
+		group: "navigation",
+		keywords: ["home", "attention", "ready", "recent", "inbox", "workspace"],
+		icon: symbol("home"),
+		shortcut: shortcutOf("go.home"),
+		when: (context) => context.workspacePage !== "home",
+		run: (_context, actions) => actions.open(HOME_HREF),
+	},
+	{
+		id: "go.my-work",
+		title: "Go to My work",
+		group: "navigation",
+		keywords: ["my", "work", "mine", "assigned", "claimed", "me"],
+		icon: symbol("my-work"),
+		shortcut: shortcutOf("go.my-work"),
+		when: (context) => context.workspacePage !== "my-work",
+		run: (_context, actions) => actions.open(MY_WORK_HREF),
 	},
 	{
 		id: "go.projects",
