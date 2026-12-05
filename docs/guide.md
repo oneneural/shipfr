@@ -1,0 +1,247 @@
+# ShipFR guide
+
+Everything the [README](../README.md) leaves out: the commands, where projects live, Git worktrees, repository bindings, the local service, the web app and coding agents. `shipfr --help` and `shipfr <command> --help` are always current.
+
+## Commands
+
+The examples use a project with the key `MYP` in `~/dev/my-project`. Every command takes `--json` for one JSON envelope on stdout ([the output contract](../packages/cli/docs/output.md)) and `--project <ref>` to work on a project other than the one you are in.
+
+### Projects
+
+```bash
+cd ~/dev/my-project
+shipfr project add --init --key MYP   # start a project here (writes .shipfr/project.md)
+shipfr project add                    # or register one that already exists here
+shipfr project list
+shipfr project show --json
+shipfr workspace                      # where ShipFR keeps its registry
+
+mv ~/dev/my-project ~/work/my-project
+cd ~/work/my-project
+shipfr project relocate               # point the registration here; the project's files are not touched
+```
+
+### Issues
+
+```bash
+shipfr issue create --title "Add email sign-in"   # writes .shipfr/issues/MYP-1-add-email-sign-in.md
+shipfr issue create --title "Plan the launch" --priority high --labels ops,launch --due 2026-12-15 --body-file notes.md
+shipfr issue list                     # the project's issues
+shipfr issue list --status in_progress,review
+shipfr issue show MYP-1               # one issue: fields, body, revision and problems
+shipfr issue edit MYP-1 --status in_progress   # changes only the status value in the file
+shipfr issue edit MYP-1 --title "Sign in with a passkey" --priority high --assignee dana --due 2026-12-15
+shipfr issue edit MYP-1 --clear assignee,due   # writes null in place of each value
+shipfr issue edit MYP-1 --add-label ux --remove-label backend --estimate "2 days"
+shipfr issue edit MYP-1 --body-file notes.md   # or --body-file - < notes.md; the frontmatter stays as it is
+shipfr issue edit MYP-1 --input change.json --dry-run   # several changes from one JSON object; drop --dry-run to apply them in one write
+shipfr issue create --title "Fix login" --idempotency-key "$(uuidgen)"   # applied at most once, even if run again
+shipfr issue rank MYP-2 --top         # the manual order issue list follows (--bottom, --before/--after REF, --clear)
+```
+
+Sub-issues get dotted IDs and milestones group issues with their progress:
+
+```bash
+shipfr issue create --title "Send the code" --parent MYP-1   # MYP-1.1
+shipfr issue list --parent MYP-1      # its children; issue edit MYP-1.1 --parent MYP-2 keeps the ID
+shipfr milestone create --title "Email sign-in" --due 2026-12-20   # m-1
+shipfr issue edit MYP-1 --milestone m-1   # --no-milestone takes it out; issue list --milestone m-1 filters
+shipfr milestone list                 # each milestone's status and done out of total
+shipfr milestone show m-1             # one milestone and its issues by state
+shipfr milestone edit m-1 --status done
+```
+
+### Workflows, criteria and blocks
+
+Each project follows a workflow: the simple preset (To Do, In Progress, Review, Done, Canceled), the software preset, or its own file. An issue moves only along it, and a refused move gives every reason.
+
+```bash
+shipfr workflow show                  # the states: slug, label, category, next, gates
+shipfr workflow use software --map todo=ready   # switch presets (or <name>.md in .shipfr/workflows/)
+shipfr workflow validate delivery.md  # check a workflow file; nothing in it is ever run
+shipfr issue move MYP-1 --to in_progress   # --check to ask first, --override --reason to force
+shipfr issue ac add MYP-2 "A revoked link says so"   # acceptance criteria AC-1 up; issue dod for Definition of Done
+shipfr issue ac check MYP-2 AC-1
+shipfr issue dep add MYP-2 MYP-1      # MYP-2 waits on MYP-1; a cycle is refused
+shipfr issue dep remove MYP-2 MYP-1
+shipfr issue block MYP-1 --type decision --reason "Which provider?" --next "Dana picks one"   # keeps its status
+shipfr issue unblock MYP-1 && shipfr issue list --blocked
+```
+
+### Notes and comments
+
+```bash
+shipfr issue note MYP-2 --body-file - < note.md   # a dated entry in ## Notes; --section plan --set replaces ## Plan
+shipfr issue comment MYP-2 "Tried it on Safari: works"   # its own file, .shipfr/comments/MYP-2-c1.md
+shipfr issue comments MYP-2           # every comment, oldest first; issue show lists the latest 20
+```
+
+### Claims and agent work
+
+```bash
+shipfr issue ready                    # what can start now: unclaimed, unblocked, prerequisites done, by priority
+shipfr next --claim --actor claude-1  # take the first of them and claim it in one step (exit 3 when nothing is ready)
+shipfr issue claim MYP-1 --actor dana # a 60-minute lease: anyone else claiming it is told who holds it and until when
+shipfr issue edit MYP-1 --status done --actor dana   # on a claimed issue only the holder changes the status
+shipfr execution start MYP-2 --actor dana   # claim it and open an execution: the record of this claim's work
+shipfr context MYP-2                  # everything an agent needs for MYP-2 in one bounded read
+shipfr execution list                 # each execution's state, newest first; execution show MYP-2-e1 reads one
+shipfr issue submit MYP-2 --summary "Shared trips open by link" --revision 4f2a9c1 --actor dana   # to review; releases the claim
+shipfr issue release MYP-1 --actor dana
+shipfr project reset-claims --actor dana   # ends every live claim in the project
+```
+
+### Documents, decisions and search
+
+A project's docs are mounted where they are, never copied, and linked from its issues.
+
+```bash
+shipfr doc mount docs --exclude drafts   # one item in .shipfr/project.md
+shipfr doc mount README.md            # a single file works too, and so does the project root (.)
+shipfr doc list                       # every mounted document by path, with its title
+shipfr doc show docs/guide.md         # one document, read in place, with the issues that link to it
+shipfr doc create docs/setup.md --body-file setup.md   # a new document inside a mount, never over a file
+shipfr doc create decisions --series decision --title "Keep notes in Markdown"   # the next decision-<n>
+shipfr doc show decision-1            # a record by its ID; doc list --series decision --status proposed filters
+shipfr doc update decision-1 --status accepted   # refused if the file changed since it was read
+shipfr issue edit MYP-1 --add-doc docs/guide.md   # link a document; --remove-doc unlinks
+shipfr search import recovery         # issues, documents and comments with those words (or an ID, or a path)
+shipfr search login --all             # in every registered project
+shipfr index status                   # the index is a copy ShipFR can delete and rebuild: index rebuild
+```
+
+### Importing from Backlog.md
+
+```bash
+shipfr import backlog backlog --dry-run   # what it would write and what doesn't map; writes nothing
+shipfr import backlog backlog --apply --source-revision sha256:…   # import once, all or nothing
+shipfr import backlog backlog --verify    # compare every imported record with the source
+```
+
+## Keep projects in the ShipFR home
+
+```bash
+shipfr project create ATL --name Atlas   # makes ~/ShipFR/atlas/: .shipfr/project.md, docs/ and decisions/, registered
+cd ~/ShipFR/atlas && shipfr issue create --title "Plan the launch"
+shipfr home                              # the home, its Git state and its projects
+shipfr home set ~/work/projects          # make new projects there; registered projects stay where they are
+shipfr project list                      # home and folder projects together: IN says which
+```
+
+The home is one folder of project folders, each a normal project with its knowledge beside it (`docs/` and `decisions/`, mounted as `docs` and `decisions`) and no code repository needed.
+
+- It is `~/ShipFR` unless `shipfr home set` chose another; `SHIPFR_PROJECTS_HOME` (an absolute path) overrides both for one command.
+- It holds nothing local to this machine, so it can be a Git repository you clone elsewhere. ShipFR reads its Git state and never commits. On a fresh clone, `shipfr home` gives each project's `shipfr project add` command.
+
+Why: [ADR 0016](adr/0016-the-shipfr-home-and-repository-bindings.md).
+
+## Work from Git worktrees
+
+```bash
+cd ~/dev/my-project && git switch main       # register the checkout that stays on the main branch
+shipfr project add
+git worktree add ../my-project-feat -b feat  # agents work in worktrees of their own
+cd ../my-project-feat
+shipfr issue list                            # the same queue, "(from worktree ~/dev/my-project-feat)"
+shipfr issue edit MYP-1 --status in_progress # written in ~/dev/my-project/.shipfr/issues/
+```
+
+Every worktree of a registered project's repository works on the registered checkout's `.shipfr/`, never its own copy, so agents in separate worktrees share one queue, one set of claims and one event stream. `--json` names the worktree as `meta.worktree`.
+
+**Keep the registered checkout on its home branch** (the branch it was on at `project add`) and do feature work in other worktrees. While it is on another branch, reads still work with a warning, but writes and claims fail with `conflict.branch_switched` (exit 4), whose hint gives the command to switch back. `shipfr project relocate` makes the current branch the home branch instead, or, run in another worktree, moves the queue there.
+
+A project outside Git works the same, and so does a machine without `git`. Why: [ADR 0008](adr/0008-worktrees-share-the-registered-checkouts-queue.md).
+
+## Bind a project to its code repositories
+
+A project can live outside the code it is about (in its own folder or the home) and bind that code's repositories. Commands and agents started in a bound repository, any of its worktrees or a folder inside its `path_base` then reach the project without `--project`.
+
+```bash
+cd ~/dev/my-code
+shipfr project bind --project MYP          # the descriptor gains a repositories item
+cd ../my-code-feat && shipfr issue list    # "(bound repository my-code, ~/dev/my-code-feat)"
+shipfr project show                        # each repository: bound here, or not on this machine
+shipfr project unbind my-code              # --local unbinds only this machine
+```
+
+- `--path-base apps/web` binds one folder of a monorepo (the longest `path_base` wins); `--key` names the repository.
+- `--remote` or `--no-remote` choose what the descriptor records: `origin`'s URL by default, normalized to `github.com/owner/name`, never with a credential.
+- A project's own `.shipfr/` nearer the folder always decides. A clone that isn't bound yet is told the exact `project bind` command.
+
+Why: [ADR 0016](adr/0016-the-shipfr-home-and-repository-bindings.md).
+
+## Run the service
+
+```bash
+shipfr service start     # one background service for you, on 127.0.0.1
+shipfr service status    # pid, address, version, uptime, requests answered
+shipfr issue list        # now goes through the service: same output, exit code and file bytes
+shipfr service stop
+```
+
+While the service runs, every command goes through it; when it doesn't, commands run in-process under the same lock files, so the two never write at once.
+
+- It listens on 127.0.0.1 only, needs a per-session token kept in a file only you can read, and stops by itself after 30 minutes with no request.
+- A crash leaves nothing that blocks the next start. A write that was interrupted is finished or undone at the next start or the next write to that project ([the write journal](../packages/store/docs/data-folder.md#the-write-journal)).
+- Every write, from the CLI, an agent or the browser, is streamed to connected clients as a change event. Edits made outside ShipFR (your editor, `mv`, a `git checkout`) are streamed too, marked `external`, within about a second.
+
+How it works: [ADR 0003](adr/0003-one-local-service-per-user.md), [ADR 0005](adr/0005-live-changes-from-the-local-service.md), [ADR 0006](adr/0006-watching-project-files.md) and [the HTTP API](../packages/service/docs/http-api.md).
+
+## Open the web app
+
+```bash
+shipfr open                 # starts the service if needed and opens your browser, signed in, on this project
+shipfr open --no-browser    # prints the sign-in link instead; it works once, within 60 s
+```
+
+The browser signs in with a one-time code swapped for a cookie, so the service's token never reaches the page. It stays signed in until the service stops.
+
+- **Home and My work:** what needs attention, what is ready and what changed across every project, and your issues across them.
+- **Issues:** a project's issues grouped by workflow state, filtered and sorted, as a list or a board. Drag (or ⌥ ↑ ↓) to put issues in order; drag a card to another column to change its status where the workflow allows.
+- **An issue** opens as a full page or in a pane beside the list: its body rendered as Markdown (safely: no HTML, images or unsafe links), criteria you can tick, sub-issues, milestone, links, claims and comments.
+- **Edit in place:** title, status, priority, assignee and labels. A field someone else changed since you opened it shows both values; nothing is overwritten silently ([ADR 0020](adr/0020-browser-writes.md)).
+- **Backlog, Blocked, Milestones, Docs, Overview and Projects** views, and search across issues, documents and comments (`/`).
+- **Keyboard first:** ⌘K (Ctrl+K) opens the command palette; `?` lists every shortcut; `C` creates an issue; G then a letter goes to a view.
+- **The status bar** says whether your edits saved, which conflicts wait, whether the page is live, the index's state and which agents hold claims.
+
+It follows your system's light or dark theme, or the one you pick, and updates live. How it works: [ADR 0007](adr/0007-the-web-app-packaging-and-sign-in.md) and [apps/web](../apps/web/README.md).
+
+## Use ShipFR from a coding agent
+
+`shipfr mcp start` is an MCP server on stdio. Set up a client from the project's folder:
+
+```bash
+shipfr mcp setup claude-code --write   # adds ShipFR to the project's .mcp.json (without --write it only prints)
+shipfr mcp setup codex --write         # adds ShipFR to Codex's config.toml
+shipfr mcp doctor --client claude-code # shipfr on PATH, the project, the service, mcp start and its tools
+```
+
+Setup adds one entry and keeps every other byte of the client's file; a second run changes nothing. The agent starts the server in its own folder, so its calls use the project that folder is in, from any worktree of it. The full guide and every error with its fix: [mcp-setup.md](mcp-setup.md).
+
+What the agent gets ([every tool](../packages/mcp/docs/tools.md)):
+
+- **Find work:** the ready issues in order, and the next one claimed in the same step, so two agents never start the same issue.
+- **Read:** issues, the context pack (everything for one issue in one bounded read, each part with its source), documents, workflows, milestones and search.
+- **Write:** create and edit issues, move them along the workflow, criteria, notes, comments, dependencies, blocks, documents and decisions. An edit needs the revision the agent read, so it never overwrites a change it hasn't seen.
+- **Claims and executions:** claim, renew and release; report progress and hand off to the next session; submit for review, which records the summary and commit and releases the claim.
+
+Each tool answers with the envelope `shipfr --json` prints, so an agent can branch on `error.code`. Every call goes through the local service, which `mcp start` starts when none runs, so several agents share one writer.
+
+Starting agents on ready work: claim first (`shipfr next --claim`), then make the worktree and start the agent only if the claim is yours ([the launch recipe](../packages/mcp/docs/launch-recipe.md)). Why: [ADR 0004](adr/0004-mcp-through-the-local-service.md).
+
+### Agent profiles
+
+Name each agent with a profile, so everything it does is attributed to it:
+
+```bash
+shipfr agent add claude-1 --client claude-code
+shipfr mcp start --agent claude-1     # in the client's configuration
+```
+
+Its claims, every write's result (`meta.attribution`) and the change events then name the profile, the actor and the session. A profile is a label, not proof ([ADR 0014](adr/0014-agent-profiles-executions-handoffs-and-reconnects.md)).
+
+## Files and folders
+
+- Issues are Markdown files in file format v1 ([ADR 0001](adr/0001-file-format-v1.md)), so they can also be written by hand.
+- `SHIPFR_HOME` keeps the registry and runtime files somewhere other than the platform's user data folder, for example a temporary folder while trying ShipFR. It is the data folder, not the home where projects live (`SHIPFR_PROJECTS_HOME`). Every file ShipFR writes: [the data folder](../packages/store/docs/data-folder.md).
+- Nothing ShipFR does reaches beyond your machine: the CLI, the service, MCP and the web app work with the network off.

@@ -1,0 +1,323 @@
+---
+version: alpha
+name: ShipFR
+description: A calm, dense, keyboard-first interface for Markdown issues and docs, shared by developers and their coding agents. Light and dark themes, one lime-green accent.
+colors:
+  primary: "#3D650F"
+  lime: "#C9F663"
+  charcoal: "#141810"
+  ink: "#20271A"
+  white: "#FFFFFF"
+  light:
+    background: "oklch(0.99 0.003 120)"
+    surface: "oklch(1 0 0)"
+    sidebar: "oklch(0.975 0.005 120)"
+    muted: "oklch(0.96 0.006 120)"
+    border: "oklch(0 0 0 / 8%)"
+    input: "oklch(0 0 0 / 12%)"
+    on-surface: "oklch(0.261 0.025 131)"
+    on-surface-muted: "oklch(0.5 0.015 128)"
+    primary: "oklch(0.46 0.12 132)"
+    on-primary: "oklch(1 0 0)"
+    destructive: "oklch(0.55 0.21 25)"
+  dark:
+    background: "oklch(0.17 0.01 128)"
+    surface: "oklch(0.202 0.017 129)"
+    sidebar: "oklch(0.155 0.01 128)"
+    muted: "oklch(0.24 0.012 128)"
+    border: "oklch(1 0 0 / 8%)"
+    input: "oklch(1 0 0 / 12%)"
+    on-surface: "oklch(0.97 0.015 123)"
+    on-surface-muted: "oklch(0.7 0.015 125)"
+    primary: "oklch(0.913 0.18 124)"
+    on-primary: "oklch(0.202 0.017 129)"
+    destructive: "oklch(0.65 0.2 25)"
+  status:
+    in-progress: "oklch(0.8 0.15 80)"
+    review: "oklch(0.7 0.15 290)"
+    done: "oklch(0.72 0.15 150)"
+typography:
+  meta:
+    fontFamily: Inter
+    fontSize: 12px
+    fontWeight: 450
+    lineHeight: 16px
+  body:
+    fontFamily: Inter
+    fontSize: 13px
+    fontWeight: 450
+    lineHeight: 20px
+  page-heading:
+    fontFamily: Inter
+    fontSize: 15px
+    fontWeight: 600
+    lineHeight: 22px
+  issue-title:
+    fontFamily: Inter
+    fontSize: 20px
+    fontWeight: 600
+    lineHeight: 28px
+  document:
+    fontFamily: Inter
+    fontSize: 15px
+    fontWeight: 400
+    lineHeight: 26px
+  mono:
+    fontFamily: Geist Mono
+    fontSize: 13px
+    fontWeight: 400
+    lineHeight: 20px
+    fontFeature: '"tnum" 1'
+rounded:
+  sm: 6px
+  md: 8px
+  lg: 12px
+spacing:
+  unit: 4px
+  xs: 4px
+  sm: 8px
+  md: 12px
+  lg: 16px
+  xl: 24px
+  row: 36px
+  row-compact: 32px
+  control: 28px
+  hit-target: 24px
+  sidebar: 240px
+motion:
+  hover:
+    duration: 100ms
+    timingFunction: ease-out
+  popover-in:
+    duration: 150ms
+    timingFunction: cubic-bezier(0.16, 1, 0.3, 1)
+  popover-out:
+    duration: 100ms
+    timingFunction: ease-in
+  dialog-in:
+    duration: 180ms
+    timingFunction: cubic-bezier(0.16, 1, 0.3, 1)
+  dialog-out:
+    duration: 120ms
+    timingFunction: ease-in
+  panel:
+    duration: 200ms
+    timingFunction: cubic-bezier(0.16, 1, 0.3, 1)
+  confirm:
+    duration: 300ms
+    timingFunction: ease-out
+  agent-pulse:
+    duration: 2000ms
+    timingFunction: ease-in-out
+components:
+  button-primary:
+    backgroundColor: "{colors.light.primary}"
+    textColor: "{colors.light.on-primary}"
+    typography: "{typography.body}"
+    rounded: "{rounded.sm}"
+    height: "{spacing.control}"
+    padding: 12px
+  button-primary-dark:
+    backgroundColor: "{colors.dark.primary}"
+    textColor: "{colors.dark.on-primary}"
+    typography: "{typography.body}"
+    rounded: "{rounded.sm}"
+    height: "{spacing.control}"
+    padding: 12px
+  issue-row:
+    backgroundColor: "{colors.light.background}"
+    textColor: "{colors.light.on-surface}"
+    typography: "{typography.body}"
+    height: "{spacing.row}"
+    padding: 12px
+  issue-row-hover:
+    backgroundColor: "{colors.light.muted}"
+  issue-row-dark:
+    backgroundColor: "{colors.dark.background}"
+    textColor: "{colors.dark.on-surface}"
+    typography: "{typography.body}"
+    height: "{spacing.row}"
+    padding: 12px
+  issue-row-dark-hover:
+    backgroundColor: "{colors.dark.muted}"
+  issue-id:
+    textColor: "{colors.light.on-surface-muted}"
+    typography: "{typography.mono}"
+  menu:
+    backgroundColor: "{colors.light.surface}"
+    textColor: "{colors.light.on-surface}"
+    typography: "{typography.body}"
+    rounded: "{rounded.md}"
+    padding: 4px
+  menu-dark:
+    backgroundColor: "{colors.dark.surface}"
+    textColor: "{colors.dark.on-surface}"
+    typography: "{typography.body}"
+    rounded: "{rounded.md}"
+    padding: 4px
+  dialog:
+    backgroundColor: "{colors.light.surface}"
+    textColor: "{colors.light.on-surface}"
+    rounded: "{rounded.lg}"
+    padding: 16px
+  dialog-dark:
+    backgroundColor: "{colors.dark.surface}"
+    textColor: "{colors.dark.on-surface}"
+    rounded: "{rounded.lg}"
+    padding: 16px
+  kbd:
+    backgroundColor: "{colors.light.muted}"
+    textColor: "{colors.light.on-surface-muted}"
+    typography: "{typography.meta}"
+    rounded: "{rounded.sm}"
+    padding: 4px
+  kbd-dark:
+    backgroundColor: "{colors.dark.muted}"
+    textColor: "{colors.dark.on-surface-muted}"
+    typography: "{typography.meta}"
+    rounded: "{rounded.sm}"
+    padding: 4px
+  sidebar:
+    backgroundColor: "{colors.light.sidebar}"
+    textColor: "{colors.light.on-surface}"
+    width: "{spacing.sidebar}"
+  sidebar-dark:
+    backgroundColor: "{colors.dark.sidebar}"
+    textColor: "{colors.dark.on-surface}"
+    width: "{spacing.sidebar}"
+  brand-mark:
+    backgroundColor: "{colors.charcoal}"
+    textColor: "{colors.lime}"
+  brand-mark-light:
+    backgroundColor: "{colors.white}"
+    textColor: "{colors.primary}"
+---
+
+# ShipFR design
+
+How ShipFR looks, moves and speaks, for people and coding agents changing the web app. The tokens above are the normative values. The code's source of truth is `apps/web/src/styles.css` (OKLCH CSS variables with shadcn's names); change both in the same pull request. The logo files are in `@docs/assets/brand/README.md`.
+
+## Overview
+
+ShipFR is a work tool for developers and their coding agents: issues and docs as Markdown files, one local web app, a CLI and an MCP server over the same files. The interface should feel effortless: the important information is in view, a common action takes one keystroke, and the screen stays quiet until something needs attention. Linear is the reference for interaction quality; ShipFR keeps its own identity, layout and brand.
+
+Principles:
+
+1. **Information first, chrome last.** Thin borders, few backgrounds, no decorative cards.
+2. **Fast by default.** Optimistic updates, instant navigation, nothing shown for waits under 150 ms. A common action is one shortcut away and never more than two clicks.
+3. **Keyboard-first, mouse-friendly.** Every action is in the command palette with a visible shortcut; pointer users get the same actions through hover controls and menus.
+4. **Show the truth about state.** Save, sync, index, conflict and offline states are always visible. An agent's heartbeat is shown as recency, never as proof of progress.
+5. **Calm motion.** Motion explains a change and never delays the user.
+6. **One system.** Tokens and the shared components only: no one-off colours, sizes or shadows.
+
+Stack: Tailwind CSS 4 configured in CSS (`@theme`), shadcn/ui components on Base UI primitives, owned in `apps/web/src/components/ui/`, Lucide icons, `tw-animate-css` for enter and exit, Inter and Geist Mono self-hosted.
+
+## Colors
+
+One accent and near-grey neutrals with a faint green tint taken from the brand charcoal.
+
+- **Brand:** lime (`#C9F663`) on charcoal (`#141810`) in dark contexts; green (`#3D650F`, the `primary` token) and ink (`#20271A`) on light. These are for the logo and brand surfaces.
+- **UI roles** come in `light` and `dark` groups with the same names: `background`, `surface` (panels, menus, dialogs), `sidebar` (a step below the background), `muted` (hover rows, subtle fills), `border` (hairlines), `input` (input borders), `on-surface` and `on-surface-muted` (text), `primary` and `on-primary` (the accent and text on it), `destructive` (delete, failed, conflict). In CSS they are `--background`, `--card`/`--popover`, `--sidebar`, `--muted`, `--border`, `--input`, `--foreground`, `--muted-foreground`, `--primary`, `--primary-foreground` and `--destructive`.
+- **The accent is rare:** the primary action, the focus ring and the selection. Never a background for large areas.
+- **Status colours** always come with an icon and a label: To Do is an empty circle in muted text; In Progress a half-filled circle in amber (`status.in-progress`); Review a circle with a dot in violet (`status.review`); Done a filled circle with a check in green (`status.done`). Blocked is a flag, not a status: a small red badge on the status icon.
+- Code highlighting and GitHub-style callouts have their own token sets in `styles.css` (`--code-*`, `--callout-*`), tuned per theme.
+- Every text and icon pair meets WCAG 2.2 AA in both themes: 4.5:1 for text, 3:1 for icons and borders that carry meaning. On-primary text is 6.9:1 in light and 14.4:1 in dark.
+
+## Typography
+
+The app is dense: 13 px is the base, as in most professional tools.
+
+| Token | Use | Size / line height | Weight |
+| --- | --- | --- | --- |
+| `meta` | Metadata, badges, shortcuts | 12 / 16 | 450 |
+| `body` | Rows, inputs, menus, body text | 13 / 20 | 450 |
+| `page-heading` | Page headings | 15 / 22 | 600 |
+| `issue-title` | An issue's title on its page | 20 / 28 | 600 |
+| `document` | Rendered documents, at most 72 characters wide | 15 / 26 | 400 |
+| `mono` | Issue IDs, paths, branches, code | 13 / 20 | 400 |
+
+Inter sets the UI (and the wordmark); Geist Mono sets IDs (`ATL-12`), file paths, branches and code. Use tabular numbers for IDs, counts and dates. Both fonts are under the SIL Open Font License.
+
+## Layout
+
+The app shell is a sidebar, a main view and a status bar.
+
+- **Sidebar** (240 px, collapsible): search, the project list with the current project highlighted, each project's views, and the theme menu at its foot. Below 768 px it collapses to an icon rail.
+- **Main view:** a header with the breadcrumb, the list or board switch, filters and display options, then the issue list, the board, the document tree or a page.
+- **Opening an issue shows it as a full page** over the list, which keeps its place: Esc, the breadcrumb or the browser's Back return with the issue selected and the scroll where it was. The page's properties rail stays pinned while the body scrolls; under 840 px the properties sit above the body.
+- **The detail panel** beside the list is the alternative view: it opens at 44% of the main view, can be dragged or moved 16 px with the arrow keys on its edge, and keeps the list at least 480 px and itself at least 360 px. Under 840 px it becomes a sheet.
+- **The status bar** is the home of "is everything OK?": local mode, active agents, index state and save state.
+- **Spacing** is a 4 px grid (Tailwind's scale only). Rows are 36 px (32 px compact); toolbar controls are 28 px; hit targets are at least 24 × 24 px even when the icon is 14 px.
+
+What each surface shows without a click:
+
+| Surface | Always visible |
+| --- | --- |
+| Issue row | Status icon, ID, title, priority icon, up to two labels then `+n`, assignee or claiming agent with a live dot, linked-doc indicator, updated time (`now`, `18 m`, `3 h`, `2 d`, then a date; the full time on hover) |
+| Issue page | Title; objective and acceptance criteria as a checklist near the top; the properties rail (status, priority, assignee, claim owner and last heartbeat, milestone, labels, dependencies and blockers, linked docs, branch); then activity |
+| Board card | ID, title, priority, claim owner, blocked flag (the column is the status) |
+| Document page | The file's path, save state, linked issues, and a conflict banner when needed |
+
+Secondary detail (raw history, settings) lives one level down. Never turn an issue into a long form.
+
+## Elevation & Depth
+
+Mostly flat. Borders (`border`, 8% black or white) separate regions; backgrounds step by one level (`sidebar` below `background`, `surface` above it). Shadows are only for floating layers (menus, the command palette, dialogs, drag previews), one soft shadow per level: `0 8px 24px -8px` at 18% black plus `0 2px 6px -2px` at 10% black (`--shadow-popover`).
+
+## Shapes
+
+Three radii: `sm` 6 px for controls, rows and chips; `md` 8 px for menus and popovers; `lg` 12 px for dialogs and sheets. Icons are Lucide at 16 px with a 1.5 stroke, 14 px inside dense rows. The logo's clear space is at least the height of one of its panels.
+
+## Motion & Micro-interactions
+
+Motion is subtle, fast and purposeful: it shows where something came from and where it went.
+
+| Element | Animation | Token |
+| --- | --- | --- |
+| Hover and press on rows and buttons | Background and colour fade | `hover` |
+| Menus, popovers, tooltips | Fade, 4 px slide and 0.98 to 1 scale from the trigger | `popover-in`, `popover-out` |
+| Command palette, dialogs | Fade and 0.97 to 1 scale | `dialog-in`, `dialog-out` |
+| Detail panel, sheets | Slide from the edge with a fade | `panel` |
+| Status change | The status icon's fill animates; the row flashes its status tint once | `panel` |
+| Save check, copy confirmation | The check draws in, then fades | `confirm` |
+| Live agent dot | Slow pulse while the heartbeat is fresh; static grey once stale | `agent-pulse` |
+
+- Nothing but the agent pulse runs longer than 300 ms, and the user never waits for an animation before acting.
+- Animate `opacity` and `transform` only; never layout properties on long lists.
+- Data refreshed in the background updates in place, without motion.
+- Under `prefers-reduced-motion`, drop transforms, keep short opacity fades, and make the agent pulse static.
+
+## Voice & Content Strategy
+
+- Short, plain and calm. Say what happened, what is safe and what to do next: "Couldn't save ATL-12. Your text is kept. Retry or review the newer version."
+- Sentence case everywhere: headings, buttons, menu items.
+- Name things the same in the CLI, MCP and web app: an issue, a doc (never sometimes "wiki"), a claim, a milestone.
+- Humour only in launch copy and empty states, lightly; never in errors, recovery steps, help output or accessibility text.
+- An empty state is one short sentence and one primary action, with no illustration bigger than the text.
+- Times read as relative recency in rows (`18 m`) with the full time on hover; dates are ISO (`2026-12-05`) in data and exports.
+
+## Components
+
+Use the shared components in `apps/web/src/components/ui/`; change a component there when the system needs it, never with a one-off override in a feature. Each component token above has a `-dark` twin with the dark group's values; hover states are separate entries (`issue-row-hover`).
+
+- **Buttons:** one primary button per view at most (`button-primary`); the rest are quiet (ghost or outline). Icon-only buttons have an accessible name and a tooltip.
+- **Issue rows and lists:** `issue-row`, 36 px high, hover fills with `muted`, the selected row is marked with the accent. Issue IDs use `issue-id` (Geist Mono, muted).
+- **Menus and popovers:** `menu`, `surface` background, `md` radius, the popover shadow.
+- **Dialogs and the command palette:** `dialog`, `lg` radius. Create opens a compact dialog with the title focused and `⌘ Enter` to save.
+- **Keyboard chips:** `kbd`, shown in menus, tooltips and the palette so users learn shortcuts by using the app.
+- **Editing:** edit in place (click or the property's shortcut, pick from a filtered menu); no modal forms for single fields. Every change saves at once and shows its state ("Saving…", then a check that fades after 1 s). A stale write never overwrites another change: show a conflict banner and keep the user's text. A board drag is a workflow move; if it is refused, the card returns and the reason shows inline.
+- **Feedback:** nothing for waits under 150 ms; skeleton rows in the real layout above that, never a spinner in content. Offline or a stopped service turns the status bar amber with the reason.
+- **Keyboard:** `⌘ K` palette, `/` search, `C` create, `J`/`K` or arrows to move, `Enter`/`Esc` to open and go back, `X` to select, `S`/`P`/`A`/`L` to set status, priority, assignee and labels, `G` then a letter to go to a view, `⌘ ⇧ P` to switch project, `?` for all shortcuts. The map is `SHORTCUTS` in `apps/web/src/commands.ts`. Single letters never fire while typing or with a menu open, and none takes a browser or OS shortcut.
+
+## Do's and Don'ts
+
+- Do use semantic tokens (`bg-background`, `text-muted-foreground`); don't write raw OKLCH or hex values in components.
+- Do meet WCAG 2.2 AA in both themes and check every new token with a contrast tool.
+- Do show status, priority and conflicts with an icon and a label; don't rely on colour alone.
+- Do show a visible focus ring on every interactive element: a 2 px accent outline with a 2 px offset on `focus-visible`.
+- Do give every drag a keyboard path and keep lists and the board usable with a screen reader.
+- Do follow the system theme by default, with Light or Dark by choice; keep the layout intact at 200% zoom.
+- Do include screenshots in both themes, and a short recording of the key interaction, in any pull request that changes the UI.
+- Don't add a second accent colour, decorative cards, gradients or illustrations.
+- Don't animate longer than 300 ms or block input during an animation.
+- Don't use the lime accent for large fills or body text on light backgrounds.
