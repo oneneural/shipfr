@@ -80,7 +80,7 @@ In this order, against the installed tarball:
    - It searches while smoke-one holds a claim on `ATL-42`: the document by its words, `ATL-42` first as the exact ID, the document first by its exact path, the excluded draft never.
    - The index: `index.sqlite` made 0600, `index status --project` with FTS5 and the project fresh, the same hits with `index.sqlite` deleted, `index rebuild`, and no project byte changed.
    - `doc show` still lists `ATL-42` and the claim is the same; then `--remove-doc` unlinks it.
-   - It unmounts the folder (`documentation: null`, no file under `docs/` changed).
+   - It unmounts the folder (the descriptor as it was before the mount, no file under `docs/` changed).
 10. **Git worktrees.**
     - A second worktree reads and writes the registered checkout's queue, claims included, and names itself in `meta.worktree`.
     - A branch switch on the registered checkout pauses writes from both worktrees (`conflict.branch_switched`, exit 4, the file untouched), while both read the same queue with a warning. Switching back resumes them.
@@ -99,7 +99,7 @@ In this order, against the installed tarball:
     - It mounts `docs` through the service (one `project.edited`) and sees one `document.changed` for a line appended to a document outside ShipFR.
     - It stops the service: the pid is gone when the command returns, and the stream ends with `stopped`. No record or lock is left, and commands run in-process again.
 15. **MCP.** `shipfr mcp start`, driven with hand-written JSON-RPC lines:
-    - `initialize` (2025-11-25), `tools/list` (39 tools), `issue_list` with revisions, and `issue_ready` answering the `issue.ready` envelope.
+    - `initialize` (2025-11-25), `tools/list` (41 tools), `issue_list` with revisions, and `issue_ready` answering the `issue.ready` envelope.
     - `issue_edit` with the revision it read (the file changes), the same edit again (`conflict.stale_revision`, nothing written), and `issue_criteria` adding an acceptance criterion.
     - Stdout held only the answers; it started the service and said so on stderr; closing its stdin exits 0 with the service still running; and `service stop` leaves no record or lock.
 16. **The web app.** `shipfr open --no-browser --json` starts the service.
@@ -112,7 +112,7 @@ In this order, against the installed tarball:
     - Two MCP agents racing for a claim, a stale edit, the service killed mid-write and recovered, and the search index deleted and rebuilt.
     - With the project on the software preset, an agent refused moving its issue to Review with each unchecked acceptance criterion as a reason until it checks them. A check-only move gives the same, and another agent's tick under its claim is refused.
     - In a second project, in a Git repository: a third agent's move to In Progress without a claim refused for the claim, and two launchers running the [launch recipe](../packages/mcp/docs/launch-recipe.md) at once, the loser making no worktree.
-    - In a third project, whose workflow file has a Definition of Done, the agent loop: `mcp doctor` (the project, MCP 2025-11-25, 39 tools), then two agents under profiles calling `issue_next` with claim and start at once.
+    - In a third project, whose workflow file has a Definition of Done, the agent loop: `mcp doctor` (the project, MCP 2025-11-25, 41 tools), then two agents under profiles calling `issue_next` with claim and start at once.
       The loser is refused before any work: no issue, no execution, its move to In Progress refused and unwritten.
     - The winner's context pack (`issue_context`), progress, a handoff, a clean close that keeps the claim, and a resume by the handle in a new session after the other profile's is refused.
     - A submit refused with each unchecked criterion and Definition of Done item as a reason until it checks them, then the submit for review. Every write is attributed to the profile and session.

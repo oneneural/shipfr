@@ -263,6 +263,7 @@ const createIssue = exact<CreateIssueInput>()(
 		labels: list.exactOptional(),
 		estimate: estimate.exactOptional(),
 		due: text.exactOptional(),
+		documents: list.exactOptional(),
 		body: text.exactOptional(),
 		acceptance_criteria: list.exactOptional(),
 		idempotency_key: text.exactOptional(),

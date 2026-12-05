@@ -130,6 +130,7 @@ const EVERY_CREATE_KEY = {
 	labels: ["web"],
 	estimate: { value: 2, unit: "days" },
 	due: "2026-12-15",
+	documents: ["docs/share.md"],
 	body: "Why.\n",
 	acceptance_criteria: ["The link opens it"],
 };
@@ -576,6 +577,12 @@ describe("issue create --input", () => {
 			["--labels", "a"],
 			'{"title": "U", "labels": ["b"]}',
 			'"labels" (--labels or --clear labels)',
+		],
+		[
+			"--add-doc",
+			["--add-doc", "a.md"],
+			'{"title": "U", "documents": ["b.md"]}',
+			'"documents" (--add-doc)',
 		],
 	])("refuses a value given both in the input and by %s", async (_flag, flags, json, named) => {
 		const { api, calls } = recording();

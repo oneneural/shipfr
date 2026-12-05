@@ -1,6 +1,6 @@
 # MCP tools
 
-`shipfr mcp start` serves these 39 tools (`TOOLS` in `src/tools.ts`).
+`shipfr mcp start` serves these 41 tools (`TOOLS` in `src/tools.ts`).
 Every result is the `--json` envelope of the matching CLI command ([output](../../cli/docs/output.md)), so an agent branches on `error.code` exactly as a script does.
 
 ## The tools
@@ -52,7 +52,8 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   - Arguments: `query`, `all?`, `archived?` (with `all`: search archived projects too), `limit?` (1 to 100, default 20), `cursor?`
   - `data`: `SearchResult` with this page's `hits` (exact ID, UID or path first, then text matches, each with a snippet and `highlights`), `total`, `next_cursor`, and for a workspace search `unavailable` and `archived_left_out`
 - `issue_create`, as `shipfr issue create`
-  - Arguments: `title`, `parent?` (ID or UID: a child, `ATL-42.3`), `type?`, `status?`, `priority?`, `assignee?`, `labels?`, `estimate?` (`{ "value": 2, "unit": "days" }`), `due?` (`YYYY-MM-DD`), `body?`, `acceptance_criteria?` (texts, written as AC-1 up; the project's Definition of Done follows),
+  - Arguments: `title`, `parent?` (ID or UID: a child, `ATL-42.3`), `type?`, `status?`, `priority?`, `assignee?`, `labels?`, `estimate?` (`{ "value": 2, "unit": "days" }`), `due?` (`YYYY-MM-DD`),
+    `documents?` (paths from `doc_list` to link, each once, as `--add-doc`: one that is not a document is `not_found.document` with `details.reason`, and no issue is created), `body?`, `acceptance_criteria?` (texts, written as AC-1 up; the project's Definition of Done follows),
     `idempotency_key?`
   - `data`: `IssueCreate`: the new issue with its `revision`
 - `issue_comment`, as `shipfr issue comment`
@@ -124,6 +125,13 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
 - `doc_update`, as `shipfr doc update`
   - Arguments: `path` (or a record ID), `expected_revision`, `body?`, and `title?`, `status?`, `date?`, `superseded_by?` (`null` clears one), `idempotency_key?`
   - `data`: `DocWriteResult`: `change` `updated` or `unchanged`, the `document` read back, `previous_revision`
+- `doc_mount`, as `shipfr doc mount`
+  - Arguments: `path` (a folder, `.` or one Markdown file, relative to the project root), `key?` (made from the path when left out), `exclude?` (patterns relative to the mount), `landing?`, `expected_revision?` (the descriptor's, from `project_show`), `idempotency_key?`
+  - `data`: `DocMountResult`: `change` `mounted`, the `mount`, the descriptor's `previous_revision` and `revision`.
+    The CLI's errors: `invalid_input` with `details.reason` (`path_form`, `excluded`, `key`, `exclude`, `landing`, `missing`, `outside_root`, `not_markdown`), `conflict.mount_exists`, `conflict.stale_revision`, `edit.refused`
+- `doc_unmount`, as `shipfr doc unmount`
+  - Arguments: `key`, `expected_revision?`, `idempotency_key?`
+  - `data`: `DocMountResult`: `change` `unmounted` and the `mount` removed; with the last mount the `documentation` key goes too. An unknown key is `not_found.mount` with `details.mounts`
 - `milestone_list`, as `shipfr milestone list`
   - Arguments: `limit?`, `cursor?`
   - `data`: `MilestoneList` with this page's `milestones` (each with `status`, `due`, `revision` and `progress`: `done` out of `total`, the issues not canceled, with `open`, `canceled` and `by_status`), `total`, `next_cursor`

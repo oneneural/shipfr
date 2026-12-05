@@ -204,7 +204,10 @@ export async function mountDocs(
 	});
 }
 
-/** Removes a mount, by key, from the descriptor's `documentation` list: its item's lines go, nothing else. */
+/**
+ * Removes a mount, by key, from the descriptor's `documentation` list: its item's lines go, nothing else. With the
+ * last mount the key's own line goes too, so the descriptor reads as if docs were never mounted (SHIP-305.1).
+ */
 export async function unmountDocs(
 	ports: MountPorts,
 	project: ProjectDetail,
@@ -258,7 +261,11 @@ export async function unmountDocs(
 			exclude: [],
 			landing: null,
 		};
-		return { edit: { key: "documentation", removeAt: index }, mount, change: "unmounted" };
+		return {
+			edit: { key: "documentation", removeAt: index, removeKeyWhenEmpty: true },
+			mount,
+			change: "unmounted",
+		};
 	});
 }
 

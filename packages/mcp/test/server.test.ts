@@ -156,7 +156,7 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("tools/list", () => {
-	it("lists the thirty-nine tools with titles, annotations and object input schemas", async () => {
+	it("lists the forty-one tools with titles, annotations and object input schemas", async () => {
 		const client = await connect(fakeApi());
 		const { tools } = await client.listTools();
 		expect(tools.map((t) => t.name)).toStrictEqual([
@@ -194,6 +194,8 @@ describe("tools/list", () => {
 			"issue_submit",
 			"doc_create",
 			"doc_update",
+			"doc_mount",
+			"doc_unmount",
 			"milestone_list",
 			"milestone_show",
 			"milestone_create",
@@ -272,6 +274,28 @@ describe("tools/list", () => {
 		expect(Object.keys(byName.issue_create?.inputSchema.properties ?? {})).toContain(
 			"idempotency_key",
 		);
+		expect(Object.keys(byName.issue_create?.inputSchema.properties ?? {})).toContain("documents");
+		// SHIP-305.1: the CLI's arguments, `doc mount <path>` and `doc unmount <key>`.
+		expect(Object.keys(byName.doc_mount?.inputSchema.properties ?? {})).toStrictEqual([
+			"project",
+			"path",
+			"key",
+			"exclude",
+			"landing",
+			"expected_revision",
+			"idempotency_key",
+		]);
+		expect(byName.doc_mount?.inputSchema.required).toStrictEqual(["path"]);
+		expect(Object.keys(byName.doc_unmount?.inputSchema.properties ?? {})).toStrictEqual([
+			"project",
+			"key",
+			"expected_revision",
+			"idempotency_key",
+		]);
+		expect(byName.doc_unmount?.inputSchema.required).toStrictEqual(["key"]);
+		for (const name of ["doc_mount", "doc_unmount"]) {
+			expect(byName[name]?.annotations?.readOnlyHint).toBe(false);
+		}
 		expect(byName.issue_list?.inputSchema.additionalProperties).toBe(false);
 		// The token and the actor come from the server, never from the agent.
 		expect(Object.keys(byName.issue_claim?.inputSchema.properties ?? {})).toStrictEqual([
@@ -593,6 +617,41 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 				title: "T",
 				body: "B\n",
 			},
+		],
+		[
+			"doc_mount",
+			{
+				project: "ATL",
+				path: "docs",
+				key: "guides",
+				exclude: ["drafts"],
+				landing: "README.md",
+				expected_revision: "sha256:abc",
+				idempotency_key: "k-m",
+			},
+			"mountDocs",
+			{
+				scope: { cwd: CWD, project: "ATL" },
+				path: "docs",
+				key: "guides",
+				exclude: ["drafts"],
+				landing: "README.md",
+				expected_revision: "sha256:abc",
+				idempotency_key: "k-m",
+			},
+		],
+		["doc_mount", { path: "." }, "mountDocs", { scope: { cwd: CWD }, path: "." }],
+		[
+			"doc_unmount",
+			{ key: "docs", expected_revision: "sha256:abc", idempotency_key: "k-u" },
+			"unmountDocs",
+			{ scope: { cwd: CWD }, key: "docs", expected_revision: "sha256:abc", idempotency_key: "k-u" },
+		],
+		[
+			"issue_create",
+			{ title: "T", documents: ["docs/spec.md", "README.md"] },
+			"createIssue",
+			{ scope: { cwd: CWD }, title: "T", documents: ["docs/spec.md", "README.md"] },
 		],
 		[
 			"doc_update",
@@ -1858,7 +1917,7 @@ describe("server_info", () => {
 			service: { version: "1.2.3", current: true },
 			tools: { count: TOOLS.length, names: TOOLS.map((t) => t.name) },
 		});
-		expect(data.tools.count).toBe(39);
+		expect(data.tools.count).toBe(41);
 		expect(JSON.stringify(envelope)).not.toContain(TOKEN);
 		expect(calls).toContainEqual(["showProject", { cwd: CWD }]);
 	});

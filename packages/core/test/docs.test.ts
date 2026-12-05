@@ -454,10 +454,84 @@ describe("unmountDocs", () => {
 		expect(content.documents.has(`${ROOT}/docs/guide.md`)).toBe(true);
 	});
 
-	it("writes `null` when the last mount goes", async () => {
-		const { api, descriptor } = atlas(["documentation:", "  - key: docs", "    path: docs"]);
+	it("removes the `documentation` key when the last mount goes, as if it was never mounted (SHIP-305.1)", async () => {
+		const { api, descriptor, content } = atlas([
+			"documentation:",
+			"  - key: docs",
+			"    path: docs",
+		]);
+		const result = value(await api.unmountDocs({ scope, key: "docs" }));
+		expect(descriptor()).toBe(descriptorText(ATLAS_UID, "ATL", "Atlas"));
+		expect(result.revision).toBe(revisionOf(encoder.encode(descriptor())));
+		expect(content.descriptorWrites).toMatchObject([
+			{ edit: { key: "documentation", removeAt: 0, removeKeyWhenEmpty: true }, locked: true },
+		]);
+	});
+
+	it("gives back the descriptor's bytes after a mount and an unmount on a project without the key", async () => {
+		const { api, descriptor } = atlas([]);
+		const before = descriptor();
+		value(await api.mountDocs({ scope, path: "docs", exclude: ["drafts"] }));
+		expect(descriptor()).not.toBe(before);
 		value(await api.unmountDocs({ scope, key: "docs" }));
-		expect(descriptor()).toContain("documentation: null\n");
+		expect(descriptor()).toBe(before);
+	});
+
+	it("leaves the last mount in place when the expected revision is stale", async () => {
+		const { api, descriptor, content } = atlas([
+			"documentation:",
+			"  - key: docs",
+			"    path: docs",
+		]);
+		const before = descriptor();
+		expect(
+			error(
+				await api.unmountDocs({ scope, key: "docs", expected_revision: "sha256:00000000000000" }),
+			),
+		).toMatchObject({ code: "conflict.stale_revision", details: { file: ".shipfr/project.md" } });
+		expect(descriptor()).toBe(before);
+		expect(content.descriptorWrites).toStrictEqual([]);
+	});
+
+	it("writes nothing when the descriptor changes outside ShipFR between its read and its write", async () => {
+		const { api, descriptor, content } = atlas([
+			"documentation:",
+			"  - key: docs",
+			"    path: docs",
+		]);
+		const outside = descriptorText(ATLAS_UID, "ATL", "Atlas", [
+			"documentation:",
+			"  - key: docs",
+			"    path: docs",
+			"# added by hand",
+		]);
+		const edit = content.editDescriptorList.bind(content);
+		content.editDescriptorList = async (root, asked, journal) => {
+			content.descriptors.set(ROOT, encoder.encode(outside));
+			return edit(root, asked, journal);
+		};
+		const failed = error(await api.unmountDocs({ scope, key: "docs" }));
+		expect(failed).toMatchObject({
+			code: "conflict.stale_revision",
+			details: { current_revision: revisionOf(encoder.encode(outside)) },
+		});
+		expect(descriptor()).toBe(outside);
+		expect(content.descriptorWrites).toStrictEqual([]);
+	});
+
+	it("refuses to remove a last mount whose value holds a comment, unchanged", async () => {
+		const { api, descriptor } = atlas([
+			"documentation:",
+			"  # the only mount",
+			"  - key: docs",
+			"    path: docs",
+		]);
+		const before = descriptor();
+		expect(error(await api.unmountDocs({ scope, key: "docs" }))).toMatchObject({
+			code: "edit.refused",
+			details: { diagnostics: [{ code: "refused.value_comment" }] },
+		});
+		expect(descriptor()).toBe(before);
 	});
 
 	it("refuses a key that isn't mounted, or isn't a key", async () => {

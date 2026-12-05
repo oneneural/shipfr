@@ -76,6 +76,7 @@ const createSchema = exact<CreateJson>()(
 		labels: list.exactOptional(),
 		estimate: estimate.exactOptional(),
 		due: text.exactOptional(),
+		documents: list.exactOptional(),
 		body: text.exactOptional(),
 		acceptance_criteria: list.exactOptional(),
 	}),
@@ -137,6 +138,7 @@ const CREATE_TAKES = {
 	labels: LIST,
 	estimate: ESTIMATE,
 	due: STRING,
+	documents: LIST,
 	body: STRING,
 	acceptance_criteria: LIST,
 } as const satisfies Record<keyof CreateJson, string>;
@@ -205,18 +207,25 @@ export function readEditJson(io: CliIo, shown: string, path: string): Promise<Re
 	return readJson(io, shown, path, editSchema, EDIT_TAKES);
 }
 
+/** The flags that set a key of `issue create` where they differ from `issue edit`'s. */
+export const CREATE_FLAGS: Readonly<Record<string, string>> = { documents: "--add-doc" };
+
 /**
- * The usage message when the input and the flags both give a key, or null. `flagged` are the keys the flags set.
+ * The usage message when the input and the flags both give a key, or null. `flagged` are the keys the flags set, and
+ * `flags` names a command's own flag for a key where it differs from `FLAGS`.
  */
 export function bothWays(
 	input: Readonly<Record<string, unknown>>,
 	flagged: readonly string[],
 	path: string,
+	flags: Readonly<Record<string, string>> = {},
 ): string | null {
 	const twice = flagged.filter((key) => input[key] !== undefined);
 	if (twice.length === 0) return null;
 	const from = path === "-" ? "standard input" : path;
-	const named = twice.map((key) => `"${key}" (${FLAGS[key] ?? `--${key}`})`).join(", ");
+	const named = twice
+		.map((key) => `"${key}" (${flags[key] ?? FLAGS[key] ?? `--${key}`})`)
+		.join(", ");
 	return `Give each value once: ${named} ${twice.length === 1 ? "is" : "are"} in ${from} and in a flag too. Nothing was written.`;
 }
 

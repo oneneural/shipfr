@@ -181,6 +181,101 @@ describe("linking documents with issue edit", () => {
 	});
 });
 
+// SHIP-305.1: `issue create` links documents at creation, with the same rules and refusals as `issue edit`.
+describe("linking documents with issue create", () => {
+	const create = (api: ReturnType<typeof atlas>["api"], input: Record<string, unknown> = {}) =>
+		api.createIssue({ scope, title: "Write the spec", ...input });
+
+	it("writes `documents` as a block list after the other keys, in the listed spelling, and shows them", async () => {
+		const { api, content } = atlas();
+		const created = value(
+			await create(api, { due: "2026-12-31", documents: ["docs/spec.md", "docs/café.md"] }),
+		);
+		expect(created.issue.id).toBe("ATL-11");
+		expect(created.issue.documents).toStrictEqual(["docs/spec.md", "docs/café.md"]);
+		const text = decoder.decode(content.issueBytes(ROOT, "ATL-11-write-the-spec.md"));
+		expect(text).toContain(
+			'due: "2026-12-31"\ndocuments:\n  - docs/spec.md\n  - docs/café.md\n---\n',
+		);
+		expect(content.issueCreates).toMatchObject([{ locked: true }]);
+		const shown = value(await api.showIssue({ scope, ref: "ATL-11" }));
+		expect(shown.documents.map((d) => [d.path, d.resolved, d.title])).toStrictEqual([
+			["docs/spec.md", true, "The spec"],
+			["docs/café.md", true, "Café"],
+		]);
+		expect(shown.issue.diagnostics).toStrictEqual([]);
+	});
+
+	it("writes no key for an empty list", async () => {
+		const { api, content } = atlas();
+		value(await create(api, { documents: [] }));
+		expect(decoder.decode(content.issueBytes(ROOT, "ATL-11-write-the-spec.md"))).not.toContain(
+			"documents",
+		);
+	});
+
+	it("refuses a path that is not a document, with its reason, creating no file", async () => {
+		const cases: [string, string][] = [
+			["../x.md", "path_form"],
+			["docs/nope.md", "missing"],
+			["docs/drafts/wip.md", "excluded"],
+			["docs/notes.txt", "not_markdown"],
+			["README.md", "outside_mount"],
+			["docs/big.md", "too_large"],
+			[".shipfr/project.md", "excluded"],
+			["docs/guide.md", "missing"],
+		];
+		for (const [path, reason] of cases) {
+			const { api, content, ports } = atlas();
+			const failed = error(await create(api, { documents: ["docs/spec.md", path] }));
+			expect(failed).toMatchObject({ code: "not_found.document", details: { path, reason } });
+			expect(failed.hint).toBeDefined();
+			expect(content.issueCreates).toStrictEqual([]);
+			expect(() => content.issueBytes(ROOT, "ATL-11-write-the-spec.md")).toThrow();
+			expect(ports.events.changes).toStrictEqual([]);
+		}
+	});
+
+	it("checks the shape before anything is read: a repeat, NUL, or not a list", async () => {
+		const asked = [
+			["docs/spec.md", "docs/spec.md"],
+			["docs/café.md", "docs/café.md"],
+			["docs/a\0.md"],
+			"docs/spec.md",
+		];
+		for (const documents of asked) {
+			const { api, content } = atlas();
+			expect(error(await create(api, { documents }))).toMatchObject({
+				code: "invalid_input",
+				details: { field: "documents" },
+			});
+			expect(content.documentCalls).toStrictEqual([]);
+			expect(content.issueCreates).toStrictEqual([]);
+		}
+	});
+
+	it("makes the same check in a dry run, writing nothing", async () => {
+		const { api, content } = atlas();
+		const would = value(await create(api, { documents: ["docs/spec.md"], dry_run: true }));
+		expect(would).toMatchObject({ dry_run: true, issue: { documents: ["docs/spec.md"] } });
+		expect(error(await create(api, { documents: ["docs/nope.md"], dry_run: true })).code).toBe(
+			"not_found.document",
+		);
+		expect(content.issueCreates).toStrictEqual([]);
+	});
+
+	it("answers a keyed repeat from its receipt, and refuses the key for other documents", async () => {
+		const { api, content } = atlas();
+		const first = value(await create(api, { documents: ["docs/spec.md"], idempotency_key: KEY }));
+		const again = value(await create(api, { documents: ["docs/spec.md"], idempotency_key: KEY }));
+		expect(again).toStrictEqual(first);
+		expect(content.issueCreates).toHaveLength(1);
+		expect(
+			error(await create(api, { documents: ["docs/café.md"], idempotency_key: KEY })).code,
+		).toBe("conflict.idempotency_reused");
+	});
+});
+
 describe("issue show lists linked documents", () => {
 	it("with each one's title and mount, and a warning for each that doesn't resolve", async () => {
 		const { api } = atlas([

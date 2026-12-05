@@ -370,6 +370,8 @@ export interface DescriptorListEdit {
 	readonly key: string;
 	readonly append?: Readonly<Record<string, string | readonly string[]>>;
 	readonly removeAt?: number;
+	/** With `removeAt`: the key's lines go with the last item, instead of `null` in its place (SHIP-305.1). */
+	readonly removeKeyWhenEmpty?: boolean;
 	readonly expectedRevision: string;
 }
 

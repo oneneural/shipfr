@@ -74,10 +74,13 @@ export type EditSourceError =
 	| { readonly code: "refused"; readonly diagnostics: readonly SourceDiagnostic[] }
 	| { readonly code: "invalid_input"; readonly message: string };
 
-/** How one key was edited: its value's bytes replaced in place, or one line inserted before the closing `---`. */
+/**
+ * How one key was edited: its value's bytes replaced in place, one line inserted before the closing `---`, or (a list
+ * whose last item went, with `removeKeyWhenEmpty`) the key's lines removed.
+ */
 export interface EditedKey {
 	readonly key: string;
-	readonly how: "replaced" | "inserted";
+	readonly how: "replaced" | "inserted" | "removed";
 }
 
 export type EditSourceResult =

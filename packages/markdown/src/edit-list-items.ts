@@ -40,6 +40,11 @@ export interface EditListItemsInput {
 	readonly append?: ItemData;
 	/** The 0-based index of the item whose lines are deleted. Not with `append`. */
 	readonly removeAt?: number;
+	/**
+	 * With `removeAt`: when the last item goes, delete the key's lines (its line and every item's) instead of writing
+	 * `null` in place of the value, as if the key had never been there (SHIP-305.1).
+	 */
+	readonly removeKeyWhenEmpty?: boolean;
 	/** The revision the caller read. The edit applies only if the file still has exactly this content. */
 	readonly expectedRevision: string;
 }
@@ -50,9 +55,10 @@ const NESTED_INDENT = "  ";
 /**
  * Whole-item edits of a block list of block mappings, such as the descriptor's `documentation` (ADR 0010): append an
  * item after the last item's last line (inserting the list when the key is missing or reads as null), or delete
- * one item's lines (`null` in place of the value when it was the only one). Never edits inside an item. Pure:
- * returns new bytes; every byte outside the splice is the original byte, and the result must read back as the old
- * list plus or minus the item with every other key and the body unchanged.
+ * one item's lines (`null` in place of the value when it was the only one, or with `removeKeyWhenEmpty` the key's
+ * lines too). Never edits inside an item. Pure: returns new bytes; every byte outside the splice is the original
+ * byte, and the result must read back as the old list plus or minus the item (or without the key) with every other
+ * key and the body unchanged.
  */
 export function editListItems(bytes: Uint8Array, input: EditListItemsInput): EditSourceResult {
 	const invalid = checkInput(input);
@@ -82,7 +88,7 @@ export function editListItems(bytes: Uint8Array, input: EditListItemsInput): Edi
 	if (planned.kind === "invalid") return fail({ code: "invalid_input", message: planned.message });
 
 	const next = spliceBytes(bytes, source.text, planned.splices);
-	const unsafe = verify(source, next, key, planned.expected);
+	const unsafe = verify(source, next, key, planned.expected, planned.how === "removed");
 	if (unsafe !== null) return fail({ code: "refused", diagnostics: [unsafe] });
 	return {
 		ok: true,
@@ -99,15 +105,15 @@ type ItemsPlan =
 	| {
 			readonly kind: "splice";
 			readonly splices: readonly Splice[];
-			readonly how: "replaced" | "inserted";
-			/** The key's data after the edit: the new list, or null when the last item went. */
+			readonly how: "replaced" | "inserted" | "removed";
+			/** The key's data after the edit: the new list, or null when the last item went (or the key with it). */
 			readonly expected: unknown;
 	  }
 	| { readonly kind: "refuse"; readonly diagnostic: SourceDiagnostic }
 	| { readonly kind: "invalid"; readonly message: string };
 
 function planItems(source: IssueSource, input: EditListItemsInput): ItemsPlan {
-	const { key, append, removeAt } = input;
+	const { key, append, removeAt, removeKeyWhenEmpty } = input;
 	const { text, block } = source;
 	const pair = findPair(source.root, key);
 	const asData = (item: ItemData): Record<string, unknown> =>
@@ -159,6 +165,16 @@ function planItems(source: IssueSource, input: EditListItemsInput): ItemsPlan {
 	const index = removeAt ?? -1;
 	if (index >= items.length) {
 		return { kind: "invalid", message: `\`${key}\` has no item ${index}.` };
+	}
+	if (items.length === 1 && removeKeyWhenEmpty === true) {
+		// Every line from the key's to the list's last: a comment inside them was refused above, so none is lost.
+		const start = lineStart(text, plan.at((plan.pair.key as Node).range?.[0] ?? 0));
+		return {
+			kind: "splice",
+			splices: [{ start, end: listEnd(plan, value), insert: "" }],
+			how: "removed",
+			expected: null,
+		};
 	}
 	if (items.length === 1) {
 		const cleared = planClearCollection(plan, value);
@@ -376,10 +392,17 @@ function asRefusal(planned: Planned): ItemsPlan {
 	return { kind: "refuse", diagnostic: planned.diagnostic };
 }
 
-function checkInput({ key, append, removeAt }: EditListItemsInput): string | null {
+function checkInput({
+	key,
+	append,
+	removeAt,
+	removeKeyWhenEmpty,
+}: EditListItemsInput): string | null {
 	if (!SIMPLE_KEY.test(key)) return `"${key}" is not a key ShipFR edits.`;
 	if ((append === undefined) === (removeAt === undefined))
 		return "Give either an item to append or one to remove.";
+	if (removeKeyWhenEmpty !== undefined && removeAt === undefined)
+		return "Removing the key when the list is empty goes with a removal only.";
 	if (removeAt !== undefined) {
 		return Number.isInteger(removeAt) && removeAt >= 0
 			? null
@@ -397,19 +420,25 @@ function checkInput({ key, append, removeAt }: EditListItemsInput): string | nul
 	return null;
 }
 
-/** The edited file must parse, hold `expected` under `key`, and keep every other key's data and the body. */
+/**
+ * The edited file must parse, hold `expected` under `key` (or, `removed`, not hold `key` at all), and keep every other
+ * key's data and the body.
+ */
 function verify(
 	source: IssueSource,
 	next: Uint8Array,
 	key: string,
 	expected: unknown,
+	removed: boolean,
 ): SourceDiagnostic | null {
 	const reread = readIssueSource(next);
 	const others = (data: Readonly<Record<string, unknown>>): Record<string, unknown> =>
 		Object.fromEntries(Object.entries(data).filter(([k]) => k !== key));
 	const ok =
 		reread.ok &&
-		isDeepStrictEqual(reread.source.data[key] ?? null, expected) &&
+		(removed
+			? !Object.hasOwn(reread.source.data, key)
+			: isDeepStrictEqual(reread.source.data[key] ?? null, expected)) &&
 		isDeepStrictEqual(others(reread.source.data), others(source.data)) &&
 		bodyOf(reread.source) === bodyOf(source);
 	if (ok) return null;

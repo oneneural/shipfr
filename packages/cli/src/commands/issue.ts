@@ -14,6 +14,7 @@ import {
 } from "./issue-input.ts";
 import {
 	bothWays,
+	CREATE_FLAGS,
 	type CreateJson,
 	type EditJson,
 	readCreateJson,
@@ -177,6 +178,12 @@ export function registerIssue(cli: Runner, program: Command): Command {
 			'a number and a unit: points, hours or days, such as "3 points"',
 		)
 		.option("--due <date>", "the due date, YYYY-MM-DD")
+		.option(
+			"--add-doc <path>",
+			"link a document by its path from the project root (shipfr doc list); repeat for more",
+			collect,
+			[] as string[],
+		)
 		.option("--body-file <path>", "the body: this file's text, or standard input with -")
 		.option(
 			"--ac <text>",
@@ -205,7 +212,7 @@ export function registerIssue(cli: Runner, program: Command): Command {
 				const read = await readCreateJson(cli.io, "issue create", options.input);
 				if (!read.ok) return cli.fail("issue.create", read.error);
 				json = read.value;
-				const both = bothWays(json, createFlagged(options), options.input);
+				const both = bothWays(json, createFlagged(options), options.input, CREATE_FLAGS);
 				if (both !== null) return cli.usage(both);
 			}
 			const title = options.title ?? json.title;
@@ -249,6 +256,8 @@ export function registerIssue(cli: Runner, program: Command): Command {
 				...(labels === undefined ? {} : { labels }),
 				...(estimate === undefined ? {} : { estimate }),
 				...(options.due === undefined ? {} : { due: options.due }),
+				// Paths are passed as given (a file name may hold a comma); core checks each.
+				...(options.addDoc.length === 0 ? {} : { documents: options.addDoc }),
 				...(body === undefined ? {} : { body }),
 				...(options.ac.length === 0 ? {} : { acceptance_criteria: options.ac }),
 				...(options.dryRun === true ? { dry_run: true } : {}),
@@ -545,6 +554,7 @@ function createFlagged(options: CreateOptions): string[] {
 		["labels", options.labels !== undefined],
 		["estimate", options.estimate !== undefined],
 		["due", options.due !== undefined],
+		["documents", options.addDoc.length > 0],
 		["body", options.bodyFile !== undefined],
 		["acceptance_criteria", options.ac.length > 0],
 	];

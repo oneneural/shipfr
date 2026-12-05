@@ -90,9 +90,8 @@ documentation:
 			"Unmounted `docs` from .shipfr/project.md; docs is untouched.",
 		);
 		value(await m.run(["doc", "unmount", "readme", "--json"], atlas));
-		expect(descriptor(atlas)).toBe(
-			original.replace(DESCRIPTOR_TAIL, `${DESCRIPTOR_TAIL.slice(0, -3)}documentation: null\n---`),
-		);
+		// The last unmount takes the key with it: the descriptor is byte for byte as before (SHIP-305.1).
+		expect(descriptor(atlas)).toBe(original);
 		expect(snapshot(join(atlas, "docs"))).toStrictEqual(others);
 	});
 

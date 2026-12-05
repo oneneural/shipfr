@@ -199,6 +199,97 @@ describe("whole-item edits of documentation change only the item's lines", () =>
 	});
 });
 
+// SHIP-305.1: with `removeKeyWhenEmpty`, removing the last item deletes the key's lines, as if it had never been there.
+const DROP_CASES: readonly Omit<EditCase, "edit" | "after">[] = [
+	{
+		name: "one",
+		golden: "one-remove-key",
+		from: "documentation:\n  - key: docs\n    path: docs\n    exclude:\n      - drafts\n    landing: README.md\n",
+		to: "",
+	},
+	{
+		name: "column0",
+		golden: "column0-remove-key",
+		from: "documentation:\n- key: docs\n  path: docs\n",
+		to: "",
+	},
+	{
+		name: "one-crlf-bom",
+		golden: "one-crlf-bom-remove-key",
+		from: nl(
+			"documentation:\n  - key: docs\n    path: docs\n    exclude:\n      - drafts\n",
+			"\r\n",
+		),
+		to: "",
+	},
+];
+
+describe("removing the last item with removeKeyWhenEmpty deletes the key's lines only", () => {
+	it.each(DROP_CASES)("$golden", ({ name, golden, from, to }) => {
+		const original = fixture(`documentation/${name}`);
+		const result = edit(original, { removeAt: 0, removeKeyWhenEmpty: true });
+		if (!result.ok) throw new Error(JSON.stringify(result.error));
+		expect(result.edited).toEqual([{ key: "documentation", how: "removed" }]);
+		expect(result.revision).toBe(revisionOf(result.bytes));
+
+		const path = expectedPath(`documentation/${golden}`);
+		if (update && !existsSync(path)) writeFileSync(path, result.bytes);
+		expect(Buffer.from(result.bytes).equals(readFileSync(path))).toBe(true);
+
+		const text = Buffer.from(original).toString("utf8");
+		expect(text.split(from).length).toBe(2);
+		expect(Buffer.from(result.bytes).toString("utf8")).toBe(text.replace(from, to));
+
+		const before = parseSource(original);
+		const reread = parseSource(result.bytes);
+		if (!before.ok || !reread.ok) throw new Error("does not parse");
+		expect(Object.hasOwn(reread.data, "documentation")).toBe(false);
+		const { documentation: _b, ...restBefore } = before.data;
+		expect(reread.data).toStrictEqual(restBefore);
+		expect(reread.body).toBe(before.body);
+	});
+
+	it("gives back the original bytes after a mount and an unmount on a descriptor without the key", () => {
+		const original = fixture("documentation/missing");
+		const mounted = edit(original, { append: { key: "docs", path: "docs" } });
+		if (!mounted.ok) throw new Error(JSON.stringify(mounted.error));
+		const unmounted = edit(mounted.bytes, { removeAt: 0, removeKeyWhenEmpty: true });
+		if (!unmounted.ok) throw new Error(JSON.stringify(unmounted.error));
+		expect(Buffer.from(unmounted.bytes).equals(Buffer.from(original))).toBe(true);
+	});
+
+	it("still removes only the item when others stay", () => {
+		const original = fixture("documentation/two");
+		const plain = edit(original, { removeAt: 1 });
+		const flagged = edit(original, { removeAt: 1, removeKeyWhenEmpty: true });
+		if (!plain.ok || !flagged.ok) throw new Error("refused");
+		expect(Buffer.from(flagged.bytes).equals(Buffer.from(plain.bytes))).toBe(true);
+	});
+
+	it("refuses, untouched, what it refuses without the flag", () => {
+		for (const [name, code] of [
+			["comment-inside", "refused.value_comment"],
+			["flow-list", "refused.value_shape"],
+			["anchor", "refused.value_anchor"],
+		] as const) {
+			const result = edit(fixture(`documentation/${name}`), {
+				removeAt: 0,
+				removeKeyWhenEmpty: true,
+			});
+			expect(result).toMatchObject({
+				ok: false,
+				error: { code: "refused", diagnostics: [{ code }] },
+			});
+		}
+	});
+
+	it("is only for a removal", () => {
+		expect(
+			edit(fixture("documentation/two"), { append: README, removeKeyWhenEmpty: true }),
+		).toMatchObject({ ok: false, error: { code: "invalid_input" } });
+	});
+});
+
 describe("lists ShipFR can't edit item by item are refused, untouched", () => {
 	it.each([
 		["flow-list", "refused.value_shape", 6],

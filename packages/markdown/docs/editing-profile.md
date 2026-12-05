@@ -152,7 +152,7 @@ Until v0.1.0-pre.1 these codes named the status (`refused.status_alias` and the 
 
 ## Lists of mappings
 
-`editListItems(bytes, { key, append?, removeAt?, expectedRevision })` adds or removes one whole item of a top-level block list of block mappings, such as the descriptor's `documentation` ([ADR 0010](../../../docs/adr/0010-documents-are-mounted-in-place-and-linked-by-path.md#editing-the-two-keys)).
+`editListItems(bytes, { key, append?, removeAt?, removeKeyWhenEmpty?, expectedRevision })` adds or removes one whole item of a top-level block list of block mappings, such as the descriptor's `documentation` ([ADR 0010](../../../docs/adr/0010-documents-are-mounted-in-place-and-linked-by-path.md#editing-the-two-keys)).
 An item's values are strings or lists of strings.
 The goldens are in `test/fixtures/documentation/`.
 
@@ -162,11 +162,12 @@ The goldens are in `test/fixtures/documentation/`.
 | `null`, `~` or no value | The items after the key's line; the null text and the spaces after the colon go, a comment on the line stays (`documentation: null # none yet` becomes `documentation: # none yet`) |
 | A block list of block mappings, indented or not | Append: the item's lines after the last item, with the first item's dash and indent and the file's newline. Remove: the item's lines, from its dash to the next item's dash (or the end of the list). Every other byte stays |
 | One item, removed | `null` in place of the list, as a clear does |
+| One item, removed with `removeKeyWhenEmpty` | The key's lines: its own line and every item's line go, and nothing else, so the file reads as if the key was never there. A comment line above the key or after the list stays (`doc unmount` of the last mount, [ADR 0010](../../../docs/adr/0010-documents-are-mounted-in-place-and-linked-by-path.md#2026-12-05-the-last-unmount-removes-the-key-and-issues-link-at-creation-ship-3051)) |
 
 Refused, with the codes above: a flow list or a flow item (`refused.value_shape`), an item that is not a mapping or holds a nested mapping or a list of non-strings (`refused.value_shape`), a comment anywhere inside the list (`refused.value_comment`), an anchor, alias or tag on the list,
 an item or an entry, and a multi-line scalar.
 Each new value is plain when it reads back the same and is not a YAML 1.1 boolean, otherwise double-quoted.
-The result is read back as for any edit (`refused.unsafe_edit`).
+The result is read back as for any edit (`refused.unsafe_edit`); after a key removal it must not hold the key at all.
 
 ## Reading a document
 

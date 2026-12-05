@@ -1317,9 +1317,9 @@ try {
 
 	json(["doc", "unmount", "docs"], work, "doc.unmount", true);
 	check(
-		readFileSync(descriptorFile, "utf8").includes("\ndocumentation: null\n---\n") &&
+		readFileSync(descriptorFile, "utf8") === descriptorBefore &&
 			JSON.stringify(treeState(join(work, "docs"))) === JSON.stringify(docsBefore),
-		"doc unmount leaves documentation: null, and no file under docs/ changed",
+		"doc unmount of the last mount gives back the descriptor as it was before the mount, and no file under docs/ changed",
 	);
 
 	// Git worktrees (ADR 0008): a second worktree reaches the registered checkout's queue, and a branch switch there
@@ -1839,7 +1839,9 @@ try {
 			JSON.stringify([
 				"doc_create",
 				"doc_list",
+				"doc_mount",
 				"doc_show",
+				"doc_unmount",
 				"doc_update",
 				"execution_handoff",
 				"execution_list",
@@ -1877,7 +1879,7 @@ try {
 				"server_info",
 				"workflow_show",
 			]),
-		`tools/list gives the thirty-nine tools (${toolNames.join(", ")})`,
+		`tools/list gives the forty-one tools (${toolNames.join(", ")})`,
 	);
 	const mcpList = await tool("issue_list", {});
 	const mcpRows = (mcpList.data?.issues as { id: string; revision: string }[] | undefined) ?? [];

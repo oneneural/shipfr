@@ -1157,6 +1157,26 @@ describe("issue commands", () => {
 		expect(seen).toMatchObject({ body: "" });
 	});
 
+	it("passes issue create's --add-doc as given, as documents, in order (SHIP-305.1)", async () => {
+		let seen: unknown;
+		const api = fakeApi({ ok: false, error: { code: "internal", message: "stop" } });
+		api.createIssue = async (input) => {
+			seen = input;
+			return { ok: false, error: { code: "internal", message: "stop" } };
+		};
+		await run(
+			["issue", "create", "--title", "T", "--add-doc", "docs/a, b.md", "--add-doc", "README.md"],
+			api,
+		);
+		expect(seen).toStrictEqual({
+			scope: { cwd: "/home/dana/dev/atlas" },
+			title: "T",
+			documents: ["docs/a, b.md", "README.md"],
+		});
+		await run(["issue", "create", "--title", "T"], api);
+		expect(seen).not.toHaveProperty("documents");
+	});
+
 	it("passes --add-doc and --remove-doc as given, and --clear documents as null (SHIP-13.4)", async () => {
 		let seen: unknown;
 		const api = fakeApi({ ok: false, error: { code: "internal", message: "stop" } });

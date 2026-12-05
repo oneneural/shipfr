@@ -14,6 +14,7 @@ export interface CreateOptions {
 	readonly labels?: string;
 	readonly estimate?: string;
 	readonly due?: string;
+	readonly addDoc: string[];
 	readonly bodyFile?: string;
 	readonly ac: string[];
 	readonly input?: string;

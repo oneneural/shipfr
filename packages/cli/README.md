@@ -67,12 +67,13 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
   Nothing ready exits 3 with `ready.none` and what was left out ([next](docs/output.md#next)).
 - `shipfr issue ready [--limit N] [--cursor C]`: what can be started now (ADR 0013): the project's valid, unblocked, unclaimed issues in an unstarted state whose prerequisites are done, by priority then number; then how many are ready and how many were left out by reason. 20 a page by default.
 - `shipfr issue create --title T [--parent REF] [--type TYPE] [--status S] [--priority P] [--assignee A]
-  [--labels L[,L]] [--estimate "N UNIT"] [--due YYYY-MM-DD] [--body-file PATH] [--ac TEXT]... [--input PATH]
-  [--dry-run]`:
+  [--labels L[,L]] [--estimate "N UNIT"] [--due YYYY-MM-DD] [--add-doc PATH]... [--body-file PATH] [--ac TEXT]...
+  [--input PATH] [--dry-run]`:
   creates `.shipfr/issues/<id>-<slug>.md` with the next readable ID (with `--parent`, the parent's ID, a dot and the next number under it: `ATL-42.3`, and the parent's UID in `parent_uid`; ADR 0017), a new UUIDv7,
   `created_at` now and the workflow's first state (`todo` without a workflow) unless given, and prints the ID, title, the fields given, the revision and the file.
   Takes the same values as `issue edit` (labels comma-separated; `--body-file -` reads standard input); a bad value exits 2 and creates nothing.
   Creates `.shipfr/issues/` when it is missing.
+  Each `--add-doc` links a document by its path from `doc list`, checked as `issue edit --add-doc` checks it: a path that isn't a mounted document is `not_found.document`, exit 3, and creates nothing.
   Each `--ac` is an acceptance criterion, written under `## Acceptance criteria` as `AC-1` up, and the workflow's Definition of Done follows as `DOD-1` up ([criteria](docs/output.md#acceptance-criteria-and-definition-of-done)).
   `--input` takes the issue as one JSON object (a file, or `-` for standard input) and `--dry-run` shows the issue it would create, writing nothing ([JSON input and dry runs](docs/output.md#changes-from-a-json-file)).
   `--clear` and `--expected-revision` don't apply.
@@ -183,7 +184,7 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
 - `shipfr doc mount <path> [--key K] [--exclude PATTERN]... [--landing PATH] [--expected-revision R]`: mounts a folder, the project root (`.`) or one Markdown file, relative to the project root, where it is:
   adds one item to `documentation` in `.shipfr/project.md` and touches nothing else ([ADR 0010](../../docs/adr/0010-documents-are-mounted-in-place-and-linked-by-path.md)).
   `--exclude` leaves out matching paths (`*`, `?`, `**`; repeat for more).
-- `shipfr doc unmount <key> [--expected-revision R]`: removes that mount's item from `documentation`; its files are not touched.
+- `shipfr doc unmount <key> [--expected-revision R]`: removes that mount's item from `documentation`, and the key itself with the last mount; its files are not touched.
 - `shipfr doc list [--mount KEY] [--series S] [--status S] [--limit N] [--cursor C]`: the project's mounts and every document under them by path, with its title (frontmatter `title`, the first H1, or the file name), its record ID and status when it has them, and any mount problems.
   `--series decision` keeps the records of that series, `--status proposed` those with that status; `--limit` and `--cursor` page it.
   A record ID two documents share is a `document.duplicate_id` warning naming both paths.

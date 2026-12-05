@@ -346,6 +346,8 @@ export interface NewIssueValues {
 	readonly labels?: readonly string[];
 	readonly estimate?: Estimate;
 	readonly due?: string;
+	/** Paths to link, in NFC, each once (ADR 0010); left out when none was given. Resolved under the lock. */
+	readonly documents?: readonly string[];
 	readonly body: string;
 	/** The acceptance criteria's texts, AC-1 up; empty for none. */
 	readonly acceptanceCriteria: readonly string[];
@@ -353,8 +355,9 @@ export interface NewIssueValues {
 
 /**
  * Checks every value of a new issue with the same rules as an edit, before anything is read for writing: a title is
- * required, the status defaults to the workflow's first state, an empty list of labels is no labels, the body
- * defaults to empty. Without `states` a status is checked for its form only, to be resolved under the lock.
+ * required, the status defaults to the workflow's first state, an empty list of labels or documents is none, the
+ * body defaults to empty. Without `states` a status is checked for its form only, to be resolved under the lock, as
+ * documents are (only their shape is checked here).
  */
 export function parseNewIssueValues(
 	input: Omit<CreateIssueInput, "scope">,
@@ -384,6 +387,16 @@ export function parseNewIssueValues(
 	if (estimate !== undefined && !estimate.ok) return estimate;
 	const due = input.due === undefined ? undefined : parseDue(input.due);
 	if (due !== undefined && !due.ok) return due;
+	if (input.documents !== undefined && !Array.isArray(input.documents)) {
+		return failure("invalid_input", "`documents` must be a list of document paths.", {
+			hint: "Give each path relative to the project root, as `shipfr doc list` shows it.",
+			details: { field: "documents" },
+		});
+	}
+	const documents = parseDocuments(
+		input.documents === undefined ? {} : { documents: input.documents },
+	);
+	if (!documents.ok) return documents;
 	const body = parseBody(input.body ?? "");
 	if (!body.ok) return body;
 	const criteria = input.acceptance_criteria ?? [];
@@ -402,6 +415,7 @@ export function parseNewIssueValues(
 	}
 
 	const list = labels.value?.kind === "set" ? labels.value.labels : [];
+	const linked = documents.value?.kind === "set" ? documents.value.labels : [];
 	return success({
 		title: title.value,
 		...(parent === undefined || parent.value === null ? {} : { parent: parent.value }),
@@ -412,6 +426,7 @@ export function parseNewIssueValues(
 		...(list.length === 0 ? {} : { labels: list }),
 		...(estimate === undefined || estimate.value === null ? {} : { estimate: estimate.value }),
 		...(due === undefined ? {} : { due: due.value }),
+		...(linked.length === 0 ? {} : { documents: linked }),
 		body: body.value,
 		acceptanceCriteria: criteria,
 	});
