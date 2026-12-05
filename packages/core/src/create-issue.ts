@@ -8,6 +8,7 @@ import {
 import { formatNewFile, parseSource } from "@shipfr/markdown";
 import { attributionOf, parseActor } from "./claims.ts";
 import { newIssueBody } from "./criteria.ts";
+import { findDocument, refusedDocument } from "./docs.ts";
 import { type NewIssueValues, parseNewIssueValues, statusWord } from "./edit-values.ts";
 import { publish } from "./events.ts";
 import { parseIdempotencyKey } from "./idempotency.ts";
@@ -53,7 +54,8 @@ const MAX_SLUG = 50;
 /**
  * Creates an issue (SHIP-23): every value is checked first. Under the project lock, core reads the project and every
  * issue file again, takes the next readable number (ADR 0001 Identity), names the file `<id>-<slug>.md` and asks the
- * writer to create it, never over an existing file, recorded in the write journal (`journaledWrite`). The new issue
+ * writer to create it, never over an existing file, recorded in the write journal (`journaledWrite`). Each document
+ * it links must be a document of the project then, as `issue edit --add-doc` checks it (SHIP-305.1). The new issue
  * is read back as `issue show` reads it. With an idempotency key, a repeated call returns the first one's result.
  */
 export async function createIssue(
@@ -131,7 +133,22 @@ async function create(
 			? success(states[0]?.slug ?? "")
 			: statusWord(values.status, states);
 	if (!status.ok) return status;
-	const decided = { ...values, status: status.value };
+	// Each linked path must be a document of the project now (ADR 0010), as an edit links one; the file gets its
+	// listed spelling. A refusal writes nothing.
+	let documents: string[] | undefined;
+	if (values.documents !== undefined) {
+		documents = [];
+		for (const path of values.documents) {
+			const found = await findDocument(ports.content, current, path);
+			if (found.kind === "refused") return refusedDocument(current, path, found);
+			if (!documents.includes(found.document.path)) documents.push(found.document.path);
+		}
+	}
+	const decided = {
+		...values,
+		status: status.value,
+		...(documents === undefined ? {} : { documents }),
+	};
 	const projectKey = current.key ?? "";
 	const uid = ports.ids.uuid();
 	const createdAt = wholeSeconds(ports.clock.now());
@@ -343,5 +360,7 @@ function newIssueFields(
 		fields.push({ key: "estimate", value: { value, unit } });
 	}
 	if (values.due !== undefined) fields.push({ key: "due", value: values.due, quote: true });
+	// After `due`: where an edit inserts `documents` on an issue that has none (ADR 0010).
+	if (values.documents !== undefined) fields.push({ key: "documents", value: values.documents });
 	return fields;
 }

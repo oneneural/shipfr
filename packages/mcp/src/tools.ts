@@ -17,11 +17,15 @@ import { decode, encode, pageOf } from "./page.ts";
 import {
 	type DocCreateArgs,
 	type DocListArgs,
+	type DocMountArgs,
 	type DocShowArgs,
+	type DocUnmountArgs,
 	type DocUpdateArgs,
 	docCreateSchema,
 	docListSchema,
+	docMountSchema,
 	docShowSchema,
+	docUnmountSchema,
 	docUpdateSchema,
 	type ExecutionHandoffArgs,
 	type ExecutionListArgs,
@@ -367,7 +371,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "issue_create",
 		title: "Create an issue",
 		description:
-			"Creates an issue with the next readable ID in .shipfr/issues/ (as `shipfr issue create --json`); status todo unless given. With parent it is a child: its ID is the parent's, a dot and the next number under it (ATL-42.3). Answers the new issue with its revision. Pass a new idempotency_key (a UUID) so the call can be sent again safely if its answer is lost.",
+			"Creates an issue with the next readable ID in .shipfr/issues/ (as `shipfr issue create --json`); status todo unless given. With parent it is a child: its ID is the parent's, a dot and the next number under it (ATL-42.3). documents links documents at creation by their doc_list path, as issue_edit's add_documents does: a path that is not a document is not_found.document with details.reason, and no issue is created. Answers the new issue with its revision. Pass a new idempotency_key (a UUID) so the call can be sent again safely if its answer is lost.",
 		schema: issueCreateSchema,
 		command: "issue.create",
 		readOnly: false,
@@ -792,6 +796,26 @@ export const TOOLS: readonly Tool[] = [
 		command: "doc.update",
 		readOnly: false,
 		call: (api, args, cwd) => api.updateDoc({ scope: scopeOf(cwd, args.project), ...rest(args) }),
+	}),
+	tool<DocMountArgs>({
+		name: "doc_mount",
+		title: "Mount documentation",
+		description:
+			"Mounts a folder, the project root (.) or one Markdown file where it is, adding one item to documentation in .shipfr/project.md and changing no other byte (as `shipfr doc mount --json`); nothing under it is read beyond the checks, and nothing there is written. key defaults to the path's last segment. A path that is missing, leaves the project root, is in .shipfr, a hidden folder or node_modules, or is a file that isn't Markdown, a bad key, exclude pattern or landing page is invalid_input with details.reason. A key or path that is mounted, or a path overlapping a mount, is conflict.mount_exists naming it. With expected_revision (project_show's revision), a descriptor changed since is conflict.stale_revision and nothing is written. Answers the mount and the descriptor's previous_revision and revision. Pass a new idempotency_key (a UUID) so the call can be sent again safely if its answer is lost.",
+		schema: docMountSchema,
+		command: "doc.mount",
+		readOnly: false,
+		call: (api, args, cwd) => api.mountDocs({ scope: scopeOf(cwd, args.project), ...rest(args) }),
+	}),
+	tool<DocUnmountArgs>({
+		name: "doc_unmount",
+		title: "Unmount documentation",
+		description:
+			"Removes a mount by its key from .shipfr/project.md: only its item's lines go, and with the last mount the documentation key goes too (as `shipfr doc unmount --json`). Its files are not touched; issues keep their links, which no longer resolve. A key that isn't mounted is not_found.mount with details.mounts. With expected_revision (project_show's revision), a descriptor changed since is conflict.stale_revision and nothing is written. A documentation value ShipFR can't change item by item (a comment inside it, a flow list) is edit.refused with details.diagnostics: edit the descriptor by hand. Pass a new idempotency_key (a UUID) so the call can be sent again safely if its answer is lost.",
+		schema: docUnmountSchema,
+		command: "doc.unmount",
+		readOnly: false,
+		call: (api, args, cwd) => api.unmountDocs({ scope: scopeOf(cwd, args.project), ...rest(args) }),
 	}),
 	tool<MilestoneListArgs>({
 		name: "milestone_list",

@@ -95,7 +95,8 @@ the form checked before the lock, then under the project lock the branch gate (A
   Each failure is `invalid_input` with `details.reason` (`path_form`, `excluded`, `key`, `exclude`, `landing`).
 - **Under the project lock**, as `editIssue` is: the branch gate (ADR 0008), the write journal with the operation `doc.mount` or `doc.unmount` and the file `project.md`, the idempotency key, a descriptor ShipFR must not write, and the expected revision of the descriptor (`conflict.stale_revision`).
   Then a key, path or overlap another mount has is `conflict.mount_exists`; a path that is missing, leaves the root or is a file that isn't Markdown is `invalid_input` (`missing`, `outside_root`, `not_markdown`); a landing page must be a document of the folder mount (`landing`).
-- **Unmount** finds the item by `key` in the list as written, so a mount ShipFR skipped as invalid can still be removed; an unknown key is `not_found.mount`. Removing the last item writes `documentation: null`.
+- **Unmount** finds the item by `key` in the list as written, so a mount ShipFR skipped as invalid can still be removed; an unknown key is `not_found.mount`.
+  Removing the last item removes the `documentation` key's lines too ([ADR 0010](../../../docs/adr/0010-documents-are-mounted-in-place-and-linked-by-path.md#2026-12-05-the-last-unmount-removes-the-key-and-issues-link-at-creation-ship-3051)), so a project that never had the key gets back the descriptor it had before the mount, byte for byte.
 - A list written in a form ShipFR can't change item by item (a flow list, a comment inside it, anchors, tags) is `edit.refused` with the reason, and nothing is written.
 - A successful write publishes `project.edited` with `origin: "shipfr"` and `fields: ["documentation"]`. The reconciler records its revision, so the watcher never reports it again.
 - It also marks the project's mounts as changed, so the service's watching asks for a reconcile and follows the new mounts ([live changes](#live-changes)).
@@ -104,6 +105,8 @@ the form checked before the lock, then under the project lock the branch gate (A
 
 An issue links documents through its `documents` list: paths relative to the project root, stored on the issue only. The document is never written.
 
+- **Linking at creation** (`issue create --add-doc`, `CreateIssueInput.documents`): the paths' shape is checked first as for an edit's whole list (text without NUL, each once in NFC); then, under the project lock, each goes through `findDocument` before the file is created.
+  A refusal is `not_found.document` with its reason and no file is written; the file gets each listed spelling, as a block list after `due`. A dry run makes the same check.
 - **Adding** (`issue edit --add-doc`, `add_documents`, or a whole `documents` list): under the project lock, inside the write journal and after the idempotency receipt is checked, each path the list doesn't hold yet goes through `findDocument` (the steps above).
   A refusal is `not_found.document` with its reason and nothing is written; a found one is written in its listed spelling.
   A path already linked (compared in NFC) is kept where it is.

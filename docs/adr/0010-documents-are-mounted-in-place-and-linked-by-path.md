@@ -1,6 +1,6 @@
 # ADR 0010: Documents are mounted in place and linked by path
 
-- **Status:** Accepted, 2026-12-03
+- **Status:** Accepted, 2026-12-03. Amended 2026-12-03 by SHIP-282.2 ([writable documents](#2026-12-03-writable-documents-record-ids-and-the-decisions-mount-ship-2822)) and 2026-12-05 by SHIP-305.1 ([the last unmount removes the key](#2026-12-05-the-last-unmount-removes-the-key-and-issues-link-at-creation-ship-3051)).
 - **Date:** 2026-12-02
 - **Task:** SHIP-13.1 (the format for SHIP-28 and SHIP-30, the rules for SHIP-60), the Know slice (SHIP-13); SHIP-13.2 builds on it
 - **Deciders:** the maintainers
@@ -312,3 +312,11 @@ For the next tasks:
 - **Documents are writable.** "Read-only in M1" and "never written in M1" end with M2.1. ShipFR creates documents and updates their body or one frontmatter key at a time: `doc create` and `doc update`, from the CLI, MCP and HTTP. It writes inside a mount, under these path rules, the project lock and the write journal, through a temporary file and a rename, guarded by the revision read before (`conflict.stale_revision`). There is no delete or move. A mount is writable unless it says `editable: false`, the key this record reserved. ShipFR still never adds or fixes frontmatter on a document it did not create.
 - **Documents may have a record ID.** A well-formed frontmatter `id` (`decision-42`, `doc-1`) gives a lookup (`doc show decision-42`), filters by series and status, and numbering by `doc create --series`. Decisions are such documents in a `decisions` mount, with `date`, `status` and `superseded_by`. A document's identity is still its path; a duplicate record ID is the warning `document.duplicate_id`.
 - Mounts stay inside the project root (decision-30): the product repository's ADRs are referenced by repository and path, not mounted (decision-43, 2-A).
+
+## 2026-12-05: The last unmount removes the key, and issues link at creation (SHIP-305.1)
+
+Two changes keep this record's decision and its file format: no key or value changes meaning, and a v1 reader reads every file the same.
+
+- **Removing the last mount removes `documentation`.** [Editing](#editing-the-two-keys) said the last unmount writes `null` in place of the whole value. Now its key's lines go with it: the key's own line and every item's line, nothing else, so a project that never had the key gets back the descriptor it had before the mount, byte for byte. A comment inside the value is still refused (`refused.value_comment`), so none is lost; a comment line above the key or after the list stays. The read back checks that the key is gone and every other key and the body are unchanged. A `documentation: null` an earlier ShipFR wrote stays as it is, read as no mounts. The goldens are `test/fixtures/documentation/*-remove-key.expected.md` in `@shipfr/markdown` ([editing profile](../../packages/markdown/docs/editing-profile.md#lists-of-mappings)). ADR 0016's `repositories` keeps `null` when its last binding goes.
+- **An issue links documents when it is created.** `issue create --add-doc` and `documents` in `issue create --input`, MCP `issue_create` and the HTTP API resolve each path under the project lock as `issue edit --add-doc` does, before the file is created: a path that is not a document is `not_found.document` with the reason, and no file is written. The new file holds `documents` as a block list after the other keys, as this record's example shows.
+- **MCP mounts and unmounts.** `doc_mount` and `doc_unmount` take `doc mount`'s and `doc unmount`'s arguments and answer their envelopes.

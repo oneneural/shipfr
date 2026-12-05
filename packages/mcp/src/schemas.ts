@@ -20,6 +20,7 @@ import {
 	LIST_PAGE_MAX,
 	type ListDocsInput,
 	type ListIssuesInput,
+	type MountDocsInput,
 	type PostHandoffInput,
 	type PostProgressInput,
 	type RankPlace,
@@ -31,6 +32,7 @@ import {
 	SEARCH_QUERY_MAX,
 	type SectionMode,
 	type SubmitIssueInput,
+	type UnmountDocsInput,
 	type UpdateDocInput,
 } from "@shipfr/contracts";
 import { z } from "zod";
@@ -94,6 +96,8 @@ export type DocListArgs = Project & Omit<ListDocsInput, "scope"> & Paging;
 export type DocShowArgs = Project & { readonly path: string };
 export type DocCreateArgs = Project & Omit<CreateDocInput, "scope">;
 export type DocUpdateArgs = Project & Omit<UpdateDocInput, "scope">;
+export type DocMountArgs = Project & Omit<MountDocsInput, "scope">;
+export type DocUnmountArgs = Project & Omit<UnmountDocsInput, "scope">;
 export type SearchArgs = Project & {
 	readonly query: string;
 	readonly all?: boolean;
@@ -475,6 +479,45 @@ export const docUpdateSchema = exact<DocUpdateArgs>()(
 	}),
 );
 
+const descriptorRevision = text
+	.describe(
+		"Optional. The project descriptor's revision you read (project_show's revision): sha256: and the hex digest, or at least its first 12 digits. The change applies only if .shipfr/project.md still has it.",
+	)
+	.exactOptional();
+
+export const docMountSchema = exact<DocMountArgs>()(
+	z.strictObject({
+		project,
+		path: text.describe(
+			"What to mount, relative to the project root with / between folders: a folder (docs), the project root (.) or one Markdown file (README.md). It must exist, stay inside the project root, and not be in .shipfr, a hidden folder or node_modules.",
+		),
+		key: text
+			.describe(
+				"The mount's key: 2 to 32 lowercase letters, digits and hyphens, starting with a letter. Left out: made from the path's last segment (docs, readme for README.md, root for .).",
+			)
+			.exactOptional(),
+		exclude: list
+			.describe(
+				"Paths to leave out, relative to the mount: * and ? match within a folder name, ** any folders (drafts, **/*.tmp.md).",
+			)
+			.exactOptional(),
+		landing: text
+			.describe("The mount's landing page: a document of the mount, relative to it.")
+			.exactOptional(),
+		expected_revision: descriptorRevision,
+		idempotency_key: idempotencyKey,
+	}),
+);
+
+export const docUnmountSchema = exact<DocUnmountArgs>()(
+	z.strictObject({
+		project,
+		key: text.describe("The mount's key, as doc_list's mounts or project_show name it."),
+		expected_revision: descriptorRevision,
+		idempotency_key: idempotencyKey,
+	}),
+);
+
 export const searchSchema = exact<SearchArgs>()(
 	z.strictObject({
 		project,
@@ -522,6 +565,11 @@ export const issueCreateSchema = exact<IssueCreateArgs>()(
 		labels: labels.exactOptional(),
 		estimate: estimate.exactOptional(),
 		due: due.exactOptional(),
+		documents: list
+			.describe(
+				"Documents to link, as paths from doc_list (relative to the project root), each once. Each must be a document now: else not_found.document with details.reason, and no issue is created.",
+			)
+			.exactOptional(),
 		body: body.exactOptional(),
 		acceptance_criteria: list
 			.describe(

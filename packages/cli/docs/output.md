@@ -217,7 +217,7 @@ JSON
 ```
 
 - **The keys** are the API's own (`CreateIssueInput`, `EditIssueInput`), with the same values and rules as the flags:
-  - `issue create`: `title`, `parent`, `type`, `status`, `priority`, `assignee`, `labels`, `estimate`, `due`, `body`, `acceptance_criteria`. No nulls: a new issue has nothing to clear. The title may come from `--title` instead.
+  - `issue create`: `title`, `parent`, `type`, `status`, `priority`, `assignee`, `labels`, `estimate`, `due`, `documents`, `body`, `acceptance_criteria`. No nulls: a new issue has nothing to clear. The title may come from `--title` instead.
   - `issue edit`: `title`, `type`, `parent`, `milestone`, `status`, `priority`, `assignee`, `due`, `labels`, `add_labels`, `remove_labels`, `documents`, `add_documents`, `remove_documents`, `add_blocked_by`, `remove_blocked_by`, `blocked`, `blocked_type`, `blocked_reason`, `blocked_owner`,
     `blocked_next_action`, `estimate`, `body`, `criteria`.
     `null` clears an optional field, as `--clear` does.
@@ -462,6 +462,8 @@ Every path, given or printed, is relative to the project root with `/` between f
 - `doc show <path|id>` (`DocShow`): a path, or a record ID (`decision-1`), which finds the one document with that `id` in any mount.
   `project`, `document` (the summary's fields, `frontmatter`, null when there is none, `body` and `diagnostics`) and `linked_issues`: the project's issues whose `documents` name it, by readable number, each `{ "uid", "id", "title", "status", "file" }`.
   They come from the search index where it still matches the issue files and from the files where it doesn't, so they are always current; `doc show` never writes the index.
+- `issue create --add-doc <path>` (repeat for more; `documents` in `--input` and the API) links documents at creation, with the same rules as `issue edit --add-doc`: a path that is not a document is `not_found.document` (exit 3) with `details.reason`, and no issue is created.
+  Each path once; the file gets the listed spellings as a block list (`documents:`, then one `  - path` line each).
 - `issue edit --add-doc <path>` links a document (repeat for more), `--remove-doc <path>` removes a link (even one that no longer resolves), `--clear documents` writes null.
   Each added path must be a document of the project now: otherwise `not_found.document` (exit 3) with `details.reason`, and nothing is written.
   The file gets the listed spelling.
@@ -477,6 +479,8 @@ Every path, given or printed, is relative to the project root with `/` between f
   Both take `--idempotency-key`.
 - `doc mount <path>` and `doc unmount <key>` (`DocMountResult`): `project`, `change` (`mounted`, `unmounted`), the `mount`, `previous_revision` and `revision` of the descriptor.
   `doc mount` takes `--key`, `--exclude` (repeatable), `--landing`, `--expected-revision` and `--idempotency-key`; `doc unmount` the last two.
+  Unmounting the last mount removes the `documentation` key with it, so the descriptor reads as it did before the first mount.
+  MCP's `doc_mount` and `doc_unmount` take the same arguments and answer the same envelopes.
 
 ## Paging a list
 

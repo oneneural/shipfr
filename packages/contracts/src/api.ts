@@ -397,6 +397,12 @@ export interface CreateIssueInput {
 	readonly estimate?: { readonly value: number; readonly unit: string };
 	/** A real calendar date, `YYYY-MM-DD`. */
 	readonly due?: string;
+	/**
+	 * Documents to link (ADR 0010, SHIP-305.1), as `EditIssueInput.add_documents` links them: paths relative to the
+	 * project root, each once; `[]` is the same as none. Each must be a document of the project when the issue is
+	 * created (else `not_found.document`, with the reason, and no file is written); the file gets its listed spelling.
+	 */
+	readonly documents?: readonly string[];
 	/** Markdown text without NUL, at most 1 MiB in UTF-8, written after the closing `---` line with LF newlines. */
 	readonly body?: string;
 	/**
