@@ -639,7 +639,7 @@ No mode, two modes, `--apply` without both revisions or a revision without `--ap
 
 ## Exporting a bundle
 
-`export bundle` writes the project as an import bundle ([exporting](../../../docs/importing.md#exporting-a-project), SHIP-315.1) through `exportBundle`. It reads the project and writes nothing in it. The command is `export.bundle`.
+`export bundle` writes the project as an import bundle ([exporting](../../../docs/importing.md#exporting-a-project)) through `exportBundle`. It reads the project and writes nothing in it. The command is `export.bundle`.
 
 - **Without `--output`** the bundle alone goes to stdout, so `shipfr export bundle > bundle.jsonl` saves it; the summary and any warnings go to stderr. `--json` without `--output` is `invalid_input` (exit 2).
 - **`--output <file>`** writes the bundle to the file (relative to the current directory), through a temporary file and a rename, so the file is whole or as it was; one there is replaced. A file that can't be written is `io.failure` (exit 6), with `details.path`.

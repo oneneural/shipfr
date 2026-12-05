@@ -7,7 +7,7 @@ import { type Runner, scopeOf } from "../runner.ts";
 const encoder = new TextEncoder();
 
 /** What `export bundle --output` reports: the export without the bundle's text, and the file it went to. */
-export type BundleExportWritten = Omit<BundleExport, "bundle"> & { readonly output: string };
+type BundleExportWritten = Omit<BundleExport, "bundle"> & { readonly output: string };
 
 // `export bundle` (SHIP-315.1): the project as an import bundle (ADR 0019). The bundle alone goes to standard output,
 // so `shipfr export bundle > bundle.jsonl` writes the file, with the summary on standard error; `--output` writes the

@@ -417,7 +417,7 @@ What each record holds:
 - **The header:** `source.name` is the project key in lowercase, `source.title` its name; `statuses` are the workflow's states, each its slug and category, in order; `priorities` are ShipFR's four.
 - **People:** every assignee and comment author, `id` and `handle` the name as written.
 - **Milestones:** `id` (`m-2`), title, status, due and body; `created_at` and `extensions` in `fields`.
-- **Documents:** every document the project's mounts list, by path. `id` is its record ID (`decision-9`), else its path; `path` is the mount's key and the path inside it; `series_id`, `status`, `date`, `updated_at` (the file's modification time) and body. Other frontmatter keys go in `fields`, and so does a `date` that is a timestamp, since the bundle's `date` is a date.
+- **Documents:** every document the project's mounts list, by path. `id` is its record ID (`decision-1`), else its path; `path` is the mount's key and the path inside it; `series_id`, `status`, `date`, `updated_at` (the file's modification time) and body. Other frontmatter keys go in `fields`, and so does a `date` that is a timestamp, since the bundle's `date` is a date.
 - **Issues:** `id` and `key` the readable ID, title, status (the state's slug), priority, type, labels, assignee, `created_at`, `updated_at` (the file's modification time), due, estimate, parent and milestone.
   `relations` are each `blocked_by` (the blocker's `id`) and each `documents` link (the document's `id`, else its path). The body is Markdown.
   `criteria` and `done_criteria` are the acceptance criteria and Definition of Done as items, taken out of the body only when an import puts them back byte for byte; otherwise they stay in the body.

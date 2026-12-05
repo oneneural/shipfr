@@ -158,7 +158,7 @@ It reads the bundle through the `BundleReader` port (the store's `createBundleRe
 
 ## Exporting a bundle
 
-`shipfr export bundle` (`exportBundle`, `export-bundle.ts`, SHIP-315.1) is the pipeline run the other way: a project written as a bundle that `import check` accepts and `import bundle` takes back with no differences ([for users](../../../docs/importing.md#exporting-a-project)).
+`shipfr export bundle` (`exportBundle`, `export-bundle.ts`) is the pipeline run the other way: a project written as a bundle that `import check` accepts and `import bundle` takes back with no differences ([for users](../../../docs/importing.md#exporting-a-project)).
 
 - **Reads only,** through the content reader: issues (each file read once, for its checked values and its frontmatter as data), milestones, the workflow, documents through the walk `doc list` makes, comments and the executions folder's names. Nothing is written, and the clock is never read.
 - **The same project, the same bytes:** a fixed record order (header, people, milestones by number, documents by path, issues by readable number, comments by issue, time and number), keys in a fixed order, one `JSON.stringify` line each, ended by a line feed.
