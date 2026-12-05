@@ -301,8 +301,8 @@ export function CommandPalette({
 		[projects, current, view, pathname, issue, theme, issueView],
 	);
 
-	// S, P or A on a selected issue, and ⌘⇧P (SHIP-299.2): opens straight at that command's choices, once the issue
-	// and, for the assignee, the names to suggest are read. A command that doesn't apply drops the request.
+	// S, P or A on the issue in focus, open or selected, and ⌘⇧P (SHIP-299.2, SHIP-299.7): opens straight at that
+	// command's choices, once the issue and, for the assignee, the names to suggest are read. A command that doesn't apply drops the request.
 	useEffect(() => {
 		if (request === null) return;
 		const command = COMMANDS.find((each) => each.id === request.command);

@@ -519,20 +519,13 @@ export function ProjectIssues({
 		return row.valid && row.revision !== null && (row.id ?? row.uid) !== null ? key : null;
 	};
 	/**
-	 * S, P or A: with an issue open, its own picker in the properties rail, as a click opens it (its save state and
-	 * notices beside it); with only a selected row, the palette at that command's choices.
+	 * S, P or A: the palette at that command's choices for the issue in focus, open (page or pane) or selected, whatever
+	 * in it has focus (SHIP-299.7). An open issue's key goes before the list is read: the palette waits for the list, and
+	 * drops the request if ShipFR wouldn't write the issue.
 	 */
 	const pickKey = (field: "status" | "priority" | "assignee") => (): boolean => {
-		if (editableInFocus() === null) return false;
-		if (openRef !== undefined) {
-			const trigger = document.querySelector<HTMLElement>(
-				`[data-open-issue] [data-edit="${field}"]`,
-			);
-			if (trigger === null) return false;
-			trigger.focus({ preventScroll: true });
-			trigger.click();
-			return true;
-		}
+		const waiting = issues === undefined && openRef !== undefined && project.state === "ok";
+		if (!waiting && editableInFocus() === null) return false;
 		paletteRequest.set({ command: `issue.${field}`, from: document.activeElement });
 		return true;
 	};

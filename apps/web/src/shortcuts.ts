@@ -45,17 +45,21 @@ const OPEN_LAYER = ["menu", "dialog", "alertdialog"]
 	.map((role) => `[role="${role}"]:not([data-ending-style]):not([data-closed])`)
 	.join(", ");
 
+/** Inputs that take no text and no arrows: a key on one (a task-list box) is a shortcut, as anywhere else. */
+const NOT_TYPED = new Set(["checkbox", "button", "submit", "reset"]);
+
 /**
- * Whether a key belongs to something else: typing in a field; a menu or dialog that is open, wherever focus is (one a
- * key opened may not have taken focus yet, and keys never act behind it); a listbox or the button that opens a popup
- * while it is open. A disclosure that is open (a docs folder, the decisions) is no layer: it has no popup. The arrows
+ * Whether a key belongs to something else: typing in a field (a checkbox or a button input is none); a menu or dialog
+ * that is open, wherever focus is (one a key opened may not have taken focus yet, and keys never act behind it); a
+ * listbox or the button that opens a popup while it is open. A disclosure that is open (a docs folder, the decisions) is no layer: it has no popup. The arrows
  * on the pane's edge move the edge.
  */
 function typingOrInLayer(event: KeyboardEvent): boolean {
 	if (document.querySelector(OPEN_LAYER) !== null) return true;
 	const target = event.target instanceof HTMLElement ? event.target : null;
 	if (target === null) return false;
-	if (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return true;
+	if (target.isContentEditable || /^(TEXTAREA|SELECT)$/.test(target.tagName)) return true;
+	if (target instanceof HTMLInputElement && !NOT_TYPED.has(target.type)) return true;
 	if (target.closest('[role="separator"]') !== null && event.key.startsWith("Arrow")) return true;
 	return target.closest('[role="listbox"], [aria-haspopup][aria-expanded="true"]') !== null;
 }
@@ -172,8 +176,8 @@ export const reference = store(false);
 export const newProject = store(false);
 
 /**
- * A command the palette is asked to open at (S, P or A on a selected issue: its choices), with where focus was to give
- * it back; null when none waits.
+ * A command the palette is asked to open at (S, P or A on the open or selected issue: its choices), with where focus
+ * was to give it back; null when none waits.
  */
 export const paletteRequest = store<{
 	readonly command: string;
