@@ -1,6 +1,6 @@
 {
 	"name": "shipfr",
-	"version": "0.11.0-pre.4",
+	"version": "0.11.0-pre.5",
 	"private": true,
 	"type": "module",
 	"description": "Local-first project management for solo developers and their coding agents, with Markdown issues, a CLI, an MCP server and a web app.",
