@@ -116,7 +116,7 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 			timeoutMs: PROBE_TIMEOUT_MS,
 		});
 		const outcome = await client.status();
-		if (outcome.ok) return { kind: "running", record, status: outcome.value };
+		if (outcome.ok) return { kind: "running", record, status: fromAnyVersion(outcome.value) };
 		if (neverSent(outcome)) return { kind: "stopped", state, unreachable: true };
 		return {
 			kind: "busy",
@@ -386,7 +386,7 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 				const next = written.settings;
 				let restart = false;
 				if (now.kind === "running") {
-					// What the running service does, against what the settings now ask for.
+					// What the running service does, against what the settings now ask for. Its port is the one in its record.
 					const listening = now.status.settings.network;
 					const port = Number(new URL(now.record.address).port);
 					restart = listening !== next.network || (next.port !== null && next.port !== port);
@@ -422,6 +422,20 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 		},
 	};
 	return control;
+}
+
+/**
+ * A running service's status, whichever shipfr started it. One from before SHIP-318 (0.11.0-pre.5) answers without
+ * `network` and `settings`: it listens on 127.0.0.1 only, as a service started with the default settings does
+ * (SHIP-322).
+ */
+function fromAnyVersion(status: ServiceStatus): ServiceStatus {
+	const answered: Partial<ServiceStatus> = status;
+	return {
+		...status,
+		network: answered.network ?? [],
+		settings: answered.settings ?? { port: null, network: false },
+	};
 }
 
 /** Why the current folder names no project: `shipfr open` then opens the workspace instead. */
