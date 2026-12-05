@@ -13,6 +13,7 @@ import type {
 	EditIssueInput,
 	EditMilestoneInput,
 	ImportBacklogInput,
+	ImportBundleInput,
 	IndexStatusInput,
 	IssueContextInput,
 	ListCommentsInput,
@@ -574,6 +575,18 @@ const checkImportBundle = exact<CheckImportBundleInput>()(
 	}),
 );
 
+// `import bundle` (ADR 0019): its --init, dry run, import (with both revisions the dry run printed) and check.
+const importBundle = exact<ImportBundleInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		bundle: text,
+		mode: z.enum(["init", "dry_run", "apply", "verify"]),
+		name: text.exactOptional(),
+		source_revision: text.exactOptional(),
+		config_revision: text.exactOptional(),
+	}),
+);
+
 /** Methods that take no input get `{}` as their body. */
 const none = z.strictObject({});
 
@@ -637,4 +650,5 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	rankIssue,
 	importBacklog,
 	checkImportBundle,
+	importBundle,
 };

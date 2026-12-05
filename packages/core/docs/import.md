@@ -17,7 +17,8 @@ It runs on [ADR 0019](../../../docs/adr/0019-importing-from-any-source.md)'s pip
 2. **Map and plan** (`import-plan.ts`): `planBundleImport(bundle, target)`, a pure function from the bundle and what the project holds now to an `ImportPlan`:
    `writes` (each file's path, bytes and modification time), `descriptor` (the `workflow` value and the kept settings), `namespace`, `records` (each planned record, for the check) and `report`.
    It reads nothing about Backlog.md: a source's words reach it only through the mapping and the facts.
-   A record holding something it can't place yet (`criteria`, `estimate`, `due`, `url`, comments, attachments, a relation type the mapping doesn't name) is refused with a diagnostic, never dropped.
+   Without a placement (the `backlog-md` reader), a record holding something it can't place (`criteria`, `estimate`, `due`, `url`, comments, attachments, a relation type the mapping doesn't name) is refused with a diagnostic, never dropped.
+   The `bundle` reader's mapping carries a `Placement` built from its config file, and the planner places those ([importing a bundle](#importing-a-bundle)); everything else is the same code.
 3. **Apply** (`import-apply.ts`): `applyBacklogImport` writes a plan ([below](#the-import)); the origin goes in `extensions.<namespace>.import`, `backlog` here.
 4. **Verify** (`import-verify.ts`, and `checkBacklogBundle` in the reader): two levels ([below](#the-check)).
 
@@ -124,3 +125,24 @@ It reads the bundle through the `BundleReader` port (the store's `createBundleRe
 - **Links** that name no record of the bundle are warnings (`import.bundle_unresolved`), since the import keeps them as unresolved: an issue's `parent` and `milestone`, a relation's `target` (unless it is a path, holding a `/` or ending in `.md`), a comment's `issue` and `parent`, an attachment's `issue`, and an `assignee` or `author` when the bundle has person records.
 - Each problem is a `BundleProblem`: a diagnostic with `line`, `kind`, `record` and `key` (a path into the line).
   `parseBundle` returns the header, the records that passed, the counts per kind and every problem, for the bundle import to read next; `checkImportBundle` turns that into `BundleCheck`, listing at most `BUNDLE_PROBLEMS_SHOWN` (1,000) problems, and fails with `import.bundle_invalid` on any error, the check in `details.report`.
+
+## Importing a bundle
+
+`shipfr import bundle <bundle>` (`importBundle`, `import-bundle.ts`) imports a checked bundle through the config file `.shipfr/imports/<name>.md` ([ADR 0019](../../../docs/adr/0019-importing-from-any-source.md), [for converter authors](../../../docs/importing.md#importing-the-bundle)).
+`<name>` is `--name`, else the header's `source.name`. The bundle is read and checked first (`readCheckedBundle`): a bundle with any error is refused as `import check` refuses it.
+
+- **The config file** (`import-config.ts`): `readImportConfig` reads every key, refuses an unknown key or a value it can't use as `import.config_invalid` with its key and line, and records each `"?"`.
+  A value not built yet is refused by name: a field onto a ShipFR key, `milestones: label|extension`, `comments: write`.
+  `namespace` is lowercase letters and digits, both a valid extensions namespace and a key ShipFR writes unquoted.
+- **`--init`** writes the file under the project lock, as one journaled write (`import.init`), never over a file: statuses matched by a state's label or slug, else by category when the workflow has one state of it; priorities and types by name; people by handle, name or ID; everything else `"?"` or the default, with each value's record count as a comment.
+  When the file is there it writes nothing and answers what the bundle holds that the file doesn't place (`unmapped`) and what the file maps that the bundle no longer holds (`stale`).
+- **The dry run** refuses without a file (`import.config_missing`), with a wrong key, a slug the workflow lacks or `workflow: generate` over a workflow set (`import.config_invalid`), and while a `"?"` is left or a status, priority or type is placed nowhere (`import.config_incomplete`, `details.undecided` and `details.unmapped`).
+  Otherwise it plans with the shared planner and reports as the Backlog.md dry run does, with `config` (path and revision) and `resumes`.
+- **The placement.** Statuses through the config, else a state's label or slug; types through the config, else the lowercase value when it is a valid type; assignees through `people`, else the person's handle or name; labels renamed or dropped; `fields: label` as labels, the rest in the extension (keys made plain, values frontmatter can't hold as JSON text);
+  relations as `blocked_by`, `parent`, `documents` or kept under `relations` in the extension, with targets outside the bundle kept there too; attachments as links under `attachments`; criteria as body sections; `due` and `estimate` written.
+  IDs: `ids: keep` keeps a key that fits the project and is not taken, the rest take the next number in bundle order; milestones take the next `m-<n>`.
+  IDs are chosen as against the project before the import (records with this import's UIDs don't count as taken), so a resume and the check plan the same IDs.
+- **The import** needs both revisions the dry run printed and refuses either changed (`conflict.source_changed`, `conflict.config_changed`); then the shared apply step (`applyPlan`) runs with the config file as the origin's place (`configPlace`):
+  `origin:` is added to the config file at the start (`addTopLevelMapping`, every other byte kept, journaled as `import.config`) and `completed_at` inserted at the end (`insertNestedKey`); undo writes the file's bytes back.
+  With `workflow: generate` the workflow file is planned and the descriptor's `workflow` set at the start; once the import has set it, the config counts as `existing`.
+- **The check** is level 1 only (`compareImport`): a bundle is its own source.

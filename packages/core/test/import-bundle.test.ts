@@ -1,0 +1,839 @@
+import type {
+	BundleImportApplied,
+	BundleImportCheck,
+	BundleImportInit,
+	BundleImportReport,
+	ImportBundleInput,
+	Outcome,
+	ShipfrError,
+} from "@shipfr/contracts";
+import { parseSource, revisionOf } from "@shipfr/markdown";
+import { describe, expect, it } from "vitest";
+import { readImportConfig } from "../src/import-config.ts";
+import { createShipfr, PortFailure } from "../src/index.ts";
+import {
+	descriptorText,
+	issueText,
+	MemoryBundles,
+	MemoryContent,
+	MemoryRegistry,
+	memoryPorts,
+} from "./memory-ports.ts";
+
+// SHIP-293.5: `shipfr import bundle`, a converter's bundle into a project through `.shipfr/imports/<name>.md` and the
+// pipeline `import backlog-md` uses. Every refusal writes nothing.
+
+const ROOT = "/home/dana/ShipFR/engine";
+const BUNDLE = "/work/ops/bundle.jsonl";
+const ENG_UID = "019b4a2c-5f10-7000-8000-000000000003";
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+const CONFIG = ".shipfr/imports/ops.md";
+
+const line = (value: unknown): string => JSON.stringify(value);
+
+const HEADER = {
+	shipfr_import: 1,
+	source: { name: "ops", title: "Ops tickets", converter: "to-bundle.mjs 1" },
+	statuses: [
+		{ name: "Open", category: "unstarted" },
+		{ name: "Doing", category: "started" },
+		{ name: "Closed", category: "done" },
+		{ name: "Won't do" },
+	],
+};
+
+/** People, a milestone, four issues (one a child), a comment and an attachment. */
+const RECORDS: unknown[] = [
+	{ kind: "person", id: "u-1", handle: "asha", name: "Asha Rao" },
+	{ kind: "person", id: "u-2", name: "Bo Chen" },
+	{ kind: "milestone", id: "ms-1", title: "Launch", status: "open", due: "2026-12-20" },
+	{
+		kind: "issue",
+		id: "t-1",
+		key: "ENG-7",
+		title: "Sign in",
+		status: "Open",
+		priority: "P1",
+		type: "Bug",
+		labels: ["auth", "needs-design", "spam"],
+		assignee: "u-1",
+		created_at: "2026-11-01T09:00:00Z",
+		updated_at: "2026-11-02T10:00:00Z",
+		due: "2026-12-15",
+		estimate: { value: 3, unit: "points" },
+		milestone: "ms-1",
+		criteria: [
+			{ text: "Works with a password", checked: true },
+			{ text: "Tested", checked: false },
+		],
+		done_criteria: [{ text: "Docs updated", checked: false }],
+		fields: { Customer: "Acme", "Story points": 5, Sprint: null, Tags: [1, 2] },
+		relations: [
+			{ type: "blocked_by", target: "t-2" },
+			{ type: "related", target: "t-3" },
+			{ type: "blocked_by", target: "t-99" },
+		],
+		body: { format: "markdown", text: "Users sign in.\n" },
+		url: "https://tickets.example/t-1",
+	},
+	{
+		kind: "issue",
+		id: "t-2",
+		key: "OPS-2",
+		title: "Mail",
+		status: "Doing",
+		priority: "High",
+		assignee: "u-2",
+		created_at: "2026-11-01T09:00:00Z",
+	},
+	{
+		kind: "issue",
+		id: "t-3",
+		title: "Docs",
+		status: "Closed",
+		created_at: "2026-11-03T09:00:00Z",
+		body: { format: "text", text: "Plain *text*.\n" },
+	},
+	{
+		kind: "issue",
+		id: "t-4",
+		key: "ENG-8",
+		title: "Sign in with SSO",
+		status: "Won't do",
+		parent: "t-1",
+		created_at: "2026-11-04T09:00:00Z",
+	},
+	{
+		kind: "comment",
+		id: "c-1",
+		issue: "t-1",
+		author: "u-1",
+		body: { format: "markdown", text: "Blocked on mail." },
+	},
+	{
+		kind: "attachment",
+		id: "a-1",
+		issue: "t-1",
+		title: "Mockup",
+		url: "https://files.example/m.png",
+	},
+];
+
+const bundleText = (records: readonly unknown[] = RECORDS, header: unknown = HEADER): string =>
+	`${[header, ...records].map(line).join("\n")}\n`;
+
+/** A config that decides everything the bundle holds. */
+const CONFIG_TEXT = [
+	"---",
+	"schema_version: 1",
+	"source: bundle",
+	"namespace: ops",
+	"statuses:",
+	'  "Open": todo # 1 record',
+	'  "Doing": in_progress',
+	'  "Closed": done',
+	'  "Won\'t do": canceled',
+	"priorities:",
+	'  "P1": urgent',
+	"people:",
+	'  "u-1": asha',
+	"labels:",
+	'  "needs-design": design',
+	'  "spam": null',
+	"fields:",
+	'  "Customer": label',
+	"relations:",
+	'  "related": extension',
+	"---",
+	"Mapping notes stay as written.",
+	"",
+].join("\n");
+
+function setup(
+	options: {
+		bundle?: string;
+		config?: string | null;
+		workflow?: string;
+		extra?: (content: MemoryContent) => void;
+	} = {},
+) {
+	const content = new MemoryContent().descriptor(
+		ROOT,
+		descriptorText(ENG_UID, "ENG", "Engine", [
+			...(options.workflow === undefined ? [] : [`workflow: ${options.workflow}`]),
+			"documentation:",
+			"  - key: docs",
+			"    path: docs",
+		]),
+	);
+	content.folder(`${ROOT}/docs`);
+	if (options.config !== null) content.importConfig(ROOT, "ops.md", options.config ?? CONFIG_TEXT);
+	options.extra?.(content);
+	const bundles = new MemoryBundles();
+	bundles.files.set(BUNDLE, encoder.encode(options.bundle ?? bundleText()));
+	const ports = memoryPorts(
+		content,
+		new MemoryRegistry().with({ uid: ENG_UID, path: ROOT, added_at: "2026-12-03T16:00:00Z" }),
+		undefined,
+		undefined,
+		undefined,
+		undefined,
+		undefined,
+		undefined,
+		undefined,
+		undefined,
+		bundles,
+	);
+	return { ports, content, bundles, api: createShipfr(ports) };
+}
+
+type Api = ReturnType<typeof createShipfr>;
+
+const call = async <T>(
+	api: Api,
+	input: Omit<ImportBundleInput, "scope" | "bundle">,
+): Promise<Outcome<T>> =>
+	(await api.importBundle({ scope: { cwd: ROOT }, bundle: BUNDLE, ...input })) as Outcome<T>;
+const dryRun = (api: Api) => call<BundleImportReport>(api, { mode: "dry_run" });
+const init = (api: Api) => call<BundleImportInit>(api, { mode: "init" });
+const verify = (api: Api) => call<BundleImportCheck>(api, { mode: "verify" });
+async function apply(api: Api, revisions: { source?: string; config?: string } = {}) {
+	const report = value(await dryRun(api));
+	return call<BundleImportApplied>(api, {
+		mode: "apply",
+		source_revision: revisions.source ?? report.source.revision,
+		config_revision: revisions.config ?? report.config.revision,
+	});
+}
+
+function value<T>(outcome: Outcome<T>): T {
+	if (!outcome.ok) throw new Error(JSON.stringify(outcome.error, null, 2));
+	return outcome.value;
+}
+
+function error<T>(outcome: Outcome<T>): ShipfrError {
+	if (outcome.ok) throw new Error("expected a failure");
+	return outcome.error;
+}
+
+/** Everything the project holds in memory, as text, to compare before and after. */
+function state(content: MemoryContent): string {
+	const text = (bytes: Uint8Array | string): string =>
+		typeof bytes === "string" ? bytes : decoder.decode(bytes);
+	const files = (map: Map<string, Map<string, Uint8Array | string>>) =>
+		[...map]
+			.filter(([, names]) => names.size > 0)
+			.map(([root, names]) => [root, [...names].map(([n, b]) => [n, text(b)])]);
+	return JSON.stringify(
+		{
+			descriptors: [...content.descriptors].map(([k, b]) => [k, text(b)]),
+			issues: files(content.issues),
+			milestones: files(content.milestones),
+			workflows: files(content.workflows),
+			imports: files(content.importConfigs),
+			documents: [...content.documents].map(([k, b]) => [k, text(b)]),
+			folders: [...content.folders].sort(),
+		},
+		null,
+		1,
+	);
+}
+
+const issueFile = (content: MemoryContent, id: string): string => {
+	const entry = [...(content.issues.get(ROOT) ?? [])].find(([name]) => name.startsWith(`${id}-`));
+	if (entry === undefined) throw new Error(`no file for ${id}`);
+	return typeof entry[1] === "string" ? entry[1] : decoder.decode(entry[1]);
+};
+
+const configText = (content: MemoryContent): string => {
+	const bytes = content.importConfigs.get(ROOT)?.get("ops.md");
+	return bytes === undefined ? "" : typeof bytes === "string" ? bytes : decoder.decode(bytes);
+};
+
+describe("the config file", () => {
+	const read = (text: string) => readImportConfig(parseSource(encoder.encode(text)), CONFIG);
+
+	it("reads every key, with the defaults ADR 0019 gives", () => {
+		const config = read(CONFIG_TEXT);
+		if (!config.ok) throw new Error(JSON.stringify(config.diagnostics));
+		expect(config.config).toMatchObject({
+			namespace: "ops",
+			ids: "keep",
+			milestones: "milestone",
+			comments: "wait",
+			attachments: "link",
+			workflow: "existing",
+			origin: null,
+			undecided: [],
+		});
+		expect([...config.config.statuses]).toStrictEqual([
+			["Open", "todo"],
+			["Doing", "in_progress"],
+			["Closed", "done"],
+			["Won't do", "canceled"],
+		]);
+		expect([...config.config.labels]).toStrictEqual([
+			["needs-design", "design"],
+			["spam", null],
+		]);
+	});
+
+	it('keeps each "?" for the dry run to refuse', () => {
+		const config = read(
+			'---\nschema_version: 1\nsource: bundle\nnamespace: ops\nstatuses:\n  Open: "?"\nids: "?"\n---\n',
+		);
+		if (!config.ok) throw new Error(JSON.stringify(config.diagnostics));
+		expect(config.config.undecided).toStrictEqual([
+			{ key: "statuses", value: "Open", records: 0 },
+			{ key: "ids", value: null, records: 0 },
+		]);
+	});
+
+	it("refuses an unknown key, a wrong value and a value not built yet, each by key and line", () => {
+		const config = read(
+			[
+				"---",
+				"schema_version: 1",
+				"source: bundle",
+				"namespace: Ops",
+				"statuses:",
+				"  Open: To Do",
+				"priorites:",
+				"  P1: urgent",
+				"fields:",
+				'  "Story points": estimate.points',
+				"milestones: label",
+				"comments: write",
+				"workflow: maybe",
+				"---",
+				"",
+			].join("\n"),
+		);
+		if (config.ok) throw new Error("expected a refusal");
+		expect(config.diagnostics.map((d) => [d.key, d.line, d.code])).toStrictEqual([
+			["priorites", 7, "import.config_invalid"],
+			["namespace", 4, "import.config_invalid"],
+			["statuses", 5, "import.config_invalid"],
+			["fields", 9, "import.config_invalid"],
+			["milestones", 11, "import.config_invalid"],
+			["comments", 12, "import.config_invalid"],
+			["workflow", 13, "import.config_invalid"],
+		]);
+		expect(config.diagnostics.map((d) => d.message)).toContain(
+			`${CONFIG}: \`fields\` maps "Story points" to "estimate.points": a field onto a ShipFR key is not built yet; use extension or label.`,
+		);
+		expect(config.diagnostics.map((d) => d.message)).toContain(
+			`${CONFIG}: \`comments: write\` is not built yet (comments are imported by a later release); use wait or skip.`,
+		);
+	});
+});
+
+describe("--init", () => {
+	it('writes the config pre-filled: matched by name or category, else "?", with record counts', async () => {
+		const { api, content } = setup({ config: null });
+		const made = value(await init(api));
+		expect(made).toMatchObject({ mode: "init", created: true, config: { path: CONFIG } });
+		expect(made.undecided).toStrictEqual([
+			{ key: "statuses", value: "Won't do", records: 1 },
+			{ key: "priorities", value: "P1", records: 1 },
+		]);
+		expect(configText(content)).toBe(
+			[
+				"---",
+				"schema_version: 1",
+				"source: bundle",
+				"namespace: ops",
+				"statuses:",
+				'  "Open": "todo" # 1 record, by category',
+				'  "Doing": "in_progress" # 1 record, by category',
+				'  "Closed": "done" # 1 record, by category',
+				'  "Won\'t do": "?" # 1 record',
+				"priorities:",
+				'  "P1": "?" # 1 record',
+				'  "High": "high" # 1 record, by name',
+				"types:",
+				'  "Bug": "bug" # 1 record, by name',
+				"ids: keep # keep: the source key when it fits the project; renumber: always the next number",
+				"people:",
+				'  "u-1": "asha" # 1 record, handle',
+				'  "u-2": "Bo Chen" # 1 record, name',
+				"# labels, kept as they are unless mapped here (old: new, or old: null to drop):",
+				'#   "auth": 1 record',
+				'#   "needs-design": 1 record',
+				'#   "spam": 1 record',
+				"fields:",
+				'  "Customer": "extension" # 1 record',
+				'  "Story points": "extension" # 1 record',
+				'  "Sprint": "extension" # 1 record',
+				'  "Tags": "extension" # 1 record',
+				"relations:",
+				'  "blocked_by": "blocked_by" # 1 record',
+				'  "related": "extension" # 1 record',
+				"milestones: milestone",
+				"comments: wait # 1 comment: wait (imported by a later release) or skip",
+				"attachments: link # 1 attachment: link (kept as links) or skip",
+				"workflow: existing # existing: the project's workflow; generate: one written from the statuses",
+				"---",
+				'How ops (Ops tickets, written by to-bundle.mjs 1) imports into ENG. Decide every value marked "?", check the rest, then run the dry run again.',
+				"",
+			].join("\n"),
+		);
+		// What it wrote reads back as a config, its "?" kept for the dry run to refuse.
+		const reread = readImportConfig(parseSource(encoder.encode(configText(content))), CONFIG);
+		expect(reread.ok && reread.config.undecided.length).toBe(2);
+		expect(content.importConfigs.get(ROOT)?.size).toBe(1);
+	});
+
+	it("never overwrites: answers what changed in the bundle since, writing nothing", async () => {
+		const { api, content } = setup({
+			config: CONFIG_TEXT.replace(
+				'  "Doing": in_progress\n',
+				'  "Doing": in_progress\n  "Parked": todo\n',
+			),
+			bundle: bundleText([
+				...RECORDS,
+				{ kind: "issue", id: "t-5", title: "New", status: "Blocked", type: "Story Point" },
+			]),
+		});
+		const before = state(content);
+		const again = value(await init(api));
+		expect(again.created).toBe(false);
+		expect(again.unmapped).toStrictEqual([
+			{ key: "statuses", value: "Blocked", records: 1 },
+			{ key: "types", value: "Story Point", records: 1 },
+		]);
+		expect(again.stale).toContainEqual({ key: "statuses", value: "Parked", records: 0 });
+		expect(state(content)).toBe(before);
+	});
+});
+
+describe("the config file's writes", () => {
+	it("settles a --init that landed before its process stopped, and never writes it twice", async () => {
+		const { api, ports, content } = setup({ config: null });
+		ports.runtime.endFailure = new PortFailure({ code: "store.locked", message: "stopped here" });
+		expect(error(await init(api)).code).toBe("store.locked");
+		ports.runtime.endFailure = undefined;
+		expect([...ports.runtime.writes.values()]).toMatchObject([
+			{ operation: "import.init", file: "ops.md", state: "open" },
+		]);
+		const written = configText(content);
+		const again = value(await init(api));
+		expect(again.created).toBe(false);
+		expect([...ports.runtime.writes.values()]).toStrictEqual([]);
+		expect(content.settled).toMatchObject([{ file: "ops.md", direction: "forward" }]);
+		expect(configText(content)).toBe(written);
+	});
+
+	it("refuses a config file name that isn't plain, writing nothing", async () => {
+		const { api, content } = setup({ config: null });
+		const before = state(content);
+		expect(error(await call(api, { mode: "init", name: "../project" })).details).toMatchObject({
+			field: "name",
+		});
+		expect(state(content)).toBe(before);
+	});
+});
+
+describe("the dry run", () => {
+	it("asks for --init when there is no config file", async () => {
+		const { api } = setup({ config: null });
+		expect(error(await dryRun(api))).toMatchObject({
+			code: "import.config_missing",
+			details: { path: CONFIG },
+		});
+	});
+
+	it('refuses while a "?" is left or a status, priority or type is placed nowhere, writing nothing', async () => {
+		const { api, content } = setup({
+			config: CONFIG_TEXT.replace('  "Won\'t do": canceled\n', "").replace(
+				'  "P1": urgent',
+				'  "P1": "?"',
+			),
+			bundle: bundleText([
+				...RECORDS,
+				{ kind: "issue", id: "t-5", title: "Odd", status: "Open", type: "Story Point" },
+			]),
+		});
+		const before = state(content);
+		const refused = error(await dryRun(api));
+		expect(refused.code).toBe("import.config_incomplete");
+		expect(refused.details).toMatchObject({
+			undecided: [{ key: "priorities", value: "P1", records: 1 }],
+			unmapped: [
+				{ key: "statuses", value: "Won't do", records: 1 },
+				{ key: "types", value: "Story Point", records: 1 },
+			],
+		});
+		expect(state(content)).toBe(before);
+	});
+
+	it("refuses a slug the workflow doesn't have, by line", async () => {
+		const { api } = setup({
+			config: CONFIG_TEXT.replace('"Doing": in_progress', '"Doing": doing'),
+		});
+		const refused = error(await dryRun(api));
+		expect(refused.code).toBe("import.config_invalid");
+		expect(refused.details?.diagnostics).toMatchObject([{ key: "statuses", line: 5 }]);
+	});
+
+	it("plans every record through the config, and passes", async () => {
+		const { api } = setup();
+		const report = value(await dryRun(api));
+		expect(report.valid).toBe(true);
+		expect(report.invalid).toStrictEqual([]);
+		expect(report.source).toMatchObject({ name: "ops", title: "Ops tickets", lines: 10 });
+		expect(report.config).toMatchObject({
+			path: CONFIG,
+			revision: revisionOf(encoder.encode(CONFIG_TEXT)),
+		});
+		expect(report.files.map((f) => [f.path, f.id, f.status])).toStrictEqual([
+			[".shipfr/milestones/m-1-launch.md", "m-1", "open"],
+			[".shipfr/issues/ENG-7-sign-in.md", "ENG-7", "todo"],
+			[".shipfr/issues/ENG-9-mail.md", "ENG-9", "in_progress"],
+			[".shipfr/issues/ENG-10-docs.md", "ENG-10", "done"],
+			[".shipfr/issues/ENG-8-sign-in-with-sso.md", "ENG-8", "canceled"],
+		]);
+		expect(report.counts.map((c) => [c.kind, c.total])).toStrictEqual([
+			["issue", 4],
+			["milestone", 1],
+			["document", 0],
+			["person", 2],
+			["comment", 1],
+			["attachment", 1],
+		]);
+		expect(report.lossy.map((l) => [l.item, l.records])).toStrictEqual([
+			["file_name", 5],
+			["frontmatter_style", 5],
+			["renumbered", 1],
+			["text_body", 1],
+			["relation_extension", 1],
+			["attachment_link", 1],
+			["field_key", 1],
+			["field_value", 1],
+			["person", 2],
+			["comment", 1],
+		]);
+		expect(report.unresolved).toStrictEqual([
+			{ record: "t-1", field: "blocked_by", value: "t-99" },
+		]);
+		expect(report.resumes).toBe(false);
+		expect(report.fields).toContainEqual({
+			kind: "issue",
+			from: "fields: Story points",
+			to: "extensions.ops.story_points",
+			kept: "extension",
+			records: 1,
+		});
+	});
+
+	it("renumbers every issue with ids: renumber", async () => {
+		const { api } = setup({
+			config: CONFIG_TEXT.replace("---\nMapping", "ids: renumber\n---\nMapping"),
+		});
+		const report = value(await dryRun(api));
+		expect(report.files.filter((f) => f.kind === "issue").map((f) => f.id)).toStrictEqual([
+			"ENG-1",
+			"ENG-2",
+			"ENG-3",
+			"ENG-4",
+		]);
+	});
+});
+
+describe("the import", () => {
+	it("writes every record as the config places it, and records the origin in the config file", async () => {
+		const { api, content, ports } = setup();
+		const applied = value(await apply(api));
+		expect(applied).toMatchObject({ mode: "apply", resumed: false, written: 5 });
+		expect(issueFile(content, "ENG-7")).toBe(
+			[
+				"---",
+				"schema_version: 1",
+				`uid: "${applied.files[1]?.uid}"`,
+				'id: "ENG-7"',
+				`project_uid: "${ENG_UID}"`,
+				'title: "Sign in"',
+				"status: todo",
+				'created_at: "2026-11-01T09:00:00Z"',
+				"type: bug",
+				"priority: urgent",
+				'assignee: "asha"',
+				"labels:",
+				"  - auth",
+				"  - design",
+				"  - Acme",
+				'due: "2026-12-15"',
+				"estimate:",
+				"  value: 3",
+				"  unit: points",
+				`milestone_uid: "${applied.files[0]?.uid}"`,
+				`blocked_by:\n  - "${applied.files[2]?.uid}"`,
+				"extensions:",
+				"  ops:",
+				'    key: "ENG-7"',
+				'    url: "https://tickets.example/t-1"',
+				'    status: "Open"',
+				'    priority: "P1"',
+				'    type: "Bug"',
+				'    assignee: "u-1"',
+				"    labels:",
+				'      - "auth"',
+				'      - "needs-design"',
+				'      - "spam"',
+				"    relations:",
+				"      related:",
+				'        - "t-3"',
+				"      blocked_by:",
+				'        - "t-99"',
+				"    attachments:",
+				"      a1:",
+				'        id: "a-1"',
+				'        title: "Mockup"',
+				'        url: "https://files.example/m.png"',
+				"    story_points: 5",
+				'    tags: "[1,2]"',
+				"---",
+				"Users sign in.",
+				"",
+				"## Acceptance criteria",
+				"",
+				"- [x] AC-1 Works with a password",
+				"- [ ] AC-2 Tested",
+				"",
+				"## Definition of Done",
+				"",
+				"- [ ] DOD-1 Docs updated",
+				"",
+			].join("\n"),
+		);
+		// A child keeps its own key with its parent's UID; a renumbered key stays in the extension.
+		expect(issueFile(content, "ENG-8")).toContain(`parent_uid: "${applied.files[1]?.uid}"`);
+		expect(issueFile(content, "ENG-9")).toContain('assignee: "Bo Chen"');
+		expect(issueFile(content, "ENG-9")).toContain('    key: "OPS-2"\n');
+		expect(issueFile(content, "ENG-10")).toContain("---\nPlain *text*.\n");
+		const milestone = decoder.decode(
+			content.milestones.get(ROOT)?.get("m-1-launch.md") as Uint8Array,
+		);
+		expect(milestone).toContain('status: open\ndue: "2026-12-20"\n');
+		// The origin, inserted into the config file with every other byte kept, its comment and notes included.
+		const config = configText(content);
+		expect(config).toMatch(
+			/ {2}"related": extension\norigin:\n {2}source_revision: "sha256:[0-9a-f]{64}"\n {2}started_at: "[^"]+"\n {2}completed_at: "[^"]+"\n {2}issues: 4\n {2}milestones: 1\n {2}documents: 0\n---\nMapping notes stay as written.\n$/,
+		);
+		expect(config.startsWith(CONFIG_TEXT.slice(0, CONFIG_TEXT.indexOf("---\nMapping")))).toBe(true);
+		expect(applied.config.revision).toBe(revisionOf(encoder.encode(config)));
+		// No workflow file, no descriptor change: the project's own workflow (the simple preset) took the statuses.
+		expect(content.workflows.get(ROOT)?.size ?? 0).toBe(0);
+		expect(
+			ports.events.changes.map((c) => [c.kind, "fields" in c ? c.fields : null]),
+		).toStrictEqual([["project.edited", ["import"]]]);
+		expect(ports.runtime.writes.size).toBe(0);
+		expect(value(await verify(api))).toMatchObject({ equal: true, levels: ["bundle"] });
+	});
+
+	it("refuses a stale bundle or config revision, writing nothing", async () => {
+		const { api, content, bundles } = setup();
+		const report = value(await dryRun(api));
+		const before = state(content);
+		bundles.files.set(BUNDLE, encoder.encode(bundleText(RECORDS.slice(0, -1))));
+		expect(
+			error(
+				await call(api, {
+					mode: "apply",
+					source_revision: report.source.revision,
+					config_revision: report.config.revision,
+				}),
+			).code,
+		).toBe("conflict.source_changed");
+		bundles.files.set(BUNDLE, encoder.encode(bundleText()));
+		content.importConfig(ROOT, "ops.md", `${CONFIG_TEXT}More notes.\n`);
+		const changed = state(content);
+		expect(
+			error(
+				await call(api, {
+					mode: "apply",
+					source_revision: report.source.revision,
+					config_revision: report.config.revision,
+				}),
+			),
+		).toMatchObject({ code: "conflict.config_changed", details: { path: CONFIG } });
+		expect(state(content)).toBe(changed);
+		expect(before).not.toBe(changed);
+		expect(
+			error(await call(api, { mode: "apply", source_revision: report.source.revision })).details,
+		).toMatchObject({ field: "config_revision" });
+	});
+
+	it("refuses an unknown status at apply too, writing nothing", async () => {
+		const { api, content, bundles } = setup();
+		const report = value(await dryRun(api));
+		bundles.files.set(
+			BUNDLE,
+			encoder.encode(
+				bundleText([
+					...RECORDS,
+					{
+						kind: "issue",
+						id: "t-9",
+						title: "X",
+						status: "Limbo",
+						created_at: "2026-11-04T09:00:00Z",
+					},
+				]),
+			),
+		);
+		const before = state(content);
+		expect(
+			error(
+				await call(api, {
+					mode: "apply",
+					source_revision: report.source.revision,
+					config_revision: report.config.revision,
+				}),
+			).code,
+		).toBe("import.config_incomplete");
+		expect(state(content)).toBe(before);
+	});
+
+	it("undoes everything when a planned file appears during the import", async () => {
+		const { api, content } = setup();
+		const report = value(await dryRun(api));
+		const before = state(content);
+		let creates = 0;
+		content.beforeCreate = (path) => {
+			if (path.startsWith(".shipfr/issues/") && ++creates === 2) {
+				content.issue(ROOT, "ENG-9-mail.md", issueText(9, { status: "todo" }));
+			}
+		};
+		const failed = error(
+			await call(api, {
+				mode: "apply",
+				source_revision: report.source.revision,
+				config_revision: report.config.revision,
+			}),
+		);
+		expect(failed.code).toBe("conflict.project_not_empty");
+		expect(failed.message).toContain("The import was undone: the project is as it was.");
+		content.beforeCreate = undefined;
+		content.issues.get(ROOT)?.delete("ENG-9-mail.md");
+		expect(state(content)).toBe(before);
+	});
+
+	it("resumes a killed import from a new dry run, then verifies equal", async () => {
+		const { api, content } = setup();
+		const report = value(await dryRun(api));
+		let creates = 0;
+		let stopped = false;
+		content.beforeCreate = (path) => {
+			if (stopped) throw new Error("killed");
+			if (path.startsWith(".shipfr/issues/") && ++creates === 3) {
+				stopped = true;
+				throw new Error("killed");
+			}
+		};
+		content.discardFiles = async () => [];
+		expect(
+			error(
+				await call(api, {
+					mode: "apply",
+					source_revision: report.source.revision,
+					config_revision: report.config.revision,
+				}),
+			).details,
+		).toMatchObject({ undone: false });
+		content.beforeCreate = undefined;
+		Reflect.deleteProperty(content, "discardFiles");
+		expect(configText(content)).toContain("started_at");
+		expect(configText(content)).not.toContain("completed_at");
+		// The config file now holds the origin, so its revision moved on: the old one is refused.
+		expect(
+			error(
+				await call(api, {
+					mode: "apply",
+					source_revision: report.source.revision,
+					config_revision: report.config.revision,
+				}),
+			).code,
+		).toBe("conflict.config_changed");
+		const again = value(await dryRun(api));
+		expect(again.resumes).toBe(true);
+		const resumed = value(
+			await call<BundleImportApplied>(api, {
+				mode: "apply",
+				source_revision: again.source.revision,
+				config_revision: again.config.revision,
+			}),
+		);
+		expect(resumed).toMatchObject({ resumed: true, written: 2 });
+		expect(value(await verify(api)).equal).toBe(true);
+	});
+
+	it("runs once: a repeat is refused, and a project that holds issues is refused, writing nothing", async () => {
+		const { api, content } = setup();
+		value(await apply(api));
+		const after = state(content);
+		expect(error(await apply(api)).code).toBe("conflict.already_imported");
+		expect(state(content)).toBe(after);
+
+		const busy = setup({
+			extra: (c) => {
+				c.issue(ROOT, "ENG-1-existing.md", issueText(1, { status: "todo" }));
+			},
+		});
+		const held = state(busy.content);
+		expect(error(await apply(busy.api)).code).toBe("conflict.project_not_empty");
+		expect(state(busy.content)).toBe(held);
+	});
+
+	it("verify finds a value changed since and the origin, and refuses", async () => {
+		const { api, content } = setup();
+		value(await apply(api));
+		const name = [...(content.issues.get(ROOT)?.keys() ?? [])].find((n) => n.startsWith("ENG-9-"));
+		const bytes = content.issues.get(ROOT)?.get(name ?? "") as Uint8Array;
+		content.issue(
+			ROOT,
+			name ?? "",
+			decoder.decode(bytes).replace("status: in_progress", "status: done"),
+		);
+		const refused = error(await verify(api));
+		expect(refused.code).toBe("import.differences");
+		expect((refused.details as { report: BundleImportCheck }).report.differences).toMatchObject([
+			{
+				level: "bundle",
+				kind: "issue",
+				record: "t-2",
+				field: "status",
+				expected: "in_progress",
+				actual: "done",
+			},
+		]);
+	});
+
+	it("writes a workflow from the statuses with workflow: generate, and refuses it over a workflow set", async () => {
+		const generate = CONFIG_TEXT.replace('  "Won\'t do": canceled\n', "").replace(
+			"---\nMapping",
+			"workflow: generate\n---\nMapping",
+		);
+		const header = { ...HEADER, statuses: HEADER.statuses.slice(0, 3) };
+		const records = RECORDS.filter((r) => (r as { id?: string }).id !== "t-4");
+		const { api, content } = setup({ config: generate, bundle: bundleText(records, header) });
+		const applied = value(await apply(api));
+		expect(applied.workflow).toBe(".shipfr/workflows/eng.md");
+		expect(decoder.decode(content.descriptors.get(ROOT))).toContain("workflow: eng.md\n");
+		expect(decoder.decode(content.workflows.get(ROOT)?.get("eng.md") as Uint8Array)).toContain(
+			'  - slug: in_progress\n    label: "Doing"\n    category: started\n    next: [todo, done]\n',
+		);
+		expect(value(await verify(api)).equal).toBe(true);
+
+		const set = setup({
+			config: generate,
+			bundle: bundleText(records, header),
+			workflow: "simple",
+		});
+		expect(error(await dryRun(set.api))).toMatchObject({
+			code: "import.config_invalid",
+			details: { diagnostics: [{ key: "workflow" }] },
+		});
+	});
+});

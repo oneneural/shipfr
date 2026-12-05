@@ -104,6 +104,7 @@ export function routedApi(
 		rankIssue: through("rankIssue"),
 		importBacklog: through("importBacklog"),
 		checkImportBundle: through("checkImportBundle"),
+		importBundle: through("importBundle"),
 	};
 }
 

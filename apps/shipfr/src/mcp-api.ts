@@ -192,6 +192,7 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 			rankIssue: through("rankIssue"),
 			importBacklog: through("importBacklog"),
 			checkImportBundle: through("checkImportBundle"),
+			importBundle: through("importBundle"),
 		},
 		async ensure() {
 			const api = await client();

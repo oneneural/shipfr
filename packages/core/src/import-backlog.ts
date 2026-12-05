@@ -103,10 +103,12 @@ export async function readTarget(
 		issues: issues.value.map((file) => ({
 			id: typeof file.rawId === "string" ? file.rawId : file.detail.id,
 			path: `.shipfr/issues/${file.name}`,
+			uid: file.detail.uid,
 		})),
 		milestones: milestones.value.map((file) => ({
 			id: typeof file.rawId === "string" ? file.rawId : file.fields.id,
 			path: file.fields.file,
+			uid: file.fields.uid,
 		})),
 		documents: { paths: new Set(documents.paths), ids: documents.ids },
 		workflowFileExists: (name) => name === workflowName && workflowRead.kind !== "missing",
@@ -134,7 +136,9 @@ export async function importBacklogDryRun(
  * Why a plan can't be imported, as the dry run and the import both say it: `import.unmapped_status` or
  * `import.records_invalid`, with the whole report in `details.report`; null when it can.
  */
-export function refusedPlan<T>(report: BacklogImportReport): Outcome<T> | null {
+export function refusedPlan<T>(
+	report: Pick<BacklogImportReport, "statuses" | "valid" | "invalid">,
+): Outcome<T> | null {
 	const unmapped = report.statuses.filter((s) => s.to === null).map((s) => s.from);
 	if (unmapped.length > 0) {
 		return failure(

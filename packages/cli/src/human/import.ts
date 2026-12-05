@@ -4,9 +4,15 @@ import type {
 	BacklogImportReport,
 	BacklogImportResult,
 	BundleCheck,
+	BundleImportApplied,
+	BundleImportCheck,
+	BundleImportInit,
+	BundleImportReport,
+	BundleImportResult,
 	BundleRecordKind,
 	ImportCheckKind,
-	ImportRecordKind,
+	ImportConfigGap,
+	ImportCountKind,
 } from "@shipfr/contracts";
 import {
 	columns,
@@ -19,10 +25,15 @@ import {
 	tilde,
 } from "./format.ts";
 
-// Human output of `import backlog-md` (ADR 0017): the dry run's whole plan, in the order a person checks it; what the
-// import wrote; and every difference the check found.
+// Human output of `import backlog-md` (ADR 0017) and `import bundle` (ADR 0019): the dry run's whole plan, in the order
+// a person checks it; what the import wrote; and every difference the check found. `import bundle --init` says what it
+// wrote and what is left to decide.
 
-const KIND_LABEL: Readonly<Record<ImportRecordKind | ImportCheckKind | "workflow", string>> = {
+const KIND_LABEL: Readonly<Record<ImportCountKind | ImportCheckKind | "workflow", string>> = {
+	issue: "issue",
+	person: "person",
+	comment: "comment",
+	attachment: "attachment",
 	task: "task",
 	archived_task: "archived task",
 	draft: "draft",
@@ -35,16 +46,160 @@ const KIND_LABEL: Readonly<Record<ImportRecordKind | ImportCheckKind | "workflow
 	origin: "origin",
 };
 
+/** What differs between the importers in what they print: the source's name and rows, and the command to run again. */
+interface ImportView {
+	/** The source as the sentences name it: `Backlog.md`, or the bundle's title. */
+	readonly from: string;
+	/** The source's rows under the heading. */
+	readonly source: readonly (readonly [string, string])[];
+	/** The workflow row when the import writes none. */
+	readonly ownWorkflow: string;
+	/** The status column's heading in the dry run. */
+	readonly statusHead: string;
+	/** Where an unresolved link is kept. */
+	readonly kept: string;
+	/** The flags `--apply` needs, from the dry run's report. */
+	readonly apply: string;
+	/** The import's sentence after the counts: the records it wrote, by kind. */
+	readonly imported: (total: (...kinds: ImportCountKind[]) => number) => string;
+	/** The check's sentence when nothing differs. */
+	readonly equal: string;
+	/** The command that runs a mode again for the same source and project, from any folder. */
+	readonly again: (flags: string) => string;
+}
+
+function backlogView(result: BacklogImportResult, ctx: HumanContext, config = false): ImportView {
+	return {
+		from: "Backlog.md",
+		source: [
+			[
+				"Source",
+				`${tilde(result.source.folder, ctx.home)}  ${count(result.source.files, "file")}  ${shortRevision(result.source.revision)}`,
+			],
+			...(config && result.mode === "dry_run"
+				? ([
+						[
+							"Backlog.md",
+							`${shown(result.source.project_name, "(no name)")}, task prefix ${shown(result.source.task_prefix, "(none)")}, settings in ${result.source.config}`,
+						],
+					] as const)
+				: []),
+		],
+		ownWorkflow: "the project's own (statuses mapped by label)",
+		statusHead: "BACKLOG.MD",
+		kept: "extensions.backlog",
+		apply: `--apply --source-revision ${result.source.revision}`,
+		imported: (total) =>
+			`${count(total("task", "archived_task", "draft"), "issue")}, ${count(total("milestone", "archived_milestone"), "milestone")}, ${count(total("document"), "document")}, ${count(total("decision"), "decision")}`,
+		equal: "every task, milestone, document and decision maps back to its source.",
+		again: (flags) => again(result, flags, ctx),
+	};
+}
+
+function bundleView(
+	result: Exclude<BundleImportResult, BundleImportInit> | BundleImportInit,
+	ctx: HumanContext,
+): ImportView {
+	const source = result.source;
+	const config = "config" in result ? result.config : null;
+	return {
+		from: source.title ?? source.name,
+		source: [
+			[
+				"Source",
+				`${tilde(source.path, ctx.home)}  ${count(source.lines, "line")}  ${shortRevision(source.revision)}`,
+			],
+			[
+				"Bundle",
+				`${source.name}${source.converter === null ? "" : `, written by ${source.converter}`}${source.exported_at === null ? "" : ` on ${source.exported_at}`}`,
+			],
+			...(config === null
+				? []
+				: ([["Config", `${config.path}  ${shortRevision(config.revision)}`]] as const)),
+		],
+		ownWorkflow: "the project's own (statuses mapped by the config file)",
+		statusHead: "SOURCE",
+		kept: "the extension",
+		apply: `--apply --source-revision ${source.revision} --config-revision ${config?.revision ?? ""}`,
+		imported: (total) =>
+			`${count(total("issue"), "issue")}, ${count(total("milestone"), "milestone")}, ${count(total("document"), "document")}`,
+		equal: "every issue, milestone and document is what the import makes of the bundle.",
+		again: (flags) => {
+			const project = result.project.key ?? tilde(result.project.path, ctx.home);
+			const name = config === null ? "" : config.path.slice(config.path.lastIndexOf("/") + 1, -3);
+			return `shipfr import bundle ${quoted(tilde(source.path, ctx.home))} --project ${quoted(project)}${name === source.name || name === "" ? "" : ` --name ${quoted(name)}`} ${flags}`;
+		},
+	};
+}
+
 /** `import backlog-md`, whichever mode ran. */
 export function importResult(result: BacklogImportResult, ctx: HumanContext): string {
 	switch (result.mode) {
 		case "dry_run":
-			return importReport(result, ctx);
+			return importReport(result, ctx, backlogView(result, ctx, true));
 		case "apply":
-			return importApplied(result, ctx);
+			return importApplied(result, ctx, backlogView(result, ctx));
 		default:
-			return importCheck(result, ctx);
+			return importCheck(result, ctx, backlogView(result, ctx));
 	}
+}
+
+/** `import bundle`, whichever mode ran. */
+export function bundleImportResult(result: BundleImportResult, ctx: HumanContext): string {
+	switch (result.mode) {
+		case "init":
+			return bundleInit(result, ctx);
+		case "dry_run":
+			return importReport(result, ctx, bundleView(result, ctx));
+		case "apply":
+			return importApplied(result, ctx, bundleView(result, ctx));
+		default:
+			return importCheck(result, ctx, bundleView(result, ctx));
+	}
+}
+
+/** `import bundle --init`: the file written (or found), and each value left to decide. */
+function bundleInit(init: BundleImportInit, ctx: HumanContext): string {
+	const { style } = ctx;
+	const view = bundleView(init, ctx);
+	const gaps = (title: string, list: readonly ImportConfigGap[]): string[] =>
+		list.length === 0
+			? []
+			: [
+					"",
+					style.bold(title),
+					...columns([
+						["KEY", "VALUE", "RECORDS"],
+						...list.map((g) => [g.key, g.value ?? "-", String(g.records)]),
+					]).map((line, i) => `  ${i === 0 ? style.dim(line) : line}`),
+				];
+	const left = init.undecided.length + init.unmapped.length;
+	const lines = [
+		init.created
+			? style.ok(
+					`Wrote ${init.config.path} for ${view.from} into ${shown(init.project.key, "(no key)")}.`,
+				)
+			: style.bold(`${init.config.path} is there already; nothing was written.`),
+		"",
+		...labelled(
+			[
+				...view.source,
+				[
+					"Target",
+					`${shown(init.project.key, "(no key)")}  ${shown(init.project.name, "(no name)")}  ${tilde(init.project.path, ctx.home)}`,
+				],
+			],
+			style,
+		),
+		...gaps('To decide (each "?" in the file)', init.undecided),
+		...gaps("In the bundle, mapped nowhere", init.unmapped),
+		...gaps("In the file, no longer in the bundle", init.stale),
+		"",
+		left === 0
+			? `Check the file, then run the dry run: ${view.again("--dry-run")}`
+			: `Decide ${left === 1 ? "that value" : `those ${left} values`} in ${init.config.path}, then run the dry run: ${view.again("--dry-run")}`,
+	];
+	return `${lines.join("\n")}\n`;
 }
 
 /** The command that runs a mode again for the same source and project, from any folder. */
@@ -62,22 +217,23 @@ function quoted(value: string): string {
 	return /^[\w@%+=:,./~-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
 }
 
-/** `import backlog-md --apply`: what was written, and how to check it. */
-function importApplied(applied: BacklogImportApplied, ctx: HumanContext): string {
+/** `--apply`: what was written, and how to check it. */
+function importApplied(
+	applied: BacklogImportApplied | BundleImportApplied,
+	ctx: HumanContext,
+	view: ImportView,
+): string {
 	const { style } = ctx;
-	const total = (...kinds: ImportRecordKind[]): number =>
+	const total = (...kinds: ImportCountKind[]): number =>
 		applied.counts.filter((c) => kinds.includes(c.kind)).reduce((n, c) => n + c.total, 0);
 	const lines = [
 		style.ok(
-			`Imported from Backlog.md into ${shown(applied.project.key, "(no key)")}: ${count(total("task", "archived_task", "draft"), "issue")}, ${count(total("milestone", "archived_milestone"), "milestone")}, ${count(total("document"), "document")}, ${count(total("decision"), "decision")}.`,
+			`Imported from ${view.from} into ${shown(applied.project.key, "(no key)")}: ${view.imported(total)}.`,
 		),
 		"",
 		...labelled(
 			[
-				[
-					"Source",
-					`${tilde(applied.source.folder, ctx.home)}  ${count(applied.source.files, "file")}  ${shortRevision(applied.source.revision)}`,
-				],
+				...view.source,
 				[
 					"Target",
 					`${shown(applied.project.key, "(no key)")}  ${shown(applied.project.name, "(no name)")}  ${tilde(applied.project.path, ctx.home)}`,
@@ -85,7 +241,7 @@ function importApplied(applied: BacklogImportApplied, ctx: HumanContext): string
 				[
 					"Workflow",
 					applied.workflow === null
-						? "the project's own (statuses mapped by label)"
+						? view.ownWorkflow
 						: `wrote ${applied.workflow} and set it as the project's workflow`,
 				],
 				[
@@ -99,13 +255,17 @@ function importApplied(applied: BacklogImportApplied, ctx: HumanContext): string
 			style,
 		),
 		"",
-		`Check that nothing was lost: ${again(applied, "--verify", ctx)}`,
+		`Check that nothing was lost: ${view.again("--verify")}`,
 	];
 	return `${lines.join("\n")}\n`;
 }
 
-/** `import backlog-md --verify`: what was compared, and every difference. */
-function importCheck(check: BacklogImportCheck, ctx: HumanContext): string {
+/** `--verify`: what was compared, and every difference. */
+function importCheck(
+	check: BacklogImportCheck | BundleImportCheck,
+	ctx: HumanContext,
+	view: ImportView,
+): string {
 	const { style } = ctx;
 	const value = (data: unknown): string => {
 		const text =
@@ -118,15 +278,12 @@ function importCheck(check: BacklogImportCheck, ctx: HumanContext): string {
 	};
 	const lines = [
 		style.bold(
-			`Check: Backlog.md against ${shown(check.project.key, "(no key)")}. Nothing was written.`,
+			`Check: ${view.from} against ${shown(check.project.key, "(no key)")}. Nothing was written.`,
 		),
 		"",
 		...labelled(
 			[
-				[
-					"Source",
-					`${tilde(check.source.folder, ctx.home)}  ${count(check.source.files, "file")}  ${shortRevision(check.source.revision)}`,
-				],
+				...view.source,
 				[
 					"Target",
 					`${shown(check.project.key, "(no key)")}  ${shown(check.project.name, "(no name)")}  ${tilde(check.project.path, ctx.home)}`,
@@ -179,9 +336,7 @@ function importCheck(check: BacklogImportCheck, ctx: HumanContext): string {
 	lines.push(
 		"",
 		check.equal
-			? style.ok(
-					"No differences: every task, milestone, document and decision maps back to its source.",
-				)
+			? style.ok(`No differences: ${view.equal}`)
 			: style.error(
 					`${count(check.differences.length, "difference")}: each names the record, the field and both values.`,
 				),
@@ -189,8 +344,12 @@ function importCheck(check: BacklogImportCheck, ctx: HumanContext): string {
 	return `${lines.join("\n")}\n`;
 }
 
-/** `import backlog-md --dry-run`: the source and the target, counts, the mapping, what to check, then every file. */
-function importReport(report: BacklogImportReport, ctx: HumanContext): string {
+/** `--dry-run`: the source and the target, counts, the mapping, what to check, then every file. */
+function importReport(
+	report: BacklogImportReport | BundleImportReport,
+	ctx: HumanContext,
+	view: ImportView,
+): string {
 	const { style } = ctx;
 	const section = (title: string, lines: readonly string[], none?: string): string[] =>
 		lines.length === 0
@@ -206,19 +365,12 @@ function importReport(report: BacklogImportReport, ctx: HumanContext): string {
 	const target = report.project;
 	const lines = [
 		style.bold(
-			`Dry run: import from Backlog.md into ${shown(target.key, "(no key)")}. Nothing was written.`,
+			`Dry run: import from ${view.from} into ${shown(target.key, "(no key)")}. Nothing was written.`,
 		),
 		"",
 		...labelled(
 			[
-				[
-					"Source",
-					`${tilde(report.source.folder, ctx.home)}  ${count(report.source.files, "file")}  ${shortRevision(report.source.revision)}`,
-				],
-				[
-					"Backlog.md",
-					`${shown(report.source.project_name, "(no name)")}, task prefix ${shown(report.source.task_prefix, "(none)")}, settings in ${report.source.config}`,
-				],
+				...view.source,
 				[
 					"Target",
 					`${shown(target.key, "(no key)")}  ${shown(target.name, "(no name)")}  ${tilde(target.path, ctx.home)}  ${report.empty_target ? "empty" : style.warning("not empty: the import needs an empty project")}`,
@@ -226,7 +378,7 @@ function importReport(report: BacklogImportReport, ctx: HumanContext): string {
 				[
 					"Workflow",
 					report.workflow === null
-						? "the project's own (statuses mapped by label)"
+						? view.ownWorkflow
 						: `writes ${report.workflow} and sets it as the project's workflow`,
 				],
 			],
@@ -254,7 +406,7 @@ function importReport(report: BacklogImportReport, ctx: HumanContext): string {
 		...section(
 			"Statuses",
 			table(
-				["BACKLOG.MD", "STATE"],
+				[view.statusHead, "STATE"],
 				report.statuses.map((s) => [
 					s.from,
 					s.to ?? style.error("no state (import.unmapped_status)"),
@@ -264,7 +416,7 @@ function importReport(report: BacklogImportReport, ctx: HumanContext): string {
 		...section(
 			"Fields",
 			table(
-				["KIND", "BACKLOG.MD", "SHIPFR", "RECORDS", "KEPT"],
+				["KIND", view.statusHead, "SHIPFR", "RECORDS", "KEPT"],
 				report.fields.map((f) => [f.kind, f.from, f.to, String(f.records), f.kept]),
 			),
 		),
@@ -284,7 +436,7 @@ function importReport(report: BacklogImportReport, ctx: HumanContext): string {
 			"none",
 		),
 		...section(
-			"Unresolved links (kept in extensions.backlog)",
+			`Unresolved links (kept in ${view.kept})`,
 			table(
 				["RECORD", "FIELD", "VALUE"],
 				report.unresolved.map((u) => [u.record, u.field, u.value]),
@@ -328,9 +480,7 @@ function importReport(report: BacklogImportReport, ctx: HumanContext): string {
 			? [
 					style.ok("Every planned record passes ShipFR's checks."),
 					...(report.empty_target && report.collisions.length === 0
-						? [
-								`Import it: ${again(report, `--apply --source-revision ${report.source.revision}`, ctx)}`,
-							]
+						? [`Import it: ${view.again(view.apply)}`]
 						: []),
 				]
 			: [

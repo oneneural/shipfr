@@ -379,6 +379,8 @@ For [the import](../../core/docs/import.md#the-import), core plans every byte an
 
 - **Files with given bytes.** `createIssueFile`, `createMilestoneFile` and `createDocument` also take a `PreparedFile` (`{ bytes }`), written as they are, as any create is: by a hard link, never over a file.
   `createWorkflowFile` does the same in `.shipfr/workflows/`, and `settleWorkflowWrite` settles an interrupted one.
+- **The bundle import's config file.** `createImportConfig(root, name, { bytes })` creates `.shipfr/imports/<name>.md` the same way (`--init`, never over a file), and `replaceImportConfig(root, name, { bytes, expectedRevision })` replaces it whole, as `replaceDescriptor` does the descriptor, for the origin core splices in (`addTopLevelMapping`, `insertNestedKey`).
+  `settleImportConfigWrite` settles an interrupted write. The service doesn't watch `.shipfr/imports/`: nothing in it is shown.
 - **`replaceDescriptor(root, { bytes, expectedRevision })`** replaces `.shipfr/project.md` with whole new bytes (core made them with `addExtensionNamespace` or `insertNestedKey`, every other byte kept) while it still has the expected revision, looking once more just before the rename:
   `stale` otherwise.
   `readDescriptorBytes` gives the bytes core starts from.
@@ -440,6 +442,7 @@ It only reads: no lock, no index refresh, no hook.
 - **Workflow files**: `readWorkflowFile(root, name)` reads `.shipfr/workflows/<name>.md` only for a name of the form `<name>.md` (no `/`, `\\` or leading `.`).
   It is checked with lstat first and opened with `O_NOFOLLOW`: a symbolic link or anything that is not a regular file is unreadable, never followed; over 1 MiB is unreadable.
   Nothing in it is run.
+- **Import config files**: `readImportConfig(root, name)` and `readImportConfigBytes` read `.shipfr/imports/<name>.md` by the same rules.
 - Reading opens files read-only and never changes a byte, an mtime or a folder entry; the tests check every path before and after.
 
 ## Reading a Backlog.md folder

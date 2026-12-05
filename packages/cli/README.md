@@ -209,6 +209,9 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
 - `shipfr import schema`: prints the import bundle's JSON Schema ([ADR 0019](../../docs/adr/0019-importing-from-any-source.md#2-the-interchange-form-the-import-bundle)), alone on stdout so it can be saved to a file; `--json` wraps it.
 - `shipfr import check <bundle>`: checks a bundle (a `.jsonl` file, or a folder holding `bundle.jsonl`) against the schema and lists each problem by line ([output](docs/output.md#checking-an-import-bundle)).
   Writes nothing and needs no project; any error exits 5 with `import.bundle_invalid`.
+- `shipfr import bundle <bundle> --init|--dry-run|--apply|--verify [--name N]`: imports a bundle into an empty project through `.shipfr/imports/<name>.md` (`--name`, else the header's `source.name`) ([output](docs/output.md#importing-a-bundle)).
+  `--init` writes that file pre-filled and never overwrites it; the dry run refuses while a value is `"?"` or a status, priority or type is placed nowhere (`import.config_incomplete`, exit 5);
+  `--apply --source-revision R --config-revision R` writes what the dry run reported, once, all or nothing; `--verify` lists each difference and exits 5 on any.
 - `shipfr import backlog-md <folder> --verify`: checks the import in two levels: the project against what the import makes of the source, and the source as read against the Backlog.md files, every value and body byte; lists each difference and exits 5 on any (`import.differences`).
   Writes nothing.
 - `shipfr search <words...> [--all] [--limit N] [--offset N]`: issues and mounted documents with those words (all must match; `"a phrase"`; the last word also as a prefix), an ID (`ATL-42`) or a path: in the project you are in, or every project with `--all` or outside any.

@@ -167,6 +167,8 @@ export class MemoryContent implements ContentStore {
 	readonly settledDescriptors: { root: string; temps: readonly string[] }[] = [];
 	/** Workflow files by project root, then file name; a string is the reason the file can't be read. */
 	readonly workflows = new Map<string, Map<string, Uint8Array | string>>();
+	/** Import config files by project root, then file name (`.shipfr/imports/`, SHIP-293.5). */
+	readonly importConfigs = new Map<string, Map<string, Uint8Array | string>>();
 	/** Every descriptor field edit that was written, with whether the project lock was held. */
 	readonly descriptorFieldWrites: { root: string; edit: DescriptorFieldsEdit; locked: boolean }[] =
 		[];
@@ -180,6 +182,80 @@ export class MemoryContent implements ContentStore {
 		}
 		files.set(name, typeof text === "string" ? encoder.encode(text) : text);
 		return this;
+	}
+
+	/** Adds an import config file `.shipfr/imports/<name>` to the project at `root`. */
+	importConfig(root: string, name: string, text: string | Uint8Array): this {
+		let files = this.importConfigs.get(root);
+		if (files === undefined) {
+			files = new Map();
+			this.importConfigs.set(root, files);
+		}
+		files.set(name, typeof text === "string" ? encoder.encode(text) : text);
+		return this;
+	}
+
+	async readImportConfig(root: string, name: string): Promise<SourceRead> {
+		const entry = this.importConfigs.get(root)?.get(name);
+		if (entry === undefined) return { kind: "missing" };
+		return typeof entry === "string"
+			? { kind: "unreadable", message: entry }
+			: { kind: "read", source: parseSource(entry), modifiedAt: MEMORY_MTIME };
+	}
+
+	async readImportConfigBytes(root: string, name: string): Promise<Uint8Array | null> {
+		const entry = this.importConfigs.get(root)?.get(name);
+		return entry === undefined || typeof entry === "string" ? null : entry;
+	}
+
+	async createImportConfig(
+		root: string,
+		name: string,
+		file: PreparedFile,
+		journal?: WriteJournal,
+	): Promise<IssueCreateWrite> {
+		await this.begin(journal, {
+			file: name,
+			newRevision: revisionOf(file.bytes),
+			temps: [`.${name}.1.0000000a.tmp`, `.${name}.1.0000000b.tmp`],
+			edited: [],
+			body: null,
+		});
+		this.beforeCreate?.(`.shipfr/imports/${name}`);
+		if (this.importConfigs.get(root)?.has(name) === true) return { kind: "exists" };
+		this.importConfig(root, name, file.bytes);
+		return { kind: "created", revision: revisionOf(file.bytes) };
+	}
+
+	async replaceImportConfig(
+		root: string,
+		name: string,
+		replace: DescriptorReplace,
+		journal?: WriteJournal,
+	): Promise<DescriptorWrite> {
+		const bytes = this.importConfigs.get(root)?.get(name);
+		if (bytes === undefined) return { kind: "missing" };
+		if (typeof bytes === "string") return { kind: "stale", currentRevision: "unreadable" };
+		const now = revisionOf(bytes);
+		if (now !== replace.expectedRevision) return { kind: "stale", currentRevision: now };
+		await this.begin(journal, {
+			file: name,
+			newRevision: revisionOf(replace.bytes),
+			temps: [`.${name}.1.0000000a.tmp`],
+			edited: [],
+			body: null,
+		});
+		this.beforeCreate?.(`.shipfr/imports/${name}`);
+		this.importConfig(root, name, replace.bytes);
+		return { kind: "written", revision: revisionOf(replace.bytes) };
+	}
+
+	async settleImportConfigWrite(
+		root: string,
+		write: Pick<WritePlan, "file" | "temps">,
+		direction: "back" | "forward",
+	): Promise<void> {
+		this.settled.push({ root, file: write.file, temps: write.temps, direction });
 	}
 
 	async readWorkflowFile(root: string, name: string): Promise<SourceRead> {

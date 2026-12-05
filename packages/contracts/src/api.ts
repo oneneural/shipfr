@@ -62,7 +62,12 @@ import type {
 } from "./home.ts";
 import type { ImageShow, ShowImageInput } from "./images.ts";
 import type { BacklogImportResult, ImportBacklogInput } from "./import.ts";
-import type { BundleCheck, CheckImportBundleInput } from "./import-bundle.ts";
+import type {
+	BundleCheck,
+	BundleImportResult,
+	CheckImportBundleInput,
+	ImportBundleInput,
+} from "./import-bundle.ts";
 import type {
 	CriteriaEditInput,
 	IssueCreate,
@@ -604,4 +609,12 @@ export interface ShipfrApi {
 	 * `details.report`; one that can't be read is `import.source_invalid`. Needs no project.
 	 */
 	checkImportBundle(input: CheckImportBundleInput): Promise<Outcome<BundleCheck>>;
+	/**
+	 * `shipfr import bundle <bundle>` (ADR 0019, SHIP-293.5): a bundle into a project through its config file
+	 * `.shipfr/imports/<name>.md`. `init` writes the config file pre-filled, never over one; `dry_run` reports the plan
+	 * and writes nothing, refusing while the config leaves a value undecided (`import.config_incomplete`); `apply` writes
+	 * the plan once, all or nothing, only while the bundle and the config file have the revisions given; `verify`
+	 * compares the project with the plan (`import.differences`).
+	 */
+	importBundle(input: ImportBundleInput): Promise<Outcome<BundleImportResult>>;
 }

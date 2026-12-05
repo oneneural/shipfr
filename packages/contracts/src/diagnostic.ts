@@ -103,7 +103,11 @@ export type ImportCode =
 	/** A value of the wrong type or form. */
 	| "import.bundle_value"
 	/** A warning: a link to a record the bundle doesn't hold; it is kept and reported as unresolved. */
-	| "import.bundle_unresolved";
+	| "import.bundle_unresolved"
+	/** A config file key or value the import doesn't read (SHIP-293.5): unknown, of the wrong form, or not built yet. */
+	| "import.config_invalid"
+	/** A config value left `"?"`, or a source value the config doesn't place. */
+	| "import.config_incomplete";
 
 export type DiagnosticCode =
 	| MalformedCode

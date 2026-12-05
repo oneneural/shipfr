@@ -74,6 +74,51 @@ export function createFileContentStore({
 	openDocument,
 }: ContentStoreOptions = {}): ContentStore {
 	/** Creates a new file in one of `.shipfr/`'s folders without ever replacing one (an issue or an execution). */
+	/**
+	 * Replaces a whole file (the descriptor, an import config file) with the bytes given in one atomic write, only if it
+	 * still has the expected revision: checked against the bytes read and again just before the rename.
+	 */
+	async function replaceWhole(
+		path: string,
+		name: string,
+		replace: DescriptorReplace,
+		journal: WriteJournal | undefined,
+	): Promise<DescriptorWrite> {
+		const current = await readForWrite(path);
+		if (current === null) return { kind: "missing" };
+		const before = revisionOf(current.bytes);
+		if (before !== replace.expectedRevision) return { kind: "stale", currentRevision: before };
+		if (replace.bytes.length > MAX_FILE_BYTES) {
+			throw refusal(path, `would be larger than ${MAX_FILE_BYTES} bytes, the most ShipFR reads`);
+		}
+		const revision = revisionOf(replace.bytes);
+		const temp = tempPath(path);
+		await journal?.begin({
+			file: name,
+			newRevision: revision,
+			temps: [basename(temp)],
+			edited: [],
+			body: null,
+		});
+		let latest = replace.expectedRevision;
+		let replaced: boolean;
+		try {
+			replaced = await replaceFile(path, replace.bytes, {
+				mode: current.mode,
+				temp,
+				ops: fileOps,
+				beforeRename: async () => {
+					latest = await revisionNow(path);
+					return latest === replace.expectedRevision;
+				},
+			});
+		} catch (error) {
+			if (error instanceof PortFailure) throw error;
+			throw ioFailure("write", path, error);
+		}
+		return replaced ? { kind: "written", revision } : { kind: "stale", currentRevision: latest };
+	}
+
 	async function createIn(
 		folder: string,
 		name: string,
@@ -331,6 +376,19 @@ export function createFileContentStore({
 				return Promise.resolve({ kind: "unreadable", message: "it is not an execution file name" });
 			}
 			return readRegular(join(executionsPath(root), name));
+		},
+
+		async readImportConfig(root, name): Promise<SourceRead> {
+			if (basename(name) !== name || name.startsWith(".") || !name.endsWith(".md")) {
+				return { kind: "unreadable", message: "it is not an import config file name" };
+			}
+			// Read as data, like a workflow file; links are not followed (SHIP-293.5).
+			return readRegular(join(importsPath(root), name));
+		},
+
+		async readImportConfigBytes(root, name): Promise<Uint8Array | null> {
+			if (basename(name) !== name || name.startsWith(".") || !name.endsWith(".md")) return null;
+			return (await regularFile(join(importsPath(root), name)))?.bytes ?? null;
 		},
 
 		async readWorkflowFile(root, name): Promise<SourceRead> {
@@ -678,45 +736,38 @@ export function createFileContentStore({
 			return settleIn(workflowsPath(root), write, direction);
 		},
 
-		async replaceDescriptor(
+		createImportConfig(
+			root,
+			name,
+			file: PreparedFile,
+			journal?: WriteJournal,
+		): Promise<IssueCreateWrite> {
+			return createIn(importsPath(root), name, "an import config", file, journal);
+		},
+
+		async replaceImportConfig(
+			root,
+			name,
+			replace: DescriptorReplace,
+			journal?: WriteJournal,
+		): Promise<DescriptorWrite> {
+			const path = join(importsPath(root), name);
+			if (basename(name) !== name || name.startsWith(".") || !name.endsWith(".md")) {
+				throw refusal(path, "is not an import config file name");
+			}
+			return replaceWhole(path, name, replace, journal);
+		},
+
+		settleImportConfigWrite(root, write, direction): Promise<void> {
+			return settleIn(importsPath(root), write, direction);
+		},
+
+		replaceDescriptor(
 			root,
 			replace: DescriptorReplace,
 			journal?: WriteJournal,
 		): Promise<DescriptorWrite> {
-			const path = descriptorPath(root);
-			const current = await readForWrite(path);
-			if (current === null) return { kind: "missing" };
-			const before = revisionOf(current.bytes);
-			if (before !== replace.expectedRevision) return { kind: "stale", currentRevision: before };
-			if (replace.bytes.length > MAX_FILE_BYTES) {
-				throw refusal(path, `would be larger than ${MAX_FILE_BYTES} bytes, the most ShipFR reads`);
-			}
-			const revision = revisionOf(replace.bytes);
-			const temp = tempPath(path);
-			await journal?.begin({
-				file: DESCRIPTOR_NAME,
-				newRevision: revision,
-				temps: [basename(temp)],
-				edited: [],
-				body: null,
-			});
-			let latest = replace.expectedRevision;
-			let replaced: boolean;
-			try {
-				replaced = await replaceFile(path, replace.bytes, {
-					mode: current.mode,
-					temp,
-					ops: fileOps,
-					beforeRename: async () => {
-						latest = await revisionNow(path);
-						return latest === replace.expectedRevision;
-					},
-				});
-			} catch (error) {
-				if (error instanceof PortFailure) throw error;
-				throw ioFailure("write", path, error);
-			}
-			return replaced ? { kind: "written", revision } : { kind: "stale", currentRevision: latest };
+			return replaceWhole(descriptorPath(root), DESCRIPTOR_NAME, replace, journal);
 		},
 
 		async setModifiedTimes(root, times: readonly ModifiedTime[]): Promise<void> {
@@ -1104,6 +1155,10 @@ function commentsPath(root: string): string {
 
 function milestonesPath(root: string): string {
 	return join(root, ".shipfr", "milestones");
+}
+
+function importsPath(root: string): string {
+	return join(root, ".shipfr", "imports");
 }
 
 function workflowsPath(root: string): string {

@@ -16,7 +16,7 @@ import {
 } from "@shipfr/markdown";
 import { publish } from "./events.ts";
 import { planImport, refusedPlan } from "./import-backlog.ts";
-import type { ImportPlan } from "./import-plan.ts";
+import type { ImportPlan, ReportSource } from "./import-plan.ts";
 import { ISSUES_FOLDER } from "./issue-view.ts";
 import { journaledWrite, type WriteSession } from "./journal.ts";
 import { caught, failure, success } from "./outcome.ts";
@@ -30,14 +30,14 @@ const WORKFLOWS_FOLDER = ".shipfr/workflows";
 const SOURCE_REVISION = /^sha256:[0-9a-f]{64}$/;
 
 /** The origin the descriptor records (ADR 0017, Repeat rules), as read, and whether the import's namespace exists. */
-interface ReadOrigin {
+export interface ReadOrigin {
 	/** `extensions.<namespace>` is there, with or without an origin. */
 	readonly namespace: boolean;
 	readonly origin: ImportOrigin | null;
 }
 
 /** A failure that stops the import mid-way; the run is undone and this is its outcome. */
-class ImportStop extends Error {
+export class ImportStop extends Error {
 	readonly outcome: Outcome<never>;
 	constructor(outcome: Outcome<never>) {
 		super("import stopped");
@@ -92,7 +92,7 @@ async function apply(
 	cwd: string,
 	session: WriteSession,
 ): Promise<Outcome<BacklogImportApplied>> {
-	const { content, clock } = ports;
+	const { content } = ports;
 	// Read again under the lock: another writer may have changed the project since it was resolved.
 	const current = await viewProject(content, entryOf(project));
 	const writable = checkProjectWritable(current);
@@ -114,28 +114,107 @@ async function apply(
 			},
 		);
 	}
-	const read = readOrigin(await content.readDescriptor(current.path), plan.namespace);
+	const revision = report.source.revision;
+	const applied = await applyPlan(ports, current, session, {
+		what: "Backlog.md",
+		plan,
+		place: descriptorPlace(ports, current, plan, before),
+		check: () =>
+			given === revision
+				? null
+				: failure(
+						"conflict.source_changed",
+						`The Backlog.md folder changed since the dry run (it was ${short(given)}, it is ${short(revision)}); nothing was written.`,
+						{
+							hint: "Run the dry run again, check its report, then import with the revision it prints.",
+							details: { expected_revision: given, current_revision: revision },
+						},
+					),
+		verifyCommand: "shipfr import backlog-md <folder> --verify",
+		namespaceDetail: "backlog_extension",
+	});
+	if (!applied.ok) return applied;
+	return success({
+		mode: "apply",
+		project: { uid: current.uid, key: current.key, name: current.name, path: current.path },
+		source: {
+			folder: report.source.folder,
+			revision: report.source.revision,
+			files: report.source.files,
+		},
+		origin: applied.value.origin,
+		resumed: applied.value.resumed,
+		counts: report.counts,
+		workflow: report.workflow,
+		files: report.files,
+		written: applied.value.written,
+	});
+}
+
+/** Where an import records its origin (ADR 0017's descriptor, or a bundle's config file), and how it writes it. */
+export interface OriginPlace {
+	/** The origin there now, and whether the import's namespace or file holds anything of an import. */
+	read(): Promise<ReadOrigin>;
+	/** Records the origin, with any setting the plan writes, before the first file; returns how to undo it, or null. */
+	start(
+		startedAt: string,
+		session: WriteSession,
+	): Promise<(session: WriteSession) => Promise<string[]>>;
+	/** Records `completed_at` after the last file; returns the descriptor's revision for the change event. */
+	complete(completedAt: string, session: WriteSession): Promise<string>;
+}
+
+/** What one apply run writes and how its origin is kept: everything that differs between readers. */
+export interface ImportRun {
+	/** The source as messages name it (`Backlog.md`, `the bundle`). */
+	readonly what: string;
+	readonly plan: ImportPlan<ReportSource>;
+	readonly place: OriginPlace;
+	/** A refusal found once the origin is read and before anything is written (a revision that moved on). */
+	readonly check: (origin: ReadOrigin) => Outcome<never> | null;
+	/** The command that checks a finished import, for the hint of a repeat run. */
+	readonly verifyCommand: string;
+	/** The detail naming whether the origin's place already held the import's namespace. */
+	readonly namespaceDetail: string;
+}
+
+/** What an apply run did. */
+export interface AppliedRun {
+	readonly origin: ImportOrigin;
+	readonly resumed: boolean;
+	readonly written: number;
+}
+
+/**
+ * The shared apply step (ADR 0019's pipeline): refuses an import already finished, a moved revision (`run.check`), and
+ * a project that is not empty unless a stopped run of the same plan is there to resume; then records the origin,
+ * writes every planned file with its exact bytes, sets their modification times and records `completed_at`. A run
+ * that fails mid-way is undone: the files it wrote are removed while they still have its bytes, the folders it made
+ * too when empty, and the origin's place gets its bytes back. Runs under the caller's lock, write gate and journal.
+ */
+export async function applyPlan(
+	ports: Ports,
+	current: ProjectDetail,
+	session: WriteSession,
+	run: ImportRun,
+): Promise<Outcome<AppliedRun>> {
+	const { content, clock } = ports;
+	const { plan } = run;
+	const { report } = plan;
+	const read = await run.place.read();
 	const revision = report.source.revision;
 	if (read.origin?.completed_at !== null && read.origin?.completed_at !== undefined) {
 		return failure(
 			"conflict.already_imported",
-			`${shown(current)} already holds an import from Backlog.md, finished at ${read.origin.completed_at}; nothing was written.`,
+			`${shown(current)} already holds an import from ${run.what}, finished at ${read.origin.completed_at}; nothing was written.`,
 			{
-				hint: "The import runs once. Check it with `shipfr import backlog-md <folder> --verify`.",
+				hint: `The import runs once. Check it with \`${run.verifyCommand}\`.`,
 				details: { origin: read.origin },
 			},
 		);
 	}
-	if (given !== revision) {
-		return failure(
-			"conflict.source_changed",
-			`The Backlog.md folder changed since the dry run (it was ${short(given)}, it is ${short(revision)}); nothing was written.`,
-			{
-				hint: "Run the dry run again, check its report, then import with the revision it prints.",
-				details: { expected_revision: given, current_revision: revision },
-			},
-		);
-	}
+	const moved = run.check(read);
+	if (moved !== null) return moved;
 
 	// What the run finds there: an import to resume, or a project that must be empty.
 	const existing = new Set<string>();
@@ -167,7 +246,7 @@ async function apply(
 				details: {
 					issues: report.collisions.filter((c) => c.kind === "issue_id").length,
 					collisions: report.collisions,
-					backlog_extension: read.namespace,
+					[run.namespaceDetail]: read.namespace,
 				},
 			},
 		);
@@ -182,15 +261,9 @@ async function apply(
 	const resumed = read.origin !== null;
 	const startedAt = read.origin?.started_at ?? wholeSeconds(clock.now());
 	const written: WrittenFile[] = [];
-	let descriptor: { revision: string; restore: Uint8Array } | null = null;
+	let restore: ((session: WriteSession) => Promise<string[]>) | null = null;
 	try {
-		if (!resumed) {
-			const bytes = originBytes(before, plan, startedAt);
-			descriptor = {
-				revision: await replaceDescriptor(ports, current, session, bytes, revisionOf(before)),
-				restore: before,
-			};
-		}
+		if (!resumed) restore = await run.place.start(startedAt, session);
 		for (const write of plan.writes) {
 			if (existing.has(write.path)) continue;
 			const file = report.files.find((f) => f.path === write.path) as ImportPlannedFile;
@@ -226,28 +299,8 @@ async function apply(
 				w.modifiedAt === null ? [] : [{ path: w.path, at: w.modifiedAt }],
 			),
 		);
-		const now = await content.readDescriptorBytes(current.path);
-		if (now === null)
-			throw new ImportStop(
-				failure("not_found.project", "The descriptor was removed during the import."),
-			);
 		const completedAt = wholeSeconds(clock.now());
-		const done = insertNestedKey(now, {
-			path: ["extensions", plan.namespace, "import"],
-			after: "started_at",
-			key: "completed_at",
-			value: completedAt,
-			quote: true,
-			expectedRevision: revisionOf(now),
-		});
-		if (!done.ok) throw new ImportStop(refusedDescriptor(current, done.error));
-		const finalRevision = await replaceDescriptor(
-			ports,
-			current,
-			session,
-			done.bytes,
-			revisionOf(now),
-		);
+		const finalRevision = await run.place.complete(completedAt, session);
 		publish(ports.events, {
 			kind: "project.edited",
 			origin: "shipfr",
@@ -257,29 +310,77 @@ async function apply(
 			fields: ["import"],
 		});
 		return success({
-			mode: "apply",
-			project: { uid: current.uid, key: current.key, name: current.name, path: current.path },
-			source: {
-				folder: report.source.folder,
-				revision: report.source.revision,
-				files: report.source.files,
-			},
 			origin: { source_revision: revision, started_at: startedAt, completed_at: completedAt },
 			resumed,
-			counts: report.counts,
-			workflow: report.workflow,
-			files: report.files,
 			written: written.length,
 		});
 	} catch (error) {
 		await session.discard().catch(() => undefined);
 		const outcome: Outcome<never> = error instanceof ImportStop ? error.outcome : caught(error);
-		const left = await undo(ports, current, session, written, folders, descriptor);
+		const left = await undo(ports, current, session, written, folders, restore);
 		if (outcome.ok) return outcome;
 		return failure(outcome.error.code, `${outcome.error.message}${undoneNote(left)}`, {
 			...(outcome.error.hint === undefined ? {} : { hint: outcome.error.hint }),
 			details: { ...outcome.error.details, undone: left.length === 0, left },
 		});
+	}
+}
+
+/** ADR 0017's place: the descriptor's `extensions.<namespace>.import`, with the workflow the plan sets. */
+function descriptorPlace(
+	ports: Ports,
+	current: ProjectDetail,
+	plan: ImportPlan,
+	before: Uint8Array,
+): OriginPlace {
+	const { content } = ports;
+	return {
+		read: async () => readOrigin(await content.readDescriptor(current.path), plan.namespace),
+		start: async (startedAt, session) => {
+			const bytes = originBytes(before, plan, startedAt);
+			const revision = await replaceDescriptor(ports, current, session, bytes, revisionOf(before));
+			return (undoSession) => restoreDescriptor(ports, current, undoSession, before, revision);
+		},
+		complete: async (completedAt, session) => {
+			const now = await content.readDescriptorBytes(current.path);
+			if (now === null)
+				throw new ImportStop(
+					failure("not_found.project", "The descriptor was removed during the import."),
+				);
+			const done = insertNestedKey(now, {
+				path: ["extensions", plan.namespace, "import"],
+				after: "started_at",
+				key: "completed_at",
+				value: completedAt,
+				quote: true,
+				expectedRevision: revisionOf(now),
+			});
+			if (!done.ok) throw new ImportStop(refusedDescriptor(current, done.error));
+			return replaceDescriptor(ports, current, session, done.bytes, revisionOf(now));
+		},
+	};
+}
+
+/** Puts the descriptor's bytes back while it still has the revision the run wrote; returns what it had to leave. */
+export async function restoreDescriptor(
+	ports: Ports,
+	project: ProjectDetail,
+	session: WriteSession,
+	restore: Uint8Array,
+	revision: string,
+): Promise<string[]> {
+	try {
+		const put = await ports.content.replaceDescriptor(
+			project.path,
+			{ bytes: restore, expectedRevision: revision },
+			session.attempt({ issueUid: null, issueId: null, expectedRevision: revision }),
+		);
+		session.wrote();
+		await session.finish();
+		return put.kind === "written" ? [] : [".shipfr/project.md"];
+	} catch {
+		await session.discard().catch(() => undefined);
+		return [".shipfr/project.md"];
 	}
 }
 
@@ -290,7 +391,7 @@ async function undo(
 	session: WriteSession,
 	written: readonly WrittenFile[],
 	folders: readonly string[],
-	descriptor: { revision: string; restore: Uint8Array } | null,
+	restore: ((session: WriteSession) => Promise<string[]>) | null,
 ): Promise<string[]> {
 	const left: string[] = [];
 	try {
@@ -298,21 +399,7 @@ async function undo(
 	} catch {
 		left.push(...written.map((w) => w.path));
 	}
-	if (descriptor !== null) {
-		try {
-			const put = await ports.content.replaceDescriptor(
-				project.path,
-				{ bytes: descriptor.restore, expectedRevision: descriptor.revision },
-				session.attempt({ issueUid: null, issueId: null, expectedRevision: descriptor.revision }),
-			);
-			session.wrote();
-			await session.finish();
-			if (put.kind !== "written") left.push(".shipfr/project.md");
-		} catch {
-			await session.discard().catch(() => undefined);
-			left.push(".shipfr/project.md");
-		}
-	}
+	if (restore !== null) left.push(...(await restore(session)));
 	return left;
 }
 
@@ -358,7 +445,7 @@ function originBytes(before: Uint8Array, plan: ImportPlan, startedAt: string): U
 	return added.bytes;
 }
 
-function refusedDescriptor(
+export function refusedDescriptor(
 	project: ProjectDetail | null,
 	error: { code: string; message?: string },
 ): Outcome<never> {
@@ -372,7 +459,7 @@ function refusedDescriptor(
 	);
 }
 
-async function replaceDescriptor(
+export async function replaceDescriptor(
 	ports: Ports,
 	project: ProjectDetail,
 	session: WriteSession,
@@ -417,10 +504,10 @@ async function create(
 			return (await content.createMilestoneFile(project.path, name, { bytes }, journal)).kind;
 		case "document":
 		case "decision": {
-			// The plan puts documents in the `docs` mount and decisions in `decisions` (ADR 0017).
-			const mount = project.documentation.find(
-				(m) => m.key === (file.kind === "document" ? "docs" : "decisions"),
-			);
+			// The mount the planned path is in: the deepest that holds it (a bundle's document names its mount).
+			const mount = project.documentation
+				.filter((m) => m.path === "." || file.path.startsWith(`${m.path}/`))
+				.sort((a, b) => b.path.length - a.path.length)[0];
 			if (mount === undefined) return "refused";
 			const made = await content.createDocument(
 				project.path,
@@ -519,6 +606,6 @@ function shown(project: ProjectDetail): string {
 	return project.key ?? project.path;
 }
 
-function short(revision: string): string {
+export function short(revision: string): string {
 	return revision.slice(0, "sha256:".length + 12);
 }

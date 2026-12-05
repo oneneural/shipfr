@@ -144,6 +144,13 @@ export interface ContentReader {
 	 * only: nothing it names is ever run, opened or fetched (ADR 0012).
 	 */
 	readWorkflowFile(root: string, name: string): Promise<SourceRead>;
+	/**
+	 * One import config file directly in `.shipfr/imports/`, by name (`linear.md`, ADR 0019 section 4, SHIP-293.5);
+	 * symbolic links are not followed. Read as data, like a workflow file.
+	 */
+	readImportConfig(root: string, name: string): Promise<SourceRead>;
+	/** The exact bytes of an import config file, for the origin's splice; null when missing or not a regular file. */
+	readImportConfigBytes(root: string, name: string): Promise<Uint8Array | null>;
 	/** The same entries as `listIssueFiles`, each with its stamp; nothing is opened. */
 	stampIssueFiles(root: string): Promise<IssueStampsRead>;
 	/** What the mount path `path` (relative to `root`, form-checked) holds on disk; symbolic links followed. */
@@ -560,6 +567,32 @@ export interface ContentWriter {
 		file: PreparedFile,
 		journal?: WriteJournal,
 	): Promise<IssueCreateWrite>;
+	/**
+	 * Writes a new import config file in `.shipfr/imports/` (`import bundle --init`, SHIP-293.5) as `createIssueFile`
+	 * writes an issue: atomically, never over an existing file, making the folder when it is missing.
+	 */
+	createImportConfig(
+		root: string,
+		name: string,
+		file: PreparedFile,
+		journal?: WriteJournal,
+	): Promise<IssueCreateWrite>;
+	/**
+	 * Replaces an import config file with the bytes given in one atomic write (the import's origin), only if it still has
+	 * `expectedRevision`, as `replaceDescriptor` replaces the descriptor. The journal's `file` is its name.
+	 */
+	replaceImportConfig(
+		root: string,
+		name: string,
+		replace: DescriptorReplace,
+		journal?: WriteJournal,
+	): Promise<DescriptorWrite>;
+	/** `settleWrite` for a write to `.shipfr/imports/`: only its temporary files remain to settle. */
+	settleImportConfigWrite(
+		root: string,
+		write: Pick<WritePlan, "file" | "temps">,
+		direction: "back" | "forward",
+	): Promise<void>;
 	/** `settleWrite` for a write to `.shipfr/workflows/`. */
 	settleWorkflowWrite(
 		root: string,
@@ -850,6 +883,12 @@ export type KeyedOperation =
 	| "milestone.edit"
 	/** The Backlog.md import's writes to the descriptor (its origin, ADR 0017): journal entries only. */
 	| "import.backlog"
+	/** `import bundle --apply` (SHIP-293.5): a journal entry only; each of its writes names its own operation. */
+	| "import.bundle"
+	/** `import bundle --init` writing a new import config file in `.shipfr/imports/`. */
+	| "import.init"
+	/** The bundle import writing its origin into its config file. */
+	| "import.config"
 	/** The Backlog.md import's workflow file in `.shipfr/workflows/` (ADR 0017 call 7): a journal entry only. */
 	| "workflow.create";
 

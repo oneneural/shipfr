@@ -1,9 +1,11 @@
 import {
-	type BacklogImportReport,
+	type BacklogImportSource,
+	type BundleCriterion,
 	type BundleDocument,
 	type BundleIssue,
 	type BundleMilestone,
 	type BundleRecord,
+	CRITERIA_PREFIX,
 	type Diagnostic,
 	FORMAT_VERSION,
 	type ImportBundleHeader,
@@ -16,6 +18,7 @@ import {
 	type ImportPlannedFile,
 	type ImportRecordKind,
 	type ImportReference,
+	type ImportReport,
 	type ImportStatusMapping,
 	type ImportUnresolved,
 	MILESTONES_FOLDER,
@@ -31,6 +34,7 @@ import {
 	parseSource,
 } from "@shipfr/markdown";
 import { slugOf } from "./create-issue.ts";
+import { newIssueBody, readCriteria } from "./criteria.ts";
 import { joinPath } from "./doc-paths.ts";
 import { ISSUES_FOLDER } from "./issue-view.ts";
 import { checkMilestoneSet, type MilestoneFile, viewMilestone } from "./milestones.ts";
@@ -72,8 +76,8 @@ interface PlannedRecord {
  * The whole plan: the report the dry run prints, the files in write order, and what the descriptor gets. The import
  * applies exactly this value; the same bundle and project always give the same plan.
  */
-export interface ImportPlan {
-	readonly report: BacklogImportReport;
+export interface ImportPlan<S extends ReportSource = BacklogImportSource> {
+	readonly report: ImportReport<S>;
 	readonly writes: readonly PlannedWrite[];
 	readonly descriptor: {
 		/** The `workflow` value to set, when the import writes the workflow file; null to leave it. */
@@ -97,10 +101,18 @@ export interface ImportTarget {
 		readonly setting: string | null;
 		readonly states: readonly TargetState[] | null;
 	};
-	/** Every issue file: its ID as written (or null) and its path. */
-	readonly issues: readonly { readonly id: string | null; readonly path: string }[];
-	/** Every milestone file: its ID as written (or null) and its path. */
-	readonly milestones: readonly { readonly id: string | null; readonly path: string }[];
+	/** Every issue file: its ID as written (or null), its path and its UID when it has one. */
+	readonly issues: readonly {
+		readonly id: string | null;
+		readonly path: string;
+		readonly uid?: string | null;
+	}[];
+	/** Every milestone file: its ID as written (or null), its path and its UID when it has one. */
+	readonly milestones: readonly {
+		readonly id: string | null;
+		readonly path: string;
+		readonly uid?: string | null;
+	}[];
 	/** Every document's path, and each record ID with the paths that have it. */
 	readonly documents: {
 		readonly paths: ReadonlySet<string>;
@@ -155,9 +167,14 @@ export interface BundleEntry {
 	readonly facts: RecordFacts;
 }
 
+/** What a report's `source` must hold: the revision the import checks. */
+export interface ReportSource {
+	readonly revision: string;
+}
+
 /** What the reader knows about the source as a whole. */
-interface SourceFacts {
-	readonly summary: BacklogImportReport["source"];
+interface SourceFacts<S extends ReportSource = BacklogImportSource> {
+	readonly summary: S;
 	readonly counts: readonly ImportCount[];
 	/** Files of the source that are no record, each refused. */
 	readonly problems: readonly ImportInvalidRecord[];
@@ -204,13 +221,45 @@ export interface ImportMapping {
 	readonly draftField: string | null;
 	/** The workflow written into a project that has none, from the header's statuses. */
 	readonly generate: (statuses: readonly string[], project: ProjectDetail) => GeneratedWorkflow;
+	/**
+	 * A config file's placements (SHIP-293.5: `import bundle`); absent for backlog-md, whose rules stay fixed, so its plan
+	 * is byte for byte what it was.
+	 */
+	readonly place?: Placement;
+}
+
+/**
+ * What an import config file decides beyond the shared rules (ADR 0019 section 4): computed by the reader from the
+ * config, the bundle and the project, so the planner only applies it.
+ */
+export interface Placement {
+	/** `existing`: the project's workflow; `generate`: the one `generate` writes (the project has none set). */
+	readonly workflow: "existing" | "generate";
+	/** The ShipFR ID of each issue and milestone (`ids: keep|renumber`, milestones `m-<n>` in bundle order). */
+	readonly ids: ReadonlyMap<BundleRecord, string>;
+	/** The issues whose source key didn't fit the project and took the next number. */
+	readonly renumbered: ReadonlySet<BundleRecord>;
+	/** The state slug a source status takes; null when the config places it nowhere. */
+	readonly status: (status: string) => string | null;
+	/** The type a source type takes. */
+	readonly type: (written: string) => string;
+	/** The assignee a source assignee (a person's `id`, or a handle) takes. */
+	readonly assignee: (written: string) => string;
+	/** The label a source label takes; null drops it. */
+	readonly label: (label: string) => string | null;
+	/** The fields whose values become labels (`fields: label`); the others stay in the extension. */
+	readonly fieldLabels: ReadonlySet<string>;
+	/** What a relation type becomes. */
+	readonly relation: (type: string) => "blocked_by" | "parent" | "documents" | "extension";
+	/** Each issue's attachments as links, by the issue's `id`, in bundle order (none with `attachments: skip`). */
+	readonly attachments: ReadonlyMap<string, readonly NestedMapping[]>;
 }
 
 /** A source read into bundle records, with the reader's mapping and facts: step 1 of the pipeline. */
-export interface ReadBundle {
+export interface ReadBundle<S extends ReportSource = BacklogImportSource> {
 	readonly header: ImportBundleHeader;
 	readonly entries: readonly BundleEntry[];
-	readonly source: SourceFacts;
+	readonly source: SourceFacts<S>;
 	readonly mapping: ImportMapping;
 }
 
@@ -246,6 +295,20 @@ const LOSSY_MESSAGES: Readonly<Record<ImportLossyItem, string>> = {
 		"default_status is kept in the extension, but new issues start in the workflow's first state.",
 	id_key:
 		"The project key differs from task_prefix: the key is replaced, the original ID kept in the extension.",
+	renumbered:
+		"A source key that doesn't fit the project takes its next number; the key stays in the extension.",
+	text_body: "A plain-text body is written as the Markdown body as it is.",
+	relation_extension:
+		"A relation type the config keeps in the extension links nothing; its targets stay in extensions.<namespace>.relations.",
+	attachment_link:
+		"Attachments are kept as links in the extension; a file attachment is not copied, only its path and SHA-256.",
+	person: "Person records are used only through people: no person is written.",
+	comment:
+		"Comments are not imported yet (comments: wait, until SHIP-293.6), or skipped (comments: skip).",
+	field_key:
+		"A field or relation type name that is not a plain key becomes one in the extension (Story points to story_points).",
+	field_value:
+		"A field value frontmatter can't hold (a list of numbers or of mappings) is kept as its JSON text; a null field is dropped.",
 };
 
 /** What a lossy item means, as the report says it. */
@@ -269,6 +332,12 @@ const LOSSY_ORDER: readonly ImportLossyItem[] = [
 	"archived",
 	"draft",
 	"id_key",
+	"renumbered",
+	"text_body",
+	"relation_extension",
+	"attachment_link",
+	"field_key",
+	"field_value",
 ];
 
 /** One record the plan is building, before its bytes are checked. */
@@ -293,7 +362,10 @@ interface Planned {
  * Plans the import of a bundle into a project: every file it would write, each checked by ShipFR's own rules, and the
  * report. Reads nothing and writes nothing: the source was read into the bundle, and the target, before.
  */
-export function planBundleImport(bundle: ReadBundle, target: ImportTarget): ImportPlan {
+export function planBundleImport<S extends ReportSource = BacklogImportSource>(
+	bundle: ReadBundle<S>,
+	target: ImportTarget,
+): ImportPlan<S> {
 	const { project } = target;
 	const projectKey = project.key ?? "";
 	const { mapping, source } = bundle;
@@ -321,6 +393,8 @@ export function planBundleImport(bundle: ReadBundle, target: ImportTarget): Impo
 		if (record.kind === "issue") issues.push({ record, facts });
 		else if (record.kind === "milestone") milestones.push({ record, facts });
 		else if (record.kind === "document") documents.push({ record, facts });
+		// A config's persons, comments and attachments are used, kept out or linked by the reader (SHIP-293.5).
+		else if (mapping.place !== undefined) continue;
 		else {
 			later.push({
 				record: record.id,
@@ -357,7 +431,8 @@ export function planBundleImport(bundle: ReadBundle, target: ImportTarget): Impo
 	let workflowFile: Planned | null = null;
 	let workflowSetting: string | null = null;
 	const statuses: ImportStatusMapping[] = [];
-	if (target.workflow.setting === null) {
+	const { place } = mapping;
+	if (place === undefined ? target.workflow.setting === null : place.workflow === "generate") {
 		const generated = mapping.generate(configured, project);
 		states = [...generated.states];
 		if (generated.bytes !== null) {
@@ -395,7 +470,12 @@ export function planBundleImport(bundle: ReadBundle, target: ImportTarget): Impo
 	} else {
 		states = target.workflow.states === null ? null : [...target.workflow.states];
 		for (const status of used) {
-			const state = states?.find((s) => s.label.toLowerCase() === status.toLowerCase());
+			// A config places each status by its slug; the backlog-md reader matches the label.
+			const slug = place?.status(status) ?? null;
+			const state =
+				place === undefined
+					? states?.find((s) => s.label.toLowerCase() === status.toLowerCase())
+					: states?.find((s) => s.slug === slug);
 			statuses.push({ from: status, to: state?.slug ?? null });
 		}
 	}
@@ -461,7 +541,9 @@ export function planBundleImport(bundle: ReadBundle, target: ImportTarget): Impo
 	const milestoneUid = (record: BundleMilestone): string =>
 		nameUid(project.uid, mapping.uidName("milestone", record.id));
 	for (const { record, facts } of milestones) {
-		const id = MILESTONE_ID.test(record.id.toLowerCase()) ? record.id.toLowerCase() : record.id;
+		const id =
+			place?.ids.get(record) ??
+			(MILESTONE_ID.test(record.id.toLowerCase()) ? record.id.toLowerCase() : record.id);
 		const uid = milestoneUid(record);
 		const entry = plan(
 			record,
@@ -473,7 +555,9 @@ export function planBundleImport(bundle: ReadBundle, target: ImportTarget): Impo
 		entry.status = record.status ?? "open";
 		const copies: Record<string, NestedValue> = {};
 		if (id !== record.id) copies[names.key] = record.id;
-		if (record.due !== undefined) entry.diagnostics.push(notYet("a milestone's due"));
+		if (record.due !== undefined && place === undefined) {
+			entry.diagnostics.push(notYet("a milestone's due"));
+		}
 		entry.diagnostics.push(...(facts.after ?? []));
 		notes(facts, {});
 		const ext = extensionOf(facts, record.fields, copies);
@@ -486,6 +570,9 @@ export function planBundleImport(bundle: ReadBundle, target: ImportTarget): Impo
 					{ key: "project_uid", value: project.uid, quote: true },
 					{ key: "title", value: record.title, quote: true },
 					{ key: "status", value: entry.status ?? "open" },
+					...(place === undefined || record.due === undefined
+						? []
+						: [{ key: "due", value: record.due, quote: true }]),
 					...extensionEntry(mapping.namespace, ext),
 				],
 				record.body?.text ?? "",
@@ -532,12 +619,19 @@ export function planBundleImport(bundle: ReadBundle, target: ImportTarget): Impo
 	for (const { record, facts } of issues) {
 		const key = record.key ?? record.id;
 		const numbered = NUMBERED_KEY.exec(key);
-		const id = numbered === null ? key : `${projectKey}-${numbered[2]}`;
+		const placed = place?.ids.get(record);
+		const id = placed ?? (numbered === null ? key : `${projectKey}-${numbered[2]}`);
 		const uid = issueUid(record);
 		const entry = plan(record, facts, id, uid, `${ISSUES_FOLDER}/${fileName(id, record.title)}`);
 		issueEntries.push(entry);
 		const copies: Record<string, NestedValue> = {};
-		if (numbered === null) {
+		if (place !== undefined) {
+			// Every source key stays in the extension, and the source's URL (ADR 0019 section 6).
+			if (record.key !== undefined) copies[names.key] = record.key;
+			if (record.url !== undefined) copies.url = record.url;
+			if (place.renumbered.has(record)) entry.lossy.add("renumbered");
+			if (record.body?.format === "text") entry.lossy.add("text_body");
+		} else if (numbered === null) {
 			entry.diagnostics.push({
 				code: "import.source_invalid",
 				severity: "error",
@@ -580,8 +674,10 @@ export function planBundleImport(bundle: ReadBundle, target: ImportTarget): Impo
 		entry.status = state?.slug ?? null;
 		entry.category = state?.category ?? null;
 		entry.diagnostics.push(...(facts.after ?? []));
-		for (const later of ISSUE_KEYS_LATER) {
-			if (record[later] !== undefined) entry.diagnostics.push(notYet(`an issue's ${later}`));
+		if (place === undefined) {
+			for (const later of ISSUE_KEYS_LATER) {
+				if (record[later] !== undefined) entry.diagnostics.push(notYet(`an issue's ${later}`));
+			}
 		}
 
 		// priority, through the mapping; the source's word kept whenever `priority` doesn't say it exactly.
@@ -590,8 +686,43 @@ export function planBundleImport(bundle: ReadBundle, target: ImportTarget): Impo
 			priority = mapping.priority(record.priority);
 			if (priority !== record.priority) {
 				copies[names.priority] = record.priority;
-				entry.lossy.add("priority");
+				// MoSCoW's words are backlog-md's lossy item; a config's mapping is the person's own choice.
+				if (place === undefined) entry.lossy.add("priority");
 			}
+		}
+		// A config's type, assignee and labels (SHIP-293.5); the source's word kept whenever it changed.
+		let type = record.type;
+		let assignee = record.assignee;
+		let labels = [...(record.labels ?? [])];
+		const fieldsKept: Record<string, unknown> = { ...(record.fields ?? {}) };
+		if (place !== undefined) {
+			if (record.type !== undefined) {
+				type = place.type(record.type);
+				if (type !== record.type) copies.type = record.type;
+			}
+			if (record.assignee !== undefined) {
+				assignee = place.assignee(record.assignee);
+				if (assignee !== record.assignee) copies.assignee = record.assignee;
+			}
+			const mapped = labels.flatMap((label) => {
+				const to = place.label(label);
+				return to === null ? [] : [to];
+			});
+			if (!same(mapped, labels)) copies.labels = labels;
+			labels = mapped;
+			for (const name of place.fieldLabels) {
+				const value = fieldsKept[name];
+				const values =
+					typeof value === "string"
+						? [value]
+						: Array.isArray(value) && value.every((v) => typeof v === "string")
+							? (value as string[])
+							: null;
+				if (values === null) continue;
+				labels.push(...values);
+				delete fieldsKept[name];
+			}
+			labels = unique(labels, false);
 		}
 
 		// Links: the parent, the milestone and relations, by the UIDs the plan gives the records they name.
@@ -613,13 +744,33 @@ export function planBundleImport(bundle: ReadBundle, target: ImportTarget): Impo
 		const blockedBy: string[] = [];
 		const documentsList: string[] = [];
 		const missing = new Set<string>();
+		const kept = new Map<string, string[]>();
 		for (const relation of record.relations ?? []) {
-			const to = mapping.relations[relation.type];
+			const to =
+				place === undefined ? mapping.relations[relation.type] : place.relation(relation.type);
+			if (to === "extension") {
+				kept.set(relation.type, [...(kept.get(relation.type) ?? []), relation.target]);
+				continue;
+			}
+			if (to === "parent") {
+				const parent = issueById.get(relation.target);
+				if (parent === undefined || parentUid !== null) {
+					kept.set(relation.type, [...(kept.get(relation.type) ?? []), relation.target]);
+					if (parent === undefined) {
+						unresolved.push({ record: record.id, field: relation.type, value: relation.target });
+					}
+				} else parentUid = issueUid(parent);
+				continue;
+			}
 			const linkField = relation.type as ImportUnresolved["field"];
 			if (to === "blocked_by") {
 				const blocker = issueById.get(relation.target);
 				if (blocker === undefined) {
 					missing.add(relation.type);
+					// A config keeps only the targets outside the bundle, under `relations`.
+					if (place !== undefined) {
+						kept.set(relation.type, [...(kept.get(relation.type) ?? []), relation.target]);
+					}
 					unresolved.push({ record: record.id, field: linkField, value: relation.target });
 				} else if (!blockedBy.includes(issueUid(blocker))) blockedBy.push(issueUid(blocker));
 			} else if (to === "documents") {
@@ -652,8 +803,30 @@ export function planBundleImport(bundle: ReadBundle, target: ImportTarget): Impo
 			}
 		}
 		// A link to a record outside the bundle is kept under the source's name (the reader may keep it already).
-		for (const type of missing) {
-			copies[type] = (record.relations ?? []).filter((r) => r.type === type).map((r) => r.target);
+		if (place === undefined) {
+			for (const type of missing) {
+				copies[type] = (record.relations ?? []).filter((r) => r.type === type).map((r) => r.target);
+			}
+		} else {
+			// A config keeps them, and the types it keeps in the extension, under `relations`, in source order.
+			if (kept.size > 0) {
+				const relations: Record<string, NestedValue> = {};
+				for (const [type, targets] of kept) relations[plainKey(type)] = targets;
+				copies.relations = relations;
+				if ([...kept.keys()].some((type) => place.relation(type) === "extension")) {
+					entry.lossy.add("relation_extension");
+				}
+				if ([...kept.keys()].some((type) => plainKey(type) !== type)) entry.lossy.add("field_key");
+			}
+			const attachments = place.attachments.get(record.id) ?? [];
+			if (attachments.length > 0) {
+				const links: Record<string, NestedValue> = {};
+				attachments.forEach((link, i) => {
+					links[`a${i + 1}`] = link;
+				});
+				copies.attachments = links;
+				entry.lossy.add("attachment_link");
+			}
 		}
 		entry.modifiedAt = record.updated_at ?? null;
 
@@ -676,8 +849,16 @@ export function planBundleImport(bundle: ReadBundle, target: ImportTarget): Impo
 				kept: "changed",
 			},
 		});
-		const ext = extensionOf(facts, record.fields, copies);
-		const labels = record.labels ?? [];
+		const fields = place === undefined ? record.fields : bundleFields(fieldsKept, entry);
+		const ext = extensionOf(facts, fields, copies);
+		const body =
+			place === undefined
+				? (record.body?.text ?? "")
+				: criteriaBody(record.body?.text ?? "", record.criteria, record.done_criteria, entry);
+		if (place !== undefined) {
+			const written = { id, status: entry.status, type, assignee, labels, priority };
+			for (const row of issueRows(record, mapping.namespace, place, written)) field(row);
+		}
 		build(entry, () => [
 			formatNewFile(
 				[
@@ -690,12 +871,21 @@ export function planBundleImport(bundle: ReadBundle, target: ImportTarget): Impo
 					...(record.created_at === undefined
 						? []
 						: [{ key: "created_at", value: record.created_at, quote: true }]),
-					...(record.type === undefined ? [] : [{ key: "type", value: record.type }]),
+					...(type === undefined ? [] : [{ key: "type", value: type }]),
 					...(priority === null ? [] : [{ key: "priority", value: priority }]),
-					...(record.assignee === undefined
-						? []
-						: [{ key: "assignee", value: record.assignee, quote: true }]),
+					...(assignee === undefined ? [] : [{ key: "assignee", value: assignee, quote: true }]),
 					...(labels.length === 0 ? [] : [{ key: "labels", value: [...labels] }]),
+					...(place === undefined || record.due === undefined
+						? []
+						: [{ key: "due", value: record.due, quote: true }]),
+					...(place === undefined || record.estimate === undefined
+						? []
+						: [
+								{
+									key: "estimate",
+									value: { value: record.estimate.value, unit: record.estimate.unit },
+								},
+							]),
 					...(parentUid === null ? [] : [{ key: "parent_uid", value: parentUid, quote: true }]),
 					...(entry.milestoneUid === null
 						? []
@@ -704,7 +894,7 @@ export function planBundleImport(bundle: ReadBundle, target: ImportTarget): Impo
 					...(documentsList.length === 0 ? [] : [{ key: "documents", value: documentsList }]),
 					...extensionEntry(mapping.namespace, ext),
 				],
-				record.body?.text ?? "",
+				body,
 			),
 		]);
 	}
@@ -838,7 +1028,13 @@ export function planBundleImport(bundle: ReadBundle, target: ImportTarget): Impo
 	const lossy: ImportLossy[] = [];
 	for (const item of LOSSY_ORDER) {
 		const records = ordered.filter((entry) => entry.lossy.has(item)).length;
-		if (records > 0) lossy.push({ item, message: LOSSY_MESSAGES[item], records });
+		if (records === 0) continue;
+		// A bundle has no file names to refer to: its file_name message names none.
+		const message =
+			item === "file_name" && place !== undefined
+				? "File names follow ShipFR's <id>-<slug>.md."
+				: LOSSY_MESSAGES[item];
+		lossy.push({ item, message, records });
 	}
 	lossy.push(...source.configLossy);
 	const plannedPaths = new Set(ordered.map((entry) => entry.path));
@@ -848,7 +1044,7 @@ export function planBundleImport(bundle: ReadBundle, target: ImportTarget): Impo
 		![...plannedPaths].some((path) => target.documents.paths.has(path)) &&
 		!target.hasOrigin;
 
-	const report: BacklogImportReport = {
+	const report: ImportReport<S> = {
 		mode: "dry_run",
 		project: { uid: project.uid, key: project.key, name: project.name, path: project.path },
 		source: source.summary,
@@ -1001,4 +1197,202 @@ function unique(values: readonly string[], caseless = true): string[] {
 		out.push(value);
 	}
 	return out;
+}
+
+/** A name as a plain key of the extension: lowercase, every run of other characters one `_` (`Story points`). */
+function plainKey(name: string): string {
+	const key = name
+		.trim()
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, "_")
+		.replace(/^_+|_+$/g, "");
+	return /^[a-z]/.test(key) ? key : `f_${key}`;
+}
+
+/**
+ * A bundle record's `fields` as the extension holds them (SHIP-293.5): names as plain keys, values frontmatter can
+ * hold; a list of numbers or of mappings as its JSON text, a null or an empty value dropped. Two names that make one
+ * key refuse the record.
+ */
+function bundleFields(
+	fields: Readonly<Record<string, unknown>>,
+	entry: Planned,
+): Record<string, unknown> {
+	const out: Record<string, unknown> = {};
+	const from = new Map<string, string>();
+	for (const [name, value] of Object.entries(fields)) {
+		const key = plainKey(name);
+		if (key !== name) entry.lossy.add("field_key");
+		const other = from.get(key);
+		if (other !== undefined) {
+			entry.diagnostics.push({
+				code: "import.source_invalid",
+				severity: "error",
+				message: `The fields ${JSON.stringify(other)} and ${JSON.stringify(name)} both become the extension key ${key}; rename one in the bundle.`,
+				key: "fields",
+			});
+			continue;
+		}
+		from.set(key, name);
+		const nested = nestedValue(value, entry);
+		if (nested !== undefined) out[key] = nested;
+	}
+	return out;
+}
+
+function nestedValue(value: unknown, entry: Planned): NestedValue | undefined {
+	if (typeof value === "string" || typeof value === "boolean") return value;
+	if (typeof value === "number") return Number.isFinite(value) ? value : undefined;
+	if (value === null || value === undefined) {
+		entry.lossy.add("field_value");
+		return undefined;
+	}
+	if (Array.isArray(value)) {
+		if (value.length === 0) return undefined;
+		if (value.every((v) => typeof v === "string" && v !== "")) return value as string[];
+		entry.lossy.add("field_value");
+		return JSON.stringify(value);
+	}
+	const mapping: Record<string, NestedValue> = {};
+	for (const [name, inner] of Object.entries(value as Record<string, unknown>)) {
+		const key = plainKey(name);
+		if (key !== name) entry.lossy.add("field_key");
+		if (Object.hasOwn(mapping, key)) {
+			entry.lossy.add("field_value");
+			return JSON.stringify(value);
+		}
+		const nested = nestedValue(inner, entry);
+		if (nested !== undefined) mapping[key] = nested;
+	}
+	return Object.keys(mapping).length === 0 ? undefined : mapping;
+}
+
+/**
+ * The body with a bundle issue's criteria and done criteria as its `## Acceptance criteria` and `## Definition of Done`
+ * sections (ADR 0012), each item `AC-n` or `DOD-n` with its box as the bundle says, after the body's own items.
+ */
+function criteriaBody(
+	body: string,
+	criteria: readonly BundleCriterion[] | undefined,
+	done: readonly BundleCriterion[] | undefined,
+	entry: Planned,
+): string {
+	let next = body;
+	for (const [section, items] of [
+		["acceptance_criteria", criteria ?? []],
+		["definition_of_done", done ?? []],
+	] as const) {
+		if (items.length === 0) continue;
+		if (items.some((item) => /[\n\r]/.test(item.text) || item.text.trim() === "")) {
+			entry.diagnostics.push({
+				code: "import.source_invalid",
+				severity: "error",
+				message: `An item of ${section === "acceptance_criteria" ? "criteria" : "done_criteria"} is empty or holds a line break; each item is one line.`,
+				key: section === "acceptance_criteria" ? "criteria" : "done_criteria",
+			});
+			continue;
+		}
+		const prefix = CRITERIA_PREFIX[section];
+		const highest = readCriteria(next).items.reduce(
+			(max, item) =>
+				item.section === section && item.number !== null && item.number > max ? item.number : max,
+			0,
+		);
+		next = newIssueBody(
+			next,
+			section === "acceptance_criteria" ? items.map((item) => item.text.trim()) : [],
+			section === "definition_of_done" ? items.map((item) => item.text.trim()) : [],
+		);
+		items.forEach((item, i) => {
+			if (!item.checked) return;
+			const line = `- [ ] ${prefix}-${highest + i + 1} ${item.text.trim()}`;
+			const at = next.lastIndexOf(line);
+			if (at !== -1) next = `${next.slice(0, at)}- [x]${next.slice(at + 5)}`;
+		});
+	}
+	return next;
+}
+
+/** The field table's rows for one bundle issue (SHIP-293.5): each key it holds, where it went and how. */
+function issueRows(
+	record: BundleIssue,
+	namespace: string,
+	place: Placement,
+	written: {
+		readonly id: string;
+		readonly status: string | null;
+		readonly type: string | undefined;
+		readonly assignee: string | undefined;
+		readonly labels: readonly string[];
+		readonly priority: string | null;
+	},
+): FieldRow[] {
+	const row = (from: string, to: string, kept: FieldRow["kept"]): FieldRow => ({
+		kind: "issue",
+		from,
+		to,
+		kept,
+	});
+	const rows: FieldRow[] = [row("id", "id", record.key === written.id ? "exact" : "changed")];
+	rows.push(row("title", "title", "exact"));
+	rows.push(row("status", "status", written.status === record.status ? "exact" : "changed"));
+	if (record.priority !== undefined) {
+		rows.push(
+			row("priority", "priority", written.priority === record.priority ? "exact" : "changed"),
+		);
+	}
+	if (record.type !== undefined) {
+		rows.push(row("type", "type", written.type === record.type ? "exact" : "changed"));
+	}
+	if (record.assignee !== undefined) {
+		rows.push(
+			row("assignee", "assignee", written.assignee === record.assignee ? "exact" : "changed"),
+		);
+	}
+	if (record.labels !== undefined) {
+		rows.push(row("labels", "labels", same(written.labels, record.labels) ? "exact" : "changed"));
+	}
+	if (record.created_at !== undefined) rows.push(row("created_at", "created_at", "exact"));
+	if (record.updated_at !== undefined) rows.push(row("updated_at", "modified time", "changed"));
+	if (record.due !== undefined) rows.push(row("due", "due", "exact"));
+	if (record.estimate !== undefined) rows.push(row("estimate", "estimate", "exact"));
+	if (typeof record.parent === "string") rows.push(row("parent", "parent_uid", "changed"));
+	if (record.milestone !== undefined) rows.push(row("milestone", "milestone_uid", "changed"));
+	for (const type of unique(
+		(record.relations ?? []).map((r) => r.type),
+		false,
+	)) {
+		const to = place.relation(type);
+		rows.push(
+			to === "extension"
+				? row(
+						`relations: ${type}`,
+						`extensions.${namespace}.relations.${plainKey(type)}`,
+						"extension",
+					)
+				: row(`relations: ${type}`, to === "parent" ? "parent_uid" : to, "changed"),
+		);
+	}
+	if (record.body !== undefined) {
+		rows.push(row("body", "body", record.body.format === "markdown" ? "exact" : "changed"));
+	}
+	if (record.criteria !== undefined)
+		rows.push(row("criteria", "## Acceptance criteria", "changed"));
+	if (record.done_criteria !== undefined) {
+		rows.push(row("done_criteria", "## Definition of Done", "changed"));
+	}
+	if (record.url !== undefined) rows.push(row("url", `extensions.${namespace}.url`, "extension"));
+	if (record.archived === true) rows.push(row("archived", "status: canceled", "changed"));
+	for (const name of Object.keys(record.fields ?? {})) {
+		rows.push(
+			place.fieldLabels.has(name)
+				? row(`fields: ${name}`, "labels", "changed")
+				: row(`fields: ${name}`, `extensions.${namespace}.${plainKey(name)}`, "extension"),
+		);
+	}
+	return rows;
+}
+
+function same(a: readonly string[], b: readonly string[]): boolean {
+	return a.length === b.length && a.every((value, i) => value === b[i]);
 }
