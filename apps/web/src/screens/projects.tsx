@@ -14,9 +14,16 @@ import { keepFocus, newProject, useShortcuts } from "../shortcuts.ts";
 import { isArchived, LOCATION_LABEL, projectName, projectRef, STATE_LABEL } from "../state.ts";
 import { FirstRun } from "./first-run.tsx";
 
-/** Name, health, location, open issues, last change. */
+/**
+ * Name, health, location, open issues, last change. As the table narrows, columns go so it never scrolls sideways
+ * (SHIP-299.6): the last change below 740 px, then the location below 630 px (the project's Overview shows where it lives).
+ */
 const GRID =
-	"grid grid-cols-[minmax(12rem,1.4fr)_6.5rem_minmax(10rem,2fr)_4.5rem_6rem] items-center gap-x-4 px-6";
+	"grid grid-cols-[minmax(12rem,1.4fr)_6.5rem_minmax(10rem,2fr)_4.5rem_6rem] @max-[740px]:grid-cols-[minmax(12rem,1.4fr)_6.5rem_minmax(10rem,2fr)_4.5rem] @max-[630px]:grid-cols-[minmax(10rem,1fr)_6.5rem_4.5rem] items-center gap-x-4 px-6";
+/** The last change's cell and heading: gone below 740 px of table width. */
+const UPDATED_CELL = "@max-[740px]:hidden";
+/** The location's cell and heading: gone below 630 px of table width. */
+const LOCATION_CELL = "@max-[630px]:hidden";
 
 /** How far below the view a row's issues are read before it scrolls in. */
 const AHEAD = "200px";
@@ -100,7 +107,7 @@ export function Projects(): ReactElement | null {
 					New project
 				</Button>
 			</ViewHeader>
-			<div ref={scroller} className="min-h-0 flex-1 overflow-y-auto" data-projects="">
+			<div ref={scroller} className="@container min-h-0 flex-1 overflow-y-auto" data-projects="">
 				<div
 					aria-hidden="true"
 					className={cn(
@@ -110,9 +117,9 @@ export function Projects(): ReactElement | null {
 				>
 					<span>Name</span>
 					<span>Health</span>
-					<span>Location</span>
+					<span className={LOCATION_CELL}>Location</span>
 					<span className="text-right">Open</span>
-					<span className="text-right">Updated</span>
+					<span className={cn("text-right", UPDATED_CELL)}>Updated</span>
 				</div>
 				<ul aria-label="Projects">
 					{projects.map((project, index) => (
@@ -220,7 +227,7 @@ function ProjectRow({
 				</span>
 				<span
 					data-project-location=""
-					className="flex min-w-0 items-center gap-2 text-xs"
+					className={cn("flex min-w-0 items-center gap-2 text-xs", LOCATION_CELL)}
 					title={project.path}
 				>
 					<span className="shrink-0 text-foreground/85">{LOCATION_LABEL[project.location]}</span>
@@ -250,7 +257,7 @@ function ProjectRow({
 				</span>
 				<span
 					data-project-updated=""
-					className="text-right text-muted-foreground text-xs tabular-nums"
+					className={cn("text-right text-muted-foreground text-xs tabular-nums", UPDATED_CELL)}
 				>
 					{stats === null ? null : stats.lastChange === null ? (
 						"No issues"

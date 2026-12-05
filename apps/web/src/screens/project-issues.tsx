@@ -24,7 +24,6 @@ import {
 	movedToText,
 	statusStep,
 } from "../board.ts";
-import { shortcutEntry, shortcutSteps, shortcutWords } from "../commands.ts";
 import { CopyCommand } from "../components/copy-command.tsx";
 import { IssueBoard } from "../components/issue-board.tsx";
 import {
@@ -33,6 +32,7 @@ import {
 	type MilestoneChoice,
 } from "../components/issue-filter.tsx";
 import { IssueList, IssueListSkeleton } from "../components/issue-list.tsx";
+import { type HintSpec, KeyHints } from "../components/key-hints.tsx";
 import { Problems } from "../components/problems.tsx";
 import { UnavailableProject } from "../components/project-notice.tsx";
 import { QuickCreate } from "../components/quick-create.tsx";
@@ -591,7 +591,7 @@ export function ProjectIssues({
 		focusRow(key);
 	}, [selectAsked, project.uid, issues, open, flat, focusRow]);
 
-	// The panel: beside the list, resizable, or a sheet over it when both don't fit.
+	// The panel: beside the list, resizable, or over the whole list when both don't fit (SHIP-299.6).
 	const area = useRef<HTMLDivElement>(null);
 	const areaWidth = useWidth(area);
 	const [wanted, setWanted] = useState<number | null>(storedWidth);
@@ -645,7 +645,7 @@ export function ProjectIssues({
 							>
 								{label}
 								{scopeTotal === undefined || noBacklog ? null : (
-									<span className="font-normal text-muted-foreground text-sm tabular-nums">
+									<span className="whitespace-nowrap font-normal text-muted-foreground text-sm tabular-nums">
 										{isFiltered(filter)
 											? `${shownCount} of ${issueCountLabel(scopeTotal)}`
 											: issueCountLabel(scopeTotal)}
@@ -664,7 +664,7 @@ export function ProjectIssues({
 							>
 								<Plus aria-hidden="true" strokeWidth={1.5} />
 								New issue
-								<Kbd>C</Kbd>
+								<Kbd className="@max-[640px]/header:hidden">C</Kbd>
 							</Button>
 						) : null}
 						{!hasIssues || scope !== "all" ? null : (
@@ -693,7 +693,8 @@ export function ProjectIssues({
 							className="mx-6 mt-3"
 						/>
 					)}
-					<div ref={area} className="relative flex min-h-0 flex-1">
+					{/* Clipped, so the pane sliding in never scrolls the page sideways (SHIP-299.6). */}
+					<div ref={area} className="relative flex min-h-0 flex-1 overflow-hidden">
 						<section
 							aria-label={`${name} issues`}
 							className="@container flex min-w-0 flex-1 flex-col"
@@ -768,7 +769,7 @@ export function ProjectIssues({
 											? "Alt with the left or right arrow moves the issue to the nearest status its workflow allows; Alt with the up or down arrow moves it in its column, with Shift to its top or bottom. Or drag it."
 											: "Alt with the left or right arrow moves the issue to the nearest status its workflow allows, or drag it to another column."}
 									</p>
-									<KeyHints
+									<ListHints
 										pane={view === "pane"}
 										reorder={writable && manual}
 										move={writable}
@@ -796,7 +797,7 @@ export function ProjectIssues({
 											? "Alt with the up or down arrow moves the issue in its group, with Shift to its top or bottom. Or drag it."
 											: `Sorted by ${SORT_LABEL[sort.key]}, so reordering is off. Choose Manual order in Display to reorder.`}
 									</p>
-									<KeyHints
+									<ListHints
 										pane={view === "pane"}
 										reorder={writable && manual}
 										move={false}
@@ -830,8 +831,7 @@ export function ProjectIssues({
 									style={{ width: layout.width }}
 									className={cn(
 										"min-h-0 shrink-0 bg-background animate-in fade-in slide-in-from-right-2 duration-200 ease-out-expo",
-										layout.mode === "sheet" &&
-											"absolute inset-y-0 right-0 z-20 border-l shadow-popover",
+										layout.mode === "sheet" && "absolute inset-y-0 right-0 z-20",
 									)}
 								>
 									<IssueDetailPanel
@@ -868,8 +868,11 @@ export function ProjectIssues({
 	);
 }
 
-/** Wireframe 01's footer hints, for the keys that work here. Esc closes only the pane: the list itself has no Esc. */
-function KeyHints({
+/**
+ * Wireframe 01's footer hints, for the keys that work here, by how much each is worth keeping when the bar is short of
+ * room (SHIP-299.6): Open issue, Close and Shortcuts stay; Esc closes only the pane, as the list itself has no Esc.
+ */
+function ListHints({
 	pane,
 	reorder,
 	move,
@@ -886,53 +889,30 @@ function KeyHints({
 	/** C: not in the Blocked view, where a new issue wouldn't show. */
 	create: boolean;
 }): ReactElement {
-	return (
-		<div className="flex h-10 shrink-0 items-center gap-6 border-t px-4 text-muted-foreground text-xs max-md:hidden">
-			<Hint
-				ids={
-					board ? ["list.up", "list.down", "board.left", "board.right"] : ["list.up", "list.down"]
-				}
-				which={1}
-			>
-				Move
-			</Hint>
-			<Hint ids={["list.open"]}>Open issue</Hint>
-			{move && board ? (
-				<Hint ids={["board.move-left", "board.move-right"]}>Change status</Hint>
-			) : null}
-			{reorder ? <Hint ids={["order.up", "order.down"]}>Reorder</Hint> : null}
-			<Hint ids={["list.filter"]}>Filter</Hint>
-			{create ? <Hint ids={["create.issue"]}>New issue</Hint> : null}
-			{pane ? <Hint ids={["list.close"]}>Close</Hint> : null}
-			<Hint ids={["reference"]}>Shortcuts</Hint>
-		</div>
-	);
-}
-
-/** A footer hint: the map's keys for these entries as one chip (its `which`th shortcut of each: ↓ is list.down's
- * second), then what they do. */
-function Hint({
-	ids,
-	which = 0,
-	children,
-}: {
-	ids: readonly string[];
-	which?: number;
-	children: string;
-}): ReactElement {
-	const mac = /Mac|iPhone|iPad/.test(navigator.platform);
-	const shortcuts = ids.flatMap((id) => {
-		const shortcut = shortcutEntry(id)?.keys[which];
-		return shortcut === undefined ? [] : [shortcut];
-	});
-	return (
-		<span className="flex items-center gap-2">
-			<Kbd aria-label={shortcuts.map((shortcut) => shortcutWords(shortcut, mac)).join(", ")}>
-				{shortcuts.map((shortcut) => shortcutSteps(shortcut, mac).join(" ")).join(" ")}
-			</Kbd>
-			{children}
-		</span>
-	);
+	const hints: HintSpec[] = [
+		{
+			id: "move",
+			ids: board ? ["list.up", "list.down", "board.left", "board.right"] : ["list.up", "list.down"],
+			which: 1,
+			label: "Move",
+			rank: 5,
+		},
+		{ id: "open", ids: ["list.open"], label: "Open issue", rank: 6, keep: true },
+	];
+	if (move && board)
+		hints.push({
+			id: "status",
+			ids: ["board.move-left", "board.move-right"],
+			label: "Change status",
+			rank: 2,
+		});
+	if (reorder)
+		hints.push({ id: "reorder", ids: ["order.up", "order.down"], label: "Reorder", rank: 1 });
+	hints.push({ id: "filter", ids: ["list.filter"], label: "Filter", rank: 4 });
+	if (create) hints.push({ id: "create", ids: ["create.issue"], label: "New issue", rank: 3 });
+	if (pane) hints.push({ id: "close", ids: ["list.close"], label: "Close", rank: 7, keep: true });
+	hints.push({ id: "reference", ids: ["reference"], label: "Shortcuts", rank: 8, keep: true });
+	return <KeyHints hints={hints} />;
 }
 
 /** Wireframe 02's List and Board switch (SHIP-289.4): two toggle buttons, the current one pressed. */

@@ -10,6 +10,19 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+/*
+ * The sidebar as its icon rail (SHIP-299.6): in a window under 768 px, or collapsed by hand (`data-sidebar` on the
+ * sidebar, `src/sidebar-state.ts`). Only the sidebar and what it holds use it.
+ */
+@custom-variant rail {
+	@media (width < 48rem) {
+		@slot;
+	}
+	&:where([data-sidebar="collapsed"], [data-sidebar="collapsed"] *) {
+		@slot;
+	}
+}
+
 :root {
 	--background: oklch(0.99 0.003 120);
 	--foreground: oklch(0.261 0.025 131);

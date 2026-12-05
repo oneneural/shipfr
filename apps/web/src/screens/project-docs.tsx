@@ -45,8 +45,13 @@ import { ApiError, projectName, projectRef } from "../state.ts";
 
 /** The page's title in the browser while a document is open, and once it closes. */
 const APP_TITLE = "ShipFR";
-/** Below this main-view width, the document's rail sits above its text instead of beside it. */
-const RAIL_BESIDE = 960;
+/**
+ * Below this width of the document's area, its rail sits above its text instead of beside it: the text keeps at least
+ * 440 px beside the rail's 280 (SHIP-299.6), so it is beside from a 1280 px window with the sidebar open.
+ */
+const RAIL_BESIDE = 720;
+/** Above the text, the rail lists this many linked issues and a button for the rest, so the text stays in view. */
+const STACKED_LINKS = 3;
 
 /**
  * Wireframe 04, read-only: a project's docs. The mounted-files tree on the left; the document the URL names (`path`)
@@ -583,7 +588,7 @@ function DocumentView({
 						data-doc-body=""
 						className={cn("min-w-0 outline-none", wide && "min-h-0 overflow-y-auto")}
 					>
-						{wide ? null : <Rail shown={shown} projectRef={ref} wide={false} />}
+						{wide ? null : <Rail shown={shown} projectRef={ref} part="links" />}
 						<article className="flex flex-col gap-4 px-8 pt-6 pb-12 animate-in fade-in [animation-duration:150ms]">
 							<Problems diagnostics={shown.document.diagnostics} />
 							{shown.document.body.trim() === "" ? (
@@ -597,8 +602,9 @@ function DocumentView({
 								/>
 							)}
 						</article>
+						{wide ? null : <Rail shown={shown} projectRef={ref} part="properties" />}
 					</div>
-					{wide ? <Rail shown={shown} projectRef={ref} wide /> : null}
+					{wide ? <Rail shown={shown} projectRef={ref} part="beside" /> : null}
 				</div>
 			)}
 		</section>
@@ -629,73 +635,98 @@ function BodySkeleton(): ReactElement {
 	);
 }
 
-/** The document's rail (wireframe 04): the issues that link to it, then its frontmatter and file as properties. */
+/**
+ * The document's rail (wireframe 04): the issues that link to it, then its frontmatter and file as properties. Beside
+ * the text it holds both; in a narrow area (SHIP-299.6) the linked issues sit above the text, the first few with a
+ * button for the rest, and the properties below it, so the text itself stays in view.
+ */
 function Rail({
 	shown,
 	projectRef: ref,
-	wide,
+	part,
 }: {
 	shown: DocShow;
 	projectRef: string;
-	wide: boolean;
+	part: "beside" | "links" | "properties";
 }): ReactElement {
 	const { document } = shown;
+	const wide = part === "beside";
 	const entries = frontmatterEntries(document.frontmatter);
+	const [allLinks, setAllLinks] = useState(false);
+	const links =
+		wide || allLinks ? shown.linked_issues : shown.linked_issues.slice(0, STACKED_LINKS);
+	const more = shown.linked_issues.length - links.length;
 	return (
 		<aside
-			aria-label="Document details"
+			aria-label={part === "properties" ? "Document properties" : "Document details"}
 			className={cn(
 				"flex flex-col gap-6",
-				wide ? "min-h-0 overflow-y-auto border-l px-4 py-5" : "border-b px-8 py-4",
+				wide && "min-h-0 overflow-y-auto border-l px-4 py-5",
+				part === "links" && "border-b px-8 py-4",
+				part === "properties" && "border-t px-8 py-4",
 			)}
 		>
-			<section aria-label="Linked issues">
-				<h2 className="pb-2 font-semibold text-sm">Linked issues</h2>
-				{shown.linked_issues.length === 0 ? (
-					<p className="text-muted-foreground text-sm">No issue links here.</p>
-				) : (
-					<ul className="flex flex-col">
-						{shown.linked_issues.map((issue) => (
-							<LinkedIssueRow key={issue.file} issue={issue} projectRef={ref} />
+			{part === "properties" ? null : (
+				<section aria-label="Linked issues">
+					<h2 className="pb-2 font-semibold text-sm">Linked issues</h2>
+					{shown.linked_issues.length === 0 ? (
+						<p className="text-muted-foreground text-sm">No issue links here.</p>
+					) : (
+						<ul className="flex flex-col">
+							{links.map((issue) => (
+								<LinkedIssueRow key={issue.file} issue={issue} projectRef={ref} />
+							))}
+						</ul>
+					)}
+					{more === 0 ? null : (
+						<button
+							type="button"
+							data-more-links=""
+							onClick={() => setAllLinks(true)}
+							className="mt-1 rounded-sm text-muted-foreground text-sm underline underline-offset-4 outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+						>
+							Show all {shown.linked_issues.length} linked issues
+						</button>
+					)}
+				</section>
+			)}
+			{part === "links" ? null : (
+				<section aria-label="Properties">
+					<h2 className="pb-1 font-semibold text-sm">Properties</h2>
+					<dl className={wide ? "flex flex-col" : "grid grid-cols-2 gap-x-6"}>
+						{entries.map(({ key, value }) => (
+							<Property key={`fm:${key}`} label={key} data={`fm:${key}`}>
+								{value.kind === "empty" ? (
+									<span className="text-muted-foreground">None</span>
+								) : value.kind === "list" ? (
+									<span className="flex flex-wrap gap-1">
+										{value.items.map((item, i) => (
+											<span
+												// biome-ignore lint/suspicious/noArrayIndexKey: a list may repeat a value.
+												key={i}
+												className="rounded-sm border px-1.5 text-muted-foreground text-xs leading-5"
+											>
+												{item}
+											</span>
+										))}
+									</span>
+								) : (
+									<span className="break-words">{value.text}</span>
+								)}
+							</Property>
 						))}
-					</ul>
-				)}
-			</section>
-			<section aria-label="Properties">
-				<h2 className="pb-1 font-semibold text-sm">Properties</h2>
-				<dl className={wide ? "flex flex-col" : "grid grid-cols-2 gap-x-6"}>
-					{entries.map(({ key, value }) => (
-						<Property key={`fm:${key}`} label={key} data={`fm:${key}`}>
-							{value.kind === "empty" ? (
-								<span className="text-muted-foreground">None</span>
-							) : value.kind === "list" ? (
-								<span className="flex flex-wrap gap-1">
-									{value.items.map((item, i) => (
-										<span
-											// biome-ignore lint/suspicious/noArrayIndexKey: a list may repeat a value.
-											key={i}
-											className="rounded-sm border px-1.5 text-muted-foreground text-xs leading-5"
-										>
-											{item}
-										</span>
-									))}
-								</span>
-							) : (
-								<span className="break-words">{value.text}</span>
-							)}
+						<Property label="Mount">
+							<span className="font-mono text-[13px]">{document.mount}</span>
 						</Property>
-					))}
-					<Property label="Mount">
-						<span className="font-mono text-[13px]">{document.mount}</span>
-					</Property>
-					<Property label="Modified">
-						<time dateTime={document.modified_at} title="When the file last changed">
-							{fullTime(document.modified_at)}
-						</time>
-					</Property>
-					<Property label="Size">{sizeText(document.size)}</Property>
-				</dl>
-			</section>
+						<Property label="Modified">
+							<time dateTime={document.modified_at} title="When the file last changed">
+								{fullTime(document.modified_at)}
+							</time>
+						</Property>
+						<Property label="Size">{sizeText(document.size)}</Property>
+					</dl>
+				</section>
+			)}
 		</aside>
 	);
 }

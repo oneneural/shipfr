@@ -84,6 +84,7 @@ spacing:
   control: 28px
   hit-target: 24px
   sidebar: 240px
+  sidebar-rail: 56px
 motion:
   hover:
     duration: 100ms
@@ -242,12 +243,23 @@ Inter sets the UI (and the wordmark); Geist Mono sets IDs (`ATL-12`), file paths
 
 The app shell is a sidebar, a main view and a status bar.
 
-- **Sidebar** (240 px, collapsible): search, the project list with the current project highlighted, each project's views, and the theme menu at its foot. Below 768 px it collapses to an icon rail.
+- **Sidebar** (240 px): search, the project list with the current project highlighted, each project's views, and the theme menu at its foot. It collapses to a 56 px icon rail by hand (`[`, or the button at its foot), remembered in the browser like the theme; below 768 px it is always the rail.
 - **Main view:** a header with the breadcrumb, the list or board switch, filters and display options, then the issue list, the board, the document tree or a page.
 - **Opening an issue shows it as a full page** over the list, which keeps its place: Esc, the breadcrumb or the browser's Back return with the issue selected and the scroll where it was. The page's properties rail stays pinned while the body scrolls; under 840 px the properties sit above the body.
-- **The detail panel** beside the list is the alternative view: it opens at 44% of the main view, can be dragged or moved 16 px with the arrow keys on its edge, and keeps the list at least 480 px and itself at least 360 px. Under 840 px it becomes a sheet.
+- **The detail panel** beside the list is the alternative view: it opens at 44% of the main view, can be dragged or moved 16 px with the arrow keys on its edge, and keeps the list at least 480 px and itself at least 360 px. Under 840 px it covers the whole list, which stays mounted under it; Esc returns.
 - **The status bar** is the home of "is everything OK?": local mode, active agents, index state and save state.
 - **Spacing** is a 4 px grid (Tailwind's scale only). Rows are 36 px (32 px compact); toolbar controls are 28 px; hit targets are at least 24 × 24 px even when the icon is 14 px.
+
+### Smaller windows
+
+Every screen works from a 640 px window (half a laptop screen, a window beside the editor): nothing clips, overlaps or scrolls the page sideways, and the important information stays in view. Phones are not a target.
+
+- **Inside the main view, size by the box, not the window:** lists and tables use container queries, so the same rules hold beside the pane, with the sidebar open or collapsed.
+- **Columns go before the title truncates,** in a fixed order. The issue list drops Labels below 800 px of list width, then Assignee below 640 px; status, ID, title, priority and the updated time always show. The projects table drops Updated below 740 px, then Location below 630 px.
+- **Controls never shrink into each other.** A view header's controls keep their size; below 640 px of header their key chips go, and the row wraps as a last resort.
+- **The list's shortcut bar stays on one line.** Each hint is one unbreakable unit. When room runs short the hints worth least go first (Reorder, Change status, New issue, Filter, Move); Open issue, Close and Shortcuts stay, and keys show without labels only when even those don't fit. Below 768 px the bar is hidden.
+- **A rail beside the content stacks above it when the content would get too narrow:** the issue page's properties under 840 px of main view, a document's rail under 720 px of its area. A stacked document rail lists three linked issues and a button for the rest, and its properties go below the text, so the text stays in view.
+- **Only the board scrolls sideways,** inside its own columns.
 
 What each surface shows without a click:
 
@@ -307,7 +319,7 @@ Use the shared components in `apps/web/src/components/ui/`; change a component t
 - **Keyboard chips:** `kbd`, shown in menus, tooltips and the palette so users learn shortcuts by using the app.
 - **Editing:** edit in place (click or the property's shortcut, pick from a filtered menu); no modal forms for single fields. Every change saves at once and shows its state ("Saving…", then a check that fades after 1 s). A stale write never overwrites another change: show a conflict banner and keep the user's text. A board drag is a workflow move; if it is refused, the card returns and the reason shows inline.
 - **Feedback:** nothing for waits under 150 ms; skeleton rows in the real layout above that, never a spinner in content. Offline or a stopped service turns the status bar amber with the reason.
-- **Keyboard:** `⌘ K` palette, `/` search, `C` create, `J`/`K` or arrows to move, `Enter`/`Esc` to open and go back, `X` to select, `S`/`P`/`A`/`L` to set status, priority, assignee and labels, `G` then a letter to go to a view, `⌘ ⇧ P` to switch project, `?` for all shortcuts. The map is `SHORTCUTS` in `apps/web/src/commands.ts`. Single letters never fire while typing or with a menu open, and none takes a browser or OS shortcut.
+- **Keyboard:** `⌘ K` palette, `/` search, `C` create, `J`/`K` or arrows to move, `Enter`/`Esc` to open and go back, `X` to select, `S`/`P`/`A`/`L` to set status, priority, assignee and labels, `G` then a letter to go to a view, `⌘ ⇧ P` to switch project, `[` to collapse the sidebar, `?` for all shortcuts. The map is `SHORTCUTS` in `apps/web/src/commands.ts`. Single letters never fire while typing or with a menu open, and none takes a browser or OS shortcut.
 
 ## Do's and Don'ts
 
