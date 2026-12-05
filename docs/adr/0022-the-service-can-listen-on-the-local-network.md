@@ -1,6 +1,6 @@
 # ADR 0022: The service can listen on the local network
 
-- **Status:** Accepted, 2026-12-05, as decision-60 asks (the founder, 2026-12-05)
+- **Status:** Accepted, 2026-12-05, as decision-60 asks (the founder, 2026-12-05). Signing in from another machine superseded 2026-12-05 by [ADR 0023](0023-the-board-opens-without-signing-in.md): the board opens there without signing in.
 - **Date:** 2026-12-05
 - **Task:** SHIP-318, in M3
 - **Deciders:** the maintainers

@@ -68,8 +68,8 @@ The logo as it stands:
 ![Attached](.shipfr/a.png) ![Up](../outside.png)
 `;
 
-/** Atlas with its images, its service, and a way to sign a new browser in (each code works once). */
-async function signedIn(): Promise<{ origin: string; url: string; again: () => string }> {
+/** Atlas with its images, its service, and the board's address from `shipfr open`. */
+async function openBoard(): Promise<{ origin: string; url: string; again: () => string }> {
 	const m = machine();
 	const atlas = m.project("atlas");
 	mkdirSync(join(atlas, "docs", "guides"), { recursive: true });
@@ -110,7 +110,7 @@ async function signedIn(): Promise<{ origin: string; url: string; again: () => s
 	return { origin: new URL(url).origin, url, again };
 }
 
-/** A new browser context signed in, recording every request and page error. */
+/** A new browser context on the board, recording every request and page error. */
 async function context(
 	url: string,
 	pane = false,
@@ -147,7 +147,7 @@ const chips = (page: Page): Promise<[string, string][]> =>
 
 describe.skipIf(browser === null)("local images in a browser (SHIP-305.3)", () => {
 	it("shows a document's image at its size, fitting the column, in light and dark, and says why for the rest", async () => {
-		const { origin, url } = await signedIn();
+		const { origin, url } = await openBoard();
 		const { ctx, page, requests } = await context(url);
 		await page.goto(new URL("/projects/ATL/docs/docs/guides/flow.md", url).href);
 		await shows(page, `document.querySelector("[data-doc-body] h1")?.textContent === "Flow"`);
@@ -182,7 +182,7 @@ describe.skipIf(browser === null)("local images in a browser (SHIP-305.3)", () =
 	});
 
 	it("shows an issue body's image on the page and in the pane, resolved against the project root", async () => {
-		const { origin, again } = await signedIn();
+		const { origin, again } = await openBoard();
 		for (const pane of [false, true]) {
 			const url = again();
 			const { ctx, page, requests } = await context(url, pane);

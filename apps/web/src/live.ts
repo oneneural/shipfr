@@ -5,8 +5,8 @@ import { noteChange } from "./changes.ts";
 import { invalidationsFor } from "./issues.ts";
 import type { Connection } from "./state.ts";
 
-/** Why the live connection ended for good: the service stopped, or turned this browser away. */
-export type LiveEnd = "stopped" | "signed-out" | "unreachable" | null;
+/** Why the live connection ended for good: the service stopped, went away, or turned this page away. */
+export type LiveEnd = "stopped" | "refused" | "unreachable" | null;
 
 /**
  * Follows the service's changes while the app is open: a project change refreshes the project list, and any change
@@ -40,7 +40,7 @@ export function useLive(): { connection: Connection; ended: LiveEnd } {
 					end.reason === "stopped"
 						? "stopped"
 						: end.reason === "refused"
-							? "signed-out"
+							? "refused"
 							: "unreachable",
 				);
 			});

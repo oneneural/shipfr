@@ -56,7 +56,7 @@ shipfr issue list                                  # ATL-1 and ATL-2, by number
 shipfr issue ac add ATL-2 "A shared link opens without signing in"
 shipfr issue move ATL-2 --to in_progress
 shipfr issue show ATL-2                            # fields, criteria, body
-shipfr open                                        # the web app, signed in, on this project
+shipfr open                                        # the web app, on this project (no sign-in)
 ```
 
 Each issue is a file such as `.shipfr/issues/ATL-1-sign-in-with-a-magic-link.md`: open it in your editor, change it, and every client sees the change. `shipfr --help` lists every command.

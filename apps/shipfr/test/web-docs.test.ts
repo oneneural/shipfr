@@ -63,7 +63,7 @@ const HOSTILE = `# Hostile
 `;
 
 /** Atlas with a docs mount (drafts excluded), a symbolic link out of it, and ATL-42 linking the recovery guide. */
-async function signedIn(): Promise<{ m: Machine; atlas: string; page: Page; requests: string[] }> {
+async function openBoard(): Promise<{ m: Machine; atlas: string; page: Page; requests: string[] }> {
 	const m = machine();
 	const atlas = m.project("atlas");
 	const docs = join(atlas, "docs");
@@ -107,14 +107,14 @@ const at = (page: Page): string => decodeURIComponent(new URL(page.url()).pathna
 const docPath = (page: Page): Promise<string | undefined> =>
 	js(page, `document.querySelector("[data-doc-page]")?.dataset.docPage`);
 
-/** Opens a URL of the app, keeping the sign-in. */
+/** Opens a URL of the app in the same browser. */
 async function visit(page: Page, path: string): Promise<void> {
 	await page.goto(new URL(path, page.url()).href);
 }
 
 describe.skipIf(browser === null)("docs in a browser (SHIP-13.5)", () => {
 	it("opens the tree from the sidebar and G then D, and shows a document with its path, text, frontmatter and linked issues", async () => {
-		const { m, atlas, page } = await signedIn();
+		const { m, atlas, page } = await openBoard();
 
 		// AC6: G then D opens the project's docs; with no landing page set, its README.
 		await page.keyboard.press("g");
@@ -236,7 +236,7 @@ describe.skipIf(browser === null)("docs in a browser (SHIP-13.5)", () => {
 	});
 
 	it("moves through the tree with the keyboard, with a visible focus ring", async () => {
-		const { page } = await signedIn();
+		const { page } = await openBoard();
 		await visit(page, "/projects/ATL/docs/docs/format.md");
 		await page.waitForSelector('[data-doc="docs/format.md"][aria-current="page"]');
 		await page.focus('[data-doc="docs/format.md"]');
@@ -284,7 +284,7 @@ describe.skipIf(browser === null)("docs in a browser (SHIP-13.5)", () => {
 	});
 
 	it("runs nothing from a hostile document and sends no request beyond the service", async () => {
-		const { page, requests } = await signedIn();
+		const { page, requests } = await openBoard();
 		const origin = new URL(page.url()).origin;
 		await visit(page, "/projects/ATL/docs/docs/hostile.md");
 		await shows(page, `document.querySelector("[data-doc-body] h1")?.textContent === "Hostile"`);
@@ -318,7 +318,7 @@ describe.skipIf(browser === null)("docs in a browser (SHIP-13.5)", () => {
 	});
 
 	it("says not found for a path outside a mount in the URL and reads nothing (encoded, traversal, symlink, excluded)", async () => {
-		const { m, page } = await signedIn();
+		const { m, page } = await openBoard();
 		const bodies: string[] = [];
 		page.on("response", (response) => {
 			void response.text().then(
@@ -352,7 +352,7 @@ describe.skipIf(browser === null)("docs in a browser (SHIP-13.5)", () => {
 		await page.waitForTimeout(200);
 		expect(bodies.some((text) => text.includes(SECRET))).toBe(false);
 
-		// The HTTP side, with the browser's cookie: each of those paths is refused with not_found.document, no bytes.
+		// The HTTP side, from the page: each of those paths is refused with not_found.document, no bytes.
 		const answers = await js<{ code: string; secret: boolean }[]>(
 			page,
 			`Promise.all(${JSON.stringify([

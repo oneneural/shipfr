@@ -15,7 +15,7 @@ import { browser, js, shows } from "./web-harness.ts";
 interface Workspace {
 	readonly m: Machine;
 	readonly goneUid: string;
-	readonly signIn: (path: string) => Promise<Page>;
+	readonly openAt: (path: string) => Promise<Page>;
 }
 
 /** Atlas (the fixture, archived), Studio (in the home) and Gone (registered, then its folder deleted). */
@@ -36,7 +36,7 @@ async function workspace(): Promise<Workspace> {
 	rmSync(gone, { recursive: true });
 	run(atlas, "project", "archive", "ATL");
 	await startService(m);
-	const signIn = async (path: string): Promise<Page> => {
+	const openAt = async (path: string): Promise<Page> => {
 		const link = JSON.parse(
 			shipfr(["open", "--no-browser", "--json"], m.home, m).stdout,
 		) as Envelope<WebOpen>;
@@ -52,7 +52,7 @@ async function workspace(): Promise<Workspace> {
 		await page.waitForSelector('nav[aria-label="Workspace"]');
 		return page;
 	};
-	return { m, goneUid, signIn };
+	return { m, goneUid, openAt };
 }
 
 const sidebarProjects = `[...document.querySelectorAll('nav[aria-label="Workspace"] a[href^="/projects/"]')].map((a) => a.getAttribute("href"))`;
@@ -62,7 +62,7 @@ describe.skipIf(browser === null)(
 	() => {
 		it("leaves an archived project out of the sidebar, with a link to the projects page, which lists it as Archived", async () => {
 			const w = await workspace();
-			const page = await w.signIn("/projects");
+			const page = await w.openAt("/projects");
 			await shows(page, `document.querySelector("[data-archived-link]") !== null`);
 			expect(
 				await js(page, `document.querySelector("[data-archived-link]").textContent.trim()`),
@@ -86,7 +86,7 @@ describe.skipIf(browser === null)(
 
 		it("shows an archived project's issues under a notice, with no way to write", async () => {
 			const w = await workspace();
-			const page = await w.signIn("/projects/ATL");
+			const page = await w.openAt("/projects/ATL");
 			await shows(page, `document.querySelector('[data-issue="ATL-42"]') !== null`);
 			expect(
 				await js(page, `document.querySelector("[data-archived-undo] code").textContent`),
@@ -103,7 +103,7 @@ describe.skipIf(browser === null)(
 
 		it("shows an unavailable project as unavailable, never as a project with no issues", async () => {
 			const w = await workspace();
-			const page = await w.signIn(`/projects/${w.goneUid}`);
+			const page = await w.openAt(`/projects/${w.goneUid}`);
 			await shows(page, `document.querySelector("[data-unavailable]") !== null`);
 			const text = await js<string>(
 				page,
@@ -118,7 +118,7 @@ describe.skipIf(browser === null)(
 
 		it("search of every project names the unavailable project and searches archived ones on asking", async () => {
 			const w = await workspace();
-			const page = await w.signIn("/search?q=email");
+			const page = await w.openAt("/search?q=email");
 			await shows(page, `document.querySelector("[data-search-archived]") !== null`);
 			expect(await js(page, `document.querySelectorAll("[data-hit]").length`)).toBe(0);
 			expect(

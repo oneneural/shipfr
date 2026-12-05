@@ -62,9 +62,9 @@ const pageTitle = `${page$}?.querySelector("h1")?.textContent`;
 
 /**
  * A machine with Atlas plus `extra` more issues (30, so the list scrolls), one of them long and one with an unsafe
- * body, its service, and a page signed in at `viewport` with no `shipfr_issue_view` cookie: the default view.
+ * body, its service, and a page open at `viewport` with no `shipfr_issue_view` cookie: the default view.
  */
-async function signedIn(
+async function openBoard(
 	extra = 30,
 	viewport: { width: number; height: number } = { width: 1440, height: 600 },
 ): Promise<{
@@ -138,7 +138,7 @@ async function backOnList(page: Page, address: string, key: string, top: number)
 
 describe.skipIf(browser === null)("an issue as a full page (SHIP-11.8)", () => {
 	it("opens an issue as a full page, and Esc, the button, Back and the breadcrumb return to the list as it was", async () => {
-		const { address, context, page, problems } = await signedIn();
+		const { address, context, page, problems } = await openBoard();
 		const top = await scrollListToEnd(page);
 
 		// A click on a row far down the list opens the issue as a full page at its URL, over the list.
@@ -245,7 +245,7 @@ describe.skipIf(browser === null)("an issue as a full page (SHIP-11.8)", () => {
 	}, 90_000);
 
 	it("keeps the list where it is when it moves and a row opens before the next frame (SHIP-13.13)", async () => {
-		const { address, context, page, problems } = await signedIn();
+		const { address, context, page, problems } = await openBoard();
 		const end = await scrollListToEnd(page);
 		// The router hears that scroll (its event comes with the next frame), then a visit to ATL-41 and back.
 		const frame = "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))";
@@ -282,7 +282,7 @@ describe.skipIf(browser === null)("an issue as a full page (SHIP-11.8)", () => {
 	it("keeps the list where it was when the issue's row is out of view, and Back, Esc or the button return (SHIP-310)", async () => {
 		// The report's steps: a project of 60 issues at 1280x700, the list scrolled 900 px, the issue at the top opened as
 		// a full page (here from the palette, which leaves the list as it is), then Back.
-		const { address, context, page, problems } = await signedIn(55, { width: 1280, height: 700 });
+		const { address, context, page, problems } = await openBoard(55, { width: 1280, height: 700 });
 		const frame = "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))";
 		const rowInView = (key: string): string =>
 			`(() => { const r = document.querySelector('[data-issue="${key}"]').getBoundingClientRect(), l = ${list$}.getBoundingClientRect(); return r.top >= l.top && r.bottom <= l.bottom; })()`;
@@ -337,7 +337,7 @@ describe.skipIf(browser === null)("an issue as a full page (SHIP-11.8)", () => {
 	}, 90_000);
 
 	it("works by keyboard: Enter opens, the keys scroll the page and leave the list, and Tab reaches Back to issues", async () => {
-		const { address, context, page, requests, problems } = await signedIn();
+		const { address, context, page, requests, problems } = await openBoard();
 
 		await page.keyboard.press("ArrowDown");
 		await shows(page, `document.activeElement?.dataset.issue === "ATL-42"`);
@@ -383,7 +383,7 @@ describe.skipIf(browser === null)("an issue as a full page (SHIP-11.8)", () => {
 	});
 
 	it("never changes the open issue on its own: repeated status and title edits and the list's keys leave the URL and history alone", async () => {
-		const { m, atlas, context, page, address, problems } = await signedIn();
+		const { m, atlas, context, page, address, problems } = await openBoard();
 		await openByClick(page, address, "ATL-9");
 		await js(page, "window.__notReloaded = true");
 		const length = await js<number>(page, "history.length");
@@ -422,7 +422,7 @@ describe.skipIf(browser === null)("an issue as a full page (SHIP-11.8)", () => {
 	});
 
 	it("follows changes from the CLI, MCP and an editor on the open page within two seconds, and says when it is gone", async () => {
-		const { m, atlas, context, page, address, problems } = await signedIn();
+		const { m, atlas, context, page, address, problems } = await openBoard();
 		const file = join(atlas, ".shipfr/issues/ATL-42-add-email-sign-in.md");
 		// Started well before the editor's changes, so its stream is running by then.
 		const system = witness(dirname(file));

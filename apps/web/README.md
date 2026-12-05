@@ -2,7 +2,7 @@
 
 The ShipFR web app: Home, My work and the agents at work across projects, each project's issues as a list or a board, an issue as a full page or in a pane, milestones, docs, search and a command palette, all live and keyboard first.
 It is a single-page app built with Vite, React, TanStack Router and Query, Tailwind CSS and shadcn/ui, and it follows [DESIGN.md](../../DESIGN.md).
-The local service serves it and `shipfr open` opens it, signed in ([ADR 0007](../../docs/adr/0007-the-web-app-packaging-and-sign-in.md)). What a user sees: [the guide](../../docs/guide.md#open-the-web-app).
+The local service serves it and `shipfr open` opens it, with no sign-in ([ADR 0007](../../docs/adr/0007-the-web-app-packaging-and-sign-in.md), [ADR 0023](../../docs/adr/0023-the-board-opens-without-signing-in.md)). What a user sees: [the guide](../../docs/guide.md#open-the-web-app).
 
 It is private: never published on its own. `vite build` writes the app into `apps/shipfr/web/`, which the `shipfr` package ships and the service serves from beside its code.
 
@@ -10,7 +10,7 @@ It is private: never published on its own. `vite build` writes the app into `app
 
 ```bash
 pnpm install && pnpm build && pnpm build:web
-node apps/shipfr/dist/bin.js open                  # starts the service and opens the app, signed in
+node apps/shipfr/dist/bin.js open                  # starts the service and opens the app
 pnpm --filter @shipfr/web exec vite build --watch  # while you work: rebuild on every change, then reload
 ```
 

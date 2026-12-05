@@ -13,7 +13,7 @@ import { browser, js, shows } from "./web-harness.ts";
 // file runs with the rest of the suite.
 
 /** Atlas with a docs mount (a path with a space and a folder), and Studio with one issue. */
-async function signedIn(): Promise<{ m: Machine; atlas: string; studio: string; page: Page }> {
+async function openBoard(): Promise<{ m: Machine; atlas: string; studio: string; page: Page }> {
 	const m = machine();
 	const atlas = m.project("atlas");
 	mkdirSync(join(atlas, "docs", "guides"), { recursive: true });
@@ -82,7 +82,7 @@ function visits(page: Page): string[] {
 
 describe.skipIf(browser === null)("search in a browser (SHIP-13.6)", () => {
 	it("opens with / or the sidebar in the current scope, and groups results by kind with the project and a snippet", async () => {
-		const { page } = await signedIn();
+		const { page } = await openBoard();
 		expect(await indexState(page)).toBe("Index not built");
 
 		// The first search builds the index; while it runs, the status bar says so.
@@ -165,7 +165,7 @@ describe.skipIf(browser === null)("search in a browser (SHIP-13.6)", () => {
 	});
 
 	it("shows plain snippets with the matched words in bold, a document's heading, and an archived project's hits marked (SHIP-311.1)", async () => {
-		const { m, atlas, page } = await signedIn();
+		const { m, atlas, page } = await openBoard();
 		writeFileSync(
 			join(atlas, "docs", "runbook.md"),
 			"# Runbook\n\nRead this first.\n\n## Restoring a *backup*\n\n- Follow the [walrus](https://example.com) steps, then run `shipfr index rebuild`.\n",
@@ -308,7 +308,7 @@ describe.skipIf(browser === null)("search in a browser (SHIP-13.6)", () => {
 	});
 
 	it("puts an exact ID or path first and opens it with Enter; ↑ ↓ and Enter work on the results", async () => {
-		const { page } = await signedIn();
+		const { page } = await openBoard();
 		const seen = visits(page);
 
 		// AC2: Enter straight after typing an ID, before its results arrive, opens it.
@@ -369,7 +369,7 @@ describe.skipIf(browser === null)("search in a browser (SHIP-13.6)", () => {
 	});
 
 	it("refreshes results live, and says plainly when nothing matches or the search fails", async () => {
-		const { m, atlas, page } = await signedIn();
+		const { m, atlas, page } = await openBoard();
 		await page.goto(new URL("/search?q=porcupine", page.url()).href);
 
 		// AC3: no matches says so.

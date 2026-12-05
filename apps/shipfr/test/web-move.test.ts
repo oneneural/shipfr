@@ -39,7 +39,7 @@ function git(m: Machine, cwd: string, ...args: string[]): void {
  * ShipFR in the home (`~/ShipFR/shipfr`) with SHIP-1 and its children SHIP-1.1 (done, in m-1) and SHIP-1.2, SHIP-1
  * in m-1 too, decision-1 (accepted) and doc-1, and a bound repository; Atlas in a folder of its own.
  */
-async function signedIn(): Promise<{ m: Machine; ship: string; page: Page }> {
+async function openBoard(): Promise<{ m: Machine; ship: string; page: Page }> {
 	const m = machine();
 	run(m, m.home, ["project", "create", "SHIP", "--name", "ShipFR"]);
 	const ship = join(m.home, "ShipFR", "shipfr");
@@ -109,7 +109,7 @@ async function signedIn(): Promise<{ m: Machine; ship: string; page: Page }> {
 	return { m, ship, page };
 }
 
-/** Opens a URL of the app, keeping the sign-in. */
+/** Opens a URL of the app in the same browser. */
 async function visit(page: Page, path: string): Promise<void> {
 	await page.goto(new URL(path, page.url()).href);
 }
@@ -119,7 +119,7 @@ const texts = (selector: string, attribute: string): string =>
 
 describe.skipIf(browser === null)("what the move brings in, in a browser (SHIP-282.11)", () => {
 	it("shows where each project lives and the home project's bindings", async () => {
-		const { m, page } = await signedIn();
+		const { m, page } = await openBoard();
 		expect(
 			await js(page, texts("nav[aria-label=Workspace] a[data-location]", "data-location")),
 		).toStrictEqual(["folder", "home"]);
@@ -145,7 +145,7 @@ describe.skipIf(browser === null)("what the move brings in, in a browser (SHIP-2
 	});
 
 	it("shows an issue's parent, its sub-issues with their states, and its milestone", async () => {
-		const { page } = await signedIn();
+		const { page } = await openBoard();
 		await visit(page, "/projects/SHIP/issues/SHIP-1");
 		await shows(page, `document.querySelectorAll("[data-sub-issue]").length === 2`);
 		expect(await js(page, texts("[data-sub-issue]", "data-sub-issue"))).toStrictEqual([
@@ -188,7 +188,7 @@ describe.skipIf(browser === null)("what the move brings in, in a browser (SHIP-2
 	});
 
 	it("links record IDs and issue IDs in rendered text, and leaves code and unknown IDs alone", async () => {
-		const { page } = await signedIn();
+		const { page } = await openBoard();
 		await visit(page, "/projects/SHIP/issues/SHIP-1.2");
 		await shows(page, `document.querySelector('a[data-record-ref="decision-1"]') !== null`);
 		expect(
@@ -222,7 +222,7 @@ describe.skipIf(browser === null)("what the move brings in, in a browser (SHIP-2
 	});
 
 	it("groups decisions in the docs with their status, and shows a record's ID and status on its page", async () => {
-		const { page } = await signedIn();
+		const { page } = await openBoard();
 		await visit(page, "/projects/SHIP/docs/docs/doc-1-roadmap.md");
 		await shows(page, `document.querySelector("[data-decisions]") !== null`);
 		expect(await js(page, texts("[data-decision]", "data-decision"))).toStrictEqual(["decision-1"]);
@@ -243,7 +243,7 @@ describe.skipIf(browser === null)("what the move brings in, in a browser (SHIP-2
 	});
 
 	it("lists milestones with their progress, opens one with its issues by state, and follows changes live", async () => {
-		const { m, ship, page } = await signedIn();
+		const { m, ship, page } = await openBoard();
 		await page.keyboard.press("g");
 		await page.keyboard.press("m");
 		await shows(page, `location.pathname === "/projects/SHIP/milestones"`);

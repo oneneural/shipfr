@@ -1,23 +1,17 @@
 import {
 	API_ROUTES,
+	EVENTS_ROUTE,
 	type Outcome,
+	SERVICE_STOP_ROUTE,
 	type ServiceStatus,
 	type ShipfrApi,
-	WEB_CODE_ROUTE,
-	WEB_SIGN_IN_ROUTE,
-	type WebCode,
 } from "@shipfr/contracts";
 import { describe, expect, it, vi } from "vitest";
-import {
-	createServiceApp,
-	createWebSessions,
-	isLocalPeer,
-	isLoopbackPeer,
-	sessionCookieName,
-} from "../src/index.ts";
+import { createServiceApp, isLocalPeer, isLoopbackPeer } from "../src/index.ts";
 
 // ADR 0022: with the network setting on, the service also answers for this machine's own addresses on its port, from
-// peers on this machine or a private network, and every other host, origin and peer is refused as before.
+// peers on this machine or a private network, and every other host, origin and peer is refused as before. A browser
+// there needs no sign-in (ADR 0023): the same checks keep other pages and other networks out.
 
 const TOKEN = "s3cret-token";
 const PORT = 4321;
@@ -25,7 +19,6 @@ const LOOPBACK = `http://127.0.0.1:${PORT}`;
 const HERE = "192.168.1.20";
 const NETWORK = `http://${HERE}:${PORT}`;
 const PEER = "192.168.1.30";
-const COOKIE = sessionCookieName(PORT);
 
 const status = (requests: number): ServiceStatus => ({
 	running: true,
@@ -53,13 +46,13 @@ function setup(options: { network?: boolean; addresses?: string[] } = {}) {
 		]),
 	) as unknown as ShipfrApi;
 	const addresses = options.addresses ?? [HERE];
+	const onStop = vi.fn();
 	const app = createServiceApp({
 		api,
 		token: TOKEN,
 		port: () => PORT,
 		status,
-		onStop: vi.fn(),
-		sessions: createWebSessions({ now: () => new Date() }),
+		onStop,
 		user: "dana",
 		...(options.network === false ? {} : { network: { addresses: () => addresses } }),
 	});
@@ -88,7 +81,12 @@ function setup(options: { network?: boolean; addresses?: string[] } = {}) {
 			peer === null ? {} : { incoming: { socket: { remoteAddress: peer } } },
 		);
 	const withToken = { authorization: `Bearer ${TOKEN}` };
-	return { app, send, calls, withToken, addresses };
+	/** What the app's page at `base` sends with every call: no token, no cookie (ADR 0023). */
+	const fromPage = (base: string): Record<string, string> => ({
+		origin: base,
+		"sec-fetch-site": "same-origin",
+	});
+	return { app, send, calls, withToken, addresses, onStop, fromPage };
 }
 
 const refusal = async (response: Response) => ({
@@ -162,6 +160,21 @@ describe("the network setting off (the default)", () => {
 		expect(await refusal(response)).toStrictEqual({ status: 403, reason: "host" });
 		expect(calls).toStrictEqual([]);
 	});
+
+	it("refuses every browser request for the network address: the page, an old link and the API", async () => {
+		const { send, calls, fromPage } = setup({ network: false });
+		for (const [path, method] of [
+			["/", "GET"],
+			["/projects/ATL", "GET"],
+			["/signin?to=%2Fprojects%2FATL", "GET"],
+			[API_ROUTES.listIssues, "POST"],
+			[API_ROUTES.editIssue, "POST"],
+		] as const) {
+			const response = await send(`${NETWORK}${path}`, { method, headers: fromPage(NETWORK) });
+			expect(await refusal(response)).toStrictEqual({ status: 403, reason: "host" });
+		}
+		expect(calls).toStrictEqual([]);
+	});
 });
 
 describe("the network setting on", () => {
@@ -179,13 +192,14 @@ describe("the network setting on", () => {
 		["a private peer that isn't this machine", PEER, "host"],
 		["a private peer, IPv4-mapped", `::ffff:${PEER}`, "host"],
 	])(
-		"refuses a request for 127.0.0.1 or localhost from %s, before sign-in or the web app",
+		"refuses a request for 127.0.0.1 or localhost from %s, before the API, an old sign-in link or the web app",
 		async (_what, peer, reason) => {
 			const { send, calls, withToken } = setup();
 			for (const base of [LOOPBACK, `http://localhost:${PORT}`]) {
 				for (const [path, method, headers] of [
 					[API_ROUTES.listProjects, "POST", withToken],
-					[`${WEB_SIGN_IN_ROUTE}?code=${"y".repeat(43)}`, "GET", {}],
+					["/signin?code=y&to=%2Fprojects%2FATL", "GET", {}],
+					[API_ROUTES.listProjects, "POST", { origin: base, "sec-fetch-site": "same-origin" }],
 					["/", "GET", {}],
 					["/projects/ATL", "GET", {}],
 				] as const) {
@@ -285,60 +299,24 @@ describe("the network setting on", () => {
 		expect((await send(later, { headers: withToken })).status).toBe(200);
 	});
 
-	it("signs a browser on another machine in with a one-time link, and shuts out anyone without it", async () => {
-		const { send, calls, withToken } = setup();
-		const fromPage = (cookie?: string) => ({
-			origin: NETWORK,
-			"sec-fetch-site": "same-origin",
-			...(cookie === undefined ? {} : { cookie }),
-		});
-
-		// No cookie, a made-up cookie, a made-up code: refused, nothing called.
-		expect((await send(`${NETWORK}${API_ROUTES.listIssues}`, { headers: fromPage() })).status).toBe(
-			401,
-		);
-		expect(
-			(
-				await send(`${NETWORK}${API_ROUTES.listIssues}`, {
-					headers: fromPage(`${COOKIE}=${"x".repeat(43)}`),
-				})
-			).status,
-		).toBe(401);
-		const guessed = await send(`${NETWORK}${WEB_SIGN_IN_ROUTE}?code=${"y".repeat(43)}`, {
+	it("lets a browser on another machine read and edit issues with no sign-in, as the local user (ADR 0023)", async () => {
+		const { send, calls, fromPage } = setup();
+		const page = await send(`${NETWORK}/projects/ATL`, { method: "GET" });
+		expect(page.status).toBe(200);
+		expect(page.headers.get("set-cookie")).toBeNull();
+		const old = await send(`${NETWORK}/signin?code=${"y".repeat(43)}&to=%2Fprojects%2FATL`, {
 			method: "GET",
 		});
-		expect(guessed.status).toBe(303);
-		expect(guessed.headers.get("set-cookie")).toBeNull();
-		// Only a token holder mints a code; a browser's cookie can't.
-		expect((await send(`${NETWORK}${WEB_CODE_ROUTE}`, { headers: fromPage() })).status).toBe(401);
+		expect([old.status, old.headers.get("location")]).toStrictEqual([303, "/projects/ATL"]);
+		expect(old.headers.get("set-cookie")).toBeNull();
 
-		// On the machine, `shipfr open` mints a code with the token.
-		const minted = await send(`${LOOPBACK}${WEB_CODE_ROUTE}`, {
-			peer: "127.0.0.1",
-			headers: withToken,
-		});
-		const { code } = ((await minted.json()) as Outcome<WebCode> & { ok: true }).value;
-
-		// The other machine opens the link at the network address.
-		const signIn = await send(`${NETWORK}${WEB_SIGN_IN_ROUTE}?code=${code}&to=%2Fprojects%2FATL`, {
-			method: "GET",
-		});
-		expect(signIn.status).toBe(303);
-		expect(signIn.headers.get("location")).toBe("/projects/ATL");
-		const set = signIn.headers.get("set-cookie") ?? "";
-		expect(set).toMatch(
-			new RegExp(`^${COOKIE}=[A-Za-z0-9_-]{43}; Path=/; HttpOnly; SameSite=Strict$`),
-		);
-		const cookie = set.split(";")[0] as string;
-
-		// It reads and edits issues with the cookie, as the local user.
 		const read = await send(`${NETWORK}${API_ROUTES.listIssues}`, {
-			headers: fromPage(cookie),
+			headers: fromPage(NETWORK),
 			body: JSON.stringify({ scope: { cwd: "/", project: "ATL" } }),
 		});
 		expect(read.status).toBe(200);
 		const edit = await send(`${NETWORK}${API_ROUTES.editIssue}`, {
-			headers: fromPage(cookie),
+			headers: fromPage(NETWORK),
 			body: JSON.stringify({
 				scope: { cwd: "/", project: "ATL" },
 				ref: "ATL-1",
@@ -348,24 +326,63 @@ describe("the network setting on", () => {
 			}),
 		});
 		expect(edit.status).toBe(200);
+		expect(calls.map(([name]) => name)).toStrictEqual(["listIssues", "editIssue"]);
 		expect(calls.at(-1)).toMatchObject(["editIssue", { title: "From the laptop", actor: "dana" }]);
+		const events = await send(`${NETWORK}${EVENTS_ROUTE}`, {
+			method: "GET",
+			headers: { "sec-fetch-site": "same-origin" },
+		});
+		expect(events.status).toBe(200);
+		await events.body?.cancel().catch(() => undefined);
+	});
 
-		// The cookie still works only from the network address's own pages, and only for the browser's routes.
-		const foreign = await send(`${NETWORK}${API_ROUTES.listIssues}`, {
-			headers: { ...fromPage(cookie), origin: "http://evil.example" },
-		});
-		expect(await refusal(foreign)).toStrictEqual({ status: 403, reason: "origin" });
-		const crossSite = await send(`${NETWORK}${API_ROUTES.listIssues}`, {
-			headers: { ...fromPage(cookie), "sec-fetch-site": "cross-site" },
-		});
-		expect(crossSite.status).toBe(403);
-		const tokenOnly = await send(`${NETWORK}${API_ROUTES.claimIssue}`, {
-			headers: fromPage(cookie),
-		});
-		expect(tokenOnly.status).toBe(403);
+	it.each([
+		["a foreign Origin", { origin: "http://evil.example" }, 403, "origin"],
+		["another machine's page", { origin: `http://${PEER}:${PORT}` }, 403, "origin"],
+		["a cross-site Sec-Fetch-Site", { "sec-fetch-site": "cross-site" }, 403, "origin"],
+		["a same-site Sec-Fetch-Site", { "sec-fetch-site": "same-site" }, 403, "origin"],
+		["no Origin on a POST", { origin: "" }, 403, "origin"],
+		["a form body", { "content-type": "application/x-www-form-urlencoded" }, 403, "origin"],
+		["a wrong token", { authorization: "Bearer nope" }, 401, "token"],
+	] as const)(
+		"refuses a browser's call on the network address with %s",
+		async (_what, extra, status, reason) => {
+			const { send, calls, fromPage } = setup();
+			const headers: Record<string, string> = { ...fromPage(NETWORK), ...extra };
+			for (const [name, value] of Object.entries(headers)) if (value === "") delete headers[name];
+			const response = await send(`${NETWORK}${API_ROUTES.editIssue}`, { headers });
+			expect(await refusal(response)).toStrictEqual({ status, reason });
+			expect(calls).toStrictEqual([]);
+		},
+	);
 
-		// The code worked once.
-		const again = await send(`${NETWORK}${WEB_SIGN_IN_ROUTE}?code=${code}`, { method: "GET" });
-		expect(again.headers.get("set-cookie")).toBeNull();
+	it("refuses routes outside ADR 0020's list without the token, on the network address too", async () => {
+		const { send, calls, fromPage, onStop, withToken } = setup();
+		for (const path of [SERVICE_STOP_ROUTE, API_ROUTES.claimIssue, API_ROUTES.addProject]) {
+			const response = await send(`${NETWORK}${path}`, { headers: fromPage(NETWORK) });
+			expect(await refusal(response)).toStrictEqual({ status: 401, reason: "token" });
+		}
+		expect(calls).toStrictEqual([]);
+		expect(onStop).not.toHaveBeenCalled();
+		// The token still stops it, from this machine.
+		const stop = await send(`${LOOPBACK}${SERVICE_STOP_ROUTE}`, {
+			peer: "127.0.0.1",
+			headers: withToken,
+		});
+		expect(stop.status).toBe(200);
+		expect(onStop).toHaveBeenCalledOnce();
+	});
+
+	it("refuses a browser on a public peer, whatever it sends", async () => {
+		const { send, calls, fromPage } = setup();
+		for (const [url, method] of [
+			[`${NETWORK}/`, "GET"],
+			[`${NETWORK}${API_ROUTES.listIssues}`, "POST"],
+			[`${NETWORK}${API_ROUTES.editIssue}`, "POST"],
+		] as const) {
+			const response = await send(url, { peer: "203.0.113.9", method, headers: fromPage(NETWORK) });
+			expect(await refusal(response)).toStrictEqual({ status: 403, reason: "peer" });
+		}
+		expect(calls).toStrictEqual([]);
 	});
 });

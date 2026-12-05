@@ -10,7 +10,7 @@ Thanks for helping. This page is the short version for people; [AGENTS.md](AGENT
 
 ## Security
 
-Don't report a vulnerability in a public issue. Use GitHub's [private vulnerability reporting](https://github.com/oneneural/shipfr/security/advisories/new) instead. In scope: the local service, its token and the browser sign-in, and any write to a user's files.
+Don't report a vulnerability in a public issue. Use GitHub's [private vulnerability reporting](https://github.com/oneneural/shipfr/security/advisories/new) instead. In scope: the local service, its token and what a browser may call without it, and any write to a user's files.
 
 ## Set up
 

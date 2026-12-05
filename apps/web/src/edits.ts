@@ -153,9 +153,17 @@ export function unreachableText(error: ShipfrError): string | null {
 	return "ShipFR can't be reached, so nothing was sent.";
 }
 
-/** A new idempotency key for one intended change (ADR 0020). */
+/**
+ * A new idempotency key for one intended change (ADR 0020): `web-` and a version 4 UUID. Made from
+ * `crypto.getRandomValues`, because `crypto.randomUUID` exists only in a secure context, and the board opened at a
+ * network address (`http://192.168.1.20:<port>`) is not one (ADR 0023).
+ */
 export function newKey(): string {
-	return `web-${crypto.randomUUID()}`;
+	const bytes = crypto.getRandomValues(new Uint8Array(16));
+	bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40;
+	bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
+	const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+	return `web-${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 /**

@@ -18,7 +18,7 @@ interface Workspace {
 	readonly m: Machine;
 	readonly atlas: string;
 	readonly studio: string;
-	readonly signIn: (path: string) => Promise<Page>;
+	readonly openAt: (path: string) => Promise<Page>;
 	readonly run: (folder: string, args: readonly string[], env?: Record<string, string>) => string;
 }
 
@@ -62,7 +62,7 @@ async function workspace(): Promise<Workspace> {
 	const descriptor = join(broken, ".shipfr", "project.md");
 	writeFileSync(descriptor, readFileSync(descriptor, "utf8").replace('key: "BRK"', 'key: "brk!"'));
 	await startService(m);
-	const signIn = async (path: string): Promise<Page> => {
+	const openAt = async (path: string): Promise<Page> => {
 		const link = JSON.parse(
 			shipfr(["open", "--no-browser", "--json"], m.home, m).stdout,
 		) as Envelope<WebOpen>;
@@ -80,7 +80,7 @@ async function workspace(): Promise<Workspace> {
 		}
 		return page;
 	};
-	return { m, atlas, studio, signIn, run };
+	return { m, atlas, studio, openAt, run };
 }
 
 const rowsOf = (section: string, attribute: string): string =>
@@ -93,7 +93,7 @@ const focused = `(document.activeElement?.dataset?.row ?? null)`;
 describe.skipIf(browser === null)("Home and My work (SHIP-299.4)", () => {
 	it("opens Home at /: what needs attention, the next ready work and the latest changes across projects", async () => {
 		const w = await workspace();
-		const page = await w.signIn("/");
+		const page = await w.openAt("/");
 		expect(path(page)).toBe("/");
 		await shows(page, `${count("attention")} === "3" && ${count("ready")} === "2"`);
 		// The unreadable project first, then STU-1 (blocked on Kim's decision), then ATL-9 (in review). ATL-42 is blocked
@@ -133,7 +133,7 @@ describe.skipIf(browser === null)("Home and My work (SHIP-299.4)", () => {
 
 	it("follows the CLI's changes live on Home", async () => {
 		const w = await workspace();
-		const page = await w.signIn("/");
+		const page = await w.openAt("/");
 		await shows(page, `${count("attention")} === "3"`);
 		w.run(w.atlas, ["issue", "move", "ATL-43", "--to", "review"]);
 		await shows(page, `${count("attention")} === "4"`);
@@ -144,7 +144,7 @@ describe.skipIf(browser === null)("Home and My work (SHIP-299.4)", () => {
 
 	it("works from the keyboard: G chords, the palette, J and K, Enter, and B back to the same row", async () => {
 		const w = await workspace();
-		const page = await w.signIn("/projects/ATL");
+		const page = await w.openAt("/projects/ATL");
 		await page.keyboard.press("g");
 		await page.keyboard.press("h");
 		await page.waitForURL((url) => url.pathname === "/");
@@ -187,7 +187,7 @@ describe.skipIf(browser === null)("Home and My work (SHIP-299.4)", () => {
 
 	it("asks who you are on My work, then lists your work across projects by status and follows it live", async () => {
 		const w = await workspace();
-		const page = await w.signIn("/my-work");
+		const page = await w.openAt("/my-work");
 		// No names yet: it says so and offers the names the projects use, instead of an empty list.
 		await page.waitForSelector('[data-my-work-empty="names"] [data-suggested-name="dana"]');
 		expect(await js(page, `document.querySelectorAll("[data-work]").length`)).toBe(0);

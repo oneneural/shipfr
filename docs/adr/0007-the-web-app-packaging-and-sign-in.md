@@ -1,6 +1,6 @@
 # ADR 0007: The web app: packaging and sign-in
 
-- **Status:** Accepted, 2026-12-02 (the sign-in design is decision-15). Amended 2026-12-05 by SHIP-305.4 ([inline style for diagrams, and the renderer loaded on demand](#2026-12-05-inline-style-for-diagrams-and-the-renderer-loaded-on-demand-ship-3054)).
+- **Status:** Accepted, 2026-12-02 (the sign-in design is decision-15). Amended 2026-12-05 by SHIP-305.4 ([inline style for diagrams, and the renderer loaded on demand](#2026-12-05-inline-style-for-diagrams-and-the-renderer-loaded-on-demand-ship-3054)). Sign-in superseded 2026-12-05 by [ADR 0023](0023-the-board-opens-without-signing-in.md): the browser no longer signs in; the packaging stands.
 - **Date:** 2026-11-30
 - **Task:** SHIP-11.4, the See slice (SHIP-11)
 - **Deciders:** the maintainers

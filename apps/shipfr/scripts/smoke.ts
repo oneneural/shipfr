@@ -1697,8 +1697,19 @@ try {
 			(evStream.headers.get("content-type") ?? "").startsWith("text/event-stream"),
 		"GET /v1/events with the token opens an event stream",
 	);
-	const evRefused = await fetch(`${evRecord.address}/v1/events`);
-	check(evRefused.status === 401, "the event stream without the token is refused (401)");
+	// Without the token the stream is the browser's: refused from another site's page (ADR 0023), and a wrong token is 401.
+	const evRefused = await fetch(`${evRecord.address}/v1/events`, {
+		headers: { "sec-fetch-site": "cross-site" },
+	});
+	await evRefused.body?.cancel();
+	const evWrong = await fetch(`${evRecord.address}/v1/events`, {
+		headers: { authorization: "Bearer wrong" },
+	});
+	await evWrong.body?.cancel();
+	check(
+		evRefused.status === 403 && evWrong.status === 401,
+		"the event stream is refused to another site's page (403) and to a wrong token (401)",
+	);
 	const evEvents = sseEvents(evStream);
 	const evReady = await evEvents.next();
 	check(evReady?.type === "ready", "the stream starts with ready");
@@ -1984,40 +1995,40 @@ try {
 	);
 	servicePid = undefined;
 
-	// The web app: `shipfr open --no-browser` starts the service and prints a one-time sign-in link; a browser's
-	// visit swaps it for a cookie, which then loads the app and calls the API. The same link a second time does nothing.
+	// The web app: `shipfr open --no-browser` starts the service and prints the board's address; a browser loads the
+	// app there and calls the API with no sign-in, no cookie and no token (ADR 0023). An old sign-in link redirects.
 	shipfrEnv.SHIPFR_SERVICE_PORT = SERVICE_PORT;
 	const opened = json(["open", "--no-browser"], work, "open", true);
 	delete shipfrEnv.SHIPFR_SERVICE_PORT;
 	const address = `http://127.0.0.1:${SERVICE_PORT}`;
-	const signIn = typeof opened.data?.url === "string" ? opened.data.url : "";
+	const board = typeof opened.data?.url === "string" ? opened.data.url : "";
 	const project = opened.data?.project as Record<string, unknown> | null | undefined;
 	check(
 		opened.data?.started === true &&
 			opened.data.opened === false &&
 			opened.data.address === address &&
 			project?.key === "ATL" &&
-			new RegExp(`^${address}/signin\\?code=[A-Za-z0-9_-]{43}&to=%2Fprojects%2FATL$`).test(signIn),
-		"open --no-browser starts the service and answers a sign-in link to the project's page",
+			board === `${address}/projects/ATL` &&
+			!("expires_at" in opened.data),
+		"open --no-browser starts the service and answers the project's page, with no code",
 	);
 	const webStatus = json(["service", "status"], work, "service.status", true);
 	servicePid = typeof webStatus.data?.pid === "number" ? webStatus.data.pid : undefined;
 	// Each request on a connection of its own: earlier services here had the same port, and a kept-alive
 	// connection to one of them would be reset.
 	const fresh = { connection: "close" };
-	const swap = await fetch(signIn, { redirect: "manual", headers: fresh });
-	await swap.body?.cancel();
-	const setCookie = swap.headers.get("set-cookie") ?? "";
-	const cookie = setCookie.split(";")[0] ?? "";
+	const old = await fetch(`${address}/signin?code=${"c".repeat(43)}&to=%2Fprojects%2FATL`, {
+		redirect: "manual",
+		headers: fresh,
+	});
+	await old.body?.cancel();
 	check(
-		swap.status === 303 &&
-			swap.headers.get("location") === "/projects/ATL" &&
-			cookie.startsWith(`shipfr_session_${SERVICE_PORT}=`) &&
-			/; HttpOnly/.test(setCookie) &&
-			/; SameSite=Strict/.test(setCookie),
-		"the link answers 303 to a URL without the code, with an HttpOnly, SameSite=Strict cookie",
+		old.status === 303 &&
+			old.headers.get("location") === "/projects/ATL" &&
+			old.headers.get("set-cookie") === null,
+		"an old sign-in link answers 303 to its page, setting no cookie",
 	);
-	const page = await fetch(`${address}/projects/ATL`, { headers: { ...fresh, cookie } });
+	const page = await fetch(board, { headers: fresh });
 	const html = await page.text();
 	const script = /<script type="module" crossorigin src="(\/assets\/[^"]+\.js)"/.exec(html)?.[1];
 	check(
@@ -2034,25 +2045,24 @@ try {
 			(asset.headers.get("cache-control") ?? "").includes("immutable"),
 		"its script loads from the installed web/ folder",
 	);
-	const fromPage = (withCookie: boolean): Promise<Response> =>
+	const fromPage = (origin: string): Promise<Response> =>
 		fetch(`${address}/v1/listProjects`, {
 			method: "POST",
 			headers: {
 				...fresh,
 				"content-type": "application/json",
-				origin: address,
+				origin,
 				"sec-fetch-site": "same-origin",
-				...(withCookie ? { cookie } : {}),
 			},
 			body: "{}",
 		});
-	const listedWeb = (await (await fromPage(true)).json()) as {
+	const listedWeb = (await (await fromPage(address)).json()) as {
 		ok: boolean;
 		value?: { projects?: { key: string | null }[] };
 	};
 	check(
 		listedWeb.ok && (listedWeb.value?.projects ?? []).some((p) => p.key === "ATL"),
-		"the app's API call with the cookie lists the projects",
+		"the app's API call, with no token or cookie, lists the projects",
 	);
 	// The project's issues, as the issue list and its open detail read them (SHIP-11.5), and a link to one issue.
 	const fromApp = async (path: string, body: unknown): Promise<Record<string, unknown>> =>
@@ -2064,7 +2074,6 @@ try {
 					"content-type": "application/json",
 					origin: address,
 					"sec-fetch-site": "same-origin",
-					cookie,
 				},
 				body: JSON.stringify(body),
 			})
@@ -2080,7 +2089,7 @@ try {
 			firstIssue?.id != null &&
 			typeof firstIssue.updated_at === "string" &&
 			!Number.isNaN(Date.parse(firstIssue.updated_at)),
-		"the app's call with the cookie lists the project's issues, each with when its file last changed",
+		"the app's call lists the project's issues, each with when its file last changed",
 	);
 	const issueId = firstIssue?.id ?? "";
 	const shownWeb = (await fromApp("/v1/showIssue", { scope, ref: issueId })) as {
@@ -2091,11 +2100,9 @@ try {
 		shownWeb.ok &&
 			shownWeb.value?.issue?.id === issueId &&
 			typeof shownWeb.value.issue.body === "string",
-		`the app's call with the cookie shows ${issueId} with its body`,
+		`the app's call shows ${issueId} with its body`,
 	);
-	const issuePage = await fetch(`${address}/projects/ATL/issues/${issueId}`, {
-		headers: { ...fresh, cookie },
-	});
+	const issuePage = await fetch(`${address}/projects/ATL/issues/${issueId}`, { headers: fresh });
 	check(
 		issuePage.status === 200 && (await issuePage.text()) === html,
 		`a link to /projects/ATL/issues/${issueId} loads the app's page`,
@@ -2106,9 +2113,7 @@ try {
 	// outside the mount.
 	json(["issue", "edit", "ATL-42", "--add-doc", "docs/guide.md"], work, "issue.edit", true);
 	const csp = page.headers.get("content-security-policy") ?? "";
-	const docPage = await fetch(`${address}/projects/ATL/docs/docs/guide.md`, {
-		headers: { ...fresh, cookie },
-	});
+	const docPage = await fetch(`${address}/projects/ATL/docs/docs/guide.md`, { headers: fresh });
 	check(
 		docPage.status === 200 &&
 			(await docPage.text()) === html &&
@@ -2131,7 +2136,7 @@ try {
 		docWeb.ok &&
 			docWeb.value?.document?.title === "The guide" &&
 			(docWeb.value.linked_issues ?? []).some((issue) => issue.id === "ATL-42"),
-		"the app's call with the cookie shows the document with ATL-42 linked",
+		"the app's call shows the document with ATL-42 linked",
 	);
 	const outsideWeb = (await fromApp("/v1/showDoc", { scope, path: "docs/../../secret.md" })) as {
 		ok: boolean;
@@ -2141,15 +2146,17 @@ try {
 		!outsideWeb.ok && outsideWeb.error?.code === "not_found.document",
 		"the app's call for a path outside the mount is not_found.document",
 	);
-	const replay = await fetch(signIn, { redirect: "manual", headers: fresh });
-	await replay.body?.cancel();
-	const withoutCookie = await fromPage(false);
-	await withoutCookie.body?.cancel();
+	const foreign = await fromPage("http://evil.example");
+	await foreign.body?.cancel();
+	const stopFromPage = await fetch(`${address}/v1/service/stop`, {
+		method: "POST",
+		headers: { ...fresh, "content-type": "application/json", origin: address },
+		body: "{}",
+	});
+	await stopFromPage.body?.cancel();
 	check(
-		replay.status === 303 &&
-			replay.headers.get("set-cookie") === null &&
-			withoutCookie.status === 401,
-		"the same link again gives no cookie, and the API refuses a browser without one (401)",
+		foreign.status === 403 && stopFromPage.status === 401,
+		"the API refuses another site's page (403), and a page can't stop the service without the token (401)",
 	);
 	const webStopped = json(["service", "stop"], work, "service.stop", true);
 	check(

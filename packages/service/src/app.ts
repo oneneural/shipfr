@@ -14,9 +14,6 @@ import {
 	type ServiceStop,
 	type ShipfrApi,
 	type ShipfrError,
-	WEB_CODE_ROUTE,
-	WEB_SIGN_IN_ROUTE,
-	type WebCode,
 } from "@shipfr/contracts";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -26,14 +23,13 @@ import { DEFAULT_HEARTBEAT_MS, eventStream } from "./event-stream.ts";
 import { isLocalPeer, isLoopbackPeer } from "./network.ts";
 import { INPUT_SCHEMAS } from "./schemas.ts";
 import { NO_WEB_APP, PAGE_HEADERS, type WebApp, type WebFile } from "./web.ts";
-import { createWebSessions, type WebSessions } from "./web-auth.ts";
 
 /** The largest request body: an issue body is at most 1 MiB, and JSON escaping can grow it. */
 export const MAX_REQUEST_BYTES = 8 * 1024 * 1024;
 
 export interface ServiceAppOptions {
 	readonly api: ShipfrApi;
-	/** The per-session bearer token every request must carry. */
+	/** The per-session bearer token: the CLI and MCP send it, and every route outside ADR 0020's browser list needs it. */
 	readonly token: string;
 	/** The port the service listens on; read on each request, since the OS may pick it after the app is made. */
 	readonly port: () => number;
@@ -51,13 +47,9 @@ export interface ServiceAppOptions {
 	readonly web?: WebApp;
 	/** Reads the images documents and issue bodies show, by core's rules, for `GET /v1/image`. None: no images. */
 	readonly images?: ImageReader;
-	/** The browsers' one-time codes and sessions. New and empty by default. */
-	readonly sessions?: WebSessions;
-	/** The clock the codes expire by. */
-	readonly now?: () => Date;
 	/**
-	 * The local user the service runs as. A signed-in browser is that user (`shipfr open` signed it in), so an edit
-	 * it sends is made as them: its `actor` is this name, whatever the request said (SHIP-271.8). None: no actor.
+	 * The local user the service runs as. A browser's request (one without the token) is made as them: its `actor` is
+	 * this name, whatever the request said (SHIP-271.8, ADR 0023). None: no actor.
 	 */
 	readonly user?: string;
 	/**
@@ -74,25 +66,24 @@ interface NodeBindings {
 
 type Method = keyof ShipfrApi;
 
-/** How a request to `/v1/` proved itself: the service token, or a signed-in browser's cookie. */
-type Via = "token" | "cookie";
+/** How a request to `/v1/` came: with the service token (the CLI and MCP), or without it from the app's own page. */
+type Via = "token" | "browser";
 
 /**
- * Why a request was refused, in `details.reason`: no valid token or cookie, a foreign Host, a foreign page, or (on the
- * local network) a peer outside it.
+ * Why a request was refused, in `details.reason`: no valid token for its route, a foreign Host, a foreign page, or (on
+ * the local network) a peer outside it.
  */
 type RefusedReason = "token" | "host" | "origin" | "peer";
 
-/** The cookie a signed-in browser holds; the port is in its name, since browsers share cookies across ports. */
-export function sessionCookieName(port: number): string {
-	return `shipfr_session_${port}`;
-}
+/** Old sign-in links (`/signin?code=...&to=...`, ADR 0007) still work: they redirect to their page (ADR 0023). */
+const OLD_SIGN_IN_ROUTE = "/signin";
 
 /**
  * The service's HTTP app: one `POST` route per `ShipfrApi` method, answering its `Outcome` as JSON with the HTTP
  * status of its error category, plus the status and stop routes. Every request must come for 127.0.0.1 or localhost
  * on the service's port (DNS rebinding), or with `network`, for one of this machine's own addresses on it, from a
- * private peer (ADR 0022); carry no foreign `Origin`; and carry the token.
+ * private peer (ADR 0022), and carry no foreign `Origin`. With the token it may call every route; without it, only
+ * ADR 0020's browser routes, from the service's own pages (ADR 0023).
  */
 export function createServiceApp(options: ServiceAppOptions): Hono {
 	const { api, activity } = options;
@@ -100,17 +91,16 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 	const heartbeatMs = options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
 	const expected = digest(options.token);
 	let requests = 0;
-	const sessions =
-		options.sessions ?? createWebSessions({ now: options.now ?? (() => new Date()) });
 	const app = new Hono();
 	// How each request proved itself, for the routes: a browser's edit is the local user's.
 	const vias = new WeakMap<Context, Via>();
 
 	/**
-	 * The service token in `Authorization` works everywhere under `/v1/`. Without one, a signed-in browser's cookie
-	 * works for ADR 0020's list of methods, the event stream and the status, and only from the service's own pages: a
-	 * POST must carry the service's Origin and a JSON body (no form another page could send without a preflight), and
-	 * `Sec-Fetch-Site`, when sent, must be `same-origin`.
+	 * The service token in `Authorization` works everywhere under `/v1/`. Without one, a request is a browser's (ADR
+	 * 0023): it may call ADR 0020's list of methods, the images, the event stream and the status, and only from the
+	 * service's own pages: a POST must carry the service's Origin (the Host check has matched it to the Host) and a
+	 * JSON body (no form another page could send without a preflight), and `Sec-Fetch-Site`, when sent, must be
+	 * `same-origin`. A wrong token is refused, never judged as a browser.
 	 */
 	const authenticate = (c: Context): Via | Response => {
 		const authorization = c.req.header("authorization");
@@ -119,10 +109,6 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 			return given !== undefined && timingSafeEqual(digest(given), expected)
 				? "token"
 				: refuse(c, 401, "token", "The request has no valid service token.");
-		}
-		const id = cookieValue(c.req.header("cookie"), sessionCookieName(options.port()));
-		if (id === undefined || !sessions.isSession(id)) {
-			return refuse(c, 401, "token", "The request has no valid service token.");
 		}
 		const site = c.req.header("sec-fetch-site");
 		if (
@@ -133,9 +119,9 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 			return refuse(c, 403, "origin", "A browser may call the service only from its own pages.");
 		}
 		if (!BROWSER_ROUTES.has(`${c.req.method} ${c.req.path}`)) {
-			return refuse(c, 403, "token", `${c.req.method} ${c.req.path} needs the service token.`);
+			return refuse(c, 401, "token", `${c.req.method} ${c.req.path} needs the service token.`);
 		}
-		return "cookie";
+		return "browser";
 	};
 
 	app.use(async (_c, next) => {
@@ -250,7 +236,7 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 					}),
 				);
 			}
-			const browser = vias.get(c) === "cookie";
+			const browser = vias.get(c) === "browser";
 			const unnamed = browser && options.user === undefined ? NEEDS_USER[method] : undefined;
 			if (unnamed !== undefined) {
 				// A page never names who acts (ADR 0020): with no local user to record, the browser can't make this write.
@@ -335,30 +321,14 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 		return answer(c, { ok: true, value: stopped, warnings: [] });
 	});
 
-	app.post(WEB_CODE_ROUTE, (c) => {
-		// The `/v1/` check let this request through, so an `Authorization` header here is the valid token.
-		if (c.req.header("authorization") === undefined) {
-			return refuse(c, 403, "token", "Only a holder of the service token can mint a sign-in code.");
-		}
-		const { code, expiresAt } = sessions.mintCode();
-		const value: WebCode = { code, expires_at: iso(expiresAt) };
-		return answer(c, { ok: true, value, warnings: [] });
-	});
-
-	// A code works once: a valid one sets the browser's cookie, and every answer redirects to a URL without it.
-	app.get(WEB_SIGN_IN_ROUTE, (c) => {
-		const id = sessions.redeem(c.req.query("code") ?? "");
-		const headers: Record<string, string> = {
+	// An old sign-in link, with or without its code: the page it named, with nothing to swap (ADR 0023).
+	app.get(OLD_SIGN_IN_ROUTE, (c) =>
+		c.body(null, 303, {
 			...PAGE_HEADERS,
 			"cache-control": "no-store",
 			location: samePath(c.req.query("to")),
-		};
-		if (id !== undefined) {
-			headers["set-cookie"] =
-				`${sessionCookieName(options.port())}=${id}; Path=/; HttpOnly; SameSite=Strict`;
-		}
-		return c.body(null, 303, headers);
-	});
+		}),
+	);
 
 	// The web app: its files, and its page for every other path outside `/v1/`, where the app routes itself.
 	app.get("*", async (c, next) => {
@@ -415,14 +385,14 @@ function refuse(c: Context, status: 401 | 403, reason: RefusedReason, message: s
 			"service.refused",
 			message,
 			{ reason },
-			"Run `shipfr service status`; clients read the address and token from the service's record. In a browser, run `shipfr open`.",
+			"Run `shipfr service status`; clients read the address and token from the service's record. In a browser, open the address `shipfr open` shows.",
 		),
 		status,
 	);
 }
 
 /**
- * The methods a signed-in browser may call (ADR 0020): the reads the web app uses (an issue's comments among them,
+ * The methods a browser may call without the token (ADR 0020, ADR 0023): the reads the web app uses (an issue's comments among them,
  * SHIP-300.5; adding one needs the token; a project's ready work and its executions for Home, SHIP-299.4; the images
  * documents and issue bodies show, SHIP-305.3, with `GET /v1/image`; one execution and its entries for the agents
  * view, the issue's agent work and the execution page, SHIP-314.1), creating
@@ -479,7 +449,7 @@ const IMAGE_HEADERS: Readonly<Record<string, string>> = {
 	"cache-control": "no-store",
 };
 
-/** The routes a signed-in browser may call: ADR 0020's methods, the images, the event stream and the status. */
+/** The routes a browser may call without the token: ADR 0020's methods, the images, the event stream and the status. */
 const BROWSER_ROUTES: ReadonlySet<string> = new Set([
 	...BROWSER_METHODS.map((method) => `POST ${API_ROUTES[method]}`),
 	`GET ${IMAGE_ROUTE}`,
@@ -488,7 +458,7 @@ const BROWSER_ROUTES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * A signed-in browser's request as the local user makes it: a create's (issue or project), an edit's, a move's or a reset's `actor` is
+ * A browser's request as the local user makes it: a create's (issue or project), an edit's, a move's or a reset's `actor` is
  * the user the service runs as, never a name the page sent, so the change event and the epoch's record say who it was
  * (SHIP-271.8, ADR 0020). A page holds no claim and has no override (ADR 0020), so a `holder` or `override` it sends
  * is dropped.
@@ -514,16 +484,7 @@ function isJson(type: string | undefined): boolean {
 	return type?.split(";")[0]?.trim().toLowerCase() === "application/json";
 }
 
-/** The value of one cookie in a `Cookie` header. */
-function cookieValue(header: string | undefined, name: string): string | undefined {
-	for (const pair of (header ?? "").split(";")) {
-		const at = pair.indexOf("=");
-		if (at > 0 && pair.slice(0, at).trim() === name) return pair.slice(at + 1).trim();
-	}
-	return undefined;
-}
-
-/** A path on this service to go to after signing in: `/` unless `to` is a path here (not `//host`, no backslash). */
+/** The path an old sign-in link names: `/` unless `to` is a path here (not `//host`, no backslash). */
 function samePath(to: string | undefined): string {
 	return to !== undefined && /^\/(?![/\\])[^\\\s]*$/.test(to) ? to : "/";
 }
@@ -534,10 +495,6 @@ function send(c: Context, file: WebFile): Response {
 		"content-type": file.type,
 		"cache-control": file.immutable ? "public, max-age=31536000, immutable" : "no-store",
 	});
-}
-
-function iso(date: Date): string {
-	return date.toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
 function fail(

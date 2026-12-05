@@ -50,7 +50,7 @@ const MAP: Readonly<Record<string, readonly string[]>> = {
 };
 
 /** Atlas on the software workflow, and Studio with one issue. */
-async function signedIn(): Promise<{ m: Machine; atlas: string; page: Page; errors: string[] }> {
+async function openBoard(): Promise<{ m: Machine; atlas: string; page: Page; errors: string[] }> {
 	const m = machine();
 	const atlas = m.project("atlas");
 	const studio = m.folder("dev/studio");
@@ -124,7 +124,7 @@ async function waitForField(
 
 describe.skipIf(browser === null)("the shortcut map in a browser (SHIP-299.2)", () => {
 	it("lists every shortcut by group in the reference, from ? and the sidebar, and Esc gives focus back", async () => {
-		const { page, errors } = await signedIn();
+		const { page, errors } = await openBoard();
 		await page.focus('[data-issue="ATL-42"]');
 		await page.keyboard.press("?");
 		await page.waitForSelector(REFERENCE);
@@ -184,7 +184,7 @@ describe.skipIf(browser === null)("the shortcut map in a browser (SHIP-299.2)", 
 	});
 
 	it("reaches every project view and search with G chords, and switches project with ⌘⇧P", async () => {
-		const { page, errors } = await signedIn();
+		const { page, errors } = await openBoard();
 		await page.focus('[data-issue="ATL-42"]');
 		const views: readonly [string, string][] = [
 			["o", "/projects/ATL/overview"],
@@ -220,7 +220,7 @@ describe.skipIf(browser === null)("the shortcut map in a browser (SHIP-299.2)", 
 	});
 
 	it("opens the selected issue's status, priority and assignee choices with S, P and A, and saves", async () => {
-		const { atlas, page, errors } = await signedIn();
+		const { atlas, page, errors } = await openBoard();
 		await page.focus('[data-issue="ATL-43"]');
 		await page.keyboard.press("s");
 		await shows(page, `document.activeElement?.hasAttribute("data-palette-input")`);
@@ -271,7 +271,7 @@ describe.skipIf(browser === null)("the shortcut map in a browser (SHIP-299.2)", 
 	});
 
 	it("opens the palette at the open issue's choices with S, P and A on the page loaded directly, in turn, and saves", async () => {
-		const { atlas, page, errors } = await signedIn();
+		const { atlas, page, errors } = await openBoard();
 		await page.goto(new URL("/projects/ATL/issues/ATL-43", page.url()).href);
 		// As soon as the page shows, whether or not it has read the project's list yet: the key waits for it.
 		await page.waitForSelector("[data-issue-page]");
@@ -323,7 +323,7 @@ describe.skipIf(browser === null)("the shortcut map in a browser (SHIP-299.2)", 
 	});
 
 	it("acts on the issue open in the pane with S, P and A, P right after a status change included", async () => {
-		const { m, atlas, page, errors } = await signedIn();
+		const { m, atlas, page, errors } = await openBoard();
 		await page.context().addCookies([PANE_COOKIE]);
 		await page.reload();
 		await page.waitForSelector('[data-issue="ATL-42"]');
@@ -381,7 +381,7 @@ describe.skipIf(browser === null)("the shortcut map in a browser (SHIP-299.2)", 
 	});
 
 	it("finds a priority by its name when typed in the open issue's priority menu", async () => {
-		const { atlas, page, errors } = await signedIn();
+		const { atlas, page, errors } = await openBoard();
 		await page.goto(new URL("/projects/ATL/issues/ATL-43", page.url()).href);
 		await page.click('[data-issue-page] [data-edit="priority"]');
 		await page.waitForSelector('[role="menu"] [data-priority-option="high"]');
@@ -393,7 +393,7 @@ describe.skipIf(browser === null)("the shortcut map in a browser (SHIP-299.2)", 
 	});
 
 	it("goes back to the issue and the view you came from with B, focus on it", async () => {
-		const { page, errors } = await signedIn();
+		const { page, errors } = await openBoard();
 		await page.focus('[data-issue="ATL-43"]');
 		await chord(page, "g", "d");
 		await shows(page, `location.pathname === "/projects/ATL/docs"`);
@@ -420,7 +420,7 @@ describe.skipIf(browser === null)("the shortcut map in a browser (SHIP-299.2)", 
 	});
 
 	it("fires nothing while typing in a field, in a menu or in a dialog", async () => {
-		const { page, errors } = await signedIn();
+		const { page, errors } = await openBoard();
 		// Quick create's title: letters, ? and G chords are text.
 		await page.focus('[data-issue="ATL-42"]');
 		await page.keyboard.press("c");

@@ -9,7 +9,7 @@ cd my-project
 shipfr project add --init --key MYP   # start a project here (writes .shipfr/project.md)
 shipfr issue create --title "Add email sign-in" --priority high
 shipfr issue list                     # MYP-1, by number
-shipfr open                           # the web app in your browser, signed in, on this project
+shipfr open                           # the web app in your browser, on this project
 shipfr mcp setup claude-code --write  # let a coding agent use the same issues
 ```
 

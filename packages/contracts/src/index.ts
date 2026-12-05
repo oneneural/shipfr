@@ -471,10 +471,6 @@ export {
 	type ServiceStatus,
 	type ServiceStop,
 	type ServiceStopOutcome,
-	WEB_CODE_ROUTE,
-	WEB_CODE_TTL_MS,
-	WEB_SIGN_IN_ROUTE,
-	type WebCode,
 	type WebOpen,
 	type WebOpenInput,
 } from "./service.ts";

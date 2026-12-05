@@ -26,7 +26,7 @@ The CLI, the MCP server and the web app are three windows onto the same records,
       │ in-process, or the       │ client                      │ client + live events
       │ client when the          ▼                             ▼
       │ service runs       ┌──────────── service (one per user, 127.0.0.1) ───────────┐
-      └──────────────────► │ HTTP API, event stream, sign-in, serves the web app       │
+      └──────────────────► │ HTTP API, event stream, checks, serves the web app        │
                            └──────────────────────────┬────────────────────────────────┘
                                                       ▼
                            ┌──────────────────────── core ─────────────────────────────┐
@@ -45,7 +45,7 @@ The CLI, the MCP server and the web app are three windows onto the same records,
 - **The service** composes core with the real adapters and is the single writer while it runs ([ADR 0003](docs/adr/0003-one-local-service-per-user.md)).
 - **The CLI** uses the service when it runs. Otherwise it runs the same core in-process under the same lock files, so a one-shot command never needs a daemon and the two never write at once.
 - **MCP** always goes through the service and starts it when needed, so every agent shares one claim authority ([ADR 0004](docs/adr/0004-mcp-through-the-local-service.md)).
-- **The web app** talks only to the service, through the client, and gets live changes from its event stream ([ADR 0005](docs/adr/0005-live-changes-from-the-local-service.md), [ADR 0007](docs/adr/0007-the-web-app-packaging-and-sign-in.md)).
+- **The web app** talks only to the service, through the client, and gets live changes from its event stream ([ADR 0005](docs/adr/0005-live-changes-from-the-local-service.md), [ADR 0007](docs/adr/0007-the-web-app-packaging-and-sign-in.md), [ADR 0023](docs/adr/0023-the-board-opens-without-signing-in.md)).
 
 ## Packages
 
@@ -59,7 +59,7 @@ shipfr/
 │   ├── markdown/   source-preserving frontmatter and body parsing, splicing edits, rendering the context pack
 │   ├── core/       every rule, over ports
 │   ├── store/      files, locks, atomic writes, the write journal, node:sqlite index and runtime store
-│   ├── service/    the local service on Hono: HTTP API, token, sign-in, event stream, web assets
+│   ├── service/    the local service on Hono: HTTP API, token, browser checks, event stream, web assets
 │   ├── client/     ShipfrApi over fetch, and the event subscription
 │   ├── mcp/        the MCP server's tools over ShipfrApi
 │   └── cli/        commands on Commander, human output, --json and exit codes
@@ -116,7 +116,7 @@ What an edit may change is the [editing profile](packages/markdown/docs/editing-
 
 ## Web app
 
-A single-page app built with Vite and served by the service. It signs in through a one-time link from `shipfr open`, never sees the token, keeps server state in TanStack Query and updates it from the event stream. Its files and how they fit: [apps/web/docs/structure.md](apps/web/docs/structure.md).
+A single-page app built with Vite and served by the service. It needs no sign-in (`shipfr open` opens its address, [ADR 0023](docs/adr/0023-the-board-opens-without-signing-in.md)), never sees the token, keeps server state in TanStack Query and updates it from the event stream. Its files and how they fit: [apps/web/docs/structure.md](apps/web/docs/structure.md).
 
 ## Shipping
 

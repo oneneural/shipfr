@@ -28,8 +28,8 @@ import { PAUSE_POLL_MS, type Pause, pauseOf } from "./paused.ts";
 import { ApiError, unwrap } from "./state.ts";
 
 /**
- * The one way the app reaches ShipFR: the local service that served this page, with no token. The browser sends its
- * sign-in cookie, which only this page can (ADR 0007).
+ * The one way the app reaches ShipFR: the local service that served this page, with no token and no sign-in. The
+ * service answers it on ADR 0020's browser routes, from this page's own origin only (ADR 0023).
  */
 export const service: ServiceClient = createServiceClient({ address: "" });
 

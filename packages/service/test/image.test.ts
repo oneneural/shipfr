@@ -7,12 +7,9 @@ import {
 	type ServiceStatus,
 	type ShipfrApi,
 	type ShowImageInput,
-	WEB_CODE_ROUTE,
-	WEB_SIGN_IN_ROUTE,
-	type WebCode,
 } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
-import { createEventLog, createServiceApp, createWebSessions } from "../src/index.ts";
+import { createEventLog, createServiceApp } from "../src/index.ts";
 
 // SHIP-305.3: the image route answers core's bytes behind the same checks as every route, with headers that keep
 // them an image, and a refusal as its Outcome.
@@ -85,24 +82,11 @@ function setup(options: { readonly images?: boolean } = {}) {
 		onStop: () => undefined,
 		events: createEventLog(),
 		heartbeatMs: 60_000,
-		sessions: createWebSessions({ now: () => new Date("2026-11-30T10:00:00Z") }),
 		...(options.images === false ? {} : { images }),
 	});
 	const request = (path: string, init: RequestInit = {}) =>
 		app.request(path.startsWith("http") ? path : `${BASE}${path}`, init);
-	const cookie = async (): Promise<string> => {
-		const minted = await request(WEB_CODE_ROUTE, {
-			method: "POST",
-			headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
-			body: "{}",
-		});
-		const { value } = (await minted.json()) as { value: WebCode };
-		const signed = await request(`${WEB_SIGN_IN_ROUTE}?code=${value.code}`);
-		const set = signed.headers.get("set-cookie");
-		if (set === null) throw new Error("no cookie");
-		return set.split(";")[0] as string;
-	};
-	return { request, cookie, asked, calls };
+	return { request, asked, calls };
 }
 
 const url = (query: Record<string, string>): string =>
@@ -172,38 +156,31 @@ describe("GET /v1/image", () => {
 		expect(asked).toStrictEqual([]);
 	});
 
-	it("refuses a request without the token or a session (401), reading nothing", async () => {
+	it("refuses a wrong token (401), reading nothing", async () => {
 		const { request, asked } = setup();
-		const response = await request(url({ project: "ATL", src: "a.png" }));
+		const response = await request(url({ project: "ATL", src: "a.png" }), {
+			headers: { authorization: "Bearer nope" },
+		});
 		expect(response.status).toBe(401);
 		expect(await response.json()).toMatchObject({
 			error: { code: "service.refused", details: { reason: "token" } },
 		});
-		expect(
-			(
-				await request(url({ project: "ATL", src: "a.png" }), {
-					headers: { authorization: "Bearer nope" },
-				})
-			).status,
-		).toBe(401);
 		expect(asked).toStrictEqual([]);
 	});
 
-	it("takes a signed-in browser's cookie from the app's own page, as an <img> sends it", async () => {
-		const { request, cookie } = setup();
-		const session = await cookie();
+	it("answers the app's own page with no token, as an <img> asks (ADR 0023)", async () => {
+		const { request } = setup();
 		const response = await request(url({ project: "ATL", src: "a.png" }), {
-			headers: { cookie: session, "sec-fetch-site": "same-origin", "sec-fetch-dest": "image" },
+			headers: { "sec-fetch-site": "same-origin", "sec-fetch-dest": "image" },
 		});
 		expect(response.status).toBe(200);
 		expect(response.headers.get("content-type")).toBe("image/png");
 	});
 
-	it("refuses the cookie from another site, a foreign Host and a foreign Origin", async () => {
-		const { request, cookie, asked } = setup();
-		const session = await cookie();
+	it("refuses another site, a foreign Host and a foreign Origin", async () => {
+		const { request, asked } = setup();
 		const crossSite = await request(url({ project: "ATL", src: "a.png" }), {
-			headers: { cookie: session, "sec-fetch-site": "cross-site" },
+			headers: { "sec-fetch-site": "cross-site" },
 		});
 		expect(crossSite.status).toBe(403);
 		const rebound = await request(
@@ -214,18 +191,17 @@ describe("GET /v1/image", () => {
 		);
 		expect(rebound.status).toBe(403);
 		const foreign = await request(url({ project: "ATL", src: "a.png" }), {
-			headers: { cookie: session, origin: "http://evil.example" },
+			headers: { origin: "http://evil.example" },
 		});
 		expect(foreign.status).toBe(403);
 		expect(asked).toStrictEqual([]);
 	});
 
 	it("lets the browser ask showImage for an image's size", async () => {
-		const { request, cookie, calls } = setup();
+		const { request, calls } = setup();
 		const response = await request(API_ROUTES.showImage, {
 			method: "POST",
 			headers: {
-				cookie: await cookie(),
 				origin: BASE,
 				"sec-fetch-site": "same-origin",
 				"content-type": "application/json",

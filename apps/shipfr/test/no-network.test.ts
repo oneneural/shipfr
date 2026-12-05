@@ -152,7 +152,7 @@ describe("no outbound requests (SHIP-13.7)", () => {
 		cli(["index", "status"]);
 		cli(["index", "rebuild"]);
 
-		// Through the service the CLI starts: the same commands, claims, and the browser sign-in link.
+		// Through the service the CLI starts: the same commands, claims, and the board's address.
 		const service = await startService(m, env);
 		cli(["issue", "edit", "ATL-42", "--status", "in_progress"]);
 		cli(["issue", "claim", "ATL-41", "--actor", "guard-cli"]);

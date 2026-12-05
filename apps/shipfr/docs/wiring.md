@@ -58,13 +58,13 @@ Runs the `service` commands:
 
 - `start` spawns `shipfr service start --foreground` detached (standard input ignored, output to `service/service.log`, its own session) and waits up to 10 s for it to answer.
 - `--foreground` runs `runService` in this process, with a new event log for its stream and the watching `createServing` builds.
-- `open` starts the service when none runs, reads the project the folder (or `--project`) names, asks the service for a one-time code and answers the sign-in link.
+- `open` starts the service when none runs, reads the project the folder (or `--project`) names and answers the board's address on that project's page; there is no sign-in ([ADR 0023](../../../docs/adr/0023-the-board-opens-without-signing-in.md)).
 - `status` and `stop` ask the running service. `stop` answers only once the service's pid has exited (`isProcessAlive`, polled for up to 60 s, since closing its file watchers can block for that long on a busy macOS).
 - `start` and `stop` remove files a stopped service left.
 - `set` writes the port and network settings in `config.json` (the store's `createServiceSettings`) and compares them with a running service's to say whether it needs a restart ([ADR 0022](../../../docs/adr/0022-the-service-can-listen-on-the-local-network.md)).
   `start` and `--foreground` read them at every start: the port when neither `--port` nor `SHIPFR_SERVICE_PORT` gives one, and `network` for `runService`.
   When a background start's service exits on a taken port, `start` answers the same `port_in_use` error the service logged.
-- `open` adds the sign-in link at each network address the running service reports (`network_urls`).
+- `open` adds the same page at each network address the running service reports (`network_urls`).
 - `status` adds the settings as `config.json` has them now.
 
 `SHIPFR_SERVICE_PORT` and `SHIPFR_SERVICE_IDLE_MS` come through `AppIo.env`.
@@ -112,7 +112,7 @@ Installs a tarball offline and runs, with outbound network denied (`sandbox-exec
 - a mounted docs folder with links and search (by words, ID and path, the same with `index.sqlite` deleted and rebuilt, claims unchanged);
 - the local service, with its event stream and an edit made outside ShipFR;
 - `mcp start` driven by hand-written JSON-RPC;
-- `open --no-browser` with the sign-in, the app's page and script, a document page and API calls with the cookie included.
+- `open --no-browser` with the board's address, an old sign-in link, the app's page and script, a document page and API calls with no token or cookie, and the refusals of another site's page and a stop without the token.
 
 Then:
 

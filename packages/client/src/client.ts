@@ -7,8 +7,6 @@ import {
 	type ServiceStop,
 	type ShipfrApi,
 	type ShipfrError,
-	WEB_CODE_ROUTE,
-	type WebCode,
 } from "@shipfr/contracts";
 import {
 	causeCode,
@@ -21,8 +19,8 @@ export interface ServiceClientOptions {
 	/** `http://127.0.0.1:<port>`, from the service's record; `""` in the web app, which the service itself serves. */
 	readonly address: string;
 	/**
-	 * The per-session token, from the service's record. None in the web app: the browser then sends its sign-in
-	 * cookie, which only a page from the service itself can (ADR 0007).
+	 * The per-session token, from the service's record. None in the web app, which the service answers only on its
+	 * browser routes and from its own pages (ADR 0023).
 	 */
 	readonly token?: string;
 	/** Defaults to the global `fetch`. */
@@ -35,8 +33,6 @@ export interface ServiceClientOptions {
 export interface ServiceClient extends ShipfrApi {
 	status(): Promise<Outcome<ServiceStatus>>;
 	stop(): Promise<Outcome<ServiceStop>>;
-	/** A one-time code a browser swaps for its sign-in cookie; needs the token. */
-	webCode(): Promise<Outcome<WebCode>>;
 	/**
 	 * Follows the service's changes until it stops, refuses, goes away or the signal aborts, reconnecting from the
 	 * last cursor when the connection drops (the stream only reads, so opening it again is always safe).
@@ -189,7 +185,6 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
 		importFile: call("importFile"),
 		status: () => request("GET", SERVICE_STATUS_ROUTE),
 		stop: () => request("POST", SERVICE_STOP_ROUTE, {}),
-		webCode: () => request("POST", WEB_CODE_ROUTE, {}),
 		subscribe: (subscription) =>
 			subscribeEvents(
 				{

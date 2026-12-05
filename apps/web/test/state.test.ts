@@ -17,13 +17,14 @@ const refused = (reason: string): ShipfrError =>
 	({ code: "service.refused", message: "refused", details: { reason } }) as ShipfrError;
 
 describe("accessOf", () => {
-	it("reads a refused request for want of a session as signed out", () => {
-		expect(accessOf(new ApiError(refused("token")))).toBe("signed-out");
+	it("reads a refused address, origin or network as refused: there is no sign-in to fix (ADR 0023)", () => {
+		expect(accessOf(new ApiError(refused("host")))).toBe("refused");
+		expect(accessOf(new ApiError(refused("origin")))).toBe("refused");
+		expect(accessOf(new ApiError(refused("peer")))).toBe("refused");
 	});
 
-	it("keeps other refusals and failures where they happened", () => {
-		expect(accessOf(new ApiError(refused("origin")))).toBe("error");
-		expect(accessOf(new ApiError(refused("host")))).toBe("error");
+	it("keeps a route that needs the token, and other failures, where they happened", () => {
+		expect(accessOf(new ApiError(refused("token")))).toBe("error");
 		expect(accessOf(new Error("boom"))).toBe("error");
 	});
 

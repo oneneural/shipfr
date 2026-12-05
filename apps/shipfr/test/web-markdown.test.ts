@@ -107,7 +107,7 @@ interface Sent {
 }
 
 /** Atlas (with ATL-130 holding every extra and a docs mount) and Fields (FLD), the service, and a signed-in page. */
-async function signedIn(): Promise<{
+async function openBoard(): Promise<{
 	m: Machine;
 	atlas: string;
 	fields: string;
@@ -154,7 +154,7 @@ async function signedIn(): Promise<{
 	return { m, atlas, fields, page, sent, problems };
 }
 
-/** Opens a URL of the app, keeping the sign-in. */
+/** Opens a URL of the app in the same browser. */
 async function visit(page: Page, path: string): Promise<void> {
 	await page.goto(new URL(path, page.url()).href);
 }
@@ -178,7 +178,7 @@ const words = (element: string): string =>
 
 describe.skipIf(browser === null)("Markdown extras in a browser (SHIP-273.5)", () => {
 	it("links issue IDs of registered projects with their live status, one list per project, never per ID", async () => {
-		const { m, atlas, page, sent, problems } = await signedIn();
+		const { m, atlas, page, sent, problems } = await openBoard();
 		const origin = new URL(page.url()).origin;
 		await visit(page, "/projects/ATL/issues/ATL-130");
 		await shows(page, `${chip("FLD-1")} != null`);
@@ -218,7 +218,7 @@ describe.skipIf(browser === null)("Markdown extras in a browser (SHIP-273.5)", (
 	});
 
 	it("draws callouts and a <details> section, and runs nothing the section holds", async () => {
-		const { page, sent } = await signedIn();
+		const { page, sent } = await openBoard();
 		const origin = new URL(page.url()).origin;
 		await visit(page, "/projects/ATL/issues/ATL-130");
 		await shows(page, `${body$}?.querySelector("[data-callout]") != null`);
@@ -268,7 +268,7 @@ describe.skipIf(browser === null)("Markdown extras in a browser (SHIP-273.5)", (
 	});
 
 	it("copies a code block from the keyboard, scrolls to a heading by its anchor, and writes nothing", async () => {
-		const { atlas, fields, page } = await signedIn();
+		const { atlas, fields, page } = await openBoard();
 		const before = { atlas: snapshot(atlas), fields: snapshot(fields) };
 		await visit(page, "/projects/ATL/issues/ATL-130");
 		await shows(page, `${body$}?.querySelector("[data-copy-code]") != null`);
@@ -300,7 +300,7 @@ describe.skipIf(browser === null)("Markdown extras in a browser (SHIP-273.5)", (
 	});
 
 	it("renders the extras on a document page too", async () => {
-		const { page, sent } = await signedIn();
+		const { page, sent } = await openBoard();
 		const origin = new URL(page.url()).origin;
 		await visit(page, "/projects/ATL/docs/docs/plan.md");
 		const doc$ = `document.querySelector("[data-doc-body]")`;

@@ -358,14 +358,15 @@ describe("the service's event stream", () => {
 		]);
 	});
 
-	it("refuses a stream without the token or from a foreign page, like the API, with no CORS headers", async () => {
+	it("refuses a stream with a wrong token or from a foreign page, like the API, with no CORS headers", async () => {
 		const m = machine();
 		const { address } = await startService(m);
 		const token = serviceFiles(m).read()?.token ?? "";
 		const url = `${address}${EVENTS_ROUTE}`;
 		const port = new URL(address).port;
 		const cases: [Record<string, string>, number][] = [
-			[{}, 401],
+			[{ "sec-fetch-site": "cross-site" }, 403],
+			[{ origin: "https://evil.example" }, 403],
 			[{ authorization: "Bearer wrong" }, 401],
 			[{ authorization: `Bearer ${token}`, origin: "https://evil.example" }, 403],
 			[{ authorization: `Bearer ${token}`, host: `evil.example:${port}` }, 403],

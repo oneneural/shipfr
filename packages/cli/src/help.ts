@@ -64,7 +64,7 @@ Start here:
   shipfr search login --all             in every project
   shipfr index status                   how current the search index is; index rebuild builds it again
   shipfr open                           open ShipFR in your browser (starts the service)
-  shipfr open --no-browser              print a one-time sign-in link instead
+  shipfr open --no-browser              print the board's address instead
   shipfr service start                  run the local service; commands then go through it
   shipfr service status                 whether it runs, where, and since when
   shipfr service stop

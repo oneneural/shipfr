@@ -226,11 +226,11 @@ How it works: [ADR 0003](adr/0003-one-local-service-per-user.md), [ADR 0005](adr
 ## Open the web app
 
 ```bash
-shipfr open                 # starts the service if needed and opens your browser, signed in, on this project
-shipfr open --no-browser    # prints the sign-in link instead; it works once, within 60 s
+shipfr open                 # starts the service if needed and opens your browser on this project
+shipfr open --no-browser    # prints the address instead
 ```
 
-The browser signs in with a one-time code swapped for a cookie, so the service's token never reaches the page. It stays signed in until the service stops.
+There is no sign-in: the board opens at `http://127.0.0.1:<port>/` in any browser on this machine. Other web pages you visit can't use it, since the service answers only its own pages at its own addresses. Anyone who can reach the service, another user account on this machine included, can read and edit every project in it ([below](#open-the-board-from-another-machine)).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/board-dark.webp">
@@ -246,7 +246,7 @@ The browser signs in with a one-time code swapped for a cookie, so the service's
 - **Keyboard first:** ⌘K (Ctrl+K) opens the command palette; `?` lists every shortcut; `C` creates an issue; G then a letter goes to a view.
 - **The status bar** says whether your edits saved, which conflicts wait, whether the page is live, the index's state and how many agents hold claims (a link to the agents view, where Reset claims… is).
 
-It follows your system's light or dark theme, or the one you pick, and updates live. How it works: [ADR 0007](adr/0007-the-web-app-packaging-and-sign-in.md) and [apps/web](../apps/web/README.md).
+It follows your system's light or dark theme, or the one you pick, and updates live. How it works: [ADR 0007](adr/0007-the-web-app-packaging-and-sign-in.md), [ADR 0023](adr/0023-the-board-opens-without-signing-in.md) and [apps/web](../apps/web/README.md).
 
 ### Open the board from another machine
 
@@ -255,22 +255,22 @@ On a home server or a desktop you reach from a laptop, open your board at `http:
 ```bash
 shipfr service set --port 50445 --network   # kept in the data folder; off by default
 shipfr service stop                          # a running service uses new settings once it restarts
-shipfr open --no-browser                     # starts it, and prints a link for this machine and one per network address
+shipfr open --no-browser                     # starts it, and prints its address here and at each network address
 ```
 
 ```text
-Open one of these links in a browser to sign in to ShipFR (Atlas, ATL). One of them works, once, within 60 s:
+Open ShipFR (Atlas, ATL) in a browser at:
 On this machine:
-http://127.0.0.1:50445/signin?code=...&to=%2Fprojects%2FATL
+http://127.0.0.1:50445/projects/ATL
 From another machine on your network:
-http://192.168.1.20:50445/signin?code=...&to=%2Fprojects%2FATL
+http://192.168.1.20:50445/projects/ATL
 ```
 
-Open the network link on the other machine within 60 s. That browser stays signed in until the service stops; `shipfr service status` lists the addresses.
+Open the network address on the other machine; there is no sign-in. `shipfr service status` lists the addresses.
 
-- **Still signed in.** Only someone who can run `shipfr` on this machine can make a link, and each works once. Anyone else on the network gets nothing but refusals.
+- **Anyone on your network can read and edit every project.** There is no sign-in until teams and sync (M6, [ADR 0023](adr/0023-the-board-opens-without-signing-in.md)): guests on your Wi-Fi, other devices and Tailscale peers that can reach the port can open the board and change issues, as you. They can't stop the service, claim work or change mounts, imports or the home: those need the CLI on this machine. Turn the setting on only on a network whose people and devices you trust.
 - **Only this machine's addresses, from private networks.** Use the IP address: a name such as `server.lan` is refused, since a rebound DNS name is how other web pages would reach the service. Requests from public addresses are refused too; private ranges (`192.168.x.x`, `10.x.x.x`, `172.16` to `172.31`, and `100.64/10`, which Tailscale uses) are answered.
-- **Plain HTTP.** The connection isn't encrypted: anyone on the same network can read what passes, your sign-in cookie included, and use it until the service stops. Turn it on only on a network you trust, such as your home network, and limit it with your firewall.
+- **Plain HTTP.** The connection isn't encrypted: anyone on the same network can read what passes. Limit the port with your firewall.
 - **It doesn't stop when idle** while it listens on the network, so the board is there when you come back. `shipfr service set --no-network` and a restart go back to 127.0.0.1 only.
 
 Limit the port to your local network with the firewall. On Linux with ufw:
@@ -301,7 +301,7 @@ systemctl --user enable --now shipfr
 loginctl enable-linger "$USER"   # keep it running while you are logged out
 ```
 
-The unit must find `shipfr` on its `PATH` (`systemctl --user show-environment` lists it); otherwise write `shipfr`'s full path in `ExecStart`. Sign in with `shipfr open --no-browser` after each restart.
+The unit must find `shipfr` on its `PATH` (`systemctl --user show-environment` lists it); otherwise write `shipfr`'s full path in `ExecStart`. A board left open reconnects after a restart, on the saved port.
 
 Why and how: [ADR 0022](adr/0022-the-service-can-listen-on-the-local-network.md).
 

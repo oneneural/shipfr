@@ -7,7 +7,7 @@ import { serviceFiles, shipfr, startService } from "./service-harness.ts";
 
 // SHIP-305.3: the service's image route over real files and the real store: the bytes of an allowed image, and a
 // refusal for a climb, a symbolic link out of the mount, an excluded file, a wrong type disguised by its name, an
-// oversized file and a request without the token. Nothing is written.
+// oversized file, a wrong token and another site's request. Nothing is written.
 
 const PNG_1X1 = Buffer.from(
 	"89504e470d0a1a0a0000000d4948445200000001000000010806000000" +
@@ -36,9 +36,13 @@ async function served() {
 	const { address } = await startService(m);
 	const record = serviceFiles(m).read();
 	if (record === null) throw new Error("no service record");
-	const get = (query: Record<string, string>, token: string | null = record.token) =>
+	const get = (
+		query: Record<string, string>,
+		token: string | null = record.token,
+		headers: Record<string, string> = {},
+	) =>
 		fetch(`${address}${IMAGE_ROUTE}?${new URLSearchParams(query)}`, {
-			headers: token === null ? {} : { authorization: `Bearer ${token}` },
+			headers: { ...headers, ...(token === null ? {} : { authorization: `Bearer ${token}` }) },
 		});
 	return { atlas, get };
 }
@@ -102,8 +106,16 @@ describe("GET /v1/image over real files (SHIP-305.3)", () => {
 			"excluded",
 		]);
 
-		const unsigned = await get({ ...doc, src: "img/dot.png" }, null);
-		expect(unsigned.status).toBe(401);
+		// The app's page needs no token (ADR 0023); another site's request and a wrong token are refused.
+		const fromPage = await get({ ...doc, src: "img/dot.png" }, null, {
+			"sec-fetch-site": "same-origin",
+		});
+		expect(fromPage.status).toBe(200);
+		await fromPage.body?.cancel();
+		const crossSite = await get({ ...doc, src: "img/dot.png" }, null, {
+			"sec-fetch-site": "cross-site",
+		});
+		expect(crossSite.status).toBe(403);
 		expect((await get({ ...doc, src: "img/dot.png" }, "wrong")).status).toBe(401);
 		expect(snapshot(atlas)).toStrictEqual(before);
 	});
