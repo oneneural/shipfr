@@ -12,7 +12,7 @@ A claim stops two agents from doing the same work only if whoever starts the wor
 
 The claim belongs to whoever asked: each MCP session is its own holder, and CLI commands by one actor (`--actor`, else `SHIPFR_ACTOR`) share one ([claims](tools.md#claims)). Under the software preset, moving to In Progress needs the mover's own live claim, so **the holder that claimed is the one that moves the issue.** Pick one of these:
 
-- **The agent launches itself (MCP).** Start the agent in the project's checkout. Its first call is `issue_next` with `claim: true`; if it gets an issue, it runs `git worktree add` and works there in the same session, starting with `issue_move` to `in_progress`; if not, it ends. Every Git worktree of the project uses the same queue and claims ([worktrees](../../../README.md#work-from-git-worktrees)).
+- **The agent launches itself (MCP).** Start the agent in the project's checkout. Its first call is `issue_next` with `claim: true`; if it gets an issue, it runs `git worktree add` and works there in the same session, starting with `issue_move` to `in_progress`; if not, it ends. Every Git worktree of the project uses the same queue and claims ([worktrees](../../../docs/guide.md#work-from-git-worktrees)).
 - **A launcher script (CLI).** The script claims for a named actor, and the runner it starts changes the status as that same actor. A runner that speaks MCP is a different holder and can't use the script's claim: give it the first option instead.
 
 ```bash
