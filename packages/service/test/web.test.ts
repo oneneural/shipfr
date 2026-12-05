@@ -396,6 +396,7 @@ describe("a signed-in browser's calls", () => {
 				"mountDocs",
 				"importBacklog",
 				"checkImportBundle",
+				"importBundle",
 				"claimIssue",
 				"releaseClaim",
 				"revokeClaim",

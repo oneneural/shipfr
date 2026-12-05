@@ -2,6 +2,7 @@ import type {
 	ArchiveProjectInput,
 	BacklogImportResult,
 	BindingRoute,
+	BundleImportResult,
 	Diagnostic,
 	ImageReader,
 	IssueClaim,
@@ -37,6 +38,12 @@ import { inHome, locateHome, resolveHome, setHome, showHome } from "./home.ts";
 import { readImage } from "./images.ts";
 import { applyBacklogImport } from "./import-apply.ts";
 import { importBacklogDryRun } from "./import-backlog.ts";
+import {
+	applyBundleImport,
+	bundleDryRun,
+	initBundleImport,
+	verifyBundleImport,
+} from "./import-bundle.ts";
 import { verifyBacklogImport } from "./import-verify.ts";
 import { indexStatus, rebuildIndex } from "./index-admin.ts";
 import { listIssues, showIssue } from "./issues.ts";
@@ -589,6 +596,37 @@ export function createShipfr(ports: Ports): Shipfr {
 						return failure("invalid_input", "Choose the dry run, the import or the check.", {
 							details: { field: "mode", allowed: ["dry_run", "apply", "verify"] },
 						});
+				}
+			}),
+		// `import bundle` (ADR 0019, SHIP-293.5): through the config file `.shipfr/imports/<name>.md`.
+		importBundle: ({ scope, ...input }) =>
+			guard(async (): Promise<Outcome<BundleImportResult>> => {
+				const readers = { content: reader.content, bundle: ports.bundle, clock: ports.clock };
+				switch (input.mode) {
+					case "init":
+						return inProject(scope, "write", (project) =>
+							initBundleImport(ports, project, input, scope.cwd),
+						);
+					case "dry_run":
+						return inProject(scope, "read", (project) =>
+							bundleDryRun(readers, project, input, scope.cwd),
+						);
+					case "verify":
+						return inProject(scope, "read", (project) =>
+							verifyBundleImport(readers, project, input, scope.cwd),
+						);
+					case "apply":
+						return inProject(scope, "write", (project) =>
+							applyBundleImport(ports, project, input, scope.cwd),
+						);
+					default:
+						return failure(
+							"invalid_input",
+							"Choose --init, the dry run, the import or the check.",
+							{
+								details: { field: "mode", allowed: ["init", "dry_run", "apply", "verify"] },
+							},
+						);
 				}
 			}),
 		// `import check` (ADR 0019): reads the bundle, never a project, and writes nothing.

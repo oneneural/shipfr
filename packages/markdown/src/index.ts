@@ -58,7 +58,9 @@ export {
 } from "./execution-entries.ts";
 export {
 	type AddExtensionInput,
+	type AddTopLevelInput,
 	addExtensionNamespace,
+	addTopLevelMapping,
 	type InsertNestedInput,
 	insertNestedKey,
 } from "./extension-edits.ts";

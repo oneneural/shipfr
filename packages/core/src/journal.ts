@@ -346,30 +346,35 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 		const milestone = isMilestoneWrite(entry);
 		const workflow = entry.operation === "workflow.create";
 		const comment = isCommentWrite(entry);
+		const importConfig = isImportConfigWrite(entry);
 		const read = descriptor
 			? await content.readDescriptor(project.path)
-			: comment
-				? await content.readCommentFile(project.path, entry.file)
-				: execution
-					? await content.readExecutionFile(project.path, entry.file)
-					: milestone
-						? await content.readMilestoneFile(project.path, entry.file)
-						: workflow
-							? await content.readWorkflowFile(project.path, entry.file)
-							: await content.readIssueFile(project.path, entry.file);
+			: importConfig
+				? await content.readImportConfig(project.path, entry.file)
+				: comment
+					? await content.readCommentFile(project.path, entry.file)
+					: execution
+						? await content.readExecutionFile(project.path, entry.file)
+						: milestone
+							? await content.readMilestoneFile(project.path, entry.file)
+							: workflow
+								? await content.readWorkflowFile(project.path, entry.file)
+								: await content.readIssueFile(project.path, entry.file);
 		// Only temporary files remain to settle for a descriptor write: it replaces the file by one rename.
 		const settle = (direction: "back" | "forward"): Promise<void> =>
 			descriptor
 				? content.settleDescriptorWrite(project.path, entry.temps)
-				: comment
-					? content.settleCommentWrite(project.path, entry, direction)
-					: execution
-						? content.settleExecutionWrite(project.path, entry, direction)
-						: milestone
-							? content.settleMilestoneWrite(project.path, entry, direction)
-							: workflow
-								? content.settleWorkflowWrite(project.path, entry, direction)
-								: content.settleWrite(project.path, entry, direction);
+				: importConfig
+					? content.settleImportConfigWrite(project.path, entry, direction)
+					: comment
+						? content.settleCommentWrite(project.path, entry, direction)
+						: execution
+							? content.settleExecutionWrite(project.path, entry, direction)
+							: milestone
+								? content.settleMilestoneWrite(project.path, entry, direction)
+								: workflow
+									? content.settleWorkflowWrite(project.path, entry, direction)
+									: content.settleWrite(project.path, entry, direction);
 		const now =
 			read.kind === "read" ? read.source.revision : read.kind === "missing" ? null : undefined;
 		const before =
@@ -490,21 +495,23 @@ export function interrupted<T>(
 				? "creating"
 				: entry.operation === "import.backlog"
 					? "importing Backlog.md into"
-					: entry.operation === "doc.mount"
-						? "mounting documents in"
-						: entry.operation === "doc.unmount"
-							? "unmounting documents from"
-							: entry.operation === "workflow.use"
-								? "choosing the workflow of"
-								: entry.operation === "project.bind"
-									? "binding a repository to"
-									: entry.operation === "project.unbind"
-										? "unbinding a repository from"
-										: isExecutionWrite(entry)
-											? "writing the execution of"
-											: entry.operation === "issue.submit"
-												? "submitting"
-												: "editing";
+					: isImportConfigWrite(entry)
+						? "writing the import config of"
+						: entry.operation === "doc.mount"
+							? "mounting documents in"
+							: entry.operation === "doc.unmount"
+								? "unmounting documents from"
+								: entry.operation === "workflow.use"
+									? "choosing the workflow of"
+									: entry.operation === "project.bind"
+										? "binding a repository to"
+										: entry.operation === "project.unbind"
+											? "unbinding a repository from"
+											: isExecutionWrite(entry)
+												? "writing the execution of"
+												: entry.operation === "issue.submit"
+													? "submitting"
+													: "editing";
 	const revisions =
 		entry.expectedRevision === null
 			? `it now holds other bytes than ShipFR was writing (${short(entry.newRevision)})`
@@ -513,17 +520,19 @@ export function interrupted<T>(
 		"conflict.write_interrupted",
 		`ShipFR stopped while ${what} ${shown} (${file}) at ${entry.startedAt}, and the file was changed before ShipFR could finish: ${revisions}. ShipFR left it as it is; nothing was written.`,
 		{
-			hint: isDocumentWrite(entry)
-				? current === null
-					? `Look at ${file}, then run the write again.`
-					: `Check it with \`shipfr doc show ${file}\`, then run \`shipfr doc update ${file} --expected-revision ${short(current)}\` with the change you want.`
-				: isDescriptorWrite(entry)
+			hint: isImportConfigWrite(entry)
+				? `Look at ${file}, then run \`shipfr import bundle <bundle> --dry-run\` again: it reads the file as it is.`
+				: isDocumentWrite(entry)
 					? current === null
-						? `Fix ${file} in an editor so \`shipfr project show\` reads it, then ${entry.operation === "workflow.use" ? "choose the workflow" : "mount or unmount"} again with \`--expected-revision\` set to the revision it shows.`
-						: `Check it with \`shipfr project show\`, then run ${entry.operation === "workflow.use" ? "`shipfr workflow use`" : "`shipfr doc mount` or `shipfr doc unmount`"} again with \`--expected-revision ${short(current)}\` to go on from the file as it is.`
-					: current === null
-						? `Fix ${file} in an editor so \`shipfr ${noun(entry)} show ${shown}\` reads it, then edit it with \`--expected-revision\` set to the revision it shows.`
-						: `Check it with \`shipfr ${noun(entry)} show ${shown}\`, then run \`shipfr ${noun(entry)} edit ${shown} --expected-revision ${short(current)}\` (with the change you want, or none) to go on from the file as it is.`,
+						? `Look at ${file}, then run the write again.`
+						: `Check it with \`shipfr doc show ${file}\`, then run \`shipfr doc update ${file} --expected-revision ${short(current)}\` with the change you want.`
+					: isDescriptorWrite(entry)
+						? current === null
+							? `Fix ${file} in an editor so \`shipfr project show\` reads it, then ${entry.operation === "workflow.use" ? "choose the workflow" : "mount or unmount"} again with \`--expected-revision\` set to the revision it shows.`
+							: `Check it with \`shipfr project show\`, then run ${entry.operation === "workflow.use" ? "`shipfr workflow use`" : "`shipfr doc mount` or `shipfr doc unmount`"} again with \`--expected-revision ${short(current)}\` to go on from the file as it is.`
+						: current === null
+							? `Fix ${file} in an editor so \`shipfr ${noun(entry)} show ${shown}\` reads it, then edit it with \`--expected-revision\` set to the revision it shows.`
+							: `Check it with \`shipfr ${noun(entry)} show ${shown}\`, then run \`shipfr ${noun(entry)} edit ${shown} --expected-revision ${short(current)}\` (with the change you want, or none) to go on from the file as it is.`,
 			details: {
 				file,
 				issue_uid: entry.issueUid,
@@ -551,6 +560,11 @@ export function isDescriptorWrite(entry: Pick<WriteEntry, "operation">): boolean
 		entry.operation === "project.bind" ||
 		entry.operation === "project.unbind"
 	);
+}
+
+/** True for an entry of a write to an import config file in `.shipfr/imports/` (SHIP-293.5). */
+function isImportConfigWrite(entry: Pick<WriteEntry, "operation">): boolean {
+	return entry.operation === "import.init" || entry.operation === "import.config";
 }
 
 /** True for an entry of a write to a mounted document (ADR 0017); its `file` is the path relative to the root. */
@@ -590,11 +604,14 @@ function journaledFile(entry: Pick<WriteEntry, "operation" | "file">): string {
 				? MILESTONES_FOLDER
 				: entry.operation === "workflow.create"
 					? WORKFLOWS_FOLDER
-					: ISSUES_FOLDER;
+					: isImportConfigWrite(entry)
+						? IMPORTS_FOLDER
+						: ISSUES_FOLDER;
 	return `${folder}/${entry.file}`;
 }
 
 const WORKFLOWS_FOLDER = ".shipfr/workflows";
+const IMPORTS_FOLDER = ".shipfr/imports";
 
 /** A revision as `issue show` prints it: `sha256:` and the first 12 hex digits. */
 function short(revision: string): string {

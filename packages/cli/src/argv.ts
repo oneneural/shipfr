@@ -112,6 +112,7 @@ export function commandOf(argv: readonly string[]): CommandName {
 		return "import.backlog-md";
 	if (words[0] === "import" && words[1] === "schema") return "import.schema";
 	if (words[0] === "import" && words[1] === "check") return "import.check";
+	if (words[0] === "import" && words[1] === "bundle") return "import.bundle";
 	if (words[0] === "workflow") {
 		if (words[1] === "show") return "workflow.show";
 		if (words[1] === "use") return "workflow.use";

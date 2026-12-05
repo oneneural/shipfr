@@ -93,6 +93,55 @@ export function addExtensionNamespace(
 	return checked(source, next, expected, currentRevision, "extensions", pair === undefined);
 }
 
+/** A top-level key to add with a mapping value, and the revision the file must still have. */
+export interface AddTopLevelInput {
+	/** A plain key that the frontmatter doesn't hold yet, such as `origin`. */
+	readonly key: string;
+	readonly value: NestedMapping;
+	/** Double-quote every string inside it, as `formatNewFile` does. */
+	readonly quote: boolean;
+	readonly expectedRevision: string;
+}
+
+/**
+ * Adds a top-level key with a mapping value by inserting its lines before the closing `---`, every other byte kept,
+ * comments included (SHIP-293.5: the origin an import records in its config file). Refused when the key is there
+ * already. Pure: returns new bytes and never writes.
+ */
+export function addTopLevelMapping(bytes: Uint8Array, input: AddTopLevelInput): EditSourceResult {
+	if (!SIMPLE_KEY.test(input.key)) {
+		return fail({ code: "invalid_input", message: `"${input.key}" is not a plain key.` });
+	}
+	const opened = open(bytes, input.expectedRevision);
+	if (!opened.ok) return opened;
+	const { source, currentRevision } = opened;
+	const { block, text } = source;
+	if (findPair(source.root, input.key) !== undefined) {
+		return refused(
+			text,
+			block.start,
+			"refused.value_shape",
+			`The frontmatter already has ${input.key}.`,
+		);
+	}
+	const lines = renderedLines({ [input.key]: input.value }, input.quote);
+	const next = spliceBytes(bytes, text, [
+		{
+			start: block.end,
+			end: block.end,
+			insert: lines.map((line) => `${line}${block.newlineBeforeEnd}`).join(""),
+		},
+	]);
+	return checked(
+		source,
+		next,
+		{ ...source.data, [input.key]: input.value },
+		currentRevision,
+		input.key,
+		true,
+	);
+}
+
 /** One scalar key to insert into a nested block mapping, and the revision the file must still have. */
 export interface InsertNestedInput {
 	/** The keys leading to the mapping from the top level, such as `["extensions", "backlog", "import"]`. */

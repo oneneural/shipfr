@@ -231,6 +231,7 @@ const validInputs: Record<keyof ShipfrApi, unknown> = {
 	},
 	importBacklog: { scope, folder: "backlog", mode: "dry_run" },
 	checkImportBundle: { scope, bundle: "bundle.jsonl" },
+	importBundle: { scope, bundle: "bundle.jsonl", mode: "dry_run" },
 	rankIssue: {
 		scope,
 		ref: "ATL-42",

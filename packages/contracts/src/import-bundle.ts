@@ -1,5 +1,11 @@
 import type { Scope } from "./api.ts";
 import type { Diagnostic } from "./diagnostic.ts";
+import type {
+	BacklogImportApplied,
+	BacklogImportCheck,
+	ImportProject,
+	ImportReport,
+} from "./import.ts";
 import type { WorkflowCategory } from "./workflow.ts";
 
 /**
@@ -271,3 +277,95 @@ export const BUNDLE_PROBLEMS_SHOWN = 1000;
 
 /** The largest `bundle.jsonl` ShipFR reads, in bytes. */
 export const BUNDLE_MAX_BYTES = 64 * 1024 * 1024;
+
+/**
+ * `shipfr import bundle <bundle>` (ADR 0019, SHIP-293.5): a converter's bundle into a project, through the config file
+ * `.shipfr/imports/<name>.md` and the pipeline `import backlog-md` uses. `init` writes the config file pre-filled and
+ * never over one; `dry_run` plans and writes nothing; `apply` writes the plan once, only while the bundle and the config
+ * file still have the revisions the dry run printed; `verify` compares the project with the plan.
+ */
+export interface ImportBundleInput {
+	readonly scope: Scope;
+	/** A bundle file, or a folder holding `bundle.jsonl`, relative to `scope.cwd`. */
+	readonly bundle: string;
+	readonly mode: BundleImportMode;
+	/** The config file's name, `.shipfr/imports/<name>.md`; the header's `source.name` when absent. */
+	readonly name?: string;
+	/** For `apply`, required: the bundle's revision the dry run printed (`conflict.source_changed` otherwise). */
+	readonly source_revision?: string;
+	/** For `apply`, required: the config file's revision the dry run printed (`conflict.config_changed` otherwise). */
+	readonly config_revision?: string;
+}
+
+export type BundleImportMode = "init" | "dry_run" | "apply" | "verify";
+
+/** A bundle as an import result summarises it. */
+export interface BundleImportSource extends ImportBundleSummary {
+	/** The header's `source.name`, `title`, `converter` and `exported_at`. */
+	readonly name: string;
+	readonly title: string | null;
+	readonly converter: string | null;
+	readonly exported_at: string | null;
+}
+
+/** A value the config leaves undecided (`"?"`) or doesn't place, and how many records hold it. */
+export interface ImportConfigGap {
+	/** The config key: `statuses`, `priorities` or `types`, or another key a `"?"` is under. */
+	readonly key: string;
+	/** The source's value; null for a `"?"` of a key that takes one value (`ids: "?"`). */
+	readonly value: string | null;
+	readonly records: number;
+}
+
+/** The config file as an import result names it. */
+export interface ImportConfigFile {
+	/** Relative to the project root: `.shipfr/imports/<name>.md`. */
+	readonly path: string;
+	readonly revision: string;
+}
+
+/** What `--init` did: wrote the config file, or found one and compared it with the bundle, writing nothing. */
+export interface BundleImportInit {
+	readonly mode: "init";
+	readonly project: ImportProject;
+	readonly source: BundleImportSource;
+	readonly config: ImportConfigFile;
+	/** True when this run wrote the file; false when it was there and was left as it is. */
+	readonly created: boolean;
+	/** Values written as `"?"` (or, for a file that was there, still `"?"`) for a person to decide. */
+	readonly undecided: readonly ImportConfigGap[];
+	/** For a file that was there: values the bundle holds that the config doesn't place. */
+	readonly unmapped: readonly ImportConfigGap[];
+	/** For a file that was there: values the config maps that the bundle no longer holds. */
+	readonly stale: readonly ImportConfigGap[];
+}
+
+/** What a bundle's dry run found: the plan's report, with the config file it was made from. */
+export interface BundleImportReport extends ImportReport<BundleImportSource> {
+	readonly config: ImportConfigFile & {
+		readonly undecided: readonly ImportConfigGap[];
+		readonly unmapped: readonly ImportConfigGap[];
+	};
+	/** True when an import from this config started and never finished: `--apply` resumes it. */
+	readonly resumes: boolean;
+}
+
+/** What a bundle's `--apply` did. */
+export interface BundleImportApplied extends Omit<BacklogImportApplied, "source"> {
+	readonly source: BundleImportSource;
+	/** The config file after the import, which holds the origin. */
+	readonly config: ImportConfigFile;
+}
+
+/** What a bundle's `--verify` found: level 1 only, since a bundle is its own source. */
+export interface BundleImportCheck extends Omit<BacklogImportCheck, "source"> {
+	readonly source: BundleImportSource;
+	readonly config: ImportConfigFile;
+}
+
+/** What `importBundle` answers, told apart by `mode`. */
+export type BundleImportResult =
+	| BundleImportInit
+	| BundleImportReport
+	| BundleImportApplied
+	| BundleImportCheck;

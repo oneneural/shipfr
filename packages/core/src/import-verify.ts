@@ -3,6 +3,7 @@ import type {
 	ImportBacklogInput,
 	ImportCheckCount,
 	ImportDifference,
+	ImportOrigin,
 	ImportRecordKind,
 	Outcome,
 	ProjectDetail,
@@ -12,7 +13,12 @@ import { checkBacklogBundle, firstDifference, lineOf, same } from "./backlog-md-
 import { collectDocuments, readDocumentFile, resolveMounts } from "./docs.ts";
 import { readOrigin } from "./import-apply.ts";
 import { planImport, readTarget } from "./import-backlog.ts";
-import { planBundleImport } from "./import-plan.ts";
+import {
+	type ImportTarget,
+	planBundleImport,
+	type ReadBundle,
+	type ReportSource,
+} from "./import-plan.ts";
 import { ISSUES_FOLDER } from "./issue-view.ts";
 import { failure, success } from "./outcome.ts";
 import type { BacklogReader, ContentReader } from "./ports.ts";
@@ -58,15 +64,108 @@ export async function verifyBacklogImport(
 	const { read, namespace } = planned.value;
 	const { source } = read.bundle;
 	const { content } = readers;
-	// The plan as the import made it: without the documents the import itself wrote, which it found no paths of.
 	const target = await readTarget(content, project, namespace);
 	if (!target.ok) return target;
-	const own = new Set(planned.value.writes.map((w) => w.path));
-	const plan = planBundleImport(read.bundle, {
-		...target.value,
+	const descriptor = await content.readDescriptor(project.path);
+	const { origin } = readOrigin(descriptor, namespace);
+	const descriptorData =
+		descriptor.kind === "read" && descriptor.source.ok ? descriptor.source.data : {};
+	const compared = await compareImport(content, project, {
+		bundle: read.bundle,
+		target: target.value,
+		own: new Set(planned.value.writes.map((w) => w.path)),
+		namespace,
+		origin,
+		originFile: ".shipfr/project.md",
+		what: "Backlog.md",
+		kinds: KINDS,
+		issueKind: "task",
+		keptConfig: objectAt(descriptorData, ["extensions", namespace, "config"]),
+		configName: source.summary.config.slice(source.summary.config.lastIndexOf("/") + 1),
+		configSource: source.summary.config,
+		problemMessage: (file) =>
+			`${file} can't be read as a Backlog.md record, so nothing of it was imported.`,
+		// Level 2: the bundle against the source.
+		level2: checkBacklogBundle(read),
+	});
+	const check: BacklogImportCheck = {
+		mode: "verify",
+		project: { uid: project.uid, key: project.key, name: project.name, path: project.path },
+		source: {
+			folder: source.summary.folder,
+			revision: source.summary.revision,
+			files: source.summary.files,
+		},
+		origin,
+		levels: ["bundle", "source"],
+		counts: compared.counts,
+		differences: compared.differences,
+		equal: compared.differences.length === 0,
+	};
+	return checked(check);
+}
+
+/** The check's answer: success when equal, else `import.differences` with the check in `details.report`. */
+export function checked<T extends { readonly differences: readonly ImportDifference[] }>(
+	check: T,
+): Outcome<T> {
+	const { differences } = check;
+	if (differences.length > 0) {
+		return failure(
+			"import.differences",
+			`${differences.length} ${differences.length === 1 ? "difference" : "differences"} between the source and what the import made of it.`,
+			{
+				hint: "Each difference names the record, the field, both values and the level that found it: bundle (the project against what the import makes of the source) or source (the source as the reader read it). Edits made after the import show here too.",
+				details: { report: check },
+			},
+		);
+	}
+	return success(check);
+}
+
+/** What `compareImport` needs beyond the project: the bundle, where its origin is, and the reader's names. */
+export interface CompareInput {
+	readonly bundle: ReadBundle<ReportSource>;
+	/** The project as it is now. */
+	readonly target: ImportTarget;
+	/** The paths the plan writes: documents the import itself wrote are not in the way of planning it again. */
+	readonly own: ReadonlySet<string>;
+	readonly namespace: string;
+	readonly origin: ImportOrigin | null;
+	/** The file that records the origin, relative to the project root. */
+	readonly originFile: string;
+	/** The source as messages name it. */
+	readonly what: string;
+	readonly kinds: readonly ImportRecordKind[];
+	/** What an issue of the project the plan doesn't account for is called. */
+	readonly issueKind: ImportRecordKind;
+	/** The settings the origin's place keeps, compared with the plan's. */
+	readonly keptConfig: Readonly<Record<string, unknown>>;
+	readonly configName: string;
+	readonly configSource: string;
+	readonly problemMessage: (file: string | null) => string;
+	/** The reader's level 2 differences, when it has a level 2. */
+	readonly level2: readonly ImportDifference[];
+}
+
+/**
+ * Level 1 of the check (ADR 0019), shared: the bundle planned again against the project as it was before the import,
+ * every planned file compared with the project's, every frontmatter value and body byte, with the origin and the kept
+ * settings; records the project holds that the plan doesn't are listed too. Then the reader's level 2.
+ */
+export async function compareImport(
+	content: ContentReader,
+	project: ProjectDetail,
+	input: CompareInput,
+): Promise<{ readonly differences: ImportDifference[]; readonly counts: ImportCheckCount[] }> {
+	const { source } = input.bundle;
+	const { namespace, origin } = input;
+	// The plan as the import made it: without the documents the import itself wrote, which it found no paths of.
+	const plan = planBundleImport(input.bundle, {
+		...input.target,
 		documents: {
-			paths: new Set([...target.value.documents.paths].filter((path) => !own.has(path))),
-			ids: target.value.documents.ids,
+			paths: new Set([...input.target.documents.paths].filter((path) => !input.own.has(path))),
+			ids: input.target.documents.ids,
 		},
 	});
 	const differences: ImportDifference[] = [];
@@ -86,27 +185,25 @@ export async function verifyBacklogImport(
 			field: "record",
 			expected: null,
 			actual: null,
-			message: `${problem.source} can't be read as a Backlog.md record, so nothing of it was imported.`,
+			message: input.problemMessage(problem.source),
 		});
 	}
 
-	// The origin and the settings the descriptor records.
-	const descriptor = await content.readDescriptor(project.path);
-	const { origin } = readOrigin(descriptor, namespace);
+	// The origin and the settings its place records.
 	const originDiff = (field: string, expected: unknown, actual: unknown, message: string): void =>
 		differ({
 			level: "bundle",
 			kind: "origin",
 			record: null,
 			source: null,
-			path: ".shipfr/project.md",
+			path: input.originFile,
 			field,
 			expected,
 			actual,
 			message,
 		});
 	if (origin === null) {
-		originDiff("import", "an import", null, "The project records no import from Backlog.md.");
+		originDiff("import", "an import", null, `The project records no import from ${input.what}.`);
 	} else {
 		if (origin.completed_at === null) {
 			originDiff(
@@ -125,10 +222,7 @@ export async function verifyBacklogImport(
 			);
 		}
 	}
-	const descriptorData =
-		descriptor.kind === "read" && descriptor.source.ok ? descriptor.source.data : {};
-	const keptConfig = objectAt(descriptorData, ["extensions", namespace, "config"]);
-	const configName = source.summary.config.slice(source.summary.config.lastIndexOf("/") + 1);
+	const keptConfig = input.keptConfig;
 	for (const key of [
 		...new Set([...Object.keys(plan.descriptor.config), ...Object.keys(keptConfig)]),
 	]) {
@@ -139,16 +233,15 @@ export async function verifyBacklogImport(
 				level: "bundle",
 				kind: "config",
 				record: null,
-				source: source.summary.config,
-				path: ".shipfr/project.md",
+				source: input.configSource,
+				path: input.originFile,
 				field: key,
 				expected: expected ?? null,
 				actual: actual ?? null,
-				message: `${configName}'s ${key} is not what extensions.${namespace}.config.${key} holds.`,
+				message: `${input.configName}'s ${key} is not what extensions.${namespace}.config.${key} holds.`,
 			});
 		}
 	}
-
 	// Level 1: each planned record against the project's, issues and milestones by UID, documents by record ID.
 	const issues = await readFolder(content, project.path, "issues");
 	const milestones = await readFolder(content, project.path, "milestones");
@@ -298,7 +391,7 @@ export async function verifyBacklogImport(
 		if (!matched.has(file.path))
 			extra(
 				file.path,
-				"task",
+				input.issueKind,
 				str(file.data.id),
 				`${file.path} is an issue the source doesn't have.`,
 			);
@@ -326,13 +419,13 @@ export async function verifyBacklogImport(
 		}
 	}
 
-	// Level 2: the bundle against the source.
-	for (const difference of checkBacklogBundle(read)) {
+	// Level 2: the reader's, the bundle against the source.
+	for (const difference of input.level2) {
 		differ(difference);
 		differing.add(`${difference.kind}\u0000${difference.source ?? difference.record ?? ""}`);
 	}
 
-	const counts: ImportCheckCount[] = KINDS.map((kind) => {
+	const counts: ImportCheckCount[] = input.kinds.map((kind) => {
 		const own = plan.records.filter((r) => r.kind === kind);
 		return {
 			kind,
@@ -340,31 +433,7 @@ export async function verifyBacklogImport(
 			differing: own.filter((r) => differing.has(`${kind}\u0000${r.from ?? r.record.id}`)).length,
 		};
 	});
-	const check: BacklogImportCheck = {
-		mode: "verify",
-		project: { uid: project.uid, key: project.key, name: project.name, path: project.path },
-		source: {
-			folder: source.summary.folder,
-			revision: source.summary.revision,
-			files: source.summary.files,
-		},
-		origin,
-		levels: ["bundle", "source"],
-		counts,
-		differences,
-		equal: differences.length === 0,
-	};
-	if (differences.length > 0) {
-		return failure(
-			"import.differences",
-			`${differences.length} ${differences.length === 1 ? "difference" : "differences"} between the source and what the import made of it.`,
-			{
-				hint: "Each difference names the record, the field, both values and the level that found it: bundle (the project against what the import makes of the source) or source (the source as the reader read it). Edits made after the import show here too.",
-				details: { report: check },
-			},
-		);
-	}
-	return success(check);
+	return { differences, counts };
 }
 
 /** Every `.md` file of `.shipfr/issues/` or `.shipfr/milestones/` that reads, with its frontmatter and body. */

@@ -102,6 +102,59 @@ describe("the import's files on disk", () => {
 		).toStrictEqual({ kind: "missing" });
 	});
 
+	it("creates an import config file once, and replaces it only at the revision given (SHIP-293.5)", async () => {
+		const root = project();
+		const store = createFileContentStore();
+		const text = "---\nschema_version: 1\nsource: bundle\n# kept\n---\nNotes.\n";
+		const plans: WritePlan[] = [];
+		const journal = {
+			begin: async (plan: WritePlan) => {
+				plans.push(plan);
+			},
+		};
+		expect(await store.readImportConfig(root, "ops.md")).toStrictEqual({ kind: "missing" });
+		expect(
+			await store.createImportConfig(root, "ops.md", { bytes: bytes(text) }, journal),
+		).toStrictEqual({
+			kind: "created",
+			revision: revisionOf(bytes(text)),
+		});
+		const path = join(root, ".shipfr", "imports", "ops.md");
+		expect(readFileSync(path, "utf8")).toBe(text);
+		expect(await store.createImportConfig(root, "ops.md", { bytes: bytes("other") })).toStrictEqual(
+			{
+				kind: "exists",
+			},
+		);
+		expect(readFileSync(path, "utf8")).toBe(text);
+		const read = await store.readImportConfig(root, "ops.md");
+		expect(read.kind === "read" && read.source.revision).toBe(revisionOf(bytes(text)));
+		expect(await store.readImportConfigBytes(root, "ops.md")).toStrictEqual(bytes(text));
+
+		const next = bytes(text.replace("---\nNotes", "origin:\n  issues: 1\n---\nNotes"));
+		expect(
+			await store.replaceImportConfig(
+				root,
+				"ops.md",
+				{ bytes: next, expectedRevision: revisionOf(bytes(text)) },
+				journal,
+			),
+		).toStrictEqual({ kind: "written", revision: revisionOf(next) });
+		expect(
+			await store.replaceImportConfig(root, "ops.md", {
+				bytes: bytes(text),
+				expectedRevision: revisionOf(bytes(text)),
+			}),
+		).toStrictEqual({ kind: "stale", currentRevision: revisionOf(next) });
+		expect(readFileSync(path, "utf8")).toBe(new TextDecoder().decode(next));
+		expect(plans.map((p) => p.file)).toStrictEqual(["ops.md", "ops.md"]);
+		// Only a plain file name inside `.shipfr/imports/`.
+		for (const name of ["../project.md", ".hidden.md", "ops.txt"]) {
+			expect((await store.readImportConfig(root, name)).kind).toBe("unreadable");
+			expect(await store.readImportConfigBytes(root, name)).toBeNull();
+		}
+	});
+
 	it("sets modification times, skipping files that are gone", async () => {
 		const root = project();
 		const store = createFileContentStore();

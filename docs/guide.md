@@ -133,7 +133,13 @@ A tracker ShipFR doesn't know comes in through an import bundle, a JSON Lines fi
 ```bash
 shipfr import schema > bundle-schema.json   # the JSON Schema every line of a bundle matches
 shipfr import check bundle.jsonl            # each problem by line; writes nothing
+shipfr import bundle bundle.jsonl --init    # write .shipfr/imports/<name>.md, the mapping, pre-filled
+shipfr import bundle bundle.jsonl --dry-run # what it would write; refuses while a value is "?"
+shipfr import bundle bundle.jsonl --apply --source-revision sha256:… --config-revision sha256:…
+shipfr import bundle bundle.jsonl --verify  # the project against what the import makes of the bundle
 ```
+
+The mapping file is yours to edit and commit; it also records the import's origin.
 
 ## Keep projects in the ShipFR home
 

@@ -3,7 +3,7 @@
 ShipFR imports from a tracker it doesn't know through one file, the **import bundle**: you (or your coding agent) write a short converter that turns the tracker's export into a bundle, check it with `shipfr import check`, and import it.
 ShipFR never runs your converter and never opens the network: the bundle is the snapshot every later step reads ([ADR 0019](adr/0019-importing-from-any-source.md)).
 
-Today ShipFR publishes the bundle's schema and checks a bundle against it. Importing a bundle into a project, with a dry run, a mapping file kept in the project and a check that nothing was lost, comes next; a Backlog.md folder imports already ([the guide](guide.md#importing-from-backlogmd)).
+`shipfr import bundle` imports a checked bundle into an empty project through a mapping file kept in the project, `.shipfr/imports/<name>.md`, with a dry run before anything is written and a check after that nothing was lost. A Backlog.md folder imports without a converter ([the guide](guide.md#importing-from-backlogmd)).
 
 ## The bundle
 
@@ -56,10 +56,10 @@ It describes one line: the header or one record, told apart by `kind`. Two rules
 A team keeps its tickets in a spreadsheet and exports it as `export.csv`:
 
 ```csv title=export.csv
-Ticket,Summary,Stage,Owner,Opened,Depends on,Notes
-OPS-1,Rotate the API keys,closed,asha,2026-11-02,,"Rotated on Monday; the old keys stop working on Friday."
-OPS-2,Renew the TLS certificate,open,ben,2026-11-20,OPS-1,
-OPS-3,"Move backups to the new bucket, then delete the old one",waiting,asha,2026-11-28,OPS-2,Waiting on storage quota.
+Ticket,Summary,Stage,Priority,Owner,Opened,Depends on,Notes
+OPS-1,Rotate the API keys,closed,P1,asha,2026-11-02,,"Rotated on Monday; the old keys stop working on Friday."
+OPS-2,Renew the TLS certificate,open,P1,ben,2026-11-20,OPS-1,
+OPS-3,"Move backups to the new bucket, then delete the old one",waiting,P2,asha,2026-11-28,OPS-2,Waiting on storage quota.
 ```
 
 A converter is any program that writes the bundle. This one is plain Node.js with no packages, `to-bundle.mjs`:
@@ -92,6 +92,7 @@ for (const row of rows) {
 		title: at(row, "Summary"),
 		status: at(row, "Stage"),
 	};
+	if (at(row, "Priority")) issue.priority = at(row, "Priority");
 	if (at(row, "Owner")) issue.assignee = at(row, "Owner");
 	if (at(row, "Opened")) issue.created_at = `${at(row, "Opened")}T00:00:00Z`;
 	if (at(row, "Depends on")) issue.relations = [{ type: "depends", target: at(row, "Depends on") }];
@@ -125,7 +126,7 @@ Run it and check what it wrote:
 ```console
 $ node to-bundle.mjs export.csv > bundle.jsonl
 $ shipfr import check bundle.jsonl
-Bundle   ~/ops/bundle.jsonl  6 lines  0 files in files/  sha256:9dbd02a93f2e
+Bundle   ~/ops/bundle.jsonl  6 lines  0 files in files/  sha256:fc3ae98c1573
 Source   ops-sheet  Ops tickets spreadsheet  converter to-bundle.mjs 1
 Records  3 issues, 2 people
 
@@ -149,6 +150,154 @@ hint: Fix each line listed (`shipfr import schema` prints the schema every line 
 ```
 
 Fix the converter, run it again and check again. `shipfr import check --json` gives every problem as data, for an agent fixing its own script.
+
+## Importing the bundle
+
+The import goes into an empty project: one with no issues, milestones or records yet. Make one, or use one you have:
+
+```console
+$ shipfr project create OPS --name Ops
+```
+
+### The mapping file
+
+The bundle keeps the source's own words; the mapping file says what each becomes in this project. `--init` writes it pre-filled, matching every value it can, and never overwrites it:
+
+```console
+$ shipfr import bundle bundle.jsonl --project OPS --init
+Wrote .shipfr/imports/ops-sheet.md for Ops tickets spreadsheet into OPS.
+
+Source  ~/ops/bundle.jsonl  6 lines  sha256:fc3ae98c1573
+Bundle  ops-sheet, written by to-bundle.mjs 1
+Config  .shipfr/imports/ops-sheet.md  sha256:0abe2e365571
+Target  OPS  Ops  ~/ShipFR/ops
+
+To decide (each "?" in the file)
+  KEY         VALUE  RECORDS
+  priorities  P1     2
+  priorities  P2     1
+
+Decide those 2 values in .shipfr/imports/ops-sheet.md, then run the dry run: shipfr import bundle ~/ops/bundle.jsonl --project OPS --dry-run
+```
+
+It named the file after the header's `source.name` (`--name` gives another) and wrote, in the project's folder:
+
+```markdown title=.shipfr/imports/ops-sheet.md
+---
+schema_version: 1
+source: bundle
+namespace: opssheet
+statuses:
+  "open": "todo" # 1 record, by category
+  "waiting": "in_progress" # 1 record, by category
+  "closed": "done" # 1 record, by category
+priorities:
+  "P1": "?" # 2 records
+  "P2": "?" # 1 record
+ids: keep # keep: the source key when it fits the project; renumber: always the next number
+people:
+  "asha": "asha" # 2 records, handle
+  "ben": "ben" # 1 record, handle
+relations:
+  "depends": "extension" # 2 records
+milestones: milestone
+comments: wait # 0 comments: wait (imported by a later release) or skip
+attachments: link # 0 attachments: link (kept as links) or skip
+workflow: existing # existing: the project's workflow; generate: one written from the statuses
+---
+How ops-sheet (Ops tickets spreadsheet, written by to-bundle.mjs 1) imports into OPS. Decide every value marked "?", check the rest, then run the dry run again.
+```
+
+- **Statuses** map to the project's workflow states by slug. `--init` matched each by a state's label or slug, else by the header's category when the workflow has one state of it (the simple workflow has one of each); anything else is `"?"`.
+- **Priorities** map to `urgent`, `high`, `medium` or `low`, matched by name. **Types** keep their own name when it is a valid type (`bug`, `feature-request`).
+- **People** map a person's `id` to the name ShipFR shows: the handle, else the name, else the `id`.
+- **Labels** stay as they are. Add `labels:` to rename one (`"needs-design": design`) or drop it (`"spam": null`).
+- **Fields** go to `extension` (kept under the namespace, `extensions.opssheet`) or `label` (the value becomes a label).
+- **Relations** go to `blocked_by`, `parent`, `documents` or `extension` (kept under the namespace).
+- An issue without `created_at` gets the import's start time, the same for every such issue and kept in `origin.started_at`; the dry run's fields table counts them as `created_at (none)`.
+- `ids: keep` keeps a source key that fits the project (`OPS-1` in OPS) and is not taken; every other issue gets the next number, and the source key stays in the extension. Milestones get the next `m-<n>`.
+- `workflow: generate` writes a workflow from the header's statuses (each needs its `category`) instead of mapping onto the project's. It is refused when the project already has a workflow set.
+- The `namespace` is where the source's own values are kept on each record: lowercase letters and digits.
+
+The file is yours: edit it, keep notes in its body, and commit it with the project. A key ShipFR doesn't know, or a value it can't use, is refused with its line (`import.config_invalid`).
+
+### The dry run
+
+The dry run refuses to guess. While a value is `"?"`, or the bundle holds a status, priority or type the file places nowhere, it plans nothing:
+
+```console
+$ shipfr import bundle bundle.jsonl --project OPS --dry-run
+error: .shipfr/imports/ops-sheet.md leaves 2 values undecided: priorities "P1", priorities "P2"; nothing is guessed, so nothing was planned. (import.config_incomplete)
+hint: Give each a value in .shipfr/imports/ops-sheet.md (a "?" is a value to decide), then run the dry run again.
+```
+
+Decide the two priorities, and make `depends` a ShipFR dependency:
+
+```diff title=ops-sheet.md
+-  "P1": "?" # 2 records
+-  "P2": "?" # 1 record
++  "P1": "high" # 2 records
++  "P2": "medium" # 1 record
+-  "depends": "extension" # 2 records
++  "depends": "blocked_by" # 2 records
+```
+
+Then the dry run reports every file it would write and writes none (shortened here):
+
+```console
+$ shipfr import bundle bundle.jsonl --project OPS --dry-run
+Dry run: import from Ops tickets spreadsheet into OPS. Nothing was written.
+
+Source    ~/ops/bundle.jsonl  6 lines  sha256:fc3ae98c1573
+Bundle    ops-sheet, written by to-bundle.mjs 1
+Config    .shipfr/imports/ops-sheet.md  sha256:6c07e043135d
+Target    OPS  Ops  ~/ShipFR/ops  empty
+Workflow  the project's own (statuses mapped by the config file)
+...
+Statuses
+  SOURCE   STATE
+  open     todo
+  waiting  in_progress
+  closed   done
+...
+Not kept byte for byte
+  file_name          3 records    File names follow ShipFR's <id>-<slug>.md.
+  frontmatter_style  3 records    Frontmatter key order and quoting are ShipFR's; the values are equal.
+  text_body          2 records    A plain-text body is written as the Markdown body as it is.
+  person             2 records    Person records are used only through people: no person is written.
+...
+Every planned record passes ShipFR's checks.
+Import it: shipfr import bundle ~/ops/bundle.jsonl --project OPS --apply --source-revision sha256:fc3ae98c1573b38c89fdc73f4026e5b564280d01dedb093da1255bd0931f6289 --config-revision sha256:6c07e043135d288c713000355168687627b524ce67a4e04314d18b88490b8738
+```
+
+Read it, the "Not kept byte for byte" list most of all: each line is something the import changes or keeps elsewhere. Change the file or the converter and run the dry run again until the report is what you want.
+
+### The import and its check
+
+The dry run's last line is the import, with the bundle's revision and the mapping file's: a bundle or a file changed since is refused (`conflict.source_changed`, `conflict.config_changed`), so the import writes exactly what the dry run reported.
+
+```console
+$ shipfr import bundle ~/ops/bundle.jsonl --project OPS --apply --source-revision sha256:fc3ae98c1573b38c89fdc73f4026e5b564280d01dedb093da1255bd0931f6289 --config-revision sha256:6c07e043135d288c713000355168687627b524ce67a4e04314d18b88490b8738
+Imported from Ops tickets spreadsheet into OPS: 3 issues, 0 milestones, 0 documents.
+...
+Written   3 files
+...
+Check that nothing was lost: shipfr import bundle ~/ops/bundle.jsonl --project OPS --verify
+$ shipfr import bundle ~/ops/bundle.jsonl --project OPS --verify
+...
+Records
+  KIND   COMPARED  DIFFERING
+  issue  3         0
+
+No differences: every issue, milestone and document is what the import makes of the bundle.
+```
+
+- **All or nothing.** The import writes under the project's lock and its write journal. A failure part-way undoes every file it wrote.
+- **A stopped import resumes.** If the process is killed, the mapping file keeps `origin:` with `started_at` and no `completed_at`. That changed the file, so run the dry run again (it says it resumes) and run the import it prints: it writes only what is missing, and refuses a file changed since it was written.
+- **Once.** When it finishes, `origin:` gains `completed_at`, and a second import is refused (`conflict.already_imported`). The mapping file is the record of where the project's records came from.
+- **The check** plans the bundle again and compares each record with what the import made of it: any difference (a value, a body byte, a record missing) is `import.differences`, listed by record and field.
+
+Comments are not imported yet: `comments: wait` keeps them for a later release, and `skip` leaves them out. Attachments are kept as links on their issue (`attachments: link`), under the namespace.
 
 ## What the check reports
 

@@ -133,6 +133,8 @@ export interface BacklogImportCheck {
 
 /** What a Backlog.md record is, by the folder it was read from. */
 export type ImportRecordKind =
+	/** A bundle's issue record (SHIP-293.5); Backlog.md's are `task`, `archived_task` and `draft`. */
+	| "issue"
 	| "task"
 	| "archived_task"
 	| "draft"
@@ -141,9 +143,12 @@ export type ImportRecordKind =
 	| "document"
 	| "decision";
 
-/** How many records of a kind the source holds, by their Backlog.md status (`(none)` for a record without one). */
+/** What a count is of: a record kind the import writes, or one a bundle holds that it keeps out or links. */
+export type ImportCountKind = ImportRecordKind | "person" | "comment" | "attachment";
+
+/** How many records of a kind the source holds, by their source status (`(none)` for a record without one). */
 export interface ImportCount {
-	readonly kind: ImportRecordKind;
+	readonly kind: ImportCountKind;
 	readonly total: number;
 	readonly statuses: Readonly<Record<string, number>>;
 }
@@ -186,7 +191,23 @@ export type ImportLossyItem =
 	/** `default_status` is kept in the extension, but new issues start in the workflow's first state. */
 	| "default_status"
 	/** The project key differs from `task_prefix`: the ID's key is replaced, the original kept in the extension. */
-	| "id_key";
+	| "id_key"
+	/** A bundle's source key that doesn't fit the project takes the next number; the key stays in the extension (SHIP-293.5). */
+	| "renumbered"
+	/** A plain-text body is written as the Markdown body as it is. */
+	| "text_body"
+	/** A relation type the config keeps in the extension (`relations: extension`) links nothing. */
+	| "relation_extension"
+	/** Attachments are kept as links in the extension; a file attachment is not copied. */
+	| "attachment_link"
+	/** Person records are used only through `people`: no person is written. */
+	| "person"
+	/** Comments are not imported yet (`comments: wait`, until SHIP-293.6) or skipped (`comments: skip`). */
+	| "comment"
+	/** A field or relation type name that is not a plain key becomes one in the extension (`Story points` to `story_points`). */
+	| "field_key"
+	/** A field value frontmatter can't hold (a list of numbers or of mappings) is kept as its JSON text; a null is dropped. */
+	| "field_value";
 
 /** One file the import would write, relative to the project's root. */
 export interface ImportPlannedFile {
@@ -208,7 +229,7 @@ export interface ImportPlannedFile {
 
 /** One Backlog.md key or section, where it goes in ShipFR and how many records have it. */
 export interface ImportFieldMapping {
-	readonly kind: "task" | "milestone" | "document" | "decision" | "config";
+	readonly kind: "issue" | "task" | "milestone" | "document" | "decision" | "config";
 	/** The Backlog.md key or section (`status`, `## Implementation Plan`, `archive/tasks/`). */
 	readonly from: string;
 	/** Where it goes (`status`, `extensions.backlog.ordinal`, `body`). */
@@ -242,7 +263,8 @@ export interface ImportCollision {
 export interface ImportUnresolved {
 	/** The record holding it (its Backlog.md ID). */
 	readonly record: string;
-	readonly field: "dependencies" | "parent_task_id" | "milestone" | "documentation" | "references";
+	/** The source's name for the link: Backlog.md's `dependencies`, `parent_task_id`, ...; a bundle's `parent`, a relation type. */
+	readonly field: string;
 	readonly value: string;
 }
 
@@ -252,7 +274,8 @@ export interface ImportUnresolved {
  */
 export interface ImportReference {
 	readonly record: string;
-	readonly field: "documentation" | "references";
+	/** The relation type: Backlog.md's `documentation` or `references`, or a bundle's type the config makes `documents`. */
+	readonly field: string;
 	readonly value: string;
 	/** True when it names a document of the target project, which `documents` then lists. */
 	readonly resolves: boolean;
@@ -280,15 +303,11 @@ export interface ImportStatusMapping {
 }
 
 /** What the dry run found: the plan, and everything about it a person should check before the import. */
-export interface BacklogImportReport {
+export interface ImportReport<S extends { readonly revision: string } = BacklogImportSource> {
 	readonly mode: "dry_run";
 	readonly project: ImportProject;
-	readonly source: ImportSourceSummary & {
-		/** The file the settings were read from, relative to the folder: `config.yml`, or `../backlog.config.yml` (Backlog.md 1.57). */
-		readonly config: string;
-		readonly project_name: string | null;
-		readonly task_prefix: string | null;
-	};
+	/** The source as its reader summarises it. */
+	readonly source: S;
 	readonly counts: readonly ImportCount[];
 	readonly statuses: readonly ImportStatusMapping[];
 	/** The workflow file the import writes and sets, when the project has none; null when it maps onto the project's. */
@@ -308,3 +327,14 @@ export interface BacklogImportReport {
 	/** True when every planned record passes ShipFR's validation and none is refused. */
 	readonly valid: boolean;
 }
+
+/** A Backlog.md folder as the report summarises it. */
+export interface BacklogImportSource extends ImportSourceSummary {
+	/** The file the settings were read from, relative to the folder: `config.yml`, or `../backlog.config.yml` (Backlog.md 1.57). */
+	readonly config: string;
+	readonly project_name: string | null;
+	readonly task_prefix: string | null;
+}
+
+/** What the Backlog.md dry run found. */
+export type BacklogImportReport = ImportReport<BacklogImportSource>;

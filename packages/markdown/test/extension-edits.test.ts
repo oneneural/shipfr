@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
 	addExtensionNamespace,
+	addTopLevelMapping,
 	type EditSourceResult,
 	editSource,
 	insertNestedKey,
@@ -184,5 +185,67 @@ describe("addExtensionNamespace and insertNestedKey", () => {
 			});
 			expect(!result.ok && result.error.code).toBe("refused");
 		}
+	});
+});
+
+describe("addTopLevelMapping (SHIP-293.5: an import config file's origin)", () => {
+	const config = bytes(
+		'---\nschema_version: 1\nsource: bundle\nstatuses:\n  "Todo": todo # 2 records\n---\nNotes stay.\n',
+	);
+	const origin = {
+		source_revision: `sha256:${"a".repeat(64)}`,
+		started_at: "2026-12-05T10:00:00Z",
+		issues: 3,
+	};
+
+	it("adds the mapping before the closing line, every other byte kept, comments included", () => {
+		const added = edited(
+			addTopLevelMapping(config, {
+				key: "origin",
+				value: origin,
+				quote: true,
+				expectedRevision: revisionOf(config),
+			}),
+		);
+		expect(decoder.decode(added)).toBe(
+			`---\nschema_version: 1\nsource: bundle\nstatuses:\n  "Todo": todo # 2 records\norigin:\n  source_revision: "sha256:${"a".repeat(64)}"\n  started_at: "2026-12-05T10:00:00Z"\n  issues: 3\n---\nNotes stay.\n`,
+		);
+		const done = edited(
+			insertNestedKey(added, {
+				path: ["origin"],
+				after: "started_at",
+				key: "completed_at",
+				value: "2026-12-05T10:00:09Z",
+				quote: true,
+				expectedRevision: revisionOf(added),
+			}),
+		);
+		expect(decoder.decode(done)).toContain(
+			'  started_at: "2026-12-05T10:00:00Z"\n  completed_at: "2026-12-05T10:00:09Z"\n  issues: 3\n',
+		);
+	});
+
+	it("refuses a key that is already there, a stale revision and a key that is not plain", () => {
+		const twice = addTopLevelMapping(config, {
+			key: "source",
+			value: origin,
+			quote: true,
+			expectedRevision: revisionOf(config),
+		});
+		expect(twice.ok).toBe(false);
+		const stale = addTopLevelMapping(config, {
+			key: "origin",
+			value: origin,
+			quote: true,
+			expectedRevision: `sha256:${"0".repeat(64)}`,
+		});
+		expect(stale.ok ? null : stale.error.code).toBe("conflict.stale_revision");
+		const odd = addTopLevelMapping(config, {
+			key: "Origin key",
+			value: origin,
+			quote: true,
+			expectedRevision: revisionOf(config),
+		});
+		expect(odd.ok ? null : odd.error.code).toBe("invalid_input");
 	});
 });

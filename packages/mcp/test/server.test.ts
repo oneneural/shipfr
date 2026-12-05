@@ -113,6 +113,7 @@ function fakeApi(
 		rankIssue: answer("rankIssue"),
 		importBacklog: answer("importBacklog"),
 		checkImportBundle: answer("checkImportBundle"),
+		importBundle: answer("importBundle"),
 		bindRepository: answer("bindRepository"),
 		unbindRepository: answer("unbindRepository"),
 	};

@@ -250,13 +250,34 @@ export async function checkImportBundle(
 	input: Omit<CheckImportBundleInput, "scope">,
 	cwd: string,
 ): Promise<Outcome<BundleCheck>> {
-	if (typeof input.bundle !== "string" || input.bundle.trim() === "") {
-		return failure("invalid_input", "Give the bundle to check, such as bundle.jsonl.", {
+	const checked = await readCheckedBundle(reader, input.bundle, cwd);
+	return checked.ok ? success(checked.value.check) : checked;
+}
+
+/** A bundle read and checked: the file as read, its parsed lines, and the check `import check` reports. */
+export interface CheckedBundle {
+	readonly read: Extract<BundleRead, { kind: "read" }>;
+	readonly parsed: ParsedBundle;
+	readonly check: BundleCheck;
+}
+
+/**
+ * Reads the bundle `given` names (relative to `cwd`) and checks it (`import check`, and the first step of every
+ * `import bundle` mode): `import.source_invalid` when it can't be read, `import.bundle_invalid` with the check in
+ * `details.report` when a line has an error.
+ */
+export async function readCheckedBundle(
+	reader: BundleReader,
+	given: unknown,
+	cwd: string,
+): Promise<Outcome<CheckedBundle>> {
+	if (typeof given !== "string" || given.trim() === "") {
+		return failure("invalid_input", "Give the bundle, such as bundle.jsonl.", {
 			details: { field: "bundle" },
 		});
 	}
-	const read = await reader.readBundle(cwd, input.bundle);
-	if (read.kind !== "read") return unreadable(input.bundle, read);
+	const read = await reader.readBundle(cwd, given);
+	if (read.kind !== "read") return unreadable(given, read);
 	const parsed = parseBundle(read.bytes);
 	const errors = parsed.problems.filter((p) => p.severity === "error").length;
 	const check: BundleCheck = {
@@ -269,7 +290,7 @@ export async function checkImportBundle(
 		truncated: parsed.problems.length > BUNDLE_PROBLEMS_SHOWN,
 		valid: errors === 0,
 	};
-	if (errors === 0) return success(check);
+	if (errors === 0) return success({ read, parsed, check });
 	const lines = new Set(parsed.problems.filter((p) => p.severity === "error").map((p) => p.line));
 	return failure(
 		"import.bundle_invalid",

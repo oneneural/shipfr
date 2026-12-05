@@ -184,6 +184,7 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
 		rankIssue: call("rankIssue"),
 		importBacklog: call("importBacklog"),
 		checkImportBundle: call("checkImportBundle"),
+		importBundle: call("importBundle"),
 		status: () => request("GET", SERVICE_STATUS_ROUTE),
 		stop: () => request("POST", SERVICE_STOP_ROUTE, {}),
 		webCode: () => request("POST", WEB_CODE_ROUTE, {}),

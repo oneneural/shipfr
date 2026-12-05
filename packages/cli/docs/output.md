@@ -619,6 +619,21 @@ Level `source` maps the records the reader made back to Backlog.md form and comp
 - Any error is `import.bundle_invalid` (exit 5), with the check in `details.report`; text output prints it first. Warnings (`import.bundle_unresolved`) don't fail it.
 - A bundle that can't be read is `import.source_invalid` (exit 5), `details.reason` `missing`, `no_bundle` (a folder without `bundle.jsonl`), `too_large` (above 64 MiB) or `unreadable`.
 
+## Importing a bundle
+
+`import bundle <bundle>` imports a converter's bundle into an empty project through `.shipfr/imports/<name>.md` ([importing from any tracker](../../../docs/importing.md#importing-the-bundle), [core's notes](../../core/docs/import.md#importing-a-bundle)), in four modes, exactly one of them:
+`--init`, `--dry-run`, `--apply --source-revision <r> --config-revision <r>` and `--verify`. `--name <name>` names the config file (default: the header's `source.name`).
+No mode, two modes, `--apply` without both revisions or a revision without `--apply` is `invalid_input` (exit 2). The command is `import.bundle`.
+
+- **`--init`**: `BundleImportInit`: `project`, `source` (`path`, `revision`, `lines`, `files`, `name`, `title`, `converter`, `exported_at`), `config` (`path`, `revision`), `created`, and `undecided`, `unmapped` and `stale`, each `{ key, value, records }`.
+  Text output says what it wrote (or that the file is there and nothing was written), lists each gap, and ends with the dry run's command.
+- **`--dry-run`**: `BundleImportReport`, the Backlog.md report's fields with this `source`, `config` (`path`, `revision`, `undecided`, `unmapped`) and `resumes`; kinds are `issue`, `milestone` and `document`, with `person`, `comment` and `attachment` counted.
+  Text output is the Backlog.md dry run's, and its last line is the import: `Import it: shipfr import bundle ~/ops/bundle.jsonl --project OPS --apply --source-revision sha256:… --config-revision sha256:…`.
+  A bundle `import check` refuses is `import.bundle_invalid` (exit 5) in every mode, with the check in `details.report`, printed as `import check` prints it. No config file is `import.config_missing` (exit 3); a wrong key `import.config_invalid` (exit 5, `details.diagnostics` with `key` and `line`); a `"?"` or an unplaced value `import.config_incomplete` (exit 5); a refused record `import.records_invalid`.
+- **`--apply`**: `BundleImportApplied`, as `BacklogImportApplied` with `source` and `config` (its revision after the origin was written); the origin is the config file's `origin:`.
+  A bundle or config file changed since the dry run is `conflict.source_changed` or `conflict.config_changed` (exit 4); the rest as Backlog.md's import.
+- **`--verify`**: `BundleImportCheck`, level `bundle` only; any difference is `import.differences` (exit 5).
+
 ## Archiving and unregistering a project
 
 `project archive [<ref>]`, `project unarchive [<ref>]` and `project unregister [<ref>]` ([ADR 0013](../../../docs/adr/0013-ready-work-next-cross-project-dependencies-and-archived-projects.md#archiving-and-removing-a-project)) change this machine's registry only:

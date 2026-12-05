@@ -1,6 +1,8 @@
 import {
 	type BacklogImportResult,
 	type BundleCheck,
+	type BundleImportMode,
+	type BundleImportResult,
 	IMPORT_BUNDLE_SCHEMA,
 	type ImportMode,
 } from "@shipfr/contracts";
@@ -12,7 +14,8 @@ import { type Runner, scopeOf } from "../runner.ts";
 // `import backlog-md` (alias `backlog`): the Backlog.md import (ADR 0017), on ADR 0019's pipeline. The dry run and the
 // check read the source and the project and write nothing; the import writes the dry run's plan into an empty project,
 // once. `import schema` prints the import bundle's JSON Schema, and `import check` checks a bundle against it (ADR
-// 0019), writing nothing.
+// 0019), writing nothing. `import bundle` imports a checked bundle through the config file `.shipfr/imports/<name>.md`
+// that `--init` writes pre-filled.
 export function registerImport(cli: Runner, program: Command): void {
 	const group = program
 		.command("import")
@@ -77,6 +80,99 @@ export function registerImport(cli: Runner, program: Command): void {
 				if (report !== undefined) cli.io.stdout.write(human.importResult(report, cli.ctx));
 			}
 			cli.report("import.backlog-md", outcome, (value, here) => human.importResult(value, here));
+		});
+
+	group
+		.command("bundle <bundle>")
+		.description(
+			"import a converter's bundle (a .jsonl file, or a folder holding bundle.jsonl) into an empty project through .shipfr/imports/<name>.md: --init writes that file pre-filled, --dry-run reports every file it would write, --apply writes them, --verify proves nothing was lost",
+		)
+		.option(
+			"--init",
+			"write .shipfr/imports/<name>.md pre-filled from the bundle and the project; never overwrites it",
+		)
+		.option("--dry-run", "report the plan and write nothing")
+		.option(
+			"--apply",
+			"import, once, into an empty project, all or nothing (needs --source-revision and --config-revision from the dry run)",
+		)
+		.option("--verify", "compare every imported record with the bundle and list each difference")
+		.option("--name <name>", "the config file's name (default: the bundle's source.name)")
+		.option(
+			"--source-revision <revision>",
+			"with --apply: the bundle revision the dry run printed; a bundle changed since is refused",
+		)
+		.option(
+			"--config-revision <revision>",
+			"with --apply: the config file revision the dry run printed; a file changed since is refused",
+		)
+		.action(async (bundle: string, _options: unknown, command: Command) => {
+			cli.ran = "import.bundle";
+			const options = command.optsWithGlobals<{
+				project?: string;
+				init?: true;
+				dryRun?: true;
+				apply?: true;
+				verify?: true;
+				name?: string;
+				sourceRevision?: string;
+				configRevision?: string;
+			}>();
+			const modes: BundleImportMode[] = [
+				...(options.init === true ? (["init"] as const) : []),
+				...(options.dryRun === true ? (["dry_run"] as const) : []),
+				...(options.apply === true ? (["apply"] as const) : []),
+				...(options.verify === true ? (["verify"] as const) : []),
+			];
+			const mode = modes[0];
+			if (modes.length !== 1 || mode === undefined) {
+				return cli.usage(
+					"import bundle needs one of --init (write the config file), --dry-run (report the plan), --apply (import) or --verify (check the import).",
+				);
+			}
+			if (
+				(options.sourceRevision !== undefined || options.configRevision !== undefined) &&
+				mode !== "apply"
+			) {
+				return cli.usage("--source-revision and --config-revision go with --apply only.");
+			}
+			if (
+				mode === "apply" &&
+				(options.sourceRevision === undefined || options.configRevision === undefined)
+			) {
+				return cli.usage(
+					"--apply needs --source-revision and --config-revision: run import bundle --dry-run first and give the revisions it prints.",
+				);
+			}
+			const outcome = await cli.io.api.importBundle({
+				scope: scopeOf(cli.io.cwd, options.project),
+				bundle,
+				mode,
+				...(options.name === undefined ? {} : { name: options.name }),
+				...(options.sourceRevision === undefined
+					? {}
+					: { source_revision: options.sourceRevision }),
+				...(options.configRevision === undefined
+					? {}
+					: { config_revision: options.configRevision }),
+			});
+			// A refused plan or a failed check still prints the whole report, then the error; --json carries it in
+			// details.report.
+			if (!outcome.ok && !wantsJson(cli.io.argv)) {
+				const report = outcome.error.details?.report as
+					| BundleImportResult
+					| BundleCheck
+					| undefined;
+				// A bundle that fails its check is refused with the check itself, printed as `import check` prints it.
+				if (report !== undefined) {
+					cli.io.stdout.write(
+						"mode" in report
+							? human.bundleImportResult(report, cli.ctx)
+							: human.bundleCheck(report, cli.ctx),
+					);
+				}
+			}
+			cli.report("import.bundle", outcome, (value, here) => human.bundleImportResult(value, here));
 		});
 
 	group

@@ -62,6 +62,7 @@ export type CommandName =
 	| "import.backlog-md"
 	| "import.schema"
 	| "import.check"
+	| "import.bundle"
 	| "workflow.show"
 	| "workflow.use"
 	| "workflow.validate"
