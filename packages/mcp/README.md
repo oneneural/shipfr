@@ -18,7 +18,7 @@ What each tool takes and answers, pagination and the error codes: [docs/tools.md
 
 ## Use it from an agent
 
-Add `shipfr mcp start` to the agent's MCP configuration as a stdio server; the [root README](../../README.md#use-shipfr-from-a-coding-agent) has the lines for common clients.
+Add `shipfr mcp start` to the agent's MCP configuration as a stdio server; [the guide](../../docs/guide.md#use-shipfr-from-a-coding-agent) has the lines for common clients.
 
 ## Test
 
