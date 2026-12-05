@@ -6,6 +6,7 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 
 - ShipFR is open source under AGPL-3.0-or-later.
 - ShipFR installs and runs on Node 24.16.0 or later, not only on Node 26.
+- `shipfr service set` saves the port or network setting while a service from 0.11.0-pre.5 or earlier still runs, and says it needs a restart, instead of failing with an internal error.
 
 ## 0.1.0-pre.1 to 0.11.0-pre.6 (2026-11-30 to 2026-12-05)
 
