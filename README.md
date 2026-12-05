@@ -5,24 +5,31 @@
   </picture>
 </p>
 
-<p align="center">Local-first issues and docs for developers and their coding agents.</p>
+<p align="center">Local-first project management for solo developers and their coding agents.</p>
+<p align="center"><sub>Plans are cheap. This ship is for real.</sub></p>
+
+Plan your work in the web app or CLI. Connect your coding agent over MCP and it can pick up a ready issue, claim it and submit its work for your review. The issue itself is a Markdown file you can open in your editor.
+
+[Install the pre-release](#install)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.webp">
-  <img src="docs/assets/hero-light.webp" alt="ShipFR's web app: a project's issues grouped by status, with one issue open beside the list">
+  <img src="docs/assets/hero-light.webp" alt="Atlas issue list with ATL-2 open, showing its claim holder and acceptance criteria.">
 </picture>
 
-## What it is
+*In the Atlas demo, ATL-2 is assigned to dana and claimed by claude-1. Its acceptance criteria are open beside the list.*
 
-ShipFR keeps a project's issues as Markdown files in your repository, next to the code and docs they are about. One CLI, one MCP server and one web app work over the same files, on your machine, with no account and no network. Coding agents take work from the same queue as you: they claim an issue before they start, so two agents never build the same thing.
+Project management grew up for teams of fifty. You are one person with three agents and a deadline.<br>
+ShipFR skips the ceremony: issues in Markdown, agents that claim work, and you reviewing what comes back.<br>
+This ship is for real.
 
 ## Why ShipFR
 
-- **Your files stay yours.** Issues are plain Markdown with YAML frontmatter. ShipFR changes only the values you edit and keeps every other byte, so hand edits and Git diffs stay clean.
-- **Built for agents.** Ready work in order, claims that expire, one bounded read with everything an issue needs, and handoffs a new session resumes from.
-- **One queue across Git worktrees.** Agents in separate worktrees share one set of issues and claims.
-- **Docs linked where they are.** Mount a docs folder in place; issues link to documents and search covers both.
-- **Offline, always.** No account, no telemetry, no outside request, not even for an image in your docs.
+- **See who has the issue.** Agents in separate Git worktrees share the project's queue. If another agent holds a live claim, ShipFR tells the next agent who holds it and when it expires.
+- **Pick up where a session stopped.** An agent can leave a handoff on the issue. The next session can read what changed and what still needs doing.
+- **Keep the brief next to the work.** Link an issue to a Markdown doc where it already lives. Search across issues and docs, or open either in your editor.
+- **Keep independent projects together.** Switch projects in the web app. Each project has its own issues and docs, whether it lives in a code repository or in your ShipFR home.
+- **Work offline.** Once installed, ShipFR works on your machine without an internet connection or a ShipFR account. ShipFR is free to use locally and open source under AGPL-3.0-or-later.
 
 ## Install
 
@@ -96,3 +103,5 @@ How to contribute: [CONTRIBUTING.md](CONTRIBUTING.md). The rules for agents and 
 ## License
 
 AGPL-3.0-or-later: see [LICENSE](LICENSE).
+
+<p align="center"><b>Ship. For real.</b></p>
