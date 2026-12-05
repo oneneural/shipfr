@@ -15,7 +15,7 @@ ShipFR's lasting product and architecture choices, one record each: the context,
 | Record | Status |
 | --- | --- |
 | [0001: File format v1 for projects and issues](0001-file-format-v1.md) | Accepted, 2026-11-29; amended 2026-12-03 ([repositories and the home](0001-file-format-v1.md#2026-12-03-repositories-and-projects-in-the-shipfr-home-ship-2821), SHIP-282.1; [dotted IDs, parents, milestones and imported records](0001-file-format-v1.md#2026-12-03-dotted-ids-parents-milestones-and-imported-records-ship-2822), SHIP-282.2), 2026-12-04 ([the rank key](0001-file-format-v1.md#2026-12-04-the-rank-key-ship-2891), SHIP-289.1), 2026-12-05 ([comment files](0001-file-format-v1.md#2026-12-05-comment-files-ship-3004), SHIP-300.4) |
-| [0002: Ship shipfr as one bundled file](0002-ship-shipfr-as-one-bundled-file.md) | Accepted, 2026-11-30 |
+| [0002: Ship shipfr as one bundled file](0002-ship-shipfr-as-one-bundled-file.md) | Accepted, 2026-11-30; amended 2026-12-05 ([Node 24.16.0 or later](0002-ship-shipfr-as-one-bundled-file.md#2026-12-05-the-package-runs-on-node-24160-or-later-ship-307), SHIP-307) |
 | [0003: One local service per user](0003-one-local-service-per-user.md) | Accepted, 2026-11-30 |
 | [0004: MCP through the local service](0004-mcp-through-the-local-service.md) | Accepted, 2026-11-30 |
 | [0005: Live changes from the local service](0005-live-changes-from-the-local-service.md) | Accepted, 2026-11-30 |

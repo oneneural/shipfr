@@ -175,7 +175,7 @@ It is never backed up or trusted over the files, and nothing in it touches `runt
   newer, another program's database, a link, a folder or an unwritable file is left exactly as it was while searches answer from an index in memory (`index.bypassed`); `index rebuild` replaces a newer one and refuses the rest with `store.index_unavailable` (`details.reason`).
   Deleted while open, it is opened again.
 - **Busy:** a transaction waits up to 5 s for another process, then the search answers from memory with a warning; `index rebuild` fails with `store.locked`.
-- **No FTS5** in Node's SQLite: search and the index commands fail with `store.index_unavailable` (`no_fts5`). Official Node.js 26 builds have it on macOS and Linux.
+- **No FTS5** in Node's SQLite: search and the index commands fail with `store.index_unavailable` (`no_fts5`). Official Node.js builds from 24.16.0 have it on macOS and Linux.
 
 ## The write journal
 

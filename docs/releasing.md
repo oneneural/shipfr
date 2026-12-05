@@ -17,7 +17,7 @@ pnpm release:pack     # builds the code and the web app, bundles and packs apps/
 pnpm release:smoke    # installs it in a temporary prefix with outbound network denied and runs it end to end (the list is below)
 ```
 
-Run both locally before every pull request (the CI workflow that would run them is disabled while the repo is private); the Release workflow runs both on every tag.
+Run both locally before every pull request (the CI workflow that would run them is disabled while the repo is private); the Release workflow runs both on every tag, the smoke test on two Node versions.
 
 ### The network is denied
 
@@ -48,6 +48,25 @@ The CI and Release workflows run `pnpm build:web` before the tests (the browser 
 `release:smoke` takes an optional path, so it also checks a downloaded tarball: `node apps/shipfr/scripts/smoke.ts ~/Downloads/shipfr-0.2.0-pre.1.tgz`.
 It needs only Node and npm, and the `atlas` and `backlog-project` fixtures from this repo.
 It uses a temporary HOME, npm prefix, npm cache and `SHIPFR_HOME`, a dead registry address and npm's offline mode, and removes them when it passes.
+
+### Smoke test on the oldest supported Node
+
+The installed package supports Node 24.16.0 or later (`engines.node` in `apps/shipfr/package.json`, [ADR 0002](adr/0002-ship-shipfr-as-one-bundled-file.md)); contributors build on 26.13.1 (`.node-version`).
+The smoke test installs and runs the tarball with the Node that runs it (it puts that Node first on PATH, so npm comes from it too), so run it with an official build of the minimum.
+Pack on the toolchain Node first, then, on macOS on Apple silicon (pick another file from the same folder elsewhere):
+
+```bash
+NODE=v24.16.0 FILE=node-v24.16.0-darwin-arm64
+DIR="$(mktemp -d)" && cd "$DIR"
+curl -fsSLO "https://nodejs.org/dist/$NODE/SHASUMS256.txt" -O "https://nodejs.org/dist/$NODE/$FILE.tar.xz"
+grep " $FILE.tar.xz\$" SHASUMS256.txt | shasum -a 256 -c -   # must say OK
+tar -xJf "$FILE.tar.xz"
+cd - && "$DIR/$FILE/bin/node" apps/shipfr/scripts/smoke.ts   # or pass a tarball's path
+```
+
+Its first line names the tarball; it must end with `Smoke test passed`. The machine's own Node and global npm are untouched.
+The Release workflow does the same on every tag: it packs once on the toolchain Node, then smoke-tests that tarball on the minimum and on the toolchain Node, both read from those files.
+When the minimum changes, change `engines.node` (the bundle's build target follows it, `apps/shipfr/scripts/node-target.ts`), this section's example and the docs that name it, and smoke on the new minimum.
 
 ### What the smoke test runs
 
@@ -142,7 +161,7 @@ In this order, against the installed tarball:
    git push origin v0.2.0-pre.1
    ```
 
-3. The Release workflow (`.github/workflows/release.yml`) runs on the tag. It checks the tag is exactly `v` plus the version, then installs, builds (the web app too), typechecks, lints, tests, packs and smoke-tests the installed tarball.
+3. The Release workflow (`.github/workflows/release.yml`) runs on the tag. It checks the tag is exactly `v` plus the version, then installs, builds (the web app too), typechecks, lints, tests and packs on the toolchain Node, and smoke-tests the installed tarball on the oldest supported Node and on the toolchain Node ([above](#smoke-test-on-the-oldest-supported-node)).
    It creates the pre-release `v0.2.0-pre.1` with `shipfr-0.2.0-pre.1.tgz` and `shipfr-0.2.0-pre.1.tgz.sha256`, with notes from the merged pull requests.
 4. Check it from the release, on macOS:
 

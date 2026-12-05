@@ -2,7 +2,7 @@
 
 The `shipfr` command manages local projects, Markdown issues and linked docs for you and your coding agents. One install includes the CLI, a web app and an MCP server. Agents can claim a ready issue and submit their work for your review.
 
-This pre-release needs Node 26.13.1 or later. Once installed, ShipFR works offline without a ShipFR account.
+This pre-release needs Node 24.16.0 or later. Once installed, ShipFR works offline without a ShipFR account.
 
 ```bash
 cd my-project

@@ -5,6 +5,7 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 ## Unreleased
 
 - ShipFR is open source under AGPL-3.0-or-later.
+- ShipFR installs and runs on Node 24.16.0 or later, not only on Node 26.
 
 ## 0.1.0-pre.1 to 0.11.0-pre.5 (2026-11-30 to 2026-12-05)
 

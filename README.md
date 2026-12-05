@@ -32,7 +32,7 @@ ShipFR skips the ceremony: issues in Markdown, agents that claim work, and you r
 
 ## Install
 
-You need Node 26.13.1 or later. Pick the newest version on the [releases page](https://github.com/oneneural/shipfr/releases), then download, check and install it:
+You need Node 24.16.0 or later. Pick the newest version on the [releases page](https://github.com/oneneural/shipfr/releases), then download, check and install it:
 
 ```bash
 VERSION=0.11.0-pre.5
@@ -89,7 +89,7 @@ The setup guide: [docs/mcp-setup.md](docs/mcp-setup.md). Every tool: [packages/m
 
 ## Develop
 
-From a clone you need Node 26.13.1 (`.node-version`) and pnpm 12.23.0 (`packageManager`).
+From a clone you need Node 26.13.1 (`.node-version`) and pnpm 12.23.0 (`packageManager`). The installed package needs only Node 24.16.0 or later (ADR 0002).
 
 ```bash
 pnpm install

@@ -1,6 +1,7 @@
 // Packs the installable shipfr tarball: `pnpm release:pack` from the repo root (it builds the code and the web app first).
 // Bundles the tsc-built binary and everything it imports, except Node's own modules, into one file, adds the built web
-// app (`web/`), stages a package with no dependencies and runs `npm pack`. ADR 0002 and ADR 0007 say why;
+// app (`web/`), stages a package with no dependencies and runs `npm pack`. The bundle targets the Node in the package's
+// `engines.node` (node-target.ts). ADR 0002 and ADR 0007 say why;
 // docs/releasing.md says how a release uses it.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -20,6 +21,7 @@ import { extname, join, relative, sep } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { rolldown } from "rolldown";
+import { bundleTarget } from "./node-target.ts";
 import { VENDORED } from "./vendored.ts";
 
 const app = fileURLToPath(new URL("..", import.meta.url));
@@ -237,10 +239,12 @@ function checkOnlyBuiltins(imports: readonly string[], code: string): void {
 	if (outside.length > 0) fail(`the bundle still imports ${[...new Set(outside)].join(", ")}`);
 }
 
-async function bundle(): Promise<ThirdParty[]> {
+async function bundle(target: string): Promise<ThirdParty[]> {
 	const build = await rolldown({
 		input: entry,
 		platform: "node",
+		// The oldest Node the package supports (engines.node): rolldown lowers any newer syntax for it.
+		transform: { target },
 		external: (id) => id.startsWith("node:") || builtinModules.includes(id),
 		logLevel: "warn",
 	});
@@ -299,11 +303,13 @@ if (!existsSync(entry))
 const source = readManifest(app);
 const engines = source.engines?.node;
 if (engines === undefined) fail("apps/shipfr/package.json has no engines.node");
+const target = bundleTarget(engines);
+if (!target.ok) fail(`apps/shipfr/package.json: ${target.reason}`);
 if (source.license === undefined) fail("apps/shipfr/package.json has no license");
 
 rmSync(out, { recursive: true, force: true });
 mkdirSync(join(stage, "dist"), { recursive: true });
-const packages = await bundle();
+const packages = await bundle(target.target);
 const webPackages = stageWeb();
 writeFileSync(join(stage, "THIRD-PARTY-NOTICES.md"), notices(packages, webPackages));
 copyFileSync(join(app, "README.md"), join(stage, "README.md"));
@@ -327,6 +333,6 @@ const lines = [
 	`  web/ ${packed.files.filter((file) => file.path.startsWith("web/")).length} files: ${webSizes()}`,
 	`  bundles ${packages.map((p) => `${p.name}@${p.version} (${p.license})`).join(", ")}`,
 	`  web bundles ${webPackages.map((p) => `${p.name}@${p.version} (${p.license})`).join(", ")}`,
-	`  needs Node ${engines}`,
+	`  needs Node ${engines} (bundle target ${target.target})`,
 ];
 process.stdout.write(`${lines.join("\n")}\n`);
