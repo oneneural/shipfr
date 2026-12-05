@@ -23,7 +23,7 @@ It sets or clears top-level values (single values such as an issue's title, stat
   The store writes them ([editing profile](docs/editing-profile.md#execution-files)).
 - `entrySource(body, line)`: one execution entry as written, from its heading to the next level-1 or level-2 heading outside code fences, for the context pack's last handoff.
 - `renderContextPack(parts)`: the context pack of [ADR 0015](../../docs/adr/0015-the-context-pack-and-mcp-setup-and-preflight.md#the-context-pack) from the parts core gathered:
-  fills the budget in the ADR's order (the required parts, then the handoff, each prerequisite, each document row, the body, each document's text), cuts a text at a line keeping at least 512 bytes or leaves it out, and renders the header, the left-out list and the sections.
+  fills the budget in the ADR's order (the required parts, then the handoff, each prerequisite, each document row, the repositories, the body, the project's instructions file, the comments, each document's text), cuts a text at a line keeping at least 512 bytes or leaves it out, and renders the header, the left-out list and the sections.
   It returns the Markdown, its size, the pack revision (SHA-256 of the content) and what was left out or cut, or the bytes the required parts need.
   `contextText` (LF line endings, blank lines trimmed at the ends), `fenceFor` (a backtick fence longer than any run that starts a line) and `capText` (whole lines within a byte count) are its text rules.
 - `backlogBody(body, { demote })`: a Backlog.md body as ADR 0017 imports it: the section marker lines removed, `#n` criteria as `AC-n` and `DOD-n`, headings inside a marked section down one level (fenced code left alone), CRLF kept.

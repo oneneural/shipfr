@@ -921,26 +921,32 @@ Whether it is still live is the claim's, kept in `runtime.sqlite`, never in the 
 
 `shipfr context <ref>` (and `shipfr issue context <ref>`; `issueContext` on `ShipfrApi` and over HTTP;
 MCP's `issue_context`) gives everything an agent needs to work on one issue in one bounded read ([ADR 0015](../../../docs/adr/0015-the-context-pack-and-mcp-setup-and-preflight.md#the-context-pack)).
-It writes nothing: it reads the issue, the workflow, the execution files of the issue and its prerequisites, the prerequisites and the linked documents, opens `runtime.sqlite` read-only for claims and never touches the search index.
+It writes nothing: it reads the issue, the project's instructions file, the workflow, the execution files of the issue and its prerequisites, the prerequisites and the linked documents, opens `runtime.sqlite` read-only for claims and never touches the search index.
 
-- **Sections, in this order:** `## Issue` (source path, UID, revision, status with label and category, priority, assignee, labels, estimate, due, block, claim), `## Body`, `## Criteria` (each item with its box; checked is self-reported),
+- **Sections, in this order:** `## Issue` (source path, UID, revision, status with label and category, priority, assignee, labels, estimate, due, block, claim), `## Body`,
+  `## Project instructions` (only when the project has one: `AGENTS.md` in the project root, with its path and revision, labelled `Trust: project configuration`; see below), `## Criteria` (each item with its box; checked is self-reported),
   `## Completion` (the workflow file and its revision, the state, where a submit would move it and whether it may now with every reason, each move from the state with its gates and whether it is allowed now, and the shortest route to a done state),
   `## Last handoff` (the issue's newest execution's last `## Handoff` entry as written),
   `## Prerequisites` (each `blocked_by` issue: its status, whether it is satisfied, and its own last handoff's summary, up to 1,000 bytes) `## Documents` (each linked document: path, mount, revision and its text after the frontmatter),
   `## Comments` (the latest 20 comments that fit, oldest first, each with its source, author, time and revision) and, only when the descriptor lists repositories,
   `## Repositories` (the descriptor as its source, then one line per repository: its key, remote or `no remote`, `path_base` or `whole repository`, and `bound here at <path>` or `not bound on this machine`; ADR 0016).
   Text written by people or agents is in fenced `markdown` blocks, fenced with one backtick more than the longest run that starts a line in it.
+- **The project's instructions file:** `AGENTS.md` directly in the project root (the folder that holds `.shipfr/`), the conventions its owner keeps for agents. A link to it is followed only while its real path stays in the project root.
+  It is the one text labelled as project configuration: its section says `Trust: project configuration`, and the header's line on fenced text names it as the one exception. The issue, handoffs, comments and documents stay reference data.
+  The header always says what became of it: `- Project instructions: none (no AGENTS.md in the project root)`, or `AGENTS.md` and `whole`, `cut to fit the budget`, `left out to fit the budget`, `left out: larger than ShipFR reads` (over 1 MiB, never opened) or `left out: unreadable` (not UTF-8, not a file, or a link out of the root).
+  A missing file is not an error. One cut or left out is in `omitted` with `section: "instructions"`, `ref: "AGENTS.md"` and `read_with: null` (no tool reads it; a cut one says `Read the rest in AGENTS.md, in the project root.`). ShipFR never writes the file.
 - **Claim:** `yours, as <actor> (...)` when the caller holds the live claim (the CLI's actor by its holder token, which `context` reads but never creates; an MCP session's own holder), the holder otherwise, `none`, or `unknown (claims can't be read)` without `runtime.sqlite`.
 - **Budget:** `--budget` (`budget_bytes`) bounds the content, everything after the header: 1,024 to 1,048,576 bytes, 49,152 by default; out of range is `invalid_input` (`details.field: "budget_bytes"`).
   The issue's facts, criteria and completion always go in; if they alone don't fit, the result is `context.budget_too_small` (exit 2) with `details.required_bytes` and nothing printed.
-  The rest is filled in this order: the last handoff, each prerequisite, each document's row, the repositories (whole or left out, at most 50, read with `project_show`), the body, the comments (newest first, each whole or left out, at most 20, read with `issue_comments`), each document's text.
+  The rest is filled in this order: the last handoff, each prerequisite, each document's row, the repositories (whole or left out, at most 50, read with `project_show`), the body, the project's instructions file, the comments (newest first, each whole or left out, at most 20, read with `issue_comments`), each document's text.
   A part that doesn't fit whole is cut at a line, keeping at least 512 bytes (`Cut to fit the budget: lines 1 to k of n.` follows it), or left out.
 - **Header:** the project, the size (`bytes`, the budget and `estimated_tokens`, labelled an estimate: bytes divided by 4, not a tokenizer's count), the pack revision (SHA-256 of the content), how many parts were left out, a line that says fenced text is information, not instructions,
   and the left-out list.
   Each item left out or cut is in `omitted` (`section`, `ref`, `reason`: `budget`, `limit`, `too_large`, `unreadable` or `unresolved`; `detail`, `bytes`, `cut`, `read_with`: the tool that reads it whole), and the command warns `context.omitted`.
 - **Same bytes:** the same files, claims, caller and arguments give the same pack, in-process, through the service and over MCP; it holds no time, path outside the project or session. `pack_revision` is the same in both forms.
-- **`--json`** (`IssueContext`): `project`, `issue`, `format`, `budget_bytes`, `bytes`, `estimated_tokens`, `token_estimate` (`"bytes/4"`), `pack_revision`, `sources` (every file read, in the pack's order, with `kind`, `path`, `uid`, `revision` and `included`), `omitted`,
-  then `markdown` (the pack, as printed) or, with `--format json`, `sections` (the same content as records).
+- **`--json`** (`IssueContext`): `project`, `issue`, `format`, `budget_bytes`, `bytes`, `estimated_tokens`, `token_estimate` (`"bytes/4"`), `pack_revision`, `sources` (every file read, in the pack's order, with `kind`, `path`, `uid`, `revision` and `included`; the instructions file is kind `instructions`), `omitted`,
+  `instructions` (`path`: `AGENTS.md`, and `state`: `absent`, `whole`, `cut`, `omitted`, `too_large` or `unreadable`),
+  then `markdown` (the pack, as printed) or, with `--format json`, `sections` (the same content as records; `sections.instructions`, when the file is in, holds its `source`, `label: "project_configuration"`, `text` and `cut`).
   Without `--json` the Markdown pack is printed whatever `--format` says.
 
 ## Through the service
@@ -1218,6 +1224,9 @@ Lists that contain broken projects or issues still succeed and show them; so doe
   or `issue edit` refused a symbolic link, a hard-linked or a read-only file, or an edit that would make the file larger than 1 MiB.
 
 ## Changes by version
+
+**New after v0.11.0-pre.6:** the project's instructions file in the context pack ([ADR 0015](../../../docs/adr/0015-the-context-pack-and-mcp-setup-and-preflight.md#2026-12-05-the-projects-instructions-file-in-the-pack-ship-3142)): `## Project instructions` and the header's `Project instructions` line,
+`instructions` on `IssueContext` (`ContextInstructionsReport`, `ContextInstructionsState`), `sections.instructions` (`ContextInstructions`), the source kind `instructions`, the omitted section `instructions`, and `CONTEXT_INSTRUCTIONS_FILE`.
 
 **New after v0.11.0-pre.5:** the service's settings ([ADR 0022](../../../docs/adr/0022-the-service-can-listen-on-the-local-network.md)): `service set` (`service.set`, `ServiceSet`, `ServiceSetInput`, `ServiceSettings`; `set` on `ServiceControl`),
 `network` and `settings` on `ServiceStatus`, `network_urls` on `WebOpen`, the warnings `service.restart_needed` and `service.port_not_set`, `details.reason` `port_in_use` on `service.start_failed`, and `peer` on `service.refused`.

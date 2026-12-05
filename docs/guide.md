@@ -336,13 +336,23 @@ Setup adds one entry and keeps every other byte of the client's file; a second r
 What the agent gets ([every tool](../packages/mcp/docs/tools.md)):
 
 - **Find work:** the ready issues in order, and the next one claimed in the same step, so two agents never start the same issue.
-- **Read:** issues, the context pack (everything for one issue in one bounded read, each part with its source), documents, workflows, milestones and search.
+- **Read:** issues, the context pack (everything for one issue in one bounded read, each part with its source, the project's `AGENTS.md` included), documents, workflows, milestones and search.
 - **Write:** create and edit issues, move them along the workflow, criteria, notes, comments, dependencies, blocks, documents and decisions. An edit needs the revision the agent read, so it never overwrites a change it hasn't seen.
 - **Claims and executions:** claim, renew and release; report progress and hand off to the next session; submit for review, which records the summary and commit and releases the claim.
 
 Each tool answers with the envelope `shipfr --json` prints, so an agent can branch on `error.code`. Every call goes through the local service, which `mcp start` starts when none runs, so several agents share one writer.
 
 Starting agents on ready work: claim first (`shipfr next --claim`), then make the worktree and start the agent only if the claim is yours ([the launch recipe](../packages/mcp/docs/launch-recipe.md)). Why: [ADR 0004](adr/0004-mcp-through-the-local-service.md).
+
+### The project's instructions in the context pack
+
+Keep your conventions for agents in `AGENTS.md` in the project root (the folder that holds `.shipfr/`), and every context pack carries them:
+
+- **Labelled apart:** a `## Project instructions` section after the issue, marked `Trust: project configuration`. It is the one text in the pack an agent should take as the project's own instructions. The issue, its handoffs, comments and linked documents stay reference data, to read as information.
+- **Told when missing:** the pack's header always says what became of the file. With none it says `none (no AGENTS.md in the project root)`, which is not an error. A file too long for the budget is cut at a line or left out, as other texts are, and listed under `Left out:`. One over 1 MiB, or not UTF-8, is left out and named.
+- **Read, never written:** ShipFR doesn't create or change `AGENTS.md`, and setup (`mcp setup --write`) touches only the client's own file.
+
+A project in the home (`~/ShipFR`) reads the `AGENTS.md` in its own folder, not the one in a bound repository; an agent working in that repository gets that file from its own client. The fields are in [the output reference](../packages/cli/docs/output.md#the-context-pack).
 
 ### Agent profiles
 

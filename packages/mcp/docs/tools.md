@@ -40,7 +40,7 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
     `criteria` (acceptance criteria and Definition of Done: each item's `id`, `text`, `checked`, `removed`, `line`, and `checked`/`total` per section), problems and `revision`
 - `issue_context`, as `shipfr context` (`shipfr issue context`)
   - Arguments: `ref`, `budget_bytes?` (1,024 to 1,048,576, default 49,152), `format?` (`markdown`, the default, or `json`)
-  - `data`: `IssueContext`: `project`, `issue`, `format`, `budget_bytes`, `bytes`, `estimated_tokens` (`token_estimate: "bytes/4"`), `pack_revision`, `sources` (every file read, with `included`), `omitted` (each part left out or cut, with its `reason` and `read_with`),
+  - `data`: `IssueContext`: `project`, `issue`, `format`, `budget_bytes`, `bytes`, `estimated_tokens` (`token_estimate: "bytes/4"`), `pack_revision`, `sources` (every file read, with `included`), `omitted` (each part left out or cut, with its `reason` and `read_with`), `instructions` (`AGENTS.md` and what became of it: `absent`, `whole`, `cut`, `omitted`, `too_large` or `unreadable`),
     then `markdown` (the whole pack) or `sections` (the same content, structured)
 - `doc_list`, as `shipfr doc list`
   - Arguments: `mount?` (a mount's key), `series?` (such as `decision`), `status?`, `limit?`, `cursor?`
@@ -232,8 +232,10 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   The server instructions tell an agent to call it first when a call fails for its project.
   `session.id` is the session's ID and `session.agent` its profile (null without one), as in `meta.attribution` (ADR 0014).
 - **The context pack** ([ADR 0015](../../../docs/adr/0015-the-context-pack-and-mcp-setup-and-preflight.md#the-context-pack)): `issue_context` gives an agent everything for one issue in one read:
-  the issue's facts and body, its criteria, its completion policy (each move from its state and whether it is allowed now with every reason, where `issue_submit` would move it, the route to done), its last handoff, its prerequisites (with each one's last handoff summary) and its linked documents.
+  the issue's facts and body, the project's instructions file, its criteria, its completion policy (each move from its state and whether it is allowed now with every reason, where `issue_submit` would move it, the route to done), its last handoff, its prerequisites (with each one's last handoff summary) and its linked documents.
   Each part names its source (path, UID, revision), so `issue_show`, `execution_show` or `doc_show` checks it.
+  The project's instructions file is `AGENTS.md` in the project root (the folder that holds `.shipfr/`), read but never written. It is the one text labelled as project configuration (`## Project instructions`, `Trust: project configuration`, `sections.instructions.label: "project_configuration"`); the issue, handoffs, comments and documents stay reference data.
+  A missing file is `instructions.state: "absent"`, not an error, and the header says so. One cut or left out is in `omitted` with `section: "instructions"` and `read_with: null`, since no tool reads it ([ADR 0015, 2026-12-05](../../../docs/adr/0015-the-context-pack-and-mcp-setup-and-preflight.md#2026-12-05-the-projects-instructions-file-in-the-pack-ship-3142)).
   The content stays within `budget_bytes`: the issue's facts, criteria and completion always fit or the call is `context.budget_too_small` (`details.required_bytes`);
   the rest is filled in a fixed order, each part whole, cut at a line (at least 512 bytes kept) or left out, and every part not whole is in `omitted` with the warning `context.omitted`.
   `estimated_tokens` is bytes divided by 4, an estimate.

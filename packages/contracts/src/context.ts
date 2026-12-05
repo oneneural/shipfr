@@ -14,6 +14,8 @@ export const CONTEXT_COMMENT_LIMIT = 20;
 export const CONTEXT_PREREQUISITE_HANDOFF_BYTES = 1_000;
 /** A cut text keeps at least this many bytes, or the part is left out. */
 export const CONTEXT_CUT_MIN_BYTES = 512;
+/** The project's instructions file, read from the project root (SHIP-314.2). */
+export const CONTEXT_INSTRUCTIONS_FILE = "AGENTS.md";
 
 export type ContextFormat = "markdown" | "json";
 
@@ -34,6 +36,8 @@ export interface IssueContextInput {
 
 export type ContextSourceKind =
 	| "issue"
+	/** The project's instructions file, `AGENTS.md` in the project root: project configuration (SHIP-314.2). */
+	| "instructions"
 	| "workflow"
 	| "preset"
 	| "execution"
@@ -56,6 +60,7 @@ export interface ContextSource {
 
 export type ContextOmittedSection =
 	| "issue"
+	| "instructions"
 	| "handoff"
 	| "comments"
 	| "prerequisites"
@@ -247,9 +252,39 @@ export interface ContextRepository {
 	readonly local_path: string | null;
 }
 
+/**
+ * What became of the project's instructions file: none in the project root (`absent`), in whole, cut or left out to
+ * fit the budget, over `MAX_DOCUMENT_BYTES` and never read (`too_large`), or not a readable UTF-8 file (`unreadable`).
+ */
+export type ContextInstructionsState =
+	| "absent"
+	| "whole"
+	| "cut"
+	| "omitted"
+	| "too_large"
+	| "unreadable";
+
+/** The project's instructions file as the pack reports it, in both forms (SHIP-314.2). */
+export interface ContextInstructionsReport {
+	/** Relative to the project root: always `AGENTS.md`. */
+	readonly path: string;
+	readonly state: ContextInstructionsState;
+}
+
+/** The project's instructions file in the JSON form: project configuration, unlike every other text (SHIP-314.2). */
+export interface ContextInstructions {
+	readonly source: ContextSource;
+	readonly label: "project_configuration";
+	/** The text the Markdown form holds inside its fence. */
+	readonly text: string;
+	readonly cut: ContextCut | null;
+}
+
 /** `format: "json"`: the same content as structured sections; a part left out is absent. */
 export interface ContextSections {
 	readonly issue: ContextIssueSection;
+	/** The project's instructions file; present only when it is in the pack, whole or cut (SHIP-314.2). */
+	readonly instructions?: ContextInstructions;
 	readonly criteria: ContextCriteriaSection;
 	readonly completion: ContextCompletionSection;
 	readonly handoff: ContextHandoffSection | null;
@@ -281,6 +316,8 @@ export interface IssueContext {
 	readonly pack_revision: string;
 	readonly sources: readonly ContextSource[];
 	readonly omitted: readonly ContextOmission[];
+	/** The project's instructions file and what became of it (SHIP-314.2). Absent only from a service older than v0.11. */
+	readonly instructions?: ContextInstructionsReport;
 	/** `format: "markdown"`: the whole Markdown form, header included. */
 	readonly markdown?: string;
 	/** `format: "json"`. */

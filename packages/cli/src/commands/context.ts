@@ -11,7 +11,7 @@ export function registerContext(cli: Runner, parent: Command, name: string): voi
 	parent
 		.command(`${name} <ref>`)
 		.description(
-			"everything an agent needs for an issue in one bounded read: the issue, criteria, completion policy, last handoff, prerequisites and linked documents, each with its source",
+			"everything an agent needs for an issue in one bounded read: the issue, the project's AGENTS.md, criteria, completion policy, last handoff, prerequisites and linked documents, each with its source",
 		)
 		.option(
 			"--budget <bytes>",

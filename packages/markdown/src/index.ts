@@ -16,6 +16,7 @@ export {
 	bodyLines,
 } from "./body-lines.ts";
 export {
+	type ContextInstructionsPart,
 	type ContextPackParts,
 	type ContextPackResult,
 	type ContextRow,
