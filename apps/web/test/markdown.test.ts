@@ -12,10 +12,11 @@ function renderDocument(text: string): string {
 	const listed = new Set(["docs/guide.md", "docs/guides/b.md", "docs/guides/c d.md"]);
 	const docLinks: DocLinks = {
 		resolve: (href) => {
-			const path = resolveDocLink("docs/guides/b.md", href, listed);
-			return path === null ? null : docHref("ATL", path);
+			const target = resolveDocLink("docs/guides/b.md", href, listed);
+			return target === null ? null : docHref("ATL", target.path, target.section);
 		},
 		open: () => {},
+		sectionHref: (slug) => docHref("ATL", "docs/guides/b.md", slug),
 	};
 	return renderToStaticMarkup(createElement(Markdown, { text, variant: "document", docLinks }));
 }
@@ -204,7 +205,7 @@ describe("Markdown documents", () => {
 			"See [the guide](../guide.md#setup), [c](c%20d.md) and [self](./b.md).",
 		);
 		expect(urls(html)).toStrictEqual([
-			"/projects/ATL/docs/docs/guide.md",
+			"/projects/ATL/docs/docs/guide.md#setup",
 			"/projects/ATL/docs/docs/guides/c%20d.md",
 			"/projects/ATL/docs/docs/guides/b.md",
 		]);
@@ -212,6 +213,21 @@ describe("Markdown documents", () => {
 			expect(link).toContain("data-doc-link");
 			expect(link).not.toContain("target=");
 		}
+	});
+
+	it("links a section of the same document, and each heading's anchor to its own section (SHIP-305.2)", () => {
+		const html = renderDocument("## Set up\n\nSee [below](#use) and [up](b.md#set-up).\n\n## Use");
+		expect(html).toMatch(
+			/<a href="\/projects\/ATL\/docs\/docs\/guides\/b.md#use" data-doc-link=""/,
+		);
+		expect(html).toMatch(
+			/<a href="\/projects\/ATL\/docs\/docs\/guides\/b.md#set-up" data-doc-link=""/,
+		);
+		expect(html).toMatch(
+			/<h2 id="md-set-up"[^>]*>Set up<a href="\/projects\/ATL\/docs\/docs\/guides\/b.md#set-up" data-heading-anchor=""/,
+		);
+		// An issue body keeps the anchor that only scrolls.
+		expect(render("## Set up")).toMatch(/<a href="#md-set-up" data-heading-anchor=""/);
 	});
 
 	it("keeps any other relative link as text, and the issue rules for the rest", () => {

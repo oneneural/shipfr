@@ -93,11 +93,11 @@ shipfr project reset-claims --actor dana   # ends every live claim in the projec
 
 ### Documents, decisions and search
 
-A project's docs are mounted where they are, never copied, and linked from its issues.
+A project's docs are mounted where they are, never copied, and linked from its issues. In the web app a long document has a table of contents beside it, and a link to `other.md#section` or `#section` lands on that heading.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/doc-dark.webp">
-  <img src="assets/doc-light.webp" alt="A mounted document in the web app, with the issues that link to it">
+  <img src="assets/doc-light.webp" alt="A mounted document in the web app, with the issues that link to it and its table of contents">
 </picture>
 
 ```bash

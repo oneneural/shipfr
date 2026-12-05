@@ -74,15 +74,18 @@ export function safeHref(href: string | undefined): string | null {
 
 /**
  * Links between documents (SHIP-13.5): `resolve` names the app page a relative address leads to, when it leads to one
- * of the project's documents, and `open` goes there inside the app.
+ * of the project's documents (at a section, for `#section` or `b.md#section`, SHIP-305.2), and `open` goes there
+ * inside the app. `sectionHref` names the page of one of this document's own sections by its heading's slug, so a
+ * heading's anchor links to it; without it, the anchor only scrolls.
  */
 export interface DocLinks {
 	resolve(href: string | undefined): string | null;
 	open(page: string): void;
+	sectionHref?(slug: string): string;
 }
 
 /** A plain left click, which the app handles; any other (a new tab, a modifier) is the browser's. */
-function plainClick(event: MouseEvent): boolean {
+export function plainClick(event: MouseEvent): boolean {
 	return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 }
 
@@ -336,18 +339,29 @@ function CodeBlock({ text, children }: { text: string; children: ReactNode }): R
 	);
 }
 
-/** A heading's anchor: shown on hover and focus, it scrolls the heading into view in whatever pane holds it. */
-function HeadingAnchor({ id }: { id: string }): ReactElement {
+/**
+ * A heading's anchor: shown on hover and focus, it scrolls the heading into view in whatever pane holds it. In a
+ * document it is a link to the section's page (`docLinks.sectionHref`), so the URL names the section.
+ */
+function HeadingAnchor({
+	id,
+	docLinks,
+}: {
+	id: string;
+	docLinks: DocLinks | undefined;
+}): ReactElement {
+	const page = docLinks?.sectionHref?.(id.replace(/^md-/, "")) ?? null;
 	return (
 		<a
-			href={`#${id}`}
+			href={page ?? `#${id}`}
 			data-heading-anchor=""
 			aria-label="Link to this section"
 			className="ml-1.5 inline-flex translate-y-px items-center align-middle text-muted-foreground opacity-0 transition-opacity duration-100 hover:text-foreground focus-visible:opacity-100 group-hover/heading:opacity-100"
 			onClick={(event) => {
 				if (!plainClick(event)) return;
 				event.preventDefault();
-				document.getElementById(id)?.scrollIntoView({ block: "start" });
+				if (page !== null && docLinks !== undefined) docLinks.open(page);
+				else document.getElementById(id)?.scrollIntoView({ block: "start" });
 			}}
 		>
 			<LinkIcon className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
@@ -360,19 +374,21 @@ function Heading({
 	as: Tag,
 	className,
 	id,
+	docLinks,
 	children,
 	extra,
 }: {
 	as: "h1" | "h2" | "h3" | "h4" | "h5" | "h6";
 	className: string | undefined;
 	id: string | undefined;
+	docLinks: DocLinks | undefined;
 	children: ReactNode;
 	extra?: ReactNode;
 }): ReactElement {
 	return (
 		<Tag id={id} className={cn("group/heading scroll-mt-4", className)}>
 			{children}
-			{id === undefined ? null : <HeadingAnchor id={id} />}
+			{id === undefined ? null : <HeadingAnchor id={id} docLinks={docLinks} />}
 			{extra}
 		</Tag>
 	);
@@ -435,7 +451,7 @@ function markdownComponents(variant: MarkdownVariant, docLinks: DocLinks | undef
 			return <SafeLink {...props} docLinks={docLinks} />;
 		},
 		h1: ({ node: _node, id, children }) => (
-			<Heading as="h1" className={h[0]} id={id}>
+			<Heading as="h1" className={h[0]} id={id} docLinks={docLinks}>
 				{children}
 			</Heading>
 		),
@@ -448,6 +464,7 @@ function markdownComponents(variant: MarkdownVariant, docLinks: DocLinks | undef
 					as="h2"
 					className={cn(h[1], progress !== undefined && "flex items-center gap-2")}
 					id={id}
+					docLinks={docLinks}
 					extra={
 						section === null || progress === undefined ? null : (
 							<Progress
@@ -492,22 +509,22 @@ function markdownComponents(variant: MarkdownVariant, docLinks: DocLinks | undef
 			);
 		},
 		h3: ({ node: _node, id, children }) => (
-			<Heading as="h3" className={h[2]} id={id}>
+			<Heading as="h3" className={h[2]} id={id} docLinks={docLinks}>
 				{children}
 			</Heading>
 		),
 		h4: ({ node: _node, id, children }) => (
-			<Heading as="h4" className={h[3]} id={id}>
+			<Heading as="h4" className={h[3]} id={id} docLinks={docLinks}>
 				{children}
 			</Heading>
 		),
 		h5: ({ node: _node, id, children }) => (
-			<Heading as="h5" className={h[4]} id={id}>
+			<Heading as="h5" className={h[4]} id={id} docLinks={docLinks}>
 				{children}
 			</Heading>
 		),
 		h6: ({ node: _node, id, children }) => (
-			<Heading as="h6" className={h[5]} id={id}>
+			<Heading as="h6" className={h[5]} id={id} docLinks={docLinks}>
 				{children}
 			</Heading>
 		),

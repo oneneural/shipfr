@@ -2,12 +2,19 @@ import type { DocList, DocumentSummary, MountView } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import {
 	docHref,
+	docPageScrolls,
 	docTree,
 	firstDocument,
 	foldersOf,
 	frontmatterEntries,
 	isMissingDocument,
 	resolveDocLink,
+	sectionIds,
+	sectionOfId,
+	type TocEntry,
+	tableOfContents,
+	tocFirst,
+	tocSize,
 } from "../src/docs.ts";
 import { ApiError } from "../src/state.ts";
 
@@ -120,47 +127,204 @@ describe("resolveDocLink", () => {
 		"docs/café.md",
 	]);
 	const from = "docs/guides/b.md";
+	const path = (href: string | undefined): string | null =>
+		resolveDocLink(from, href, listed)?.path ?? null;
 
 	it("resolves sibling, ./ and ../ links against the document's folder", () => {
-		expect(resolveDocLink(from, "recovery notes.md", listed)).toBe("docs/guides/recovery notes.md");
-		expect(resolveDocLink(from, "./recovery%20notes.md", listed)).toBe(
-			"docs/guides/recovery notes.md",
-		);
-		expect(resolveDocLink(from, "../guide.md", listed)).toBe("docs/guide.md");
-		expect(resolveDocLink(from, "../../README.md", listed)).toBe("README.md");
-		expect(resolveDocLink("README.md", "docs/guide.md", listed)).toBe("docs/guide.md");
+		expect(resolveDocLink(from, "recovery notes.md", listed)).toStrictEqual({
+			path: "docs/guides/recovery notes.md",
+			section: null,
+		});
+		expect(path("./recovery%20notes.md")).toBe("docs/guides/recovery notes.md");
+		expect(path("../guide.md")).toBe("docs/guide.md");
+		expect(path("../../README.md")).toBe("README.md");
+		expect(resolveDocLink("README.md", "docs/guide.md", listed)?.path).toBe("docs/guide.md");
 	});
 
-	it("drops a fragment or query", () => {
-		expect(resolveDocLink(from, "../guide.md#setup", listed)).toBe("docs/guide.md");
-		expect(resolveDocLink(from, "../guide.md?plain=1", listed)).toBe("docs/guide.md");
+	it("keeps the section a fragment names, decoded, and drops a query", () => {
+		expect(resolveDocLink(from, "../guide.md#set-up", listed)).toStrictEqual({
+			path: "docs/guide.md",
+			section: "set-up",
+		});
+		expect(resolveDocLink(from, "../guide.md?plain=1#set-up", listed)).toStrictEqual({
+			path: "docs/guide.md",
+			section: "set-up",
+		});
+		expect(resolveDocLink(from, "../guide.md?plain=1", listed)).toStrictEqual({
+			path: "docs/guide.md",
+			section: null,
+		});
+		expect(resolveDocLink(from, "../guide.md#", listed)?.section).toBeNull();
+		expect(resolveDocLink(from, "../guide.md#caf%C3%A9", listed)?.section).toBe("café");
+		// A fragment that isn't valid percent-encoding names no section; the link still opens the document.
+		expect(resolveDocLink(from, "../guide.md#%E0%A4%A", listed)).toStrictEqual({
+			path: "docs/guide.md",
+			section: null,
+		});
+	});
+
+	it("reads #section alone, and a link to itself, as a section of the same document", () => {
+		expect(resolveDocLink(from, "#set-up", listed)).toStrictEqual({
+			path: from,
+			section: "set-up",
+		});
+		expect(resolveDocLink(from, " #set-up ", listed)).toStrictEqual({
+			path: from,
+			section: "set-up",
+		});
+		expect(resolveDocLink(from, "b.md#set-up", listed)).toStrictEqual({
+			path: from,
+			section: "set-up",
+		});
 	});
 
 	it("matches the stored spelling after NFC", () => {
-		expect(resolveDocLink(from, "../café.md", listed)).toBe("docs/café.md");
+		expect(path("../café.md")).toBe("docs/café.md");
 	});
 
 	it("leads nowhere for anything that isn't a listed document", () => {
 		for (const href of [
 			undefined,
 			"",
-			"#setup",
+			"#",
 			"?q=1",
 			"missing.md",
+			"missing.md#set-up",
 			"../notes.txt",
 			"../../../etc/passwd",
 			"../../../README.md",
 			"/docs/guide.md",
+			"/docs/guide.md#set-up",
 			"//evil.example/docs/guide.md",
 			"https://example.com/docs/guide.md",
+			"https://example.com/#set-up",
 			"file:///etc/passwd",
 			"javascript:alert(1)",
+			"javascript:alert(1)#x",
 			"..\\guide.md",
 			"..%2Fguide.md",
 			"%E0%A4%A.md",
 		]) {
 			expect(resolveDocLink(from, href, listed), String(href)).toBeNull();
 		}
+	});
+});
+
+describe("docHref", () => {
+	it("puts a section in the hash, encoded", () => {
+		expect(docHref("ATL", "docs/a b.md")).toBe("/projects/ATL/docs/docs/a%20b.md");
+		expect(docHref("ATL", "docs/a.md", "set-up")).toBe("/projects/ATL/docs/docs/a.md#set-up");
+		expect(docHref("ATL", "docs/a.md", "café")).toBe("/projects/ATL/docs/docs/a.md#caf%C3%A9");
+		expect(docHref("ATL", "docs/a.md", "")).toBe("/projects/ATL/docs/docs/a.md");
+	});
+});
+
+describe("tableOfContents", () => {
+	const h = (level: number, slug: string): { id: string; level: number; text: string } => ({
+		id: `md-${slug}`,
+		level,
+		text: slug,
+	});
+	const shape = (entries: readonly TocEntry[]): unknown =>
+		entries.map((entry) =>
+			entry.children.length === 0 ? entry.text : [entry.text, shape(entry.children)],
+		);
+
+	it("nests each heading under the nearest higher one, leaving out a lone title", () => {
+		const toc = tableOfContents([
+			h(1, "guide"),
+			h(2, "install"),
+			h(3, "macos"),
+			h(4, "brew"),
+			h(3, "linux"),
+			h(2, "use"),
+			h(4, "deep"),
+			h(2, "faq"),
+		]);
+		expect(shape(toc)).toStrictEqual([
+			["install", [["macos", ["brew"]], "linux"]],
+			["use", ["deep"]],
+			"faq",
+		]);
+		expect(toc[0]).toMatchObject({ id: "md-install", level: 2, text: "install" });
+	});
+
+	it("keeps every heading when the document has no lone title", () => {
+		expect(shape(tableOfContents([h(2, "a"), h(2, "b"), h(3, "c")]))).toStrictEqual([
+			"a",
+			["b", ["c"]],
+		]);
+		expect(shape(tableOfContents([h(1, "a"), h(2, "b"), h(1, "c")]))).toStrictEqual([
+			["a", ["b"]],
+			"c",
+		]);
+		// A heading deeper than the first stays at the top level.
+		expect(shape(tableOfContents([h(3, "a"), h(2, "b"), h(3, "c")]))).toStrictEqual([
+			"a",
+			["b", ["c"]],
+		]);
+	});
+
+	it("is empty below three headings, the title not counted", () => {
+		expect(tableOfContents([])).toStrictEqual([]);
+		expect(tableOfContents([h(1, "t"), h(2, "a"), h(2, "b")])).toStrictEqual([]);
+		expect(tableOfContents([h(2, "a"), h(2, "b"), h(2, "c")])).toHaveLength(3);
+	});
+});
+
+describe("docPageScrolls", () => {
+	const doc = "/projects/ATL/docs/docs/guide.md";
+	it("is true to a document's section, and within one document", () => {
+		expect(
+			docPageScrolls("/projects/ATL/docs/docs/other.md", { pathname: doc, hash: "set-up" }),
+		).toBe(true);
+		expect(docPageScrolls(undefined, { pathname: doc, hash: "set-up" })).toBe(true);
+		expect(docPageScrolls(doc, { pathname: doc, hash: "" })).toBe(true);
+	});
+	it("is false for any other navigation", () => {
+		expect(docPageScrolls("/projects/ATL/docs/docs/other.md", { pathname: doc, hash: "" })).toBe(
+			false,
+		);
+		expect(docPageScrolls(undefined, { pathname: doc, hash: "" })).toBe(false);
+		expect(docPageScrolls(doc, { pathname: "/projects/ATL", hash: "x" })).toBe(false);
+		expect(docPageScrolls("/projects/ATL/docs", { pathname: "/projects/ATL/docs", hash: "" })).toBe(
+			false,
+		);
+		expect(
+			docPageScrolls(undefined, { pathname: "/projects/ATL/issues/ATL-1", hash: "comment-1" }),
+		).toBe(false);
+	});
+});
+
+describe("tocSize and tocFirst", () => {
+	it("counts every level, and keeps the first entries in reading order, nested", () => {
+		const toc = tableOfContents(
+			["a", "b", "c", "d", "e"].map((slug, i) => ({
+				id: `md-${slug}`,
+				level: [2, 3, 3, 2, 3][i] ?? 2,
+				text: slug,
+			})),
+		);
+		expect(tocSize(toc)).toBe(5);
+		const first = tocFirst(toc, 4);
+		expect(tocSize(first)).toBe(4);
+		expect(
+			first.map((entry) => [entry.text, entry.children.map((child) => child.text)]),
+		).toStrictEqual([
+			["a", ["b", "c"]],
+			["d", []],
+		]);
+		expect(tocFirst(toc, 9)).toStrictEqual(toc);
+	});
+});
+
+describe("sectionIds and sectionOfId", () => {
+	it("names the heading a URL's section may mean, and a heading's slug", () => {
+		expect(sectionIds("set-up")).toStrictEqual(["md-set-up"]);
+		expect(sectionIds("Set-Up")).toStrictEqual(["md-Set-Up", "md-set-up"]);
+		expect(sectionIds("md-set-up")).toStrictEqual(["md-md-set-up", "md-set-up"]);
+		expect(sectionOfId("md-set-up")).toBe("set-up");
+		expect(sectionOfId("other")).toBe("other");
 	});
 });
 

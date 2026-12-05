@@ -20,6 +20,7 @@ import { ShortcutHost } from "./components/shortcut-host.tsx";
 import { Sidebar } from "./components/sidebar.tsx";
 import { StatusBar } from "./components/status-bar.tsx";
 import { ViewHeader } from "./components/view-header.tsx";
+import { docPageScrolls } from "./docs.ts";
 import { type FromList, keepsListMounted, useIssueView } from "./issue-view.ts";
 import { useLive } from "./live.ts";
 import { FirstRun } from "./screens/first-run.tsx";
@@ -272,8 +273,9 @@ const overviewRoute = createRoute({
 
 export function createAppRouter(queryClient: QueryClient) {
 	// Whether the navigation under way goes between a project's list and its issues, where the list keeps its own
-	// scroll (`keepsListMounted`): the router restores scroll positions on every other navigation.
-	let listKeepsScroll = false;
+	// scroll (`keepsListMounted`), or to a document's section or within a document, which the document page scrolls
+	// itself (`docPageScrolls`): the router restores scroll positions on every other navigation.
+	let keepsScroll = false;
 	const router = createRouter({
 		routeTree: rootRoute.addChildren([
 			homeRoute,
@@ -298,11 +300,13 @@ export function createAppRouter(queryClient: QueryClient) {
 		defaultPreload: "intent",
 		// Search values stay the plain text in the URL (`?q=ATL-42`), never JSON.
 		...plainSearch,
-		scrollRestoration: () => !listKeepsScroll,
+		scrollRestoration: () => !keepsScroll,
 	});
 	router.subscribe("onBeforeLoad", ({ fromLocation, toLocation }) => {
-		listKeepsScroll =
-			fromLocation !== undefined && keepsListMounted(fromLocation.pathname, toLocation.pathname);
+		keepsScroll =
+			(fromLocation !== undefined &&
+				keepsListMounted(fromLocation.pathname, toLocation.pathname)) ||
+			docPageScrolls(fromLocation?.pathname, toLocation);
 	});
 	return router;
 }

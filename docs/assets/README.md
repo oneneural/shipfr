@@ -6,7 +6,7 @@ The pictures in the README and the docs. Each comes in a light and a dark varian
 | --- | --- | --- |
 | `hero-light.webp`, `hero-dark.webp` | The issues of a demo project, Atlas, by status, with one issue open beside the list | [README](../../README.md) |
 | `board-light.webp`, `board-dark.webp` | The same issues as a board | [The guide](../guide.md#open-the-web-app) |
-| `doc-light.webp`, `doc-dark.webp` | A mounted document with the issues that link to it | [The guide](../guide.md#documents-decisions-and-search) |
+| `doc-light.webp`, `doc-dark.webp` | A mounted document with the issues that link to it and its table of contents | [The guide](../guide.md#documents-decisions-and-search) |
 | `mcp-doctor-light.webp`, `mcp-doctor-dark.webp` | The output of `shipfr mcp doctor` in a terminal | [Connect a coding agent](../mcp-setup.md#check) |
 | `architecture-light.svg`, `architecture-dark.svg` | How the clients, the service, core and the files fit together | [ARCHITECTURE.md](../../ARCHITECTURE.md#shape) |
 

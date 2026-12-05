@@ -7,12 +7,15 @@ import type {
 	ProjectSummary,
 } from "@shipfr/contracts";
 import { useQuery } from "@tanstack/react-query";
-import { Link, Navigate, useNavigate } from "@tanstack/react-router";
+import { Link, Navigate, useLocation, useNavigate } from "@tanstack/react-router";
 import { ChevronRight, FileText, Folder, FolderOpen } from "lucide-react";
 import {
 	type ReactElement,
 	type KeyboardEvent as ReactKeyboardEvent,
+	type MouseEvent as ReactMouseEvent,
 	type ReactNode,
+	type RefObject,
+	useCallback,
 	useEffect,
 	useMemo,
 	useRef,
@@ -20,11 +23,12 @@ import {
 } from "react";
 import { docQuery, docsQuery } from "../api.ts";
 import { CopyCommand } from "../components/copy-command.tsx";
-import { type DocLinks, Markdown } from "../components/markdown.tsx";
+import { type DocLinks, Markdown, plainClick } from "../components/markdown.tsx";
 import { Problems } from "../components/problems.tsx";
 import { StatusIcon } from "../components/status-icon.tsx";
 import { ViewHeader } from "../components/view-header.tsx";
 import {
+	type DocHeading,
 	type DocNode,
 	decisionRecords,
 	docHref,
@@ -36,6 +40,12 @@ import {
 	REFUSAL_TEXT,
 	recordStatusTone,
 	resolveDocLink,
+	sectionIds,
+	sectionOfId,
+	type TocEntry,
+	tableOfContents,
+	tocFirst,
+	tocSize,
 } from "../docs.ts";
 import { useIssueRefs } from "../issue-refs.ts";
 import { fullTime } from "../issues.ts";
@@ -52,6 +62,13 @@ const APP_TITLE = "ShipFR";
 const RAIL_BESIDE = 720;
 /** Above the text, the rail lists this many linked issues and a button for the rest, so the text stays in view. */
 const STACKED_LINKS = 3;
+/** Above the text, the table of contents lists this many entries and a button for the rest, for the same reason. */
+const STACKED_TOC = 5;
+/**
+ * A heading is the current section once its top is this close to the top of the scrolling area: a little more than
+ * the 16 px a heading keeps above it when scrolled to (`scroll-mt-4`).
+ */
+const SECTION_LINE = 24;
 
 /**
  * Wireframe 04, read-only: a project's docs. The mounted-files tree on the left; the document the URL names (`path`)
@@ -502,20 +519,44 @@ function DocumentView({
 		};
 	}, [title, path]);
 
+	const issueRefs = useIssueRefs(shown?.document.body ?? "", project.uid);
+	const area = useRef<HTMLDivElement>(null);
+	const width = useWidth(area);
+	const wide = width >= RAIL_BESIDE;
+	const article = useRef<HTMLElement>(null);
+	const scroller = useRef<HTMLDivElement>(null);
+	const body = useRef<HTMLDivElement>(null);
+	const sections = useSections({
+		projectRef: ref,
+		path,
+		body: shown?.document.body,
+		// Laid out once its width is known: before that it is stacked, and would scroll in the wrong box.
+		ready: shown !== undefined && width > 0,
+		article,
+		scroller: wide ? body : scroller,
+	});
+	const { goTo } = sections;
+
 	const docLinks = useMemo((): DocLinks => {
 		const paths = new Set((listed ?? []).map((document) => document.path));
+		const here = docHref(ref, path);
 		return {
 			resolve: (href) => {
 				const target = resolveDocLink(path, href, paths);
-				return target === null ? null : docHref(ref, target);
+				return target === null ? null : docHref(ref, target.path, target.section);
 			},
-			open: (page) => void navigate({ href: page }),
+			open: (page) => {
+				const at = page.indexOf("#");
+				// A section of this document, or the document itself, scrolls here; another document opens.
+				if ((at < 0 ? page : page.slice(0, at)) === here) {
+					goTo(at < 0 ? null : decodeURIComponent(page.slice(at + 1)));
+				} else {
+					void navigate({ href: page, hashScrollIntoView: false });
+				}
+			},
+			sectionHref: (slug) => docHref(ref, path, slug),
 		};
-	}, [listed, path, ref, navigate]);
-
-	const issueRefs = useIssueRefs(shown?.document.body ?? "", project.uid);
-	const area = useRef<HTMLDivElement>(null);
-	const wide = useWidth(area) >= RAIL_BESIDE;
+	}, [listed, path, ref, navigate, goTo]);
 
 	return (
 		<section
@@ -576,6 +617,7 @@ function DocumentView({
 				) : null
 			) : (
 				<div
+					ref={scroller}
 					className={cn(
 						"min-h-0 flex-1",
 						wide
@@ -584,12 +626,23 @@ function DocumentView({
 					)}
 				>
 					<div
+						ref={body}
 						tabIndex={-1}
 						data-doc-body=""
 						className={cn("min-w-0 outline-none", wide && "min-h-0 overflow-y-auto")}
 					>
-						{wide ? null : <Rail shown={shown} projectRef={ref} part="links" />}
-						<article className="flex flex-col gap-4 px-8 pt-6 pb-12 animate-in fade-in [animation-duration:150ms]">
+						{wide ? null : (
+							<Rail
+								shown={shown}
+								projectRef={ref}
+								part="links"
+								contents={<Contents sections={sections} stacked />}
+							/>
+						)}
+						<article
+							ref={article}
+							className="flex flex-col gap-4 px-8 pt-6 pb-12 animate-in fade-in [animation-duration:150ms] [&_:is(h1,h2,h3,h4,h5,h6)]:outline-none"
+						>
 							<Problems diagnostics={shown.document.diagnostics} />
 							{shown.document.body.trim() === "" ? (
 								<p className="text-muted-foreground">This document is empty.</p>
@@ -604,10 +657,256 @@ function DocumentView({
 						</article>
 						{wide ? null : <Rail shown={shown} projectRef={ref} part="properties" />}
 					</div>
-					{wide ? <Rail shown={shown} projectRef={ref} part="beside" /> : null}
+					{wide ? (
+						<Rail
+							shown={shown}
+							projectRef={ref}
+							part="beside"
+							contents={<Contents sections={sections} stacked={false} />}
+						/>
+					) : null}
 				</div>
 			)}
 		</section>
+	);
+}
+
+/** A document's sections as its page uses them: its table of contents, the current section, and going to one. */
+interface Sections {
+	readonly entries: readonly TocEntry[];
+	/** The current section's heading ID, or null before the first entry is reached. */
+	readonly current: string | null;
+	/** Its page, by a heading's slug, so an entry is a real link. */
+	href(slug: string): string;
+	/**
+	 * Scrolls to a section by its slug and puts it in the URL's hash; null goes to the top. A slug that names no
+	 * heading changes the hash and nothing else.
+	 */
+	goTo(slug: string | null): void;
+}
+
+/** The heading a URL's section names in `root`, if any. */
+function sectionElement(root: HTMLElement | null, section: string): HTMLElement | null {
+	if (root === null || section === "") return null;
+	for (const id of sectionIds(section)) {
+		const found = root.querySelector<HTMLElement>(`[id="${CSS.escape(id)}"]`);
+		if (found !== null) return found;
+	}
+	return null;
+}
+
+/** Scrolls to a heading and moves focus there without scrolling again, so the next Tab goes on from the section. */
+function land(heading: HTMLElement): void {
+	heading.scrollIntoView({ block: "start" });
+	if (!heading.hasAttribute("tabindex")) heading.setAttribute("tabindex", "-1");
+	heading.focus({ preventScroll: true });
+}
+
+/**
+ * The open document's sections (SHIP-305.2). The table of contents is read from the rendered headings. The URL's hash
+ * names a section: once the text shows, the page scrolls there, once per hash, so a live refetch never scrolls again;
+ * a hash that names no heading leaves the top. The current section is the last entry whose heading has reached the
+ * top of the scrolling area, or the URL's when the area can't scroll further and its heading is in view.
+ */
+function useSections({
+	projectRef: ref,
+	path,
+	body,
+	ready,
+	article,
+	scroller,
+}: {
+	projectRef: string;
+	path: string;
+	body: string | undefined;
+	ready: boolean;
+	article: RefObject<HTMLElement | null>;
+	scroller: RefObject<HTMLElement | null>;
+}): Sections {
+	const navigate = useNavigate();
+	const hash = useLocation({ select: (location) => location.hash });
+	const [headings, setHeadings] = useState<readonly DocHeading[]>([]);
+	const [current, setCurrent] = useState<string | null>(null);
+	const entries = useMemo(() => tableOfContents(headings), [headings]);
+
+	// The headings as rendered, read again when the text changes.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the rendered text is what changes the headings.
+	useEffect(() => {
+		const found = [
+			...(article.current?.querySelectorAll<HTMLElement>(
+				":is(h1, h2, h3, h4, h5, h6)[id^='md-']",
+			) ?? []),
+		].map((heading) => ({
+			id: heading.id,
+			level: Number(heading.tagName.slice(1)),
+			text: heading.textContent?.trim() ?? "",
+		}));
+		setHeadings((was) => (JSON.stringify(was) === JSON.stringify(found) ? was : found));
+	}, [body, ready, article]);
+
+	// Land on the URL's section once the text is laid out, and again only when the hash changes.
+	const landed = useRef<string | null>(null);
+	useEffect(() => {
+		if (!ready || landed.current === hash) return;
+		landed.current = hash;
+		const heading = sectionElement(article.current, hash);
+		if (heading !== null) land(heading);
+	}, [ready, hash, article]);
+
+	// The current section, followed as the text scrolls, at most once a frame.
+	useEffect(() => {
+		const area = scroller.current;
+		const root = article.current;
+		if (!ready || area === null || root === null) return;
+		const ids = flatIds(entries);
+		const measure = (): void => {
+			const top = area.getBoundingClientRect().top;
+			let at: string | null = null;
+			for (const id of ids) {
+				const heading = root.querySelector(`[id="${CSS.escape(id)}"]`);
+				if (heading === null) continue;
+				if (heading.getBoundingClientRect().top - top > SECTION_LINE) break;
+				at = id;
+			}
+			const end = area.scrollTop + area.clientHeight >= area.scrollHeight - 2;
+			const named = sectionElement(root, hash);
+			if (end && named !== null && ids.includes(named.id)) {
+				const box = named.getBoundingClientRect();
+				const view = area.getBoundingClientRect();
+				if (box.top >= view.top && box.bottom <= view.bottom) at = named.id;
+			}
+			setCurrent(at);
+		};
+		let frame = 0;
+		const onScroll = (): void => {
+			if (frame !== 0) return;
+			frame = requestAnimationFrame(() => {
+				frame = 0;
+				measure();
+			});
+		};
+		measure();
+		area.addEventListener("scroll", onScroll, { passive: true });
+		return () => {
+			area.removeEventListener("scroll", onScroll);
+			cancelAnimationFrame(frame);
+		};
+	}, [ready, entries, hash, article, scroller]);
+
+	const href = useCallback((slug: string) => docHref(ref, path, slug), [ref, path]);
+	const goTo = useCallback(
+		(slug: string | null): void => {
+			if (slug === null) {
+				scroller.current?.scrollTo({ top: 0 });
+			} else {
+				const heading = sectionElement(article.current, slug);
+				if (heading !== null) land(heading);
+			}
+			landed.current = slug ?? "";
+			void navigate({
+				href: docHref(ref, path, slug),
+				hashScrollIntoView: false,
+				resetScroll: false,
+			});
+		},
+		[ref, path, navigate, article, scroller],
+	);
+	return { entries, current, href, goTo };
+}
+
+function flatIds(entries: readonly TocEntry[]): string[] {
+	return entries.flatMap((entry) => [entry.id, ...flatIds(entry.children)]);
+}
+
+/**
+ * The table of contents (SHIP-305.2): "On this page" and the document's headings nested by level, each a link to its
+ * section, the current one marked. Above the text it lists the first few, with a button for the rest. Nothing shows
+ * for a document with few headings.
+ */
+function Contents({
+	sections,
+	stacked,
+}: {
+	sections: Sections;
+	stacked: boolean;
+}): ReactElement | null {
+	const [all, setAll] = useState(false);
+	const list = useRef<HTMLElement>(null);
+	// Beside the text, the rail keeps the current entry in view as the text scrolls.
+	useEffect(() => {
+		if (stacked || sections.current === null) return;
+		list.current?.querySelector('[aria-current="location"]')?.scrollIntoView({ block: "nearest" });
+	}, [stacked, sections.current]);
+	const total = tocSize(sections.entries);
+	if (total === 0) return null;
+	const entries = stacked && !all ? tocFirst(sections.entries, STACKED_TOC) : sections.entries;
+	const more = total - tocSize(entries);
+	return (
+		<nav ref={list} aria-labelledby="toc-heading" data-toc={stacked ? "stacked" : "beside"}>
+			<h2 id="toc-heading" className="pb-2 font-semibold text-sm">
+				On this page
+			</h2>
+			<TocList entries={entries} depth={0} sections={sections} />
+			{more === 0 ? null : (
+				<button
+					type="button"
+					data-more-toc=""
+					onClick={() => setAll(true)}
+					className="mt-1 rounded-sm text-muted-foreground text-sm underline underline-offset-4 outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+				>
+					Show all {total} sections
+				</button>
+			)}
+		</nav>
+	);
+}
+
+/** An entry's indent by its depth: 12 px a level, the deepest levels kept at the fourth. */
+const TOC_INDENT = ["pl-3", "pl-6", "pl-9", "pl-12"] as const;
+
+function TocList({
+	entries,
+	depth,
+	sections,
+}: {
+	entries: readonly TocEntry[];
+	depth: number;
+	sections: Sections;
+}): ReactElement {
+	return (
+		<ul className={cn("flex flex-col", depth === 0 && "border-l")}>
+			{entries.map((entry) => {
+				const slug = sectionOfId(entry.id);
+				const current = entry.id === sections.current;
+				return (
+					<li key={entry.id}>
+						<a
+							href={sections.href(slug)}
+							data-toc-entry={slug}
+							aria-current={current ? "location" : undefined}
+							title={entry.text}
+							onClick={(event: ReactMouseEvent) => {
+								if (!plainClick(event)) return;
+								event.preventDefault();
+								sections.goTo(slug);
+							}}
+							className={cn(
+								TOC_INDENT[Math.min(depth, TOC_INDENT.length - 1)],
+								"-ml-px block truncate rounded-r-sm border-l-2 py-1 pr-2 text-[13px] leading-5 outline-none transition-colors duration-100 ease-out hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-2",
+								current
+									? "border-primary font-medium text-foreground"
+									: "border-transparent text-muted-foreground",
+							)}
+						>
+							{entry.text}
+						</a>
+						{entry.children.length === 0 ? null : (
+							<TocList entries={entry.children} depth={depth + 1} sections={sections} />
+						)}
+					</li>
+				);
+			})}
+		</ul>
 	);
 }
 
@@ -636,18 +935,22 @@ function BodySkeleton(): ReactElement {
 }
 
 /**
- * The document's rail (wireframe 04): the issues that link to it, then its frontmatter and file as properties. Beside
- * the text it holds both; in a narrow area (SHIP-299.6) the linked issues sit above the text, the first few with a
- * button for the rest, and the properties below it, so the text itself stays in view.
+ * The document's rail (wireframe 04): the issues that link to it, the table of contents, then its frontmatter and file
+ * as properties. Beside the text it holds them all; in a narrow area (SHIP-299.6) the linked issues and the table of
+ * contents sit above the text, the first few of each with a button for the rest, and the properties below it, so the
+ * text itself stays in view.
  */
 function Rail({
 	shown,
 	projectRef: ref,
 	part,
+	contents,
 }: {
 	shown: DocShow;
 	projectRef: string;
 	part: "beside" | "links" | "properties";
+	/** The table of contents, after the linked issues, beside the text and above it (SHIP-305.2). */
+	contents?: ReactNode;
 }): ReactElement {
 	const { document } = shown;
 	const wide = part === "beside";
@@ -690,6 +993,7 @@ function Rail({
 					)}
 				</section>
 			)}
+			{contents}
 			{part === "links" ? null : (
 				<section aria-label="Properties">
 					<h2 className="pb-1 font-semibold text-sm">Properties</h2>

@@ -258,7 +258,7 @@ Every screen works from a 640 px window (half a laptop screen, a window beside t
 - **Columns go before the title truncates,** in a fixed order. The issue list drops Labels below 800 px of list width, then Assignee below 640 px; status, ID, title, priority and the updated time always show. The projects table drops Updated below 740 px, then Location below 630 px.
 - **Controls never shrink into each other.** A view header's controls keep their size; below 640 px of header their key chips go, and the row wraps as a last resort.
 - **The list's shortcut bar stays on one line.** Each hint is one unbreakable unit. When room runs short the hints worth least go first (Reorder, Change status, New issue, Filter, Move); Open issue, Close and Shortcuts stay, and keys show without labels only when even those don't fit. Below 768 px the bar is hidden.
-- **A rail beside the content stacks above it when the content would get too narrow:** the issue page's properties under 840 px of main view, a document's rail under 720 px of its area. A stacked document rail lists three linked issues and a button for the rest, and its properties go below the text, so the text stays in view.
+- **A rail beside the content stacks above it when the content would get too narrow:** the issue page's properties under 840 px of main view, a document's rail under 720 px of its area. A stacked document rail lists three linked issues and the first five entries of the table of contents, each with a button for the rest, and its properties go below the text, so the text stays in view.
 - **Only the board scrolls sideways,** inside its own columns.
 
 What each surface shows without a click:
@@ -314,6 +314,7 @@ Use the shared components in `apps/web/src/components/ui/`; change a component t
 
 - **Buttons:** one primary button per view at most (`button-primary`); the rest are quiet (ghost or outline). Icon-only buttons have an accessible name and a tooltip.
 - **Issue rows and lists:** `issue-row`, 36 px high, hover fills with `muted`, the selected row is marked with the accent. Issue IDs use `issue-id` (Geist Mono, muted).
+- **Table of contents:** a long document's rail shows "On this page", its headings nested by level (12 px a level) on a 1 px line, each a link to its section. The current section has a 2 px `primary` bar over the line and its text in `foreground` at medium weight; the rest are `muted-foreground`. Choosing one scrolls there at once, with no smooth scroll, and the URL names the section.
 - **Menus and popovers:** `menu`, `surface` background, `md` radius, the popover shadow.
 - **Dialogs and the command palette:** `dialog`, `lg` radius. Create opens a compact dialog with the title focused and `⌘ Enter` to save.
 - **Keyboard chips:** `kbd`, shown in menus, tooltips and the palette so users learn shortcuts by using the app.
