@@ -460,7 +460,12 @@ export function createShipfr(ports: Ports): Shipfr {
 					)
 				).flat();
 				const found = await search(
-					{ content: reader.content, index: ports.index, clock: ports.clock },
+					{
+						content: reader.content,
+						index: ports.index,
+						clock: ports.clock,
+						claims: claims.reader,
+					},
 					scope,
 					input,
 				);

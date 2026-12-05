@@ -423,3 +423,147 @@ describe("the query", () => {
 		);
 	});
 });
+
+describe("search filters (SHIP-311.2)", () => {
+	const HOLDER = { token: "a".repeat(43), actor: "Ship-CL9", via: "cli" } as const;
+	function filtered() {
+		const content = new MemoryContent()
+			.descriptor(ROOT, descriptorText(ATLAS_UID, "ATL", "Atlas", MOUNTS))
+			.issue(
+				ROOT,
+				"ATL-1-backup.md",
+				issueText(1, { title: '"Backup the store"', type: "bug", assignee: "Ada" }, [
+					"labels:",
+					"  - Store",
+					"  - cli",
+				]),
+			)
+			.issue(
+				ROOT,
+				"ATL-2-backup.md",
+				issueText(2, { title: '"Backup docs"', type: "feature", status: "done" }, [
+					"labels:",
+					"  - store",
+				]),
+			)
+			.issue(
+				ROOT,
+				"ATL-3-other.md",
+				issueText(3, { title: '"Other work"', type: "feature", assignee: "bo" }),
+			)
+			.document(ROOT, "docs/backup.md", "# Backup\n\nHow to backup.\n");
+		const registry = new MemoryRegistry().with({ uid: ATLAS_UID, path: ROOT, added_at: ADDED });
+		const ports = memoryPorts(content, registry);
+		return { ports, api: createShipfr(ports) };
+	}
+	const scope = { cwd: ROOT };
+
+	it("narrows text matches by kind, type, status, label and assignee, and says which kinds it left out", async () => {
+		const { api } = filtered();
+		const kinds = value(await api.search({ scope, query: "backup", kind: ["document"] }));
+		expect(where(kinds)).toStrictEqual(["docs/backup.md"]);
+		expect(kinds).toMatchObject({
+			filters: { kind: ["document"] },
+			kinds: { issue: 2, document: 1, comment: 0 },
+			kinds_left_out: [],
+			total: 1,
+		});
+
+		const typed = value(await api.search({ scope, query: "backup", type: "BUG" }));
+		expect(where(typed)).toStrictEqual(["ATL-1"]);
+		expect(typed).toMatchObject({
+			filters: { type: "bug" },
+			kinds_left_out: ["document", "comment"],
+		});
+		expect(
+			where(value(await api.search({ scope, query: "backup", label: ["store,CLI"] }))),
+		).toStrictEqual(["ATL-1"]);
+		expect(
+			where(value(await api.search({ scope, query: "backup", assignee: "ADA" }))),
+		).toStrictEqual(["ATL-1"]);
+		// A status by slug, by label, or by category.
+		expect(
+			where(value(await api.search({ scope, query: "backup", status: "done" }))),
+		).toStrictEqual(["ATL-2"]);
+		expect(
+			where(value(await api.search({ scope, query: "backup", status: "to do" }))),
+		).toStrictEqual(["ATL-1"]);
+		const category = value(await api.search({ scope, query: "backup", status: "unstarted" }));
+		expect(where(category)).toStrictEqual(["ATL-1"]);
+		expect(category.filters).toStrictEqual({
+			status: "unstarted",
+			statuses: [{ project: "ATL", slugs: ["todo"] }],
+		});
+	});
+
+	it("lists what the filters keep when there are no words, issues in their manual order", async () => {
+		const { api } = filtered();
+		const listed = value(await api.search({ scope, query: "", type: "feature" }));
+		expect(where(listed)).toStrictEqual(["ATL-2", "ATL-3"]);
+		expect(listed).toMatchObject({
+			query: "",
+			total: 2,
+			kinds: { issue: 2, document: 0, comment: 0 },
+		});
+		expect(listed.hits[0]?.snippet).toBe("Body of 2.");
+		const docs = value(await api.search({ scope, query: "", kind: ["document"] }));
+		expect(where(docs)).toStrictEqual(["docs/backup.md"]);
+		expect(error(await api.search({ scope, query: "  " }))).toMatchObject({
+			code: "invalid_input",
+			details: { field: "query" },
+		});
+	});
+
+	it("refuses an unknown status or type with the known ones listed, and an unknown kind", async () => {
+		const { api } = filtered();
+		const status = error(await api.search({ scope, query: "backup", status: "shipped" }));
+		expect(status).toMatchObject({ code: "invalid_input", details: { field: "status" } });
+		expect(status.message).toContain("todo, in_progress, review, done");
+		expect(status.message).toContain("To Do");
+		expect(status.message).toContain("backlog, unstarted, started, review, done, canceled");
+		const type = error(await api.search({ scope, query: "backup", type: "chore" }));
+		expect(type).toMatchObject({
+			code: "invalid_input",
+			details: { field: "type", allowed: ["bug", "feature"] },
+		});
+		expect(type.message).toContain("bug, feature");
+		expect(
+			error(await api.search({ scope, query: "backup", kind: ["issue", "page" as "issue"] })),
+		).toMatchObject({ code: "invalid_input", details: { field: "kind" } });
+		expect(error(await api.search({ scope, query: "backup", label: ["a,,b"] }))).toMatchObject({
+			code: "invalid_input",
+			details: { field: "label" },
+		});
+	});
+
+	it("keeps the issues a live claim's holder holds, and counts each filter's values when asked", async () => {
+		const { api } = filtered();
+		value(await api.claimIssue({ scope, ref: "ATL-2", holder: HOLDER }));
+		const claimed = value(await api.search({ scope, query: "backup", claimed_by: "ship-cl9" }));
+		expect(where(claimed)).toStrictEqual(["ATL-2"]);
+		expect(claimed.filters).toStrictEqual({ claimed_by: "ship-cl9" });
+		expect(
+			where(value(await api.search({ scope, query: "", claimed_by: "nobody" }))),
+		).toStrictEqual([]);
+
+		const faceted = value(await api.search({ scope, query: "backup", facets: true }));
+		expect(faceted.facets).toStrictEqual({
+			status: [
+				{ value: "done", count: 1, label: "Done", category: "done" },
+				{ value: "todo", count: 1, label: "To Do", category: "unstarted" },
+			],
+			type: [
+				{ value: "bug", count: 1 },
+				{ value: "feature", count: 1 },
+			],
+			label: [
+				{ value: "store", count: 2 },
+				{ value: "cli", count: 1 },
+			],
+			assignee: [{ value: "Ada", count: 1 }],
+			claimed_by: [{ value: "Ship-CL9", count: 1 }],
+		});
+		// Without facets asked, none are counted.
+		expect(value(await api.search({ scope, query: "backup" })).facets).toBeUndefined();
+	});
+});

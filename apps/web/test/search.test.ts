@@ -1,7 +1,9 @@
 import type { IndexStatus, ProjectRef } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import {
+	filtersOf,
 	groupHits,
+	hasFilters,
 	hitHref,
 	hitKey,
 	indexLabel,
@@ -11,6 +13,7 @@ import {
 	type SearchHit,
 	searchParams,
 	snippetParts,
+	withFilter,
 } from "../src/search.ts";
 
 const ATLAS: ProjectRef = {
@@ -300,5 +303,63 @@ describe("comment hits (ADR 0021, SHIP-300.5)", () => {
 	it("are left out of the palette, which opens issues and documents", () => {
 		const hits = paletteHits([issue("ATL-1"), comment, doc("docs/a.md")]);
 		expect(hits.map((hit) => hit.kind)).toEqual(["issue", "document"]);
+	});
+});
+
+describe("search filters in the URL (SHIP-311.2)", () => {
+	it("reads each filter from the URL, lists comma-separated, and drops what isn't one", () => {
+		expect(
+			searchParams({
+				q: "backup",
+				kind: "issue,document",
+				type: "bug",
+				status: "done",
+				label: "ops,web",
+				assignee: "ada",
+				claimed_by: "ship-cl9",
+				other: "x",
+			}),
+		).toStrictEqual({
+			q: "backup",
+			kind: "issue,document",
+			type: "bug",
+			status: "done",
+			label: "ops,web",
+			assignee: "ada",
+			claimed_by: "ship-cl9",
+		});
+		expect(searchParams({ q: "", kind: "", type: 3 })).toStrictEqual({ q: "" });
+	});
+
+	it("turns the URL's filters into the service's, unknown kinds dropped", () => {
+		expect(filtersOf({ q: "" })).toStrictEqual({});
+		expect(hasFilters({ q: "x" })).toBe(false);
+		const params = {
+			q: "",
+			kind: "issue,page,document",
+			status: "done",
+			label: "ops, web",
+			claimed_by: "ship-cl9",
+		};
+		expect(filtersOf(params)).toStrictEqual({
+			kind: ["issue", "document"],
+			status: "done",
+			label: ["ops", "web"],
+			claimed_by: "ship-cl9",
+		});
+		expect(hasFilters(params)).toBe(true);
+	});
+
+	it("sets, toggles and clears one filter, keeping the rest", () => {
+		const params = { q: "backup", project: "ATL", label: "ops" };
+		expect(withFilter(params, "status", "done")).toStrictEqual({ ...params, status: "done" });
+		expect(withFilter({ ...params, status: "done" }, "status", "done")).toStrictEqual(params);
+		expect(withFilter(params, "label", "web")).toStrictEqual({ ...params, label: "ops,web" });
+		expect(withFilter({ ...params, label: "ops,web" }, "label", "ops")).toStrictEqual({
+			...params,
+			label: "web",
+		});
+		expect(withFilter(params, "label", null)).toStrictEqual({ q: "backup", project: "ATL" });
+		expect(withFilter(params, "kind", "issue")).toStrictEqual({ ...params, kind: "issue" });
 	});
 });

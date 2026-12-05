@@ -101,7 +101,7 @@ export interface MilestoneChoice extends MilestoneName {
 	readonly title: string | null;
 }
 
-const TRIGGER =
+export const FILTER_TRIGGER =
 	"flex h-7 items-center gap-1.5 rounded-md border px-2 text-muted-foreground text-xs outline-none transition-colors duration-100 ease-out hover:bg-muted/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-2 data-popup-open:bg-muted data-popup-open:text-foreground";
 
 /**
@@ -232,7 +232,7 @@ export function IssueFilterMenu({
 	return (
 		<div ref={bar} className="flex flex-wrap items-center gap-2">
 			<Menu open={open} onOpenChange={onOpenChange}>
-				<MenuTrigger data-issue-filter="" aria-keyshortcuts="F" className={TRIGGER}>
+				<MenuTrigger data-issue-filter="" aria-keyshortcuts="F" className={FILTER_TRIGGER}>
 					<ListFilter className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
 					Filter
 					<Kbd className="@max-[640px]/header:hidden">F</Kbd>
@@ -357,7 +357,7 @@ export function IssueFilterMenu({
 }
 
 /** One field of the filter: its item in the first menu, opening its values beside it. */
-function FieldMenu({
+export function FieldMenu({
 	field,
 	label,
 	children,
@@ -419,11 +419,12 @@ function Values({
 	);
 }
 
-function Count({ n }: { n: number }): ReactElement {
+export function Count({ n }: { n: number }): ReactElement {
 	return <span className="text-muted-foreground text-xs tabular-nums">{n}</span>;
 }
 
-function Chip({
+/** A filter that is on, with a button that takes it away. */
+export function Chip({
 	field,
 	label,
 	onRemove,
@@ -485,7 +486,7 @@ export function IssueSortMenu({
 	const issueView = useIssueView();
 	return (
 		<Menu>
-			<MenuTrigger data-issue-sort="" className={TRIGGER}>
+			<MenuTrigger data-issue-sort="" className={FILTER_TRIGGER}>
 				<ArrowDownUp className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
 				{manual ? "Display" : `${SORT_LABEL[sort.key]}`}
 			</MenuTrigger>

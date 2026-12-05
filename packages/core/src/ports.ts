@@ -1243,7 +1243,21 @@ export interface IndexEntry {
 	};
 	/** Where each heading is in `text.body`, for naming the section a match is in. */
 	readonly headings: readonly IndexHeading[];
+	/**
+	 * The issue values search filters compare (SHIP-311.2): its type in lower case, its assignee as written, its labels
+	 * as written; null or empty for a document or a comment.
+	 */
+	readonly issueType: string | null;
+	readonly assignee: string | null;
+	readonly labels: readonly string[];
+	/** Where the issue sorts in its project's manual order (ADR 0018): its rank, else its ID's number key; else null. */
+	readonly place: string | null;
+	/** Fields the issue's file breaks (all of them when it can't be parsed): a filter on one keeps the issue. */
+	readonly unread: readonly IndexFilterField[];
 }
+
+/** The issue fields a search filter compares; a file that breaks one is kept by that filter, so a problem never hides. */
+export type IndexFilterField = "status" | "type" | "labels" | "assignee";
 
 /** A heading of an indexed body: its text, at `[at, end)` of the plain body in UTF-16 code units. */
 export interface IndexHeading {
@@ -1290,6 +1304,44 @@ export interface IndexQuery {
 	 */
 	readonly limit: number;
 	readonly offset: number;
+	/**
+	 * Narrows the answer, exact rows included (SHIP-311.2). With `list` and no terms, the answer is every row the filter
+	 * keeps: issues in their project's manual order (`place`, none last), then documents and comments by path.
+	 */
+	readonly filter?: IndexFilter;
+	/** With no terms: answer every row the filter keeps, rather than the exact rows only. */
+	readonly list?: boolean;
+}
+
+/**
+ * What a search keeps (SHIP-311.2); null or empty: no filter on that field. Any issue filter (statuses, type, labels,
+ * assignee, uids) keeps issues only. An issue that breaks a field (`unread`) is kept by that field's filter, and one
+ * without a status by the status filter, as `issue list` does.
+ */
+export interface IndexFilter {
+	readonly kinds: readonly IndexEntry["kind"][] | null;
+	/** The slugs each project keeps; a project not listed keeps none of its issues. */
+	readonly statuses:
+		| readonly { readonly projectUid: string; readonly slugs: readonly string[] }[]
+		| null;
+	/** In lower case. */
+	readonly type: string | null;
+	/** In lower case (`toLowerCase`); an issue must have every one. */
+	readonly labels: readonly string[];
+	/** In lower case. */
+	readonly assignee: string | null;
+	/** Only these issues (the live claims of `claimed_by`). */
+	readonly uids: readonly string[] | null;
+	/** Count each filter's values among the matches; `holders` are the claim holders and the issues each holds. */
+	readonly facets: {
+		readonly holders: readonly { readonly name: string; readonly uids: readonly string[] }[];
+	} | null;
+}
+
+/** A value and how many matches have it. */
+export interface IndexCount {
+	readonly value: string;
+	readonly count: number;
 }
 
 /** Some text and the matched words in it, `[start, end)` in UTF-16 code units. */
@@ -1340,8 +1392,23 @@ export interface IndexAnswer {
 	 * 1), then the project and the path.
 	 */
 	readonly rows: readonly IndexRow[];
-	/** Every text match other than the exact ones. */
+	/** Every text match other than the exact ones (with no terms and a filter: every row it keeps). */
 	readonly total: number;
+	/** With a filter: the matches of each kind under every filter but the kinds, exact rows included. */
+	readonly kinds?: Readonly<Record<IndexEntry["kind"], number>>;
+	/** With a type filter: every type the issues of the projects searched have, in lower case, sorted. */
+	readonly types?: readonly string[];
+	/**
+	 * With `facets`: each filter's values among the matches, counted under every other filter (labels under their own
+	 * too); statuses by slug, labels and assignees folded to lower case, holders by name. Most first, then by value.
+	 */
+	readonly facets?: {
+		readonly status: readonly IndexCount[];
+		readonly type: readonly IndexCount[];
+		readonly label: readonly IndexCount[];
+		readonly assignee: readonly IndexCount[];
+		readonly holder: readonly IndexCount[];
+	};
 }
 
 /** What one search or rebuild writes in one transaction, and the question it then answers. */

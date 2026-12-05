@@ -214,13 +214,21 @@ const normalize = (word: string): string =>
 		.toLowerCase()
 		.replace(/[\s-]+/g, "_");
 
+/** The state a word names, by slug or by label, in any case; undefined when it names none. */
+export function findState(
+	word: string,
+	states: readonly WorkflowState[],
+): WorkflowState | undefined {
+	const wanted = normalize(word);
+	return states.find((s) => s.slug === wanted || normalize(s.label) === wanted);
+}
+
 /**
  * One of the workflow's states by its slug or label, in any case, with spaces or hyphens for underscores. Anything
  * else is `invalid_input` listing the states (`details.states`).
  */
 export function parseState(word: string, states: readonly WorkflowState[]): Outcome<string> {
-	const wanted = normalize(word);
-	const state = states.find((s) => s.slug === wanted || normalize(s.label) === wanted);
+	const state = findState(word, states);
 	if (state !== undefined) return success(state.slug);
 	const slugs = states.map((s) => s.slug).join(", ");
 	const labels = states.map((s) => s.label).join(", ");

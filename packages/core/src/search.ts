@@ -1,24 +1,34 @@
 import {
+	type ClaimView,
 	COMMENTS_FOLDER,
 	type Diagnostic,
 	type Outcome,
 	type ProjectDetail,
 	type ProjectRef,
+	SEARCH_KINDS,
 	SEARCH_LIMIT_DEFAULT,
 	SEARCH_LIMIT_MAX,
 	SEARCH_QUERY_MAX,
+	type SearchFacets,
+	type SearchFilters,
 	type SearchHit,
 	type SearchInput,
+	type SearchKind,
 	type SearchResult,
+	WORKFLOW_CATEGORIES,
+	type WorkflowCategory,
 	type WorkflowState,
 } from "@shipfr/contracts";
+import { liveClaims } from "./claims.ts";
 import { currentFiles, type IndexPorts, idKeyOf, updateOf } from "./index-files.ts";
 import { ISSUES_FOLDER } from "./issue-view.ts";
 import { refOf } from "./issues.ts";
 import { failure, success } from "./outcome.ts";
 import type {
+	ClaimReader,
 	Clock,
 	IndexAnswer,
+	IndexFilter,
 	IndexNote,
 	IndexRow,
 	IndexSession,
@@ -27,8 +37,8 @@ import type {
 import { PortFailure } from "./ports.ts";
 import { exactOf, parseTerms } from "./search-query.ts";
 import { type Snippet, snippetAround, snippetHead } from "./snippet.ts";
-import { isStateSlug } from "./values.ts";
-import { readWorkflow } from "./workflow.ts";
+import { isIssueType, isStateSlug } from "./values.ts";
+import { findState, readWorkflow } from "./workflow.ts";
 
 /** What a search runs over: the projects in scope, and whether that is the whole workspace. */
 export interface SearchScope {
@@ -44,11 +54,16 @@ export interface SearchScope {
 export function checkSearchInput(input: SearchInput): Outcome<null> {
 	const bad = (field: string, message: string, hint: string): Outcome<null> =>
 		failure("invalid_input", message, { hint, details: { field } });
-	if (typeof input.query !== "string" || input.query.trim() === "") {
+	if (typeof input.query !== "string") {
+		return bad("query", "The search query must be a text.", "Give a word to search for.");
+	}
+	const filters = checkFilters(input);
+	if (!filters.ok) return filters;
+	if (input.query.trim() === "" && !hasFilter(input)) {
 		return bad(
 			"query",
 			"The search query is empty.",
-			"Give a word to search for, an ID or a path.",
+			"Give a word to search for, an ID or a path, or a filter such as --status or --kind.",
 		);
 	}
 	if (input.query.length > SEARCH_QUERY_MAX) {
@@ -102,6 +117,100 @@ export function checkSearchInput(input: SearchInput): Outcome<null> {
 	return success(null);
 }
 
+/** The filters an input names, any of them (SHIP-311.2). */
+function hasFilter(input: SearchInput): boolean {
+	return (
+		(input.kind?.length ?? 0) > 0 ||
+		input.type !== undefined ||
+		input.status !== undefined ||
+		(input.label?.length ?? 0) > 0 ||
+		input.assignee !== undefined ||
+		input.claimed_by !== undefined
+	);
+}
+
+/** Whether an issue filter is on: documents and comments have none of these fields. */
+function hasIssueFilter(input: SearchInput): boolean {
+	return (
+		input.type !== undefined ||
+		input.status !== undefined ||
+		(input.label?.length ?? 0) > 0 ||
+		input.assignee !== undefined ||
+		input.claimed_by !== undefined
+	);
+}
+
+/** The filters' forms; whether a status or a type is known is checked once the projects are read. */
+function checkFilters(input: SearchInput): Outcome<null> {
+	const bad = (field: string, message: string, hint: string): Outcome<null> =>
+		failure("invalid_input", message, { hint, details: { field } });
+	if (input.kind !== undefined) {
+		if (!Array.isArray(input.kind) || input.kind.length === 0) {
+			return bad("kind", "kind must list at least one kind.", `Use ${SEARCH_KINDS.join(", ")}.`);
+		}
+		const unknown = input.kind.find((kind) => !SEARCH_KINDS.includes(kind));
+		if (unknown !== undefined) {
+			return bad(
+				"kind",
+				`${JSON.stringify(unknown)} is not a kind. Use one of ${SEARCH_KINDS.join(", ")}.`,
+				"Leave it out to search every kind.",
+			);
+		}
+	}
+	for (const field of ["type", "status", "assignee", "claimed_by"] as const) {
+		const given = input[field];
+		if (given === undefined) continue;
+		if (typeof given !== "string" || given.trim() === "" || given.includes("\0")) {
+			return bad(field, `The ${field} filter must be a non-empty text.`, "Leave it out for any.");
+		}
+		if (given.length > SEARCH_QUERY_MAX) {
+			return bad(
+				field,
+				`The ${field} filter is too long.`,
+				`Use at most ${SEARCH_QUERY_MAX} characters.`,
+			);
+		}
+	}
+	if (input.type !== undefined && !isIssueType(input.type.trim().toLowerCase())) {
+		return bad(
+			"type",
+			`${JSON.stringify(input.type)} is not a type: a letter, then letters, digits and hyphens, such as feature or bug.`,
+			"Leave it out for any type.",
+		);
+	}
+	const labels = labelsOf(input.label);
+	if (!labels.ok) return labels;
+	if (input.facets !== undefined && typeof input.facets !== "boolean") {
+		return bad("facets", "facets must be true or false.", "Leave it out not to count them.");
+	}
+	return success(null);
+}
+
+/** The labels asked for: each value may hold several, comma-separated; trimmed, each once (ignoring case), in order. */
+function labelsOf(given: readonly string[] | undefined): Outcome<readonly string[]> {
+	if (given === undefined) return success([]);
+	if (!Array.isArray(given) || given.some((value) => typeof value !== "string")) {
+		return failure("invalid_input", "The label filter must be a list of texts.", {
+			details: { field: "label" },
+		});
+	}
+	const labels: string[] = [];
+	for (const entry of given as readonly string[]) {
+		const parts = entry.split(",").map((part: string) => part.trim());
+		if (parts.some((part) => part === "")) {
+			return failure(
+				"invalid_input",
+				`${JSON.stringify(entry)} is not a label filter: give one or more labels, separated with commas.`,
+				{ details: { field: "label", value: entry } },
+			);
+		}
+		for (const part of parts) {
+			if (!labels.some((label) => label.toLowerCase() === part.toLowerCase())) labels.push(part);
+		}
+	}
+	return success(labels);
+}
+
 /**
  * Finds issues and documents (SHIP-31, SHIP-32, ADR 0011). First it brings the index up to date with the files of
  * every project in scope, reading only the files whose stamps differ, then it answers in the same transaction: the
@@ -109,7 +218,7 @@ export function checkSearchInput(input: SearchInput): Outcome<null> {
  * runtime store (SHIP-45). When the index file is busy, the search runs again on an index in memory.
  */
 export async function search(
-	ports: IndexPorts & { readonly clock: Clock },
+	ports: IndexPorts & { readonly clock: Clock; readonly claims?: ClaimReader },
 	scope: SearchScope,
 	input: SearchInput,
 ): Promise<Outcome<SearchResult>> {
@@ -130,8 +239,28 @@ export async function search(
 			message: `${project.path} was not searched: the project is unavailable (its folder can't be read).`,
 		}),
 	);
+	const kinds = input.kind === undefined ? null : [...new Set(input.kind)];
+	const issueFilter = hasIssueFilter(input);
+	const kindsLeftOut: SearchKind[] = issueFilter
+		? (kinds ?? SEARCH_KINDS).filter((kind) => kind !== "issue")
+		: [];
+	const labels = labelsOf(input.label);
+	if (!labels.ok) return labels;
+	const type = input.type?.trim().toLowerCase() ?? null;
+	const assignee = input.assignee?.trim() ?? null;
+	const claimedBy = input.claimed_by?.trim() ?? null;
+	const filters: SearchFilters = {
+		...(kinds === null ? {} : { kind: kinds }),
+		...(type === null ? {} : { type }),
+		...(labels.value.length === 0 ? {} : { label: labels.value }),
+		...(assignee === null ? {} : { assignee }),
+		...(claimedBy === null ? {} : { claimed_by: claimedBy }),
+	};
 	const empty: SearchResult = {
 		query: input.query,
+		filters,
+		kinds: { issue: 0, document: 0, comment: 0 },
+		kinds_left_out: kindsLeftOut,
 		scope: scope.kind,
 		projects: searched.map(refOf),
 		hits: [],
@@ -143,13 +272,103 @@ export async function search(
 	};
 	if (searched.length === 0) return success(empty, unread);
 
+	// Each project's states as its workflow names them, read once; null while the workflow is invalid.
+	const workflows = new Map<string, readonly WorkflowState[] | null>();
+	const statesIn = async (project: ProjectDetail): Promise<readonly WorkflowState[] | null> => {
+		let states = workflows.get(project.uid);
+		if (states === undefined) {
+			states = (await readWorkflow(ports.content, project)).definition?.states ?? null;
+			workflows.set(project.uid, states);
+		}
+		return states;
+	};
+
+	// A status names a state in each project's own workflow, else a category (SHIP-311.2).
+	let statuses: { project: ProjectDetail; slugs: string[] }[] | null = null;
+	if (input.status !== undefined) {
+		const word = input.status.trim();
+		const category = WORKFLOW_CATEGORIES.find((each) => each === word.toLowerCase());
+		statuses = [];
+		const known = new Map<string, string>();
+		let named = category !== undefined;
+		for (const project of searched) {
+			const states = await statesIn(project);
+			if (states === null) {
+				// An invalid workflow: its statuses are checked for their form only (ADR 0012).
+				statuses.push({ project, slugs: [word] });
+				named = true;
+				continue;
+			}
+			for (const state of states) if (!known.has(state.slug)) known.set(state.slug, state.label);
+			const state = findState(word, states);
+			if (state !== undefined) named = true;
+			statuses.push({
+				project,
+				slugs:
+					state !== undefined
+						? [state.slug]
+						: states.filter((each) => each.category === category).map((each) => each.slug),
+			});
+		}
+		if (!named) {
+			return failure(
+				"invalid_input",
+				`${JSON.stringify(word)} is not a status. Use one of ${[...known.keys()].join(", ")} (or ${[...known.values()].join(", ")}), or a category: ${WORKFLOW_CATEGORIES.join(", ")}.`,
+				{
+					hint: "Leave it out for any status.",
+					details: {
+						field: "status",
+						value: word,
+						allowed: [...known.keys()],
+						categories: WORKFLOW_CATEGORIES,
+					},
+				},
+			);
+		}
+	}
+
+	// Live claims, read-only and only when a filter or the facets need them: claimed_by keeps the issues held.
+	const held: { issueUid: string; view: ClaimView }[] = [];
+	const claimWarnings: Diagnostic[] = [];
+	if ((claimedBy !== null || input.facets === true) && ports.claims !== undefined) {
+		for (const project of searched) {
+			const live = await liveClaims(ports.claims, ports.clock, project.uid);
+			claimWarnings.push(...live.warnings);
+			for (const [issueUid, view] of live.claims) held.push({ issueUid, view });
+		}
+	}
+	const holders: { name: string; uids: string[] }[] = [];
+	for (const { issueUid, view } of held) {
+		const found = holders.find((each) => each.name.toLowerCase() === view.actor.toLowerCase());
+		if (found === undefined) holders.push({ name: view.actor, uids: [issueUid] });
+		else found.uids.push(issueUid);
+	}
+
+	const filter: IndexFilter = {
+		kinds,
+		statuses:
+			statuses === null
+				? null
+				: statuses.map(({ project, slugs }) => ({ projectUid: project.uid, slugs })),
+		type,
+		labels: labels.value.map((label) => label.toLowerCase()),
+		assignee: assignee?.toLowerCase() ?? null,
+		uids:
+			claimedBy === null
+				? null
+				: (holders.find((each) => each.name.toLowerCase() === claimedBy.toLowerCase())?.uids ?? []),
+		facets: input.facets === true ? { holders } : null,
+	};
+	const listing = input.query.trim() === "";
 	const query = {
 		projectUids: searched.map((project) => project.uid),
-		terms: parseTerms(input.query),
-		exact: exactOf(input.query, idKeyOf),
+		terms: listing ? [] : parseTerms(input.query),
+		exact: listing ? { idKey: null, uid: null, pathFold: "" } : exactOf(input.query, idKeyOf),
 		// The store pages the whole answer, so it marks the matches of the rows shown only.
 		limit,
 		offset,
+		filter,
+		list: listing,
 	};
 	const run = async (session: IndexSession): Promise<IndexAnswer> => {
 		const updates: IndexUpdate[] = [];
@@ -190,6 +409,21 @@ export async function search(
 		answer = await run(session);
 	}
 
+	// A type is known when an issue of the projects searched has it: types are free-form slugs (ADR 0017).
+	if (type !== null && answer.types !== undefined && !answer.types.includes(type)) {
+		const names = searched.map((project) => project.key ?? project.uid).join(", ");
+		return failure(
+			"invalid_input",
+			answer.types.length === 0
+				? `${JSON.stringify(type)} is not a type: no issue in ${names} has a type.`
+				: `${JSON.stringify(type)} is not a type of any issue in ${names}. Use one of ${answer.types.join(", ")}.`,
+			{
+				hint: "Leave it out for any type.",
+				details: { field: "type", value: type, allowed: answer.types },
+			},
+		);
+	}
+
 	const byUid = new Map(searched.map((project) => [project.uid, project]));
 	const page = [
 		...answer.exact.slice(offset, offset + limit).map((row) => ({ row, exact: true })),
@@ -202,7 +436,29 @@ export async function search(
 	)) {
 		const project = byUid.get(uid);
 		if (project === undefined) continue;
-		states.set(uid, (await readWorkflow(ports.content, project)).definition?.states ?? []);
+		states.set(uid, (await statesIn(project)) ?? []);
+	}
+	let facets: SearchFacets | undefined;
+	if (answer.facets !== undefined) {
+		const stateOf = async (
+			slug: string,
+		): Promise<{ label: string | null; category: WorkflowCategory | null }> => {
+			for (const project of searched) {
+				const found = (await statesIn(project))?.find((state) => state.slug === slug);
+				if (found !== undefined) return { label: found.label, category: found.category };
+			}
+			return { label: null, category: null };
+		};
+		const status = [];
+		for (const each of answer.facets.status)
+			status.push({ ...each, ...(await stateOf(each.value)) });
+		facets = {
+			status,
+			type: answer.facets.type,
+			label: answer.facets.label,
+			assignee: answer.facets.assignee,
+			claimed_by: answer.facets.holder,
+		};
 	}
 	const hits = page.flatMap(({ row, exact }) => {
 		const project = byUid.get(row.projectUid);
@@ -213,11 +469,25 @@ export async function search(
 	return success(
 		{
 			...empty,
+			filters: {
+				...filters,
+				...(statuses === null || input.status === undefined
+					? {}
+					: {
+							status: input.status.trim(),
+							statuses: statuses.map(({ project, slugs }) => ({
+								project: project.key ?? project.uid,
+								slugs,
+							})),
+						}),
+			},
+			kinds: answer.kinds ?? empty.kinds,
+			...(facets === undefined ? {} : { facets }),
 			hits,
 			total: answer.exact.length + answer.total,
 			index: session.mode,
 		},
-		[...unread, ...notes.map(noteWarning)],
+		[...unread, ...claimWarnings, ...notes.map(noteWarning)],
 	);
 }
 

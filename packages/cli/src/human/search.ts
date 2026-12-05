@@ -23,12 +23,17 @@ import {
  */
 export function searchResult(result: SearchResult, ctx: HumanContext): string {
 	const { style } = ctx;
+	const filtered = filtersText(result);
 	if (result.hits.length === 0) {
 		const where =
 			result.scope === "workspace"
 				? `${count(result.projects.length, "project")}`
 				: (result.projects[0]?.key ?? result.projects[0]?.path ?? "the project");
-		return `No matches for ${JSON.stringify(result.query)} in ${where}.\n${leftOut(result, ctx)}`;
+		const what =
+			result.query.trim() === ""
+				? `Nothing in ${where} has ${filtered}.`
+				: `No matches for ${JSON.stringify(result.query)} in ${where}${filtered === "" ? "" : ` with ${filtered}`}.`;
+		return `${what}\n${kindsLeftOut(result, ctx)}${leftOut(result, ctx)}`;
 	}
 	const workspace = result.scope === "workspace";
 	const lines: string[] = [];
@@ -62,8 +67,38 @@ export function searchResult(result: SearchResult, ctx: HumanContext): string {
 		shown < result.total
 			? `, ${result.offset + 1} to ${shown} shown; --offset ${shown} for more`
 			: "";
-	lines.push("", style.dim(`${count(result.total, "match", "matches")}${more}.`));
-	return `${lines.join("\n")}\n${leftOut(result, ctx)}`;
+	lines.push(
+		"",
+		style.dim(
+			`${count(result.total, "match", "matches")}${filtered === "" ? "" : ` with ${filtered}`}${more}.`,
+		),
+	);
+	return `${lines.join("\n")}\n${kindsLeftOut(result, ctx)}${leftOut(result, ctx)}`;
+}
+
+/** The filters a search ran with, in words (SHIP-311.2): `type bug, label search and cli`; empty for none. */
+function filtersText(result: SearchResult): string {
+	const { filters } = result;
+	const and = (values: readonly string[]): string =>
+		values.length < 2
+			? (values[0] ?? "")
+			: `${values.slice(0, -1).join(", ")} and ${values.at(-1)}`;
+	return [
+		...(filters.kind === undefined ? [] : [`kind ${filters.kind.join(" or ")}`]),
+		...(filters.type === undefined ? [] : [`type ${filters.type}`]),
+		...(filters.status === undefined ? [] : [`status ${filters.status}`]),
+		...(filters.label === undefined ? [] : [`label ${and(filters.label)}`]),
+		...(filters.assignee === undefined ? [] : [`assignee ${filters.assignee}`]),
+		...(filters.claimed_by === undefined ? [] : [`claimed by ${filters.claimed_by}`]),
+	].join(", ");
+}
+
+/** The kinds an issue filter left out: documents and comments have no type, status, labels or owner. */
+function kindsLeftOut(result: SearchResult, ctx: HumanContext): string {
+	const kinds = result.kinds_left_out;
+	if (kinds.length === 0) return "";
+	const names = kinds.map((kind) => (kind === "document" ? "documents" : "comments")).join(" and ");
+	return `${ctx.style.dim(`${names[0]?.toUpperCase()}${names.slice(1)} left out: these filters are about issues.`)}\n`;
 }
 
 /** What a workspace search left out: archived projects (ADR 0013); unavailable ones come as warnings. */

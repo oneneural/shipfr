@@ -17,6 +17,7 @@ import {
 	type ProjectList,
 	type ProjectSummary,
 	type ReadyList,
+	type SearchInput,
 	type SearchResult,
 } from "@shipfr/contracts";
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
@@ -225,22 +226,33 @@ export const SEARCH_VIEW_LIMIT = 50;
  * Every search sits under `["search"]`, so any change refreshes the results on screen (`invalidationsFor`). The
  * previous results stay while the next arrive, so the list never blanks between keystrokes.
  */
-export const searchQuery = (query: string, projectUid: string | null, archived = false) =>
+export const searchQuery = (
+	query: string,
+	projectUid: string | null,
+	archived = false,
+	/** The search view's filters (SHIP-311.2); it also asks for each filter's values among the matches. */
+	filters: Pick<
+		SearchInput,
+		"kind" | "type" | "status" | "label" | "assignee" | "claimed_by"
+	> | null = null,
+) =>
 	queryOptions({
-		queryKey: ["search", projectUid ?? (archived ? "all+archived" : "all"), query],
+		queryKey: [
+			"search",
+			projectUid ?? (archived ? "all+archived" : "all"),
+			query,
+			...(filters === null ? [] : [filters]),
+		],
 		queryFn: (): Promise<SearchResult> =>
 			unwrap(
-				service.search(
-					projectUid === null
-						? {
-								scope: { cwd: NO_FOLDER },
-								all: true,
-								...(archived ? { archived: true } : {}),
-								query,
-								limit: SEARCH_VIEW_LIMIT,
-							}
-						: { scope: { cwd: NO_FOLDER, project: projectUid }, query, limit: SEARCH_VIEW_LIMIT },
-				),
+				service.search({
+					...(projectUid === null
+						? { scope: { cwd: NO_FOLDER }, all: true, ...(archived ? { archived: true } : {}) }
+						: { scope: { cwd: NO_FOLDER, project: projectUid } }),
+					query,
+					limit: SEARCH_VIEW_LIMIT,
+					...(filters === null ? {} : { ...filters, facets: true }),
+				}),
 			),
 		placeholderData: keepPreviousData,
 		retry: false,

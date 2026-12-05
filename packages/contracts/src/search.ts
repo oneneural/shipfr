@@ -12,9 +12,16 @@ export const SEARCH_QUERY_MAX = 500;
 /** About how many characters a hit's snippet shows, before its ellipses. */
 export const SEARCH_SNIPPET_CHARS = 160;
 
+/** What a hit can be: an issue, a document or a comment. */
+export type SearchKind = "issue" | "document" | "comment";
+
+export const SEARCH_KINDS: readonly SearchKind[] = ["issue", "document", "comment"];
+
 /**
  * Searches issues and documents (SHIP-31, SHIP-32). Words are all required, `"..."` makes a phrase, and the last word
- * also matches as the start of a longer word; there are no operators.
+ * also matches as the start of a longer word; there are no operators. Filters narrow it (SHIP-311.2): each one given
+ * must hold. `type`, `status`, `label`, `assignee` and `claimed_by` are issue fields, so with any of them documents
+ * and comments are left out (`kinds_left_out`).
  */
 export interface SearchInput {
 	/**
@@ -22,8 +29,25 @@ export interface SearchInput {
 	 * the folder is in no project.
 	 */
 	readonly scope: Scope;
-	/** At least one character, at most `SEARCH_QUERY_MAX`. */
+	/** At most `SEARCH_QUERY_MAX` characters; empty only when a filter is given, which then lists what it keeps. */
 	readonly query: string;
+	/** Kinds to keep, any of them; every kind when left out. */
+	readonly kind?: readonly SearchKind[];
+	/** An issue type slug, any case (ADR 0017); one the projects searched use. */
+	readonly type?: string;
+	/**
+	 * A state of the project's workflow, by slug or label in any case, else a category (`done` keeps every state of that
+	 * category); a workspace search resolves it in each project's own workflow.
+	 */
+	readonly status?: string;
+	/** Labels an issue must all have, compared ignoring case; each value may hold several, comma-separated. */
+	readonly label?: readonly string[];
+	/** The issue's assignee, compared ignoring case. */
+	readonly assignee?: string;
+	/** Who holds the issue's live claim (its actor), compared ignoring case. */
+	readonly claimed_by?: string;
+	/** Also count the values of each filter among the matches (`facets`), for a client that offers them. */
+	readonly facets?: boolean;
 	/** Search every registered project, wherever the command runs. Not with `scope.project`. */
 	readonly all?: boolean;
 	/** A workspace search also searches archived projects (ADR 0013); they are left out unless asked. */
@@ -108,8 +132,51 @@ export type SearchHit = IssueHit | DocumentHit | CommentHit;
  */
 export type IndexMode = "file" | "memory";
 
+/** The filters a search ran with, as resolved; a field is left out when not given. */
+export interface SearchFilters {
+	readonly kind?: readonly SearchKind[];
+	/** In lower case. */
+	readonly type?: string;
+	/** As given; `statuses` names the states it kept in each project. */
+	readonly status?: string;
+	readonly statuses?: readonly { readonly project: string; readonly slugs: readonly string[] }[];
+	readonly label?: readonly string[];
+	readonly assignee?: string;
+	readonly claimed_by?: string;
+}
+
+/** A value of a filter among the matches, and how many matches have it. */
+export interface SearchFacet {
+	readonly value: string;
+	readonly count: number;
+}
+
+/**
+ * The values of each filter among the matches, each counted under every other filter but not its own (so a client can
+ * offer the other choices); `label` is counted under its own too, since labels add up.
+ */
+export interface SearchFacets {
+	/** By slug, with the label and category of the first project's workflow that has it; null when none has it. */
+	readonly status: readonly (SearchFacet & {
+		readonly label: string | null;
+		readonly category: WorkflowCategory | null;
+	})[];
+	readonly type: readonly SearchFacet[];
+	readonly label: readonly SearchFacet[];
+	readonly assignee: readonly SearchFacet[];
+	readonly claimed_by: readonly SearchFacet[];
+}
+
 export interface SearchResult {
 	readonly query: string;
+	/** The filters as resolved; none given: `{}`. */
+	readonly filters: SearchFilters;
+	/** The matches of each kind under every filter but `kind`, exact ones included. */
+	readonly kinds: Readonly<Record<SearchKind, number>>;
+	/** Kinds an issue filter left out (documents and comments have no type, status, labels or owner). */
+	readonly kinds_left_out: readonly SearchKind[];
+	/** Only when `facets` was asked. */
+	readonly facets?: SearchFacets;
 	readonly scope: "project" | "workspace";
 	/** The projects searched. */
 	readonly projects: readonly ProjectRef[];

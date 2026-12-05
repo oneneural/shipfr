@@ -3,17 +3,19 @@ import { plainText } from "@shipfr/markdown";
 import { inBatches } from "./batches.ts";
 import { viewComment } from "./comments.ts";
 import { collectDocuments, readDocumentFile, resolveMounts } from "./docs.ts";
-import { normalizeIssueId } from "./issue-ids.ts";
+import { fileNameId, normalizeIssueId } from "./issue-ids.ts";
 import { viewIssue } from "./issue-view.ts";
 import type {
 	ContentReader,
 	IndexEntry,
+	IndexFilterField,
 	IndexHeading,
 	IndexKey,
 	IndexUpdate,
 	SearchIndex,
 	SourceRead,
 } from "./ports.ts";
+import { numberKey } from "./rank.ts";
 
 /** One file of a project as it is on disk now: its stamp, and how to read it into an index entry. */
 export interface CurrentFile {
@@ -85,6 +87,7 @@ export async function currentFiles(
 					links: [],
 					blockedBy: [],
 					parentUid: null,
+					...NO_ISSUE_VALUES,
 					...searched({ ref: path, title, labels: "", body }),
 				};
 			},
@@ -154,6 +157,11 @@ function issueEntry(name: string, stamp: string, read: SourceRead): IndexEntry {
  * An issue file's index entry from its view. The view must have been read with no workflow (`viewIssue` without
  * states), so its status is checked for its form only, as every row's is.
  */
+/** The number key of a readable ID, for the manual order of an issue without a rank (ADR 0018). */
+function placeOfNumber(id: string | null): string | null {
+	return id === null ? null : numberKey(id);
+}
+
 export function issueEntryOf(name: string, stamp: string, detail: IssueDetail): IndexEntry {
 	const searchable = detail.title !== null || detail.body !== null;
 	return {
@@ -170,6 +178,14 @@ export function issueEntryOf(name: string, stamp: string, detail: IssueDetail): 
 		links: detail.documents.map((path) => path.normalize("NFC")),
 		blockedBy: detail.blocked_by,
 		parentUid: detail.parent_uid ?? null,
+		issueType: detail.type?.toLowerCase() ?? null,
+		assignee: detail.assignee,
+		labels: detail.labels,
+		place: detail.rank ?? placeOfNumber(detail.id ?? fileNameId(name)),
+		// As `issue list`: a field the file breaks, or every field of a file that can't be parsed, is kept by its filter.
+		unread: FILTER_FIELDS.filter(
+			(field) => detail.body === null || detail.diagnostics.some((d) => d.key === field),
+		),
 		...searched({
 			ref: detail.id ?? "",
 			title: detail.title ?? "",
@@ -205,6 +221,7 @@ function commentEntry(
 		parentUid: file.issueUid,
 		actor: file.actor,
 		createdAt: file.createdAt,
+		...NO_ISSUE_VALUES,
 		...searched({ ref: id, title: "", labels: "", body: file.body ?? "" }),
 	};
 }
@@ -231,8 +248,22 @@ function unsearchable(
 		parentUid: null,
 		headings: [],
 		text: { ref: "", title: "", labels: "", headings: "", body: "" },
+		...NO_ISSUE_VALUES,
+		// An issue file that can't be read is kept by every filter, so a problem never hides behind one.
+		unread: kind === "issue" ? FILTER_FIELDS : [],
 	};
 }
+
+const FILTER_FIELDS: readonly IndexFilterField[] = ["status", "type", "labels", "assignee"];
+
+/** A document's or a comment's filter values: it has none of an issue's. */
+const NO_ISSUE_VALUES = {
+	issueType: null,
+	assignee: null,
+	labels: [],
+	place: null,
+	unread: [],
+} as const satisfies Pick<IndexEntry, "issueType" | "assignee" | "labels" | "place" | "unread">;
 
 /**
  * What an entry searches and shows of its text (SHIP-311.1): the body as plain text in NFC (so the headings' places

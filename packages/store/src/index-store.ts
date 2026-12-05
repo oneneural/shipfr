@@ -8,13 +8,16 @@ import {
 	unlinkSync,
 } from "node:fs";
 import { join } from "node:path";
-import type { DatabaseSync, StatementSync } from "node:sqlite";
+import type { DatabaseSync, SQLInputValue, StatementSync } from "node:sqlite";
 import type { IndexFileState, IndexFileView } from "@shipfr/contracts";
 import {
 	type IndexAnswer,
 	type IndexBatch,
+	type IndexCount,
 	type IndexEntry,
 	type IndexedIssue,
+	type IndexFilter,
+	type IndexFilterField,
 	type IndexHeading,
 	type IndexInspection,
 	type IndexKey,
@@ -40,7 +43,7 @@ import { errorCode } from "./io-failure.ts";
  * (SHIP-311.1): bodies as plain text with their headings (a column of their own and their places), and each issue's
  * `blocked_by` as rows, for ranking by links.
  */
-export const INDEX_SCHEMA_VERSION = 6;
+export const INDEX_SCHEMA_VERSION = 7;
 
 /** `PRAGMA application_id`, "SHPI": tells the index from the runtime store ("SHPR") and any other database. */
 const APPLICATION_ID = 0x53485049;
@@ -549,8 +552,9 @@ function apply(db: DatabaseSync, batch: IndexBatch): IndexAnswer | null {
 		dep: db.prepare("INSERT OR IGNORE INTO deps (entry_id, uid) VALUES (?, ?)"),
 		entry: db.prepare(
 			`INSERT INTO entries (project_uid, key, kind, path, stamp, ref_id, id_key, uid, status, mount, title, blocked_by,
-			parent_uid, actor, created_at, path_fold, path_nfc, searchable, head, headings)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+			parent_uid, actor, created_at, path_fold, path_nfc, searchable, head, headings, issue_type, assignee,
+			assignee_fold, labels_fold, place, unread)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
 		),
 		text: db.prepare(
 			"INSERT INTO texts (rowid, ref, title, labels, headings, body) VALUES (?, ?, ?, ?, ?, ?)",
@@ -615,6 +619,12 @@ function put(insert: Inserts, projectUid: string, key: IndexKey, entry: IndexEnt
 		entry.searchable ? 1 : 0,
 		body.slice(0, HEAD_CHARS),
 		JSON.stringify(entry.headings.map(({ at, end, text }) => [at, end, text])),
+		entry.issueType?.toLowerCase() ?? null,
+		entry.assignee,
+		entry.assignee?.toLowerCase() ?? null,
+		JSON.stringify([...new Set(entry.labels.map((label) => label.toLowerCase()))]),
+		entry.place,
+		entry.unread.length === 0 ? "" : `,${entry.unread.join(",")},`,
 	) as { id: number };
 	for (const link of entry.links) insert.link.run(id, link.normalize("NFC"));
 	for (const uid of entry.blockedBy) insert.dep.run(id, uid);
@@ -676,53 +686,251 @@ const LINKS = `CASE e.kind
 const TIER = `CASE WHEN e.id IN (SELECT rowid FROM texts WHERE texts MATCH ?) THEN 1
 	WHEN e.id IN (SELECT rowid FROM texts WHERE texts MATCH ?) THEN 2 ELSE 3 END`;
 
+/** One filter's part of a WHERE clause, and its values in order. */
+interface Where {
+	readonly sql: string;
+	readonly params: SQLInputValue[];
+}
+
+type Omit = "kinds" | "status" | "type" | "assignee" | "uids" | null;
+
+/**
+ * The filter as SQL over `entries e` (SHIP-311.2), leaving out one field for its facet. Any issue filter keeps issues
+ * only; a field the file breaks (`unread`) is kept by that field's filter, and so is an issue without a status.
+ */
+function filterWhere(filter: IndexFilter | undefined, omit: Omit = null): Where {
+	if (filter === undefined) return { sql: "1", params: [] };
+	const parts: string[] = [];
+	const params: SQLInputValue[] = [];
+	const unread = (field: IndexFilterField): string => `instr(e.unread, ',${field},') > 0`;
+	if (filter.kinds !== null && omit !== "kinds") {
+		parts.push("e.kind IN (SELECT value FROM json_each(?))");
+		params.push(JSON.stringify(filter.kinds));
+	}
+	if (
+		filter.statuses !== null ||
+		filter.type !== null ||
+		filter.labels.length > 0 ||
+		filter.assignee !== null ||
+		filter.uids !== null
+	) {
+		parts.push("e.kind = 'issue'");
+	}
+	if (filter.statuses !== null && omit !== "status") {
+		parts.push(
+			`(e.status IS NULL OR ${unread("status")} OR e.project_uid || char(31) || e.status IN (SELECT value FROM json_each(?)))`,
+		);
+		params.push(
+			JSON.stringify(
+				filter.statuses.flatMap(({ projectUid, slugs }) =>
+					slugs.map((slug) => `${projectUid}\u001f${slug}`),
+				),
+			),
+		);
+	}
+	if (filter.type !== null && omit !== "type") {
+		parts.push(`(${unread("type")} OR e.issue_type = ?)`);
+		params.push(filter.type);
+	}
+	if (filter.labels.length > 0) {
+		parts.push(
+			`(${unread("labels")} OR NOT EXISTS (SELECT 1 FROM json_each(?) w
+				WHERE w.value NOT IN (SELECT value FROM json_each(e.labels_fold))))`,
+		);
+		params.push(JSON.stringify(filter.labels));
+	}
+	if (filter.assignee !== null && omit !== "assignee") {
+		parts.push(`(${unread("assignee")} OR e.assignee_fold = ?)`);
+		params.push(filter.assignee);
+	}
+	if (filter.uids !== null && omit !== "uids") {
+		parts.push("e.uid IN (SELECT value FROM json_each(?))");
+		params.push(JSON.stringify(filter.uids));
+	}
+	return { sql: parts.length === 0 ? "1" : parts.join(" AND "), params };
+}
+
+/** Most first, then by value. */
+function counted(rows: readonly { value: string; n: number | bigint }[]): IndexCount[] {
+	return rows
+		.map((row) => ({ value: row.value, count: Number(row.n) }))
+		.filter((row) => row.count > 0)
+		.sort((a, b) => b.count - a.count || (a.value < b.value ? -1 : a.value > b.value ? 1 : 0));
+}
+
 function answer(db: DatabaseSync, query: IndexQuery): IndexAnswer {
 	const projects = JSON.stringify(query.projectUids);
-	const exact = db
-		.prepare(
-			`SELECT ${COLUMNS} FROM entries e
-			WHERE e.project_uid IN (SELECT value FROM json_each(?4)) AND (
-				(e.kind = 'issue' AND ((?1 IS NOT NULL AND e.id_key = ?1) OR (?2 IS NOT NULL AND e.uid = ?2)))
-				OR (e.kind = 'document' AND e.path_fold = ?3))
-			ORDER BY e.kind DESC, e.project_uid, e.path`,
-		)
-		.all(
-			query.exact.idKey,
-			query.exact.uid,
-			query.exact.pathFold,
-			projects,
-		) as unknown as RowData[];
-	if (query.terms.length === 0) return { exact: exact.map(rowOf), rows: [], total: 0 };
+	const filter = query.filter;
+	const where = filterWhere(filter);
+	const exactWhere = `e.project_uid IN (SELECT value FROM json_each(?)) AND (
+		(e.kind = 'issue' AND ((? IS NOT NULL AND e.id_key = ?) OR (? IS NOT NULL AND e.uid = ?)))
+		OR (e.kind = 'document' AND e.path_fold = ?))`;
+	const exactParams: SQLInputValue[] = [
+		projects,
+		query.exact.idKey,
+		query.exact.idKey,
+		query.exact.uid,
+		query.exact.uid,
+		query.exact.pathFold,
+	];
+	// Every exact row, before the filter: none of them is a text row too, and each kind's count holds them.
+	const exactAll = (
+		db.prepare(`SELECT e.id FROM entries e WHERE ${exactWhere}`).all(...exactParams) as {
+			id: number;
+		}[]
+	).map((row) => row.id);
+	const exact = (
+		exactAll.length === 0
+			? []
+			: (db
+					.prepare(
+						`SELECT ${COLUMNS} FROM entries e WHERE ${exactWhere} AND ${where.sql}
+						ORDER BY e.kind DESC, e.project_uid, e.path`,
+					)
+					.all(...exactParams, ...where.params) as unknown as RowData[])
+	).map(rowOf);
+	const listing = query.terms.length === 0 && query.list === true;
+	if (query.terms.length === 0 && !listing) return { exact, rows: [], total: 0 };
 
 	const terms = query.terms
 		.map((term) => `"${term.text.replaceAll('"', '""')}"${term.prefix ? "*" : ""}`)
 		.join(" ");
-	const skip = JSON.stringify(exact.map((row) => row.id));
-	const where = `texts MATCH ? AND e.project_uid IN (SELECT value FROM json_each(?))
-		AND e.id NOT IN (SELECT value FROM json_each(?))`;
+	const skip = JSON.stringify(exactAll);
+	// The matches, over `entries e`: every row in the projects with no words; else the text matches and the exact rows.
+	const matched: Where = listing
+		? { sql: "e.project_uid IN (SELECT value FROM json_each(?))", params: [projects] }
+		: {
+				sql: `e.project_uid IN (SELECT value FROM json_each(?)) AND (e.id IN (SELECT rowid FROM texts
+					WHERE texts MATCH ?) OR e.id IN (SELECT value FROM json_each(?)))`,
+				params: [projects, terms, skip],
+			};
+	const count = (
+		extra: Where,
+		select = "count(*) AS n",
+		group = "",
+	): { value: string; n: number }[] =>
+		db
+			.prepare(`SELECT ${select} FROM entries e WHERE ${matched.sql} AND ${extra.sql} ${group}`)
+			.all(...matched.params, ...extra.params) as { value: string; n: number }[];
+
+	const textWhere = listing
+		? `e.project_uid IN (SELECT value FROM json_each(?)) AND e.id NOT IN (SELECT value FROM json_each(?))`
+		: `texts MATCH ? AND e.project_uid IN (SELECT value FROM json_each(?))
+			AND e.id NOT IN (SELECT value FROM json_each(?))`;
+	const textParams: SQLInputValue[] = listing ? [projects, skip] : [terms, projects, skip];
+	const from = listing ? "entries e" : "texts JOIN entries e ON e.id = texts.rowid";
 	const total = Number(
 		(
 			db
-				.prepare(
-					`SELECT count(*) AS n FROM texts JOIN entries e ON e.id = texts.rowid WHERE ${where}`,
-				)
-				.get(terms, projects, skip) as { n: number }
+				.prepare(`SELECT count(*) AS n FROM ${from} WHERE ${textWhere} AND ${where.sql}`)
+				.get(...textParams, ...where.params) as { n: number }
 		).n,
 	);
+	const extras: {
+		kinds?: Record<IndexEntry["kind"], number>;
+		types?: string[];
+		facets?: NonNullable<IndexAnswer["facets"]>;
+	} = {};
+	if (filter !== undefined) {
+		const kinds: Record<IndexEntry["kind"], number> = { issue: 0, document: 0, comment: 0 };
+		for (const row of count(
+			filterWhere(filter, "kinds"),
+			"e.kind AS value, count(*) AS n",
+			"GROUP BY e.kind",
+		)) {
+			kinds[row.value as IndexEntry["kind"]] = Number(row.n);
+		}
+		extras.kinds = kinds;
+		if (filter.type !== null) {
+			extras.types = (
+				db
+					.prepare(
+						`SELECT DISTINCT e.issue_type AS t FROM entries e WHERE e.project_uid IN (SELECT value FROM json_each(?))
+						AND e.kind = 'issue' AND e.issue_type IS NOT NULL ORDER BY e.issue_type`,
+					)
+					.all(projects) as { t: string }[]
+			).map((row) => row.t);
+		}
+		if (filter.facets !== null) {
+			const issues = (omit: Omit): Where => {
+				const w = filterWhere(filter, omit);
+				return { sql: `e.kind = 'issue' AND ${w.sql}`, params: w.params };
+			};
+			const facet = (omit: Omit, value: string, group: string, extraSql = "") => {
+				const w = issues(omit);
+				return counted(
+					count(
+						{ sql: `${w.sql}${extraSql}`, params: w.params },
+						`${value} AS value, count(*) AS n`,
+						group,
+					),
+				);
+			};
+			const holders = issues("uids");
+			extras.facets = {
+				status: facet("status", "e.status", "GROUP BY e.status", " AND e.status IS NOT NULL"),
+				type: facet(
+					"type",
+					"e.issue_type",
+					"GROUP BY e.issue_type",
+					" AND e.issue_type IS NOT NULL",
+				),
+				label: (() => {
+					const w = issues(null);
+					return counted(
+						db
+							.prepare(
+								`SELECT l.value AS value, count(*) AS n FROM entries e, json_each(e.labels_fold) l
+								WHERE ${matched.sql} AND ${w.sql} GROUP BY l.value`,
+							)
+							.all(...matched.params, ...w.params) as { value: string; n: number }[],
+					);
+				})(),
+				assignee: facet(
+					"assignee",
+					"min(e.assignee)",
+					"GROUP BY e.assignee_fold",
+					" AND e.assignee_fold IS NOT NULL",
+				),
+				holder: counted(
+					filter.facets.holders.map(({ name, uids }) => ({
+						value: name,
+						n:
+							count({
+								sql: `${holders.sql} AND e.uid IN (SELECT value FROM json_each(?))`,
+								params: [...holders.params, JSON.stringify(uids)],
+							})[0]?.n ?? 0,
+					})),
+				),
+			};
+		}
+	}
 	// The page is of the whole answer, the exact rows first.
 	const offset = Math.max(0, query.offset - exact.length);
 	const limit = query.limit - Math.max(0, Math.min(exact.length - query.offset, query.limit));
-	if (limit <= 0) return { exact: exact.map(rowOf), rows: [], total };
+	if (limit <= 0) return { exact, rows: [], total, ...extras };
+	if (listing) {
+		// No words: issues in their project's manual order (ADR 0018), then documents and comments by path.
+		const rows = (
+			db
+				.prepare(
+					`SELECT ${COLUMNS} FROM entries e WHERE ${textWhere} AND ${where.sql}
+					ORDER BY CASE e.kind WHEN 'issue' THEN 0 WHEN 'document' THEN 1 ELSE 2 END, e.project_uid,
+						e.place IS NULL, e.place, e.path LIMIT ? OFFSET ?`,
+				)
+				.all(...textParams, ...where.params, limit, offset) as unknown as RowData[]
+		).map(rowOf);
+		return { exact, rows, total, ...extras };
+	}
 	const page = (
 		db
 			.prepare(
-				`SELECT e.id FROM texts JOIN entries e ON e.id = texts.rowid WHERE ${where}
+				`SELECT e.id FROM texts JOIN entries e ON e.id = texts.rowid WHERE ${textWhere} AND ${where.sql}
 				ORDER BY ${TIER}, ${LINKS} DESC, bm25(texts, ${WEIGHTS}), e.project_uid, e.path LIMIT ? OFFSET ?`,
 			)
 			.all(
-				terms,
-				projects,
-				skip,
+				...textParams,
+				...where.params,
 				`{ref title} : (${terms})`,
 				`{headings labels} : (${terms})`,
 				limit,
@@ -747,7 +955,7 @@ function answer(db: DatabaseSync, query: IndexQuery): IndexAnswer {
 		const row = marked.get(id);
 		return row === undefined ? [] : [rowOf(row)];
 	});
-	return { exact: exact.map(rowOf), rows, total };
+	return { exact, rows, total, ...extras };
 }
 
 function rowOf(row: RowData): IndexRow {
@@ -961,6 +1169,12 @@ function createSchema(db: DatabaseSync): void {
 			searchable INTEGER NOT NULL,
 			head TEXT NOT NULL,
 			headings TEXT NOT NULL DEFAULT '[]',
+			issue_type TEXT,
+			assignee TEXT,
+			assignee_fold TEXT,
+			labels_fold TEXT NOT NULL DEFAULT '[]',
+			place TEXT,
+			unread TEXT NOT NULL DEFAULT '',
 			UNIQUE (project_uid, key)
 		);
 		CREATE INDEX entries_id_key ON entries (id_key);

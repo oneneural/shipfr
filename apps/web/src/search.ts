@@ -2,8 +2,11 @@ import {
 	type CommentHit,
 	type IndexFileState,
 	type IndexStatus,
+	SEARCH_KINDS,
 	SEARCH_QUERY_MAX,
 	type SearchHit,
+	type SearchInput,
+	type SearchKind,
 } from "@shipfr/contracts";
 import { commentAnchor } from "./comments.ts";
 import { docHref } from "./docs.ts";
@@ -20,20 +23,99 @@ export function paletteHits(hits: readonly SearchHit[]): PaletteHit[] {
 	return hits.filter((hit): hit is PaletteHit => hit.kind !== "comment");
 }
 
-/** The search view's URL: `/search?q=<query>&project=<ref>` (SHIP-13.5's URL contract). */
+/**
+ * The search view's URL: `/search?q=<query>&project=<ref>` (SHIP-13.5's URL contract), and its filters (SHIP-311.2):
+ * `kind` and `label` comma-separated, `type`, `status`, `assignee` and `claimed_by` one value each.
+ */
 export interface SearchParams {
 	/** What is typed; empty for none. */
 	readonly q: string;
 	/** The project searched, by key or UID; left out for every project. */
 	readonly project?: string | undefined;
+	readonly kind?: string | undefined;
+	readonly type?: string | undefined;
+	readonly status?: string | undefined;
+	readonly label?: string | undefined;
+	readonly assignee?: string | undefined;
+	readonly claimed_by?: string | undefined;
 }
 
-/** The URL's `q` and `project`, whatever the address bar holds: anything else is dropped. */
+/** The filters the URL can hold, in the order they show. */
+const FILTER_PARAMS = ["kind", "status", "type", "label", "assignee", "claimed_by"] as const;
+export type FilterParam = (typeof FILTER_PARAMS)[number];
+/** The filters that hold several values, comma-separated; the others hold one. */
+const LISTS: ReadonlySet<FilterParam> = new Set(["kind", "label"]);
+
+/** The URL's `q`, `project` and filters, whatever the address bar holds: anything else is dropped. */
 export function searchParams(raw: Record<string, unknown>): SearchParams {
 	// The router keeps search values as the plain strings in the URL (`plainSearch`), never JSON.
 	const q = typeof raw.q === "string" ? raw.q : "";
-	const project = typeof raw.project === "string" && raw.project !== "" ? raw.project : undefined;
-	return project === undefined ? { q } : { q, project };
+	const kept: Record<string, string> = {};
+	for (const key of ["project", ...FILTER_PARAMS] as const) {
+		const value = raw[key];
+		if (typeof value === "string" && value !== "") kept[key] = value;
+	}
+	return { q, ...kept };
+}
+
+const listOf = (value: string | undefined): string[] =>
+	(value ?? "")
+		.split(",")
+		.map((part) => part.trim())
+		.filter((part) => part !== "");
+
+/** The URL's filters as the service takes them; a kind it doesn't know is dropped. */
+export function filtersOf(
+	params: SearchParams,
+): Pick<SearchInput, "kind" | "type" | "status" | "label" | "assignee" | "claimed_by"> {
+	const kinds = listOf(params.kind).filter((kind): kind is SearchKind =>
+		(SEARCH_KINDS as readonly string[]).includes(kind),
+	);
+	const labels = listOf(params.label);
+	const one = (value: string | undefined): string | undefined =>
+		value === undefined || value.trim() === "" ? undefined : value.trim();
+	const type = one(params.type);
+	const status = one(params.status);
+	const assignee = one(params.assignee);
+	const claimed = one(params.claimed_by);
+	return {
+		...(kinds.length === 0 ? {} : { kind: kinds }),
+		...(type === undefined ? {} : { type }),
+		...(status === undefined ? {} : { status }),
+		...(labels.length === 0 ? {} : { label: labels }),
+		...(assignee === undefined ? {} : { assignee }),
+		...(claimed === undefined ? {} : { claimed_by: claimed }),
+	};
+}
+
+/** Whether the URL holds a filter. */
+export function hasFilters(params: SearchParams): boolean {
+	return Object.keys(filtersOf(params)).length > 0;
+}
+
+/**
+ * The URL's values with one filter changed: a list filter toggles the value in or out, a single one sets it or, when
+ * it is already that value, clears it; null clears the filter.
+ */
+export function withFilter(
+	params: SearchParams,
+	key: FilterParam,
+	value: string | null,
+): SearchParams {
+	let next: string | undefined;
+	if (value === null) next = undefined;
+	else if (LISTS.has(key)) {
+		const values = listOf(params[key]);
+		const on = values.some((each) => each.toLowerCase() === value.toLowerCase());
+		const changed = on
+			? values.filter((each) => each.toLowerCase() !== value.toLowerCase())
+			: [...values, value];
+		next = changed.length === 0 ? undefined : changed.join(",");
+	} else {
+		next = params[key]?.toLowerCase() === value.toLowerCase() ? undefined : value;
+	}
+	const { [key]: _gone, ...rest } = params;
+	return next === undefined ? rest : { ...rest, [key]: next };
 }
 
 /**

@@ -433,7 +433,17 @@ const unmountDocs = exact<UnmountDocsInput>()(
 const search = exact<SearchInput>()(
 	z.strictObject({
 		scope: scope.readonly(),
-		query: text,
+		query: z.string(),
+		kind: z
+			.array(z.enum(["issue", "document", "comment"]))
+			.readonly()
+			.exactOptional(),
+		type: text.exactOptional(),
+		status: text.exactOptional(),
+		label: list.exactOptional(),
+		assignee: text.exactOptional(),
+		claimed_by: text.exactOptional(),
+		facets: z.boolean().exactOptional(),
 		all: z.boolean().exactOptional(),
 		archived: z.boolean().exactOptional(),
 		limit: z.number().exactOptional(),

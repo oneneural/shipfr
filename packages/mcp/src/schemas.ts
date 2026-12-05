@@ -30,6 +30,7 @@ import {
 	SEARCH_LIMIT_DEFAULT,
 	SEARCH_LIMIT_MAX,
 	SEARCH_QUERY_MAX,
+	type SearchKind,
 	type SectionMode,
 	type SubmitIssueInput,
 	type UnmountDocsInput,
@@ -99,7 +100,13 @@ export type DocUpdateArgs = Project & Omit<UpdateDocInput, "scope">;
 export type DocMountArgs = Project & Omit<MountDocsInput, "scope">;
 export type DocUnmountArgs = Project & Omit<UnmountDocsInput, "scope">;
 export type SearchArgs = Project & {
-	readonly query: string;
+	readonly query?: string;
+	readonly kind?: readonly SearchKind[];
+	readonly type?: string;
+	readonly status?: string;
+	readonly label?: readonly string[];
+	readonly assignee?: string;
+	readonly claimed_by?: string;
 	readonly all?: boolean;
 	readonly archived?: boolean;
 	readonly limit?: number;
@@ -521,9 +528,37 @@ export const docUnmountSchema = exact<DocUnmountArgs>()(
 export const searchSchema = exact<SearchArgs>()(
 	z.strictObject({
 		project,
-		query: text.describe(
-			`What to find, at most ${SEARCH_QUERY_MAX} characters: words (every one must match; the last also matches the start of a longer word), "a phrase" in double quotes, a readable ID (ATL-42), a UID or a document path. Case and accents are ignored. Nothing else is syntax.`,
-		),
+		query: z
+			.string()
+			.describe(
+				`What to find, at most ${SEARCH_QUERY_MAX} characters: words (every one must match; the last also matches the start of a longer word), "a phrase" in double quotes, a readable ID (ATL-42), a UID or a document path. Case and accents are ignored. Nothing else is syntax. Leave it out (or empty) with a filter to list what the filter keeps.`,
+			)
+			.exactOptional(),
+		kind: z
+			.array(z.enum(["issue", "document", "comment"]))
+			.min(1)
+			.readonly()
+			.describe("Only these kinds of hit, any of them. Default: every kind.")
+			.exactOptional(),
+		type: text
+			.describe(
+				"Only issues of this type (bug, feature, ...), any case; one an issue of the projects searched has.",
+			)
+			.exactOptional(),
+		status: text
+			.describe(
+				"Only issues in this state, by its slug or label in the project's workflow, or in this category (backlog, unstarted, started, review, done, canceled). An unknown one is refused with the known ones listed.",
+			)
+			.exactOptional(),
+		label: z
+			.array(text)
+			.readonly()
+			.describe("Only issues with every one of these labels, compared ignoring case.")
+			.exactOptional(),
+		assignee: text.describe("Only issues assigned to this name, any case.").exactOptional(),
+		claimed_by: text
+			.describe("Only issues whose live claim this actor holds, any case.")
+			.exactOptional(),
 		all: z
 			.boolean()
 			.describe(

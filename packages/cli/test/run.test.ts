@@ -1556,6 +1556,9 @@ describe("project archive, unarchive and unregister (SHIP-300.7)", () => {
 				ok: true,
 				value: {
 					query: "x",
+					filters: {},
+					kinds: { issue: 0, document: 0, comment: 0 },
+					kinds_left_out: [],
 					scope: "workspace",
 					projects: [],
 					hits: [],
@@ -1572,6 +1575,75 @@ describe("project archive, unarchive and unregister (SHIP-300.7)", () => {
 		expect(seen).toMatchObject({ all: true, archived: true });
 		expect(result.stdout).toBe(
 			'No matches for "x" in 0 projects.\n2 archived projects left out (--archived to search them).\n',
+		);
+	});
+
+	it("passes the filters to search, with no words too, and says what they kept and left out (SHIP-311.2)", async () => {
+		let seen: unknown;
+		const api = fakeApi({ ok: true, value: null, warnings: [] });
+		const filters = {
+			kind: ["issue", "document"],
+			type: "bug",
+			status: "done",
+			label: ["a", "b", "c"],
+			assignee: "ada",
+			claimed_by: "ship-cl9",
+		} as const;
+		api.search = async (input) => {
+			seen = input;
+			return {
+				ok: true,
+				value: {
+					query: input.query,
+					filters,
+					kinds: { issue: 1, document: 0, comment: 0 },
+					kinds_left_out: ["document"],
+					scope: "project",
+					projects: [
+						{ uid: "u1", key: "ATL", name: "Atlas", path: "/home/dana/dev/atlas", state: "ok" },
+					],
+					hits: [],
+					total: 0,
+					offset: 0,
+					index: "file",
+					unavailable: [],
+					archived_left_out: 0,
+				},
+				warnings: [],
+			};
+		};
+		const result = await run(
+			[
+				"search",
+				"--kind",
+				"issue,document",
+				"--type",
+				"bug",
+				"--status",
+				"done",
+				"--label",
+				"a",
+				"--label",
+				"b,c",
+				"--assignee",
+				"ada",
+				"--claimed-by",
+				"ship-cl9",
+			],
+			api,
+		);
+		expect(seen).toStrictEqual({
+			scope: { cwd: "/home/dana/dev/atlas" },
+			query: "",
+			kind: ["issue", "document"],
+			type: "bug",
+			status: "done",
+			label: ["a", "b,c"],
+			assignee: "ada",
+			claimed_by: "ship-cl9",
+		});
+		expect(result.stdout).toBe(
+			"Nothing in ATL has kind issue or document, type bug, status done, label a, b and c, assignee ada, claimed by ship-cl9.\nDocuments left out: these filters are about issues.\n",
 		);
 	});
 });
