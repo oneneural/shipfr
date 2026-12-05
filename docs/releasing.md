@@ -24,7 +24,10 @@ Run both locally before every pull request (the CI workflow that would run them 
 The whole smoke test runs with outbound network denied but loopback:
 
 - **On macOS** it runs itself again under `sandbox-exec` with a profile that denies every outbound connection except to localhost (DNS included, since that is a socket to `mDNSResponder`).
-- **On Linux** it runs in a network namespace of its own (`unshare --user --map-root-user --net`, with only loopback up).
+- **On Linux** it runs in network and mount namespaces of its own (`unshare --user --map-root-user --net --mount`, with only loopback up).
+  Inside, it mounts an empty tmpfs over the socket folders of local resolvers that exist (`/run/systemd/resolve` for systemd-resolved, `/run/nscd`).
+  A network namespace doesn't cut Unix sockets, so without this a lookup reaches systemd-resolved in the host's namespace, which goes out for it (most systemd distributions resolve this way).
+  The host needs unprivileged user namespaces, `ip` and `mount`.
 - **Its first checks show the denial:** a connection to 192.0.2.1 (TEST-NET-1, an address no host has) fails at once with `EPERM` or `ENETUNREACH`, and a DNS lookup of `example.com` fails.
 - **Where neither works** (Linux without unprivileged user namespaces), it says `outbound network NOT denied` on one line and runs without. The Release workflow allows user namespaces first, which Ubuntu 24.04 blocks by default.
 - **Its last line** says how the network was denied.

@@ -4,7 +4,8 @@
 // temporary folder: npm prefix, npm cache, HOME and SHIPFR_HOME. The registry is a dead local address and npm runs
 // offline, so the install fails if it needs anything beyond the tarball. The whole run, the journey helper at its end
 // included (journey.ts), happens with outbound network denied but loopback (SHIP-13.7): it runs itself again inside
-// macOS's sandbox-exec, or on Linux in a network namespace of its own (unshare) where only loopback is up.
+// macOS's sandbox-exec, or on Linux in a network namespace of its own (unshare) where only loopback is up and the
+// local resolvers' sockets are hidden.
 import { spawn, spawnSync } from "node:child_process";
 import { lookup } from "node:dns/promises";
 import {
@@ -39,6 +40,20 @@ const DENY_NETWORK =
 	'(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote ip "localhost:*"))';
 // Set in the run inside the sandbox to how the network is denied; "none" when it couldn't be (Linux without unshare).
 const DENIED = "SHIPFR_SMOKE_NETWORK_DENIED";
+// On Linux, the folders of local resolvers' Unix sockets (systemd-resolved, nscd). A network namespace doesn't cut a
+// Unix socket, so a name lookup through one would reach the daemon in the host's namespace and go out from there. The
+// smoke test hides each that exists under an empty tmpfs in a mount namespace of its own (SHIP-319).
+const RESOLVER_SOCKETS = ["/run/systemd/resolve", "/run/nscd"];
+// Brings loopback up, hides the resolver sockets, then runs the smoke test: the shell inside unshare.
+const LINUX_SANDBOX = [
+	"ip link set lo up || exit 1",
+	`for dir in ${RESOLVER_SOCKETS.join(" ")}; do`,
+	'\tif [ -d "$dir" ] && ! mount -t tmpfs -o mode=0755 tmpfs "$dir"; then',
+	'\t\techo "smoke: FAILED: could not hide $dir in the sandbox" >&2; exit 1',
+	"\tfi",
+	"done",
+	'exec "$@"',
+].join("\n");
 
 /** Runs this script again with outbound network denied and exits with its code, unless this is that run. */
 function denyNetwork(): string {
@@ -54,7 +69,7 @@ function denyNetwork(): string {
 		};
 	else if (
 		process.platform === "linux" &&
-		spawnSync("unshare", ["--user", "--map-root-user", "--net", "true"]).status === 0
+		spawnSync("unshare", ["--user", "--map-root-user", "--net", "--mount", "true"]).status === 0
 	)
 		wrapper = {
 			how: "unshare",
@@ -63,9 +78,10 @@ function denyNetwork(): string {
 				"--user",
 				"--map-root-user",
 				"--net",
+				"--mount",
 				"sh",
 				"-c",
-				'ip link set lo up && exec "$@"',
+				LINUX_SANDBOX,
 				"sh",
 				...self,
 			],
