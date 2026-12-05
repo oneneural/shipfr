@@ -8,6 +8,9 @@ export const SEARCH_LIMIT_MAX = 100;
 /** The most characters a query may have. */
 export const SEARCH_QUERY_MAX = 500;
 
+/** About how many characters a hit's snippet shows, before its ellipses. */
+export const SEARCH_SNIPPET_CHARS = 160;
+
 /**
  * Searches issues and documents (SHIP-31, SHIP-32). Words are all required, `"..."` makes a phrase, and the last word
  * also matches as the start of a longer word; there are no operators.
@@ -32,7 +35,8 @@ export interface SearchInput {
 
 /**
  * Why a hit is where it is: the query is its readable ID or UID (`id`), its document path (`path`), or its text
- * matched (`text`). `id` and `path` hits come first.
+ * matched (`text`). `id` and `path` hits come first; then text hits whose every word is in the ID, path or title, then
+ * those whose every word is in the headings or labels, then the rest, more linked items first in each (SHIP-311.1).
  */
 export type SearchMatch = "id" | "path" | "text";
 
@@ -41,10 +45,21 @@ interface HitBase {
 	readonly match: SearchMatch;
 	/** Null for an issue file whose title can't be read. */
 	readonly title: string | null;
-	/** A few words of the text around the best match, on one line; the start of the body for an `id` or `path` hit. */
+	/**
+	 * Plain text, no Markdown syntax, on one line, at most about `SEARCH_SNIPPET_CHARS` characters with `…` where it was
+	 * cut: the words around the best match, inside its section; the title when only the title matched; the start of
+	 * the body for an `id` or `path` hit.
+	 */
 	readonly snippet: string;
 	/** The matched words in `snippet`: `[start, end)` in UTF-16 code units, in order. */
 	readonly highlights: readonly (readonly [number, number])[];
+	/**
+	 * The nearest heading above the match in the body (or the matched heading itself); null when the match is above
+	 * every heading, is under the heading that is the title, or is not in the body.
+	 */
+	readonly heading: string | null;
+	/** Whether its project is archived (ADR 0013): still found, and marked so. */
+	readonly archived: boolean;
 }
 
 export interface IssueHit extends HitBase {

@@ -120,6 +120,8 @@ const issueHit = (
 	title,
 	snippet: "",
 	highlights: [],
+	heading: null,
+	archived: false,
 	id,
 	uid: `u-${id}`,
 	status: "todo",
@@ -133,6 +135,8 @@ const docHit = (p: ProjectSummary, path: string, title: string): SearchHit => ({
 	title,
 	snippet: "",
 	highlights: [],
+	heading: null,
+	archived: false,
 	path,
 	mount: "docs",
 });

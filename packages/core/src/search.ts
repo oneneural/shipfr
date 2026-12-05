@@ -22,10 +22,10 @@ import type {
 	IndexRow,
 	IndexSession,
 	IndexUpdate,
-	MarkedText,
 } from "./ports.ts";
 import { PortFailure } from "./ports.ts";
 import { exactOf, parseTerms } from "./search-query.ts";
+import { type Snippet, snippetAround, snippetHead } from "./snippet.ts";
 import { isStateSlug } from "./values.ts";
 
 /** What a search runs over: the projects in scope, and whether that is the whole workspace. */
@@ -145,8 +145,9 @@ export async function search(
 		projectUids: searched.map((project) => project.uid),
 		terms: parseTerms(input.query),
 		exact: exactOf(input.query, idKeyOf),
-		limit: offset + limit,
-		offset: 0,
+		// The store pages the whole answer, so it marks the matches of the rows shown only.
+		limit,
+		offset,
 	};
 	const run = async (session: IndexSession): Promise<IndexAnswer> => {
 		const updates: IndexUpdate[] = [];
@@ -187,15 +188,19 @@ export async function search(
 		answer = await run(session);
 	}
 
-	const byUid = new Map(searched.map((project) => [project.uid, refOf(project)]));
-	const hits = [...answer.exact, ...answer.rows].flatMap((row, i) => {
+	const byUid = new Map(searched.map((project) => [project.uid, project]));
+	const page = [
+		...answer.exact.slice(offset, offset + limit).map((row) => ({ row, exact: true })),
+		...answer.rows.map((row) => ({ row, exact: false })),
+	];
+	const hits = page.flatMap(({ row, exact }) => {
 		const project = byUid.get(row.projectUid);
-		return project === undefined ? [] : [hitOf(row, project, i < answer.exact.length)];
+		return project === undefined ? [] : [hitOf(row, project, exact)];
 	});
 	return success(
 		{
 			...empty,
-			hits: hits.slice(offset, offset + limit),
+			hits,
 			total: answer.exact.length + answer.total,
 			index: session.mode,
 		},
@@ -212,10 +217,19 @@ export function noteWarning(note: IndexNote): Diagnostic {
 	};
 }
 
-function hitOf(row: IndexRow, project: ProjectRef, exact: boolean): SearchHit {
-	const marked = exact ? null : pick(row.snippets);
-	const { text, highlights } = marked ?? { text: headOf(row.head), highlights: [] };
-	const common = { project, title: row.title, snippet: text, highlights };
+function hitOf(row: IndexRow, detail: ProjectDetail, exact: boolean): SearchHit {
+	const project: ProjectRef = refOf(detail);
+	// A comment's title is its issue's, as indexed now.
+	const title = row.kind === "comment" ? (row.comment?.issueTitle ?? null) : row.title;
+	const { text, highlights, heading } = snippetOf(row, exact, title);
+	const common = {
+		project,
+		title,
+		snippet: text,
+		highlights,
+		heading,
+		archived: detail.archived_at !== null,
+	};
 	if (row.kind === "issue") {
 		return {
 			kind: "issue",
@@ -232,8 +246,6 @@ function hitOf(row: IndexRow, project: ProjectRef, exact: boolean): SearchHit {
 		return {
 			kind: "comment",
 			...common,
-			// A comment's title is its issue's, as indexed now.
-			title: row.comment?.issueTitle ?? null,
 			match: "text",
 			id: row.id ?? row.path.replace(/\.md$/, ""),
 			uid: row.uid,
@@ -252,18 +264,16 @@ function hitOf(row: IndexRow, project: ProjectRef, exact: boolean): SearchHit {
 	};
 }
 
-/** The body's snippet when a match is in it, else the title's when one is there; null for neither. */
-function pick(snippets: IndexRow["snippets"]): MarkedText | null {
-	if (snippets === null) return null;
-	if (snippets.body.highlights.length > 0) return snippets.body;
-	if (snippets.title.highlights.length > 0) return snippets.title;
-	return null;
-}
-
-/** The start of a body on one line, cut at a word near 160 characters. */
-function headOf(head: string): string {
-	const line = head.replace(/\s+/gu, " ").trim();
-	if (line.length <= 160) return line;
-	const cut = line.lastIndexOf(" ", 160);
-	return `${line.slice(0, cut > 80 ? cut : 160)}…`;
+/**
+ * A hit's snippet (SHIP-311.1): around the matches in the body, under its heading; the title when only the title
+ * matched; else, and for an exact hit, the start of the body.
+ */
+function snippetOf(row: IndexRow, exact: boolean, title: string | null): Snippet {
+	const matches = exact ? null : row.matches;
+	if (matches !== null) {
+		const around = snippetAround(matches.body, row.headings, title);
+		if (around !== null) return around;
+		if (matches.title.highlights.length > 0) return { ...matches.title, heading: null };
+	}
+	return snippetHead(row.head, row.headings, title);
 }

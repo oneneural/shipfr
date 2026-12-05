@@ -1,7 +1,7 @@
 # Search
 
 How core finds issues, documents and comments ([ADR 0011](../../../docs/adr/0011-search-through-a-rebuildable-index.md)).
-Code: `src/search.ts` (`search`, `checkSearchInput`), `src/search-query.ts` (words, phrases and exact references), `src/index-files.ts` (what each file contributes, stamps, updates) and `src/index-admin.ts` (`indexStatus`, `rebuildIndex`).
+Code: `src/search.ts` (`search`, `checkSearchInput`), `src/search-query.ts` (words, phrases and exact references), `src/snippet.ts` (snippets and their headings), `src/index-files.ts` (what each file contributes, stamps, updates) and `src/index-admin.ts` (`indexStatus`, `rebuildIndex`).
 The index itself is the store's `SearchIndex` port.
 
 ## Scope
@@ -21,6 +21,7 @@ Each change carries the stamp it expects to replace, so the store applies it onl
 An issue contributes its ID, title, labels (joined by spaces) and body, and is indexed with its UID, status (checked for its form only, as `viewIssue` reads it with no workflow), `idKey` (`ATL-42`, upper case, no leading zeros), its `documents` in NFC as `links` (schema 2),
 which `doc show` reads for its linked issues ([documents](documents.md#links)), and its `blocked_by` and `parent_uid` (schema 4), which the lookup below reads.
 A document contributes its path, title and body, and its mount key.
+Every body is indexed as plain text (`plainText` from `@shipfr/markdown`, in NFC): no Markdown syntax, each line of text a line, with its headings as a column of their own and their places in the body (schema 6).
 A file that can't be read or is too large is kept with its stamp and no text, so it isn't read again until it changes.
 
 A comment file ([comments](comments.md)) is an entry of kind `comment`, listed and stamped with the issue files (`stampCommentFiles`; a comments folder that can't be listed leaves comments out, not the project).
@@ -39,8 +40,23 @@ Input is checked first (`checkSearchInput`): a query of 1 to 500 characters with
 ## Answering
 
 One `IndexSession.commit` applies every project's changes and runs the query in the same transaction.
-The exact hits come first (`match` `id` or `path`, snippet from the start of the body), then the text hits in the store's order; core asks for `offset + limit` text rows and slices the page, so `total` counts both.
-A text hit's snippet is the body's when a match is in it, else the title's, else the start of the body.
+The exact hits come first (`match` `id` or `path`), then the text hits in the store's order:
+
+1. every word in the ID or path or the title;
+2. every word in the headings or the labels;
+3. the rest (the words anywhere, the body included).
+
+In each, the more linked item first: for an issue, its linked documents, its `blocked_by` and the issues of its project it blocks; for a document, the issues of its project that link it; a comment has none.
+Then bm25 (ID or path 5, title 10, labels 3, headings 4, body 1), then the project and the path.
+The store pages the whole answer (`limit` and `offset`, exact rows first), so `total` counts both and only the rows shown have their matches marked.
+Tested on fixed fixtures in `packages/store/test/index-store.test.ts` and `apps/shipfr/test/search-snippets.test.ts`.
+
+**Snippets** (`snippetAround`, `snippetHead`): plain text on one line, at most about 160 characters (`SEARCH_SNIPPET_CHARS`).
+For a text hit, the store gives the whole plain body and title with every match marked, and core takes the window of the body holding the most matches (the earliest on a tie), kept inside the section the match is in (it never runs across a heading), cut at words, with `…` on a side it cut and the ranges moved to match.
+`heading` names that section's heading (the matched heading itself when the match is in one); it is null above every heading and when the heading is the title.
+With no match in the body, the snippet is the title when it matched, else the start of the body; an exact hit's is the start of the body, leaving out a first heading that is the title.
+
+`archived` is true for every hit of an archived project (ADR 0013): a workspace search leaves those projects out unless `archived`, and a search of the project finds them.
 
 If the commit fails with `store.locked` on the file, the search runs again on `open({ memory: true })` and warns `index.bypassed`. The index's own notes (rebuilt, bypassed) become warnings. Search writes nothing but the index.
 

@@ -50,7 +50,7 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   - `data`: `DocShow`: the document's `frontmatter`, `body`, `title` and `revision`, and `linked_issues`: the issues that link to it
 - `search`, as `shipfr search`
   - Arguments: `query`, `all?`, `archived?` (with `all`: search archived projects too), `limit?` (1 to 100, default 20), `cursor?`
-  - `data`: `SearchResult` with this page's `hits` (exact ID, UID or path first, then text matches, each with a snippet and `highlights`), `total`, `next_cursor`, and for a workspace search `unavailable` and `archived_left_out`
+  - `data`: `SearchResult` with this page's `hits` (exact ID, UID or path first, then text matches: every word in the ID, path or title, then in the headings or labels, then anywhere, the more linked first; each with a plain-text `snippet`, `highlights`, `heading` and `archived`), `total`, `next_cursor`, and for a workspace search `unavailable` and `archived_left_out`
 - `issue_create`, as `shipfr issue create`
   - Arguments: `title`, `parent?` (ID or UID: a child, `ATL-42.3`), `type?`, `status?`, `priority?`, `assignee?`, `labels?`, `estimate?` (`{ "value": 2, "unit": "days" }`), `due?` (`YYYY-MM-DD`),
     `documents?` (paths from `doc_list` to link, each once, as `--add-doc`: one that is not a document is `not_found.document` with `details.reason`, and no issue is created), `body?`, `acceptance_criteria?` (texts, written as AC-1 up; the project's Definition of Done follows),

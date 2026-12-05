@@ -65,7 +65,9 @@ describe("shipfr search", () => {
 
 		const human = await m.run(["search", "one-time", "code"], atlas);
 		expect(human).toMatchObject({ code: 0, stderr: "" });
-		expect(human.stdout).toMatch(/^ATL-42 {2}Add email sign-in\n {4}.*one-time code.*\n/m);
+		expect(human.stdout).toMatch(
+			/^ATL-42 {2}Add email sign-in › Goal {2}\(To Do\)\n {4}.*one-time code.*\n/m,
+		);
 		expect(human.stdout).toMatch(/^docs\/sessions\.md {2}Sessions\n/m);
 		expect(human.stdout).toMatch(/2 matches\.\n$/);
 

@@ -5,11 +5,22 @@ import type {
 	SearchHit,
 	SearchResult,
 } from "@shipfr/contracts";
-import { columns, count, type HumanContext, labelled, tilde, title } from "./format.ts";
+import {
+	columns,
+	count,
+	type HumanContext,
+	labelled,
+	statusLabel,
+	tilde,
+	title,
+} from "./format.ts";
 
 // Human output of search and the search index.
 
-/** `search`: one line per hit (what it is and its title), the snippet under it, and how many there are. */
+/**
+ * `search`: one line per hit (its ID or path, its title, the heading the match is under, an issue's status, whether its
+ * project is archived), the plain snippet under it with the matched words in bold, and how many there are.
+ */
 export function searchResult(result: SearchResult, ctx: HumanContext): string {
 	const { style } = ctx;
 	if (result.hits.length === 0) {
@@ -34,9 +45,12 @@ export function searchResult(result: SearchResult, ctx: HumanContext): string {
 			hit.kind === "comment"
 				? `comment on ${hit.issue.id ?? hit.issue.uid ?? "an unknown issue"}${hit.title === null ? "" : `  ${hit.title}`}`
 				: (hit.title ?? "(no title)");
+		const heading = hit.heading === null ? "" : style.dim(` › ${hit.heading}`);
+		const status = hit.kind === "issue" ? `  ${style.dim(`(${statusLabel(hit.status)})`)}` : "";
+		const archived = hit.archived ? `  ${style.warning("archived")}` : "";
 		const tag =
 			hit.match === "text" ? "" : `  ${style.dim(hit.match === "id" ? "(the ID)" : "(the path)")}`;
-		lines.push(`${style.bold(where)}  ${title}${tag}`);
+		lines.push(`${style.bold(where)}  ${title}${heading}${status}${archived}${tag}`);
 		if (hit.snippet !== "") lines.push(`    ${marked(hit.snippet, hit.highlights, style)}`);
 	}
 	const shown = result.offset + result.hits.length;

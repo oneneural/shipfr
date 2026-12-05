@@ -1446,6 +1446,8 @@ describe("pagination", () => {
 			title: `Doc ${i + 1}`,
 			snippet: "an import",
 			highlights: [[3, 9]],
+			heading: null,
+			archived: false,
 			path: `docs/${i + 1}.md`,
 			mount: "docs",
 		}));

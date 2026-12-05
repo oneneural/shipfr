@@ -164,6 +164,38 @@ describe.skipIf(browser === null)("search in a browser (SHIP-13.6)", () => {
 		);
 	});
 
+	it("shows plain snippets with the matched words in bold, a document's heading, and an archived project's hits marked (SHIP-311.1)", async () => {
+		const { m, atlas, page } = await signedIn();
+		writeFileSync(
+			join(atlas, "docs", "runbook.md"),
+			"# Runbook\n\nRead this first.\n\n## Restoring a *backup*\n\n- Follow the [walrus](https://example.com) steps, then run `shipfr index rebuild`.\n",
+		);
+		await page.goto(new URL("/search?q=walrus&project=ATL", page.url()).href);
+		await shows(page, `document.querySelectorAll("[data-hit]").length === 1`);
+		const row = `document.querySelector('[data-hit="docs/runbook.md"]')`;
+		expect(await js(page, `${row}.querySelector("[data-hit-heading]").textContent`)).toBe(
+			" › Restoring a backup",
+		);
+		expect(await js(page, `${row}.querySelector("[data-snippet]").textContent`)).toBe(
+			"Follow the walrus steps, then run shipfr index rebuild.",
+		);
+		expect(
+			await js(
+				page,
+				`[...${row}.querySelectorAll("mark")].map((m) => [m.textContent, Number(getComputedStyle(m).fontWeight) >= 600])`,
+			),
+		).toStrictEqual([["walrus", true]]);
+		expect(await js(page, `${row}.querySelector("[data-hit-archived]") === null`)).toBe(true);
+
+		// Archived, the project's hits are still found by a search of it, and say so.
+		expect(shipfr(["project", "archive", "ATL"], atlas, m).code).toBe(0);
+		await page.goto(new URL("/search?q=walrus&project=ATL", page.url()).href);
+		await shows(page, `document.querySelector("[data-hit-archived]") !== null`);
+		expect(await js(page, `${row}.querySelector("[data-hit-archived]").textContent`)).toBe(
+			"Archived",
+		);
+	});
+
 	it("puts an exact ID or path first and opens it with Enter; ↑ ↓ and Enter work on the results", async () => {
 		const { page } = await signedIn();
 		const seen = visits(page);

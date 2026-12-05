@@ -1757,8 +1757,22 @@ export class MemoryIndex implements SearchIndex {
 						(entry) => entry.kind === "issue" && entry.uid === issueUid,
 					);
 		const row = (uid: string, entry: IndexEntry, marked: boolean): IndexRow => {
-			const at = marked ? fold(entry.text.body).indexOf(fold(query.terms[0]?.text ?? "\0")) : -1;
-			const length = query.terms[0]?.text.length ?? 0;
+			// Every term's occurrences, marked as the store's highlight() marks them (folded, so accents and case match).
+			const marks = (text: string): [number, number][] =>
+				query.terms
+					.flatMap((term) => {
+						const want = fold(term.text);
+						const found: [number, number][] = [];
+						for (
+							let at = fold(text).indexOf(want);
+							at >= 0;
+							at = fold(text).indexOf(want, at + 1)
+						) {
+							found.push([at, at + want.length]);
+						}
+						return found;
+					})
+					.sort((a, b) => a[0] - b[0]);
 			return {
 				projectUid: uid,
 				kind: entry.kind,
@@ -1780,20 +1794,22 @@ export class MemoryIndex implements SearchIndex {
 							},
 						}
 					: {}),
-				snippets: marked
+				matches: marked
 					? {
-							body: { text: entry.text.body, highlights: at < 0 ? [] : [[at, at + length]] },
-							title: { text: entry.text.title, highlights: [] },
+							body: { text: entry.text.body, highlights: marks(entry.text.body) },
+							title: { text: entry.text.title, highlights: marks(entry.text.title) },
 						}
 					: null,
 				head: entry.text.body.slice(0, 400),
+				headings: entry.headings,
 			};
 		};
+		// The page is of the whole answer, exact rows first, as the store pages it.
+		const from = Math.max(0, query.offset - exact.length);
+		const room = query.limit - Math.max(0, Math.min(exact.length - query.offset, query.limit));
 		return {
 			exact: exact.map(({ uid, entry }) => row(uid, entry, false)),
-			rows: matches
-				.slice(query.offset, query.offset + query.limit)
-				.map(({ uid, entry }) => row(uid, entry, true)),
+			rows: matches.slice(from, from + room).map(({ uid, entry }) => row(uid, entry, true)),
 			total: matches.length,
 		};
 	}

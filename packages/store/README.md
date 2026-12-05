@@ -32,7 +32,7 @@ The filesystem adapters core runs on: the user data folder, the project registry
   `close()` closes the database.
 - `createFileSearchIndex(dataFolder, { busyTimeoutMs? })`: core's `SearchIndex` over `index.sqlite` (`node:sqlite` with FTS5, loaded only for a search or an index command; `INDEX_FILE`, `INDEX_SCHEMA_VERSION`):
   made 0600, rebuilt when damaged or older, bypassed for an index in memory when it is newer, another program's, not a regular file, unwritable or busy, and opened again when deleted.
-  Each commit applies a search's changes only where the stored stamp is the one it saw, then answers its query (exact ID, UID or path, then FTS5 bm25 with snippets) in the same transaction.
+  Each commit applies a search's changes only where the stored stamp is the one it saw, then answers its query (exact ID, UID or path, then text matches ranked by where the words are, links and bm25, with the page's bodies marked) in the same transaction.
   It keeps each issue's links (`documents`), `blocked_by` and `parent_uid` beside its entry; `issueLinks(projectUid)` reads a project's issues with them read-only, null without a usable file (core's lookup by UID and `doc show` read it).
   `inspect()` writes nothing.
   `close()` closes it ([data folder](docs/data-folder.md#the-search-index-indexsqlite)).

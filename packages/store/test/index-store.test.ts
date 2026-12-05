@@ -14,7 +14,7 @@ import type { IndexEntry, IndexQuery, IndexSession } from "@shipfr/core";
 import { PortFailure } from "@shipfr/core";
 import { describe, expect, it } from "vitest";
 import { createFileSearchIndex, INDEX_FILE, INDEX_SCHEMA_VERSION } from "../src/index.ts";
-import { marked } from "../src/index-store.ts";
+import { marked, unmarked } from "../src/index-store.ts";
 import { snapshot, tempFolder } from "./temp.ts";
 
 // SHIP-13.3, ADR 0011: index.sqlite is a projection of the files. The store owns its states (missing, older, newer,
@@ -39,9 +39,15 @@ function entry(path: string, body: string, extra: Partial<IndexEntry> = {}): Ind
 		links: [],
 		blockedBy: [],
 		parentUid: null,
-		text: { ref: path, title: extra.title ?? path, labels: "", body },
+		headings: [],
+		text: { ref: path, title: extra.title ?? path, labels: "", headings: "", body },
 		...extra,
 	};
+}
+
+/** An entry whose body has these headings, as core indexes them: their texts, one per line. */
+function headed(e: IndexEntry, ...headings: string[]): IndexEntry {
+	return { ...e, text: { ...e.text, headings: headings.join("\n") } };
 }
 
 const query = (text: string, extra: Partial<IndexQuery> = {}): IndexQuery => ({
@@ -380,17 +386,20 @@ describe("writes and queries", () => {
 		expect(answer?.rows.map((r) => r.path)).toStrictEqual(["docs/import.md", "docs/other.md"]);
 		expect(answer?.total).toBe(2);
 		const other = answer?.rows[1];
-		expect(other?.snippets?.body.text).toContain("middle, talks about an interrupted café import.");
-		const [start, end] = other?.snippets?.body.highlights[0] ?? [0, 0];
-		expect(other?.snippets?.body.text.slice(start, end)).toBe("import");
-		expect(answer?.rows[0]?.snippets?.title.highlights).toStrictEqual([[0, 9]]);
+		// The whole body as indexed, white space kept, for core to cut the snippet from.
+		expect(other?.matches?.body.text).toBe(
+			"A long body that, somewhere in   the\nmiddle, talks about an interrupted café import.",
+		);
+		const [start, end] = other?.matches?.body.highlights[0] ?? [0, 0];
+		expect(other?.matches?.body.text.slice(start, end)).toBe("import");
+		expect(answer?.rows[0]?.matches?.title.highlights).toStrictEqual([[0, 9]]);
 
 		const cafe = await session.commit({ updates: [], query: query("cafe") });
 		expect(cafe?.rows.map((r) => r.path)).toStrictEqual(["docs/other.md"]);
 
 		const exact = await session.commit({ updates: [], query: query("DOCS/OTHER.md") });
 		expect(exact?.exact.map((r) => r.path)).toStrictEqual(["docs/other.md"]);
-		expect(exact?.exact[0]?.snippets).toBeNull();
+		expect(exact?.exact[0]?.matches).toBeNull();
 
 		const both = await session.commit({
 			updates: [],
@@ -508,7 +517,7 @@ describe("links (SHIP-13.4)", () => {
 			"CREATE TABLE projects (uid TEXT PRIMARY KEY, indexed_at TEXT NOT NULL); CREATE TABLE entries (id INTEGER PRIMARY KEY); PRAGMA application_id = 1397248073; PRAGMA user_version = 1;",
 		);
 		v1.close();
-		expect(INDEX_SCHEMA_VERSION).toBe(5);
+		expect(INDEX_SCHEMA_VERSION).toBe(6);
 		expect(await createFileSearchIndex(folder).issueLinks(P)).toBeNull();
 		const index = createFileSearchIndex(folder);
 		const session = await index.open();
@@ -581,6 +590,147 @@ describe("the lookup by UID (SHIP-300.3)", () => {
 	});
 });
 
+describe("ranking and snippets (SHIP-311.1)", () => {
+	it("ranks the ID, path or title first, then headings and labels, then the rest, more links first between equals", async () => {
+		const index = createFileSearchIndex(tempFolder());
+		const session = await index.open();
+		await put(
+			session,
+			entry("docs/body.md", "recovery recovery recovery", { title: "Body" }),
+			headed(
+				entry("docs/heading.md", "Recovery\nSteps to follow.", { title: "Heading" }),
+				"Recovery",
+			),
+			entry("docs/title.md", "Nothing.", { title: "Recovery guide" }),
+			entry("docs/linked.md", "recovery once", { title: "Linked" }),
+			entry("ATL1-plain.md", "recovery once and then a few more words", {
+				uid: "u1",
+				title: "Plain",
+			}),
+			entry("ATL2-linked.md", "recovery once", {
+				uid: "u2",
+				title: "Linked issue",
+				links: ["docs/linked.md"],
+				blockedBy: ["u3"],
+			}),
+			entry("ATL3-blocker.md", "recovery once", { uid: "u3", title: "Blocker" }),
+			entry("ATL4-labelled.md", "recovery mentioned", {
+				uid: "u4",
+				title: "Labelled",
+				links: ["docs/elsewhere.md"],
+				text: {
+					ref: "ATL-4",
+					title: "Labelled",
+					labels: "recovery",
+					headings: "",
+					body: "recovery mentioned",
+				},
+			}),
+		);
+		const answer = await session.commit({ updates: [], query: query("recovery") });
+		expect(answer?.rows.map((r) => r.path)).toStrictEqual([
+			"docs/title.md",
+			// Headings and labels, the more linked first.
+			"ATL4-labelled.md",
+			"docs/heading.md",
+			// The rest: 2 links (a document and a blocker), then 1 each (blocks ATL-2, linked by ATL-2), then none.
+			"ATL2-linked.md",
+			"ATL3-blocker.md",
+			"docs/linked.md",
+			"docs/body.md",
+			"ATL1-plain.md",
+		]);
+
+		// Every word must be in the title for the title's rank: "guide" only in a body is the rest.
+		await put(session, entry("docs/split.md", "the guide", { title: "Recovery" }));
+		const two = await session.commit({ updates: [], query: query("recovery guide") });
+		expect(two?.rows.map((r) => r.path)).toStrictEqual(["docs/title.md", "docs/split.md"]);
+		index.close();
+	});
+
+	it("pages the whole answer, exact rows first, and marks only the rows of the page", async () => {
+		const index = createFileSearchIndex(tempFolder());
+		const session = await index.open();
+		await put(session, ...["a", "b", "c", "d", "e"].map((n) => entry(`docs/${n}.md`, "common")));
+		const page = async (offset: number, limit: number) => {
+			const answer = await session.commit({
+				updates: [],
+				query: {
+					...query("common", { offset, limit }),
+					exact: { idKey: null, uid: null, pathFold: "docs/c.md" },
+				},
+			});
+			return {
+				exact: answer?.exact.map((r) => r.path),
+				rows: answer?.rows.map((r) => r.path),
+				total: answer?.total,
+			};
+		};
+		expect(await page(0, 2)).toStrictEqual({ exact: ["docs/c.md"], rows: ["docs/a.md"], total: 4 });
+		expect(await page(1, 2)).toStrictEqual({
+			exact: ["docs/c.md"],
+			rows: ["docs/a.md", "docs/b.md"],
+			total: 4,
+		});
+		expect(await page(3, 5)).toStrictEqual({
+			exact: ["docs/c.md"],
+			rows: ["docs/d.md", "docs/e.md"],
+			total: 4,
+		});
+		expect(await page(0, 1)).toStrictEqual({ exact: ["docs/c.md"], rows: [], total: 4 });
+		index.close();
+	});
+
+	it("gives back each row's headings and its whole body marked", async () => {
+		const index = createFileSearchIndex(tempFolder());
+		const session = await index.open();
+		const body = `Intro\n${"word ".repeat(300)}\nThe backup is here.`;
+		const at = body.indexOf("The backup");
+		await put(session, {
+			...headed(entry("docs/long.md", body), "Intro"),
+			headings: [{ at: 0, end: 5, text: "Intro" }],
+		});
+		const answer = await session.commit({ updates: [], query: query("backup") });
+		const row = answer?.rows[0];
+		expect(row?.headings).toStrictEqual([{ at: 0, end: 5, text: "Intro" }]);
+		expect(row?.matches?.body).toStrictEqual({ text: body, highlights: [[at + 4, at + 10]] });
+		expect(row?.head).toBe(body.slice(0, 400));
+		index.close();
+	});
+
+	it("takes a version 5 index (bodies with their syntax, no headings) for an older one: emptied by the next open", async () => {
+		const folder = tempFolder();
+		const path = join(folder, INDEX_FILE);
+		const v5 = new DatabaseSync(path);
+		v5.exec(
+			"CREATE TABLE projects (uid TEXT PRIMARY KEY, indexed_at TEXT NOT NULL); CREATE TABLE entries (id INTEGER PRIMARY KEY, project_uid TEXT, kind TEXT, path TEXT, stamp TEXT); CREATE VIRTUAL TABLE texts USING fts5(ref, title, labels, body); PRAGMA application_id = 1397248073; PRAGMA user_version = 5;",
+		);
+		v5.close();
+		expect(await createFileSearchIndex(folder).issueLinks(P)).toBeNull();
+		const index = createFileSearchIndex(folder);
+		const session = await index.open();
+		expect(session.notes).toMatchObject([{ kind: "rebuilt", reason: "older" }]);
+		await put(session, headed(entry("docs/a.md", "Recovery\nsteps"), "Recovery"));
+		const answer = await session.commit({ updates: [], query: query("recovery") });
+		expect(answer?.rows.map((r) => r.path)).toStrictEqual(["docs/a.md"]);
+		index.close();
+		expect(header(path).version).toBe(6);
+	});
+});
+
+describe("unmarked", () => {
+	it("turns the markers into ranges, keeping the text as indexed", () => {
+		expect(unmarked("a  \u{e000}big\u{e001}\n\tdeal \u{e000}x\u{e001}")).toStrictEqual({
+			text: "a  big\n\tdeal x",
+			highlights: [
+				[3, 6],
+				[13, 14],
+			],
+		});
+		expect(unmarked("")).toStrictEqual({ text: "", highlights: [] });
+	});
+});
+
 describe("marked", () => {
 	it("turns the markers into ranges on one line", () => {
 		expect(marked("a  big\n\tdeal x")).toStrictEqual({
@@ -605,7 +755,7 @@ describe("comments (SHIP-300.4, ADR 0021)", () => {
 		v4.close();
 		const session = await createFileSearchIndex(folder).open();
 		expect(session.notes).toMatchObject([{ kind: "rebuilt", reason: "older" }]);
-		expect(header(path).version).toBe(5);
+		expect(header(path).version).toBe(INDEX_SCHEMA_VERSION);
 	});
 
 	it("answers a comment's words with its issue's ID and title, its author and its time", async () => {
