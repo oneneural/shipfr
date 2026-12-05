@@ -9,7 +9,8 @@ import type { EditableField, MoveOverride } from "./issue.ts";
  * `project.edited`, and a mounted document's file `document.changed`; `doc create` and `doc update` give
  * `document.changed` with origin `shipfr` (ADR 0017). Opening an execution, appending an entry to it (a progress report, a handoff or a resume)
  * and ending it give `execution.started`, `execution.updated` and `execution.ended` (ADR 0014), naming the execution
- * and its issue. Adding a comment gives `comment.added` (ADR 0021), naming the comment and its issue. A client meeting
+ * and its issue. Adding a comment gives `comment.added` (ADR 0021), naming the comment and its issue, and a comment file
+ * created, edited or removed outside ShipFR gives `comment.changed` (origin `external`, SHIP-300.5). A client meeting
  * a kind it doesn't know reads the project again.
  */
 export type ChangeKind =
@@ -29,6 +30,7 @@ export type ChangeKind =
 	| "execution.updated"
 	| "execution.ended"
 	| "comment.added"
+	| "comment.changed"
 	| "document.changed";
 
 /** Who made a change: the service itself (through the CLI, MCP or the API), or something else (an editor, git). */
@@ -72,10 +74,15 @@ export interface RecordChange {
 		/** The project root, an absolute path on this machine (the new one for `project.relocated`). */
 		readonly path: string;
 	};
-	/** The issue the change is about; null for a project change. */
+	/**
+	 * The issue the change is about; null for a project change, and for a `comment.changed` whose file names no issue of
+	 * the project that ShipFR has seen.
+	 */
 	readonly issue: ChangedIssue | null;
 	/**
-	 * The revision of the file now: the issue file's, or the descriptor's for `project.added` and `project.edited`.
+	 * The revision of the file now: the issue file's, or the descriptor's for `project.added` and `project.edited`, or
+	 * the comment file's for `comment.added` and `comment.changed` (null once it is removed), or the execution file's
+	 * for an `execution.*` change.
 	 * Null for `project.relocated`, which writes only the registry, for a claim change, which writes no file, for
 	 * `issue.deleted`, for an issue file that can't be read, and for a `project.edited` whose descriptor is gone (the
 	 * folder was moved or deleted).
@@ -121,9 +128,11 @@ export interface RecordChange {
 	 */
 	readonly agent?: string;
 	readonly session?: string;
-	/** The comment a `comment.added` is about (ADR 0021); absent otherwise. */
+	/** The comment a `comment.added` or `comment.changed` is about (ADR 0021); absent otherwise. */
 	readonly comment?: {
-		readonly uid: string;
+		/** Null only for a `comment.changed` whose file has no valid `uid` (or had none when last read). */
+		readonly uid: string | null;
+		/** `<issue ID>-c<n>`, from the file name when the frontmatter has no valid one. */
 		readonly id: string;
 		/** Relative to the project root. */
 		readonly file: string;

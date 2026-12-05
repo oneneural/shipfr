@@ -5,11 +5,11 @@ import {
 	hitHref,
 	hitKey,
 	indexLabel,
+	paletteHits,
 	plainSearch,
 	queryOf,
 	type SearchHit,
 	searchParams,
-	shownResult,
 	snippetParts,
 } from "../src/search.ts";
 
@@ -258,33 +258,39 @@ describe("indexLabel", () => {
 	});
 });
 
-describe("shownResult", () => {
-	it("leaves comment hits out until the issue page shows comments (ADR 0021)", () => {
-		const comment = {
-			kind: "comment",
-			project: ATLAS,
-			match: "text",
-			title: "Sign in",
-			snippet: "a comment",
-			highlights: [],
-			id: "ATL-1-c1",
-			uid: null,
-			issue: { uid: null, id: "ATL-1" },
-			actor: "dana",
-			created_at: "2026-12-05T03:00:00Z",
-			file: ".shipfr/comments/ATL-1-c1.md",
-		} as const;
-		const result = shownResult({
-			query: "comment",
-			scope: "project",
-			projects: [ATLAS],
-			hits: [issue("ATL-1"), comment, doc("docs/a.md")],
-			total: 3,
-			offset: 0,
+describe("comment hits (ADR 0021, SHIP-300.5)", () => {
+	const comment = {
+		kind: "comment",
+		project: ATLAS,
+		match: "text",
+		title: "Sign in",
+		snippet: "a comment",
+		highlights: [],
+		id: "ATL-1-c1",
+		uid: null,
+		issue: { uid: "uid-ATL-1", id: "ATL-1" },
+		actor: "dana",
+		created_at: "2026-12-05T03:00:00Z",
+		file: ".shipfr/comments/ATL-1-c1.md",
+	} as const;
 
-			index: "file",
-		});
-		expect(result.hits.map((hit) => hit.kind)).toEqual(["issue", "document"]);
-		expect(result.total).toBe(3);
+	it("groups them after documents, and opens each at its comment on its issue's page", () => {
+		const groups = groupHits([comment, issue("ATL-1"), doc("docs/a.md")]);
+		expect(groups.map((g) => [g.kind, g.label, g.hits.map(hitKey)])).toStrictEqual([
+			["issue", "Issues", ["p-1:issue:.shipfr/issues/ATL-1.md"]],
+			["document", "Documents", ["p-1:doc:docs/a.md"]],
+			["comment", "Comments", ["p-1:comment:.shipfr/comments/ATL-1-c1.md"]],
+		]);
+		expect(hitHref(comment)).toBe("/projects/ATL/issues/ATL-1#comment-ATL-1-c1");
+		expect(hitHref({ ...comment, issue: { uid: "uid-ATL-1", id: null } })).toBe(
+			"/projects/ATL/issues/uid-ATL-1#comment-ATL-1-c1",
+		);
+		// An issue that isn't there now: the project's issues.
+		expect(hitHref({ ...comment, issue: { uid: null, id: null } })).toBe("/projects/ATL/issues");
+	});
+
+	it("are left out of the palette, which opens issues and documents", () => {
+		const hits = paletteHits([issue("ATL-1"), comment, doc("docs/a.md")]);
+		expect(hits.map((hit) => hit.kind)).toEqual(["issue", "document"]);
 	});
 });

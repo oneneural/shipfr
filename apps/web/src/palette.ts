@@ -10,7 +10,7 @@ import {
 	viewHref,
 } from "./commands.ts";
 import { issueRef } from "./issues.ts";
-import { hitHref, hitKey, type SearchHit } from "./search.ts";
+import { hitHref, hitKey, type PaletteHit } from "./search.ts";
 import { projectName } from "./state.ts";
 
 /**
@@ -90,7 +90,7 @@ export interface PaletteSources {
 	/** The project in view's issues, as its list reads them; empty when none is in view or read yet. */
 	readonly issues: readonly IssueListItem[];
 	/** The service's search for what is typed, once it answered; undefined before. */
-	readonly hits: readonly SearchHit[] | undefined;
+	readonly hits: readonly PaletteHit[] | undefined;
 }
 
 const NONE: Pick<PaletteItem, "hint" | "detail" | "shortcut" | "current"> = {
@@ -186,7 +186,7 @@ function localIssue(context: CommandContext, issue: IssueListItem): PaletteItem 
 	};
 }
 
-function hitItem(hit: SearchHit): PaletteItem {
+function hitItem(hit: PaletteHit): PaletteItem {
 	const detail = hit.project.key ?? projectName(hit.project);
 	if (hit.kind === "issue") {
 		return {

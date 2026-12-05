@@ -327,13 +327,14 @@ describe("a signed-in browser's calls", () => {
 		expect(unnamed.inputs).toStrictEqual([withoutActor]);
 	});
 
-	it("calls only ADR 0020's list: the app's reads, createIssue, editIssue, rankIssue, resetClaims and createProject (SHIP-289.2, SHIP-289.3, SHIP-289.9, SHIP-299.3)", async () => {
+	it("calls only ADR 0020's list: the app's reads, listComments among them, createIssue, editIssue, rankIssue, resetClaims and createProject (SHIP-289.2, SHIP-289.3, SHIP-289.9, SHIP-299.3, SHIP-300.5)", async () => {
 		const { fromPage, cookie, calls } = await signedIn("dana");
 		const allowed = [
 			"listProjects",
 			"showProject",
 			"listIssues",
 			"showIssue",
+			"listComments",
 			"listMilestones",
 			"showMilestone",
 			"listDocs",
@@ -364,9 +365,8 @@ describe("a signed-in browser's calls", () => {
 				"releaseClaim",
 				"revokeClaim",
 				"renewClaim",
-				// Comments need the token until the browser shows them (ADR 0021).
+				// The browser reads comments but never writes one (ADR 0021, SHIP-300.5).
 				"addComment",
-				"listComments",
 			]),
 		);
 		for (const method of others) {

@@ -520,3 +520,119 @@ describe("the reconciler", () => {
 		expect(external()).toStrictEqual([]);
 	});
 });
+
+// SHIP-300.5: comment files (ADR 0021) changed outside ShipFR are reported live, as `comment.changed`, so a browser
+// showing the issue reads it again; ShipFR's own `comment.added` is never reported a second time.
+
+/** A comment file as a person or an earlier ShipFR wrote it. */
+function commentText(n: number, issue: number, body = "A comment.\n"): string {
+	return `---\nschema_version: 1\nuid: "${uid(900 + n)}"\nid: "ATL-${issue}-c${n}"\nproject_uid: "${ATLAS_UID}"\nissue_uid: "${uid(issue)}"\nactor: "asha"\nvia: "cli"\ncreated_at: "2026-11-30T10:00:00Z"\n---\n${body}`;
+}
+
+const commentChange = (
+	file: string,
+	comment: { uid: string | null; id: string },
+	revision: string | null,
+	on: number | null = 1,
+): Change => ({
+	kind: "comment.changed",
+	origin: "external",
+	project,
+	issue:
+		on === null
+			? null
+			: { uid: uid(on), id: `ATL-${on}`, file: `ATL-${on}-one.md`, previous_file: null },
+	revision,
+	fields: null,
+	comment: { ...comment, file: `.shipfr/comments/${file}` },
+});
+
+describe("the reconciler and comment files (SHIP-300.5)", () => {
+	it("reports a comment file created, edited and removed outside ShipFR, once each", async () => {
+		const { content, reconciler, external } = setup();
+		content.comment(ROOT, "ATL-1-c1.md", commentText(1, 1));
+		await reconciler.reconcile(ENTRY, "all");
+		expect(external()).toStrictEqual([]);
+
+		content.comment(ROOT, "ATL-1-c2.md", commentText(2, 1));
+		expect(await reconciler.reconcile(ENTRY, ["comments/ATL-1-c2.md"])).toMatchObject({
+			published: 1,
+		});
+		const edited = commentText(1, 1, "Edited by hand.\n");
+		content.comment(ROOT, "ATL-1-c1.md", edited);
+		await reconciler.reconcile(ENTRY, ["comments/ATL-1-c1.md"]);
+		content.comments.get(ROOT)?.delete("ATL-1-c2.md");
+		await reconciler.reconcile(ENTRY, ["comments/ATL-1-c2.md"]);
+		const c1 = { uid: uid(901), id: "ATL-1-c1" };
+		const c2 = { uid: uid(902), id: "ATL-1-c2" };
+		expect(external()).toStrictEqual([
+			commentChange("ATL-1-c2.md", c2, rev(commentText(2, 1))),
+			commentChange("ATL-1-c1.md", c1, rev(edited)),
+			commentChange("ATL-1-c2.md", c2, null),
+		]);
+		// Nothing more while the files stay as they are.
+		await reconciler.reconcile(ENTRY, "all");
+		await reconciler.reconcile(ENTRY, ["comments/"]);
+		expect(external()).toHaveLength(3);
+	});
+
+	it("finds a comment change no hint named when asked for every comment or everything", async () => {
+		const { content, reconciler, external } = setup();
+		await reconciler.reconcile(ENTRY, "all");
+		content.comment(ROOT, "ATL-1-c1.md", commentText(1, 1));
+		await reconciler.reconcile(ENTRY, ["ATL-1-one.md"]);
+		expect(external()).toStrictEqual([]);
+		await reconciler.reconcile(ENTRY, ["comments/"]);
+		expect(external()).toHaveLength(1);
+		content.comment(ROOT, "ATL-1-c1.md", commentText(1, 1, "Again.\n"));
+		await reconciler.reconcile(ENTRY, "all");
+		expect(external()).toHaveLength(2);
+	});
+
+	it("names no issue for a comment of an unknown issue, and no uid for a file without one", async () => {
+		const { content, reconciler, external } = setup();
+		await reconciler.reconcile(ENTRY, "all");
+		content.comment(ROOT, "ATL-9-c1.md", commentText(1, 9).replace("ATL-9-c1", "ATL-9-c1"));
+		content.comment(ROOT, "ATL-1-c3.md", "not a comment file\n");
+		await reconciler.reconcile(ENTRY, ["comments/"]);
+		expect(external()).toStrictEqual([
+			commentChange("ATL-1-c3.md", { uid: null, id: "ATL-1-c3" }, rev("not a comment file\n")),
+			commentChange("ATL-9-c1.md", { uid: uid(901), id: "ATL-9-c1" }, rev(commentText(1, 9)), null),
+		]);
+	});
+
+	it("never reports ShipFR's own comment again, nor takes it for an edit of its issue's file", async () => {
+		const { api, content, reconciler, changes, external } = setup();
+		await reconciler.reconcile(ENTRY, "all");
+		const added = await api.addComment({
+			scope: { cwd: ROOT },
+			ref: "ATL-1",
+			body: "From the CLI.",
+			author: { actor: "dana", via: "cli" },
+		});
+		expect(added.ok).toBe(true);
+		await reconciler.reconcile(ENTRY, ["comments/", "comments/ATL-1-c1.md"]);
+		await reconciler.reconcile(ENTRY, "all");
+		expect(external()).toStrictEqual([]);
+		expect(changes.map((c) => [c.kind, c.origin])).toStrictEqual([["comment.added", "shipfr"]]);
+		// The next outside change to it is still reported.
+		content.comment(ROOT, "ATL-1-c1.md", commentText(1, 1, "Edited.\n"));
+		await reconciler.reconcile(ENTRY, ["comments/ATL-1-c1.md"]);
+		expect(external().map((c) => c.kind)).toStrictEqual(["comment.changed"]);
+	});
+
+	it("takes no execution write for an edit of its issue's file", async () => {
+		const { api, reconciler, external } = setup();
+		await reconciler.reconcile(ENTRY, "all");
+		const holder = { token: "a".repeat(43), actor: "dana", via: "cli" };
+		const started = await api.claimIssue({
+			scope: { cwd: ROOT },
+			ref: "ATL-1",
+			holder,
+			start: true,
+		});
+		expect(started.ok).toBe(true);
+		await reconciler.reconcile(ENTRY, "all");
+		expect(external()).toStrictEqual([]);
+	});
+});

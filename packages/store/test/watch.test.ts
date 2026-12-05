@@ -258,6 +258,41 @@ describe("watchProjectFolders", waitsForFileEvents, () => {
 		expect(w.watch.check()).toMatchObject({ kind: "names", names: [] });
 	});
 
+	it("hints a comment file as comments/<name>, in a comments folder made after it started (SHIP-300.5)", async () => {
+		const { root } = project();
+		const comments = join(root, ".shipfr", "comments");
+		const w = watching(root);
+		await settled(w, root);
+		// The folder appearing: look at every comment.
+		await untilMade(
+			() => mkdirSync(comments, { recursive: true }),
+			() => w.names().includes("comments/"),
+		);
+		// Its watcher started as `.shipfr/` reported it.
+		expect(w.watch.current()).toBe(true);
+		// A watcher just started can miss its first moments; the service looks at every file once more for that.
+		await settled(w, root);
+		w.hints.length = 0;
+		await untilMade(
+			() => writeFileSync(join(comments, "ATL-1-c1.md"), `---\nid: ${Date.now()}\n---\nHi\n`),
+			() => w.names().includes("comments/ATL-1-c1.md"),
+		);
+		// Never as an issue file's name, and never a temporary file's.
+		expect(w.names().filter((name) => !name.startsWith("comments/"))).toStrictEqual([]);
+		writeFileSync(join(comments, ".ATL-1-c2.md.1.tmp"), "a");
+		await pause(150);
+		expect(w.names().some((name) => name.includes("tmp"))).toBe(false);
+		// The stat check finds a comment change whose event was dropped, and a removed comment.
+		w.watch.check();
+		writeFileSync(join(comments, "ATL-1-c1.md"), `---\nid: changed ${Date.now()}\n---\nHi\n`);
+		expect(w.watch.check()).toMatchObject({ kind: "names", names: ["comments/ATL-1-c1.md"] });
+		rmSync(join(comments, "ATL-1-c1.md"));
+		expect(w.watch.check()).toMatchObject({ kind: "names", names: ["comments/ATL-1-c1.md"] });
+		// The folder going: every comment, again.
+		rmSync(comments, { recursive: true, force: true });
+		expect(w.watch.check()).toMatchObject({ kind: "names", names: ["comments/"] });
+	});
+
 	it("picks up an issues folder made after it started, and the writes in it", async () => {
 		const { root, issues } = project(false);
 		const w = watching(root);

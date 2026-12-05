@@ -1,7 +1,7 @@
 import { type FSWatcher, lstatSync, readdirSync, realpathSync, statSync, watch } from "node:fs";
 import { platform } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
-import type { WatchMount } from "@shipfr/core";
+import { COMMENTS_SCOPE, type WatchMount } from "@shipfr/core";
 import { scanMount } from "./documents.ts";
 import { errorCode } from "./io-failure.ts";
 
@@ -16,7 +16,8 @@ export const MOUNT_FOLDER_CAP = 256;
  * What a project's folders report. A hint only says where to look; what changed is decided by reading the files.
  * - `names`: these entries of `.shipfr/issues/` may have changed; none: only the project's own files,
  *   `.shipfr/project.md`, a workflow file in `.shipfr/workflows/` (SHIP-272) or a milestone file in
- *   `.shipfr/milestones/` (SHIP-282.11).
+ *   `.shipfr/milestones/` (SHIP-282.11). A comment file in `.shipfr/comments/` is named `comments/<name>`, which no
+ *   issue file can be, and `comments/` alone says to look at every comment file (ADR 0021, SHIP-300.5).
  * - `all`: look at every file: the system gave no name, or `.shipfr/issues/` appeared, went or was replaced.
  * - `failed`: a watcher reported an error; both are closed, and nothing more is reported.
  */
@@ -50,7 +51,8 @@ export type DocumentsHint =
 export interface FolderWatch {
 	/**
 	 * Whether the folders are still the ones being watched: the same `.shipfr/`, `.shipfr/issues/`,
-	 * `.shipfr/workflows/` and `.shipfr/milestones/` (device, inode and birth time), each watched if it exists. False after a folder was moved,
+	 * `.shipfr/workflows/`, `.shipfr/milestones/` and `.shipfr/comments/` (device, inode and birth time), each watched
+	 * if it exists. False after a folder was moved,
 	 * deleted or replaced, when a watcher may have gone quiet without an error (macOS does that after a move), so the
 	 * caller should watch again.
 	 */
@@ -58,7 +60,8 @@ export interface FolderWatch {
 	/**
 	 * Compares the watched files' stats (inode, size, modification and change time) with the last check, or with the
 	 * moment the watch started, and keeps the new ones: the names that differ (none: only `.shipfr/project.md`, a
-	 * workflow file or a milestone file), `all` when `.shipfr/issues/` appeared, went or was replaced, or null when nothing differs. It
+	 * workflow file or a milestone file; `comments/<name>` for a comment file, `comments/` when `.shipfr/comments/`
+	 * appeared, went or was replaced), `all` when `.shipfr/issues/` appeared, went or was replaced, or null when nothing differs. It
 	 * finds a change whose file event the system dropped (macOS, a busy fseventsd). It reads no file's content and writes nothing. After
 	 * `close()` it gives null. A hint from a check carries `changedAt`, the newest change time (ms since the epoch) of
 	 * what differs, when a file or folder that is there now tells it: a change that recent may still have its file
@@ -102,8 +105,10 @@ export interface WatchOptions {
  * with `node:fs.watch`, not recursively. Names starting with `.` (the store's temporary files) and names not ending in
  * `.md` are not reported, as `listIssueFiles` doesn't list them; a workflow file is reported as the project's own files
  * changing (`names: []`, SHIP-272), since which workflow counts is the descriptor's to say, and so is a milestone file
- * (SHIP-282.11), which no issue's file holds. A folder that doesn't exist yet isn't watched: the three are picked up
- * when `.shipfr/` reports them, and `current()` turns false when any appears.
+ * (SHIP-282.11), which no issue's file holds. A comment file in `.shipfr/comments/` is reported as `comments/<name>`,
+ * and an unnamed event there, or the folder coming or going, as `comments/` (ADR 0021, SHIP-300.5). A folder that
+ * doesn't exist yet isn't watched: the four are picked up when `.shipfr/` reports them, and `current()` turns false
+ * when any appears.
  *
  * With `mounts`, it also watches the mounts' documents (SHIP-13.12). On macOS (`recursive`), each folder mount by one
  * recursive watcher on its folder, dropping any path under an excluded one before anything else; elsewhere each
@@ -126,15 +131,18 @@ export function watchProjectFolders(
 	const issues = join(shipfr, "issues");
 	const workflows = join(shipfr, "workflows");
 	const milestones = join(shipfr, "milestones");
+	const comments = join(shipfr, "comments");
 	let closed = false;
 	let top: FSWatcher | null = null;
 	let inner: FSWatcher | null = null;
 	let flows: FSWatcher | null = null;
 	let marks: FSWatcher | null = null;
+	let notes: FSWatcher | null = null;
 	let topId = identity(shipfr);
 	let innerId = identity(issues);
 	let flowsId = identity(workflows);
 	let marksId = identity(milestones);
+	let notesId = identity(comments);
 
 	let mountSet: readonly WatchMount[] = mounts;
 	/** The watched mount folders, by real path. */
@@ -147,10 +155,12 @@ export function watchProjectFolders(
 		inner?.close();
 		flows?.close();
 		marks?.close();
+		notes?.close();
 		top = null;
 		inner = null;
 		flows = null;
 		marks = null;
+		notes = null;
 		for (const { watcher } of mountWatchers.values()) watcher?.close();
 		mountWatchers.clear();
 	};
@@ -211,6 +221,16 @@ export function watchProjectFolders(
 		});
 	};
 
+	const armComments = (): void => {
+		notes?.close();
+		notes = open(comments, (name) => {
+			if (name === null) onHint({ kind: "names", names: [COMMENTS_SCOPE] });
+			else if (!name.startsWith(".") && name.endsWith(".md")) {
+				onHint({ kind: "names", names: [`${COMMENTS_SCOPE}${name}`] });
+			}
+		});
+	};
+
 	top = open(shipfr, (name) => {
 		if (name === null) {
 			onHint({ kind: "all", reason: "unnamed" });
@@ -227,6 +247,10 @@ export function watchProjectFolders(
 			marksId = identity(milestones);
 			armMilestones();
 			onHint({ kind: "names", names: [] });
+		} else if (name === "comments") {
+			notesId = identity(comments);
+			armComments();
+			onHint({ kind: "names", names: [COMMENTS_SCOPE] });
 		} else if (name === "project.md") {
 			onHint({ kind: "names", names: [] });
 		}
@@ -238,6 +262,8 @@ export function watchProjectFolders(
 	if (flows === null) flowsId = null;
 	armMilestones();
 	if (marks === null) marksId = null;
+	armComments();
+	if (notes === null) notesId = null;
 
 	/** A watched mount folder reported `name`: a document to look at, or a folder that came or went. */
 	const onMountEvent = (folder: MountFolder, name: string | null): void => {
@@ -306,7 +332,7 @@ export function watchProjectFolders(
 
 	follow(scanMounts(root, mountSet, cap, recursive));
 	// Taken after every watcher started: a change made from here on gives an event or is found by a check.
-	let snapshot = statFiles(shipfr, issues, workflows, milestones);
+	let snapshot = statFiles(shipfr, issues, workflows, milestones, comments);
 	let documents = mountScan.files;
 
 	return {
@@ -316,13 +342,15 @@ export function watchProjectFolders(
 			identity(issues) === innerId &&
 			identity(workflows) === flowsId &&
 			identity(milestones) === marksId &&
+			identity(comments) === notesId &&
 			(topId === null) === (top === null) &&
 			(innerId === null) === (inner === null) &&
 			(flowsId === null) === (flows === null) &&
-			(marksId === null) === (marks === null),
+			(marksId === null) === (marks === null) &&
+			(notesId === null) === (notes === null),
 		check: () => {
 			if (closed) return null;
-			const now = statFiles(shipfr, issues, workflows, milestones);
+			const now = statFiles(shipfr, issues, workflows, milestones, comments);
 			const before = snapshot;
 			snapshot = now;
 			if (now.folder !== before.folder) {
@@ -336,6 +364,7 @@ export function watchProjectFolders(
 				keys.push(key);
 			}
 			for (const name of before.files.keys()) if (!now.files.has(name)) names.push(name);
+			if (now.comments !== before.comments) names.push(COMMENTS_SCOPE);
 			if (names.length > 0) return { kind: "names", names, ...changed(keys) };
 			if (now.descriptor === before.descriptor) return null;
 			const was = new Set(before.descriptor.split("\n"));
@@ -566,17 +595,19 @@ function realOrNull(path: string): string | null {
 
 /**
  * What `check()` compares: the project's own files' stats (the descriptor's, the workflow files' and the milestone
- * files', as one string), each issue file's, and the issues folder's identity.
+ * files', as one string), each issue file's and each comment file's (`comments/<name>`), and the issues and comments
+ * folders' identities.
  */
 interface FileStats {
 	readonly descriptor: string;
 	readonly folder: string | null;
+	readonly comments: string | null;
 	readonly files: ReadonlyMap<string, string>;
 }
 
 /**
- * The stats of `.shipfr/project.md`, of each `.shipfr/workflows/`, `.shipfr/milestones/` and `.shipfr/issues/` entry
- * the watcher would report
+ * The stats of `.shipfr/project.md`, of each `.shipfr/workflows/`, `.shipfr/milestones/`, `.shipfr/issues/` and
+ * `.shipfr/comments/` entry the watcher would report
  * (not a dot-file, ending in `.md`), with `lstat`, so nothing is opened or followed. The change time is in the key because no tool
  * can set it: an edit that keeps the size and the modification time is still seen. About 10 µs a file on a laptop
  * when run every few seconds.
@@ -586,13 +617,18 @@ function statFiles(
 	issues: string,
 	workflows: string,
 	milestones: string,
+	comments: string,
 ): FileStats {
 	const folder = identity(issues);
 	const files = folder === null ? new Map<string, string>() : statFolder(issues);
+	const notes = identity(comments);
+	if (notes !== null) {
+		for (const [name, key] of statFolder(comments)) files.set(`${COMMENTS_SCOPE}${name}`, key);
+	}
 	const own = [`project.md=${statKey(join(shipfr, "project.md")) ?? "-"}`];
 	for (const [name, key] of statFolder(workflows)) own.push(`workflows/${name}=${key}`);
 	for (const [name, key] of statFolder(milestones)) own.push(`milestones/${name}=${key}`);
-	return { descriptor: own.join("\n"), folder, files };
+	return { descriptor: own.join("\n"), folder, comments: notes, files };
 }
 
 /**
