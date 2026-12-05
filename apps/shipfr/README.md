@@ -1,8 +1,8 @@
 # shipfr
 
-The `shipfr` command: local-first issues and docs for developers and their coding agents.
-It keeps a project's issues as Markdown files in the project (`.shipfr/`) and changes only the values you ask it to change.
-One install gives you the CLI, an MCP server for coding agents and a web app. It needs Node 26.13.1 or later and works offline.
+The `shipfr` command manages local projects, Markdown issues and linked docs for you and your coding agents. One install includes the CLI, a web app and an MCP server. Agents can claim a ready issue and submit their work for your review.
+
+This pre-release needs Node 26.13.1 or later. Once installed, ShipFR works offline without a ShipFR account.
 
 ```bash
 cd my-project
@@ -13,7 +13,7 @@ shipfr open                           # the web app in your browser, signed in, 
 shipfr mcp setup claude-code --write  # let a coding agent use the same issues
 ```
 
-`shipfr --help` lists every command. This is a pre-release.
+`shipfr --help` lists every command.
 
 - Install, upgrade and a two-minute start: [the ShipFR README](https://github.com/oneneural/shipfr#readme).
 - Every command, the web app and agents: [the guide](https://github.com/oneneural/shipfr/blob/main/docs/guide.md).

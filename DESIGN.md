@@ -1,7 +1,7 @@
 ---
 version: alpha
 name: ShipFR
-description: A calm, dense, keyboard-first interface for Markdown issues and docs, shared by developers and their coding agents. Light and dark themes, one lime-green accent.
+description: A calm, dense, keyboard-first interface for Markdown issues and docs, shared by a solo developer and their coding agents. Light and dark themes, one lime-green accent.
 colors:
   primary: "#3D650F"
   lime: "#C9F663"
@@ -199,7 +199,7 @@ How ShipFR looks, moves and speaks, for people and coding agents changing the we
 
 ## Overview
 
-ShipFR is a work tool for developers and their coding agents: issues and docs as Markdown files, one local web app, a CLI and an MCP server over the same files. The interface should feel effortless: the important information is in view, a common action takes one keystroke, and the screen stays quiet until something needs attention. Linear is the reference for interaction quality; ShipFR keeps its own identity, layout and brand.
+ShipFR is local-first project management for solo developers and their coding agents: issues and docs as Markdown files, one local web app, a CLI and an MCP server over the same files. The interface should feel effortless: the important information is in view, a common action takes one keystroke, and the screen stays quiet until something needs attention. ShipFR has its own identity, layout and brand.
 
 Principles:
 
@@ -289,12 +289,12 @@ Motion is subtle, fast and purposeful: it shows where something came from and wh
 
 ## Voice & Content Strategy
 
-- Short, plain and calm. Say what happened, what is safe and what to do next: "Couldn't save ATL-12. Your text is kept. Retry or review the newer version."
-- Sentence case everywhere: headings, buttons, menu items.
-- Name things the same in the CLI, MCP and web app: an issue, a doc (never sometimes "wiki"), a claim, a milestone.
-- Humour only in launch copy and empty states, lightly; never in errors, recovery steps, help output or accessibility text.
-- An empty state is one short sentence and one primary action, with no illustration bigger than the text.
-- Times read as relative recency in rows (`18 m`) with the full time on hover; dates are ISO (`2026-12-05`) in data and exports.
+- Use short sentences and familiar verbs. Use sentence case for headings, buttons and menus. Call the same thing an issue, a doc, a claim or a milestone in the web app, CLI and MCP.
+- Say what happened, what was saved and what the person can do next. Say a draft is safe only when it was kept: "Couldn't update ATL-12. Your draft is safe. Review the newer version and try again."
+- Satire belongs in brand lines, the brand statement and launch posts, and never names another product. The brand line, "Plans are cheap. This ship is for real.", sits under the headline of the README and the website; the sign-off, "Ship. For real.", closes the README and the website's footer.
+- Every screen of the app stays literal: the web app, empty states, help, CLI and MCP output, errors, recovery steps and accessibility text.
+- An empty state gives one short sentence and the next action. An empty project says "No issues yet" and how to create the first issue; a filtered list with no matches offers to clear the filters. Keep any illustration smaller than the text.
+- Use relative time in rows, such as `18 m`, with the full time on hover. Use ISO dates (`2026-12-05`) in data and exports.
 
 ## Components
 

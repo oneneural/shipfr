@@ -31,7 +31,7 @@ export async function runCli(io: CliIo): Promise<number> {
 	const cli = createRunner(io, json);
 
 	const program = new Command("shipfr")
-		.description("Local-first work management for developers and their coding agents.")
+		.description("Manage local projects, Markdown issues and docs for you and your coding agents.")
 		.version(io.version, "-V, --version")
 		.option("--json", "print one JSON envelope on stdout instead of text")
 		.option("--project <ref>", "the project to work on: a key, a UID or a path")
