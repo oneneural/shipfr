@@ -59,6 +59,7 @@ Start here:
   shipfr import backlog-md backlog --dry-run   what importing a Backlog.md folder would write; writes nothing
   shipfr import backlog-md backlog --apply --source-revision sha256:…   import it, once, all or nothing
   shipfr import backlog-md backlog --verify    check that nothing was lost
+  shipfr export bundle > bundle.jsonl   the project as an import bundle other tools read; writes nothing in it
   shipfr search import recovery         issues and documents with those words (or ATL-42, or a path)
   shipfr search login --all             in every project
   shipfr index status                   how current the search index is; index rebuild builds it again

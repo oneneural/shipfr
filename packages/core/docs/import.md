@@ -155,3 +155,16 @@ It reads the bundle through the `BundleReader` port (the store's `createBundleRe
   `origin:` is added to the config file at the start (`addTopLevelMapping`, every other byte kept, journaled as `import.config`) and `completed_at` inserted at the end (`insertNestedKey`); undo writes the file's bytes back.
   With `workflow: generate` the workflow file is planned and the descriptor's `workflow` set at the start; once the import has set it, the config counts as `existing`.
 - **The check** is level 1 only (`compareImport`): a bundle is its own source.
+
+## Exporting a bundle
+
+`shipfr export bundle` (`exportBundle`, `export-bundle.ts`) is the pipeline run the other way: a project written as a bundle that `import check` accepts and `import bundle` takes back with no differences ([for users](../../../docs/importing.md#exporting-a-project)).
+
+- **Reads only,** through the content reader: issues (each file read once, for its checked values and its frontmatter as data), milestones, the workflow, documents through the walk `doc list` makes, comments and the executions folder's names. Nothing is written, and the clock is never read.
+- **The same project, the same bytes:** a fixed record order (header, people, milestones by number, documents by path, issues by readable number, comments by issue, time and number), keys in a fixed order, one `JSON.stringify` line each, ended by a line feed.
+- **Checked before it is answered:** the bytes go through `parseBundle`; an error there is a bug of the export (`internal`), never answered as a bundle.
+- **Criteria** become `criteria` and `done_criteria` only when `withCriteria` (`import-plan.ts`, the function the import writes them with) gives the body back byte for byte from the body without the items: both sections, else one, else neither (`criteria_in_body`). The headings stay in the body.
+- **A document's `date`** goes in `date` when it is a date, and in `fields` when it is a timestamp (the bundle's `date` is a date).
+- **IDs:** a record's readable ID, or its UID when another record of its kind shares the readable ID; a document's record ID, or its path. A link to a record outside the bundle keeps the stored UID or path (`unresolved_link`).
+- **Not held** items are collected as the records are written and answered in a fixed order with their counts and up to 5 examples (`not_held`).
+- A document record without `series_id` whose `id` is no record ID (a path) gets no frontmatter `id` when imported: it names the file only.

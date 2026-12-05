@@ -4,6 +4,7 @@ ShipFR imports from a tracker it doesn't know through one file, the **import bun
 ShipFR never runs your converter and never opens the network: the bundle is the snapshot every later step reads ([ADR 0019](adr/0019-importing-from-any-source.md)).
 
 `shipfr import bundle` imports a checked bundle into a project, new or [already in use](#importing-into-a-project-in-use), through a mapping file kept in the project, `.shipfr/imports/<name>.md`, with a dry run before anything is written and a check after that nothing was lost. A Backlog.md folder imports without a converter ([the guide](guide.md#importing-from-backlogmd)).
+`shipfr export bundle` writes a ShipFR project as a bundle ([exporting a project](#exporting-a-project)).
 
 ## The bundle
 
@@ -381,3 +382,51 @@ Each problem has its line, the record's kind and `id` when it could read them, t
 - The JSON data is `BundleCheck`: `bundle` (`path`, `revision`, `lines`, `files`), `source` (the header's), `counts` per kind, `problems`, `errors`, `warnings`, `truncated` and `valid` ([the output contract](../packages/cli/docs/output.md#checking-an-import-bundle)).
 
 The `revision` is a SHA-256 over `bundle.jsonl` and every file under `files/`: the import will refuse to apply a bundle that changed since its dry run.
+
+## Exporting a project
+
+`shipfr export bundle` writes a ShipFR project as an import bundle: another tool reads its records, and another ShipFR imports it with the steps above and finds no differences.
+It reads the project and writes nothing in it, and the same project gives the same bytes, so two exports can be diffed.
+
+```console
+$ shipfr export bundle --output ~/out/atlas.jsonl
+Exported ATL  Atlas to ~/out/atlas.jsonl: 2 issues, 1 milestone, 1 document, 1 person, 1 comment.
+
+Bundle  ~/out/atlas.jsonl  7 lines  1509 bytes  sha256:bb62cf75c55d
+
+Not held in the bundle
+  workflow          1 record   the default workflow
+    The header keeps each workflow state's slug and category; the workflow's name, labels, transitions and other rules are not in the bundle.
+  uid               5 records  m-1, docs/guide.md, ATL-1, ATL-2, ATL-1-c1
+    Records are named by their readable IDs; an import gives them new UIDs.
+  fields            2 records  m-1, ATL-2
+    Keys the bundle has no place for (blocked, rank, extensions and others) are in `fields`; an import keeps them as extension values, not as those keys.
+  comment_detail    1 record   ATL-1-c1
+    A comment's agent, via, session and extensions have no place in a comment record.
+  project_settings  2 records  mount docs, mount decisions
+    The project's description, documentation mounts and repository bindings are not in the bundle; an import needs the same mounts for its documents.
+
+Nothing in the project was written. Check it: shipfr import check ~/out/atlas.jsonl
+```
+
+The revision is a SHA-256 over the bundle's bytes; `import check` reports another, which also covers a `files/` folder beside the bundle.
+Without `--output` the bundle alone goes to standard output (`shipfr export bundle > bundle.jsonl`) and the summary to standard error. `--json` with `--output` gives the summary as data ([the output contract](../packages/cli/docs/output.md#exporting-a-bundle)).
+
+What each record holds:
+
+- **The header:** `source.name` is the project key in lowercase, `source.title` its name; `statuses` are the workflow's states, each its slug and category, in order; `priorities` are ShipFR's four.
+- **People:** every assignee and comment author, `id` and `handle` the name as written.
+- **Milestones:** `id` (`m-2`), title, status, due and body; `created_at` and `extensions` in `fields`.
+- **Documents:** every document the project's mounts list, by path. `id` is its record ID (`decision-1`), else its path; `path` is the mount's key and the path inside it; `series_id`, `status`, `date`, `updated_at` (the file's modification time) and body. Other frontmatter keys go in `fields`, and so does a `date` that is a timestamp, since the bundle's `date` is a date.
+- **Issues:** `id` and `key` the readable ID, title, status (the state's slug), priority, type, labels, assignee, `created_at`, `updated_at` (the file's modification time), due, estimate, parent and milestone.
+  `relations` are each `blocked_by` (the blocker's `id`) and each `documents` link (the document's `id`, else its path). The body is Markdown.
+  `criteria` and `done_criteria` are the acceptance criteria and Definition of Done as items, taken out of the body only when an import puts them back byte for byte; otherwise they stay in the body.
+  Keys the bundle has no place for (`blocked` and its reason, `rank`, `extensions`, keys ShipFR doesn't know) go in `fields` under their own names.
+- **Comments:** `id` (`ATL-1-c2`), issue, author, `created_at`, body and `parent`, the comment it answers.
+
+A record is named by its readable ID; one whose readable ID another record of its kind shares is named by its UID instead.
+
+**What the bundle can't hold** is listed by the summary (`not_held`), never dropped silently: the workflow beyond each state's slug and category, record UIDs, keys kept in `fields`, criteria left in the body, links to records outside the bundle (another project's issue, a missing document), a comment's agent, via and session, comments whose issue isn't exported, executions and claims, the project's description, mounts and repository bindings, files in a mount that aren't documents, and invalid files (left out, by path).
+
+To import an export into another project, give that project the same documentation mounts first (`shipfr doc mount docs`): a document goes into the mount its path names.
+An import keeps a readable key only when it fits the project, as `<KEY>-<n>`; any other key, a dotted one such as `ATL-1.1` included, takes the project's next number and stays in the extension. Milestones are numbered from `m-1` in the bundle's order.

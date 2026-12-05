@@ -1,4 +1,5 @@
 import {
+	type BundleExport,
 	type CommentAdd,
 	type CommentList,
 	type CommentView,
@@ -110,6 +111,7 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 		rankIssue: answer,
 		importBacklog: answer,
 		checkImportBundle: answer,
+		exportBundle: answer,
 		importBundle: answer,
 		bindRepository: answer,
 		unbindRepository: answer,
@@ -144,6 +146,7 @@ async function run(
 			}),
 		},
 		user,
+		written = new Map<string, Uint8Array>(),
 	}: {
 		tty?: boolean;
 		env?: object;
@@ -156,6 +159,7 @@ async function run(
 		browser?: Browser;
 		holders?: HolderTokens;
 		user?: string;
+		written?: Map<string, Uint8Array>;
 	} = {},
 ) {
 	let stdout = "";
@@ -166,6 +170,12 @@ async function run(
 		// Lease ends read in local time (SHIP-261): one zone for every machine the tests run on.
 		env: { HOME: "/home/dana", TZ: "UTC", ...env },
 		stdin: { isTTY: stdinTTY, readAll: async () => stdin },
+		writeFile: async (path: string, bytes: Uint8Array) => {
+			if (path.startsWith("nope/"))
+				throw new Error(`ENOENT: no such file or directory, open '${path}'`);
+			written.set(path, bytes);
+			return `/home/dana/dev/atlas/${path}`;
+		},
 		readFile: async (path: string) => {
 			const bytes = files[path];
 			if (bytes === undefined) throw new Error(`ENOENT: no such file or directory, open '${path}'`);
@@ -3938,5 +3948,83 @@ describe("issue comment and issue comments (SHIP-300.4, ADR 0021)", () => {
 			"ATL-1 has no comments.\n",
 		);
 		expect((await run(["issue", "comments", "ATL-1", "--limit", "x"], none)).code).toBe(2);
+	});
+});
+
+describe("export bundle (SHIP-315.1)", () => {
+	const ok = <T>(value: T): Outcome<T> => ({ ok: true, value, warnings: [] });
+	const exported: BundleExport = {
+		project: {
+			uid: "019b3fa1-2ce8-7000-8000-000000000001",
+			key: "ATL",
+			name: "Atlas",
+			path: "/home/dana/dev/atlas",
+		},
+		bundle:
+			'{"shipfr_import":1,"source":{"name":"atl"}}\n{"kind":"issue","id":"ATL-1","title":"T","status":"todo"}\n',
+		revision: `sha256:${"ab".repeat(32)}`,
+		bytes: 103,
+		lines: 2,
+		counts: [
+			{ kind: "issue", records: 1 },
+			{ kind: "milestone", records: 0 },
+			{ kind: "document", records: 0 },
+			{ kind: "person", records: 0 },
+			{ kind: "comment", records: 0 },
+			{ kind: "attachment", records: 0 },
+		],
+		not_held: [
+			{
+				item: "uid",
+				message: "Records are named by their readable IDs.",
+				records: 1,
+				examples: ["ATL-1"],
+			},
+		],
+	};
+
+	it("prints the bundle alone on stdout and the summary on stderr", async () => {
+		const result = await run(["export", "bundle"], fakeApi(ok(exported)));
+		expect(result.code).toBe(0);
+		expect(result.stdout).toBe(exported.bundle);
+		expect(result.stderr).toContain("Exported ATL  Atlas to standard output: 1 issue.");
+		expect(result.stderr).toContain("uid  1 record  ATL-1");
+		expect(result.stderr).toContain("Nothing in the project was written.");
+	});
+
+	it("writes the file with --output and reports it, with --json as data without the text", async () => {
+		const written = new Map<string, Uint8Array>();
+		const text = await run(["export", "bundle", "--output", "b.jsonl"], fakeApi(ok(exported)), {
+			written,
+		});
+		expect(text.code).toBe(0);
+		expect(new TextDecoder().decode(written.get("b.jsonl"))).toBe(exported.bundle);
+		expect(text.stdout).toContain("Exported ATL  Atlas to ~/dev/atlas/b.jsonl: 1 issue.");
+		expect(text.stdout).toContain("Check it: shipfr import check ~/dev/atlas/b.jsonl");
+
+		const json = await run(
+			["export", "bundle", "--output", "b.jsonl", "--json"],
+			fakeApi(ok(exported)),
+		);
+		expect(json.code).toBe(0);
+		const envelope = JSON.parse(json.stdout);
+		expect(envelope.command).toBe("export.bundle");
+		expect(envelope.data.output).toBe("/home/dana/dev/atlas/b.jsonl");
+		expect(envelope.data.bundle).toBeUndefined();
+		expect(envelope.data.revision).toBe(exported.revision);
+	});
+
+	it("refuses --json without --output, and reports a file it can't write", async () => {
+		const usage = await run(["export", "bundle", "--json"], fakeApi(ok(exported)));
+		expect(usage.code).toBe(2);
+		expect(JSON.parse(usage.stdout).error.code).toBe("invalid_input");
+
+		const failed = await run(
+			["export", "bundle", "--output", "nope/b.jsonl"],
+			fakeApi(ok(exported)),
+		);
+		expect(failed.code).toBe(6);
+		expect(failed.stdout).toBe("");
+		expect(failed.stderr).toContain("nope/b.jsonl can't be written: ENOENT");
 	});
 });

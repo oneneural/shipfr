@@ -142,6 +142,17 @@ shipfr import bundle bundle.jsonl --verify  # the project against what the impor
 
 The mapping file is yours to edit and commit; it also records the import's origin.
 
+### Exporting a project
+
+`shipfr export bundle` writes the project as an import bundle, for another tool to read or another ShipFR to import ([exporting](importing.md#exporting-a-project)):
+
+```bash
+shipfr export bundle > bundle.jsonl               # the bundle on stdout, a summary on stderr
+shipfr export bundle --output bundle.jsonl --json # the summary as data, with what the bundle can't hold
+```
+
+It writes nothing in the project, and the same project gives the same bytes, so two exports can be diffed.
+
 ## Keep projects in the ShipFR home
 
 ```bash

@@ -192,6 +192,7 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 			rankIssue: through("rankIssue"),
 			importBacklog: through("importBacklog"),
 			checkImportBundle: through("checkImportBundle"),
+			exportBundle: through("exportBundle"),
 			importBundle: through("importBundle"),
 		},
 		async ensure() {

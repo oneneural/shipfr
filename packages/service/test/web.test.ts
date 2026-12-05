@@ -409,6 +409,7 @@ describe("a signed-in browser's calls", () => {
 				"importBacklog",
 				"checkImportBundle",
 				"importBundle",
+				"exportBundle",
 				"claimIssue",
 				"releaseClaim",
 				"revokeClaim",

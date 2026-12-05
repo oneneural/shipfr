@@ -12,6 +12,7 @@ import type {
 	CreateProjectInput,
 	EditIssueInput,
 	EditMilestoneInput,
+	ExportBundleInput,
 	ImportBacklogInput,
 	ImportBundleInput,
 	IndexStatusInput,
@@ -587,6 +588,13 @@ const checkImportBundle = exact<CheckImportBundleInput>()(
 	}),
 );
 
+// `export bundle` (SHIP-315.1): the project to export.
+const exportBundle = exact<ExportBundleInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+	}),
+);
+
 // `import bundle` (ADR 0019): its --init, dry run, import (with both revisions the dry run printed) and check.
 const importBundle = exact<ImportBundleInput>()(
 	z.strictObject({
@@ -664,4 +672,5 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	importBacklog,
 	checkImportBundle,
 	importBundle,
+	exportBundle,
 };

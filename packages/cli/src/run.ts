@@ -5,6 +5,7 @@ import { registerClaims, registerNext } from "./commands/claim.ts";
 import { registerContext } from "./commands/context.ts";
 import { registerDoc } from "./commands/doc.ts";
 import { registerExecution, registerSubmit } from "./commands/execution.ts";
+import { registerExport } from "./commands/export.ts";
 import { registerHome } from "./commands/home.ts";
 import { registerImport } from "./commands/import.ts";
 import { registerIssue } from "./commands/issue.ts";
@@ -65,6 +66,7 @@ export async function runCli(io: CliIo): Promise<number> {
 	registerSearch(cli, program);
 	registerWorkspace(cli, program);
 	registerImport(cli, program);
+	registerExport(cli, program);
 	registerHome(cli, program);
 	registerAgent(cli, program);
 	registerService(cli, program);

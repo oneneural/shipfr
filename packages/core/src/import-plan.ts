@@ -45,7 +45,7 @@ import { joinPath } from "./doc-paths.ts";
 import { ISSUES_FOLDER } from "./issue-view.ts";
 import { checkMilestoneSet, type MilestoneFile, viewMilestone } from "./milestones.ts";
 import { nameUid } from "./name-uid.ts";
-import { readRecordKeys } from "./record-ids.ts";
+import { parseRecordId, readRecordKeys } from "./record-ids.ts";
 import { wholeSeconds } from "./time.ts";
 import { validateIssue } from "./validate-issue.ts";
 import { validateWorkflow } from "./validate-workflow.ts";
@@ -719,10 +719,13 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 		entry.diagnostics.push(...(facts.after ?? []));
 		notes(facts, {});
 		const ext = extensionOf(facts, record.fields, id === sourceId ? {} : { [names.key]: sourceId });
+		// The record ID a document keeps: the one it is planned at when that has a record ID's form (`series_id`, a
+		// renumbered one, or a source `id` such as `decision-1`); a source ID such as a path names the file only.
+		const recordId = parseRecordId(id) === null ? null : id;
 		build(entry, () => [
 			formatNewFile(
 				[
-					{ key: "id", value: id },
+					...(recordId === null ? [] : [{ key: "id", value: recordId }]),
 					{ key: "title", value: record.title, quote: true },
 					...(record.date === undefined ? [] : [{ key: "date", value: record.date, quote: true }]),
 					...(record.status === undefined ? [] : [{ key: "status", value: record.status }]),
@@ -1673,21 +1676,43 @@ function criteriaBody(
 	done: readonly BundleCriterion[] | undefined,
 	entry: Planned,
 ): string {
+	const refused = (items: readonly BundleCriterion[] | undefined): boolean =>
+		(items ?? []).some((item) => /[\n\r]/.test(item.text) || item.text.trim() === "");
+	for (const [key, items] of [
+		["criteria", criteria],
+		["done_criteria", done],
+	] as const) {
+		if (!refused(items)) continue;
+		entry.diagnostics.push({
+			code: "import.source_invalid",
+			severity: "error",
+			message: `An item of ${key} is empty or holds a line break; each item is one line.`,
+			key,
+		});
+	}
+	return withCriteria(
+		body,
+		refused(criteria) ? undefined : criteria,
+		refused(done) ? undefined : done,
+	);
+}
+
+/**
+ * The body as the import writes it with these criteria and done criteria (ADR 0012): each list added to its section
+ * after the section's own items, numbered on from them, its boxes checked as given. An item must be one non-empty line.
+ * The export uses it too, to keep criteria out of the body only when they come back exactly (SHIP-315.1).
+ */
+export function withCriteria(
+	body: string,
+	criteria: readonly BundleCriterion[] | undefined,
+	done: readonly BundleCriterion[] | undefined,
+): string {
 	let next = body;
 	for (const [section, items] of [
 		["acceptance_criteria", criteria ?? []],
 		["definition_of_done", done ?? []],
 	] as const) {
 		if (items.length === 0) continue;
-		if (items.some((item) => /[\n\r]/.test(item.text) || item.text.trim() === "")) {
-			entry.diagnostics.push({
-				code: "import.source_invalid",
-				severity: "error",
-				message: `An item of ${section === "acceptance_criteria" ? "criteria" : "done_criteria"} is empty or holds a line break; each item is one line.`,
-				key: section === "acceptance_criteria" ? "criteria" : "done_criteria",
-			});
-			continue;
-		}
 		const prefix = CRITERIA_PREFIX[section];
 		const highest = readCriteria(next).items.reduce(
 			(max, item) =>

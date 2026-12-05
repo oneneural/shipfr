@@ -64,8 +64,10 @@ import type { ImageShow, ShowImageInput } from "./images.ts";
 import type { BacklogImportResult, ImportBacklogInput } from "./import.ts";
 import type {
 	BundleCheck,
+	BundleExport,
 	BundleImportResult,
 	CheckImportBundleInput,
+	ExportBundleInput,
 	ImportBundleInput,
 } from "./import-bundle.ts";
 import type {
@@ -617,4 +619,9 @@ export interface ShipfrApi {
 	 * compares the project with the plan (`import.differences`).
 	 */
 	importBundle(input: ImportBundleInput): Promise<Outcome<BundleImportResult>>;
+	/**
+	 * `shipfr export bundle` (SHIP-315.1): the project as an import bundle (ADR 0019) that passes `import check`, with
+	 * what the format can't hold listed in `not_held`. Reads only, and the same project gives the same bytes.
+	 */
+	exportBundle(input: ExportBundleInput): Promise<Outcome<BundleExport>>;
 }

@@ -637,6 +637,17 @@ No mode, two modes, `--apply` without both revisions or a revision without `--ap
 - **`--verify`**: `BundleImportCheck`, level `bundle` only, comment files included; any difference is `import.differences` (exit 5).
   Text output after an import counts the comment files written: `Imported from … into OPS: 3 issues, 0 milestones, 0 documents, 2 comments.`
 
+## Exporting a bundle
+
+`export bundle` writes the project as an import bundle ([exporting](../../../docs/importing.md#exporting-a-project)) through `exportBundle`. It reads the project and writes nothing in it. The command is `export.bundle`.
+
+- **Without `--output`** the bundle alone goes to stdout, so `shipfr export bundle > bundle.jsonl` saves it; the summary and any warnings go to stderr. `--json` without `--output` is `invalid_input` (exit 2).
+- **`--output <file>`** writes the bundle to the file (relative to the current directory), through a temporary file and a rename, so the file is whole or as it was; one there is replaced. A file that can't be written is `io.failure` (exit 6), with `details.path`.
+- The data (`--json`, with `--output`) is `BundleExport` without `bundle`, plus `output`, the file's absolute path: `project`, `revision` (`sha256:` over the bundle's bytes), `bytes`, `lines`, `counts` (`kind`, `records`, every kind in the schema's order) and `not_held`.
+  Each `not_held` item has `item` (`workflow`, `uid`, `fields`, `criteria_in_body`, `unresolved_link`, `comment_detail`, `orphan_comment`, `execution`, `project_settings`, `skipped_document`, `unreadable_file`), `message`, `records` and up to 5 `examples` (IDs or paths).
+  Over HTTP and in-process, `BundleExport` carries the text in `bundle`.
+- Text output: `Exported ATL  Atlas to ~/out/bundle.jsonl: 4 issues, 2 milestones, 2 documents, 2 people, 2 comments.`, the bundle's lines, bytes and revision, each not-held item with its count, examples and message, and `Nothing in the project was written. Check it: shipfr import check ~/out/bundle.jsonl` (on stderr, without `--output`: `Check the saved bundle with shipfr import check <file>.`).
+
 ## Archiving and unregistering a project
 
 `project archive [<ref>]`, `project unarchive [<ref>]` and `project unregister [<ref>]` ([ADR 0013](../../../docs/adr/0013-ready-work-next-cross-project-dependencies-and-archived-projects.md#archiving-and-removing-a-project)) change this machine's registry only:
