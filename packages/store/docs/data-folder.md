@@ -11,7 +11,9 @@ ShipFR keeps machine-local state in one user data folder. Project files never ho
 | Linux and other Unix | `$XDG_DATA_HOME/shipfr` when it is absolute, otherwise `~/.local/share/shipfr` |
 | Windows (later target) | `%LOCALAPPDATA%\shipfr` |
 
-The data folder is not the ShipFR home, the folder of project content (`~/ShipFR` by default, [ADR 0016](../../../docs/adr/0016-the-shipfr-home-and-repository-bindings.md)): `SHIPFR_HOME` names the data folder, and the home has its own setting (below). `shipfr workspace` prints it. Read commands never create it; the first write (`shipfr project add`, or `issue edit` with a custom `SHIPFR_HOME`) does, with mode 0700.
+The data folder is not the ShipFR home, the folder of project content (`~/ShipFR` by default, [ADR 0016](../../../docs/adr/0016-the-shipfr-home-and-repository-bindings.md)): `SHIPFR_HOME` names the data folder, and the home has its own setting (below).
+`shipfr workspace` prints it.
+Read commands never create it; the first write (`shipfr project add`, or `issue edit` with a custom `SHIPFR_HOME`) does, with mode 0700.
 
 ## The registry, `config.json`
 
@@ -30,92 +32,160 @@ The data folder is not the ShipFR home, the folder of project content (`~/ShipFR
 ```
 
 - Only machine-local facts: the project's UID, its root as a real path, when it was added and, for a checkout in Git, its repository and home branch. Key and name always come from the project's descriptor.
-- **`git`** (optional, [ADR 0008](../../../docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md)): `common_dir` is the real path of the repository's common Git directory, `branch` the full ref of the home branch. `project add` writes it from the branch checked out (none outside Git or on a detached HEAD); `project relocate` rewrites it, or removes it when the folder is no longer in a repository; the first write or claim on an entry without it records it. `schema_version` stays 1: an older ShipFR keeps the key but doesn't pause. A `git` that isn't an object with an absolute `common_dir` and a `refs/` branch is `store.registry_invalid`.
-- **`bindings`** (optional, [ADR 0016](../../../docs/adr/0016-the-shipfr-home-and-repository-bindings.md#the-binding-format)): this machine's halves of the project's repository bindings, a list of `{ "key", "common_dir", "path" }`: the descriptor item's key, the real path of the repository's common Git directory, and the real path of the work tree `project bind` ran in. `project bind` and `project unbind` set only this key (removed when the last one goes), under the registry lock taken inside the project lock; a binding they keep keeps its unknown keys, and moving the entry keeps it. A `bindings` that isn't a list of objects with a string `key` and absolute `common_dir` and `path` is `store.registry_invalid`. v0.9 keeps it without reading it.
+- **`git`** (optional, [ADR 0008](../../../docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md)): `common_dir` is the real path of the repository's common Git directory, `branch` the full ref of the home branch.
+  `project add` writes it from the branch checked out (none outside Git or on a detached HEAD); `project relocate` rewrites it, or removes it when the folder is no longer in a repository; the first write or claim on an entry without it records it.
+  `schema_version` stays 1: an older ShipFR keeps the key but doesn't pause.
+  A `git` that isn't an object with an absolute `common_dir` and a `refs/` branch is `store.registry_invalid`.
+- **`bindings`** (optional, [ADR 0016](../../../docs/adr/0016-the-shipfr-home-and-repository-bindings.md#the-binding-format)): this machine's halves of the project's repository bindings, a list of `{ "key", "common_dir", "path" }`:
+  the descriptor item's key, the real path of the repository's common Git directory, and the real path of the work tree `project bind` ran in.
+  `project bind` and `project unbind` set only this key (removed when the last one goes), under the registry lock taken inside the project lock; a binding they keep keeps its unknown keys, and moving the entry keeps it.
+  A `bindings` that isn't a list of objects with a string `key` and absolute `common_dir` and `path` is `store.registry_invalid`. v0.9 keeps it without reading it.
 - A missing file is an empty registry. A file that isn't valid JSON, has no valid `schema_version`, a newer one, or a malformed entry is `store.registry_invalid` and is never overwritten.
 - Keys this version doesn't know, at the top level or in an entry, are kept when ShipFR writes the file, so preferences can join later.
-- **`home`** (top level, [ADR 0016](../../../docs/adr/0016-the-shipfr-home-and-repository-bindings.md)): the ShipFR home's absolute path, written by `shipfr home set` under the registry lock (every entry and unknown key kept). `SHIPFR_PROJECTS_HOME` overrides it, and `~/ShipFR` is the home when neither is set. A `home` that isn't an absolute path string is `store.registry_invalid`. Nothing in the home is machine-local ([the home](#the-shipfr-home)).
-- **`archived_at`** in an entry marks an archived project ([ADR 0013](../../../docs/adr/0013-ready-work-next-cross-project-dependencies-and-archived-projects.md), SHIP-300.7): a UTC timestamp to the second, in the form of `added_at`, set by `project archive` and removed by `project unarchive`. A value that isn't a string makes the registry `store.registry_invalid`. Archiving changes only that key of that entry; its other keys, unknown ones included, and every other entry stay as read. `test/format-v1-ready-work.test.ts` holds the ADR's example.
+- **`home`** (top level, [ADR 0016](../../../docs/adr/0016-the-shipfr-home-and-repository-bindings.md)): the ShipFR home's absolute path, written by `shipfr home set` under the registry lock (every entry and unknown key kept).
+  `SHIPFR_PROJECTS_HOME` overrides it, and `~/ShipFR` is the home when neither is set.
+  A `home` that isn't an absolute path string is `store.registry_invalid`.
+  Nothing in the home is machine-local ([the home](#the-shipfr-home)).
+- **`archived_at`** in an entry marks an archived project ([ADR 0013](../../../docs/adr/0013-ready-work-next-cross-project-dependencies-and-archived-projects.md)): a UTC timestamp to the second, in the form of `added_at`, set by `project archive` and removed by `project unarchive`.
+  A value that isn't a string makes the registry `store.registry_invalid`.
+  Archiving changes only that key of that entry; its other keys, unknown ones included, and every other entry stay as read.
+  `test/format-v1-ready-work.test.ts` holds the ADR's example.
 - **Unregistering** (`project unregister`) deletes the entry and nothing else, keeping every other entry and the file's unknown keys. The project's rows in `runtime.sqlite` stay, keyed by its UID, so `project add` brings it back with the same UID.
-- **Moving an entry** (`project relocate`, or recording a home branch): only that entry's `path` and `git` change, to the project's new real path and Git record; its `uid`, `added_at`, unknown keys and position in the list stay. Core holds the project's lock (below) and then the registry lock while it decides, so a relocation waits for an edit in flight; edits never take the registry lock and `project add` never takes a project lock, so the two can't deadlock.
+- **Moving an entry** (`project relocate`, or recording a home branch): only that entry's `path` and `git` change, to the project's new real path and Git record; its `uid`, `added_at`, unknown keys and position in the list stay.
+  Core holds the project's lock (below) and then the registry lock while it decides, so a relocation waits for an edit in flight; edits never take the registry lock and `project add` never takes a project lock, so the two can't deadlock.
 
 ## The ShipFR home
 
 Not in the data folder: the folder of project folders `shipfr project create` makes projects in ([ADR 0016](../../../docs/adr/0016-the-shipfr-home-and-repository-bindings.md)), read and made by `createHomeFolders` (`src/home.ts`).
 
-- **Where:** core decides between `SHIPFR_PROJECTS_HOME` (when set and not empty; it must be absolute), the registry's `home`, and `~/ShipFR`. The app passes its environment and the user's home folder. With `SHIPFR_PROJECTS_HOME` set, the CLI runs the home's calls in its own process, so the variable is the command's even while a service started without it runs.
-- **Reads never create it.** Listing gives the folders directly in it (linked folders included, names starting with `.` and files left out); its Git state is one `git --no-optional-locks status --porcelain=v2 --branch -z -- .` with every `GIT_*` variable removed, counting each listed path once (a rename too). ShipFR never writes Git there.
-- **`project create`** makes the home when missing, then `<home>/<folder>` with `mkdir` (no `-p`: an existing folder or file is `conflict.folder_exists`, nothing written), then `docs/`, `decisions/` and `.shipfr/` in it, all with the person's umask (the home is content to share, not private state). The descriptor is then created as `project add --init` creates one ([below](#writing-safely)), with the two mounts; if that write fails, the empty folders it made are removed. Registering follows, as `project add` does, recording the home's repository as the entry's `git` when the home is in Git.
+- **Where:** core decides between `SHIPFR_PROJECTS_HOME` (when set and not empty; it must be absolute), the registry's `home`, and `~/ShipFR`.
+  The app passes its environment and the user's home folder.
+  With `SHIPFR_PROJECTS_HOME` set, the CLI runs the home's calls in its own process, so the variable is the command's even while a service started without it runs.
+- **Reads never create it.** Listing gives the folders directly in it (linked folders included, names starting with `.` and files left out);
+  its Git state is one `git --no-optional-locks status --porcelain=v2 --branch -z -- .` with every `GIT_*` variable removed, counting each listed path once (a rename too).
+  ShipFR never writes Git there.
+- **`project create`** makes the home when missing, then `<home>/<folder>` with `mkdir` (no `-p`: an existing folder or file is `conflict.folder_exists`, nothing written), then `docs/`, `decisions/` and `.shipfr/` in it, all with the person's umask (the home is content to share, not private state).
+  The descriptor is then created as `project add --init` creates one ([below](#writing-safely)), with the two mounts; if that write fails, the empty folders it made are removed.
+  Registering follows, as `project add` does, recording the home's repository as the entry's `git` when the home is in Git.
 
 ## Agent profiles, `agents.json`
 
-The user's agent profiles ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#agent-profiles), SHIP-277.2): descriptive names for the coding agents a person runs, chosen with `shipfr mcp start --agent <name>`. A profile is a label, not proof.
+The user's agent profiles ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#agent-profiles)): descriptive names for the coding agents a person runs, chosen with `shipfr mcp start --agent <name>`. A profile is a label, not proof.
 
 ```json
 {
   "schema_version": 1,
   "agents": [
-    { "name": "ship-cl", "client": "claude-code", "notes": "Executor.", "added_at": "2026-12-03T09:00:00.000Z" }
+    { "name": "claude-1", "client": "claude-code", "notes": "Works issues in this repository.", "added_at": "2026-12-03T09:00:00.000Z" }
   ]
 }
 ```
 
-- **Each profile:** `name` (1 to 32 characters: a lowercase letter, then lowercase letters, digits and `-`; unique), `added_at`, and the optional `client` and `notes`, left out of the file when not given. Core checks the values (`client` one line, at most 64 characters; `notes` at most 1,000, no control characters but tabs and line breaks); the store checks only what it needs to read the file.
-- **Written like the registry:** its own lock, `agents.lock`, with the same rules as `config.lock` (below); under it the file is read again, core decides (add, remove or refuse), and a change goes to a temporary file, fsynced and renamed over `agents.json`. Keys this version doesn't know are kept, at the top level and in a profile; removing a profile drops only its entry.
-- A missing file means no profiles, and reads (`agent list`, `agent show`, `mcp start --agent`) never create it or the data folder. A file that isn't valid JSON, has no valid `schema_version`, a newer one, or a malformed or repeated profile is `store.agents_invalid` (exit 6) and is never overwritten.
+- **Each profile:** `name` (1 to 32 characters: a lowercase letter, then lowercase letters, digits and `-`; unique), `added_at`, and the optional `client` and `notes`, left out of the file when not given.
+  Core checks the values (`client` one line, at most 64 characters; `notes` at most 1,000, no control characters but tabs and line breaks); the store checks only what it needs to read the file.
+- **Written like the registry:** its own lock, `agents.lock`, with the same rules as `config.lock` (below); under it the file is read again, core decides (add, remove or refuse), and a change goes to a temporary file, fsynced and renamed over `agents.json`.
+  Keys this version doesn't know are kept, at the top level and in a profile; removing a profile drops only its entry.
+- A missing file means no profiles, and reads (`agent list`, `agent show`, `mcp start --agent`) never create it or the data folder.
+  A file that isn't valid JSON, has no valid `schema_version`, a newer one, or a malformed or repeated profile is `store.agents_invalid` (exit 6) and is never overwritten.
 
 ## Writing safely
 
-- **The lock:** `config.lock` beside the registry, created with O_EXCL and holding the owner's pid, host, start time and a random token. A lock whose process on this host no longer runs is removed; a live one is waited for (about 2 seconds), then `store.locked`, which is retryable. Only the token's owner removes the lock. Two processes that find the same stale lock at the same moment can race; one-shot CLI runs make that rare, and the service (SHIP-10) becomes the single writer.
-- **Under the lock** the registry is read again, core decides (add, move, keep or refuse), and a change is written to a temporary file beside it, fsynced, renamed over `config.json`, and the folder fsynced. A crash leaves the old file or the new one, and at most a hidden `.config.json.<pid>.<random>.tmp`, safe to delete. The registry and the descriptor are not in the [write journal](#the-write-journal), which covers issue files only: both writes are already all or nothing, and rare.
-- **A new descriptor** (`project add --init`, `project create`) is created the way an issue file is ([below](#creating-an-issue-file)): hard-linked to `project.md` from a temporary file in `.shipfr/`, then replaced by an identical copy. The link fails if a file appeared in the meantime, so an existing descriptor is never overwritten. The temporary files are always removed. `project add --init` doesn't make `.shipfr/issues/` (Git would drop the empty folder anyway); the first `issue create` does ([below](#creating-an-issue-file)).
+- **The lock:** `config.lock` beside the registry, created with O_EXCL and holding the owner's pid, host, start time and a random token.
+  A lock whose process on this host no longer runs is removed; a live one is waited for (about 2 seconds), then `store.locked`, which is retryable.
+  Only the token's owner removes the lock.
+  Two processes that find the same stale lock at the same moment can race; one-shot CLI runs make that rare, and the service becomes the single writer.
+- **Under the lock** the registry is read again, core decides (add, move, keep or refuse), and a change is written to a temporary file beside it, fsynced, renamed over `config.json`, and the folder fsynced.
+  A crash leaves the old file or the new one, and at most a hidden `.config.json.<pid>.<random>.tmp`, safe to delete.
+  The registry and the descriptor are not in the [write journal](#the-write-journal), which covers issue files only: both writes are already all or nothing, and rare.
+- **A new descriptor** (`project add --init`, `project create`) is created the way an issue file is ([below](#creating-an-issue-file)): hard-linked to `project.md` from a temporary file in `.shipfr/`, then replaced by an identical copy.
+  The link fails if a file appeared in the meantime, so an existing descriptor is never overwritten.
+  The temporary files are always removed.
+  `project add --init` doesn't make `.shipfr/issues/` (Git would drop the empty folder anyway); the first `issue create` does ([below](#creating-an-issue-file)).
 
 ## Project locks
 
 - **`locks/<project-uid>.lock`** in the data folder, one per project, so nothing appears in the project or in `git status` (ADR 0001). `locks/` is created, mode 0700, by the first write; reads never create it.
-- Each write to a project's files holds its lock while core reads the files, decides and the store writes. The lock file works like `config.lock`: O_EXCL, the owner's pid, host and token, a dead holder on this host broken, a live one waited for about 2 seconds, then `store.locked` (retryable, exit 6).
+- Each write to a project's files holds its lock while core reads the files, decides and the store writes.
+  The lock file works like `config.lock`: O_EXCL, the owner's pid, host and token, a dead holder on this host broken, a live one waited for about 2 seconds, then `store.locked` (retryable, exit 6).
 - The lock keeps ShipFR processes that share a data folder from interleaving. It can't stop an editor or another program; the revision checks below cover them.
-- While the service runs, its reconcile of outside changes (ADR 0006) takes the same lock, only when it found a file that differs, while it reads those files again; a write waits for it. Watching itself (`watchProjectFolders`) writes nothing, in the project or the data folder, and its `check()` only lists `issues/`, `workflows/`, `milestones/` and `comments/` and takes each file's `lstat`, opening none, as `checkDocuments()` only walks the mounts (as `doc list` does, `lstat` and `realpath`) and opens no document; so a project paused by a branch switch ([ADR 0008](../../../docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md)) is watched and checked like any other.
+- While the service runs, its reconcile of outside changes (ADR 0006) takes the same lock, only when it found a file that differs, while it reads those files again; a write waits for it.
+  Watching itself (`watchProjectFolders`) writes nothing, in the project or the data folder, and its `check()` only lists `issues/`, `workflows/`, `milestones/` and `comments/` and takes each file's `lstat`, opening none,
+  as `checkDocuments()` only walks the mounts (as `doc list` does, `lstat` and `realpath`) and opens no document; so a project paused by a branch switch ([ADR 0008](../../../docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md)) is watched and checked like any other.
 
 ## The runtime store, `runtime.sqlite`
 
-ShipFR's own operational records, which are not project content (doc-3): the receipts of writes made with an idempotency key (SHIP-36, `--idempotency-key`, MCP's `idempotency_key`), the write journal (SHIP-67), [claims](#claims) (SHIP-12.5) and each project's [claim epoch](#the-fence-and-the-claim-epoch) (SHIP-12.6). It is authoritative and never disposable: back it up with the data folder.
+ShipFR's own operational records, which are not project content: the receipts of writes made with an idempotency key (`--idempotency-key`, MCP's `idempotency_key`), the write journal, [claims](#claims) and each project's [claim epoch](#the-fence-and-the-claim-epoch).
+It is authoritative and never disposable: back it up with the data folder.
 
-- **Opened by every write to an issue and every claim call.** Reads never create, migrate or write it; `issue show` [reads a claim](#claims) from it read-only when it exists. The first write creates the data folder (0700) and `runtime.sqlite` with mode 0600, before SQLite opens it; SQLite gives its `-wal` and `-shm` files the same mode. A looser mode on an existing file is set back to 0600 once the file is known to be ShipFR's.
-- **Format:** SQLite through Node's built-in `node:sqlite`, in WAL mode with `synchronous=FULL`. `PRAGMA application_id` is `0x53485052` ("SHPR") and `PRAGMA user_version` is the schema version: 1 added the receipts, 2 the write journal, 3 the claims, 4 the claim epoch and the holders of earlier generations, 5 each claim's agent profile and session and the `executions` table ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#the-runtime-store-schema-5); [executions](#executions)). Each version is one migration step applied in a transaction, so a file from v0.3 is brought up on its first use; a step already shipped never changes.
-- **Never recreated.** On first use in each process ShipFR checks that the file is a regular file (not a link), that this user can read and write it, that it is an SQLite database, ShipFR's (or empty), not newer than this ShipFR and sound (`PRAGMA quick_check`). Otherwise every write to an issue stops with `store.runtime_invalid` (`details.reason`: `unreadable`, `not_a_file`, `not_a_database`, `foreign`, `newer_schema` or `damaged`), and the file is left exactly as it was: not recreated, moved, migrated or written. Reads still work. The next write checks again, so fixing or restoring the file is enough. Moving it aside starts with no receipts and no record of interrupted writes.
-- **Opened by several processes at once.** The identity check reads the file in one snapshot, and an open that SQLite answers busy (several processes setting up a new file, which claims can do without a project lock) is tried again until the busy timeout, so racing first writes all get a working store.
+- **Opened by every write to an issue and every claim call.** Reads never create, migrate or write it; `issue show` [reads a claim](#claims) from it read-only when it exists.
+  The first write creates the data folder (0700) and `runtime.sqlite` with mode 0600, before SQLite opens it; SQLite gives its `-wal` and `-shm` files the same mode.
+  A looser mode on an existing file is set back to 0600 once the file is known to be ShipFR's.
+- **Format:** SQLite through Node's built-in `node:sqlite`, in WAL mode with `synchronous=FULL`.
+  `PRAGMA application_id` is `0x53485052` ("SHPR") and `PRAGMA user_version` is the schema version: 1 added the receipts, 2 the write journal, 3 the claims, 4 the claim epoch and the holders of earlier generations, 5 each claim's agent profile and session and the `executions` table
+  ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#the-runtime-store-schema-5); [executions](#executions)).
+  Each version is one migration step applied in a transaction, so a file from v0.3 is brought up on its first use; a step already shipped never changes.
+- **Never recreated.** On first use in each process ShipFR checks that the file is a regular file (not a link), that this user can read and write it, that it is an SQLite database, ShipFR's (or empty), not newer than this ShipFR and sound (`PRAGMA quick_check`).
+  Otherwise every write to an issue stops with `store.runtime_invalid` (`details.reason`: `unreadable`, `not_a_file`, `not_a_database`, `foreign`, `newer_schema` or `damaged`), and the file is left exactly as it was: not recreated, moved, migrated or written.
+  Reads still work.
+  The next write checks again, so fixing or restoring the file is enough.
+  Moving it aside starts with no receipts and no record of interrupted writes.
+- **Opened by several processes at once.** The identity check reads the file in one snapshot, and an open that SQLite answers busy (several processes setting up a new file, which claims can do without a project lock) is tried again until the busy timeout,
+  so racing first writes all get a working store.
 - **Local disks only.** WAL needs every process on one host and a filesystem with working shared memory: a data folder on a network share is not supported.
 
 ### Receipts
 
-One row per key: the key, the operation (`issue.create`, `issue.edit`, `issue.next`, `doc.mount`, `doc.unmount`, `workflow.use`, `execution.start`, `execution.append`, `issue.submit`, `milestone.create` or `milestone.edit`), the project UID, a SHA-256 of the request (the operation, the project and every value as given, as canonical JSON), the state (`pending` or `done`), the result as JSON, and when it was taken and completed.
+One row per key: the key, the operation (`issue.create`, `issue.edit`, `issue.next`, `doc.mount`, `doc.unmount`, `workflow.use`, `execution.start`, `execution.append`, `issue.submit`, `milestone.create` or `milestone.edit`), the project UID,
+a SHA-256 of the request (the operation, the project and every value as given, as canonical JSON), the state (`pending` or `done`), the result as JSON, and when it was taken and completed.
 
-1. Core takes the project lock, settles the project's [interrupted writes](#the-write-journal), then asks for the key in one `BEGIN IMMEDIATE` transaction, before it reads anything: expired receipts are deleted, then a new key is stored as `pending`; a `done` key with the same request returns its result (with the warning `idempotency.replayed`); one with another request is `conflict.idempotency_reused`; a `pending` one with the same request is `conflict.idempotency_pending`.
+1. Core takes the project lock, settles the project's [interrupted writes](#the-write-journal), then asks for the key in one `BEGIN IMMEDIATE` transaction, before it reads anything: expired receipts are deleted, then a new key is stored as `pending`;
+   a `done` key with the same request returns its result (with the warning `idempotency.replayed`); one with another request is `conflict.idempotency_reused`; a `pending` one with the same request is `conflict.idempotency_pending`.
 2. The write runs, journaled. Once it has written the file, its result (a success, or a failure after the file was written) completes the key as `done`, in the transaction that ends its journal entry. A write that wrote nothing deletes the pending row, so the key can be used again.
-3. **Lock order** is always the project lock, then the database, and a transaction is never held across file I/O or with the registry lock, so the two can't deadlock. Two keyed writes to different projects that use the same key are settled by SQLite: one takes it, the other gets `conflict.idempotency_reused`. A transaction that waits more than 5 s for another process is `store.locked` (retryable).
+3. **Lock order** is always the project lock, then the database, and a transaction is never held across file I/O or with the registry lock, so the two can't deadlock.
+   Two keyed writes to different projects that use the same key are settled by SQLite: one takes it, the other gets `conflict.idempotency_reused`.
+   A transaction that waits more than 5 s for another process is `store.locked` (retryable).
 4. **Retention:** a receipt is kept for 7 days from when its key was taken (`RECEIPT_RETENTION_MS`), then deleted the next time any key is taken. The same key then counts as new. A receipt is a few kB, up to about 2 MB for an edit that replaces a 1 MiB body.
 
-**A keyed write that stopped mid-way** (its process was killed) leaves its key `pending` and its journal entry. The next write to the project settles the entry, and with it the key: a write that landed completes the key with the result it would have returned, one that didn't frees it, so the same call runs again. Only a key whose issue changed meanwhile stays `pending` (below). A key left pending by v0.3, before the journal, has no entry: it answers `conflict.idempotency_pending` until it expires; check the issue and use a new key.
+**A keyed write that stopped mid-way** (its process was killed) leaves its key `pending` and its journal entry.
+The next write to the project settles the entry, and with it the key: a write that landed completes the key with the result it would have returned, one that didn't frees it, so the same call runs again.
+Only a key whose issue changed meanwhile stays `pending` (below).
+A key left pending by v0.3, before the journal, has no entry: it answers `conflict.idempotency_pending` until it expires; check the issue and use a new key.
 
 ## The search index, `index.sqlite`
 
-A copy of the projects' searchable text, for `shipfr search` ([ADR 0011](../../../docs/adr/0011-search-through-a-rebuildable-index.md)), and of each issue's UID, ID, title, status, `blocked_by` and `parent_uid`, so `issue show` and the context pack find issues by UID without reading every file (SHIP-300.3). It holds nothing that isn't in the files: delete it at any time and the next search builds it again. It is never backed up or trusted over the files, and nothing in it touches `runtime.sqlite`.
+A copy of the projects' searchable text, for `shipfr search` ([ADR 0011](../../../docs/adr/0011-search-through-a-rebuildable-index.md)), and of each issue's UID, ID, title, status, `blocked_by` and `parent_uid`, so `issue show` and the context pack find issues by UID without reading every file.
+It holds nothing that isn't in the files: delete it at any time and the next search builds it again.
+It is never backed up or trusted over the files, and nothing in it touches `runtime.sqlite`.
 
-- **Written by `search` and `index rebuild`** (`createFileSearchIndex`), and by `issue show` and the context pack only to bring a project's issue rows up to date with files they had to read (new, changed or renamed since the last write), dropping rows of files no longer listed. That write never makes the data folder, and is skipped when the index is busy, can't be used or would be in memory. `index status`, `doc show` (for its linked issues) and those two reads (for the rows, `issueLinks`) open it read-only, or not at all when it is missing. Other issue and document commands never open it.
-- **Format:** SQLite through `node:sqlite` with an FTS5 table (`unicode61 remove_diacritics 2`), `PRAGMA application_id` `0x53485049` ("SHPI"), `PRAGMA user_version` 5 (2 since SHIP-13.4 added `links`; 3 since SHIP-282.5, as earlier builds indexed a dotted ID as none; 4 since SHIP-300.3 added `blocked_by` and `parent_uid`; 5 since SHIP-300.4 added comment entries with their `actor` and `created_at`; an older file is emptied and built again, and reads it as no index until then), a rollback journal (`journal_mode DELETE`, so there is never a `-wal` or `-shm` file) and `synchronous NORMAL`. A new version raises `user_version` and empties an older file in place; there are no migrations.
-- **Tables:** `projects` (each project's UID and when it was last brought up to date), `entries` (one row per issue file, comment file or document: its project, kind, path, stamp, ID, UID, status, mount, title, an issue's `blocked_by` as a JSON list and its `parent_uid` (a comment's issue UID, for a comment), a comment's `actor` and `created_at`, and the start of its body; a comment's row is answered with its issue's ID and title, joined at query time; a row whose `blocked_by` isn't a list of texts is left out of `issueLinks`, so that file is read) `texts` (the FTS5 table: ID or path, title, labels, body) and `links` (each issue entry's `documents` in NFC: the reverse links `doc show` lists, removed with their entry).
-- **Stamps:** each file's `lstat` inode, size, modification and change time. A search lists the files in scope, compares stamps, reads only new and changed files, and applies the changes and its query in one `BEGIN IMMEDIATE` transaction, each change only where the stored stamp is still the one it saw.
+- **Written by `search` and `index rebuild`** (`createFileSearchIndex`), and by `issue show` and the context pack only to bring a project's issue rows up to date with files they had to read (new, changed or renamed since the last write), dropping rows of files no longer listed.
+  That write never makes the data folder, and is skipped when the index is busy, can't be used or would be in memory.
+  `index status`, `doc show` (for its linked issues) and those two reads (for the rows, `issueLinks`) open it read-only, or not at all when it is missing.
+  Other issue and document commands never open it.
+- **Format:** SQLite through `node:sqlite` with an FTS5 table (`unicode61 remove_diacritics 2`), `PRAGMA application_id` `0x53485049` ("SHPI"),
+  `PRAGMA user_version` 5 (2 added `links`; 3 fixed earlier builds, which indexed a dotted ID as none; 4 added `blocked_by` and `parent_uid`; 5 added comment entries with their `actor` and `created_at`; an older file is emptied and built again, and reads it as no index until then),
+  a rollback journal (`journal_mode DELETE`, so there is never a `-wal` or `-shm` file) and `synchronous NORMAL`.
+  A new version raises `user_version` and empties an older file in place; there are no migrations.
+- **Tables:** `projects` (each project's UID and when it was last brought up to date), `entries` (one row per issue file, comment file or document: its project, kind, path, stamp, ID, UID, status, mount, title, an issue's `blocked_by` as a JSON list and its `parent_uid` (a comment's issue UID,
+  for a comment), a comment's `actor` and `created_at`, and the start of its body; a comment's row is answered with its issue's ID and title, joined at query time; a row whose `blocked_by` isn't a list of texts is left out of `issueLinks`, so that file is read) `texts` (the FTS5 table: ID or path,
+  title, labels, body) and `links` (each issue entry's `documents` in NFC: the reverse links `doc show` lists, removed with their entry).
+- **Stamps:** each file's `lstat` inode, size, modification and change time.
+  A search lists the files in scope, compares stamps, reads only new and changed files, and applies the changes and its query in one `BEGIN IMMEDIATE` transaction, each change only where the stored stamp is still the one it saw.
 - **Made with mode 0600** before SQLite opens it, after removing a stale `-journal`, `-wal` or `-shm` beside it; a looser mode on ShipFR's own file is set back to 0600.
-- **A file that isn't ShipFR's current index** is handled by its state (ADR 0011's table): damaged or older is rebuilt with the warning `index.rebuilt`; newer, another program's database, a link, a folder or an unwritable file is left exactly as it was while searches answer from an index in memory (`index.bypassed`); `index rebuild` replaces a newer one and refuses the rest with `store.index_unavailable` (`details.reason`). Deleted while open, it is opened again.
+- **A file that isn't ShipFR's current index** is handled by its state (ADR 0011's table): damaged or older is rebuilt with the warning `index.rebuilt`;
+  newer, another program's database, a link, a folder or an unwritable file is left exactly as it was while searches answer from an index in memory (`index.bypassed`); `index rebuild` replaces a newer one and refuses the rest with `store.index_unavailable` (`details.reason`).
+  Deleted while open, it is opened again.
 - **Busy:** a transaction waits up to 5 s for another process, then the search answers from memory with a warning; `index rebuild` fails with `store.locked`.
 - **No FTS5** in Node's SQLite: search and the index commands fail with `store.index_unavailable` (`no_fts5`). Official Node.js 26 builds have it on macOS and Linux.
 
 ## The write journal
 
-Every write to an issue file, keyed or not, is recorded in `runtime.sqlite` before the file is touched and until the write has finished (doc-3's write path steps 4 and 6, SHIP-67), so a process killed at any step (a crash, a power cut, `kill -9`) leaves the issue consistent and the next write knows what to finish.
+Every write to an issue file, keyed or not, is recorded in `runtime.sqlite` before the file is touched and until the write has finished (steps 4 and 6 of [the write path](../../../ARCHITECTURE.md#the-write-path)),
+so a process killed at any step (a crash, a power cut, `kill -9`) leaves the issue consistent and the next write knows what to finish.
 
-**An entry** (table `writes`) holds the operation (`issue.create`, `issue.edit`, `doc.mount`, `doc.unmount`, `workflow.use`, `execution.start`, `execution.append`, `milestone.create`, `milestone.edit`, `workflow.create` and `import.backlog` (the Backlog.md import's files and descriptor writes), or `issue.submit` for a submit's status write), the idempotency key (or none), the project UID, the issue's UID and ID (none for a descriptor write), the file name in `.shipfr/issues/` (`project.md` for a descriptor write, in `.shipfr/`), the revision an edit expects (none for a create: the name must be free), the revision of the bytes it writes, the names of its temporary files, for a keyed edit the result as known before the write, and when it started. A finished write's entry is deleted, so the table holds only interrupted writes.
+**An entry** (table `writes`) holds the operation (`issue.create`, `issue.edit`, `doc.mount`, `doc.unmount`, `workflow.use`, `execution.start`, `execution.append`, `milestone.create`, `milestone.edit`, `workflow.create` and `import.backlog` (the Backlog.md import's files and descriptor writes),
+or `issue.submit` for a submit's status write), the idempotency key (or none), the project UID, the issue's UID and ID (none for a descriptor write), the file name in `.shipfr/issues/` (`project.md` for a descriptor write, in `.shipfr/`), the revision an edit expects (none for a create:
+the name must be free), the revision of the bytes it writes, the names of its temporary files, for a keyed edit the result as known before the write, and when it started.
+A finished write's entry is deleted, so the table holds only interrupted writes.
 
 **A write,** under the project lock:
 
@@ -124,75 +194,129 @@ Every write to an issue file, keyed or not, is recorded in `runtime.sqlite` befo
 3. It writes the temporary files, then renames (an edit) or links and renames (a create), as in the two sections below.
 4. The entry is deleted and the key completed with the result (or freed, if nothing was written) in one transaction.
 
-**Settling, when the service starts and before the next write to the project.** Under the project lock, so any entry found belongs to a process that died (a live writer holds the lock), in the service and in-process alike. It happens at two moments (SHIP-262):
+**Settling, when the service starts and before the next write to the project.** Under the project lock, so any entry found belongs to a process that died (a live writer holds the lock), in the service and in-process alike. It happens at two moments:
 
-- **When the service starts,** for every registered project with an `open` entry, once it listens and before it watches the projects or writes its record, so no client reaches it before and the watching starts from the settled files. Finding which projects have one only reads `runtime.sqlite` (a missing file is not created), so a start with nothing open costs nothing. A project that is paused ([ADR 0008](../../../docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md)), whose folder can't be read, that is no longer registered, or whose lock or files fail is left for its next write; the service log has a line for each project settled or left. A start with one interrupted write in each of 5 projects took about 50 ms longer (SHIP-262's notes).
-- **Before the next write to the project,** from any client, in-process or through the service, which also covers a CLI write killed while a service runs. The in-process CLI settles only there: its reads never open `runtime.sqlite` for writing (SHIP-45).
+- **When the service starts,** for every registered project with an `open` entry, once it listens and before it watches the projects or writes its record, so no client reaches it before and the watching starts from the settled files.
+  Finding which projects have one only reads `runtime.sqlite` (a missing file is not created), so a start with nothing open costs nothing.
+  A project that is paused ([ADR 0008](../../../docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md)), whose folder can't be read, that is no longer registered, or whose lock or files fail is left for its next write; the service log has a line for each project settled or left.
+  A start with one interrupted write in each of 5 projects took about 50 ms longer.
+- **Before the next write to the project,** from any client, in-process or through the service, which also covers a CLI write killed while a service runs. The in-process CLI settles only there: its reads never open `runtime.sqlite` for writing.
 
 Reads never settle anything. For each entry the file is read now:
 
 | The file has | So the write | ShipFR |
 | --- | --- | --- |
-| The new revision | Landed | Rolls forward: for a create stopped after its link, the never-linked copy takes the name (the same bytes, so the same revision); the temporary files go; the key gets the result the write would have returned (an edit's from the entry, `updated_at` read from the file; a create's read back) |
+| The new revision | Landed | Rolls forward: for a create stopped after its link, the never-linked copy takes the name (the same bytes, so the same revision); the temporary files go; the key gets the result the write would have returned (see below) |
 | The expected revision (a create: no file at the name) | Never landed | Rolls back: the temporary files go and the key is freed, so the same call runs again |
 | Anything else, or an edited file is gone | Can't be told: the file changed meanwhile | Leaves the file as it is, removes the temporary files, keeps the key `pending`, and marks the entry `blocked` with the revision it found |
 
-Settling removes only names that are the writer's temporary files for that entry's file (`.<name>.<pid>.<8 hex>.tmp`) and regular files, so a tampered entry can't delete anything else. It publishes no event: a rolled-forward file holds the bytes it held, and temporary files are never listed or watched ([ADR 0006](../../../docs/adr/0006-watching-project-files.md)), so a watching service reports nothing for it, and a change it already reported before the crash is not reported again.
+A write rolled forward returns what it would have: an edit's result from the entry, with `updated_at` read from the file, and a create's read back.
 
-**A blocked issue.** Writes to that issue (found by its file name or its UID, so a rename doesn't escape it) fail with `conflict.write_interrupted` (exit 4), naming the issue, the file, when the write started, the three revisions and the key; a retry with the write's key gets the same error. Other issues and new issues stay writable. An edit that passes the issue's current revision, as `issue show` prints it (`--expected-revision`, MCP's `expected_revision`), clears the block: its caller has seen the file as it is. It may change nothing (`shipfr issue edit ATL-42 --expected-revision sha256:…` alone only checks the revision). The write's key stays `pending` until it expires.
+Settling removes only names that are the writer's temporary files for that entry's file (`.<name>.<pid>.<8 hex>.tmp`) and regular files, so a tampered entry can't delete anything else.
+It publishes no event: a rolled-forward file holds the bytes it held, and temporary files are never listed or watched ([ADR 0006](../../../docs/adr/0006-watching-project-files.md)), so a watching service reports nothing for it, and a change it already reported before the crash is not reported again.
 
-**The descriptor** (SHIP-13.2, SHIP-271.4): `doc mount`, `doc unmount` and `workflow use` (`editDescriptorFields`, which changes only the `workflow` value's bytes or inserts it before the closing `---`, and writes nothing when the value is already there) replace `.shipfr/project.md` as an edit replaces an issue file, and are journaled and settled the same way: rolled forward or back by the descriptor's revision, or blocked when it changed meanwhile. A blocked descriptor write blocks only the next mount or unmount (`conflict.write_interrupted`, cleared by one with the descriptor's current `--expected-revision`); issue writes are unaffected. Settling removes only the writer's own temporary files of `project.md` in `.shipfr/`.
+**A blocked issue.** Writes to that issue (found by its file name or its UID, so a rename doesn't escape it) fail with `conflict.write_interrupted` (exit 4), naming the issue, the file, when the write started, the three revisions and the key; a retry with the write's key gets the same error.
+Other issues and new issues stay writable.
+An edit that passes the issue's current revision, as `issue show` prints it (`--expected-revision`, MCP's `expected_revision`), clears the block: its caller has seen the file as it is.
+It may change nothing (`shipfr issue edit ATL-42 --expected-revision sha256:…` alone only checks the revision).
+The write's key stays `pending` until it expires.
 
-**Limits.** A create rolled back because its file is gone can't tell a write that never landed from an issue someone deleted just after it was created; a retry with the same key creates it again. Without a service, settling waits for the next write to the project, so interrupted writes in a project nobody writes to stay recorded until the service next starts (reads are unaffected). Temporary files left by v0.3 and earlier crashes are in no entry: listings skip them and they are safe to delete by hand. Each write costs two more short SQLite transactions and one indexed read (the cost is in SHIP-12.3's notes).
+**The descriptor**: `doc mount`, `doc unmount` and `workflow use` (`editDescriptorFields`, which changes only the `workflow` value's bytes or inserts it before the closing `---`, and writes nothing when the value is already there) replace `.shipfr/project.md` as an edit replaces an issue file,
+and are journaled and settled the same way: rolled forward or back by the descriptor's revision, or blocked when it changed meanwhile.
+A blocked descriptor write blocks only the next mount or unmount (`conflict.write_interrupted`, cleared by one with the descriptor's current `--expected-revision`); issue writes are unaffected.
+Settling removes only the writer's own temporary files of `project.md` in `.shipfr/`.
+
+**Limits.** A create rolled back because its file is gone can't tell a write that never landed from an issue someone deleted just after it was created; a retry with the same key creates it again.
+Without a service, settling waits for the next write to the project, so interrupted writes in a project nobody writes to stay recorded until the service next starts (reads are unaffected).
+Temporary files left by v0.3 and earlier crashes are in no entry: listings skip them and they are safe to delete by hand.
+Each write costs two more short SQLite transactions and one indexed read.
 
 ## Claims
 
-A claim gives one holder a lease on one issue (SHIP-12.5, [ADR 0009](../../../docs/adr/0009-claims-are-leases-in-the-runtime-store.md)). Table `claims` has one row per issue (project UID, issue UID): the generation, the state (`held`, `released` or `revoked`), the actor and `via` as shown, the holder's agent profile and MCP session ID when it sent them (schema 5; null otherwise, and in rows from before), the SHA-256 of the holder's token (never the token), the lease length, when it was claimed, renewed and ends (`expires_at`), and when and by whom it ended. A row is kept after a release or revoke, so the generation only grows. Table `claim_clock` holds one high-water time.
+A claim gives one holder a lease on one issue ([ADR 0009](../../../docs/adr/0009-claims-are-leases-in-the-runtime-store.md)).
+Table `claims` has one row per issue (project UID, issue UID): the generation, the state (`held`, `released` or `revoked`), the actor and `via` as shown, the holder's agent profile and MCP session ID when it sent them (schema 5; null otherwise, and in rows from before),
+the SHA-256 of the holder's token (never the token), the lease length, when it was claimed, renewed and ends (`expires_at`), and when and by whom it ended.
+A row is kept after a release or revoke, so the generation only grows.
+Table `claim_clock` holds one high-water time.
 
-- **One transaction per call.** Claim, renew, release and revoke each read the row and the high-water time and write the outcome in one `BEGIN IMMEDIATE`; core decides inside it, reading the clock there, so two processes racing for one issue give one owner. Since SHIP-12.6 a claim and a revoke also hold the [project lock](#project-locks), so a claim never lands between a fenced edit's check and its write; renew and release take none.
+- **One transaction per call.** Claim, renew, release and revoke each read the row and the high-water time and write the outcome in one `BEGIN IMMEDIATE`; core decides inside it, reading the clock there, so two processes racing for one issue give one owner.
+  A claim and a revoke also hold the [project lock](#project-locks), so a claim never lands between a fenced edit's check and its write; renew and release take none.
 - **Leases end lazily.** A claim is live while now < `expires_at`; nothing runs when it ends. Live leases need no running service: the service still exits when idle, and a claim made in-process is honoured through the service and the reverse.
 - **The clock.** Each claim call raises the high-water time to the clock's time. A clock up to 1 s behind it is jitter: the high-water time stands. A clock more than 1 s behind ends every live lease, and the high-water time resets to the clock, so a step back never lengthens a lease.
-- **Reading a claim** (`issue show`, MCP's `issue_show`, the web) uses the open connection when the process has one. Otherwise it opens `runtime.sqlite` read-only, and only if it exists: it never creates or migrates it. A v2 file has no claims. An unreadable, foreign or newer file gives the warning `claims.unavailable` and no claim; the issue is still shown. A read-only connection to a WAL database leaves empty `-wal` and `-shm` files beside the store if there were none: those are SQLite's side files; the store's bytes don't change.
-- **A dry run** (`peekFence` and `peekInterruptedWrites`, SHIP-300.6) reads the fence and the project's journal entries by the same rules: the open connection when the process has one, else read-only and only if the file exists (none when it doesn't), never creating or migrating it. A foreign or newer file fails as the write would.
-- **Reading a project's claims at once** (`readClaims`, SHIP-273.2, for lists and ready work) follows the same rules in one read transaction on the same connection: the project's `held` rows, the high water and the epoch, so a list opens `runtime.sqlite` at most once (and not at all when it doesn't exist), whatever its length. Core keeps only the live ones (`liveClaims`).
+- **Reading a claim** (`issue show`, MCP's `issue_show`, the web) uses the open connection when the process has one.
+  Otherwise it opens `runtime.sqlite` read-only, and only if it exists: it never creates or migrates it.
+  A v2 file has no claims.
+  An unreadable, foreign or newer file gives the warning `claims.unavailable` and no claim; the issue is still shown.
+  A read-only connection to a WAL database leaves empty `-wal` and `-shm` files beside the store if there were none: those are SQLite's side files; the store's bytes don't change.
+- **A dry run** (`peekFence` and `peekInterruptedWrites`) reads the fence and the project's journal entries by the same rules: the open connection when the process has one, else read-only and only if the file exists (none when it doesn't), never creating or migrating it.
+  A foreign or newer file fails as the write would.
+- **Reading a project's claims at once** (`readClaims`, for lists and ready work) follows the same rules in one read transaction on the same connection:
+  the project's `held` rows, the high water and the epoch, so a list opens `runtime.sqlite` at most once (and not at all when it doesn't exist), whatever its length.
+  Core keeps only the live ones (`liveClaims`).
 
 ### The fence and the claim epoch
 
-Since SHIP-12.6 ([ADR 0009](../../../docs/adr/0009-claims-are-leases-in-the-runtime-store.md#since-ship-126-the-fence-and-the-claim-epoch)) a write that sets a protected field (`status` and the blocked keys) reads the issue's claim under the project lock, after the journal is settled and before the file is touched (`readFence`), and core refuses it unless the caller holds the live claim or nobody does.
+As [ADR 0009](../../../docs/adr/0009-claims-are-leases-in-the-runtime-store.md#since-ship-126-the-fence-and-the-claim-epoch) says, a write that sets a protected field (`status` and the blocked keys) reads the issue's claim under the project lock,
+after the journal is settled and before the file is touched (`readFence`), and core refuses it unless the caller holds the live claim or nobody does.
 
 - **`claims.epoch`** stamps each claim with its project's epoch when it is granted. A claim is live only while its epoch is the project's current one.
 - **`claim_epochs`**: one row per project that has moved on (`project_uid`, `epoch`, `rotated_at`, `reason` `recovery` or `reset`, `rotated_by`); a project without a row is at epoch 1. A reason the store doesn't know reads as damaged (`store.runtime_invalid`).
 - **`claim_holders`**: the digest of every holder that was granted each issue, with the generation it got, so a holder that lost the issue to a newer claim is told `superseded`, not `never`. Only digests, as in `claims`.
-- **Rotation** (`rotateEpoch`) raises the epoch by one and counts the claims it ended, in one transaction. It runs when settling the journal found a write that was open (its process died mid-way), before that write is settled, and on `project reset-claims`; both under the project lock. A clean stop, an idle exit or a clock step never rotates it.
+- **Rotation** (`rotateEpoch`) raises the epoch by one and counts the claims it ended, in one transaction.
+  It runs when settling the journal found a write that was open (its process died mid-way), before that write is settled, and on `project reset-claims`; both under the project lock.
+  A clean stop, an idle exit or a clock step never rotates it.
 - **v3 to v4** adds the column (every existing claim at epoch 1), the two tables, and a `claim_holders` row for each existing claim's holder. A read of a v3 file still works read-only: every claim there is epoch 1.
 
 ### Executions
 
-Table `executions` (schema 5, SHIP-277.3): one row per execution started on this machine, kept after it ends: its `uid`, `project_uid`, `issue_uid`, `id` (`ATL-42-e1`), `file` (relative to the project root), the claim `generation` it holds, `agent` and `session`, `started_at`, `last_seen_at` (the holding session's last call on the issue), and `ended_at` and `outcome` once it ends. Whether an execution is live is read from here and the claim, never from its file ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#states-and-liveness)).
+Table `executions` (schema 5): one row per execution started on this machine, kept after it ends:
+its `uid`, `project_uid`, `issue_uid`, `id` (`ATL-42-e1`), `file` (relative to the project root), the claim `generation` it holds, `agent` and `session`, `started_at`, `last_seen_at` (the holding session's last call on the issue), and `ended_at` and `outcome` once it ends.
+Whether an execution is live is read from here and the claim, never from its file ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#states-and-liveness)).
 
-- **In the claim's transaction.** Opening one inserts its row, and a release, revoke or claim that ends one sets its end, in the same `BEGIN IMMEDIATE` as the claim change (`updateClaim`'s decision carries them). An end is set once: the first stands. `touchExecution` moves `last_seen_at` of a row with no end. A resume (SHIP-277.6) grants the claim to the new session's token at the next generation and, in the same transaction, moves the row with no end to that `generation`, the session's `agent` and `session`, and `last_seen_at` (the decision's `resume`); the old token keeps its earlier generation in `claim_holders`, so its next call is answered `superseded`. No schema change.
-- **Reading** (`readExecutions`, for `execution list` and `show`) follows the rules of [reading claims](#claims): one read transaction, read-only when this process hasn't written, never creating or migrating the file; a file before schema 5 has no executions. It gives every row of the project, every claim of the project (ended ones too), the high water and the epoch. `readClaim` and the fence's `readFence` also give the issue's rows.
+- **In the claim's transaction.** Opening one inserts its row, and a release, revoke or claim that ends one sets its end, in the same `BEGIN IMMEDIATE` as the claim change (`updateClaim`'s decision carries them).
+  An end is set once: the first stands.
+  `touchExecution` moves `last_seen_at` of a row with no end.
+  A resume grants the claim to the new session's token at the next generation and, in the same transaction, moves the row with no end to that `generation`, the session's `agent` and `session`, and `last_seen_at` (the decision's `resume`);
+  the old token keeps its earlier generation in `claim_holders`, so its next call is answered `superseded`.
+  No schema change.
+- **Reading** (`readExecutions`, for `execution list` and `show`) follows the rules of [reading claims](#claims): one read transaction, read-only when this process hasn't written, never creating or migrating the file; a file before schema 5 has no executions.
+  It gives every row of the project, every claim of the project (ended ones too), the high water and the epoch.
+  `readClaim` and the fence's `readFence` also give the issue's rows.
 - An outcome the store doesn't know reads as damaged (`store.runtime_invalid`).
 
-The files themselves are project content: `.shipfr/executions/<id>.md`, created by a hard link like a new issue (never replacing one) and appended to by an atomic replace guarded by the revision read under the lock, both journaled and settled like issue writes ([appending to an execution file](#appending-to-an-execution-file)). A rolled-forward execution write frees its key, except a keyed progress or handoff append (SHIP-277.4), whose entry carries the answer planned before the write: its key gets that answer, so a resend never appends twice. A rolled-forward `issue.submit` entry frees its key too: the submit's status was its first step, and the same submit run again finishes the rest (SHIP-277.5).
+The files themselves are project content:
+`.shipfr/executions/<id>.md`, created by a hard link like a new issue (never replacing one) and appended to by an atomic replace guarded by the revision read under the lock, both journaled and settled like issue writes ([appending to an execution file](#appending-to-an-execution-file)).
+A rolled-forward execution write frees its key, except a keyed progress or handoff append, whose entry carries the answer planned before the write: its key gets that answer, so a resend never appends twice.
+A rolled-forward `issue.submit` entry frees its key too: the submit's status was its first step, and the same submit run again finishes the rest.
 
 ### Holder tokens, `holders/`
 
-The CLI's claim tokens: one file per actor, named by the SHA-256 of the actor's name, holding 32 random bytes in base64url. The folder is 0700 and each file 0600, so only the user can read them, as with the service's token. A file is written to a temporary name, flushed and linked to its name, so it is created complete and never replaced: two commands racing for a new actor's token end with the same one. A file that isn't a regular file or doesn't hold a token is refused with `io.failure` and never repaired; moving it aside gives the actor a new token, and its earlier claims can then only expire or be revoked. An MCP server's token is made per process and never written anywhere. `issue edit --status` sends its actor's token only when the file already exists (`existingToken`); it never creates the folder or a file, so an edit by an actor that never claimed leaves the data folder as it was.
+The CLI's claim tokens: one file per actor, named by the SHA-256 of the actor's name, holding 32 random bytes in base64url.
+The folder is 0700 and each file 0600, so only the user can read them, as with the service's token.
+A file is written to a temporary name, flushed and linked to its name, so it is created complete and never replaced: two commands racing for a new actor's token end with the same one.
+A file that isn't a regular file or doesn't hold a token is refused with `io.failure` and never repaired; moving it aside gives the actor a new token, and its earlier claims can then only expire or be revoked.
+An MCP server's token is made per process and never written anywhere.
+`issue edit --status` sends its actor's token only when the file already exists (`existingToken`); it never creates the folder or a file, so an edit by an actor that never claimed leaves the data folder as it was.
 
 ## Replacing an issue file
 
 `editIssueFields(root, name, { fields, body?, lines?, expectedRevision })`, called by core under the project lock with the values that differ and the body, if asked, or line edits of the body (acceptance criteria; one write for everything):
 
 1. **Check the entry** with lstat: it must be a regular file, not a symbolic link, with one hard link (a rename would split others from it), and writable by this user (a person's read-only file is respected). Otherwise `io.failure` naming why, and nothing is touched.
-2. **Read** it with `O_NOFOLLOW` and `O_NONBLOCK`, at most 1 MiB, and call `@shipfr/markdown`'s `editSource` with the expected revision: a revision mismatch is `stale`, a file the splice can't edit `refused`, the same values `unchanged`. An edit that would make the file larger than 1 MiB (the most ShipFR reads) is `io.failure`. Nothing is written in those cases. `written` carries the keys whose bytes changed and the body as written.
+2. **Read** it with `O_NOFOLLOW` and `O_NONBLOCK`, at most 1 MiB, and call `@shipfr/markdown`'s `editSource` with the expected revision: a revision mismatch is `stale`, a file the splice can't edit `refused`, the same values `unchanged`.
+   An edit that would make the file larger than 1 MiB (the most ShipFR reads) is `io.failure`.
+   Nothing is written in those cases.
+   `written` carries the keys whose bytes changed and the body as written.
 3. **Write the new bytes** to `.<name>.<pid>.<random>.tmp` beside the file (O_EXCL, so never over anything), set the old file's mode explicitly (so the umask can't change it), fsync and close.
 4. **Look once more:** read the file again; if its revision is no longer the expected one (an editor saved meanwhile), remove the temporary file and report `stale`.
 5. **Rename** the temporary file over the issue file, then fsync the folder.
 
-A failure at any step removes the temporary file and reports `io.failure` with the reason (for example `EACCES` for a read-only folder, `ENOSPC` for a full disk); the old file is complete, since it is only ever replaced by a rename. A folder fsync that the platform can't do (Windows) is ignored, as the rename has happened.
+A failure at any step removes the temporary file and reports `io.failure` with the reason (for example `EACCES` for a read-only folder, `ENOSPC` for a full disk); the old file is complete, since it is only ever replaced by a rename.
+A folder fsync that the platform can't do (Windows) is ignored, as the rename has happened.
 
-**Crashes.** The entry is recorded between steps 2 and 3, with the temporary file's name. A crash before step 5 leaves the old file complete and the temporary file; a crash after it leaves the new file. Either way the next service start or write to the project settles it ([the write journal](#the-write-journal)): rolled back or forward, and the temporary file removed.
+**Crashes.** The entry is recorded between steps 2 and 3, with the temporary file's name.
+A crash before step 5 leaves the old file complete and the temporary file; a crash after it leaves the new file.
+Either way the next service start or write to the project settles it ([the write journal](#the-write-journal)): rolled back or forward, and the temporary file removed.
 
 **Limits:** the rename gives the file a new inode, so its owner (when another user owns it), ACLs and extended attributes are not carried over; only the mode is. The gap between step 4 and step 5 is microseconds but not zero: an editor saving in exactly that gap loses its change.
 
@@ -205,36 +329,62 @@ A failure at any step removes the temporary file and reports `io.failure` with t
 3. **Make `.shipfr/issues/`** when it is missing (`.shipfr/` must exist: it holds the descriptor). An `issues` that is a file fails with `io.failure`.
 4. **Write two temporary files** `.<name>.<pid>.<random>.tmp` in `issues/` with the same bytes, each O_EXCL, mode 0644 less the umask, fsynced and closed: the claim and the copy.
 5. **Hard-link the claim to the name.** The link fails if a file has the name, so nothing is ever overwritten: the result is `exists` and core numbers again. The claim's name is then removed.
-6. **Rename the copy over the name,** if the name still holds the linked file (same device, inode, size and modification time). If it doesn't (someone wrote or replaced it since the link), or the rename fails, the file in place stays and the copy is removed; the result is still `created`. Then the folder is fsynced.
+6. **Rename the copy over the name,** if the name still holds the linked file (same device, inode, size and modification time).
+   If it doesn't (someone wrote or replaced it since the link), or the rename fails, the file in place stays and the copy is removed; the result is still `created`.
+   Then the folder is fsynced.
 
 A failure up to and including the link is `io.failure` with the reason; no new file and no temporary file are left, and an `issues/` folder this call made is removed again. The same create writes the descriptor (`project add --init`).
 
-**Why the copy (SHIP-11.6).** On macOS a file that was ever hard-linked gives no `fs.watch` event when it is deleted, so with the link alone a person deleting an issue ShipFR had created was seen only at the service's 60 s sweep. Measured on macOS 27.0.1 (APFS, Node 26.13.1): deleting a linked file gave no event in 10 of 10 tries, and still none after a stat, open, `utimes`, `chmod`, a rename to itself or away and back; a never-linked file renamed over the name gave the event 10 of 10. Cloning (`copyFile` with `COPYFILE_FICLONE_FORCE`) is not available in Node on macOS (ENOSYS). Linux was never affected; the same code runs on every platform. The cost is one more small write and fsync per create: a median of about 17 ms per create against 11 ms on that Mac (five runs of 200 creates each through `createIssueFile`).
+**Why the copy.** On macOS a file that was ever hard-linked gives no `fs.watch` event when it is deleted, so with the link alone a person deleting an issue ShipFR had created was seen only at the service's 60 s sweep.
+Measured on macOS 27.0.1 (APFS, Node 26.13.1): deleting a linked file gave no event in 10 of 10 tries, and still none after a stat, open, `utimes`, `chmod`, a rename to itself or away and back; a never-linked file renamed over the name gave the event 10 of 10.
+Cloning (`copyFile` with `COPYFILE_FICLONE_FORCE`) is not available in Node on macOS (ENOSYS).
+Linux was never affected; the same code runs on every platform.
+The cost is one more small write and fsync per create: a median of about 17 ms per create against 11 ms on that Mac (five runs of 200 creates each through `createIssueFile`).
 
-**Crashes and gaps.** The entry is recorded between steps 2 and 3, with both temporary files' names. At every step the name is absent, or holds the complete claim, or the complete identical copy; never a partial file. A crash before the link leaves the name free and is rolled back; one after it is rolled forward, the copy taking the name if it hadn't yet ([the write journal](#the-write-journal)); either way the temporary files are removed. The link and the rename are two calls, so two gaps remain, each microseconds: a write landing between the link and the check is kept (the copy is dropped), but one landing between the check and the rename is replaced by the copy, as in an edit's last gap ([above](#replacing-an-issue-file)). After the rename the file's modification time is the copy's, which is what `create` reads back and reports as `updated_at`.
+**Crashes and gaps.** The entry is recorded between steps 2 and 3, with both temporary files' names.
+At every step the name is absent, or holds the complete claim, or the complete identical copy; never a partial file.
+A crash before the link leaves the name free and is rolled back; one after it is rolled forward, the copy taking the name if it hadn't yet ([the write journal](#the-write-journal)); either way the temporary files are removed.
+The link and the rename are two calls, so two gaps remain, each microseconds: a write landing between the link and the check is kept (the copy is dropped), but one landing between the check and the rename is replaced by the copy, as in an edit's last gap ([above](#replacing-an-issue-file)).
+After the rename the file's modification time is the copy's, which is what `create` reads back and reports as `updated_at`.
 
 **Limit:** a file created by an earlier version keeps the silent delete on macOS while the system keeps that file's inode cached (how long was not measured); the service's sweep still reports it within a minute. ShipFR doesn't rewrite such files.
 
 ## Appending to an execution file
 
-`appendExecutionFile(root, name, { entry, end?, expectedRevision })` (SHIP-277.3, [ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#writing-safely-with-concurrent-writers)), called by core under the project lock: the file is checked as an issue file is before a replace (a regular file, one hard link, writable), read, and refused as `stale` when its bytes are no longer the revision core read; `@shipfr/markdown`'s `appendExecutionEntry` gives the new bytes (the entry after the last byte; with `end`, `ended_at` and `outcome` inserted before the closing `---` first). Bytes past 1 MiB are `too_large` and nothing is written. Then the plan is journaled and the file replaced atomically, looking once more just before the rename, as for an issue. `createExecutionFile` creates `.shipfr/executions/` when missing and a new file as [creating an issue file](#creating-an-issue-file) does; `settleExecutionWrite` settles an interrupted one there. `listExecutionFiles` and `readExecutionFile` read as for issues: `.md` names not starting with `.`, no symbolic links followed.
+`appendExecutionFile(root, name, { entry, end?, expectedRevision })` ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#writing-safely-with-concurrent-writers)), called by core under the project lock:
+the file is checked as an issue file is before a replace (a regular file, one hard link, writable), read, and refused as `stale` when its bytes are no longer the revision core read;
+`@shipfr/markdown`'s `appendExecutionEntry` gives the new bytes (the entry after the last byte; with `end`, `ended_at` and `outcome` inserted before the closing `---` first).
+Bytes past 1 MiB are `too_large` and nothing is written.
+Then the plan is journaled and the file replaced atomically, looking once more just before the rename, as for an issue.
+`createExecutionFile` creates `.shipfr/executions/` when missing and a new file as [creating an issue file](#creating-an-issue-file) does; `settleExecutionWrite` settles an interrupted one there.
+`listExecutionFiles` and `readExecutionFile` read as for issues: `.md` names not starting with `.`, no symbolic links followed.
 
 ## Milestone files
 
-`listMilestoneFiles`, `readMilestoneFile`, `createMilestoneFile`, `editMilestoneFields` and `settleMilestoneWrite` (SHIP-282.6, [ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md)) do for `.shipfr/milestones/<id>-<slug>.md` what the issue functions do for `.shipfr/issues/`: list the `.md` names, read one without following a symbolic link, create one by a hard link (never replacing a file, creating the folder when missing), splice changed values into the bytes read at the expected revision, and remove an interrupted write's temporary files. Core decides every value and rule ([milestones](../../core/docs/milestones.md)).
+`listMilestoneFiles`, `readMilestoneFile`, `createMilestoneFile`,
+`editMilestoneFields` and `settleMilestoneWrite` ([ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md)) do for `.shipfr/milestones/<id>-<slug>.md` what the issue functions do for `.shipfr/issues/`: list the `.md` names,
+read one without following a symbolic link, create one by a hard link (never replacing a file, creating the folder when missing), splice changed values into the bytes read at the expected revision, and remove an interrupted write's temporary files.
+Core decides every value and rule ([milestones](../../core/docs/milestones.md)).
 
 ## Comment files
 
-`listCommentFiles`, `readCommentFile`, `stampCommentFiles`, `createCommentFile` and `settleCommentWrite` (SHIP-300.4, [ADR 0021](../../../docs/adr/0021-comments-are-one-markdown-file-each.md)) do for `.shipfr/comments/<issue ID>-c<n>.md` what the issue functions do for `.shipfr/issues/`: list and stamp the `.md` names not starting with `.`, read one without following a symbolic link, create one by a hard link (never replacing a file: an existing name is `exists`, and core takes the next number; the folder is made when missing), and remove an interrupted write's temporary files. There is no function to change or remove a comment. Core decides every value, the number and the order ([comments](../../core/docs/comments.md)).
+`listCommentFiles`, `readCommentFile`, `stampCommentFiles`, `createCommentFile` and `settleCommentWrite` ([ADR 0021](../../../docs/adr/0021-comments-are-one-markdown-file-each.md)) do for `.shipfr/comments/<issue ID>-c<n>.md` what the issue functions do for `.shipfr/issues/`:
+list and stamp the `.md` names not starting with `.`, read one without following a symbolic link, create one by a hard link (never replacing a file: an existing name is `exists`, and core takes the next number; the folder is made when missing), and remove an interrupted write's temporary files.
+There is no function to change or remove a comment.
+Core decides every value, the number and the order ([comments](../../core/docs/comments.md)).
 
 ## The Backlog.md import's writes
 
-SHIP-282.10 ([the import](../../core/docs/import.md#the-import)): core plans every byte and the store writes them, under the project lock, each write journaled.
+For [the import](../../core/docs/import.md#the-import), core plans every byte and the store writes them, under the project lock, each write journaled.
 
-- **Files with given bytes.** `createIssueFile`, `createMilestoneFile` and `createDocument` also take a `PreparedFile` (`{ bytes }`), written as they are, as any create is: by a hard link, never over a file. `createWorkflowFile` does the same in `.shipfr/workflows/`, and `settleWorkflowWrite` settles an interrupted one.
-- **`replaceDescriptor(root, { bytes, expectedRevision })`** replaces `.shipfr/project.md` with whole new bytes (core made them with `addExtensionNamespace` or `insertNestedKey`, every other byte kept) while it still has the expected revision, looking once more just before the rename: `stale` otherwise. `readDescriptorBytes` gives the bytes core starts from.
+- **Files with given bytes.** `createIssueFile`, `createMilestoneFile` and `createDocument` also take a `PreparedFile` (`{ bytes }`), written as they are, as any create is: by a hard link, never over a file.
+  `createWorkflowFile` does the same in `.shipfr/workflows/`, and `settleWorkflowWrite` settles an interrupted one.
+- **`replaceDescriptor(root, { bytes, expectedRevision })`** replaces `.shipfr/project.md` with whole new bytes (core made them with `addExtensionNamespace` or `insertNestedKey`, every other byte kept) while it still has the expected revision, looking once more just before the rename:
+  `stale` otherwise.
+  `readDescriptorBytes` gives the bytes core starts from.
 - **`setModifiedTimes(root, [{ path, at }])`** sets each file's access and modification times with `lutimes`, so a link that replaced a file is never followed; a file that is gone is skipped.
-- **`discardFiles(root, files, folders)`** undoes a failed run: newest first, each file is removed only while it is a regular file with the revision the run wrote; then each folder the run made is removed when empty, deepest first. It returns what it had to leave (a file changed meanwhile, a folder that holds something).
+- **`discardFiles(root, files, folders)`** undoes a failed run: newest first, each file is removed only while it is a regular file with the revision the run wrote; then each folder the run made is removed when empty, deepest first.
+  It returns what it had to leave (a file changed meanwhile, a folder that holds something).
 
 ## The service's files
 
@@ -248,31 +398,59 @@ The local service ([ADR 0003](../../../docs/adr/0003-one-local-service-per-user.
 
 - **Private whatever the data folder's mode:** `service/` is created 0700, and on every start it must be a folder (not a link) owned by this user, or the start fails; a looser mode is set back to 0700. The three files are 0600. The data folder itself is still created 0700 when missing.
 - **Reads never write:** every command reads `service.json` to find the service; neither it nor `service status` creates the folder or cleans anything.
-- **Stale files:** a lock whose pid is dead on this host, one that can't be parsed and is over 5 s old, or a lock and record whose address nothing answers (the pid was reused) are left by a stopped service. `service start` and `service stop` remove them, only after re-reading that they are still the same session's; a record without its session's lock goes too.
+- **Stale files:** a lock whose pid is dead on this host, one that can't be parsed and is over 5 s old, or a lock and record whose address nothing answers (the pid was reused) are left by a stopped service.
+  `service start` and `service stop` remove them, only after re-reading that they are still the same session's; a record without its session's lock goes too.
 - **One service per data folder:** a second start finds the lock held by a live service and reports that service.
-- **A lock being written:** the lock is created with O_EXCL and then written and fsynced in place, not written to a temporary file and linked, so another process can find it empty or half-written for a moment. A lock that can't be parsed and is under 5 s old reads as a service starting (`lockStarting`): `service start`, `status` and `stop`, and a start that lost the lock to another, wait for it (up to 10 s) and then use the service that took it (SHIP-274). Over 5 s old it is a crash's and is stale (above).
+- **A lock being written:** the lock is created with O_EXCL and then written and fsynced in place, not written to a temporary file and linked, so another process can find it empty or half-written for a moment.
+  A lock that can't be parsed and is under 5 s old reads as a service starting (`lockStarting`): `service start`, `status` and `stop`, and a start that lost the lock to another, wait for it (up to 10 s) and then use the service that took it.
+  Over 5 s old it is a crash's and is stale (above).
 - The service writes project files through the same project locks (above) as an in-process CLI, so the two never write at once.
 
 ## Asking Git
 
-`createGitReader` answers which work tree, repository and branch a folder is in, for [ADR 0008](../../../docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md): one `git --no-optional-locks -c core.fsmonitor=false rev-parse --path-format=absolute --git-common-dir --show-toplevel --symbolic-full-name HEAD` in the folder, with every `GIT_*` variable removed from the environment and a 5-second limit. A detached HEAD asks once more for its commit, an unborn branch for its ref (`git symbolic-ref -q HEAD`). Paths come back as real paths. A folder outside a work tree (or a bare repository, or a folder that doesn't exist) is `none`; no `git` binary, a timeout or any other failure is `unavailable`. It only reads: no lock, no index refresh, no hook. `origin(folder)` (ADR 0016) runs `git config --get remote.origin.url` the same way, for `project bind` and the bind hint of `scope.no_project`; it never contacts the remote, and gives null without one or when Git can't be asked.
+`createGitReader` answers which work tree, repository and branch a folder is in, for [ADR 0008](../../../docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md):
+one `git --no-optional-locks -c core.fsmonitor=false rev-parse --path-format=absolute --git-common-dir --show-toplevel --symbolic-full-name HEAD` in the folder, with every `GIT_*` variable removed from the environment and a 5-second limit.
+A detached HEAD asks once more for its commit, an unborn branch for its ref (`git symbolic-ref -q HEAD`).
+Paths come back as real paths.
+A folder outside a work tree (or a bare repository, or a folder that doesn't exist) is `none`; no `git` binary, a timeout or any other failure is `unavailable`.
+It only reads: no lock, no index refresh, no hook.
+`origin(folder)` (ADR 0016) runs `git config --get remote.origin.url` the same way, for `project bind` and the bind hint of `scope.no_project`; it never contacts the remote, and gives null without one or when Git can't be asked.
 
 ## Reading project files
 
 - The project root is the nearest folder at or above a path holding a regular file `.shipfr/project.md`. Paths are resolved to real paths, so a symlinked checkout registers once.
 - A descriptor over 1 MiB, or one that is not a regular file, is reported as unreadable rather than read.
-- **Issue files:** the `*.md` entries directly in `.shipfr/issues/`, sorted by name. Names starting with `.` (editor lock files), subfolders and other extensions are skipped. A listed entry is checked with lstat first: a symbolic link is not followed, and it, or anything that is not a regular file, or a file over 1 MiB, is reported as unreadable. Files are then opened with `O_NOFOLLOW` and `O_NONBLOCK` where the platform has them, so a link or a pipe swapped in after the check is not followed or waited on. A missing `issues/` folder lists as empty.
-- **Documents** (SHIP-13.2): a mount's path is resolved to its real path and must stay inside the project root's. A walk lists folders in name order (names in NFC), enters each real folder once (so a link cycle ends), and follows a symbolic link only while its target stays inside the mount; a link to a file outside is reported, never read. Only regular files count; a pipe is never opened. A given path is matched segment by segment against each folder's listing: exactly in NFC, else as the entry with the same device and inode the volume opens for it. A document is opened read-only with `O_NOFOLLOW` and `O_NONBLOCK`, its size checked from the open file before it is read, and its real path checked again after, so a link swapped in meanwhile is refused. Like the walk, the read is synchronous: `doc list` reads every document, and six promise-API calls a file cost 16 times the CPU on Linux and 3 times on macOS (SHIP-279, [ADR 0006](../../../docs/adr/0006-watching-project-files.md#2026-12-03-documents-are-read-synchronously-ship-279)).
-- **Writing documents** (SHIP-282.7, [ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#writable-documents)): `createDocument` resolves the mount (or a file mount's folder) and the target folder to their real paths, following the folders that exist and projecting the rest, and refuses a folder that leads out of the root (`outside_root`) or the mount (`outside_mount`) through a link, or a file where a folder must be (`not_folder`). It journals the plan, makes the missing folders one at a time (the mount's own included), checks the real path again, and links the new file into place from a temporary file, so it never writes over a file or a link (`exists`); folders it made are removed when the write fails. `editDocument` refuses a folder outside the mount (`missing`) and a document that is a symbolic link, a hard link or read-only, splices with `@shipfr/markdown`'s `editDocument`, and replaces the file through a hidden temporary file in its folder, checking the revision again just before the rename (`stale`). `settleDocumentWrite` removes only the write's own temporary files.
-- **Workflow files** (SHIP-271.4): `readWorkflowFile(root, name)` reads `.shipfr/workflows/<name>.md` only for a name of the form `<name>.md` (no `/`, `\\` or leading `.`). It is checked with lstat first and opened with `O_NOFOLLOW`: a symbolic link or anything that is not a regular file is unreadable, never followed; over 1 MiB is unreadable. Nothing in it is run.
+- **Issue files:** the `*.md` entries directly in `.shipfr/issues/`, sorted by name.
+  Names starting with `.` (editor lock files), subfolders and other extensions are skipped.
+  A listed entry is checked with lstat first: a symbolic link is not followed, and it, or anything that is not a regular file, or a file over 1 MiB, is reported as unreadable.
+  Files are then opened with `O_NOFOLLOW` and `O_NONBLOCK` where the platform has them, so a link or a pipe swapped in after the check is not followed or waited on.
+  A missing `issues/` folder lists as empty.
+- **Documents**: a mount's path is resolved to its real path and must stay inside the project root's.
+  A walk lists folders in name order (names in NFC), enters each real folder once (so a link cycle ends), and follows a symbolic link only while its target stays inside the mount; a link to a file outside is reported, never read.
+  Only regular files count; a pipe is never opened.
+  A given path is matched segment by segment against each folder's listing: exactly in NFC, else as the entry with the same device and inode the volume opens for it.
+  A document is opened read-only with `O_NOFOLLOW` and `O_NONBLOCK`, its size checked from the open file before it is read, and its real path checked again after, so a link swapped in meanwhile is refused.
+  Like the walk, the read is synchronous: `doc list` reads every document, and six promise-API calls a file cost 16 times the CPU on Linux and 3 times on macOS ([ADR 0006](../../../docs/adr/0006-watching-project-files.md#2026-12-03-documents-are-read-synchronously-ship-279)).
+- **Writing documents** ([ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#writable-documents)): `createDocument` resolves the mount (or a file mount's folder) and the target folder to their real paths,
+  following the folders that exist and projecting the rest, and refuses a folder that leads out of the root (`outside_root`) or the mount (`outside_mount`) through a link, or a file where a folder must be (`not_folder`).
+  It journals the plan, makes the missing folders one at a time (the mount's own included), checks the real path again, and links the new file into place from a temporary file, so it never writes over a file or a link (`exists`); folders it made are removed when the write fails.
+  `editDocument` refuses a folder outside the mount (`missing`) and a document that is a symbolic link, a hard link or read-only, splices with `@shipfr/markdown`'s `editDocument`, and replaces the file through a hidden temporary file in its folder,
+  checking the revision again just before the rename (`stale`).
+  `settleDocumentWrite` removes only the write's own temporary files.
+- **Workflow files**: `readWorkflowFile(root, name)` reads `.shipfr/workflows/<name>.md` only for a name of the form `<name>.md` (no `/`, `\\` or leading `.`).
+  It is checked with lstat first and opened with `O_NOFOLLOW`: a symbolic link or anything that is not a regular file is unreadable, never followed; over 1 MiB is unreadable.
+  Nothing in it is run.
 - Reading opens files read-only and never changes a byte, an mtime or a folder entry; the tests check every path before and after.
 
 ## Reading a Backlog.md folder
 
-`createBacklogReader().readBacklogFolder(base, path)` (SHIP-282.9, [ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#the-backlogmd-import)) reads the source of `shipfr import backlog`. It never writes, creates, locks or changes a time in the source; the tests compare every path's bytes, mode and mtime before and after.
+`createBacklogReader().readBacklogFolder(base, path)` ([ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#the-backlogmd-import)) reads the source of `shipfr import backlog`.
+It never writes, creates, locks or changes a time in the source; the tests compare every path's bytes, mode and mtime before and after.
 
 - The folder is resolved to its real path; a missing one is `missing`.
-- Its config, as Backlog.md finds it (SHIP-290): `backlog.config.yml` in the folder's parent (Backlog.md 1.57), given in `files` as `../backlog.config.yml`, else `config.yml` inside; `config` names which. A folder with neither is `not_backlog`, unless it holds `backlog.config.yml` itself: then it is a project's root, `root` with that file, and core reads the backlog folder it names.
-- It reads the config and the `.md` files directly in `tasks/`, `archive/tasks/`, `drafts/`, `archive/drafts/`, `milestones/`, `archive/milestones/` and `decisions/`, and in `docs/` with its subfolders. Other folders (`completed/`, subfolders of `tasks/`), other files and names starting with `.` are not read.
+- Its config, as Backlog.md finds it: `backlog.config.yml` in the folder's parent (Backlog.md 1.57), given in `files` as `../backlog.config.yml`, else `config.yml` inside; `config` names which.
+  A folder with neither is `not_backlog`, unless it holds `backlog.config.yml` itself: then it is a project's root, `root` with that file, and core reads the backlog folder it names.
+- It reads the config and the `.md` files directly in `tasks/`, `archive/tasks/`, `drafts/`, `archive/drafts/`, `milestones/`, `archive/milestones/` and `decisions/`, and in `docs/` with its subfolders.
+  Other folders (`completed/`, subfolders of `tasks/`), other files and names starting with `.` are not read.
 - Each file is opened read-only with `O_NOFOLLOW`, at most 1 MiB. A symbolic link, a file too large or one that can't be read is listed in `skipped` with its reason, and core refuses its record.
 - The revision is `sha256:` and the SHA-256 over, for each file read sorted by path, its path, a line feed, the hexadecimal SHA-256 of its bytes and a line feed. A byte changed anywhere in the files read changes it.

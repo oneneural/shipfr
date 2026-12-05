@@ -7,9 +7,14 @@ What `shipfr` prints, for people and for scripts. Version 1 of the envelope (`EN
 - **Text** (the default) goes to stdout; errors, hints and warnings go to stderr. Colour only on a TTY when `NO_COLOR` is unset. Paths under the home folder are shown as `~/...`.
 - **`--json`** prints exactly one envelope on stdout, pretty-printed, and nothing on stderr. No colour, no banners. Paths are absolute.
 - **Statuses and priorities** read as labels in text (`In Progress`, `High`) in `issue list`, `issue show`, `issue create` and `issue edit`. `--json` and the files always carry the slug (`"status": "in_progress"`, `"priority": "high"`).
-- **Lease ends** read in local time in text, with the ISO 8601 value beside it (SHIP-261): `2026-12-02 16:30 GMT+5:30 (2026-12-02T11:00:00.000Z)`, in every `Until` line, `issue show`'s and `issue list`'s claims, `issue submit --keep-claim`'s `Claim` line and under a `conflict.claim_held` error (`Lease ends ...`). `TZ` picks the zone (an IANA name such as `Europe/Berlin`); unset or unknown, the system's. `--json`, error messages and the context pack keep the ISO value only.
+- **Lease ends** read in local time in text, with the ISO 8601 value beside it:
+  `2026-12-02 16:30 GMT+5:30 (2026-12-02T11:00:00.000Z)`, in every `Until` line, `issue show`'s and `issue list`'s claims, `issue submit --keep-claim`'s `Claim` line and under a `conflict.claim_held` error (`Lease ends ...`).
+  `TZ` picks the zone (an IANA name such as `Europe/Berlin`); unset or unknown, the system's.
+  `--json`, error messages and the context pack keep the ISO value only.
 - **Estimates** read in the singular for a value of exactly 1 in text (`1 point`, `1 hour`, `1 day`) and in the plural otherwise (`0.5 days`, `2 points`). `--json` and the files always carry the plural slug (`"unit": "days"`).
-- **A reader that stops early,** such as `shipfr issue list | head -1`, gets what it read; the rest of the output is dropped without an error or stack trace, and the command finishes and exits with its own code (0 on success, so `set -o pipefail` scripts don't fail). A write (`issue create`, `issue edit`, `project add`, `project relocate`) is complete before anything is printed, so a closed pipe never stops or changes it. The same holds for stderr (`2>&1 | head -1`).
+- **A reader that stops early,** such as `shipfr issue list | head -1`, gets what it read; the rest of the output is dropped without an error or stack trace, and the command finishes and exits with its own code (0 on success, so `set -o pipefail` scripts don't fail).
+  A write (`issue create`, `issue edit`, `project add`, `project relocate`) is complete before anything is printed, so a closed pipe never stops or changes it.
+  The same holds for stderr (`2>&1 | head -1`).
 
 ## The envelope
 
@@ -25,7 +30,8 @@ Success:
 }
 ```
 
-Run from another Git worktree of the project's repository, `meta` also names it: `"meta": { "warnings": [], "worktree": "/Users/dana/dev/atlas-feat" }` ([below](#from-another-git-worktree)). A write made over MCP names who made it in `meta.attribution` ([over MCP](#over-mcp)); the CLI's own envelopes have none.
+Run from another Git worktree of the project's repository, `meta` also names it: `"meta": { "warnings": [], "worktree": "/Users/dana/dev/atlas-feat" }` ([below](#from-another-git-worktree)).
+A write made over MCP names who made it in `meta.attribution` ([over MCP](#over-mcp)); the CLI's own envelopes have none.
 
 Failure:
 
@@ -45,14 +51,23 @@ Failure:
 }
 ```
 
-- `command` is `project.add`, `project.create`, `project.relocate`, `home.show`, `home.set`, `project.list`, `project.show`, `issue.list`, `issue.show`, `issue.create`, `issue.edit`, `workspace`, `service.start`, `service.status`, `service.stop`, `open`, `import.backlog-md`, or `shipfr` for a usage error before a command is known.
-- `data` is the record from `@shipfr/contracts`: `AddProjectResult`, `CreateProjectResult`, `HomeInfo`, `SetHomeResult`, `RelocateProjectResult`, `ProjectList`, `ProjectDetail`, `IssueList`, `IssueShow`, `IssueCreate`, `IssueEdit`, `WorkspaceInfo`, `ServiceStart`, `ServiceStatus`, `ServiceStop` or `WebOpen`. Field names are snake_case.
+- `command` is `project.add`, `project.create`, `project.relocate`, `home.show`, `home.set`, `project.list`, `project.show`, `issue.list`, `issue.show`, `issue.create`, `issue.edit`, `workspace`, `service.start`, `service.status`, `service.stop`, `open`, `import.backlog-md`,
+  or `shipfr` for a usage error before a command is known.
+- `data` is the record from `@shipfr/contracts`:
+  `AddProjectResult`, `CreateProjectResult`, `HomeInfo`, `SetHomeResult`, `RelocateProjectResult`, `ProjectList`, `ProjectDetail`, `IssueList`, `IssueShow`, `IssueCreate`, `IssueEdit`, `WorkspaceInfo`, `ServiceStart`, `ServiceStatus`, `ServiceStop` or `WebOpen`.
+  Field names are snake_case.
 - `issue_count` on a project counts its issue files, valid or not (the rows `issue list` shows without a filter); null when the project or its `.shipfr/issues/` can't be read. Text output shows it as the ISSUES column and the Issues line, `-` for null.
-- `RelocateProjectResult` (`project relocate`): `outcome` (`relocated`; `branch_accepted` when the folder stays and its Git record changed: a new home branch, recorded for the first time, or removed when the folder left Git; or `already_registered` when nothing changed), `previous_path`, `previous_state` (what the old path holds now: `missing`, `other_project`, `same_folder` when it is a symbolic link to the folder or another spelling of it, or `other_worktree` when it still holds the project in another Git worktree of the same repository; null when the path didn't change), `previous_home_branch` (the home branch before, when it changed; else null) and `project`, the project at its new path.
-- Every project record (`ProjectSummary`, `ProjectDetail`) has `archived_at`: when the project was archived on this machine (UTC, to the second), or null ([below](#archiving-and-unregistering-a-project)). `project list` marks an archived project `archived` and dims it on a terminal, a project whose folder can't be read `unavailable` (`state` `missing`), and counts the archived ones in its summary; `project show` adds an `Archived` line.
+- `RelocateProjectResult` (`project relocate`): `outcome` (`relocated`; `branch_accepted` when the folder stays and its Git record changed: a new home branch, recorded for the first time, or removed when the folder left Git; or `already_registered` when nothing changed), `previous_path`,
+  `previous_state` (what the old path holds now: `missing`, `other_project`, `same_folder` when it is a symbolic link to the folder or another spelling of it, or `other_worktree` when it still holds the project in another Git worktree of the same repository; null when the path didn't change),
+  `previous_home_branch` (the home branch before, when it changed; else null) and `project`, the project at its new path.
+- Every project record (`ProjectSummary`, `ProjectDetail`) has `archived_at`: when the project was archived on this machine (UTC, to the second), or null ([below](#archiving-and-unregistering-a-project)).
+  `project list` marks an archived project `archived` and dims it on a terminal, a project whose folder can't be read `unavailable` (`state` `missing`), and counts the archived ones in its summary; `project show` adds an `Archived` line.
 - Every project record (`ProjectSummary`, `ProjectDetail`) has `git`: `{ "common_dir", "home_branch" }` as the registry records them for a checkout in Git, or null.
-- `meta.warnings` holds diagnostics with severity `warning` that didn't stop the command, such as `registry.duplicate_key`, `schema.unsupported` when `project add` or `project relocate` takes a newer-schema project read-only, or `service.version_mismatch` when a running service is another version, so the command ran in-process (in text, one `warning:` line on stderr).
-- `hint` is null when there is no obvious next step. `details` is always an object; `validation.failed`, `schema.unsupported` (from a write) and `edit.refused` put the `file` and its `diagnostics` there, `conflict.stale_revision` the `file`, `expected_revision` and `current_revision`, `conflict.issue_exists` the `file`, `scope.ambiguous` and `identity.ambiguous_id` their `candidates`, `conflict.project_moved` the `uid`, `key`, `registered_path` and `path`, `conflict.project_present` the `uid`, `registered_path`, `path` and, for an unreadable old descriptor, the `reason`.
+- `meta.warnings` holds diagnostics with severity `warning` that didn't stop the command, such as `registry.duplicate_key`, `schema.unsupported` when `project add` or `project relocate` takes a newer-schema project read-only, or `service.version_mismatch` when a running service is another version,
+  so the command ran in-process (in text, one `warning:` line on stderr).
+- `hint` is null when there is no obvious next step.
+  `details` is always an object; `validation.failed`, `schema.unsupported` (from a write) and `edit.refused` put the `file` and its `diagnostics` there, `conflict.stale_revision` the `file`, `expected_revision` and `current_revision`, `conflict.issue_exists` the `file`,
+  `scope.ambiguous` and `identity.ambiguous_id` their `candidates`, `conflict.project_moved` the `uid`, `key`, `registered_path` and `path`, `conflict.project_present` the `uid`, `registered_path`, `path` and, for an unreadable old descriptor, the `reason`.
 
 ## Issue records
 
@@ -71,7 +86,7 @@ Failure:
       "file": ".shipfr/issues/ATL-31-design-the-session-flow.md", "state": "ok", "valid": true, "diagnostics": [],
       "revision": "sha256:3f1b...", "updated_at": "2026-11-30T08:12:44.120Z", "rank": null,
       "type": "feature", "milestone_uid": null, "created_at": "2026-11-20T09:00:00Z",
-      "claim": { "actor": "ship-cl", "via": "cli", "generation": 1, "epoch": 1, "claimed_at": "...", "renewed_at": "...", "expires_at": "2026-12-02T11:40:00.000Z" }
+      "claim": { "actor": "claude-1", "via": "cli", "generation": 1, "epoch": 1, "claimed_at": "...", "renewed_at": "...", "expires_at": "2026-12-02T11:40:00.000Z" }
     }
   ],
   "total": 5,
@@ -79,20 +94,49 @@ Failure:
 }
 ```
 
-- `issues` are sorted by readable number. `status_filter` is null without `--status`; a file whose status can't be read is kept by every filter, so problems stay in view. `blocked_filter` is `true` with `--blocked` (only blocked issues), null without it; a file that can't be parsed or whose `blocked` breaks its rule is kept by it. `total` counts every issue file before the filters. `--label`, `--assignee` and `--type` (SHIP-282.8, repeated or comma-separated) keep an issue with any of their values, ignoring case, and add `label_filter`, `assignee_filter` and `type_filter` (the values as given, trimmed, each once; types in lowercase), absent without them; a file whose key can't be read is kept. `--parent` adds `parent_filter`. Every filter combines with the others, and text output names each after the count (`2 of 5 issues (labelled api) (assigned to dana)`).
+- `issues` are sorted by readable number.
+  `status_filter` is null without `--status`; a file whose status can't be read is kept by every filter, so problems stay in view.
+  `blocked_filter` is `true` with `--blocked` (only blocked issues), null without it; a file that can't be parsed or whose `blocked` breaks its rule is kept by it.
+  `total` counts every issue file before the filters.
+  `--label`, `--assignee` and `--type` (repeated or comma-separated) keep an issue with any of their values, ignoring case, and add `label_filter`, `assignee_filter` and `type_filter` (the values as given, trimmed, each once; types in lowercase), absent without them;
+  a file whose key can't be read is kept.
+  `--parent` adds `parent_filter`.
+  Every filter combines with the others, and text output names each after the count (`2 of 5 issues (labelled api) (assigned to dana)`).
 - [Paged](#paging-a-list) with `--limit <n>` and `--cursor <c>`; `next_cursor` is null without them.
-- Each row has the [block](#blocking-an-issue): `blocked`, and `blocked_type`, `blocked_reason`, `blocked_owner` and `blocked_next_action` as the file has them (null when it has none). While `blocked` is false the other four mean nothing, and text output doesn't show them. Text output marks a blocked row `blocked (decision)` and lists each blocked issue under `Blocked` after the table: its type and note, then `Next: <action> by <owner>`.
+- Each row has the [block](#blocking-an-issue): `blocked`, and `blocked_type`, `blocked_reason`, `blocked_owner` and `blocked_next_action` as the file has them (null when it has none).
+  While `blocked` is false the other four mean nothing, and text output doesn't show them.
+  Text output marks a blocked row `blocked (decision)` and lists each blocked issue under `Blocked` after the table: its type and note, then `Next: <action> by <owner>`.
 - Every file in `.shipfr/issues/` that v1 reads is listed, even one that can't be parsed: its values are null and `diagnostics` say why. `state` is `ok`, `read_only` (a newer schema) or `invalid`; `valid` is true only for `ok`.
 - Each row has its file's `revision`, as `issue show` gives it (null when the bytes can't be read), so a client can edit straight from a list with `--expected-revision`.
-- Each row has `claim` (SHIP-260): the issue's live [claim](#claiming-an-issue) as `issue show` gives it (`ClaimView`: who holds it, `via`, and `expires_at`, when the lease ends), or null when nobody holds one or its lease has ended. A list reads every live claim of the page's project in one read-only pass, only when the page has a row: it never creates or migrates `runtime.sqlite` (none exists: nothing is claimed). If the claims can't be read, every row is unclaimed with a `claims.unavailable` warning. Text output marks a claimed row `claimed by ship-cl` and lists each claimed issue under `Claimed` after the table: `ATL-42  ship-cl (cli) until 2026-12-02 11:40 UTC (2026-12-02T11:40:00.000Z)`, the lease end in [local time](#text-and-json).
-- Each row has `updated_at`: when the file last changed on this machine (its modification time, ISO 8601 in UTC; null when it can't be read). It is read, never written: anything that rewrites the file sets it, an editor or a `git checkout` as much as ShipFR, so it is not when the content was last decided.
-- Each row has `type`, `milestone_uid` and `created_at` as `issue show` gives them (SHIP-289.5), each null when the file has none, so a client (the web's filters and sorts) needs no read per issue. Text output doesn't show them.
+- Each row has `claim`: the issue's live [claim](#claiming-an-issue) as `issue show` gives it (`ClaimView`: who holds it, `via`, and `expires_at`, when the lease ends), or null when nobody holds one or its lease has ended.
+  A list reads every live claim of the page's project in one read-only pass, only when the page has a row: it never creates or migrates `runtime.sqlite` (none exists: nothing is claimed).
+  If the claims can't be read, every row is unclaimed with a `claims.unavailable` warning.
+  Text output marks a claimed row `claimed by claude-1` and lists each claimed issue under `Claimed` after the table: `ATL-42  claude-1 (cli) until 2026-12-02 11:40 UTC (2026-12-02T11:40:00.000Z)`, the lease end in [local time](#text-and-json).
+- Each row has `updated_at`: when the file last changed on this machine (its modification time, ISO 8601 in UTC; null when it can't be read).
+  It is read, never written: anything that rewrites the file sets it, an editor or a `git checkout` as much as ShipFR, so it is not when the content was last decided.
+- Each row has `type`, `milestone_uid` and `created_at` as `issue show` gives them, each null when the file has none, so a client (the web's filters and sorts) needs no read per issue. Text output doesn't show them.
 
-`issue show` (`IssueShow`) has `project`, `issue`, `blockers`, `blocks`, `documents`, `parent`, `children`, `children_progress`, `milestone` and `claim`. `milestone` is the milestone `milestone_uid` names (`{ "uid", "resolved", "id", "title", "status" }`, `resolved: false` with a `link.milestone_unresolved` warning when none has that UID), or null; text output shows `Milestone  m-1  Email sign-in  (open)` ([milestones](#milestones)). `parent` is the issue `parent_uid` names, in the same form as a blocker (null for a top-level issue); `children` lists, by readable ID, the issues whose `parent_uid` names this one, derived on each read; `children_progress` is `{ "done", "total" }`, those in a `done` state out of those not `canceled` (ADR 0017). Text output shows `Type`, `Parent`, and `Children  1/2 done` with one line per child. Text output of a blocked issue shows `Blocked` (the type, `Type unspecified` for a v1 file without one, and the note), `Next action` and `Next by`, and nothing about blocks when it isn't blocked. `issue` adds to the summary fields `project_uid`, `created_at`, `type` and `parent_uid` (null when absent), `estimate` (`{ "value": 3, "unit": "points" }` or null), `due`, `blocked_by` (UIDs as stored), `documents` (linked document paths as stored, `[]` for none), `body` (as written, null when the file can't be parsed) and `revision` (`sha256:...` of the exact bytes, null when they can't be read). `updated_at` is in the summary fields, as in `issue list`. `blockers` has one entry per `blocked_by` UID, what the issue waits on: `{ "uid", "resolved", "id", "title", "status" }`, with nulls and `resolved: false` when no issue has that UID. `blocks` lists, in the same form and by readable number, the issues whose `blocked_by` names this one: what it blocks, derived from the project's files on each read, never stored ([dependencies](#dependencies)). Text output lists them under `Waits on` and `Blocks`; an entry that names no issue says `(no such issue in this project)`, and a hand-made cycle is a `link.cycle` warning under `Problems`. `documents` has one entry per linked path (SHIP-13.4): `{ "path", "resolved", "mount", "title", "reason" }`; a path that is not a document of the project now has `resolved: false`, nulls, a `reason` as for `not_found.document`, and a `link.document_unresolved` warning in `issue.diagnostics` (the issue stays valid and writable). Text output lists them under `Documents`.
+`issue show` (`IssueShow`) has `project`, `issue`, `blockers`, `blocks`, `documents`, `parent`, `children`, `children_progress`, `milestone` and `claim`.
+`milestone` is the milestone `milestone_uid` names (`{ "uid", "resolved", "id", "title", "status" }`, `resolved: false` with a `link.milestone_unresolved` warning when none has that UID), or null; text output shows `Milestone  m-1  Email sign-in  (open)` ([milestones](#milestones)).
+`parent` is the issue `parent_uid` names, in the same form as a blocker (null for a top-level issue); `children` lists, by readable ID, the issues whose `parent_uid` names this one, derived on each read;
+`children_progress` is `{ "done", "total" }`, those in a `done` state out of those not `canceled` (ADR 0017).
+Text output shows `Type`, `Parent`, and `Children  1/2 done` with one line per child.
+Text output of a blocked issue shows `Blocked` (the type, `Type unspecified` for a v1 file without one, and the note), `Next action` and `Next by`, and nothing about blocks when it isn't blocked.
+`issue` adds to the summary fields `project_uid`, `created_at`, `type` and `parent_uid` (null when absent), `estimate` (`{ "value": 3, "unit": "points" }` or null), `due`, `blocked_by` (UIDs as stored), `documents` (linked document paths as stored, `[]` for none),
+`body` (as written, null when the file can't be parsed) and `revision` (`sha256:...` of the exact bytes, null when they can't be read).
+`updated_at` is in the summary fields, as in `issue list`.
+`blockers` has one entry per `blocked_by` UID, what the issue waits on: `{ "uid", "resolved", "id", "title", "status" }`, with nulls and `resolved: false` when no issue has that UID.
+`blocks` lists, in the same form and by readable number, the issues whose `blocked_by` names this one: what it blocks, derived from the project's files on each read, never stored ([dependencies](#dependencies)).
+Text output lists them under `Waits on` and `Blocks`; an entry that names no issue says `(no such issue in this project)`, and a hand-made cycle is a `link.cycle` warning under `Problems`.
+`documents` has one entry per linked path: `{ "path", "resolved", "mount", "title", "reason" }`;
+a path that is not a document of the project now has `resolved: false`, nulls, a `reason` as for `not_found.document`, and a `link.document_unresolved` warning in `issue.diagnostics` (the issue stays valid and writable).
+Text output lists them under `Documents`.
 
-`claim` is the issue's live [claim](#claiming-an-issue) (`ClaimView`), or null when nobody holds one. Text output adds a `Claimed by` line (`ship-cl (cli) until 2026-12-02T11:40:00.000Z`).
+`claim` is the issue's live [claim](#claiming-an-issue) (`ClaimView`), or null when nobody holds one. Text output adds a `Claimed by` line (`claude-1 (cli) until 2026-12-02T11:40:00.000Z`).
 
-`execution` is the live [execution](#executions) under that claim (`ExecutionView`: `uid`, `id`, `state` `running` or `waiting`, `agent`, `actor`, `session`, `last_update`), or null when there is none. Reading it costs one read-only runtime query, already made for the claim, and one execution file. Text output adds `Execution  ATL-42-e1  running, last update 2026-12-03T10:05:00Z`.
+`execution` is the live [execution](#executions) under that claim (`ExecutionView`: `uid`, `id`, `state` `running` or `waiting`, `agent`, `actor`, `session`, `last_update`), or null when there is none.
+Reading it costs one read-only runtime query, already made for the claim, and one execution file.
+Text output adds `Execution  ATL-42-e1  running, last update 2026-12-03T10:05:00Z`.
 
 An invalid or newer-schema issue is shown with exit 0 and `valid: false`: reads report problems, only writes refuse.
 
@@ -136,19 +180,28 @@ An invalid or newer-schema issue is shown with exit 0 and `valid: false`: reads 
 }
 ```
 
-- `changes` lists only the fields whose value changed, in the order title, status, blocked, blocked_type, blocked_reason, blocked_owner, blocked_next_action, priority, assignee, labels, estimate, due, blocked_by, documents, body. `blocked` is a boolean. For a text field and the estimate, `null` means no value (a cleared field, or one the issue didn't have); labels, documents and blocked_by (UIDs) are lists, `[]` for none; the body is its full text, `value` as written (its line breaks in the file's newline). A field asked for that already had the value is not listed, and neither is a body that differed only in its line breaks.
+- `changes` lists only the fields whose value changed, in the order title, status, blocked, blocked_type, blocked_reason, blocked_owner, blocked_next_action, priority, assignee, labels, estimate, due, blocked_by, documents, body.
+  `blocked` is a boolean.
+  For a text field and the estimate, `null` means no value (a cleared field, or one the issue didn't have); labels, documents and blocked_by (UIDs) are lists, `[]` for none; the body is its full text, `value` as written (its line breaks in the file's newline).
+  A field asked for that already had the value is not listed, and neither is a body that differed only in its line breaks.
 - `change` is `unchanged` when the issue already had every value asked for: `changes` is empty, nothing was written and `revision` equals `previous_revision`. Clearing a field that has no value is unchanged too.
-- `links` (absent when none) lists the issues the UIDs in `changes` name, the `parent_uid` and `blocked_by` values before and after, each once, as `{ "uid", "resolved", "id", "title", "status" }`. Text output shows those issues by ID and title, as `issue show` does (`Waits on  (none) -> ATL-31  Design the session flow`), and the UID of one that names no issue.
+- `links` (absent when none) lists the issues the UIDs in `changes` name, the `parent_uid` and `blocked_by` values before and after, each once, as `{ "uid", "resolved", "id", "title", "status" }`.
+  Text output shows those issues by ID and title, as `issue show` does (`Waits on  (none) -> ATL-31  Design the session flow`), and the UID of one that names no issue.
 - `previous_status` is the status before the edit, whether or not the status was edited. `issue` is the summary after the edit, with its `labels` (it has no `estimate`, `due` or body; `changes` carries them).
 - To edit only what you read, pass `--expected-revision` with `.data.issue.revision` from `issue show --json` (or the short form `issue show` prints, `sha256:` and 12 hex digits). A file that changed since fails with `conflict.stale_revision` (exit 4) and is left as it is; read it again and retry.
 - Without `--expected-revision`, ShipFR edits the bytes it reads under the project lock, and still never overwrites a change made after that read.
 - With only `--expected-revision` and no change, `issue edit` checks the revision: `change: "unchanged"` (exit 0) while the file still has it, `conflict.stale_revision` otherwise. It also clears an issue blocked by an interrupted write (below).
-- **A write that was killed mid-way** (SHIP-67) is settled when the service next starts, or by the next write to the project from any client, whichever comes first (SHIP-262); reads never settle it: finished if it reached the file, undone if it didn't, ShipFR's temporary files removed ([the write journal](../../store/docs/data-folder.md#the-write-journal)). If the file was changed by something else in between, ShipFR leaves it as it is and writes to that issue fail with `conflict.write_interrupted` (exit 4) until an edit names its current revision: `shipfr issue show ATL-42`, then `shipfr issue edit ATL-42 --expected-revision sha256:…` (with a change, or none). Other issues stay writable.
+- **A write that was killed mid-way** is settled when the service next starts, or by the next write to the project from any client, whichever comes first;
+  reads never settle it: finished if it reached the file, undone if it didn't, ShipFR's temporary files removed ([the write journal](../../store/docs/data-folder.md#the-write-journal)).
+  If the file was changed by something else in between, ShipFR leaves it as it is and writes to that issue fail with `conflict.write_interrupted` (exit 4) until an edit names its current revision:
+  `shipfr issue show ATL-42`, then `shipfr issue edit ATL-42 --expected-revision sha256:…` (with a change, or none).
+  Other issues stay writable.
 - A version 1 reader can rely on these fields; new fields may be added without a new version.
 
 ### Changes from a JSON file
 
-`issue create --input <path>` and `issue edit <ref> --input <path>` take the change as one JSON object, from a file or standard input with `-` (SHIP-300.6). An agent or script makes a complex change in one call: several fields, criteria and links at once, applied as one write with one revision check, or refused whole.
+`issue create --input <path>` and `issue edit <ref> --input <path>` take the change as one JSON object, from a file or standard input with `-`.
+An agent or script makes a complex change in one call: several fields, criteria and links at once, applied as one write with one revision check, or refused whole.
 
 ```bash
 shipfr issue edit ATL-42 --expected-revision "$rev" --input - <<'JSON'
@@ -165,26 +218,42 @@ JSON
 
 - **The keys** are the API's own (`CreateIssueInput`, `EditIssueInput`), with the same values and rules as the flags:
   - `issue create`: `title`, `parent`, `type`, `status`, `priority`, `assignee`, `labels`, `estimate`, `due`, `body`, `acceptance_criteria`. No nulls: a new issue has nothing to clear. The title may come from `--title` instead.
-  - `issue edit`: `title`, `type`, `parent`, `milestone`, `status`, `priority`, `assignee`, `due`, `labels`, `add_labels`, `remove_labels`, `documents`, `add_documents`, `remove_documents`, `add_blocked_by`, `remove_blocked_by`, `blocked`, `blocked_type`, `blocked_reason`, `blocked_owner`, `blocked_next_action`, `estimate`, `body`, `criteria`. `null` clears an optional field, as `--clear` does.
-  - Text values are strings, lists are lists of strings, `blocked` is `true` or `false`, `estimate` is `{ "value": 3, "unit": "points" }` and `criteria` is `{ "section", "action", "ids" | "texts" }` (one action per edit, not with `body`). The values' own rules are core's, as for the flags: `labels` not with `add_labels`, a known state, a document that exists.
+  - `issue edit`: `title`, `type`, `parent`, `milestone`, `status`, `priority`, `assignee`, `due`, `labels`, `add_labels`, `remove_labels`, `documents`, `add_documents`, `remove_documents`, `add_blocked_by`, `remove_blocked_by`, `blocked`, `blocked_type`, `blocked_reason`, `blocked_owner`,
+    `blocked_next_action`, `estimate`, `body`, `criteria`.
+    `null` clears an optional field, as `--clear` does.
+  - Text values are strings, lists are lists of strings, `blocked` is `true` or `false`, `estimate` is `{ "value": 3, "unit": "points" }` and `criteria` is `{ "section", "action", "ids" | "texts" }` (one action per edit, not with `body`).
+    The values' own rules are core's, as for the flags: `labels` not with `add_labels`, a known state, a document that exists.
   - What says who, where or how stays a flag: the ref, `--project`, `--expected-revision`, `--idempotency-key`, `--actor`, `--check`, `--override`, `--reason` and `--dry-run`. A section entry is `issue note`'s.
-- **Mixing** the input with flags for other keys is one edit (`--input change.json --assignee lee`). A key given both ways is refused, naming the flag: `Give each value once: "priority" (--priority or --clear priority) is in change.json and in a flag too.` This covers `--clear` against a key, `--no-type`, `--no-parent` and `--no-milestone` against theirs, `--body-file` against `body` and `--ac` against `acceptance_criteria`. `--input -` and `--body-file -` together are refused: standard input is read once.
-- **Refusals** are `invalid_input` (exit 2) and write nothing, with `details.field: "input"` and `details.path`: a file that can't be read, standard input that is a terminal, not UTF-8 or over 4 MiB, text that isn't JSON (the parser's message), JSON that isn't one object, and a shape that doesn't fit. A shape that doesn't fit names every problem in the message and in `details.problems` (`{ "key", "reason", "message" }`, `reason` `unknown_key`, `wrong_type` or `invalid`), and the hint lists the keys: `Unknown key "statu".`, `"labels" must be a list of strings, or null to clear it, not a string.`, `"criteria.section": Invalid option: ...`.
+- **Mixing** the input with flags for other keys is one edit (`--input change.json --assignee lee`).
+  A key given both ways is refused, naming the flag:
+  `Give each value once: "priority" (--priority or --clear priority) is in change.json and in a flag too.` This covers `--clear` against a key, `--no-type`, `--no-parent` and `--no-milestone` against theirs, `--body-file` against `body` and `--ac` against `acceptance_criteria`.
+  `--input -` and `--body-file -` together are refused: standard input is read once.
+- **Refusals** are `invalid_input` (exit 2) and write nothing, with `details.field: "input"` and `details.path`:
+  a file that can't be read, standard input that is a terminal, not UTF-8 or over 4 MiB, text that isn't JSON (the parser's message), JSON that isn't one object, and a shape that doesn't fit.
+  A shape that doesn't fit names every problem in the message and in `details.problems` (`{ "key", "reason", "message" }`, `reason` `unknown_key`, `wrong_type` or `invalid`), and the hint lists the keys:
+  `Unknown key "statu".`, `"labels" must be a list of strings, or null to clear it, not a string.`, `"criteria.section": Invalid option: ...`.
 - **The claim:** a status, a blocked key, a body or a criteria check or uncheck from the input is fenced by a claim as the flags are, and sends `--actor`'s claim.
 
 ### Dry runs
 
-`--dry-run` on `issue create` and `issue edit`, with `--input` or flags, makes every check the write makes and writes nothing (SHIP-300.6). It reads as `issue show` does, without the project lock: no issue file, lock, journal entry, index row, receipt, registry change or change event. The checks are the values, the branch, the claim fence, `--expected-revision`, documents, parents, dependencies, criteria and a move's transition and gates; a refusal is the error the write would give. A value written in a form ShipFR can't splice (`edit.refused`) is found only by the write.
+`--dry-run` on `issue create` and `issue edit`, with `--input` or flags, makes every check the write makes and writes nothing.
+It reads as `issue show` does, without the project lock: no issue file, lock, journal entry, index row, receipt, registry change or change event.
+The checks are the values, the branch, the claim fence, `--expected-revision`, documents, parents, dependencies, criteria and a move's transition and gates; a refusal is the error the write would give.
+A value written in a form ShipFR can't splice (`edit.refused`) is found only by the write.
 
-- `issue edit --dry-run` answers the `IssueEdit` the write would, with `"dry_run": true`: `change` and `changes` say what would change, `issue` is the summary as it would be, and `revision` is still `previous_revision`. Text: `Would change these values. Nothing was written (--dry-run).` and the changes, or `ATL-42 already has these values; nothing would change (--dry-run).`
+- `issue edit --dry-run` answers the `IssueEdit` the write would, with `"dry_run": true`: `change` and `changes` say what would change, `issue` is the summary as it would be, and `revision` is still `previous_revision`.
+  Text: `Would change these values. Nothing was written (--dry-run).` and the changes, or `ATL-42 already has these values; nothing would change (--dry-run).`
 - `issue create --dry-run` answers the `IssueCreate` the write would, with `"dry_run": true`: the issue as its file would read, with the ID it would take now (another create first would take it). Text: `Would create ATL-44  <title>` and that nothing was written.
 - An `--idempotency-key` with `--dry-run` is neither recorded nor replayed: the write with that key later runs as if the dry run never happened. `--check` (a move's own check) and `--dry-run` together are refused. Over HTTP the key is `dry_run`; MCP's tools don't take it yet.
 
 ### Blocking an issue
 
-`issue block <ref> --type <type> --reason <note> --next <action> [--owner <name>]` marks an issue blocked and `issue unblock <ref>` clears it (SHIP-83, [ADR 0012](../../../docs/adr/0012-workflows-acceptance-criteria-and-blocks.md#blocked)). Both keep the status and write only the blocked keys, as an `issue edit` does: revision-checked (`--expected-revision`), journaled, with `--idempotency-key`, and the same `IssueEdit` result (`command` `issue.block` or `issue.unblock`).
+`issue block <ref> --type <type> --reason <note> --next <action> [--owner <name>]` marks an issue blocked and `issue unblock <ref>` clears it ([ADR 0012](../../../docs/adr/0012-workflows-acceptance-criteria-and-blocks.md#blocked)).
+Both keep the status and write only the blocked keys, as an `issue edit` does: revision-checked (`--expected-revision`), journaled, with `--idempotency-key`, and the same `IssueEdit` result (`command` `issue.block` or `issue.unblock`).
 
-- `--type` is `prerequisite` (another issue first), `decision` (a person must decide), `environment` (a credential, access or setup), `external` (someone outside the project) or `conflict` (conflicting work), any case. Another is `invalid_input` (exit 2) with `details.allowed`. `--type`, `--reason` and `--next` are required; `--reason`, `--next` and `--owner` are single lines.
+- `--type` is `prerequisite` (another issue first), `decision` (a person must decide), `environment` (a credential, access or setup), `external` (someone outside the project) or `conflict` (conflicting work), any case.
+  Another is `invalid_input` (exit 2) with `details.allowed`.
+  `--type`, `--reason` and `--next` are required; `--reason`, `--next` and `--owner` are single lines.
 - Blocking sets `blocked: true` and the keys given; a key the file lacks is inserted before the closing `---`, in the order `blocked`, `blocked_type`, `blocked_reason`, `blocked_owner`, `blocked_next_action` (free text double-quoted). An owner not given is left as it was.
 - Unblocking writes `blocked: false` and `null` in place of each other blocked key that has a value; no line is deleted. On an issue that isn't blocked it changes nothing (`change: "unchanged"`, exit 0; text: `ATL-42 isn't blocked; nothing written.`).
 - On a claimed issue only the holder blocks or unblocks it, as for the status ([below](#changing-the-status-of-a-claimed-issue)); both send `--actor`'s claim.
@@ -192,55 +261,102 @@ JSON
 
 ### Dependencies
 
-`issue dep add <ref> <on>...` records that an issue waits on other issues of the same project, and `issue dep remove <ref> <on>...` takes them off (SHIP-76, SHIP-77, [ADR 0001](../../../docs/adr/0001-file-format-v1.md#dependencies)). Both change only `blocked_by` on the waiting issue, as an `issue edit` does: revision-checked (`--expected-revision`), journaled, with `--idempotency-key`, and the same `IssueEdit` result (`command` `issue.dep.add` or `issue.dep.remove`) with `dependencies` added: `changed` (the issues added or removed), `already` (already listed, or not listed: nothing to do for them) and `blockers` (what the issue waits on after it), each `{ "uid", "resolved", "id", "title", "status" }`.
+`issue dep add <ref> <on>...` records that an issue waits on other issues of the same project, and `issue dep remove <ref> <on>...` takes them off ([ADR 0001](../../../docs/adr/0001-file-format-v1.md#dependencies)).
+Both change only `blocked_by` on the waiting issue, as an `issue edit` does: revision-checked (`--expected-revision`), journaled, with `--idempotency-key`, and the same `IssueEdit` result (`command` `issue.dep.add` or `issue.dep.remove`) with `dependencies` added:
+`changed` (the issues added or removed), `already` (already listed, or not listed: nothing to do for them) and `blockers` (what the issue waits on after it), each `{ "uid", "resolved", "id", "title", "status" }`.
 
-- `<on>` takes readable IDs (any case) or UIDs; the file gets UIDs. New entries go after the last one; a missing `blocked_by` is inserted before the closing `---` as `blocked_by: [<uid>]`, and new items are plain like labels. One already listed changes nothing and says so (`ATL-42 already waits on ATL-31; nothing to change.`); when none changes, nothing is written (`change: "unchanged"`, exit 0).
-- An issue waiting on itself, or an entry that would close a cycle through other issues' `blocked_by` (hand-made entries included), is refused with `dependency.cycle` (exit 4) and nothing is written. The message gives the path (`ATL-31 → ATL-43 → ATL-42 → ATL-31`), and `details.cycle` lists each step's `uid` and `id`.
+- `<on>` takes readable IDs (any case) or UIDs; the file gets UIDs.
+  New entries go after the last one; a missing `blocked_by` is inserted before the closing `---` as `blocked_by: [<uid>]`, and new items are plain like labels.
+  One already listed changes nothing and says so (`ATL-42 already waits on ATL-31; nothing to change.`); when none changes, nothing is written (`change: "unchanged"`, exit 0).
+- An issue waiting on itself, or an entry that would close a cycle through other issues' `blocked_by` (hand-made entries included), is refused with `dependency.cycle` (exit 4) and nothing is written.
+  The message gives the path (`ATL-31 → ATL-43 → ATL-42 → ATL-31`), and `details.cycle` lists each step's `uid` and `id`.
 - A readable ID with another project's key is `dependency.cross_project` (exit 2): cross-project dependencies arrive in a later version. A UID that matches no issue in the project is `not_found.issue` (exit 3), saying the same.
 - `issue dep remove` matches a UID as stored without looking it up, so an entry that names no issue (`link.unresolved`) can always be removed; a readable ID is looked up first. Removing the last entry writes `blocked_by: null`; no other line changes.
-- Dependencies aren't fenced by a claim: anyone may change them under the revision check (decision-28). `issue edit` doesn't take them; over HTTP and in `EditIssueInput` the keys are `add_blocked_by` and `remove_blocked_by`, never both in one edit.
+- Dependencies aren't fenced by a claim: anyone may change them under the revision check. `issue edit` doesn't take them; over HTTP and in `EditIssueInput` the keys are `add_blocked_by` and `remove_blocked_by`, never both in one edit.
 
 ### Acceptance criteria and Definition of Done
 
-`issue ac add|check|uncheck|remove <ref> ...` and the same under `issue dod` change an issue's acceptance criteria (`AC-1` up) and Definition of Done items (`DOD-1` up): task lists in its body under `## Acceptance criteria` and `## Definition of Done` (SHIP-84, [ADR 0012](../../../docs/adr/0012-workflows-acceptance-criteria-and-blocks.md#acceptance-criteria-and-definition-of-done), [the rules](../../core/docs/criteria.md)). Each is an `issue edit` of the body that changes only the items' characters: revision-checked (`--expected-revision`), journaled, with `--idempotency-key`, and the same `IssueEdit` result (`command` `issue.ac.add`, `issue.ac.check`, ..., `issue.dod.remove`), with `changes` holding the `body` and `criteria` added: `section`, `action`, `changed` (the items added, checked, unchecked or removed, as they are now), `already` (items already in the asked state) and `list` (the section after it: `items`, `checked`, `total`); the `issue` row's `criteria_progress` is the progress after the change too (SHIP-288). Each item is `{ "id", "text", "checked", "removed", "line" }`.
+`issue ac add|check|uncheck|remove <ref> ...` and the same under `issue dod` change an issue's acceptance criteria (`AC-1` up) and Definition of Done items (`DOD-1` up):
+task lists in its body under `## Acceptance criteria` and `## Definition of Done` ([ADR 0012](../../../docs/adr/0012-workflows-acceptance-criteria-and-blocks.md#acceptance-criteria-and-definition-of-done), [the rules](../../core/docs/criteria.md)).
+Each is an `issue edit` of the body that changes only the items' characters:
+revision-checked (`--expected-revision`), journaled, with `--idempotency-key`, and the same `IssueEdit` result (`command` `issue.ac.add`, `issue.ac.check`, ..., `issue.dod.remove`), with `changes` holding the `body` and `criteria` added:
+`section`, `action`, `changed` (the items added, checked, unchecked or removed, as they are now), `already` (items already in the asked state) and `list` (the section after it: `items`, `checked`, `total`); the `issue` row's `criteria_progress` is the progress after the change too.
+Each item is `{ "id", "text", "checked", "removed", "line" }`.
 
-- `add <ref> <text>...` writes `- [ ] AC-<n> <text>` lines after the section's last item (and the indented lines under it), numbered from one more than its highest ID, removed ones included, so an ID is never given twice. A section without items gets them after its heading and one blank line. With no section, the heading and the items go at the end of the body after a blank line, Acceptance criteria before an existing Definition of Done. Each text is one line, not wrapped in `~~` (`invalid_input`, exit 2).
-- `check` and `uncheck <ref> <id>...` change the one character between the brackets. IDs are `AC-2` (or `2` under `issue ac`, `DOD-2` or `2` under `issue dod`), any case. An item already checked (or unchecked) is listed as `already` and, when none changes, nothing is written (`change: "unchanged"`, exit 0; text: `ATL-42 AC-2 already checked; nothing to change.`). Checked is self-reported: it is not evidence that a test passed.
+- `add <ref> <text>...` writes `- [ ] AC-<n> <text>` lines after the section's last item (and the indented lines under it), numbered from one more than its highest ID, removed ones included, so an ID is never given twice.
+  A section without items gets them after its heading and one blank line.
+  With no section, the heading and the items go at the end of the body after a blank line, Acceptance criteria before an existing Definition of Done.
+  Each text is one line, not wrapped in `~~` (`invalid_input`, exit 2).
+- `check` and `uncheck <ref> <id>...` change the one character between the brackets.
+  IDs are `AC-2` (or `2` under `issue ac`, `DOD-2` or `2` under `issue dod`), any case.
+  An item already checked (or unchecked) is listed as `already` and, when none changes, nothing is written (`change: "unchanged"`, exit 0; text: `ATL-42 AC-2 already checked; nothing to change.`).
+  Checked is self-reported: it is not evidence that a test passed.
 - `remove <ref> <id>...` wraps the item's text in `~~`: the line, the box and the ID stay, the item no longer counts toward progress and can't be checked.
-- An ID no item has, a removed item, or an ID two items share is `not_found.criterion` (exit 3) with `details.id`, `details.section` and `details.reason` (`missing`, `removed`, `duplicate`); nothing is written. An ID of the other section (`DOD-1` under `issue ac`) is `invalid_input`. An item that would land inside an unclosed code block is `edit.refused` (exit 5).
-- On a claimed issue only the holder checks or unchecks (`--actor`'s claim is sent), as for the status ([below](#changing-the-status-of-a-claimed-issue)); `details.fields` names the section (`acceptance_criteria`, `definition_of_done`). `issue edit --body-file` with a body that changes any item's box is fenced the same way. Adding and removing stay open to anyone under the revision check.
-- `issue show` prints each section with its progress (`Acceptance criteria  1/3 checked (self-reported)`) and one line per item: box, ID, text; a removed item struck and dimmed, an item without an ID marked `(no ID)`. `--json` has them in `issue.criteria` (`acceptance_criteria`, `definition_of_done`, `checked_is_self_reported: true`). An item without an ID is a `criteria.missing_id` note and still counts by its box; two items with one ID are a `criteria.duplicate_id` warning.
-- `issue create --ac <text>` (repeatable) writes the acceptance criteria as `AC-1` up, and the project's Definition of Done (its workflow's `definition_of_done`; the presets have none) follows as `DOD-1` up. Over HTTP and in the API the key is `acceptance_criteria`; edits take `criteria: { section, action, ids | texts }`, never with `body`.
+- An ID no item has, a removed item, or an ID two items share is `not_found.criterion` (exit 3) with `details.id`, `details.section` and `details.reason` (`missing`, `removed`, `duplicate`); nothing is written.
+  An ID of the other section (`DOD-1` under `issue ac`) is `invalid_input`.
+  An item that would land inside an unclosed code block is `edit.refused` (exit 5).
+- On a claimed issue only the holder checks or unchecks (`--actor`'s claim is sent), as for the status ([below](#changing-the-status-of-a-claimed-issue)); `details.fields` names the section (`acceptance_criteria`, `definition_of_done`).
+  `issue edit --body-file` with a body that changes any item's box is fenced the same way.
+  Adding and removing stay open to anyone under the revision check.
+- `issue show` prints each section with its progress (`Acceptance criteria  1/3 checked (self-reported)`) and one line per item: box, ID, text; a removed item struck and dimmed, an item without an ID marked `(no ID)`.
+  `--json` has them in `issue.criteria` (`acceptance_criteria`, `definition_of_done`, `checked_is_self_reported: true`).
+  An item without an ID is a `criteria.missing_id` note and still counts by its box; two items with one ID are a `criteria.duplicate_id` warning.
+- `issue create --ac <text>` (repeatable) writes the acceptance criteria as `AC-1` up, and the project's Definition of Done (its workflow's `definition_of_done`; the presets have none) follows as `DOD-1` up.
+  Over HTTP and in the API the key is `acceptance_criteria`; edits take `criteria: { section, action, ids | texts }`, never with `body`.
 
 ### Plans, notes and summaries
 
-`issue note <ref> [--section <name>] --body-file <path>|- [--set]` writes one `##` section of the body and no other byte (SHIP-282.8, [ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#issue-body-sections), [the rules](../../core/docs/sections.md)). Without `--set` it appends `<date> <actor>: <text>` after the section's text (today in UTC; the actor is `--actor`, else `SHIPFR_ACTOR`, else your user name); with `--set` it replaces the section's text. `--section` defaults to `notes`; `plan`, `notes` and `summary` also match Backlog.md's `Implementation Plan`, `Implementation Notes` and `Final Summary`, and a missing one is added at the end of the body as `## Plan`, `## Notes` or `## Summary`. Another name is matched ignoring case and written as given.
+`issue note <ref> [--section <name>] --body-file <path>|- [--set]` writes one `##` section of the body and no other byte ([ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#issue-body-sections), [the rules](../../core/docs/sections.md)).
+Without `--set` it appends `<date> <actor>: <text>` after the section's text (today in UTC; the actor is `--actor`, else `SHIPFR_ACTOR`, else your user name); with `--set` it replaces the section's text.
+`--section` defaults to `notes`; `plan`, `notes` and `summary` also match Backlog.md's `Implementation Plan`, `Implementation Notes` and `Final Summary`, and a missing one is added at the end of the body as `## Plan`, `## Notes` or `## Summary`.
+Another name is matched ignoring case and written as given.
 
-- The text comes only from `--body-file`: a file, or standard input with `-` (refused when it is a terminal), so a long plan never goes on the command line. Blank lines before it and line breaks after it are trimmed; blank text, a level-1 or level-2 heading outside fenced code (use `###`) or an open fence is `invalid_input` (exit 2) with `details.reason` `empty`, `heading_in_text` or `unclosed_fence`, and nothing is written. So is `--section "Acceptance criteria"` or `"Definition of Done"` (`criteria_section`): use `issue ac` or `issue dod`.
-- It is an `issue edit` of the body: journaled, `--expected-revision` checked when given, `--idempotency-key` for a safe repeat, open on a claimed issue. The result is `IssueEdit` (`command` `issue.note`) with `changes` holding the `body` and `section`: `{ "section": "Implementation Notes", "mode": "append", "created": false, "entry": "2026-12-03 ship-cl: ...", "line": 42 }` (`entry` is null for `--set`; `line` is the heading's line in the file). Text output: `ATL-42: entry appended to section ## Notes, line 31.` with the entry's first line, or `text set in`, then the revision and the file.
+- The text comes only from `--body-file`: a file, or standard input with `-` (refused when it is a terminal), so a long plan never goes on the command line.
+  Blank lines before it and line breaks after it are trimmed; blank text, a level-1 or level-2 heading outside fenced code (use `###`) or an open fence is `invalid_input` (exit 2) with `details.reason` `empty`, `heading_in_text` or `unclosed_fence`, and nothing is written.
+  So is `--section "Acceptance criteria"` or `"Definition of Done"` (`criteria_section`): use `issue ac` or `issue dod`.
+- It is an `issue edit` of the body: journaled, `--expected-revision` checked when given, `--idempotency-key` for a safe repeat, open on a claimed issue.
+  The result is `IssueEdit` (`command` `issue.note`) with `changes` holding the `body` and `section`: `{ "section": "Implementation Notes", "mode": "append", "created": false, "entry": "2026-12-03 claude-1: ...", "line": 42 }` (`entry` is null for `--set`; `line` is the heading's line in the file).
+  Text output: `ATL-42: entry appended to section ## Notes, line 31.` with the entry's first line, or `text set in`, then the revision and the file.
 
 ### Comments
 
-`issue comment <ref> [text] [--body-file <path>|-]` adds an attributed comment, and `issue comments <ref>` lists them (SHIP-300.4, [ADR 0021](../../../docs/adr/0021-comments-are-one-markdown-file-each.md)). A comment is its own file, `.shipfr/comments/<issue ID>-c<n>.md`, so it needs no claim and no `--expected-revision`, never changes the issue file, and two writers at once both keep theirs.
+`issue comment <ref> [text] [--body-file <path>|-]` adds an attributed comment, and `issue comments <ref>` lists them ([ADR 0021](../../../docs/adr/0021-comments-are-one-markdown-file-each.md)).
+A comment is its own file, `.shipfr/comments/<issue ID>-c<n>.md`, so it needs no claim and no `--expected-revision`, never changes the issue file, and two writers at once both keep theirs.
 
-- **The text** is the argument, or `--body-file`: a file, or standard input with `-` (refused when it is a terminal). Both, or neither, is a usage error (exit 2: "Give the text or --body-file, not both."). Line endings become LF and blank lines at both ends are trimmed; empty text or text over 64 KiB is `invalid_input` (`details.field: "body"`) and nothing is written. The author is `--actor`, else `SHIPFR_ACTOR`, else your user name, with `via: cli`. `--idempotency-key` makes a repeat return the first comment.
-- **`issue comment`** (`issue.comment`, `CommentAdd`): `project`, `issue` (`uid`, `id`) and `comment` (`CommentView`: `id`, `uid`, `file`, `actor`, `agent`, `via`, `session`, `created_at`, `reply_to`, `body`, `revision`, `diagnostics`). Text: `Added ATL-42-c3 to ATL-42`, then who, when, the file with its revision, and the project.
-- **`issue comments`** (`issue.comments`, `CommentList`): `project`, `issue`, `comments` (oldest first: by `created_at`, then number), `total`, `offset` and `limit`. `--limit` (1 to 200, default 50) and `--offset` page. Text: the issue and the count, then each comment (ID, author, time, `(in reply to ATL-42-c1)` when set, its problems, its text indented), and `--offset <n> for more` when there are more; `ATL-42 has no comments.` when there are none.
-- **`issue show`** carries `comments`: `total` and `latest` (the latest 20, oldest first). The text prints them last, under `Comments  <n>`, with `<n> earlier comments: shipfr issue comments <ref>` when some are left out. A comments folder that can't be listed gives none and the warning `comments.unreadable`.
+- **The text** is the argument, or `--body-file`: a file, or standard input with `-` (refused when it is a terminal).
+  Both, or neither, is a usage error (exit 2: "Give the text or --body-file, not both.").
+  Line endings become LF and blank lines at both ends are trimmed; empty text or text over 64 KiB is `invalid_input` (`details.field: "body"`) and nothing is written.
+  The author is `--actor`, else `SHIPFR_ACTOR`, else your user name, with `via: cli`.
+  `--idempotency-key` makes a repeat return the first comment.
+- **`issue comment`** (`issue.comment`, `CommentAdd`): `project`, `issue` (`uid`, `id`) and `comment` (`CommentView`: `id`, `uid`, `file`, `actor`, `agent`, `via`, `session`, `created_at`, `reply_to`, `body`, `revision`, `diagnostics`).
+  Text: `Added ATL-42-c3 to ATL-42`, then who, when, the file with its revision, and the project.
+- **`issue comments`** (`issue.comments`, `CommentList`): `project`, `issue`, `comments` (oldest first: by `created_at`, then number), `total`, `offset` and `limit`.
+  `--limit` (1 to 200, default 50) and `--offset` page.
+  Text: the issue and the count, then each comment (ID, author, time, `(in reply to ATL-42-c1)` when set, its problems, its text indented), and `--offset <n> for more` when there are more; `ATL-42 has no comments.` when there are none.
+- **`issue show`** carries `comments`: `total` and `latest` (the latest 20, oldest first).
+  The text prints them last, under `Comments  <n>`, with `<n> earlier comments: shipfr issue comments <ref>` when some are left out.
+  A comments folder that can't be listed gives none and the warning `comments.unreadable`.
 
 ## Milestones
 
-Milestones group a project's issues (ADR 0017, SHIP-282.6): files in `.shipfr/milestones/`, which an issue names with `milestone_uid` ([rules](../../core/docs/milestones.md)).
+Milestones group a project's issues (ADR 0017): files in `.shipfr/milestones/`, which an issue names with `milestone_uid` ([rules](../../core/docs/milestones.md)).
 
-- `milestone list` (`MilestoneList`): `project`, `milestones`, `total` and the workflow's `states`. Each row (`MilestoneSummary`) has `uid`, `id`, `title`, `status` (`open` or `done`), `due`, `file`, `state`, `valid`, `diagnostics`, `revision`, `updated_at` and `progress`: `{ "done", "open", "total", "canceled", "by_status" }`, where `total` counts its issues not `canceled` and `done` those in a `done` state. Text output: `m-1  open  1/3 done  2026-12-20  Email sign-in`; a done milestone with open issues adds the count (`1/2 done, 1 open issue`), since done is a person's call.
+- `milestone list` (`MilestoneList`): `project`, `milestones`, `total` and the workflow's `states`.
+  Each row (`MilestoneSummary`) has `uid`, `id`, `title`, `status` (`open` or `done`), `due`, `file`, `state`, `valid`, `diagnostics`, `revision`, `updated_at` and `progress`:
+  `{ "done", "open", "total", "canceled", "by_status" }`, where `total` counts its issues not `canceled` and `done` those in a `done` state.
+  Text output: `m-1  open  1/3 done  2026-12-20  Email sign-in`; a done milestone with open issues adds the count (`1/2 done, 1 open issue`), since done is a person's call.
 - `milestone show` (`MilestoneShow`): `project`, `milestone` (the summary with `project_uid`, `created_at` and `body`), `issues` (`issue list` rows, by state in workflow order, then readable ID) and `states`. Text output groups the issues under each state's label with its count.
 - `milestone create` (`MilestoneCreate`): `project` and the new `milestone`.
 - `milestone edit` (`MilestoneEdit`): `project`, `milestone` after it, `change` (`replaced` or `unchanged`), `changes` (`{ "field", "previous", "value" }` for `title`, `status`, `due` and `body`), `previous_revision` and `revision`.
-- `issue list --milestone m-1` keeps the issues filed under it, and `data.milestone_filter` is `{ "uid", "id" }`; `issues` holds the issues kept and `total` every issue file, so text output ends with `2 of 5 issues (milestone m-1)`, as `--parent` does. `issue edit --milestone` and `--no-milestone` change `milestone_uid`, shown in `changes` as that field.
+- `issue list --milestone m-1` keeps the issues filed under it, and `data.milestone_filter` is `{ "uid", "id" }`; `issues` holds the issues kept and `total` every issue file, so text output ends with `2 of 5 issues (milestone m-1)`, as `--parent` does.
+  `issue edit --milestone` and `--no-milestone` change `milestone_uid`, shown in `changes` as that field.
 
 ## Workflows
 
-`workflow show`, `workflow validate [workflow]` and `workflow use <workflow>` (SHIP-271.4, [ADR 0012](../../../docs/adr/0012-workflows-acceptance-criteria-and-blocks.md#the-descriptors-workflow-key)) read and choose the project's workflow: the descriptor's `workflow` value. None (or `null`) is the simple preset, as before workflows; `simple` and `software` are the presets; `<name>.md` is `.shipfr/workflows/<name>.md`. Issue statuses are the workflow's state slugs: `issue create`, `issue edit --status` and `issue list --status` take a slug or label of the project's states (another is `invalid_input`, exit 2, listing them in the message and `details.states`), a new issue starts in the first state, and `IssueList` and `IssueShow` carry `states` so lists show labels.
+`workflow show`, `workflow validate [workflow]` and `workflow use <workflow>` ([ADR 0012](../../../docs/adr/0012-workflows-acceptance-criteria-and-blocks.md#the-descriptors-workflow-key)) read and choose the project's workflow: the descriptor's `workflow` value.
+None (or `null`) is the simple preset, as before workflows; `simple` and `software` are the presets; `<name>.md` is `.shipfr/workflows/<name>.md`.
+Issue statuses are the workflow's state slugs: `issue create`, `issue edit --status` and `issue list --status` take a slug or label of the project's states (another is `invalid_input`, exit 2, listing them in the message and `details.states`), a new issue starts in the first state,
+and `IssueList` and `IssueShow` carry `states` so lists show labels.
 
 `workflow show` and `workflow validate` answer `WorkflowView`:
 
@@ -260,18 +376,33 @@ Milestones group a project's issues (ADR 0017, SHIP-282.6): files in `.shipfr/mi
 ```
 
 - `source` is `preset`, `file`, or `null` for a value that names neither. `revision` is the workflow file's; `descriptor_revision` is what `workflow use --expected-revision` checks.
-- **Invalid workflow.** A value that is neither a preset nor `<name>.md`, a missing or unreadable file, or a file with errors makes the workflow invalid: `valid: false`, no states, and `diagnostics` with `workflow.invalid` first (on the descriptor's `workflow` line), then the file's own. `workflow validate` then exits 5 with `workflow.invalid` and the diagnostics in `details`. While it is invalid every issue write (`issue create`, `issue edit`, `issue block` and the rest) is refused with `workflow.invalid` (exit 5); reads, with statuses checked only for form, and descriptor writes (`workflow use`, `doc mount`) go on.
-- **Data only.** A key a workflow file or state doesn't define is kept as written and reported as a `metadata.unknown_key` note; a key that looks like a hook or a command is no different, and nothing it names is ever run (SHIP-106). `checks`, `approvals` and `evidence` are reserved and kept without a note.
-- **`workflow use`** writes only the `workflow` value in `.shipfr/project.md` (replaced in place, or inserted before the closing `---`), under the project lock, journaled, with `--expected-revision` and `--idempotency-key`, and answers `WorkflowUse` (`change` `switched` or `unchanged`, `previous`, `moved`, the new `workflow` view, `previous_revision`, `revision`). Naming the workflow already in use writes nothing. A target that is itself invalid is `workflow.invalid` and nothing is written.
+- **Invalid workflow.** A value that is neither a preset nor `<name>.md`, a missing or unreadable file, or a file with errors makes the workflow invalid: `valid: false`, no states, and `diagnostics` with `workflow.invalid` first (on the descriptor's `workflow` line), then the file's own.
+  `workflow validate` then exits 5 with `workflow.invalid` and the diagnostics in `details`.
+  While it is invalid every issue write (`issue create`, `issue edit`, `issue block` and the rest) is refused with `workflow.invalid` (exit 5); reads, with statuses checked only for form, and descriptor writes (`workflow use`, `doc mount`) go on.
+- **Data only.** A key a workflow file or state doesn't define is kept as written and reported as a `metadata.unknown_key` note; a key that looks like a hook or a command is no different, and nothing it names is ever run. `checks`, `approvals` and `evidence` are reserved and kept without a note.
+- **`workflow use`** writes only the `workflow` value in `.shipfr/project.md` (replaced in place, or inserted before the closing `---`), under the project lock, journaled, with `--expected-revision` and `--idempotency-key`,
+  and answers `WorkflowUse` (`change` `switched` or `unchanged`, `previous`, `moved`, the new `workflow` view, `previous_revision`, `revision`).
+  Naming the workflow already in use writes nothing.
+  A target that is itself invalid is `workflow.invalid` and nothing is written.
 - While any issue's status isn't a state of the target, `workflow use` is refused with `workflow.unmapped_status` (exit 4): the message names the statuses, `details.issues` lists each issue (`uid`, `id`, `title`, `status`, `file`) and the hint gives `--map <status>=<state>`. Nothing is written.
-- `--map OLD=NEW` (repeated; `NEW` a slug or label of the target) moves every issue with status `OLD` first: each issue's status line is its own journaled write, claim-fenced as `issue edit --status` is (`--actor`), and listed in `moved` (`uid`, `id`, `file`, `from`, `to`, `revision`). Every issue to move is checked (errors, claims, interrupted writes) before any is written. Then the descriptor is written. A run stopped between the two is completed by running it again.
+- `--map OLD=NEW` (repeated; `NEW` a slug or label of the target) moves every issue with status `OLD` first: each issue's status line is its own journaled write, claim-fenced as `issue edit --status` is (`--actor`), and listed in `moved` (`uid`, `id`, `file`, `from`, `to`, `revision`).
+  Every issue to move is checked (errors, claims, interrupted writes) before any is written.
+  Then the descriptor is written.
+  A run stopped between the two is completed by running it again.
 
 ## Moving an issue
 
-`issue move <ref> --to <state>` and `issue edit --status` (SHIP-82, SHIP-103, [ADR 0012](../../../docs/adr/0012-workflows-acceptance-criteria-and-blocks.md#moves-and-gates), [the rule](../../core/docs/moves.md)) move an issue only along its workflow: the target must be in the current state's `next`, and the gates of the state entered must hold (`claim`: the actor's live claim; `prerequisites`: every `blocked_by` issue done or canceled; `acceptance_criteria` and `definition_of_done`: every item checked). The simple preset has none of these. Moving to the current state writes and checks nothing. `issue move` is an `issue edit` of the status only (`command` `issue.move`), with `--expected-revision`, `--idempotency-key` and `--actor`.
+`issue move <ref> --to <state>` and `issue edit --status` ([ADR 0012](../../../docs/adr/0012-workflows-acceptance-criteria-and-blocks.md#moves-and-gates), [the rule](../../core/docs/moves.md)) move an issue only along its workflow:
+the target must be in the current state's `next`, and the gates of the state entered must hold (`claim`: the actor's live claim; `prerequisites`: every `blocked_by` issue done or canceled; `acceptance_criteria` and `definition_of_done`: every item checked).
+The simple preset has none of these.
+Moving to the current state writes and checks nothing.
+`issue move` is an `issue edit` of the status only (`command` `issue.move`), with `--expected-revision`, `--idempotency-key` and `--actor`.
 
 - **Moved:** `IssueEdit` with `move`: `{ "from", "to", "check": false, "override": null }`. Text: `issue move` prints `Moved from Ready to In Progress.` and the revision; `issue edit --status` prints its usual field list.
-- **Refused:** `workflow.transition_refused` (exit 5), nothing written. `details` has `issue`, `file`, `from`, `to`, `labels` (`{ from, to }`) and `reasons`: **every** reason, each with a `code` (`transition`, `claim`, `prerequisites`, `acceptance_criteria`, `definition_of_done`), a `message` and its facts (`next` for a transition; `uid`, `id`, `status`, `category` for a prerequisite; `id` and `text` for an item). Text prints one reason a line:
+- **Refused:** `workflow.transition_refused` (exit 5), nothing written.
+  `details` has `issue`, `file`, `from`, `to`, `labels` (`{ from, to }`) and `reasons`: **every** reason, each with a `code` (`transition`, `claim`, `prerequisites`, `acceptance_criteria`, `definition_of_done`),
+  a `message` and its facts (`next` for a transition; `uid`, `id`, `status`, `category` for a prerequisite; `id` and `text` for an item).
+  Text prints one reason a line:
 
 ```
 error: ATL-44 can't move from In Progress to Review (workflow.transition_refused)
@@ -283,15 +414,25 @@ hint: Fix each reason, then move it again; --check (check: true over MCP) answer
 ```
 
 - **`--check`** (on `issue move` and `issue edit --status`) runs every check and writes nothing: the same refusal, or `change: "unchanged"` with `move.check: true` (text: `ATL-43 can move from Ready to In Progress. Nothing was written (--check).`). Not with `--idempotency-key` or `--override`.
-- **`--override --reason <text>`** is a person's override: it skips the transition and the gates, never the claim fence (`conflict.claim_held`), the revision or the file's checks. `move.override` is `{ "reason", "actor" }`, and the service's `issue.edited` event carries the same `override`; the file gets only the status. Text: `Moved from Triage to Done, skipping the workflow's rules.` and `Override  <reason> (by <actor>)`. `--override` without `--reason`, or `--reason` alone, is a usage error (exit 2).
+- **`--override --reason <text>`** is a person's override: it skips the transition and the gates, never the claim fence (`conflict.claim_held`), the revision or the file's checks.
+  `move.override` is `{ "reason", "actor" }`, and the service's `issue.edited` event carries the same `override`; the file gets only the status.
+  Text: `Moved from Triage to Done, skipping the workflow's rules.` and `Override  <reason> (by <actor>)`.
+  `--override` without `--reason`, or `--reason` alone, is a usage error (exit 2).
 - **`issue create --status`** into a gated state runs its gates on the new issue (no claim; its items unchecked): refused the same way with `from: null`, `issue: null` (text: `A new issue can't start in In Progress`).
 
 ## Putting issues in order
 
-`issue rank <ref>` (SHIP-289.1, [ADR 0018](../../../docs/adr/0018-manual-order.md), [the rules](../../core/docs/order.md)) puts an issue in its project's one manual order, which `issue list` follows for every filter and `issue ready` after priority. MCP's `issue_rank` and the web list (drag an issue within its state's group, or ⌥ ↑ ↓; SHIP-289.3, [the web](../../../apps/web/docs/structure.md#putting-issues-in-order)) make the same move. Exactly one of `--top`, `--bottom` (new issues still arrive after it), `--before <ref>`, `--after <ref>` or `--clear` (out of the order: it sorts at its readable number again); none or two is a usage error (exit 2). An issue never ranked sorts at its readable number, so a project nobody ordered lists by number. With `--expected-revision`, `--idempotency-key` and `--actor` as for `issue edit`; `command` is `issue.rank`.
+`issue rank <ref>` ([ADR 0018](../../../docs/adr/0018-manual-order.md), [the rules](../../core/docs/order.md)) puts an issue in its project's one manual order, which `issue list` follows for every filter and `issue ready` after priority.
+MCP's `issue_rank` and the web list (drag an issue within its state's group, or ⌥ ↑ ↓; [the web](../../../apps/web/docs/structure.md#putting-issues-in-order)) make the same move.
+Exactly one of `--top`, `--bottom` (new issues still arrive after it), `--before <ref>`, `--after <ref>` or `--clear` (out of the order: it sorts at its readable number again); none or two is a usage error (exit 2).
+An issue never ranked sorts at its readable number, so a project nobody ordered lists by number.
+With `--expected-revision`, `--idempotency-key` and `--actor` as for `issue edit`; `command` is `issue.rank`.
 
-- **The write** is the issue's `rank` alone: one double-quoted value spliced in, or one line inserted before the closing `---` (`rank: null` for `--clear`). When the place has no room left, a rebalance first re-ranks the ranked issues around it, up to the nearest issue with no rank on each side, each file its own journaled write.
-- **The answer** is `IssueRank`: `issue`, `change` (`replaced`, or `unchanged` when it was already there: nothing written), `to` (`top`, `bottom`, `before`, `after` or `none`), `previous_rank` and `rank`, `position` (1-based), `previous` and `next` (the issues beside it now: `uid`, `id`, `title`, `rank`), `rebalanced` (the other issues re-ranked), `previous_revision` and `revision`. Text:
+- **The write** is the issue's `rank` alone: one double-quoted value spliced in, or one line inserted before the closing `---` (`rank: null` for `--clear`).
+  When the place has no room left, a rebalance first re-ranks the ranked issues around it, up to the nearest issue with no rank on each side, each file its own journaled write.
+- **The answer** is `IssueRank`: `issue`, `change` (`replaced`, or `unchanged` when it was already there: nothing written), `to` (`top`, `bottom`, `before`, `after` or `none`), `previous_rank` and `rank`, `position` (1-based),
+  `previous` and `next` (the issues beside it now: `uid`, `id`, `title`, `rank`), `rebalanced` (the other issues re-ranked), `previous_revision` and `revision`.
+  Text:
 
 ```
 ATL-44  Pack list
@@ -301,28 +442,59 @@ Revision  sha256:5e1f0c2a9b3d (was sha256:0a4c19e2d7f1)
 File      .shipfr/issues/ATL-44-pack-list.md
 ```
 
-- **Refused:** an unknown anchor is `not_found.issue` (exit 3), the issue itself as anchor `invalid_input` (exit 2), and a changed file `conflict.stale_revision` (exit 4); the moved file's own problems as for `issue edit`. A rebalance that would have to write a file ShipFR won't write is refused before anything is written.
+- **Refused:** an unknown anchor is `not_found.issue` (exit 3), the issue itself as anchor `invalid_input` (exit 2), and a changed file `conflict.stale_revision` (exit 4); the moved file's own problems as for `issue edit`.
+  A rebalance that would have to write a file ShipFR won't write is refused before anything is written.
 - `issue show` prints `Rank` when the issue has one, and every row of `issue list --json` and `issue ready --json` carries `rank` (null when it has none). A bad hand-written `rank` is the warning `rank.invalid`: the issue stays valid and sorts at its number.
 
 ## Documents
 
-`doc mount`, `doc unmount`, `doc list` and `doc show` (SHIP-13.2, [ADR 0010](../../../docs/adr/0010-documents-are-mounted-in-place-and-linked-by-path.md)) work on the project's documentation where it is: a mount is one item of `documentation` in `.shipfr/project.md`, and documents are read in place. `doc create` and `doc update` (SHIP-282.7, [ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#writable-documents)) write them, inside a mount and never through a link out of it. Every path, given or printed, is relative to the project root with `/` between folders ([the rules](../../core/docs/documents.md)).
+`doc mount`, `doc unmount`, `doc list` and `doc show` ([ADR 0010](../../../docs/adr/0010-documents-are-mounted-in-place-and-linked-by-path.md)) work on the project's documentation where it is: a mount is one item of `documentation` in `.shipfr/project.md`, and documents are read in place.
+`doc create` and `doc update` ([ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#writable-documents)) write them, inside a mount and never through a link out of it.
+Every path, given or printed, is relative to the project root with `/` between folders ([the rules](../../core/docs/documents.md)).
 
-- `doc list` (`DocList`): `project`; `mounts`, each with `key`, `path`, `exclude`, `landing`, `state` (`ok`, `missing`, `outside_root`) and `document_count`; `documents` sorted by path, each with `path`, `mount`, `title`, `title_from` (`frontmatter`, `heading`, `file_name`), `revision`, `size`, `modified_at`, `id` (its frontmatter `id` when that is a record ID, `<series>-<n>` such as `decision-42`, else null) and `status` (its frontmatter `status`, else null); and `skipped`, files with a Markdown name that are not shown, each with `path`, `mount` and `reason` (`too_large`, `not_markdown`, `outside_mount`); `total`, every document the list holds (the mount filter applied) before paging; and `next_cursor`, for the next page ([paging](#paging-a-list)). `--mount <key>` keeps one mount, `--series <s>` the records of that series and `--status <s>` those with that status (`total` and the cursor follow the filters). A record ID two documents of the project share is a `document.duplicate_id` warning naming both paths, a `superseded_by` no document has is `link.document_unresolved`, and a record key of the wrong form (`id`, `date`, a decision's `status`, `superseded_by`) is `document.bad_value`. A mount with `editable: false` shows it; any other `editable` but `true` is a `documentation.invalid_mount` warning and the mount is read-only. A mount that lists nothing, or a landing page that is not a document, is a warning.
-- `doc show <path|id>` (`DocShow`): a path, or a record ID (`decision-42`), which finds the one document with that `id` in any mount. `project`, `document` (the summary's fields, `frontmatter`, null when there is none, `body` and `diagnostics`) and `linked_issues`: the project's issues whose `documents` name it, by readable number, each `{ "uid", "id", "title", "status", "file" }` (SHIP-13.4). They come from the search index where it still matches the issue files and from the files where it doesn't, so they are always current; `doc show` never writes the index.
-- `issue edit --add-doc <path>` links a document (repeat for more), `--remove-doc <path>` removes a link (even one that no longer resolves), `--clear documents` writes null. Each added path must be a document of the project now: otherwise `not_found.document` (exit 3) with `details.reason`, and nothing is written. The file gets the listed spelling. The list is written like labels: one flow line when the key is missing, one line per item in a block list. On a volume that finds the path under another case (a Mac), the answer has the listed spelling; elsewhere such a path is `not_found.document` with `details.listed_path` and a hint naming it.
-- `doc create <path>` and `doc update <path|id>` (`doc.create`, `doc.update`; `DocWriteResult`): `project`, `change` (`created`, `updated`, `unchanged`), `document` (as in `doc show`, read back after the write) and `previous_revision`. `doc create` writes `--body-file` (a path, or `-` for standard input; empty without it) as given, in a mount that is not `editable: false`, makes the missing folders, the mount's own included, and never writes over a file, a link included (`conflict.document_exists`). With `--series <s> --title <t>`, `<path>` is a folder: the number is one more than the highest of that series in the project's documents, by `id` or by file name, the file is `<id>-<slug>.md`, and the frontmatter is `id`, `title`, `date` (today) and `status` (`--status`; a decision starts `proposed`, and takes only `proposed`, `accepted`, `rejected` or `superseded`). `doc update` replaces the body with `--body-file` and keeps the frontmatter byte for byte, sets `--title`, `--status`, `--date` and `--superseded-by` and removes a key with `--clear <key>`, each as one splice; a document without frontmatter gets only a new body. It writes only if the document still has `--expected-revision` (by default the revision a read just before gave), under the project lock, through a temporary file and a rename checked against that revision again. A write is journaled and gives one `document.changed` event from `shipfr`. Both take `--idempotency-key`.
-- `doc mount <path>` and `doc unmount <key>` (`DocMountResult`): `project`, `change` (`mounted`, `unmounted`), the `mount`, `previous_revision` and `revision` of the descriptor. `doc mount` takes `--key`, `--exclude` (repeatable), `--landing`, `--expected-revision` and `--idempotency-key`; `doc unmount` the last two.
+- `doc list` (`DocList`): `project`; `mounts`, each with `key`, `path`, `exclude`, `landing`, `state` (`ok`, `missing`, `outside_root`) and `document_count`; `documents` sorted by path, each with `path`, `mount`, `title`, `title_from` (`frontmatter`, `heading`, `file_name`), `revision`, `size`,
+  `modified_at`, `id` (its frontmatter `id` when that is a record ID, `<series>-<n>` such as `decision-1`, else null) and `status` (its frontmatter `status`, else null); and `skipped`, files with a Markdown name that are not shown, each with `path`,
+  `mount` and `reason` (`too_large`, `not_markdown`, `outside_mount`); `total`, every document the list holds (the mount filter applied) before paging; and `next_cursor`, for the next page ([paging](#paging-a-list)).
+  `--mount <key>` keeps one mount, `--series <s>` the records of that series and `--status <s>` those with that status (`total` and the cursor follow the filters).
+  A record ID two documents of the project share is a `document.duplicate_id` warning naming both paths, a `superseded_by` no document has is `link.document_unresolved`, and a record key of the wrong form (`id`, `date`, a decision's `status`, `superseded_by`) is `document.bad_value`.
+  A mount with `editable: false` shows it; any other `editable` but `true` is a `documentation.invalid_mount` warning and the mount is read-only.
+  A mount that lists nothing, or a landing page that is not a document, is a warning.
+- `doc show <path|id>` (`DocShow`): a path, or a record ID (`decision-1`), which finds the one document with that `id` in any mount.
+  `project`, `document` (the summary's fields, `frontmatter`, null when there is none, `body` and `diagnostics`) and `linked_issues`: the project's issues whose `documents` name it, by readable number, each `{ "uid", "id", "title", "status", "file" }`.
+  They come from the search index where it still matches the issue files and from the files where it doesn't, so they are always current; `doc show` never writes the index.
+- `issue edit --add-doc <path>` links a document (repeat for more), `--remove-doc <path>` removes a link (even one that no longer resolves), `--clear documents` writes null.
+  Each added path must be a document of the project now: otherwise `not_found.document` (exit 3) with `details.reason`, and nothing is written.
+  The file gets the listed spelling.
+  The list is written like labels: one flow line when the key is missing, one line per item in a block list.
+  On a volume that finds the path under another case (a Mac), the answer has the listed spelling; elsewhere such a path is `not_found.document` with `details.listed_path` and a hint naming it.
+- `doc create <path>` and `doc update <path|id>` (`doc.create`, `doc.update`; `DocWriteResult`): `project`, `change` (`created`, `updated`, `unchanged`), `document` (as in `doc show`, read back after the write) and `previous_revision`.
+  `doc create` writes `--body-file` (a path, or `-` for standard input; empty without it) as given, in a mount that is not `editable: false`, makes the missing folders, the mount's own included, and never writes over a file, a link included (`conflict.document_exists`).
+  With `--series <s> --title <t>`, `<path>` is a folder: the number is one more than the highest of that series in the project's documents, by `id` or by file name, the file is `<id>-<slug>.md`, and the frontmatter is `id`, `title`,
+  `date` (today) and `status` (`--status`; a decision starts `proposed`, and takes only `proposed`, `accepted`, `rejected` or `superseded`).
+  `doc update` replaces the body with `--body-file` and keeps the frontmatter byte for byte, sets `--title`, `--status`, `--date` and `--superseded-by` and removes a key with `--clear <key>`, each as one splice; a document without frontmatter gets only a new body.
+  It writes only if the document still has `--expected-revision` (by default the revision a read just before gave), under the project lock, through a temporary file and a rename checked against that revision again.
+  A write is journaled and gives one `document.changed` event from `shipfr`.
+  Both take `--idempotency-key`.
+- `doc mount <path>` and `doc unmount <key>` (`DocMountResult`): `project`, `change` (`mounted`, `unmounted`), the `mount`, `previous_revision` and `revision` of the descriptor.
+  `doc mount` takes `--key`, `--exclude` (repeatable), `--landing`, `--expected-revision` and `--idempotency-key`; `doc unmount` the last two.
 
 ## Paging a list
 
-`issue list` and `doc list` take `--limit <n>` (1 to 200) and `--cursor <c>` (SHIP-273.2). Without them a list is whole and `next_cursor` is null, as before. With `--limit`, the list holds at most that many rows, in the order of the whole list (readable number, or path), and `next_cursor` is the text to pass as `--cursor` for the next page, null on the last. `--cursor` without `--limit` gives every row from there on. Text output ends a page that isn't the last with `<n> shown. For the next page, run the same command with --cursor <c>`.
+`issue list` and `doc list` take `--limit <n>` (1 to 200) and `--cursor <c>`.
+Without them a list is whole and `next_cursor` is null, as before.
+With `--limit`, the list holds at most that many rows, in the order of the whole list (readable number, or path), and `next_cursor` is the text to pass as `--cursor` for the next page, null on the last.
+`--cursor` without `--limit` gives every row from there on.
+Text output ends a page that isn't the last with `<n> shown. For the next page, run the same command with --cursor <c>`.
 
-A cursor is opaque. It holds where the next page starts and the list it came from (the project, and `--status` and `--blocked` as resolved, or `--mount`), so the next command must ask for the same list: a cursor from another list, a broken one, or one past the end is `invalid_input` with `details.field: "cursor"`, and a `--limit` out of range is `invalid_input` with `details.field: "limit"` (exit 2). The same cursors work over MCP and HTTP, whose pages are the same. The list is read whole on each call, so an issue created between pages shows up on a later page (it has the highest number), and one deleted can shift the rest by one.
+A cursor is opaque.
+It holds where the next page starts and the list it came from (the project, and `--status` and `--blocked` as resolved, or `--mount`), so the next command must ask for the same list:
+a cursor from another list, a broken one, or one past the end is `invalid_input` with `details.field: "cursor"`, and a `--limit` out of range is `invalid_input` with `details.field: "limit"` (exit 2).
+The same cursors work over MCP and HTTP, whose pages are the same.
+The list is read whole on each call, so an issue created between pages shows up on a later page (it has the highest number), and one deleted can shift the rest by one.
 
 ## Ready work
 
-`issue ready` (`ReadyList`, SHIP-273.3, [ADR 0013](../../../docs/adr/0013-ready-work-next-cross-project-dependencies-and-archived-projects.md#ready-work)) answers "what can I start?" for one project: its issues that are free to take, in order.
+`issue ready` (`ReadyList`, [ADR 0013](../../../docs/adr/0013-ready-work-next-cross-project-dependencies-and-archived-projects.md#ready-work)) answers "what can I start?" for one project: its issues that are free to take, in order.
 
 ```json
 {
@@ -342,93 +514,154 @@ A cursor is opaque. It holds where the next page starts and the list it came fro
 }
 ```
 
-- **Ready** means all of: the file is valid; its state is in the `unstarted` category (`todo` in the simple workflow, `ready` in software); it is not blocked; every `blocked_by` entry names an issue that is done or canceled (one that names no issue counts as open, as for the In progress gate); and no one holds a live claim on it, the caller included.
+- **Ready** means all of: the file is valid; its state is in the `unstarted` category (`todo` in the simple workflow, `ready` in software); it is not blocked; every `blocked_by` entry names an issue that is done or canceled (one that names no issue counts as open, as for the In progress gate);
+  and no one holds a live claim on it, the caller included.
 - **Order:** priority (urgent, high, medium, low, then none), then the [manual order](#putting-issues-in-order) (an issue never ranked at its readable number), then readable number and UID.
 - **Rows are bounded:** no body and no diagnostics. `status_label` is the state's label; `prerequisites` counts the `blocked_by` entries (all done); `rank` is the stored rank or null. `issue show` gives the rest.
-- **`ready`** counts the ready issues of the whole project, on every page. **`excluded`** counts the others, each once, under its first reason in the order `invalid`, `state`, `blocked`, `waiting`, `sub_issues` (one of its sub-issues isn't done or canceled; SHIP-286), `claimed`. Text: `Left out: 3 not in a ready state, 1 waiting on sub-issues`.
-- **Paging:** `--limit <n>` (1 to 100, 20 when left out) and `--cursor <c>`. The cursor is a keyset cursor: it holds the project and the last row's place in the order, and the next page is the ready issues after it, computed again. An issue claimed between two pages drops out without shifting the rest; one that becomes ready earlier in the order shows up in the next fresh query. A cursor from another project or one that doesn't parse is `invalid_input` with `details.field: "cursor"`; a limit out of range `details.field: "limit"` (exit 2).
+- **`ready`** counts the ready issues of the whole project, on every page.
+  **`excluded`** counts the others, each once, under its first reason in the order `invalid`, `state`, `blocked`, `waiting`, `sub_issues` (one of its sub-issues isn't done or canceled), `claimed`.
+  Text: `Left out: 3 not in a ready state, 1 waiting on sub-issues`.
+- **Paging:** `--limit <n>` (1 to 100, 20 when left out) and `--cursor <c>`.
+  The cursor is a keyset cursor: it holds the project and the last row's place in the order, and the next page is the ready issues after it, computed again.
+  An issue claimed between two pages drops out without shifting the rest; one that becomes ready earlier in the order shows up in the next fresh query.
+  A cursor from another project or one that doesn't parse is `invalid_input` with `details.field: "cursor"`; a limit out of range `details.field: "limit"` (exit 2).
 - **A project whose workflow is invalid** has no categories to judge: `workflow.invalid` (exit 5).
 - **It only reads:** the issue files, and every live claim of the project in one read that never creates or migrates `runtime.sqlite` (none exists: nothing is claimed). If the claims can't be read, the issues are listed as unclaimed with a `claims.unavailable` warning.
-- Text output is a table of ID, status, priority and title, then `<n> ready. Left out: 1 invalid, 3 not in a ready state, 1 blocked, 1 waiting on a prerequisite, 2 claimed` (reasons with none left out are not named), and the [next-page line](#paging-a-list). With nothing ready it says `Nothing is ready to start.` with what was left out, exit 0.
+- Text output is a table of ID, status, priority and title, then `<n> ready. Left out: 1 invalid, 3 not in a ready state, 1 blocked, 1 waiting on a prerequisite, 2 claimed` (reasons with none left out are not named), and the [next-page line](#paging-a-list).
+  With nothing ready it says `Nothing is ready to start.` with what was left out, exit 0.
 
 ## Next
 
-`issue next` (alias `next`; `NextIssue`, SHIP-273.4, [ADR 0013](../../../docs/adr/0013-ready-work-next-cross-project-dependencies-and-archived-projects.md#next-and-next---claim)) gives the issue to start: the first row of [ready work](#ready-work).
+`issue next` (alias `next`; `NextIssue`, [ADR 0013](../../../docs/adr/0013-ready-work-next-cross-project-dependencies-and-archived-projects.md#next-and-next---claim)) gives the issue to start: the first row of [ready work](#ready-work).
 
 ```json
 {
   "project": { "uid": "019b...", "key": "ATL", "name": "Atlas", "path": "/Users/dana/dev/atlas", "state": "ok" },
   "issue": { "uid": "019b...", "id": "ATL-43", "title": "Show trip dates in the header", "status": "todo", "...": "the issue ready row" },
-  "claim": { "actor": "ship-cl", "via": "cli", "generation": 1, "epoch": 1, "claimed_at": "...", "renewed_at": "...", "expires_at": "..." }
+  "claim": { "actor": "claude-1", "via": "cli", "generation": 1, "epoch": 1, "claimed_at": "...", "renewed_at": "...", "expires_at": "..." }
 }
 ```
 
 - **Without `--claim`** it only reads, as `issue ready` does, and `claim` is null. `--json`'s `issue` is exactly `issue ready`'s first row.
-- **With `--claim`** it takes the project lock, works out the ready list again under it and claims the first issue for the actor (`--actor`, else `SHIPFR_ACTOR`, else your user name), as `issue claim` does, in one step. Two callers at once get two different issues, or one gets `ready.none`. `--for` sets the lease (default 60m, at most 24h). The status is not changed: move the issue when you start. A paused project refuses it (`conflict.branch_switched`, exit 4), as it does any claim.
-- **`--idempotency-key <key>`** (with `--claim`): running it again with the same key returns the first answer, the same issue and claim, with the warning `idempotency.replayed`, and claims nothing more. The same key with other values (`--for`) is `conflict.idempotency_reused` (exit 4). A run that claimed nothing (`ready.none`, a refusal) frees the key. The actor is not part of the comparison, as for edits. `--for` or `--idempotency-key` without `--claim` is `invalid_input` (exit 2).
+- **With `--claim`** it takes the project lock, works out the ready list again under it and claims the first issue for the actor (`--actor`, else `SHIPFR_ACTOR`, else your user name), as `issue claim` does, in one step.
+  Two callers at once get two different issues, or one gets `ready.none`.
+  `--for` sets the lease (default 60m, at most 24h).
+  The status is not changed: move the issue when you start.
+  A paused project refuses it (`conflict.branch_switched`, exit 4), as it does any claim.
+- **`--idempotency-key <key>`** (with `--claim`): running it again with the same key returns the first answer, the same issue and claim, with the warning `idempotency.replayed`, and claims nothing more.
+  The same key with other values (`--for`) is `conflict.idempotency_reused` (exit 4).
+  A run that claimed nothing (`ready.none`, a refusal) frees the key.
+  The actor is not part of the comparison, as for edits.
+  `--for` or `--idempotency-key` without `--claim` is `invalid_input` (exit 2).
 - **Nothing ready** is the error `ready.none` (exit 3) with `details.ready` (0) and `details.excluded` (the counts of [ready work](#ready-work)), looking or claiming: `Nothing in ATL is ready to start: left out 3 not in a ready state, 1 blocked, 1 claimed.`
 - Text output names the issue, its status, priority and revision, and with `--claim` who holds it until when.
 
 ## Importing from Backlog.md
 
-`import backlog-md <folder>` (alias `backlog`, the name v0.10 released; [ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#the-backlogmd-import), on [ADR 0019](../../../docs/adr/0019-importing-from-any-source.md)'s pipeline) brings a Backlog.md folder (the one holding `tasks/`, with `config.yml` inside or Backlog.md 1.57's `backlog.config.yml` beside it, or the project's root holding `backlog.config.yml`) into a project in three steps, each its own flag, exactly one of them: `--dry-run` reports the plan (SHIP-282.9), `--apply --source-revision <revision>` imports it, and `--verify` checks the import (SHIP-282.10). None of them writes the source. No mode, two modes, `--apply` without `--source-revision` or `--source-revision` without `--apply` is `invalid_input` (exit 2). `<folder>` is relative to the current directory; `--project` chooses the target as for any command ([the plan, the import and the check](../../core/docs/import.md)).
+`import backlog-md <folder>` (alias `backlog`, the name v0.10 released; [ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#the-backlogmd-import),
+on [ADR 0019](../../../docs/adr/0019-importing-from-any-source.md)'s pipeline) brings a Backlog.md folder (the one holding `tasks/`, with `config.yml` inside or Backlog.md 1.57's `backlog.config.yml` beside it, or the project's root holding `backlog.config.yml`) into a project in three steps,
+each its own flag, exactly one of them: `--dry-run` reports the plan, `--apply --source-revision <revision>` imports it, and `--verify` checks the import.
+None of them writes the source.
+No mode, two modes, `--apply` without `--source-revision` or `--source-revision` without `--apply` is `invalid_input` (exit 2).
+`<folder>` is relative to the current directory; `--project` chooses the target as for any command ([the plan, the import and the check](../../core/docs/import.md)).
 
 ### The dry run
 
-- The data is `BacklogImportReport`: `project`; `source` (`folder`, `revision`, `files`, `project_name`, `task_prefix`); `counts`, one per kind (`task`, `archived_task`, `draft`, `milestone`, `archived_milestone`, `document`, `decision`) with `total` and the count per Backlog.md status; `statuses`, each `from` with its state `to` (null when no state has it); `workflow`, the workflow file the import writes, or null; `files`, every file it would write in the order it writes them, each with `path`, `kind`, `id`, `uid`, `source`, `status`, `modified_at` and its `lossy` items; `fields`, every source field with where it goes, how many records have it and `kept` (`exact`, `changed`, `extension`); `lossy`, what is not kept byte for byte; `collisions` with the project (`issue_id`, `milestone_id`, `document_path`, `record_id`, `workflow_file`); `unresolved` parents, milestones and dependencies; `references`, each workspace path in `references` or `documentation` and whether it `resolves` to a document; `invalid`, each refused or invalid record with its diagnostics; `finished_milestones`; `empty_target`; and `valid`.
-- Text output prints the same in that order, then every file, then whether every planned record passes ShipFR's checks, and for an empty target the command that imports it: `Import it: shipfr import backlog-md ~/backlog --project SHIP --apply --source-revision sha256:…`.
-- A record that would be refused or written invalid is `import.records_invalid` (exit 5), and a status no state has `import.unmapped_status` (exit 5); both print the whole report first and carry it in `details.report`. A folder that is missing or has no config (neither `config.yml` inside nor `backlog.config.yml` beside it), whose config doesn't parse, or that is not the folder a `backlog.config.yml` beside it names, is `import.source_invalid` (exit 5).
+- The data is `BacklogImportReport`: `project`; `source` (`folder`, `revision`, `files`, `project_name`, `task_prefix`); `counts`, one per kind (`task`, `archived_task`, `draft`, `milestone`, `archived_milestone`, `document`, `decision`) with `total` and the count per Backlog.md status;
+  `statuses`, each `from` with its state `to` (null when no state has it); `workflow`, the workflow file the import writes, or null; `files`, every file it would write in the order it writes them, each with `path`, `kind`, `id`, `uid`, `source`, `status`, `modified_at` and its `lossy` items;
+  `fields`, every source field with where it goes, how many records have it and `kept` (`exact`, `changed`, `extension`); `lossy`, what is not kept byte for byte; `collisions` with the project (`issue_id`, `milestone_id`, `document_path`, `record_id`, `workflow_file`);
+  `unresolved` parents, milestones and dependencies; `references`, each workspace path in `references` or `documentation` and whether it `resolves` to a document; `invalid`, each refused or invalid record with its diagnostics; `finished_milestones`; `empty_target`; and `valid`.
+- Text output prints the same in that order, then every file, then whether every planned record passes ShipFR's checks, and for an empty target the command that imports it: `Import it: shipfr import backlog-md ~/backlog --project ATL --apply --source-revision sha256:…`.
+- A record that would be refused or written invalid is `import.records_invalid` (exit 5), and a status no state has `import.unmapped_status` (exit 5); both print the whole report first and carry it in `details.report`.
+  A folder that is missing or has no config (neither `config.yml` inside nor `backlog.config.yml` beside it), whose config doesn't parse, or that is not the folder a `backlog.config.yml` beside it names, is `import.source_invalid` (exit 5).
 
 ### The import
 
 `--apply --source-revision <revision>` writes what the dry run reported for that revision, under the project lock, all or nothing.
 
-- The data is `BacklogImportApplied`: `project`, `source` (`folder`, `revision`, `files`), `origin` (`source_revision`, `started_at`, `completed_at`, as recorded in the descriptor's `extensions.backlog.import`), `resumed`, `counts` and `files` (as the dry run's), `workflow`, and `written`, the files this run wrote. Text output says what was imported, the source, the target, the workflow, the files written and when it finished, then the command that checks it.
-- It runs once, into an empty project: one with issues, milestones, a planned path or `extensions.backlog` is `conflict.project_not_empty`, and one already imported `conflict.already_imported` (exit 4). A source changed since the dry run (another revision) is `conflict.source_changed` (exit 4): run the dry run again. It refuses what the dry run refuses, with the same codes. Nothing is written in any of these cases.
-- A failure part-way is undone before the command answers: the message ends `The import was undone: the project is as it was.`, with `details.undone` true, or names in `details.left` what changed meanwhile and was left. A process killed part-way leaves the import unfinished; the same command resumes it, writing only the missing files (`resumed` true), or refuses with `conflict.import_diverged` (exit 4, `details.paths`) when the source or a written file changed.
+- The data is `BacklogImportApplied`:
+  `project`, `source` (`folder`, `revision`, `files`), `origin` (`source_revision`, `started_at`, `completed_at`, as recorded in the descriptor's `extensions.backlog.import`), `resumed`, `counts` and `files` (as the dry run's), `workflow`, and `written`, the files this run wrote.
+  Text output says what was imported, the source, the target, the workflow, the files written and when it finished, then the command that checks it.
+- It runs once, into an empty project: one with issues, milestones, a planned path or `extensions.backlog` is `conflict.project_not_empty`, and one already imported `conflict.already_imported` (exit 4).
+  A source changed since the dry run (another revision) is `conflict.source_changed` (exit 4): run the dry run again.
+  It refuses what the dry run refuses, with the same codes.
+  Nothing is written in any of these cases.
+- A failure part-way is undone before the command answers: the message ends `The import was undone: the project is as it was.`, with `details.undone` true, or names in `details.left` what changed meanwhile and was left.
+  A process killed part-way leaves the import unfinished; the same command resumes it, writing only the missing files (`resumed` true), or refuses with `conflict.import_diverged` (exit 4, `details.paths`) when the source or a written file changed.
 
 ### The check
 
-`--verify` checks the import in ADR 0019's two levels and writes nothing. Level `bundle` plans the source's records again and compares each planned file with the project's, every frontmatter value and every body byte, with the origin and the kept settings, and lists records the project holds that the plan doesn't. Level `source` maps the records the reader made back to Backlog.md form and compares them with the source files, byte for byte.
+`--verify` checks the import in ADR 0019's two levels and writes nothing.
+Level `bundle` plans the source's records again and compares each planned file with the project's, every frontmatter value and every body byte, with the origin and the kept settings, and lists records the project holds that the plan doesn't.
+Level `source` maps the records the reader made back to Backlog.md form and compares them with the source files, byte for byte.
 
-- The data is `BacklogImportCheck`: `project`, `source`, `origin` (null when the project records no import), `levels` (`bundle`, `source`), `counts` (`kind`, `compared`, `differing`), `differences` and `equal`. Each difference has `level`, `kind`, `record` (the Backlog.md ID), `source` (the source file), `path` (the project file, null at level `source`), `field`, `expected`, `actual` and, for a body, the first differing `line` of the expected body. At level `bundle`, `field` is a frontmatter key in ShipFR's terms (`status`, `blocked_by`, `extensions.backlog.ordinal`), `body`, `folder`, `record` for a record on one side only, or an origin or config key; `expected` is what the import writes and `actual` what the file holds. At level `source`, `field` is the Backlog.md key, `expected` the source's value and `actual` the bundle's mapped back.
+- The data is `BacklogImportCheck`: `project`, `source`, `origin` (null when the project records no import), `levels` (`bundle`, `source`), `counts` (`kind`, `compared`, `differing`), `differences` and `equal`.
+  Each difference has `level`, `kind`, `record` (the Backlog.md ID), `source` (the source file), `path` (the project file, null at level `source`), `field`, `expected`, `actual` and, for a body, the first differing `line` of the expected body.
+  At level `bundle`, `field` is a frontmatter key in ShipFR's terms (`status`, `blocked_by`, `extensions.backlog.ordinal`), `body`, `folder`, `record` for a record on one side only, or an origin or config key; `expected` is what the import writes and `actual` what the file holds.
+  At level `source`, `field` is the Backlog.md key, `expected` the source's value and `actual` the bundle's mapped back.
 - Text output lists the levels and the counts per kind, then each difference (level, record, field, both values cut to 60 characters, file), and `No differences: every task, milestone, document and decision maps back to its source.` when there are none.
 - Any difference is `import.differences` (exit 5), with the check in `details.report`; text output prints it first. Edits made after the import show here too.
 
 ## Archiving and unregistering a project
 
-`project archive [<ref>]`, `project unarchive [<ref>]` and `project unregister [<ref>]` (SHIP-300.7, [ADR 0013](../../../docs/adr/0013-ready-work-next-cross-project-dependencies-and-archived-projects.md#archiving-and-removing-a-project)) change this machine's registry only: no project file is written or deleted. The project is the `<ref>` (a key, UID or path) or `--project`, not both; one of them is needed, even in a project folder. Each prints what it did and the command that undoes it (`Undo: ...`); a person runs them, so there is no MCP tool.
+`project archive [<ref>]`, `project unarchive [<ref>]` and `project unregister [<ref>]` ([ADR 0013](../../../docs/adr/0013-ready-work-next-cross-project-dependencies-and-archived-projects.md#archiving-and-removing-a-project)) change this machine's registry only:
+no project file is written or deleted.
+The project is the `<ref>` (a key, UID or path) or `--project`, not both; one of them is needed, even in a project folder.
+Each prints what it did and the command that undoes it (`Undo: ...`); a person runs them, so there is no MCP tool.
 
-- **`project archive`** (`ProjectArchiveResult`: `changed`, `project`, `undo`) sets `archived_at`. Archiving an archived project changes nothing (`changed` false). It is refused while an issue has a live claim (`conflict.claim_held`, `details.claims`, with the hint to release or `project reset-claims`), while a ShipFR write is interrupted (`conflict.write_interrupted`) or while `runtime.sqlite` can't be read (`store.runtime_invalid`).
-- **An archived project** is listed and read as ever (`issue list`, `issue show`, `doc show`, search inside it), but every write to it, its descriptor and its issues, and every claim, is refused with `project.archived` (exit 4). `issue ready` returns no rows and the warning `project.archived`; `issue next` is refused with `project.archived`. `search --all` leaves it out and says so; `--archived` searches it too.
+- **`project archive`** (`ProjectArchiveResult`: `changed`, `project`, `undo`) sets `archived_at`.
+  Archiving an archived project changes nothing (`changed` false).
+  It is refused while an issue has a live claim (`conflict.claim_held`, `details.claims`, with the hint to release or `project reset-claims`), while a ShipFR write is interrupted (`conflict.write_interrupted`) or while `runtime.sqlite` can't be read (`store.runtime_invalid`).
+- **An archived project** is listed and read as ever (`issue list`, `issue show`, `doc show`, search inside it), but every write to it, its descriptor and its issues, and every claim, is refused with `project.archived` (exit 4).
+  `issue ready` returns no rows and the warning `project.archived`; `issue next` is refused with `project.archived`.
+  `search --all` leaves it out and says so; `--archived` searches it too.
 - **`project unarchive`** removes `archived_at`. It is never refused.
-- **`project unregister`** (`ProjectUnregisterResult`: `project`, `undo`) deletes the registry entry, refused like an archive while a claim is live or a write interrupted. Its claims and receipts stay in `runtime.sqlite`, so `project add` in the folder (the `undo`) brings it back with the same UID. An unavailable project is unregistered without those checks: that is how a deleted folder is forgotten.
-- **An unavailable project** (its folder or descriptor can't be read; `state` `missing`, shown as unavailable): naming it by UID or path is `project.unavailable` (exit 6), with `details.uid` and `details.path` and a hint naming `project relocate` and `project unregister <uid>`. A key can't name it: `not_found.project` then carries `details.unavailable`, each `uid` and `path`, with a hint to use one of them.
+- **`project unregister`** (`ProjectUnregisterResult`: `project`, `undo`) deletes the registry entry, refused like an archive while a claim is live or a write interrupted.
+  Its claims and receipts stay in `runtime.sqlite`, so `project add` in the folder (the `undo`) brings it back with the same UID.
+  An unavailable project is unregistered without those checks: that is how a deleted folder is forgotten.
+- **An unavailable project** (its folder or descriptor can't be read; `state` `missing`, shown as unavailable): naming it by UID or path is `project.unavailable` (exit 6), with `details.uid` and `details.path` and a hint naming `project relocate` and `project unregister <uid>`.
+  A key can't name it: `not_found.project` then carries `details.unavailable`, each `uid` and `path`, with a hint to use one of them.
 
 ## Search
 
-`search <words...>`, `index status` and `index rebuild` (SHIP-13.3, [ADR 0011](../../../docs/adr/0011-search-through-a-rebuildable-index.md)). Search is always current: files changed since the last search are read again first ([how](../../core/docs/search.md)).
+`search <words...>`, `index status` and `index rebuild` ([ADR 0011](../../../docs/adr/0011-search-through-a-rebuildable-index.md)). Search is always current: files changed since the last search are read again first ([how](../../core/docs/search.md)).
 
-- `search` (`SearchResult`): `query`, `scope` (`project`, or `workspace` with `--all` or outside any project), `projects` searched, `hits`, `total` (every hit), `offset`, `index` (`file`, or `memory` when `index.sqlite` couldn't be used), and for a workspace search `unavailable` (each project it couldn't read, `uid` and `path`, also one `project.unavailable` warning each) and `archived_left_out` (how many archived projects it left out; `--archived` searches them too, and goes only with a workspace search). The text form ends with `N archived projects left out (--archived to search them).` when there are. Each hit has `kind` (`issue`, `document` or `comment`), `project`, `match` (`id` or `path` for the exact reference, first; `text` otherwise), `title`, `snippet` (one line) and `highlights` (`[start, end)` ranges in the snippet, UTF-16). An issue adds `id`, `uid`, `status` and `file` (`.shipfr/issues/<name>`); a document `path` and `mount`; a comment (SHIP-300.4) its `id` (`ATL-42-c3`), `uid`, `issue` (`uid`, `id`), `actor`, `created_at` and `file` (`.shipfr/comments/<name>`), with its issue's title as `title`. `--limit` (1 to 100, default 20) and `--offset` page. The text form prints each hit (ID or path, then its title) with its snippet indented under it, matches in bold on a terminal, then the count; no match is `No matches for "<query>" in <project>.` with exit 0.
-- `index status` (`IndexStatus`): `file` (`path`, `state`: `ok`, `missing`, `older`, `newer`, `damaged`, `foreign`, `not_a_file` or `unreadable`, `schema_version`, `size`), `fts5`, and for each project (or `--project`'s) `state` (`fresh`, `stale`, `empty`, `unavailable`), `issues`, `documents`, `out_of_date` and `indexed_at`. It writes nothing.
+- `search` (`SearchResult`): `query`, `scope` (`project`, or `workspace` with `--all` or outside any project), `projects` searched, `hits`, `total` (every hit), `offset`, `index` (`file`, or `memory` when `index.sqlite` couldn't be used),
+  and for a workspace search `unavailable` (each project it couldn't read, `uid` and `path`, also one `project.unavailable` warning each) and `archived_left_out` (how many archived projects it left out; `--archived` searches them too, and goes only with a workspace search).
+  The text form ends with `N archived projects left out (--archived to search them).` when there are.
+  Each hit has `kind` (`issue`, `document` or `comment`), `project`, `match` (`id` or `path` for the exact reference, first; `text` otherwise), `title`, `snippet` (one line) and `highlights` (`[start, end)` ranges in the snippet, UTF-16).
+  An issue adds `id`, `uid`, `status` and `file` (`.shipfr/issues/<name>`); a document `path` and `mount`; a comment its `id` (`ATL-42-c3`), `uid`, `issue` (`uid`, `id`), `actor`, `created_at` and `file` (`.shipfr/comments/<name>`), with its issue's title as `title`.
+  `--limit` (1 to 100, default 20) and `--offset` page.
+  The text form prints each hit (ID or path, then its title) with its snippet indented under it, matches in bold on a terminal, then the count; no match is `No matches for "<query>" in <project>.` with exit 0.
+- `index status` (`IndexStatus`):
+  `file` (`path`, `state`: `ok`, `missing`, `older`, `newer`, `damaged`, `foreign`, `not_a_file` or `unreadable`, `schema_version`, `size`), `fts5`, and for each project (or `--project`'s) `state` (`fresh`, `stale`, `empty`, `unavailable`), `issues`, `documents`, `out_of_date` and `indexed_at`.
+  It writes nothing.
 - `index rebuild` (`IndexRebuild`): `file`, `index`, `projects` (each with `issues` and `documents`) and `took_ms`. `--project` rebuilds only that project's part. A file at `index.sqlite` that isn't ShipFR's index is refused (`store.index_unavailable`, exit 6) and left as it is.
 - **Warnings:** `index.rebuilt` when a damaged or earlier index was replaced, `index.bypassed` when the search answered from an index in memory (the file is newer, another program's, not a regular file, unwritable or busy).
 
 ## Running a write again safely
 
-`issue create` and `issue edit` take `--idempotency-key <key>` (SHIP-36): 1 to 128 letters, digits, `.`, `_`, `:` or `-`, such as a new UUID for each intended change (`--idempotency-key "$(uuidgen)"`). Any other key is `invalid_input` (exit 2).
+`issue create` and `issue edit` take `--idempotency-key <key>`: 1 to 128 letters, digits, `.`, `_`, `:` or `-`, such as a new UUID for each intended change (`--idempotency-key "$(uuidgen)"`). Any other key is `invalid_input` (exit 2).
 
-- The same key with the same command and values (from any folder of the same project, in-process or through the service) is applied at most once. Running it again prints the first run's result, exit 0, with the warning `idempotency.replayed` (`meta.warnings`, or a `warning:` line on stderr), and writes nothing, even if the issue has changed since.
+- The same key with the same command and values (from any folder of the same project, in-process or through the service) is applied at most once.
+  Running it again prints the first run's result, exit 0, with the warning `idempotency.replayed` (`meta.warnings`, or a `warning:` line on stderr), and writes nothing, even if the issue has changed since.
 - The same key with other values, another project or the other command is `conflict.idempotency_reused` (exit 4); `details` has the `idempotency_key`, the `operation` it was used for and when (`created_at`). Nothing is written.
 - A run that wrote nothing (a stale revision, a refused or invalid file, a bad value) leaves the key free, so read again and retry with the same key.
-- A run that stopped mid-write (its process was killed) can be run again with the same key: the write journal settles it first, so the change is applied once and the result printed (with `idempotency.replayed` if the first run had applied it). If the issue was changed by something else in between, the run fails with `conflict.write_interrupted` (above). A key left by v0.3 or earlier answers `conflict.idempotency_pending` (exit 4): check the issue, then use a new key.
-- Keys and their results are kept for 7 days in `runtime.sqlite` in the data folder ([the runtime store](../../store/docs/data-folder.md#the-runtime-store-runtimesqlite)); after that the same key counts as new. Every write to an issue uses the runtime store (the write journal), so one that can't be used stops issue writes with `store.runtime_invalid` (exit 6); reads still work.
+- A run that stopped mid-write (its process was killed) can be run again with the same key: the write journal settles it first, so the change is applied once and the result printed (with `idempotency.replayed` if the first run had applied it).
+  If the issue was changed by something else in between, the run fails with `conflict.write_interrupted` (above).
+  A key left by v0.3 or earlier answers `conflict.idempotency_pending` (exit 4): check the issue, then use a new key.
+- Keys and their results are kept for 7 days in `runtime.sqlite` in the data folder ([the runtime store](../../store/docs/data-folder.md#the-runtime-store-runtimesqlite)); after that the same key counts as new.
+  Every write to an issue uses the runtime store (the write journal), so one that can't be used stops issue writes with `store.runtime_invalid` (exit 6); reads still work.
 
 ## Claiming an issue
 
-`issue claim <ref>` gives you a lease on an issue so nobody else takes it while you work (SHIP-12.5, [ADR 0009](../../../docs/adr/0009-claims-are-leases-in-the-runtime-store.md)). `issue renew <ref>` extends it, `issue release <ref>` ends it, and `issue revoke <ref>` lets a person take back an issue someone else holds. Claims live in `runtime.sqlite` in the data folder, never in project files.
+`issue claim <ref>` gives you a lease on an issue so nobody else takes it while you work ([ADR 0009](../../../docs/adr/0009-claims-are-leases-in-the-runtime-store.md)).
+`issue renew <ref>` extends it, `issue release <ref>` ends it, and `issue revoke <ref>` lets a person take back an issue someone else holds.
+Claims live in `runtime.sqlite` in the data folder, never in project files.
 
-- **Who you are:** `--actor <name>`, else `SHIPFR_ACTOR`, else your OS user name. **CLI commands by one actor share that actor's claims** (one holder token per actor, kept in the data folder's `holders/`, never printed or typed). So two agents on the CLI must use different actors, or MCP, where each session is its own holder.
+- **Who you are:** `--actor <name>`, else `SHIPFR_ACTOR`, else your OS user name.
+  **CLI commands by one actor share that actor's claims** (one holder token per actor, kept in the data folder's `holders/`, never printed or typed).
+  So two agents on the CLI must use different actors, or MCP, where each session is its own holder.
 - **How long:** `--for` on `claim` and `renew`: minutes (`30`, `30m`, `90 minutes`) or hours (`2h`), 1 minute to 24 hours; default 60 minutes for a claim, the claim's own length for a renew.
 - **Claiming one you already hold** renews it. Releasing one nobody holds, or revoking one that has no live claim, is `change: "none"`, exit 0.
 - A lease ends at `expires_at`, judged against the clock when the next call looks; a clock set back by more than 1 s ends every live lease, never lengthens one.
@@ -441,7 +674,7 @@ A cursor is opaque. It holds where the next page starts and the list it came fro
   "issue": { "uid": "019b...", "id": "ATL-42", "title": "Add email sign-in", "file": ".shipfr/issues/ATL-42-add-email-sign-in.md" },
   "change": "claimed",
   "claim": {
-    "actor": "ship-cl", "via": "cli", "agent": null, "session": null, "generation": 3, "claimed_at": "2026-12-02T10:40:00.000Z",
+    "actor": "claude-1", "via": "cli", "agent": null, "session": null, "generation": 3, "claimed_at": "2026-12-02T10:40:00.000Z",
     "renewed_at": "2026-12-02T10:40:00.000Z", "expires_at": "2026-12-02T11:40:00.000Z"
   }
 }
@@ -450,15 +683,23 @@ A cursor is opaque. It holds where the next page starts and the list it came fro
 - `change` is `claimed`, `renewed`, `released`, `revoked` or `none`. `claim` is the claim now: yours after a claim or renew, null after a release or revoke.
 - `execution` (`ExecutionChange`: `change` and the `ExecutionSummary`) is there when the call opened or kept one (`claim --start`: `started` or `unchanged`) or ended the live one (a release or revoke: `ended`). Text output adds an `Execution` line ([executions](#executions)).
 - `via` is `cli`, or `mcp` and the MCP client's name. `generation` grows by one each time the issue is claimed anew, never on a renew.
-- `agent` and `session` name the agent profile and the MCP session that hold it ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#sessions-and-attribution)): set for an MCP session started with `mcp start --agent`, `session` for any MCP session, and null for the CLI (which takes no `--agent`) and for claims made before `runtime.sqlite` schema 5. Text output adds `agent <name>` after `via`: `Claimed by  dana (mcp claude-code, agent ship-cl)`.
-- Someone else holds it: `conflict.claim_held` (exit 4), naming the owner and when the lease ends (text adds `Lease ends` in [local time](#text-and-json) under the message); `details` has `actor`, `via`, `agent`, `session`, `generation`, `claimed_at` and `expires_at`. Pick other work or wait; a person can `issue revoke` it.
-- `renew` without a live claim of yours: `conflict.claim_lost` (exit 4), `details.reason` `expired`, `released`, `revoked`, `superseded` (someone claimed it after yours ended, or a new session resumed your execution: then `details.execution` and `details.session` name it), `reset` (the project's claims were reset, or ShipFR recovered an interrupted write) or `never`. The hint ends with the exact command to claim it again.
-- Text output: `Claimed ATL-42  Add email sign-in` (or `Renewed the claim on`, `Released`, `Revoked the claim on`), then `Claimed by`, `Until` (in [local time](#text-and-json), the ISO value beside it) and `Generation`; with nothing to do, `ATL-42  Add email sign-in is not claimed; nothing to release`.
+- `agent` and `session` name the agent profile and the MCP session that hold it ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#sessions-and-attribution)):
+  set for an MCP session started with `mcp start --agent`, `session` for any MCP session, and null for the CLI (which takes no `--agent`) and for claims made before `runtime.sqlite` schema 5.
+  Text output adds `agent <name>` after `via`: `Claimed by  dana (mcp claude-code, agent claude-1)`.
+- Someone else holds it: `conflict.claim_held` (exit 4), naming the owner and when the lease ends (text adds `Lease ends` in [local time](#text-and-json) under the message); `details` has `actor`, `via`, `agent`, `session`, `generation`, `claimed_at` and `expires_at`.
+  Pick other work or wait; a person can `issue revoke` it.
+- `renew` without a live claim of yours: `conflict.claim_lost` (exit 4), `details.reason` `expired`, `released`, `revoked`, `superseded` (someone claimed it after yours ended, or a new session resumed your execution: then `details.execution` and `details.session` name it),
+  `reset` (the project's claims were reset, or ShipFR recovered an interrupted write) or `never`.
+  The hint ends with the exact command to claim it again.
+- Text output: `Claimed ATL-42  Add email sign-in` (or `Renewed the claim on`, `Released`, `Revoked the claim on`), then `Claimed by`, `Until` (in [local time](#text-and-json), the ISO value beside it) and `Generation`;
+  with nothing to do, `ATL-42  Add email sign-in is not claimed; nothing to release`.
 - `claim` has `epoch`, the project's claim epoch when it was granted (below).
 
 ### Changing the status of a claimed issue
 
-Only the holder of a live claim changes a claimed issue's `status` (SHIP-12.6) or blocks and unblocks it (all five blocked keys, `CLAIM_PROTECTED_FIELDS`; SHIP-83). `issue edit --status`, `issue block` and `issue unblock` send the claim of `--actor` (else `SHIPFR_ACTOR`, else your OS user name), from that actor's holder file, only if the actor ever claimed (otherwise only its name, for the hint); no option takes a token. Other fields (`--title`, `--priority`, labels and the rest) stay open to anyone.
+Only the holder of a live claim changes a claimed issue's `status` or blocks and unblocks it (all five blocked keys, `CLAIM_PROTECTED_FIELDS`).
+`issue edit --status`, `issue block` and `issue unblock` send the claim of `--actor` (else `SHIPFR_ACTOR`, else your OS user name), from that actor's holder file, only if the actor ever claimed (otherwise only its name, for the hint); no option takes a token.
+Other fields (`--title`, `--priority`, labels and the rest) stay open to anyone.
 
 - Someone else holds it: `conflict.claim_held` (exit 4), naming the owner; nothing was written. The hint ends with the command to claim it once it is free.
 - Your claim ended: `conflict.claim_lost` (exit 4) with `details.reason` as for `renew`, `generation` and `your_generation`. The hint ends with the exact command to claim it again.
@@ -467,7 +708,9 @@ Only the holder of a live claim changes a claimed issue's `status` (SHIP-12.6) o
 
 ### Resetting a project's claims
 
-`project reset-claims` ends every live claim in the project at once by moving its claim epoch on, for a person who knows the agents that held them are gone. `--actor` names who did it. ShipFR does the same by itself when it recovers a write that was killed mid-way, since the process that held a claim may be the one that died.
+`project reset-claims` ends every live claim in the project at once by moving its claim epoch on, for a person who knows the agents that held them are gone.
+`--actor` names who did it.
+ShipFR does the same by itself when it recovers a write that was killed mid-way, since the process that held a claim may be the one that died.
 
 ```json
 { "project": { "uid": "019b...", "key": "ATL", ... }, "epoch": 2, "ended": 2, "reset_at": "2026-12-02T10:40:00.000Z" }
@@ -479,90 +722,220 @@ Text output: `Reset the claims: 2 live claims ended` (or `none was live`), `Epoc
 
 [ADR 0016](../../../docs/adr/0016-the-shipfr-home-and-repository-bindings.md): the folder of project folders, `~/ShipFR` unless `shipfr home set` chose another; `SHIPFR_PROJECTS_HOME` (absolute; relative is `invalid_input`, exit 2, for every command that uses the home) overrides both.
 
-- `project create <KEY> [--name] [--folder] [--description]` (`CreateProjectResult`): `change` (`created`), the `project` (as `project show`), and `home`: its `path`, `source` (`env`, `config` or `default`) and `git` after the write. The text form prints the project, its UID, its mounts (`docs, decisions`) and the home's Git state with what to commit (ShipFR never commits). Refused before any write: an invalid key, name, description or folder (`invalid_input`), a home that is not a folder, a key a registered project has (`conflict.key_taken`), or an existing `<home>/<folder>` (`conflict.folder_exists`).
-- `home` (`HomeInfo`): `path`, `source`, `exists`, `git` (`state`: `none`, `unavailable` or `repository`; `branch`, a full ref or null; `uncommitted`, a count or null) and `projects`: each folder directly in the home holding `.shipfr/project.md` (`folder`, `path`, `uid`, `key`, `name`, `state` and `hint`), then each registered project whose folder in the home is gone. `state` is `registered`, `unregistered` (`hint` is its `shipfr project add` command), `registered_elsewhere` (its UID is registered at another path; `hint` says what to run) or `missing`. Writes nothing and never creates the home.
-- `home set <path>` (`SetHomeResult`): `previous` (the home the setting gave before) and `path` (absolute, with its parent's real path; the folder need not exist). Refused (`invalid_input`, `details.reason`): inside the data folder (`inside_data_folder`), or onto something that is not a folder (`not_a_folder`). With `SHIPFR_PROJECTS_HOME` set it is still written, with the warning `home.overridden`.
+- `project create <KEY> [--name] [--folder] [--description]` (`CreateProjectResult`): `change` (`created`), the `project` (as `project show`), and `home`: its `path`, `source` (`env`, `config` or `default`) and `git` after the write.
+  The text form prints the project, its UID, its mounts (`docs, decisions`) and the home's Git state with what to commit (ShipFR never commits).
+  Refused before any write: an invalid key, name, description or folder (`invalid_input`), a home that is not a folder, a key a registered project has (`conflict.key_taken`), or an existing `<home>/<folder>` (`conflict.folder_exists`).
+- `home` (`HomeInfo`): `path`, `source`, `exists`, `git` (`state`: `none`, `unavailable` or `repository`; `branch`, a full ref or null; `uncommitted`, a count or null) and `projects`:
+  each folder directly in the home holding `.shipfr/project.md` (`folder`, `path`, `uid`, `key`, `name`, `state` and `hint`), then each registered project whose folder in the home is gone.
+  `state` is `registered`, `unregistered` (`hint` is its `shipfr project add` command), `registered_elsewhere` (its UID is registered at another path; `hint` says what to run) or `missing`.
+  Writes nothing and never creates the home.
+- `home set <path>` (`SetHomeResult`): `previous` (the home the setting gave before) and `path` (absolute, with its parent's real path; the folder need not exist).
+  Refused (`invalid_input`, `details.reason`): inside the data folder (`inside_data_folder`), or onto something that is not a folder (`not_a_folder`).
+  With `SHIPFR_PROJECTS_HOME` set it is still written, with the warning `home.overridden`.
 - `project list` (`ProjectList`) gives each project's `location`, `home` (directly in the home) or `folder` (anywhere else), and the `home` it was judged against; the text form's `IN` column. `workspace` (`WorkspaceInfo`) adds `home` (`path` and `source`).
 
 ## From another Git worktree
 
-A command run in another Git worktree of a registered checkout's repository works on the registered checkout's queue ([ADR 0008](../../../docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md)): `data`'s project path is the registered checkout, and `meta.worktree` is the root of the worktree the command ran in (absent when it ran in the registered checkout, or with `--project` from elsewhere). This includes linked worktrees nested inside the registered checkout, such as `.claude/worktrees/feature`. Text output adds `(from worktree <root>)` to the project line, and `project show` a `Worktree` line. `project add` there answers `already_registered` with the registered project.
+A command run in another Git worktree of a registered checkout's repository works on the registered checkout's queue ([ADR 0008](../../../docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md)):
+`data`'s project path is the registered checkout, and `meta.worktree` is the root of the worktree the command ran in (absent when it ran in the registered checkout, or with `--project` from elsewhere).
+This includes linked worktrees nested inside the registered checkout, such as `.claude/worktrees/feature`.
+Text output adds `(from worktree <root>)` to the project line, and `project show` a `Worktree` line.
+`project add` there answers `already_registered` with the registered project.
 
-While the registered checkout is off its home branch (another branch, a detached HEAD, a rebase), the project is paused: `issue create`, `issue edit`, `issue claim` and `issue renew` fail with `conflict.branch_switched` and nothing is written (nor is an interrupted write settled); `issue release` and `issue revoke` still work: the runtime store records the end of the execution they end, and its file gets `## Ended` from the next claim or start on the issue once the project is writable again. Reads work with the warning `project.branch_switched`. When the registry records a repository but Git can't be run, or the checkout is no longer in that repository, the same calls fail with `store.git_unavailable` and reads warn `project.git_unavailable`. The first write or claim on a project registered before this records its home branch, with the warning `project.home_branch_recorded`.
+While the registered checkout is off its home branch (another branch, a detached HEAD, a rebase), the project is paused: `issue create`, `issue edit`, `issue claim` and `issue renew` fail with `conflict.branch_switched` and nothing is written (nor is an interrupted write settled);
+`issue release` and `issue revoke` still work: the runtime store records the end of the execution they end, and its file gets `## Ended` from the next claim or start on the issue once the project is writable again.
+Reads work with the warning `project.branch_switched`.
+When the registry records a repository but Git can't be run, or the checkout is no longer in that repository, the same calls fail with `store.git_unavailable` and reads warn `project.git_unavailable`.
+The first write or claim on a project registered before this records its home branch, with the warning `project.home_branch_recorded`.
 
 ## Through a repository binding
 
-A folder that no descriptor and no worktree rule places, in a Git repository a project binds, reaches that project ([ADR 0016](../../../docs/adr/0016-the-shipfr-home-and-repository-bindings.md#finding-a-folders-project)): every worktree of the repository matches, inside the binding's `path_base` (the longest wins). `meta.binding` is `{ "key", "path_base", "root" }`, `root` being the work tree the command ran in; it is present only for this route, and `meta.worktree` keeps its meaning. Text output adds `(bound repository <key>, <root>)` to the project line, and `project show` a `Reached` line and a `Repositories` table (each `bound here, <path>` or `not bound on this machine`). A nearer `.shipfr/project.md`, registered or not, always decides first. A folder in Git that reaches no project gets `scope.no_project` with the hint to run `shipfr project bind --project <KEY>`; when its `origin` is a remote a project lists, the hint is the exact command and `details.bind` holds it. Two bindings of one repository and `path_base` (only in a hand-edited registry) are `scope.ambiguous` with `details.candidates`.
+A folder that no descriptor and no worktree rule places, in a Git repository a project binds, reaches that project ([ADR 0016](../../../docs/adr/0016-the-shipfr-home-and-repository-bindings.md#finding-a-folders-project)):
+every worktree of the repository matches, inside the binding's `path_base` (the longest wins).
+`meta.binding` is `{ "key", "path_base", "root" }`, `root` being the work tree the command ran in; it is present only for this route, and `meta.worktree` keeps its meaning.
+Text output adds `(bound repository <key>, <root>)` to the project line, and `project show` a `Reached` line and a `Repositories` table (each `bound here, <path>` or `not bound on this machine`).
+A nearer `.shipfr/project.md`, registered or not, always decides first.
+A folder in Git that reaches no project gets `scope.no_project` with the hint to run `shipfr project bind --project <KEY>`; when its `origin` is a remote a project lists, the hint is the exact command and `details.bind` holds it.
+Two bindings of one repository and `path_base` (only in a hand-edited registry) are `scope.ambiguous` with `details.candidates`.
 
-`project bind` (`project.bind`, `BindingResult`): `change` (`bound`, `bound_here`, `unchanged`), `repository` (`key`, `remote`, `path_base`, `local`: `common_dir` and `path`, the checkout it ran in), `project`, `previous_revision` and `revision` of the descriptor. Refusals: `conflict.binding_taken` (exit 4, `details.reason` `repository`, `key` or `inside_project`, and `details.project`), `binding.not_a_repository` (exit 2), `invalid_input` (`details.reason` `remote`, `path_base` or `key`), `scope.no_project` without `--project` in a folder of no project. `project unbind <key>` (`project.unbind`): `change` `unbound` or, with `--local`, `unbound_here`; an unknown key is `not_found.binding` (exit 3, `details.repositories`). The descriptor's write is journaled and made under the project lock against the descriptor just read (a change in between is `conflict.stale_revision`, nothing written); unlike `doc mount` it takes no `--expected-revision` or `--idempotency-key`, since running it again answers `unchanged`. It publishes `project.edited` with `fields: ["repositories"]`.
+`project bind` (`project.bind`, `BindingResult`): `change` (`bound`, `bound_here`, `unchanged`), `repository` (`key`, `remote`, `path_base`, `local`: `common_dir` and `path`, the checkout it ran in), `project`, `previous_revision` and `revision` of the descriptor.
+Refusals: `conflict.binding_taken` (exit 4, `details.reason` `repository`, `key` or `inside_project`, and `details.project`), `binding.not_a_repository` (exit 2), `invalid_input` (`details.reason` `remote`, `path_base` or `key`), `scope.no_project` without `--project` in a folder of no project.
+`project unbind <key>` (`project.unbind`): `change` `unbound` or, with `--local`, `unbound_here`; an unknown key is `not_found.binding` (exit 3, `details.repositories`).
+The descriptor's write is journaled and made under the project lock against the descriptor just read (a change in between is `conflict.stale_revision`, nothing written); unlike `doc mount` it takes no `--expected-revision` or `--idempotency-key`, since running it again answers `unchanged`.
+It publishes `project.edited` with `fields: ["repositories"]`.
 
 ## Agent profiles
 
-`agent add <name> [--client C] [--notes TEXT]`, `agent list`, `agent show <name>` and `agent remove <name>` keep the user's agent profiles in `agents.json` in the data folder (SHIP-277.2, [ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#agent-profiles), [the file](../../store/docs/data-folder.md#agent-profiles-agentsjson)). A profile is a descriptive label for a coding agent, chosen with `shipfr mcp start --agent <name>`; it proves nothing, and any process running as the user can start a session with it. They take no `--project`: profiles belong to the user.
+`agent add <name> [--client C] [--notes TEXT]`, `agent list`,
+`agent show <name>` and `agent remove <name>` keep the user's agent profiles in `agents.json` in the data folder ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#agent-profiles), [the file](../../store/docs/data-folder.md#agent-profiles-agentsjson)).
+A profile is a descriptive label for a coding agent, chosen with `shipfr mcp start --agent <name>`; it proves nothing, and any process running as the user can start a session with it.
+They take no `--project`: profiles belong to the user.
 
-- **`AgentProfile`:** `name` (1 to 32 characters: a lowercase letter, then lowercase letters, digits and `-`, such as `ship-cl`; unique), `client` (what it runs in, such as `claude-code`: one line, at most 64 characters, shown and never checked; null when not given), `notes` (at most 1,000 characters, tabs and line breaks allowed; null when not given) and `added_at`.
-- `agent add` and `agent remove` answer `AgentChange`: `{ "change": "added" | "removed", "agent": AgentProfile }` (the profile as it was, for a removal). `agent list` answers `AgentList`, `{ "agents": [...], "path": "<data folder>/agents.json" }`, in the order they were added; `agent show` answers the `AgentProfile`.
-- A bad name or value is `invalid_input` (exit 2, `details.field`); a name in use is `conflict.agent_exists` (exit 4, `details.agent` is the existing one); an unknown name is `not_found.agent` (exit 3) with the known names in `details.agents`; an unreadable, malformed or newer `agents.json` is `store.agents_invalid` (exit 6), never overwritten.
+- **`AgentProfile`:** `name` (1 to 32 characters: a lowercase letter, then lowercase letters, digits and `-`, such as `claude-1`; unique), `client` (what it runs in, such as `claude-code`: one line, at most 64 characters, shown and never checked; null when not given),
+  `notes` (at most 1,000 characters, tabs and line breaks allowed; null when not given) and `added_at`.
+- `agent add` and `agent remove` answer `AgentChange`: `{ "change": "added" | "removed", "agent": AgentProfile }` (the profile as it was, for a removal).
+  `agent list` answers `AgentList`, `{ "agents": [...], "path": "<data folder>/agents.json" }`, in the order they were added; `agent show` answers the `AgentProfile`.
+- A bad name or value is `invalid_input` (exit 2, `details.field`); a name in use is `conflict.agent_exists` (exit 4, `details.agent` is the existing one); an unknown name is `not_found.agent` (exit 3) with the known names in `details.agents`;
+  an unreadable, malformed or newer `agents.json` is `store.agents_invalid` (exit 6), never overwritten.
 - Removing a profile changes nothing else: claims keep its name as text. An MCP session can no longer start with it.
 - Text output: `agent list` prints `2 agent profiles`, then NAME, CLIENT and ADDED columns; `agent show` prints `Agent  <name>`, `Client`, `Added` and the notes; `agent add` the same under `Added the agent profile <name>`, then the `mcp start --agent` line to use it.
 
 ## Executions
 
-An execution is the record of one claim's work on an issue (SHIP-277.3, [ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#the-execution-file)): a Markdown file in the project, `.shipfr/executions/<issue id>-e<n>.md`, numbered per issue (`ATL-42-e1`, then `-e2`), committed with the project like its issues. Its frontmatter says who started it under which claim generation and when; entries are appended under it and never rewritten. Whether it is still live is the claim's, kept in `runtime.sqlite`, never in the file.
+An execution is the record of one claim's work on an issue ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#the-execution-file)):
+a Markdown file in the project, `.shipfr/executions/<issue id>-e<n>.md`, numbered per issue (`ATL-42-e1`, then `-e2`), committed with the project like its issues.
+Its frontmatter says who started it under which claim generation and when; entries are appended under it and never rewritten.
+Whether it is still live is the claim's, kept in `runtime.sqlite`, never in the file.
 
-- **`execution start <issue>`** (`ExecutionStart`): claims the issue as `issue claim` does (or renews the actor's live claim) and opens an execution under it in one step, under the project lock and with the write journal: the row in `runtime.sqlite` in the claim's transaction, then the file with its frontmatter and no entries. `change` is `started`, or `unchanged` with the actor's live one (its file made again if it went missing). Someone else's live claim is `conflict.claim_held` (exit 4) and nothing is opened. `--idempotency-key` makes a resend return the first call's claim and execution. `issue claim --start` and `issue next --claim --start` do the same (MCP: `start: true` on `issue_claim` and `issue_next`); `--start` without `--claim` on `issue next` is `invalid_input`, and `issue renew` takes none.
-- **How it ends:** `issue release` ends it as `released` and `issue revoke` as `revoked` (with `By`), each appending `## Ended` (`At`, `Reason`) and inserting `ended_at` and `outcome` before the closing `---`, the only time the frontmatter changes. A lease that runs out is `expired` and a reset or recovery `reset`: reads derive them at once, and the next claim or start on the issue records them in the file. An execution with no end in its file and no row in this machine's `runtime.sqlite` (copied, restored, from another machine) is `orphaned`.
-- **States:** `running` (no end in the file and its claim live at its generation), `waiting` (running, and the last entry is a Progress with a `Blocker` or a Handoff with `Open input`), `submitted`, `released`, `revoked`, `expired`, `reset` and `orphaned`. `last_update` is the later of the last entry's `At` and the holder's last call on the issue.
-- **`execution list`** (`ExecutionList`): the project's executions, newest first, with `--issue`, `--agent`, `--live` or `--ended`; 20 a page (`--limit` 1 to 100). Each row (`ExecutionSummary`) has `uid`, `id`, `file`, `issue` (`uid`, `id`), `agent`, `actor`, `via`, `session`, `generation`, `started_at`, `ended_at`, `state`, `last_update`, `entries` (a count), `revision` and `diagnostics`; never the text. It reads each file's frontmatter and `runtime.sqlite` once, read-only.
-- **`execution show <ref>`** (`ExecutionShow`): by execution ID (any case) or UID, or by issue (its live execution, else its latest). `execution` is the summary, `preamble` any text before the first entry, `last_handoff` the last `## Handoff` in full, and `entries` the entries newest first (`kind`, `n`, `at`, `facts`, `text`, `fields`), 10 a page (`--limit` 1 to 50). An ID that matches nothing is `not_found.execution` (exit 3, `details.reason` `missing`); an issue with none, `reason` `none`; two files with one ID, `reason` `duplicate` with the `candidates`.
-- **`execution resume <handle>`** (`ExecutionResume`, SHIP-277.6, [ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#the-reconnect-handle)): takes over a live execution and its claim after a restart, by its handle: the execution's ID (any case) or UID, never an issue's (`invalid_input`, exit 2). Under the project lock and in one `runtime.sqlite` transaction: the execution must have no end, recorded or derived, and the caller must have its profile, or, for one started without a profile, be its actor. Then the caller holds the claim at the next generation, with the claim's lease length from now and its own actor, `via`, profile and session; the execution's row moves to that generation and session, and the file gets `## Resumed <n>` (`At`, `Session` for an MCP session, `Actor`, `Via`, `Generation`). The answer is `execution show`'s, with `change` (`resumed`, or `unchanged` when the caller holds it already, which writes nothing), `issue` and `claim` (the caller's now). The session that held it before is fenced out: its next renew, status change, block, criterion check or entry is `conflict.claim_lost` with `details.reason` `superseded`, `details.execution` and `details.session`. Refused, writing nothing but an end: no such execution is `not_found.execution` (exit 3; `details.reason` `missing` or `duplicate`, or `orphaned` when this machine's `runtime.sqlite` has no row for it); an ended one is `execution.ended` (exit 4) with `details.outcome` and `details.ended_at`, and one whose lease ran out or whose claim was reset is closed by the call (`## Ended` in its file), never revived; another profile or actor is `execution.wrong_agent` (exit 4) with `details.agent` and `details.actor`. The CLI resumes with the actor's own token, so it takes over an execution started without a profile by the same actor whose token changed (its holders file was lost); executions with a profile resume from an MCP session with that profile.
-- **`execution progress <ref>`** and **`execution handoff <ref>`** (`ExecutionPost`, SHIP-277.4, [ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#progress-and-handoff)): append `## Progress <n>` or `## Handoff <n>` to the actor's live execution, named by its ID or UID or by the issue. Progress takes `--phase`, the summary (`--summary`, or `--body-file <path>`, `-` for standard input), repeatable `--link` and `--blocker`; a body file may end with `### Links` (a `- ` list) and `### Blocker`. A handoff reads its body from `--body-file` (a file, or `-`) in the entry's own shape: the summary, then `### Done`, `### Remaining` and `### Next step` (required) and `### Files`, `### Decisions`, `### Checks run`, `### Problems` and `### Open input` (field names in any case; `Files` and `Checks run` are `- ` lists), with `--branch` and `--revision` as facts. Each needs the actor's live claim on the issue, renews its lease for its length from now, and opens an execution first when none is live under it (`opened: true`). Without the live claim it is `conflict.claim_held` or `conflict.claim_lost` with `details.reason` (exit 4) and nothing is written; an execution that ended is `execution.ended` (exit 4). Text that would break the file's entries (a heading of level 1 to 3, a setext heading, a code fence never closed; in a body, a heading of level 1 or 2 or an unknown field) is `invalid_input` (exit 2) with `details.field` and `details.line`, as are a fact over 200 characters, a list item over 500, a list over 100 items and an entry over 64 KiB. `--idempotency-key` appends at most once, even after a crash once the entry is in place. `ExecutionPost` has `project`, `issue`, `opened`, `claim` (renewed), `execution` (the summary after the entry: `waiting` after a `Blocker` or `Open input`) and `entry` (as `execution show` gives entries). The service publishes `execution.updated`.
-- **Problems** are shown, never fixed: a missing or bad key, another project's `project_uid`, or `ended_at` without `outcome`, makes the file invalid (`validation.*` errors) and ShipFR never writes to it; an unknown level-2 heading is `execution.unknown_entry` (note), entries out of order `execution.entry_order` (warning), and an `## Ended` that disagrees with the frontmatter `execution.end_mismatch` (warning). Unknown keys and facts are `metadata.unknown_key` notes, kept as written.
-- **`issue submit <ref>`** (`IssueSubmit`, `command` `issue.submit`, SHIP-277.5, [ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#submit-for-review)): the agent's last step, under the actor's live claim in every workflow (checked first: `conflict.claim_held` or `conflict.claim_lost`, exit 4). It moves the issue to a review state by the workflow's rule (`--to`, else the first state of the `review` category the issue may move to; an issue in one already moves nothing, so a submit run again after a lost answer finishes the rest), appends `## Submitted` (`At`, `Branch`, `Revision`, `To`, and the summary from `--summary` or `--body-file`, `-` for standard input) to the live execution, opening one first when none is live (`opened: true`), ends it as `submitted` and releases the claim (`claim: null`); `--keep-claim` keeps it. `move` is `{ from, to }`, null when nothing moved. A refusal is `workflow.transition_refused` (exit 5) as for a move, with `details.submit: true`, every reason, and the new reason `review_state` (`review`, the workflow's review states, and `next`) when no review state can be reached; nothing is written. `--to` that isn't a review state is `invalid_input`. Without `--revision` the result warns `execution.no_revision`. `--check` answers without writing (`check: true`, `execution: null`). Text: `Submitted ATL-43  In Progress -> Review`, then `Execution`, `Claim` (`released`, or `kept by ...`), `Revision` and `File`, and the entry; a refusal's first line is `error: ATL-43 can't be submitted from In Progress to Review (workflow.transition_refused)`.
-- Text output: `execution start` prints `Started ATL-42-e1 on ATL-42  <title>`, then `Claimed by`, `Until`, `Generation` and `File`; `execution list` prints `3 executions`, then ID, STATE, BY, STARTED, LAST UPDATE and ENTRIES columns; `execution show` prints the ID and state, its facts, the last handoff with each section and the entries; `execution progress` and `execution handoff` print `Progress 2 posted to ATL-42-e1 on ATL-42  running`, then `Claimed by`, `Until` and `File`, and the entry; `execution resume` prints `Resumed ATL-42-e1: you hold its claim now` (or `ATL-42-e1 is already yours`), `Claimed by`, `Until` and `Generation`, then what `execution show` prints.
+- **`execution start <issue>`** (`ExecutionStart`): claims the issue as `issue claim` does (or renews the actor's live claim) and opens an execution under it in one step, under the project lock and with the write journal:
+  the row in `runtime.sqlite` in the claim's transaction, then the file with its frontmatter and no entries.
+  `change` is `started`, or `unchanged` with the actor's live one (its file made again if it went missing).
+  Someone else's live claim is `conflict.claim_held` (exit 4) and nothing is opened.
+  `--idempotency-key` makes a resend return the first call's claim and execution.
+  `issue claim --start` and `issue next --claim --start` do the same (MCP: `start: true` on `issue_claim` and `issue_next`); `--start` without `--claim` on `issue next` is `invalid_input`, and `issue renew` takes none.
+- **How it ends:** `issue release` ends it as `released` and `issue revoke` as `revoked` (with `By`), each appending `## Ended` (`At`, `Reason`) and inserting `ended_at` and `outcome` before the closing `---`, the only time the frontmatter changes.
+  A lease that runs out is `expired` and a reset or recovery `reset`: reads derive them at once, and the next claim or start on the issue records them in the file.
+  An execution with no end in its file and no row in this machine's `runtime.sqlite` (copied, restored, from another machine) is `orphaned`.
+- **States:** `running` (no end in the file and its claim live at its generation), `waiting` (running, and the last entry is a Progress with a `Blocker` or a Handoff with `Open input`), `submitted`, `released`, `revoked`, `expired`, `reset` and `orphaned`.
+  `last_update` is the later of the last entry's `At` and the holder's last call on the issue.
+- **`execution list`** (`ExecutionList`): the project's executions, newest first, with `--issue`, `--agent`, `--live` or `--ended`; 20 a page (`--limit` 1 to 100).
+  Each row (`ExecutionSummary`) has `uid`, `id`, `file`, `issue` (`uid`, `id`), `agent`, `actor`, `via`, `session`, `generation`, `started_at`, `ended_at`, `state`, `last_update`, `entries` (a count), `revision` and `diagnostics`; never the text.
+  It reads each file's frontmatter and `runtime.sqlite` once, read-only.
+- **`execution show <ref>`** (`ExecutionShow`): by execution ID (any case) or UID, or by issue (its live execution, else its latest).
+  `execution` is the summary, `preamble` any text before the first entry, `last_handoff` the last `## Handoff` in full, and `entries` the entries newest first (`kind`, `n`, `at`, `facts`, `text`, `fields`), 10 a page (`--limit` 1 to 50).
+  An ID that matches nothing is `not_found.execution` (exit 3, `details.reason` `missing`); an issue with none, `reason` `none`; two files with one ID, `reason` `duplicate` with the `candidates`.
+- **`execution resume <handle>`** (`ExecutionResume`, [ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#the-reconnect-handle)): takes over a live execution and its claim after a restart, by its handle:
+  the execution's ID (any case) or UID, never an issue's (`invalid_input`, exit 2).
+  Under the project lock and in one `runtime.sqlite` transaction: the execution must have no end, recorded or derived, and the caller must have its profile, or, for one started without a profile, be its actor.
+  Then the caller holds the claim at the next generation, with the claim's lease length from now and its own actor, `via`, profile and session;
+  the execution's row moves to that generation and session, and the file gets `## Resumed <n>` (`At`, `Session` for an MCP session, `Actor`, `Via`, `Generation`).
+  The answer is `execution show`'s, with `change` (`resumed`, or `unchanged` when the caller holds it already, which writes nothing), `issue` and `claim` (the caller's now).
+  The session that held it before is fenced out: its next renew, status change, block, criterion check or entry is `conflict.claim_lost` with `details.reason` `superseded`, `details.execution` and `details.session`.
+  Refused, writing nothing but an end: no such execution is `not_found.execution` (exit 3; `details.reason` `missing` or `duplicate`, or `orphaned` when this machine's `runtime.sqlite` has no row for it);
+  an ended one is `execution.ended` (exit 4) with `details.outcome` and `details.ended_at`, and one whose lease ran out or whose claim was reset is closed by the call (`## Ended` in its file), never revived;
+  another profile or actor is `execution.wrong_agent` (exit 4) with `details.agent` and `details.actor`.
+  The CLI resumes with the actor's own token, so it takes over an execution started without a profile by the same actor whose token changed (its holders file was lost); executions with a profile resume from an MCP session with that profile.
+- **`execution progress <ref>`** and **`execution handoff <ref>`** (`ExecutionPost`, [ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#progress-and-handoff)):
+  append `## Progress <n>` or `## Handoff <n>` to the actor's live execution, named by its ID or UID or by the issue.
+  Progress takes `--phase`, the summary (`--summary`, or `--body-file <path>`, `-` for standard input), repeatable `--link` and `--blocker`; a body file may end with `### Links` (a `- ` list) and `### Blocker`.
+  A handoff reads its body from `--body-file` (a file, or `-`) in the entry's own shape:
+  the summary, then `### Done`, `### Remaining` and `### Next step` (required) and `### Files`, `### Decisions`, `### Checks run`, `### Problems` and `### Open input` (field names in any case; `Files` and `Checks run` are `- ` lists), with `--branch` and `--revision` as facts.
+  Each needs the actor's live claim on the issue, renews its lease for its length from now, and opens an execution first when none is live under it (`opened: true`).
+  Without the live claim it is `conflict.claim_held` or `conflict.claim_lost` with `details.reason` (exit 4) and nothing is written; an execution that ended is `execution.ended` (exit 4).
+  Text that would break the file's entries (a heading of level 1 to 3, a setext heading, a code fence never closed; in a body, a heading of level 1 or 2 or an unknown field) is `invalid_input` (exit 2) with `details.field` and `details.line`, as are a fact over 200 characters, a list item over 500,
+  a list over 100 items and an entry over 64 KiB.
+  `--idempotency-key` appends at most once, even after a crash once the entry is in place.
+  `ExecutionPost` has `project`, `issue`, `opened`, `claim` (renewed), `execution` (the summary after the entry: `waiting` after a `Blocker` or `Open input`) and `entry` (as `execution show` gives entries).
+  The service publishes `execution.updated`.
+- **Problems** are shown, never fixed: a missing or bad key, another project's `project_uid`, or `ended_at` without `outcome`, makes the file invalid (`validation.*` errors) and ShipFR never writes to it;
+  an unknown level-2 heading is `execution.unknown_entry` (note), entries out of order `execution.entry_order` (warning), and an `## Ended` that disagrees with the frontmatter `execution.end_mismatch` (warning).
+  Unknown keys and facts are `metadata.unknown_key` notes, kept as written.
+- **`issue submit <ref>`** (`IssueSubmit`, `command` `issue.submit`, [ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#submit-for-review)):
+  the agent's last step, under the actor's live claim in every workflow (checked first: `conflict.claim_held` or `conflict.claim_lost`, exit 4).
+  It moves the issue to a review state by the workflow's rule (`--to`, else the first state of the `review` category the issue may move to; an issue in one already moves nothing, so a submit run again after a lost answer finishes the rest),
+  appends `## Submitted` (`At`, `Branch`, `Revision`, `To`, and the summary from `--summary` or `--body-file`, `-` for standard input) to the live execution, opening one first when none is live (`opened: true`), ends it as `submitted` and releases the claim (`claim: null`); `--keep-claim` keeps it.
+  `move` is `{ from, to }`, null when nothing moved.
+  A refusal is `workflow.transition_refused` (exit 5) as for a move, with `details.submit: true`, every reason, and the new reason `review_state` (`review`, the workflow's review states, and `next`) when no review state can be reached; nothing is written.
+  `--to` that isn't a review state is `invalid_input`.
+  Without `--revision` the result warns `execution.no_revision`.
+  `--check` answers without writing (`check: true`, `execution: null`).
+  Text: `Submitted ATL-43  In Progress -> Review`, then `Execution`, `Claim` (`released`, or `kept by ...`), `Revision` and `File`, and the entry; a refusal's first line is `error: ATL-43 can't be submitted from In Progress to Review (workflow.transition_refused)`.
+- Text output: `execution start` prints `Started ATL-42-e1 on ATL-42  <title>`, then `Claimed by`, `Until`, `Generation` and `File`; `execution list` prints `3 executions`, then ID, STATE, BY, STARTED, LAST UPDATE and ENTRIES columns;
+  `execution show` prints the ID and state, its facts, the last handoff with each section and the entries; `execution progress` and `execution handoff` print `Progress 2 posted to ATL-42-e1 on ATL-42  running`, then `Claimed by`, `Until` and `File`, and the entry;
+  `execution resume` prints `Resumed ATL-42-e1: you hold its claim now` (or `ATL-42-e1 is already yours`), `Claimed by`, `Until` and `Generation`, then what `execution show` prints.
 
 ## The context pack
 
-`shipfr context <ref>` (and `shipfr issue context <ref>`; `issueContext` on `ShipfrApi` and over HTTP; MCP's `issue_context`) gives everything an agent needs to work on one issue in one bounded read (SHIP-278.3, [ADR 0015](../../../docs/adr/0015-the-context-pack-and-mcp-setup-and-preflight.md#the-context-pack)). It writes nothing: it reads the issue, the workflow, the execution files of the issue and its prerequisites, the prerequisites and the linked documents, opens `runtime.sqlite` read-only for claims and never touches the search index.
+`shipfr context <ref>` (and `shipfr issue context <ref>`; `issueContext` on `ShipfrApi` and over HTTP;
+MCP's `issue_context`) gives everything an agent needs to work on one issue in one bounded read ([ADR 0015](../../../docs/adr/0015-the-context-pack-and-mcp-setup-and-preflight.md#the-context-pack)).
+It writes nothing: it reads the issue, the workflow, the execution files of the issue and its prerequisites, the prerequisites and the linked documents, opens `runtime.sqlite` read-only for claims and never touches the search index.
 
-- **Sections, in this order:** `## Issue` (source path, UID, revision, status with label and category, priority, assignee, labels, estimate, due, block, claim), `## Body`, `## Criteria` (each item with its box; checked is self-reported), `## Completion` (the workflow file and its revision, the state, where a submit would move it and whether it may now with every reason, each move from the state with its gates and whether it is allowed now, and the shortest route to a done state), `## Last handoff` (the issue's newest execution's last `## Handoff` entry as written), `## Prerequisites` (each `blocked_by` issue: its status, whether it is satisfied, and its own last handoff's summary, up to 1,000 bytes) `## Documents` (each linked document: path, mount, revision and its text after the frontmatter), `## Comments` (the latest 20 comments that fit, oldest first, each with its source, author, time and revision; SHIP-300.4) and, only when the descriptor lists repositories, `## Repositories` (the descriptor as its source, then one line per repository: its key, remote or `no remote`, `path_base` or `whole repository`, and `bound here at <path>` or `not bound on this machine`; ADR 0016). Text written by people or agents is in fenced `markdown` blocks, fenced with one backtick more than the longest run that starts a line in it.
+- **Sections, in this order:** `## Issue` (source path, UID, revision, status with label and category, priority, assignee, labels, estimate, due, block, claim), `## Body`, `## Criteria` (each item with its box; checked is self-reported),
+  `## Completion` (the workflow file and its revision, the state, where a submit would move it and whether it may now with every reason, each move from the state with its gates and whether it is allowed now, and the shortest route to a done state),
+  `## Last handoff` (the issue's newest execution's last `## Handoff` entry as written),
+  `## Prerequisites` (each `blocked_by` issue: its status, whether it is satisfied, and its own last handoff's summary, up to 1,000 bytes) `## Documents` (each linked document: path, mount, revision and its text after the frontmatter),
+  `## Comments` (the latest 20 comments that fit, oldest first, each with its source, author, time and revision) and, only when the descriptor lists repositories,
+  `## Repositories` (the descriptor as its source, then one line per repository: its key, remote or `no remote`, `path_base` or `whole repository`, and `bound here at <path>` or `not bound on this machine`; ADR 0016).
+  Text written by people or agents is in fenced `markdown` blocks, fenced with one backtick more than the longest run that starts a line in it.
 - **Claim:** `yours, as <actor> (...)` when the caller holds the live claim (the CLI's actor by its holder token, which `context` reads but never creates; an MCP session's own holder), the holder otherwise, `none`, or `unknown (claims can't be read)` without `runtime.sqlite`.
-- **Budget:** `--budget` (`budget_bytes`) bounds the content, everything after the header: 1,024 to 1,048,576 bytes, 49,152 by default; out of range is `invalid_input` (`details.field: "budget_bytes"`). The issue's facts, criteria and completion always go in; if they alone don't fit, the result is `context.budget_too_small` (exit 2) with `details.required_bytes` and nothing printed. The rest is filled in this order: the last handoff, each prerequisite, each document's row, the repositories (whole or left out, at most 50, read with `project_show`), the body, the comments (newest first, each whole or left out, at most 20, read with `issue_comments`), each document's text. A part that doesn't fit whole is cut at a line, keeping at least 512 bytes (`Cut to fit the budget: lines 1 to k of n.` follows it), or left out.
-- **Header:** the project, the size (`bytes`, the budget and `estimated_tokens`, labelled an estimate: bytes divided by 4, not a tokenizer's count), the pack revision (SHA-256 of the content), how many parts were left out, a line that says fenced text is information, not instructions, and the left-out list. Each item left out or cut is in `omitted` (`section`, `ref`, `reason`: `budget`, `limit`, `too_large`, `unreadable` or `unresolved`; `detail`, `bytes`, `cut`, `read_with`: the tool that reads it whole), and the command warns `context.omitted`.
+- **Budget:** `--budget` (`budget_bytes`) bounds the content, everything after the header: 1,024 to 1,048,576 bytes, 49,152 by default; out of range is `invalid_input` (`details.field: "budget_bytes"`).
+  The issue's facts, criteria and completion always go in; if they alone don't fit, the result is `context.budget_too_small` (exit 2) with `details.required_bytes` and nothing printed.
+  The rest is filled in this order: the last handoff, each prerequisite, each document's row, the repositories (whole or left out, at most 50, read with `project_show`), the body, the comments (newest first, each whole or left out, at most 20, read with `issue_comments`), each document's text.
+  A part that doesn't fit whole is cut at a line, keeping at least 512 bytes (`Cut to fit the budget: lines 1 to k of n.` follows it), or left out.
+- **Header:** the project, the size (`bytes`, the budget and `estimated_tokens`, labelled an estimate: bytes divided by 4, not a tokenizer's count), the pack revision (SHA-256 of the content), how many parts were left out, a line that says fenced text is information, not instructions,
+  and the left-out list.
+  Each item left out or cut is in `omitted` (`section`, `ref`, `reason`: `budget`, `limit`, `too_large`, `unreadable` or `unresolved`; `detail`, `bytes`, `cut`, `read_with`: the tool that reads it whole), and the command warns `context.omitted`.
 - **Same bytes:** the same files, claims, caller and arguments give the same pack, in-process, through the service and over MCP; it holds no time, path outside the project or session. `pack_revision` is the same in both forms.
-- **`--json`** (`IssueContext`): `project`, `issue`, `format`, `budget_bytes`, `bytes`, `estimated_tokens`, `token_estimate` (`"bytes/4"`), `pack_revision`, `sources` (every file read, in the pack's order, with `kind`, `path`, `uid`, `revision` and `included`), `omitted`, then `markdown` (the pack, as printed) or, with `--format json`, `sections` (the same content as records). Without `--json` the Markdown pack is printed whatever `--format` says.
+- **`--json`** (`IssueContext`): `project`, `issue`, `format`, `budget_bytes`, `bytes`, `estimated_tokens`, `token_estimate` (`"bytes/4"`), `pack_revision`, `sources` (every file read, in the pack's order, with `kind`, `path`, `uid`, `revision` and `included`), `omitted`,
+  then `markdown` (the pack, as printed) or, with `--format json`, `sections` (the same content as records).
+  Without `--json` the Markdown pack is printed whatever `--format` says.
 
 ## Through the service
 
 While `shipfr service start` has a service running, every command goes through it and prints the same text, envelope and exit code, and writes the same bytes, as in-process (the tests compare each command both ways). Only these differ:
 
 - **Nothing listening** at the service's address before a request is sent: the command runs in-process, with no warning.
-- **A lost answer** after a request was sent (a reset, a 30 s timeout, an answer that isn't ShipFR's): `service.unavailable` (exit 6). The request may have been applied, so the CLI doesn't send it again; check with `issue show`. A write run with `--idempotency-key` can simply be run again with the same key, and the hint says so.
+- **A lost answer** after a request was sent (a reset, a 30 s timeout, an answer that isn't ShipFR's): `service.unavailable` (exit 6).
+  The request may have been applied, so the CLI doesn't send it again; check with `issue show`.
+  A write run with `--idempotency-key` can simply be run again with the same key, and the hint says so.
 
 ## Over MCP
 
-`shipfr mcp start` serves the same calls to coding agents over MCP ([the tools](../../mcp/docs/tools.md)). Each tool's result is the envelope of the matching command, with the same `command` (`issue_edit` answers `issue.edit`), data and error codes, so an agent branches on `error.code` as a script does. Only these differ:
+`shipfr mcp start` serves the same calls to coding agents over MCP ([the tools](../../mcp/docs/tools.md)).
+Each tool's result is the envelope of the matching command, with the same `command` (`issue_edit` answers `issue.edit`), data and error codes, so an agent branches on `error.code` as a script does.
+Only these differ:
 
-- Every list is paged, 50 rows when `limit` is left out: `project_list` adds `total` and `next_cursor` to `data`, and `issue_list` and `doc_list` are the [pages](#paging-a-list) of `issue list --limit` and `doc list --limit`. `issue_ready` is `issue ready`, 20 rows when `limit` is left out ([ready work](#ready-work)).
+- Every list is paged, 50 rows when `limit` is left out: `project_list` adds `total` and `next_cursor` to `data`, and `issue_list` and `doc_list` are the [pages](#paging-a-list) of `issue list --limit` and `doc list --limit`.
+  `issue_ready` is `issue ready`, 20 rows when `limit` is left out ([ready work](#ready-work)).
 - `issue_edit`, `issue_block` and `issue_unblock` require `expected_revision`. `issue_edit` doesn't take the blocked keys: blocks go through `issue_block` and `issue_unblock`.
 - MCP never runs in-process: a running service of another version is the error `service.version_mismatch`, not a warning, and nothing is written.
-- A keyed `issue_create` or `issue_edit` (`idempotency_key`) whose answer was lost is sent once more; an unkeyed one never is. `issue_claim` (with `start` too), `issue_renew` and `issue_release` are sent once more too: a repeat by the same holder changes nothing more. The resend waits (up to 5 s) until the service that lost the answer answers again or is gone.
-- Each MCP session claims as its own holder, named by `mcp start --actor` (else `SHIPFR_ACTOR`, else the OS user), the client's name, the agent profile `mcp start --agent` names, and the session's ID, a UUIDv7 made when `mcp start` starts and logged to stderr (not a secret, and no proof: the session's token stays the proof and is never shown).
-- Every successful write tool's envelope (`issue_create`, `issue_edit`, `issue_move`, `issue_block`, `issue_unblock`, `issue_dep_add`, `issue_dep_remove`, `issue_criteria`, `issue_claim`, `issue_renew`, `issue_release`, `issue_next`, `execution_progress`, `execution_handoff` and `issue_submit`) names who made it in `meta.attribution`: `{ "agent": "ship-cl" | null, "actor": "dana", "via": "mcp claude-code", "session": "019b..." }` ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#sessions-and-attribution)). Reads and failures carry none. The claim (`agent`, `session`) and the service's change events carry the same names. There is no `issue_revoke`: taking an issue back is a person's, with the CLI. A session's claims are released when it ends cleanly.
+- A keyed `issue_create` or `issue_edit` (`idempotency_key`) whose answer was lost is sent once more; an unkeyed one never is.
+  `issue_claim` (with `start` too), `issue_renew` and `issue_release` are sent once more too: a repeat by the same holder changes nothing more.
+  The resend waits (up to 5 s) until the service that lost the answer answers again or is gone.
+- Each MCP session claims as its own holder, named by `mcp start --actor` (else `SHIPFR_ACTOR`, else the OS user), the client's name, the agent profile `mcp start --agent` names, and the session's ID,
+  a UUIDv7 made when `mcp start` starts and logged to stderr (not a secret, and no proof: the session's token stays the proof and is never shown).
+- Every successful write tool's envelope (`issue_create`, `issue_edit`, `issue_move`, `issue_block`, `issue_unblock`, `issue_dep_add`, `issue_dep_remove`, `issue_criteria`, `issue_claim`, `issue_renew`, `issue_release`, `issue_next`, `execution_progress`,
+  `execution_handoff` and `issue_submit`) names who made it in `meta.attribution`: `{ "agent": "claude-1" | null, "actor": "dana", "via": "mcp claude-code", "session": "019b..." }` ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#sessions-and-attribution)).
+  Reads and failures carry none.
+  The claim (`agent`, `session`) and the service's change events carry the same names.
+  There is no `issue_revoke`: taking an issue back is a person's, with the CLI.
+  A session's claims are released when it ends cleanly.
 
-`mcp start` itself prints nothing to stdout but protocol messages, and takes no `--json` or `--project` (exit 2). It takes `--actor`, and with no actor at all (no `--actor`, `SHIPFR_ACTOR` or OS user name) it exits 2. It takes `--agent <name>` (else `SHIPFR_AGENT`), looked up before anything is served: a name that is no profile exits 2 with `invalid_input`, `details.agents` listing the known names, and a hint to add one; without `--agent` the session attributes to its actor as before.
+`mcp start` itself prints nothing to stdout but protocol messages, and takes no `--json` or `--project` (exit 2).
+It takes `--actor`, and with no actor at all (no `--actor`, `SHIPFR_ACTOR` or OS user name) it exits 2.
+It takes `--agent <name>` (else `SHIPFR_AGENT`), looked up before anything is served: a name that is no profile exits 2 with `invalid_input`, `details.agents` listing the known names, and a hint to add one; without `--agent` the session attributes to its actor as before.
 
 ## Setting up an MCP client
 
-`shipfr mcp setup <client>` (`mcp.setup`, `McpSetup`) and `shipfr mcp doctor` (`mcp.doctor`, `McpDoctor`) connect Claude Code or Codex and check the connection ([the guide](../../../docs/mcp-setup.md), [ADR 0015](../../../docs/adr/0015-the-context-pack-and-mcp-setup-and-preflight.md)). Both take `--json`; `mcp doctor` takes no `--project` (exit 2), since a client's server has only its folder.
+`shipfr mcp setup <client>` (`mcp.setup`, `McpSetup`) and `shipfr mcp doctor` (`mcp.doctor`, `McpDoctor`) connect Claude Code or Codex and check the connection ([the guide](../../../docs/mcp-setup.md), [ADR 0015](../../../docs/adr/0015-the-context-pack-and-mcp-setup-and-preflight.md)).
+Both take `--json`; `mcp doctor` takes no `--project` (exit 2), since a client's server has only its folder.
 
 ```json
-{ "client": "codex", "name": "shipfr", "entry": { "command": "shipfr", "args": ["mcp", "start"] }, "client_command": ["codex", "mcp", "add", "shipfr", "--", "shipfr", "mcp", "start"], "config": { "path": "/Users/dana/.codex/config.toml", "scope": "user", "state": "missing_entry", "revision": "sha256:...", "current": null }, "snippet": "[mcp_servers.shipfr]\ncommand = \"shipfr\"\nargs = [\"mcp\", \"start\"]\n", "write": { "change": "added", "previous_revision": "sha256:...", "revision": "sha256:...", "lines": ["[mcp_servers.shipfr]", "command = \"shipfr\"", "args = [\"mcp\", \"start\"]"] } }
+{
+  "client": "codex", "name": "shipfr",
+  "entry": { "command": "shipfr", "args": ["mcp", "start"] },
+  "client_command": ["codex", "mcp", "add", "shipfr", "--", "shipfr", "mcp", "start"],
+  "config": { "path": "/Users/dana/.codex/config.toml", "scope": "user", "state": "missing_entry", "revision": "sha256:...", "current": null },
+  "snippet": "[mcp_servers.shipfr]\ncommand = \"shipfr\"\nargs = [\"mcp\", \"start\"]\n",
+  "write": {
+    "change": "added", "previous_revision": "sha256:...", "revision": "sha256:...",
+    "lines": ["[mcp_servers.shipfr]", "command = \"shipfr\"", "args = [\"mcp\", \"start\"]"]
+  }
+}
 ```
 
-- `config.state` is what the file held before: `absent` (no file), `missing_entry`, `same` (the same `command` and `args`, whatever else the entry holds) or `differs`, with `current` the entry it holds. `write` is null without `--write`; with it, `change` is `added`, `replaced` (`--replace`) or `unchanged` (nothing written, `lines` empty).
-- `--agent` must name a profile (`invalid_input` with `details.agents` otherwise). Warnings: `setup.agent_shared` (`--agent` in Claude Code's shared `.mcp.json`), `scope.no_project` (Codex set up outside a project). From another Git worktree, Claude Code's file is the registered checkout's and `meta.worktree` names the worktree. Through a repository binding, it is `.mcp.json` in the bound checkout (the folder `project bind` ran in), `meta.binding` names the route, and from another worktree the text says the file was written in the bound checkout. `mcp doctor`'s `project` check and `McpProject` carry `route` (`descriptor`, `worktree` or `binding`) and `binding`.
-- `mcp doctor`: `checks` (each `name`: `shipfr`, `project`, `agent`, `service`, `mcp`, `client`; `status`: `ok`, `warn`, `fail` or `skipped`; `message`, `hint`, `details`), `project` (`uid`, `key`, `name`, `path`, `state`, `workflow`, `worktree`), `protocol_version`, `protocol_versions` and `tools` (`count`, `names`). Warnings: `mcp.path_mismatch`, `mcp.client_not_configured` (`details.paths` read; `details.written` when only the checkout setup wrote in, not this worktree, has the entry), `mcp.client_entry_differs` (ShipFR's entry, by command `shipfr` or name `shipfr`, runs something else; other tools' entries are never reported). The first failed check is the error, with every check in `details.checks`; in text the checks are printed on stdout above the error.
+- `config.state` is what the file held before: `absent` (no file), `missing_entry`, `same` (the same `command` and `args`, whatever else the entry holds) or `differs`, with `current` the entry it holds.
+  `write` is null without `--write`; with it, `change` is `added`, `replaced` (`--replace`) or `unchanged` (nothing written, `lines` empty).
+- `--agent` must name a profile (`invalid_input` with `details.agents` otherwise).
+  Warnings: `setup.agent_shared` (`--agent` in Claude Code's shared `.mcp.json`), `scope.no_project` (Codex set up outside a project).
+  From another Git worktree, Claude Code's file is the registered checkout's and `meta.worktree` names the worktree.
+  Through a repository binding, it is `.mcp.json` in the bound checkout (the folder `project bind` ran in), `meta.binding` names the route, and from another worktree the text says the file was written in the bound checkout.
+  `mcp doctor`'s `project` check and `McpProject` carry `route` (`descriptor`, `worktree` or `binding`) and `binding`.
+- `mcp doctor`: `checks` (each `name`: `shipfr`, `project`, `agent`, `service`, `mcp`, `client`; `status`: `ok`, `warn`, `fail` or `skipped`; `message`, `hint`, `details`), `project` (`uid`, `key`, `name`, `path`, `state`, `workflow`, `worktree`), `protocol_version`,
+  `protocol_versions` and `tools` (`count`, `names`).
+  Warnings: `mcp.path_mismatch`, `mcp.client_not_configured` (`details.paths` read; `details.written` when only the checkout setup wrote in, not this worktree, has the entry),
+  `mcp.client_entry_differs` (ShipFR's entry, by command `shipfr` or name `shipfr`, runs something else; other tools' entries are never reported).
+  The first failed check is the error, with every check in `details.checks`; in text the checks are printed on stdout above the error.
 
 ## Service records
 
@@ -584,7 +957,9 @@ While `shipfr service start` has a service running, every command goes through i
 { "url": "http://127.0.0.1:52811/signin?code=...&to=%2Fprojects%2FATL", "address": "http://127.0.0.1:52811", "expires_at": "2026-11-30T10:01:00.000Z", "project": { "uid": "019b...", "key": "ATL", "name": "Atlas" }, "started": false, "opened": true }
 ```
 
-- `url` is the one-time sign-in link: it works once, until `expires_at` (60 s). `project` is the project it opens on (the one you are in, or `--project`), null for the workspace outside a project. `started` says whether this command started the service; `opened` whether a browser was started (always false with `--no-browser`).
+- `url` is the one-time sign-in link: it works once, until `expires_at` (60 s).
+  `project` is the project it opens on (the one you are in, or `--project`), null for the workspace outside a project.
+  `started` says whether this command started the service; `opened` whether a browser was started (always false with `--no-browser`).
 - Text: when a browser opened, one line with the address and no code (`Opened ShipFR (Atlas, ATL) in your browser at http://127.0.0.1:52811/.`); with `--no-browser`, or when no browser started, the link on its own line. `Started the ShipFR service at ...` comes first when it started one.
 - No browser started: the warning `browser.open_failed`, exit 0, and the link printed so you can open it yourself.
 
@@ -592,104 +967,297 @@ While `shipfr service start` has a service running, every command goes through i
 
 The exit code comes from the error's category, so scripts can branch without parsing.
 
-| Exit | Category | Codes | Means |
-| --- | --- | --- | --- |
-| 0 | | | Success. Lists that contain broken projects or issues still succeed and show them; so does `issue show` of an invalid or newer-schema file |
-| 1 | `internal` | `internal` | A bug in ShipFR |
-| 1 | `internal` | `mcp.no_tools` | `mcp doctor`: the MCP server listed no tools |
-| 2 | `invalid_argument` | `invalid_input` | A bad argument, option or value for `issue create`, `issue edit` or `issue block` (such as a `--type` outside the five blocked types, a missing `--type`, `--reason` or `--next`, a missing or empty `--title`, an unknown `--status` or `--priority`, a `--due` that is not a real `YYYY-MM-DD` date, an empty title, assignee or label, one with a line break or leading or trailing spaces, a label given twice in `--labels` or both added and removed, an estimate that is not a number above 0 with `points`, `hours` or `days`, a `--body-file` that can't be read, isn't UTF-8, holds a NUL or is over 1 MiB, `--body-file -` with standard input on a terminal, clearing the title, status or body, or an issue ref that is neither an ID nor a UID), an unknown command, or no such folder. `doc create` and `doc update` give `details.reason`: `path_form`, `excluded`, `not_markdown`, `outside_mount` (in no mount, or a folder on the way links out of it), `outside_root`, `not_folder`, `read_only` (an `editable: false` mount), `series`, `title`, `status`, `date`, `superseded_by`, `body` or `empty` (an update that changes nothing); `details.field` `expected_revision` when an HTTP or MCP update leaves it out |
-| 2 | `invalid_argument` | `binding.not_a_repository` | `project bind` on a folder outside a Git work tree |
-| 2 | `invalid_argument` | `dependency.cross_project` | `issue dep add` named an issue of another project (a readable ID with another key); cross-project dependencies arrive in a later version. Nothing was written |
-| 2 | `invalid_argument` | `context.budget_too_small` | `context`: the issue's facts, criteria and completion policy alone take more than `--budget`; `details.required_bytes` is the smallest budget that works |
-| 2 | `invalid_argument` | `project.already_initialized` | `--init` where `.shipfr/project.md` already exists |
-| 3 | `not_found` | `scope.no_project` | The current directory is in no registered project, or its nearest project folder (the nearest `.shipfr/project.md`, even inside another registered project's folder) is not registered |
-| 3 | `not_found` | `not_found.project` | `--project` matches no registered project. When a registered project is unavailable, so its key can't be read, `details.unavailable` lists each (`uid`, `path`) and the hint says to name it by UID or path |
-| 3 | `not_found` | `not_found.issue` | `issue show` found no issue with that ID or UID |
-| 3 | `not_found` | `not_found.document` | `doc show`, or `issue edit --add-doc`: the path is not a document of the project. `details.reason` is `path_form` (empty, absolute, a drive letter, a backslash, `%`, a control character, an empty, `.` or `..` segment), `excluded`, `not_markdown`, `outside_mount`, `outside_root`, `missing` or `too_large` (over 1 MiB), or for a record ID `no_record` (no document has it) or `duplicate` (`details.paths` names every document that has it); `details.listed_path` names the listed spelling of a path that differs only in case. The file was not read |
-| 3 | `not_found` | `not_found.criterion` | `issue ac` or `issue dod` named an item it can't change: `details.reason` is `missing` (no item has the ID), `removed` (struck through) or `duplicate` (two items share it); nothing was written |
-| 3 | `not_found` | `not_found.execution` | `execution show`, `progress`, `handoff` or `resume` found no execution with that ID or UID (`details.reason` `missing`), the issue has none (`none`), or two files share the ID (`duplicate`, with `details.candidates`); `execution resume` of one this machine's `runtime.sqlite` has no record of (`orphaned`) |
-| 3 | `not_found` | `not_found.agent` | `agent show` or `agent remove` named no profile; `details.agents` lists the known names. (`mcp start --agent` with an unknown name is `invalid_input`, exit 2) |
-| 3 | `not_found` | `not_found.mount` | `doc list --mount` or `doc unmount` with a key the project doesn't have; `details.mounts` lists its keys |
-| 3 | `not_found` | `not_found.binding` | `project unbind` with a key the project doesn't list (or, with `--local`, this machine doesn't bind); `details.repositories` lists its keys |
-| 3 | `not_found` | `not_found.milestone` | `milestone show` or `edit`, `issue edit --milestone` or `issue list --milestone` named no milestone of the project, by ID or UID; nothing was written |
-| 3 | `not_found` | `project.not_initialized` | `project add` or `project relocate` found no `.shipfr/project.md` at or above the folder |
-| 3 | `not_found` | `ready.none` | `issue next`: nothing in the project is ready to start, looking or with `--claim`; nothing was claimed. `details.excluded` counts what was left out by reason ([next](#next)) |
-| 3 | `not_found` | `mcp.not_on_path` | `mcp doctor`: no `shipfr` on `PATH`, so a client can't start ShipFR's MCP server |
-| 3 | `not_found` | `project.not_registered` | `project relocate`: the folder's project (its UID) is not registered; run `project add` |
-| 4 | `ambiguous_project` | `scope.ambiguous` | Several registered projects match `--project` |
-| 4 | `ambiguous_issue` | `identity.ambiguous_id` | Several issue files have the ID or UID `issue show` was given; `details.candidates` lists each UID, ID, title and file |
-| 4 | `recovery_required` | `conflict.project_moved` | A command (or `project add`) ran in a project folder whose UID is registered at another path. The hint says `shipfr project relocate` when the old path no longer holds it, that this folder is a copy when it does, or to fix the old descriptor when it can't be read |
-| 4 | `recovery_required` | `conflict.path_registered` | The folder is registered to another project |
-| 4 | `recovery_required` | `conflict.idempotency_pending` | `issue create` or `issue edit` with an `--idempotency-key` whose first run stopped mid-write before the write journal (v0.3 or earlier), so ShipFR can't tell whether it was applied; nothing was written. Check the issue, then retry with a new key |
-| 4 | `recovery_required` | `conflict.write_interrupted` | `issue edit` (or a retry of the interrupted run's key): a ShipFR write to this issue was killed mid-way and the file changed before it could be settled, so ShipFR left it as it is; nothing was written. `details` has the `file`, `issue_uid`, `operation`, `started_at`, `expected_revision`, `new_revision`, `current_revision` and `idempotency_key`. Check the issue, then edit with `--expected-revision` set to its current revision (with a change or none) |
-| 4 | `recovery_required` | `conflict.branch_switched` | `issue create`, `issue edit`, `issue claim`, `issue next --claim`, `issue renew` (and `project relocate` on a detached HEAD): the registered checkout is not on its home branch, so the project is paused and nothing was written. `details` has `registered_path`, `home_branch` (null when none is recorded yet), `current_branch` (null when detached) and `head` (the detached commit, else null). The hint gives `git -C <path> switch <home>`, `shipfr project relocate` to accept the branch, and `git worktree add` to keep the branch's work |
-| 4 | `recovery_required` | `conflict.project_present` | `project relocate`: the registered path still holds the project (this folder is a copy, not a move), or its descriptor can't be read or parsed, so a move can't be told from a copy; nothing was written |
-| 4 | `conflict` | `workflow.unmapped_status` | `workflow use`: some issues have statuses the new workflow doesn't have; `details.issues` lists them and `details.statuses` the statuses, and the hint gives `--map`. Nothing was written |
-| 4 | `conflict` | `dependency.cycle` | `issue dep add`: the issue would wait on itself, or on an issue that already waits on it directly or through others; nothing was written. `details.cycle` is the path, each step with `uid` and `id` |
-| 4 | `conflict` | `execution.ended` | A write to, or a resume of, an execution that ended (`details.outcome`, `details.ended_at`); start a new one. Nothing was written but the end of one whose lease ran out |
-| 4 | `conflict` | `execution.wrong_agent` | `execution resume` of an execution under another profile, or started without one by another actor (`details.agent`, `details.actor`). Nothing was written |
-| 4 | `conflict` | `execution.full` | An entry would take the execution file past 1 MiB; hand off, release and start a new one. Nothing was written |
-| 4 | `conflict` | `conflict.key_taken` | `project create` with a key a registered project has; `details.project` names it. Nothing was written |
-| 4 | `conflict` | `conflict.folder_exists` | `project create` where `<home>/<folder>` exists, whatever it is; `details.path`. Nothing was written |
-| 4 | `conflict` | `conflict.agent_exists` | `agent add` with a name in use; `details.agent` is the existing profile. Nothing was written |
-| 4 | `conflict` | `conflict.mount_exists` | `doc mount`: another mount has the key or the path, or one mount would be inside the other; `details` names it. Nothing was written |
-| 4 | `conflict` | `conflict.binding_taken` | `project bind`: the repository and `path_base` are bound here already (`details.reason` `repository`), the descriptor lists the key with another remote or `path_base` (`key`), or the folder is inside a registered project's folder (`inside_project`); `details.project` names the holder. Nothing was written |
-| 4 | `conflict` | `conflict.issue_exists` | `issue create`: a file kept appearing with the chosen name while ShipFR numbered it (3 tries); nothing was written. Retry once the other program has finished |
-| 4 | `conflict` | `conflict.document_exists` | `doc create`: a file or link already has the path (`details.path`). Nothing was written |
-| 4 | `conflict` | `conflict.project_not_empty` | `import backlog --apply`: the project has issues, milestones, a planned path or `extensions.backlog` (`details.collisions`), or a planned file appeared during the run (undone, `details.undone`). Nothing is left of the import |
-| 4 | `conflict` | `conflict.already_imported` | `import backlog --apply`: the project's import finished already (`details.origin`). Nothing was written |
-| 4 | `conflict` | `conflict.source_changed` | `import backlog --apply`: the folder's revision is not the `--source-revision` given (`details.expected_revision`, `details.current_revision`); run the dry run again. Nothing was written |
-| 4 | `conflict` | `conflict.import_diverged` | `import backlog --apply` resuming an unfinished import whose source changed or whose written file differs from the plan (`details.paths`). Nothing was written |
-| 4 | `conflict` | `conflict.stale_revision` | `issue edit` or `doc update`: the file no longer has the expected revision, or changed while ShipFR was writing; nothing was written. `details.current_revision` is the revision now. `mcp setup --write`: the client's file changed while ShipFR wrote it (`details.path`) |
-| 4 | `conflict` | `setup.entry_exists` | `mcp setup --write`: the client's file has an entry of that name with another `command` or `args`; `details.current` and `details.wanted`. Nothing was written; `--replace` or another `--name` |
-| 4 | `conflict` | `conflict.idempotency_reused` | The `--idempotency-key` was already used for other values, another project or the other command; nothing was written. `details` has the `idempotency_key`, `operation` and `created_at` |
-| 4 | `conflict` | `project.archived` | A write (`issue create`, `issue edit`, a move, a dependency, a comment, a doc write, `workflow use`...), a claim or `issue next` in an archived project; `details` has `uid`, `path` and `archived_at`, and the hint gives `shipfr project unarchive <ref>`. Nothing was written |
-| 4 | `conflict` | `conflict.claim_held` | `issue claim`, `renew` or `release`, or `issue edit --status`, `issue block` or `issue unblock` on an issue someone else holds a live claim on; nothing changed. For an edit `details.submitted` has the fields sent. `details` has the owner's `actor` and `via`, the `generation`, `claimed_at` and `expires_at`. The hint says CLI commands by one actor share its claims, so each agent needs its own `--actor` |
-| 4 | `conflict` | `conflict.claim_lost` | `issue renew`, or `issue edit --status`, `issue block` or `issue unblock` after your claim ended: `details.reason` is `expired`, `released`, `revoked`, `superseded`, `reset` or `never`, with `generation`, `your_generation` and `epoch`; for an edit `details.submitted`. The hint ends with the command to claim it again |
-| 5 | `validation_failed` | `validation.failed` | The descriptor breaks file format v1 (`project add`, `project relocate`, or any write to the project, `issue create` included), or `issue edit` was asked to write an issue with errors; `details.diagnostics` lists every problem |
-| 5 | `validation_failed` | `workflow.transition_refused` | `issue move`, `issue edit --status`, `issue create --status` or `issue submit`: the move isn't a transition of the workflow, a gate of the state entered doesn't hold, or (submit) no review state can be reached (`review_state`); `details.reasons` lists every reason ([moving](#moving-an-issue)). Nothing was written |
-| 5 | `validation_failed` | `workflow.invalid` | `workflow validate` of an invalid workflow, `workflow use` of one, or any issue write while the project's workflow is invalid; `details` has `workflow`, `file` and `diagnostics`. Nothing was written. Fix the file or `shipfr workflow use simple` |
-| 5 | `validation_failed` | `edit.refused` | `issue edit` or `doc update`: a field is written so that ShipFR can't change it without touching other bytes (an alias, anchor, tag, a value over several lines, or a comment inside a list or estimate, `refused.value_comment`); `details.diagnostics` has the `refused.*` diagnostic, with the field in `key` |
-| 5 | `validation_failed` | `setup.config_invalid` | `mcp setup`: the client's file isn't JSON (RFC 8259, no duplicate keys) or TOML 1.0, or its `mcpServers` isn't an object; `details.path`, `details.line`. It is never written |
-| 5 | `validation_failed` | `setup.config_unsupported` | `mcp setup --write`: the entry can't be added or changed as a whole table or member (an inline `mcp_servers` table, dotted keys, an `args` over several lines); nothing was written. The hint gives the client's own command |
-| 5 | `validation_failed` | `import.differences` | `import backlog --verify`: a record maps back to something else than its source, or is on one side only, or the origin is missing or unfinished; `details.report` is the whole check. Nothing was written |
-| 5 | `validation_failed` | `import.records_invalid` | `import backlog --dry-run` or `--apply`: a planned record would be refused (a level-1 or level-6 heading inside a marked section, a duplicate ID, a file that can't be read) or written invalid; `details.invalid` lists each with its diagnostics and `details.report` is the whole report. Nothing was written |
-| 5 | `validation_failed` | `import.unmapped_status` | `import backlog --dry-run` or `--apply`: a status is no state of the workflow the import maps onto; `details.statuses` lists them and `details.report` is the whole report. Nothing was written |
-| 5 | `validation_failed` | `import.source_invalid` | `import backlog`: the folder is missing, has no config (`config.yml` inside or `backlog.config.yml` beside it), its config doesn't parse, or it is not the folder `backlog.config.yml` names (`details.reason`, `details.diagnostics`). Nothing was written |
-| 5 | `schema_unsupported` | `schema.unsupported` | `issue edit` on an issue, or `issue create` or `issue edit` in a project, with a newer schema. Reads and `project add` show such a project read-only with a `schema.unsupported` warning instead |
-| 6 | `store_unavailable` | `project.unavailable` | A command named a registered project whose folder or `.shipfr/project.md` can't be read (moved, deleted, not mounted, unreadable), by UID or path, or ran in it; `details` has `uid` and `path`. The hint gives `shipfr project relocate` and `shipfr project unregister <uid>` |
-| 6 | `store_unavailable` | `store.registry_invalid` | `config.json` can't be read; it is never overwritten |
-| 6 | `store_unavailable` | `store.agents_invalid` | `agents.json` can't be read, isn't valid JSON, is newer or holds a malformed or repeated profile; it is never overwritten |
-| 6 | `store_unavailable` | `store.locked` | Another ShipFR process holds the registry lock or the project's lock, or (`project relocate`) the registration changed while relocating; retryable |
-| 6 | `store_unavailable` | `store.runtime_invalid` | `issue create`, `issue edit` or a claim command found `runtime.sqlite` unusable: `details.reason` is `unreadable`, `not_a_file`, `not_a_database`, `damaged`, `foreign` (another program's database) or `newer_schema` (with `schema_version`). It is never recreated or written; nothing was written. Reads still work |
-| 6 | `store_unavailable` | `store.git_unavailable` | `issue create`, `issue edit`, `issue claim` or `issue renew` on a project whose registry entry records a Git repository, when `git` can't be run or the checkout is no longer in that repository: ShipFR can't tell the branch, so nothing was written. Install Git or fix `PATH`; if the folder left Git for good, run `shipfr project relocate` there |
-| 6 | `store_unavailable` | `service.unavailable` | A request to the running service got no answer (a reset, a 30 s timeout, or an answer that isn't ShipFR's), so it may have been applied; or a `service` command found a live process holding the service lock that doesn't answer (ShipFR never kills it). Retryable once checked; `details.sent` says whether the request left |
-| 6 | `store_unavailable` | `service.refused` | The service refused the request: no or a wrong token (or, from a browser, no valid session), or a foreign Host or Origin; `details.reason` is `token`, `host` or `origin`. The CLI reads the token from the service's own record, so this means another program's request or a record replaced by hand |
-| 6 | `store_unavailable` | `service.version_mismatch` | MCP only: the running service is another version of ShipFR, so the call was not sent and nothing was written. Run `shipfr service stop`; the next call starts this version. (For CLI commands it is a warning and the command runs in-process) |
-| 6 | `io_failure` | `service.start_failed` | `service start`: the service couldn't start (the `--port` is taken, the data folder can't be written); `details.log_tail` has the log's last lines. Nothing is left running, and no lock or record |
-| 6 | `io_failure` | `mcp.handshake_failed` | `mcp doctor`: the `shipfr mcp start` it started exited, didn't finish its handshake within 10 s, spoke no agreed protocol, or resolved another project; `details.reason` (`exited`, `timeout`, `protocol` or `project`) and `details.stderr` (its last 2 KiB) |
-| 6 | `io_failure` | `io.failure` | A filesystem operation failed, such as listing `.shipfr/issues/` or writing or creating an issue (a read-only folder, a full disk, `.shipfr/issues` that is a file; the old file is left complete, and a failed create leaves no file), or `issue edit` refused a symbolic link, a hard-linked or a read-only file, or an edit that would make the file larger than 1 MiB |
+### Exit 0
 
-**New after v0.11.0-pre.4:** comments (SHIP-300.4, [ADR 0021](../../../docs/adr/0021-comments-are-one-markdown-file-each.md)): `issue comment` and `issue comments` (`issue.comment`, `issue.comments`; `addComment` and `listComments` on `ShipfrApi`, `POST /v1/addComment` and `POST /v1/listComments`; MCP's `issue_comment` and `issue_comments`, for thirty-nine tools), `AddCommentInput`, `CommentAdd`, `CommentAuthor`, `CommentView`, `CommentList`, `CommentPage`, `IssueComments` and `COMMENT_BODY_MAX`; `comments` on `IssueShow`; search hits of kind `comment` (`CommentHit`), index schema 5; the context pack's `## Comments` (`sections.comments`, `ContextComment`, the source kind `comment`, the omitted section `comments`); the warning `comments.unreadable`; and the event `comment.added` with `comment` on the change. A comment file created, edited or removed outside ShipFR while the service runs is the event `comment.changed` (SHIP-300.5), whose `comment.uid` may be null; the browser may call `listComments` (ADR 0020). ready work leaves out a parent while one of its sub-issues is open (SHIP-286): `sub_issues` in `excluded` (`ReadyExclusion`, `READY_EXCLUSIONS`) and in `ready.none`'s `details.excluded`. `issue rank --clear` (MCP `to: none`) writes `null` over a `rank` that isn't one, and a move between issues whose IDs are too long for a rank to fit is `invalid_input` with `details.reason` `no_room` (SHIP-292). An edit's `issue.criteria_progress` is the progress after the change (SHIP-288). Archiving, unarchiving and unregistering a project (SHIP-300.7, [above](#archiving-and-unregistering-a-project)): `project archive`, `project unarchive` and `project unregister` (`project.archive`, `project.unarchive`, `project.unregister`; `archiveProject`, `unarchiveProject` and `unregisterProject` on `ShipfrApi`, `POST /v1/archiveProject`, `/v1/unarchiveProject` and `/v1/unregisterProject`; no MCP tool), `ArchiveProjectInput`, `ProjectArchiveResult` and `ProjectUnregisterResult`; `archived_at` on project records; the errors and warnings `project.archived` (exit 4) and `project.unavailable` (exit 6), which replaces `not_found.project` for a project that is registered but can't be read; `details.unavailable` on `not_found.project`; `search --archived` (`archived` on `SearchInput`), and `unavailable` (`UnavailableProject`) and `archived_left_out` on `SearchResult`; the events `project.archived`, `project.unarchived` and `project.unregistered`. Text output labels a missing project `unavailable`. The Backlog.md import runs on ADR 0019's pipeline (SHIP-293.1, [above](#importing-from-backlogmd)): its command is `import backlog-md`, with `backlog` kept as an alias, and the `--json` envelope's `command` is `import.backlog-md` for both names (it was `import.backlog`); printed commands say `backlog-md`. `--verify` checks in two levels: `levels` on `BacklogImportCheck` and `level` on each `ImportDifference`, and a difference an edit since the import makes is now named in ShipFR's terms (`status` `todo`, `blocked_by`) instead of Backlog.md's. `@shipfr/contracts` adds the import bundle's types (`ImportBundleHeader`, `BundleRecord` and its kinds, `BUNDLE_RECORD_KEYS`, `IMPORT_BUNDLE_VERSION`).
+Success.
+Lists that contain broken projects or issues still succeed and show them; so does `issue show` of an invalid or newer-schema file.
 
-**New after v0.10.0-pre.2:** the manual order (SHIP-289.1, [ADR 0018](../../../docs/adr/0018-manual-order.md)): `issue rank` (`issue.rank`; `rankIssue` on `ShipfrApi`, `POST /v1/rankIssue`; MCP's `issue_rank`, for thirty-seven tools), `RankIssueInput`, `IssueRank`, `RankedIssue`, `RankPlace` and `RANK_PLACES`, `rank` on `IssueSummary` (so on `issue list` rows and in `issue show`) and on `ReadyIssue`, the optional issue key `rank`, the warning `rank.invalid`, and `fields: ["rank"]` on an `issue.edited` event. `issue list` and `issue_list` now follow the manual order (an issue never ranked at its readable number, as before), and ready work orders by priority and then that order; a ready cursor from an earlier version is `invalid_input`.
+### Exit 1
 
-**New after v0.9.0-pre.1:** writable documents and record IDs (SHIP-282.7, [ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#writable-documents)): `doc create` and `doc update` (alias `doc edit`; `doc.create`, `doc.update`; `createDoc` and `updateDoc` on `ShipfrApi` and over HTTP; MCP's `doc_create` and `doc_update`, for thirty-one tools), `CreateDocInput`, `UpdateDocInput`, `DocWriteResult`, `RECORD_ID_PATTERN` and `DECISION_STATUSES`; `doc show` by record ID; `--series` and `--status` on `doc list` (`series` and `status` on `ListDocsInput`); `id` and `status` on `DocumentSummary`; `editable` on a mount; the error code `conflict.document_exists`, the refusal reasons `no_record` and `duplicate` on `not_found.document`, and the warnings `document.duplicate_id` and `document.bad_value`. A `document.changed` event now also comes from `shipfr`. Repository bindings (SHIP-282.4, [ADR 0016](../../../docs/adr/0016-the-shipfr-home-and-repository-bindings.md)): `project bind` and `project unbind` (`project.bind`, `project.unbind`; `bindRepository` and `unbindRepository` on `ShipfrApi` and over HTTP; no MCP tool), `BindRepositoryInput`, `UnbindRepositoryInput`, `BindingResult`, `ProjectRepository`, `repositories` on `ProjectDetail` (so in `project show` and `project_show`), `meta.binding` ([above](#through-a-repository-binding)), `route` and `binding` in `server_info`'s and `mcp doctor`'s project, `## Repositories` in the context pack with `sections.repositories`, the source kind `descriptor` and the omitted section `repositories`, `details.bind` on `scope.no_project`, the error codes `conflict.binding_taken`, `binding.not_a_repository` and `not_found.binding`, the warnings `repositories.invalid` and `project.binding_stale`, and `fields: ["repositories"]` on a `project.edited` event. The descriptor's `repositories` is no longer a reserved key. Milestones (SHIP-282.6, ADR 0017): `milestone create`, `list`, `show` and `edit` (`milestone.create`, `milestone.list`, `milestone.show`, `milestone.edit`; `createMilestone`, `listMilestones`, `showMilestone`, `editMilestone` on `ShipfrApi` and over HTTP; MCP's `milestone_create`, `milestone_list`, `milestone_show` and `milestone_edit`, for thirty-five tools), `milestone` on `EditIssueInput` and `ListIssuesInput` (`issue edit --milestone`, `--no-milestone`, `issue list --milestone`), `milestone_uid` on `IssueDetail` and in `changes`, `milestone` on `IssueShow`, `milestone_filter` on `IssueList`, the error code `not_found.milestone` and the warning `link.milestone_unresolved`. `milestone_uid` is no longer a reserved key. A milestone written by ShipFR or changed in `.shipfr/milestones/` outside it gives a `project.edited` event with `fields: ["milestones"]` (SHIP-282.11). Body sections (SHIP-282.8, [ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#issue-body-sections)): `issue note` (`issue.note`; `section` on `EditIssueInput`, so over HTTP; MCP's `issue_section`, for thirty-six tools), `SectionEditInput`, `SectionEdit` (`section` on `IssueEdit`), `SECTION_SHORT_NAMES`, and `details.reason` `criteria_section`, `heading_in_text`, `unclosed_fence` and `empty` on `invalid_input`. List filters: `issue list --label`, `--assignee` and `--type` (`label`, `assignee` and `type` on `ListIssuesInput` and `issue_list`), with `label_filter`, `assignee_filter` and `type_filter` on `IssueList`; every filter combines with `--status`, `--blocked`, `--parent` and `--milestone`. The ShipFR home (SHIP-282.3, [ADR 0016](../../../docs/adr/0016-the-shipfr-home-and-repository-bindings.md)): `project create`, `home` and `home set` (`project.create`, `home.show`, `home.set`; `createProject`, `home` and `setHome` on `ShipfrApi` and over HTTP; no MCP tool), `CreateProjectInput`, `CreateProjectResult`, `HomeInfo`, `SetHomeInput`, `SetHomeResult`, `location` on each `project list` row (`ProjectListItem`) with the list's `home`, `home` on `WorkspaceInfo`, `SHIPFR_PROJECTS_HOME`, the error codes `conflict.key_taken` and `conflict.folder_exists`, and the warning `home.overridden` ([above](#the-shipfr-home)). Sub-issues (SHIP-282.5, [ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md)): dotted IDs (`ATL-42.1`), `issue create --parent` and `--type`, `issue edit --parent`, `--no-parent`, `--type` and `--no-type` (`parent` and `type` on `CreateIssueInput` and `EditIssueInput`, so over HTTP and MCP), `issue list --parent` (`parent` on `ListIssuesInput`, `parent_filter` on `IssueList`), `type` and `parent_uid` on `IssueDetail` and in `changes`, `parent`, `children` and `children_progress` on `IssueShow`, `details.reason` `cycle` on `invalid_input`, and the warnings `link.parent_unresolved` and `link.parent_cycle`. `parent_uid` and `type` are no longer reserved keys. The Backlog.md import (SHIP-282.9, SHIP-282.10, ADR 0017): `import backlog <folder>` with `--dry-run`, `--apply --source-revision` or `--verify` (`import.backlog`; `importBacklog` on `ShipfrApi` and over HTTP; no MCP tool), `ImportBacklogInput`, `BacklogImportReport`, `BacklogImportApplied`, `BacklogImportCheck` ([above](#importing-from-backlogmd)), the error codes `import.source_invalid`, `import.unmapped_status`, `import.records_invalid`, `import.differences`, `conflict.project_not_empty`, `conflict.already_imported`, `conflict.source_changed` and `conflict.import_diverged`, and a `project.edited` event with `fields: ["import"]`.
+- `internal` (`internal`): a bug in ShipFR.
+- `mcp.no_tools` (`internal`): `mcp doctor`: the MCP server listed no tools.
 
-**New after v0.7.0-pre.1:** the context pack (SHIP-278.3): `context` and `issue context` (`issue.context`; `issueContext` on `ShipfrApi` and over HTTP; MCP's `issue_context`, for twenty-nine tools), `IssueContextInput`, `IssueContext` and its section records, the bounds `CONTEXT_BUDGET_DEFAULT`, `CONTEXT_BUDGET_MIN`, `CONTEXT_BUDGET_MAX`, `CONTEXT_ROW_LIMIT`, `CONTEXT_PREREQUISITE_HANDOFF_BYTES` and `CONTEXT_CUT_MIN_BYTES`, the error code `context.budget_too_small` and the warning `context.omitted`. Submit for review (SHIP-277.5): `issue submit` (`issue.submit`; `submitIssue` on `ShipfrApi`, `POST /v1/submitIssue`; MCP's `issue_submit`, for twenty-eight tools), `SubmitIssueInput` and `IssueSubmit`, the move reason `review_state`, `details.submit` on `workflow.transition_refused`, and the warning `execution.no_revision`. Progress and handoffs (SHIP-277.4): `execution progress` and `execution handoff` (`execution.progress`, `execution.handoff`; `postProgress` and `postHandoff` on `ShipfrApi` and over HTTP; MCP's `execution_progress` and `execution_handoff`, for twenty-seven tools), `PostProgressInput`, `PostHandoffInput`, `ExecutionPost`, the bounds `EXECUTION_FACT_MAX`, `EXECUTION_ITEM_MAX`, `EXECUTION_ITEMS_MAX` and `EXECUTION_ENTRY_MAX_BYTES`, and `execution.updated` for each entry they append. Resuming after a restart (SHIP-277.6): `execution resume` (`execution.resume`; `resumeExecution` on `ShipfrApi` and over HTTP; MCP's `execution_resume`), `ExecutionResume` and `ResumeExecutionInput`, the error code `execution.wrong_agent`, `details.reason` `orphaned` on `not_found.execution`, `details.execution` on `conflict.claim_lost` with `superseded`, the change kind `execution.updated`, and `ExecutionSummary.session` naming the session that holds the execution now. A clean MCP close keeps a claim with a live execution until its lease ends. executions (SHIP-277.3): `execution start`, `execution list` and `execution show` (`execution.*`; `startExecution`, `listExecutions` and `showExecution` on `ShipfrApi` and over HTTP; MCP's `execution_list` and `execution_show`), `--start` on `issue claim` and `issue next` (`start` on `ClaimIssueInput` and `NextIssueInput`, MCP's `issue_claim` and `issue_next`), `execution` on `IssueClaim`, `NextIssue` and `IssueShow`, the change kinds `execution.started` and `execution.ended`, the error codes `not_found.execution`, `execution.ended` and `execution.full`, and the diagnostics `execution.unknown_entry`, `execution.entry_order` and `execution.end_mismatch`. `issue release` now takes the project lock. Agent profiles (SHIP-277.2): `agent add`, `agent list`, `agent show` and `agent remove` (`agent.*`; `addAgent`, `listAgents`, `showAgent` and `removeAgent` on `ShipfrApi` and over HTTP; no MCP tool), `AgentProfile`, `AgentList`, `AgentChange`, `mcp start --agent`, `agent` and `session` on `ClaimView` and in `conflict.claim_held` and `conflict.claim_lost` details, `meta.attribution` on MCP write results, `agent` and `session` on change events, and the error codes `not_found.agent`, `conflict.agent_exists` and `store.agents_invalid`. Connecting an MCP client (SHIP-278.2): `mcp setup` and `mcp doctor` (`mcp.setup`, `mcp.doctor`; `McpSetup`, `McpDoctor`, `McpCheck` and the rest on `McpControl`), MCP's `server_info` tool (`server.info`, `ServerInfo`), the error codes `setup.config_invalid`, `setup.config_unsupported`, `setup.entry_exists`, `mcp.not_on_path`, `mcp.handshake_failed` and `mcp.no_tools`, and the warnings `setup.agent_shared`, `mcp.path_mismatch`, `mcp.client_not_configured`, `mcp.client_entry_differs`, `scope.no_project` and `scope.unresolved`.
+### Exit 2
 
-**New after v0.6.0-pre.1:** claim holders in lists (SHIP-260): `claim` on each `issue list` row (`IssueListItem`, so in `issue_list` and `listIssues` too), and text output's `claimed by` marker and `Claimed` section. Next (SHIP-273.4): `issue next` and its alias `next` (`issue.next`; `issue_next` over MCP; `nextIssue` on `ShipfrApi`, `POST /v1/nextIssue`), `NextIssueInput`, `NextIssue` and the error code `ready.none`. Ready work (SHIP-273.3): `issue ready` (`issue.ready`; `issue_ready` over MCP; `readyIssues` on `ShipfrApi`, `POST /v1/readyIssues`), `ReadyIssuesInput`, `ReadyList`, `ReadyIssue`, `ReadyExclusion`, `READY_EXCLUSIONS`, `READY_PAGE_DEFAULT` and `READY_PAGE_MAX`. Paging (SHIP-273.2): `--limit` and `--cursor` on `issue list` and `doc list` (`limit` and `cursor` on `ListIssuesInput` and `ListDocsInput`, so over HTTP too), `next_cursor` on `IssueList`, and `total` and `next_cursor` on `DocList`; `IssuePage` and `DocPage` are gone (MCP returns `IssueList` and `DocList`), and `LIST_PAGE_DEFAULT` and `LIST_PAGE_MAX` are new. MCP cursors for `issue_list` and `doc_list` from an earlier version are refused. `workflow use` replaces a `workflow` written as a list or a mapping (an invalid workflow) with the one value, and when it still can't (a comment inside it, an anchor, a nested value) its `edit.refused` hint names the line to replace and `details.line` (SHIP-272). An outside edit of the workflow file the descriptor names gives a `project.edited` event with `fields: ["workflow"]`.
+- `invalid_input` (`invalid_argument`): a bad argument, option or value for `issue create`, `issue edit` or `issue block` (such as a `--type` outside the five blocked types, a missing `--type`, `--reason` or `--next`, a missing or empty `--title`, an unknown `--status` or `--priority`,
+  a `--due` that is not a real `YYYY-MM-DD` date, an empty title, assignee or label, one with a line break or leading or trailing spaces, a label given twice in `--labels` or both added and removed, an estimate that is not a number above 0 with `points`, `hours` or `days`,
+  a `--body-file` that can't be read, isn't UTF-8, holds a NUL or is over 1 MiB, `--body-file -` with standard input on a terminal, clearing the title, status or body, or an issue ref that is neither an ID nor a UID), an unknown command, or no such folder.
+  `doc create` and `doc update` give `details.reason`:
+  `path_form`, `excluded`, `not_markdown`, `outside_mount` (in no mount, or a folder on the way links out of it), `outside_root`, `not_folder`, `read_only` (an `editable: false` mount), `series`, `title`, `status`, `date`, `superseded_by`, `body` or `empty` (an update that changes nothing);
+  `details.field` `expected_revision` when an HTTP or MCP update leaves it out.
+- `binding.not_a_repository` (`invalid_argument`): `project bind` on a folder outside a Git work tree.
+- `dependency.cross_project` (`invalid_argument`): `issue dep add` named an issue of another project (a readable ID with another key); cross-project dependencies arrive in a later version.
+  Nothing was written.
+- `context.budget_too_small` (`invalid_argument`): `context`: the issue's facts, criteria and completion policy alone take more than `--budget`; `details.required_bytes` is the smallest budget that works.
+- `project.already_initialized` (`invalid_argument`): `--init` where `.shipfr/project.md` already exists.
 
-**New after v0.5.0-pre.1:** ticking from the browser (SHIP-271.8): the `EditIssueInput` key `task_item` (`{ line, checked }`, one task-list box by its file line; sent over HTTP by the web page, not a CLI option or an MCP argument) and `actor` on an `issue.edited` event the service made. Moves (SHIP-82, SHIP-103): `issue move` (`issue.move`; `issue_move` over MCP), `--check` and `--override --reason` on `issue move` and `issue edit`, the `EditIssueInput` keys `check` and `override`, `move` on `IssueEdit` (`IssueMove`, `MoveOverride`), `override` on an `issue.edited` event, `MoveReason`, and the error code `workflow.transition_refused`; a status change in a workflow with transitions or gates (the software preset, or a file) is now refused when it breaks them, as is `issue create` into a gated state. Criteria progress on every issue (SHIP-271.7): `criteria_progress` on `IssueSummary` (both sections' checked and total, derived on each read; null when the body can't be read) and `body_line` on `IssueDetail` (the file line the body starts on), so lists and the web show progress without reading each issue. Acceptance criteria and Definition of Done (SHIP-84): `issue ac add|check|uncheck|remove` and `issue dod ...` (`issue.ac.*`, `issue.dod.*`; `issue_criteria` over MCP), `issue create --ac` (`acceptance_criteria` on `CreateIssueInput`), the `EditIssueInput` key `criteria`, `criteria` on `IssueDetail` and `IssueEdit`, the error code `not_found.criterion`, and the diagnostics `criteria.missing_id` (a note, so ADR 0001's example now has two) and `criteria.duplicate_id` (a warning); checking or unchecking, by command or by a new body, is fenced by a claim. Workflows (SHIP-271.4): `workflow show`, `workflow validate` and `workflow use` (`workflow.show`, `workflow.validate`, `workflow.use`; `workflow_show` over MCP), `WorkflowView` and `WorkflowUse`, `states` on `IssueList` and `IssueShow`, statuses as the workflow's slugs (`canceled` joins the simple preset; `IssueStatus` is a string and `ISSUE_STATUSES` and `STATUS_LABEL` are gone, replaced by `SIMPLE_WORKFLOW`, `SOFTWARE_WORKFLOW` and `stateLabel`), `workflow` in a `project.edited` event's `fields`, and the error codes `workflow.invalid` and `workflow.unmapped_status`. An unknown status message now lists `canceled` and has `details.states`. Dependencies (SHIP-76, SHIP-77): `issue dep add` and `issue dep remove` (`issue.dep.add`, `issue.dep.remove`; `issue_dep_add` and `issue_dep_remove` over MCP), the `EditIssueInput` keys `add_blocked_by` and `remove_blocked_by`, `blocked_by` in `changes` and an `issue.edited` event's `fields`, `dependencies` on `IssueEdit`, `blocks` on `IssueShow`, and the error codes `dependency.cycle` and `dependency.cross_project`; text output of `issue show` says `Waits on` where it said `Blocked by`, and adds `Blocks`. Blocks (SHIP-83): `issue block` and `issue unblock` (`issue.block`, `issue.unblock`; `issue_block` and `issue_unblock` over MCP), `issue list --blocked` (`blocked` on `ListIssuesInput`, `blocked_filter` on `IssueList`), `blocked_type`, `blocked_owner` and `blocked_next_action` on `IssueSummary` (and `blocked_reason`, which moved there from `IssueDetail`), the `EditIssueInput` keys `blocked`, `blocked_type`, `blocked_reason`, `blocked_owner` and `blocked_next_action`, those keys in `changes` and an `issue.edited` event's `fields`, and all five fenced by a claim. A `blocked_type` outside the five types is `validation.bad_value`; the three new keys are no longer `metadata.unknown_key` notes. Text output no longer shows a note on an issue that isn't blocked.
+### Exit 3
 
-**New after v0.4.0-pre.1:** links (SHIP-13.4): `issue edit --add-doc`, `--remove-doc` and `--clear documents` (`documents`, `add_documents`, `remove_documents` over MCP and HTTP), `documents` on `IssueDetail` and in `IssueShow`, `linked_issues` on `DocShow`, `documents` in `changes` and in an `issue.edited` event's `fields`, the warning `link.document_unresolved`, and `documents` that is not a list of strings is `validation.wrong_type`. Documentation (SHIP-13.2): `doc mount`, `doc unmount`, `doc list` and `doc show` (`doc.mount`, `doc.unmount`, `doc.list`, `doc.show`, `DocMountResult`, `DocList`, `DocShow`), `documentation` on `ProjectDetail`, the error codes `not_found.document`, `not_found.mount` and `conflict.mount_exists`, `invalid_input` from `doc mount` with `details.reason`, the warnings `documentation.invalid_mount`, `documentation.missing`, `documentation.outside_root`, `documentation.landing_unresolved` and `document.malformed_frontmatter`, and `fields: ["documentation"]` on a `project.edited` event.
+- `scope.no_project` (`not_found`): the current directory is in no registered project, or its nearest project folder (the nearest `.shipfr/project.md`, even inside another registered project's folder) is not registered.
+- `not_found.project` (`not_found`): `--project` matches no registered project.
+  When a registered project is unavailable, so its key can't be read, `details.unavailable` lists each (`uid`, `path`) and the hint says to name it by UID or path.
+- `not_found.issue` (`not_found`): `issue show` found no issue with that ID or UID.
+- `not_found.document` (`not_found`): `doc show`, or `issue edit --add-doc`: the path is not a document of the project.
+  `details.reason` is `path_form` (empty, absolute, a drive letter, a backslash, `%`, a control character, an empty, `.` or `..` segment), `excluded`, `not_markdown`, `outside_mount`, `outside_root`, `missing` or `too_large` (over 1 MiB),
+  or for a record ID `no_record` (no document has it) or `duplicate` (`details.paths` names every document that has it); `details.listed_path` names the listed spelling of a path that differs only in case.
+  The file was not read.
+- `not_found.criterion` (`not_found`): `issue ac` or `issue dod` named an item it can't change: `details.reason` is `missing` (no item has the ID), `removed` (struck through) or `duplicate` (two items share it); nothing was written.
+- `not_found.execution` (`not_found`): `execution show`, `progress`, `handoff` or `resume` found no execution with that ID or UID (`details.reason` `missing`), the issue has none (`none`), or two files share the ID (`duplicate`, with `details.candidates`);
+  `execution resume` of one this machine's `runtime.sqlite` has no record of (`orphaned`).
+- `not_found.agent` (`not_found`): `agent show` or `agent remove` named no profile; `details.agents` lists the known names.
+  (`mcp start --agent` with an unknown name is `invalid_input`, exit 2).
+- `not_found.mount` (`not_found`): `doc list --mount` or `doc unmount` with a key the project doesn't have; `details.mounts` lists its keys.
+- `not_found.binding` (`not_found`): `project unbind` with a key the project doesn't list (or, with `--local`, this machine doesn't bind); `details.repositories` lists its keys.
+- `not_found.milestone` (`not_found`): `milestone show` or `edit`, `issue edit --milestone` or `issue list --milestone` named no milestone of the project, by ID or UID; nothing was written.
+- `project.not_initialized` (`not_found`): `project add` or `project relocate` found no `.shipfr/project.md` at or above the folder.
+- `ready.none` (`not_found`): `issue next`: nothing in the project is ready to start, looking or with `--claim`; nothing was claimed.
+  `details.excluded` counts what was left out by reason ([next](#next)).
+- `mcp.not_on_path` (`not_found`): `mcp doctor`: no `shipfr` on `PATH`, so a client can't start ShipFR's MCP server.
+- `project.not_registered` (`not_found`): `project relocate`: the folder's project (its UID) is not registered; run `project add`.
 
-**New after v0.3.0-pre.1:** Git worktrees ([above](#from-another-git-worktree)): `meta.worktree`, `git` on project records, `RelocateProjectResult.previous_home_branch`, the outcome `branch_accepted` and the previous state `other_worktree`, the error codes `conflict.branch_switched` and `store.git_unavailable`, and the warnings `project.branch_switched`, `project.git_unavailable` and `project.home_branch_recorded`; a copy's hint no longer says "for now". Claims: `issue claim`, `issue renew`, `issue release` and `issue revoke` (`issue.claim`, `issue.renew`, `issue.release`, `issue.revoke`, `IssueClaim`) with `--actor` and `--for`, `mcp start --actor`, `claim` in `issue show`, the error codes `conflict.claim_held` and `conflict.claim_lost`, and the warning `claims.unavailable` (`issue show` couldn't read `runtime.sqlite`, so `claim` is null). Fencing (SHIP-12.6): `issue edit --actor`, a status change refused with `conflict.claim_held` or `conflict.claim_lost` on a claimed issue, the reasons `superseded` and `reset`, `details.submitted`, `generation`, `your_generation` and `epoch` on both, `epoch` in `claim`, and `project reset-claims` (`project.reset-claims`, `ClaimsReset`). `--idempotency-key` on `issue create` and `issue edit` (`idempotency_key` over MCP and HTTP), the error codes `conflict.idempotency_reused`, `conflict.idempotency_pending` and `store.runtime_invalid`, and the warning `idempotency.replayed`. The write journal: interrupted writes are settled by the next write (and, since SHIP-262, when the service starts), the error code `conflict.write_interrupted`, `issue edit` with only `--expected-revision` checks it and changes nothing, and `store.runtime_invalid` now stops every issue write.
+### Exit 4
+
+- `scope.ambiguous` (`ambiguous_project`): several registered projects match `--project`.
+- `identity.ambiguous_id` (`ambiguous_issue`): several issue files have the ID or UID `issue show` was given; `details.candidates` lists each UID, ID, title and file.
+- `conflict.project_moved` (`recovery_required`): a command (or `project add`) ran in a project folder whose UID is registered at another path.
+  The hint says `shipfr project relocate` when the old path no longer holds it, that this folder is a copy when it does, or to fix the old descriptor when it can't be read.
+- `conflict.path_registered` (`recovery_required`): the folder is registered to another project.
+- `conflict.idempotency_pending` (`recovery_required`): `issue create` or `issue edit` with an `--idempotency-key` whose first run stopped mid-write before the write journal (v0.3 or earlier), so ShipFR can't tell whether it was applied; nothing was written.
+  Check the issue, then retry with a new key.
+- `conflict.write_interrupted` (`recovery_required`): `issue edit` (or a retry of the interrupted run's key): a ShipFR write to this issue was killed mid-way and the file changed before it could be settled, so ShipFR left it as it is; nothing was written.
+  `details` has the `file`, `issue_uid`, `operation`, `started_at`, `expected_revision`, `new_revision`, `current_revision` and `idempotency_key`.
+  Check the issue, then edit with `--expected-revision` set to its current revision (with a change or none).
+- `conflict.branch_switched` (`recovery_required`): `issue create`, `issue edit`, `issue claim`, `issue next --claim`, `issue renew` (and `project relocate` on a detached HEAD): the registered checkout is not on its home branch, so the project is paused and nothing was written.
+  `details` has `registered_path`, `home_branch` (null when none is recorded yet), `current_branch` (null when detached) and `head` (the detached commit, else null).
+  The hint gives `git -C <path> switch <home>`, `shipfr project relocate` to accept the branch, and `git worktree add` to keep the branch's work.
+- `conflict.project_present` (`recovery_required`): `project relocate`: the registered path still holds the project (this folder is a copy, not a move), or its descriptor can't be read or parsed, so a move can't be told from a copy; nothing was written.
+- `workflow.unmapped_status` (`conflict`): `workflow use`: some issues have statuses the new workflow doesn't have; `details.issues` lists them and `details.statuses` the statuses, and the hint gives `--map`.
+  Nothing was written.
+- `dependency.cycle` (`conflict`): `issue dep add`: the issue would wait on itself, or on an issue that already waits on it directly or through others; nothing was written.
+  `details.cycle` is the path, each step with `uid` and `id`.
+- `execution.ended` (`conflict`): a write to, or a resume of, an execution that ended (`details.outcome`, `details.ended_at`); start a new one.
+  Nothing was written but the end of one whose lease ran out.
+- `execution.wrong_agent` (`conflict`): `execution resume` of an execution under another profile, or started without one by another actor (`details.agent`, `details.actor`).
+  Nothing was written.
+- `execution.full` (`conflict`): an entry would take the execution file past 1 MiB; hand off, release and start a new one.
+  Nothing was written.
+- `conflict.key_taken` (`conflict`): `project create` with a key a registered project has; `details.project` names it.
+  Nothing was written.
+- `conflict.folder_exists` (`conflict`): `project create` where `<home>/<folder>` exists, whatever it is; `details.path`.
+  Nothing was written.
+- `conflict.agent_exists` (`conflict`): `agent add` with a name in use; `details.agent` is the existing profile.
+  Nothing was written.
+- `conflict.mount_exists` (`conflict`): `doc mount`: another mount has the key or the path, or one mount would be inside the other; `details` names it.
+  Nothing was written.
+- `conflict.binding_taken` (`conflict`): `project bind`: the repository and `path_base` are bound here already (`details.reason` `repository`), the descriptor lists the key with another remote or `path_base` (`key`), or the folder is inside a registered project's folder (`inside_project`);
+  `details.project` names the holder.
+  Nothing was written.
+- `conflict.issue_exists` (`conflict`): `issue create`: a file kept appearing with the chosen name while ShipFR numbered it (3 tries); nothing was written.
+  Retry once the other program has finished.
+- `conflict.document_exists` (`conflict`): `doc create`: a file or link already has the path (`details.path`).
+  Nothing was written.
+- `conflict.project_not_empty` (`conflict`): `import backlog --apply`: the project has issues, milestones, a planned path or `extensions.backlog` (`details.collisions`), or a planned file appeared during the run (undone, `details.undone`).
+  Nothing is left of the import.
+- `conflict.already_imported` (`conflict`): `import backlog --apply`: the project's import finished already (`details.origin`).
+  Nothing was written.
+- `conflict.source_changed` (`conflict`): `import backlog --apply`: the folder's revision is not the `--source-revision` given (`details.expected_revision`, `details.current_revision`); run the dry run again.
+  Nothing was written.
+- `conflict.import_diverged` (`conflict`): `import backlog --apply` resuming an unfinished import whose source changed or whose written file differs from the plan (`details.paths`).
+  Nothing was written.
+- `conflict.stale_revision` (`conflict`): `issue edit` or `doc update`: the file no longer has the expected revision, or changed while ShipFR was writing; nothing was written.
+  `details.current_revision` is the revision now.
+  `mcp setup --write`: the client's file changed while ShipFR wrote it (`details.path`).
+- `setup.entry_exists` (`conflict`): `mcp setup --write`: the client's file has an entry of that name with another `command` or `args`; `details.current` and `details.wanted`.
+  Nothing was written; `--replace` or another `--name`.
+- `conflict.idempotency_reused` (`conflict`): the `--idempotency-key` was already used for other values, another project or the other command; nothing was written.
+  `details` has the `idempotency_key`, `operation` and `created_at`.
+- `project.archived` (`conflict`): a write (`issue create`, `issue edit`, a move, a dependency, a comment, a doc write, `workflow use`...), a claim or `issue next` in an archived project; `details` has `uid`, `path` and `archived_at`, and the hint gives `shipfr project unarchive <ref>`.
+  Nothing was written.
+- `conflict.claim_held` (`conflict`): `issue claim`, `renew` or `release`, or `issue edit --status`, `issue block` or `issue unblock` on an issue someone else holds a live claim on; nothing changed.
+  For an edit `details.submitted` has the fields sent.
+  `details` has the owner's `actor` and `via`, the `generation`, `claimed_at` and `expires_at`.
+  The hint says CLI commands by one actor share its claims, so each agent needs its own `--actor`.
+- `conflict.claim_lost` (`conflict`): `issue renew`, or `issue edit --status`, `issue block` or `issue unblock` after your claim ended: `details.reason` is `expired`, `released`, `revoked`, `superseded`, `reset` or `never`, with `generation`, `your_generation` and `epoch`;
+  for an edit `details.submitted`.
+  The hint ends with the command to claim it again.
+
+### Exit 5
+
+- `validation.failed` (`validation_failed`): the descriptor breaks file format v1 (`project add`, `project relocate`, or any write to the project, `issue create` included), or `issue edit` was asked to write an issue with errors; `details.diagnostics` lists every problem.
+- `workflow.transition_refused` (`validation_failed`): `issue move`, `issue edit --status`, `issue create --status` or `issue submit`: the move isn't a transition of the workflow, a gate of the state entered doesn't hold, or (submit) no review state can be reached (`review_state`);
+  `details.reasons` lists every reason ([moving](#moving-an-issue)).
+  Nothing was written.
+- `workflow.invalid` (`validation_failed`): `workflow validate` of an invalid workflow, `workflow use` of one, or any issue write while the project's workflow is invalid; `details` has `workflow`, `file` and `diagnostics`.
+  Nothing was written.
+  Fix the file or `shipfr workflow use simple`.
+- `edit.refused` (`validation_failed`): `issue edit` or `doc update`: a field is written so that ShipFR can't change it without touching other bytes (an alias, anchor, tag, a value over several lines, or a comment inside a list or estimate, `refused.value_comment`);
+  `details.diagnostics` has the `refused.*` diagnostic, with the field in `key`.
+- `setup.config_invalid` (`validation_failed`): `mcp setup`: the client's file isn't JSON (RFC 8259, no duplicate keys) or TOML 1.0, or its `mcpServers` isn't an object; `details.path`, `details.line`.
+  It is never written.
+- `setup.config_unsupported` (`validation_failed`): `mcp setup --write`: the entry can't be added or changed as a whole table or member (an inline `mcp_servers` table, dotted keys, an `args` over several lines); nothing was written.
+  The hint gives the client's own command.
+- `import.differences` (`validation_failed`): `import backlog --verify`: a record maps back to something else than its source, or is on one side only, or the origin is missing or unfinished; `details.report` is the whole check.
+  Nothing was written.
+- `import.records_invalid` (`validation_failed`): `import backlog --dry-run` or `--apply`: a planned record would be refused (a level-1 or level-6 heading inside a marked section, a duplicate ID, a file that can't be read) or written invalid;
+  `details.invalid` lists each with its diagnostics and `details.report` is the whole report.
+  Nothing was written.
+- `import.unmapped_status` (`validation_failed`): `import backlog --dry-run` or `--apply`: a status is no state of the workflow the import maps onto; `details.statuses` lists them and `details.report` is the whole report.
+  Nothing was written.
+- `import.source_invalid` (`validation_failed`): `import backlog`: the folder is missing, has no config (`config.yml` inside or `backlog.config.yml` beside it), its config doesn't parse, or it is not the folder `backlog.config.yml` names (`details.reason`, `details.diagnostics`).
+  Nothing was written.
+- `schema.unsupported` (`schema_unsupported`): `issue edit` on an issue, or `issue create` or `issue edit` in a project, with a newer schema.
+  Reads and `project add` show such a project read-only with a `schema.unsupported` warning instead.
+
+### Exit 6
+
+- `project.unavailable` (`store_unavailable`): a command named a registered project whose folder or `.shipfr/project.md` can't be read (moved, deleted, not mounted, unreadable), by UID or path, or ran in it; `details` has `uid` and `path`.
+  The hint gives `shipfr project relocate` and `shipfr project unregister <uid>`.
+- `store.registry_invalid` (`store_unavailable`): `config.json` can't be read; it is never overwritten.
+- `store.agents_invalid` (`store_unavailable`): `agents.json` can't be read, isn't valid JSON, is newer or holds a malformed or repeated profile; it is never overwritten.
+- `store.locked` (`store_unavailable`): another ShipFR process holds the registry lock or the project's lock, or (`project relocate`) the registration changed while relocating; retryable.
+- `store.runtime_invalid` (`store_unavailable`): `issue create`, `issue edit` or a claim command found `runtime.sqlite` unusable: `details.reason` is `unreadable`, `not_a_file`, `not_a_database`, `damaged`, `foreign` (another program's database) or `newer_schema` (with `schema_version`).
+  It is never recreated or written; nothing was written.
+  Reads still work.
+- `store.git_unavailable` (`store_unavailable`): `issue create`, `issue edit`, `issue claim` or `issue renew` on a project whose registry entry records a Git repository, when `git` can't be run or the checkout is no longer in that repository: ShipFR can't tell the branch, so nothing was written.
+  Install Git or fix `PATH`; if the folder left Git for good, run `shipfr project relocate` there.
+- `service.unavailable` (`store_unavailable`): a request to the running service got no answer (a reset, a 30 s timeout, or an answer that isn't ShipFR's), so it may have been applied; or a `service` command found a live process holding the service lock that doesn't answer (ShipFR never kills it).
+  Retryable once checked; `details.sent` says whether the request left.
+- `service.refused` (`store_unavailable`): the service refused the request: no or a wrong token (or, from a browser, no valid session), or a foreign Host or Origin; `details.reason` is `token`, `host` or `origin`.
+  The CLI reads the token from the service's own record, so this means another program's request or a record replaced by hand.
+- `service.version_mismatch` (`store_unavailable`): MCP only: the running service is another version of ShipFR, so the call was not sent and nothing was written.
+  Run `shipfr service stop`; the next call starts this version.
+  For CLI commands it is a warning and the command runs in-process.
+- `service.start_failed` (`io_failure`): `service start`: the service couldn't start (the `--port` is taken, the data folder can't be written); `details.log_tail` has the log's last lines.
+  Nothing is left running, and no lock or record.
+- `mcp.handshake_failed` (`io_failure`): `mcp doctor`: the `shipfr mcp start` it started exited, didn't finish its handshake within 10 s, spoke no agreed protocol, or resolved another project; `details.reason` (`exited`, `timeout`, `protocol` or `project`) and `details.stderr` (its last 2 KiB).
+- `io.failure` (`io_failure`): a filesystem operation failed, such as listing `.shipfr/issues/` or writing or creating an issue (a read-only folder, a full disk, `.shipfr/issues` that is a file; the old file is left complete, and a failed create leaves no file),
+  or `issue edit` refused a symbolic link, a hard-linked or a read-only file, or an edit that would make the file larger than 1 MiB.
+
+## Changes by version
+
+**New after v0.11.0-pre.4:** comments ([ADR 0021](../../../docs/adr/0021-comments-are-one-markdown-file-each.md)):
+`issue comment` and `issue comments` (`issue.comment`, `issue.comments`; `addComment` and `listComments` on `ShipfrApi`, `POST /v1/addComment` and `POST /v1/listComments`;
+MCP's `issue_comment` and `issue_comments` ([tools](../../mcp/docs/tools.md))), `AddCommentInput`, `CommentAdd`, `CommentAuthor`,
+`CommentView`, `CommentList`, `CommentPage`, `IssueComments` and `COMMENT_BODY_MAX`; `comments` on `IssueShow`; search hits of kind `comment` (`CommentHit`), index schema 5;
+the context pack's `## Comments` (`sections.comments`, `ContextComment`, the source kind `comment`, the omitted section `comments`); the warning `comments.unreadable`; and the event `comment.added` with `comment` on the change.
+A comment file created, edited or removed outside ShipFR while the service runs is the event `comment.changed`, whose `comment.uid` may be null;
+the browser may call `listComments` (ADR 0020). Ready work leaves out a parent while one of its sub-issues is open: `sub_issues` in `excluded` (`ReadyExclusion`, `READY_EXCLUSIONS`) and in `ready.none`'s `details.excluded`.
+`issue rank --clear` (MCP `to: none`) writes `null` over a `rank` that isn't one, and a move between issues whose IDs are too long for a rank to fit is `invalid_input` with `details.reason` `no_room`.
+An edit's `issue.criteria_progress` is the progress after the change.
+Archiving, unarchiving and unregistering a project ([above](#archiving-and-unregistering-a-project)): `project archive`,
+`project unarchive` and `project unregister` (`project.archive`, `project.unarchive`, `project.unregister`; `archiveProject`, `unarchiveProject` and `unregisterProject` on `ShipfrApi`, `POST /v1/archiveProject`, `/v1/unarchiveProject` and `/v1/unregisterProject`; no MCP tool), `ArchiveProjectInput`,
+`ProjectArchiveResult` and `ProjectUnregisterResult`; `archived_at` on project records; the errors and warnings `project.archived` (exit 4) and `project.unavailable` (exit 6), which replaces `not_found.project` for a project that is registered but can't be read;
+`details.unavailable` on `not_found.project`; `search --archived` (`archived` on `SearchInput`), and `unavailable` (`UnavailableProject`) and `archived_left_out` on `SearchResult`; the events `project.archived`, `project.unarchived` and `project.unregistered`.
+Text output labels a missing project `unavailable`.
+The Backlog.md import runs on ADR 0019's pipeline ([above](#importing-from-backlogmd)): its command is `import backlog-md`, with `backlog` kept as an alias, and the `--json` envelope's `command` is `import.backlog-md` for both names (it was `import.backlog`); printed commands say `backlog-md`.
+`--verify` checks in two levels: `levels` on `BacklogImportCheck` and `level` on each `ImportDifference`, and a difference an edit since the import makes is now named in ShipFR's terms (`status` `todo`, `blocked_by`) instead of Backlog.md's.
+`@shipfr/contracts` adds the import bundle's types (`ImportBundleHeader`, `BundleRecord` and its kinds, `BUNDLE_RECORD_KEYS`, `IMPORT_BUNDLE_VERSION`).
+
+**New after v0.10.0-pre.2:** the manual order ([ADR 0018](../../../docs/adr/0018-manual-order.md)): `issue rank` (`issue.rank`; `rankIssue` on `ShipfrApi`, `POST /v1/rankIssue`; MCP's `issue_rank`, for thirty-seven tools), `RankIssueInput`, `IssueRank`, `RankedIssue`, `RankPlace` and `RANK_PLACES`,
+`rank` on `IssueSummary` (so on `issue list` rows and in `issue show`) and on `ReadyIssue`, the optional issue key `rank`, the warning `rank.invalid`, and `fields: ["rank"]` on an `issue.edited` event.
+`issue list` and `issue_list` now follow the manual order (an issue never ranked at its readable number, as before), and ready work orders by priority and then that order; a ready cursor from an earlier version is `invalid_input`.
+
+**New after v0.9.0-pre.1:** writable documents and record IDs ([ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#writable-documents)):
+`doc create` and `doc update` (alias `doc edit`; `doc.create`, `doc.update`; `createDoc` and `updateDoc` on `ShipfrApi` and over HTTP; MCP's `doc_create` and `doc_update`, for thirty-one tools), `CreateDocInput`, `UpdateDocInput`, `DocWriteResult`, `RECORD_ID_PATTERN` and `DECISION_STATUSES`;
+`doc show` by record ID; `--series` and `--status` on `doc list` (`series` and `status` on `ListDocsInput`); `id` and `status` on `DocumentSummary`; `editable` on a mount;
+the error code `conflict.document_exists`, the refusal reasons `no_record` and `duplicate` on `not_found.document`, and the warnings `document.duplicate_id` and `document.bad_value`.
+A `document.changed` event now also comes from `shipfr`.
+Repository bindings ([ADR 0016](../../../docs/adr/0016-the-shipfr-home-and-repository-bindings.md)): `project bind` and `project unbind` (`project.bind`, `project.unbind`; `bindRepository` and `unbindRepository` on `ShipfrApi` and over HTTP; no MCP tool), `BindRepositoryInput`,
+`UnbindRepositoryInput`, `BindingResult`, `ProjectRepository`, `repositories` on `ProjectDetail` (so in `project show` and `project_show`), `meta.binding` ([above](#through-a-repository-binding)), `route` and `binding` in `server_info`'s and `mcp doctor`'s project,
+`## Repositories` in the context pack with `sections.repositories`, the source kind `descriptor` and the omitted section `repositories`, `details.bind` on `scope.no_project`, the error codes `conflict.binding_taken`, `binding.not_a_repository` and `not_found.binding`,
+the warnings `repositories.invalid` and `project.binding_stale`, and `fields: ["repositories"]` on a `project.edited` event.
+The descriptor's `repositories` is no longer a reserved key.
+Milestones (ADR 0017): `milestone create`, `list`,
+`show` and `edit` (`milestone.create`, `milestone.list`, `milestone.show`, `milestone.edit`; `createMilestone`, `listMilestones`, `showMilestone`, `editMilestone` on `ShipfrApi` and over HTTP; MCP's `milestone_create`, `milestone_list`, `milestone_show` and `milestone_edit`, for thirty-five tools),
+`milestone` on `EditIssueInput` and `ListIssuesInput` (`issue edit --milestone`, `--no-milestone`, `issue list --milestone`), `milestone_uid` on `IssueDetail` and in `changes`, `milestone` on `IssueShow`, `milestone_filter` on `IssueList`,
+the error code `not_found.milestone` and the warning `link.milestone_unresolved`.
+`milestone_uid` is no longer a reserved key.
+A milestone written by ShipFR or changed in `.shipfr/milestones/` outside it gives a `project.edited` event with `fields: ["milestones"]`.
+Body sections ([ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#issue-body-sections)): `issue note` (`issue.note`; `section` on `EditIssueInput`, so over HTTP; MCP's `issue_section`, for thirty-six tools), `SectionEditInput`,
+`SectionEdit` (`section` on `IssueEdit`), `SECTION_SHORT_NAMES`, and `details.reason` `criteria_section`, `heading_in_text`, `unclosed_fence` and `empty` on `invalid_input`.
+List filters: `issue list --label`, `--assignee` and `--type` (`label`, `assignee` and `type` on `ListIssuesInput` and `issue_list`), with `label_filter`, `assignee_filter` and `type_filter` on `IssueList`; every filter combines with `--status`, `--blocked`, `--parent` and `--milestone`.
+The ShipFR home ([ADR 0016](../../../docs/adr/0016-the-shipfr-home-and-repository-bindings.md)): `project create`, `home` and `home set` (`project.create`, `home.show`, `home.set`; `createProject`, `home` and `setHome` on `ShipfrApi` and over HTTP; no MCP tool), `CreateProjectInput`,
+`CreateProjectResult`, `HomeInfo`, `SetHomeInput`, `SetHomeResult`, `location` on each `project list` row (`ProjectListItem`) with the list's `home`, `home` on `WorkspaceInfo`, `SHIPFR_PROJECTS_HOME`, the error codes `conflict.key_taken` and `conflict.folder_exists`,
+and the warning `home.overridden` ([above](#the-shipfr-home)).
+Sub-issues ([ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md)): dotted IDs (`ATL-42.1`), `issue create --parent` and `--type`, `issue edit --parent`, `--no-parent`,
+`--type` and `--no-type` (`parent` and `type` on `CreateIssueInput` and `EditIssueInput`, so over HTTP and MCP), `issue list --parent` (`parent` on `ListIssuesInput`, `parent_filter` on `IssueList`), `type` and `parent_uid` on `IssueDetail` and in `changes`, `parent`,
+`children` and `children_progress` on `IssueShow`, `details.reason` `cycle` on `invalid_input`, and the warnings `link.parent_unresolved` and `link.parent_cycle`.
+`parent_uid` and `type` are no longer reserved keys.
+The Backlog.md import (ADR 0017): `import backlog <folder>` with `--dry-run`, `--apply --source-revision` or `--verify` (`import.backlog`; `importBacklog` on `ShipfrApi` and over HTTP; no MCP tool), `ImportBacklogInput`, `BacklogImportReport`, `BacklogImportApplied`,
+`BacklogImportCheck` ([above](#importing-from-backlogmd)), the error codes `import.source_invalid`, `import.unmapped_status`, `import.records_invalid`, `import.differences`, `conflict.project_not_empty`, `conflict.already_imported`, `conflict.source_changed` and `conflict.import_diverged`,
+and a `project.edited` event with `fields: ["import"]`.
+
+**New after v0.7.0-pre.1:** the context pack: `context` and `issue context` (`issue.context`; `issueContext` on `ShipfrApi` and over HTTP; MCP's `issue_context`, for twenty-nine tools), `IssueContextInput`, `IssueContext` and its section records, the bounds `CONTEXT_BUDGET_DEFAULT`,
+`CONTEXT_BUDGET_MIN`, `CONTEXT_BUDGET_MAX`, `CONTEXT_ROW_LIMIT`, `CONTEXT_PREREQUISITE_HANDOFF_BYTES` and `CONTEXT_CUT_MIN_BYTES`, the error code `context.budget_too_small` and the warning `context.omitted`.
+Submit for review:
+`issue submit` (`issue.submit`; `submitIssue` on `ShipfrApi`, `POST /v1/submitIssue`; MCP's `issue_submit`, for twenty-eight tools), `SubmitIssueInput` and `IssueSubmit`, the move reason `review_state`, `details.submit` on `workflow.transition_refused`, and the warning `execution.no_revision`.
+Progress and handoffs: `execution progress` and `execution handoff` (`execution.progress`, `execution.handoff`; `postProgress` and `postHandoff` on `ShipfrApi` and over HTTP; MCP's `execution_progress` and `execution_handoff`, for twenty-seven tools), `PostProgressInput`, `PostHandoffInput`,
+`ExecutionPost`, the bounds `EXECUTION_FACT_MAX`, `EXECUTION_ITEM_MAX`, `EXECUTION_ITEMS_MAX` and `EXECUTION_ENTRY_MAX_BYTES`, and `execution.updated` for each entry they append.
+Resuming after a restart: `execution resume` (`execution.resume`; `resumeExecution` on `ShipfrApi` and over HTTP; MCP's `execution_resume`), `ExecutionResume` and `ResumeExecutionInput`, the error code `execution.wrong_agent`, `details.reason` `orphaned` on `not_found.execution`,
+`details.execution` on `conflict.claim_lost` with `superseded`, the change kind `execution.updated`, and `ExecutionSummary.session` naming the session that holds the execution now.
+A clean MCP close keeps a claim with a live execution until its lease ends. executions: `execution start`, `execution list` and `execution show` (`execution.*`; `startExecution`, `listExecutions` and `showExecution` on `ShipfrApi` and over HTTP; MCP's `execution_list` and `execution_show`),
+`--start` on `issue claim` and `issue next` (`start` on `ClaimIssueInput` and `NextIssueInput`, MCP's `issue_claim` and `issue_next`), `execution` on `IssueClaim`, `NextIssue` and `IssueShow`, the change kinds `execution.started` and `execution.ended`, the error codes `not_found.execution`,
+`execution.ended` and `execution.full`, and the diagnostics `execution.unknown_entry`, `execution.entry_order` and `execution.end_mismatch`.
+`issue release` now takes the project lock.
+Agent profiles: `agent add`, `agent list`, `agent show` and `agent remove` (`agent.*`; `addAgent`, `listAgents`, `showAgent` and `removeAgent` on `ShipfrApi` and over HTTP; no MCP tool), `AgentProfile`, `AgentList`, `AgentChange`, `mcp start --agent`,
+`agent` and `session` on `ClaimView` and in `conflict.claim_held` and `conflict.claim_lost` details, `meta.attribution` on MCP write results, `agent` and `session` on change events, and the error codes `not_found.agent`, `conflict.agent_exists` and `store.agents_invalid`.
+Connecting an MCP client: `mcp setup` and `mcp doctor` (`mcp.setup`, `mcp.doctor`; `McpSetup`, `McpDoctor`, `McpCheck` and the rest on `McpControl`), MCP's `server_info` tool (`server.info`, `ServerInfo`), the error codes `setup.config_invalid`, `setup.config_unsupported`, `setup.entry_exists`,
+`mcp.not_on_path`, `mcp.handshake_failed` and `mcp.no_tools`, and the warnings `setup.agent_shared`, `mcp.path_mismatch`, `mcp.client_not_configured`, `mcp.client_entry_differs`, `scope.no_project` and `scope.unresolved`.
+
+**New after v0.6.0-pre.1:** claim holders in lists: `claim` on each `issue list` row (`IssueListItem`, so in `issue_list` and `listIssues` too), and text output's `claimed by` marker and `Claimed` section.
+Next: `issue next` and its alias `next` (`issue.next`; `issue_next` over MCP; `nextIssue` on `ShipfrApi`, `POST /v1/nextIssue`), `NextIssueInput`, `NextIssue` and the error code `ready.none`.
+Ready work: `issue ready` (`issue.ready`; `issue_ready` over MCP; `readyIssues` on `ShipfrApi`, `POST /v1/readyIssues`), `ReadyIssuesInput`, `ReadyList`, `ReadyIssue`, `ReadyExclusion`, `READY_EXCLUSIONS`, `READY_PAGE_DEFAULT` and `READY_PAGE_MAX`.
+Paging: `--limit` and `--cursor` on `issue list` and `doc list` (`limit` and `cursor` on `ListIssuesInput` and `ListDocsInput`, so over HTTP too), `next_cursor` on `IssueList`, and `total` and `next_cursor` on `DocList`;
+`IssuePage` and `DocPage` are gone (MCP returns `IssueList` and `DocList`), and `LIST_PAGE_DEFAULT` and `LIST_PAGE_MAX` are new.
+MCP cursors for `issue_list` and `doc_list` from an earlier version are refused.
+`workflow use` replaces a `workflow` written as a list or a mapping (an invalid workflow) with the one value, and when it still can't (a comment inside it, an anchor, a nested value) its `edit.refused` hint names the line to replace and `details.line`.
+An outside edit of the workflow file the descriptor names gives a `project.edited` event with `fields: ["workflow"]`.
+
+**New after v0.5.0-pre.1:** ticking from the browser: the `EditIssueInput` key `task_item` (`{ line, checked }`, one task-list box by its file line; sent over HTTP by the web page, not a CLI option or an MCP argument) and `actor` on an `issue.edited` event the service made.
+Moves: `issue move` (`issue.move`; `issue_move` over MCP), `--check` and `--override --reason` on `issue move` and `issue edit`, the `EditIssueInput` keys `check` and `override`, `move` on `IssueEdit` (`IssueMove`, `MoveOverride`), `override` on an `issue.edited` event, `MoveReason`,
+and the error code `workflow.transition_refused`; a status change in a workflow with transitions or gates (the software preset, or a file) is now refused when it breaks them, as is `issue create` into a gated state.
+Criteria progress on every issue: `criteria_progress` on `IssueSummary` (both sections' checked and total, derived on each read; null when the body can't be read) and `body_line` on `IssueDetail` (the file line the body starts on), so lists and the web show progress without reading each issue.
+Acceptance criteria and Definition of Done: `issue ac add|check|uncheck|remove` and `issue dod ...` (`issue.ac.*`, `issue.dod.*`; `issue_criteria` over MCP), `issue create --ac` (`acceptance_criteria` on `CreateIssueInput`), the `EditIssueInput` key `criteria`,
+`criteria` on `IssueDetail` and `IssueEdit`, the error code `not_found.criterion`, and the diagnostics `criteria.missing_id` (a note, so ADR 0001's example now has two) and `criteria.duplicate_id` (a warning); checking or unchecking, by command or by a new body, is fenced by a claim.
+Workflows: `workflow show`, `workflow validate` and `workflow use` (`workflow.show`, `workflow.validate`, `workflow.use`; `workflow_show` over MCP), `WorkflowView` and `WorkflowUse`, `states` on `IssueList` and `IssueShow`,
+statuses as the workflow's slugs (`canceled` joins the simple preset; `IssueStatus` is a string and `ISSUE_STATUSES` and `STATUS_LABEL` are gone, replaced by `SIMPLE_WORKFLOW`, `SOFTWARE_WORKFLOW` and `stateLabel`), `workflow` in a `project.edited` event's `fields`,
+and the error codes `workflow.invalid` and `workflow.unmapped_status`.
+An unknown status message now lists `canceled` and has `details.states`.
+Dependencies: `issue dep add` and `issue dep remove` (`issue.dep.add`, `issue.dep.remove`; `issue_dep_add` and `issue_dep_remove` over MCP), the `EditIssueInput` keys `add_blocked_by` and `remove_blocked_by`, `blocked_by` in `changes` and an `issue.edited` event's `fields`,
+`dependencies` on `IssueEdit`, `blocks` on `IssueShow`, and the error codes `dependency.cycle` and `dependency.cross_project`; text output of `issue show` says `Waits on` where it said `Blocked by`, and adds `Blocks`.
+Blocks: `issue block` and `issue unblock` (`issue.block`, `issue.unblock`; `issue_block` and `issue_unblock` over MCP), `issue list --blocked` (`blocked` on `ListIssuesInput`, `blocked_filter` on `IssueList`), `blocked_type`,
+`blocked_owner` and `blocked_next_action` on `IssueSummary` (and `blocked_reason`, which moved there from `IssueDetail`), the `EditIssueInput` keys `blocked`, `blocked_type`, `blocked_reason`, `blocked_owner` and `blocked_next_action`, those keys in `changes` and an `issue.edited` event's `fields`,
+and all five fenced by a claim.
+A `blocked_type` outside the five types is `validation.bad_value`; the three new keys are no longer `metadata.unknown_key` notes.
+Text output no longer shows a note on an issue that isn't blocked.
+
+**New after v0.4.0-pre.1:** links: `issue edit --add-doc`, `--remove-doc` and `--clear documents` (`documents`, `add_documents`, `remove_documents` over MCP and HTTP), `documents` on `IssueDetail` and in `IssueShow`, `linked_issues` on `DocShow`,
+`documents` in `changes` and in an `issue.edited` event's `fields`, the warning `link.document_unresolved`, and `documents` that is not a list of strings is `validation.wrong_type`.
+Documentation: `doc mount`, `doc unmount`, `doc list` and `doc show` (`doc.mount`, `doc.unmount`, `doc.list`, `doc.show`, `DocMountResult`, `DocList`, `DocShow`), `documentation` on `ProjectDetail`, the error codes `not_found.document`, `not_found.mount` and `conflict.mount_exists`,
+`invalid_input` from `doc mount` with `details.reason`, the warnings `documentation.invalid_mount`, `documentation.missing`, `documentation.outside_root`, `documentation.landing_unresolved` and `document.malformed_frontmatter`, and `fields: ["documentation"]` on a `project.edited` event.
+
+**New after v0.3.0-pre.1:** Git worktrees ([above](#from-another-git-worktree)): `meta.worktree`, `git` on project records, `RelocateProjectResult.previous_home_branch`, the outcome `branch_accepted` and the previous state `other_worktree`,
+the error codes `conflict.branch_switched` and `store.git_unavailable`, and the warnings `project.branch_switched`, `project.git_unavailable` and `project.home_branch_recorded`; a copy's hint no longer says "for now".
+Claims: `issue claim`, `issue renew`, `issue release` and `issue revoke` (`issue.claim`, `issue.renew`, `issue.release`, `issue.revoke`, `IssueClaim`) with `--actor` and `--for`, `mcp start --actor`, `claim` in `issue show`, the error codes `conflict.claim_held` and `conflict.claim_lost`,
+and the warning `claims.unavailable` (`issue show` couldn't read `runtime.sqlite`, so `claim` is null).
+Fencing: `issue edit --actor`, a status change refused with `conflict.claim_held` or `conflict.claim_lost` on a claimed issue, the reasons `superseded` and `reset`, `details.submitted`, `generation`, `your_generation` and `epoch` on both, `epoch` in `claim`,
+and `project reset-claims` (`project.reset-claims`, `ClaimsReset`).
+`--idempotency-key` on `issue create` and `issue edit` (`idempotency_key` over MCP and HTTP), the error codes `conflict.idempotency_reused`, `conflict.idempotency_pending` and `store.runtime_invalid`, and the warning `idempotency.replayed`.
+The write journal: interrupted writes are settled by the next write (and when the service starts), the error code `conflict.write_interrupted`, `issue edit` with only `--expected-revision` checks it and changes nothing, and `store.runtime_invalid` now stops every issue write.
 
 **New after v0.2.0-pre.1:** `shipfr open` (`open`, `WebOpen`) and the warning `browser.open_failed`; `service.refused` carries `details.reason`.
 
-**New after v0.1.0-pre.2:** `issue create` (`issue.create`, `IssueCreate`) and the error code `conflict.issue_exists`; `service start`, `service status` and `service stop` (`service.*`, `ServiceStart`, `ServiceStatus`, `ServiceStop`), the error codes `service.unavailable`, `service.refused` and `service.start_failed`, the warning `service.version_mismatch`, and `service.unavailable` is retryable. `shipfr mcp start` and its six tools, with the error code `service.version_mismatch` for MCP. `issue list` rows (and `issue edit`'s `issue`) carry the file's `revision`. Text output of `issue list` and `issue show` shows the priority's label (`High`), as `issue edit` already did; `--json` keeps the slug.
+**New after v0.1.0-pre.2:** `issue create` (`issue.create`, `IssueCreate`) and the error code `conflict.issue_exists`;
+`service start`, `service status` and `service stop` (`service.*`, `ServiceStart`, `ServiceStatus`, `ServiceStop`), the error codes `service.unavailable`, `service.refused` and `service.start_failed`, the warning `service.version_mismatch`, and `service.unavailable` is retryable.
+`shipfr mcp start` and its six tools, with the error code `service.version_mismatch` for MCP.
+`issue list` rows (and `issue edit`'s `issue`) carry the file's `revision`.
+Text output of `issue list` and `issue show` shows the priority's label (`High`), as `issue edit` already did; `--json` keeps the slug.
 
-**Changed after v0.1.0-pre.1:** a command run in a moved or copied project's folder fails with `conflict.project_moved` (exit 4) instead of `scope.no_project` (exit 3), and a project folder nested inside another registered project's folder is no longer taken for the outer project. The refusals that named the status (`refused.status_alias`, `_anchor`, `_tag`, `_not_scalar`, `_multiline`) are now `refused.value_alias`, `refused.value_anchor`, `refused.value_tag`, `refused.value_not_scalar` and `refused.value_multiline`, for every field `issue edit` changes, with the field in the diagnostic's `key`. `refused.value_comment` and `refused.value_shape` are new, for labels and the estimate. `IssueEdit.changes[]` entries for `labels`, `estimate` and `body` carry a list, an object and text in `previous` and `value`. New values that YAML 1.1 reads as booleans (`yes`, `no`, `on`, `off`, `y`, `n`, `true`, `false`, any case) are written double-quoted ([editing profile](../../markdown/docs/editing-profile.md)); text output says `1 point`, `1 hour` and `1 day`; a closed stdout no longer crashes a command.
+**Changed after v0.1.0-pre.1:** a command run in a moved or copied project's folder fails with `conflict.project_moved` (exit 4) instead of `scope.no_project` (exit 3), and a project folder nested inside another registered project's folder is no longer taken for the outer project.
+The refusals that named the status (`refused.status_alias`, `_anchor`, `_tag`, `_not_scalar`, `_multiline`) are now `refused.value_alias`, `refused.value_anchor`, `refused.value_tag`, `refused.value_not_scalar` and `refused.value_multiline`, for every field `issue edit` changes,
+with the field in the diagnostic's `key`.
+`refused.value_comment` and `refused.value_shape` are new, for labels and the estimate.
+`IssueEdit.changes[]` entries for `labels`, `estimate` and `body` carry a list, an object and text in `previous` and `value`.
+New values that YAML 1.1 reads as booleans (`yes`, `no`, `on`, `off`, `y`, `n`, `true`, `false`, any case) are written double-quoted ([editing profile](../../markdown/docs/editing-profile.md)); text output says `1 point`, `1 hour` and `1 day`; a closed stdout no longer crashes a command.
 
 Diagnostic codes (`validation.*`, `identity.*`, `link.*`, `malformed.*`, `file.unreadable`, `registry.*` and the rest) are listed in [core's validation reference](../../core/docs/validation.md) and the [editing profile](../../markdown/docs/editing-profile.md).
