@@ -141,10 +141,12 @@ export type ImportRecordKind =
 	| "milestone"
 	| "archived_milestone"
 	| "document"
-	| "decision";
+	| "decision"
+	/** A bundle's comment record, written as a comment file (SHIP-293.6). */
+	| "comment";
 
 /** What a count is of: a record kind the import writes, or one a bundle holds that it keeps out or links. */
-export type ImportCountKind = ImportRecordKind | "person" | "comment" | "attachment";
+export type ImportCountKind = ImportRecordKind | "person" | "attachment";
 
 /** How many records of a kind the source holds, by their source status (`(none)` for a record without one). */
 export interface ImportCount {
@@ -202,7 +204,7 @@ export type ImportLossyItem =
 	| "attachment_link"
 	/** Person records are used only through `people`: no person is written. */
 	| "person"
-	/** Comments are not imported yet (`comments: wait`, until SHIP-293.6) or skipped (`comments: skip`). */
+	/** Comments are skipped (`comments: skip`). */
 	| "comment"
 	/** A field or relation type name that is not a plain key becomes one in the extension (`Story points` to `story_points`). */
 	| "field_key"
@@ -229,7 +231,7 @@ export interface ImportPlannedFile {
 
 /** One Backlog.md key or section, where it goes in ShipFR and how many records have it. */
 export interface ImportFieldMapping {
-	readonly kind: "issue" | "task" | "milestone" | "document" | "decision" | "config";
+	readonly kind: "issue" | "task" | "milestone" | "document" | "decision" | "comment" | "config";
 	/** The Backlog.md key or section (`status`, `## Implementation Plan`, `archive/tasks/`). */
 	readonly from: string;
 	/** Where it goes (`status`, `extensions.backlog.ordinal`, `body`). */

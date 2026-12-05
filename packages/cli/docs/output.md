@@ -627,12 +627,13 @@ No mode, two modes, `--apply` without both revisions or a revision without `--ap
 
 - **`--init`**: `BundleImportInit`: `project`, `source` (`path`, `revision`, `lines`, `files`, `name`, `title`, `converter`, `exported_at`), `config` (`path`, `revision`), `created`, and `undecided`, `unmapped` and `stale`, each `{ key, value, records }`.
   Text output says what it wrote (or that the file is there and nothing was written), lists each gap, and ends with the dry run's command.
-- **`--dry-run`**: `BundleImportReport`, the Backlog.md report's fields with this `source`, `config` (`path`, `revision`, `undecided`, `unmapped`) and `resumes`; kinds are `issue`, `milestone` and `document`, with `person`, `comment` and `attachment` counted.
+- **`--dry-run`**: `BundleImportReport`, the Backlog.md report's fields with this `source`, `config` (`path`, `revision`, `undecided`, `unmapped`) and `resumes`; kinds are `issue`, `milestone`, `document` and `comment` (a comment file of its issue, none with `comments: skip`), with `person` and `attachment` counted.
   Text output is the Backlog.md dry run's, and its last line is the import: `Import it: shipfr import bundle ~/ops/bundle.jsonl --project OPS --apply --source-revision sha256:… --config-revision sha256:…`.
   A bundle `import check` refuses is `import.bundle_invalid` (exit 5) in every mode, with the check in `details.report`, printed as `import check` prints it. No config file is `import.config_missing` (exit 3); a wrong key `import.config_invalid` (exit 5, `details.diagnostics` with `key` and `line`); a `"?"` or an unplaced value `import.config_incomplete` (exit 5); a refused record `import.records_invalid`.
 - **`--apply`**: `BundleImportApplied`, as `BacklogImportApplied` with `source` and `config` (its revision after the origin was written); the origin is the config file's `origin:`.
   A bundle or config file changed since the dry run is `conflict.source_changed` or `conflict.config_changed` (exit 4); the rest as Backlog.md's import.
-- **`--verify`**: `BundleImportCheck`, level `bundle` only; any difference is `import.differences` (exit 5).
+- **`--verify`**: `BundleImportCheck`, level `bundle` only, comment files included; any difference is `import.differences` (exit 5).
+  Text output after an import counts the comment files written: `Imported from … into OPS: 3 issues, 0 milestones, 0 documents, 2 comments.`
 
 ## Archiving and unregistering a project
 

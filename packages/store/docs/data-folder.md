@@ -378,7 +378,7 @@ Core decides every value, the number and the order ([comments](../../core/docs/c
 
 For [the import](../../core/docs/import.md#the-import), core plans every byte and the store writes them, under the project lock, each write journaled.
 
-- **Files with given bytes.** `createIssueFile`, `createMilestoneFile` and `createDocument` also take a `PreparedFile` (`{ bytes }`), written as they are, as any create is: by a hard link, never over a file.
+- **Files with given bytes.** `createIssueFile`, `createMilestoneFile`, `createCommentFile` (a bundle's comments) and `createDocument` also take a `PreparedFile` (`{ bytes }`), written as they are, as any create is: by a hard link, never over a file.
   `createWorkflowFile` does the same in `.shipfr/workflows/`, and `settleWorkflowWrite` settles an interrupted one.
 - **The bundle import's config file.** `createImportConfig(root, name, { bytes })` creates `.shipfr/imports/<name>.md` the same way (`--init`, never over a file), and `replaceImportConfig(root, name, { bytes, expectedRevision })` replaces it whole, as `replaceDescriptor` does the descriptor, for the origin core splices in (`addTopLevelMapping`, `insertNestedKey`).
   `settleImportConfigWrite` settles an interrupted write. The service doesn't watch `.shipfr/imports/`: nothing in it is shown.

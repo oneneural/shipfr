@@ -139,3 +139,7 @@ The view this record moved out of SHIP-300.4 (3-b), as built:
 - **Earlier comments:** `showIssue` carries the latest 20; "Show N earlier comments" reads them all with `listComments`, which joins the browser's reads ([ADR 0020](0020-browser-writes.md#2026-12-05-the-browser-reads-an-issues-comments-ship-3005)).
 - **Live:** `comment.added` from the CLI and MCP, and `comment.changed` for a comment file created, edited or removed outside ShipFR, which the service now watches `.shipfr/comments/` for ([ADR 0006](0006-watching-project-files.md#2026-12-05-comment-files-ship-3005)). Either refreshes the project's reads, so an open issue shows the change without a reload.
 - **Search:** the web's search shows comment hits in a "Comments" group after documents, each opening its issue's page at the comment (`#comment-<id>`), reading the earlier comments when it is one of them. The command palette still leaves them out: it opens issues and documents.
+
+## 2026-12-05: imported comments, as built (SHIP-293.6)
+
+The bundle importer now writes the format in "Importing and exporting comments" above. `via` is `import bundle` (the config's `source`), a missing `created_at` is the import's start time, and an author is mapped as an assignee is (the source's name when there is none). `comments: write` is the default and `wait` is refused. Imported comments sort by their `created_at`, then their number, which agree because the import numbers them in time order. The details are in [ADR 0019](0019-importing-from-any-source.md#2026-12-05-as-built-ship-2936).

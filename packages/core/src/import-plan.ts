@@ -1,10 +1,13 @@
 import {
 	type BacklogImportSource,
+	type BundleComment,
 	type BundleCriterion,
 	type BundleDocument,
 	type BundleIssue,
 	type BundleMilestone,
 	type BundleRecord,
+	COMMENT_BODY_MAX,
+	COMMENTS_FOLDER,
 	CRITERIA_PREFIX,
 	type Diagnostic,
 	FORMAT_VERSION,
@@ -33,6 +36,7 @@ import {
 	type NestedValue,
 	parseSource,
 } from "@shipfr/markdown";
+import { viewComment } from "./comments.ts";
 import { slugOf } from "./create-issue.ts";
 import { newIssueBody, readCriteria } from "./criteria.ts";
 import { joinPath } from "./doc-paths.ts";
@@ -40,6 +44,7 @@ import { ISSUES_FOLDER } from "./issue-view.ts";
 import { checkMilestoneSet, type MilestoneFile, viewMilestone } from "./milestones.ts";
 import { nameUid } from "./name-uid.ts";
 import { readRecordKeys } from "./record-ids.ts";
+import { wholeSeconds } from "./time.ts";
 import { validateIssue } from "./validate-issue.ts";
 import { validateWorkflow } from "./validate-workflow.ts";
 
@@ -204,7 +209,7 @@ export interface ImportMapping {
 	/** The extensions namespace (`backlog`), and the origin's place: `extensions.<namespace>.import`. */
 	readonly namespace: string;
 	/** The name a record's UID is made from, in the project's UID (`task:<id>` for backlog-md, ADR 0019 section 6). */
-	readonly uidName: (kind: "issue" | "milestone", id: string) => string;
+	readonly uidName: (kind: "issue" | "milestone" | "comment", id: string) => string;
 	/** The source's own names, under which the source's word is kept when the mapped value doesn't give it back. */
 	readonly names: {
 		readonly key: string;
@@ -258,6 +263,10 @@ export interface Placement {
 	 * origin, so a resume and the check plan the same bytes.
 	 */
 	readonly createdAt: string;
+	/** `write`: each comment record becomes a comment file of its issue (ADR 0021); `skip`: none is written. */
+	readonly comments: "write" | "skip";
+	/** The bundle's `source.name`, kept in each comment's `extensions.import.source`. */
+	readonly source: string;
 }
 
 /** A source read into bundle records, with the reader's mapping and facts: step 1 of the pipeline. */
@@ -308,8 +317,7 @@ const LOSSY_MESSAGES: Readonly<Record<ImportLossyItem, string>> = {
 	attachment_link:
 		"Attachments are kept as links in the extension; a file attachment is not copied, only its path and SHA-256.",
 	person: "Person records are used only through people: no person is written.",
-	comment:
-		"Comments are not imported yet (comments: wait, until SHIP-293.6), or skipped (comments: skip).",
+	comment: "Comments are not imported: the config says comments: skip.",
 	field_key:
 		"A field or relation type name that is not a plain key becomes one in the extension (Story points to story_points).",
 	field_value:
@@ -393,12 +401,15 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 	const issues: { record: BundleIssue; facts: RecordFacts }[] = [];
 	const milestones: { record: BundleMilestone; facts: RecordFacts }[] = [];
 	const documents: { record: BundleDocument; facts: RecordFacts }[] = [];
+	const comments: { record: BundleComment; facts: RecordFacts }[] = [];
 	const later: ImportInvalidRecord[] = [];
 	for (const { record, facts } of bundle.entries) {
 		if (record.kind === "issue") issues.push({ record, facts });
 		else if (record.kind === "milestone") milestones.push({ record, facts });
 		else if (record.kind === "document") documents.push({ record, facts });
-		// A config's persons, comments and attachments are used, kept out or linked by the reader (SHIP-293.5).
+		else if (record.kind === "comment" && mapping.place !== undefined)
+			comments.push({ record, facts });
+		// A config's persons and attachments are used or linked by the reader, its skipped comments counted (SHIP-293.5).
 		else if (mapping.place !== undefined) continue;
 		else {
 			later.push({
@@ -412,7 +423,7 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 	}
 	// IDs two records of a kind share, each refused; the reader may have refused them already.
 	const duplicated = new Set<BundleRecord>();
-	for (const group of [issues, milestones, documents]) {
+	for (const group of [issues, milestones, documents, comments]) {
 		const seen = new Map<string, BundleRecord[]>();
 		for (const { record } of group) seen.set(record.id, [...(seen.get(record.id) ?? []), record]);
 		for (const same of seen.values()) if (same.length > 1) for (const r of same) duplicated.add(r);
@@ -906,6 +917,121 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 		]);
 	}
 
+	// Comments in `.shipfr/comments/`, each a file of its issue (ADR 0021), numbered per issue in the source's time order.
+	const commentEntries: Planned[] = [];
+	if (place !== undefined) {
+		const issueOf = new Map<string, Planned>();
+		for (const entry of issueEntries) {
+			if (entry.record !== null && !issueOf.has(entry.record.id))
+				issueOf.set(entry.record.id, entry);
+		}
+		const commentUid = (id: string): string => nameUid(project.uid, mapping.uidName("comment", id));
+		const commentIds = new Set(comments.map((c) => c.record.id));
+		const timed = comments.map((comment, order) => ({
+			...comment,
+			order,
+			at: utcInstant(comment.record.created_at) ?? place.createdAt,
+		}));
+		const byIssue = new Map<Planned | undefined, typeof timed>();
+		for (const comment of timed) {
+			const issue = issueOf.get(comment.record.issue);
+			byIssue.set(issue, [...(byIssue.get(issue) ?? []), comment]);
+		}
+		const groups = [...issueEntries, undefined].flatMap((issue) => {
+			const own = byIssue.get(issue);
+			byIssue.delete(issue);
+			return own === undefined ? [] : [{ issue, own }];
+		});
+		for (const { issue, own } of groups) {
+			own.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.order - b.order));
+			own.forEach(({ record, facts, at }, i) => {
+				const id = issue === undefined ? record.id : `${issue.id}-c${i + 1}`;
+				const uid = commentUid(record.id);
+				const entry = plan(record, facts, id, uid, `${COMMENTS_FOLDER}/${id}.md`);
+				commentEntries.push(entry);
+				if (record.body?.format === "text") entry.lossy.add("text_body");
+				const fail = (message: string, key?: string): void => {
+					entry.diagnostics.push({
+						code: "import.source_invalid",
+						severity: "error",
+						message: `${facts.from ?? record.id}: ${message}`,
+						...(key === undefined ? {} : { key }),
+					});
+				};
+				if (issue === undefined || issue.uid === null) {
+					fail(
+						`the comment's issue ${record.issue} is no issue of the bundle; a comment is a file of its issue.`,
+						"issue",
+					);
+					return;
+				}
+				const text = (record.body?.text ?? "")
+					.replace(/\r\n?/g, "\n")
+					.replace(/^(?:[ \t]*\n)+/, "")
+					.replace(/(?:\n[ \t]*)+$/, "");
+				if (text.trim() === "") {
+					fail("the comment has no text; ShipFR keeps no empty comment.", "body");
+					return;
+				}
+				const size = new TextEncoder().encode(text).length;
+				if (size > COMMENT_BODY_MAX) {
+					fail(
+						`the comment is ${size} bytes; a comment holds at most ${COMMENT_BODY_MAX} bytes.`,
+						"body",
+					);
+					return;
+				}
+				const ext: Record<string, NestedValue> = { source: place.source, id: record.id };
+				let replyTo: string | null = null;
+				if (record.parent !== undefined) {
+					field({ kind: "comment", from: "parent", to: "reply_to", kept: "changed" });
+					if (commentIds.has(record.parent)) replyTo = commentUid(record.parent);
+					else {
+						ext.parent = record.parent;
+						unresolved.push({ record: record.id, field: "parent", value: record.parent });
+					}
+				}
+				field({ kind: "comment", from: "id", to: "extensions.import.id", kept: "extension" });
+				field({ kind: "comment", from: "issue", to: "issue_uid", kept: "changed" });
+				field({ kind: "comment", from: "author", to: "actor", kept: "changed" });
+				field({
+					kind: "comment",
+					from: "created_at",
+					to: "created_at",
+					kept: record.created_at === at ? "exact" : "changed",
+				});
+				field({
+					kind: "comment",
+					from: "body",
+					to: "body",
+					kept:
+						record.body?.format === "markdown" && text === record.body.text ? "exact" : "changed",
+				});
+				build(entry, () => [
+					formatNewFile(
+						[
+							{ key: "schema_version", value: FORMAT_VERSION },
+							{ key: "uid", value: uid, quote: true },
+							{ key: "id", value: id, quote: true },
+							{ key: "project_uid", value: project.uid, quote: true },
+							{ key: "issue_uid", value: issue.uid as string, quote: true },
+							{
+								key: "actor",
+								value: record.author === undefined ? place.source : place.assignee(record.author),
+								quote: true,
+							},
+							{ key: "via", value: "import bundle", quote: true },
+							{ key: "created_at", value: at, quote: true },
+							...(replyTo === null ? [] : [{ key: "reply_to", value: replyTo, quote: true }]),
+							...extensionEntry("import", ext),
+						],
+						`${text}\n`,
+					),
+				]);
+			});
+		}
+	}
+
 	// Each planned file read back and checked by ShipFR's own rules.
 	const slugs = states?.map((s) => s.slug) ?? null;
 	const all = [...(workflowFile === null ? [] : [workflowFile]), ...planned];
@@ -931,6 +1057,17 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 						modifiedAt: entry.modifiedAt ?? "",
 					}),
 					entry,
+				);
+				break;
+			case "comment":
+				entry.diagnostics.push(
+					...errorsOf(
+						viewComment(
+							entry.path.slice(COMMENTS_FOLDER.length + 1),
+							{ kind: "read", source: read, modifiedAt: "" },
+							project.uid,
+						).diagnostics,
+					),
 				);
 				break;
 			case "document":
@@ -1021,6 +1158,7 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 		...ofKind("document").sort(byPathOrder),
 		...planned.filter((p) => p.record?.kind === "document" && p.kind !== "document").sort(byId),
 		...issueEntries,
+		...commentEntries,
 	];
 	const files: ImportPlannedFile[] = ordered.map((entry) => ({
 		path: entry.path,
@@ -1160,6 +1298,13 @@ function extensionEntry(
 	return Object.keys(ext).length === 0
 		? []
 		: [{ key: "extensions", value: { [namespace]: ext }, quote: true }];
+}
+
+/** A bundle time in ShipFR's form, UTC in whole seconds (ADR 0021); one `Date` can't read is kept, for the check to refuse. */
+function utcInstant(text: string | undefined): string | undefined {
+	if (text === undefined) return undefined;
+	const time = Date.parse(text);
+	return Number.isNaN(time) ? text : wholeSeconds(new Date(time));
 }
 
 function notYet(what: string): Diagnostic {

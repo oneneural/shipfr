@@ -350,7 +350,7 @@ export function createFileContentStore({
 		createCommentFile(
 			root,
 			name,
-			file: NewIssueFile,
+			file: NewIssueFile | PreparedFile,
 			journal?: WriteJournal,
 		): Promise<IssueCreateWrite> {
 			return createIn(commentsPath(root), name, "a comment", file, journal);

@@ -344,4 +344,80 @@ describe("shipfr import bundle", () => {
 			["OPS-3", "low"],
 		]);
 	});
+
+	it("brings a comment and its reply along as comment files, shown by issue show and compared by verify (SHIP-293.6)", async () => {
+		const { m, folder, config } = await setUp();
+		const bundle = join(folder, "bundle.jsonl");
+		writeFileSync(
+			bundle,
+			`${readFileSync(bundle, "utf8")}${[
+				'{"kind":"comment","id":"c-2","issue":"OPS-1","author":"ben","created_at":"2026-11-03T09:00:00+01:00","parent":"c-1","body":{"format":"markdown","text":"Unblocked: the key came."}}',
+				'{"kind":"comment","id":"c-1","issue":"OPS-1","author":"asha","created_at":"2026-11-02T10:00:00Z","body":{"format":"markdown","text":"Blocked on the mail provider."}}',
+			].join("\n")}\n`,
+		);
+		expect((await m.run([...IMPORT, "--init"], folder)).code).toBe(0);
+		expect(readFileSync(config, "utf8")).toContain(
+			"comments: write # 2 comments: write (as comment files on their issues) or skip\n",
+		);
+		writeFileSync(
+			config,
+			readFileSync(config, "utf8")
+				.replace('"P1": "?"', '"P1": "high"')
+				.replace('"P2": "?"', '"P2": "low"'),
+		);
+		const before = written(m);
+		const dry = await m.run([...IMPORT, "--dry-run"], folder);
+		expect(dry.code).toBe(0);
+		expect(dry.stdout).toContain("\n  comment  2\n");
+		expect(dry.stdout).toMatch(/\n {2}\.shipfr\/comments\/OPS-1-c1\.md +[0-9a-f-]{36} +- +-\n/);
+		expect(dry.stdout).toMatch(/\n {2}\.shipfr\/comments\/OPS-1-c2\.md +[0-9a-f-]{36} +- +-\n/);
+		expect(dry.stdout).toMatch(/\n {2}comment +parent +reply_to +1 +changed\n/);
+		expect(written(m)).toStrictEqual(before);
+		const report = success<BundleImportReport>(
+			await m.run([...IMPORT, "--dry-run", "--json"], folder),
+		).data;
+		const applied = success<BundleImportApplied>(
+			await m.run(
+				[
+					...IMPORT,
+					"--apply",
+					"--source-revision",
+					report.source.revision,
+					"--config-revision",
+					report.config.revision,
+					"--json",
+				],
+				folder,
+			),
+		).data;
+		expect(applied.written).toBe(5);
+		const comments = join(m.home, "ShipFR", "ops", ".shipfr", "comments");
+		const reply = readFileSync(join(comments, "OPS-1-c2.md"), "utf8");
+		expect(reply).toMatch(
+			/^---\nschema_version: 1\nuid: "[0-9a-f-]{36}"\nid: "OPS-1-c2"\nproject_uid: "[0-9a-f-]{36}"\nissue_uid: "[0-9a-f-]{36}"\nactor: "ben"\nvia: "import bundle"\ncreated_at: "2026-11-03T08:00:00Z"\nreply_to: "[0-9a-f-]{36}"\nextensions:\n {2}import:\n {4}source: "ops-sheet"\n {4}id: "c-2"\n---\nUnblocked: the key came\.\n$/,
+		);
+		const shown = success<{
+			comments: { latest: { id: string; actor: string; reply_to: string | null; body: string }[] };
+		}>(await m.run(["issue", "show", "OPS-1", "--project", "OPS", "--json"], folder));
+		expect(
+			shown.data.comments.latest.map((c) => [c.id, c.actor, c.reply_to, c.body]),
+		).toStrictEqual([
+			["OPS-1-c1", "asha", null, "Blocked on the mail provider."],
+			["OPS-1-c2", "ben", "OPS-1-c1", "Unblocked: the key came."],
+		]);
+		const verify = await m.run([...IMPORT, "--verify"], folder);
+		expect(verify.code).toBe(0);
+		expect(verify.stdout).toMatch(/ {2}comment +2 +0\n/);
+
+		// A comment changed since is a difference, by record and field.
+		writeFileSync(
+			join(comments, "OPS-1-c1.md"),
+			readFileSync(join(comments, "OPS-1-c1.md"), "utf8").replace("mail", "post"),
+		);
+		const changed = failed(await m.run([...IMPORT, "--verify", "--json"], folder));
+		expect(changed.error.code).toBe("import.differences");
+		expect((changed.error.details.report as BundleImportCheck).differences).toMatchObject([
+			{ kind: "comment", record: "c-1", field: "body" },
+		]);
+	});
 });

@@ -86,7 +86,7 @@ interface BundleReaders {
 
 const SOURCE_REVISION = /^sha256:[0-9a-f]{64}$/;
 const UNDECIDED = "?";
-const RECORD_KINDS: readonly ImportRecordKind[] = ["issue", "milestone", "document"];
+const RECORD_KINDS: readonly ImportRecordKind[] = ["issue", "milestone", "document", "comment"];
 
 /** What the bundle holds of each value a config maps, with record counts. */
 interface BundleStats {
@@ -99,7 +99,7 @@ interface BundleStats {
 	readonly labels: Map<string, number>;
 	readonly fields: Map<string, number>;
 	readonly relations: Map<string, number>;
-	/** Each person record, with how many issues name it as assignee. */
+	/** Each person record, with how many records name it: issues as assignee, comments as author. */
 	readonly persons: { readonly person: BundlePerson; readonly records: number }[];
 	readonly comments: number;
 	readonly attachments: number;
@@ -146,6 +146,7 @@ function statsOf(parsed: ParsedBundle): BundleStats {
 				break;
 			case "comment":
 				(stats as { comments: number }).comments++;
+				if (record.author !== undefined) count(assigned, record.author);
 				break;
 			case "attachment":
 				(stats as { attachments: number }).attachments++;
@@ -541,6 +542,8 @@ function readBundle(
 		},
 		attachments,
 		createdAt: startedAt,
+		comments: config.comments === "skip" ? "skip" : "write",
+		source: summary.name,
 	};
 	const mapping: ImportMapping = {
 		namespace: config.namespace,
@@ -562,7 +565,10 @@ function readBundle(
 		place,
 	};
 	const entries: BundleEntry[] = parsed.records.flatMap(({ line, record }) =>
-		record.kind === "issue" || record.kind === "milestone" || record.kind === "document"
+		record.kind === "issue" ||
+		record.kind === "milestone" ||
+		record.kind === "document" ||
+		(record.kind === "comment" && config.comments !== "skip")
 			? [{ record, facts: { kind: record.kind, from: `line ${line}` } }]
 			: [],
 	);
@@ -588,7 +594,8 @@ function readBundle(
 		kind: "document",
 		...statusCounts("document", (r) => (r.kind === "document" ? (r.status ?? "(none)") : "")),
 	});
-	for (const kind of ["person", "comment", "attachment"] as const) {
+	counts.push({ kind: "comment", total: stats.comments, statuses: {} });
+	for (const kind of ["person", "attachment"] as const) {
 		const total = records.filter((r) => r.kind === kind).length;
 		if (total > 0) counts.push({ kind, total, statuses: {} });
 	}
@@ -596,7 +603,7 @@ function readBundle(
 	if (stats.persons.length > 0) {
 		lossy.push({ item: "person", message: lossyMessage("person"), records: stats.persons.length });
 	}
-	if (stats.comments > 0) {
+	if (stats.comments > 0 && config.comments === "skip") {
 		lossy.push({ item: "comment", message: lossyMessage("comment"), records: stats.comments });
 	}
 	return {

@@ -169,7 +169,7 @@ Wrote .shipfr/imports/ops-sheet.md for Ops tickets spreadsheet into OPS.
 
 Source  ~/ops/bundle.jsonl  6 lines  sha256:fc3ae98c1573
 Bundle  ops-sheet, written by to-bundle.mjs 1
-Config  .shipfr/imports/ops-sheet.md  sha256:0abe2e365571
+Config  .shipfr/imports/ops-sheet.md  sha256:6ba7b7c3f53b
 Target  OPS  Ops  ~/ShipFR/ops
 
 To decide (each "?" in the file)
@@ -201,7 +201,7 @@ people:
 relations:
   "depends": "extension" # 2 records
 milestones: milestone
-comments: wait # 0 comments: wait (imported by a later release) or skip
+comments: write # 0 comments: write (as comment files on their issues) or skip
 attachments: link # 0 attachments: link (kept as links) or skip
 workflow: existing # existing: the project's workflow; generate: one written from the statuses
 ---
@@ -250,7 +250,7 @@ Dry run: import from Ops tickets spreadsheet into OPS. Nothing was written.
 
 Source    ~/ops/bundle.jsonl  6 lines  sha256:fc3ae98c1573
 Bundle    ops-sheet, written by to-bundle.mjs 1
-Config    .shipfr/imports/ops-sheet.md  sha256:6c07e043135d
+Config    .shipfr/imports/ops-sheet.md  sha256:4b43e94e5f6b
 Target    OPS  Ops  ~/ShipFR/ops  empty
 Workflow  the project's own (statuses mapped by the config file)
 ...
@@ -267,7 +267,7 @@ Not kept byte for byte
   person             2 records    Person records are used only through people: no person is written.
 ...
 Every planned record passes ShipFR's checks.
-Import it: shipfr import bundle ~/ops/bundle.jsonl --project OPS --apply --source-revision sha256:fc3ae98c1573b38c89fdc73f4026e5b564280d01dedb093da1255bd0931f6289 --config-revision sha256:6c07e043135d288c713000355168687627b524ce67a4e04314d18b88490b8738
+Import it: shipfr import bundle ~/ops/bundle.jsonl --project OPS --apply --source-revision sha256:fc3ae98c1573b38c89fdc73f4026e5b564280d01dedb093da1255bd0931f6289 --config-revision sha256:4b43e94e5f6b747107435d4ac260018be0b9bd53641d136a0d99236073ecff54
 ```
 
 Read it, the "Not kept byte for byte" list most of all: each line is something the import changes or keeps elsewhere. Change the file or the converter and run the dry run again until the report is what you want.
@@ -277,8 +277,8 @@ Read it, the "Not kept byte for byte" list most of all: each line is something t
 The dry run's last line is the import, with the bundle's revision and the mapping file's: a bundle or a file changed since is refused (`conflict.source_changed`, `conflict.config_changed`), so the import writes exactly what the dry run reported.
 
 ```console
-$ shipfr import bundle ~/ops/bundle.jsonl --project OPS --apply --source-revision sha256:fc3ae98c1573b38c89fdc73f4026e5b564280d01dedb093da1255bd0931f6289 --config-revision sha256:6c07e043135d288c713000355168687627b524ce67a4e04314d18b88490b8738
-Imported from Ops tickets spreadsheet into OPS: 3 issues, 0 milestones, 0 documents.
+$ shipfr import bundle ~/ops/bundle.jsonl --project OPS --apply --source-revision sha256:fc3ae98c1573b38c89fdc73f4026e5b564280d01dedb093da1255bd0931f6289 --config-revision sha256:4b43e94e5f6b747107435d4ac260018be0b9bd53641d136a0d99236073ecff54
+Imported from Ops tickets spreadsheet into OPS: 3 issues, 0 milestones, 0 documents, 0 comments.
 ...
 Written   3 files
 ...
@@ -289,7 +289,7 @@ Records
   KIND   COMPARED  DIFFERING
   issue  3         0
 
-No differences: every issue, milestone and document is what the import makes of the bundle.
+No differences: every issue, milestone, document and comment is what the import makes of the bundle.
 ```
 
 - **All or nothing.** The import writes under the project's lock and its write journal. A failure part-way undoes every file it wrote.
@@ -297,7 +297,45 @@ No differences: every issue, milestone and document is what the import makes of 
 - **Once.** When it finishes, `origin:` gains `completed_at`, and a second import is refused (`conflict.already_imported`). The mapping file is the record of where the project's records came from.
 - **The check** plans the bundle again and compares each record with what the import made of it: any difference (a value, a body byte, a record missing) is `import.differences`, listed by record and field.
 
-Comments are not imported yet: `comments: wait` keeps them for a later release, and `skip` leaves them out. Attachments are kept as links on their issue (`attachments: link`), under the namespace.
+Attachments are kept as links on their issue (`attachments: link`), under the namespace.
+
+### Comments
+
+With `comments: write`, the default, each `comment` record becomes a comment file of its issue, written with the issues in the same import (all or nothing, resumed with them) and compared by the check. `comments: skip` writes none, and the dry run lists them as not kept. A bundle with a comment and its reply:
+
+```jsonl
+{"kind":"comment","id":"c-1","issue":"r-1","author":"u-1","created_at":"2026-11-02T10:00:00Z","body":{"format":"markdown","text":"Blocked on the mail provider."}}
+{"kind":"comment","id":"c-2","issue":"r-1","author":"u-2","created_at":"2026-11-03T09:00:00Z","parent":"c-1","body":{"format":"markdown","text":"Unblocked: the key came."}}
+```
+
+The reply becomes `.shipfr/comments/OPS-1-c2.md`, next to OPS-1-c1:
+
+```markdown
+---
+schema_version: 1
+uid: "019b..."
+id: "OPS-1-c2"
+project_uid: "019a..."
+issue_uid: "019b..."
+actor: "ben"
+via: "import bundle"
+created_at: "2026-11-03T09:00:00Z"
+reply_to: "019b..."
+extensions:
+  import:
+    source: "ops-sheet"
+    id: "c-2"
+---
+Unblocked: the key came.
+```
+
+- **Numbered per issue** from `c1`, in the source's time order: `created_at` (in UTC, whole seconds), then the bundle's order. A comment without `created_at` gets the import's start time, as an issue does.
+- **`actor`** is the author through `people`, else the person's handle or name, else the `author` as written; a comment without an author gets the source's name.
+- **`reply_to`** is the UID of the comment `parent` names. A `parent` that is no comment of the bundle is reported as unresolved and kept in `extensions.import.parent`.
+- **`extensions.import`** keeps the source's name and the record's `id`, so the check finds each comment again.
+- **Refused, never dropped:** a comment whose `issue` is no issue of the bundle, one with no text, or one over 64 KiB. The dry run lists each (`import.records_invalid`) and nothing is written.
+
+A mapping file written before comments imported may say `comments: wait`: it is refused with its line (`import.config_invalid`). Change it to `write` or `skip`.
 
 ## What the check reports
 
