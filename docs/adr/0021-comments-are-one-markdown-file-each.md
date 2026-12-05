@@ -1,9 +1,9 @@
 # ADR 0021: Comments are one Markdown file each
 
-- **Status:** accepted, 2026-12-05, by the coordinator under decision-34 (answers 1-A, 2-a, 3-b), within the founder's direction that comments are Markdown files (decision-48, item 5); listed for the founder's review
+- **Status:** Proposed, 2026-12-05 (answers 1-A, 2-a, 3-b), within the direction that comments are Markdown files (decision-48, item 5)
 - **Date:** 2026-12-05
 - **Task:** SHIP-300.4, in M3 (SHIP-300); the comment part of SHIP-75
-- **Deciders:** the founder approves; drafted by the executor, reviewed by the coordinator
+- **Deciders:** the maintainers
 
 ## Summary
 
@@ -18,7 +18,7 @@ People and agents comment on issues from the CLI and MCP, and every reader sees 
 
 ## Context
 
-SHIP-75 asks for comments in M3. The founder wants them as Markdown files ("are comments also markdown files in our system, im hoping it is, since markdown is a first class candidate", decision-48, item 5, 2026-12-04), and ADR 0001 reserves `.shipfr/comments/` for them. The import design waits on this format: ADR 0019 carries comment records in its bundle and keeps them out (`comments: wait`) until it exists.
+SHIP-75 asks for comments in M3. The maintainers want them as Markdown files ("are comments also markdown files in our system, im hoping it is, since markdown is a first class candidate", decision-48, item 5, 2026-12-04), and ADR 0001 reserves `.shipfr/comments/` for them. The import design waits on this format: ADR 0019 carries comment records in its bundle and keeps them out (`comments: wait`) until it exists.
 
 What is built today (v0.11.0-pre.4):
 

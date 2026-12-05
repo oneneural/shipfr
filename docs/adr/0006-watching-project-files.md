@@ -1,9 +1,9 @@
 # ADR 0006: Watching project files
 
-- **Status:** accepted (decision-16, founder 2026-11-30; before that, the coordinator approved the plan in SHIP-11.3's review, 2026-11-30). Amended 2026-12-02 by SHIP-13.11 ([dropped events](#2026-12-02-dropped-events-ship-1311)) and 2026-12-03 by SHIP-13.12 ([mounted documents](#2026-12-03-mounted-documents-ship-1312)), each approved in the coordinator's plan review.
+- **Status:** Accepted, 2026-11-30. Amended 2026-12-02 by SHIP-13.11 ([dropped events](#2026-12-02-dropped-events-ship-1311)) and 2026-12-03 by SHIP-13.12 ([mounted documents](#2026-12-03-mounted-documents-ship-1312)), each approved in review.
 - **Date:** 2026-11-30
 - **Task:** SHIP-11.3 (SHIP-66), the See slice (SHIP-11)
-- **Deciders:** drafted by the executor, reviewed by the coordinator
+- **Deciders:** the maintainers
 
 ## Summary
 
@@ -140,7 +140,7 @@ Measured on macOS with Node 26.13.1, `fseventsd` at 98 to 130% CPU throughout:
 | --- | --- | --- |
 | **One synchronous walk shared by listing, watching and checking** | One rule for what a document is; `doc list` and the search refresh block the loop for the walk | **Chosen** |
 | An async walk for listing, a second sync walk for the check | No block for `doc list`; two walks to keep in step | Rejected |
-| **A recursive watcher per mount on macOS, a watcher per folder elsewhere** | One close per mount where closes block; excluded folders never armed where every watch is a folder's; two code paths, and on macOS events under excluded folders reach the process and are dropped | **Chosen** (coordinator, 2026-12-03, after the close measurement) |
+| **A recursive watcher per mount on macOS, a watcher per folder elsewhere** | One close per mount where closes block; excluded folders never armed where every watch is a folder's; two code paths, and on macOS events under excluded folders reach the process and are dropped | **Chosen** (2026-12-03, after the close measurement) |
 | A watcher per folder everywhere, capped at 256 (the first plan) | Excluded folders never reach the process; a stop or unmount blocks the macOS service 10 to 60 s while `fseventsd` is busy | Rejected |
 | A watcher per folder everywhere, capped at 16 | Still blocks 1 to 10 s on a stop or unmount; lower folders wait 5 s | Rejected |
 | A recursive watcher everywhere | On Linux it arms every folder below, `node_modules` included | Rejected |

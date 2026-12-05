@@ -1,13 +1,13 @@
 # ADR 0018: Manual order
 
-- **Status:** accepted, 2026-12-04: the founder chose 1-A, 2-A and 3-A ("Go with recommendation", founder, 2026-12-04, decision-46), and the coordinator decided 4-A and 5-A under it
+- **Status:** Accepted, 2026-12-04
 - **Date:** 2026-12-04
 - **Task:** SHIP-289.1, in M3 slice 1 (SHIP-289); the storage and commands of SHIP-131 (manual ordering)
-- **Deciders:** the founder approves; drafted by the executor, reviewed by the coordinator
+- **Deciders:** the maintainers
 
 ## Summary
 
-The founder puts issues in the order they want them worked. The CLI and MCP move an issue to the top, to the bottom, or before or after another issue, and every client lists issues in that order. As decided:
+The user puts issues in the order they want them worked. The CLI and MCP move an issue to the top, to the bottom, or before or after another issue, and every client lists issues in that order. As decided:
 
 - **A move writes one file.** The issue gets a `rank` key in its frontmatter: a short string that sorts byte by byte between its new neighbours'. No other file changes, except a rare rebalance.
 - **An issue with no rank sorts at its readable number,** as today. So a project nobody has ordered lists exactly as it does now, new and imported issues need no write, and placing an issue next to one that has no rank still writes only the moved issue.
@@ -19,7 +19,7 @@ The founder puts issues in the order they want them worked. The CLI and MCP move
 
 ## Context
 
-SHIP-131 asks for manual ordering with a stable rank, a rebalance when needed and deterministic conflicts, without rewriting every issue. The founder asked for it first in M3 (founder, 2026-12-04: "yes, ship 131, its important"). It comes before the web's drag to reorder (SHIP-289.3), which will send the same move.
+SHIP-131 asks for manual ordering with a stable rank, a rebalance when needed and deterministic conflicts, without rewriting every issue. The maintainers asked for it first in M3 (2026-12-04: "yes, ship 131, its important"). It comes before the web's drag to reorder (SHIP-289.3), which will send the same move.
 
 What is built today (v0.10.0-pre.2):
 
@@ -51,7 +51,7 @@ A is SHIP-131's "stable rank, without rewriting every issue" with the fewest reb
 - **Format version:** `rank` is a new top-level key. A v1 reader that doesn't know it keeps it byte for byte and reports `metadata.unknown_key`, so it can't misread or damage the file, and `schema_version` stays 1 ([ADR 0001, versioning](0001-file-format-v1.md#versioning-and-safety)). An older ShipFR lists such a project by number.
 - ShipFR writes `rank` only through the move command, never through `issue edit`, so a rank is always one ShipFR chose.
 
-### Issues with no rank (4-A, the coordinator under decision-46)
+### Issues with no rank (4-A, the maintainers under decision-46)
 
 | Option | Where an unranked issue sorts | Placing an issue next to one with no rank |
 | --- | --- | --- |
@@ -87,8 +87,8 @@ A number key is derived, never stored. A stored rank may equal some number key; 
 
 ### Rank and priority (3-A, decision-46)
 
-- **A. Ready work keeps priority first, and the rank orders issues within a priority, as ADR 0013 reserved; lists show the manual order alone (chosen).** Ready work stays "the most urgent first", and an urgent issue added later still comes up next. `issue list`, the board and the web list show what the founder arranged, with priority as a column.
-- B. The rank wins everywhere, ready work included. The founder's arrangement is then the only order, and priority is a label. An urgent issue sits wherever its rank puts it until someone moves it.
+- **A. Ready work keeps priority first, and the rank orders issues within a priority, as ADR 0013 reserved; lists show the manual order alone (chosen).** Ready work stays "the most urgent first", and an urgent issue added later still comes up next. `issue list`, the board and the web list show what the user arranged, with priority as a column.
+- B. The rank wins everywhere, ready work included. The user's arrangement is then the only order, and priority is a label. An urgent issue sits wherever its rank puts it until someone moves it.
 
 ### Where the order sorts
 
@@ -134,7 +134,7 @@ A rebalance is the only time a move writes more than the moved issue. The answer
 - **Across machines,** two branches that move different issues each change one file and merge without a conflict. Two moves that chose the same rank tie, and every client settles the tie the same way: readable number, then UID. The same issue moved on both branches is a one-line conflict in that file, which the person resolves; either side is a valid rank.
 - **The order is a function of the files alone,** so every client, the CLI, MCP and the web, shows the same order from the same files.
 
-### Imported ordinals (5-A, the coordinator under decision-46)
+### Imported ordinals (5-A, the maintainers under decision-46)
 
 - **A. Imported issues start with no rank (chosen),** so they list by number. Backlog.md's `ordinal` stays under `extensions.backlog`, unused, as ADR 0017 left it. In SHIP's 373 imported tasks the ordinals start as 1000 times the number and drifted as Backlog.md reordered them: number order agrees with ordinal order for 85% of pairs of tasks (59,210 of 69,378, measured 2026-12-04). Starting unranked avoids writing 373 ranks that nobody chose in ShipFR.
 - B. A one-time command writes ranks from the ordinals. It can be added later without a format change.
@@ -157,7 +157,7 @@ Errors: `invalid_input` for a missing or unknown `to`, an anchor equal to the is
 | --- | --- | --- |
 | Storage | An integer with gaps (B) | Gaps close after about ten moves into one place, then a renumbering; strings never run out of room between two ranks |
 | Storage | One order file (C) | Every move writes one shared file, so parallel branches always conflict |
-| Storage | Ranks in the runtime store or the index | The order is the founder's data and must travel with the project in Git; both stores are per machine |
+| Storage | Ranks in the runtime store or the index | The order is the user's data and must travel with the project in Git; both stores are per machine |
 | Rank strings | Ranks with a separate integer part (the "a0" scheme some libraries use) | Shorter ranks after many moves to the very top or bottom, but a stricter form for hand edits and a reader that has to validate it. The stepping rule in a move keeps top and bottom ranks short enough, and a rebalance covers the rest |
 | No rank | Sort after every ranked issue (4-B) | Placing an issue among unranked ones must first rank them all up to that place, up to every file in the project |
 | No rank | Rank every issue on the first move | Rewrites every issue once, which SHIP-131 rules out |
@@ -177,9 +177,9 @@ Errors: `invalid_input` for a missing or unknown `to`, an anchor equal to the is
 - An order per view, a sort picker (SHIP-129) and writing ranks from imported ordinals can be added later without changing this format.
 - Limits accepted: two concurrent moves into the same place settle by arrival order, not by a rule that ignores it; and a hand edit can make two issues tie until the next move into that place rebalances them.
 
-## Founder answers
+## Answers
 
-1-A, 2-A and 3-A: "Go with recommendation" (founder, 2026-12-04, decision-46). 4-A and 5-A: decided by the coordinator under decision-46, 2026-12-04.
+1-A, 2-A and 3-A: "Go with recommendation" (2026-12-04, decision-46). 4-A and 5-A: decided by the maintainers under decision-46, 2026-12-04.
 
 ## 2026-12-05: Edge cases (SHIP-292, SHIP-300.2)
 

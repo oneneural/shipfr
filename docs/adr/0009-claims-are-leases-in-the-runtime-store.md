@@ -1,9 +1,9 @@
 # ADR 0009: Claims are leases in the runtime store
 
-- **Status:** accepted (founder, 2026-12-03, decision-37 in the workspace tracker)
+- **Status:** Accepted, 2026-12-03
 - **Date:** 2026-12-02
 - **Task:** SHIP-12.5 (SHIP-37, SHIP-38, SHIP-41, the claim part of SHIP-49), the Coordinate slice (SHIP-12)
-- **Deciders:** drafted by the executor, reviewed by the coordinator
+- **Deciders:** the maintainers
 
 ## Summary
 
@@ -45,10 +45,10 @@ SHIP-12 asks that two agents never own one issue. Claims must work in-process an
 
 ## Since SHIP-12.6: the fence and the claim epoch
 
-Added 2026-12-02 (SHIP-12.6: SHIP-39, SHIP-40; decision-28). The coordinator approved the plan; the founder's review is pending, and one point below asks for it.
+Added 2026-12-02 (SHIP-12.6: SHIP-39, SHIP-40; decision-28). The plan was approved in review; one point below was put to the maintainers for acceptance.
 
 - **A fence on execution state.** A write that sets a protected field (`status`, `blocked`, `blocked_reason`: `CLAIM_PROTECTED_FIELDS`; only `status` is editable today) passes only if the caller holds the issue's live claim, or nobody holds one. Someone else's live claim is `conflict.claim_held`; a caller who held an earlier generation is `conflict.claim_lost` with `superseded`. Other fields stay open to anyone. Nothing is written on a refusal, and `details.submitted` carries the fields sent (never the holder), so an agent can claim again and resend.
-- **For the founder's acceptance: a lapsed claim of your own is refused too.** decision-28 fences edits "on a claimed issue". This reads it a little wider: when nobody holds a live claim but the caller's own claim ended by expiry, a revoke or a reset, the status change is still `conflict.claim_lost`, so an agent that worked past its lease finds out before it marks the work done. An agent that released its claim, or never claimed, edits as before.
+- **For the maintainers' acceptance: a lapsed claim of your own is refused too.** decision-28 fences edits "on a claimed issue". This reads it a little wider: when nobody holds a live claim but the caller's own claim ended by expiry, a revoke or a reset, the status change is still `conflict.claim_lost`, so an agent that worked past its lease finds out before it marks the work done. An agent that released its claim, or never claimed, edits as before.
 - **The fence runs under the project lock**, in this order: the lock, the pause check, settling the journal (which may move the epoch on), finding the issue, the fence, the blocked-entry check, the revision check, the write. So a stale agent hears `claim_lost` before `stale_revision`. A claim and a revoke now take the project lock too, so a claim never lands between a fenced edit's check and its write; renew and release stay lock-free (they can't grant an issue to someone new). A claim made while a write to the same project runs waits for that write.
 - **A per-project claim epoch** (refining doc-3's "coordinator epoch", which is per project here). Each claim is stamped with its project's epoch, and is live only while the epoch is current. The epoch moves on when settling the journal finds a write whose process died mid-way (the dead process may have held claims), and on `shipfr project reset-claims` (a person ending every claim at once, with `project.claims_reset` streamed when any ended). A clean stop, the idle exit and a clock step never move it; a clock step already ends leases (above). Earlier holders then hear `conflict.claim_lost` with `reset`.
 - **Who held each generation.** `claim_holders` keeps each holder's digest with the generation it got, so a holder that lost the issue to a newer claim hears `superseded`, with `generation` and `your_generation`.

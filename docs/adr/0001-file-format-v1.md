@@ -1,9 +1,9 @@
 # ADR 0001: File format v1 for projects and issues
 
-- **Status:** accepted (founder, 2026-11-29, decision-10)
+- **Status:** Accepted, 2026-11-29
 - **Date:** 2026-11-29
 - **Task:** SHIP-9.1, in the Read slice (SHIP-9)
-- **Deciders:** the founder approves; drafted by the executor, reviewed by the coordinator
+- **Deciders:** the maintainers
 
 ## Summary
 
@@ -19,12 +19,12 @@ ShipFR v1 stores a project as plain Markdown files under `<project>/.shipfr/`: o
 
 ### Choices confirmed
 
-The coordinator made these calls inside the format (2026-11-29). Each is explained below. The founder confirmed all six by approving this ADR ("1-A", 2026-11-29).
+The maintainers made these calls inside the format (2026-11-29). Each is explained below, and all six were confirmed when this ADR was approved ("1-A", 2026-11-29).
 
 1. Stored status values are snake_case slugs (`in_progress`), shown as "In Progress". See [Status](#status-and-blocked).
 2. Issue files are named `<id>-<slug>.md`, the slug fixed at creation. See [File names](#file-names).
 3. `blocked_by` lists issue UIDs in the same project; a cross-project form is reserved ([ADR 0013](0013-ready-work-next-cross-project-dependencies-and-archived-projects.md), proposed, defines it). See [Dependencies](#dependencies).
-4. This ADR stays open as a pull request until the founder approves it; its status then becomes accepted in the same pull request.
+4. This ADR stays open as a pull request until the maintainers approve it; its status then becomes accepted in the same pull request.
 5. `estimate` and `due` are in v1, because the Read slice edits them (SHIP-25). `updated_at` is reserved, not stored. See [Issue keys](#issue-keys).
 6. Readable IDs are not zero-padded: `ATL-42`, not `ATL-042`. ShipFR sorts them by number.
 
@@ -32,7 +32,7 @@ The coordinator made these calls inside the format (2026-11-29). Each is explain
 
 The Read slice (SHIP-9) builds `shipfr project add`, `issue list`, `issue show` and status edits on real files. Before that code reads or writes a person's project, the format has to be fixed, so nobody migrates a real project because of an early guess (SHIP-9 acceptance criterion 4).
 
-The inputs are the product brief (sections 8.4 to 8.6 and 10.1 to 10.6), the architecture in doc-3, whose "Coordinator's calls" already settle the workflow, identity, title and dependency rules, and the features the slice delivers (SHIP-15 to SHIP-19, SHIP-22, SHIP-24 to SHIP-27, SHIP-62 to SHIP-65). The format must stay inside what `@shipfr/markdown` can edit without touching other bytes: its [editing profile](../../packages/markdown/docs/editing-profile.md) (SHIP-1).
+The inputs are the product brief (sections 8.4 to 8.6 and 10.1 to 10.6), the architecture in doc-3, whose calls already settle the workflow, identity, title and dependency rules, and the features the slice delivers (SHIP-15 to SHIP-19, SHIP-22, SHIP-24 to SHIP-27, SHIP-62 to SHIP-65). The format must stay inside what `@shipfr/markdown` can edit without touching other bytes: its [editing profile](../../packages/markdown/docs/editing-profile.md) (SHIP-1).
 
 v1 covers what M1 needs: the layout, the project descriptor and issue files. Keys that later milestones will use are reserved here, not specified.
 
@@ -286,7 +286,7 @@ A sketch for the M3 importer (SHIP-143), not a specification. Imported data is n
 | `id` (`SHIP-15`) | `id`, the number kept with the new project's key; the original under `extensions.backlog` |
 | (none) | A new UUIDv7 `uid` |
 | `title` | `title` |
-| `status` | Once M2 workflows exist, mapped onto the project's workflow. Until then: `To Do`, `In Progress`, `Review`, `Done` to their slugs, and any other status, such as the `Backlog` status this workspace uses for most items, to `todo` with the original under `extensions.backlog` |
+| `status` | Once M2 workflows exist, mapped onto the project's workflow. Until then: `To Do`, `In Progress`, `Review`, `Done` to their slugs, and any other status, such as the `Backlog` status the project's own Backlog.md tracker uses for most items, to `todo` with the original under `extensions.backlog` |
 | `priority` | `priority` |
 | `labels` | `labels` |
 | `assignee` (a list) | The first entry as `assignee`; the rest under `extensions.backlog` |
@@ -337,7 +337,7 @@ A project may also live in the ShipFR home (`~/ShipFR/<folder>/`), made by `ship
 - **`milestone_uid`** points to a milestone file in **`.shipfr/milestones/`**, `m-<n>-<slug>.md`, with its own keys.
 - **Given identity:** only the Backlog.md import writes an issue with an ID, UID and `created_at` it did not allocate, and its UIDs are UUIDv5, which this record already accepts on read. ShipFR still generates UUIDv7 for everything it creates.
 - **The `backlog` extension namespace** is written by the import and read back only by it and its check. Everywhere else, [unknown keys and extensions](#unknown-keys-and-extensions) hold as written.
-- **The Backlog.md mapping sketch** above is replaced by ADR 0017's mapping, made from this workspace's tracker.
+- **The Backlog.md mapping sketch** above is replaced by ADR 0017's mapping, made from the project's own Backlog.md tracker.
 
 ## 2026-12-04: The `rank` key (SHIP-289.1)
 

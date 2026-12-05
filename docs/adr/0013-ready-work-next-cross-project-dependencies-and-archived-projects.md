@@ -1,9 +1,9 @@
 # ADR 0013: Ready work, next, cross-project dependencies and archived projects
 
-- **Status:** accepted, 2026-12-03 (founder answers 6-A and 8-A, and coordinator acceptance under 3-A: workspace decision-40). Cross-project dependencies and archiving are built in M4 and M3 respectively; their rules here hold until then
+- **Status:** Accepted, 2026-12-03. Cross-project dependencies and archiving are built in M4 and M3 respectively; their rules here hold until then
 - **Date:** 2026-12-03
 - **Task:** SHIP-273.1, in the Pick up ready work slice (SHIP-273); the format and rules for SHIP-72, SHIP-76 to SHIP-78, SHIP-85 to SHIP-88, SHIP-98, SHIP-100 and SHIP-108
-- **Deciders:** the founder approves; drafted by the executor, reviewed by the coordinator
+- **Deciders:** the maintainers
 
 ## Summary
 
@@ -19,7 +19,7 @@ An agent asks for the **ready work** of a project and gets a short, stable list 
 
 ### Calls made in this draft
 
-Each of these needs the coordinator's review. The founder confirms them by accepting this record.
+Each of these needs review; accepting this record confirms them.
 
 1. **Archived is a field, not a state.** `ProjectState` stays about the descriptor (`ok`, `read_only`, `invalid`, `missing`), and a project summary gains `archived_at`. Clients show "Archived". An archived project can also be invalid or missing, and neither fact hides the other.
 2. **`missing` keeps its JSON value** and is shown as "Unavailable". It now also covers a folder that exists but can't be read. Renaming the value would break `--json` readers for a word.
@@ -33,7 +33,7 @@ Each of these needs the coordinator's review. The founder confirms them by accep
 
 The Pick up ready work slice (SHIP-273) lets an agent ask "what can I start?" and take one issue in a single call, makes dependencies work across projects, and lets a person put a project away without losing it. Two of these change stored data: a cross-project `blocked_by` entry, whose form ADR 0001 reserved ("a mapping form of `blocked_by` entries"), and a new key in the registry. The others are rules agents will build on: what "ready" means, the order, and what `next --claim` guarantees. As with ADR 0001 and [ADR 0012](0012-workflows-acceptance-criteria-and-blocks.md), they are fixed before code writes them.
 
-The inputs are the product brief (sections 8.5, 9.4, 10.4 and 14.7), the M2 plan's slice 2, the slice 2 task plan (section 2, points 1 to 13, and its founder questions 1 and 3), decision-35 (4-A: software gates In Progress on the caller's claim and done prerequisites), decision-28 (a live claim protects an issue's execution state), [ADR 0009](0009-claims-are-leases-in-the-runtime-store.md) (claims are leases in `runtime.sqlite`), [ADR 0011](0011-search-through-a-rebuildable-index.md) (issue reads stay off the index) and ADR 0012 (categories and gates).
+The inputs are the product brief (sections 8.5, 9.4, 10.4 and 14.7), the M2 plan's slice 2, the slice 2 task plan (section 2, points 1 to 13, and its questions 1 and 3), decision-35 (4-A: software gates In Progress on the caller's claim and done prerequisites), decision-28 (a live claim protects an issue's execution state), [ADR 0009](0009-claims-are-leases-in-the-runtime-store.md) (claims are leases in `runtime.sqlite`), [ADR 0011](0011-search-through-a-rebuildable-index.md) (issue reads stay off the index) and ADR 0012 (categories and gates).
 
 What v0.6.0-pre.1 has today: same-project `issue dep add` and `remove`, with cycles refused (`dependency.cycle`) and another project's ID refused (`dependency.cross_project`); the `prerequisites` gate, where an entry that names no issue counts as open; claims read one at a time; a registry of `uid`, `path`, `added_at` and `git`; and a project whose folder is gone listed as `missing`.
 
@@ -41,7 +41,7 @@ What v0.6.0-pre.1 has today: same-project `issue dep add` and `remove`, with cyc
 
 ### Cross-project entries in `blocked_by`
 
-Rests on [founder question 1](#choices-that-wait-for-the-founder). The alternatives are plain UIDs resolved across the registered projects (1-B) and one string `project_uid/issue_uid` (1-C).
+Rests on [question 1](#choices-the-maintainers-made). The alternatives are plain UIDs resolved across the registered projects (1-B) and one string `project_uid/issue_uid` (1-C).
 
 `blocked_by` stays a list on the dependent issue only. Each entry is one of:
 
@@ -68,7 +68,7 @@ Rests on [founder question 1](#choices-that-wait-for-the-founder). The alternati
 
 ### When a prerequisite is done
 
-Rests on [founder question 3](#choices-that-wait-for-the-founder) for archived projects. The alternative (3-B) is that an archived project's issues count as open.
+Rests on [question 3](#choices-the-maintainers-made) for archived projects. The alternative (3-B) is that an archived project's issues count as open.
 
 One rule in core, used by the In progress gate, ready work, `issue next`, `issue show` and `issue deps`. A prerequisite is **done** only when all of these hold:
 
@@ -138,7 +138,7 @@ This is the plan's "priority, then board order, then ID". No board order exists 
 
 ### Archiving and removing a project
 
-Rests on [founder question 3](#choices-that-wait-for-the-founder). The alternatives are archived issues counting as open (3-B) and an `archived` key in the descriptor, shared through Git (3-C).
+Rests on [question 3](#choices-the-maintainers-made). The alternatives are archived issues counting as open (3-B) and an `archived` key in the descriptor, shared through Git (3-C).
 
 **`shipfr project archive <ref>`** sets `archived_at`, a timestamp in UTC (`2026-12-03T11:00:00Z`, the form of `added_at`), on the project's registry entry. **`project unarchive <ref>`** removes the key. Both change the registry only: no project file is written, and the registry's `schema_version` stays 1. Archiving an archived project changes nothing. Both are refused while the project has a live claim (`conflict.claim_held`) or an open journal entry (`conflict.write_interrupted`), with a hint to settle or run `project reset-claims` (call 4).
 
@@ -314,9 +314,9 @@ What these mean together, in the `simple` workflow:
 - **If Atlas web were removed from the registry,** WEB-7 would be `not_registered`, still named by its project's UID.
 - **In Atlas web,** `issue edit WEB-7` is refused with `project.archived`, and `issue show WEB-7` works.
 
-## Choices the founder made
+## Choices the maintainers made
 
-The founder accepted the recommendations on 2026-12-03 (workspace decision-40): question 1 is 1-A (a mapping of `project_uid` and `issue_uid` in `blocked_by`) and question 3 is 3-A (`archived_at` in this machine's registry; done issues in an archived project still count as done). Question 2 (who holds each issue, in lists) changes no format here and is SHIP-260's.
+The maintainers accepted the recommendations on 2026-12-03 (decision-40): question 1 is 1-A (a mapping of `project_uid` and `issue_uid` in `blocked_by`) and question 3 is 3-A (`archived_at` in this machine's registry; done issues in an archived project still count as done). Question 2 (who holds each issue, in lists) changes no format here and is SHIP-260's.
 
 ## Alternatives considered
 
@@ -354,7 +354,7 @@ The founder accepted the recommendations on 2026-12-03 (workspace decision-40): 
 
 ## Consequences
 
-What the founder will notice:
+What a user will notice:
 
 - **Nothing changes in today's files.** Same-project entries stay plain UIDs, and no project file is written to archive a project.
 - **An agent asks for ready work and takes one issue in one call.** A second agent gets a different issue or `ready.none`, never the same one.
@@ -376,17 +376,17 @@ For the next tasks:
 
 ## 2026-12-05: A parent waits for its sub-issues (SHIP-286, SHIP-300.2)
 
-A parent issue was offered as ready work while its sub-issues were open, so an agent taking the next issue could start work its sub-issues already split. The founder chose to leave such a parent out until they are done (founder, 2026-12-04, "2-A" on SHIP-286). [Ready work](#ready-work) gains one condition, and `excluded` one reason after `waiting` and before `claimed`: `sub_issues`, when an issue whose `parent_uid` names it is in a state outside the `done` and `canceled` categories (the [prerequisite rule](#when-a-prerequisite-is-done)'s categories; a status that isn't a state counts as open). `issue next` and `issue_next` take the first ready issue as before, so they never take such a parent, and `ready.none`'s `details.excluded` counts it. The change is additive: a client that reads only the five earlier reasons keeps working, and a service older than v0.11 sends no `sub_issues`.
+A parent issue was offered as ready work while its sub-issues were open, so an agent taking the next issue could start work its sub-issues already split. The maintainers chose to leave such a parent out until they are done (2026-12-04, "2-A" on SHIP-286). [Ready work](#ready-work) gains one condition, and `excluded` one reason after `waiting` and before `claimed`: `sub_issues`, when an issue whose `parent_uid` names it is in a state outside the `done` and `canceled` categories (the [prerequisite rule](#when-a-prerequisite-is-done)'s categories; a status that isn't a state counts as open). `issue next` and `issue_next` take the first ready issue as before, so they never take such a parent, and `ready.none`'s `details.excluded` counts it. The change is additive: a client that reads only the five earlier reasons keeps working, and a service older than v0.11 sends no `sub_issues`.
 
 A ready cursor's place may also be the number key of an issue with no rank however long it is (an ID of several long numbers has a number key longer than any rank), not only a rank (SHIP-292).
 
 ## 2026-12-05: Archive, unregister and unavailable, as built (SHIP-300.7)
 
-[Archiving and removing a project](#archiving-and-removing-a-project) and [unavailable projects](#unavailable-projects) are built in v0.11 with these answers from the coordinator (2026-12-05, "1-a, 2-a, 3-a, 4-a, 5-b" on SHIP-300.7, under the founder's 3-A):
+[Archiving and removing a project](#archiving-and-removing-a-project) and [unavailable projects](#unavailable-projects) are built in v0.11 with these answers from the maintainers (2026-12-05, "1-a, 2-a, 3-a, 4-a, 5-b" on SHIP-300.7, under decision-40's 3-A):
 
 1. **No MCP write tools.** Archive, unarchive and unregister are a person's actions, on the CLI and HTTP (`/v1/archiveProject`, `/v1/unarchiveProject`, `/v1/unregisterProject`), as this record says. MCP `project_list` shows `archived_at`, and MCP `search` takes `archived`.
 2. **No project offers or moves work while it is archived or unavailable.** An archived project's done issues still count as done for other projects ([the prerequisite rule](#when-a-prerequisite-is-done), 3-A); the cross-project disclosures and labels come with cross-project dependencies (SHIP-78).
-3. **The browser shows and respects the archive but has no archive button yet.** The web leaves archived projects out of the sidebar, its switcher and the palette (a link says how many and opens the projects page), marks them Archived on the projects page, shows a notice with the unarchive command over an archived project's screens and turns its writes off, and its workspace search names what it left out with a button that searches archived projects too. Archiving from the browser is a follow-up, noted for the coordinator.
+3. **The browser shows and respects the archive but has no archive button yet.** The web leaves archived projects out of the sidebar, its switcher and the palette (a link says how many and opens the projects page), marks them Archived on the projects page, shows a notice with the unarchive command over an archived project's screens and turns its writes off, and its workspace search names what it left out with a button that searches archived projects too. Archiving from the browser is a follow-up.
 4. **The command is `project unregister`,** not `project remove`: it says that only the registry entry goes, never a file. Everything this record says of `project remove` holds for `project unregister`.
 5. **`project list` keeps listing archived projects,** marked archived (dimmed in a terminal) and counted in its summary, so `--json` and MCP readers never lose one silently. The sidebar, switcher, palette, ready work, `issue next` and workspace search leave them out by default, each with a way to show them.
 

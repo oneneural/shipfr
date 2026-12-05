@@ -1,9 +1,9 @@
 # ADR 0008: Worktrees share the registered checkout's issue queue
 
-- **Status:** accepted (founder, 2026-12-03, decision-37 in the workspace tracker)
+- **Status:** Accepted, 2026-12-03
 - **Date:** 2026-12-02
 - **Task:** SHIP-12.1 (the decision for SHIP-20 and SHIP-21), the Coordinate slice (SHIP-12); SHIP-12.4 builds it
-- **Deciders:** the founder chose the policy; drafted by the executor, reviewed by the coordinator
+- **Deciders:** the maintainers
 
 ## Summary
 
@@ -15,7 +15,7 @@ A project's live issue queue is the `.shipfr/` folder of the checkout it is regi
 
 Doc-3 and [ADR 0001](0001-file-format-v1.md) leave the store across branches and worktrees to an ADR in this slice, before multi-agent claims depend on it. Coding agents usually work in their own `git worktree`, each with its own copy of the repository's files, `.shipfr/` included. Today the nearest `.shipfr/project.md` decides the project. From a second worktree it has the registered UID while the registered path still holds the project, so every command there is `conflict.project_moved` ("a copy"), and only `--project` reaches the queue. A branch switch on the registered checkout silently changes the issues every client sees ([prototype](#prototype)).
 
-The research named two policies: a canonical main checkout and a dedicated planning worktree. The founder chose the canonical main checkout (decision-26, 2026-12-02): "the registered checkout's .shipfr/ is the live queue; commands in any other worktree of the same repository use it; a branch switch on that checkout pauses writes and claims until switched back or reconciled".
+The research named two policies: a canonical main checkout and a dedicated planning worktree. The maintainers chose the canonical main checkout (decision-26, 2026-12-02): "the registered checkout's .shipfr/ is the live queue; commands in any other worktree of the same repository use it; a branch switch on that checkout pauses writes and claims until switched back or reconciled".
 
 ## Decision
 

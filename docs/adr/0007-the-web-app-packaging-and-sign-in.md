@@ -1,9 +1,9 @@
 # ADR 0007: The web app: packaging and sign-in
 
-- **Status:** accepted (decision-21, founder 2026-12-02; before that, the coordinator approved the plan in SHIP-11.4's review, 2026-11-30; the sign-in design is decision-15)
+- **Status:** Accepted, 2026-12-02 (the sign-in design is decision-15)
 - **Date:** 2026-11-30
 - **Task:** SHIP-11.4, the See slice (SHIP-11)
-- **Deciders:** drafted by the executor, reviewed by the coordinator
+- **Deciders:** the maintainers
 
 ## Summary
 
@@ -11,9 +11,9 @@ The local service serves the ShipFR web app from a `web/` folder that ships insi
 
 ## Context
 
-The See slice adds the web UI (doc-3: Vite, React 19, TanStack Router and Query, Tailwind CSS 4, shadcn/ui), served by the one local service per user ([ADR 0003](0003-one-local-service-per-user.md)). The install must stay one tarball with no dependencies that installs offline ([ADR 0002](0002-ship-shipfr-as-one-bundled-file.md)), and every bundled library must keep the license choice open (workspace doc-2).
+The See slice adds the web UI (doc-3: Vite, React 19, TanStack Router and Query, Tailwind CSS 4, shadcn/ui), served by the one local service per user ([ADR 0003](0003-one-local-service-per-user.md)). The install must stay one tarball with no dependencies that installs offline ([ADR 0002](0002-ship-shipfr-as-one-bundled-file.md)), and every bundled library must keep the license choice open (doc-2).
 
-The service refuses any request without its bearer token, and checks Host and Origin against DNS rebinding and cross-site requests. A browser page can't hold the token safely: a page's script, an extension, the history or a referrer could leak it. Decision-15 (founder) chose a one-time code swapped for an HttpOnly cookie. The design guide (docs/design) uses Inter and Geist Mono, which are under the SIL Open Font License 1.1, outside ADR 0002's allowlist.
+The service refuses any request without its bearer token, and checks Host and Origin against DNS rebinding and cross-site requests. A browser page can't hold the token safely: a page's script, an extension, the history or a referrer could leak it. Decision-15 chose a one-time code swapped for an HttpOnly cookie. The design guide (docs/design) uses Inter and Geist Mono, which are under the SIL Open Font License 1.1, outside ADR 0002's allowlist.
 
 ## Decision
 
