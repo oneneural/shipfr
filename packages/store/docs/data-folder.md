@@ -454,3 +454,13 @@ It never writes, creates, locks or changes a time in the source; the tests compa
   Other folders (`completed/`, subfolders of `tasks/`), other files and names starting with `.` are not read.
 - Each file is opened read-only with `O_NOFOLLOW`, at most 1 MiB. A symbolic link, a file too large or one that can't be read is listed in `skipped` with its reason, and core refuses its record.
 - The revision is `sha256:` and the SHA-256 over, for each file read sorted by path, its path, a line feed, the hexadecimal SHA-256 of its bytes and a line feed. A byte changed anywhere in the files read changes it.
+
+## Reading an import bundle
+
+`createBundleReader().readBundle(base, path)` ([ADR 0019](../../../docs/adr/0019-importing-from-any-source.md#2-the-interchange-form-the-import-bundle)) reads the bundle `shipfr import check` checks.
+It never writes, creates, locks or changes a time; the tests compare every path before and after.
+
+- The path is resolved to its real path: a file is the bundle, a folder's `bundle.jsonl` is (`no_bundle` when it has none, and unreadable when that is a symbolic link). Nothing there is `missing`.
+- The bundle is opened read-only with `O_NOFOLLOW`, and refused unread above `BUNDLE_MAX_BYTES` (64 MiB, `too_large`).
+- Every regular file under `files/` beside it is hashed as a stream for the revision (never read whole); a symbolic link or anything that is not a regular file or folder there is listed in `skipped` and left out.
+- The revision is `sha256:` and the SHA-256 over, for the bundle file (by its own name) and each file under `files/` sorted by path, its path, a line feed, the hexadecimal SHA-256 of its bytes and a line feed: the same form as a Backlog.md folder's.

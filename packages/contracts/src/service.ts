@@ -157,6 +157,7 @@ export const API_ROUTES: Readonly<Record<keyof ShipfrApi, string>> = {
 	submitIssue: "/v1/submitIssue",
 	rankIssue: "/v1/rankIssue",
 	importBacklog: "/v1/importBacklog",
+	checkImportBundle: "/v1/checkImportBundle",
 };
 
 /**

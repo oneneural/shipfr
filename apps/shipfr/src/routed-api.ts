@@ -103,6 +103,7 @@ export function routedApi(
 		submitIssue: through("submitIssue"),
 		rankIssue: through("rankIssue"),
 		importBacklog: through("importBacklog"),
+		checkImportBundle: through("checkImportBundle"),
 	};
 }
 

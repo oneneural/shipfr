@@ -62,6 +62,7 @@ import type {
 } from "./home.ts";
 import type { ImageShow, ShowImageInput } from "./images.ts";
 import type { BacklogImportResult, ImportBacklogInput } from "./import.ts";
+import type { BundleCheck, CheckImportBundleInput } from "./import-bundle.ts";
 import type {
 	CriteriaEditInput,
 	IssueCreate,
@@ -597,4 +598,10 @@ export interface ShipfrApi {
 	 * and never the source.
 	 */
 	importBacklog(input: ImportBacklogInput): Promise<Outcome<BacklogImportResult>>;
+	/**
+	 * `shipfr import check` (ADR 0019): reads an import bundle and checks every line against `IMPORT_BUNDLE_SCHEMA` and
+	 * the rules one line can't say, writing nothing. A bundle with any error is `import.bundle_invalid`, with the check in
+	 * `details.report`; one that can't be read is `import.source_invalid`. Needs no project.
+	 */
+	checkImportBundle(input: CheckImportBundleInput): Promise<Outcome<BundleCheck>>;
 }

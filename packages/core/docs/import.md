@@ -111,3 +111,16 @@ Edits made after the import show as level-1 differences.
 
 To make the check exact, the reader keeps a source value in `extensions.backlog` whenever the mapping back would not give it:
 `parent_task_id`, `milestone` or `dependencies` written another way than the resolved link, and the planner keeps the status of archived tasks, drafts and any task whose state is labelled otherwise, a key it replaced (`id`) and a priority it mapped.
+
+## Checking a bundle
+
+`shipfr import check <bundle>` (`checkImportBundle`, `bundle-check.ts`) checks an import bundle a converter wrote ([ADR 0019](../../../docs/adr/0019-importing-from-any-source.md#2-the-interchange-form-the-import-bundle), [for converter authors](../../../docs/importing.md)).
+It reads the bundle through the `BundleReader` port (the store's `createBundleReader`, [data folder](../../store/docs/data-folder.md#reading-an-import-bundle)), needs no project, and writes nothing.
+
+- **One source of truth.** `IMPORT_BUNDLE_SCHEMA` in `@shipfr/contracts` is the published JSON Schema, and `parseBundle` checks each line by reading it: `$ref`, `oneOf` (the header, or a record told apart by its `kind` constant), `type`, `const`, `enum`, `pattern`, `minLength`, `exclusiveMinimum`, `required`, `properties`, `additionalProperties: false` and `items`.
+  A definition's `description` is what a failing value must be (`created_at` must be an RFC 3339 date and time, ...). A test checks with ajv, a test-only dependency, that the schema is valid draft 2020-12 and that ajv and `parseBundle` accept and refuse the same lines of a corpus.
+- **Lines.** UTF-8, LF or CRLF, blank lines skipped and counted. A byte order mark is reported and read past; a line that isn't UTF-8 or isn't one JSON object is reported and skipped.
+- **What one line can't say:** the first line that isn't blank is the header and no other is (`import.bundle_header`); a header whose `shipfr_import` is above 1 stops the check (`import.bundle_version`); an `id` is used once per kind (`import.duplicate_id`, naming the first line).
+- **Links** that name no record of the bundle are warnings (`import.bundle_unresolved`), since the import keeps them as unresolved: an issue's `parent` and `milestone`, a relation's `target` (unless it is a path, holding a `/` or ending in `.md`), a comment's `issue` and `parent`, an attachment's `issue`, and an `assignee` or `author` when the bundle has person records.
+- Each problem is a `BundleProblem`: a diagnostic with `line`, `kind`, `record` and `key` (a path into the line).
+  `parseBundle` returns the header, the records that passed, the counts per kind and every problem, for the bundle import to read next; `checkImportBundle` turns that into `BundleCheck`, listing at most `BUNDLE_PROBLEMS_SHOWN` (1,000) problems, and fails with `import.bundle_invalid` on any error, the check in `details.report`.

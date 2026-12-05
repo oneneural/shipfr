@@ -51,7 +51,7 @@ Failure:
 }
 ```
 
-- `command` is `project.add`, `project.create`, `project.relocate`, `home.show`, `home.set`, `project.list`, `project.show`, `issue.list`, `issue.show`, `issue.create`, `issue.edit`, `workspace`, `service.start`, `service.status`, `service.stop`, `open`, `import.backlog-md`,
+- `command` is `project.add`, `project.create`, `project.relocate`, `home.show`, `home.set`, `project.list`, `project.show`, `issue.list`, `issue.show`, `issue.create`, `issue.edit`, `workspace`, `service.start`, `service.status`, `service.stop`, `open`, `import.backlog-md`, `import.schema`, `import.check`,
   or `shipfr` for a usage error before a command is known.
 - `data` is the record from `@shipfr/contracts`:
   `AddProjectResult`, `CreateProjectResult`, `HomeInfo`, `SetHomeResult`, `RelocateProjectResult`, `ProjectList`, `ProjectDetail`, `IssueList`, `IssueShow`, `IssueCreate`, `IssueEdit`, `WorkspaceInfo`, `ServiceStart`, `ServiceStatus`, `ServiceStop` or `WebOpen`.
@@ -605,6 +605,19 @@ Level `source` maps the records the reader made back to Backlog.md form and comp
   At level `source`, `field` is the Backlog.md key, `expected` the source's value and `actual` the bundle's mapped back.
 - Text output lists the levels and the counts per kind, then each difference (level, record, field, both values cut to 60 characters, file), and `No differences: every task, milestone, document and decision maps back to its source.` when there are none.
 - Any difference is `import.differences` (exit 5), with the check in `details.report`; text output prints it first. Edits made after the import show here too.
+
+## Checking an import bundle
+
+`import schema` and `import check <bundle>` serve converter authors ([ADR 0019](../../../docs/adr/0019-importing-from-any-source.md#2-the-interchange-form-the-import-bundle), [importing from any tracker](../../../docs/importing.md)). Neither needs a project or writes anything.
+
+- **`import schema`** prints `IMPORT_BUNDLE_SCHEMA` as indented JSON and nothing else, so `shipfr import schema > bundle-schema.json` saves it. With `--json` the envelope's `data` is `{ "schema": ... }`. It calls no API.
+- **`import check <bundle>`** reads the bundle (a `.jsonl` file, or a folder holding `bundle.jsonl`, relative to the current directory) through `checkImportBundle`.
+  The data is `BundleCheck`: `bundle` (`path`, the real path; `revision`; `lines`; `files`, how many files `files/` holds), `source` (the header's `source`, or null), `counts` (`kind`, `records`, every kind in the schema's order),
+  `problems` (in line order, at most 1,000), `errors`, `warnings`, `truncated` and `valid`.
+  Each problem is a diagnostic with `line`, `code`, `severity`, `message`, `kind` (`header`, a record kind or null), `record` (the line's `id`, or null) and `key` when it is about one (`source.name`, `relations[1].target`).
+- Text output prints the bundle, its source and its records by kind, then each problem as `line <n>  <kind>  <id>  <severity>  <message> (<code>)`, the first 50, then `and N more`, and ends with `The bundle matches the import bundle schema. Nothing was written.` or the counts of errors and warnings.
+- Any error is `import.bundle_invalid` (exit 5), with the check in `details.report`; text output prints it first. Warnings (`import.bundle_unresolved`) don't fail it.
+- A bundle that can't be read is `import.source_invalid` (exit 5), `details.reason` `missing`, `no_bundle` (a folder without `bundle.jsonl`), `too_large` (above 64 MiB) or `unreadable`.
 
 ## Archiving and unregistering a project
 

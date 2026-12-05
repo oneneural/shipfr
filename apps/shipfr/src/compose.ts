@@ -24,6 +24,7 @@ import {
 } from "@shipfr/service";
 import {
 	createBacklogReader,
+	createBundleReader,
 	createFileAgents,
 	createFileContentStore,
 	createFileProjectLocks,
@@ -119,6 +120,7 @@ function realPorts(io: ApiIo): Ports & { readonly close: () => void } {
 		registry: createFileRegistry(dataFolder),
 		agents: createFileAgents(dataFolder),
 		backlog: createBacklogReader(),
+		bundle: createBundleReader(),
 		git: createGitReader({ env: io.env }),
 		// SHIPFR_PROJECTS_HOME and ~/ShipFR (ADR 0016): the home, from the environment bin.ts passes.
 		home: createHomeFolders({ env: io.env, home: io.home }),

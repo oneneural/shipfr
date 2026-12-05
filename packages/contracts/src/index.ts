@@ -244,22 +244,34 @@ export type {
 	ImportUnresolved,
 } from "./import.ts";
 export {
+	BUNDLE_MAX_BYTES,
+	BUNDLE_PROBLEMS_SHOWN,
 	BUNDLE_RECORD_KEYS,
 	type BundleAttachment,
 	type BundleBody,
+	type BundleCheck,
 	type BundleComment,
 	type BundleCriterion,
 	type BundleDocument,
 	type BundleIssue,
 	type BundleMilestone,
 	type BundlePerson,
+	type BundleProblem,
 	type BundleRecord,
 	type BundleRecordKind,
 	type BundleRelation,
+	type CheckImportBundleInput,
 	IMPORT_BUNDLE_VERSION,
 	type ImportBundleHeader,
 	type ImportBundleStatus,
+	type ImportBundleSummary,
 } from "./import-bundle.ts";
+export {
+	type BundleSchemaNode,
+	type BundleSchemaType,
+	IMPORT_BUNDLE_SCHEMA,
+	IMPORT_BUNDLE_SCHEMA_ID,
+} from "./import-bundle-schema.ts";
 export {
 	BLOCKED_TYPE_LABEL,
 	BLOCKED_TYPES,

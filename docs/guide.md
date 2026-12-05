@@ -126,6 +126,15 @@ shipfr import backlog-md backlog --verify    # check both levels: the project ag
 
 `import backlog` still works as an alias. The import runs on [ADR 0019](adr/0019-importing-from-any-source.md)'s pipeline: a reader turns the folder into bundle records, then one shared planner, apply and check take them ([core's import notes](../packages/core/docs/import.md)).
 
+### Importing from any tracker
+
+A tracker ShipFR doesn't know comes in through an import bundle, a JSON Lines file that a converter you write produces ([importing from any tracker](importing.md)):
+
+```bash
+shipfr import schema > bundle-schema.json   # the JSON Schema every line of a bundle matches
+shipfr import check bundle.jsonl            # each problem by line; writes nothing
+```
+
 ## Keep projects in the ShipFR home
 
 ```bash

@@ -112,6 +112,7 @@ function fakeApi(
 		submitIssue: answer("submitIssue"),
 		rankIssue: answer("rankIssue"),
 		importBacklog: answer("importBacklog"),
+		checkImportBundle: answer("checkImportBundle"),
 		bindRepository: answer("bindRepository"),
 		unbindRepository: answer("unbindRepository"),
 	};

@@ -44,6 +44,9 @@ The types and constants every ShipFR package shares, so the CLI, the MCP server 
 - **The Backlog.md import** (`import.ts`, ADR 0017): `ImportBacklogInput` (`mode: "dry_run"`),
   `BacklogImportReport` and its rows (`ImportCount`, `ImportStatusMapping`, `ImportPlannedFile`, `ImportFieldMapping`, `ImportLossy`, `ImportCollision`, `ImportUnresolved`, `ImportReference`, `ImportInvalidRecord`),
   the diagnostic codes `ImportCode` (`import.heading_unmovable` and the rest) and the errors `import.source_invalid`, `import.unmapped_status` and `import.records_invalid`.
+- **The import bundle** (`import-bundle.ts`, `import-bundle-schema.ts`, ADR 0019): the records (`ImportBundleHeader`, `BundleRecord` and its kinds, `BUNDLE_RECORD_KEYS`),
+  the published JSON Schema `IMPORT_BUNDLE_SCHEMA` (`$id` `IMPORT_BUNDLE_SCHEMA_ID`, one line of `bundle.jsonl`, the subset of draft 2020-12 core's checker reads), and `import check`'s `CheckImportBundleInput`, `BundleCheck`, `BundleProblem`,
+  the `import.bundle_*` diagnostic codes and the error `import.bundle_invalid`.
 - **MCP:** `McpControl` (what `shipfr mcp start` calls, with the actor and the profile), `SearchPage` and `ProjectPage` (a list page with `next_cursor`; `ProjectPage` adds `total`).
 - **The `--json` envelope:** `Envelope`, `ENVELOPE_VERSION`; documented in [the CLI's output reference](../cli/docs/output.md).
 - `FORMAT_VERSION`: the file format version, 1 ([ADR 0001](../../docs/adr/0001-file-format-v1.md)).
