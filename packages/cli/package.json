@@ -4,6 +4,13 @@
 	"private": true,
 	"type": "module",
 	"description": "The shipfr command line: commands, human output and --json envelopes",
+	"license": "AGPL-3.0-or-later",
+	"homepage": "https://shipfr.sh",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/oneneural/shipfr.git",
+		"directory": "packages/cli"
+	},
 	"exports": {
 		".": {
 			"types": "./dist/index.d.ts",

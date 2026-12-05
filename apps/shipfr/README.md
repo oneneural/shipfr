@@ -27,6 +27,7 @@ The installable package is one tarball, `shipfr-<version>.tgz`, attached to each
 
 - `dist/bin.js`: the whole command, the local service and the MCP server included, in one file. Every ShipFR package and its libraries (commander, yaml, mdast-util-from-markdown for document titles, hono, @hono/node-server, zod and the MCP SDK, @modelcontextprotocol/server and core) are bundled in; it loads nothing but Node's own modules.
 - `web/`: the web app the service serves (`index.html` and content-hashed scripts, styles and fonts), built from `apps/web` ([ADR 0007](https://github.com/oneneural/shipfr/blob/main/docs/adr/0007-the-web-app-packaging-and-sign-in.md)).
+- `LICENSE`: ShipFR's license, AGPL-3.0-or-later.
 - `THIRD-PARTY-NOTICES.md`: the bundled libraries' licenses, those the MCP SDK carries inside its own files (ajv, ajv-formats, content-type, fast-deep-equal, fast-uri, json-schema-traverse) included, and in a second section those of the web app (React, TanStack Router and Query, Base UI, Lucide, Tailwind CSS and the rest, and the Inter and Geist Mono fonts under the SIL Open Font License 1.1).
 - `package.json` (no dependencies; `private`, so npm refuses to publish it) and this README.
 

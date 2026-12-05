@@ -4,6 +4,13 @@
 	"private": true,
 	"type": "module",
 	"description": "The shipfr command: local-first work management for developers and their coding agents",
+	"license": "AGPL-3.0-or-later",
+	"homepage": "https://shipfr.sh",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/oneneural/shipfr.git",
+		"directory": "apps/shipfr"
+	},
 	"bin": {
 		"shipfr": "./dist/bin.js"
 	},

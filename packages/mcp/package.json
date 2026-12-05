@@ -4,6 +4,13 @@
 	"private": true,
 	"type": "module",
 	"description": "ShipFR's MCP server: projects and issues as tools for coding agents, over one ShipfrApi",
+	"license": "AGPL-3.0-or-later",
+	"homepage": "https://shipfr.sh",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/oneneural/shipfr.git",
+		"directory": "packages/mcp"
+	},
 	"exports": {
 		".": {
 			"types": "./dist/index.d.ts",

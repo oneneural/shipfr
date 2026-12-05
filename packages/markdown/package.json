@@ -4,6 +4,13 @@
 	"private": true,
 	"type": "module",
 	"description": "Source-preserving Markdown and YAML frontmatter parsing and targeted edits",
+	"license": "AGPL-3.0-or-later",
+	"homepage": "https://shipfr.sh",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/oneneural/shipfr.git",
+		"directory": "packages/markdown"
+	},
 	"exports": {
 		".": {
 			"types": "./dist/index.d.ts",

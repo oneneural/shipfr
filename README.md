@@ -92,4 +92,4 @@ How to contribute: [CONTRIBUTING.md](CONTRIBUTING.md). The rules for agents and 
 
 ## License
 
-AGPL-3.0-or-later. The `LICENSE` file is added before the repository goes public.
+AGPL-3.0-or-later: see [LICENSE](LICENSE).

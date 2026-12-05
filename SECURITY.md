@@ -1,0 +1,22 @@
+# Security policy
+
+## Supported versions
+
+ShipFR is in pre-release. Only the latest pre-release gets security fixes; upgrade to it before you report.
+
+## Report a vulnerability
+
+Don't open a public issue. Report it privately through GitHub's [private vulnerability reporting](https://github.com/oneneural/shipfr/security/advisories/new).
+
+Say what you found, the ShipFR version (`shipfr --version`), your OS and Node version, and the steps that show it. We aim to acknowledge a report within 7 days and to agree a fix and a disclosure date with you.
+
+## In scope
+
+- The local service: that it listens on 127.0.0.1 only, its per-session token, and the browser sign-in.
+- Any write to a user's files: a write that loses data, ignores a stale revision or changes bytes it didn't mean to.
+- Anything that makes ShipFR send a request beyond the machine: it works offline and never should.
+
+## Out of scope
+
+- Attacks that need control of the user's account or machine already (another process running as the same user).
+- Vulnerabilities in a dependency with no path to exploit them through ShipFR. Report those upstream.
