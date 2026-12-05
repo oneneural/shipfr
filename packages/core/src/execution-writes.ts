@@ -30,6 +30,7 @@ import {
 } from "./claims.ts";
 import { publish } from "./events.ts";
 import {
+	afterEntry,
 	type ExecutionFile,
 	entryOf,
 	type Liveness,
@@ -790,6 +791,7 @@ export async function appendEntry(
 					entries: (file.body?.entries.length ?? 0) + 1,
 					last_update: at,
 					state: asksForAnswer(input.entry) ? "waiting" : "running",
+					...afterEntry(live, written),
 				},
 				entry: written,
 			};

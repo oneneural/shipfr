@@ -181,6 +181,7 @@ describe.skipIf(browser === null)("Home and My work (SHIP-299.4)", () => {
 		).toStrictEqual([
 			["go.home", "G H"],
 			["go.my-work", "G W"],
+			["go.agents", "G A"],
 		]);
 	});
 

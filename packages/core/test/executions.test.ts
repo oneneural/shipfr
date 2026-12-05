@@ -426,6 +426,87 @@ describe("reading executions", () => {
 		});
 	});
 
+	it("says where the work is in each summary: the phase, the latest entry and what it waits on (SHIP-314.1)", async () => {
+		const t = atlas();
+		const { readFileSync } = await import("node:fs");
+		const example = readFileSync(
+			new URL("../../markdown/test/fixtures/format-v1-executions/ATL-44-e1.md", import.meta.url),
+		);
+		t.ports.content.issue(
+			ROOT,
+			"ATL-44-share.md",
+			issueText(44, { uid: '"019b3fa1-2ce8-7000-8000-000000000044"' }),
+		);
+		t.ports.content.execution(ROOT, "ATL-44-e1.md", new Uint8Array(example));
+		const ended = value(await t.api.listExecutions({ scope: t.scope })).executions[0];
+		// The phase is the newest progress report's; the latest entry is the Submitted, plain and on one line.
+		expect(ended).toMatchObject({
+			phase: "test",
+			latest: {
+				kind: "submitted",
+				n: null,
+				at: "2026-12-03T11:40:00Z",
+				text: "Anyone with the link sees the trip read-only, and the owner revokes it from the trip page. AC-3 was removed: links don't expire in this release.",
+			},
+			blocker: null,
+		});
+
+		value(await t.start(A));
+		const fresh = value(await t.api.showExecution({ scope: t.scope, ref: "ATL-42" })).execution;
+		expect(fresh).toMatchObject({ phase: null, latest: null, blocker: null });
+		const posted = value(
+			await t.api.postProgress({
+				scope: t.scope,
+				ref: "ATL-42",
+				holder: A,
+				phase: "build",
+				summary: "The **route** works.\n\nNext, the [page](https://example.com).",
+				blocker: "Should a revoked link say so,\nor answer 404?",
+			}),
+		);
+		const waiting = value(await t.api.showExecution({ scope: t.scope, ref: "ATL-42" })).execution;
+		// The post's own answer says the same as a read after it.
+		expect(posted.execution).toStrictEqual({ ...waiting, revision: posted.execution.revision });
+		expect(waiting).toMatchObject({
+			state: "waiting",
+			phase: "build",
+			latest: { kind: "progress", n: 1, text: "The route works. Next, the page." },
+			blocker: "Should a revoked link say so, or answer 404?",
+		});
+		value(
+			await t.api.postHandoff({
+				scope: t.scope,
+				ref: "ATL-42",
+				holder: A,
+				summary: "Context is full.",
+				done: "The route.",
+				remaining: "The page.",
+				next_step: "Build the page.",
+				open_input: "Which page first?",
+			}),
+		);
+		const handed = value(await t.api.showExecution({ scope: t.scope, ref: "ATL-42" })).execution;
+		expect(handed).toMatchObject({
+			state: "waiting",
+			phase: "build",
+			latest: { kind: "handoff", n: 1, text: "Context is full." },
+			blocker: "Which page first?",
+		});
+		value(
+			await t.api.postProgress({
+				scope: t.scope,
+				ref: "ATL-42",
+				holder: A,
+				summary: `${"word ".repeat(100)}end`,
+			}),
+		);
+		const long = value(await t.api.showExecution({ scope: t.scope, ref: "ATL-42" })).execution;
+		expect(long.state).toBe("running");
+		expect(long.blocker).toBeNull();
+		expect(long.latest?.text.length).toBeLessThanOrEqual(281);
+		expect(long.latest?.text.endsWith("word…")).toBe(true);
+	});
+
 	it("shows an unended execution this machine has no record of as orphaned", async () => {
 		const t = atlas();
 		t.ports.content.execution(

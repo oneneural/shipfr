@@ -1,0 +1,104 @@
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import type { ReactElement } from "react";
+import { issueExecutionQuery } from "../api.ts";
+import { fullTime, relativeTime } from "../issues.ts";
+import { useNow } from "../lib/hooks.ts";
+import { EXECUTION_STATE_LABEL, HeartbeatAgo, WaitingBadge } from "./agent-parts.tsx";
+
+/**
+ * An issue's agent work (SHIP-314.1), under its body: the live execution (agent, phase, last heard from, its latest
+ * word and what it waits on), else how the latest one ended; then its last handoff's summary, next step and open
+ * input; and a link to the full record. Nothing when the issue has never had an execution. Read-only, and live under
+ * the project's key.
+ */
+export function AgentWork({
+	projectUid,
+	project,
+	issueRef,
+}: {
+	projectUid: string;
+	/** The project's ref in URLs. */
+	project: string;
+	issueRef: string;
+}): ReactElement | null {
+	const { data } = useQuery(issueExecutionQuery(projectUid, issueRef));
+	const now = useNow(30_000);
+	if (data == null) return null;
+	const { execution, last_handoff: handoff } = data;
+	const live = execution.state === "running" || execution.state === "waiting";
+	return (
+		<section
+			aria-labelledby="agent-work"
+			data-agent-work={execution.state}
+			className="flex flex-col gap-2 border-t pt-4 text-sm"
+		>
+			<div className="flex items-baseline gap-2">
+				<h2 id="agent-work" className="font-medium">
+					Agent work
+				</h2>
+				<Link
+					to="/projects/$ref/executions/$execution"
+					params={{ ref: project, execution: execution.id }}
+					data-agent-work-record=""
+					className="ml-auto rounded-sm text-muted-foreground text-xs underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-solid"
+				>
+					Full record <span className="font-mono">{execution.id}</span>
+				</Link>
+			</div>
+			<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+				<span className="font-medium font-mono">{execution.actor ?? "unknown"}</span>
+				{execution.agent === null ? null : (
+					<span className="text-muted-foreground text-xs">agent {execution.agent}</span>
+				)}
+				{live ? (
+					<HeartbeatAgo iso={execution.last_update} className="text-muted-foreground text-xs" />
+				) : (
+					<span
+						className="text-muted-foreground text-xs"
+						title={fullTime(execution.ended_at)}
+						data-agent-work-ended=""
+					>
+						{EXECUTION_STATE_LABEL[execution.state]}
+						{execution.ended_at === null ? "" : ` ${relativeTime(execution.ended_at, now)}`}
+					</span>
+				)}
+				{execution.phase === null ? null : (
+					<span className="text-muted-foreground text-xs" data-agent-work-phase="">
+						Phase: {execution.phase}
+					</span>
+				)}
+			</div>
+			{execution.blocker === null ? null : (
+				<div className="flex flex-col items-start gap-1.5" data-agent-work-blocker="">
+					<WaitingBadge />
+					<p className="font-medium">{execution.blocker}</p>
+				</div>
+			)}
+			{/* The latest word, unless it is the handoff shown in full below. */}
+			{execution.latest === null ||
+			(execution.latest.kind === "handoff" && handoff !== null) ? null : (
+				<p className="text-muted-foreground" data-agent-work-latest="">
+					{execution.latest.text}
+				</p>
+			)}
+			{handoff === null ? null : (
+				<div className="flex flex-col gap-1 rounded-sm border px-3 py-2" data-agent-work-handoff="">
+					<span className="text-muted-foreground text-xs" title={fullTime(handoff.at)}>
+						Last handoff{handoff.at === null ? "" : `, ${relativeTime(handoff.at, now)}`}
+					</span>
+					{handoff.text === "" ? null : <p>{handoff.text}</p>}
+					{(["Next step", "Open input"] as const).map((name) => {
+						const value = handoff.fields[name];
+						return value === undefined || value === "" ? null : (
+							<p key={name}>
+								<span className="text-muted-foreground">{name}: </span>
+								{value}
+							</p>
+						);
+					})}
+				</div>
+			)}
+		</section>
+	);
+}

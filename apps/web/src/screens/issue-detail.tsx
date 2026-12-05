@@ -18,6 +18,7 @@ import { AlertTriangle, FileText, Flag, X } from "lucide-react";
 import { type ReactElement, type ReactNode, useMemo } from "react";
 import { agentsQuery, issueQuery, issuesQuery, projectsQuery } from "../api.ts";
 import { lastChangeBy } from "../changes.ts";
+import { AgentWork } from "../components/agent-work.tsx";
 import {
 	AssigneePicker,
 	ConflictView,
@@ -441,6 +442,9 @@ export function IssueBody({
 					{...(ticking === undefined ? {} : { ticking })}
 				/>
 			)}
+			{shown.kind === "full" ? (
+				<AgentWork projectUid={projectUid} project={project} issueRef={issueRef} />
+			) : null}
 			{shown.kind === "full" && shown.children.length > 0 ? (
 				<SubIssues issues={shown.children} progress={shown.childrenProgress} project={project} />
 			) : null}

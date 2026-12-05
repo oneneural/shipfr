@@ -230,8 +230,9 @@ The browser signs in with a one-time code swapped for a cookie, so the service's
 - **An issue** opens as a full page or in a pane beside the list: its body rendered as Markdown (safely: no HTML, remote images or unsafe links; local images show, [below](#images-in-docs-and-issues)), criteria you can tick, sub-issues, milestone, links, claims and comments.
 - **Edit in place:** title, status, priority, assignee and labels. A field someone else changed since you opened it shows both values; nothing is overwritten silently ([ADR 0020](adr/0020-browser-writes.md)).
 - **Backlog, Blocked, Milestones, Docs, Overview and Projects** views, and search across issues, documents and comments (`/`).
+- **Agents:** each agent holding a claim, what it works on, when it was last heard from (`12 s ago`), whether it waits for you and its question, its phase and latest progress report; then recent handoffs and submits, each with its full record. An issue shows its agent's work the same way. Every project's agents, or one project's (G then A).
 - **Keyboard first:** ⌘K (Ctrl+K) opens the command palette; `?` lists every shortcut; `C` creates an issue; G then a letter goes to a view.
-- **The status bar** says whether your edits saved, which conflicts wait, whether the page is live, the index's state and which agents hold claims.
+- **The status bar** says whether your edits saved, which conflicts wait, whether the page is live, the index's state and how many agents hold claims (a link to the agents view, where Reset claims… is).
 
 It follows your system's light or dark theme, or the one you pick, and updates live. How it works: [ADR 0007](adr/0007-the-web-app-packaging-and-sign-in.md) and [apps/web](../apps/web/README.md).
 

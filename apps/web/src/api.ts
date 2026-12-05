@@ -5,8 +5,10 @@ import {
 	type CommentView,
 	type DocList,
 	type DocShow,
+	EXECUTION_ENTRIES_MAX,
 	EXECUTION_LIST_MAX,
 	type ExecutionList,
+	type ExecutionShow,
 	type ImageShow,
 	type IndexStatus,
 	type IssueList,
@@ -20,7 +22,7 @@ import {
 	type SearchInput,
 	type SearchResult,
 } from "@shipfr/contracts";
-import { keepPreviousData, queryOptions } from "@tanstack/react-query";
+import { infiniteQueryOptions, keepPreviousData, queryOptions } from "@tanstack/react-query";
 import type { ImageSource } from "./images.ts";
 import { PAUSE_POLL_MS, type Pause, pauseOf } from "./paused.ts";
 import { ApiError, unwrap } from "./state.ts";
@@ -130,6 +132,57 @@ export const endedExecutionsQuery = (projectUid: string) =>
 					limit: EXECUTION_LIST_MAX,
 				}),
 			),
+	});
+
+/**
+ * A project's live executions (ADR 0014), for the agents view (SHIP-314.1): what each holder is doing, its phase,
+ * latest word and what it waits on. Under the project's key, so a progress report, handoff, claim or end reads it again.
+ */
+export const liveExecutionsQuery = (projectUid: string) =>
+	queryOptions({
+		queryKey: ["project", projectUid, "executions", "live"],
+		queryFn: (): Promise<ExecutionList> =>
+			unwrap(
+				service.listExecutions({
+					scope: { cwd: NO_FOLDER, project: projectUid },
+					live: true,
+					limit: EXECUTION_LIST_MAX,
+				}),
+			),
+	});
+
+/**
+ * An issue's live execution, else its latest, with its last handoff, for the issue's Agent work (SHIP-314.1); null when
+ * the issue has none. The newest by start is the live one when there is one (one at a time, ADR 0014). It lists first,
+ * so an issue with none answers with an empty list rather than a refusal; then reads only that one's newest entry.
+ */
+export const issueExecutionQuery = (projectUid: string, issueRef: string) =>
+	queryOptions({
+		queryKey: ["project", projectUid, "issue-execution", issueRef],
+		queryFn: async (): Promise<ExecutionShow | null> => {
+			const scope = { cwd: NO_FOLDER, project: projectUid };
+			const list = await unwrap(service.listExecutions({ scope, issue: issueRef, limit: 1 }));
+			const newest = list.executions[0];
+			if (newest === undefined) return null;
+			return unwrap(service.showExecution({ scope, ref: newest.uid ?? newest.id, limit: 1 }));
+		},
+	});
+
+/** One execution and its entries, newest first, a page at a time (the execution page, SHIP-314.1). */
+export const executionQuery = (projectUid: string, ref: string) =>
+	infiniteQueryOptions({
+		queryKey: ["project", projectUid, "execution", ref],
+		queryFn: ({ pageParam }): Promise<ExecutionShow> =>
+			unwrap(
+				service.showExecution({
+					scope: { cwd: NO_FOLDER, project: projectUid },
+					ref,
+					limit: EXECUTION_ENTRIES_MAX,
+					...(pageParam === null ? {} : { cursor: pageParam }),
+				}),
+			),
+		initialPageParam: null as string | null,
+		getNextPageParam: (page) => page.next_cursor,
 	});
 
 /** A project's mounts and documents (`listDocs`): the docs view's tree. */

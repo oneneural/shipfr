@@ -1,8 +1,10 @@
 import {
 	type Diagnostic,
 	EXECUTION_OUTCOMES,
+	EXECUTION_SUMMARY_CHARS,
 	EXECUTIONS_FOLDER,
 	type ExecutionEntry,
+	type ExecutionLatest,
 	type ExecutionOutcome,
 	type ExecutionState,
 	type ExecutionSummary,
@@ -10,7 +12,12 @@ import {
 	type Outcome,
 	type ParsedSource,
 } from "@shipfr/contracts";
-import { type ExecutionBody, type ExecutionEntrySource, readExecutionBody } from "@shipfr/markdown";
+import {
+	type ExecutionBody,
+	type ExecutionEntrySource,
+	plainText,
+	readExecutionBody,
+} from "@shipfr/markdown";
 import { AGENT_NAME } from "./agents.ts";
 import { type ClaimTime, claimTime } from "./claims.ts";
 import {
@@ -522,9 +529,88 @@ export function summarize(
 		state,
 		last_update: lastUpdate,
 		entries: file.body?.entries.length ?? 0,
+		...whereItIs(file, state),
 		revision: file.revision ?? "",
 		diagnostics: file.diagnostics,
 	};
+}
+
+/** Where the work is (SHIP-314.1): the newest phase, the newest progress, handoff or submit, and what it waits on. */
+function whereItIs(
+	file: ExecutionFile,
+	state: ExecutionState,
+): Pick<ExecutionSummary, "phase" | "latest" | "blocker"> {
+	const entries = file.body?.entries ?? [];
+	const fact = (entry: ExecutionEntrySource, label: string): string | null =>
+		entry.facts.find(([name]) => name === label)?.[1] ?? null;
+	const field = (entry: ExecutionEntrySource, name: string): string | null =>
+		entry.fields.find(([each]) => each === name)?.[1] ?? null;
+	let phase: string | null = null;
+	let latest: ExecutionLatest | null = null;
+	for (let i = entries.length - 1; i >= 0 && (phase === null || latest === null); i--) {
+		const entry = entries[i] as ExecutionEntrySource;
+		if (phase === null && entry.kind === "Progress") {
+			const value = fact(entry, "Phase");
+			if (value !== null && value !== "") phase = value;
+		}
+		if (latest === null && LATEST_KINDS.has(entry.kind)) {
+			latest = {
+				kind: entry.kind.toLowerCase() as ExecutionLatest["kind"],
+				n: entry.n,
+				at: fact(entry, "At"),
+				text: shortPlain(entry.text),
+			};
+		}
+	}
+	const last = entries.at(-1);
+	const asks =
+		state !== "waiting" || last === undefined
+			? null
+			: last.kind === "Progress"
+				? field(last, "Blocker")
+				: last.kind === "Handoff"
+					? field(last, "Open input")
+					: null;
+	return { phase, latest, blocker: asks === null || asks === "" ? null : shortPlain(asks) };
+}
+
+/** The same, after an entry an agent just posted (`written`) on an execution summarized before it. */
+export function afterEntry(
+	before: Pick<ExecutionSummary, "phase" | "latest">,
+	written: ExecutionEntry,
+): Pick<ExecutionSummary, "phase" | "latest" | "blocker"> {
+	const phase = written.kind === "progress" ? written.facts.Phase : undefined;
+	const asks =
+		written.kind === "progress"
+			? written.fields.Blocker
+			: written.kind === "handoff"
+				? written.fields["Open input"]
+				: undefined;
+	const latestKind =
+		written.kind === "progress" || written.kind === "handoff" ? written.kind : null;
+	return {
+		phase: phase === undefined || phase === "" ? before.phase : phase,
+		latest:
+			latestKind === null
+				? before.latest
+				: { kind: latestKind, n: written.n, at: written.at, text: shortPlain(written.text) },
+		blocker: asks === undefined || asks === "" ? null : shortPlain(asks),
+	};
+}
+
+const LATEST_KINDS: ReadonlySet<ExecutionEntrySource["kind"]> = new Set([
+	"Progress",
+	"Handoff",
+	"Submitted",
+]);
+
+/** Markdown as plain text on one line, cut at a word to `EXECUTION_SUMMARY_CHARS`, with `…` where cut. */
+function shortPlain(markdown: string): string {
+	const text = plainText(markdown).text.replace(/\s+/g, " ").trim();
+	if (text.length <= EXECUTION_SUMMARY_CHARS) return text;
+	const cut = text.slice(0, EXECUTION_SUMMARY_CHARS + 1);
+	const space = cut.lastIndexOf(" ");
+	return `${(space > EXECUTION_SUMMARY_CHARS / 2 ? cut.slice(0, space) : cut.slice(0, EXECUTION_SUMMARY_CHARS)).trimEnd()}…`;
 }
 
 /** The live execution `issue show` gives, from the summary of a running or waiting one. */

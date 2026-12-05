@@ -369,7 +369,8 @@ function refuse(c: Context, status: 401 | 403, reason: RefusedReason, message: s
 /**
  * The methods a signed-in browser may call (ADR 0020): the reads the web app uses (an issue's comments among them,
  * SHIP-300.5; adding one needs the token; a project's ready work and its executions for Home, SHIP-299.4; the images
- * documents and issue bodies show, SHIP-305.3, with `GET /v1/image`), creating
+ * documents and issue bodies show, SHIP-305.3, with `GET /v1/image`; one execution and its entries for the agents
+ * view, the issue's agent work and the execution page, SHIP-314.1), creating
  * an issue, editing one,
  * moving one in the manual order (SHIP-289.3), ending a project's claims after a confirmation (SHIP-289.9),
  * creating a project in the home (SHIP-299.3) and saving a document in a writable mount (SHIP-305.5). Everything else,
@@ -393,6 +394,7 @@ const BROWSER_METHODS: readonly Method[] = [
 	"listAgents",
 	"readyIssues",
 	"listExecutions",
+	"showExecution",
 	"createIssue",
 	"editIssue",
 	"rankIssue",

@@ -23,6 +23,8 @@ import { ViewHeader } from "./components/view-header.tsx";
 import { docPageScrolls } from "./docs.ts";
 import { type FromList, keepsListMounted, useIssueView } from "./issue-view.ts";
 import { useLive } from "./live.ts";
+import { AgentsView } from "./screens/agents.tsx";
+import { ExecutionPage } from "./screens/execution.tsx";
 import { FirstRun } from "./screens/first-run.tsx";
 import { Home } from "./screens/home.tsx";
 import { MyWork } from "./screens/my-work.tsx";
@@ -91,13 +93,16 @@ function HomeScreen(): ReactElement | null {
  * `/projects/$ref/docs` and `/projects/$ref/docs/<stored path>`: its docs, with the named document open (SHIP-13.5).
  * `/projects/$ref/milestones` and `/projects/$ref/milestones/$milestone`: its milestones, or one (SHIP-282.11).
  * `/projects/$ref/overview`: where it lives, its repositories and mounts (SHIP-282.11).
+ * `/projects/$ref/agents` and `/projects/$ref/executions/$execution`: its agents, and one execution's record (SHIP-314.1).
  */
 function Project(): ReactElement | null {
 	const { ref } = projectRoute.useParams();
-	const { issue, _splat, milestone } = useParams({ strict: false });
+	const { issue, _splat, milestone, execution } = useParams({ strict: false });
 	const view = useRouterState({
-		select: (state): "docs" | "milestones" | "overview" | IssueScope => {
+		select: (state): "docs" | "milestones" | "overview" | "agents" | "execution" | IssueScope => {
 			const ids = state.matches.map((match) => match.routeId);
+			if (ids.includes(projectAgentsRoute.id)) return "agents";
+			if (ids.includes(executionRoute.id)) return "execution";
 			if (ids.includes(docsRoute.id) || ids.includes(docRoute.id)) return "docs";
 			if (ids.includes(milestonesRoute.id) || ids.includes(milestoneRoute.id)) return "milestones";
 			if (ids.includes(overviewRoute.id)) return "overview";
@@ -127,6 +132,16 @@ function Project(): ReactElement | null {
 		return <ProjectMilestones key={project.uid} project={project} milestone={milestone ?? null} />;
 	}
 	if (view === "overview") return <ProjectOverview key={project.uid} project={project} />;
+	if (view === "agents") return <AgentsView key={project.uid} project={project} />;
+	if (view === "execution") {
+		return (
+			<ExecutionPage
+				key={`${project.uid} ${execution}`}
+				project={project}
+				execution={execution ?? ""}
+			/>
+		);
+	}
 	if (view === "docs") {
 		return (
 			<ProjectDocs
@@ -178,6 +193,13 @@ const myWorkRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/my-work",
 	component: MyWork,
+});
+
+/** `/agents`: every agent at work across the projects, and what ended lately (SHIP-314.1). */
+const agentsRoute = createRoute({
+	getParentRoute: () => rootRoute,
+	path: "/agents",
+	component: () => <AgentsView project={null} />,
 });
 
 /** `/projects`: every registered project with its health, and registering a new one (SHIP-299.3). */
@@ -271,6 +293,19 @@ const overviewRoute = createRoute({
 	component: () => null,
 });
 
+const projectAgentsRoute = createRoute({
+	getParentRoute: () => projectRoute,
+	path: "agents",
+	component: () => null,
+});
+
+// One execution's record, by its ID (`ATL-44-e1`) or UID.
+const executionRoute = createRoute({
+	getParentRoute: () => projectRoute,
+	path: "executions/$execution",
+	component: () => null,
+});
+
 export function createAppRouter(queryClient: QueryClient) {
 	// Whether the navigation under way goes between a project's list and its issues, where the list keeps its own
 	// scroll (`keepsListMounted`), or to a document's section or within a document, which the document page scrolls
@@ -280,6 +315,7 @@ export function createAppRouter(queryClient: QueryClient) {
 		routeTree: rootRoute.addChildren([
 			homeRoute,
 			myWorkRoute,
+			agentsRoute,
 			projectsRoute,
 			searchRoute,
 			projectRoute.addChildren([
@@ -294,6 +330,8 @@ export function createAppRouter(queryClient: QueryClient) {
 				backlogIssueRoute,
 				blockedRoute,
 				blockedIssueRoute,
+				projectAgentsRoute,
+				executionRoute,
 			]),
 		]),
 		context: { queryClient },

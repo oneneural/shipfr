@@ -146,6 +146,7 @@ describe.skipIf(browser === null)(
 				"Blocked3",
 				"Milestones -",
 				"Docs -",
+				"Agents -",
 			]);
 			await page.click('[data-view="backlog"]');
 			await shows(page, `location.pathname === "/projects/ATL/backlog"`);

@@ -104,7 +104,7 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   - `data`: `IssueClaim` with `change: "released"`, or `none` when this session held no claim on it; `execution` (`change: "ended"`) when it ended the live execution
 - `execution_list`, as `shipfr execution list`
   - Arguments: `issue?`, `agent?` (a profile name), `live?` (true: running or waiting; false: the others), `limit?` (1 to 100, default 20), `cursor?`
-  - `data`: `ExecutionList`: this page's `executions`, newest first (bounded rows, no text), `total`, `next_cursor`
+  - `data`: `ExecutionList`: this page's `executions`, newest first (bounded rows: each with its `phase`, its `latest` progress report, handoff or submit as short plain text, and while waiting its `blocker`; never the whole text), `total`, `next_cursor`
 - `execution_show`, as `shipfr execution show`
   - Arguments: `ref` (an execution's ID such as `ATL-44-e1` or UID; or an issue, for its live execution, else its latest), `limit?` (1 to 50 entries, default 10), `cursor?`
   - `data`: `ExecutionShow`: the `execution` summary, `preamble`, `last_handoff` in full, and a page of `entries`, newest first
