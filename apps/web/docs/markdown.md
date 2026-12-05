@@ -1,6 +1,6 @@
 # How issue bodies and documents are rendered
 
-An issue's body and a mounted document are text from files anyone can write, so the app renders them as GitHub-flavoured Markdown without letting anything in it run or reach the network. This is how the app applies "remark with a sanitiser" ([ADR 0007](../../../docs/adr/0007-the-web-app-packaging-and-sign-in.md) points here). The code is `src/components/markdown.tsx` and its extras `src/components/markdown-extras.ts`; its tests are `test/markdown.test.ts`, `test/markdown-extras.test.ts` and the browser tests in `apps/shipfr/test/web-issues.test.ts`, `web-docs.test.ts` (a hostile document, with every request the page makes checked against the service's origin) and `web-markdown.test.ts` (the extras).
+An issue's body and a mounted document are text from files anyone can write, so the app renders them as GitHub-flavoured Markdown without letting anything in it run or reach the network. This is how the app applies "remark with a sanitiser" ([ADR 0007](../../../docs/adr/0007-the-web-app-packaging-and-sign-in.md) points here). The code is `src/components/markdown.tsx` and its extras `src/components/markdown-extras.ts`; its tests are `test/markdown.test.ts`, `test/markdown-extras.test.ts` and the browser tests in `apps/shipfr/test/web-issues.test.ts`, `web-docs.test.ts` (a hostile document, with every request the page makes checked against the service's origin), `web-markdown.test.ts` (the extras) and `web-mermaid.test.ts` ([diagrams](#diagrams)).
 
 ## What is rendered
 
@@ -19,12 +19,12 @@ Render-only: the file stays plain Markdown that reads the same in any editor, an
 
 ## What never is
 
-- **No HTML from the file.** Raw HTML (`<script>`, `<img onerror>`, `<iframe>`, `<style>`, attributes) is shown as text; the one exception is the exact `<details>` shape above, which becomes elements the app builds, never the file's. There is no rehype-raw and no `dangerouslySetInnerHTML` anywhere in the app.
+- **No HTML from the file.** Raw HTML (`<script>`, `<img onerror>`, `<iframe>`, `<style>`, attributes) is shown as text; the one exception is the exact `<details>` shape above, which becomes elements the app builds, never the file's. There is no rehype-raw and no `dangerouslySetInnerHTML` anywhere in the app; a diagram's SVG is inserted as nodes after the app has cleaned it ([below](#diagrams)).
 - **No remote or embedded images.** An `http`, `https`, `//` or `data:` image, or one with any other scheme, is a small chip with its alt text, why, and its address as text; the page asks nothing for it. Local images show only in documents and issue bodies ([below](#local-images)); everywhere else (comments, milestone bodies, the project overview) every image is a chip.
 - **Links only to `http`, `https` and `mailto`.** A link's address is read as the browser reads it (`new URL`), so tabs, newlines, percent-encoding and HTML entities can't hide another scheme. A safe link opens in a new tab with `rel="noopener noreferrer"`. Anything else (`javascript:`, `data:`, `vbscript:`, `file:`, a relative path, `//host`) is plain text with the address in its tooltip.
 - **No change to addresses.** react-markdown's own URL rewriting is turned off (`urlTransform` keeps the address as written) so the components above judge the real address.
 
-The content security policy (`default-src 'self'; img-src 'self' data:`, no `unsafe-eval` or inline script) is the second line behind these rules, not the first.
+The content security policy (`default-src 'self'; img-src 'self' data:`, no `unsafe-eval` or inline script; inline style only for diagrams, [ADR 0007](../../../docs/adr/0007-the-web-app-packaging-and-sign-in.md#2026-12-05-inline-style-for-diagrams-and-the-renderer-loaded-on-demand-ship-3054)) is the second line behind these rules, not the first.
 
 ## Highlighted code
 
@@ -49,9 +49,21 @@ On a document's page and an issue's page and pane, `Markdown` takes `images` (`I
 - **A chip that says why** (`data-image-chip` names the reason): "Not found", "Outside this doc's mounted folder", "Outside the project", "In an excluded folder", "Not a PNG, JPEG, GIF or WebP image", "SVG images aren't shown yet", "Git LFS file not fetched: run git lfs pull", "Too large to show", "Remote images aren't loaded", "Embedded images aren't loaded", and "Couldn't be loaded" for bytes that failed after their size was read. It shows the alt text, the reason and the resolved path when there is one (else the address); its tooltip is the service's message.
 - **Live:** a change in the project reads every image's size again; the bytes are read again when the page shows the image anew (the service sends them `no-store`). Image files themselves are not watched.
 
-## Later
+## Diagrams
 
-Diagrams (Mermaid).
+A fenced block whose info string is `mermaid` (any case) draws as a diagram wherever Markdown renders: documents, issue bodies (page and pane), comments, milestone bodies and the project overview. It needs nothing from the service, so unlike images it has no page-by-page rule. The code is `src/components/diagram.tsx` (the block), `src/diagram-render.ts` (drawing) and `src/diagrams.ts` (settings, colours and the cleaning rules, pure); the tests are `test/diagrams.test.ts`, `test/markdown.test.ts` and `apps/shipfr/test/web-mermaid.test.ts`.
+
+- **Drawn on demand.** The block imports `diagram-render.ts`, and mermaid 12 with it, the first time a page shows a diagram. Until then, and while it draws, a one-line grey placeholder ("Drawing diagram…") holds the place. A page without a diagram never loads the renderer (about 3.6 MB in lazy chunks; a first flowchart fetches about 820 kB of them from the service).
+- **In the app's look.** Mermaid's `base` theme, with colours read from the theme's tokens when it draws (`--background`, `--foreground`, `--muted`, `--muted-foreground`, `--primary`; outlines half way from the background to the muted text), Inter at 14 px and no shadows. Switching the theme draws every diagram again, keeping the old drawing until the new one is ready. It fits the column (never larger than drawn), centred in a bordered `sm`-radius box like a code block.
+- **Source.** A Source button (top right, on hover and focus, like Copy) shows the block's text as a code block with Copy; Diagram goes back.
+- **Never blank.** A block mermaid can't parse or draw shows "Couldn't draw this diagram", mermaid's message in Geist Mono and the source. If the renderer itself can't load (the app was rebuilt under an open page), it says to reload the page, with the source.
+- **Safe settings.** Strict security (mermaid sanitises its output; no click callbacks), labels as plain SVG text (no HTML in the diagram; `$$…$$` math shows as written), the dagre layout, and `secure` keys a diagram's own frontmatter or `%%{init}%%` can't change: security level, layout, theme, theme variables, theme CSS, font, dark mode, HTML labels, look, the size limits and error drawing.
+- **Cleaned before the page gets it.** Mermaid's SVG is parsed again in an inert document and only then imported:
+  - kept: SVG shapes, text, markers, gradients, filters and its `<style>`;
+  - unwrapped: links, keeping their text;
+  - dropped: everything else (`script`, `foreignObject`, `image`, `use`, HTML), every `on…` attribute, every link but `#…` to the diagram's own parts, and any value with a `url()` elsewhere, an image function, an at-rule or an escape;
+  - in its `<style>`: only rules scoped to the diagram's id (`#md-diagram-<n> …`, an ID no app element uses) and its keyframes.
+- **Never the network.** No fonts, icons or loaders: icon packs aren't registered (`fa:` icons stay text), and elkjs and KaTeX aren't in the build (stubs that throw). Chrome logs one CSP line, "Executing inline event handler", when a label carries an `on…` attribute: mermaid's sanitiser parses it in an inert document, where nothing runs or loads, and the CSP refuses it anyway.
 
 ## Ticking a box
 

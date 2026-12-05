@@ -36,11 +36,11 @@ The test that no code path even tries to reach out is `apps/shipfr/test/no-netwo
 
 - It prints the tarball's files, sizes (the web app's JS, CSS and fonts on their own) and the bundled libraries with their licenses, the web app's included.
 - It copies the web build (`apps/shipfr/web/`, from `pnpm build:web`) into `web/`, and checks the license of every package the build took in ([ADR 0007](adr/0007-the-web-app-packaging-and-sign-in.md)). OFL-1.1 passes only for a package that contributed nothing but `.woff2` font files.
-- It fails if the bundle loads anything but Node's own modules or bundles a license outside the allowlist.
-- It fails if a bundled package carries code inside its own files (the MCP SDK carries ajv, for one) that `apps/shipfr/scripts/vendored.ts` doesn't list at that version with its license text in `apps/shipfr/licenses/`.
+- It fails if the bundle loads anything but Node's own modules or bundles a license outside the allowlist. An SPDX `OR` passes when one alternative is on the allowlist, and the notices name the one taken (dompurify: Apache-2.0); a package whose manifest has no `license` field passes only as listed, at its version, in `apps/shipfr/scripts/third-party.ts` (khroma 2.1.0: MIT, from its license file).
+- It fails if a bundled package carries code inside its own files (the MCP SDK carries ajv, mermaid's parser carries langium) that `apps/shipfr/scripts/vendored.ts` doesn't list at that version with its license text in `apps/shipfr/licenses/`.
 - A package's NOTICE file, if it has one, ships beside its license.
 
-After an SDK upgrade, copy the new versions' license texts from their npm tarballs and update the table.
+After an upgrade of the MCP SDK or mermaid, copy the new versions' license texts from their npm tarballs and update the table. The web app's lazy chunks (mermaid) go through the same checks; elkjs, whose license is outside the allowlist, is kept out of the build by a stub (`apps/web/vite.config.ts`), and `apps/shipfr/test/third-party.test.ts` checks the pack would refuse it.
 The CI and Release workflows run `pnpm build:web` before the tests (the browser tests need it) and the pack.
 
 ### Check a downloaded tarball

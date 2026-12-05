@@ -199,6 +199,30 @@ describe("Markdown code highlighting", () => {
 	});
 });
 
+describe("Markdown diagrams", () => {
+	it("holds a mermaid fence's place for its diagram, drawn once the page runs", () => {
+		for (const fence of ["```mermaid", "```Mermaid", "~~~mermaid"]) {
+			const html = render([fence, "flowchart TD", "  A --> B", fence.slice(0, 3)].join("\n"));
+			expect(html, fence).toContain('data-diagram="loading"');
+			expect(html).toContain("Drawing diagram…");
+			expect(html).not.toContain("<pre");
+		}
+	});
+
+	it("draws in documents too, and leaves every other fence a code block", () => {
+		expect(renderDocument(["```mermaid", "sequenceDiagram", "```"].join("\n"))).toContain(
+			'data-diagram="loading"',
+		);
+		const html = render(["```mermaidjs", "flowchart TD", "```"].join("\n"));
+		expect(html).not.toContain("data-diagram");
+		expect(html).toContain("<pre");
+	});
+
+	it("leaves inline code that says mermaid as code", () => {
+		expect(render("Use `mermaid` fences.")).not.toContain("data-diagram");
+	});
+});
+
 describe("Markdown documents", () => {
 	it("opens a relative link to another listed document in the app", () => {
 		const html = renderDocument(

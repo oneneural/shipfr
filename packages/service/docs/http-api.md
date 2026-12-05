@@ -107,8 +107,8 @@ The service serves the built app from the `web/` folder beside its code (`apps/s
 
 - `GET /`, and any path that isn't a file, answers `index.html` (the app's routes), `cache-control: no-store`.
 - `/assets/<name>` and `/<name>` at the root answer that file, if the name is a single segment of letters, digits, `.`, `_` and `-` (not starting with `.`); `assets/` files are content-hashed and `immutable`. No other path reaches the disk.
-- Every page and file carries `content-security-policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
-  `x-content-type-options: nosniff` and `referrer-policy: no-referrer`.
+- Every page and file carries `content-security-policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
+  `x-content-type-options: nosniff` and `referrer-policy: no-referrer`. Inline style is for Mermaid diagrams, which style their own SVG as they draw; script, images, fonts and calls stay on this origin ([ADR 0007](../../../docs/adr/0007-the-web-app-packaging-and-sign-in.md#2026-12-05-inline-style-for-diagrams-and-the-renderer-loaded-on-demand-ship-3054)).
 - The page and files need no cookie (the app itself shows the signed-out page); the Host check applies as everywhere.
 - A build without `web/` answers a short page that says so.
 

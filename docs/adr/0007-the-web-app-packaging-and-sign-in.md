@@ -1,6 +1,6 @@
 # ADR 0007: The web app: packaging and sign-in
 
-- **Status:** Accepted, 2026-12-02 (the sign-in design is decision-15)
+- **Status:** Accepted, 2026-12-02 (the sign-in design is decision-15). Amended 2026-12-05 by SHIP-305.4 ([inline style for diagrams, and the renderer loaded on demand](#2026-12-05-inline-style-for-diagrams-and-the-renderer-loaded-on-demand-ship-3054)).
 - **Date:** 2026-11-30
 - **Task:** SHIP-11.4, the See slice (SHIP-11)
 - **Deciders:** the maintainers
@@ -53,3 +53,26 @@ The service refuses any request without its bearer token, and checks Host and Or
 - Every new web library goes through the pack's license check. A font package that brings anything but `.woff2` files, or a non-font package under the OFL, fails the pack.
 - A browser without a session, or after a restart, sees the signed-out page and the command to run. Nothing in the browser can sign in by itself.
 - Issue bodies are rendered as Markdown without HTML, images or unsafe links: [the rules](../../apps/web/docs/markdown.md) (SHIP-11.5).
+
+## 2026-12-05: Inline style for diagrams, and the renderer loaded on demand (SHIP-305.4)
+
+A ```mermaid block in a document or an issue body draws as a diagram ([how](../../apps/web/docs/markdown.md#diagrams)). Mermaid 12.4.1 measures its text in the page while it draws, styling the SVG with a `<style>` element and `style` attributes as it goes. Under `style-src 'self'` Chrome refuses both: in a probe, 4 diagrams logged 45 CSP errors and came out at the wrong size (one 187 px wide instead of 168). No step after the drawing can fix that, because the measuring happens during it. A sandboxed frame per diagram, with its own policy, would keep the app's CSP as it was, but needs a second entry, a new service route, a message protocol, frame sizing and theme sync, about twice the code. The maintainers chose to allow inline style.
+
+**What changes.**
+
+- **The policy allows inline style:** `style-src 'self' 'unsafe-inline'`.
+- **The renderer loads on demand.** Mermaid and its libraries (about 3.6 MB in lazy chunks) load only on a page that shows a diagram. The app's first load grows only by the block and Vite's loader (4.2 kB, 1.75 kB gzipped).
+- **Two of mermaid's packages never enter the build.** Vite swaps them for stubs that throw. elkjs (EPL-2.0 OR GPL-3.0-or-later, outside the allowlist) goes, and diagrams use dagre. KaTeX goes too: it's only for math in HTML labels, which are off.
+- **The license check reads more forms.** The pack takes an SPDX `OR` expression when one alternative is on the allowlist and names the one it took (dompurify ships under Apache-2.0). It also reads khroma 2.1.0's license from its file, as its manifest has no `license` field. Nine packages mermaid and its parser carry inside their own files are in `vendored.ts`.
+
+**What stays strict.**
+
+- `script-src 'self'`: no inline script, no event handler attribute and no `eval`, so a style, or HTML that slips into a diagram, can't run code.
+- `img-src 'self' data:`, `font-src 'self'`, `connect-src 'self'` and `default-src 'self'`: an injected style can't load anything from elsewhere or send anything out.
+- `frame-ancestors 'none'`, `base-uri 'none'` and `form-action 'none'`, as before.
+- Markdown still renders no HTML from the file. The only inline style on the page is a diagram's own, after the app has cleaned it:
+  - each `<style>` rule must be scoped to the diagram's id;
+  - `url()` may only point at the diagram's own parts;
+  - there are no at-rules, image functions or escapes, no event handler attributes, and no links but to the diagram's own parts.
+- A diagram's text can't change mermaid's security level, layout, theme, CSS or HTML labels.
+

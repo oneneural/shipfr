@@ -652,6 +652,28 @@ describe("the web app the service serves", () => {
 		expect(response.headers.get("access-control-allow-origin")).toBeNull();
 	};
 
+	it("lets the page style inline, for diagrams, and keeps script, images, fonts and calls to its own origin", async () => {
+		const { request } = setup();
+		const policy = (await request("/")).headers.get("content-security-policy") ?? "";
+		const directives = new Map(
+			policy.split(";").map((part) => {
+				const [name = "", ...sources] = part.trim().split(/\s+/);
+				return [name, sources.join(" ")] as const;
+			}),
+		);
+		expect(Object.fromEntries(directives)).toEqual({
+			"default-src": "'self'",
+			"script-src": "'self'",
+			"style-src": "'self' 'unsafe-inline'",
+			"img-src": "'self' data:",
+			"font-src": "'self'",
+			"connect-src": "'self'",
+			"frame-ancestors": "'none'",
+			"base-uri": "'none'",
+			"form-action": "'none'",
+		});
+	});
+
 	it("serves its page to anyone on the host, signed in or not, never cached", async () => {
 		const { request } = setup();
 		const response = await request("/");
