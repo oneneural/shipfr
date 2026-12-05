@@ -1,6 +1,6 @@
 // The journey helper (SHIP-13.7, SHIP-278.4, decision-33): the parts of doc-1's M1 and M2 journeys a person can't time
-// by hand, run against the installed `shipfr` with scripted agents, no model and no network. See docs/m1-journey.md
-// and docs/m2-journey.md.
+// by hand, run against the installed `shipfr` with scripted agents, no model and no network. `pnpm release:smoke`
+// runs it twice, the second time with `--without-git`.
 //
 //   node apps/shipfr/scripts/journey.ts [--bin <path to shipfr>] [--rounds <n>] [--writes <n>] [--without-git]
 //

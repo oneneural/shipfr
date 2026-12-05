@@ -1,25 +1,136 @@
 # Releasing a pre-release
 
-How to cut a `shipfr` pre-release. While the repo is private, a release is a GitHub pre-release with one tarball and its SHA-256; nothing goes to npm ([ADR 0002](adr/0002-ship-shipfr-as-one-bundled-file.md)). The coordinator tags releases; executors never do.
+How to cut a `shipfr` pre-release.
+While the repo is private, a release is a GitHub pre-release with one tarball and its SHA-256; nothing goes to npm ([ADR 0002](adr/0002-ship-shipfr-as-one-bundled-file.md)).
+Only maintainers tag releases.
 
 ## Versions
 
-`0.<slice>.0-pre.<n>`: the Read slice's first pre-release is `0.1.0-pre.1`, its next `0.1.0-pre.2`, and the Agents slice starts at `0.2.0-pre.1`. The version lives only in `apps/shipfr/package.json`. A version without a pre-release part (`1.0.0`) needs the founder before it is tagged.
+`0.<minor>.0-pre.<n>`: the first pre-release of 0.1 is `0.1.0-pre.1`, its next `0.1.0-pre.2`, and 0.2 starts again at `0.2.0-pre.1`.
+The version lives only in `apps/shipfr/package.json`.
+A version without a pre-release part (`1.0.0`) needs the maintainers' agreement before it is tagged.
 
 ## Try the package locally
 
 ```bash
 pnpm release:pack     # builds the code and the web app, bundles and packs apps/shipfr/release/shipfr-<version>.tgz (+ .sha256)
-pnpm release:smoke    # with outbound network denied, installs it in a temporary prefix and runs the Read journey, every kind of edit, dependencies, blocks, workflows and their gated moves, acceptance criteria, claims, a project folder move, mounted docs with links and search, Git worktrees, killed writes, the service, MCP, the web app's sign-in and the journey helper (M1 and M2, then the M2 loop without Git), then a home project bound to a repository and a Backlog.md import checked with zero differences
+pnpm release:smoke    # installs it in a temporary prefix with outbound network denied and runs it end to end (the list is below)
 ```
 
-The whole smoke test runs with outbound network denied but loopback (SHIP-13.7): on macOS it runs itself again under `sandbox-exec` with a profile that denies every outbound connection except to localhost (DNS included, since that is a socket to `mDNSResponder`); on Linux in a network namespace of its own (`unshare --user --map-root-user --net`, with only loopback up). Its first checks show the denial: a connection to 192.0.2.1 (TEST-NET-1, an address no host has) fails at once with `EPERM` or `ENETUNREACH`, and a DNS lookup of `example.com` fails. Where neither works (Linux without unprivileged user namespaces), it says `outbound network NOT denied` on one line and runs without; the Release workflow allows user namespaces first, which Ubuntu 24.04 blocks by default. Its last line says how the network was denied. `SHIPFR_SMOKE_PORT` moves its service off 4390, so two checkouts can run it at once. The test that no code path even tries to reach out is `apps/shipfr/test/no-network.test.ts`.
+Run both locally before every pull request (the CI workflow that would run them is disabled while the repo is private); the Release workflow runs both on every tag.
 
-`release:pack` prints the tarball's files, sizes (the web app's JS, CSS and fonts on their own) and the bundled libraries with their licenses, the web app's included. It copies the web build (`apps/shipfr/web/`, from `pnpm build:web`) into `web/`, and checks the license of every package the build took in ([ADR 0007](adr/0007-the-web-app-packaging-and-sign-in.md)); OFL-1.1 passes only for a package that contributed nothing but `.woff2` font files. The CI and Release workflows run `pnpm build:web` before the tests (the browser tests need it) and the pack. It fails if the bundle loads anything but Node's own modules or bundles a license outside the allowlist, or if a bundled package carries code inside its own files (the MCP SDK carries ajv, for one) that `apps/shipfr/scripts/vendored.ts` doesn't list at that version with its license text in `apps/shipfr/licenses/`. A package's NOTICE file, if it has one, ships beside its license. After an SDK upgrade, copy the new versions' license texts from their npm tarballs and update the table. `release:smoke` takes an optional path, so it also checks a downloaded tarball: `node apps/shipfr/scripts/smoke.ts ~/Downloads/shipfr-0.2.0-pre.1.tgz` (it needs only Node and npm, and the `atlas` and `backlog-project` fixtures from this repo). It uses a temporary HOME, npm prefix, npm cache and `SHIPFR_HOME`, a dead registry address and npm's offline mode, and removes them when it passes. Before the edits it lists Atlas's ready work (`issue ready`: `ATL-43` alone, with 3 left out by state and 1 blocked, and its `--json` row without a body), and the next one (`next --json` gives `ATL-43` and claims nothing; `issue next --claim` by one actor takes it, a second actor's gets `ready.none`, exit 3, and the first releases it). The edits it runs: status, several fields at once, clears, labels added and removed, an estimate, a body from standard input, and the refusals (exit 2, 4 and 5) with the file untouched; `issue dep add` (only a `blocked_by` line added, and the other issue's `issue show` lists it under `Blocks`), a dependency that would close a cycle refused with its path (`dependency.cycle`, exit 4, nothing written) and `issue dep remove`; `issue block` and `issue unblock` writing only the blocked keys with the status kept, and `issue list --blocked`; `workflow show` (the simple preset's five states) and `workflow use software` refused with `workflow.unmapped_status` (exit 4), the descriptor untouched; a new `MOV` project on the software preset where `issue move` from Triage to In Progress is `workflow.transition_refused` with both reasons (`transition`, `claim`; exit 5, the file untouched), `--check` gives the same refusal, a move to Ready writes only the status line, and a person's `--override --reason` moves it to Done with the reason in the output and not the file; acceptance criteria added to `ATL-43` (only the new section appended), `AC-2` checked (one character, `1/2 checked (self-reported)`), `AC-1` removed (struck through) and checking it refused with `not_found.criterion` (exit 3); a claim by one actor, a second actor's claim (exit 4 naming the owner), the owner in `issue show`, and in `issue list` (the row's `claimed by` marker, the `Claimed` section and `claim` on the `--json` row), and a release; a status change by another actor on a claimed issue (exit 4) while its title change works, `project reset-claims` and the old holder's renewal refused (`conflict.claim_lost`, reason `reset`); a person's revoke and a new owner, after which the first holder's status change is `conflict.claim_lost` (`superseded`, its values given back) with the file untouched; a claim race between two processes, 10 rounds in-process, each with one owner and one `conflict.claim_held` naming it; then it moves Atlas to another folder, checks that commands there point at `project relocate`, relocates it and checks that no project file changed; then it mounts a `docs` folder with an exclusion (one item added to `documentation`, nothing else), lists its one document with its title, shows it, refuses `../secret.md` (`not_found.document`, exit 3), links it to `ATL-42` (`issue show` lists it with its title, `doc show` lists `ATL-42`, linking the excluded draft is `not_found.document`, exit 3), searches it while smoke-one holds a claim on `ATL-42` (the document by its words, `ATL-42` first as the exact ID, the document first by its exact path, the excluded draft never; `index.sqlite` made 0600, `index status --project` with FTS5 and the project fresh, the same hits with `index.sqlite` deleted, `index rebuild`, and no project byte changed; `doc show` still lists `ATL-42` and the claim is the same, then `--remove-doc` unlinks it), and unmounts it (`documentation: null`, no file under `docs/` changed); then the Git worktree journey: a second worktree reads and writes the registered checkout's queue, claims included, and names itself in `meta.worktree`, a branch switch on the registered checkout pauses writes from both worktrees (`conflict.branch_switched`, exit 4, the file untouched) while both read the same queue with a warning, switching back resumes them, and a switch in the second worktree changes nothing; then it pipes `issue list` into a reader that closes at once (exit 0, nothing on stderr) and sets an assignee of `no` (written `"no"`); last, it creates issues: one with every field and a body from standard input beside a malformed file (the next ID counts it), read back with `issue show`, one with only a title, and one with an invalid `--due` (exit 2, nothing created); a keyed create run twice (one issue); seven keyed writes, each killed with SIGKILL the moment its temporary file appears and run again: one consistent file, no temporary file left, and a third run replays it (one receipt; it prints how many kills landed before the rename, and the exact kill points are covered by `apps/shipfr/test/crash.test.ts` through a test-only entry the tarball lacks); then it starts the local service from the installed binary on port 4390, checks a second start, the status, the folder and file modes, runs `issue list` and an `issue edit` through it (counted by the service) and the claim race (5 rounds), opens its event stream (401 without the token), sees `ready` and then one `issue.edited` event for an edit (from `shipfr`) and one for a line appended to the file outside ShipFR (`external`), mounts `docs` through it (one `project.edited`) and sees one `document.changed` for a line appended to a document outside ShipFR, stops it (the pid is gone when the command returns, and the stream ends with `stopped`), and checks that no record or lock is left and commands run in-process again; last, it runs `shipfr mcp start` and drives it with hand-written JSON-RPC lines: `initialize` (2025-11-25), `tools/list` (thirty-nine tools), `issue_list` with revisions, `issue_ready` answering the `issue.ready` envelope, `issue_edit` with the revision it read (the file changes), the same edit again (`conflict.stale_revision`, nothing written), `issue_criteria` adding an acceptance criterion, that stdout held only the answers, that it started the service and said so on stderr, that closing its stdin exits 0 with the service still running, and that `service stop` leaves no record or lock; last, `shipfr open --no-browser --json` starts the service, the sign-in link answers `303` with an HttpOnly, SameSite=Strict cookie and no code in the redirect, the app's page (with its CSP) and its script load from the installed `web/`, an API call with the cookie lists the project, `listIssues` and `showIssue` with the cookie give its issues (each with `updated_at`) and one with its body, a link to that issue's page loads the app, with the docs mounted and linked to `ATL-42`, a document page (`/projects/ATL/docs/docs/guide.md`) loads under the same CSP, which allows nothing from elsewhere, the installed script has the docs view, and `showDoc` with the cookie answers the document with `ATL-42` linked and a path outside the mount with `not_found.document`, the same link again gives no cookie (401 without one), and the service stops; last, it runs the journey helper (`apps/shipfr/scripts/journey.ts`, [the M1 journey](m1-journey.md) and [the M2 journey](m2-journey.md)) against the installed binary: two scripted MCP agents racing for a claim, a stale edit, the service killed mid-write and recovered, the search index deleted and rebuilt, and, with the project on the software preset, an agent refused moving its issue to Review with each unchecked acceptance criterion as a reason (and the same from a check-only move, and another agent's tick under its claim refused) until it checks them, and, in a second project in a Git repository, a third agent's move to In Progress without a claim refused for the claim and two launchers running the [launch recipe](../packages/mcp/docs/launch-recipe.md) at once, the loser making no worktree, and, in a third project whose workflow file has a Definition of Done, doc-1's M2 loop: `mcp doctor` (the project, MCP 2025-11-25, 39 tools), two agents under profiles calling `issue_next` with claim and start at once (the loser refused before any work: no issue, no execution, its move to In Progress refused and unwritten), the winner's context pack (`issue_context`), progress, a handoff, a clean close that keeps the claim, a resume by the handle in a new session after the other profile's is refused, a submit refused with each unchecked criterion and Definition of Done item as a reason until it checks them, and the submit for review, every write attributed to the profile and session; then it runs the helper again with `--without-git`, with a PATH of only the installed `shipfr` and `node`, so the M2 loop runs in a project outside any Git repository with no `git` to run (SHIP-109), and prints both results. Last, the ShipFR home and the move's tools (M2.1 slice A): `project create HOM` makes a project in the temporary HOME's `~/ShipFR` with its `docs` and `decisions` mounts, `home` lists it and `project list` places it in the home; a new Git repository with an `origin` is bound to it (`project bind --project HOM`, the remote normalized in the descriptor), and `issue list` in a second worktree of that repository reaches HOM with `meta.binding` naming the repository and the worktree, while `project show` there lists it bound here; `issue create --parent HOM-1` makes `HOM-1.1` and `issue list --parent` keeps it alone, a milestone `m-1` takes both issues and shows `1/2 done`, and `issue note` appends a dated entry under a new `## Notes`; then a second home project, IMP, imports the synthetic Backlog.md fixture (`apps/shipfr/test/fixtures/backlog-project`): the dry run plans every file with every record valid, `--apply` with its source revision writes exactly those files, the project lists its 8 issues (`IMP-1.1` among them), `--verify` compares 16 records with zero differences, and the source is byte for byte as it was. Run both locally before every pull request (the CI workflow that would run them is disabled while the repo is private); the Release workflow runs both on every tag.
+### The network is denied
+
+The whole smoke test runs with outbound network denied but loopback:
+
+- **On macOS** it runs itself again under `sandbox-exec` with a profile that denies every outbound connection except to localhost (DNS included, since that is a socket to `mDNSResponder`).
+- **On Linux** it runs in a network namespace of its own (`unshare --user --map-root-user --net`, with only loopback up).
+- **Its first checks show the denial:** a connection to 192.0.2.1 (TEST-NET-1, an address no host has) fails at once with `EPERM` or `ENETUNREACH`, and a DNS lookup of `example.com` fails.
+- **Where neither works** (Linux without unprivileged user namespaces), it says `outbound network NOT denied` on one line and runs without. The Release workflow allows user namespaces first, which Ubuntu 24.04 blocks by default.
+- **Its last line** says how the network was denied.
+
+`SHIPFR_SMOKE_PORT` moves its service off 4390, so two checkouts can run it at once.
+The test that no code path even tries to reach out is `apps/shipfr/test/no-network.test.ts`.
+
+### What `release:pack` checks
+
+- It prints the tarball's files, sizes (the web app's JS, CSS and fonts on their own) and the bundled libraries with their licenses, the web app's included.
+- It copies the web build (`apps/shipfr/web/`, from `pnpm build:web`) into `web/`, and checks the license of every package the build took in ([ADR 0007](adr/0007-the-web-app-packaging-and-sign-in.md)). OFL-1.1 passes only for a package that contributed nothing but `.woff2` font files.
+- It fails if the bundle loads anything but Node's own modules or bundles a license outside the allowlist.
+- It fails if a bundled package carries code inside its own files (the MCP SDK carries ajv, for one) that `apps/shipfr/scripts/vendored.ts` doesn't list at that version with its license text in `apps/shipfr/licenses/`.
+- A package's NOTICE file, if it has one, ships beside its license.
+
+After an SDK upgrade, copy the new versions' license texts from their npm tarballs and update the table.
+The CI and Release workflows run `pnpm build:web` before the tests (the browser tests need it) and the pack.
+
+### Check a downloaded tarball
+
+`release:smoke` takes an optional path, so it also checks a downloaded tarball: `node apps/shipfr/scripts/smoke.ts ~/Downloads/shipfr-0.2.0-pre.1.tgz`.
+It needs only Node and npm, and the `atlas` and `backlog-project` fixtures from this repo.
+It uses a temporary HOME, npm prefix, npm cache and `SHIPFR_HOME`, a dead registry address and npm's offline mode, and removes them when it passes.
+
+### What the smoke test runs
+
+In this order, against the installed tarball:
+
+1. **Reads and ready work.** The read commands, then Atlas's ready work (`issue ready`: `ATL-43` alone, with 3 left out by state and 1 blocked, and its `--json` row without a body).
+   Then the next one: `next --json` gives `ATL-43` and claims nothing; `issue next --claim` by one actor takes it, a second actor's gets `ready.none` (exit 3), and the first releases it.
+2. **Edits.** Status, several fields at once, clears, labels added and removed, an estimate, a body from standard input, and the refusals (exit 2, 4 and 5) with the file untouched.
+3. **Dependencies.**
+   - `issue dep add`: only a `blocked_by` line added, and the other issue's `issue show` lists it under `Blocks`.
+   - A dependency that would close a cycle, refused with its path (`dependency.cycle`, exit 4, nothing written).
+   - `issue dep remove`.
+4. **Blocks.** `issue block` and `issue unblock` write only the blocked keys with the status kept, and `issue list --blocked`.
+5. **Workflows.**
+   - `workflow show` (the simple preset's five states), and `workflow use software` refused with `workflow.unmapped_status` (exit 4), the descriptor untouched.
+   - A new `MOV` project on the software preset: `issue move` from Triage to In Progress is `workflow.transition_refused` with both reasons (`transition`, `claim`; exit 5, the file untouched), and `--check` gives the same refusal.
+   - A move to Ready writes only the status line, and a person's `--override --reason` moves it to Done with the reason in the output and not the file.
+6. **Acceptance criteria.** Criteria added to `ATL-43` (only the new section appended), `AC-2` checked (one character, `1/2 checked (self-reported)`), `AC-1` removed (struck through), and checking it refused with `not_found.criterion` (exit 3).
+7. **Claims.**
+   - A claim by one actor, a second actor's claim (exit 4 naming the owner), the owner in `issue show`, and a release.
+   - The owner in `issue list`: the row's `claimed by` marker, the `Claimed` section and `claim` on the `--json` row.
+   - A status change by another actor on a claimed issue (exit 4), while its title change works.
+   - `project reset-claims`, and the old holder's renewal refused (`conflict.claim_lost`, reason `reset`).
+   - A person's revoke and a new owner, after which the first holder's status change is `conflict.claim_lost` (`superseded`, its values given back) with the file untouched.
+   - A claim race between two processes, 10 rounds in-process, each with one owner and one `conflict.claim_held` naming it.
+8. **A project folder move.** Atlas moves to another folder; commands there point at `project relocate`; it relocates the project and checks that no project file changed.
+9. **Mounted docs and search.**
+   - It mounts a `docs` folder with an exclusion (one item added to `documentation`, nothing else), lists its one document with its title, shows it, and refuses `../secret.md` (`not_found.document`, exit 3).
+   - It links the document to `ATL-42`: `issue show` lists it with its title, `doc show` lists `ATL-42`, and linking the excluded draft is `not_found.document` (exit 3).
+   - It searches while smoke-one holds a claim on `ATL-42`: the document by its words, `ATL-42` first as the exact ID, the document first by its exact path, the excluded draft never.
+   - The index: `index.sqlite` made 0600, `index status --project` with FTS5 and the project fresh, the same hits with `index.sqlite` deleted, `index rebuild`, and no project byte changed.
+   - `doc show` still lists `ATL-42` and the claim is the same; then `--remove-doc` unlinks it.
+   - It unmounts the folder (`documentation: null`, no file under `docs/` changed).
+10. **Git worktrees.**
+    - A second worktree reads and writes the registered checkout's queue, claims included, and names itself in `meta.worktree`.
+    - A branch switch on the registered checkout pauses writes from both worktrees (`conflict.branch_switched`, exit 4, the file untouched), while both read the same queue with a warning. Switching back resumes them.
+    - A switch in the second worktree changes nothing.
+11. **A closed pipe and a quoted `no`.** `issue list` piped into a reader that closes at once (exit 0, nothing on stderr), and an assignee of `no` (written `"no"`).
+12. **Issue creation.**
+    - One with every field and a body from standard input, beside a malformed file (the next ID counts it), read back with `issue show`.
+    - One with only a title, and one with an invalid `--due` (exit 2, nothing created).
+    - A keyed create run twice (one issue).
+13. **Killed writes.** Seven keyed writes, each killed with SIGKILL the moment its temporary file appears, and run again: one consistent file, no temporary file left, and a third run replays it (one receipt).
+    It prints how many kills landed before the rename. The exact kill points are covered by `apps/shipfr/test/crash.test.ts`, through a test-only entry the tarball lacks.
+14. **The local service.**
+    - It starts the service from the installed binary on port 4390, and checks a second start, the status, and the folder and file modes.
+    - It runs `issue list` and an `issue edit` through it (counted by the service) and the claim race (5 rounds).
+    - It opens the event stream (401 without the token) and sees `ready`, then one `issue.edited` event for an edit (from `shipfr`) and one for a line appended to the file outside ShipFR (`external`).
+    - It mounts `docs` through the service (one `project.edited`) and sees one `document.changed` for a line appended to a document outside ShipFR.
+    - It stops the service: the pid is gone when the command returns, and the stream ends with `stopped`. No record or lock is left, and commands run in-process again.
+15. **MCP.** `shipfr mcp start`, driven with hand-written JSON-RPC lines:
+    - `initialize` (2025-11-25), `tools/list` (39 tools), `issue_list` with revisions, and `issue_ready` answering the `issue.ready` envelope.
+    - `issue_edit` with the revision it read (the file changes), the same edit again (`conflict.stale_revision`, nothing written), and `issue_criteria` adding an acceptance criterion.
+    - Stdout held only the answers; it started the service and said so on stderr; closing its stdin exits 0 with the service still running; and `service stop` leaves no record or lock.
+16. **The web app.** `shipfr open --no-browser --json` starts the service.
+    - The sign-in link answers `303` with an HttpOnly, SameSite=Strict cookie and no code in the redirect. The same link again gives no cookie (401 without one).
+    - The app's page (with its CSP) and its script load from the installed `web/`.
+    - With the cookie, an API call lists the project, and `listIssues` and `showIssue` give its issues (each with `updated_at`) and one with its body. A link to that issue's page loads the app.
+    - With the docs mounted and linked to `ATL-42`, a document page (`/projects/ATL/docs/docs/guide.md`) loads under the same CSP, which allows nothing from elsewhere, and the installed script has the docs view.
+    - `showDoc` with the cookie answers the document with `ATL-42` linked, and a path outside the mount with `not_found.document`. Then the service stops.
+17. **The journey helper** (`apps/shipfr/scripts/journey.ts`) against the installed binary, with scripted agents and no model:
+    - Two MCP agents racing for a claim, a stale edit, the service killed mid-write and recovered, and the search index deleted and rebuilt.
+    - With the project on the software preset, an agent refused moving its issue to Review with each unchecked acceptance criterion as a reason until it checks them. A check-only move gives the same, and another agent's tick under its claim is refused.
+    - In a second project, in a Git repository: a third agent's move to In Progress without a claim refused for the claim, and two launchers running the [launch recipe](../packages/mcp/docs/launch-recipe.md) at once, the loser making no worktree.
+    - In a third project, whose workflow file has a Definition of Done, the agent loop: `mcp doctor` (the project, MCP 2025-11-25, 39 tools), then two agents under profiles calling `issue_next` with claim and start at once.
+      The loser is refused before any work: no issue, no execution, its move to In Progress refused and unwritten.
+    - The winner's context pack (`issue_context`), progress, a handoff, a clean close that keeps the claim, and a resume by the handle in a new session after the other profile's is refused.
+    - A submit refused with each unchecked criterion and Definition of Done item as a reason until it checks them, then the submit for review. Every write is attributed to the profile and session.
+18. **The journey helper again** with `--without-git` and a PATH of only the installed `shipfr` and `node`, so the agent loop runs in a project outside any Git repository with no `git` to run. It prints both results.
+19. **The ShipFR home and a repository binding.**
+    - `project create HOM` makes a project in the temporary HOME's `~/ShipFR` with its `docs` and `decisions` mounts; `home` lists it and `project list` places it in the home.
+    - A new Git repository with an `origin` is bound to it (`project bind --project HOM`, the remote normalized in the descriptor).
+    - `issue list` in a second worktree of that repository reaches HOM with `meta.binding` naming the repository and the worktree, and `project show` there lists it bound here.
+    - `issue create --parent HOM-1` makes `HOM-1.1`, and `issue list --parent` keeps it alone. A milestone `m-1` takes both issues and shows `1/2 done`. `issue note` appends a dated entry under a new `## Notes`.
+20. **A Backlog.md import.** A second home project, IMP, imports the synthetic Backlog.md fixture (`apps/shipfr/test/fixtures/backlog-project`):
+    - The dry run plans every file, with every record valid; `--apply` with its source revision writes exactly those files.
+    - The project lists its 8 issues (`IMP-1.1` among them), `--verify` compares 16 records with zero differences, and the source is byte for byte as it was.
 
 ## Cut a pre-release
 
-1. In a pull request, set `version` in `apps/shipfr/package.json` (for example `0.2.0-pre.1`) and run `pnpm install` so the lockfile agrees. Update the release's own case in `apps/shipfr/test/release-tag.test.ts` (it accepts this tag and refuses the previous one) and the version in the README's install steps. Merge it once `pnpm check`, `pnpm release:pack` and `pnpm release:smoke` pass locally (the CI workflow is disabled while the repo is private).
+1. In a pull request, set `version` in `apps/shipfr/package.json` (for example `0.2.0-pre.1`) and run `pnpm install` so the lockfile agrees.
+   Update the release's own case in `apps/shipfr/test/release-tag.test.ts` (it accepts this tag and refuses the previous one) and the version in the README's install steps.
+   Merge it once `pnpm check`, `pnpm release:pack` and `pnpm release:smoke` pass locally (the CI workflow is disabled while the repo is private).
 2. Tag the merge commit on `main` and push the tag:
 
    ```bash
@@ -29,7 +140,8 @@ The whole smoke test runs with outbound network denied but loopback (SHIP-13.7):
    git push origin v0.2.0-pre.1
    ```
 
-3. The Release workflow (`.github/workflows/release.yml`) runs on the tag: it checks the tag is exactly `v` plus the version, then installs, builds (the web app too), typechecks, lints, tests, packs, smoke-tests the installed tarball, and creates the pre-release `v0.2.0-pre.1` with `shipfr-0.2.0-pre.1.tgz` and `shipfr-0.2.0-pre.1.tgz.sha256`, with notes from the merged pull requests.
+3. The Release workflow (`.github/workflows/release.yml`) runs on the tag. It checks the tag is exactly `v` plus the version, then installs, builds (the web app too), typechecks, lints, tests, packs and smoke-tests the installed tarball.
+   It creates the pre-release `v0.2.0-pre.1` with `shipfr-0.2.0-pre.1.tgz` and `shipfr-0.2.0-pre.1.tgz.sha256`, with notes from the merged pull requests.
 4. Check it from the release, on macOS:
 
    ```bash
