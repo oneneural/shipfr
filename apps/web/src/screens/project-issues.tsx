@@ -425,19 +425,26 @@ export function ProjectIssues({
 	}, [created, flat, focusRow]);
 
 	// However the issue closes (Esc, a button, the breadcrumb, the browser's Back), focus goes back to its row, once the
-	// row is there (on a page loaded at the issue's URL, the list may still be loading).
+	// row is there (on a page loaded at the issue's URL, the list may still be loading). A full page opened over the list
+	// as it was shown leaves the list where it was, even when the row is out of view (opened from the palette or a link,
+	// SHIP-310): only a page loaded at its URL, with no place to keep, brings the row into view.
 	const wasOpen = useRef(open);
 	const focusLater = useRef<string | null>(null);
+	const keepPlace = useRef(false);
 	useEffect(() => {
-		if (open !== null) focusLater.current = null;
-		else if (wasOpen.current !== null) focusLater.current = wasOpen.current;
+		if (open !== null) {
+			focusLater.current = null;
+			if (wasOpen.current === null) keepPlace.current = view === "page" && flat.length > 0;
+		} else if (wasOpen.current !== null) focusLater.current = wasOpen.current;
 		wasOpen.current = open;
 		const key = focusLater.current;
 		if (key !== null && flat.includes(key)) {
 			focusLater.current = null;
-			focusRow(key);
+			if (keepPlace.current) rows.current.get(key)?.focus({ preventScroll: true });
+			else focusRow(key);
+			keepPlace.current = false;
 		}
-	}, [open, flat, focusRow]);
+	}, [open, flat, focusRow, view]);
 
 	// The list's and the board's keys, from the shortcut map (SHIP-299.2). No key fires while typing, in a menu or a
 	// dialog (`shortcuts.ts`); a handler that answers false leaves the key to the browser (a link's Enter, the page's

@@ -61,10 +61,13 @@ const list$ = "document.querySelector('[data-issue-list]')";
 const pageTitle = `${page$}?.querySelector("h1")?.textContent`;
 
 /**
- * A machine with Atlas plus 30 more issues (so the list scrolls), one of them long and one with an unsafe body, its
- * service, and a page signed in with no `shipfr_issue_view` cookie: the default view.
+ * A machine with Atlas plus `extra` more issues (30, so the list scrolls), one of them long and one with an unsafe
+ * body, its service, and a page signed in at `viewport` with no `shipfr_issue_view` cookie: the default view.
  */
-async function signedIn(): Promise<{
+async function signedIn(
+	extra = 30,
+	viewport: { width: number; height: number } = { width: 1440, height: 600 },
+): Promise<{
 	m: Machine;
 	atlas: string;
 	address: string;
@@ -76,7 +79,7 @@ async function signedIn(): Promise<{
 	const m = machine();
 	const atlas = m.project("atlas");
 	const issues = join(atlas, ".shipfr/issues");
-	for (let n = 100; n < 130; n += 1) {
+	for (let n = 100; n < 100 + extra; n += 1) {
 		const body = n === 100 ? LONG_BODY : n === 101 ? UNSAFE_BODY : `Issue ${n}.`;
 		const title = n === 101 ? "Render untrusted Markdown safely" : `Extra issue ${n}`;
 		writeFileSync(join(issues, `ATL-${n}-extra.md`), issueFile(n, title, body));
@@ -88,7 +91,7 @@ async function signedIn(): Promise<{
 	) as Envelope<WebOpen>;
 	if (!open.ok) throw new Error(JSON.stringify(open.error));
 
-	const context = await (browser as Browser).newContext({ viewport: { width: 1440, height: 600 } });
+	const context = await (browser as Browser).newContext({ viewport });
 	// Every history entry the app adds or replaces, so a test can tell the page never navigated on its own.
 	await context.addInitScript(HISTORY_HOOK);
 	const page = await context.newPage();
@@ -275,6 +278,63 @@ describe.skipIf(browser === null)("an issue as a full page (SHIP-11.8)", () => {
 		expect(problems).toStrictEqual([]);
 		await context.close();
 	});
+
+	it("keeps the list where it was when the issue's row is out of view, and Back, Esc or the button return (SHIP-310)", async () => {
+		// The report's steps: a project of 60 issues at 1280x700, the list scrolled 900 px, the issue at the top opened as
+		// a full page (here from the palette, which leaves the list as it is), then Back.
+		const { address, context, page, problems } = await signedIn(55, { width: 1280, height: 700 });
+		const frame = "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))";
+		const rowInView = (key: string): string =>
+			`(() => { const r = document.querySelector('[data-issue="${key}"]').getBoundingClientRect(), l = ${list$}.getBoundingClientRect(); return r.top >= l.top && r.bottom <= l.bottom; })()`;
+		expect(await js(page, `${list$}.querySelectorAll("[data-issue]").length`)).toBe(60);
+		expect(await js(page, `${list$}.scrollHeight - ${list$}.clientHeight`)).toBeGreaterThan(900);
+		await js(page, `${list$}.scrollTop = 900`);
+		await js(page, frame);
+		expect(await js(page, rowInView("ATL-42"))).toBe(false);
+		const fromPalette = async (): Promise<void> => {
+			await page.keyboard.press("Control+k");
+			await page.keyboard.type("atl-42");
+			await shows(
+				page,
+				`document.querySelector("[data-palette-item][data-active]")?.dataset.paletteItem === "issue:${ATLAS_UID}:ATL-42"`,
+			);
+			await page.keyboard.press("Enter");
+			await page.waitForURL(`${address}/projects/ATL/issues/ATL-42`);
+			await page.waitForSelector("[data-issue-page] article");
+			expect(await js(page, `${list$}.scrollTop`)).toBe(900);
+		};
+
+		// The browser's Back; then Forward and Back again.
+		await fromPalette();
+		await page.goBack();
+		await backOnList(page, address, "ATL-42", 900);
+		await page.goForward();
+		await page.waitForSelector("[data-issue-page] article");
+		await page.goBack();
+		await backOnList(page, address, "ATL-42", 900);
+		await js(page, frame);
+		expect(await js(page, `${list$}.scrollTop`)).toBe(900);
+
+		// Esc, and the button.
+		await fromPalette();
+		await page.keyboard.press("Escape");
+		await backOnList(page, address, "ATL-42", 900);
+		await fromPalette();
+		await page.click('button:has-text("Back to issues")');
+		await backOnList(page, address, "ATL-42", 900);
+
+		// A page loaded at its URL has no place in the list to keep: Esc shows its row.
+		await page.goto(`${address}/projects/ATL/issues/ATL-154`);
+		await page.waitForSelector("[data-issue-page] article");
+		await page.keyboard.press("Escape");
+		await page.waitForURL(`${address}/projects/ATL`);
+		await shows(page, `document.activeElement?.dataset.issue === "ATL-154"`);
+		expect(await js(page, `${list$}.scrollTop`)).toBeGreaterThan(900);
+		expect(await js(page, rowInView("ATL-154"))).toBe(true);
+
+		expect(problems).toStrictEqual([]);
+		await context.close();
+	}, 90_000);
 
 	it("works by keyboard: Enter opens, the keys scroll the page and leave the list, and Tab reaches Back to issues", async () => {
 		const { address, context, page, requests, problems } = await signedIn();
