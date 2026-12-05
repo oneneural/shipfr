@@ -384,6 +384,23 @@ describe("the runtime store", () => {
 			expect(await reader.projectsWithOpenWrites()).toStrictEqual([PROJECT, OTHER].sort());
 		});
 
+		it("peeks at a project's entries for a dry run, read only, creating nothing (SHIP-300.6)", async () => {
+			const data = tempFolder();
+			const empty = snapshot(data);
+			expect(await open(data).peekInterruptedWrites(PROJECT)).toStrictEqual([]);
+			expect(snapshot(data)).toStrictEqual(empty);
+			const writer = open(data);
+			await writer.beginWrite(entry());
+			const blocked = await writer.beginWrite(entry());
+			await writer.blockWrite(blocked, null, NOW);
+			await writer.beginWrite(entry({ projectUid: OTHER }));
+			const entries = await writer.interruptedWrites(PROJECT);
+			expect(entries).toHaveLength(2);
+			expect(await writer.peekInterruptedWrites(PROJECT)).toStrictEqual(entries);
+			writer.close();
+			expect(await open(data).peekInterruptedWrites(PROJECT)).toStrictEqual(entries);
+		});
+
 		it("lists none in a schema 1 file without bringing it up, and refuses a newer one", async () => {
 			const data = tempFolder();
 			const path = join(data, RUNTIME_FILE);

@@ -100,7 +100,8 @@ export type SearchArgs = Project & {
 	readonly limit?: number;
 	readonly cursor?: string;
 };
-export type IssueCreateArgs = Project & Omit<CreateIssueInput, "scope" | "actor">;
+/** A dry run is the CLI's for now (SHIP-300.6). */
+export type IssueCreateArgs = Project & Omit<CreateIssueInput, "scope" | "actor" | "dry_run">;
 export type IssueCommentArgs = Project & {
 	readonly ref: string;
 	readonly body: string;
@@ -176,8 +177,8 @@ type DependencyKeys = "add_blocked_by" | "remove_blocked_by";
  * box by line to the web page.
  */
 type CriteriaKeys = "criteria" | "task_item" | "section";
-/** `issue_move` checks a move; nothing over MCP overrides one (ADR 0012). */
-type MoveKeys = "check" | "override";
+/** `issue_move` checks a move; nothing over MCP overrides one (ADR 0012). A dry run is the CLI's for now (SHIP-300.6). */
+type MoveKeys = "check" | "override" | "dry_run";
 /** As `EditIssueInput`, but the revision the agent read is required; the holder is the session's, never an argument. */
 export type IssueEditArgs = Project &
 	Omit<

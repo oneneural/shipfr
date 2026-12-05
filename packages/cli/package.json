@@ -20,6 +20,7 @@
 	},
 	"dependencies": {
 		"@shipfr/contracts": "workspace:*",
-		"commander": "15.1.0"
+		"commander": "15.1.0",
+		"zod": "catalog:"
 	}
 }

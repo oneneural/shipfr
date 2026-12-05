@@ -142,28 +142,31 @@ export function issueEdit(result: IssueEdit, ctx: HumanContext): string {
 	const { issue } = result;
 	const name = shown(issue.id, issue.uid ?? fileName(issue.file));
 	const header = style.bold(projectLine(result.project, ctx));
+	const dry = result.dry_run === true;
 	if (result.change === "unchanged") {
 		return `${header}
 
-${name} already has these values; nothing written.
+${name} already has these values; ${dry ? "nothing would change (--dry-run)" : "nothing written"}.
 ${labelled([["Revision", shortRevision(result.revision)]], style).join("\n")}
 `;
 	}
 	const fields: [string, string][] = [
 		...result.changes.map((change): [string, string] => {
-			const [previous, value] = changeValues(change);
+			const [previous, value] = changeValues(change, result.links);
 			return [FIELD_LABEL[change.field], `${previous} -> ${style.ok(value)}`];
 		}),
 		[
 			"Revision",
-			`${shortRevision(result.revision)} ${style.dim(`(was ${shortRevision(result.previous_revision)})`)}`,
+			dry
+				? shortRevision(result.revision)
+				: `${shortRevision(result.revision)} ${style.dim(`(was ${shortRevision(result.previous_revision)})`)}`,
 		],
 		["File", issue.file],
 	];
 	return `${header}
 
 ${style.bold(`${name}  ${shown(issue.title, "(no title)")}`)}
-${labelled(fields, style).join("\n")}
+${dry ? `${style.warning("Would change")} these values. Nothing was written (--dry-run).\n` : ""}${labelled(fields, style).join("\n")}
 `;
 }
 
@@ -196,7 +199,7 @@ ${labelled([["Revision", shortRevision(result.revision)]], style).join("\n")}
 	const others = result.changes.filter((change) => change.field !== "status");
 	const fields: [string, string][] = [
 		...others.map((change): [string, string] => {
-			const [previous, value] = changeValues(change);
+			const [previous, value] = changeValues(change, result.links);
 			return [FIELD_LABEL[change.field], `${previous} -> ${style.ok(value)}`];
 		}),
 		...(move.override === null
@@ -258,13 +261,28 @@ const FIELD_LABEL: Readonly<Record<EditableField, string>> = {
 	body: "Body",
 };
 
-/** A change's old and new value as `issue edit` shows them; the body by its number of lines. */
-function changeValues(change: FieldChange): [string, string] {
+/**
+ * A change's old and new value as `issue edit` shows them; the body by its number of lines, and an issue its UID names
+ * (the parent, what it waits on) by its ID and title, as `issue show` does.
+ */
+function changeValues(change: FieldChange, links: readonly Blocker[] = []): [string, string] {
+	const issue = (uid: string): string => {
+		const link = links.find((l) => l.uid === uid);
+		return link === undefined || !link.resolved
+			? uid
+			: `${shown(link.id, link.uid)}  ${shown(link.title, "(no title)")}`;
+	};
 	switch (change.field) {
 		case "labels":
 		case "documents":
-		case "blocked_by":
 			return [labelsText(change.previous), labelsText(change.value)];
+		case "blocked_by":
+			return [labelsText(change.previous.map(issue)), labelsText(change.value.map(issue))];
+		case "parent_uid":
+			return [
+				change.previous === null ? "(none)" : issue(change.previous),
+				change.value === null ? "(none)" : issue(change.value),
+			];
 		case "estimate":
 			return [estimateValue(change.previous), estimateValue(change.value)];
 		case "body":

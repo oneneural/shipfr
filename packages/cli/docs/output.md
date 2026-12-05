@@ -137,12 +137,47 @@ An invalid or newer-schema issue is shown with exit 0 and `valid: false`: reads 
 
 - `changes` lists only the fields whose value changed, in the order title, status, blocked, blocked_type, blocked_reason, blocked_owner, blocked_next_action, priority, assignee, labels, estimate, due, blocked_by, documents, body. `blocked` is a boolean. For a text field and the estimate, `null` means no value (a cleared field, or one the issue didn't have); labels, documents and blocked_by (UIDs) are lists, `[]` for none; the body is its full text, `value` as written (its line breaks in the file's newline). A field asked for that already had the value is not listed, and neither is a body that differed only in its line breaks.
 - `change` is `unchanged` when the issue already had every value asked for: `changes` is empty, nothing was written and `revision` equals `previous_revision`. Clearing a field that has no value is unchanged too.
+- `links` (absent when none) lists the issues the UIDs in `changes` name, the `parent_uid` and `blocked_by` values before and after, each once, as `{ "uid", "resolved", "id", "title", "status" }`. Text output shows those issues by ID and title, as `issue show` does (`Waits on  (none) -> ATL-31  Design the session flow`), and the UID of one that names no issue.
 - `previous_status` is the status before the edit, whether or not the status was edited. `issue` is the summary after the edit, with its `labels` (it has no `estimate`, `due` or body; `changes` carries them).
 - To edit only what you read, pass `--expected-revision` with `.data.issue.revision` from `issue show --json` (or the short form `issue show` prints, `sha256:` and 12 hex digits). A file that changed since fails with `conflict.stale_revision` (exit 4) and is left as it is; read it again and retry.
 - Without `--expected-revision`, ShipFR edits the bytes it reads under the project lock, and still never overwrites a change made after that read.
 - With only `--expected-revision` and no change, `issue edit` checks the revision: `change: "unchanged"` (exit 0) while the file still has it, `conflict.stale_revision` otherwise. It also clears an issue blocked by an interrupted write (below).
 - **A write that was killed mid-way** (SHIP-67) is settled when the service next starts, or by the next write to the project from any client, whichever comes first (SHIP-262); reads never settle it: finished if it reached the file, undone if it didn't, ShipFR's temporary files removed ([the write journal](../../store/docs/data-folder.md#the-write-journal)). If the file was changed by something else in between, ShipFR leaves it as it is and writes to that issue fail with `conflict.write_interrupted` (exit 4) until an edit names its current revision: `shipfr issue show ATL-42`, then `shipfr issue edit ATL-42 --expected-revision sha256:…` (with a change, or none). Other issues stay writable.
 - A version 1 reader can rely on these fields; new fields may be added without a new version.
+
+### Changes from a JSON file
+
+`issue create --input <path>` and `issue edit <ref> --input <path>` take the change as one JSON object, from a file or standard input with `-` (SHIP-300.6). An agent or script makes a complex change in one call: several fields, criteria and links at once, applied as one write with one revision check, or refused whole.
+
+```bash
+shipfr issue edit ATL-42 --expected-revision "$rev" --input - <<'JSON'
+{
+  "status": "review",
+  "assignee": null,
+  "add_labels": ["cli"],
+  "add_documents": ["docs/import/recovery.md"],
+  "estimate": { "value": 3, "unit": "points" },
+  "criteria": { "section": "acceptance_criteria", "action": "add", "texts": ["Works offline"] }
+}
+JSON
+```
+
+- **The keys** are the API's own (`CreateIssueInput`, `EditIssueInput`), with the same values and rules as the flags:
+  - `issue create`: `title`, `parent`, `type`, `status`, `priority`, `assignee`, `labels`, `estimate`, `due`, `body`, `acceptance_criteria`. No nulls: a new issue has nothing to clear. The title may come from `--title` instead.
+  - `issue edit`: `title`, `type`, `parent`, `milestone`, `status`, `priority`, `assignee`, `due`, `labels`, `add_labels`, `remove_labels`, `documents`, `add_documents`, `remove_documents`, `add_blocked_by`, `remove_blocked_by`, `blocked`, `blocked_type`, `blocked_reason`, `blocked_owner`, `blocked_next_action`, `estimate`, `body`, `criteria`. `null` clears an optional field, as `--clear` does.
+  - Text values are strings, lists are lists of strings, `blocked` is `true` or `false`, `estimate` is `{ "value": 3, "unit": "points" }` and `criteria` is `{ "section", "action", "ids" | "texts" }` (one action per edit, not with `body`). The values' own rules are core's, as for the flags: `labels` not with `add_labels`, a known state, a document that exists.
+  - What says who, where or how stays a flag: the ref, `--project`, `--expected-revision`, `--idempotency-key`, `--actor`, `--check`, `--override`, `--reason` and `--dry-run`. A section entry is `issue note`'s.
+- **Mixing** the input with flags for other keys is one edit (`--input change.json --assignee lee`). A key given both ways is refused, naming the flag: `Give each value once: "priority" (--priority or --clear priority) is in change.json and in a flag too.` This covers `--clear` against a key, `--no-type`, `--no-parent` and `--no-milestone` against theirs, `--body-file` against `body` and `--ac` against `acceptance_criteria`. `--input -` and `--body-file -` together are refused: standard input is read once.
+- **Refusals** are `invalid_input` (exit 2) and write nothing, with `details.field: "input"` and `details.path`: a file that can't be read, standard input that is a terminal, not UTF-8 or over 4 MiB, text that isn't JSON (the parser's message), JSON that isn't one object, and a shape that doesn't fit. A shape that doesn't fit names every problem in the message and in `details.problems` (`{ "key", "reason", "message" }`, `reason` `unknown_key`, `wrong_type` or `invalid`), and the hint lists the keys: `Unknown key "statu".`, `"labels" must be a list of strings, or null to clear it, not a string.`, `"criteria.section": Invalid option: ...`.
+- **The claim:** a status, a blocked key, a body or a criteria check or uncheck from the input is fenced by a claim as the flags are, and sends `--actor`'s claim.
+
+### Dry runs
+
+`--dry-run` on `issue create` and `issue edit`, with `--input` or flags, makes every check the write makes and writes nothing (SHIP-300.6). It reads as `issue show` does, without the project lock: no issue file, lock, journal entry, index row, receipt, registry change or change event. The checks are the values, the branch, the claim fence, `--expected-revision`, documents, parents, dependencies, criteria and a move's transition and gates; a refusal is the error the write would give. A value written in a form ShipFR can't splice (`edit.refused`) is found only by the write.
+
+- `issue edit --dry-run` answers the `IssueEdit` the write would, with `"dry_run": true`: `change` and `changes` say what would change, `issue` is the summary as it would be, and `revision` is still `previous_revision`. Text: `Would change these values. Nothing was written (--dry-run).` and the changes, or `ATL-42 already has these values; nothing would change (--dry-run).`
+- `issue create --dry-run` answers the `IssueCreate` the write would, with `"dry_run": true`: the issue as its file would read, with the ID it would take now (another create first would take it). Text: `Would create ATL-44  <title>` and that nothing was written.
+- An `--idempotency-key` with `--dry-run` is neither recorded nor replayed: the write with that key later runs as if the dry run never happened. `--check` (a move's own check) and `--dry-run` together are refused. Over HTTP the key is `dry_run`; MCP's tools don't take it yet.
 
 ### Blocking an issue
 

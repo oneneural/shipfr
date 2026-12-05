@@ -21,6 +21,8 @@ Start here:
   shipfr issue edit ATL-42 --add-label ux --remove-label backend --estimate "2 days"
   shipfr issue edit ATL-42 --body-file notes.md      or --body-file - < notes.md
   shipfr issue edit ATL-42 --add-doc docs/import/recovery.md   link a document; issue show lists it
+  shipfr issue edit ATL-42 --input - < change.json   several fields, criteria and links from JSON, one write
+  shipfr issue edit ATL-42 --input change.json --dry-run   show what would change; write nothing
   shipfr issue block ATL-42 --type decision --reason "Which provider?" --next "Dana picks one" --owner dana
   shipfr issue unblock ATL-42
   shipfr issue list --blocked

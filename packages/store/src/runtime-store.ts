@@ -337,6 +337,52 @@ export function createFileRuntimeStore(
 		}
 	};
 
+	/**
+	 * Runs `work` in one read transaction: on the writable handle once this process has written, otherwise on one
+	 * read-only handle, opened by the first read and kept. It never creates, migrates or writes the file: one that
+	 * doesn't exist, or from before `since`, gives `none`. One that isn't ShipFR's, or is newer, fails as a write would.
+	 */
+	const peek = async <T>(
+		none: T,
+		since: number,
+		work: (db: DatabaseSync, version: number) => T,
+	): Promise<T> => {
+		try {
+			if (opened !== undefined) {
+				const db = opened.db;
+				return inReadTransaction(db, () => work(db, RUNTIME_SCHEMA_VERSION));
+			}
+			// Nothing was ever written: the file is not created for asking.
+			if (!exists(path)) return none;
+			reading ??= await openReadOnly(path, busyTimeoutMs);
+			const db = reading;
+			const version = pragma(db, "user_version");
+			const applicationId = pragma(db, "application_id");
+			if (applicationId !== APPLICATION_ID && !(applicationId === 0 && version === 0)) {
+				throw invalid(
+					path,
+					"foreign",
+					`${path} is an SQLite database, but not ShipFR's runtime store, so ShipFR won't use it.`,
+				);
+			}
+			if (version > RUNTIME_SCHEMA_VERSION) {
+				throw invalid(
+					path,
+					"newer_schema",
+					`${path} has schema version ${version}, newer than this ShipFR understands (${RUNTIME_SCHEMA_VERSION}), so it is never written.`,
+					{ schema_version: version, hint: "Update ShipFR." },
+				);
+			}
+			// An older file has none of what `since` brought; asking never brings it up.
+			if (version < since) return none;
+			return inReadTransaction(db, () => work(db, version));
+		} catch (error) {
+			reading?.close();
+			reading = undefined;
+			throw asPortFailure(error, path);
+		}
+	};
+
 	const use = async <T>(work: (open: Open) => T): Promise<T> => {
 		opening ??= openRuntime(dataFolder, path, busyTimeoutMs);
 		let open: Open;
@@ -427,38 +473,18 @@ export function createFileRuntimeStore(
 		async projectsWithOpenWrites(): Promise<readonly string[]> {
 			const query =
 				"SELECT DISTINCT project_uid FROM writes WHERE state = 'open' ORDER BY project_uid";
-			const uids = (db: DatabaseSync): string[] =>
-				(db.prepare(query).all() as { project_uid: string }[]).map((row) => row.project_uid);
-			try {
-				if (opened !== undefined) return uids(opened.db);
-				// Nothing was ever written: nothing to settle, and the file is not created for asking.
-				if (!exists(path)) return [];
-				reading ??= await openReadOnly(path, busyTimeoutMs);
-				const db = reading;
-				const version = pragma(db, "user_version");
-				const applicationId = pragma(db, "application_id");
-				if (applicationId !== APPLICATION_ID && !(applicationId === 0 && version === 0)) {
-					throw invalid(
-						path,
-						"foreign",
-						`${path} is an SQLite database, but not ShipFR's runtime store, so ShipFR won't use it.`,
-					);
-				}
-				if (version > RUNTIME_SCHEMA_VERSION) {
-					throw invalid(
-						path,
-						"newer_schema",
-						`${path} has schema version ${version}, newer than this ShipFR understands (${RUNTIME_SCHEMA_VERSION}), so it is never written.`,
-						{ schema_version: version, hint: "Update ShipFR." },
-					);
-				}
-				// A file from before the journal has no entries; asking never brings it up.
-				return version < JOURNAL_SINCE ? [] : uids(db);
-			} catch (error) {
-				reading?.close();
-				reading = undefined;
-				throw asPortFailure(error, path);
-			}
+			return peek([], JOURNAL_SINCE, (db) =>
+				(db.prepare(query).all() as { project_uid: string }[]).map((row) => row.project_uid),
+			);
+		},
+		async peekInterruptedWrites(projectUid: string): Promise<readonly InterruptedWrite[]> {
+			return peek([], JOURNAL_SINCE, (db) =>
+				(
+					db
+						.prepare("SELECT * FROM writes WHERE project_uid = ? ORDER BY id")
+						.all(projectUid) as unknown as WriteRow[]
+				).map((row) => writeOf(row, path)),
+			);
 		},
 		async blockWrite(id: string, currentRevision: string | null, now: Date): Promise<void> {
 			await use(({ statements }) =>
@@ -571,6 +597,63 @@ export function createFileRuntimeStore(
 		async readFence(key: ClaimKey, token: string | null): Promise<ClaimState> {
 			const digest = token === null ? null : sha256(token);
 			return use(({ statements }) => stateOf(statements, key, digest, path));
+		},
+		async peekFence(key: ClaimKey, token: string | null): Promise<ClaimState> {
+			const digest = token === null ? null : sha256(token);
+			const none: ClaimState = {
+				record: null,
+				holds: false,
+				highWater: null,
+				epoch: epochOf(undefined, path),
+				heldGeneration: null,
+				executions: [],
+			};
+			return peek(none, CLAIMS_SINCE, (db, version) => {
+				const row = db
+					.prepare("SELECT * FROM claims WHERE project_uid = ? AND issue_uid = ?")
+					.get(key.projectUid, key.issueUid) as ClaimRow | undefined;
+				const holds = row !== undefined && digest !== null && sameDigest(row.holder, digest);
+				const epochs = version >= EPOCHS_SINCE;
+				// Before claim epochs the holders' generations were not kept: a migration takes them from the claims.
+				const held =
+					digest === null
+						? undefined
+						: epochs
+							? (db
+									.prepare(
+										"SELECT generation FROM claim_holders WHERE project_uid = ? AND issue_uid = ? AND holder = ?",
+									)
+									.get(key.projectUid, key.issueUid, digest) as
+									| { generation: number | bigint }
+									| undefined)
+							: holds && row !== undefined
+								? { generation: row.generation }
+								: undefined;
+				return {
+					record: row === undefined ? null : claimOf(row, path),
+					holds,
+					highWater: highWaterIn(db),
+					epoch: epochs
+						? epochOf(
+								db
+									.prepare(
+										"SELECT epoch, rotated_at, reason, rotated_by FROM claim_epochs WHERE project_uid = ?",
+									)
+									.get(key.projectUid) as EpochRow | undefined,
+								path,
+							)
+						: epochOf(undefined, path),
+					heldGeneration: held === undefined ? null : Number(held.generation),
+					executions:
+						version >= EXECUTIONS_SINCE
+							? (
+									db
+										.prepare("SELECT * FROM executions WHERE project_uid = ? AND issue_uid = ?")
+										.all(key.projectUid, key.issueUid) as unknown as ExecutionRow[]
+								).map((row) => executionOf(row, path))
+							: [],
+				};
+			});
 		},
 		async rotateEpoch(
 			projectUid: string,

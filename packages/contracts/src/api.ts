@@ -316,6 +316,16 @@ export interface EditIssueInput {
 	 */
 	readonly override?: { readonly reason: string };
 	/**
+	 * Only show what the edit would do (SHIP-300.6): every check a write makes runs against the files and claims as they
+	 * are now (the values, the branch, the claim fence, the revision, documents, parents, dependencies, criteria and a
+	 * move's transition and gates), and the result is the one a write would give, with `dry_run` true and the current
+	 * revision. It reads as `issue show` does, without the project lock, and writes nothing: no file, lock, journal
+	 * entry, index row, receipt, registry change or change event, and an interrupted write is neither settled nor
+	 * dropped. An idempotency key is neither recorded nor replayed. Not with `check`. A value written in a form ShipFR
+	 * can't splice (`edit.refused`) is found only by the write.
+	 */
+	readonly dry_run?: boolean;
+	/**
 	 * Checks or unchecks one task-list item in the body by its file line (SHIP-271.8), changing only its box. Not with
 	 * `body` or `criteria`. A box under Acceptance criteria or Definition of Done on an issue someone holds needs the
 	 * holder's live claim, as `criteria` check does; any other task item is open.
@@ -389,6 +399,13 @@ export interface CreateIssueInput {
 	 * kept for 7 days.
 	 */
 	readonly idempotency_key?: string;
+	/**
+	 * Only show what the create would make (SHIP-300.6): every check a create makes runs against the files as they are
+	 * now, and the result is the issue the file would hold, with the ID it would take now, and `dry_run` true. It reads
+	 * as `issue show` does, without the project lock, and writes nothing, as an edit's dry run. An idempotency key is
+	 * neither recorded nor replayed. The ID may differ when the create is made, if another issue is created first.
+	 */
+	readonly dry_run?: boolean;
 	/**
 	 * Who creates: named in the `issue.created` change event, never written to the file (ADR 0020). A signed-in browser's
 	 * is always the local user the service runs as. Not part of the idempotency comparison.

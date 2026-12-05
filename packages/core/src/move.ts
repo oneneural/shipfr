@@ -225,3 +225,20 @@ export function parseMoveOptions(input: {
 export function overrideOf(reason: string | null, actor: string | null): MoveOverride | null {
 	return reason === null ? null : { reason, actor };
 }
+
+/** `dry_run` as a boolean (SHIP-300.6); not with `check`, which is a move's own check. */
+export function parseDryRun(value: unknown, check = false): Outcome<boolean> {
+	if (value !== undefined && typeof value !== "boolean") {
+		return failure("invalid_input", "dry_run must be true or false.", {
+			details: { field: "dry_run", value },
+		});
+	}
+	if (value === true && check) {
+		return failure(
+			"invalid_input",
+			"A dry run already makes every check, a move's included: give dry_run or check, not both.",
+			{ details: { field: "dry_run" } },
+		);
+	}
+	return success(value === true);
+}

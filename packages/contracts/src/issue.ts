@@ -548,6 +548,11 @@ export interface IssueEdit {
 	readonly dependencies?: DependencyEdit;
 	/** What a criteria command did with each item it named (ADR 0012); absent for other edits. */
 	readonly criteria?: CriteriaEdit;
+	/**
+	 * The issues the UIDs in `changes` name (the `parent_uid` and `blocked_by` values, before and after), each once, in
+	 * the order they first appear, so a client shows them by ID and title (SHIP-300.6); absent when no change names one.
+	 */
+	readonly links?: readonly Blocker[];
 	/** What a section write did (ADR 0017); absent for other edits. */
 	readonly section?: SectionEdit;
 	/**
@@ -560,6 +565,11 @@ export interface IssueEdit {
 	readonly previous_revision: string;
 	/** The revision of the file's bytes now (the same as `previous_revision` when unchanged). */
 	readonly revision: string;
+	/**
+	 * True for a dry run (SHIP-300.6): `change`, `changes` and `issue` say what the edit would do, and nothing was
+	 * written, so `revision` is still `previous_revision`. Absent for a write.
+	 */
+	readonly dry_run?: true;
 }
 
 /** A person's override of a move (ADR 0012): the transition and the gates were skipped, for this reason. */
@@ -635,4 +645,9 @@ export type MoveReason =
 export interface IssueCreate {
 	readonly project: ProjectRef;
 	readonly issue: IssueDetail;
+	/**
+	 * True for a dry run (SHIP-300.6): `issue` is what the new file would hold, with the ID it would take now, and
+	 * nothing was written. Absent for a create.
+	 */
+	readonly dry_run?: true;
 }

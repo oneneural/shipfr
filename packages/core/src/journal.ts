@@ -70,6 +70,34 @@ export interface WriteSession {
 }
 
 /**
+ * Runs a dry run of a write (SHIP-300.6), outside the project lock (`unlocked`), with a session that writes nothing:
+ * interrupted writes are neither settled nor dropped (the blocked ones are read, so the dry run refuses what the write
+ * would), no key is taken, and an attempt to begin a write throws, so a dry run that reached the writer fails loudly.
+ */
+/** `withProjectLock`'s shape for a dry run, which takes no lock. */
+export function unlocked<T>(_projectUid: string, work: () => Promise<T>): Promise<T> {
+	return work();
+}
+
+export async function dryRunWrite<T>(
+	ports: Pick<JournalPorts, "runtime">,
+	project: ProjectDetail,
+	run: (session: WriteSession) => Promise<Outcome<T>>,
+): Promise<Outcome<T>> {
+	const entries = await ports.runtime.peekInterruptedWrites(project.uid);
+	const refuse = (): never => {
+		throw new Error("a dry run began a write");
+	};
+	return run({
+		blocked: entries.filter((entry) => entry.state === "blocked"),
+		attempt: () => ({ begin: async () => refuse() }),
+		wrote: refuse,
+		discard: async () => undefined,
+		finish: async () => undefined,
+	});
+}
+
+/**
  * Runs a write to a project's issue files with the write journal (SHIP-67, doc-3 write path steps 4 and 6), under
  * the project lock the caller holds:
  * 1. writes that stopped mid-way in this project are settled first (`settleInterrupted`);
