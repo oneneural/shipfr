@@ -12,7 +12,7 @@ You need Node 26.13.1 or later (`.node-version`) and pnpm 12 (`packageManager` p
 
 ```bash
 pnpm install
-pnpm check            # build, web app, types, Biome, sherif, knip, then every test
+pnpm check            # build, web app, types, Biome, sherif, knip, private references, then every test
 pnpm test             # every test (after a build)
 pnpm format           # fix formatting and import order
 pnpm release:pack     # pack the installable tarball
@@ -20,7 +20,7 @@ pnpm release:smoke    # install that tarball in a temporary prefix and run it en
 pnpm docs:images      # make the docs' screenshots again (docs/assets/README.md says when)
 ```
 
-`pnpm check` runs, in order: `tsc -b`, `pnpm build:web`, each package's `tsc --noEmit` over its source and tests, `biome ci`, `sherif`, `knip`, then Vitest. Run one package's tests with `pnpm vitest run --project core`.
+`pnpm check` runs, in order: `tsc -b`, `pnpm build:web`, each package's `tsc --noEmit` over its source and tests, `biome ci`, `sherif`, `knip`, the private-reference check, then Vitest. Run one package's tests with `pnpm vitest run --project core`.
 
 Run your build of `shipfr` from the checkout:
 
@@ -129,4 +129,5 @@ For docs, comments, commit messages and pull requests:
 - **Never commit credentials,** and never print or copy their values into code, tests, logs or docs.
 - **The service listens on 127.0.0.1 only,** needs its per-session token, and never logs a request body or the token.
 - **Nothing ShipFR does reaches the network.** The CLI, the service, MCP and the web app work offline; don't add an outside request.
+- **No private references in Markdown.** `pnpm lint` runs `apps/shipfr/scripts/private-refs.ts`, which fails on a maintainer's agent names, home paths, folders, addresses, other repositories or tracker IDs (outside the ADRs), naming the file, line and rule. A new product example goes in its allowlist.
 - Report a vulnerability privately, as [CONTRIBUTING.md](CONTRIBUTING.md#security) says, not in a public issue.

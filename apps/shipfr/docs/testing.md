@@ -118,6 +118,7 @@ On Atlas, with a mounted doc and an issue full of remote images, links, raw HTML
 - `claims.test.ts`, `fencing.test.ts` (with `test/clock-entry.ts`, a test-only clock), `idempotency.test.ts` and `worktrees.test.ts` cover claims, stale owners, keyed retries and Git worktrees.
 - `docs.test.ts`, `doc-links.test.ts` and `search.test.ts` cover mounted documents, links and search with its index.
 - `test/release-tag.test.ts` covers the tag check.
+- `test/private-refs.test.ts` covers the private-reference check: each rule and allowlist entry, a reference added to a temporary Git repository, and this repository passing.
 
 ## Services and ports
 
