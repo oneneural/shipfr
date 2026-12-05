@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { API_ROUTES, type ShipfrApi } from "@shipfr/contracts";
-import { createServiceFiles, type FileOps } from "@shipfr/store";
+import { createServiceFiles, createServiceSettings, type FileOps } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
 import { testPorts } from "../../../test/ports.ts";
 import { createServiceControl } from "../src/service-control.ts";
@@ -48,6 +48,7 @@ function slowLockWrite(ms: number): FileOps {
 const controlFor = (data: string, fileOps?: FileOps) =>
 	createServiceControl({
 		files: createServiceFiles(data, fileOps === undefined ? {} : { fileOps }),
+		settings: createServiceSettings(data),
 		version: "0.0.0-test",
 		env: {},
 		pid: process.pid,

@@ -216,7 +216,8 @@ shipfr service stop
 
 While the service runs, every command goes through it; when it doesn't, commands run in-process under the same lock files, so the two never write at once.
 
-- It listens on 127.0.0.1 only, needs a per-session token kept in a file only you can read, and stops by itself after 30 minutes with no request.
+- It listens on 127.0.0.1 only (unless you [open it to your network](#open-the-board-from-another-machine)), needs a per-session token kept in a file only you can read, and stops by itself after 30 minutes with no request.
+- `shipfr service set --port 50445` keeps one port for every start; without it the OS picks a free one each time. `service start --port` still sets one for a single start. A port another program holds is an error, never a silent other port.
 - A crash leaves nothing that blocks the next start. A write that was interrupted is finished or undone at the next start or the next write to that project ([the write journal](../packages/store/docs/data-folder.md#the-write-journal)).
 - Every write, from the CLI, an agent or the browser, is streamed to connected clients as a change event. Edits made outside ShipFR (your editor, `mv`, a `git checkout`) are streamed too, marked `external`, within about a second.
 
@@ -246,6 +247,63 @@ The browser signs in with a one-time code swapped for a cookie, so the service's
 - **The status bar** says whether your edits saved, which conflicts wait, whether the page is live, the index's state and how many agents hold claims (a link to the agents view, where Reset claims… is).
 
 It follows your system's light or dark theme, or the one you pick, and updates live. How it works: [ADR 0007](adr/0007-the-web-app-packaging-and-sign-in.md) and [apps/web](../apps/web/README.md).
+
+### Open the board from another machine
+
+On a home server or a desktop you reach from a laptop, open your board at `http://<machine address>:<port>`:
+
+```bash
+shipfr service set --port 50445 --network   # kept in the data folder; off by default
+shipfr service stop                          # a running service uses new settings once it restarts
+shipfr open --no-browser                     # starts it, and prints a link for this machine and one per network address
+```
+
+```text
+Open one of these links in a browser to sign in to ShipFR (Atlas, ATL). One of them works, once, within 60 s:
+On this machine:
+http://127.0.0.1:50445/signin?code=...&to=%2Fprojects%2FATL
+From another machine on your network:
+http://192.168.1.20:50445/signin?code=...&to=%2Fprojects%2FATL
+```
+
+Open the network link on the other machine within 60 s. That browser stays signed in until the service stops; `shipfr service status` lists the addresses.
+
+- **Still signed in.** Only someone who can run `shipfr` on this machine can make a link, and each works once. Anyone else on the network gets nothing but refusals.
+- **Only this machine's addresses, from private networks.** Use the IP address: a name such as `server.lan` is refused, since a rebound DNS name is how other web pages would reach the service. Requests from public addresses are refused too; private ranges (`192.168.x.x`, `10.x.x.x`, `172.16` to `172.31`, and `100.64/10`, which Tailscale uses) are answered.
+- **Plain HTTP.** The connection isn't encrypted: anyone on the same network can read what passes, your sign-in cookie included, and use it until the service stops. Turn it on only on a network you trust, such as your home network, and limit it with your firewall.
+- **It doesn't stop when idle** while it listens on the network, so the board is there when you come back. `shipfr service set --no-network` and a restart go back to 127.0.0.1 only.
+
+Limit the port to your local network with the firewall. On Linux with ufw:
+
+```bash
+sudo ufw allow from 192.168.1.0/24 to any port 50445 proto tcp
+```
+
+On macOS, the application firewall asks once whether `node` may accept incoming connections; allow it, or the other machine can't connect.
+
+To start it at boot on Linux, run it as a systemd user service, `~/.config/systemd/user/shipfr.service`:
+
+```ini
+[Unit]
+Description=ShipFR service
+
+[Service]
+ExecStart=/usr/bin/env shipfr service start --foreground
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+```
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now shipfr
+loginctl enable-linger "$USER"   # keep it running while you are logged out
+```
+
+The unit must find `shipfr` on its `PATH` (`systemctl --user show-environment` lists it); otherwise write `shipfr`'s full path in `ExecStart`. Sign in with `shipfr open --no-browser` after each restart.
+
+Why and how: [ADR 0022](adr/0022-the-service-can-listen-on-the-local-network.md).
 
 ### Images in docs and issues
 

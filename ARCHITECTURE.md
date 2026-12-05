@@ -112,7 +112,7 @@ What an edit may change is the [editing profile](packages/markdown/docs/editing-
 - **Errors** are one typed set in `contracts` (`conflict.stale_revision`, `not_found.issue`, `invalid_input` and the rest). Each client maps them once: CLI exit codes, MCP tool errors, HTTP statuses.
 - **CLI:** noun-first commands (`shipfr issue create`); every command takes `--json` and returns the shared envelope ([output](packages/cli/docs/output.md)).
 - **MCP:** the official TypeScript SDK on stdio; each tool returns the same envelope ([tools](packages/mcp/docs/tools.md)).
-- **HTTP:** Hono with Zod-validated requests and Server-Sent Events, on 127.0.0.1 only, with a per-session token and Host and Origin checks ([HTTP API](packages/service/docs/http-api.md)).
+- **HTTP:** Hono with Zod-validated requests and Server-Sent Events, on 127.0.0.1 (on the local network too only when the person turns it on, [ADR 0022](docs/adr/0022-the-service-can-listen-on-the-local-network.md)), with a per-session token and Host, Origin and peer checks ([HTTP API](packages/service/docs/http-api.md)).
 
 ## Web app
 

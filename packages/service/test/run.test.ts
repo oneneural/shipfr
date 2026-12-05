@@ -107,13 +107,36 @@ describe("running the service", () => {
 		expect(second.kind).toBe("held");
 	});
 
-	it("fails to start on a taken port, releasing its lock", async () => {
+	it("fails to start on a taken port, saying so, never on another port, and releases its lock", async () => {
 		const f = files();
+		const log: string[] = [];
 		const taken = await start(files());
 		const port = Number(new URL(taken.status.address ?? "").port);
-		const result = await runService({ api, files: f, port, idleMs: 60_000, version: "x", pid: 1 });
-		expect(result).toMatchObject({ kind: "failed", error: { code: "service.start_failed" } });
-		expect(readdirSync(f.folder)).toStrictEqual([]);
+		for (const network of [false, true]) {
+			const result = await runService({
+				api,
+				files: f,
+				port,
+				network,
+				idleMs: 60_000,
+				version: "x",
+				pid: 1,
+				log: (line) => log.push(line),
+			});
+			const host = network ? "0.0.0.0" : "127.0.0.1";
+			expect(result).toStrictEqual({
+				kind: "failed",
+				error: {
+					code: "service.start_failed",
+					message: `Port ${port} is in use by another program, so the service could not listen on ${host}:${port}.`,
+					hint: "Stop the program that uses it, or choose another port: `shipfr service set --port <port>`, or `--port <port>` for one start.",
+					details: { reason: "port_in_use", port, host },
+				},
+			});
+			expect(readdirSync(f.folder)).toStrictEqual([]);
+		}
+		// The log keeps Node's own words, EADDRINUSE included.
+		expect(log.at(-1)).toMatch(/ could not listen: .*EADDRINUSE/);
 	});
 
 	it("stops on request: removes its record, finishes, closes and releases its lock", async () => {
@@ -132,6 +155,68 @@ describe("running the service", () => {
 		expect(readdirSync(f.folder)).toStrictEqual([]);
 		await expect(fetch(`${service.status.address}/v1/service`)).rejects.toThrow();
 		expect(log.at(-1)).toMatch(/stopped: asked to stop$/);
+	});
+
+	it("listens on the local network when asked: every IPv4 interface, answering for the machine's addresses (ADR 0022)", async () => {
+		const here = Object.values(networkInterfaces())
+			.flat()
+			.filter((i) => i !== undefined && !i.internal && i.family === "IPv4")
+			.map((i) => i?.address ?? "");
+		const f = files();
+		const log: string[] = [];
+		const result = await onTestPort({
+			api,
+			files: f,
+			network: true,
+			settings: { port: 50445, network: true },
+			idleMs: 60_000,
+			version: "x",
+			pid: process.pid,
+			log: (line) => log.push(line),
+		});
+		if (result.kind !== "started") throw new Error(result.kind);
+		running.push(result);
+		const { address, network, settings } = result.status;
+		const port = Number(new URL(address ?? "").port);
+		// Clients on this machine keep using 127.0.0.1.
+		expect(address).toBe(`http://127.0.0.1:${port}`);
+		expect((await f.read()).record?.address).toBe(address);
+		expect(network).toStrictEqual(here.map((host) => `http://${host}:${port}`));
+		expect(settings).toStrictEqual({ port: 50445, network: true });
+		expect(log[1]).toMatch(
+			here.length === 0
+				? / listening on the local network \(this machine has no network address yet\)$/
+				: new RegExp(` listening on the local network at ${network?.join(", ")}$`),
+		);
+		const { record } = await f.read();
+		for (const base of [address, ...(network ?? [])]) {
+			const response = await post(base ?? "", record?.token ?? "", API_ROUTES.workspace, {
+				connection: "close",
+			});
+			expect(await response.json()).toStrictEqual({ ok: true, value: "workspace", warnings: [] });
+		}
+	});
+
+	it("doesn't stop for idleness while it listens on the network (ADR 0022)", async () => {
+		const f = files();
+		const log: string[] = [];
+		const result = await onTestPort({
+			api,
+			files: f,
+			network: true,
+			idleMs: 1,
+			version: "x",
+			pid: process.pid,
+			log: (line) => log.push(line),
+		});
+		if (result.kind !== "started") throw new Error(result.kind);
+		running.push(result);
+		const { record } = await f.read();
+		await post(result.status.address ?? "", record?.token ?? "", API_ROUTES.workspace);
+		// An idle timer of 1 ms would have stopped it long before this; under load a missed stop only passes late.
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		expect(readdirSync(f.folder).sort()).toStrictEqual(["service.json", "service.lock"]);
+		expect(log.join("\n")).not.toContain("stopped");
 	});
 
 	it("stops by itself after the idle time, which each request restarts", async () => {

@@ -1,6 +1,6 @@
 # The service's HTTP API
 
-Version 1, on `http://127.0.0.1:<port>` only.
+Version 1, on `http://127.0.0.1:<port>`, and with the network setting on, also at this machine's network addresses ([on the local network](#on-the-local-network)).
 The route table and the statuses are constants in `@shipfr/contracts` (`API_ROUTES`, `HTTP_STATUS`, `WEB_CODE_ROUTE`, `WEB_SIGN_IN_ROUTE`); `@shipfr/client` is the one client.
 The same port serves the web app ([below](#the-web-app), [ADR 0007](../../../docs/adr/0007-the-web-app-packaging-and-sign-in.md)).
 
@@ -61,7 +61,7 @@ Core still checks every value.
 | 200 | Success |
 | 400 | `invalid_argument` |
 | 401 | No `Authorization: Bearer <token>` and no valid session cookie, or the wrong token (`service.refused`, `details.reason: "token"`) |
-| 403 | `service.refused`: a wrong `Host` or `Origin`, or a cookie request the service doesn't take ([below](#what-403-refuses)) |
+| 403 | `service.refused`: a wrong `Host`, `Origin` or peer, or a cookie request the service doesn't take ([below](#what-403-refuses)) |
 | 404 | `not_found`, or an unknown route |
 | 409 | `ambiguous_project`, `ambiguous_issue`, `recovery_required`, `conflict` |
 | 413 | A body over 8 MiB (`invalid_input`) |
@@ -71,8 +71,9 @@ Core still checks every value.
 
 ### What 403 refuses
 
-- A `Host` other than `127.0.0.1:<port>` or `localhost:<port>` (`reason: "host"`).
-- An `Origin` other than `http://127.0.0.1:<port>` or `http://localhost:<port>`, a cookie request from another site, or a cookie POST without `Origin` or a JSON `Content-Type` (`reason: "origin"`).
+- A `Host` other than `127.0.0.1:<port>` or `localhost:<port>`, or with the network setting on, one of this machine's IPv4 addresses on the port (`reason: "host"`).
+- An `Origin` other than `http://127.0.0.1:<port>` or `http://localhost:<port>` (on a network address: other than `http://<that address>:<port>`), a cookie request from another site, or a cookie POST without `Origin` or a JSON `Content-Type` (`reason: "origin"`).
+- On a network address, a peer that is neither this machine nor on a private network (`reason: "peer"`).
 - A cookie on a route it may not call (`reason: "token"`).
 
 The body of every answer is an `Outcome`; clients read it and not the status.
@@ -81,7 +82,7 @@ The body of every answer is an `Outcome`; clients read it and not the status.
 
 - **Token:** 32 random bytes, base64url, new at each start, in the record (`service/service.json`, mode 0600 in a 0700 folder). Compared through SHA-256 in constant time.
 - **Host and Origin:** the Host check stops DNS rebinding (a page that points its own name at 127.0.0.1). A browser Origin that is not the service's own is refused even with the token. No CORS headers are sent.
-- **Loopback only:** the server listens on 127.0.0.1, never 0.0.0.0 or `::`.
+- **Loopback by default:** the server listens on 127.0.0.1, and on 0.0.0.0 only with the network setting on ([below](#on-the-local-network)); never on `::`.
 - **Browser session:** a request with no `Authorization` header may carry the session cookie instead ([sign-in](#sign-in)).
   It passes only for [ADR 0020](../../../docs/adr/0020-browser-writes.md)'s methods:
   the reads the web app uses (`listProjects`, `showProject`, `listIssues`, `showIssue`, `listComments`, `listMilestones`, `showMilestone`, `listDocs`, `showDoc`, `showImage`, `search`, `indexStatus`, `showWorkflow`, `listAgents`, and `readyIssues` and `listExecutions` for Home) and the writes `createIssue`,
@@ -210,6 +211,18 @@ A file changed there by anything but the service (an editor, `mv`, `rm`, git) gi
 - **Projects added or relocated** through the service are watched from the moment the command answers; a relocated project's old folder no longer is.
 - An outside change doesn't count as activity for the idle timer.
 
+## On the local network
+
+With `network` on in the data folder's `config.json` (`shipfr service set --network`, [ADR 0022](../../../docs/adr/0022-the-service-can-listen-on-the-local-network.md)), the service listens on 0.0.0.0, every IPv4 interface, and:
+
+- **Hosts:** it also answers `<address>:<port>` for each of this machine's own IPv4 addresses that isn't loopback (`machineAddresses()`, read on each request, so a new address needs no restart). Only IP literals: a DNS name is refused, even one that resolves here.
+- **Peers:** a request for a network address must come from loopback or a private range: 10/8, 172.16/12, 192.168/16, 169.254/16 or 100.64/10 (`isLocalPeer`). Anything else, IPv6 included, is 403 `reason: "peer"`.
+- **Origins:** a request for a network address carries no `Origin` or exactly `http://<that address>:<port>`; one for 127.0.0.1 or localhost keeps the loopback rule. A page on one host can't call another.
+- **Sign-in:** codes still need the token. `GET /signin` on a network address sets the same cookie, for that address. `GET /v1/service` lists the addresses in `network` (`http://192.168.1.20:50445`).
+- **Idle:** it never stops when idle.
+
+Everything else (the token, the cookie's routes, the headers, the body limit) is as on 127.0.0.1. The traffic is plain HTTP.
+
 ## Lifecycle
 
 - **Start:** take `service/service.lock` (O_EXCL), listen, settle the writes a killed process left open in any project ([the write journal](../../store/docs/data-folder.md#the-write-journal)), start watching every registered project (and read each one's files once, as the baseline),
@@ -218,5 +231,6 @@ A file changed there by anything but the service (an editor, `mv`, `rm`, git) gi
 - **Stop** (on `POST /v1/service/stop`, SIGTERM, SIGINT or the idle timer): stop watching, remove the record, send `stopped` to every event stream and end it, stop taking connections, finish requests in flight, close, release the lock.
   The log gets one line, `stopped: <why>`.
   `shipfr service stop` answers once the process has exited.
-- **Idle:** the timer starts when the service starts and again when each request ends or the last event stream closes; it doesn't run while a request is in flight or a stream is open. `SHIPFR_SERVICE_IDLE_MS` sets it (default 30 minutes).
-- **The log** (`service/service.log`, 0600, replaced each start) holds the start line, the stop line, errors, a line for each project whose interrupted writes were settled or left at the start, and a line for each watcher that failed, never a request body, a file's content or the token.
+- **Idle:** the timer starts when the service starts and again when each request ends or the last event stream closes; it doesn't run while a request is in flight or a stream is open. `SHIPFR_SERVICE_IDLE_MS` sets it (default 30 minutes). With the network setting on there is no idle timer.
+- **Port:** `--port`, else `SHIPFR_SERVICE_PORT`, else the `port` setting in `config.json`, else one the OS picks. A port that is taken fails the start with `service.start_failed`, `details.reason: "port_in_use"`; the service never moves to another.
+- **The log** (`service/service.log`, 0600, replaced each start) holds the start line, a line with the network addresses when the network setting is on, the stop line, errors, a line for each project whose interrupted writes were settled or left at the start, and a line for each watcher that failed, never a request body, a file's content or the token.

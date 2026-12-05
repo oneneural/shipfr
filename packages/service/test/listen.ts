@@ -14,7 +14,8 @@ export function onTestPort(
 			else early.push(line);
 		};
 		const result = await runService({ ...options, port, log });
-		if (result.kind === "failed" && result.error.message.includes("EADDRINUSE")) return undefined;
+		if (result.kind === "failed" && result.error.details?.reason === "port_in_use")
+			return undefined;
 		kept = true;
 		for (const line of early) options.log?.(line);
 		return result;

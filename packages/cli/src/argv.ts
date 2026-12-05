@@ -97,6 +97,7 @@ export function commandOf(argv: readonly string[]): CommandName {
 		if (words[1] === "start") return "service.start";
 		if (words[1] === "status") return "service.status";
 		if (words[1] === "stop") return "service.stop";
+		if (words[1] === "set") return "service.set";
 	}
 	if (words[0] === "mcp") {
 		if (words[1] === "setup") return "mcp.setup";

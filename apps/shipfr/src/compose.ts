@@ -35,6 +35,7 @@ import {
 	createHolderTokens,
 	createHomeFolders,
 	createServiceFiles,
+	createServiceSettings,
 	type FileOps,
 	type FileRuntimeStore,
 	resolveDataFolder,
@@ -187,12 +188,14 @@ export function createServing(
 export function main(io: AppIo): Promise<number> {
 	const stdout = dropOnceClosed(io.stdout);
 	const stderr = dropOnceClosed(io.stderr);
-	const files = createServiceFiles(resolveDataFolder(io));
+	const dataFolder = resolveDataFolder(io);
+	const files = createServiceFiles(dataFolder);
 	const ports = realPorts(io);
 	const inProcess = createShipfr(ports);
 	const log = (line: string): unknown => stderr.write(`${line}\n`);
 	const service = createServiceControl({
 		files,
+		settings: createServiceSettings(dataFolder),
 		version: VERSION,
 		env: io.env,
 		pid: io.pid ?? 0,

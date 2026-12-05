@@ -1,4 +1,11 @@
-import type { ServiceStart, ServiceStatus, ServiceStop, WebOpen } from "@shipfr/contracts";
+import type {
+	ServiceSet,
+	ServiceSettings,
+	ServiceStart,
+	ServiceStatus,
+	ServiceStop,
+	WebOpen,
+} from "@shipfr/contracts";
 import { type HumanContext, labelled, tilde } from "./format.ts";
 
 // Human output of `open` and the service commands.
@@ -13,7 +20,32 @@ export function webOpen(open: WebOpen, ctx: HumanContext): string {
 		: "";
 	if (open.opened)
 		return `${started}${ctx.style.ok("Opened")} ShipFR${project} in your browser at ${open.address}/.\n`;
-	return `${started}Open this link in your browser to sign in to ShipFR${project}. It works once, within 60 s:\n${open.url}\n`;
+	if (open.network_urls.length === 0) {
+		return `${started}Open this link in your browser to sign in to ShipFR${project}. It works once, within 60 s:\n${open.url}\n`;
+	}
+	// One code behind every link: whichever opens first signs in (ADR 0022).
+	return `${started}Open one of these links in a browser to sign in to ShipFR${project}. One of them works, once, within 60 s:\nOn this machine:\n${open.url}\nFrom another machine on your network:\n${open.network_urls.join("\n")}\n`;
+}
+
+/** `port 50445, network on`: the settings as `service status` and `service set` show them. */
+function settingsText(settings: ServiceSettings): string {
+	return `port ${settings.port ?? "auto"}, network ${settings.network ? "on" : "off"}`;
+}
+
+/** No setting saved: the service picks a port and listens on 127.0.0.1 only, as `status` then shows nothing more. */
+function isDefault(settings: ServiceSettings): boolean {
+	return settings.port === null && !settings.network;
+}
+
+export function serviceSet(set: ServiceSet, ctx: HumanContext): string {
+	const changed =
+		set.previous.port === set.settings.port && set.previous.network === set.settings.network
+			? "The service's settings stay"
+			: `${ctx.style.ok("Saved")} the service's settings`;
+	const restart = set.restart_needed
+		? "The running service uses them once it restarts.\n"
+		: "The next start uses them.\n";
+	return `${changed}: ${settingsText(set.settings)}.\n${restart}`;
 }
 
 export function serviceStart({ outcome, status }: ServiceStart, ctx: HumanContext): string {
@@ -29,12 +61,20 @@ export function serviceStatus(status: ServiceStatus, ctx: HumanContext): string 
 		const stale = status.stale
 			? `\n${style.dim("A stopped service left files behind; the next `shipfr service start` or `stop` removes them.")}`
 			: "";
-		return `The ShipFR service is not running. Commands run in-process.${stale}\n`;
+		const saved = isDefault(status.settings)
+			? ""
+			: `${labelled([["Settings", settingsText(status.settings)]], style).join("\n")}\n`;
+		return `The ShipFR service is not running. Commands run in-process.${stale}\n${saved}`;
 	}
+	const network = status.network ?? [];
 	return `${labelled(
 		[
 			["Status", style.ok("running")],
 			["Address", status.address ?? "-"],
+			...network.map((address): [string, string] => ["Network", address]),
+			...(isDefault(status.settings)
+				? []
+				: [["Settings", settingsText(status.settings)] as [string, string]]),
 			["PID", String(status.pid ?? "-")],
 			["Version", status.version ?? "-"],
 			[

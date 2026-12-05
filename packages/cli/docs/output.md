@@ -1013,19 +1013,26 @@ Both take `--json`; `mcp doctor` takes no `--project` (exit 2), since a client's
 `service status` (`ServiceStatus`):
 
 ```json
-{ "running": true, "stale": false, "data_folder": "/Users/dana/Library/Application Support/shipfr", "pid": 4242, "address": "http://127.0.0.1:52811", "version": "0.2.0-pre.1", "started_at": "2026-11-30T10:00:00Z", "uptime_seconds": 754, "requests": 31 }
+{ "running": true, "stale": false, "data_folder": "/Users/dana/Library/Application Support/shipfr", "pid": 4242, "address": "http://127.0.0.1:50445", "version": "0.2.0-pre.1", "started_at": "2026-11-30T10:00:00Z", "uptime_seconds": 754, "requests": 31, "network": ["http://192.168.1.20:50445"], "settings": { "port": 50445, "network": true } }
 ```
+
+- `address` is always the loopback address this machine's clients use. `network` lists the addresses it answers at from the local network: empty when it listens on 127.0.0.1 only, null when it isn't running.
+  `settings` is what the data folder's `config.json` says now ([ADR 0022](../../../docs/adr/0022-the-service-can-listen-on-the-local-network.md)): `port` (null: the OS picks) and `network`; the next start uses them, also when the service isn't running.
+  Text shows a `Network` line per address, and a `Settings` line (`port 50445, network on`) only when a setting is saved.
 
 - Not running: `running: false` (exit 0), with `pid`, `address`, `version`, `started_at`, `uptime_seconds` and `requests` null, and `stale: true` when a stopped service left its files (the next `start` or `stop` removes them). `requests` counts the requests the service answered before this one.
 - `service start` (`ServiceStart`): `outcome` (`started`, or `already_running` when one runs; nothing changed) and `status`.
 - `service stop` (`ServiceStop`): `outcome` (`stopped` or `not_running`), the `pid` and `address` it stopped (null when none), and `removed_stale` (files a stopped service left were removed).
+- `service set` (`service.set`, `ServiceSet`): `previous` and `settings` (each `{ port, network }`) and `restart_needed`, true when a running service listens otherwise than the new settings say.
+  `--port auto` sets `port` back to null. Warnings: `service.restart_needed` (stop it, and the next start uses them), `service.port_not_set` (`network` on with no port: the address changes at every start).
+  At least one of `--port`, `--network` and `--no-network`, and a port from 1 to 65535 or `auto`, or exit 2.
 
 ## Opening the web app
 
 `shipfr open` (`WebOpen`):
 
 ```json
-{ "url": "http://127.0.0.1:52811/signin?code=...&to=%2Fprojects%2FATL", "address": "http://127.0.0.1:52811", "expires_at": "2026-11-30T10:01:00.000Z", "project": { "uid": "019b...", "key": "ATL", "name": "Atlas" }, "started": false, "opened": true }
+{ "url": "http://127.0.0.1:52811/signin?code=...&to=%2Fprojects%2FATL", "address": "http://127.0.0.1:52811", "network_urls": [], "expires_at": "2026-11-30T10:01:00.000Z", "project": { "uid": "019b...", "key": "ATL", "name": "Atlas" }, "started": false, "opened": true }
 ```
 
 - `url` is the one-time sign-in link: it works once, until `expires_at` (60 s).
@@ -1033,6 +1040,8 @@ Both take `--json`; `mcp doctor` takes no `--project` (exit 2), since a client's
   `started` says whether this command started the service; `opened` whether a browser was started (always false with `--no-browser`).
 - Text: when a browser opened, one line with the address and no code (`Opened ShipFR (Atlas, ATL) in your browser at http://127.0.0.1:52811/.`); with `--no-browser`, or when no browser started, the link on its own line. `Started the ShipFR service at ...` comes first when it started one.
 - No browser started: the warning `browser.open_failed`, exit 0, and the link printed so you can open it yourself.
+- `network_urls`: when the service listens on the network, the same link at each network address (`http://192.168.1.20:50445/signin?code=...`), for a browser on another machine; empty otherwise. They share one code: whichever opens first uses it.
+  With `--no-browser`, text prints `On this machine:` with `url` and `From another machine on your network:` with these.
 
 ## Error codes and exit codes
 
@@ -1194,18 +1203,22 @@ Lists that contain broken projects or issues still succeed and show them; so doe
   Install Git or fix `PATH`; if the folder left Git for good, run `shipfr project relocate` there.
 - `service.unavailable` (`store_unavailable`): a request to the running service got no answer (a reset, a 30 s timeout, or an answer that isn't ShipFR's), so it may have been applied; or a `service` command found a live process holding the service lock that doesn't answer (ShipFR never kills it).
   Retryable once checked; `details.sent` says whether the request left.
-- `service.refused` (`store_unavailable`): the service refused the request: no or a wrong token (or, from a browser, no valid session), or a foreign Host or Origin; `details.reason` is `token`, `host` or `origin`.
+- `service.refused` (`store_unavailable`): the service refused the request: no or a wrong token (or, from a browser, no valid session), or a foreign Host or Origin, or on a network address a peer outside the local network; `details.reason` is `token`, `host`, `origin` or `peer`.
   The CLI reads the token from the service's own record, so this means another program's request or a record replaced by hand.
 - `service.version_mismatch` (`store_unavailable`): MCP only: the running service is another version of ShipFR, so the call was not sent and nothing was written.
   Run `shipfr service stop`; the next call starts this version.
   For CLI commands it is a warning and the command runs in-process.
-- `service.start_failed` (`io_failure`): `service start`: the service couldn't start (the `--port` is taken, the data folder can't be written); `details.log_tail` has the log's last lines.
+- `service.start_failed` (`io_failure`): `service start`: the service couldn't start (its port is taken, the data folder can't be written); `details.log_tail` has the log's last lines.
+  A taken port has `details.reason: "port_in_use"`, `port` and `host`: the service never moves to another port.
   Nothing is left running, and no lock or record.
 - `mcp.handshake_failed` (`io_failure`): `mcp doctor`: the `shipfr mcp start` it started exited, didn't finish its handshake within 10 s, spoke no agreed protocol, or resolved another project; `details.reason` (`exited`, `timeout`, `protocol` or `project`) and `details.stderr` (its last 2 KiB).
 - `io.failure` (`io_failure`): a filesystem operation failed, such as listing `.shipfr/issues/` or writing or creating an issue (a read-only folder, a full disk, `.shipfr/issues` that is a file; the old file is left complete, and a failed create leaves no file),
   or `issue edit` refused a symbolic link, a hard-linked or a read-only file, or an edit that would make the file larger than 1 MiB.
 
 ## Changes by version
+
+**New after v0.11.0-pre.5:** the service's settings ([ADR 0022](../../../docs/adr/0022-the-service-can-listen-on-the-local-network.md)): `service set` (`service.set`, `ServiceSet`, `ServiceSetInput`, `ServiceSettings`; `set` on `ServiceControl`),
+`network` and `settings` on `ServiceStatus`, `network_urls` on `WebOpen`, the warnings `service.restart_needed` and `service.port_not_set`, `details.reason` `port_in_use` on `service.start_failed`, and `peer` on `service.refused`.
 
 **New after v0.11.0-pre.4:** comments ([ADR 0021](../../../docs/adr/0021-comments-are-one-markdown-file-each.md)):
 `issue comment` and `issue comments` (`issue.comment`, `issue.comments`; `addComment` and `listComments` on `ShipfrApi`, `POST /v1/addComment` and `POST /v1/listComments`;

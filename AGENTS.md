@@ -48,7 +48,7 @@ The committed `.mcp.json` gives coding agents ShipFR's MCP server (`shipfr mcp s
 | `packages/markdown` | Parsing frontmatter and bodies, and splicing a change into the original bytes ([editing profile](packages/markdown/docs/editing-profile.md)) | Reads or writes files; re-serialises YAML or Markdown |
 | `packages/core` | Every rule: validation, commands and queries over ports ([README](packages/core/README.md), [docs](packages/core/docs/)) | Imports `node:*`, the filesystem, the clock or an adapter; formats output |
 | `packages/store` | The filesystem and SQLite adapters: project files, locks, the runtime store, the search index, atomic writes, watching ([data folder](packages/store/docs/data-folder.md)) | Decides a rule; writes during a read |
-| `packages/service` | The local service: the HTTP API, its token and checks, the browser sign-in, the event stream, serving the web app ([HTTP API](packages/service/docs/http-api.md)) | Decides a rule; listens beyond 127.0.0.1; logs a body or the token |
+| `packages/service` | The local service: the HTTP API, its token and checks, the browser sign-in, the event stream, serving the web app ([HTTP API](packages/service/docs/http-api.md)) | Decides a rule; listens beyond 127.0.0.1 unless the person turns on the network setting; logs a body or the token |
 | `packages/client` | `ShipfrApi` over `fetch` to the service, and the event subscription | Imports `node:*`; retries a request |
 | `packages/mcp` | The MCP server's tools over one `ShipfrApi` ([tools](packages/mcp/docs/tools.md)) | Finds or starts the service; reads `process` or files; decides a rule |
 | `packages/cli` | Commands, human output, `--json` envelopes and exit codes ([output](packages/cli/docs/output.md)) | Reads `process`; calls core or the store directly |
@@ -128,7 +128,7 @@ For docs, comments, commit messages and pull requests:
 ## Security and secrets
 
 - **Never commit credentials,** and never print or copy their values into code, tests, logs or docs.
-- **The service listens on 127.0.0.1 only,** needs its per-session token, and never logs a request body or the token.
+- **The service listens on 127.0.0.1 only** unless the person turns on the network setting ([ADR 0022](docs/adr/0022-the-service-can-listen-on-the-local-network.md)); then only for this machine's own addresses, from private peers. It needs its per-session token (or a signed-in browser's cookie) and never logs a request body or the token.
 - **Nothing ShipFR does reaches the network.** The CLI, the service, MCP and the web app work offline; don't add an outside request.
 - **No private references in Markdown.** `pnpm lint` runs `apps/shipfr/scripts/private-refs.ts`, which fails on a maintainer's agent names, home paths, folders, addresses, other repositories or tracker IDs (outside the ADRs), naming the file, line and rule. A new product example goes in its allowlist.
 - Report a vulnerability privately, as [CONTRIBUTING.md](CONTRIBUTING.md#security) says, not in a public issue.

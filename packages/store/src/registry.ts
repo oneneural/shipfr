@@ -1,5 +1,6 @@
 import { mkdir, readFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
+import type { ServiceSetInput, ServiceSettings } from "@shipfr/contracts";
 import {
 	PortFailure,
 	type Registry,
@@ -22,6 +23,8 @@ interface RegistryFile {
 	readonly exists: boolean;
 	/** The home `shipfr home set` recorded (ADR 0016). */
 	readonly home?: string;
+	/** The service's settings (ADR 0022), when `service` is there. */
+	readonly service?: ServiceSettings;
 	readonly raw: Readonly<Record<string, unknown>>;
 	readonly rawProjects: readonly unknown[];
 	readonly entries: readonly RegistryEntry[];
@@ -37,44 +40,11 @@ export interface RegistryOptions {
 	readonly fileOps?: FileOps;
 }
 
-export function createFileRegistry(
-	dataFolder: string,
-	{ lock: lockOptions = {}, fileOps = nodeFileOps }: RegistryOptions = {},
-): Registry {
-	const registryPath = join(dataFolder, "config.json");
-	const lockPath = join(dataFolder, "config.lock");
-
-	async function load(): Promise<RegistryFile> {
-		let text: string;
-		try {
-			text = await readFile(registryPath, "utf8");
-		} catch (error) {
-			if (errorCode(error) === "ENOENT")
-				return { exists: false, raw: {}, rawProjects: [], entries: [] };
-			throw ioFailure("read the registry", registryPath, error);
-		}
-		return parseRegistry(registryPath, text);
-	}
-
-	async function makeDataFolder(): Promise<void> {
-		try {
-			await mkdir(dataFolder, { recursive: true, mode: 0o700 });
-		} catch (error) {
-			throw ioFailure("create the data folder", dataFolder, error);
-		}
-	}
-
-	async function write(next: Readonly<Record<string, unknown>>): Promise<void> {
-		try {
-			await replaceFile(
-				registryPath,
-				new TextEncoder().encode(`${JSON.stringify(next, null, 2)}\n`),
-				{ ops: fileOps },
-			);
-		} catch (error) {
-			throw ioFailure("write the registry", registryPath, error);
-		}
-	}
+export function createFileRegistry(dataFolder: string, options: RegistryOptions = {}): Registry {
+	const { registryPath, lockPath, load, makeDataFolder, write, lockOptions } = registryFile(
+		dataFolder,
+		options,
+	);
 
 	return {
 		location: { dataFolder, registryPath },
@@ -114,6 +84,106 @@ export function createFileRegistry(
 										: unregisterEntry(current, decision.entry);
 					await write({ ...current.raw, schema_version: REGISTRY_VERSION, projects });
 					return decision;
+				},
+				lockOptions,
+			);
+		},
+	};
+}
+
+/** Reading and writing `config.json`, shared by the registry and the service's settings. */
+function registryFile(dataFolder: string, { lock = {}, fileOps = nodeFileOps }: RegistryOptions) {
+	const registryPath = join(dataFolder, "config.json");
+	const lockPath = join(dataFolder, "config.lock");
+
+	async function load(): Promise<RegistryFile> {
+		let text: string;
+		try {
+			text = await readFile(registryPath, "utf8");
+		} catch (error) {
+			if (errorCode(error) === "ENOENT")
+				return { exists: false, raw: {}, rawProjects: [], entries: [] };
+			throw ioFailure("read the registry", registryPath, error);
+		}
+		return parseRegistry(registryPath, text);
+	}
+
+	async function makeDataFolder(): Promise<void> {
+		try {
+			await mkdir(dataFolder, { recursive: true, mode: 0o700 });
+		} catch (error) {
+			throw ioFailure("create the data folder", dataFolder, error);
+		}
+	}
+
+	async function write(next: Readonly<Record<string, unknown>>): Promise<void> {
+		try {
+			await replaceFile(
+				registryPath,
+				new TextEncoder().encode(`${JSON.stringify(next, null, 2)}\n`),
+				{ ops: fileOps },
+			);
+		} catch (error) {
+			throw ioFailure("write the registry", registryPath, error);
+		}
+	}
+
+	return { registryPath, lockPath, load, makeDataFolder, write, lockOptions: lock };
+}
+
+/** The settings when `config.json` has no `service`: a port the OS picks, 127.0.0.1 only. */
+const DEFAULT_SERVICE: ServiceSettings = { port: null, network: false };
+
+/** The service's settings in `config.json` (ADR 0022). */
+export interface ServiceSettingsFile {
+	/** The settings now; the defaults when there is no file or no `service`. Never creates anything. */
+	read(): Promise<ServiceSettings>;
+	/**
+	 * Changes the settings `change` names, under the registry lock, keeping every other key (in `service` too). A
+	 * setting back at its default is removed, so `service` goes away once both are.
+	 */
+	set(
+		change: ServiceSetInput,
+	): Promise<{ readonly previous: ServiceSettings; readonly settings: ServiceSettings }>;
+}
+
+export function createServiceSettings(
+	dataFolder: string,
+	options: RegistryOptions = {},
+): ServiceSettingsFile {
+	const { lockPath, load, makeDataFolder, write, lockOptions } = registryFile(dataFolder, options);
+	return {
+		async read() {
+			return (await load()).service ?? DEFAULT_SERVICE;
+		},
+		async set(change) {
+			await makeDataFolder();
+			return withLock(
+				lockPath,
+				async () => {
+					const current = await load();
+					const previous = current.service ?? DEFAULT_SERVICE;
+					const settings: ServiceSettings = {
+						port: change.port === undefined ? previous.port : change.port,
+						network: change.network ?? previous.network,
+					};
+					const { service: rawService, ...rest } = current.raw;
+					const {
+						port: _port,
+						network: _network,
+						...kept
+					} = (rawService ?? {}) as Record<string, unknown>;
+					const service = {
+						...kept,
+						...(settings.port === null ? {} : { port: settings.port }),
+						...(settings.network ? { network: true } : {}),
+					};
+					await write({
+						...rest,
+						schema_version: REGISTRY_VERSION,
+						...(Object.keys(service).length === 0 ? {} : { service }),
+					});
+					return { previous, settings };
 				},
 				lockOptions,
 			);
@@ -224,6 +294,12 @@ function parseRegistry(path: string, text: string): RegistryFile {
 	if (home !== undefined && (typeof home !== "string" || !isAbsolute(home))) {
 		throw invalid("has a `home` value that is not an absolute path");
 	}
+	const service = parseService(raw.service);
+	if (service === null) {
+		throw invalid(
+			"has a `service` value that is not an object with an optional `port` (a whole number from 1 to 65535) and an optional `network` (true or false)",
+		);
+	}
 	const projects = raw.projects ?? [];
 	if (!Array.isArray(projects)) throw invalid("has a `projects` value that is not a list");
 	const entries = projects.map((project: unknown, index): RegistryEntry => {
@@ -277,9 +353,29 @@ function parseRegistry(path: string, text: string): RegistryFile {
 			git: { common_dir: git.common_dir as string, branch: git.branch as string },
 		};
 	});
-	return home === undefined
-		? { exists: true, raw, rawProjects: projects, entries }
-		: { exists: true, raw, rawProjects: projects, entries, home };
+	return {
+		exists: true,
+		raw,
+		rawProjects: projects,
+		entries,
+		...(home === undefined ? {} : { home }),
+		...(service === undefined ? {} : { service }),
+	};
+}
+
+/** `service` (ADR 0022): undefined when absent; null when it isn't an object with a valid `port` and `network`. */
+function parseService(value: unknown): ServiceSettings | undefined | null {
+	if (value === undefined) return undefined;
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+	const { port, network } = value as Record<string, unknown>;
+	if (
+		port !== undefined &&
+		(typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535)
+	) {
+		return null;
+	}
+	if (network !== undefined && typeof network !== "boolean") return null;
+	return { port: port ?? null, network: network ?? false };
 }
 
 /** An entry's `bindings` (ADR 0016): none when absent; null when it is not a list of valid bindings. */

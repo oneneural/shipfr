@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { createServiceClient } from "@shipfr/client";
 import type { Envelope, ServiceControl, ServiceEvent } from "@shipfr/contracts";
 import type { WatchFolders } from "@shipfr/service";
-import { createServiceFiles, watchProjectFolders } from "@shipfr/store";
+import { createServiceFiles, createServiceSettings, watchProjectFolders } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
 import { diagnosed, witness } from "../../../test/file-events.ts";
 import { testPorts } from "../../../test/ports.ts";
@@ -130,6 +130,7 @@ async function serveHere(m: M, watch: NonNullable<Parameters<typeof createServin
 	const log: string[] = [];
 	const control: ServiceControl = createServiceControl({
 		files: createServiceFiles(m.data),
+		settings: createServiceSettings(m.data),
 		version: VERSION,
 		env,
 		pid: process.pid,

@@ -30,7 +30,12 @@ export {
 } from "./index-store.ts";
 export { isProcessAlive } from "./lock.ts";
 export { createFileProjectLocks } from "./project-locks.ts";
-export { createFileRegistry, type RegistryOptions } from "./registry.ts";
+export {
+	createFileRegistry,
+	createServiceSettings,
+	type RegistryOptions,
+	type ServiceSettingsFile,
+} from "./registry.ts";
 export {
 	createFileRuntimeStore,
 	type FileRuntimeStore,

@@ -61,6 +61,11 @@ Runs the `service` commands:
 - `open` starts the service when none runs, reads the project the folder (or `--project`) names, asks the service for a one-time code and answers the sign-in link.
 - `status` and `stop` ask the running service. `stop` answers only once the service's pid has exited (`isProcessAlive`, polled for up to 60 s, since closing its file watchers can block for that long on a busy macOS).
 - `start` and `stop` remove files a stopped service left.
+- `set` writes the port and network settings in `config.json` (the store's `createServiceSettings`) and compares them with a running service's to say whether it needs a restart ([ADR 0022](../../../docs/adr/0022-the-service-can-listen-on-the-local-network.md)).
+  `start` and `--foreground` read them at every start: the port when neither `--port` nor `SHIPFR_SERVICE_PORT` gives one, and `network` for `runService`.
+  When a background start's service exits on a taken port, `start` answers the same `port_in_use` error the service logged.
+- `open` adds the sign-in link at each network address the running service reports (`network_urls`).
+- `status` adds the settings as `config.json` has them now.
 
 `SHIPFR_SERVICE_PORT` and `SHIPFR_SERVICE_IDLE_MS` come through `AppIo.env`.
 

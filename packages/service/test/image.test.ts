@@ -32,6 +32,8 @@ const status = (requests: number): ServiceStatus => ({
 	started_at: "2026-11-30T10:00:00Z",
 	uptime_seconds: 5,
 	requests,
+	network: [],
+	settings: { port: null, network: false },
 });
 
 function setup(options: { readonly images?: boolean } = {}) {

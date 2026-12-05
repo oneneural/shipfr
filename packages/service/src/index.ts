@@ -12,9 +12,11 @@ export {
 	type Subscription,
 } from "./event-log.ts";
 export { DEFAULT_HEARTBEAT_MS } from "./event-stream.ts";
+export { ANY_IPV4, isLocalPeer, machineAddresses } from "./network.ts";
 export {
 	DEFAULT_IDLE_MS,
 	LOOPBACK,
+	portInUse,
 	type RunServiceOptions,
 	type RunServiceResult,
 	runService,
