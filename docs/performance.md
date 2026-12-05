@@ -49,34 +49,35 @@ Run it on a quiet machine: a load average above the number of cores makes every 
 
 ## Results
 
-Measured 2026-12-05 on the maintainers' home server: Intel Core i7-12700H (20 threads), 15 GiB, Linux 7.3, Node 26.13.1, the release bundle of 0.11.0-pre.6 with the changes below, load average 3.9 at the start and 2.1 at the end; the full fixture, 50 runs at the service and 20 through the CLI, in a project of 1,000 issues.
+Measured 2026-12-05 on the maintainers' home server: Intel Core i7-12700H (20 threads), 15 GiB, Linux 7.3, Node 26.13.1, the release bundle of 0.11.0-pre.6 with the changes below, load average 0.1 at the start and 1.9 at the end; the full fixture, 50 runs at the service and 20 through the CLI, in a project of 1,000 issues.
 
 | Measure | At the service, p50 / p95 | Through the CLI, p50 / p95 | Budget |
 | --- | ---: | ---: | --- |
-| Search: one word, in a project | 21 / 26 ms | 153 / 170 ms | Met |
-| Search: a phrase, word start, an ID, a word and a filter | 9 to 22 / 12 to 28 ms | 140 to 155 / 146 to 170 ms | Met |
-| Search: one word, across the workspace | 64 / 77 ms | 196 / 203 ms | Met at the service; p50 only through the CLI |
-| issue show | 12 / 14 ms | 144 / 154 ms | Met |
-| issue list, first page of 50 | 98 / 116 ms | 233 / 251 ms | Met at the service; missed through the CLI ([below](#what-misses)) |
-| issue list, whole project | 103 / 120 ms | 246 / 262 ms | The same |
-| issue create | 207 / 247 ms | 338 / 366 ms | Missed ([below](#what-misses)) |
-| issue edit (title) | 116 / 155 ms | 248 / 265 ms | Met at the service; missed through the CLI |
-| issue move (status) | 114 / 149 ms | 245 / 263 ms | The same |
-| `shipfr --version`, the process start alone | | 120 / 124 ms | |
+| Search: one word, in a project | 19 / 22 ms | 152 / 155 ms | Met |
+| Search: two words, a phrase, word start, an ID, a word and a filter | 8 to 19 / 10 to 27 ms | 140 to 152 / 145 to 164 ms | Met |
+| Search: one word, across the workspace | 65 / 73 ms | 196 / 209 ms | Met at the service; p50 only through the CLI |
+| issue show | 11 / 13 ms | 143 / 146 ms | Met |
+| issue list, first page of 50 | 98 / 121 ms | 233 / 248 ms | Met at the service; missed through the CLI ([below](#what-misses)) |
+| issue list, whole project | 105 / 125 ms | 241 / 261 ms | The same |
+| issue create | 212 / 240 ms | 346 / 369 ms | Missed ([below](#what-misses)) |
+| issue edit (title) | 117 / 151 ms | 246 / 269 ms | Met at the service; missed through the CLI |
+| issue move (status) | 114 / 149 ms | 245 / 268 ms | The same |
+| `shipfr --version`, the process start alone | | 121 / 134 ms | |
 
 | Start | Cold (no index) | Warm | Budget |
 | --- | ---: | ---: | --- |
-| `shipfr service start` | 1,607 ms | 1,375 ms | |
-| `shipfr open --no-browser`, the first after the start | 1,287 ms | 1,294 ms | |
-| The page: sign-in link to issue rows | 995 ms | 943 ms | |
-| A useful board from a stopped service | 3,988 ms | 3,667 ms | Missed ([below](#what-misses)) |
-| The first search in a project, then across the workspace | 269 ms, 2,346 ms (builds the index) | 156 ms, 68 ms | |
+| `shipfr service start` | 1,499 ms | 1,464 ms | |
+| `shipfr open --no-browser`, the first after the start | 1,186 ms | 1,268 ms | |
+| The page: sign-in link to issue rows | 837 ms | 926 ms | |
+| A useful board from a stopped service | 3,622 ms | 3,713 ms | Missed ([below](#what-misses)) |
+| The board again, service running | 862 ms | 886 ms | |
+| The first search in a project, then across the workspace | 292 ms, 2,158 ms (builds the index) | 162 ms, 69 ms | |
 
 | Service memory (RSS) | |
 | --- | ---: |
-| Idle, after a cold start and the board | 514 MB |
-| Peak during the operations | 514 MB |
-| After every operation | 373 MB |
+| Idle, after a cold start and the board | 413 MB |
+| Peak during the operations | 413 MB |
+| After every operation | 366 MB |
 
 ### Fixed with the benchmark
 
@@ -87,7 +88,6 @@ At the service a workspace search went from about 480 ms to 64 ms.
 ### What misses
 
 Each is a task of its own, with these measurements.
-
 
 - **Issue reads:** every list, create, edit, move and milestone list reads and parses every issue file of the project, so a page of 50 costs as much as the whole list, and create misses at the service. Through the CLI the process start adds about 130 ms, which leaves too little for the rest.
 - **The board:** the service writes its record only after the watcher has read and parsed every file, a request just after the start waits about 0.8 s behind the watcher's first check, and the page renders all 1,000 rows from a 739 KB list.
