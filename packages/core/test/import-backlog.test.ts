@@ -800,9 +800,17 @@ describe("the Backlog.md import", () => {
 	it("runs once: refuses an imported project, a changed source and a project that holds issues", async () => {
 		const { api, content, backlog } = setup();
 		const revision = await revisionOf(api);
-		value(await applyImport(api, revision));
+		const applied = value(await applyImport(api, revision));
 		const after = state(content);
-		expect(error(await applyImport(api, revision)).code).toBe("conflict.already_imported");
+		const repeat = error(await applyImport(api, revision));
+		expect(repeat.code).toBe("conflict.already_imported");
+		// The dry run answers as the import does, with when it finished, so it offers no import to be refused (SHIP-317).
+		const dry = error(await run(api));
+		expect(dry).toStrictEqual(repeat);
+		expect(dry.message).toBe(
+			`SHIP already holds an import from Backlog.md, finished at ${applied.origin.completed_at}; nothing was written.`,
+		);
+		expect(dry.details).toMatchObject({ origin: applied.origin });
 		expect(state(content)).toBe(after);
 
 		const changed = setup();

@@ -333,6 +333,19 @@ describe("shipfr import bundle", () => {
 			]),
 		);
 		expect(repeat.error.code).toBe("conflict.already_imported");
+		// The dry run answers the same, with when it finished, and prints no import (SHIP-317).
+		const done = written(m);
+		const dry = await m.run([...IMPORT, "--dry-run", "--json"], folder);
+		expect(dry.code).toBe(4);
+		expect(failed(dry).error).toStrictEqual(repeat.error);
+		const text = await m.run([...IMPORT, "--dry-run"], folder);
+		expect(text.code).toBe(4);
+		expect(text.stdout).not.toContain("Import it:");
+		expect(text.stderr).toContain(
+			`OPS already holds an import from this bundle, finished at ${applied.origin.completed_at}; nothing was written.`,
+		);
+		expect(text.stderr).toContain("(conflict.already_imported)");
+		expect(written(m)).toStrictEqual(done);
 
 		const check = success<BundleImportCheck>(
 			await m.run([...IMPORT, "--verify", "--json"], folder),

@@ -705,3 +705,34 @@ describe("shipfr import json", () => {
 		]);
 	});
 });
+
+describe("a finished import", () => {
+	it("is refused by the dry run as by the import, with when it finished (SHIP-317)", async () => {
+		for (const reader of ["csv", "json"] as const) {
+			const { api, content } = setup({
+				configs: { [`${reader}.md`]: reader === "csv" ? CSV_CONFIG : JSON_CONFIG },
+			});
+			const planned = value(await dryRun(api, reader));
+			const applied = value(await apply(api, reader));
+			const after = state(content);
+			const repeat = error(
+				await call(api, reader, {
+					mode: "apply",
+					source_revision: planned.source.revision,
+					config_revision: planned.config.revision,
+					plan_revision: planned.plan_revision,
+				}),
+			);
+			expect(repeat.code).toBe("conflict.already_imported");
+			const dry = error(await dryRun(api, reader));
+			expect(dry).toStrictEqual(repeat);
+			expect(dry.message).toBe(
+				`OPS already holds an import from this ${reader.toUpperCase()} file, finished at ${applied.origin.completed_at}; nothing was written.`,
+			);
+			expect(dry.hint).toBe(
+				`The import runs once. Check it with \`shipfr import ${reader} <file> --verify\`.`,
+			);
+			expect(state(content)).toBe(after);
+		}
+	});
+});

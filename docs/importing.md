@@ -295,7 +295,7 @@ No differences: every issue, milestone, document and comment is what the import 
 
 - **All or nothing.** The import writes under the project's lock and its write journal. A failure part-way undoes every file it wrote.
 - **A stopped import resumes.** If the process is killed, the mapping file keeps `origin:` with `started_at` and no `completed_at`. That changed the file, so run the dry run again (it says it resumes) and run the import it prints: it writes only what is missing, and refuses a file changed since it was written.
-- **Once.** When it finishes, `origin:` gains `completed_at`, and a second import is refused (`conflict.already_imported`). The mapping file is the record of where the project's records came from.
+- **Once.** When it finishes, `origin:` gains `completed_at`, and a second import is refused (`conflict.already_imported`). The dry run then says so too, with when it finished, and prints no import. The mapping file is the record of where the project's records came from.
 - **The check** plans the bundle again and compares each record with what the import made of it: any difference (a value, a body byte, a record missing) is `import.differences`, listed by record and field.
 
 Attachments are kept as links on their issue (`attachments: link`), under the namespace.
@@ -450,7 +450,7 @@ Import it: shipfr import bundle ~/ops/bundle.jsonl --project OPS --apply --sourc
 ```
 
   If the project changes after the dry run so that the plan moves (someone takes a key the import would keep), the import is refused (`conflict.target_changed`) and writes nothing: run the dry run again. Without `--plan-revision` an import still needs an empty project.
-- **Once, and resumable.** A second run of the same mapping file is refused (`conflict.already_imported`). A stopped run resumes from a new dry run: the IDs are chosen as against the project without the import's own records, and a renumbered record the import already wrote keeps its ID, so they come out the same. A resume is refused (`conflict.import_diverged`) when a file it wrote changed or now sits where the plan doesn't put it.
+- **Once, and resumable.** A second run of the same mapping file, and its dry run, are refused (`conflict.already_imported`). A stopped run resumes from a new dry run: the IDs are chosen as against the project without the import's own records, and a renumbered record the import already wrote keeps its ID, so they come out the same. A resume is refused (`conflict.import_diverged`) when a file it wrote changed or now sits where the plan doesn't put it.
 - **The check** compares the import's own records only, found by their UIDs (documents by record ID). A record of yours, made before or after the import, is not a difference.
 
 ## What the check reports
