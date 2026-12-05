@@ -4,8 +4,8 @@ The ShipFR engine. Every rule lives here once, as pure commands and queries over
 
 ## Interface
 
-- `createShipfr(ports)`: the in-process `ShipfrApi`: `addProject`, `relocateProject`, `archiveProject`, `unarchiveProject`, `unregisterProject`, `listProjects`, `showProject`, `workspace`, `listIssues`, `readyIssues`, `nextIssue`, `showIssue`, `issueContext`, `editIssue`, `createIssue`,
-  `addComment`, `listComments`, `claimIssue`, `renewClaim`, `releaseClaim`, `revokeClaim`, `resetClaims`, `listDocs`, `showDoc`, `mountDocs`, `unmountDocs`, `search`, `indexStatus`, `rebuildIndex`, `listAgents`, `showAgent`, `addAgent`, `removeAgent`, `startExecution`, `listExecutions`,
+- `createShipfr(ports)`: the in-process `ShipfrApi`, with `readImage` beside it (`Shipfr`, the service's `ImageReader`): `addProject`, `relocateProject`, `archiveProject`, `unarchiveProject`, `unregisterProject`, `listProjects`, `showProject`, `workspace`, `listIssues`, `readyIssues`, `nextIssue`, `showIssue`, `issueContext`, `editIssue`, `createIssue`,
+  `addComment`, `listComments`, `claimIssue`, `renewClaim`, `releaseClaim`, `revokeClaim`, `resetClaims`, `listDocs`, `showDoc`, `showImage`, `mountDocs`, `unmountDocs`, `search`, `indexStatus`, `rebuildIndex`, `listAgents`, `showAgent`, `addAgent`, `removeAgent`, `startExecution`, `listExecutions`,
   `showExecution`, `resumeExecution`, `postProgress`, `postHandoff`, `submitIssue` and `importBacklog`.
   Read operations get only the reading half of each port, so they can't write; `showIssue` and `issueContext` also get the search index, which they write only to repair its issue rows.
 - **Ports** that adapters implement: `ContentStore` (`ContentReader` and `ContentWriter`), `Registry` (`RegistryReader` and `RegistryWriter`), `AgentStore` (the user's agent profiles), `GitReader` (which work tree, repository and branch a folder is in), `ProjectLocks`, `Clock`, `IdGenerator`,
@@ -193,6 +193,7 @@ The ShipFR engine. Every rule lives here once, as pure commands and queries over
   `mountDocs` and `unmountDocs` write one item of `documentation` under the project lock, the branch gate and the write journal (`doc.mount`, `doc.unmount`), as `editIssue` does.
   `createDoc` and `updateDoc` (`write-docs.ts`, [ADR 0017](../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#writable-documents)) write a document inside a writable mount the same way (`doc.create`, `doc.update`),
   numbering a new record of a series and refusing a document changed since it was read.
+  `showImage` and `readImage` (`images.ts`, `image-types.ts`) find an image a document or an issue body shows, by the same path rules, and read its type and size from its bytes.
   The rules are in [docs/documents.md](docs/documents.md).
 - **The Backlog.md import** ([ADR 0017](../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#the-backlogmd-import)): `importBacklog` runs ADR 0019's pipeline: the `backlog-md` reader (`backlog-md-reader.ts`) turns a Backlog.md folder,
   read through the `BacklogReader` port, into bundle records; the shared planner (`planBundleImport`, `import-plan.ts`) is a pure function from those records and the project to an `ImportPlan` whose `writes` (path, bytes, modification time) the dry run reports,

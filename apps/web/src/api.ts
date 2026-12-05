@@ -7,6 +7,7 @@ import {
 	type DocShow,
 	EXECUTION_LIST_MAX,
 	type ExecutionList,
+	type ImageShow,
 	type IndexStatus,
 	type IssueList,
 	type IssueShow,
@@ -19,6 +20,7 @@ import {
 	type SearchResult,
 } from "@shipfr/contracts";
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
+import type { ImageSource } from "./images.ts";
 import { PAUSE_POLL_MS, type Pause, pauseOf } from "./paused.ts";
 import { ApiError, unwrap } from "./state.ts";
 
@@ -147,6 +149,24 @@ export const docQuery = (projectUid: string, path: string) =>
 		queryFn: (): Promise<DocShow> =>
 			unwrap(service.showDoc({ scope: { cwd: NO_FOLDER, project: projectUid }, path })),
 		// A path that isn't a document stays one: say so at once rather than after retries.
+		retry: false,
+	});
+
+/**
+ * An image a body shows (SHIP-305.3): its resolved path, type and pixel size, or why it isn't shown. Under the
+ * project's key, so a change in the project reads it again; a refusal stays one, so it isn't retried.
+ */
+export const imageQuery = (source: ImageSource, src: string) =>
+	queryOptions({
+		queryKey: ["project", source.projectUid, "image", source.document ?? null, src],
+		queryFn: (): Promise<ImageShow> =>
+			unwrap(
+				service.showImage({
+					scope: { cwd: NO_FOLDER, project: source.projectUid },
+					src,
+					...(source.document === undefined ? {} : { document: source.document }),
+				}),
+			),
 		retry: false,
 	});
 

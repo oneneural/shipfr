@@ -47,6 +47,7 @@ import {
 	tocFirst,
 	tocSize,
 } from "../docs.ts";
+import type { ImageSource } from "../images.ts";
 import { useIssueRefs } from "../issue-refs.ts";
 import { fullTime } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
@@ -520,6 +521,12 @@ function DocumentView({
 	}, [title, path]);
 
 	const issueRefs = useIssueRefs(shown?.document.body ?? "", project.uid);
+	// Images resolve against the document as listed, so a path asked in another case still finds its folder.
+	const listedPath = shown?.document.path ?? path;
+	const images = useMemo(
+		(): ImageSource => ({ projectUid: project.uid, document: listedPath }),
+		[project.uid, listedPath],
+	);
 	const area = useRef<HTMLDivElement>(null);
 	const width = useWidth(area);
 	const wide = width >= RAIL_BESIDE;
@@ -652,6 +659,7 @@ function DocumentView({
 									variant="document"
 									docLinks={docLinks}
 									issueRefs={issueRefs}
+									images={images}
 								/>
 							)}
 						</article>

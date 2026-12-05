@@ -133,6 +133,7 @@ export const API_ROUTES: Readonly<Record<keyof ShipfrApi, string>> = {
 	resetClaims: "/v1/resetClaims",
 	listDocs: "/v1/listDocs",
 	showDoc: "/v1/showDoc",
+	showImage: "/v1/showImage",
 	createDoc: "/v1/createDoc",
 	updateDoc: "/v1/updateDoc",
 	mountDocs: "/v1/mountDocs",
@@ -157,6 +158,12 @@ export const API_ROUTES: Readonly<Record<keyof ShipfrApi, string>> = {
 	rankIssue: "/v1/rankIssue",
 	importBacklog: "/v1/importBacklog",
 };
+
+/**
+ * `GET ?project=<ref>&src=<address>[&document=<path>]`: an image's bytes, by `showImage`'s rules (SHIP-305.3); a
+ * refusal answers its `Outcome` as JSON.
+ */
+export const IMAGE_ROUTE = "/v1/image";
 
 /** `GET`: the service's `Outcome<ServiceStatus>`. */
 export const SERVICE_STATUS_ROUTE = "/v1/service";

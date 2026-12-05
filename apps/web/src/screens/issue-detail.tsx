@@ -39,6 +39,7 @@ import { bodyCriteria } from "../criteria.ts";
 import { REFUSAL_TEXT } from "../docs.ts";
 import { type IssueEdits, useIssueEdits } from "../editing.ts";
 import { type EditField, fieldValue, suggestions } from "../edits.ts";
+import type { ImageSource } from "../images.ts";
 import { useIssueRefs } from "../issue-refs.ts";
 import { fileName, fullTime, holderVia, isFileRef, shortTime } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
@@ -388,6 +389,8 @@ export function IssueBody({
 		full?.revision == null ? null : full.body_line,
 	);
 	const issueRefs = useIssueRefs(full?.body ?? "", projectUid);
+	// An issue body's images resolve against the project root (SHIP-305.3).
+	const images = useMemo((): ImageSource => ({ projectUid }), [projectUid]);
 	return (
 		<>
 			<Problems diagnostics={shown.issue.diagnostics} />
@@ -434,6 +437,7 @@ export function IssueBody({
 					text={shown.issue.body}
 					criteria={criteria}
 					issueRefs={issueRefs}
+					images={images}
 					{...(ticking === undefined ? {} : { ticking })}
 				/>
 			)}

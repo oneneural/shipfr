@@ -5,6 +5,8 @@ import {
 	type ErrorCode,
 	EVENTS_ROUTE,
 	HTTP_STATUS,
+	IMAGE_ROUTE,
+	type ImageReader,
 	type Outcome,
 	SERVICE_STATUS_ROUTE,
 	SERVICE_STOP_ROUTE,
@@ -46,6 +48,8 @@ export interface ServiceAppOptions {
 	readonly heartbeatMs?: number;
 	/** The built web app the service serves at its root. None: a page saying it isn't built. */
 	readonly web?: WebApp;
+	/** Reads the images documents and issue bodies show, by core's rules, for `GET /v1/image`. None: no images. */
+	readonly images?: ImageReader;
 	/** The browsers' one-time codes and sessions. New and empty by default. */
 	readonly sessions?: WebSessions;
 	/** The clock the codes expire by. */
@@ -225,6 +229,45 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 		});
 	});
 
+	// An image a document or an issue body shows (SHIP-305.3): core resolves, bounds and types it; this only answers
+	// its bytes, with headers that keep them an image, or its refusal as JSON.
+	app.get(IMAGE_ROUTE, async (c) => {
+		const { images } = options;
+		if (images === undefined) {
+			return answer(c, fail("invalid_input", `No route GET ${IMAGE_ROUTE}.`), 404);
+		}
+		// Each parameter once: undefined when absent, null when given more than once.
+		const one = (name: string): string | undefined | null => {
+			const values = c.req.queries(name) ?? [];
+			return values.length > 1 ? null : values[0];
+		};
+		const project = one("project");
+		const src = one("src");
+		const document = one("document");
+		if (!project || typeof src !== "string" || document === null || document === "") {
+			return answer(
+				c,
+				fail(
+					"invalid_input",
+					`GET ${IMAGE_ROUTE} needs one \`project\` and one \`src\`, and at most one \`document\`.`,
+					{ fields: ["project", "src", "document"] },
+				),
+			);
+		}
+		const read = await images.readImage({
+			scope: { cwd: "/", project },
+			src,
+			...(document === undefined ? {} : { document }),
+		});
+		if (!read.ok) return answer(c, read);
+		const { bytes, type } = read.value;
+		return c.body(bytes as Uint8Array<ArrayBuffer>, 200, {
+			...IMAGE_HEADERS,
+			"content-type": type,
+			"content-length": String(bytes.length),
+		});
+	});
+
 	app.get(SERVICE_STATUS_ROUTE, (c) =>
 		answer(c, { ok: true, value: options.status(requests), warnings: [] }),
 	);
@@ -325,7 +368,8 @@ function refuse(c: Context, status: 401 | 403, reason: RefusedReason, message: s
 
 /**
  * The methods a signed-in browser may call (ADR 0020): the reads the web app uses (an issue's comments among them,
- * SHIP-300.5; adding one needs the token; a project's ready work and its executions for Home, SHIP-299.4), creating
+ * SHIP-300.5; adding one needs the token; a project's ready work and its executions for Home, SHIP-299.4; the images
+ * documents and issue bodies show, SHIP-305.3, with `GET /v1/image`), creating
  * an issue, editing one,
  * moving one in the manual order (SHIP-289.3), ending a project's claims after a confirmation (SHIP-289.9) and
  * creating a project in the home (SHIP-299.3). Everything else, adding an existing folder, the home, binding, mount,
@@ -342,6 +386,7 @@ const BROWSER_METHODS: readonly Method[] = [
 	"showMilestone",
 	"listDocs",
 	"showDoc",
+	"showImage",
 	"search",
 	"indexStatus",
 	"showWorkflow",
@@ -364,9 +409,22 @@ const NEEDS_USER: Partial<Record<Method, { readonly who: string; readonly comman
 	createProject: { who: "who created the project", command: "shipfr project create" },
 };
 
-/** The routes a signed-in browser may call: ADR 0020's methods, the event stream and the status. */
+/**
+ * The headers on an image's bytes (SHIP-305.3): its type as core read it from the bytes, never guessed again; nothing
+ * it could load or run even if opened as a page; no use by another origin; read again each time.
+ */
+const IMAGE_HEADERS: Readonly<Record<string, string>> = {
+	"x-content-type-options": "nosniff",
+	"content-security-policy": "default-src 'none'; sandbox",
+	"cross-origin-resource-policy": "same-origin",
+	"referrer-policy": "no-referrer",
+	"cache-control": "no-store",
+};
+
+/** The routes a signed-in browser may call: ADR 0020's methods, the images, the event stream and the status. */
 const BROWSER_ROUTES: ReadonlySet<string> = new Set([
 	...BROWSER_METHODS.map((method) => `POST ${API_ROUTES[method]}`),
+	`GET ${IMAGE_ROUTE}`,
 	`GET ${EVENTS_ROUTE}`,
 	`GET ${SERVICE_STATUS_ROUTE}`,
 ]);

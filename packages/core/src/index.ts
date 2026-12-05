@@ -112,4 +112,4 @@ export {
 	type ReconcilerPorts,
 	type ReconcileScope,
 } from "./reconcile.ts";
-export { createShipfr } from "./shipfr.ts";
+export { createShipfr, type Shipfr } from "./shipfr.ts";

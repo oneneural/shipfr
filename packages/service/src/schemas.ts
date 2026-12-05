@@ -39,6 +39,7 @@ import type {
 	ShowAgentInput,
 	ShowDocInput,
 	ShowExecutionInput,
+	ShowImageInput,
 	ShowIssueInput,
 	ShowMilestoneInput,
 	ShowWorkflowInput,
@@ -375,6 +376,10 @@ const listDocs = exact<ListDocsInput>()(
 
 const showDoc = exact<ShowDocInput>()(z.strictObject({ scope: scope.readonly(), path: text }));
 
+const showImage = exact<ShowImageInput>()(
+	z.strictObject({ scope: scope.readonly(), src: z.string(), document: text.exactOptional() }),
+);
+
 const createDoc = exact<CreateDocInput>()(
 	z.strictObject({
 		scope: scope.readonly(),
@@ -598,6 +603,7 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	resetClaims,
 	listDocs,
 	showDoc,
+	showImage,
 	createDoc,
 	updateDoc,
 	mountDocs,

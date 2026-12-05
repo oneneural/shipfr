@@ -4,6 +4,7 @@ import {
 	type IssueStatus,
 	type WorkflowState,
 } from "@shipfr/contracts";
+import { useQuery } from "@tanstack/react-query";
 import {
 	AlertOctagon,
 	AlertTriangle,
@@ -35,8 +36,17 @@ import {
 } from "react";
 import ReactMarkdown, { type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { imageQuery } from "../api.ts";
 import { type BodyCriteria, type BodyCriterion, criterionLabel, withoutId } from "../criteria.ts";
+import {
+	IMAGE_CHIP_TEXT,
+	type ImageChipReason,
+	type ImageSource,
+	imageAddressOf,
+	imageUrl,
+} from "../images.ts";
 import { cn } from "../lib/cn.ts";
+import { ApiError } from "../state.ts";
 import { StatesContext, statusLabel } from "../statuses.ts";
 import { highlightCode } from "./highlight.ts";
 import {
@@ -129,18 +139,105 @@ function SafeLink({
 	);
 }
 
-/** An image is never fetched: its alt text and address are shown instead. */
-function ImageChip({ src, alt }: ComponentProps<"img">): ReactElement {
-	const address = typeof src === "string" ? src : "";
+/**
+ * An image that isn't shown: its alt text, why (when the page knows), and its address or resolved path. Bodies that
+ * don't resolve images (comments, milestones, the overview) show every image this way, with no reason.
+ */
+function ImageChip({
+	address,
+	alt,
+	reason,
+	title,
+}: {
+	address: string;
+	alt: string | undefined;
+	reason?: ImageChipReason;
+	title?: string;
+}): ReactElement {
 	return (
 		<span
+			data-image-chip={reason ?? ""}
 			className="inline-flex max-w-full items-center gap-1.5 rounded-sm border border-border bg-muted/50 px-1.5 py-0.5 align-middle text-muted-foreground text-xs"
-			title="Images aren't loaded"
+			title={title ?? (reason === undefined ? "Images aren't loaded" : IMAGE_CHIP_TEXT[reason])}
 		>
 			<ImageOff className="size-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
 			<span className="text-foreground">{alt === undefined || alt === "" ? "Image" : alt}</span>
+			{reason === undefined ? null : <span className="shrink-0">{IMAGE_CHIP_TEXT[reason]}</span>}
 			{address === "" ? null : <span className="truncate font-mono">{address}</span>}
 		</span>
+	);
+}
+
+/** Where the body's images resolve (SHIP-305.3); none: every image is a chip. Read through context, as issue IDs are. */
+const ImagesContext = createContext<ImageSource | undefined>(undefined);
+
+/** An image in the body: a local one shown when the service allows it, anything else a chip saying why. */
+function MarkdownImage({ src, alt }: ComponentProps<"img">): ReactElement {
+	const source = useContext(ImagesContext);
+	const address = typeof src === "string" ? src : "";
+	if (source === undefined) return <ImageChip address={address} alt={alt} />;
+	const kind = imageAddressOf(address);
+	if (kind.kind === "chip") return <ImageChip address={address} alt={alt} reason={kind.reason} />;
+	return <LocalImage source={source} src={address} alt={alt} />;
+}
+
+/**
+ * A local image (SHIP-305.3): its type and pixel size first (`showImage`), so the box is reserved at its aspect ratio
+ * before the bytes load and the text doesn't jump; then the bytes from the service, fitting the column. A refusal, or
+ * bytes that then fail to load, is a chip with the reason and the path.
+ */
+function LocalImage({
+	source,
+	src,
+	alt,
+}: {
+	source: ImageSource;
+	src: string;
+	alt: string | undefined;
+}): ReactElement {
+	const query = useQuery(imageQuery(source, src));
+	const [failed, setFailed] = useState(false);
+	if (query.isPending) {
+		return (
+			<span
+				data-image-pending=""
+				role="img"
+				aria-label={alt === undefined || alt === "" ? "Image" : alt}
+				className="inline-block h-6 w-40 max-w-full rounded-sm bg-muted align-middle"
+			/>
+		);
+	}
+	if (query.isError) {
+		const error = query.error instanceof ApiError ? query.error.error : null;
+		const given = error?.code === "not_found.image" ? error.details?.reason : undefined;
+		const resolved = error?.details?.resolved;
+		return (
+			<ImageChip
+				address={typeof resolved === "string" ? resolved : src}
+				alt={alt}
+				reason={
+					typeof given === "string" && given in IMAGE_CHIP_TEXT
+						? (given as ImageChipReason)
+						: "unreadable"
+				}
+				title={error?.message ?? IMAGE_CHIP_TEXT.unreadable}
+			/>
+		);
+	}
+	const image = query.data;
+	if (failed) return <ImageChip address={image.path} alt={alt} reason="failed" />;
+	return (
+		<img
+			src={imageUrl(source, src)}
+			alt={alt ?? ""}
+			width={image.width}
+			height={image.height}
+			decoding="async"
+			data-local-image={image.path}
+			title={alt === undefined || alt === "" ? undefined : alt}
+			className="my-1 inline-block h-auto max-w-full rounded-sm border border-border align-middle"
+			onError={() => setFailed(true)}
+		/>
 	);
 }
 
@@ -535,7 +632,7 @@ function markdownComponents(variant: MarkdownVariant, docLinks: DocLinks | undef
 }
 
 const SHARED: Components = {
-	img: ({ node: _node, ...props }) => <ImageChip {...props} />,
+	img: ({ node: _node, src, alt }) => <MarkdownImage src={src} alt={alt} />,
 	ul: ({ node: _node, className, ...props }) => (
 		<ul
 			className={
@@ -826,7 +923,7 @@ const REHYPE: Options["rehypePlugins"] = [highlightCode];
 /**
  * Markdown from a file, safely: an issue's body or a document, as GitHub-flavoured Markdown turned into React
  * elements, never `innerHTML`. Raw HTML in the text is shown as text (only an exact `<details>` section is read),
- * images never load, fenced code is highlighted from a pinned set of languages and can be copied, and only `http`,
+ * images load only from the project through the service, and only where the page names their source (`images`), fenced code is highlighted from a pinned set of languages and can be copied, and only `http`,
  * `https` and `mailto` links leave the app; a document's relative link to another of the project's documents opens it
  * in the app (`docLinks`), and an issue ID opens that issue (`issueRefs`). Callouts and heading anchors as on GitHub.
  * See apps/web/docs/markdown.md.
@@ -838,6 +935,7 @@ export function Markdown({
 	criteria,
 	ticking,
 	issueRefs,
+	images,
 }: {
 	text: string;
 	variant?: MarkdownVariant;
@@ -848,6 +946,8 @@ export function Markdown({
 	ticking?: BoxTicking;
 	/** The registered projects' issue IDs, shown as links with their status (SHIP-273.5); without it, plain text. */
 	issueRefs?: IssueRefs | undefined;
+	/** Where the body's local images resolve (SHIP-305.3); without it, every image is a chip. */
+	images?: ImageSource | undefined;
 }): ReactElement {
 	const placed = criteria ?? undefined;
 	const keys = issueRefs?.keys;
@@ -869,14 +969,16 @@ export function Markdown({
 		>
 			<BodyContext.Provider value={body}>
 				<IssueRefsContext.Provider value={issueRefs}>
-					<ReactMarkdown
-						remarkPlugins={remark}
-						rehypePlugins={REHYPE}
-						components={components}
-						urlTransform={keepUrl}
-					>
-						{text}
-					</ReactMarkdown>
+					<ImagesContext.Provider value={images}>
+						<ReactMarkdown
+							remarkPlugins={remark}
+							rehypePlugins={REHYPE}
+							components={components}
+							urlTransform={keepUrl}
+						>
+							{text}
+						</ReactMarkdown>
+					</ImagesContext.Provider>
 				</IssueRefsContext.Provider>
 			</BodyContext.Provider>
 		</div>

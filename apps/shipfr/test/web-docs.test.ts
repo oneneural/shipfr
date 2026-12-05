@@ -189,9 +189,10 @@ describe.skipIf(browser === null)("docs in a browser (SHIP-13.5)", () => {
 			await js(page, `${body}.querySelectorAll("pre code.hljs .hljs-keyword").length`),
 		).toBeGreaterThan(2);
 		expect(await js(page, `${body}.querySelector("pre [style]") === null`)).toBe(true);
-		// The image is a chip; a link to a file that isn't a document is text.
+		// A missing image is a chip saying so, with its path (SHIP-305.3); a link to a file that isn't a document is text.
+		await shows(page, `${body}.querySelector('[data-image-chip="missing"]') != null`);
 		expect(await js(page, `${body}.querySelector("img") === null`)).toBe(true);
-		expect(await js(page, `${body}.textContent.includes("../img/flow.png")`)).toBe(true);
+		expect(await js(page, `${body}.textContent.includes("docs/img/flow.png")`)).toBe(true);
 		expect(await js(page, `${body}.querySelector('a[href*="nowhere"]') === null`)).toBe(true);
 
 		// AC3: a relative link to another mounted document opens it in the app.
@@ -301,7 +302,7 @@ describe.skipIf(browser === null)("docs in a browser (SHIP-13.5)", () => {
 		expect(await js(page, `${body}.querySelectorAll("[style], [onerror], [onclick]").length`)).toBe(
 			0,
 		);
-		// Raw HTML is shown as text; images are chips with their addresses as text.
+		// Raw HTML is shown as text; a remote, missing or embedded image is a chip with its address as text.
 		expect(
 			await js(page, `${body}.textContent.includes("<script>window.__pwned = 1</script>")`),
 		).toBe(true);

@@ -120,6 +120,18 @@ An issue links documents through its `documents` list: paths relative to the pro
   So it is always current, works without the index, and writes nothing, not even the index.
   Issues are sorted by readable number.
 
+## Images
+
+A local image in a document or an issue body ([ADR 0010](../../../docs/adr/0010-documents-are-mounted-in-place-and-linked-by-path.md#2026-12-05-local-images-in-documents-and-issue-bodies-ship-3053)). Code: `src/images.ts` (`resolveImageAddress`, `readImage`) and `src/image-types.ts` (`sniffImage`); tests: `test/images.test.ts`, `test/image-types.test.ts`.
+
+1. **The document,** when there is one, is found as `doc show` finds it (`findDocument`); its folder is the base and its mount the bound. An issue body's base is the project root, bounded by the root (`.`) with the default exclusions.
+2. **The address** is resolved against the base without touching the disk (`resolveImageAddress`): `http` and `https` are `remote`, any other scheme, `/` or `\` first, or a backslash `path_form`; the `?` and `#` part is dropped; each segment is decoded once; `..` climbs, never above the root (`outside_root`); the result passes `checkPathForm`.
+3. **The bound:** outside the mount is `outside_mount` (`outside_root` for an issue body), and the mount's exclusions and the defaults are `excluded`. Then the name: `.svg` is `svg`, any name but `.png`, `.jpg`, `.jpeg`, `.gif` and `.webp` is `not_image`, and neither is opened.
+4. **The disk:** `locateDocument` and `readDocument`, the document reads, with the mount's path and `MAX_IMAGE_BYTES` (10 MiB) as the limit; a file larger on disk is `too_large` before it is read.
+5. **The bytes:** `sniffImage` reads PNG, JPEG, GIF and WebP headers for the type and pixel size, and names SVG text and a Git LFS pointer. Anything else is `not_image`; wider or taller than `MAX_IMAGE_SIDE` (16384 px) is `too_large`.
+
+Every refusal is `not_found.image` with `details.path`, `details.resolved` (once known) and `details.reason`. `showImage` answers `ImageShow`; `readImage` adds the bytes, for the service's `GET /v1/image`. Both read only.
+
 ## Live changes
 
 While the service runs, the reconciler (`createReconciler`, [ADR 0006](../../../docs/adr/0006-watching-project-files.md)) also compares each project's mounted documents:

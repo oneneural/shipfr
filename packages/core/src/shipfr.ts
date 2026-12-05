@@ -3,6 +3,7 @@ import type {
 	BacklogImportResult,
 	BindingRoute,
 	Diagnostic,
+	ImageReader,
 	IssueClaim,
 	Outcome,
 	ProjectArchiveResult,
@@ -32,6 +33,7 @@ import { listExecutions, showExecution } from "./execution-reads.ts";
 import { resumeExecution } from "./execution-resume.ts";
 import { claimAndRecord, findTarget, startExecution } from "./execution-writes.ts";
 import { inHome, locateHome, resolveHome, setHome, showHome } from "./home.ts";
+import { readImage } from "./images.ts";
 import { applyBacklogImport } from "./import-apply.ts";
 import { importBacklogDryRun } from "./import-backlog.ts";
 import { verifyBacklogImport } from "./import-verify.ts";
@@ -64,8 +66,11 @@ import { decorate, gateWrite, readWarnings } from "./worktree.ts";
 import { archivedError, checkProjectReadable } from "./writable.ts";
 import { createDoc, updateDoc } from "./write-docs.ts";
 
+/** ShipFR in-process, and the image reader the service's image route uses (SHIP-305.3). */
+export type Shipfr = ShipfrApi & ImageReader;
+
 /** ShipFR in-process: every operation over the given ports, with the same results a remote client will return. */
-export function createShipfr(ports: Ports): ShipfrApi {
+export function createShipfr(ports: Ports): Shipfr {
 	// Read operations get only the reading half of each port, so they can't write (SHIP-45).
 	const reader: Readers = { content: ports.content, registry: ports.registry, git: ports.git };
 	const claims: { reader: ClaimReader; clock: Clock } = {
@@ -380,6 +385,18 @@ export function createShipfr(ports: Ports): ShipfrApi {
 					showDoc({ content: reader.content, index: ports.index }, project, path),
 				),
 			),
+		// Images are read through the reader only, by the document path rules (SHIP-305.3); never written.
+		showImage: ({ scope, ...input }) =>
+			guard(() =>
+				inProject(scope, "read", async (project) => {
+					const read = await readImage(reader.content, project, input);
+					if (!read.ok) return read;
+					const { bytes: _bytes, ...shown } = read.value;
+					return { ...read, value: shown };
+				}),
+			),
+		readImage: ({ scope, ...input }) =>
+			guard(() => inProject(scope, "read", (project) => readImage(reader.content, project, input))),
 		// Writing documents (ADR 0017): the writer, the project lock, the branch gate and the journal, as an issue write.
 		createDoc: ({ scope, ...input }) =>
 			guard(() => inProject(scope, "write", (project) => createDoc(ports, project, input))),

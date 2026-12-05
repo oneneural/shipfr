@@ -1,7 +1,13 @@
 import { randomBytes } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { createAdaptorServer } from "@hono/node-server";
-import type { ServiceStatus, ShipfrApi, ShipfrError, StoppedReason } from "@shipfr/contracts";
+import type {
+	ImageReader,
+	ServiceStatus,
+	ShipfrApi,
+	ShipfrError,
+	StoppedReason,
+} from "@shipfr/contracts";
 import { type ServiceFiles, type ServiceLock, serviceLockFor } from "@shipfr/store";
 import { createServiceApp } from "./app.ts";
 import { createEventLog, type EventLog } from "./event-log.ts";
@@ -46,6 +52,8 @@ export interface RunServiceOptions {
 	readonly web?: WebApp;
 	/** The local user the service runs as: who a signed-in browser's edits are by. */
 	readonly user?: string;
+	/** Reads the images documents and issue bodies show (SHIP-305.3), for `GET /v1/image`. None: no images. */
+	readonly images?: ImageReader;
 	readonly files: ServiceFiles;
 	/** 0 lets the OS pick a free port. */
 	readonly port: number;
@@ -128,6 +136,7 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 		...(options.heartbeatMs === undefined ? {} : { heartbeatMs: options.heartbeatMs }),
 		...(options.web === undefined ? {} : { web: options.web }),
 		...(options.user === undefined ? {} : { user: options.user }),
+		...(options.images === undefined ? {} : { images: options.images }),
 		activity: {
 			begin: () => {
 				inFlight += 1;

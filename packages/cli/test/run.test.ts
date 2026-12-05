@@ -85,6 +85,7 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 		resetClaims: answer,
 		listDocs: answer,
 		showDoc: answer,
+		showImage: answer,
 		createDoc: answer,
 		updateDoc: answer,
 		mountDocs: answer,

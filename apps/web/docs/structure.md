@@ -32,6 +32,7 @@ Vite (Rolldown) with the React plugin, React 19, TanStack Router (routes in code
 | `src/changes.ts` | Who last changed each issue's file while the page was open, from the event stream, for the conflict view |
 | `src/view.ts` | Pure helpers for the view: the sort and its order, the filter and sort as the URL's search values, what a refused reorder says; and the Backlog and Blocked views: which issues each holds, their counts, the backlog's states, each view's paths |
 | `src/issues.ts` | Pure helpers for the issue list: groups and their order, the filter and the values each field offers, criteria progress text, issue refs in URLs, relative times, the project's live claims and its agents in words, the selection's moves, what an event makes stale, the detail panel's width |
+| `src/images.ts` | Pure helpers for local images: which addresses the page asks the service for, the image URL and what a chip says ([markdown.md](markdown.md#local-images)) |
 | `src/docs.ts` | Pure helpers for docs: a document's URL, the mounted-files tree, where a relative link in a document leads, frontmatter as properties, the document a project's docs open on, the decision records by number and how a record's status is drawn |
 | `src/search.ts` | Pure helpers for search: the URL's values, the result groups, where a hit opens, a snippet's marked words, the index's label in the status bar |
 | `src/issue-view.ts` | The switch: whether an opened issue shows as a full page or in the pane, from its cookie, and the setting that writes it (`useIssueView`, `chooseIssueView`); whether the list opened the page (for Esc); and whether a navigation stays between a list (Issues, Backlog or Blocked) and the issues opened over it (the router's scroll restoration skips those) |
@@ -241,7 +242,7 @@ One shortcut map for the whole app (Linear's shortcuts as the reference): `SHORT
 
 ## Docs
 
-Read-only (`src/screens/project-docs.tsx`), over `listDocs` and `showDoc`. Docs sits under Issues in the sidebar for the project in view.
+Read-only (`src/screens/project-docs.tsx`), over `listDocs` and `showDoc`, and `showImage` and `GET /v1/image` for its images ([markdown.md](markdown.md#local-images)). Docs sits under Issues in the sidebar for the project in view.
 
 - **The URL:** `/projects/<ref>/docs/<stored path>`, the path relative to the project root with each segment URL-encoded (`docHref`), shared with search, and `#<slug>` for a section ([markdown.md](markdown.md#documents)). `/projects/<ref>/docs` opens the first mount's landing page (ADR 0010), else its `README.md` or `index.md`, replacing the history entry; else the tree and "Pick a document". With nothing mounted it says so, with `shipfr doc mount docs` to copy.
 - **Decisions:** above the tree, the project's `decision-n` records (ADR 0017) by number, each with its ID, status (a dot in its tone: accepted green, proposed amber, rejected red, superseded muted, and the word) and title, opening its page; the group folds and shows only when there is one. A record's page shows its ID and status in the bar beside its path.
