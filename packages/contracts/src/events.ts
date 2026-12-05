@@ -2,7 +2,8 @@ import type { EditableField, MoveOverride } from "./issue.ts";
 
 /**
  * What changed. The service's own writes give one per successful write that wrote something (none for a failed or
- * unchanged one): `issue.created`, `issue.edited`, `project.added` and `project.relocated`; its claim calls give
+ * unchanged one): `issue.created`, `issue.edited`, `project.added`, `project.relocated`, `project.archived`, `project.unarchived` and
+ * `project.unregistered` (ADR 0013); its claim calls give
  * `issue.claimed`, `issue.claim_renewed`, `issue.claim_released` and `issue.claim_revoked`, which change no file, and
  * `project.claims_reset` (issue null) when a project's claim epoch moves on and live claims end. Files changed outside
  * ShipFR while the service runs give `issue.created`, `issue.edited`, `issue.renamed`, `issue.deleted` and
@@ -26,6 +27,9 @@ export type ChangeKind =
 	| "project.edited"
 	| "project.claims_reset"
 	| "project.relocated"
+	| "project.archived"
+	| "project.unarchived"
+	| "project.unregistered"
 	| "execution.started"
 	| "execution.updated"
 	| "execution.ended"

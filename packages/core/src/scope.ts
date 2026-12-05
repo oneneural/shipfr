@@ -57,6 +57,17 @@ export async function resolveProject(
 		const found = folder === null ? null : await inFolder(projects, folder, content, git);
 		if (found?.kind === "project") return reached(found);
 		if (found?.kind === "moved") return { ok: false, error: found.error };
+		// A path names an unavailable project as registered, though its folder is gone (ADR 0013).
+		const gone =
+			folder === null
+				? projects.find((p) => p.state === "missing" && p.path === lexicalPath(cwd, ref))
+				: undefined;
+		if (gone !== undefined) return success(gone);
+		// A key can't name an unavailable project (its key is in the descriptor): list them, so a person sees the
+		// likely one (ADR 0013, call 3).
+		const unavailable = projects
+			.filter((p) => p.state === "missing")
+			.map(({ uid, path }) => ({ uid, path }));
 		return failure(
 			"not_found.project",
 			`No registered project matches "${ref}" (a key, a UID or a path).`,
@@ -64,8 +75,12 @@ export async function resolveProject(
 				hint:
 					found?.kind === "unregistered"
 						? `${found.root} holds a project that is not registered: run \`shipfr project add\` there.`
-						: "Run `shipfr project list` to see the registered projects.",
-				details: { ref },
+						: unavailable.length > 0
+							? unavailable.length === 1
+								? `The registered project at ${unavailable[0]?.path} is unavailable, so its key can't be read: name it by its UID or path (\`shipfr project list\` shows it).`
+								: `${unavailable.length} registered projects are unavailable, so their keys can't be read: ${unavailable.map((p) => p.path).join(", ")}. Name one by its UID or path (\`shipfr project list\` shows them).`
+							: "Run `shipfr project list` to see the registered projects.",
+				details: unavailable.length > 0 ? { ref, unavailable } : { ref },
 			},
 		);
 	}
@@ -214,4 +229,15 @@ function deepestContaining(
 	return projects
 		.filter((p) => isInside(p.path, folder))
 		.sort((a, b) => b.path.length - a.path.length)[0];
+}
+
+/** `ref` as an absolute path from `cwd`, worked out from the text alone: `.` and `..` resolved, no trailing `/`. */
+function lexicalPath(cwd: string, ref: string): string {
+	const parts: string[] = [];
+	for (const part of (ref.startsWith("/") ? ref : `${cwd}/${ref}`).split("/")) {
+		if (part === "" || part === ".") continue;
+		if (part === "..") parts.pop();
+		else parts.push(part);
+	}
+	return `/${parts.join("/")}`;
 }

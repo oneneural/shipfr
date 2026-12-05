@@ -34,6 +34,8 @@ export interface SearchScope {
 	readonly projects: readonly ProjectDetail[];
 	/** For a workspace search: every registered project's UID, so the index can forget the others. */
 	readonly registered?: readonly string[];
+	/** For a workspace search: how many archived projects it leaves out (ADR 0013). */
+	readonly archivedLeftOut?: number;
 }
 
 /** Checks a search's input before anything is read. */
@@ -81,6 +83,20 @@ export function checkSearchInput(input: SearchInput): Outcome<null> {
 			"Leave out one of them.",
 		);
 	}
+	if (input.archived !== undefined && typeof input.archived !== "boolean") {
+		return bad(
+			"archived",
+			"archived must be true or false.",
+			"Leave it out to skip archived projects.",
+		);
+	}
+	if (input.archived === true && input.scope.project !== undefined) {
+		return bad(
+			"archived",
+			"--archived goes with a search of every project; a search of one project searches it, archived or not.",
+			"Leave out --archived.",
+		);
+	}
 	return success(null);
 }
 
@@ -98,6 +114,20 @@ export async function search(
 	const limit = input.limit ?? SEARCH_LIMIT_DEFAULT;
 	const offset = input.offset ?? 0;
 	const searched = scope.projects.filter((project) => project.state !== "missing");
+	// A workspace search lists the projects it couldn't read rather than leaving them out (ADR 0013).
+	const unavailable =
+		scope.kind === "workspace"
+			? scope.projects
+					.filter((project) => project.state === "missing")
+					.map(({ uid, path }) => ({ uid, path }))
+			: [];
+	const unread = unavailable.map(
+		(project): Diagnostic => ({
+			code: "project.unavailable",
+			severity: "warning",
+			message: `${project.path} was not searched: the project is unavailable (its folder can't be read).`,
+		}),
+	);
 	const empty: SearchResult = {
 		query: input.query,
 		scope: scope.kind,
@@ -106,8 +136,10 @@ export async function search(
 		total: 0,
 		offset,
 		index: "file",
+		unavailable,
+		archived_left_out: scope.archivedLeftOut ?? 0,
 	};
-	if (searched.length === 0) return success(empty);
+	if (searched.length === 0) return success(empty, unread);
 
 	const query = {
 		projectUids: searched.map((project) => project.uid),
@@ -167,7 +199,7 @@ export async function search(
 			total: answer.exact.length + answer.total,
 			index: session.mode,
 		},
-		notes.map(noteWarning),
+		[...unread, ...notes.map(noteWarning)],
 	);
 }
 

@@ -65,8 +65,24 @@ export const STATE_LABEL: Readonly<Record<ProjectState, string | null>> = {
 	ok: null,
 	read_only: "Read-only",
 	invalid: "Invalid",
-	missing: "Missing",
+	missing: "Unavailable",
 };
+
+/** Whether a project is archived on this machine (ADR 0013); a service older than archiving sends no `archived_at`. */
+export function isArchived(project: Pick<ProjectSummary, "archived_at">): boolean {
+	return (project.archived_at ?? null) !== null;
+}
+
+/**
+ * The projects the sidebar, its switcher and the palette offer (SHIP-300.7): every project but the archived ones,
+ * which the projects page lists; an archived project stays while it is the one in view.
+ */
+export function offeredProjects<T extends Pick<ProjectSummary, "uid" | "archived_at">>(
+	projects: readonly T[],
+	current: Pick<ProjectSummary, "uid"> | undefined,
+): T[] {
+	return projects.filter((project) => !isArchived(project) || project.uid === current?.uid);
+}
 
 /** The live connection to the service, as the status bar shows it. */
 export type Connection = "connecting" | "live" | "reconnecting" | "stopped";

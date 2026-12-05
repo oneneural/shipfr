@@ -4,7 +4,7 @@ How core finds issues, documents and comments (SHIP-13.3, [ADR 0011](../../../do
 
 ## Scope
 
-`createShipfr().search` searches the project the scope resolves to; with `all`, or when `cwd` is in no project and no `--project` is named, every registered project. A project whose folder is gone is left out of a workspace search and refused (`not_found.project`) when named. A project paused by a branch switch is searched, with its warning (ADR 0008). `all` with `project` is `invalid_input` (`details.field: all`).
+`createShipfr().search` searches the project the scope resolves to; with `all`, or when `cwd` is in no project and no `--project` is named, every registered project. A project whose folder is gone is left out of a workspace search, listed in its `unavailable` with a `project.unavailable` warning, and refused (`project.unavailable`) when named. A workspace search leaves archived projects out and counts them in `archived_left_out`, unless `archived` (refused with a project, `details.field: archived`); a search of one project searches it, archived or not (ADR 0013). A project paused by a branch switch is searched, with its warning (ADR 0008). `all` with `project` is `invalid_input` (`details.field: all`).
 
 ## Bringing the index up to date
 

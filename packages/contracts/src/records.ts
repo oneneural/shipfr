@@ -28,6 +28,11 @@ export interface ProjectSummary {
 	 * records none (outside Git, or registered before ShipFR recorded it).
 	 */
 	readonly git: ProjectGit | null;
+	/**
+	 * When the project was archived on this machine (ADR 0013): a UTC timestamp from its registry entry; null when it
+	 * isn't. A field, not a state: an archived project can also be invalid or missing.
+	 */
+	readonly archived_at: string | null;
 }
 
 /** What the registry records about a project's checkout in Git (ADR 0008). */
@@ -112,6 +117,29 @@ export type PreviousPathState = "missing" | "other_project" | "same_folder" | "o
  * - `already_registered`: the project is already registered at this folder, as it is; nothing changed.
  */
 export type RelocateOutcome = "relocated" | "branch_accepted" | "already_registered";
+
+/**
+ * What `project archive` or `project unarchive` did (ADR 0013): the registry entry's `archived_at` was set or removed
+ * (`changed`), or it already was as asked. No project file is written.
+ */
+export interface ProjectArchiveResult {
+	readonly changed: boolean;
+	/** The project as it is now, `archived_at` included. */
+	readonly project: ProjectSummary;
+	/** The command that undoes this, such as `shipfr project unarchive ATL`. */
+	readonly undo: string;
+}
+
+/**
+ * What `project unregister` did (ADR 0013): the registry entry is gone, and nothing else. The project's files and its
+ * rows in the runtime store stay, so `project add` in its folder brings it back with the same UID.
+ */
+export interface ProjectUnregisterResult {
+	/** The project as it was registered. */
+	readonly project: ProjectSummary;
+	/** The command that undoes this: `shipfr project add <path>`. */
+	readonly undo: string;
+}
 
 export interface RelocateProjectResult {
 	readonly outcome: RelocateOutcome;

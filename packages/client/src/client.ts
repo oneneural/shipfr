@@ -128,6 +128,9 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
 	return {
 		addProject: call("addProject"),
 		relocateProject: call("relocateProject"),
+		archiveProject: call("archiveProject"),
+		unarchiveProject: call("unarchiveProject"),
+		unregisterProject: call("unregisterProject"),
 		bindRepository: call("bindRepository"),
 		unbindRepository: call("unbindRepository"),
 		createProject: call("createProject"),

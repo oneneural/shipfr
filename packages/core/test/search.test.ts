@@ -278,14 +278,15 @@ describe("search", () => {
 		expect(where(value(outcome))).toStrictEqual(["ATL-1"]);
 	});
 
-	it("refuses a named project whose folder is gone, and leaves it out of a workspace search", async () => {
+	it("refuses a named project whose folder is gone, and lists it as unavailable in a workspace search", async () => {
 		const { api, ports } = workspace();
 		ports.content.descriptors.delete(OTHER);
 		const outcome = await api.search({ scope: { cwd: "/", project: RESEARCH_UID }, query: "x" });
-		expect(error(outcome).code).toBe("not_found.project");
+		expect(error(outcome).code).toBe("project.unavailable");
 		expect(ports.index.opens).toStrictEqual([]);
 		const all = value(await api.search({ scope: { cwd: "/" }, query: "imports" }));
 		expect(all.projects.map((p) => p.key)).toStrictEqual(["ATL"]);
+		expect(all.unavailable).toStrictEqual([{ uid: RESEARCH_UID, path: OTHER }]);
 		expect(where(all)).toStrictEqual(["ATL-1"]);
 	});
 });

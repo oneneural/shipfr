@@ -59,6 +59,9 @@ function fakeApi(
 	return {
 		addProject: answer("addProject"),
 		relocateProject: answer("relocateProject"),
+		archiveProject: answer("archiveProject"),
+		unarchiveProject: answer("unarchiveProject"),
+		unregisterProject: answer("unregisterProject"),
 		createProject: answer("createProject"),
 		home: answer("home"),
 		setHome: answer("setHome"),
@@ -233,6 +236,7 @@ describe("tools/list", () => {
 			"project",
 			"query",
 			"all",
+			"archived",
 			"limit",
 			"cursor",
 		]);
@@ -1436,6 +1440,47 @@ describe("pagination", () => {
 		});
 	});
 
+	it("passes archived to a workspace search, and a cursor from a search without it is another search's (SHIP-300.7)", async () => {
+		const calls: Calls = [];
+		const api = fakeApi({}, calls);
+		api.search = async (input) => {
+			calls.push(["search", input]);
+			return ok({
+				query: input.query,
+				scope: "workspace",
+				projects: [],
+				hits: [],
+				total: 3,
+				offset: input.offset ?? 0,
+				index: "file",
+				unavailable: [{ uid: "u2", path: "/gone" }],
+				archived_left_out: input.archived === true ? 0 : 1,
+			}) as never;
+		};
+		const client = await connect(api);
+		const { envelope } = await call(client, "search", {
+			query: "x",
+			all: true,
+			archived: true,
+			limit: 1,
+		});
+		expect(calls[0]).toStrictEqual([
+			"search",
+			{ scope: { cwd: CWD }, query: "x", all: true, archived: true, limit: 1, offset: 0 },
+		]);
+		const data = envelope.data as {
+			unavailable: unknown;
+			archived_left_out: number;
+			next_cursor: string;
+		};
+		expect(data).toMatchObject({
+			unavailable: [{ uid: "u2", path: "/gone" }],
+			archived_left_out: 0,
+		});
+		const other = await call(client, "search", { query: "x", all: true, cursor: data.next_cursor });
+		expect(other.envelope).toMatchObject({ ok: false, error: { code: "invalid_input" } });
+	});
+
 	it("asks for 50 rows by default", async () => {
 		const calls: Calls = [];
 		const client = await connect(
@@ -1458,6 +1503,7 @@ describe("pagination", () => {
 			path: "/p1",
 			added_at: "2026-11-30T00:00:00Z",
 			git: null,
+			archived_at: null,
 			state: "ok",
 			diagnostics: [],
 			issue_count: 0,
@@ -1502,6 +1548,7 @@ describe("pagination", () => {
 			path: `/p${n}`,
 			added_at: "2026-11-30T00:00:00Z",
 			git: null,
+			archived_at: null,
 			state: "ok",
 			diagnostics: [],
 			issue_count: 0,
@@ -1759,6 +1806,7 @@ describe("server_info", () => {
 		diagnostics: [],
 		issue_count: 3,
 		git: null,
+		archived_at: null,
 		description: null,
 		created_at: null,
 		overview: null,

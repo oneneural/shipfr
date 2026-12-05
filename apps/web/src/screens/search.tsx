@@ -1,4 +1,4 @@
-import type { ProjectSummary } from "@shipfr/contracts";
+import type { ProjectSummary, SearchResult } from "@shipfr/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useRouter } from "@tanstack/react-router";
 import { ChevronDown, FileText, MessageSquare, Search as SearchIcon } from "lucide-react";
@@ -123,8 +123,10 @@ function Search({
 	}, [sent, scopeRef, navigate]);
 
 	const query = queryOf(sent);
+	// A search of every project leaves archived projects out until asked (ADR 0013).
+	const [withArchived, setWithArchived] = useState(false);
 	const search = useQuery({
-		...searchQuery(query ?? "", scope?.uid ?? null),
+		...searchQuery(query ?? "", scope?.uid ?? null, withArchived),
 		enabled: query !== null,
 	});
 	// A search brings the index up to date, so the status bar reads it again.
@@ -283,6 +285,7 @@ function Search({
 					) : null
 				) : flat.length === 0 ? (
 					<Hint role="status">
+						<LeftOut result={result} archived={withArchived} onArchived={setWithArchived} />
 						No matches for <span className="text-foreground">“{query}”</span> in {scopeName}.
 						{scope === null ? null : (
 							<>
@@ -344,10 +347,57 @@ function Search({
 								Showing the first {SEARCH_VIEW_LIMIT} of {result.total}. Add a word to narrow it.
 							</p>
 						) : null}
+						<div className="px-6 pt-3 text-muted-foreground text-xs">
+							<LeftOut result={result} archived={withArchived} onArchived={setWithArchived} />
+						</div>
 					</div>
 				)}
 			</div>
 		</div>
+	);
+}
+
+/**
+ * What a search of every project didn't search (ADR 0013): the unavailable projects, named, and the archived ones,
+ * with a button that searches them too (or leaves them out again). Nothing for a search of one project.
+ */
+function LeftOut({
+	result,
+	archived,
+	onArchived,
+}: {
+	result: SearchResult;
+	archived: boolean;
+	onArchived: (archived: boolean) => void;
+}): ReactElement | null {
+	if (result.scope !== "workspace") return null;
+	const unavailable = result.unavailable ?? [];
+	const leftOut = result.archived_left_out ?? 0;
+	if (unavailable.length === 0 && leftOut === 0 && !archived) return null;
+	return (
+		<span data-search-left-out="" className="mb-2 flex flex-col gap-1">
+			{unavailable.length === 0 ? null : (
+				<span data-search-unavailable="">
+					Not searched, unavailable (the folder can't be read):{" "}
+					{unavailable.map((project) => project.path).join(", ")}.
+				</span>
+			)}
+			{leftOut > 0 || archived ? (
+				<span className="flex items-center gap-2">
+					{archived
+						? "Archived projects are searched too."
+						: `${leftOut === 1 ? "1 archived project" : `${leftOut} archived projects`} not searched.`}
+					<Button
+						variant="ghost"
+						size="sm"
+						data-search-archived=""
+						onClick={() => onArchived(!archived)}
+					>
+						{archived ? "Leave them out" : leftOut === 1 ? "Search it too" : "Search them too"}
+					</Button>
+				</span>
+			) : null}
+		</span>
 	);
 }
 

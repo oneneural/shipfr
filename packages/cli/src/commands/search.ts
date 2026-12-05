@@ -10,6 +10,7 @@ export function registerSearch(cli: Runner, program: Command): void {
 			"find issues and documents by their words, an ID (ATL-42) or a path, in the project you are in (or every project outside one)",
 		)
 		.option("--all", "search every registered project")
+		.option("--archived", "with a search of every project: archived projects too")
 		.option("--limit <n>", "how many hits to show (1 to 100, default 20)")
 		.option("--offset <n>", "skip this many hits, for the next page")
 		.action(async (words: string[], _options: unknown, command: Command) => {
@@ -17,6 +18,7 @@ export function registerSearch(cli: Runner, program: Command): void {
 			const options = command.optsWithGlobals<{
 				project?: string;
 				all?: boolean;
+				archived?: boolean;
 				limit?: string;
 				offset?: string;
 			}>();
@@ -27,6 +29,7 @@ export function registerSearch(cli: Runner, program: Command): void {
 				scope: scopeOf(cli.io.cwd, options.project),
 				query: words.join(" "),
 				...(options.all === true ? { all: true } : {}),
+				...(options.archived === true ? { archived: true } : {}),
 				...(limit === undefined ? {} : { limit }),
 				...(offset === undefined ? {} : { offset }),
 			});

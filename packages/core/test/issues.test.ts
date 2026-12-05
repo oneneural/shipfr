@@ -257,15 +257,15 @@ describe("listIssues", () => {
 		});
 	});
 
-	it("fails for a project that is missing on disk", async () => {
+	it("fails as unavailable for a project that is missing on disk, never as an empty list (SHIP-300.7)", async () => {
 		const { ports, api } = atlas({});
 		ports.content.descriptors.delete(ROOT);
 		expect(await api.listIssues({ scope: { cwd: ROOT, project: ATLAS_UID } })).toMatchObject({
 			ok: false,
 			error: {
-				code: "not_found.project",
+				code: "project.unavailable",
 				message:
-					"There is no .shipfr/project.md at /dev/atlas. The folder was moved, deleted or is not mounted. If it moved, run `shipfr project relocate` in its new folder.",
+					"The project at /dev/atlas is unavailable. There is no .shipfr/project.md at /dev/atlas. The folder was moved, deleted or is not mounted. If it moved, run `shipfr project relocate` in its new folder.",
 				details: { uid: ATLAS_UID, path: ROOT },
 			},
 		});

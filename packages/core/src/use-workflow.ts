@@ -37,7 +37,7 @@ import {
 	viewWorkflow,
 } from "./workflow.ts";
 import { decorate, gateWrite } from "./worktree.ts";
-import { checkProjectWritable } from "./writable.ts";
+import { checkProjectWritable, unavailableError } from "./writable.ts";
 
 interface UsePorts {
 	readonly content: ContentStore;
@@ -494,14 +494,7 @@ function parseMap(map: unknown): Outcome<ReadonlyMap<string, string>> {
 
 function readableProject(project: ProjectDetail): Outcome<null> {
 	if (project.state !== "missing") return success(null);
-	return failure(
-		"not_found.project",
-		project.diagnostics[0]?.message ?? `The project at ${project.path} can't be read.`,
-		{
-			hint: "Run `shipfr project list` to see the registered projects.",
-			details: { uid: project.uid, path: project.path },
-		},
-	);
+	return { ok: false, error: unavailableError(project) };
 }
 
 function stale<T>(project: ProjectDetail, expected: string, current: string): Outcome<T> {

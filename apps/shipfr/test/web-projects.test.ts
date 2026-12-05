@@ -126,7 +126,7 @@ describe.skipIf(browser === null)("the projects page (SHIP-299.3)", () => {
 		expect(await js(page, cell("ATL", "key"))).toBe("ATL");
 		expect(await js(page, cell("ATL", "health"))).toBe("OK");
 		expect(await js(page, cell("brk!", "health"))).toBe("Invalid");
-		expect(await js(page, cell(gone?.uid ?? "", "health"))).toBe("Missing");
+		expect(await js(page, cell(gone?.uid ?? "", "health"))).toBe("Unavailable");
 		expect(await js(page, cell("ATL", "location"))).toBe(`Own folder${w.atlas}`);
 		expect(await js(page, cell("STU", "location"))).toBe(`In the home${join(w.home, "studio")}`);
 		// Atlas's open issues: every one but ATL-41 (Done), as the CLI counts them.

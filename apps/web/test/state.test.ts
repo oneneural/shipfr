@@ -4,9 +4,12 @@ import {
 	ApiError,
 	accessOf,
 	findProject,
+	isArchived,
 	issueCountLabel,
+	offeredProjects,
 	projectName,
 	projectRef,
+	STATE_LABEL,
 	unwrap,
 } from "../src/state.ts";
 
@@ -75,5 +78,32 @@ describe("projects", () => {
 		expect(issueCountLabel(0)).toBe("0 issues");
 		expect(issueCountLabel(1)).toBe("1 issue");
 		expect(issueCountLabel(null)).toBe("Issues can't be read");
+	});
+});
+
+describe("archived and unavailable projects (SHIP-300.7)", () => {
+	type Row = { uid: string; archived_at: string | null };
+	const p = (uid: string, archived_at: string | null | undefined): Row =>
+		// A service older than archiving sends no archived_at.
+		(archived_at === undefined ? { uid } : { uid, archived_at }) as Row;
+
+	it("reads archived_at, and a service older than archiving as not archived", () => {
+		expect(isArchived({ archived_at: "2026-12-05T08:00:00Z" })).toBe(true);
+		expect(isArchived({ archived_at: null })).toBe(false);
+		expect(isArchived({} as { archived_at: null })).toBe(false);
+	});
+
+	it("offers every project but the archived ones, keeping an archived one while it is in view", () => {
+		const projects = [p("a", null), p("b", "2026-12-05T08:00:00Z"), p("c", undefined)];
+		expect(offeredProjects(projects, undefined).map((x) => x.uid)).toStrictEqual(["a", "c"]);
+		expect(offeredProjects(projects, { uid: "b" }).map((x) => x.uid)).toStrictEqual([
+			"a",
+			"b",
+			"c",
+		]);
+	});
+
+	it("labels a missing project Unavailable", () => {
+		expect(STATE_LABEL.missing).toBe("Unavailable");
 	});
 });

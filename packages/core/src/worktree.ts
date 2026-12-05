@@ -16,6 +16,7 @@ import type {
 	RegistryEntry,
 	RegistryGit,
 } from "./ports.ts";
+import { archivedError } from "./writable.ts";
 
 /**
  * ADR 0008: every Git worktree of a project's repository works on the registered checkout's `.shipfr/`, and while
@@ -131,6 +132,10 @@ async function guardWrite(
 	const entry = (await ports.registry.read()).entries.find((e) => e.uid === project.uid);
 	// Unregistered meanwhile: the write's own checks report the project as it is.
 	if (entry === undefined) return success([]);
+	// Archived since it was resolved (ADR 0013): `project archive` takes the project lock, so this sees it.
+	if (entry.archived_at !== undefined) {
+		return { ok: false, error: archivedError({ ...project, archived_at: entry.archived_at }) };
+	}
 	const current: Registered = {
 		...project,
 		path: entry.path,
@@ -161,7 +166,7 @@ async function guardWrite(
 	}
 }
 
-/** `guardWrite` for a project that is there; a missing one is left to the write's own checks (`not_found.project`). */
+/** `guardWrite` for a project that is there; a missing one is left to the write's own checks (`project.unavailable`). */
 export function gateWrite(
 	ports: Pick<Ports, "git" | "registry">,
 	project: Registered & Pick<ProjectSummary, "state">,

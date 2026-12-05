@@ -84,8 +84,10 @@ import type { IssueRank, RankIssueInput } from "./rank.ts";
 import type { NextIssue, NextIssueInput, ReadyIssuesInput, ReadyList } from "./ready.ts";
 import type {
 	AddProjectResult,
+	ProjectArchiveResult,
 	ProjectDetail,
 	ProjectList,
+	ProjectUnregisterResult,
 	RelocateProjectResult,
 	WorkspaceInfo,
 } from "./records.ts";
@@ -147,6 +149,16 @@ export interface RelocateProjectInput {
 	readonly cwd: string;
 	/** A folder in the moved project, relative to `cwd`. Defaults to `cwd`. */
 	readonly path?: string;
+}
+
+/**
+ * Names the project `project archive`, `unarchive` or `unregister` changes (ADR 0013): by key (any case), UID or path
+ * relative to `cwd`. Required, so a command run in a project folder never changes it unasked. A key can't name an
+ * unavailable project: its key is in the descriptor, which can't be read.
+ */
+export interface ArchiveProjectInput {
+	readonly cwd: string;
+	readonly ref: string;
 }
 
 /** How many rows an MCP list gives when it isn't told, and the most a paged list gives at once. */
@@ -420,6 +432,18 @@ export interface CreateIssueInput {
 export interface ShipfrApi {
 	addProject(input: AddProjectInput): Promise<Outcome<AddProjectResult>>;
 	relocateProject(input: RelocateProjectInput): Promise<Outcome<RelocateProjectResult>>;
+	/**
+	 * Archives a project on this machine (ADR 0013): sets `archived_at` on its registry entry and writes no project
+	 * file. Refused while it has a live claim or a write that never finished. Archiving an archived one changes nothing.
+	 */
+	archiveProject(input: ArchiveProjectInput): Promise<Outcome<ProjectArchiveResult>>;
+	/** Removes `archived_at` from the project's registry entry; never refused for claims. */
+	unarchiveProject(input: ArchiveProjectInput): Promise<Outcome<ProjectArchiveResult>>;
+	/**
+	 * Deletes the project's registry entry and nothing else (ADR 0013). Refused while it has a live claim or a write
+	 * that never finished, unless its folder can't be read. `project add` in its folder brings it back.
+	 */
+	unregisterProject(input: ArchiveProjectInput): Promise<Outcome<ProjectUnregisterResult>>;
 	/** Binds the repository holding a folder to a project (ADR 0016): the descriptor's item and this machine's half. */
 	bindRepository(input: BindRepositoryInput): Promise<Outcome<BindingResult>>;
 	/** Removes a repository binding, both halves or (`local`) only this machine's. */

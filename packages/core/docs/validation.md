@@ -151,7 +151,8 @@ The branch checks of [ADR 0008](../../../docs/adr/0008-worktrees-share-the-regis
 | A descriptor that is `invalid` (any error) | `validation.failed`, the descriptor's diagnostics | 5 |
 | A descriptor with a newer `schema_version` (the project is read-only) | `schema.unsupported` | 5 |
 | A project whose workflow is invalid (any issue write; descriptor writes go on) | `workflow.invalid`, its diagnostics | 5 |
-| A project `missing` on disk | `not_found.project` | 3 |
+| A project `missing` on disk (unavailable; checked first) | `project.unavailable` | 6 |
+| An archived project (any write or claim; checked again under the lock; [ADR 0013](../../../docs/adr/0013-ready-work-next-cross-project-dependencies-and-archived-projects.md)) | `project.archived` | 4 |
 | A project whose registered checkout is off its home branch (`issue create`, `issue edit`; [ADR 0008](../../../docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md)) | `conflict.branch_switched` | 4 |
 | A project whose registry entry records a repository, when Git can't be run or the checkout left it | `store.git_unavailable` | 6 |
 | An issue with any error, from its own checks or the cross-file ones (`malformed.*`, `refused.no_frontmatter`, `validation.*`, `identity.duplicate_uid`, `file.unreadable`) | `validation.failed`, the file's diagnostics | 5 |

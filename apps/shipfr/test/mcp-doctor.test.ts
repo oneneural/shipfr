@@ -37,6 +37,7 @@ const project: ProjectDetail = {
 	diagnostics: [],
 	issue_count: 0,
 	git: null,
+	archived_at: null,
 	description: null,
 	created_at: null,
 	overview: null,

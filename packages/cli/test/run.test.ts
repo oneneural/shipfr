@@ -40,6 +40,7 @@ const detail: ProjectDetail = {
 	path: "/home/dana/dev/atlas",
 	added_at: "2026-11-29T10:00:00Z",
 	git: null,
+	archived_at: null,
 	state: "ok",
 	diagnostics: [],
 	description: null,
@@ -55,6 +56,9 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 	return {
 		addProject: answer,
 		relocateProject: answer,
+		archiveProject: answer,
+		unarchiveProject: answer,
+		unregisterProject: answer,
 		createProject: answer,
 		home: answer,
 		setHome: answer,
@@ -1391,6 +1395,161 @@ describe("tilde", () => {
 		["/x", "/", "/x"],
 	])("%s with home %s is %s", (path, home, expected) => {
 		expect(tilde(path, home)).toBe(expected);
+	});
+});
+
+describe("project archive, unarchive and unregister (SHIP-300.7)", () => {
+	const archived = {
+		changed: true,
+		project: { ...detail, archived_at: "2026-12-05T08:00:00Z" },
+		undo: "shipfr project unarchive ATL",
+	};
+
+	it("archives the named project, says no file was written, and prints the undo", async () => {
+		let seen: unknown;
+		const api = fakeApi({ ok: true, value: archived, warnings: [] });
+		api.archiveProject = async (input) => {
+			seen = input;
+			return { ok: true, value: archived, warnings: [] };
+		};
+		const result = await run(["project", "archive", "ATL"], api);
+		expect(seen).toStrictEqual({ cwd: "/home/dana/dev/atlas", ref: "ATL" });
+		expect(result).toStrictEqual({
+			code: 0,
+			stdout: [
+				"Archived ATL  ~/dev/atlas. Its issues stay readable; writes and claims are refused until it is unarchived.",
+				"No project file was written: only this machine's registry.",
+				"Undo: shipfr project unarchive ATL",
+				"",
+			].join("\n"),
+			stderr: "",
+		});
+	});
+
+	it("says when nothing changed, and unarchive prints its own undo", async () => {
+		const again = await run(
+			["project", "archive", "ATL"],
+			fakeApi({ ok: true, value: { ...archived, changed: false }, warnings: [] }),
+		);
+		expect(again.stdout).toContain(
+			"ATL  ~/dev/atlas was already archived (since 2026-12-05T08:00:00Z). Nothing changed.",
+		);
+		const back = await run(
+			["project", "unarchive", "--project", "ATL"],
+			fakeApi({
+				ok: true,
+				value: { changed: true, project: detail, undo: "shipfr project archive ATL" },
+				warnings: [],
+			}),
+		);
+		expect(back.stdout).toContain("Unarchived ATL  ~/dev/atlas.");
+		expect(back.stdout).toContain("Undo: shipfr project archive ATL\n");
+	});
+
+	it("unregisters and prints how to bring it back; --json has the undo too", async () => {
+		const value = { project: detail, undo: "shipfr project add /home/dana/dev/atlas" };
+		const result = await run(
+			["project", "unregister", "ATL"],
+			fakeApi({ ok: true, value, warnings: [] }),
+		);
+		expect(result.stdout).toBe(
+			"Unregistered ATL  ~/dev/atlas. Its files are untouched; ShipFR no longer lists or searches it on this machine.\nUndo: shipfr project add /home/dana/dev/atlas\n",
+		);
+		const json = await run(
+			["project", "unregister", "ATL", "--json"],
+			fakeApi({ ok: true, value, warnings: [] }),
+		);
+		expect(JSON.parse(json.stdout)).toMatchObject({
+			ok: true,
+			command: "project.unregister",
+			data: value,
+		});
+	});
+
+	it("needs the project, named once", async () => {
+		const api = fakeApi({ ok: true, value: archived, warnings: [] });
+		const none = await run(["project", "archive"], api);
+		expect(none.code).toBe(2);
+		expect(none.stderr).toContain("project archive needs the project");
+		const twice = await run(["project", "unregister", "ATL", "--project", "RES"], api);
+		expect(twice.code).toBe(2);
+	});
+
+	it("exits 4 for project.archived and 6 for project.unavailable", async () => {
+		const archivedError = await run(
+			["issue", "create", "--title", "x", "--json"],
+			fakeApi({ ok: false, error: { code: "project.archived", message: "ATL is archived." } }),
+		);
+		expect(archivedError.code).toBe(4);
+		expect(JSON.parse(archivedError.stdout)).toMatchObject({
+			ok: false,
+			error: { code: "project.archived", category: "conflict" },
+		});
+		const unavailable = await run(
+			["issue", "list"],
+			fakeApi({
+				ok: false,
+				error: { code: "project.unavailable", message: "The project at /x is unavailable." },
+			}),
+		);
+		expect(unavailable.code).toBe(6);
+	});
+
+	it("marks archived and unavailable projects in project list", async () => {
+		const result = await run(
+			["project", "list"],
+			fakeApi({
+				ok: true,
+				value: {
+					projects: [
+						{ ...detail, location: "folder", archived_at: "2026-12-05T08:00:00Z" },
+						{
+							...detail,
+							uid: "019b3fa1-2ce8-7000-8000-000000000002",
+							key: null,
+							name: null,
+							path: "/home/dana/dev/gone",
+							state: "missing",
+							issue_count: null,
+							location: "folder",
+						},
+					],
+					home: { path: "/home/dana/ShipFR", source: "default" },
+				},
+				warnings: [],
+			}),
+		);
+		expect(result.stdout).toContain("~/dev/atlas  archived");
+		expect(result.stdout).toContain("~/dev/gone   unavailable");
+		expect(result.stdout).toContain("2 projects, 0 in the home (~/ShipFR), 1 archived");
+	});
+
+	it("passes --archived to search, and says what a workspace search left out", async () => {
+		let seen: unknown;
+		const api = fakeApi({ ok: true, value: null, warnings: [] });
+		api.search = async (input) => {
+			seen = input;
+			return {
+				ok: true,
+				value: {
+					query: "x",
+					scope: "workspace",
+					projects: [],
+					hits: [],
+					total: 0,
+					offset: 0,
+					index: "file",
+					unavailable: [],
+					archived_left_out: 2,
+				},
+				warnings: [],
+			};
+		};
+		const result = await run(["search", "x", "--all", "--archived"], api);
+		expect(seen).toMatchObject({ all: true, archived: true });
+		expect(result.stdout).toBe(
+			'No matches for "x" in 0 projects.\n2 archived projects left out (--archived to search them).\n',
+		);
 	});
 });
 

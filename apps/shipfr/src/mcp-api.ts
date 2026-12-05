@@ -136,6 +136,9 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 		api: {
 			addProject: through("addProject"),
 			relocateProject: through("relocateProject"),
+			archiveProject: through("archiveProject"),
+			unarchiveProject: through("unarchiveProject"),
+			unregisterProject: through("unregisterProject"),
 			bindRepository: through("bindRepository"),
 			unbindRepository: through("unbindRepository"),
 			createProject: through("createProject"),

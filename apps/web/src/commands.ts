@@ -8,7 +8,7 @@ import {
 } from "@shipfr/contracts";
 import { allowedMoves, type EditField, type FieldValue } from "./edits.ts";
 import type { IssueView } from "./issue-view.ts";
-import { projectName, projectRef } from "./state.ts";
+import { isArchived, projectName, projectRef } from "./state.ts";
 import type { Theme } from "./theme.ts";
 
 /**
@@ -503,7 +503,8 @@ export const COMMANDS: readonly Command[] = [
 		keywords: ["create", "add", "issue"],
 		icon: symbol("new"),
 		shortcut: shortcutOf("create.issue"),
-		when: (context) => context.project !== null && context.project.state === "ok",
+		when: (context) =>
+			context.project !== null && context.project.state === "ok" && !isArchived(context.project),
 		run: (context, actions) => {
 			if (context.project !== null) actions.createIssue(context.project);
 		},

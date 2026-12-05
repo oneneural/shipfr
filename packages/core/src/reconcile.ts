@@ -860,7 +860,11 @@ export function createReconciler(
 						}
 					}
 				}
-				if (change.kind === "project.added" || change.kind === "project.relocated") {
+				if (
+					change.kind === "project.added" ||
+					change.kind === "project.relocated" ||
+					change.kind === "project.unregistered"
+				) {
 					for (const listener of listeners) {
 						try {
 							listener();
