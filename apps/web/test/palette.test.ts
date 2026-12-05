@@ -24,7 +24,7 @@ import {
 	paletteSections,
 	wordScore,
 } from "../src/palette.ts";
-import type { SearchHit } from "../src/search.ts";
+import type { PaletteHit as SearchHit } from "../src/search.ts";
 
 const project = (
 	key: string,

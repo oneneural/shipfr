@@ -32,3 +32,13 @@ No claim is checked and the issue file is never written, so a comment can't make
 - **`listComments`** validates `limit` (1 to `COMMENTS_LIMIT_MAX`, default `COMMENTS_LIMIT_DEFAULT`) and `offset`, finds the issue and pages the sorted list.
 - **The context pack** ([context](context.md)) and **search** ([search](search.md)) read comments too.
 - Every comment is shown as it is: a file with problems keeps its `diagnostics` and, when it can be read, its body. ShipFR never edits or removes a comment file.
+
+## Changes made outside ShipFR (SHIP-300.5)
+
+The reconciler (`reconcile.ts`, ADR 0006) follows `.shipfr/comments/` so a browser showing an issue reads it again when a comment file is created, edited or removed by hand:
+
+- **Scope.** A watcher hint or a reconcile's scope names a comment file as `comments/<name>` (`COMMENTS_SCOPE`), which no issue file's name can be, and every comment file as `comments/`. `all`, `comments/` and a project that is back compare every comment file.
+- **What is kept.** Each comment file's stamp (`stampCommentFiles`: stats, nothing opened) and, once read, its revision, `uid`, `id` and `issue_uid`. The baseline only stamps them, so a service start opens no comment file; a file seen only by its stamp counts as changed when its stamp does (a `touch` of one is reported once), and is read then.
+- **Comparing.** Without the lock, the named files and, when every comment is asked for, those whose stamp changed, appeared or went are read and compared; only if one differs is the lock taken, the candidates read again, recorded and published, after the issue changes, by name.
+- **The change.** `comment.changed`, origin `external`, with `comment` (`uid`, null when the file has none; `id`, from the file name when the frontmatter has none; `file`), the comment file's revision (null once removed) and `issue`: the seen issue file whose `uid` is the comment's `issue_uid`, else whose `id` the comment's ID starts with, else null.
+- **ShipFR's own comments** (`comment.added` through the sink) are recorded as seen with their revision, so the watcher never reports them again; neither they nor execution writes touch what is seen of their issue's file, whose revision their `revision` is not.

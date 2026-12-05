@@ -160,3 +160,7 @@ While the view is sorted by anything but the manual order, the web offers no mov
 - **Who creates:** the local user. `CreateProjectInput` gains an optional `actor`, checked as a claim's actor is, named in the `project.added` event and written to no file. For a cookie request the service sets it to the user it runs as, replacing any the page sent. A service that can't name its user refuses a browser's create (`invalid_input`, its hint naming `shipfr project create`), as it refuses a reset.
 - **No key, no repeat:** `CreateProjectInput` has no idempotency key, and a second send would be refused as a folder that exists. So a lost answer is never sent again: the web reads `listProjects` and opens the project if its key is now registered, else says it may not have been created.
 - **Live updates:** registering publishes `project.added`, which the web, the CLI's next read and MCP's `project_list` all see at once; the web reads the projects again on it, as on every project event.
+
+## 2026-12-05: the browser reads an issue's comments (SHIP-300.5)
+
+`listComments` joins the browser's list as a read: the issue page and pane show the latest comments `showIssue` carries and read the earlier ones when asked ([ADR 0021](0021-comments-are-one-markdown-file-each.md)). No write is added: `addComment` still needs the token, so a page can't comment, and the page shows the command that does (`shipfr issue comment <ID> "…"`). The service's tests pin both.

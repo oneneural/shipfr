@@ -1,7 +1,7 @@
 import type { ProjectSummary } from "@shipfr/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useRouter } from "@tanstack/react-router";
-import { ChevronDown, FileText, Search as SearchIcon } from "lucide-react";
+import { ChevronDown, FileText, MessageSquare, Search as SearchIcon } from "lucide-react";
 import {
 	type ReactElement,
 	type KeyboardEvent as ReactKeyboardEvent,
@@ -363,7 +363,12 @@ function HitRow({
 	active: boolean;
 	onOpen: (event: ReactMouseEvent<HTMLAnchorElement>) => void;
 }): ReactElement {
-	const name = hit.kind === "issue" ? (hit.id ?? hit.uid ?? hit.file) : hit.path;
+	const name =
+		hit.kind === "issue"
+			? (hit.id ?? hit.uid ?? hit.file)
+			: hit.kind === "comment"
+				? hit.id
+				: hit.path;
 	const parts = snippetParts(hit.snippet, hit.highlights);
 	return (
 		<a
@@ -383,6 +388,12 @@ function HitRow({
 			<span className="flex min-w-0 items-center gap-3 text-sm">
 				{hit.kind === "issue" ? (
 					<StatusIcon status={hit.status} />
+				) : hit.kind === "comment" ? (
+					<MessageSquare
+						className="size-3.5 shrink-0 text-muted-foreground"
+						strokeWidth={1.5}
+						aria-label="Comment"
+					/>
 				) : (
 					<FileText
 						className="size-3.5 shrink-0 text-muted-foreground"
@@ -400,6 +411,9 @@ function HitRow({
 				</span>
 				<span className="min-w-0 flex-1 truncate">
 					{hit.title ?? <span className="text-muted-foreground">Untitled</span>}
+					{hit.kind === "comment" && hit.actor !== null ? (
+						<span className="text-muted-foreground"> · {hit.actor}</span>
+					) : null}
 				</span>
 				<span
 					className="shrink-0 font-mono text-muted-foreground text-xs"

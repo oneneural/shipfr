@@ -204,3 +204,21 @@ The service answers a stop before it closes its watchers, and `service stop` the
 - `doc list` costs 2.9 times less CPU on macOS and about 7 times less on Linux (medians, load 40 to 67): 4 to 6 times a plain read on macOS and 10 to 18 on Linux, under the bound of 50 on both.
 - Reading documents no longer yields to other requests between files, as the walk already didn't: a `doc list`, a search refresh or the reconcile's first pass blocks the service for its reads, where before each file's read let other requests in. The whole listing of 1,000 documents took 70 to 220 ms of wall time in the Linux test.
 - A document on a slow network volume blocks the service while it is read, as the walk's `lstat` and `realpath` already do.
+
+## 2026-12-05: Comment files (SHIP-300.5)
+
+### Context
+
+Comments are one Markdown file each in `.shipfr/comments/` ([ADR 0021](0021-comments-are-one-markdown-file-each.md)). ShipFR's own writes send `comment.added`, but the folder wasn't watched, so a comment file a person edited, removed or copied in reached no client until something else in the project changed. The browser shows comments live (SHIP-300.5), so it needs those changes.
+
+### Decision
+
+- **The folder is watched like `milestones/`.** `.shipfr/comments/` is watched by itself, not recursively, when it exists; it is picked up when `.shipfr/` names it, and watched again when it is replaced. An event for a `.md` name there (not a dot-file) is the hint `comments/<name>`, which no issue file's name can be; an unnamed event there, or the folder coming or going, is `comments/`, every comment file. The stat check compares the comment files' stats as it compares the issue files', under the same names, so a dropped event is found within the same bounds.
+- **The event.** The reconciler keeps each comment file's stamp and, once read, its revision. The baseline only stamps them, so a start opens no comment file. A comment file created, edited or removed outside ShipFR gives one `comment.changed` with `origin: "external"`, naming the comment and its issue. ShipFR's own `comment.added` is recorded as seen and not reported again.
+- **Fixed with it:** a comment or execution write's change carries its own file's revision, which the reconciler used to record as its issue file's, so the next full look reported the issue as edited outside ShipFR. Those changes no longer touch what is seen of the issue file.
+
+### Consequences
+
+- An edited, removed or copied-in comment shows live in the browser with the issues' bounds: a client reads the project again on any change in it.
+- One more watcher per project that has a comments folder; the stat check and a full look list and stat the comment files too (about 10 µs a file), and read only those whose stamp changed.
+- A `touch` of a comment file not read since the start is reported once, since only its stamp was seen.

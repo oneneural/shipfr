@@ -3,6 +3,7 @@ import {
 	type Blocker,
 	type ChildrenProgress,
 	type ClaimView,
+	type IssueComments as Comments,
 	CRITERIA_SECTION_LABEL,
 	CRITERIA_SECTIONS,
 	type IssueDetail as Detail,
@@ -26,6 +27,7 @@ import {
 	PriorityPicker,
 	StatusPicker,
 } from "../components/edit-fields.tsx";
+import { IssueComments } from "../components/issue-comments.tsx";
 import { Markdown } from "../components/markdown.tsx";
 import { PriorityIcon, priorityText } from "../components/priority-icon.tsx";
 import { Problems } from "../components/problems.tsx";
@@ -63,6 +65,10 @@ export type Shown =
 			readonly childrenProgress: ChildrenProgress | null;
 			/** The milestone it is filed under; null when none. */
 			readonly milestone: MilestoneLink | null;
+			/** Its comments (ADR 0021): the count and the latest; null from a service older than v0.11. */
+			readonly comments: Comments | null;
+			/** Why its comments can't be read, when they can't. */
+			readonly commentsUnreadable: string | undefined;
 	  }
 	| { readonly kind: "summary"; readonly issue: IssueSummary };
 
@@ -113,6 +119,8 @@ export function useShownIssue(
 					children: query.data.children ?? [],
 					childrenProgress: query.data.children_progress ?? null,
 					milestone: query.data.milestone ?? null,
+					comments: query.data.comments ?? null,
+					commentsUnreadable: query.data.comments_unreadable,
 				}
 			: row === undefined
 				? null
@@ -426,6 +434,15 @@ export function IssueBody({
 			)}
 			{shown.kind === "full" && shown.children.length > 0 ? (
 				<SubIssues issues={shown.children} progress={shown.childrenProgress} project={project} />
+			) : null}
+			{shown.kind === "full" && shown.comments !== null ? (
+				<IssueComments
+					projectUid={projectUid}
+					issueRef={issueRef}
+					issueId={shown.issue.id}
+					comments={shown.comments}
+					unreadable={shown.commentsUnreadable}
+				/>
 			) : null}
 		</>
 	);

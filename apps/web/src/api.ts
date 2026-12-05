@@ -1,20 +1,22 @@
 import { createServiceClient, type ServiceClient } from "@shipfr/client";
-import type {
-	AgentList,
-	DocList,
-	DocShow,
-	IndexStatus,
-	IssueList,
-	IssueShow,
-	MilestoneList,
-	MilestoneShow,
-	ProjectDetail,
-	ProjectList,
-	ProjectSummary,
+import {
+	type AgentList,
+	COMMENTS_LIMIT_MAX,
+	type CommentView,
+	type DocList,
+	type DocShow,
+	type IndexStatus,
+	type IssueList,
+	type IssueShow,
+	type MilestoneList,
+	type MilestoneShow,
+	type ProjectDetail,
+	type ProjectList,
+	type ProjectSummary,
+	type SearchResult,
 } from "@shipfr/contracts";
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
 import { PAUSE_POLL_MS, type Pause, pauseOf } from "./paused.ts";
-import { type ShownResult, shownResult } from "./search.ts";
 import { ApiError, unwrap } from "./state.ts";
 
 /**
@@ -45,10 +47,47 @@ export const issuesQuery = (projectUid: string) =>
 export const issueQuery = (projectUid: string, ref: string) =>
 	queryOptions({
 		queryKey: ["project", projectUid, "issue", ref],
-		queryFn: (): Promise<IssueShow> =>
-			unwrap(service.showIssue({ scope: { cwd: NO_FOLDER, project: projectUid }, ref })),
+		queryFn: async (): Promise<IssueRead> => {
+			const result = await service.showIssue({
+				scope: { cwd: NO_FOLDER, project: projectUid },
+				ref,
+			});
+			if (!result.ok) throw new ApiError(result.error);
+			// A comments folder that can't be read is a warning, not a failed read (ADR 0021): the page says so.
+			const unreadable = result.warnings.find((w) => w.code === "comments.unreadable");
+			return unreadable === undefined
+				? result.value
+				: { ...result.value, comments_unreadable: unreadable.message };
+		},
 		// An issue that is gone stays gone: say so at once rather than after retries.
 		retry: false,
+	});
+
+/** An issue as the app reads it: `showIssue`'s value, and why its comments can't be read, when they can't. */
+export type IssueRead = IssueShow & { readonly comments_unreadable?: string };
+
+/**
+ * Every comment of an issue, oldest first (ADR 0021): read page by page when the reader asks for the ones before the
+ * latest `showIssue` carries. Under the issue's key, so a change in the project reads them again.
+ */
+export const commentsQuery = (projectUid: string, ref: string) =>
+	queryOptions({
+		queryKey: ["project", projectUid, "issue", ref, "comments"],
+		queryFn: async (): Promise<readonly CommentView[]> => {
+			const all: CommentView[] = [];
+			for (;;) {
+				const page = await unwrap(
+					service.listComments({
+						scope: { cwd: NO_FOLDER, project: projectUid },
+						ref,
+						limit: COMMENTS_LIMIT_MAX,
+						offset: all.length,
+					}),
+				);
+				all.push(...page.comments);
+				if (page.comments.length === 0 || all.length >= page.total) return all;
+			}
+		},
 	});
 
 /** A project's mounts and documents (`listDocs`): the docs view's tree. */
@@ -130,14 +169,12 @@ export const SEARCH_VIEW_LIMIT = 50;
 export const searchQuery = (query: string, projectUid: string | null) =>
 	queryOptions({
 		queryKey: ["search", projectUid ?? "all", query],
-		queryFn: async (): Promise<ShownResult> =>
-			shownResult(
-				await unwrap(
-					service.search(
-						projectUid === null
-							? { scope: { cwd: NO_FOLDER }, all: true, query, limit: SEARCH_VIEW_LIMIT }
-							: { scope: { cwd: NO_FOLDER, project: projectUid }, query, limit: SEARCH_VIEW_LIMIT },
-					),
+		queryFn: (): Promise<SearchResult> =>
+			unwrap(
+				service.search(
+					projectUid === null
+						? { scope: { cwd: NO_FOLDER }, all: true, query, limit: SEARCH_VIEW_LIMIT }
+						: { scope: { cwd: NO_FOLDER, project: projectUid }, query, limit: SEARCH_VIEW_LIMIT },
 				),
 			),
 		placeholderData: keepPreviousData,

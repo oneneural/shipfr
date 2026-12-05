@@ -102,7 +102,7 @@ export type {
 	WritePlan,
 	WrittenFile,
 } from "./ports.ts";
-export { PortFailure } from "./ports.ts";
+export { COMMENTS_SCOPE, PortFailure } from "./ports.ts";
 export {
 	createReconciler,
 	type ReconcileOptions,

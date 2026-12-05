@@ -52,6 +52,12 @@ export interface MountFilter {
 	wanted(name: string): boolean;
 }
 
+/**
+ * How a hint of the project's folder watcher, and a reconcile's scope, name a comment file (ADR 0021, SHIP-300.5):
+ * `comments/<name>`, which no issue file's name can be (they have no `/`); `comments/` alone names every comment file.
+ */
+export const COMMENTS_SCOPE = "comments/";
+
 /** A mount as the service's watching of its folders is given it: its path relative to the root, and its walk's filter. */
 export interface WatchMount {
 	readonly path: string;

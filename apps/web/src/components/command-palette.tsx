@@ -63,7 +63,7 @@ import {
 	type PaletteSection,
 	paletteSections,
 } from "../palette.ts";
-import { queryOf } from "../search.ts";
+import { paletteHits, queryOf } from "../search.ts";
 import { newProject, paletteRequest, reference, useShortcuts } from "../shortcuts.ts";
 import { projectName, projectRef } from "../state.ts";
 import { StatesContext, viewStates } from "../statuses.ts";
@@ -344,7 +344,7 @@ export function CommandPalette({
 		if (list !== null) return choiceSections(list, text);
 		return paletteSections(context, text, {
 			issues: current === undefined ? [] : (currentList.data?.issues ?? []),
-			hits: searching ? search.data?.hits : undefined,
+			hits: searching && search.data !== undefined ? paletteHits(search.data.hits) : undefined,
 		});
 	}, [open, list, text, context, current, currentList.data, searching, search.data]);
 	const flat = useMemo(() => sections.flatMap((section) => section.items), [sections]);

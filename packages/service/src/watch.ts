@@ -13,7 +13,10 @@ export interface WatchedProject {
 	readonly added_at: string;
 }
 
-/** Which issue files to look at: every file, or these names (none: only the descriptor). */
+/**
+ * Which files to look at: every file, or these names (none: only the descriptor). A name is an issue file's, or
+ * `comments/<name>` for a comment file, or `comments/` for every comment file (core's `COMMENTS_SCOPE`).
+ */
 export type WatchScope = "all" | readonly string[];
 
 /** A project's mount as the reconciler gives it and the folder watcher takes it: its path and its walk's filter. */

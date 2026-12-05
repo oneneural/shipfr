@@ -324,7 +324,8 @@ function refuse(c: Context, status: 401 | 403, reason: RefusedReason, message: s
 }
 
 /**
- * The methods a signed-in browser may call (ADR 0020): the reads the web app uses, creating an issue, editing one,
+ * The methods a signed-in browser may call (ADR 0020): the reads the web app uses (an issue's comments among them,
+ * SHIP-300.5; adding one needs the token), creating an issue, editing one,
  * moving one in the manual order (SHIP-289.3), ending a project's claims after a confirmation (SHIP-289.9) and
  * creating a project in the home (SHIP-299.3). Everything else, adding an existing folder, the home, binding, mount,
  * import, workflow, document, milestone, agent and execution writes, every other claim write and the index rebuild,
@@ -335,6 +336,7 @@ const BROWSER_METHODS: readonly Method[] = [
 	"showProject",
 	"listIssues",
 	"showIssue",
+	"listComments",
 	"listMilestones",
 	"showMilestone",
 	"listDocs",
