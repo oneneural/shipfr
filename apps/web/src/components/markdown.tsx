@@ -48,6 +48,7 @@ import {
 import { cn } from "../lib/cn.ts";
 import { ApiError } from "../state.ts";
 import { StatesContext, statusLabel } from "../statuses.ts";
+import { DiagramBlock, isDiagramFence } from "./diagram.tsx";
 import { highlightCode } from "./highlight.ts";
 import {
 	anchorHeadings,
@@ -390,11 +391,19 @@ function Callout({ kind, children }: { kind: CalloutKind; children: ReactNode })
 	);
 }
 
-/** The little of hast the code block reads: its text, to copy. */
+/** The little of hast the code block reads: its text, to copy, and its `code` element's language. */
 interface HastNode {
 	type: string;
+	tagName?: string;
 	value?: string;
+	properties?: { className?: unknown };
 	children?: HastNode[];
+}
+
+/** Whether a `pre` holds a ```mermaid fence, drawn as a diagram. */
+function holdsDiagram(pre: HastNode | undefined): boolean {
+	const code = pre?.children?.find((child) => child.type === "element" && child.tagName === "code");
+	return isDiagramFence(code?.properties?.className);
 }
 
 function hastText(node: HastNode | undefined): string {
@@ -692,7 +701,10 @@ const SHARED: Components = {
 			{...props}
 		/>
 	),
-	pre: ({ node, children }) => <CodeBlock text={hastText(node)}>{children}</CodeBlock>,
+	pre: ({ node, children }) => {
+		const code = <CodeBlock text={hastText(node)}>{children}</CodeBlock>;
+		return holdsDiagram(node) ? <DiagramBlock text={hastText(node)} source={code} /> : code;
+	},
 	table: ({ node: _node, ...props }) => (
 		<div className="my-3 overflow-x-auto overscroll-x-none">
 			<table className="w-full border-collapse text-left text-sm" {...props} />
@@ -923,7 +935,7 @@ const REHYPE: Options["rehypePlugins"] = [highlightCode];
 /**
  * Markdown from a file, safely: an issue's body or a document, as GitHub-flavoured Markdown turned into React
  * elements, never `innerHTML`. Raw HTML in the text is shown as text (only an exact `<details>` section is read),
- * images load only from the project through the service, and only where the page names their source (`images`), fenced code is highlighted from a pinned set of languages and can be copied, and only `http`,
+ * images load only from the project through the service, and only where the page names their source (`images`), fenced code is highlighted from a pinned set of languages and can be copied, a ```mermaid fence is drawn as a diagram (./diagram.tsx), and only `http`,
  * `https` and `mailto` links leave the app; a document's relative link to another of the project's documents opens it
  * in the app (`docLinks`), and an issue ID opens that issue (`issueRefs`). Callouts and heading anchors as on GitHub.
  * See apps/web/docs/markdown.md.

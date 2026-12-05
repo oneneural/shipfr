@@ -92,6 +92,7 @@ Runs `shipfr mcp start`: the server on the process's stdin and stdout, logs on s
 Bundles and packs the tarball:
 
 - with the licenses of code a package carries inside its own files, listed in `vendored.ts` with their texts in `licenses/`;
+- judging each license in `third-party.ts`: the allowlist, an SPDX `OR` by its allowed alternative, and the few manifests without a `license` field by their license file;
 - adds the built web app and checks its packages' licenses too (OFL-1.1 only for font files).
 
 ### `scripts/smoke.ts`

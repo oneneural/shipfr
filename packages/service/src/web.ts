@@ -1,12 +1,16 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-/** The headers on every page, asset and sign-in answer: nothing from elsewhere, no framing, no referrer. */
+/**
+ * The headers on every page, asset and sign-in answer: nothing from elsewhere, no framing, no referrer. Script runs
+ * only from the app's own files. Inline style is allowed for Mermaid diagrams, which style their own SVG as they are
+ * drawn (SHIP-305.4); a style can't run code, and every load stays on this origin (ADR 0007).
+ */
 export const PAGE_HEADERS: Readonly<Record<string, string>> = {
 	"content-security-policy": [
 		"default-src 'self'",
 		"script-src 'self'",
-		"style-src 'self'",
+		"style-src 'self' 'unsafe-inline'",
 		"img-src 'self' data:",
 		"font-src 'self'",
 		"connect-src 'self'",

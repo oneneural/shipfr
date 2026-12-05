@@ -22,7 +22,16 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { rolldown } from "rolldown";
 import { bundleTarget } from "./node-target.ts";
-import { VENDORED } from "./vendored.ts";
+import {
+	type Allows,
+	type Manifest,
+	PackError,
+	permissive,
+	permissiveOrFonts,
+	readManifest,
+	type ThirdParty,
+	thirdParty,
+} from "./third-party.ts";
 
 const app = fileURLToPath(new URL("..", import.meta.url));
 const entry = join(app, "dist", "bin.js");
@@ -32,49 +41,6 @@ const stage = join(out, "package");
 const web = join(app, "web");
 /** The web build's list of every `node_modules` file it took in, which the pack names in the notices. */
 const webBundled = join(web, ".vite", "bundled.json");
-
-// Licenses a bundled package may carry: permissive, compatible with ShipFR's own AGPL-3.0-or-later.
-const ALLOWED_LICENSES = new Set([
-	"MIT",
-	"ISC",
-	"BSD-2-Clause",
-	"BSD-3-Clause",
-	"Apache-2.0",
-	"0BSD",
-]);
-
-/**
- * Fonts may also be OFL-1.1 (ADR 0007): the license covers the font files only, and embedding them in an app leaves
- * ShipFR's own license open. A package under it may contribute nothing but font files.
- */
-const FONT_LICENSE = "OFL-1.1";
-const FONT_FILE = /\.woff2$/;
-
-/** Whether a package's license may ship, given the files of it that went into the bundle. */
-type Allows = (license: string, files: readonly string[]) => boolean;
-const permissive: Allows = (license) => ALLOWED_LICENSES.has(license);
-const permissiveOrFonts: Allows = (license, files) =>
-	permissive(license, files) ||
-	(license === FONT_LICENSE && files.length > 0 && files.every((file) => FONT_FILE.test(file)));
-
-interface Manifest {
-	readonly name: string;
-	readonly version: string;
-	readonly description?: string;
-	readonly license?: string;
-	readonly homepage?: string;
-	readonly repository?: Readonly<Record<string, string>>;
-	readonly engines?: Readonly<Record<string, string>>;
-}
-
-interface ThirdParty {
-	readonly name: string;
-	readonly version: string;
-	readonly license: string;
-	readonly text: string;
-	/** The bundled package whose own files carry this one's code. */
-	readonly inside?: string;
-}
 
 interface PackedFile {
 	readonly path: string;
@@ -86,109 +52,22 @@ function fail(message: string): never {
 	process.exit(1);
 }
 
-function readManifest(folder: string): Manifest {
-	return JSON.parse(readFileSync(join(folder, "package.json"), "utf8")) as Manifest;
-}
-
-/** The package folder a bundled module came from, when it came from node_modules. */
-function packageRoot(moduleId: string): string | undefined {
-	const marker = `${sep}node_modules${sep}`;
-	const at = moduleId.lastIndexOf(marker);
-	if (at < 0) return undefined;
-	const rest = moduleId.slice(at + marker.length).split(sep);
-	const name = rest[0]?.startsWith("@") ? rest.slice(0, 2) : rest.slice(0, 1);
-	return join(moduleId.slice(0, at + marker.length), ...name);
-}
-
-function licenseText(root: string, name: string): string {
-	const file = readdirSync(root).find((entry) => /^(licen[cs]e|copying)(\.|$)/i.test(entry));
-	if (file === undefined) fail(`${name} has no license file to ship with the bundle`);
-	const text = readFileSync(join(root, file), "utf8").trim();
-	// An Apache-2.0 package's NOTICE file must ship with it too (section 4d).
-	const notice = readdirSync(root).find((entry) => /^notice(\.|$)/i.test(entry));
-	return notice === undefined
-		? text
-		: `${text}\n\n${notice}:\n\n${readFileSync(join(root, notice), "utf8").trim()}`;
-}
-
-/** `ajv@8.18.0` from a pnpm folder name such as `ajv-formats@3.0.1_ajv@8.18.0` or `@cfworker+json-schema@4.1.1`. */
-function fromPnpmFolder(folder: string): { name: string; version: string } | undefined {
-	const match = /^((?:@[^+/]+\+)?[^@/]+)@([^_/]+)/.exec(folder);
-	if (match?.[1] === undefined || match[2] === undefined) return undefined;
-	return { name: match[1].replace("+", "/"), version: match[2] };
-}
-
-/**
- * Code a bundled package ships pre-bundled inside its own files (the MCP SDK carries ajv, for one), found by the
- * \`node_modules/.pnpm/<name>@<version>\` region markers its build left in them. Each must be in \`VENDORED\`, at that
- * version, with a license from the allowlist and its text in \`licenses/\`.
- */
-function vendored(moduleIds: readonly string[], packages: ReadonlySet<string>): ThirdParty[] {
-	const found = new Map<string, string>();
-	for (const id of moduleIds) {
-		if (id.startsWith("\0") || packageRoot(id) === undefined) continue;
-		const code = readFileSync(id, "utf8");
-		for (const [, folder] of code.matchAll(/node_modules\/\.pnpm\/([^/"'\s]+)\//g)) {
-			const at = folder === undefined ? undefined : fromPnpmFolder(folder);
-			if (at === undefined || packages.has(at.name)) continue;
-			const seen = found.get(at.name);
-			if (seen !== undefined && seen !== at.version)
-				fail(`the bundle vendors ${at.name} at both ${seen} and ${at.version}`);
-			found.set(at.name, at.version);
-		}
+/** The bundle's third-party packages (third-party.ts), or the pack stops with why one is refused. */
+function judged(moduleIds: readonly string[], allows: Allows = permissive): ThirdParty[] {
+	try {
+		return thirdParty(moduleIds, allows);
+	} catch (error) {
+		if (error instanceof PackError) fail(error.message);
+		throw error;
 	}
-	return [...found].map(([name, version]) => {
-		const known = VENDORED.find((entry) => entry.name === name);
-		if (known === undefined) {
-			fail(
-				`the bundle vendors ${name}@${version}, which is not in scripts/vendored.ts; add it with its license`,
-			);
-		}
-		if (known.version !== version) {
-			fail(`the bundle vendors ${name}@${version}, but scripts/vendored.ts has ${known.version}`);
-		}
-		if (!ALLOWED_LICENSES.has(known.license)) {
-			fail(`${name}@${version} is ${known.license}, which is not in the license allowlist`);
-		}
-		const text = readFileSync(join(app, "licenses", known.file), "utf8").trim();
-		return { name, version, license: known.license, text, inside: known.inside };
-	});
-}
-
-/** Every third-party package inside the bundle, each with its license, refusing any outside the allowlist. */
-function thirdParty(moduleIds: readonly string[], allows: Allows = permissive): ThirdParty[] {
-	const roots = new Map<string, string[]>();
-	for (const id of moduleIds) {
-		if (id.startsWith("\0")) continue; // rolldown's own runtime helpers
-		const root = packageRoot(id);
-		if (root !== undefined) roots.set(root, [...(roots.get(root) ?? []), id]);
-		else if (!id.startsWith(join(app, "..", "..")))
-			fail(`unexpected module outside the repo: ${id}`);
-	}
-	const own = [...roots].map(([root, files]) => {
-		const manifest = readManifest(root);
-		const license = manifest.license ?? "UNKNOWN";
-		if (!allows(license, files)) {
-			fail(
-				`${manifest.name}@${manifest.version} is ${license}, which is not in the license allowlist`,
-			);
-		}
-		return {
-			name: manifest.name,
-			version: manifest.version,
-			license,
-			text: licenseText(root, manifest.name),
-		};
-	});
-	const inside = vendored(moduleIds, new Set(own.map((p) => p.name)));
-	return [...own, ...inside].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 function sections(packages: readonly ThirdParty[]): string {
 	return packages
 		.map((p) => {
 			const inside = p.inside === undefined ? "" : ` (inside ${p.inside})`;
-			return `### ${p.name} ${p.version}\n\nLicense: ${p.license}${inside}\n\n\`\`\`text\n${p.text}\n\`\`\`\n`;
+			const offered = p.offered === undefined ? "" : ` (chosen from ${p.offered})`;
+			return `### ${p.name} ${p.version}\n\nLicense: ${p.license}${offered}${inside}\n\n\`\`\`text\n${p.text}\n\`\`\`\n`;
 		})
 		.join("\n");
 }
@@ -215,7 +94,7 @@ function stageWeb(): ThirdParty[] {
 		filter: (path) => relative(web, path).split(sep)[0] !== ".vite",
 	});
 	const files = JSON.parse(readFileSync(webBundled, "utf8")) as string[];
-	return thirdParty(files, permissiveOrFonts);
+	return judged(files, permissiveOrFonts);
 }
 
 /** The web app's own size by kind, as the handover records it. */
@@ -257,7 +136,7 @@ async function bundle(target: string): Promise<ThirdParty[]> {
 	checkOnlyBuiltins([...chunk.imports, ...chunk.dynamicImports], chunk.code);
 	if (!chunk.code.startsWith("#!/usr/bin/env node\n")) fail("the bundle lost its #! line");
 	chmodSync(join(stage, "dist", "bin.js"), 0o755);
-	return thirdParty(chunk.moduleIds);
+	return judged(chunk.moduleIds);
 }
 
 function stageManifest(source: Manifest): void {

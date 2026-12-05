@@ -51,16 +51,31 @@ function bundledFiles(): Plugin {
 	};
 }
 
+/**
+ * Packages mermaid imports that never enter the build (SHIP-305.4): elkjs, whose license is outside the pack's
+ * allowlist (diagrams use dagre instead), and KaTeX, which mermaid only calls for math in HTML labels, which are off.
+ * Each is swapped for a stub that throws if it is ever reached.
+ */
+const stubbed = [
+	{
+		find: /^elkjs\/lib\/elk\.bundled\.js$/,
+		replacement: fileURLToPath(new URL("src/stubs/elk.ts", import.meta.url)),
+	},
+	{ find: /^katex$/, replacement: fileURLToPath(new URL("src/stubs/katex.ts", import.meta.url)) },
+];
+
 export default defineConfig({
 	// First, so it reads each stylesheet before Tailwind compiles it.
 	plugins: [bundledFiles(), react(), tailwindcss()],
+	resolve: { alias: stubbed },
 	build: {
 		outDir,
 		emptyOutDir: true,
 		assetsInlineLimit: 0,
 		sourcemap: false,
-		// One bundle is right for an app served from this machine: nothing to gain from splitting it. About 835 kB
-		// since the code highlighter's pinned grammars (SHIP-13.5, about 73 kB).
+		// One bundle is right for an app served from this machine: nothing to gain from splitting it. The one exception
+		// is the diagram renderer (mermaid, SHIP-305.4), about 3.6 MB in lazy chunks that a page loads only when it shows
+		// a diagram, so the first load doesn't carry it. The entry's own size is SHIP-148's (a performance budget).
 		chunkSizeWarningLimit: 900,
 	},
 });
