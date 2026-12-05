@@ -130,7 +130,7 @@ In this order, against the installed tarball:
     - It answers the project's page (`/projects/ATL`) with no code. An old sign-in link answers `303` to its page and sets no cookie.
     - The app's page (with its CSP) and its script load from the installed `web/`.
     - With no token or cookie, the page's API call lists the project, and `listIssues` and `showIssue` give its issues (each with `updated_at`) and one with its body. A link to that issue's page loads the app.
-    - With the docs mounted and linked to `ATL-42`, a document page (`/projects/ATL/docs/docs/guide.md`) loads under the same CSP, which allows nothing from elsewhere, and the installed script has the docs view.
+    - With the docs mounted and linked to `ATL-42`, a document page (`/projects/ATL/docs/docs/guide.md`) loads under the same CSP, which allows nothing from elsewhere, and the installed app has the docs view, in the chunk its script names.
     - `showDoc` answers the document with `ATL-42` linked, and a path outside the mount with `not_found.document`. Another site's page is refused (403), and the page can't stop the service without the token (401). Then the service stops.
 17. **The journey helper** (`apps/shipfr/scripts/journey.ts`) against the installed binary, with scripted agents and no model:
     - Two MCP agents racing for a claim, a stale edit, the service killed mid-write and recovered, and the search index deleted and rebuilt.
