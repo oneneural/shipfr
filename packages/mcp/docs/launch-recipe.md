@@ -6,7 +6,7 @@ A claim stops two agents from doing the same work only if whoever starts the wor
 2. **Got it** (`ok: true`): create the worktree, then start the runner (the agent session that does the work). Move the issue to In Progress with the `revision` the answer gave.
 3. **Didn't get it:** `ready.none` (nothing is ready; exit 3) or `conflict.claim_held` (someone else holds it; exit 4). Exit without creating a worktree or starting a runner. Any other error: stop and report it, also creating nothing.
 
-`journey.ts` proves it: two scripted launchers race for one Ready issue, the winner makes a worktree and moves the issue to In Progress, and the loser exits with no second worktree in `git worktree list` ([the M1 journey](../../../docs/m1-journey.md), run by `pnpm release:smoke` with the network denied).
+`journey.ts` proves it: two scripted launchers race for one Ready issue, the winner makes a worktree and moves the issue to In Progress, and the loser exits with no second worktree in `git worktree list` (the journey helper, `apps/shipfr/scripts/journey.ts`, run by `pnpm release:smoke` with the network denied).
 
 ## Who holds the claim
 

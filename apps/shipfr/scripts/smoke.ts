@@ -2140,7 +2140,7 @@ try {
 	);
 	servicePid = undefined;
 
-	// The journey helper (docs/m1-journey.md, docs/m2-journey.md) against the installed binary: two MCP agents racing
+	// The journey helper (scripts/journey.ts) against the installed binary: two MCP agents racing
 	// for a claim, a stale edit, the service killed mid-write and recovered, the search index deleted and rebuilt, an
 	// agent refused Review until it checks its acceptance criteria, two launchers racing through the launch recipe in a
 	// Git repository, the loser making no worktree, and doc-1's M2 loop: mcp doctor, two agents under profiles racing
