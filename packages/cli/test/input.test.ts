@@ -628,3 +628,45 @@ describe("issue create --dry-run", () => {
 		});
 	});
 });
+
+describe("issue edit's output names linked issues by ID and title", () => {
+	const PREREQ = "01a243f1-0000-7000-8000-000000000002";
+	const OLD = "01a243f1-0000-7000-8000-000000000003";
+	const GONE = "01a243f1-0000-7000-8000-000000000009";
+	const PARENT = "01a243f1-0000-7000-8000-000000000001";
+	const { move: _move, ...unmoved } = DRY_EDIT;
+	const linked: IssueEdit = {
+		...unmoved,
+		changes: [
+			{ field: "parent_uid", previous: null, value: PARENT },
+			{ field: "blocked_by", previous: [OLD, GONE], value: [OLD, GONE, PREREQ] },
+		],
+		links: [
+			{ uid: PARENT, resolved: true, id: "ATL-1", title: "Trips", status: "todo" },
+			{ uid: OLD, resolved: true, id: "ATL-3", title: "Old", status: "done" },
+			{ uid: GONE, resolved: false, id: null, title: null, status: null },
+			{ uid: PREREQ, resolved: true, id: "ATL-2", title: "Other", status: "todo" },
+		],
+	};
+
+	it("for the parent and what it waits on, keeping the UID of one that resolves to nothing", async () => {
+		const { api } = recording({ ok: true, value: linked, warnings: [] });
+		const result = await run(["issue", "edit", "ATL-42", "--input", "-", "--dry-run"], api, {
+			stdin: encoder.encode('{"parent": "ATL-1", "add_blocked_by": ["ATL-2"]}'),
+		});
+		expect(result.code).toBe(0);
+		expect(result.stdout).toContain("Parent    (none) -> ATL-1  Trips\n");
+		expect(result.stdout).toContain(
+			`Waits on  ATL-3  Old, ${GONE} -> ATL-3  Old, ${GONE}, ATL-2  Other\n`,
+		);
+		expect(result.stdout).not.toContain(PREREQ);
+		expect(result.stdout).not.toContain(PARENT);
+	});
+
+	it("and still prints UIDs from a service that sends no links", async () => {
+		const { links: _links, ...old } = linked;
+		const { api } = recording({ ok: true, value: old, warnings: [] });
+		const result = await run(["issue", "edit", "ATL-42", "--parent", "ATL-1"], api);
+		expect(result.stdout).toContain(`Parent    (none) -> ${PARENT}\n`);
+	});
+});

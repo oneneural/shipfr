@@ -251,3 +251,22 @@ describe("a create's dry run", () => {
 		expect(later).toMatchObject({ dry_run: true, issue: { id: "ATL-3", title: "y" } });
 	});
 });
+
+describe("an edit's links", () => {
+	it("name the parent and the prerequisites by ID and title, before and after, dry run or not", async () => {
+		const t = atlas();
+		t.content.issue(ROOT, "ATL-2-two.md", issueText(2, { title: "Two" }));
+		t.content.issue(ROOT, "ATL-3-three.md", issueText(3, { title: "Three" }));
+		const two = { resolved: true, id: "ATL-2", title: "Two", status: "todo" };
+		const three = { resolved: true, id: "ATL-3", title: "Three", status: "todo" };
+		for (const dry_run of [true, false]) {
+			const added = value(
+				await t.edit({ ref: "ATL-1", parent: "ATL-2", add_blocked_by: ["ATL-3"], dry_run }),
+			);
+			expect(added.links).toMatchObject([two, three]);
+		}
+		const moved = value(await t.edit({ ref: "ATL-1", parent: null, remove_blocked_by: ["ATL-3"] }));
+		expect(moved.links).toMatchObject([two, three]);
+		expect(value(await t.edit({ ref: "ATL-1", title: "Plain" })).links).toBeUndefined();
+	});
+});

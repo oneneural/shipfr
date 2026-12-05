@@ -548,6 +548,11 @@ export interface IssueEdit {
 	readonly dependencies?: DependencyEdit;
 	/** What a criteria command did with each item it named (ADR 0012); absent for other edits. */
 	readonly criteria?: CriteriaEdit;
+	/**
+	 * The issues the UIDs in `changes` name (the `parent_uid` and `blocked_by` values, before and after), each once, in
+	 * the order they first appear, so a client shows them by ID and title (SHIP-300.6); absent when no change names one.
+	 */
+	readonly links?: readonly Blocker[];
 	/** What a section write did (ADR 0017); absent for other edits. */
 	readonly section?: SectionEdit;
 	/**

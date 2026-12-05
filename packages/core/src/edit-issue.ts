@@ -1,4 +1,5 @@
 import {
+	type Blocker,
 	CLAIM_PROTECTED_FIELDS,
 	type ClaimHolder,
 	type CriteriaEdit,
@@ -19,7 +20,7 @@ import {
 import { applyBodyLines, type BodyLineEdit } from "@shipfr/markdown";
 import { attributionOf, fenceCheck, holdsLiveClaim, parseActor, parseHolder } from "./claims.ts";
 import { criteriaEditOf, flipsABox, planCriteria, planHolds, readCriteria } from "./criteria.ts";
-import { nextBlockedBy } from "./dependencies.ts";
+import { blockerOf, nextBlockedBy } from "./dependencies.ts";
 import { findDocument, refusedDocument } from "./docs.ts";
 import {
 	type AskedValues,
@@ -436,23 +437,27 @@ export async function editIssue(
 					changed: readonly FieldChange[],
 					now: string,
 					updatedAt: string | null = detail.updated_at,
-				): IssueEdit => ({
-					project: refOf(current),
-					issue: {
-						...applied(summarizeIssue(detail), changed),
+				): IssueEdit => {
+					const links = linksOf(changed, loaded.value);
+					return {
+						project: refOf(current),
+						issue: {
+							...applied(summarizeIssue(detail), changed),
+							revision: now,
+							updated_at: updatedAt,
+						},
+						change: changed.length === 0 ? "unchanged" : "replaced",
+						changes: changed,
+						...(dependencies === undefined ? {} : { dependencies }),
+						...(criteriaEdit === undefined ? {} : { criteria: criteriaEdit }),
+						...(links.length === 0 ? {} : { links }),
+						...(sectionEdit === undefined ? {} : { section: sectionEdit }),
+						...(move === undefined ? {} : { move }),
+						previous_status: previousStatus,
+						previous_revision: revision,
 						revision: now,
-						updated_at: updatedAt,
-					},
-					change: changed.length === 0 ? "unchanged" : "replaced",
-					changes: changed,
-					...(dependencies === undefined ? {} : { dependencies }),
-					...(criteriaEdit === undefined ? {} : { criteria: criteriaEdit }),
-					...(sectionEdit === undefined ? {} : { section: sectionEdit }),
-					...(move === undefined ? {} : { move }),
-					previous_status: previousStatus,
-					previous_revision: revision,
-					revision: now,
-				});
+					};
+				};
 				// A dry run answers what the write would: every check passed, and nothing is written.
 				if (dryRun) return success({ ...result(changes, revision), dry_run: true as const });
 				// A check writes nothing: the move would be allowed, and every other check passed.
@@ -821,4 +826,24 @@ export function short(revision: string): string {
 	return revision.length === FULL_REVISION_LENGTH
 		? revision.slice(0, "sha256:".length + 12)
 		: revision;
+}
+
+/**
+ * The issues the changes' UIDs name (`parent_uid` and `blocked_by`, before and after), each once, from the files read
+ * under the lock, so the answer can show them by ID and title (SHIP-300.6).
+ */
+function linksOf(changes: readonly FieldChange[], files: readonly IssueFile[]): Blocker[] {
+	const uids: string[] = [];
+	const add = (uid: string | null): void => {
+		if (uid !== null && !uids.includes(uid)) uids.push(uid);
+	};
+	for (const change of changes) {
+		if (change.field === "parent_uid") {
+			add(change.previous);
+			add(change.value);
+		} else if (change.field === "blocked_by") {
+			for (const uid of [...change.previous, ...change.value]) add(uid);
+		}
+	}
+	return uids.map((uid) => blockerOf(files, uid));
 }
