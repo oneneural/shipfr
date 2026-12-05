@@ -5,7 +5,7 @@ import type {
 	ProjectUnregisterResult,
 	ShipfrError,
 } from "@shipfr/contracts";
-import { liveClaims } from "./claims.ts";
+import { liveClaims, parseActor } from "./claims.ts";
 import { publish } from "./events.ts";
 import { failure, success } from "./outcome.ts";
 import type { Ports, RegistryDecision, RegistryEntry } from "./ports.ts";
@@ -26,6 +26,7 @@ export function changeArchive(
 	ports: Ports,
 	project: ProjectDetail,
 	change: ArchiveChange,
+	actor: string | null = null,
 ): Promise<Outcome<ProjectArchiveResult>> {
 	return ports.locks.withProjectLock(project.uid, async () => {
 		if (change === "archive") {
@@ -46,8 +47,14 @@ export function changeArchive(
 		const entry = decision.entry;
 		const changed = decision.kind === "archive";
 		const now = { ...summarize(project), archived_at: entry.archived_at ?? null };
-		if (changed)
-			announce(ports, project, change === "archive" ? "project.archived" : "project.unarchived");
+		if (changed) {
+			announce(
+				ports,
+				project,
+				change === "archive" ? "project.archived" : "project.unarchived",
+				actor,
+			);
+		}
 		const ref = refFor(project);
 		return success({
 			changed,
@@ -69,6 +76,7 @@ export function changeArchive(
 export function unregisterProject(
 	ports: Ports,
 	project: ProjectDetail,
+	actor: string | null = null,
 ): Promise<Outcome<ProjectUnregisterResult>> {
 	return ports.locks.withProjectLock(project.uid, async () => {
 		if (project.state !== "missing") {
@@ -81,7 +89,7 @@ export function unregisterProject(
 			return { kind: "unregister", entry: now };
 		});
 		if (decision.kind === "refuse") return { ok: false, error: decision.error };
-		announce(ports, project, "project.unregistered");
+		announce(ports, project, "project.unregistered", actor);
 		return success({
 			project: { ...summarize(project), archived_at: archivedAt(decision.entry) },
 			undo: `shipfr project add ${quoted(project.path)}`,
@@ -139,6 +147,7 @@ function announce(
 	ports: Ports,
 	project: ProjectDetail,
 	kind: "project.archived" | "project.unarchived" | "project.unregistered",
+	actor: string | null,
 ): void {
 	publish(ports.events, {
 		kind,
@@ -147,6 +156,7 @@ function announce(
 		issue: null,
 		revision: null,
 		fields: null,
+		...(actor === null ? {} : { actor }),
 	});
 }
 
@@ -174,6 +184,12 @@ function archivedAt(entry: RegistryEntry): string | null {
 
 function quoted(path: string): string {
 	return /^[\w@%+=:,./~-]+$/.test(path) ? path : `'${path.replaceAll("'", `'\\''`)}'`;
+}
+
+/** Who the call names, checked as a claim's actor is (ADR 0020, SHIP-301); null for none. */
+export function checkActor(actor: unknown): Outcome<string | null> {
+	if (actor === undefined) return success(null);
+	return parseActor(actor);
 }
 
 /** The refusal for an empty or missing reference. */

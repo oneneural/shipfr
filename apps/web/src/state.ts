@@ -39,6 +39,21 @@ export function accessOf(error: unknown): Access {
 	return "error";
 }
 
+/**
+ * Answers a retry can't change, so a read shows them on the first one (SHIP-301): a project whose folder is missing or
+ * unmounted stays so until the person brings it back, and a live event reads it again then.
+ */
+const SETTLED: ReadonlySet<string> = new Set(["project.unavailable"]);
+
+/**
+ * Whether a failed read is tried again: at most twice, and only when the failure may pass. A service that refused the
+ * page or stopped won't answer a retry either, nor will an unavailable project.
+ */
+export function retries(failures: number, error: unknown): boolean {
+	if (failures >= 2 || accessOf(error) !== "error") return false;
+	return !(error instanceof ApiError && SETTLED.has(error.error.code));
+}
+
 /** The reference a project's page goes by: its key, readable and stable, else its uid. */
 export function projectRef(project: Pick<ProjectSummary, "key" | "uid">): string {
 	return project.key ?? project.uid;

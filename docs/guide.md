@@ -19,7 +19,13 @@ shipfr workspace                      # where ShipFR keeps its registry
 mv ~/dev/my-project ~/work/my-project
 cd ~/work/my-project
 shipfr project relocate               # point the registration here; the project's files are not touched
+
+shipfr project archive MYP            # hide it from the sidebar, ready work and search, and stop its writes
+shipfr project unarchive MYP          # bring it back
+shipfr project unregister MYP         # forget it on this machine; `shipfr project add` in its folder brings it back
 ```
+
+None of the three touches a project file: they change only this machine's registry, and each prints its undo. The web app's projects page archives and unarchives a project too, from the row's actions menu (Tab from the selected row, or click `…`); unregistering stays in the terminal. A project whose folder is missing or unmounted shows as unavailable, never as empty: name it by its UID or path (`shipfr project list` shows both), since its key is in the folder.
 
 ### Issues
 
@@ -241,7 +247,7 @@ There is no sign-in: the board opens at `http://127.0.0.1:<port>/` in any browse
 - **Issues:** a project's issues grouped by workflow state, filtered and sorted, as a list or a board. Drag (or ⌥ ↑ ↓) to put issues in order; drag a card to another column to change its status where the workflow allows.
 - **An issue** opens as a full page or in a pane beside the list: its body rendered as Markdown (safely: no HTML, remote images or unsafe links; local images show, [below](#images-in-docs-and-issues)), criteria you can tick, sub-issues, milestone, links, claims and comments.
 - **Edit in place:** title, status, priority, assignee and labels. A field someone else changed since you opened it shows both values; nothing is overwritten silently ([ADR 0020](adr/0020-browser-writes.md)).
-- **Backlog, Blocked, Milestones, Docs, Overview and Projects** views, and search across issues, documents and comments (`/`).
+- **Backlog, Blocked, Milestones, Docs, Overview and Projects** views, and search across issues, documents and comments (`/`). The Projects view creates a project, and archives or unarchives one from its row's actions menu.
 - **Agents:** each agent holding a claim, what it works on, when it was last heard from (`12 s ago`), whether it waits for you and its question, its phase and latest progress report; then recent handoffs and submits, each with its full record. An issue shows its agent's work the same way. Every project's agents, or one project's (G then A).
 - **Keyboard first:** ⌘K (Ctrl+K) opens the command palette; `?` lists every shortcut; `C` creates an issue; G then a letter goes to a view.
 - **The status bar** says whether your edits saved, which conflicts wait, whether the page is live, the index's state and how many agents hold claims (a link to the agents view, where Reset claims… is).

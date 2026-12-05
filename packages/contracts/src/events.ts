@@ -122,7 +122,8 @@ export interface RecordChange {
 	 * Who made an `issue.edited` the service wrote, when the edit named someone: the claim holder's actor, else the
 	 * edit's `actor` (for a signed-in browser, the local user the service runs as); who made an `issue.created`, when
 	 * the create named an `actor` (a signed-in browser's is the local user, ADR 0020); who made a `project.added` that
-	 * `createProject` named an `actor` for (a signed-in browser's is the local user, SHIP-299.3); and who made a claim
+	 * `createProject` named an `actor` for (a signed-in browser's is the local user, SHIP-299.3); who archived,
+	 * unarchived or unregistered a project, when the call named an `actor` (a browser's is the local user, SHIP-301); and who made a claim
 	 * change (the holder, or the person who revoked it). Absent otherwise.
 	 */
 	readonly actor?: string;

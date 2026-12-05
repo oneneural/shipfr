@@ -110,7 +110,9 @@ const createProject = exact<CreateProjectInput>()(
 	}),
 );
 
-const archiveProject = exact<ArchiveProjectInput>()(z.strictObject({ cwd: text, ref: text }));
+const archiveProject = exact<ArchiveProjectInput>()(
+	z.strictObject({ cwd: text, ref: text, actor: text.exactOptional() }),
+);
 
 const setHome = exact<SetHomeInput>()(z.strictObject({ cwd: text, path: text }));
 

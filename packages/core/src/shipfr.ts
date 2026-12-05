@@ -17,6 +17,7 @@ import { addAgent, listAgents, removeAgent, showAgent } from "./agents.ts";
 import {
 	type ArchiveChange,
 	changeArchive,
+	checkActor,
 	checkRef,
 	unregisterProject,
 } from "./archive-project.ts";
@@ -194,8 +195,10 @@ export function createShipfr(ports: Ports): Shipfr {
 		unarchiveProject: (input) => guard(() => archiving(input, "unarchive")),
 		unregisterProject: (input) =>
 			guard(async () => {
+				const actor = checkActor(input?.actor);
+				if (!actor.ok) return actor;
 				const named = await namedProject(input);
-				return named.ok ? unregisterProject(ports, named.value) : named;
+				return named.ok ? unregisterProject(ports, named.value, actor.value) : named;
 			}),
 		// The descriptor's item under the project lock, then this machine's half under the registry lock (ADR 0016).
 		bindRepository: (input) =>
@@ -696,8 +699,10 @@ export function createShipfr(ports: Ports): Shipfr {
 		input: ArchiveProjectInput,
 		change: ArchiveChange,
 	): Promise<Outcome<ProjectArchiveResult>> {
+		const actor = checkActor(input?.actor);
+		if (!actor.ok) return actor;
 		const named = await namedProject(input);
-		return named.ok ? changeArchive(ports, named.value, change) : named;
+		return named.ok ? changeArchive(ports, named.value, change, actor.value) : named;
 	}
 
 	/** The project `--project` names, or every registered project. */

@@ -169,6 +169,11 @@ export interface RelocateProjectInput {
 export interface ArchiveProjectInput {
 	readonly cwd: string;
 	readonly ref: string;
+	/**
+	 * Who archives, unarchives or unregisters it, named in the change event and never written to a file. For a browser
+	 * the service sets it to the local user it runs as, replacing any the page sent (ADR 0020, SHIP-301).
+	 */
+	readonly actor?: string;
 }
 
 /** How many rows an MCP list gives when it isn't told, and the most a paged list gives at once. */

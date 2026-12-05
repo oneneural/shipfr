@@ -14,6 +14,7 @@ import { browser, js, shows } from "./web-harness.ts";
 
 interface Workspace {
 	readonly m: Machine;
+	readonly studio: string;
 	readonly goneUid: string;
 	readonly openAt: (path: string) => Promise<Page>;
 }
@@ -29,6 +30,9 @@ async function workspace(): Promise<Workspace> {
 	const atlas = m.project("atlas");
 	run(atlas, "project", "add");
 	run(m.home, "project", "create", "STU", "--name", "Studio");
+	const studio = (
+		JSON.parse(run(m.home, "project", "show", "STU", "--json")) as { data: { path: string } }
+	).data.path;
 	const gone = m.folder("dev/gone");
 	run(gone, "project", "add", "--init", "--key", "GON", "--name", "Gone");
 	const goneUid = (JSON.parse(run(gone, "project", "show", "--json")) as { data: { uid: string } })
@@ -52,8 +56,11 @@ async function workspace(): Promise<Workspace> {
 		await page.waitForSelector('nav[aria-label="Workspace"]');
 		return page;
 	};
-	return { m, goneUid, openAt };
+	return { m, studio, goneUid, openAt };
 }
+
+const health = (key: string): string =>
+	`document.querySelector('[data-project="${key}"] [data-project-health]').textContent.trim()`;
 
 const sidebarProjects = `[...document.querySelectorAll('nav[aria-label="Workspace"] a[href^="/projects/"]')].map((a) => a.getAttribute("href"))`;
 
@@ -114,6 +121,95 @@ describe.skipIf(browser === null)(
 			expect(text).toContain(`shipfr project unregister ${w.goneUid}`);
 			expect(await js(page, `document.body.textContent.includes("No issues yet")`)).toBe(false);
 			expect(await js(page, `document.querySelector("[data-new-issue]")`)).toBeNull();
+		});
+
+		it("archives a project from its row by keyboard and unarchives one by mouse, the list and sidebar following (SHIP-301)", async () => {
+			const w = await workspace();
+			const page = await w.openAt("/projects");
+			await shows(page, `document.querySelector('[data-project="STU"]') !== null`);
+			// Select Studio's row, then Tab to its actions button and open the menu with Enter.
+			await page.focus('[data-project="STU"] a');
+			await page.keyboard.press("Tab");
+			expect(
+				await js(
+					page,
+					`document.activeElement.closest('[data-project="STU"]') !== null && document.activeElement.hasAttribute("data-project-actions")`,
+				),
+			).toBe(true);
+			expect(await js(page, `document.activeElement.getAttribute("aria-label")`)).toBe(
+				"Actions for Studio",
+			);
+			await page.keyboard.press("Enter");
+			await shows(page, `document.querySelector('[data-project-archive="archive"]') !== null`);
+			// Enter opened the menu and left the page where it was.
+			expect(new URL(page.url()).pathname).toBe("/projects");
+			await page.keyboard.press("ArrowDown");
+			await page.keyboard.press("Enter");
+			await shows(page, `${health("STU")} === "Archived"`);
+			await shows(page, `!${sidebarProjects}.includes("/projects/STU")`);
+			expect(await js(page, `document.querySelector("[data-project-refusal]")`)).toBeNull();
+			const list = JSON.parse(shipfr(["project", "list", "--json"], w.m.home, w.m).stdout) as {
+				data: { projects: { key: string; archived_at: string | null }[] };
+			};
+			expect(list.data.projects.find((p) => p.key === "STU")?.archived_at).not.toBeNull();
+
+			// Atlas was archived from the CLI: Unarchive with the mouse.
+			await page.click('[data-project="ATL"] [data-project-actions]');
+			await page.click('[data-project-archive="unarchive"]');
+			await shows(page, `${health("ATL")} === "OK"`);
+			await shows(page, `${sidebarProjects}.includes("/projects/ATL")`);
+		});
+
+		it("shows a refused archive beside its project, and follows an archive made in the terminal (SHIP-301)", async () => {
+			const w = await workspace();
+			const made = shipfr(["issue", "create", "--title", "Draft", "--json"], w.studio, w.m);
+			expect(made.code, made.stdout + made.stderr).toBe(0);
+			const claim = shipfr(["issue", "claim", "STU-1"], w.studio, w.m, { SHIPFR_ACTOR: "ship-cl" });
+			expect(claim.code, claim.stdout + claim.stderr).toBe(0);
+			const page = await w.openAt("/projects");
+			await shows(page, `document.querySelector('[data-project="STU"]') !== null`);
+			await page.click('[data-project="STU"] [data-project-actions]');
+			await page.click('[data-project-archive="archive"]');
+			await shows(
+				page,
+				`document.querySelector('[data-project="STU"] [data-project-refusal="refused"]') !== null`,
+			);
+			const refusal = await js<string>(
+				page,
+				`document.querySelector('[data-project="STU"] [data-project-refusal]').textContent`,
+			);
+			expect(refusal).toContain("live claim");
+			expect(refusal).toContain("reset-claims");
+			expect(await js(page, health("STU"))).toBe("OK");
+			await page.click('[data-project="STU"] [data-project-refusal-dismiss]');
+			await shows(page, `document.querySelector("[data-project-refusal]") === null`);
+
+			// Archived in a terminal while the page is open: the row follows without a reload.
+			const archived = shipfr(["project", "archive", "GON"], w.m.home, w.m);
+			expect(archived.code).not.toBe(0);
+			const byUid = shipfr(["project", "archive", w.goneUid], w.m.home, w.m);
+			expect(byUid.code, byUid.stdout + byUid.stderr).toBe(0);
+			await shows(
+				page,
+				`document.querySelector('[data-project="${w.goneUid}"]').hasAttribute("data-archived")`,
+			);
+		});
+
+		it("reads an unavailable project once: its panel shows on the first answer, never retried (SHIP-301)", async () => {
+			const w = await workspace();
+			const page = await w.openAt("/projects");
+			const unavailable: string[] = [];
+			page.on("response", (response) => {
+				if (response.status() === 503) {
+					unavailable.push(`${new URL(response.url()).pathname} ${response.request().postData()}`);
+				}
+			});
+			await page.click(`[data-project="${w.goneUid}"] a`);
+			await shows(page, `document.querySelector("[data-unavailable]") !== null`);
+			// Long enough for TanStack Query's first retry (1 s) had it been asked.
+			await new Promise((resolve) => setTimeout(resolve, 1500));
+			expect(unavailable.length).toBeGreaterThan(0);
+			expect(new Set(unavailable).size).toBe(unavailable.length);
 		});
 
 		it("search of every project names the unavailable project and searches archived ones on asking", async () => {
