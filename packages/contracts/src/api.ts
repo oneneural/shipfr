@@ -69,6 +69,7 @@ import type {
 	CheckImportBundleInput,
 	ExportBundleInput,
 	ImportBundleInput,
+	ImportFileInput,
 } from "./import-bundle.ts";
 import type {
 	CriteriaEditInput,
@@ -624,4 +625,9 @@ export interface ShipfrApi {
 	 * what the format can't hold listed in `not_held`. Reads only, and the same project gives the same bytes.
 	 */
 	exportBundle(input: ExportBundleInput): Promise<Outcome<BundleExport>>;
+	/**
+	 * `shipfr import csv|json <file>` (ADR 0019 section 3, SHIP-293.4): a CSV or JSON file into a project through its
+	 * config file's `columns` or `paths`, with `importBundle`'s modes, revisions and answers.
+	 */
+	importFile(input: ImportFileInput): Promise<Outcome<BundleImportResult>>;
 }

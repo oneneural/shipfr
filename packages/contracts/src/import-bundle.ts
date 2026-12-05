@@ -301,6 +301,34 @@ export interface ImportBundleInput {
 
 export type BundleImportMode = "init" | "dry_run" | "apply" | "verify";
 
+/**
+ * `importFile` (ADR 0019 section 3, SHIP-293.4): a CSV or JSON file into a project through `.shipfr/imports/<name>.md`
+ * and its `columns` or `paths`, on the bundle's pipeline. Its modes, revisions and answers are `importBundle`'s.
+ */
+export interface ImportFileInput {
+	readonly scope: Scope;
+	readonly reader: "csv" | "json";
+	/** The CSV or JSON file, relative to `scope.cwd`. */
+	readonly file: string;
+	readonly mode: BundleImportMode;
+	/** The config file's name, `.shipfr/imports/<name>.md`; the reader's (`csv`, `json`) when absent. */
+	readonly name?: string;
+	readonly source_revision?: string;
+	readonly config_revision?: string;
+	readonly plan_revision?: string;
+}
+
+/** A column (CSV) or path (JSON) of the file as `--init` lists it (SHIP-293.4). */
+export interface ImportFileColumn {
+	readonly name: string;
+	/** What the config file maps it to: a target, or `"?"`. */
+	readonly target: string;
+	/** How many records give it a value. */
+	readonly records: number;
+	/** Up to three sample values, shortened: shown, never written into the config file. */
+	readonly samples: readonly string[];
+}
+
 /** A bundle as an import result summarises it. */
 export interface BundleImportSource extends ImportBundleSummary {
 	/** The header's `source.name`, `title`, `converter` and `exported_at`. */
@@ -340,6 +368,8 @@ export interface BundleImportInit {
 	readonly unmapped: readonly ImportConfigGap[];
 	/** For a file that was there: values the config maps that the bundle no longer holds. */
 	readonly stale: readonly ImportConfigGap[];
+	/** CSV or JSON (SHIP-293.4): every column or path of the file, with what the config maps it to. */
+	readonly columns?: readonly ImportFileColumn[];
 }
 
 /** What a bundle's dry run found: the plan's report, with the config file it was made from. */

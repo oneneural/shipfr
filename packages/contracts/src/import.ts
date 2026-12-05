@@ -215,7 +215,11 @@ export type ImportLossyItem =
 	/** A field or relation type name that is not a plain key becomes one in the extension (`Story points` to `story_points`). */
 	| "field_key"
 	/** A field value frontmatter can't hold (a list of numbers or of mappings) is kept as its JSON text; a null is dropped. */
-	| "field_value";
+	| "field_value"
+	/** A CSV or JSON record with no id or key takes its row or record number as its id (SHIP-293.4). */
+	| "row_id"
+	/** Columns or paths the config maps to `skip` are not imported (SHIP-293.4). */
+	| "skipped";
 
 /** One file the import would write, relative to the project's root. */
 export interface ImportPlannedFile {

@@ -638,6 +638,43 @@ export function createShipfr(ports: Ports): Shipfr {
 		// `export bundle` (SHIP-315.1): reads the project and writes nothing.
 		exportBundle: ({ scope }) =>
 			guard(() => inProject(scope, "read", (project) => exportBundle(reader.content, project))),
+		// `import csv|json` (ADR 0019 section 3, SHIP-293.4): a file through the config's columns or paths.
+		importFile: ({ scope, reader: kind, file, ...rest }) =>
+			guard(async (): Promise<Outcome<BundleImportResult>> => {
+				const readers = { content: reader.content, bundle: ports.bundle, clock: ports.clock };
+				if (kind !== "csv" && kind !== "json") {
+					return failure("invalid_input", "Choose the csv or json reader.", {
+						details: { field: "reader", allowed: ["csv", "json"] },
+					});
+				}
+				const input = { ...rest, bundle: file };
+				switch (input.mode) {
+					case "init":
+						return inProject(scope, "write", (project) =>
+							initBundleImport(ports, project, input, scope.cwd, kind),
+						);
+					case "dry_run":
+						return inProject(scope, "read", (project) =>
+							bundleDryRun(readers, project, input, scope.cwd, kind),
+						);
+					case "verify":
+						return inProject(scope, "read", (project) =>
+							verifyBundleImport(readers, project, input, scope.cwd, kind),
+						);
+					case "apply":
+						return inProject(scope, "write", (project) =>
+							applyBundleImport(ports, project, input, scope.cwd, kind),
+						);
+					default:
+						return failure(
+							"invalid_input",
+							"Choose --init, the dry run, the import or the check.",
+							{
+								details: { field: "mode", allowed: ["init", "dry_run", "apply", "verify"] },
+							},
+						);
+				}
+			}),
 		// `import check` (ADR 0019): reads the bundle, never a project, and writes nothing.
 		checkImportBundle: ({ scope, ...input }) =>
 			guard(() => checkImportBundle(ports.bundle, input, scope.cwd)),

@@ -637,6 +637,19 @@ No mode, two modes, `--apply` without both revisions or a revision without `--ap
 - **`--verify`**: `BundleImportCheck`, level `bundle` only, comment files included; any difference is `import.differences` (exit 5).
   Text output after an import counts the comment files written: `Imported from … into OPS: 3 issues, 0 milestones, 0 documents, 2 comments.`
 
+A dry run whose plan collides with the project prints the collisions, then `N collisions with the project: nothing can be imported until they are resolved.`, saying that a UID the project has means another namespace makes new records; it prints no import line.
+
+## Importing a CSV or JSON file
+
+`import csv <file>` and `import json <file>` import a spreadsheet saved as CSV or a JSON export through `.shipfr/imports/<name>.md`, whose `columns` (CSV) or `paths` (JSON) say what each column or path becomes ([importing a spreadsheet or a JSON export](../../../docs/importing.md#importing-a-spreadsheet-or-a-json-export), [core's notes](../../core/docs/import.md#importing-a-csv-or-json-file)).
+They take `import bundle`'s modes, flags, usage errors and results, above; `--name` defaults to `csv` or `json`. The commands are `import.csv` and `import.json`.
+
+- **`--init`**: `BundleImportInit` with `columns`, each `{ name, target, records, samples }` (`target` `"?"` when undecided, up to 3 samples of 40 characters, never written to the file). A column the file has and the config file doesn't list is in `unmapped` (`key: "columns"` or `"paths"`), one it lists and the file lacks in `stale`.
+  Text output adds a Reader row (`csv, through the config file's columns`) and a Columns (or Paths) table: `COLUMN  MAPS TO  RECORDS  SAMPLES`, samples joined with ` | `.
+- **`--dry-run`**, **`--apply`**, **`--verify`**: as `import bundle`'s. `source.lines` counts the file's lines and `source.files` is 0. The lossy items add `row_id` (a row given its number as its ID) and `skipped` (columns mapped to `skip`).
+  A file that can't be read as CSV or JSON is `import.source_invalid` (exit 5) with the line. A row that can't become a valid record is in the report's `invalid` with `source` `row <n>` or `record <n>` and messages naming the column (`Row 5, column "Points" (estimate): "two" is not a number.`), and the plan is refused with `import.records_invalid` (exit 5), nothing written.
+  The check's sentence names the file: `No differences: every issue and milestone is what the import makes of the CSV file.`
+
 ## Exporting a bundle
 
 `export bundle` writes the project as an import bundle ([exporting](../../../docs/importing.md#exporting-a-project)) through `exportBundle`. It reads the project and writes nothing in it. The command is `export.bundle`.

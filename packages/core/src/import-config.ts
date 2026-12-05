@@ -15,12 +15,62 @@ import { isIssueType } from "./values.ts";
 
 export const IMPORTS_FOLDER = ".shipfr/imports";
 
+/** The reader a config file is for: `source:` (ADR 0019 section 3). */
+export type ImportReader = "bundle" | "csv" | "json";
+/** The readers of a file through `columns` or `paths` (SHIP-293.4). */
+export type FileReader = "csv" | "json";
+
+/**
+ * What a column (CSV) or path (JSON) becomes: a bundle issue key, an estimate in its unit, a custom field placed by
+ * `fields`, or `skip` (SHIP-293.4).
+ */
+const FILE_TARGETS = [
+	"id",
+	"key",
+	"title",
+	"status",
+	"priority",
+	"type",
+	"labels",
+	"assignee",
+	"created_at",
+	"updated_at",
+	"due",
+	"estimate.points",
+	"estimate.hours",
+	"estimate.days",
+	"parent",
+	"milestone",
+	"blocked_by",
+	"body",
+	"url",
+	"field",
+	"skip",
+] as const;
+export type FileTarget = (typeof FILE_TARGETS)[number];
+/** Targets more than one column may map to: lists are joined in column order. */
+const MANY_TARGETS: ReadonlySet<FileTarget> = new Set(["labels", "blocked_by", "field", "skip"]);
+/** The delimiters `delimiter` may name. */
+const FILE_DELIMITERS = [",", ";", "\t", "|"] as const;
+
 /** What a relation type becomes. */
 type RelationPlace = "blocked_by" | "parent" | "documents" | "extension";
 
 /** A config file as read: every mapping, `"?"` kept as written for the dry run to refuse. */
 export interface ImportConfig {
+	/** The reader: `bundle`, `csv` or `json`. */
+	readonly source: ImportReader;
 	readonly namespace: string;
+	/**
+	 * `columns` (CSV) or `paths` (JSON): each column or path to its target, or `"?"`, in file order; empty for a bundle.
+	 */
+	readonly columns: ReadonlyMap<string, FileTarget | "?">;
+	/** CSV: the cell delimiter (`,` unless given). */
+	readonly delimiter: string;
+	/** What separates list values (labels, blocked_by) in one cell or string (`,` unless given). */
+	readonly listSeparator: string;
+	/** JSON: the dotted path to the array of records, or null for a top-level array. */
+	readonly records: string | null;
 	/** Source status to a workflow state's slug, or `"?"`. */
 	readonly statuses: ReadonlyMap<string, string>;
 	/** Source priority to ShipFR's, `null` for none, or `"?"`. */
@@ -72,6 +122,11 @@ const KEYS = [
 	"schema_version",
 	"source",
 	"namespace",
+	"delimiter",
+	"list_separator",
+	"records",
+	"columns",
+	"paths",
 	"statuses",
 	"priorities",
 	"types",
@@ -88,6 +143,24 @@ const KEYS = [
 	"extensions",
 ] as const;
 
+/** Keys only some readers take, and why another refuses them. */
+const READER_KEYS: Readonly<Record<string, { readers: readonly ImportReader[]; why: string }>> = {
+	delimiter: { readers: ["csv"], why: "it says how a CSV file separates its cells" },
+	list_separator: {
+		readers: ["csv", "json"],
+		why: "it splits a CSV cell or JSON string into a list",
+	},
+	records: { readers: ["json"], why: "it names where a JSON file holds its records" },
+	columns: { readers: ["csv"], why: "it maps a CSV file's columns; a JSON file's are paths" },
+	paths: { readers: ["json"], why: "it maps a JSON file's paths; a CSV file's are columns" },
+	comments: { readers: ["bundle"], why: "a row carries no comments" },
+	attachments: { readers: ["bundle"], why: "a row carries no attachments" },
+	relations: {
+		readers: ["bundle"],
+		why: "blocked_by is the one relation a row carries, mapped in columns or paths",
+	},
+};
+
 /** True for a config file name `--name` may give: the namespace form. */
 export function isImportName(name: string): boolean {
 	return NAME.test(name) && name.length <= 64;
@@ -97,7 +170,11 @@ export function isImportName(name: string): boolean {
  * Reads a parsed config file. Every unknown key, value of the wrong form, and value ADR 0019 names that the import
  * doesn't build yet is an `import.config_invalid` diagnostic with its key and line; nothing is defaulted silently.
  */
-export function readImportConfig(source: ParsedSource, file: string): ConfigRead {
+export function readImportConfig(
+	source: ParsedSource,
+	file: string,
+	reader: ImportReader = "bundle",
+): ConfigRead {
 	if (!source.ok) {
 		return {
 			ok: false,
@@ -117,21 +194,27 @@ export function readImportConfig(source: ParsedSource, file: string): ConfigRead
 			...(line === undefined ? {} : { line }),
 		});
 	};
+	const keys = KEYS.filter(
+		(k) => k !== "origin" && (READER_KEYS[k]?.readers.includes(reader) ?? true),
+	);
 	for (const key of Object.keys(data)) {
+		const only = READER_KEYS[key];
 		if (!(KEYS as readonly string[]).includes(key)) {
 			wrong(
 				key,
-				`\`${key}\` is not a key of an import config file; the keys are ${KEYS.filter((k) => k !== "origin").join(", ")}.`,
+				`\`${key}\` is not a key of an import config file; the keys are ${keys.join(", ")}.`,
 			);
+		} else if (only !== undefined && !only.readers.includes(reader)) {
+			wrong(key, `\`${key}\` has no meaning for a ${reader} import: ${only.why}.`);
 		}
 	}
 	if (data.schema_version !== 1) {
 		wrong("schema_version", "`schema_version` must be 1.");
 	}
-	if (data.source !== "bundle") {
+	if (data.source !== reader) {
 		wrong(
 			"source",
-			`\`source\` must be bundle, the reader this file is for${data.source === undefined ? "" : ` (it is ${JSON.stringify(data.source)})`}.`,
+			`\`source\` must be ${reader}, the reader this file is for${data.source === undefined ? "" : ` (it is ${JSON.stringify(data.source)})`}.`,
 		);
 	}
 	const namespace = typeof data.namespace === "string" ? data.namespace : "";
@@ -301,11 +384,99 @@ export function readImportConfig(source: ParsedSource, file: string): ConfigRead
 		wrong("extensions", "`extensions` must be a mapping of namespaces.");
 	}
 	const origin = readConfigOrigin(data.origin, wrong);
+
+	// SHIP-293.4: how a CSV or JSON file is read.
+	const columnsKey = reader === "csv" ? "columns" : "paths";
+	const columns = new Map<string, FileTarget | "?">();
+	let delimiter = ",";
+	let listSeparator = ",";
+	let records: string | null = null;
+	if (reader !== "bundle") {
+		const given = data[columnsKey];
+		const expected = `each ${reader === "csv" ? "column" : "path"} maps to ${FILE_TARGETS.join(", ")}`;
+		if (given === undefined || given === null) {
+			wrong(columnsKey, `\`${columnsKey}\` is required: ${expected}.`);
+		} else if (typeof given !== "object" || Array.isArray(given)) {
+			wrong(columnsKey, `\`${columnsKey}\` must be a mapping: ${expected}.`);
+		} else {
+			const used = new Map<FileTarget, string>();
+			for (const [from, to] of Object.entries(given as Record<string, unknown>)) {
+				if (to === UNDECIDED) {
+					undecided.push({ key: columnsKey, value: from, records: 0 });
+					columns.set(from, UNDECIDED);
+					continue;
+				}
+				if (typeof to !== "string" || !(FILE_TARGETS as readonly string[]).includes(to)) {
+					wrong(
+						columnsKey,
+						`\`${columnsKey}\` maps ${JSON.stringify(from)} to ${JSON.stringify(to)}; ${expected}.`,
+					);
+					continue;
+				}
+				const target = to as FileTarget;
+				const before = used.get(target);
+				if (before !== undefined && !MANY_TARGETS.has(target)) {
+					wrong(
+						columnsKey,
+						`\`${columnsKey}\` maps both ${JSON.stringify(before)} and ${JSON.stringify(from)} to ${target}; one ${reader === "csv" ? "column" : "path"} gives it (only labels, blocked_by, field and skip take several).`,
+					);
+					continue;
+				}
+				used.set(target, from);
+				columns.set(from, target);
+			}
+			const open = [...columns.values()].includes(UNDECIDED);
+			for (const required of ["title", "status"] as const) {
+				if (!open && !used.has(required)) {
+					wrong(
+						columnsKey,
+						`\`${columnsKey}\` maps no ${reader === "csv" ? "column" : "path"} to ${required}, which every issue needs.`,
+					);
+				}
+			}
+		}
+		if (reader === "csv" && data.delimiter !== undefined && data.delimiter !== null) {
+			// A tab is "\t" in double quotes; a backslash and a t, written unquoted, means it too.
+			const written = data.delimiter === "\\t" ? "\t" : data.delimiter;
+			if (typeof written === "string" && (FILE_DELIMITERS as readonly string[]).includes(written)) {
+				delimiter = written;
+			} else {
+				wrong(
+					"delimiter",
+					`\`delimiter\` must be ",", ";", "\\t" (a tab) or "|"${typeof data.delimiter === "string" ? ` (it is ${JSON.stringify(data.delimiter)})` : ""}.`,
+				);
+			}
+		}
+		if (data.list_separator !== undefined && data.list_separator !== null) {
+			if (
+				typeof data.list_separator === "string" &&
+				data.list_separator !== "" &&
+				!/[\n\r]/.test(data.list_separator)
+			) {
+				listSeparator = data.list_separator;
+			} else {
+				wrong("list_separator", '`list_separator` must be text on one line, such as "," or ";".');
+			}
+		}
+		if (reader === "json" && data.records !== undefined && data.records !== null) {
+			if (typeof data.records === "string" && data.records.trim() !== "") records = data.records;
+			else
+				wrong(
+					"records",
+					"`records` must be the dotted path to the array of records, such as issues.",
+				);
+		}
+	}
 	if (diagnostics.length > 0) return { ok: false, diagnostics };
 	return {
 		ok: true,
 		config: {
+			source: reader,
 			namespace,
+			columns,
+			delimiter,
+			listSeparator,
+			records,
 			statuses,
 			priorities,
 			types,
@@ -379,6 +550,13 @@ export interface InitContent {
 	readonly relations: readonly InitEntry[];
 	readonly comments: number;
 	readonly attachments: number;
+	/** SHIP-293.4: a CSV or JSON file's reader, its columns or paths, and how it was read. */
+	readonly file?: {
+		readonly reader: FileReader;
+		readonly columns: readonly InitEntry[];
+		readonly delimiter: string;
+		readonly records: string | null;
+	};
 }
 
 /**
@@ -388,7 +566,14 @@ export interface InitContent {
  */
 export function initConfigText(content: InitContent): string {
 	const q = (value: string): string => JSON.stringify(value);
-	const lines = ["---", "schema_version: 1", "source: bundle", `namespace: ${content.namespace}`];
+	const file = content.file;
+	const lines = [
+		"---",
+		"schema_version: 1",
+		`source: ${file?.reader ?? "bundle"}`,
+		`namespace: ${content.namespace}`,
+	];
+	const noun = file?.reader === "csv" ? "row" : "record";
 	const block = (key: string, entries: readonly InitEntry[], always: boolean): void => {
 		if (entries.length === 0) {
 			if (always) lines.push(`${key}: {}`);
@@ -397,12 +582,28 @@ export function initConfigText(content: InitContent): string {
 		lines.push(`${key}:`);
 		for (const entry of entries) {
 			const to = entry.to === null ? "null" : q(entry.to);
-			const count = `${entry.records} ${entry.records === 1 ? "record" : "records"}`;
+			const count = `${entry.records} ${entry.records === 1 ? noun : `${noun}s`}`;
 			lines.push(
 				`  ${q(entry.from)}: ${to} # ${count}${entry.note === undefined ? "" : `, ${entry.note}`}`,
 			);
 		}
 	};
+	if (file !== undefined) {
+		if (file.reader === "csv") {
+			lines.push(
+				`delimiter: ${q(file.delimiter)} # what separates the cells: ",", ";", "\\t" (a tab) or "|"`,
+			);
+		}
+		lines.push(
+			`list_separator: "," # what separates labels and blocked_by in one ${file.reader === "csv" ? "cell" : "string"}`,
+		);
+		if (file.records !== null)
+			lines.push(`records: ${q(file.records)} # where the file holds its records`);
+		lines.push(
+			`# ${file.reader === "csv" ? "columns" : "paths"}: each to ${FILE_TARGETS.filter((t) => t !== "field" && t !== "skip").join(", ")}; field (a custom field, placed by fields) or skip`,
+		);
+		block(file.reader === "csv" ? "columns" : "paths", file.columns, true);
+	}
 	block("statuses", content.statuses, true);
 	block("priorities", content.priorities, false);
 	block("types", content.types, false);
@@ -419,14 +620,16 @@ export function initConfigText(content: InitContent): string {
 		}
 	}
 	block("fields", content.fields, false);
-	block("relations", content.relations, false);
+	if (file === undefined) block("relations", content.relations, false);
 	lines.push("milestones: milestone");
-	lines.push(
-		`comments: write # ${content.comments} ${content.comments === 1 ? "comment" : "comments"}: write (as comment files on their issues) or skip`,
-	);
-	lines.push(
-		`attachments: link # ${content.attachments} ${content.attachments === 1 ? "attachment" : "attachments"}: link (kept as links) or skip`,
-	);
+	if (file === undefined) {
+		lines.push(
+			`comments: write # ${content.comments} ${content.comments === 1 ? "comment" : "comments"}: write (as comment files on their issues) or skip`,
+		);
+		lines.push(
+			`attachments: link # ${content.attachments} ${content.attachments === 1 ? "attachment" : "attachments"}: link (kept as links) or skip`,
+		);
+	}
 	lines.push(
 		"workflow: existing # existing: the project's workflow; generate: one written from the statuses",
 	);

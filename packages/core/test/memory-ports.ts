@@ -2071,6 +2071,21 @@ export class MemoryBundles implements BundleReader {
 		const file = this.files.has(absolute) ? absolute : `${absolute}/bundle.jsonl`;
 		return { kind: "read", path: file, bytes, files: 0, skipped: [], revision: revisionOf(bytes) };
 	}
+
+	async readFile(base: string, path: string): Promise<BundleRead> {
+		this.reads += 1;
+		const absolute = path.startsWith("/") ? path : `${base.replace(/\/$/, "")}/${path}`;
+		const bytes = this.files.get(absolute);
+		if (bytes === undefined) return { kind: "missing" };
+		return {
+			kind: "read",
+			path: absolute,
+			bytes,
+			files: 0,
+			skipped: [],
+			revision: revisionOf(bytes),
+		};
+	}
 }
 
 const NOW = new Date("2026-11-29T12:34:56.789Z");

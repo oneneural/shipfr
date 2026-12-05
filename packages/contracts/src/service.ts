@@ -160,6 +160,7 @@ export const API_ROUTES: Readonly<Record<keyof ShipfrApi, string>> = {
 	checkImportBundle: "/v1/checkImportBundle",
 	importBundle: "/v1/importBundle",
 	exportBundle: "/v1/exportBundle",
+	importFile: "/v1/importFile",
 };
 
 /**

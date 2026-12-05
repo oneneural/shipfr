@@ -115,6 +115,7 @@ function fakeApi(
 		checkImportBundle: answer("checkImportBundle"),
 		exportBundle: answer("exportBundle"),
 		importBundle: answer("importBundle"),
+		importFile: answer("importFile"),
 		bindRepository: answer("bindRepository"),
 		unbindRepository: answer("unbindRepository"),
 	};

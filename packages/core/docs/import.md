@@ -156,6 +156,19 @@ It reads the bundle through the `BundleReader` port (the store's `createBundleRe
   With `workflow: generate` the workflow file is planned and the descriptor's `workflow` set at the start; once the import has set it, the config counts as `existing`.
 - **The check** is level 1 only (`compareImport`): a bundle is its own source.
 
+## Importing a CSV or JSON file
+
+`shipfr import csv <file>` and `shipfr import json <file>` (`importFile`) read a spreadsheet saved as CSV or a JSON export through the config file's `columns` or `paths`, then run the bundle import's steps above with `reader` `csv` or `json` ([for people importing](../../../docs/importing.md#importing-a-spreadsheet-or-a-json-export)).
+`<name>` is `--name`, else the reader; the namespace `--init` writes follows the name.
+
+- **Reading** (`import-file.ts`, through `BundleReader.readFile`): `readTable` decodes UTF-8 and reads a table, its columns and records. CSV goes through `parseCsv` (`csv.ts`: RFC 4180 as spreadsheets write it, a byte order mark read past, CRLF or LF, quoted delimiters, quotes and line breaks, blank rows skipped but counted). JSON flattens each record into leaf paths (keys joined with `.`, a `.` or `\` in a key escaped with `\`, a list one value), the records found at `records`. A file that can't be read is `import.source_invalid` with the line.
+  The revision is a SHA-256 over the file's name and its bytes' hash.
+- **The config file**: `readImportConfig(source, file, reader)` checks `source` is the reader and reads `columns` or `paths` (a target per column: a bundle key, `estimate.<unit>`, `field`, `skip` or `"?"`), `delimiter`, `list_separator` and `records`, refusing keys that mean nothing for the reader (`comments`, `attachments`, `relations`, and the other reader's keys), a target given by two columns (except `labels`, `blocked_by`, `field` and `skip`), and no `title` or `status`. A JSON path naming an object covers the paths under it, with `field` or `skip` only.
+  `coverageOf` lists the columns the config doesn't cover (`unmapped`, refusing the dry run with `import.config_incomplete`) and the entries the file doesn't hold (`import.config_invalid`, or `stale` for `--init`).
+- **Rows to records** (`fileBundle`): each row becomes an issue line of a bundle, the ID from the `id` cell, else the `key` cell, else `row-<n>` or `record-<n>` (lossy `row_id`); a milestone per distinct `milestone` value and a person per distinct `assignee`; lists split on `list_separator`; a date-only `created_at` or `updated_at` at midnight UTC. A `parent` or `blocked_by` naming no row's ID but one row's key is linked to that row. The lines go through `parseBundle`, and each problem is said of the row and the column that gave the value; a refused row lands in the report's `invalid`, so the plan fails with `import.records_invalid`.
+- **`--init`** guesses the delimiter (`detectDelimiter`) or the records path (`recordsPathOf`, the shallowest array of objects, four levels down), suggests a target per column by its name (a JSON path by its last key, then the key above it), and answers `columns` with each column's record count and up to three samples, which are not written to the file.
+- **Everything after** (the planner, the in-use rules, apply, the origin in the config file and the level 1 check) is the bundle import's, with the file's name in the messages and commands.
+
 ## Exporting a bundle
 
 `shipfr export bundle` (`exportBundle`, `export-bundle.ts`) is the pipeline run the other way: a project written as a bundle that `import check` accepts and `import bundle` takes back with no differences ([for users](../../../docs/importing.md#exporting-a-project)).

@@ -46,6 +46,29 @@ describe("createBundleReader", () => {
 		});
 	});
 
+	it("reads one CSV or JSON file, its revision over that file alone; a folder or nothing there is refused (SHIP-293.4)", async () => {
+		const root = realpathSync(tempFolder());
+		write(root, "ops/export.csv", "Ticket,Summary\n");
+		write(root, "ops/files/a.png", "A");
+		const before = snapshot(root);
+		const reader = createBundleReader();
+		const read = await reader.readFile(root, "ops/export.csv");
+		expect(snapshot(root)).toStrictEqual(before);
+		expect(read).toStrictEqual({
+			kind: "read",
+			path: join(root, "ops", "export.csv"),
+			bytes: new Uint8Array(Buffer.from("Ticket,Summary\n")),
+			files: 0,
+			skipped: [],
+			revision: revision([["export.csv", "Ticket,Summary\n"]]),
+		});
+		expect(await reader.readFile(root, "ops")).toStrictEqual({
+			kind: "unreadable",
+			message: "it is a folder; give the file itself",
+		});
+		expect(await reader.readFile(root, "ops/none.csv")).toStrictEqual({ kind: "missing" });
+	});
+
 	it("reads a bundle file of any name; its revision names it as it is", async () => {
 		const root = realpathSync(tempFolder());
 		write(root, "acme.jsonl", BUNDLE);

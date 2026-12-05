@@ -113,6 +113,7 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 		checkImportBundle: answer,
 		exportBundle: answer,
 		importBundle: answer,
+		importFile: answer,
 		bindRepository: answer,
 		unbindRepository: answer,
 	};

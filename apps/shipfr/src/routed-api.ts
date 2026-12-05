@@ -106,6 +106,7 @@ export function routedApi(
 		checkImportBundle: through("checkImportBundle"),
 		exportBundle: through("exportBundle"),
 		importBundle: through("importBundle"),
+		importFile: through("importFile"),
 	};
 }
 

@@ -194,6 +194,7 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 			checkImportBundle: through("checkImportBundle"),
 			exportBundle: through("exportBundle"),
 			importBundle: through("importBundle"),
+			importFile: through("importFile"),
 		},
 		async ensure() {
 			const api = await client();

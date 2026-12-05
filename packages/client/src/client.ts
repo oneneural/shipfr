@@ -186,6 +186,7 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
 		checkImportBundle: call("checkImportBundle"),
 		exportBundle: call("exportBundle"),
 		importBundle: call("importBundle"),
+		importFile: call("importFile"),
 		status: () => request("GET", SERVICE_STATUS_ROUTE),
 		stop: () => request("POST", SERVICE_STOP_ROUTE, {}),
 		webCode: () => request("POST", WEB_CODE_ROUTE, {}),

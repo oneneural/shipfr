@@ -1,4 +1,5 @@
 import {
+	BUNDLE_MAX_BYTES,
 	type BundleImportApplied,
 	type BundleImportCheck,
 	type BundleImportInit,
@@ -12,6 +13,7 @@ import {
 	type ImportConfigFile,
 	type ImportConfigGap,
 	type ImportCount,
+	type ImportFileColumn,
 	type ImportLossy,
 	type ImportRecordKind,
 	type Outcome,
@@ -38,8 +40,11 @@ import {
 } from "./import-apply.ts";
 import { readTarget, refusedPlan } from "./import-backlog.ts";
 import {
+	type FileReader,
+	type FileTarget,
 	IMPORTS_FOLDER,
 	type ImportConfig,
+	type ImportReader,
 	type InitContent,
 	type InitEntry,
 	initConfigText,
@@ -47,6 +52,18 @@ import {
 	namespaceOf,
 	readImportConfig,
 } from "./import-config.ts";
+import {
+	columnFacts,
+	coverageOf,
+	entryFor,
+	type FileBundle,
+	type FileTable,
+	fileBundle,
+	fileLines,
+	optionsOf,
+	readTable,
+	suggestColumns,
+} from "./import-file.ts";
 import {
 	type BundleEntry,
 	type GeneratedWorkflow,
@@ -90,6 +107,18 @@ interface BundleReaders {
 const SOURCE_REVISION = /^sha256:[0-9a-f]{64}$/;
 const UNDECIDED = "?";
 const RECORD_KINDS: readonly ImportRecordKind[] = ["issue", "milestone", "document", "comment"];
+
+/** How messages name the source and its command: a bundle, or a CSV or JSON file (SHIP-293.4). */
+function wordsOf(reader: ImportReader): { readonly noun: string; readonly command: string } {
+	return reader === "bundle"
+		? { noun: "bundle", command: "shipfr import bundle <bundle>" }
+		: { noun: `${reader.toUpperCase()} file`, command: `shipfr import ${reader} <file>` };
+}
+
+/** The config key a file reader's columns are under. */
+function columnsKeyOf(reader: FileReader): "columns" | "paths" {
+	return reader === "csv" ? "columns" : "paths";
+}
 
 /** What the bundle holds of each value a config maps, with record counts. */
 interface BundleStats {
@@ -288,6 +317,11 @@ function gapsOf(
 	file: string,
 	keyLines: ReadonlyMap<string, number>,
 	inUse: boolean,
+	columns?: {
+		readonly key: string;
+		readonly counts: Map<string, number>;
+		readonly unmapped: readonly ImportConfigGap[];
+	},
 ): ConfigGaps {
 	const states = target.workflow.states ?? [];
 	const generate = generates(config, target);
@@ -298,12 +332,13 @@ function gapsOf(
 		fields: stats.fields,
 		relations: stats.relations,
 		people: new Map(stats.persons.map(({ person, records }) => [person.id, records])),
+		...(columns === undefined ? {} : { [columns.key]: columns.counts }),
 	};
 	const undecided = config.undecided.map((gap) => ({
 		...gap,
 		records: gap.value === null ? 0 : (lookup(counts[gap.key] ?? new Map(), gap.value) ?? 0),
 	}));
-	const unmapped: ImportConfigGap[] = [];
+	const unmapped: ImportConfigGap[] = [...(columns?.unmapped ?? [])];
 	for (const [status, records] of stats.statuses) {
 		if (hasKey(config.statuses, status)) continue;
 		if (!generate && byName(states, status) !== undefined) continue;
@@ -529,6 +564,7 @@ function readBundle(
 	stats: BundleStats,
 	target: ImportTarget,
 	startedAt: string,
+	file?: FileBundle,
 ): ReadBundle<BundleImportSource> {
 	const header = parsed.header as NonNullable<ParsedBundle["header"]>;
 	const records = parsed.records.map((r) => r.record);
@@ -611,7 +647,7 @@ function readBundle(
 		record.kind === "milestone" ||
 		record.kind === "document" ||
 		(record.kind === "comment" && config.comments !== "skip")
-			? [{ record, facts: { kind: record.kind, from: `line ${line}` } }]
+			? [{ record, facts: { kind: record.kind, from: file?.from.get(line) ?? `line ${line}` } }]
 			: [],
 	);
 	const counts: ImportCount[] = [];
@@ -642,8 +678,19 @@ function readBundle(
 		if (total > 0) counts.push({ kind, total, statuses: {} });
 	}
 	const lossy: ImportLossy[] = [];
-	if (stats.persons.length > 0) {
+	if (stats.persons.length > 0 && file === undefined) {
 		lossy.push({ item: "person", message: lossyMessage("person"), records: stats.persons.length });
+	}
+	if (file !== undefined && file.numbered > 0) {
+		lossy.push({ item: "row_id", message: lossyMessage("row_id"), records: file.numbered });
+	}
+	if (file !== undefined && file.skipped.length > 0) {
+		lossy.push({
+			item: "skipped",
+			message: lossyMessage("skipped"),
+			records: file.skippedRecords,
+			values: file.skipped,
+		});
 	}
 	if (stats.comments > 0 && config.comments === "skip") {
 		lossy.push({ item: "comment", message: lossyMessage("comment"), records: stats.comments });
@@ -654,7 +701,7 @@ function readBundle(
 		source: {
 			summary,
 			counts,
-			problems: [],
+			problems: file?.problems ?? [],
 			config: {},
 			configRows: (workflowPath) =>
 				workflowPath === null
@@ -686,6 +733,135 @@ async function readSource(
 			exported_at: header.source.exported_at ?? null,
 		},
 	});
+}
+
+/** A CSV or JSON file as every mode reads it: its bytes and its summary, named by the reader (SHIP-293.4). */
+async function readFileSource(
+	reader: BundleReader,
+	kind: FileReader,
+	given: unknown,
+	cwd: string,
+): Promise<Outcome<{ bytes: Uint8Array; summary: BundleImportSource }>> {
+	if (typeof given !== "string" || given.trim() === "") {
+		return failure(
+			"invalid_input",
+			`Give the ${kind.toUpperCase()} file, such as export.${kind}.`,
+			{
+				details: { field: "file" },
+			},
+		);
+	}
+	const read = await reader.readFile(cwd, given);
+	if (read.kind !== "read") {
+		const why =
+			read.kind === "missing"
+				? "there is no file there"
+				: read.kind === "too_large"
+					? `it is ${read.size} bytes, more than the ${BUNDLE_MAX_BYTES} an import reads; split it into several files`
+					: read.kind === "unreadable"
+						? read.message
+						: "it is not a file";
+		return failure("import.source_invalid", `${given} can't be read: ${why}.`, {
+			details: { path: given, reason: read.kind },
+		});
+	}
+	return success({
+		bytes: read.bytes,
+		summary: {
+			path: read.path,
+			revision: read.revision,
+			lines: fileLines(read.bytes),
+			files: 0,
+			name: kind,
+			title: read.path.slice(read.path.lastIndexOf("/") + 1),
+			converter: null,
+			exported_at: null,
+		},
+	});
+}
+
+/** The file read as a table with the config's delimiter or records path; `import.source_invalid` when it can't be. */
+function tableOf(
+	kind: FileReader,
+	bytes: Uint8Array,
+	summary: BundleImportSource,
+	options: { readonly delimiter: string; readonly records: string | null },
+): Outcome<FileTable> {
+	const read = readTable(kind, bytes, options);
+	if (read.ok) return success(read.table);
+	const first = read.diagnostics[0];
+	return failure(
+		"import.source_invalid",
+		`${summary.title ?? summary.path} can't be read as ${kind.toUpperCase()}${first?.line === undefined || kind === "json" ? "" : ` (line ${first.line})`}: ${first?.message ?? "it is not valid"}`,
+		{
+			hint:
+				kind === "csv"
+					? "Save it as CSV in UTF-8 with a header row; if its cells are separated by ; or a tab, say so with delimiter in the config file."
+					: "Give a JSON array of objects, or an object holding one named by records in the config file.",
+			details: { path: summary.path, diagnostics: read.diagnostics },
+		},
+	);
+}
+
+/**
+ * The file's records through the config's `columns` or `paths`: the checked bundle, its stats for the config's gaps
+ * (from every row, valid or not, so each value a row holds must be mapped), and the columns the config doesn't list.
+ */
+function fileRecords(
+	kind: FileReader,
+	table: FileTable,
+	summary: BundleImportSource,
+	config: ImportConfig,
+	path: string,
+	keyLines: ReadonlyMap<string, number>,
+): Outcome<{
+	file: FileBundle;
+	stats: BundleStats;
+	extra: { key: string; counts: Map<string, number>; unmapped: ImportConfigGap[] };
+}> {
+	const key = columnsKeyOf(kind);
+	const coverage = coverageOf(table, config.columns);
+	if (coverage.invalid.length > 0) {
+		const line = keyLines.get(key);
+		return configInvalid(
+			path,
+			coverage.invalid.map((i) => ({
+				code: "import.config_invalid",
+				severity: "error",
+				message: `${path}: ${i.message}`,
+				key,
+				...(line === undefined ? {} : { line }),
+			})),
+		);
+	}
+	const file = fileBundle(table, config, summary);
+	return success({
+		file,
+		stats: statsOf(builtParsed(file)),
+		extra: {
+			key,
+			counts: new Map(columnFacts(table).map((c) => [c.name, c.records])),
+			unmapped: coverage.unmapped.map((u) => ({ key, value: u.value, records: u.records })),
+		},
+	});
+}
+
+/** Every issue a file's rows make, valid or not, with one person per assignee: what the config must map. */
+function builtParsed(file: FileBundle): ParsedBundle {
+	const issues = file.built.filter((r) => typeof r.status === "string");
+	const people = [
+		...new Set(issues.flatMap((r) => (typeof r.assignee === "string" ? [r.assignee] : []))),
+	];
+	return {
+		...file.parsed,
+		records: [
+			...people.map((id) => ({
+				line: 0,
+				record: { kind: "person", id, name: id } as BundlePerson,
+			})),
+			...issues.map((r) => ({ line: 0, record: r as unknown as BundleIssue })),
+		],
+	};
 }
 
 /** The config file's name: `--name`, else the header's `source.name`; refused when it is not the namespace form. */
@@ -734,15 +910,22 @@ export async function initBundleImport(
 	project: ProjectDetail,
 	input: Omit<ImportBundleInput, "scope">,
 	cwd: string,
+	reader: ImportReader = "bundle",
 ): Promise<Outcome<BundleImportInit>> {
 	const refused = needsKey(project);
 	if (refused !== null) return refused;
-	const source = await readSource(ports.bundle, input, cwd);
+	const source =
+		reader === "bundle"
+			? await readSource(ports.bundle, input, cwd)
+			: await readFileSource(ports.bundle, reader, input.bundle, cwd);
 	if (!source.ok) return source;
-	const { parsed, summary } = source.value;
+	const { summary } = source.value;
 	const name = configName(input, summary);
 	if (!name.ok) return name;
 	const path = `${IMPORTS_FOLDER}/${name.value}`;
+	// A file's namespace follows the config's name (the reader's by default), so a second sheet imported with --name
+	// gets UIDs of its own rather than the first one's.
+	const namespace = namespaceOf(reader === "bundle" ? summary.name : name.value.slice(0, -3));
 	return ports.locks.withProjectLock(project.uid, async () => {
 		const gate = await gateWrite(ports, project);
 		if (!gate.ok) return gate;
@@ -756,9 +939,9 @@ export async function initBundleImport(
 				const current = await viewProject(ports.content, entryOf(project));
 				const writable = checkProjectWritable(current);
 				if (!writable.ok) return writable;
-				const target = await readTarget(ports.content, current, namespaceOf(summary.name));
+				const target = await readTarget(ports.content, current, namespace);
 				if (!target.ok) return target;
-				const stats = statsOf(parsed);
+				let columns: ImportFileColumn[] | undefined;
 				const answer = (
 					revision: string,
 					created: boolean,
@@ -772,6 +955,7 @@ export async function initBundleImport(
 					undecided: gaps.undecided,
 					unmapped: gaps.unmapped,
 					stale: gaps.stale,
+					...(columns === undefined ? {} : { columns }),
 				});
 				const existing = await ports.content.readImportConfig(current.path, name.value);
 				if (existing.kind === "unreadable") {
@@ -780,12 +964,37 @@ export async function initBundleImport(
 					});
 				}
 				if (existing.kind === "read") {
-					// Never overwritten: say what the bundle holds that it doesn't place, and what it maps that is gone.
-					const read = readImportConfig(existing.source, path);
+					// Never overwritten: say what the source holds that it doesn't place, and what it maps that is gone.
+					const read = readImportConfig(existing.source, path, reader);
 					if (!read.ok) return configInvalid(path, read.diagnostics);
 					const keyLines = existing.source.ok
 						? existing.source.keyLines
 						: new Map<string, number>();
+					let parsed: ParsedBundle;
+					let stats: BundleStats;
+					let fileGaps: Parameters<typeof gapsOf>[6];
+					let stale: ImportConfigGap[] = [];
+					if ("parsed" in source.value) {
+						parsed = source.value.parsed;
+						stats = statsOf(parsed);
+					} else {
+						const kind = reader as FileReader;
+						const table = tableOf(kind, source.value.bytes, summary, read.config);
+						if (!table.ok) return table;
+						// The columns the file gained or lost are answered, not refused.
+						const coverage = coverageOf(table.value, read.config.columns);
+						const file = fileBundle(table.value, read.config, summary);
+						parsed = builtParsed(file);
+						stats = statsOf(parsed);
+						const key = columnsKeyOf(kind);
+						fileGaps = {
+							key,
+							counts: new Map(columnFacts(table.value).map((c) => [c.name, c.records])),
+							unmapped: coverage.unmapped.map((u) => ({ key, value: u.value, records: u.records })),
+						};
+						stale = coverage.stale.map((value) => ({ key, value, records: 0 }));
+						columns = fileColumns(kind, table.value, read.config.columns);
+					}
 					const gaps = gapsOf(
 						read.config,
 						stats,
@@ -797,10 +1006,44 @@ export async function initBundleImport(
 							target.value,
 							read.config.namespace,
 						),
+						fileGaps,
 					);
-					return success(answer(existing.source.revision, false, gaps));
+					return success(
+						answer(existing.source.revision, false, {
+							...gaps,
+							stale: [...stale, ...gaps.stale],
+						}),
+					);
 				}
-				const content = initContent(parsed, stats, target.value, namespaceOf(summary.name));
+				let parsed: ParsedBundle;
+				let file: InitContent["file"];
+				if ("parsed" in source.value) parsed = source.value.parsed;
+				else {
+					// The delimiter or records path found in the file, and each column matched by name, else "?".
+					const kind = reader as FileReader;
+					const options = optionsOf(kind, source.value.bytes);
+					const table = tableOf(kind, source.value.bytes, summary, options);
+					if (!table.ok) return table;
+					const suggested = suggestColumns(kind, table.value.columns);
+					parsed = builtParsed(
+						fileBundle(table.value, { columns: suggested, listSeparator: "," }, summary),
+					);
+					columns = fileColumns(kind, table.value, suggested);
+					file = {
+						reader: kind,
+						delimiter: options.delimiter,
+						records: options.records,
+						columns: columns.map((c) => ({
+							from: c.name,
+							to: c.target,
+							records: c.records,
+							...(c.target === UNDECIDED ? {} : { note: "by name" }),
+						})),
+					};
+				}
+				const stats = statsOf(parsed);
+				const made = initContent(parsed, stats, target.value, namespace);
+				const content: InitContent = file === undefined ? made : { ...made, file };
 				const bytes = new TextEncoder().encode(initConfigText(content));
 				const created = await ports.content.createImportConfig(
 					current.path,
@@ -824,6 +1067,9 @@ export async function initBundleImport(
 				return success(
 					answer(created.revision, true, {
 						undecided: [
+							...(content.file?.columns ?? [])
+								.filter((e) => e.to === UNDECIDED)
+								.map((e) => gap(columnsKeyOf(content.file?.reader ?? "csv"), e)),
 							...content.statuses.filter((e) => e.to === UNDECIDED).map((e) => gap("statuses", e)),
 							...content.priorities
 								.filter((e) => e.to === UNDECIDED)
@@ -837,6 +1083,23 @@ export async function initBundleImport(
 			},
 		);
 		return decorate(made, gate.value, undefined);
+	});
+}
+
+/** Every column or path of the file, with what the config (or `--init`'s guess) maps it to, and samples. */
+function fileColumns(
+	kind: FileReader,
+	table: FileTable,
+	mapped: ReadonlyMap<string, FileTarget | "?">,
+): ImportFileColumn[] {
+	return columnFacts(table).map((c) => {
+		const entry = entryFor(kind, mapped, c.name);
+		return {
+			name: c.name,
+			target: entry === undefined ? UNDECIDED : (mapped.get(entry) ?? UNDECIDED),
+			records: c.records,
+			samples: c.samples,
+		};
 	});
 }
 
@@ -878,12 +1141,17 @@ async function planBundle(
 	project: ProjectDetail,
 	input: Omit<ImportBundleInput, "scope">,
 	cwd: string,
+	reader: ImportReader = "bundle",
 ): Promise<Outcome<PlannedBundle>> {
 	const refused = needsKey(project);
 	if (refused !== null) return refused;
-	const source = await readSource(readers.bundle, input, cwd);
+	const words = wordsOf(reader);
+	const source =
+		reader === "bundle"
+			? await readSource(readers.bundle, input, cwd)
+			: await readFileSource(readers.bundle, reader, input.bundle, cwd);
 	if (!source.ok) return source;
-	const { parsed, summary } = source.value;
+	const { summary } = source.value;
 	const name = configName(input, summary);
 	if (!name.ok) return name;
 	const path = `${IMPORTS_FOLDER}/${name.value}`;
@@ -891,9 +1159,9 @@ async function planBundle(
 	if (file.kind === "missing") {
 		return failure(
 			"import.config_missing",
-			`${project.key ?? project.path} has no ${path} to say how this bundle maps into it.`,
+			`${project.key ?? project.path} has no ${path} to say how this ${words.noun} maps into it.`,
 			{
-				hint: `Run \`shipfr import bundle <bundle> --init${input.name === undefined ? "" : ` --name ${input.name}`}\`: it writes the file pre-filled for you to check.`,
+				hint: `Run \`${words.command} --init${input.name === undefined ? "" : ` --name ${input.name}`}\`: it writes the file pre-filled for you to check.`,
 				details: { path },
 			},
 		);
@@ -903,15 +1171,35 @@ async function planBundle(
 			details: { path },
 		});
 	}
-	const read = readImportConfig(file.source, path);
+	const read = readImportConfig(file.source, path, reader);
 	if (!read.ok) return configInvalid(path, read.diagnostics);
 	const config = read.config;
+	const keyLines = file.source.ok ? file.source.keyLines : new Map<string, number>();
+	// A CSV or JSON file becomes bundle records through `columns` or `paths` (SHIP-293.4).
+	let parsed: ParsedBundle;
+	let stats: BundleStats;
+	let fromFile: FileBundle | undefined;
+	let extra: Parameters<typeof gapsOf>[6];
+	let lines = summary.lines;
+	if ("parsed" in source.value) {
+		parsed = source.value.parsed;
+		stats = statsOf(parsed);
+	} else {
+		const kind = reader as FileReader;
+		const table = tableOf(kind, source.value.bytes, summary, config);
+		if (!table.ok) return table;
+		const records = fileRecords(kind, table.value, summary, config, path, keyLines);
+		if (!records.ok) return records;
+		fromFile = records.value.file;
+		parsed = fromFile.parsed;
+		stats = records.value.stats;
+		extra = records.value.extra;
+		lines = table.value.lines;
+	}
 	const target = await readTarget(readers.content, project, config.namespace);
 	if (!target.ok) return target;
 	// The origin lives in the config file, not the descriptor (ADR 0019 section 4).
 	const bundleTarget: ImportTarget = { ...target.value, hasOrigin: config.origin !== null };
-	const stats = statsOf(parsed);
-	const keyLines = file.source.ok ? file.source.keyLines : new Map<string, number>();
 	const gaps = gapsOf(
 		config,
 		stats,
@@ -923,6 +1211,7 @@ async function planBundle(
 			bundleTarget,
 			config.namespace,
 		),
+		extra,
 	);
 	if (gaps.invalid.length > 0) return configInvalid(path, gaps.invalid);
 	const configFile: ImportConfigFile = { path, revision: file.source.revision };
@@ -941,7 +1230,15 @@ async function planBundle(
 		);
 	}
 	const startedAt = config.origin?.started_at ?? wholeSeconds(readers.clock.now());
-	const bundle = readBundle(parsed, summary, config, stats, bundleTarget, startedAt);
+	const bundle = readBundle(
+		parsed,
+		{ ...summary, lines },
+		config,
+		stats,
+		bundleTarget,
+		startedAt,
+		fromFile,
+	);
 	const plan = planBundleImport(bundle, bundleTarget);
 	const report: BundleImportReport = {
 		...plan.report,
@@ -966,8 +1263,9 @@ export async function bundleDryRun(
 	project: ProjectDetail,
 	input: Omit<ImportBundleInput, "scope">,
 	cwd: string,
+	reader: ImportReader = "bundle",
 ): Promise<Outcome<BundleImportReport>> {
-	const planned = await planBundle(readers, project, input, cwd);
+	const planned = await planBundle(readers, project, input, cwd, reader);
 	if (!planned.ok) return planned;
 	const { report, plan } = planned.value;
 	return refusedPlan<BundleImportReport>(report) ?? success(report, plan.warnings);
@@ -983,7 +1281,9 @@ export async function applyBundleImport(
 	project: ProjectDetail,
 	input: Omit<ImportBundleInput, "scope">,
 	cwd: string,
+	reader: ImportReader = "bundle",
 ): Promise<Outcome<BundleImportApplied>> {
+	const words = wordsOf(reader);
 	for (const [field, value] of [
 		["source_revision", input.source_revision],
 		["config_revision", input.config_revision],
@@ -991,9 +1291,9 @@ export async function applyBundleImport(
 		if (typeof value !== "string" || !SOURCE_REVISION.test(value)) {
 			return failure(
 				"invalid_input",
-				"Give the bundle's and the config file's revisions the dry run printed, so the import writes exactly what it said.",
+				`Give the ${words.noun}'s and the config file's revisions the dry run printed, so the import writes exactly what it said.`,
 				{
-					hint: "Run `shipfr import bundle <bundle> --dry-run` first; its last line is the command with both revisions.",
+					hint: `Run \`${words.command} --dry-run\` first; its last line is the command with both revisions.`,
 					details: { field },
 				},
 			);
@@ -1014,6 +1314,7 @@ export async function applyBundleImport(
 					current,
 					input,
 					cwd,
+					reader,
 				);
 				if (!planned.ok) return planned;
 				const { plan, report, file, name, startedAt } = planned.value;
@@ -1021,14 +1322,14 @@ export async function applyBundleImport(
 				if (refused !== null) return refused;
 				const revision = report.source.revision;
 				const applied = await applyPlan(ports, current, session, {
-					what: "this bundle",
+					what: `this ${words.noun}`,
 					plan,
 					place: configPlace(ports, current, plan, name, file),
 					check: () => {
 						if (givenSource !== revision) {
 							return failure(
 								"conflict.source_changed",
-								`The bundle changed since the dry run (it was ${short(givenSource)}, it is ${short(revision)}); nothing was written.`,
+								`The ${words.noun} changed since the dry run (it was ${short(givenSource)}, it is ${short(revision)}); nothing was written.`,
 								{
 									hint: "Run the dry run again, check its report, then import with the revisions it prints.",
 									details: { expected_revision: givenSource, current_revision: revision },
@@ -1051,7 +1352,7 @@ export async function applyBundleImport(
 						}
 						return null;
 					},
-					verifyCommand: "shipfr import bundle <bundle> --verify",
+					verifyCommand: `${words.command} --verify`,
 					namespaceDetail: "origin",
 					startedAt,
 					...(input.plan_revision === undefined ? {} : { planRevision: input.plan_revision }),
@@ -1247,8 +1548,9 @@ export async function verifyBundleImport(
 	project: ProjectDetail,
 	input: Omit<ImportBundleInput, "scope">,
 	cwd: string,
+	reader: ImportReader = "bundle",
 ): Promise<Outcome<BundleImportCheck>> {
-	const planned = await planBundle(readers, project, input, cwd);
+	const planned = await planBundle(readers, project, input, cwd, reader);
 	if (!planned.ok) return planned;
 	const { plan, read, config, file, report, target } = planned.value;
 	const compared = await compareImport(readers.content, project, {
@@ -1258,7 +1560,7 @@ export async function verifyBundleImport(
 		namespace: config.namespace,
 		origin: config.origin,
 		originFile: file.path,
-		what: "this bundle",
+		what: `this ${wordsOf(reader).noun}`,
 		kinds: RECORD_KINDS,
 		issueKind: "issue",
 		keptConfig: {},

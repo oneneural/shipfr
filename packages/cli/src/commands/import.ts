@@ -194,6 +194,108 @@ export function registerImport(cli: Runner, program: Command): void {
 			cli.report("import.bundle", outcome, (value, here) => human.bundleImportResult(value, here));
 		});
 
+	// `import csv` and `import json` (ADR 0019 section 3, SHIP-293.4): a file through the config's columns or paths, with
+	// the bundle's modes, revisions and output.
+	for (const reader of ["csv", "json"] as const) {
+		const what = reader === "csv" ? "columns" : "paths";
+		group
+			.command(`${reader} <file>`)
+			.description(
+				`import a ${reader === "csv" ? "spreadsheet saved as CSV (a header row, then one issue per row)" : "JSON export (an array of objects, or an object holding one)"} into a project through .shipfr/imports/<name>.md, whose ${what} say which ${reader === "csv" ? "column" : "path"} is which key, adding records only: --init writes that file pre-filled, --dry-run reports every file it would write, --apply writes them, --verify proves nothing was lost`,
+			)
+			.option(
+				"--init",
+				`write .shipfr/imports/<name>.md pre-filled from the file's ${what} and the project; never overwrites it`,
+			)
+			.option("--dry-run", "report the plan and write nothing")
+			.option(
+				"--apply",
+				"import, once, all or nothing, adding records only (needs --source-revision and --config-revision from the dry run, and --plan-revision in a project in use)",
+			)
+			.option("--verify", "compare every imported record with the file and list each difference")
+			.option("--name <name>", `the config file's name (default: ${reader})`)
+			.option(
+				"--source-revision <revision>",
+				"with --apply: the file revision the dry run printed; a file changed since is refused",
+			)
+			.option(
+				"--config-revision <revision>",
+				"with --apply: the config file revision the dry run printed; a file changed since is refused",
+			)
+			.option(
+				"--plan-revision <revision>",
+				"with --apply into a project in use: the plan revision the dry run printed; a project changed since is refused",
+			)
+			.action(async (file: string, _options: unknown, command: Command) => {
+				cli.ran = `import.${reader}`;
+				const options = command.optsWithGlobals<{
+					project?: string;
+					init?: true;
+					dryRun?: true;
+					apply?: true;
+					verify?: true;
+					name?: string;
+					sourceRevision?: string;
+					configRevision?: string;
+					planRevision?: string;
+				}>();
+				const modes: BundleImportMode[] = [
+					...(options.init === true ? (["init"] as const) : []),
+					...(options.dryRun === true ? (["dry_run"] as const) : []),
+					...(options.apply === true ? (["apply"] as const) : []),
+					...(options.verify === true ? (["verify"] as const) : []),
+				];
+				const mode = modes[0];
+				if (modes.length !== 1 || mode === undefined) {
+					return cli.usage(
+						`import ${reader} needs one of --init (write the config file), --dry-run (report the plan), --apply (import) or --verify (check the import).`,
+					);
+				}
+				if (
+					(options.sourceRevision !== undefined ||
+						options.configRevision !== undefined ||
+						options.planRevision !== undefined) &&
+					mode !== "apply"
+				) {
+					return cli.usage(
+						"--source-revision, --config-revision and --plan-revision go with --apply only.",
+					);
+				}
+				if (
+					mode === "apply" &&
+					(options.sourceRevision === undefined || options.configRevision === undefined)
+				) {
+					return cli.usage(
+						`--apply needs --source-revision and --config-revision: run import ${reader} --dry-run first and give the revisions it prints.`,
+					);
+				}
+				const outcome = await cli.io.api.importFile({
+					scope: scopeOf(cli.io.cwd, options.project),
+					reader,
+					file,
+					mode,
+					...(options.name === undefined ? {} : { name: options.name }),
+					...(options.sourceRevision === undefined
+						? {}
+						: { source_revision: options.sourceRevision }),
+					...(options.configRevision === undefined
+						? {}
+						: { config_revision: options.configRevision }),
+					...(options.planRevision === undefined ? {} : { plan_revision: options.planRevision }),
+				});
+				// A refused plan or a failed check still prints the whole report, then the error.
+				if (!outcome.ok && !wantsJson(cli.io.argv)) {
+					const report = outcome.error.details?.report as BundleImportResult | undefined;
+					if (report !== undefined && "mode" in report) {
+						cli.io.stdout.write(human.bundleImportResult(report, cli.ctx, reader));
+					}
+				}
+				cli.report(`import.${reader}`, outcome, (value, here) =>
+					human.bundleImportResult(value, here, reader),
+				);
+			});
+	}
+
 	group
 		.command("schema")
 		.description(

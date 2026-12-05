@@ -287,6 +287,8 @@ export {
 	type ImportBundleSummary,
 	type ImportConfigFile,
 	type ImportConfigGap,
+	type ImportFileColumn,
+	type ImportFileInput,
 } from "./import-bundle.ts";
 export {
 	type BundleSchemaNode,
