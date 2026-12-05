@@ -292,6 +292,37 @@ describe("a signed-in browser's calls", () => {
 		expect(calls).not.toContain("rebuildIndex");
 	});
 
+	it("reads ready work and executions for Home, but makes no write beyond ADR 0020's five (SHIP-299.4)", async () => {
+		const { request, fromPage, cookie, calls } = await signedIn("dana");
+		const read = (path: string) =>
+			request(path, {
+				method: "POST",
+				headers: {
+					"content-type": "application/json",
+					origin: BASE,
+					"sec-fetch-site": "same-origin",
+					cookie: cookie ?? "",
+				},
+				body: JSON.stringify({ scope: { cwd: "/", project: "ATL" } }),
+			});
+		expect((await read(API_ROUTES.readyIssues)).status).toBe(200);
+		expect((await read(API_ROUTES.listExecutions)).status).toBe(200);
+		expect(calls).toEqual(["readyIssues", "listExecutions"]);
+		const writes = ["createIssue", "editIssue", "rankIssue", "resetClaims", "createProject"];
+		const refused = (Object.keys(API_ROUTES) as (keyof typeof API_ROUTES)[]).filter(
+			(method) =>
+				!/^(list|show|search|index|ready|home|workspace|issueContext)/.test(method) &&
+				!writes.includes(method),
+		);
+		expect(refused).toEqual(
+			expect.arrayContaining(["nextIssue", "startExecution", "claimIssue", "submitIssue"]),
+		);
+		for (const method of refused) {
+			expect((await fromPage(API_ROUTES[method], cookie)).status, method).toBe(403);
+		}
+		expect(calls).toEqual(["readyIssues", "listExecutions"]);
+	});
+
 	it("edits as the local user the service runs as, whatever actor the page sent (SHIP-271.8)", async () => {
 		const edit = {
 			scope: { cwd: "/" },
@@ -327,7 +358,7 @@ describe("a signed-in browser's calls", () => {
 		expect(unnamed.inputs).toStrictEqual([withoutActor]);
 	});
 
-	it("calls only ADR 0020's list: the app's reads, listComments among them, createIssue, editIssue, rankIssue, resetClaims and createProject (SHIP-289.2, SHIP-289.3, SHIP-289.9, SHIP-299.3, SHIP-300.5)", async () => {
+	it("calls only ADR 0020's list: the app's reads, listComments, readyIssues and listExecutions among them, createIssue, editIssue, rankIssue, resetClaims and createProject (SHIP-289.2, SHIP-289.3, SHIP-289.9, SHIP-299.3, SHIP-299.4, SHIP-300.5)", async () => {
 		const { fromPage, cookie, calls } = await signedIn("dana");
 		const allowed = [
 			"listProjects",
@@ -343,6 +374,8 @@ describe("a signed-in browser's calls", () => {
 			"indexStatus",
 			"showWorkflow",
 			"listAgents",
+			"readyIssues",
+			"listExecutions",
 			"createIssue",
 			"editIssue",
 			"rankIssue",
@@ -367,6 +400,13 @@ describe("a signed-in browser's calls", () => {
 				"renewClaim",
 				// The browser reads comments but never writes one (ADR 0021, SHIP-300.5).
 				"addComment",
+				// It reads ready work and executions for Home (SHIP-299.4), but never takes or works one.
+				"nextIssue",
+				"startExecution",
+				"resumeExecution",
+				"postProgress",
+				"postHandoff",
+				"submitIssue",
 			]),
 		);
 		for (const method of others) {

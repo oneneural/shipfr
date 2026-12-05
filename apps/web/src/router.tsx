@@ -23,6 +23,8 @@ import { ViewHeader } from "./components/view-header.tsx";
 import { type FromList, keepsListMounted, useIssueView } from "./issue-view.ts";
 import { useLive } from "./live.ts";
 import { FirstRun } from "./screens/first-run.tsx";
+import { Home } from "./screens/home.tsx";
+import { MyWork } from "./screens/my-work.tsx";
 import { ProjectDocs } from "./screens/project-docs.tsx";
 import { ProjectIssues } from "./screens/project-issues.tsx";
 import { ProjectMilestones } from "./screens/project-milestones.tsx";
@@ -31,7 +33,7 @@ import { Projects } from "./screens/projects.tsx";
 import { SearchView } from "./screens/search.tsx";
 import { SignedOut } from "./screens/signed-out.tsx";
 import { plainSearch, searchParams } from "./search.ts";
-import { accessOf, findProject, isArchived, offeredProjects, projectRef } from "./state.ts";
+import { accessOf, findProject, isArchived, offeredProjects } from "./state.ts";
 import { type IssueScope, viewParams } from "./view.ts";
 
 /** The frame of wireframe 01: sidebar, main view and status bar; or the signed-out page in its place. */
@@ -73,13 +75,12 @@ function Shell(): ReactElement {
 	);
 }
 
-/** `/`: the first project, or the first-run screen when there is none. */
-function Home(): ReactElement | null {
+/** `/`: Home across every project (SHIP-299.4), or the first-run screen when there is none. */
+function HomeScreen(): ReactElement | null {
 	const { data } = useQuery(projectsQuery);
-	const first = data?.projects[0];
 	if (data === undefined) return null;
-	if (first === undefined) return <FirstRun />;
-	return <Navigate to="/projects/$ref" params={{ ref: projectRef(first) }} replace />;
+	if (data.projects.length === 0) return <FirstRun />;
+	return <Home />;
 }
 
 /**
@@ -165,7 +166,18 @@ const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({
 	notFoundComponent: () => <Navigate to="/" replace />,
 });
 
-const homeRoute = createRoute({ getParentRoute: () => rootRoute, path: "/", component: Home });
+const homeRoute = createRoute({
+	getParentRoute: () => rootRoute,
+	path: "/",
+	component: HomeScreen,
+});
+
+/** `/my-work`: the issues assigned to or claimed by you, across every project (SHIP-299.4). */
+const myWorkRoute = createRoute({
+	getParentRoute: () => rootRoute,
+	path: "/my-work",
+	component: MyWork,
+});
 
 /** `/projects`: every registered project with its health, and registering a new one (SHIP-299.3). */
 const projectsRoute = createRoute({
@@ -265,6 +277,7 @@ export function createAppRouter(queryClient: QueryClient) {
 	const router = createRouter({
 		routeTree: rootRoute.addChildren([
 			homeRoute,
+			myWorkRoute,
 			projectsRoute,
 			searchRoute,
 			projectRoute.addChildren([

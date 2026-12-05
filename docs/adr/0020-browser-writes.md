@@ -164,3 +164,7 @@ While the view is sorted by anything but the manual order, the web offers no mov
 ## 2026-12-05: the browser reads an issue's comments (SHIP-300.5)
 
 `listComments` joins the browser's list as a read: the issue page and pane show the latest comments `showIssue` carries and read the earlier ones when asked ([ADR 0021](0021-comments-are-one-markdown-file-each.md)). No write is added: `addComment` still needs the token, so a page can't comment, and the page shows the command that does (`shipfr issue comment <ID> "…"`). The service's tests pin both.
+
+## 2026-12-05: the browser reads ready work and executions for Home (SHIP-299.4)
+
+`readyIssues` and `listExecutions` join the browser's list as reads (coordinator, 2026-12-05, answer 1-A). Home shows each project's next ready work, which only core's rule decides (the list read lacks prerequisites and sub-issues), and the claims whose lease ran out with the work unfinished, which only an execution's derived `expired` state records. No write is added: `nextIssue`, every execution write (`startExecution`, `resumeExecution`, `postProgress`, `postHandoff`, `submitIssue`) and every claim write but a reset still need the token, so the browser makes only the five writes above. The service's tests pin both.

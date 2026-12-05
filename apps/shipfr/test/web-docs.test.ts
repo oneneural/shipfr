@@ -344,9 +344,9 @@ describe.skipIf(browser === null)("docs in a browser (SHIP-13.5)", () => {
 			).toContain(`No document at ${shown} in Atlas`);
 			expect(await js(page, `document.querySelector("[data-doc-body]") === null`)).toBe(true);
 		}
-		// A climb the browser itself resolves never reaches the docs at all.
+		// A climb the browser itself resolves never reaches the docs at all: an unknown path goes Home (SHIP-299.4).
 		await visit(page, "/projects/ATL/docs/docs/%2e%2e/%2e%2e/secret.md");
-		await shows(page, `location.pathname === "/projects/ATL"`);
+		await shows(page, `location.pathname === "/"`);
 		await page.waitForTimeout(200);
 		expect(bodies.some((text) => text.includes(SECRET))).toBe(false);
 

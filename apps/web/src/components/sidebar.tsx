@@ -17,10 +17,13 @@ import {
 	OctagonAlert,
 	Plus,
 	Search,
+	UserRound,
 } from "lucide-react";
-import { type ReactElement, useMemo } from "react";
+import { type ReactElement, type ReactNode, useMemo } from "react";
 import { issuesQuery } from "../api.ts";
 import {
+	HOME_HREF,
+	MY_WORK_HREF,
 	PROJECTS_HREF,
 	type ProjectView,
 	shortcutOf,
@@ -75,8 +78,32 @@ export function Sidebar({
 				<ProjectSwitcher projects={projects ?? []} current={current} />
 			</div>
 			<div className="mx-3 border-t max-md:mx-2" />
-			<div className="px-2 pt-2">
+			<div className="flex flex-col gap-px px-2 pt-2">
 				<SearchLink current={current} />
+				<WorkspaceLink
+					to={HOME_HREF}
+					id="go.home"
+					label="Home"
+					icon={
+						<House
+							className="size-4 shrink-0 text-muted-foreground"
+							strokeWidth={1.5}
+							aria-hidden="true"
+						/>
+					}
+				/>
+				<WorkspaceLink
+					to={MY_WORK_HREF}
+					id="go.my-work"
+					label="My work"
+					icon={
+						<UserRound
+							className="size-4 shrink-0 text-muted-foreground"
+							strokeWidth={1.5}
+							aria-hidden="true"
+						/>
+					}
+				/>
 			</div>
 			<div className="mx-3 mt-2 border-t max-md:mx-2" />
 			<ProjectsHeading />
@@ -391,7 +418,8 @@ function ViewCount({ n }: { n: number | undefined }): ReactElement | null {
 }
 
 /**
- * The G chords (the map's `go.*`): G then P opens the projects page (SHIP-299.3); for the project in view, G then O, I, B, X, M or D opens its Overview, Issues,
+ * The G chords (the map's `go.*`): G then H opens Home and G then W My work (SHIP-299.4), G then P the projects page
+ * (SHIP-299.3); for the project in view, G then O, I, B, X, M or D opens its Overview, Issues,
  * Backlog, Blocked, Milestones or Docs; G then S and `/` open search (on the search view, `/` selects what is typed).
  * Focus goes to the new view when the old one took it away.
  */
@@ -404,11 +432,14 @@ function useGoKeys(current: ProjectListItem | undefined): void {
 		return true;
 	};
 	const project = current === undefined ? undefined : projectRef(current);
+	const open = (href: string) => (): boolean => {
+		void router.navigate({ href }).then(keepFocus);
+		return true;
+	};
 	useShortcuts({
-		"go.projects": () => {
-			void router.navigate({ href: PROJECTS_HREF }).then(keepFocus);
-			return true;
-		},
+		"go.home": open(HOME_HREF),
+		"go.my-work": open(MY_WORK_HREF),
+		"go.projects": open(PROJECTS_HREF),
 		"go.overview": go("overview"),
 		"go.issues": go("issues"),
 		"go.backlog": go("backlog"),
@@ -466,6 +497,42 @@ function SearchLink({ current }: { current: ProjectListItem | undefined }): Reac
 			<Kbd className="max-md:hidden" aria-hidden="true">
 				/
 			</Kbd>
+		</Link>
+	);
+}
+
+/** Home or My work (SHIP-299.4), as wireframe 06's Inbox and My work: a workspace-wide view, with its G chord. */
+function WorkspaceLink({
+	to,
+	id,
+	label,
+	icon,
+}: {
+	to: string;
+	id: string;
+	label: string;
+	icon: ReactNode;
+}): ReactElement {
+	const keys = shortcutOf(id);
+	return (
+		<Link
+			to={to}
+			activeOptions={{ exact: true, includeSearch: false }}
+			aria-keyshortcuts={ariaKeys(id)}
+			title={titled(label, id)}
+			data-workspace-link={id}
+			className="group flex h-8 items-center gap-2 rounded-sm px-2 text-foreground/85 text-sm transition-colors duration-100 ease-out hover:bg-muted/70 hover:text-foreground data-[status=active]:bg-muted data-[status=active]:font-medium data-[status=active]:text-foreground max-md:justify-center"
+		>
+			{icon}
+			<span className="flex-1 max-md:sr-only">{label}</span>
+			{keys === null ? null : (
+				<Kbd
+					className="opacity-0 transition-opacity duration-100 group-hover:opacity-100 max-md:hidden"
+					aria-hidden="true"
+				>
+					{shortcutSteps(keys, mac()).join(" ")}
+				</Kbd>
+			)}
 		</Link>
 	);
 }

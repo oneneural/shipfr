@@ -17,6 +17,8 @@ import { browser, js, shows } from "./web-harness.ts";
 const MAP: Readonly<Record<string, readonly string[]>> = {
 	general: ["palette", "reference", "go.search", "go.project", "back"],
 	go: [
+		"go.home",
+		"go.my-work",
 		"go.projects",
 		"go.overview",
 		"go.issues",
