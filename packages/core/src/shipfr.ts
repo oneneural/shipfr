@@ -37,8 +37,7 @@ import { claimAndRecord, findTarget, startExecution } from "./execution-writes.t
 import { exportBundle } from "./export-bundle.ts";
 import { inHome, locateHome, resolveHome, setHome, showHome } from "./home.ts";
 import { readImage } from "./images.ts";
-import { applyBacklogImport } from "./import-apply.ts";
-import { importBacklogDryRun } from "./import-backlog.ts";
+import { applyBacklogImport, importBacklogDryRun } from "./import-apply.ts";
 import {
 	applyBundleImport,
 	bundleDryRun,

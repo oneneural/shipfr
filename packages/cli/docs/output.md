@@ -577,6 +577,7 @@ No mode, two modes, `--apply` without `--source-revision` or `--source-revision`
   `unresolved` parents, milestones and dependencies; `references`, each workspace path in `references` or `documentation` and whether it `resolves` to a document; `invalid`, each refused or invalid record with its diagnostics; `finished_milestones`; `empty_target`; and `valid`.
 - Text output prints the same in that order, then every file, then whether every planned record passes ShipFR's checks, and for an empty target the command that imports it: `Import it: shipfr import backlog-md ~/backlog --project ATL --apply --source-revision sha256:…`.
 - A record that would be refused or written invalid is `import.records_invalid` (exit 5), and a status no state has `import.unmapped_status` (exit 5); both print the whole report first and carry it in `details.report`.
+  After a finished import the dry run is `conflict.already_imported` (exit 4), as the import is, with the finish time in its message and `details.origin`, and prints no import line.
   A folder that is missing or has no config (neither `config.yml` inside nor `backlog.config.yml` beside it), whose config doesn't parse, or that is not the folder a `backlog.config.yml` beside it names, is `import.source_invalid` (exit 5).
 
 ### The import
@@ -632,6 +633,7 @@ No mode, two modes, `--apply` without both revisions or a revision without `--ap
 - **`--dry-run`**: `BundleImportReport`, the Backlog.md report's fields with this `source`, `config` (`path`, `revision`, `undecided`, `unmapped`) and `resumes`; kinds are `issue`, `milestone`, `document` and `comment` (a comment file of its issue, none with `comments: skip`), with `person` and `attachment` counted.
   Text output is the Backlog.md dry run's, and its last line is the import: `Import it: shipfr import bundle ~/ops/bundle.jsonl --project OPS --apply --source-revision sha256:… --config-revision sha256:…`.
   A bundle `import check` refuses is `import.bundle_invalid` (exit 5) in every mode, with the check in `details.report`, printed as `import check` prints it. No config file is `import.config_missing` (exit 3); a wrong key `import.config_invalid` (exit 5, `details.diagnostics` with `key` and `line`); a `"?"` or an unplaced value `import.config_incomplete` (exit 5); a refused record `import.records_invalid`.
+  After a finished import (the config file's `origin:` has `completed_at`) the dry run is `conflict.already_imported` (exit 4), as the import is, and prints no import line.
 - **`--apply`**: `BundleImportApplied`, as `BacklogImportApplied` with `source` and `config` (its revision after the origin was written); the origin is the config file's `origin:`.
   A bundle or config file changed since the dry run is `conflict.source_changed` or `conflict.config_changed` (exit 4); the rest as Backlog.md's import.
 - **`--verify`**: `BundleImportCheck`, level `bundle` only, comment files included; any difference is `import.differences` (exit 5).
@@ -1130,7 +1132,7 @@ Lists that contain broken projects or issues still succeed and show them; so doe
 - `conflict.project_not_empty` (`conflict`): `import backlog-md --apply` or `import bundle --apply`: a planned path or UID is there or `extensions.backlog` is set (`details.collisions`), a project in use was given no `--plan-revision` (`details.target`), or a planned file appeared during the run (undone, `details.undone`).
 - `conflict.target_changed` (`conflict`): `import backlog-md --apply` or `import bundle --apply` with a `--plan-revision` the plan no longer has: the project changed since the dry run (`details.expected`, `details.actual`); nothing was written.
   Nothing is left of the import.
-- `conflict.already_imported` (`conflict`): `import backlog --apply`: the project's import finished already (`details.origin`).
+- `conflict.already_imported` (`conflict`): `import backlog-md`, `bundle`, `csv` or `json`, `--dry-run` or `--apply`: the import finished already (`details.origin`).
   Nothing was written.
 - `conflict.source_changed` (`conflict`): `import backlog --apply`: the folder's revision is not the `--source-revision` given (`details.expected_revision`, `details.current_revision`); run the dry run again.
   Nothing was written.

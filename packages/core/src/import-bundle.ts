@@ -30,6 +30,7 @@ import {
 } from "@shipfr/markdown";
 import { type ParsedBundle, readCheckedBundle } from "./bundle-check.ts";
 import {
+	alreadyImported,
 	applyPlan,
 	ImportStop,
 	type OriginPlace,
@@ -1257,7 +1258,10 @@ async function planBundle(
 	});
 }
 
-/** The dry run: the plan's report, or why it can't be imported, with the report in `details.report`. */
+/**
+ * The dry run: the plan's report, or the import's refusal in the apply's order: why the plan can't be imported, with
+ * the report in `details.report`, then `conflict.already_imported` when the config file records a finished import.
+ */
 export async function bundleDryRun(
 	readers: BundleReaders,
 	project: ProjectDetail,
@@ -1267,8 +1271,13 @@ export async function bundleDryRun(
 ): Promise<Outcome<BundleImportReport>> {
 	const planned = await planBundle(readers, project, input, cwd, reader);
 	if (!planned.ok) return planned;
-	const { report, plan } = planned.value;
-	return refusedPlan<BundleImportReport>(report) ?? success(report, plan.warnings);
+	const { report, plan, config } = planned.value;
+	const words = wordsOf(reader);
+	return (
+		refusedPlan<BundleImportReport>(report) ??
+		alreadyImported(project, `this ${words.noun}`, `${words.command} --verify`, config.origin) ??
+		success(report, plan.warnings)
+	);
 }
 
 /**
@@ -1324,7 +1333,7 @@ export async function applyBundleImport(
 				const applied = await applyPlan(ports, current, session, {
 					what: `this ${words.noun}`,
 					plan,
-					place: configPlace(ports, current, plan, name, file),
+					place: configPlace(ports, current, plan, name, file, reader),
 					check: () => {
 						if (givenSource !== revision) {
 							return failure(
@@ -1391,6 +1400,7 @@ function configPlace(
 	plan: ImportPlan<BundleImportSource>,
 	name: string,
 	file: ImportConfigFile,
+	reader: ImportReader,
 ): OriginPlace {
 	const { content } = ports;
 	const replace = async (
@@ -1438,7 +1448,7 @@ function configPlace(
 		read: async () => {
 			const read = await content.readImportConfig(current.path, name);
 			if (read.kind !== "read") return { namespace: false, origin: null };
-			const config = readImportConfig(read.source, file.path);
+			const config = readImportConfig(read.source, file.path, reader);
 			return { namespace: false, origin: config.ok ? config.config.origin : null };
 		},
 		start: async (startedAt, session) => {

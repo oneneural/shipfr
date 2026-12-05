@@ -182,6 +182,19 @@ describe("shipfr import backlog --apply and --verify", () => {
 		const again = await m.run([...IMPORT, "--apply", "--source-revision", now, "--json"]);
 		expect(again.code).toBe(4);
 		expect(failed(again).error.code).toBe("conflict.already_imported");
+		// The dry run answers the same, with when it finished, and prints no import (SHIP-317).
+		const DRY = ["import", "backlog-md", "backlog", "--project", "ATL", "--dry-run"];
+		const dry = await m.run([...DRY, "--json"]);
+		expect(dry.code).toBe(4);
+		expect(failed(dry).error).toStrictEqual(failed(again).error);
+		const finished = (failed(again).error.details.origin as { completed_at: string }).completed_at;
+		const text = await m.run(DRY);
+		expect(text.code).toBe(4);
+		expect(text.stdout).not.toContain("Import it:");
+		expect(text.stderr).toContain(
+			`ATL already holds an import from Backlog.md, finished at ${finished}; nothing was written.`,
+		);
+		expect(text.stderr).toContain("(conflict.already_imported)");
 		expect(contents(atlas)).toStrictEqual(imported);
 
 		// A project that already holds an issue.

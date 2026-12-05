@@ -1,5 +1,6 @@
 import {
 	type BacklogImportApplied,
+	type BacklogImportReport,
 	COMMENTS_FOLDER,
 	type ImportBacklogInput,
 	type ImportOrigin,
@@ -16,7 +17,7 @@ import {
 	revisionOf,
 } from "@shipfr/markdown";
 import { publish } from "./events.ts";
-import { planImport, refusedPlan } from "./import-backlog.ts";
+import { type ImportReaders, planImport, refusedPlan } from "./import-backlog.ts";
 import type { ImportPlan, ReportSource } from "./import-plan.ts";
 import { ISSUES_FOLDER } from "./issue-view.ts";
 import { journaledWrite, type WriteSession } from "./journal.ts";
@@ -44,6 +45,30 @@ export class ImportStop extends Error {
 		super("import stopped");
 		this.outcome = outcome;
 	}
+}
+
+const BACKLOG_VERIFY = "shipfr import backlog-md <folder> --verify";
+
+/**
+ * The dry run (`shipfr import backlog-md <folder> --dry-run`): the plan's report, or the import's refusal in the
+ * apply's order: `import.unmapped_status` or `import.records_invalid` with the whole report in `details.report`, then
+ * `conflict.already_imported` for a finished import, so it never prints an import that would be refused. Writes nothing.
+ */
+export async function importBacklogDryRun(
+	readers: ImportReaders,
+	project: ProjectDetail,
+	input: Omit<ImportBacklogInput, "scope">,
+	cwd: string,
+): Promise<Outcome<BacklogImportReport>> {
+	const planned = await planImport(readers, project, input, cwd);
+	if (!planned.ok) return planned;
+	const { report, warnings, namespace } = planned.value;
+	const { origin } = readOrigin(await readers.content.readDescriptor(project.path), namespace);
+	return (
+		refusedPlan<BacklogImportReport>(report) ??
+		alreadyImported(project, "Backlog.md", BACKLOG_VERIFY, origin) ??
+		success(report, warnings)
+	);
 }
 
 /**
@@ -131,7 +156,7 @@ async function apply(
 							details: { expected_revision: given, current_revision: revision },
 						},
 					),
-		verifyCommand: "shipfr import backlog-md <folder> --verify",
+		verifyCommand: BACKLOG_VERIFY,
 		namespaceDetail: "backlog_extension",
 		...(input.plan_revision === undefined ? {} : { planRevision: input.plan_revision }),
 	});
@@ -211,16 +236,8 @@ export async function applyPlan(
 	const { report } = plan;
 	const read = await run.place.read();
 	const revision = report.source.revision;
-	if (read.origin?.completed_at !== null && read.origin?.completed_at !== undefined) {
-		return failure(
-			"conflict.already_imported",
-			`${shown(current)} already holds an import from ${run.what}, finished at ${read.origin.completed_at}; nothing was written.`,
-			{
-				hint: `The import runs once. Check it with \`${run.verifyCommand}\`.`,
-				details: { origin: read.origin },
-			},
-		);
-	}
+	const done = alreadyImported(current, run.what, run.verifyCommand, read.origin);
+	if (done !== null) return done;
 	const moved = run.check(read);
 	if (moved !== null) return moved;
 
@@ -695,6 +712,27 @@ export function readOrigin(
 			completed_at: typeof completed_at === "string" ? completed_at : null,
 		},
 	};
+}
+
+/**
+ * `conflict.already_imported` when the origin records a finished import, else null: the import runs once (ADR 0017,
+ * ADR 0019). The apply refuses with it, and the dry run answers the same, so it never prints an import to be refused.
+ */
+export function alreadyImported(
+	project: ProjectDetail,
+	what: string,
+	verifyCommand: string,
+	origin: ImportOrigin | null,
+): Outcome<never> | null {
+	if (origin === null || origin.completed_at === null) return null;
+	return failure(
+		"conflict.already_imported",
+		`${shown(project)} already holds an import from ${what}, finished at ${origin.completed_at}; nothing was written.`,
+		{
+			hint: `The import runs once. Check it with \`${verifyCommand}\`.`,
+			details: { origin },
+		},
+	);
 }
 
 function shown(project: ProjectDetail): string {

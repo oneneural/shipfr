@@ -25,7 +25,7 @@ import type { BacklogFolderRead, BacklogReader, ContentReader } from "./ports.ts
 import { readWorkflow } from "./workflow.ts";
 import { checkProjectReadable } from "./writable.ts";
 
-interface ImportReaders {
+export interface ImportReaders {
 	readonly content: ContentReader;
 	readonly backlog: BacklogReader;
 }
@@ -128,22 +128,6 @@ export async function readTarget(
 		workflowFileExists: (name) => name === workflowName && workflowRead.kind !== "missing",
 		hasOrigin,
 	});
-}
-
-/**
- * The dry run (`shipfr import backlog <folder> --dry-run`): the plan's report, or `import.unmapped_status` or
- * `import.records_invalid` with the whole report in `details.report` when a record would be refused or invalid.
- */
-export async function importBacklogDryRun(
-	readers: ImportReaders,
-	project: ProjectDetail,
-	input: Omit<ImportBacklogInput, "scope">,
-	cwd: string,
-): Promise<Outcome<BacklogImportReport>> {
-	const planned = await planImport(readers, project, input, cwd);
-	if (!planned.ok) return planned;
-	const { report, warnings } = planned.value;
-	return refusedPlan<BacklogImportReport>(report) ?? success(report, warnings);
 }
 
 /**

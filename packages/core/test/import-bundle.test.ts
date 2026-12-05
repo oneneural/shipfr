@@ -652,8 +652,9 @@ describe("a project already in use", () => {
 		const check = value(await verify(api));
 		expect(check.equal).toBe(true);
 		expect(check.counts).toContainEqual({ kind: "issue", compared: 4, differing: 0 });
-		const again = error(await applyIn(api, value(await dryRun(api))));
+		const again = error(await applyIn(api, report));
 		expect(again.code).toBe("conflict.already_imported");
+		expect(error(await dryRun(api))).toStrictEqual(again);
 		untouched(content);
 
 		// The project grows after the import: the renumbered records keep the IDs they have, and the check still holds.
@@ -1328,9 +1329,24 @@ describe("the import", () => {
 
 	it("runs once: a repeat is refused, and a project that holds issues is refused, writing nothing", async () => {
 		const { api, content } = setup();
+		const planned = value(await dryRun(api));
 		value(await apply(api));
 		const after = state(content);
-		expect(error(await apply(api)).code).toBe("conflict.already_imported");
+		const repeat = error(
+			await call<BundleImportApplied>(api, {
+				mode: "apply",
+				source_revision: planned.source.revision,
+				config_revision: planned.config.revision,
+			}),
+		);
+		expect(repeat.code).toBe("conflict.already_imported");
+		// The dry run answers as the import does, with when it finished, so it offers no import to be refused (SHIP-317).
+		const dry = error(await dryRun(api));
+		expect(dry).toStrictEqual(repeat);
+		expect(dry.message).toBe(
+			"ENG already holds an import from this bundle, finished at 2026-11-29T12:34:56Z; nothing was written.",
+		);
+		expect(dry.details).toMatchObject({ origin: { completed_at: "2026-11-29T12:34:56Z" } });
 		expect(state(content)).toBe(after);
 
 		const busy = setup({
