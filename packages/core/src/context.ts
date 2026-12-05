@@ -5,6 +5,7 @@ import {
 	CONTEXT_BUDGET_MIN,
 	CONTEXT_COMMENT_LIMIT,
 	CONTEXT_FORMATS,
+	CONTEXT_INSTRUCTIONS_FILE,
 	CONTEXT_PREREQUISITE_HANDOFF_BYTES,
 	CONTEXT_ROW_LIMIT,
 	type ContextCompletionSection,
@@ -22,6 +23,7 @@ import {
 	type Diagnostic,
 	type IssueContext,
 	type IssueContextInput,
+	MAX_DOCUMENT_BYTES,
 	type MoveReason,
 	type Outcome,
 	type ProjectDetail,
@@ -29,6 +31,7 @@ import {
 	type WorkflowState,
 } from "@shipfr/contracts";
 import {
+	type ContextInstructionsPart,
 	type ContextPackParts,
 	type ContextRow,
 	type ContextTextOutcome,
@@ -36,6 +39,7 @@ import {
 	contextText,
 	entrySource,
 	renderContextPack,
+	revisionOf,
 } from "@shipfr/markdown";
 import { claimTime, shownClaim } from "./claims.ts";
 import { commentViewOf, loadIssueComments } from "./comments.ts";
@@ -67,8 +71,8 @@ interface ContextPorts {
 }
 
 /**
- * The context pack (ADR 0015): one issue, its criteria, its completion policy, its last handoff, its prerequisites and
- * its linked documents, each named by its source, within a byte budget. A read: it writes no project file, reads the
+ * The context pack (ADR 0015): one issue, the project's instructions file, its criteria, its completion policy, its last
+ * handoff, its prerequisites and its linked documents, each named by its source, within a byte budget. A read: it writes no project file, reads the
  * runtime store read-only, and reads only the files it names. A prerequisite's UID, or an issue whose file name doesn't
  * carry its ID, is found through the lookup (SHIP-300.3): the search index's rows stand in for the issue files whose
  * stamps it still holds, so only the files that changed are read, and those rows are then brought up to date (the
@@ -423,6 +427,9 @@ async function packIssue(
 					more: Math.max(0, bound.length - CONTEXT_ROW_LIMIT),
 				};
 
+	// The project's instructions file (SHIP-314.2): `AGENTS.md` in the project root, read as a document is.
+	const instructions = await readInstructions(content, project);
+
 	const parts: ContextPackParts = {
 		ref,
 		title: detail.title,
@@ -430,6 +437,7 @@ async function packIssue(
 		budget,
 		issue: issueSection,
 		body: { text: contextText(detail.body ?? ""), readWith: `issue_show ${ref}` },
+		instructions,
 		criteria,
 		completion,
 		handoff: handoff === null || handoff.value === null ? null : handoff.value,
@@ -451,10 +459,11 @@ async function packIssue(
 	}
 
 	// Every file the pack read, in the order of the parts, and what of it is in.
-	const sources: ContextSource[] = [
-		{ ...issueSource, included: includedOf(pack.body) },
-		completion.source,
-	];
+	const sources: ContextSource[] = [{ ...issueSource, included: includedOf(pack.body) }];
+	if (instructions.kind === "read") {
+		sources.push({ ...instructions.source, included: includedOf(pack.instructions) });
+	}
+	sources.push(completion.source);
 	if (parts.handoff !== null) {
 		sources.push({ ...parts.handoff.section.source, included: includedOf(pack.handoff) });
 	}
@@ -500,6 +509,10 @@ async function packIssue(
 		pack_revision: pack.packRevision,
 		sources,
 		omitted: pack.omitted,
+		instructions: {
+			path: CONTEXT_INSTRUCTIONS_FILE,
+			state: pack.instructionsState ?? "absent",
+		},
 	};
 	if (format === "markdown") return success({ ...head, markdown: pack.markdown }, warnings);
 
@@ -509,6 +522,16 @@ async function packIssue(
 			source: sources[0] as ContextSource,
 			...textFields(pack.body),
 		},
+		...(instructions.kind === "read" && isIn(pack.instructions)
+			? {
+					instructions: {
+						source: { ...instructions.source, included: includedOf(pack.instructions) },
+						label: "project_configuration" as const,
+						text: pack.instructions.text,
+						cut: pack.instructions.state === "cut" ? pack.instructions.cut : null,
+					},
+				}
+			: {}),
 		criteria,
 		completion,
 		handoff:
@@ -547,6 +570,56 @@ async function packIssue(
 		...(repositories !== null && pack.repositories ? { repositories: repositories.rows } : {}),
 	};
 	return success({ ...head, sections }, warnings);
+}
+
+/**
+ * The project's instructions file, `AGENTS.md` in the project root (SHIP-314.2), read as a one-file mount: a regular
+ * file, or a link whose real path stays in the root, at most `MAX_DOCUMENT_BYTES` (never opened when larger), decoded
+ * as UTF-8. None is `absent`, never an error; one that can't be used is `refused` with why. Nothing is written.
+ */
+async function readInstructions(
+	content: ContentReader,
+	project: ProjectDetail,
+): Promise<ContextInstructionsPart> {
+	const path = CONTEXT_INSTRUCTIONS_FILE;
+	const absent: ContextInstructionsPart = { kind: "absent", path };
+	const refused = (
+		reason: "too_large" | "unreadable",
+		detail: string | null,
+	): ContextInstructionsPart => ({ kind: "refused", path, reason, detail });
+	const held = await content.inspectMount(project.path, path);
+	if (held.kind === "missing") return absent;
+	if (held.kind === "outside_root") return refused("unreadable", "outside_root");
+	if (held.kind === "folder") return refused("unreadable", "not_a_file");
+	const located = await content.locateDocument(project.path, path, path, () => false);
+	if (located.kind === "refused") {
+		return located.reason === "missing" ? absent : refused("unreadable", located.reason);
+	}
+	if (located.file.size > MAX_DOCUMENT_BYTES) return refused("too_large", null);
+	const read = await content.readDocument(project.path, path, located.file, MAX_DOCUMENT_BYTES);
+	if (read.kind === "refused") {
+		if (read.reason === "missing") return absent;
+		return read.reason === "too_large"
+			? refused("too_large", null)
+			: refused("unreadable", "outside_root");
+	}
+	let text: string;
+	try {
+		text = new TextDecoder("utf-8", { fatal: true }).decode(read.bytes);
+	} catch {
+		return refused("unreadable", "not_utf8");
+	}
+	return {
+		kind: "read",
+		source: {
+			kind: "instructions",
+			path,
+			uid: null,
+			revision: revisionOf(read.bytes),
+			included: "whole",
+		},
+		part: { text: contextText(text), readWith: null, file: path },
+	};
 }
 
 function checkInput(

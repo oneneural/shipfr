@@ -38,9 +38,9 @@ The types and constants every ShipFR package shares, so the CLI, the MCP server 
 - **Executions** (`execution.ts`, ADR 0014): `ExecutionSummary`, `ExecutionView`, `ExecutionEntry`, `ExecutionChange`, `ExecutionState`, `ExecutionOutcome`, the inputs and answers of `startExecution`, `listExecutions`, `showExecution`, `resumeExecution` (`ExecutionResume`),
   `postProgress` and `postHandoff` (`PostProgressInput`, `PostHandoffInput`, `ExecutionPost`), `submitIssue` (`SubmitIssueInput`, `IssueSubmit`), `EXECUTIONS_FOLDER`,
   the page bounds (`EXECUTION_LIST_DEFAULT` and `_MAX`, `EXECUTION_ENTRIES_DEFAULT` and `_MAX`) and the bounds of an entry an agent posts (`EXECUTION_FACT_MAX`, `EXECUTION_ITEM_MAX`, `EXECUTION_ITEMS_MAX`, `EXECUTION_ENTRY_MAX_BYTES`).
-- **The context pack** (`context.ts`, ADR 0015): `IssueContextInput`, `IssueContext` (the head fields, `sources`, `omitted`, then `markdown` or `sections`),
-  its section records (`ContextIssueSection`, `ContextCriteriaSection`, `ContextCompletionSection`, `ContextHandoffSection`, `ContextPrerequisite`, `ContextDocument`), `ContextSource`, `ContextOmission`, `CONTEXT_FORMATS` and the bounds `CONTEXT_BUDGET_DEFAULT` (49,152), `CONTEXT_BUDGET_MIN`,
-  `CONTEXT_BUDGET_MAX`, `CONTEXT_ROW_LIMIT`, `CONTEXT_PREREQUISITE_HANDOFF_BYTES` and `CONTEXT_CUT_MIN_BYTES`.
+- **The context pack** (`context.ts`, ADR 0015): `IssueContextInput`, `IssueContext` (the head fields, `sources`, `omitted`, `instructions`, then `markdown` or `sections`),
+  its section records (`ContextIssueSection`, `ContextCriteriaSection`, `ContextCompletionSection`, `ContextHandoffSection`, `ContextPrerequisite`, `ContextDocument`, `ContextInstructions`), `ContextInstructionsReport`, `ContextSource`, `ContextOmission`, `CONTEXT_FORMATS` and the bounds `CONTEXT_BUDGET_DEFAULT` (49,152), `CONTEXT_BUDGET_MIN`,
+  `CONTEXT_BUDGET_MAX`, `CONTEXT_ROW_LIMIT`, `CONTEXT_PREREQUISITE_HANDOFF_BYTES` and `CONTEXT_CUT_MIN_BYTES`, and `CONTEXT_INSTRUCTIONS_FILE` (`AGENTS.md`).
 - **The Backlog.md import** (`import.ts`, ADR 0017): `ImportBacklogInput` (`mode: "dry_run"`),
   `BacklogImportReport` and its rows (`ImportCount`, `ImportStatusMapping`, `ImportPlannedFile`, `ImportFieldMapping`, `ImportLossy`, `ImportCollision`, `ImportUnresolved`, `ImportReference`, `ImportInvalidRecord`),
   the diagnostic codes `ImportCode` (`import.heading_unmovable` and the rest) and the errors `import.source_invalid`, `import.unmapped_status` and `import.records_invalid`.

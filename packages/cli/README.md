@@ -162,7 +162,7 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
 - `shipfr execution show <ref> [--limit N] [--cursor C]`: one execution by ID (`ATL-44-e1`, any case) or UID, or an issue's live one (else its latest): its state, last handoff and entries, newest first, 10 a page.
   Writes nothing.
 - `shipfr context <ref> [--budget BYTES] [--format markdown|json] [--actor NAME]` (also `shipfr issue context`): the context pack (ADR 0015):
-  the issue's facts and body, its criteria, its completion policy, its last handoff, its prerequisites and its linked documents in one bounded read, each part with its source path or UID and revision.
+  the issue's facts and body, the project's `AGENTS.md` (labelled project configuration; reported as absent when there is none), its criteria, its completion policy, its last handoff, its prerequisites and its linked documents in one bounded read, each part with its source path or UID and revision.
   `--budget` is 1,024 to 1,048,576 bytes (default 49,152); what doesn't fit is listed with its reason and how to read it.
   Prints the Markdown pack; with `--json`, `--format json` gives the structured sections instead.
   Writes nothing ([the context pack](docs/output.md#the-context-pack)).

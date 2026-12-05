@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import type { Envelope, IssueContext } from "@shipfr/contracts";
@@ -148,14 +149,17 @@ describe("shipfr context (in-process)", () => {
 });
 
 describe("the same pack from every surface", () => {
-	it("gives the same bytes in-process, through the service and over MCP", async () => {
+	it("gives the same bytes in-process, through the service and over MCP, the project's instructions included", async () => {
 		const { m, atlas } = await registered();
+		// The project's instructions file (SHIP-314.2), the same in every surface's pack.
+		writeFileSync(join(atlas, "AGENTS.md"), "# Atlas\n\nWrite tests first.\n");
 		const env = { SHIPFR_ACTOR: "dana" };
 		expect(shipfr(["issue", "claim", "ATL-51"], atlas, m, env).code).toBe(0);
 		const inProcess = shipfr(["context", "ATL-51"], atlas, m, env);
 		const inProcessOther = shipfr(["context", "ATL-51"], atlas, m, { SHIPFR_ACTOR: "ship-cx" });
 		expect(inProcess.code).toBe(0);
 		expect(inProcess.stdout).toContain("- Claim: yours, as dana (cli)");
+		expect(inProcess.stdout).toContain("## Project instructions\n\n- Source: AGENTS.md\n");
 
 		const service = await startService(m);
 		const through = shipfr(["context", "ATL-51"], atlas, m, env);
@@ -187,6 +191,8 @@ describe("the same pack from every surface", () => {
 		if (!envelope.ok) throw new Error(JSON.stringify(envelope.error));
 		expect(result.content).toStrictEqual([{ type: "text", text: envelope.data.markdown }]);
 		expect(envelope.data.markdown).toBe(inProcessOther.stdout);
+		expect(envelope.data.instructions).toStrictEqual({ path: "AGENTS.md", state: "whole" });
+		expect(envelope.data.sources[1]).toMatchObject({ kind: "instructions", path: "AGENTS.md" });
 		const again = await client.callTool({ name: "issue_context", arguments: { ref: "ATL-51" } });
 		expect(again.structuredContent).toStrictEqual(result.structuredContent);
 	});

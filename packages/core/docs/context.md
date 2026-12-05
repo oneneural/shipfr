@@ -27,6 +27,9 @@ The output and its fields are in [the CLI's output reference](../../cli/docs/out
 9. **Repositories** ([ADR 0016](../../../docs/adr/0016-the-shipfr-home-and-repository-bindings.md#mcp-setup-and-the-context-pack)): the project's valid `repositories` items, already read with the project, each with this machine's binding from the registry.
    None, no section and the pack keeps its bytes;
    else `## Repositories` after the documents, with the descriptor as its source (`kind: "descriptor"`), filled whole or left out after the documents' rows and before the body, at most `CONTEXT_ROW_LIMIT` rows (the rest one `limit` omission, read with `project_show`).
+10. **The project's instructions file** ([ADR 0015, 2026-12-05](../../../docs/adr/0015-the-context-pack-and-mcp-setup-and-preflight.md#2026-12-05-the-projects-instructions-file-in-the-pack-ship-3142)): `readInstructions` reads `AGENTS.md` (`CONTEXT_INSTRUCTIONS_FILE`) in the project root through the document ports, as a one-file mount: `inspectMount`, `locateDocument`, then `readDocument` with `MAX_DOCUMENT_BYTES`, so a link out of the root is refused and a file over the limit is never opened.
+    None is `absent`, never an error; one that is a folder, leads out of the root or isn't UTF-8 is `unreadable` (`not_a_file`, `outside_root`, `not_utf8`); one over the limit is `too_large`.
+    The renderer shows it as `## Project instructions` after the issue, labelled `Trust: project configuration`, fills it after the body and before comments, and reports what became of it in the header and in `instructions` (`ContextInstructionsState`); a file read is a source of kind `instructions`, and `sections.instructions` in the JSON form. Nothing writes it.
 
 ## What it decides
 
