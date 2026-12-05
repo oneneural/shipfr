@@ -236,10 +236,17 @@ describe("tools/list", () => {
 		expect(byName.doc_show?.annotations?.readOnlyHint).toBe(true);
 		expect(byName.doc_show?.inputSchema.required).toStrictEqual(["path"]);
 		expect(byName.search?.annotations?.readOnlyHint).toBe(true);
-		expect(byName.search?.inputSchema.required).toStrictEqual(["query"]);
+		// The query is optional since filters alone can list (SHIP-311.2).
+		expect(byName.search?.inputSchema.required).toBeUndefined();
 		expect(Object.keys(byName.search?.inputSchema.properties ?? {})).toStrictEqual([
 			"project",
 			"query",
+			"kind",
+			"type",
+			"status",
+			"label",
+			"assignee",
+			"claimed_by",
 			"all",
 			"archived",
 			"limit",
@@ -1511,6 +1518,9 @@ describe("pagination", () => {
 			calls.push(["search", input]);
 			return ok({
 				query: input.query,
+				filters: {},
+				kinds: { issue: 0, document: 0, comment: 0 },
+				kinds_left_out: [],
 				scope: "workspace",
 				projects: [],
 				hits: [],
@@ -1542,6 +1552,50 @@ describe("pagination", () => {
 			archived_left_out: 0,
 		});
 		const other = await call(client, "search", { query: "x", all: true, cursor: data.next_cursor });
+		expect(other.envelope).toMatchObject({ ok: false, error: { code: "invalid_input" } });
+	});
+
+	it("passes the filters to search, with no query too, and binds the cursor to them (SHIP-311.2)", async () => {
+		const calls: Calls = [];
+		const api = fakeApi({}, calls);
+		api.search = async (input) => {
+			calls.push(["search", input]);
+			return ok({
+				query: input.query,
+				filters: {},
+				kinds: { issue: 2, document: 0, comment: 0 },
+				kinds_left_out: ["document", "comment"],
+				scope: "project",
+				projects: [],
+				hits: [],
+				total: 3,
+				offset: input.offset ?? 0,
+				index: "file",
+				unavailable: [],
+				archived_left_out: 0,
+			}) as never;
+		};
+		const client = await connect(api);
+		const filters = {
+			kind: ["issue"],
+			type: "bug",
+			status: "done",
+			label: ["a", "b"],
+			assignee: "ada",
+			claimed_by: "ship-cl9",
+		};
+		const { envelope } = await call(client, "search", { ...filters, limit: 1 });
+		expect(calls[0]).toStrictEqual([
+			"search",
+			{ scope: { cwd: CWD }, query: "", ...filters, limit: 1, offset: 0 },
+		]);
+		const data = envelope.data as { kinds_left_out: unknown; next_cursor: string };
+		expect(data.kinds_left_out).toStrictEqual(["document", "comment"]);
+		const other = await call(client, "search", {
+			...filters,
+			type: "feature",
+			cursor: data.next_cursor,
+		});
 		expect(other.envelope).toMatchObject({ ok: false, error: { code: "invalid_input" } });
 	});
 

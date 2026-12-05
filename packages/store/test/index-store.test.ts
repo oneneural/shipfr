@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { IndexEntry, IndexQuery, IndexSession } from "@shipfr/core";
+import type { IndexEntry, IndexFilter, IndexQuery, IndexSession } from "@shipfr/core";
 import { PortFailure } from "@shipfr/core";
 import { describe, expect, it } from "vitest";
 import { createFileSearchIndex, INDEX_FILE, INDEX_SCHEMA_VERSION } from "../src/index.ts";
@@ -41,6 +41,11 @@ function entry(path: string, body: string, extra: Partial<IndexEntry> = {}): Ind
 		parentUid: null,
 		headings: [],
 		text: { ref: path, title: extra.title ?? path, labels: "", headings: "", body },
+		issueType: null,
+		assignee: null,
+		labels: [],
+		place: null,
+		unread: [],
 		...extra,
 	};
 }
@@ -517,7 +522,7 @@ describe("links (SHIP-13.4)", () => {
 			"CREATE TABLE projects (uid TEXT PRIMARY KEY, indexed_at TEXT NOT NULL); CREATE TABLE entries (id INTEGER PRIMARY KEY); PRAGMA application_id = 1397248073; PRAGMA user_version = 1;",
 		);
 		v1.close();
-		expect(INDEX_SCHEMA_VERSION).toBe(6);
+		expect(INDEX_SCHEMA_VERSION).toBe(7);
 		expect(await createFileSearchIndex(folder).issueLinks(P)).toBeNull();
 		const index = createFileSearchIndex(folder);
 		const session = await index.open();
@@ -714,7 +719,7 @@ describe("ranking and snippets (SHIP-311.1)", () => {
 		const answer = await session.commit({ updates: [], query: query("recovery") });
 		expect(answer?.rows.map((r) => r.path)).toStrictEqual(["docs/a.md"]);
 		index.close();
-		expect(header(path).version).toBe(6);
+		expect(header(path).version).toBe(INDEX_SCHEMA_VERSION);
 	});
 });
 
@@ -793,4 +798,259 @@ describe("comments (SHIP-300.4, ADR 0021)", () => {
 		]);
 		index.close();
 	});
+});
+
+describe("filters (SHIP-311.2)", () => {
+	const none: IndexFilter = {
+		kinds: null,
+		statuses: null,
+		type: null,
+		labels: [],
+		assignee: null,
+		uids: null,
+		facets: null,
+	};
+	const filter = (extra: Partial<IndexFilter>): IndexFilter => ({ ...none, ...extra });
+	const issue = (n: number, extra: Partial<IndexEntry> = {}): IndexEntry =>
+		entry(`ATL${n}-issue.md`, `backup step ${n}`, {
+			id: `ATL-${n}`,
+			idKey: `ATL-${n}`,
+			uid: `u${n}`,
+			title: `Issue ${n}`,
+			place: `n${String(n).padStart(3, "0")}`,
+			...extra,
+		});
+	const fixture = (): IndexEntry[] => [
+		issue(1, { status: "todo", issueType: "bug", assignee: "Ada", labels: ["Search", "cli"] }),
+		issue(2, { status: "done", issueType: "feature", assignee: "ada", labels: ["search"] }),
+		issue(3, { status: "todo", issueType: "feature", assignee: "Bo", labels: ["web"] }),
+		// Ranked first in its project's manual order, though its number is the highest.
+		issue(4, { status: "review", issueType: "bug", labels: ["search", "web"], place: "a" }),
+		// Its labels and type can't be read: those filters keep it.
+		issue(5, { status: null, issueType: null, unread: ["status", "type", "labels"] }),
+		entry("docs/backup.md", "backup guide", { title: "Backup" }),
+		{
+			...entry("ATL-1-c1.md", "a backup comment", { title: null }),
+			kind: "comment",
+			id: "ATL-1-c1",
+			status: null,
+		},
+	];
+	const paths = (rows: readonly { path: string }[] | undefined): string[] =>
+		(rows ?? []).map((row) => row.path);
+	const ask = async (
+		session: IndexSession,
+		text: string,
+		f: IndexFilter,
+		extra: Partial<IndexQuery> = {},
+	) =>
+		session.commit({
+			updates: [],
+			query:
+				text === ""
+					? query("", {
+							terms: [],
+							exact: { idKey: null, uid: null, pathFold: "" },
+							filter: f,
+							list: true,
+							...extra,
+						})
+					: query(text, { filter: f, ...extra }),
+		});
+
+	it("keeps each filter's matches, alone and together, documents and comments out with an issue filter", async () => {
+		const index = createFileSearchIndex(tempFolder());
+		const session = await index.open();
+		await put(session, ...fixture());
+		const kinds = await ask(session, "backup", filter({ kinds: ["document", "comment"] }));
+		expect(new Set(paths(kinds?.rows))).toStrictEqual(new Set(["docs/backup.md", "ATL-1-c1.md"]));
+		expect(kinds?.kinds).toStrictEqual({ issue: 5, document: 1, comment: 1 });
+		expect(kinds?.total).toBe(2);
+
+		const type = await ask(session, "backup", filter({ type: "bug" }));
+		expect(new Set(paths(type?.rows))).toStrictEqual(
+			new Set(["ATL1-issue.md", "ATL4-issue.md", "ATL5-issue.md"]),
+		);
+		expect(type?.kinds).toStrictEqual({ issue: 3, document: 0, comment: 0 });
+		expect(type?.types).toStrictEqual(["bug", "feature"]);
+
+		const status = await ask(
+			session,
+			"backup",
+			filter({ statuses: [{ projectUid: P, slugs: ["todo", "review"] }] }),
+		);
+		// ATL-5 has no status it can read: kept.
+		expect(new Set(paths(status?.rows))).toStrictEqual(
+			new Set(["ATL1-issue.md", "ATL3-issue.md", "ATL4-issue.md", "ATL5-issue.md"]),
+		);
+		const otherProject = await ask(
+			session,
+			"backup",
+			filter({ statuses: [{ projectUid: Q, slugs: ["todo"] }] }),
+		);
+		expect(paths(otherProject?.rows)).toStrictEqual(["ATL5-issue.md"]);
+
+		const labels = await ask(session, "backup", filter({ labels: ["search", "web"] }));
+		expect(new Set(paths(labels?.rows))).toStrictEqual(new Set(["ATL4-issue.md", "ATL5-issue.md"]));
+		const assignee = await ask(session, "backup", filter({ assignee: "ada" }));
+		expect(new Set(paths(assignee?.rows))).toStrictEqual(
+			new Set(["ATL1-issue.md", "ATL2-issue.md"]),
+		);
+		const uids = await ask(session, "backup", filter({ uids: ["u3", "u9"] }));
+		expect(paths(uids?.rows)).toStrictEqual(["ATL3-issue.md"]);
+
+		const together = await ask(
+			session,
+			"backup",
+			filter({
+				type: "feature",
+				labels: ["search"],
+				assignee: "ada",
+				statuses: [{ projectUid: P, slugs: ["done"] }],
+			}),
+		);
+		expect(paths(together?.rows)).toStrictEqual(["ATL2-issue.md"]);
+		expect(together?.total).toBe(1);
+		index.close();
+	});
+
+	it("filters exact rows too, and lists what a filter keeps when there are no words", async () => {
+		const index = createFileSearchIndex(tempFolder());
+		const session = await index.open();
+		await put(session, ...fixture());
+		const byId = (f: IndexFilter) =>
+			session.commit({
+				updates: [],
+				query: query("ATL-3", {
+					exact: { idKey: "ATL-3", uid: null, pathFold: "atl-3" },
+					filter: f,
+				}),
+			});
+		expect(paths((await byId(filter({ type: "feature" })))?.exact)).toStrictEqual([
+			"ATL3-issue.md",
+		]);
+		expect(paths((await byId(filter({ type: "bug" })))?.exact)).toStrictEqual([]);
+
+		const listed = await ask(session, "", filter({ kinds: ["issue", "document"] }));
+		// Issues in the manual order (place), then documents by path.
+		expect(paths(listed?.rows)).toStrictEqual([
+			"ATL4-issue.md",
+			"ATL1-issue.md",
+			"ATL2-issue.md",
+			"ATL3-issue.md",
+			"ATL5-issue.md",
+			"docs/backup.md",
+		]);
+		expect(listed?.total).toBe(6);
+		expect(listed?.kinds).toStrictEqual({ issue: 5, document: 1, comment: 1 });
+		const paged = await ask(session, "", filter({ type: "feature" }), { limit: 1, offset: 1 });
+		expect(paths(paged?.rows)).toStrictEqual(["ATL3-issue.md"]);
+		expect(paged?.total).toBe(3);
+		index.close();
+	});
+
+	it("counts each filter's values among the matches, each without its own filter", async () => {
+		const index = createFileSearchIndex(tempFolder());
+		const session = await index.open();
+		await put(session, ...fixture());
+		const answer = await ask(
+			session,
+			"backup",
+			filter({
+				type: "bug",
+				labels: ["search"],
+				facets: {
+					holders: [
+						{ name: "ship-cl9", uids: ["u1", "u2"] },
+						{ name: "bo", uids: ["u3"] },
+					],
+				},
+			}),
+		);
+		expect(new Set(paths(answer?.rows))).toStrictEqual(
+			new Set(["ATL1-issue.md", "ATL4-issue.md", "ATL5-issue.md"]),
+		);
+		expect(answer?.facets).toStrictEqual({
+			// Under type bug and label search: ATL-1 todo, ATL-4 review (ATL-5 has none).
+			status: [
+				{ value: "review", count: 1 },
+				{ value: "todo", count: 1 },
+			],
+			// Under label search only: ATL-1, ATL-4 bug; ATL-2 feature.
+			type: [
+				{ value: "bug", count: 2 },
+				{ value: "feature", count: 1 },
+			],
+			// Under both, labels counted among the matches.
+			label: [
+				{ value: "search", count: 2 },
+				{ value: "cli", count: 1 },
+				{ value: "web", count: 1 },
+			],
+			assignee: [{ value: "Ada", count: 1 }],
+			holder: [{ value: "ship-cl9", count: 1 }],
+		});
+		index.close();
+	});
+
+	it("takes a version 6 index (no filter columns) for an older one: emptied and built again", async () => {
+		const folder = tempFolder();
+		const path = join(folder, INDEX_FILE);
+		const first = createFileSearchIndex(folder);
+		await put(await first.open(), ...fixture());
+		first.close();
+		const v6 = new DatabaseSync(path);
+		v6.exec("ALTER TABLE entries DROP COLUMN unread; PRAGMA user_version = 6;");
+		v6.close();
+		const index = createFileSearchIndex(folder);
+		const session = await index.open();
+		expect(session.notes).toMatchObject([{ kind: "rebuilt", reason: "older" }]);
+		expect(await session.stamps(P)).toStrictEqual(new Map());
+		await put(session, ...fixture());
+		const answer = await ask(session, "backup", filter({ type: "feature" }));
+		expect(new Set(paths(answer?.rows))).toStrictEqual(
+			new Set(["ATL2-issue.md", "ATL3-issue.md", "ATL5-issue.md"]),
+		);
+		index.close();
+		expect(header(path).version).toBe(7);
+	});
+
+	it("filters 2,500 issues within twice the CPU time of the same search unfiltered", async () => {
+		const index = createFileSearchIndex(tempFolder());
+		const session = await index.open();
+		const many = Array.from({ length: 2500 }, (_, i) =>
+			issue(i + 1, {
+				status: ["todo", "done", "review"][i % 3] ?? "todo",
+				issueType: i % 2 === 0 ? "bug" : "feature",
+				assignee: `agent-${i % 7}`,
+				labels: [`area-${i % 5}`, `kind-${i % 3}`],
+			}),
+		);
+		await put(session, ...many);
+		const cpu = async (f: IndexFilter | undefined): Promise<number> => {
+			const start = process.cpuUsage();
+			for (let i = 0; i < 5; i++) {
+				await session.commit({
+					updates: [],
+					query: query("backup step", f === undefined ? {} : { filter: f }),
+				});
+			}
+			const used = process.cpuUsage(start);
+			return used.user + used.system;
+		};
+		await cpu(undefined);
+		const plain = await cpu(undefined);
+		const filtered = await cpu(
+			filter({
+				type: "bug",
+				labels: ["area-1"],
+				assignee: "agent-3",
+				statuses: [{ projectUid: P, slugs: ["todo", "review"] }],
+				facets: { holders: [{ name: "a", uids: ["u1", "u2"] }] },
+			}),
+		);
+		expect(filtered).toBeLessThan(plain * 2);
+		index.close();
+		// Indexing 2,500 entries and timing fifteen searches takes longer than Vitest's 5 s on a busy machine.
+	}, 60_000);
 });

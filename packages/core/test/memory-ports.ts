@@ -56,8 +56,10 @@ import type {
 	HomeTarget,
 	IndexAnswer,
 	IndexBatch,
+	IndexCount,
 	IndexEntry,
 	IndexedIssue,
+	IndexFilterField,
 	IndexInspection,
 	IndexKey,
 	IndexNote,
@@ -1800,32 +1802,94 @@ export class MemoryIndex implements SearchIndex {
 		const all = query.projectUids.flatMap((uid) =>
 			[...(this.entries.get(uid)?.values() ?? [])].map((entry) => ({ uid, entry })),
 		);
-		const exact = all.filter(({ entry }) =>
+		const filter = query.filter;
+		type Omit = "kinds" | "status" | "type" | "assignee" | "uids" | null;
+		// The store's filter (SHIP-311.2): any issue filter keeps issues only; a field the file breaks is kept.
+		const keeps = (
+			{ uid, entry }: { uid: string; entry: IndexEntry },
+			omit: Omit = null,
+		): boolean => {
+			if (filter === undefined) return true;
+			const unread = (field: IndexFilterField): boolean => entry.unread.includes(field);
+			const issueFilter =
+				filter.statuses !== null ||
+				filter.type !== null ||
+				filter.labels.length > 0 ||
+				filter.assignee !== null ||
+				filter.uids !== null;
+			if (filter.kinds !== null && omit !== "kinds" && !filter.kinds.includes(entry.kind))
+				return false;
+			if (issueFilter && entry.kind !== "issue") return false;
+			if (
+				filter.statuses !== null &&
+				omit !== "status" &&
+				entry.status !== null &&
+				!unread("status") &&
+				!filter.statuses.some(
+					(each) => each.projectUid === uid && each.slugs.includes(entry.status ?? ""),
+				)
+			)
+				return false;
+			if (
+				filter.type !== null &&
+				omit !== "type" &&
+				!unread("type") &&
+				entry.issueType !== filter.type
+			)
+				return false;
+			const labels = entry.labels.map((label) => label.toLowerCase());
+			if (!unread("labels") && filter.labels.some((label) => !labels.includes(label))) return false;
+			if (
+				filter.assignee !== null &&
+				omit !== "assignee" &&
+				!unread("assignee") &&
+				entry.assignee?.toLowerCase() !== filter.assignee
+			)
+				return false;
+			if (filter.uids !== null && omit !== "uids" && !filter.uids.includes(entry.uid ?? ""))
+				return false;
+			return true;
+		};
+		const exactAll = all.filter(({ entry }) =>
 			entry.kind === "issue"
 				? (query.exact.idKey !== null && entry.idKey === query.exact.idKey) ||
 					(query.exact.uid !== null && entry.uid === query.exact.uid)
 				: entry.kind === "document" &&
 					entry.path.normalize("NFC").toLowerCase() === query.exact.pathFold,
 		);
+		const exact = exactAll.filter((hit) => keeps(hit));
 		const fold = (text: string): string =>
 			text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-		const matches = all.filter(
+		const listing = query.terms.length === 0 && query.list === true;
+		const textual = all.filter(
 			(hit) =>
-				hit.entry.searchable &&
-				!exact.includes(hit) &&
-				query.terms.length > 0 &&
-				query.terms.every((term) => {
-					const words = fold(Object.values(hit.entry.text).join(" ")).split(/[^\p{L}\p{N}]+/u);
-					const want = fold(term.text);
-					if (want.includes(" "))
-						return fold(Object.values(hit.entry.text).join(" ")).includes(want);
-					return words.some((word) => (term.prefix ? word.startsWith(want) : word === want));
-				}),
+				!exactAll.includes(hit) &&
+				(listing ||
+					(hit.entry.searchable &&
+						query.terms.length > 0 &&
+						query.terms.every((term) => {
+							const words = fold(Object.values(hit.entry.text).join(" ")).split(/[^\p{L}\p{N}]+/u);
+							const want = fold(term.text);
+							if (want.includes(" "))
+								return fold(Object.values(hit.entry.text).join(" ")).includes(want);
+							return words.some((word) => (term.prefix ? word.startsWith(want) : word === want));
+						}))),
 		);
+		const matches = textual.filter((hit) => keeps(hit));
+		const matched = [...textual, ...exactAll];
 		const inTitle = (entry: IndexEntry): number =>
 			query.terms.some((t) => fold(entry.text.title).includes(fold(t.text))) ? 0 : 1;
-		matches.sort(
-			(a, b) => inTitle(a.entry) - inTitle(b.entry) || (a.entry.path < b.entry.path ? -1 : 1),
+		const kindOrder = (entry: IndexEntry): number =>
+			entry.kind === "issue" ? 0 : entry.kind === "document" ? 1 : 2;
+		const by = (a: string | null, b: string | null): number =>
+			a === b ? 0 : a === null ? 1 : b === null ? -1 : a < b ? -1 : 1;
+		matches.sort((a, b) =>
+			listing
+				? kindOrder(a.entry) - kindOrder(b.entry) ||
+					by(a.uid, b.uid) ||
+					by(a.entry.place, b.entry.place) ||
+					by(a.entry.path, b.entry.path)
+				: inTitle(a.entry) - inTitle(b.entry) || (a.entry.path < b.entry.path ? -1 : 1),
 		);
 		const issueOf = (uid: string, issueUid: string | null): IndexEntry | undefined =>
 			issueUid === null
@@ -1884,10 +1948,72 @@ export class MemoryIndex implements SearchIndex {
 		// The page is of the whole answer, exact rows first, as the store pages it.
 		const from = Math.max(0, query.offset - exact.length);
 		const room = query.limit - Math.max(0, Math.min(exact.length - query.offset, query.limit));
+		const counts = (values: readonly (string | null)[]): IndexCount[] => {
+			const tally = new Map<string, number>();
+			for (const value of values) if (value !== null) tally.set(value, (tally.get(value) ?? 0) + 1);
+			return [...tally]
+				.map(([value, count]) => ({ value, count }))
+				.sort((a, b) => b.count - a.count || (a.value < b.value ? -1 : 1));
+		};
+		const issues = (omit: Omit) =>
+			matched.filter((hit) => hit.entry.kind === "issue" && keeps(hit, omit));
+		const firstAssignee = (fold: string): string =>
+			issues("assignee").find((hit) => hit.entry.assignee?.toLowerCase() === fold)?.entry
+				.assignee ?? fold;
+		const extras: Pick<IndexAnswer, "kinds" | "types" | "facets"> =
+			filter === undefined
+				? {}
+				: {
+						kinds: {
+							issue: matched.filter((hit) => hit.entry.kind === "issue" && keeps(hit, "kinds"))
+								.length,
+							document: matched.filter(
+								(hit) => hit.entry.kind === "document" && keeps(hit, "kinds"),
+							).length,
+							comment: matched.filter((hit) => hit.entry.kind === "comment" && keeps(hit, "kinds"))
+								.length,
+						},
+						...(filter.type === null
+							? {}
+							: {
+									types: [
+										...new Set(
+											all.flatMap(({ entry }) =>
+												entry.kind === "issue" && entry.issueType !== null ? [entry.issueType] : [],
+											),
+										),
+									].sort(),
+								}),
+						...(filter.facets === null
+							? {}
+							: {
+									facets: {
+										status: counts(issues("status").map((hit) => hit.entry.status)),
+										type: counts(issues("type").map((hit) => hit.entry.issueType)),
+										label: counts(
+											issues(null).flatMap((hit) => [
+												...new Set(hit.entry.labels.map((label) => label.toLowerCase())),
+											]),
+										),
+										assignee: counts(
+											issues("assignee").map((hit) => hit.entry.assignee?.toLowerCase() ?? null),
+										).map((each) => ({ ...each, value: firstAssignee(each.value) })),
+										holder: filter.facets.holders
+											.map(({ name, uids }) => ({
+												value: name,
+												count: issues("uids").filter((hit) => uids.includes(hit.entry.uid ?? ""))
+													.length,
+											}))
+											.filter((each) => each.count > 0)
+											.sort((a, b) => b.count - a.count || (a.value < b.value ? -1 : 1)),
+									},
+								}),
+					};
 		return {
 			exact: exact.map(({ uid, entry }) => row(uid, entry, false)),
-			rows: matches.slice(from, from + room).map(({ uid, entry }) => row(uid, entry, true)),
+			rows: matches.slice(from, from + room).map(({ uid, entry }) => row(uid, entry, !listing)),
 			total: matches.length,
+			...extras,
 		};
 	}
 }

@@ -14,6 +14,7 @@ import {
 	useState,
 } from "react";
 import { projectsQuery, SEARCH_VIEW_LIMIT, searchQuery } from "../api.ts";
+import { SearchFilterMenu } from "../components/search-filter.tsx";
 import { StatusIcon } from "../components/status-icon.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Kbd } from "../components/ui/kbd.tsx";
@@ -30,7 +31,9 @@ import { moveSelection } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { useDelayed } from "../lib/hooks.ts";
 import {
+	filtersOf,
 	groupHits,
+	hasFilters,
 	hitHref,
 	hitKey,
 	queryOf,
@@ -57,8 +60,9 @@ export function focusSearchInput(): boolean {
 
 /**
  * The search view (SHIP-13.6): one box over every project or one, the results grouped as you type (an exact ID or path
- * first, then issues, then documents), ↑ ↓ to move and Enter to open. What is typed and the project live in the URL
- * (`/search?q=&project=`), so a reload or a shared link shows the same search.
+ * first, then issues, then documents), ↑ ↓ to move and Enter to open. What is typed, the project and the filters
+ * (SHIP-311.2) live in the URL (`/search?q=&project=&kind=&status=...`), so a reload, Back or a shared link shows the
+ * same search. Filters alone, with nothing typed, list what they keep.
  */
 export function SearchView({ params }: { params: SearchParams }): ReactElement | null {
 	const projects = useQuery(projectsQuery).data?.projects;
@@ -119,22 +123,34 @@ function Search({
 	useEffect(() => {
 		if (sent === shownQ.current) return;
 		shownQ.current = sent;
-		void navigate({ to: "/search", search: { q: sent, project: scopeRef }, replace: true });
-	}, [sent, scopeRef, navigate]);
+		void navigate({
+			to: "/search",
+			search: urlOf(sent, scopeRef, params),
+			replace: true,
+		});
+	}, [sent, params, scopeRef, navigate]);
 
 	const query = queryOf(sent);
+	const filters = filtersOf(params);
+	const filtered = hasFilters(params);
+	// Something to answer: words, or filters alone.
+	const asking = query !== null || filtered;
 	// A search of every project leaves archived projects out until asked (ADR 0013).
 	const [withArchived, setWithArchived] = useState(false);
 	const search = useQuery({
-		...searchQuery(query ?? "", scope?.uid ?? null, withArchived),
-		enabled: query !== null,
+		...searchQuery(query ?? "", scope?.uid ?? null, withArchived, filters),
+		enabled: asking,
 	});
+	// A filter changes the URL as a new entry, so Back undoes it.
+	const changeFilters = (next: SearchParams): void => {
+		void navigate({ to: "/search", search: urlOf(text, scopeRef, next) });
+	};
 	// A search brings the index up to date, so the status bar reads it again.
 	useEffect(() => {
 		if (search.dataUpdatedAt > 0) void queryClient.invalidateQueries({ queryKey: ["index"] });
 	}, [search.dataUpdatedAt, queryClient]);
 
-	const result = query === null ? undefined : search.data;
+	const result = asking ? search.data : undefined;
 	const groups = useMemo(() => groupHits(result?.hits ?? []), [result]);
 	const flat = useMemo(() => groups.flatMap((group) => group.hits), [groups]);
 
@@ -202,7 +218,7 @@ function Search({
 		};
 	}, [query]);
 
-	const slow = useDelayed(query !== null && search.isPending, 150);
+	const slow = useDelayed(asking && search.isPending, 150);
 	const example = scope?.key ?? projects.find((p) => p.key !== null)?.key ?? "ATL";
 
 	return (
@@ -217,7 +233,7 @@ function Search({
 					onChoose={(ref) =>
 						void navigate({
 							to: "/search",
-							search: { q: text, project: ref === ALL ? undefined : ref },
+							search: urlOf(text, ref === ALL ? undefined : ref, params),
 						})
 					}
 				/>
@@ -255,8 +271,11 @@ function Search({
 					to open
 				</span>
 			</div>
+			<div className="flex min-h-11 shrink-0 items-center border-b px-6 py-2">
+				<SearchFilterMenu params={params} result={result} onChange={changeFilters} />
+			</div>
 			<div className="min-h-0 flex-1 overflow-y-auto pb-4">
-				{query === null ? (
+				{!asking ? (
 					<Hint>
 						Search the titles, text and labels of issues and documents in {scopeName}. An exact ID
 						like <code className="font-mono text-foreground">{example}-42</code> or a path like{" "}
@@ -286,7 +305,15 @@ function Search({
 				) : flat.length === 0 ? (
 					<Hint role="status">
 						<LeftOut result={result} archived={withArchived} onArchived={setWithArchived} />
-						No matches for <span className="text-foreground">“{query}”</span> in {scopeName}.
+						{query === null ? (
+							<>Nothing in {scopeName} matches these filters.</>
+						) : (
+							<>
+								No matches for <span className="text-foreground">“{query}”</span> in {scopeName}
+								{filtered ? " with these filters" : ""}.
+							</>
+						)}
+						<KindsLeftOut result={result} />
 						{scope === null ? null : (
 							<>
 								{" "}
@@ -315,8 +342,11 @@ function Search({
 									className="flex h-9 items-center gap-2 px-6 pt-2 font-medium text-sm"
 								>
 									{group.label}
-									<span className="font-normal text-muted-foreground tabular-nums">
-										{group.hits.length}
+									<span
+										className="font-normal text-muted-foreground tabular-nums"
+										data-group-count=""
+									>
+										{groupCount(group.kind, group.hits.length, result)}
 									</span>
 								</div>
 								{group.hits.map((hit) => (
@@ -348,12 +378,42 @@ function Search({
 							</p>
 						) : null}
 						<div className="px-6 pt-3 text-muted-foreground text-xs">
+							<KindsLeftOut result={result} />
 							<LeftOut result={result} archived={withArchived} onArchived={setWithArchived} />
 						</div>
 					</div>
 				)}
 			</div>
 		</div>
+	);
+}
+
+/** The view's URL values in the order they read: the text, the project, then the filters. */
+function urlOf(q: string, project: string | undefined, params: SearchParams): SearchParams {
+	const { q: _q, project: _project, ...filters } = params;
+	return { q, project, ...filters };
+}
+
+/**
+ * A group's count: every match of its kind (`kinds`, SHIP-311.2) less the exact ones shown above it, so a group cut by
+ * the page limit still says how many there are; the exact group's is its own.
+ */
+function groupCount(kind: string, shown: number, result: SearchResult): number {
+	if (kind !== "issue" && kind !== "document" && kind !== "comment") return shown;
+	const exact = result.hits.filter((hit) => hit.match !== "text" && hit.kind === kind).length;
+	return Math.max(shown, (result.kinds?.[kind] ?? shown) - exact);
+}
+
+/** The kinds an issue filter left out (SHIP-311.2): documents and comments have no state, type, labels or owner. */
+function KindsLeftOut({ result }: { result: SearchResult }): ReactElement | null {
+	const kinds = result.kinds_left_out ?? [];
+	if (kinds.length === 0) return null;
+	const names = kinds.map((kind) => (kind === "document" ? "documents" : "comments")).join(" and ");
+	return (
+		<span data-search-kinds-left-out="" className="mt-2 block">
+			{names.charAt(0).toUpperCase()}
+			{names.slice(1)} are left out: these filters are about issues.
+		</span>
 	);
 }
 

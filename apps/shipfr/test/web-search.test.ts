@@ -222,6 +222,91 @@ describe.skipIf(browser === null)("search in a browser (SHIP-13.6)", () => {
 		expect(await status("FND-1")).toBe("To Do");
 	});
 
+	it("narrows a search with filter chips kept in the URL, through reload, Back and a shared link, with counts per kind (SHIP-311.2)", async () => {
+		const m = machine();
+		const finder = m.project("finder");
+		expect(shipfr(["project", "add"], finder, m).code).toBe(0);
+		await startService(m);
+		const open = JSON.parse(
+			shipfr(["open", "--no-browser", "--json"], finder, m).stdout,
+		) as Envelope<WebOpen>;
+		if (!open.ok) throw new Error(JSON.stringify(open.error));
+		const context = await (browser as Browser).newContext({
+			viewport: { width: 1440, height: 900 },
+		});
+		const page = await context.newPage();
+		await page.goto(open.data.url);
+		await page.waitForSelector('[data-issue="FND-1"]');
+		await page.goto(new URL("/search?q=recovery&project=FND", page.url()).href);
+		await shows(page, `document.querySelectorAll("[data-hit]").length === 7`);
+		const hits = (): Promise<string[]> =>
+			js(page, `[...document.querySelectorAll("[data-hit]")].map((a) => a.dataset.hit)`);
+		const search = (): string => new URL(page.url()).search;
+		const choose = async (field: string, value: string): Promise<void> => {
+			await page.click("[data-search-filter]");
+			await page.click(`[data-filter-field="${field}"]`);
+			await page.click(`[data-filter-value="${field}:${value}"]`);
+			await page.keyboard.press("Escape");
+		};
+
+		// Kind, with each kind's count.
+		await page.click("[data-search-filter]");
+		await page.click('[data-filter-field="kind"]');
+		await page.waitForSelector('[data-filter-value="kind:comment"]');
+		expect(
+			await js(
+				page,
+				`["issue", "document", "comment"].map((k) => document.querySelector('[data-filter-value="kind:' + k + '"]').textContent)`,
+			),
+		).toStrictEqual(["Issues5", "Documents2", "Comments0"]);
+		await page.click('[data-filter-value="kind:document"]');
+		await page.keyboard.press("Escape");
+		await shows(page, `document.querySelectorAll("[data-hit]").length === 2`);
+		expect(new Set(await hits())).toStrictEqual(new Set(["docs/runbook.md", "docs/guide.md"]));
+		expect(search()).toBe("?q=recovery&project=FND&kind=document");
+		await page.click('[data-filter-chip="kind"] button');
+		await shows(page, `document.querySelectorAll("[data-hit]").length === 7`);
+
+		// A label: issues only, the rest said to be left out.
+		await choose("label", "ops");
+		await shows(page, `document.querySelectorAll("[data-hit]").length === 3`);
+		expect(await hits()).toStrictEqual(["FND-1", "FND-2", "FND-4"]);
+		expect(search()).toBe("?q=recovery&project=FND&label=ops");
+		expect(await js(page, `document.querySelector('[data-filter-chip="label"]').textContent`)).toBe(
+			"Label: ops",
+		);
+		expect(await js(page, `document.querySelector("[data-search-kinds-left-out]") !== null`)).toBe(
+			true,
+		);
+		expect(
+			await js(
+				page,
+				`document.querySelector('[data-group="issue"] [data-group-count]').textContent`,
+			),
+		).toBe("3");
+		await choose("status", "todo");
+		await shows(page, `document.querySelectorAll("[data-hit]").length === 2`);
+		expect(search()).toBe("?q=recovery&project=FND&label=ops&status=todo");
+
+		// A reload gives the same; Back undoes one filter at a time.
+		await page.reload();
+		await shows(page, `document.querySelectorAll("[data-hit]").length === 2`);
+		expect(await hits()).toStrictEqual(["FND-1", "FND-2"]);
+		await page.goBack();
+		await shows(page, `document.querySelectorAll("[data-hit]").length === 3`);
+		expect(search()).toBe("?q=recovery&project=FND&label=ops");
+
+		// A shared link with filters and no words lists what they keep.
+		const shared = await context.newPage();
+		await shared.goto(new URL("/search?project=FND&status=done", page.url()).href);
+		await shows(shared, `document.querySelectorAll("[data-hit]").length === 1`);
+		expect(await js(shared, `document.querySelector("[data-hit]").dataset.hit`)).toBe("FND-4");
+		expect(
+			await js(shared, `document.querySelector('[data-filter-chip="status"]').textContent`),
+		).toBe("State: Done");
+		await context.close();
+	});
+
 	it("puts an exact ID or path first and opens it with Enter; ↑ ↓ and Enter work on the results", async () => {
 		const { page } = await signedIn();
 		const seen = visits(page);

@@ -321,7 +321,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "search",
 		title: "Search issues and documents",
 		description:
-			"Finds issues, their comments and documents by their words, a readable ID, a UID or a document path (as `shipfr search --json`), in the project, or in every project with all (also when the working folder is in none; archived projects only with archived, and unavailable ones listed in unavailable). An exact ID, UID or path comes first with match id or path, then text matches: every word in the ID, path or title, then in the headings or labels, then anywhere, the more linked first (a comment's hit has kind comment, its ID and its issue). Each hit has a plain-text snippet (no Markdown, about 160 characters, … where cut), highlights ([start, end) character ranges in it), heading (the section of the body the match is in, or null) and archived (its project is archived). Always current: files changed since the last search are read again first. It writes only ShipFR's search index, never a project file. Paged: pass next_cursor back as cursor; total counts every hit.",
+			"Finds issues, their comments and documents by their words, a readable ID, a UID or a document path (as `shipfr search --json`), in the project, or in every project with all (also when the working folder is in none; archived projects only with archived, and unavailable ones listed in unavailable). An exact ID, UID or path comes first with match id or path, then text matches: every word in the ID, path or title, then in the headings or labels, then anywhere, the more linked first (a comment's hit has kind comment, its ID and its issue). Each hit has a plain-text snippet (no Markdown, about 160 characters, … where cut), highlights ([start, end) character ranges in it), heading (the section of the body the match is in, or null) and archived (its project is archived). Always current: files changed since the last search are read again first. It writes only ShipFR's search index, never a project file. Filters narrow it, alone or with words: kind (issue, document, comment), type, status (a state or a category), label (all must match), assignee and claimed_by; type, status, label, assignee and claimed_by are issue fields, so with any of them documents and comments are left out (kinds_left_out). With no query, the filters list what they keep, issues in their project's order. kinds counts the matches of each kind under the other filters. An unknown status or type is refused with the known ones listed. Paged: pass next_cursor back as cursor; total counts every hit.",
 		schema: searchSchema,
 		command: "search",
 		readOnly: true,
@@ -331,7 +331,13 @@ export const TOOLS: readonly Tool[] = [
 				args.project ?? null,
 				args.all ?? false,
 				args.archived ?? false,
-				args.query,
+				args.query ?? "",
+				args.kind ?? null,
+				args.type ?? null,
+				args.status ?? null,
+				args.label ?? null,
+				args.assignee ?? null,
+				args.claimed_by ?? null,
 			]);
 			let offset = 0;
 			if (args.cursor !== undefined) {
@@ -351,7 +357,13 @@ export const TOOLS: readonly Tool[] = [
 			}
 			const found = await api.search({
 				scope: scopeOf(cwd, args.project),
-				query: args.query,
+				query: args.query ?? "",
+				...(args.kind === undefined ? {} : { kind: args.kind }),
+				...(args.type === undefined ? {} : { type: args.type }),
+				...(args.status === undefined ? {} : { status: args.status }),
+				...(args.label === undefined ? {} : { label: args.label }),
+				...(args.assignee === undefined ? {} : { assignee: args.assignee }),
+				...(args.claimed_by === undefined ? {} : { claimed_by: args.claimed_by }),
 				...(args.all === undefined ? {} : { all: args.all }),
 				...(args.archived === undefined ? {} : { archived: args.archived }),
 				...(args.limit === undefined ? {} : { limit: args.limit }),

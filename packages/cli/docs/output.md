@@ -656,7 +656,7 @@ Each prints what it did and the command that undoes it (`Undo: ...`); a person r
 
 ## Search
 
-`search <words...>`, `index status` and `index rebuild` ([ADR 0011](../../../docs/adr/0011-search-through-a-rebuildable-index.md)). Search is always current: files changed since the last search are read again first ([how](../../core/docs/search.md)).
+`search [words...]`, `index status` and `index rebuild` ([ADR 0011](../../../docs/adr/0011-search-through-a-rebuildable-index.md)). Search is always current: files changed since the last search are read again first ([how](../../core/docs/search.md)).
 
 - `search` (`SearchResult`): `query`, `scope` (`project`, or `workspace` with `--all` or outside any project), `projects` searched, `hits`, `total` (every hit), `offset`, `index` (`file`, or `memory` when `index.sqlite` couldn't be used),
   and for a workspace search `unavailable` (each project it couldn't read, `uid` and `path`, also one `project.unavailable` warning each) and `archived_left_out` (how many archived projects it left out; `--archived` searches them too, and goes only with a workspace search).
@@ -665,7 +665,18 @@ Each prints what it did and the command that undoes it (`Undo: ...`); a person r
   Text hits come with every word in the ID, path or title first, then in the headings or labels, then anywhere, the more linked first in each ([the rule](../../core/docs/search.md#answering)).
   An issue adds `id`, `uid`, `status`, `status_label` and `status_category` (its state's label and category in its project's workflow; null when the status isn't one of its states) and `file` (`.shipfr/issues/<name>`); a document `path` and `mount`; a comment its `id` (`ATL-42-c3`), `uid`, `issue` (`uid`, `id`), `actor`, `created_at` and `file` (`.shipfr/comments/<name>`), with its issue's title as `title`.
   `--limit` (1 to 100, default 20) and `--offset` page.
-  The text form prints each hit (ID or path, its title, `› heading` when there is one, an issue's state label in parentheses (the slug when the workflow has no such state), `archived` for an archived project's) with its snippet indented under it, matches in bold on a terminal, then the count; no match is `No matches for "<query>" in <project>.` with exit 0.
+  Filters narrow it, alone or with words ([how](../../core/docs/search.md#filters)):
+  - `--kind issue|document|comment`, repeated or comma-separated, any of them;
+  - `--type <type>`, an issue type the projects searched use;
+  - `--status <status>`, a state's slug or label in the project's workflow, else a category (`backlog`, `unstarted`, `started`, `review`, `done`, `canceled`);
+  - `--label <label>`, repeated or comma-separated, all must match;
+  - `--assignee <name>` and `--claimed-by <actor>` (the holder of the issue's live claim), any case.
+
+  With a filter and no words, it lists what the filter keeps: issues in their project's order, then documents and comments by path.
+  An unknown status or type is `invalid_input` (exit 2) with the known ones listed, and so is a search with neither words nor a filter.
+  Type, status, label, assignee and claim holder are issue fields: with any of them documents and comments are left out, and the text form says so (`Documents and comments left out: these filters are about issues.`).
+  The result adds `filters` (as resolved: `type` in lower case, `statuses` naming each project's slugs for `status`), `kinds` (the matches of each kind under the other filters) and `kinds_left_out`.
+  The text form prints each hit (ID or path, its title, `› heading` when there is one, an issue's state label in parentheses (the slug when the workflow has no such state), `archived` for an archived project's) with its snippet indented under it, matches in bold on a terminal, then the count with the filters (`2 matches with type feature, label ops.`); no match is `No matches for "<query>" in <project>.` (with the filters, `... with <filters>.`; with no words, `Nothing in <project> has <filters>.`) with exit 0.
 - `index status` (`IndexStatus`):
   `file` (`path`, `state`: `ok`, `missing`, `older`, `newer`, `damaged`, `foreign`, `not_a_file` or `unreadable`, `schema_version`, `size`), `fts5`, and for each project (or `--project`'s) `state` (`fresh`, `stale`, `empty`, `unavailable`), `issues`, `documents`, `out_of_date` and `indexed_at`.
   It writes nothing.
@@ -1181,6 +1192,7 @@ Archiving, unarchiving and unregistering a project ([above](#archiving-and-unreg
 `project unarchive` and `project unregister` (`project.archive`, `project.unarchive`, `project.unregister`; `archiveProject`, `unarchiveProject` and `unregisterProject` on `ShipfrApi`, `POST /v1/archiveProject`, `/v1/unarchiveProject` and `/v1/unregisterProject`; no MCP tool), `ArchiveProjectInput`,
 `ProjectArchiveResult` and `ProjectUnregisterResult`; `archived_at` on project records; the errors and warnings `project.archived` (exit 4) and `project.unavailable` (exit 6), which replaces `not_found.project` for a project that is registered but can't be read;
 `details.unavailable` on `not_found.project`; `search --archived` (`archived` on `SearchInput`), and `unavailable` (`UnavailableProject`) and `archived_left_out` on `SearchResult`; the events `project.archived`, `project.unarchived` and `project.unregistered`.
+Search filters ([above](#search)): `search --kind`, `--type`, `--status`, `--label`, `--assignee` and `--claimed-by`, with the words optional when a filter is given (`kind`, `type`, `status`, `label`, `assignee`, `claimed_by` and `facets` on `SearchInput`, and the same arguments on MCP's `search`, whose `query` is now optional); `filters`, `kinds`, `kinds_left_out` and, when asked, `facets` on `SearchResult` (`SearchFilters`, `SearchFacets`, `SearchFacet`, `SearchKind`, `SEARCH_KINDS`); index schema 7.
 Text output labels a missing project `unavailable`.
 The Backlog.md import runs on ADR 0019's pipeline ([above](#importing-from-backlogmd)): its command is `import backlog-md`, with `backlog` kept as an alias, and the `--json` envelope's `command` is `import.backlog-md` for both names (it was `import.backlog`); printed commands say `backlog-md`.
 `--verify` checks in two levels: `levels` on `BacklogImportCheck` and `level` on each `ImportDifference`, and a difference an edit since the import makes is now named in ShipFR's terms (`status` `todo`, `blocked_by`) instead of Backlog.md's.

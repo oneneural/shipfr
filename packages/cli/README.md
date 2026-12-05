@@ -214,7 +214,8 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
   `--apply --source-revision R --config-revision R` writes what the dry run reported, once, all or nothing; `--verify` lists each difference and exits 5 on any.
 - `shipfr import backlog-md <folder> --verify`: checks the import in two levels: the project against what the import makes of the source, and the source as read against the Backlog.md files, every value and body byte; lists each difference and exits 5 on any (`import.differences`).
   Writes nothing.
-- `shipfr search <words...> [--all] [--limit N] [--offset N]`: issues and mounted documents with those words (all must match; `"a phrase"`; the last word also as a prefix), an ID (`ATL-42`) or a path: in the project you are in, or every project with `--all` or outside any.
+- `shipfr search [words...] [--kind K] [--type T] [--status S] [--label L] [--assignee A] [--claimed-by C] [--all] [--limit N] [--offset N]`: issues and mounted documents with those words (all must match; `"a phrase"`; the last word also as a prefix), an ID (`ATL-42`) or a path: in the project you are in, or every project with `--all` or outside any.
+  The filters narrow it, alone or with words; with filters alone it lists what they keep. An unknown status or type is refused with the known ones listed.
   The exact ID or path first, then text matches, each with a snippet.
   Always current; writes only the search index ([search](docs/output.md#search)).
 - `shipfr index status`: how current the search index is for each project (or `--project`'s), and its file's state.

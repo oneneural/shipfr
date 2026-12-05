@@ -172,7 +172,7 @@ describe("search results say why they matched (SHIP-311.1)", () => {
 			expect(again.data, query).toStrictEqual(expected[i]);
 		}
 		const check = new DatabaseSync(join(m.data, "index.sqlite"), { readOnly: true });
-		expect(check.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 6 });
+		expect(check.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 7 });
 		check.close();
 	});
 });

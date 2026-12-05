@@ -60,6 +60,20 @@ An issue hit's `status_label` and `status_category` are its state's in its proje
 
 `archived` is true for every hit of an archived project (ADR 0013): a workspace search leaves those projects out unless `archived`, and a search of the project finds them.
 
+## Filters
+
+`SearchInput` narrows a search by `kind`, `type`, `status`, `label`, `assignee` and `claimed_by`, alone or with words ([ADR 0011](../../../docs/adr/0011-search-through-a-rebuildable-index.md#2026-12-05-filters-run-in-the-index-ship-3112)); each one given must hold.
+
+- **Checked first** (`checkSearchInput`): the forms, a kind ShipFR knows, labels split at commas, and words or a filter.
+- **Status:** each project resolves it in its own workflow: a state by slug or label (`findState`), else every state of that category. A word no project has as a state and that is no category is refused, listing the states and the categories. A project whose workflow is invalid compares the slug as written (ADR 0012).
+- **Type:** types are free-form slugs (ADR 0017), so the known ones are those the projects' issues have: the store returns them with the answer, and a type none has is refused with them listed.
+- **Claim holder:** the live claims of each project, read once from the runtime store, read-only and only when `claimed_by` or `facets` needs them; the issues the actor holds go to the index as UIDs.
+- **In the index:** every filter is SQL over `entries` in the search's own transaction (`IndexFilter`), exact rows included, so no file is read for it. The entry keeps an issue's type, assignee, labels, its place in the manual order and `unread`, the fields its file breaks: a filter on one keeps the issue, and so does the status filter for an issue without a status, as `issue list` does.
+- **Kinds:** type, status, label, assignee and claim holder are issue fields, so with any of them documents and comments are left out; `kinds_left_out` says which. `kinds` counts the matches of each kind under every filter but `kind`.
+- **No words:** `list` asks the store for every row the filter keeps: issues in their project's manual order (rank, else the ID's number key, ADR 0018), then documents and comments by path.
+- **Facets** (`facets`, for the browser): each filter's values among the matches, each counted without its own filter (labels with theirs, since they add up); statuses come with the first workflow's label and category.
+- **Speed:** a filtered search of 2,500 issues takes less than twice the CPU time of the same search unfiltered, measured in the same run (`packages/store/test/index-store.test.ts`).
+
 If the commit fails with `store.locked` on the file, the search runs again on `open({ memory: true })` and warns `index.bypassed`. The index's own notes (rebuilt, bypassed) become warnings. Search writes nothing but the index.
 
 ## Status and rebuild
