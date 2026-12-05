@@ -1040,16 +1040,16 @@ Both take `--json`; `mcp doctor` takes no `--project` (exit 2), since a client's
 `shipfr open` (`WebOpen`):
 
 ```json
-{ "url": "http://127.0.0.1:52811/signin?code=...&to=%2Fprojects%2FATL", "address": "http://127.0.0.1:52811", "network_urls": [], "expires_at": "2026-11-30T10:01:00.000Z", "project": { "uid": "019b...", "key": "ATL", "name": "Atlas" }, "started": false, "opened": true }
+{ "url": "http://127.0.0.1:52811/projects/ATL", "address": "http://127.0.0.1:52811", "network_urls": [], "project": { "uid": "019b...", "key": "ATL", "name": "Atlas" }, "started": false, "opened": true }
 ```
 
-- `url` is the one-time sign-in link: it works once, until `expires_at` (60 s).
+- `url` is the board's address on the project's page (`/` for the workspace). There is no sign-in: any browser that can reach it opens it ([ADR 0023](../../../docs/adr/0023-the-board-opens-without-signing-in.md)).
   `project` is the project it opens on (the one you are in, or `--project`), null for the workspace outside a project.
   `started` says whether this command started the service; `opened` whether a browser was started (always false with `--no-browser`).
-- Text: when a browser opened, one line with the address and no code (`Opened ShipFR (Atlas, ATL) in your browser at http://127.0.0.1:52811/.`); with `--no-browser`, or when no browser started, the link on its own line. `Started the ShipFR service at ...` comes first when it started one.
-- No browser started: the warning `browser.open_failed`, exit 0, and the link printed so you can open it yourself.
-- `network_urls`: when the service listens on the network, the same link at each network address (`http://192.168.1.20:50445/signin?code=...`), for a browser on another machine; empty otherwise. They share one code: whichever opens first uses it.
-  With `--no-browser`, text prints `On this machine:` with `url` and `From another machine on your network:` with these.
+- Text: when a browser opened, one line with the address (`Opened ShipFR (Atlas, ATL) in your browser at http://127.0.0.1:52811/.`); with `--no-browser`, or when no browser started, `url` on its own line. `Started the ShipFR service at ...` comes first when it started one.
+- No browser started: the warning `browser.open_failed`, exit 0, and `url` printed so you can open it yourself.
+- `network_urls`: when the service listens on the network, the same page at each network address (`http://192.168.1.20:50445/projects/ATL`), for a browser on another machine; empty otherwise.
+  Text prints them after `From another machine on your network:`; with `--no-browser`, `url` comes first after `On this machine:`.
 
 ## Error codes and exit codes
 

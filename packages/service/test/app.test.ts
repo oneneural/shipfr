@@ -436,7 +436,6 @@ describe("the service's API routes", () => {
 
 describe("the service's checks", () => {
 	it.each([
-		["no token", {}],
 		["a wrong token", { authorization: "Bearer nope" }],
 		["a token in another scheme", { authorization: `Basic ${TOKEN}` }],
 	])("refuse %s with 401 service.refused", async (_name, headers) => {
@@ -451,6 +450,22 @@ describe("the service's checks", () => {
 		expect(await response.json()).toMatchObject({
 			ok: false,
 			error: { code: "service.refused", message: "The request has no valid service token." },
+		});
+		expect(calls).toStrictEqual([]);
+	});
+
+	it("judge a request with no token by the browser's rules: a POST must name the service's own page (ADR 0023)", async () => {
+		const { api, calls } = recordingApi();
+		const { app } = setup(api);
+		const response = await app.request(`${BASE}${API_ROUTES.listProjects}`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: "{}",
+		});
+		expect(response.status).toBe(403);
+		expect(await response.json()).toMatchObject({
+			ok: false,
+			error: { code: "service.refused", details: { reason: "origin" } },
 		});
 		expect(calls).toStrictEqual([]);
 	});
@@ -524,10 +539,19 @@ describe("the service's own routes", () => {
 		expect(onStop).toHaveBeenCalledOnce();
 	});
 
-	it("refuse to stop without the token", async () => {
+	it("refuse to stop without the token, from a page or not (ADR 0023)", async () => {
 		const { app, onStop } = setup();
-		const response = await app.request(`${BASE}${SERVICE_STOP_ROUTE}`, { method: "POST" });
-		expect(response.status).toBe(401);
+		const bare = await app.request(`${BASE}${SERVICE_STOP_ROUTE}`, { method: "POST" });
+		expect(bare.status).toBe(403);
+		const fromPage = await app.request(`${BASE}${SERVICE_STOP_ROUTE}`, {
+			method: "POST",
+			headers: { origin: BASE, "content-type": "application/json" },
+			body: "{}",
+		});
+		expect(fromPage.status).toBe(401);
+		expect(await fromPage.json()).toMatchObject({
+			error: { code: "service.refused", details: { reason: "token" } },
+		});
 		expect(onStop).not.toHaveBeenCalled();
 	});
 

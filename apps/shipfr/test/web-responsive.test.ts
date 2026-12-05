@@ -37,10 +37,10 @@ async function openAtlas(width: number, pane: boolean): Promise<Opened> {
 	);
 	run("issue", "edit", "ATL-42", "--add-label", "auth", "--add-label", "backend");
 	await startService(m);
-	const signIn = JSON.parse(
+	const launched = JSON.parse(
 		shipfr(["open", "--no-browser", "--json"], atlas, m).stdout,
 	) as Envelope<WebOpen>;
-	if (!signIn.ok) throw new Error(JSON.stringify(signIn.error));
+	if (!launched.ok) throw new Error(JSON.stringify(launched.error));
 	const context = await (browser as Browser).newContext({ viewport: { width, height: 860 } });
 	onTestFinished(() => context.close());
 	if (pane) await context.addCookies([PANE_COOKIE]);
@@ -50,7 +50,7 @@ async function openAtlas(width: number, pane: boolean): Promise<Opened> {
 		if (message.type() === "error") logged.push(message.text());
 	});
 	page.on("pageerror", (error) => logged.push(error.message));
-	await page.goto(signIn.data.url);
+	await page.goto(launched.data.url);
 	await page.waitForSelector('[data-issue="ATL-42"]');
 	await page.evaluate("document.fonts.ready");
 	return { page, origin: new URL(page.url()).origin, errors: () => [...logged] };

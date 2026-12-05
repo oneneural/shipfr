@@ -284,28 +284,12 @@ describe("the client in the web app, with no token", () => {
 		expect(credentials).toStrictEqual(["same-origin"]);
 	});
 
-	it("passes a signed-out refusal through as service.refused", async () => {
+	it("passes a refusal through as service.refused", async () => {
 		const refused = {
 			ok: false,
 			error: { code: "service.refused", message: "No token.", details: { reason: "token" } },
 		};
 		const { fetch } = fakeFetch(() => json(refused, 401));
 		expect(await createServiceClient({ address: "", fetch }).listProjects()).toStrictEqual(refused);
-	});
-
-	it("asks for a web code with the token", async () => {
-		const code = {
-			ok: true,
-			value: { code: "c", expires_at: "2026-11-30T10:01:00Z" },
-			warnings: [],
-		};
-		const { fetch, sent } = fakeFetch(() => json(code));
-		const client = createServiceClient({ address: ADDRESS, token: "tk", fetch });
-		expect(await client.webCode()).toStrictEqual(code);
-		expect(sent[0]).toMatchObject({
-			url: `${ADDRESS}/v1/web/code`,
-			method: "POST",
-			headers: { authorization: "Bearer tk" },
-		});
 	});
 });

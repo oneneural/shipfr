@@ -8,7 +8,6 @@ import type {
 	FailureEnvelope,
 	Outcome,
 	ShipfrError,
-	WebOpen,
 } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { failed, machine, snapshot, success } from "./harness.ts";
@@ -310,7 +309,7 @@ function essence(answer: Envelope<DocShow> | Outcome<DocShow>): unknown {
 }
 
 describe("the path rules at every boundary", () => {
-	it("answer the same from the CLI in-process, through the service, over MCP, and over HTTP with the token or the browser's cookie", async () => {
+	it("answer the same from the CLI in-process, through the service, over MCP, and over HTTP with the token or from the browser's page", async () => {
 		const m = machine();
 		const atlas = atlasWithDocs(m);
 		await m.run(["project", "add"], atlas);
@@ -344,17 +343,6 @@ describe("the path rules at every boundary", () => {
 		const service = await startService(m);
 		const record = serviceFiles(m).read();
 		if (record === null) throw new Error("no service record");
-		const opened = JSON.parse(
-			shipfr(["open", "--no-browser", "--json"], atlas, m).stdout,
-		) as Envelope<WebOpen>;
-		if (!opened.ok) throw new Error(JSON.stringify(opened));
-		const signIn = await fetch(opened.data.url, {
-			redirect: "manual",
-			headers: { connection: "close" },
-		});
-		await signIn.body?.cancel();
-		const cookie = (signIn.headers.get("set-cookie") ?? "").split(";")[0] as string;
-		expect(cookie).toMatch(/^shipfr_session_/);
 
 		const post = async (
 			headers: Record<string, string>,
@@ -380,10 +368,10 @@ describe("the path rules at every boundary", () => {
 			const token = await post({ authorization: `Bearer ${record.token}` }, path);
 			expect(essence(token), `http token: ${path}`).toStrictEqual(expected);
 			const browser = await post(
-				{ cookie, origin: service.address, "sec-fetch-site": "same-origin" },
+				{ origin: service.address, "sec-fetch-site": "same-origin" },
 				path,
 			);
-			expect(essence(browser), `http cookie: ${path}`).toStrictEqual(expected);
+			expect(essence(browser), `http browser: ${path}`).toStrictEqual(expected);
 		}
 
 		// None of them wrote a byte in a project; the data folder changed only by the service's own files.

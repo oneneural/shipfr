@@ -12,7 +12,7 @@ Say what you found, the ShipFR version (`shipfr --version`), your OS and Node ve
 
 ## In scope
 
-- The local service: that it listens on 127.0.0.1 only, its per-session token, and the browser sign-in.
+- The local service: that it listens on 127.0.0.1 only (or with the network setting on, answers only private peers), its per-session token, and the checks that keep other web pages out of the browser's routes.
 - Any write to a user's files: a write that loses data, ignores a stale revision or changes bytes it didn't mean to.
 - Anything that makes ShipFR send a request beyond the machine: it works offline and never should.
 

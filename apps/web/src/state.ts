@@ -24,17 +24,17 @@ export async function unwrap<T>(outcome: Promise<Outcome<T>>): Promise<T> {
 }
 
 /**
- * What a failed call means for the whole app:
- * - `signed-out`: the browser holds no valid sign-in cookie (none yet, or the service restarted);
+ * What a failed call means for the whole app. There is no sign-in (ADR 0023), so:
+ * - `refused`: the service turned this page away (its address, origin or network isn't one the service answers);
  * - `unreachable`: nothing answers, so the service isn't running;
- * - `error`: anything else, shown where it happened.
+ * - `error`: anything else, shown where it happened (a route that needs the token among them).
  */
-export type Access = "signed-out" | "unreachable" | "error";
+export type Access = "refused" | "unreachable" | "error";
 
 export function accessOf(error: unknown): Access {
 	if (!(error instanceof ApiError)) return "error";
 	const { code, details } = error.error;
-	if (code === "service.refused" && details?.reason === "token") return "signed-out";
+	if (code === "service.refused" && details?.reason !== "token") return "refused";
 	if (code === "service.unavailable") return "unreachable";
 	return "error";
 }

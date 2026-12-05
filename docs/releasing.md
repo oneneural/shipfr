@@ -119,7 +119,7 @@ In this order, against the installed tarball:
 14. **The local service.**
     - It starts the service from the installed binary on port 4390, and checks a second start, the status, and the folder and file modes.
     - It runs `issue list` and an `issue edit` through it (counted by the service) and the claim race (5 rounds).
-    - It opens the event stream (401 without the token) and sees `ready`, then one `issue.edited` event for an edit (from `shipfr`) and one for a line appended to the file outside ShipFR (`external`).
+    - It opens the event stream (403 from another site's page, 401 with a wrong token) and sees `ready`, then one `issue.edited` event for an edit (from `shipfr`) and one for a line appended to the file outside ShipFR (`external`).
     - It mounts `docs` through the service (one `project.edited`) and sees one `document.changed` for a line appended to a document outside ShipFR.
     - It stops the service: the pid is gone when the command returns, and the stream ends with `stopped`. No record or lock is left, and commands run in-process again.
 15. **MCP.** `shipfr mcp start`, driven with hand-written JSON-RPC lines:
@@ -127,11 +127,11 @@ In this order, against the installed tarball:
     - `issue_edit` with the revision it read (the file changes), the same edit again (`conflict.stale_revision`, nothing written), and `issue_criteria` adding an acceptance criterion.
     - Stdout held only the answers; it started the service and said so on stderr; closing its stdin exits 0 with the service still running; and `service stop` leaves no record or lock.
 16. **The web app.** `shipfr open --no-browser --json` starts the service.
-    - The sign-in link answers `303` with an HttpOnly, SameSite=Strict cookie and no code in the redirect. The same link again gives no cookie (401 without one).
+    - It answers the project's page (`/projects/ATL`) with no code. An old sign-in link answers `303` to its page and sets no cookie.
     - The app's page (with its CSP) and its script load from the installed `web/`.
-    - With the cookie, an API call lists the project, and `listIssues` and `showIssue` give its issues (each with `updated_at`) and one with its body. A link to that issue's page loads the app.
+    - With no token or cookie, the page's API call lists the project, and `listIssues` and `showIssue` give its issues (each with `updated_at`) and one with its body. A link to that issue's page loads the app.
     - With the docs mounted and linked to `ATL-42`, a document page (`/projects/ATL/docs/docs/guide.md`) loads under the same CSP, which allows nothing from elsewhere, and the installed script has the docs view.
-    - `showDoc` with the cookie answers the document with `ATL-42` linked, and a path outside the mount with `not_found.document`. Then the service stops.
+    - `showDoc` answers the document with `ATL-42` linked, and a path outside the mount with `not_found.document`. Another site's page is refused (403), and the page can't stop the service without the token (401). Then the service stops.
 17. **The journey helper** (`apps/shipfr/scripts/journey.ts`) against the installed binary, with scripted agents and no model:
     - Two MCP agents racing for a claim, a stale edit, the service killed mid-write and recovered, and the search index deleted and rebuilt.
     - With the project on the software preset, an agent refused moving its issue to Review with each unchecked acceptance criterion as a reason until it checks them. A check-only move gives the same, and another agent's tick under its claim is refused.

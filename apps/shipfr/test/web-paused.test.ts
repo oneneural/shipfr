@@ -48,8 +48,8 @@ function git(m: Machine, cwd: string, ...args: string[]): void {
 	if (run.status !== 0) throw new Error(`git ${args.join(" ")}: ${run.stderr}`);
 }
 
-/** Atlas, registered on `main` of a new repository when `inGit`, its service, and a browser signed in to it. */
-async function signedIn(
+/** Atlas, registered on `main` of a new repository when `inGit`, its service, and a browser open on it. */
+async function openBoard(
 	options: { inGit?: boolean; pane?: boolean } = {},
 ): Promise<{ m: Machine; atlas: string; context: BrowserContext; page: Page; problems: string[] }> {
 	const m = machine();
@@ -102,7 +102,7 @@ describe.skipIf(browser === null)(
 	"page or pane, and a paused project, in a browser (SHIP-289.8)",
 	() => {
 		it("chooses the full page or the pane by keyboard and mouse, at once, kept across a reload", async () => {
-			const { context, page, problems } = await signedIn();
+			const { context, page, problems } = await openBoard();
 			try {
 				// The full page is the default: no cookie, and Display says so.
 				expect(await js(page, viewCookie)).toBe("");
@@ -153,7 +153,7 @@ describe.skipIf(browser === null)(
 		});
 
 		it("keeps a pane chosen before the setting existed", async () => {
-			const { context, page } = await signedIn({ pane: true });
+			const { context, page } = await openBoard({ pane: true });
 			try {
 				await page.click("[data-issue-sort]");
 				await page.waitForSelector("[data-issue-view]");
@@ -167,7 +167,7 @@ describe.skipIf(browser === null)(
 		});
 
 		it("shows a paused project's notice when its checkout switches branch, refuses edits with the reason, and clears it on the way back", async () => {
-			const { m, atlas, context, page, problems } = await signedIn({ inGit: true, pane: true });
+			const { m, atlas, context, page, problems } = await openBoard({ inGit: true, pane: true });
 			const file = join(atlas, ".shipfr/issues", "ATL-42-add-email-sign-in.md");
 			try {
 				await page.click('[data-issue="ATL-42"]');
@@ -226,7 +226,7 @@ describe.skipIf(browser === null)(
 		});
 
 		it("shows no notice and reads nothing on a timer for a project outside Git", async () => {
-			const { context, page } = await signedIn();
+			const { context, page } = await openBoard();
 			try {
 				const reads: string[] = [];
 				page.on("request", (request) => {

@@ -1,6 +1,6 @@
 # ADR 0020: Browser writes
 
-- **Status:** Proposed, 2026-12-04 (answers 1-A, 2-A, 3-A). Amended 2026-12-05 by SHIP-305.5 ([the browser edits a document's source](#2026-12-05-the-browser-edits-a-documents-source-ship-3055))
+- **Status:** Proposed, 2026-12-04 (answers 1-A, 2-A, 3-A). Its cookie superseded 2026-12-05 by [ADR 0023](0023-the-board-opens-without-signing-in.md): the browser's list and checks below hold for a request without the token, with no sign-in. Amended 2026-12-05 by SHIP-305.5 ([the browser edits a document's source](#2026-12-05-the-browser-edits-a-documents-source-ship-3055))
 - **Date:** 2026-12-04
 - **Task:** SHIP-289.2, M3 slice 1 (SHIP-289)
 - **Deciders:** the maintainers

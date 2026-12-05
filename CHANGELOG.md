@@ -7,6 +7,7 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 - ShipFR is open source under AGPL-3.0-or-later.
 - ShipFR installs and runs on Node 24.16.0 or later, not only on Node 26.
 - `shipfr service set` saves the port or network setting while a service from 0.11.0-pre.5 or earlier still runs, and says it needs a restart, instead of failing with an internal error.
+- The board opens without signing in, at `http://127.0.0.1:<port>/` and, with network listening on, from another machine on your network. Anyone who can reach the service can read and edit its projects ([ADR 0023](docs/adr/0023-the-board-opens-without-signing-in.md)).
 
 ## 0.1.0-pre.1 to 0.11.0-pre.6 (2026-11-30 to 2026-12-05)
 

@@ -1960,9 +1960,8 @@ describe("issue create", () => {
 describe("open", () => {
 	const unused: Outcome<unknown> = { ok: false, error: { code: "internal", message: "unused" } };
 	const prepared: WebOpen = {
-		url: "http://127.0.0.1:4310/signin?code=c0de&to=%2Fprojects%2FATL",
+		url: "http://127.0.0.1:4310/projects/ATL",
 		address: "http://127.0.0.1:4310",
-		expires_at: "2026-11-30T10:01:00Z",
 		network_urls: [],
 		project: { uid: "0193", key: "ATL", name: "Atlas" },
 		started: true,
@@ -1970,7 +1969,7 @@ describe("open", () => {
 	};
 	const ok = { ok: true, value: prepared, warnings: [] } as const;
 
-	it("prepares a link for the project you are in and opens it in the browser", async () => {
+	it("opens the board's address for the project you are in in the browser, with no sign-in (ADR 0023)", async () => {
 		const seen: [string, unknown][] = [];
 		const opened: string[] = [];
 		const { code, stdout } = await run(["open"], fakeApi(unused), {
@@ -1988,11 +1987,22 @@ describe("open", () => {
 		expect(stdout).toBe(
 			"Started the ShipFR service at http://127.0.0.1:4310.\nOpened ShipFR (Atlas, ATL) in your browser at http://127.0.0.1:4310/.\n",
 		);
-		// The code stays out of the terminal when the browser has it.
-		expect(stdout).not.toContain("c0de");
 	});
 
-	it("prints the link instead with --no-browser, and opens nothing", async () => {
+	it("names the network addresses after opening the browser when the service listens on the network", async () => {
+		const network = "http://192.168.1.20:50445/projects/ATL";
+		const { stdout } = await run(["open"], fakeApi(unused), {
+			service: fakeService({
+				open: { ...ok, value: { ...prepared, started: false, network_urls: [network] } },
+			}),
+			browser: { open: async () => true },
+		});
+		expect(stdout).toBe(
+			`Opened ShipFR (Atlas, ATL) in your browser at http://127.0.0.1:4310/.\nFrom another machine on your network:\n${network}\n`,
+		);
+	});
+
+	it("prints the address instead with --no-browser, and opens nothing", async () => {
 		const opened: string[] = [];
 		const { code, stdout } = await run(
 			["open", "--no-browser", "--project", "ATL"],
@@ -2009,13 +2019,11 @@ describe("open", () => {
 		);
 		expect(code).toBe(0);
 		expect(opened).toEqual([]);
-		expect(stdout).toBe(
-			`Open this link in your browser to sign in to ShipFR (Atlas, ATL). It works once, within 60 s:\n${prepared.url}\n`,
-		);
+		expect(stdout).toBe(`Open ShipFR (Atlas, ATL) in your browser at:\n${prepared.url}\n`);
 	});
 
-	it("prints the network links too with --no-browser when the service listens on the network (ADR 0022)", async () => {
-		const network = "http://192.168.1.20:50445/signin?code=c0de&to=%2Fprojects%2FATL";
+	it("prints the network addresses too with --no-browser when the service listens on the network (ADR 0022)", async () => {
+		const network = "http://192.168.1.20:50445/projects/ATL";
 		const { code, stdout } = await run(["open", "--no-browser"], fakeApi(unused), {
 			service: fakeService({
 				open: { ...ok, value: { ...prepared, started: false, network_urls: [network] } },
@@ -2024,7 +2032,7 @@ describe("open", () => {
 		expect(code).toBe(0);
 		expect(stdout).toBe(
 			[
-				"Open one of these links in a browser to sign in to ShipFR (Atlas, ATL). One of them works, once, within 60 s:",
+				"Open ShipFR (Atlas, ATL) in a browser at:",
 				"On this machine:",
 				prepared.url,
 				"From another machine on your network:",
@@ -2034,7 +2042,7 @@ describe("open", () => {
 		);
 	});
 
-	it("prints the link with a warning when no browser starts", async () => {
+	it("prints the address with a warning when no browser starts", async () => {
 		const { code, stdout, stderr } = await run(["open"], fakeApi(unused), {
 			service: fakeService({ open: ok }),
 			browser: { open: async () => false },

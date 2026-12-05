@@ -222,7 +222,7 @@ interface AppShot {
 	readonly name: string;
 	readonly viewport: { readonly width: number; readonly height: number };
 	readonly cookies: Readonly<Record<string, string>>;
-	/** Takes the signed-in page to the screen, ready to capture. */
+	/** Takes the open page to the screen, ready to capture. */
 	readonly open: (page: Page) => Promise<void>;
 	/** Whether the list's shortcut bar is in view and must fit on one line. */
 	readonly bar: boolean;
@@ -275,7 +275,7 @@ const APP_SHOTS: readonly AppShot[] = [
 	},
 ];
 
-/** Signs a new context in, in the given theme, and captures every app shot in it. */
+/** Opens the board in a new context, in the given theme, and captures every app shot in it. */
 async function captureApp(
 	browser: Browser,
 	theme: Theme,
@@ -294,7 +294,7 @@ async function captureApp(
 	const shots = new Map<string, { png: Buffer; url: string }>();
 	try {
 		const link = String(json(["open", "--no-browser"]).url ?? "");
-		if (!link.startsWith("http")) throw new Error("open --no-browser gave no sign-in link");
+		if (!link.startsWith("http")) throw new Error("open --no-browser gave no address");
 		const page = await context.newPage();
 		for (const shot of APP_SHOTS) {
 			await setCookies(context, { ...shot.cookies, shipfr_theme: theme });

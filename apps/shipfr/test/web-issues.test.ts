@@ -52,7 +52,7 @@ const rowText = (key: string): string =>
 	`document.querySelector('[data-issue="${key}"]')?.textContent ?? ""`;
 
 /** A machine with Atlas (plus an invalid file and an unsafe body) and Studio, its service, and a signed-in page. */
-async function signedIn(): Promise<{
+async function openBoard(): Promise<{
 	m: Machine;
 	atlas: string;
 	studio: string;
@@ -99,7 +99,7 @@ async function stillSamePage(page: Page): Promise<void> {
 
 describe.skipIf(browser === null)("the issue list and detail in a browser (SHIP-11.5)", () => {
 	it("lists each project's issues by status, opens one by URL, renders its body safely, and moves by keyboard", async () => {
-		const { address, page, requests } = await signedIn();
+		const { address, page, requests } = await openBoard();
 
 		// AC1: groups in workflow order, then files whose status can't be read; rows in the CLI's order.
 		expect(
@@ -211,7 +211,7 @@ describe.skipIf(browser === null)("the issue list and detail in a browser (SHIP-
 	});
 
 	it("follows changes from the CLI, MCP and an editor within two seconds, without a reload", async () => {
-		const { m, atlas, page } = await signedIn();
+		const { m, atlas, page } = await openBoard();
 		const issues = join(atlas, ".shipfr/issues");
 		// Started well before the editor's changes, so its stream is running by then.
 		const system = witness(issues);

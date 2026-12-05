@@ -9,9 +9,9 @@ export function registerService(cli: Runner, program: Command): void {
 	program
 		.command("open")
 		.description(
-			"open ShipFR in your browser, signed in, on the project you are in (starts the service if needed)",
+			"open ShipFR in your browser on the project you are in (starts the service if needed)",
 		)
-		.option("--no-browser", "print the one-time sign-in link instead of opening a browser")
+		.option("--no-browser", "print the board's address instead of opening a browser")
 		.action(async (_options: unknown, command: Command) => {
 			cli.ran = "open";
 			const options = command.optsWithGlobals<{ browser: boolean; project?: string }>();
@@ -32,7 +32,7 @@ export function registerService(cli: Runner, program: Command): void {
 								{
 									code: "browser.open_failed",
 									severity: "warning",
-									message: "No browser could be started; open the link above yourself.",
+									message: "No browser could be started; open the address above yourself.",
 								},
 							],
 				},

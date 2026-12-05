@@ -4,13 +4,13 @@ The typed client for the local ShipFR service: `ShipfrApi` over `fetch`, so a ca
 
 ## Interface
 
-- `createServiceClient({ address, token?, fetch?, timeoutMs? })`: a `ServiceClient`, every `ShipfrApi` method plus `status()`, `stop()` and `webCode()` (a one-time sign-in code for a browser, [sign-in](../service/docs/http-api.md#sign-in)).
-  With a token it sends `Authorization: Bearer`; without one (the web app, `address: ""` for its own origin) it sends none and lets the browser send its session cookie (`credentials: "same-origin"`).
+- `createServiceClient({ address, token?, fetch?, timeoutMs? })`: a `ServiceClient`, every `ShipfrApi` method plus `status()` and `stop()`.
+  With a token it sends `Authorization: Bearer`; without one (the web app, `address: ""` for its own origin) it sends none, and the service answers it only on the browser's routes, from its own pages ([ADR 0023](../../docs/adr/0023-the-board-opens-without-signing-in.md)).
   It calls `fetch` as a plain function, as a browser requires.
   Each sends its input to its route ([the HTTP API](../service/docs/http-api.md)) and returns the service's `Outcome` unchanged.
   The timeout defaults to 30 s.
 - `client.subscribe({ cursor?, onEvent, onDrop?, signal?, retryMs?, maxRetryMs?, silenceMs? })`: follows the service's event stream (`GET /v1/events`, [the events](../service/docs/http-api.md#events)), calling `onEvent` with each `ServiceEvent` in order.
-  It reads the stream through `fetch` with the token in the `Authorization` header (or, without a token, the browser's cookie), so it works in a browser too, where `EventSource` can't send a header.
+  It reads the stream through `fetch` with the token in the `Authorization` header (or, without a token, as the browser's page), so it works in a browser too, where `EventSource` can't send a header.
   After a drop, a reset or `silenceMs` (45 s) with nothing heard, it opens the stream again with `Last-Event-ID` set to the last cursor, waiting `retryMs` (0.5 s, or the service's `retry:`) and doubling up to `maxRetryMs` (5 s);
   `onDrop` is called before each wait, so a UI can say it is reconnecting.
   The stream only reads, so opening it again is always safe.

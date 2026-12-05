@@ -80,8 +80,8 @@ ${fence(SEQUENCE)}
 ${fence(FLOWCHART)}
 `;
 
-/** Atlas with its diagrams, its service, and a way to sign a new browser in (each code works once). */
-async function signedIn(): Promise<{ origin: string; again: () => string }> {
+/** Atlas with its diagrams, its service, and the board's address from `shipfr open`. */
+async function openBoard(): Promise<{ origin: string; again: () => string }> {
 	const m = machine();
 	const atlas = m.project("atlas");
 	mkdirSync(join(atlas, "docs"), { recursive: true });
@@ -105,7 +105,7 @@ async function signedIn(): Promise<{ origin: string; again: () => string }> {
 	return { origin: new URL(again()).origin, again };
 }
 
-/** A new browser context signed in, recording every request, page error and refusal by the CSP. */
+/** A new browser context on the board, recording every request, page error and refusal by the CSP. */
 async function context(
 	url: string,
 	pane = false,
@@ -154,7 +154,7 @@ async function bothThemes(page: Page, count: number, label: string): Promise<voi
 
 describe.skipIf(browser === null)("Mermaid diagrams in a browser (SHIP-305.4)", () => {
 	it("draws a document's flowchart and sequence diagram in light and dark, with a Source toggle", async () => {
-		const { origin, again } = await signedIn();
+		const { origin, again } = await openBoard();
 		const { ctx, page, requests, problems } = await context(again());
 		await page.goto(new URL("/projects/ATL/docs/docs/architecture.md", origin).href);
 		await shows(
@@ -189,7 +189,7 @@ describe.skipIf(browser === null)("Mermaid diagrams in a browser (SHIP-305.4)", 
 	});
 
 	it("shows a block that doesn't parse with its message and its source", async () => {
-		const { origin, again } = await signedIn();
+		const { origin, again } = await openBoard();
 		const { ctx, page, problems } = await context(again());
 		await page.goto(new URL("/projects/ATL/docs/docs/architecture.md", origin).href);
 		await shows(page, `${blocks("failed")}.length === 1`, DRAWN);
@@ -210,7 +210,7 @@ describe.skipIf(browser === null)("Mermaid diagrams in a browser (SHIP-305.4)", 
 	});
 
 	it("runs nothing, loads nothing and styles nothing outside a hostile diagram", async () => {
-		const { origin, again } = await signedIn();
+		const { origin, again } = await openBoard();
 		const { ctx, page, requests, problems } = await context(again());
 		await page.goto(new URL("/projects/ATL/docs/docs/hostile.md", origin).href);
 		await shows(
@@ -264,7 +264,7 @@ describe.skipIf(browser === null)("Mermaid diagrams in a browser (SHIP-305.4)", 
 	});
 
 	it("draws an issue body's diagrams on the page and in the pane, in light and dark", async () => {
-		const { origin, again } = await signedIn();
+		const { origin, again } = await openBoard();
 		for (const pane of [false, true]) {
 			const label = pane ? "pane" : "page";
 			const { ctx, page, requests, problems } = await context(again(), pane);
@@ -281,7 +281,7 @@ describe.skipIf(browser === null)("Mermaid diagrams in a browser (SHIP-305.4)", 
 	});
 
 	it("loads the renderer only on a page with a diagram", async () => {
-		const { origin, again } = await signedIn();
+		const { origin, again } = await openBoard();
 		const { ctx, page, requests } = await context(again());
 		const scripts = (): string[] =>
 			requests.filter((u) => new URL(u).pathname.startsWith("/assets/") && u.endsWith(".js"));

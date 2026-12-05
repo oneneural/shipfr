@@ -58,7 +58,7 @@ The service suites (`service-*.test.ts`) start real services from the built bina
 - a project added or relocated while it runs;
 - a watcher made to fail or to go quiet, and CLI and MCP writes that wait for a slow reconcile and succeed (these last three run the service in the test's process).
 
-`open.test.ts` runs `shipfr open` with a recording `BROWSER`: it starts the service from a project folder, opens a link to that project that signs in once (the exact link replayed gets no cookie), prints the link with `--no-browser` from outside a project, and answers the `--json` envelope.
+`open.test.ts` runs `shipfr open` with a recording `BROWSER`: it starts the service from a project folder, opens that project's page with no code (the page's API call needs no cookie, and an old sign-in link redirects), prints the address with `--no-browser` from outside a project, and answers the `--json` envelope.
 
 ## The browser
 
@@ -74,7 +74,7 @@ The browser tests drive the built web app in the installed Google Chrome through
 - `web-doc-edit-live.test.ts` changes the file being edited on disk, in light and dark: unsaved text is never replaced (the editor says the file changed), a save is refused with theirs shown, Keep mine writes mine and Take theirs takes theirs, a change with nothing unsaved is taken, and a file removed meanwhile keeps the text.
 - `web-workflow-live.test.ts` shows a project's workflow file edited in an editor as new labels in the list, within the same budget.
 - `web-board.test.ts` covers the board: the List and Board switch kept across a reload; a card dragged to another column and within its own; only the columns the workflow allows taking a drop; a refused move (a gate, a held claim, a status changed since, no answer) put back with its reason; and the keyboard's moves with focus kept on the card; each seen by the CLI and a second browser.
-- `web-theme.test.ts` picks Light, Dark and System by keyboard, follows an OS change on System, keeps the choice and the panel width across a reload and a new sign-in to a service restarted on another port, paints the theme with the app's code refused, and checks that no pane overscrolls and that wheel and keyboard still scroll.
+- `web-theme.test.ts` picks Light, Dark and System by keyboard, follows an OS change on System, keeps the choice and the panel width across a reload and opening a service restarted on another port, paints the theme with the app's code refused, and checks that no pane overscrolls and that wheel and keyboard still scroll.
 - `web-claims`, `web-worktrees` and `web-search` cover claims, worktrees and search in the browser.
 
 They share Chrome, `mcpCall` and the pane cookie through `web-harness.ts`.

@@ -55,10 +55,10 @@ async function openAtlas(): Promise<Opened> {
 	const logged: string[] = [];
 	const writes: string[] = [];
 	const open = async (path: string, scheme: "light" | "dark" = "light"): Promise<Page> => {
-		const signIn = JSON.parse(
+		const launched = JSON.parse(
 			shipfr(["open", "--no-browser", "--json"], atlas, m).stdout,
 		) as Envelope<WebOpen>;
-		if (!signIn.ok) throw new Error(JSON.stringify(signIn.error));
+		if (!launched.ok) throw new Error(JSON.stringify(launched.error));
 		const context = await (browser as Browser).newContext({
 			viewport: { width: 1440, height: 900 },
 			colorScheme: scheme,
@@ -77,7 +77,7 @@ async function openAtlas(): Promise<Opened> {
 				writes.push(method);
 			}
 		});
-		await page.goto(signIn.data.url);
+		await page.goto(launched.data.url);
 		await page.waitForSelector('[data-issue="ATL-43"]');
 		await page.goto(`${address}${path}`);
 		return page;

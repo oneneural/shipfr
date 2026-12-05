@@ -18,13 +18,16 @@ export function webOpen(open: WebOpen, ctx: HumanContext): string {
 	const started = open.started
 		? `${ctx.style.ok("Started")} the ShipFR service at ${open.address}.\n`
 		: "";
+	const network =
+		open.network_urls.length === 0
+			? ""
+			: `From another machine on your network:\n${open.network_urls.join("\n")}\n`;
 	if (open.opened)
-		return `${started}${ctx.style.ok("Opened")} ShipFR${project} in your browser at ${open.address}/.\n`;
+		return `${started}${ctx.style.ok("Opened")} ShipFR${project} in your browser at ${open.address}/.\n${network}`;
 	if (open.network_urls.length === 0) {
-		return `${started}Open this link in your browser to sign in to ShipFR${project}. It works once, within 60 s:\n${open.url}\n`;
+		return `${started}Open ShipFR${project} in your browser at:\n${open.url}\n`;
 	}
-	// One code behind every link: whichever opens first signs in (ADR 0022).
-	return `${started}Open one of these links in a browser to sign in to ShipFR${project}. One of them works, once, within 60 s:\nOn this machine:\n${open.url}\nFrom another machine on your network:\n${open.network_urls.join("\n")}\n`;
+	return `${started}Open ShipFR${project} in a browser at:\nOn this machine:\n${open.url}\n${network}`;
 }
 
 /** `port 50445, network on`: the settings as `service status` and `service set` show them. */

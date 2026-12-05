@@ -6,14 +6,14 @@ import { machine } from "./harness.ts";
 import { type Machine, shipfr, startService } from "./service-harness.ts";
 import { browser, js, PANE_COOKIE, shows } from "./web-harness.ts";
 
-// SHIP-11.7: Light, Dark or System in a real browser (web-harness.ts), kept across a reload and a new sign-in to a
+// SHIP-11.7: Light, Dark or System in a real browser (web-harness.ts), kept across a reload and opening a
 // restarted service (a new port), applied before the first paint within the page's CSP; and no overscroll bounce.
 
 const isDark = "document.documentElement.classList.contains('dark')";
 const background = "getComputedStyle(document.body).backgroundColor";
 const trigger = '[aria-label^="Theme:"]';
 
-/** `shipfr open` for the machine's running service: the one-time sign-in link. */
+/** `shipfr open` for the machine's running service: the board's address. */
 function openLink(m: Machine, cwd: string): string {
 	const open = JSON.parse(
 		shipfr(["open", "--no-browser", "--json"], cwd, m).stdout,
@@ -22,8 +22,8 @@ function openLink(m: Machine, cwd: string): string {
 	return open.data.url;
 }
 
-/** A machine with Atlas, its service, and a browser signed in to it with the OS in light mode. */
-async function signedIn(viewport = { width: 1440, height: 900 }): Promise<{
+/** A machine with Atlas, its service, and a browser open on it with the OS in light mode. */
+async function openBoard(viewport = { width: 1440, height: 900 }): Promise<{
 	m: Machine;
 	atlas: string;
 	port: number;
@@ -76,7 +76,7 @@ async function pickTheme(page: Page, label: "Light" | "Dark" | "System"): Promis
 
 describe.skipIf(browser === null)("the theme and scrolling in a browser (SHIP-11.7)", () => {
 	it("offers Light, Dark and System by keyboard, applies a choice at once, and follows the OS on System", async () => {
-		const { context, page, problems } = await signedIn();
+		const { context, page, problems } = await openBoard();
 		await js(page, "window.__notReloaded = true");
 
 		// System by default, following the OS, including a change while the page is open.
@@ -145,8 +145,8 @@ describe.skipIf(browser === null)("the theme and scrolling in a browser (SHIP-11
 		await context.close();
 	});
 
-	it("keeps the theme and the panel width across a reload and a new sign-in to a restarted service, from the first paint", async () => {
-		const { m, atlas, port, context, page, problems } = await signedIn();
+	it("keeps the theme and the panel width across a reload and opening a restarted service, from the first paint", async () => {
+		const { m, atlas, port, context, page, problems } = await openBoard();
 		await pickTheme(page, "Dark");
 		const dark = await js<string>(page, background);
 
@@ -174,7 +174,7 @@ describe.skipIf(browser === null)("the theme and scrolling in a browser (SHIP-11
 		await page.unroute("**/assets/*.js");
 
 		// The service restarts on another port (the old one held, so it can't come back there), and `shipfr open`
-		// signs the same browser in again: a new origin, the same choices.
+		// opens it in the same browser again: a new origin, the same choices.
 		expect(shipfr(["service", "stop"], atlas, m).code).toBe(0);
 		const holder = await hold(port);
 		const restarted = await startService(m);
@@ -197,7 +197,7 @@ describe.skipIf(browser === null)("the theme and scrolling in a browser (SHIP-11
 	});
 
 	it("never bounces or chains past the end of a pane, and the panes still scroll by wheel and keyboard", async () => {
-		const { page, problems, context } = await signedIn({ width: 1280, height: 420 });
+		const { page, problems, context } = await openBoard({ width: 1280, height: 420 });
 		await page.click('[data-issue="ATL-42"]');
 		await page.waitForSelector('aside[aria-label="Issue"] article');
 

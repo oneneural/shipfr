@@ -1,5 +1,5 @@
 import { type IssueSummary, SIMPLE_WORKFLOW, SOFTWARE_WORKFLOW } from "@shipfr/contracts";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
 	afterStale,
 	allowedMoves,
@@ -216,6 +216,23 @@ describe("idempotency keys", () => {
 		expect(a).not.toBe(b);
 		expect(a).toMatch(/^web-[0-9a-f-]{36}$/);
 		expect(/^[A-Za-z0-9._:-]{1,128}$/.test(a)).toBe(true);
+	});
+
+	it("are made where crypto.randomUUID is missing, as on a board opened at a network address", () => {
+		const real = globalThis.crypto;
+		vi.stubGlobal("crypto", {
+			getRandomValues: (array: Uint8Array<ArrayBuffer>): Uint8Array<ArrayBuffer> =>
+				real.getRandomValues(array),
+		});
+		try {
+			const a = newKey();
+			expect(a).toMatch(
+				/^web-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+			);
+			expect(newKey()).not.toBe(a);
+		} finally {
+			vi.unstubAllGlobals();
+		}
 	});
 });
 

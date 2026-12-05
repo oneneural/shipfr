@@ -15,7 +15,7 @@ const queryClient = new QueryClient({
 			// The event stream says when data changes, so nothing refetches on a timer or on focus.
 			staleTime: Number.POSITIVE_INFINITY,
 			refetchOnWindowFocus: false,
-			// A signed-out or stopped service won't answer a retry either.
+			// A service that refused this page or stopped won't answer a retry either.
 			retry: (failures, error) => accessOf(error) === "error" && failures < 2,
 		},
 	},

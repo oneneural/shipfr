@@ -84,10 +84,10 @@ async function openWorkspace(): Promise<Opened> {
 	await startService(m);
 	const logged: string[] = [];
 	const open = async (path: string): Promise<Page> => {
-		const signIn = JSON.parse(
+		const launched = JSON.parse(
 			shipfr(["open", "--no-browser", "--json"], atlas, m).stdout,
 		) as Envelope<WebOpen>;
-		if (!signIn.ok) throw new Error(JSON.stringify(signIn.error));
+		if (!launched.ok) throw new Error(JSON.stringify(launched.error));
 		const context = await (browser as Browser).newContext({
 			viewport: { width: 1440, height: 900 },
 		});
@@ -97,7 +97,7 @@ async function openWorkspace(): Promise<Opened> {
 			if (message.type() === "error") logged.push(message.text());
 		});
 		page.on("pageerror", (error) => logged.push(error.message));
-		await page.goto(signIn.data.url);
+		await page.goto(launched.data.url);
 		await page.waitForSelector('[data-issue="ATL-42"]');
 		await page.goto(`${new URL(page.url()).origin}${path}`);
 		await page.waitForSelector("[data-view-title]");

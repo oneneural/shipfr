@@ -18,7 +18,7 @@ interface Workspace {
 	readonly m: Machine;
 	readonly atlas: string;
 	readonly home: string;
-	readonly signIn: (path: string, viewport?: { width: number; height: number }) => Promise<Page>;
+	readonly openAt: (path: string, viewport?: { width: number; height: number }) => Promise<Page>;
 	readonly context: () => BrowserContext;
 	readonly run: (folder: string, ...args: string[]) => string;
 }
@@ -58,7 +58,7 @@ async function workspace(
 	}
 	await startService(m);
 	let opened: BrowserContext | null = null;
-	const signIn = async (path: string, viewport = { width: 1440, height: 900 }): Promise<Page> => {
+	const openAt = async (path: string, viewport = { width: 1440, height: 900 }): Promise<Page> => {
 		const link = JSON.parse(
 			shipfr(["open", "--no-browser", "--json"], m.home, m).stdout,
 		) as Envelope<WebOpen>;
@@ -74,10 +74,10 @@ async function workspace(
 		return page;
 	};
 	const context = (): BrowserContext => {
-		if (opened === null) throw new Error("not signed in");
+		if (opened === null) throw new Error("no browser open");
 		return opened;
 	};
-	return { m, atlas, home, signIn, context, run };
+	return { m, atlas, home, openAt, context, run };
 }
 
 const rows = `[...document.querySelectorAll("[data-project]")].map((row) => row.dataset.project)`;
@@ -114,7 +114,7 @@ async function fill(
 describe.skipIf(browser === null)("the projects page (SHIP-299.3)", () => {
 	it("lists every project with its key, name, health, location, open issues and last change", async () => {
 		const w = await workspace();
-		const page = await w.signIn("/projects");
+		const page = await w.openAt("/projects");
 		await shows(page, `${cell("ATL", "open")} === "4"`);
 		const listed = JSON.parse(w.run(w.atlas, "project", "list", "--json")) as Envelope<ProjectList>;
 		if (!listed.ok) throw new Error("no list");
@@ -163,7 +163,7 @@ describe.skipIf(browser === null)("the projects page (SHIP-299.3)", () => {
 		const issues = join(w.atlas, ".shipfr", "issues");
 		chmodSync(issues, 0o000);
 		try {
-			const page = await w.signIn("/projects");
+			const page = await w.openAt("/projects");
 			await shows(page, `${cell("ATL", "open")} === "Can't read"`, 10_000);
 			expect(await js(page, cell("ATL", "health"))).toBe("OK");
 			expect(await js(page, cell("STU", "open"))).toBe("0");
@@ -175,7 +175,7 @@ describe.skipIf(browser === null)("the projects page (SHIP-299.3)", () => {
 
 	it("is reached from the sidebar, G then P and the palette, and opens a project from the keyboard and the mouse", async () => {
 		const w = await workspace();
-		const page = await w.signIn("/projects/ATL");
+		const page = await w.openAt("/projects/ATL");
 		await page.keyboard.press("g");
 		await page.keyboard.press("p");
 		await page.waitForSelector("[data-projects]");
@@ -220,7 +220,7 @@ describe.skipIf(browser === null)("the projects page (SHIP-299.3)", () => {
 
 	it("reads a row's issues only once it comes near the view", async () => {
 		const w = await workspace({ more: 14 });
-		const page = await w.signIn("/projects", { width: 1440, height: 420 });
+		const page = await w.openAt("/projects", { width: 1440, height: 420 });
 		await shows(page, `${cell("ATL", "open")} === "4"`);
 		// Far below the view: not read yet.
 		expect(await js(page, cell("P13", "open"))).toBe("…Loading");
@@ -232,7 +232,7 @@ describe.skipIf(browser === null)("the projects page (SHIP-299.3)", () => {
 describe.skipIf(browser === null)("registering a project from the browser (SHIP-299.3)", () => {
 	it("creates a project in the home and lands in it; the CLI and MCP see it at once", async () => {
 		const w = await workspace();
-		const page = await w.signIn("/projects");
+		const page = await w.openAt("/projects");
 		await openDialog(page);
 		await fill(page, { key: "ORB", name: "Orbit Launch" });
 		expect(await js(page, `document.querySelector("[data-new-project-path]").textContent`)).toBe(
@@ -271,7 +271,7 @@ describe.skipIf(browser === null)("registering a project from the browser (SHIP-
 		const w = await workspace();
 		mkdirSync(join(w.home, "taken"));
 		const before = snapshot(w);
-		const page = await w.signIn("/projects");
+		const page = await w.openAt("/projects");
 		await openDialog(page);
 		await fill(page, { key: "STU" });
 		await page.keyboard.press("Enter");
@@ -288,7 +288,7 @@ describe.skipIf(browser === null)("registering a project from the browser (SHIP-
 	it("refuses a folder outside the home, in the form and at the service, writing nothing", async () => {
 		const w = await workspace();
 		const before = snapshot(w);
-		const page = await w.signIn("/projects");
+		const page = await w.openAt("/projects");
 		await openDialog(page);
 		for (const folder of ["../evil", "a/b", ".hidden"]) {
 			await fill(page, { key: "EVL", folder });
@@ -310,12 +310,11 @@ describe.skipIf(browser === null)("registering a project from the browser (SHIP-
 		expect(readdirSync(w.m.home)).not.toContain("evil");
 	});
 
-	it("refuses a create without the session or from another origin, writing nothing", async () => {
+	it("refuses a create from another origin or another site, or without an Origin, writing nothing", async () => {
 		const w = await workspace();
-		const page = await w.signIn("/projects");
+		const page = await w.openAt("/projects");
 		const before = snapshot(w);
 		const origin = new URL(page.url()).origin;
-		const cookie = (await w.context().cookies()).map((c) => `${c.name}=${c.value}`).join("; ");
 		const body = JSON.stringify({ key: "EVL", folder: "evil" });
 		const send = (headers: Record<string, string>) =>
 			fetch(`${origin}/v1/createProject`, {
@@ -323,16 +322,16 @@ describe.skipIf(browser === null)("registering a project from the browser (SHIP-
 				headers: { "content-type": "application/json", ...headers },
 				body,
 			}).then((r) => r.status);
-		expect(await send({ origin })).toBe(401);
-		expect(await send({ origin: "http://127.0.0.1:1", cookie })).toBe(403);
-		expect(await send({ origin, cookie, "sec-fetch-site": "cross-site" })).toBe(403);
-		expect(await send({ cookie })).toBe(403);
+		expect(await send({ origin: "http://127.0.0.1:1" })).toBe(403);
+		expect(await send({ origin, "sec-fetch-site": "cross-site" })).toBe(403);
+		expect(await send({})).toBe(403);
+		expect(await send({ origin, authorization: "Bearer nope" })).toBe(401);
 		expect(snapshot(w)).toStrictEqual(before);
 	});
 
 	it("offers the same registration on the first-run screen", async () => {
 		const w = await workspace({ empty: true });
-		const page = await w.signIn("/");
+		const page = await w.openAt("/");
 		await page.waitForSelector("[data-first-run] input[name=key]");
 		await page.fill("[data-first-run] input[name=key]", "ATL");
 		await page.fill("[data-first-run] input[name=name]", "Atlas");

@@ -14,7 +14,7 @@ import { browser, js, shows } from "./web-harness.ts";
 interface Opened {
 	readonly m: Machine;
 	readonly atlas: string;
-	readonly signIn: (path: string) => Promise<Page>;
+	readonly openAt: (path: string) => Promise<Page>;
 	readonly run: (folder: string, args: readonly string[], env?: Record<string, string>) => string;
 }
 
@@ -43,7 +43,7 @@ async function openAtlas(): Promise<Opened> {
 	run(atlas, ["issue", "claim", "ATL-31"], { SHIPFR_ACTOR: "dana" });
 	run(m.home, ["project", "create", "STU", "--name", "Studio"]);
 	await startService(m);
-	const signIn = async (path: string): Promise<Page> => {
+	const openAt = async (path: string): Promise<Page> => {
 		const link = JSON.parse(
 			shipfr(["open", "--no-browser", "--json"], m.home, m).stdout,
 		) as Envelope<WebOpen>;
@@ -58,7 +58,7 @@ async function openAtlas(): Promise<Opened> {
 		await page.goto(`${new URL(page.url()).origin}${path}`);
 		return page;
 	};
-	return { m, atlas, signIn, run };
+	return { m, atlas, openAt, run };
 }
 
 const goals = `[...document.querySelectorAll("[data-goal]")].map((row) => row.dataset.goal)`;
@@ -73,7 +73,7 @@ describe.skipIf(browser === null)(
 	() => {
 		it("shows the open milestones, the counts by state, blocked and claimed, and the latest progress", async () => {
 			const w = await openAtlas();
-			const page = await w.signIn("/projects/ATL/overview");
+			const page = await w.openAt("/projects/ATL/overview");
 			await shows(page, `document.querySelectorAll("[data-goal]").length > 0`);
 			// m-2 is marked done, so only m-1 is a goal: its progress (ATL-41 done of two) and due date.
 			expect(await js(page, goals)).toStrictEqual(["m-1"]);
@@ -133,7 +133,7 @@ describe.skipIf(browser === null)(
 
 		it("says plainly when a project has no milestones and no issues", async () => {
 			const w = await openAtlas();
-			const page = await w.signIn("/projects/STU/overview");
+			const page = await w.openAt("/projects/STU/overview");
 			await shows(page, `document.querySelector("[data-goals-empty]") !== null`);
 			expect(await js(page, `document.querySelector("[data-goals-empty]").textContent`)).toContain(
 				"No milestones yet.",
@@ -150,7 +150,7 @@ describe.skipIf(browser === null)(
 
 		it("follows the CLI's changes without a reload: a move and a new milestone", async () => {
 			const w = await openAtlas();
-			const page = await w.signIn("/projects/ATL/overview");
+			const page = await w.openAt("/projects/ATL/overview");
 			await shows(page, `document.querySelector("[data-status-counts]") !== null`);
 			// A mark on this page: still there at the end means no reload.
 			await js(page, "window.kept = true");
@@ -167,7 +167,7 @@ describe.skipIf(browser === null)(
 
 		it("works from the keyboard: G then O opens it, Tab reaches each count and row, Enter opens it", async () => {
 			const w = await openAtlas();
-			const page = await w.signIn("/projects/ATL");
+			const page = await w.openAt("/projects/ATL");
 			await page.waitForSelector("[data-issue-list] [data-issue]");
 			await page.keyboard.press("g");
 			await page.keyboard.press("o");

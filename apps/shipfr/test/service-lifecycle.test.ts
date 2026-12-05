@@ -159,7 +159,7 @@ describe("shipfr service start, status and stop", () => {
 });
 
 describe("the service's network boundary", () => {
-	it("listens on 127.0.0.1 only and refuses requests without the token or from another origin", async () => {
+	it("listens on 127.0.0.1 only and refuses token-only routes without the token, or another origin", async () => {
 		const m = machine();
 		const service = await startService(m);
 		const token = serviceFiles(m).read()?.token ?? "";
@@ -172,9 +172,11 @@ describe("the service's network boundary", () => {
 			});
 
 		expect((await post({ authorization: `Bearer ${token}` })).status).toBe(200);
-		const none = await post({});
+		// `workspace` is outside the browser's routes: even the app's own page needs the token for it (ADR 0023).
+		const none = await post({ origin: service.address });
 		expect(none.status).toBe(401);
 		expect(await none.json()).toMatchObject({ ok: false, error: { code: "service.refused" } });
+		expect((await post({})).status).toBe(403);
 		expect((await post({ authorization: "Bearer wrong" })).status).toBe(401);
 		expect(
 			(await post({ authorization: `Bearer ${token}`, origin: "https://evil.example" })).status,

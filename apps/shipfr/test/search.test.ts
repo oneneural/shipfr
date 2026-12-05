@@ -11,14 +11,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type {
-	Envelope,
-	IndexRebuild,
-	IndexStatus,
-	Outcome,
-	SearchResult,
-	WebOpen,
-} from "@shipfr/contracts";
+import type { Envelope, IndexRebuild, IndexStatus, Outcome, SearchResult } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { failed, machine, snapshot, success } from "./harness.ts";
 import { bin, serviceFiles, shipfr, startService } from "./service-harness.ts";
@@ -330,7 +323,7 @@ describe("shipfr index", () => {
 });
 
 describe("every client", () => {
-	it("answers the same in-process, through the service, over MCP and over HTTP with the token or the cookie", async () => {
+	it("answers the same in-process, through the service, over MCP and over HTTP with the token or from the page", async () => {
 		const m = machine();
 		const atlas = await atlasWithDocs(m);
 		const queries = ["session", "ATL-42", "zebra", "creme"];
@@ -340,16 +333,6 @@ describe("every client", () => {
 		const service = await startService(m);
 		const record = serviceFiles(m).read();
 		if (record === null) throw new Error("no service record");
-		const opened = JSON.parse(
-			shipfr(["open", "--no-browser", "--json"], atlas, m).stdout,
-		) as Envelope<WebOpen>;
-		if (!opened.ok) throw new Error(JSON.stringify(opened));
-		const signIn = await fetch(opened.data.url, {
-			redirect: "manual",
-			headers: { connection: "close" },
-		});
-		await signIn.body?.cancel();
-		const cookie = (signIn.headers.get("set-cookie") ?? "").split(";")[0] as string;
 		const post = async (route: string, headers: Record<string, string>, body: unknown) => {
 			const response = await fetch(`${service.address}${route}`, {
 				method: "POST",
@@ -358,7 +341,8 @@ describe("every client", () => {
 			});
 			return { status: response.status, outcome: (await response.json()) as Outcome<unknown> };
 		};
-		const browser = { cookie, origin: service.address, "sec-fetch-site": "same-origin" };
+		// The web app's page: no token, no cookie (ADR 0023).
+		const browser = { origin: service.address, "sec-fetch-site": "same-origin" };
 
 		for (const [i, query] of queries.entries()) {
 			const expected = inProcess[i];
@@ -382,11 +366,11 @@ describe("every client", () => {
 			const fromBrowser = await post("/v1/search", browser, body);
 			expect(
 				fromBrowser.outcome.ok && fromBrowser.outcome.value,
-				`http cookie: ${query}`,
+				`http browser: ${query}`,
 			).toStrictEqual(expected);
 		}
 		expect((await post("/v1/indexStatus", browser, { scope: { cwd: atlas } })).status).toBe(200);
-		expect((await post("/v1/rebuildIndex", browser, { scope: { cwd: atlas } })).status).toBe(403);
+		expect((await post("/v1/rebuildIndex", browser, { scope: { cwd: atlas } })).status).toBe(401);
 		expect(
 			(
 				await post(

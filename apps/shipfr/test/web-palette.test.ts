@@ -14,7 +14,7 @@ import { browser, js, shows } from "./web-harness.ts";
 // need no file event, so this file runs with the rest of the suite.
 
 /** Atlas on the software workflow with a docs mount, and Studio with one issue. */
-async function signedIn(): Promise<{
+async function openBoard(): Promise<{
 	m: Machine;
 	atlas: string;
 	uids: Record<string, string>;
@@ -95,7 +95,7 @@ const field = (file: string, key: string): string | undefined =>
 
 describe.skipIf(browser === null)("the command palette in a browser (SHIP-299.1)", () => {
 	it("opens from any screen with its input focused, and Esc gives focus back where it was", async () => {
-		const { page, errors } = await signedIn();
+		const { page, errors } = await openBoard();
 
 		// From a focused row: the palette lists the commands that apply, with their shortcuts.
 		await page.focus('[data-issue="ATL-42"]');
@@ -147,7 +147,7 @@ describe.skipIf(browser === null)("the command palette in a browser (SHIP-299.1)
 	});
 
 	it("finds projects, their views, issues by ID or title and documents, and Enter opens the one chosen", async () => {
-		const { page, errors, uids } = await signedIn();
+		const { page, errors, uids } = await openBoard();
 		const atlasUid = uids.ATL as string;
 
 		// A project.
@@ -196,7 +196,7 @@ describe.skipIf(browser === null)("the command palette in a browser (SHIP-299.1)
 	});
 
 	it("changes the open issue's status to a move its workflow allows, its priority and its assignee, and saves", async () => {
-		const { atlas, page, errors } = await signedIn();
+		const { atlas, page, errors } = await openBoard();
 		const file = join(atlas, ".shipfr", "issues", "ATL-43-show-trip-dates-in-the-header.md");
 		await page.goto(new URL("/projects/ATL/issues/ATL-43", page.url()).href);
 		await page.waitForSelector('[data-issue-page] [data-edit="status"]');
@@ -266,7 +266,7 @@ describe.skipIf(browser === null)("the command palette in a browser (SHIP-299.1)
 	});
 
 	it("creates an issue from any screen through quick create, and acts on the selected row", async () => {
-		const { atlas, page, errors } = await signedIn();
+		const { atlas, page, errors } = await openBoard();
 
 		// From the docs view: New issue goes to the Issues view and opens quick create, its title focused.
 		await page.goto(new URL("/projects/ATL/docs", page.url()).href);
@@ -300,7 +300,7 @@ describe.skipIf(browser === null)("the command palette in a browser (SHIP-299.1)
 	});
 
 	it("switches the theme and whether issues open as a page or in a pane", async () => {
-		const { page, errors } = await signedIn();
+		const { page, errors } = await openBoard();
 		await openPalette(page);
 		await find(page, "dark", "command:settings.theme:theme:dark");
 		await page.keyboard.press("Enter");

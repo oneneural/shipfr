@@ -1,19 +1,18 @@
 import { spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createServiceClient, neverSent } from "@shipfr/client";
-import {
-	type ImageReader,
-	type Outcome,
-	type ServiceControl,
-	type ServiceSet,
-	type ServiceSettings,
-	type ServiceStart,
-	type ServiceStartInput,
-	type ServiceStatus,
-	type ShipfrApi,
-	type ShipfrError,
-	WEB_SIGN_IN_ROUTE,
-	type WebOpen,
+import type {
+	ImageReader,
+	Outcome,
+	ServiceControl,
+	ServiceSet,
+	ServiceSettings,
+	ServiceStart,
+	ServiceStartInput,
+	ServiceStatus,
+	ShipfrApi,
+	ShipfrError,
+	WebOpen,
 } from "@shipfr/contracts";
 import {
 	ANY_IPV4,
@@ -360,18 +359,13 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 				} else if (scope.project !== undefined || !NO_PROJECT_HERE.has(shown.error.code)) {
 					return shown;
 				}
-				const code = await client.webCode();
-				if (!code.ok) return code;
 				const to =
 					project === null ? "/" : `/projects/${encodeURIComponent(project.key ?? project.uid)}`;
-				const query = new URLSearchParams({ code: code.value.code });
-				if (to !== "/") query.set("to", to);
-				const link = (base: string): string => `${base}${WEB_SIGN_IN_ROUTE}?${query.toString()}`;
+				// No sign-in: the board opens at its address, here and from the network (ADR 0023).
 				return success({
-					url: link(record.address),
+					url: `${record.address}${to}`,
 					address: record.address,
-					network_urls: (now.status.network ?? []).map(link),
-					expires_at: code.value.expires_at,
+					network_urls: (now.status.network ?? []).map((address) => `${address}${to}`),
 					project,
 					started: start.value.outcome === "started",
 					opened: false,

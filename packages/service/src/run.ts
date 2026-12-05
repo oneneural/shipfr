@@ -155,7 +155,6 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 		status,
 		onStop: () => stop("asked"),
 		events,
-		now,
 		...(options.heartbeatMs === undefined ? {} : { heartbeatMs: options.heartbeatMs }),
 		...(options.web === undefined ? {} : { web: options.web }),
 		...(options.user === undefined ? {} : { user: options.user }),

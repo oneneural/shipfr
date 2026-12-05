@@ -1,8 +1,8 @@
 # The service's HTTP API
 
 Version 1, on `http://127.0.0.1:<port>`, and with the network setting on, also at this machine's network addresses ([on the local network](#on-the-local-network)).
-The route table and the statuses are constants in `@shipfr/contracts` (`API_ROUTES`, `HTTP_STATUS`, `WEB_CODE_ROUTE`, `WEB_SIGN_IN_ROUTE`); `@shipfr/client` is the one client.
-The same port serves the web app ([below](#the-web-app), [ADR 0007](../../../docs/adr/0007-the-web-app-packaging-and-sign-in.md)).
+The route table and the statuses are constants in `@shipfr/contracts` (`API_ROUTES`, `HTTP_STATUS`); `@shipfr/client` is the one client.
+The same port serves the web app, which needs no sign-in ([below](#the-web-app), [ADR 0023](../../../docs/adr/0023-the-board-opens-without-signing-in.md)).
 
 ## Routes
 
@@ -14,8 +14,7 @@ The same port serves the web app ([below](#the-web-app), [ADR 0007](../../../doc
 | `GET /v1/image?project=<ref>&src=<address>[&document=<path>]` | none | An image's bytes, or its refusal as an `Outcome` ([images](#images)) |
 | `GET /v1/events` | none; optionally `Last-Event-ID: <cursor>` | `text/event-stream` of `ServiceEvent`s ([events](#events)) |
 | `POST /v1/service/stop` | `{}` | `Outcome<ServiceStop>`, then the service stops |
-| `POST /v1/web/code` | `{}` | `Outcome<WebCode>`: a one-time sign-in code for a browser ([sign-in](#sign-in)); the bearer token only |
-| `GET /signin?code=<code>&to=<path>` | none | `303` to `to`, with the session cookie when the code was good ([sign-in](#sign-in)) |
+| `GET /signin?code=<code>&to=<path>` | none | `303` to `to`, for old sign-in links; sets nothing ([the web app](#the-web-app)) |
 | `GET` anything else outside `/v1/` | none | The web app ([below](#the-web-app)) |
 
 The methods with an input: `addProject`, `createProject`, `setHome`, `relocateProject`, `archiveProject`, `unarchiveProject`, `unregisterProject`, `showProject`, `listIssues`, `readyIssues`, `nextIssue`, `showIssue`, `issueContext`, `editIssue`, `createIssue`, `addComment`, `listComments`,
@@ -60,8 +59,8 @@ Core still checks every value.
 | --- | --- |
 | 200 | Success |
 | 400 | `invalid_argument` |
-| 401 | No `Authorization: Bearer <token>` and no valid session cookie, or the wrong token (`service.refused`, `details.reason: "token"`) |
-| 403 | `service.refused`: a wrong `Host`, `Origin` or peer, or a cookie request the service doesn't take ([below](#what-403-refuses)) |
+| 401 | The wrong token, or no `Authorization: Bearer <token>` on a route outside the browser's list (`service.refused`, `details.reason: "token"`) |
+| 403 | `service.refused`: a wrong `Host`, `Origin` or peer, or a browser request from another page ([below](#what-403-refuses)) |
 | 404 | `not_found`, or an unknown route |
 | 409 | `ambiguous_project`, `ambiguous_issue`, `recovery_required`, `conflict` |
 | 413 | A body over 8 MiB (`invalid_input`) |
@@ -72,9 +71,8 @@ Core still checks every value.
 ### What 403 refuses
 
 - A `Host` other than `127.0.0.1:<port>` or `localhost:<port>`, or with the network setting on, one of this machine's IPv4 addresses on the port (`reason: "host"`).
-- An `Origin` other than `http://127.0.0.1:<port>` or `http://localhost:<port>` (on a network address: other than `http://<that address>:<port>`), a cookie request from another site, or a cookie POST without `Origin` or a JSON `Content-Type` (`reason: "origin"`).
+- An `Origin` other than `http://127.0.0.1:<port>` or `http://localhost:<port>` (on a network address: other than `http://<that address>:<port>`), a request without the token whose `Sec-Fetch-Site` isn't `same-origin`, or a POST without the token that has no `Origin` or no JSON `Content-Type` (`reason: "origin"`).
 - With the network setting on, a peer that is neither this machine nor on a private network, whatever the `Host` (`reason: "peer"`), and a request for 127.0.0.1 or localhost from a peer that isn't loopback (`reason: "host"`).
-- A cookie on a route it may not call (`reason: "token"`).
 
 The body of every answer is an `Outcome`; clients read it and not the status.
 
@@ -83,29 +81,18 @@ The body of every answer is an `Outcome`; clients read it and not the status.
 - **Token:** 32 random bytes, base64url, new at each start, in the record (`service/service.json`, mode 0600 in a 0700 folder). Compared through SHA-256 in constant time.
 - **Host and Origin:** the Host check stops DNS rebinding (a page that points its own name at 127.0.0.1). A browser Origin that is not the service's own is refused even with the token. No CORS headers are sent.
 - **Loopback by default:** the server listens on 127.0.0.1, and on 0.0.0.0 only with the network setting on ([below](#on-the-local-network)); never on `::`.
-- **Browser session:** a request with no `Authorization` header may carry the session cookie instead ([sign-in](#sign-in)).
+- **Browser requests:** a request with no `Authorization` header is a browser's, and needs no sign-in or cookie ([ADR 0023](../../../docs/adr/0023-the-board-opens-without-signing-in.md)).
   It passes only for [ADR 0020](../../../docs/adr/0020-browser-writes.md)'s methods:
   the reads the web app uses (`listProjects`, `showProject`, `listIssues`, `showIssue`, `listComments`, `listMilestones`, `showMilestone`, `listDocs`, `showDoc`, `showImage`, `search`, `indexStatus`, `showWorkflow`, `listAgents`, and `readyIssues` and `listExecutions` for Home) and the writes `createIssue`,
   `editIssue`, `rankIssue`, `resetClaims`, `createProject` (a new folder in the home only: `addProject` and `setHome` still need the token) and `updateDoc` (a document in a writable mount: `createDoc` and the mount writes still need the token); plus `GET /v1/image`, `GET /v1/events` and `GET /v1/service`.
-  Every other method (`addComment` among them: the browser reads comments, never writes one; `nextIssue` and the execution writes too: it reads ready work and executions, never takes or works one), `rebuildIndex`, stop and a new sign-in code need the token (403, `reason: "token"`).
+  Every other method (`addComment` among them: the browser reads comments, never writes one; `nextIssue` and the execution writes too: it reads ready work and executions, never takes or works one), `rebuildIndex` and stop need the token (401, `reason: "token"`).
   `Sec-Fetch-Site`, if sent, must be `same-origin`, and every POST must carry `Origin` (the service's own) and `Content-Type: application/json`, so no form another page could send without a preflight is read (403, `reason: "origin"`).
-  The browser is the local user who signed it in, so a `createIssue`, `editIssue`, `rankIssue`, `resetClaims` or `createProject` it sends is made as the user the service runs as:
+  The browser acts as the local user, so a `createIssue`, `editIssue`, `rankIssue`, `resetClaims` or `createProject` it sends is made as the user the service runs as:
   the service sets its `actor` to that name, replacing any the page sent (ADR 0020), and drops any `holder` (and an edit's `override`), since a page holds no claim and has no override (ADR 0020).
   `updateDoc` has no `actor`, so it passes as sent; its `document.changed` event says origin `shipfr`, as the CLI's does.
   A service that can't name its user refuses a browser's `resetClaims` and `createProject` (`invalid_input`, the hint naming `shipfr project reset-claims` or `shipfr project create`), since each records who made it and a page never says.
-  A request with a bearer header is judged on the token alone.
-
-## Sign-in
-
-How a browser signs in without ever holding the token ([ADR 0007](../../../docs/adr/0007-the-web-app-packaging-and-sign-in.md)):
-
-1. `shipfr open` asks for a code: `POST /v1/web/code` with the bearer token answers `{ code, expires_at }`. The code is 32 random bytes, base64url; it works once and for 60 s. The service keeps its SHA-256 only, at most 16 waiting (a 17th drops the oldest). A cookie can't ask for one.
-2. The browser opens `/signin?code=<code>&to=/projects/ATL`.
-   A good code answers `303` to `to` (a path on this origin; anything else becomes `/`) with `Set-Cookie: shipfr_session_<port>=<id>; Path=/; HttpOnly; SameSite=Strict`.
-   The id is 32 random bytes; the service keeps its digest, at most 64 (signing in a 65th signs the oldest out).
-   A used, expired or unknown code answers the same `303` with no cookie.
-   Either answer is `no-store`, sends `Referrer-Policy: no-referrer` and has no body.
-3. The app calls the API and follows `/v1/events` with the cookie. Sessions live in memory: a restart signs every browser out, and `shipfr open` signs in again.
+  A request with a bearer header is judged on the token alone: a wrong one is 401, never judged as a browser's.
+- **The trade-off:** anyone who can reach the service can read and edit every project in it, as the local user: with the network setting on, anyone on the local network; on this machine, any other user account. The Host, Origin and peer checks keep other web pages and other networks out ([ADR 0023](../../../docs/adr/0023-the-board-opens-without-signing-in.md)).
 
 ## The web app
 
@@ -115,7 +102,8 @@ The service serves the built app from the `web/` folder beside its code (`apps/s
 - `/assets/<name>` and `/<name>` at the root answer that file, if the name is a single segment of letters, digits, `.`, `_` and `-` (not starting with `.`); `assets/` files are content-hashed and `immutable`. No other path reaches the disk.
 - Every page and file carries `content-security-policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
   `x-content-type-options: nosniff` and `referrer-policy: no-referrer`. Inline style is for Mermaid diagrams, which style their own SVG as they draw; script, images, fonts and calls stay on this origin ([ADR 0007](../../../docs/adr/0007-the-web-app-packaging-and-sign-in.md#2026-12-05-inline-style-for-diagrams-and-the-renderer-loaded-on-demand-ship-3054)).
-- The page and files need no cookie (the app itself shows the signed-out page); the Host check applies as everywhere.
+- The page and files need no sign-in; the Host check (and on the network, the peer check) applies as everywhere.
+- `GET /signin`, the old sign-in link, answers `303` to its `to` (a path on this origin; anything else becomes `/`), with or without a code, `no-store`, with `Referrer-Policy: no-referrer`, no body and no cookie.
 - A build without `web/` answers a short page that says so.
 
 ## Images
@@ -127,14 +115,14 @@ The images a document or an issue body shows ([ADR 0010](../../../docs/adr/0010-
   `content-length`, `x-content-type-options: nosniff`, `content-security-policy: default-src 'none'; sandbox` (nothing loads or runs even if the image is opened as a page), `cross-origin-resource-policy: same-origin`, `referrer-policy: no-referrer` and `cache-control: no-store`, and no `content-disposition`.
 - **A refusal** is `not_found.image` (404) as JSON, with `details.path`, `details.resolved` (once there is a project path) and `details.reason`: `path_form`, `remote`, `outside_root`, `outside_mount`, `excluded`, `missing`, `not_image`, `svg`, `lfs_pointer` or `too_large`; a `document` that is not one is `not_found.document`.
 - **Limits:** PNG, JPEG, GIF and WebP only, by their bytes; a file named otherwise is never opened. At most 10 MiB (`MAX_IMAGE_BYTES`) and 16384 px a side (`MAX_IMAGE_SIDE`).
-- **Checks:** the Host, Origin and token or session checks of every route. A signed-in browser may call both: an `<img>` on the app's page sends the cookie with `Sec-Fetch-Site: same-origin`. Nothing is written, nothing reaches the network, and the log gets no path.
+- **Checks:** the Host, Origin and token checks of every route. A browser may call both from the app's page: an `<img>` there sends `Sec-Fetch-Site: same-origin`. Nothing is written, nothing reaches the network, and the log gets no path.
 - A service started without an image reader answers `GET /v1/image` as an unknown route (404).
 
 ## Events
 
 `GET /v1/events` streams every change the service makes, and every change made to a registered project's files outside ShipFR while it runs,
 as Server-Sent Events ([ADR 0005](../../../docs/adr/0005-live-changes-from-the-local-service.md), [ADR 0006](../../../docs/adr/0006-watching-project-files.md)).
-It passes the same token (or session cookie), Host and Origin checks as every route and is refused the same way (401 or 403 with a `service.refused` outcome).
+It passes the same token or browser, Host and Origin checks as every route and is refused the same way (401 or 403 with a `service.refused` outcome).
 It sends no CORS headers, and the answer is `cache-control: no-store`.
 
 - **Frames.** `retry: 1000` once at the start. Then each event as `id: <cursor>`, `event: <type>` and `data: <the event as one line of JSON>`. A `: ping` comment line comes every 15 s while nothing else does.
@@ -143,7 +131,7 @@ It sends no CORS headers, and the answer is `cache-control: no-store`.
   - `change`: one write through the service, or one file changed outside ShipFR ([below](#changes-made-outside-shipfr)).
     Other fields: `at`, `kind`, `origin` (`shipfr` or `external`), `project` (`uid`, `key`, `path`), `issue` (`uid`, `id`, `file`, `previous_file`, or null for a project or document change), `document` (only for `document.changed`: `path`, `mount`, `previous_path`),
     `revision` (the file's new revision; null for a relocate, a delete, an unreadable file, a gone descriptor or a document that is no longer one), `fields` (the changed fields of an edit the service made, else null), and on an `issue.edited` the service made,
-    `actor` when the edit named someone (the claim holder's actor, else the edit's `actor`; a signed-in browser's is the local user), and on an `issue.created`, `actor` when the create named one (a signed-in browser's is the local user, ADR 0020) and `override` for an overridden move.
+    `actor` when the edit named someone (the claim holder's actor, else the edit's `actor`; a browser's is the local user), and on an `issue.created`, `actor` when the create named one (a browser's is the local user, ADR 0020) and `override` for an overridden move.
     A claim change carries `actor` too (the holder's, or the person who revoked it), and both carry `agent` and `session` when the holder sent them: an MCP session's profile and ID ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#sessions-and-attribution)).
     A client tells the shapes apart by `kind`, and treats a kind it doesn't know as "something in this project changed".
   - `ready`: on every connect, after any replay.
@@ -219,10 +207,10 @@ With `network` on in the data folder's `config.json` (`shipfr service set --netw
 - **Peers:** every request, whatever its `Host`, must come from loopback or a private range: 10/8, 172.16/12, 192.168/16, 169.254/16 or 100.64/10 (`isLocalPeer`), checked before anything else. Anything else, IPv6 other than `::1` included, is 403 `reason: "peer"`.
   A request for `127.0.0.1:<port>` or `localhost:<port>` must come from a loopback peer (127/8, `::1`, `::ffff:127.x`; `isLoopbackPeer`); another machine naming a loopback host is 403 `reason: "host"`.
 - **Origins:** a request for a network address carries no `Origin` or exactly `http://<that address>:<port>`; one for 127.0.0.1 or localhost keeps the loopback rule. A page on one host can't call another.
-- **Sign-in:** codes still need the token. `GET /signin` on a network address sets the same cookie, for that address. `GET /v1/service` lists the addresses in `network` (`http://192.168.1.20:50445`).
+- **No sign-in:** a browser on another machine of the private network opens `http://<address>:<port>/` and reads and edits as on this machine ([ADR 0023](../../../docs/adr/0023-the-board-opens-without-signing-in.md)). `GET /v1/service` lists the addresses in `network` (`http://192.168.1.20:50445`).
 - **Idle:** it never stops when idle.
 
-Everything else (the token, the cookie's routes, the headers, the body limit) is as on 127.0.0.1. The traffic is plain HTTP.
+Everything else (the token, the browser's routes, the headers, the body limit) is as on 127.0.0.1. The traffic is plain HTTP.
 
 ## Lifecycle
 

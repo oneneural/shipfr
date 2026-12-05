@@ -34,20 +34,20 @@ import { ProjectMilestones } from "./screens/project-milestones.tsx";
 import { ProjectOverview } from "./screens/project-overview.tsx";
 import { Projects } from "./screens/projects.tsx";
 import { SearchView } from "./screens/search.tsx";
-import { SignedOut } from "./screens/signed-out.tsx";
+import { Unavailable } from "./screens/unavailable.tsx";
 import { plainSearch, searchParams } from "./search.ts";
 import { accessOf, findProject, isArchived, offeredProjects } from "./state.ts";
 import { type IssueScope, viewParams } from "./view.ts";
 
-/** The frame of wireframe 01: sidebar, main view and status bar; or the signed-out page in its place. */
+/** The frame of wireframe 01: sidebar, main view and status bar; or, when the service can't be used, why. */
 function Shell(): ReactElement {
 	const projects = useQuery(projectsQuery);
 	const live = useLive();
 	const params = useParams({ strict: false });
 	const searchProject = useSearch({ strict: false, select: (search) => search.project });
 	const access = projects.isError ? accessOf(projects.error) : null;
-	if (live.ended !== null) return <SignedOut reason={live.ended} />;
-	if (access === "signed-out" || access === "unreachable") return <SignedOut reason={access} />;
+	if (live.ended !== null) return <Unavailable reason={live.ended} />;
+	if (access === "refused" || access === "unreachable") return <Unavailable reason={access} />;
 	const list = projects.data?.projects;
 	// The project in view: the one the URL is in, or the one the search view is scoped to.
 	const ref = params.ref ?? searchProject;

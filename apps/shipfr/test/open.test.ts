@@ -21,7 +21,7 @@ function recordingBrowser(root: string): { program: string; opened: () => string
  */
 const FRESH = { connection: "close" } as const;
 
-/** What a browser does with the link: one GET, not following the redirect, and the cookie it would keep. */
+/** What a browser does with a URL: one GET, not following a redirect, and any cookie it would keep. */
 async function visit(
 	url: string,
 ): Promise<{ status: number; location: string | null; cookie?: string }> {
@@ -35,8 +35,8 @@ async function visit(
 	};
 }
 
-/** The web app's call for the projects, from its own page, with or without the cookie. */
-async function listFromPage(address: string, cookie?: string): Promise<Response> {
+/** The web app's call for the projects, from its own page, with no cookie and no token. */
+async function listFromPage(address: string): Promise<Response> {
 	return fetch(`${address}/v1/listProjects`, {
 		method: "POST",
 		headers: {
@@ -44,14 +44,13 @@ async function listFromPage(address: string, cookie?: string): Promise<Response>
 			"content-type": "application/json",
 			origin: address,
 			"sec-fetch-site": "same-origin",
-			...(cookie === undefined ? {} : { cookie }),
 		},
 		body: "{}",
 	});
 }
 
 describe("shipfr open", () => {
-	it("starts the service from a project folder and opens the browser on that project, signed in", async () => {
+	it("starts the service from a project folder and opens the browser on that project, with no sign-in", async () => {
 		const m = machine();
 		const atlas = m.project("atlas");
 		expect(shipfr(["project", "add"], atlas, m).code).toBe(0);
@@ -74,55 +73,44 @@ describe("shipfr open", () => {
 		});
 
 		await until(() => browser.opened() !== undefined);
-		const url = browser.opened() as string;
-		expect(url).toMatch(
-			new RegExp(`^${address}/signin\\?code=[A-Za-z0-9_-]{43}&to=%2Fprojects%2FATL$`),
-		);
-		// The code went to the browser only, never to the terminal.
-		expect(run.stdout).not.toContain(new URL(url).searchParams.get("code"));
+		// The board's own address: no code, no sign-in (ADR 0023).
+		expect(browser.opened()).toBe(`${address}/projects/ATL`);
+		const page = await visit(`${address}/projects/ATL`);
+		expect(page).toStrictEqual({ status: 200, location: null });
 
-		const signedIn = await visit(url);
-		expect(signedIn.status).toBe(303);
-		expect(signedIn.location).toBe("/projects/ATL");
-		expect(signedIn.cookie).toMatch(new RegExp(`^shipfr_session_${port}=`));
-
-		const listed = (await (await listFromPage(address, signedIn.cookie)).json()) as {
+		const listed = (await (await listFromPage(address)).json()) as {
 			ok: boolean;
 			value: ProjectList;
 		};
 		expect(listed.ok).toBe(true);
 		expect(listed.value.projects.map((p) => p.key)).toStrictEqual(["ATL"]);
 
-		// The exact link again, as the browser's history would replay it, in a browser without the cookie.
-		const replay = await visit(url);
-		expect(replay).toStrictEqual({ status: 303, location: "/projects/ATL" });
-		expect((await listFromPage(address)).status).toBe(401);
+		// An old sign-in link, with or without its code, goes to its page and sets nothing.
+		for (const old of [`/signin?code=${"c".repeat(43)}&to=%2Fprojects%2FATL`, "/signin"]) {
+			expect(await visit(`${address}${old}`)).toStrictEqual({
+				status: 303,
+				location: old === "/signin" ? "/" : "/projects/ATL",
+			});
+		}
 	});
 
-	it("prints the link with --no-browser, opens nothing, and uses the running service", async () => {
+	it("prints the address with --no-browser, opens nothing, and uses the running service", async () => {
 		const m = machine();
 		const atlas = m.project("atlas");
 		expect(shipfr(["project", "add"], atlas, m).code).toBe(0);
 		const service = await startService(m);
 		const browser = recordingBrowser(m.root);
 
-		// From a folder outside any project: the link opens the workspace.
+		// From a folder outside any project: the address opens the workspace.
 		const run = shipfr(["open", "--no-browser"], m.folder("notes"), m, {
 			BROWSER: browser.program,
 		});
 		expect(run.code).toBe(0);
 		expect(run.stderr).toBe("");
-		const lines = run.stdout.split("\n");
-		expect(lines[0]).toBe(
-			"Open this link in your browser to sign in to ShipFR. It works once, within 60 s:",
-		);
-		expect(lines[1]).toMatch(new RegExp(`^${service.address}/signin\\?code=[A-Za-z0-9_-]{43}$`));
+		expect(run.stdout).toBe(`Open ShipFR in your browser at:\n${service.address}/\n`);
 		expect(browser.opened()).toBeUndefined();
 		expect(serviceFiles(m).read()?.pid).toBe(service.pid);
-
-		const signedIn = await visit(lines[1] as string);
-		expect(signedIn).toMatchObject({ status: 303, location: "/" });
-		expect((await listFromPage(service.address, signedIn.cookie)).status).toBe(200);
+		expect((await listFromPage(service.address)).status).toBe(200);
 	});
 
 	it("answers one envelope with --json, naming the project from --project", async () => {
@@ -137,14 +125,14 @@ describe("shipfr open", () => {
 		if (!envelope.ok) throw new Error(run.stdout);
 		expect(envelope.command).toBe("open");
 		expect(envelope.data).toMatchObject({
+			url: `${service.address}/projects/ATL`,
 			address: service.address,
+			network_urls: [],
 			project: { uid: "019b3fa1-2ce8-7000-8000-000000000001", key: "ATL", name: "Atlas" },
 			started: false,
 			opened: false,
 		});
-		const expires = Date.parse(envelope.data.expires_at);
-		expect(expires - Date.now()).toBeGreaterThan(50_000);
-		expect(expires - Date.now()).toBeLessThanOrEqual(60_000);
+		expect(envelope.data).not.toHaveProperty("expires_at");
 
 		const unknown = shipfr(["open", "--no-browser", "--project", "NOPE", "--json"], m.home, m);
 		expect(unknown.code).toBe(3);

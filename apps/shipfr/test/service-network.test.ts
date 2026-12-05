@@ -94,7 +94,7 @@ describe.skipIf(here === undefined)(
 	"the board from another machine on the network (ADR 0022)",
 	() => {
 		it(
-			"signs in with a one-time link at the network address, then reads and edits issues; nothing else gets in",
+			"opens the board at the network address with no sign-in, reads and edits issues; nothing else gets in",
 			spawns,
 			async () => {
 				const m = machine();
@@ -119,53 +119,45 @@ describe.skipIf(here === undefined)(
 					`Network      ${network}\n`,
 				);
 
-				// Nothing without a sign-in: no cookie, a made-up cookie.
-				const fromPage = (cookie?: string): Record<string, string> => ({
-					"content-type": "application/json",
-					origin: network,
-					"sec-fetch-site": "same-origin",
-					...(cookie === undefined ? {} : { cookie }),
-				});
-				const listBody = JSON.stringify({ scope: { cwd: "/", project: "ATL" } });
-				const list = (headers: Record<string, string>, extra: Record<string, string> = {}) =>
-					send(port, "/v1/listIssues", {
-						method: "POST",
-						headers: { ...headers, ...extra },
-						body: listBody,
-					});
-				expect((await list(fromPage())).status).toBe(401);
-				expect((await list(fromPage(`shipfr_session_${port}=${"x".repeat(43)}`))).status).toBe(401);
-
-				// On this machine, `shipfr open --no-browser` prints the link for the other machine too.
+				// On this machine, `shipfr open --no-browser` prints the board's address for the other machine too.
 				const open = shipfr(["open", "--no-browser", "--json"], atlas, m);
 				const opened = JSON.parse(open.stdout) as Envelope<WebOpen>;
 				if (!opened.ok) throw new Error(open.stdout);
-				const link = opened.data.network_urls.find((url) => url.startsWith(`${network}/`));
-				expect(link).toMatch(
-					new RegExp(`^${network}/signin\\?code=[A-Za-z0-9_-]{43}&to=%2Fprojects%2FATL$`),
-				);
+				expect(opened.data.network_urls).toContain(`${network}/projects/ATL`);
 				const text = shipfr(["open", "--no-browser"], atlas, m).stdout;
-				expect(text).toContain("From another machine on your network:\n");
-				expect(text).toContain(`${network}/signin?code=`);
+				expect(text).toContain(`From another machine on your network:\n`);
+				expect(text).toContain(`${network}/projects/ATL\n`);
 
-				// The other machine opens it: one cookie for the network address.
-				const signIn = await send(
-					port,
-					new URL(link as string).pathname + new URL(link as string).search,
-				);
-				expect(signIn.status).toBe(303);
-				expect(signIn.headers.location).toBe("/projects/ATL");
-				const cookie = String(signIn.headers["set-cookie"]).split(";")[0] as string;
-				expect(cookie).toMatch(new RegExp(`^shipfr_session_${port}=[A-Za-z0-9_-]{43}$`));
+				// The other machine opens it: the page, with no cookie set (ADR 0023).
+				const page = await send(port, "/projects/ATL");
+				expect(page.status).toBe(200);
+				expect(page.headers["content-type"]).toBe("text/html; charset=utf-8");
+				expect(page.headers["set-cookie"]).toBeUndefined();
+				// An old sign-in link redirects to its page.
+				const old = await send(port, `/signin?code=${"c".repeat(43)}&to=%2Fprojects%2FATL`);
+				expect([old.status, old.headers.location]).toStrictEqual([303, "/projects/ATL"]);
+				expect(old.headers["set-cookie"]).toBeUndefined();
 
-				// It reads the issues and edits one.
-				const read = await list(fromPage(cookie));
+				// From the page, with no cookie and no token, it reads the issues and edits one.
+				const fromPage: Record<string, string> = {
+					"content-type": "application/json",
+					origin: network,
+					"sec-fetch-site": "same-origin",
+				};
+				const listBody = JSON.stringify({ scope: { cwd: "/", project: "ATL" } });
+				const list = (extra: Record<string, string> = {}) =>
+					send(port, "/v1/listIssues", {
+						method: "POST",
+						headers: { ...fromPage, ...extra },
+						body: listBody,
+					});
+				const read = await list();
 				expect(read.status).toBe(200);
 				const issues = (JSON.parse(read.body) as { value: IssueList }).value;
 				expect(issues.issues.map((issue) => issue.id)).toContain("ATL-42");
 				const edit = await send(port, "/v1/editIssue", {
 					method: "POST",
-					headers: fromPage(cookie),
+					headers: fromPage,
 					body: JSON.stringify({
 						scope: { cwd: "/", project: "ATL" },
 						ref: "ATL-42",
@@ -177,37 +169,61 @@ describe.skipIf(here === undefined)(
 					"Add email sign-in, from the laptop",
 				);
 
-				// The link worked once; a foreign page, a foreign host and a token-only route are still refused.
-				const again = await send(
-					port,
-					new URL(link as string).pathname + new URL(link as string).search,
-				);
-				expect(again.headers["set-cookie"]).toBeUndefined();
+				// A foreign page, a cross-site request, a foreign host and a token-only route are still refused.
 				const reason = (answer: Answer) =>
 					(JSON.parse(answer.body) as { error: { details: { reason: string } } }).error.details
 						.reason;
-				const foreignPage = await list(fromPage(cookie), { origin: "http://evil.example" });
+				const foreignPage = await list({ origin: "http://evil.example" });
 				expect([foreignPage.status, reason(foreignPage)]).toStrictEqual([403, "origin"]);
-				const rebound = await list(fromPage(cookie), { host: `evil.example:${port}` });
+				const crossSite = await list({ "sec-fetch-site": "cross-site" });
+				expect([crossSite.status, reason(crossSite)]).toStrictEqual([403, "origin"]);
+				const rebound = await list({ host: `evil.example:${port}` });
 				expect([rebound.status, reason(rebound)]).toStrictEqual([403, "host"]);
 				// A peer that isn't this machine's loopback can't pass as it by naming 127.0.0.1 or localhost.
 				for (const loopbackHost of [`127.0.0.1:${port}`, `localhost:${port}`]) {
-					const spoofed = await list(fromPage(cookie), {
-						host: loopbackHost,
-						origin: `http://${loopbackHost}`,
-					});
+					const spoofed = await list({ host: loopbackHost, origin: `http://${loopbackHost}` });
 					expect([spoofed.status, reason(spoofed)]).toStrictEqual([403, "host"]);
-					const page = await send(port, "/", { headers: { host: loopbackHost } });
-					expect([page.status, reason(page)]).toStrictEqual([403, "host"]);
+					const loopbackPage = await send(port, "/", { headers: { host: loopbackHost } });
+					expect([loopbackPage.status, reason(loopbackPage)]).toStrictEqual([403, "host"]);
 				}
-				const claim = await send(port, "/v1/claimIssue", {
-					method: "POST",
-					headers: fromPage(cookie),
-					body: "{}",
-				});
-				expect(claim.status).toBe(403);
+				for (const path of ["/v1/claimIssue", "/v1/service/stop"]) {
+					const tokenOnly = await send(port, path, {
+						method: "POST",
+						headers: fromPage,
+						body: "{}",
+					});
+					expect([tokenOnly.status, reason(tokenOnly)]).toStrictEqual([401, "token"]);
+				}
+				// The service is still up: the page couldn't stop it.
+				const after = JSON.parse(
+					shipfr(["service", "status", "--json"], m.home, m).stdout,
+				) as Envelope<ServiceStatus>;
+				expect(after).toMatchObject({ ok: true, data: { running: true, pid: status.pid } });
 			},
 		);
+
+		it("with network listening off, another machine can't connect at all", spawns, async () => {
+			const m = machine();
+			const { port } = await bindTestPort(async (candidate) => {
+				expect(shipfr(["service", "set", "--port", String(candidate)], m.home, m).code).toBe(0);
+				const run = shipfr(["service", "start", "--json"], m.home, m);
+				const envelope = JSON.parse(run.stdout) as Envelope<ServiceStart>;
+				if (!envelope.ok) {
+					if (envelope.error.details.reason === "port_in_use") return undefined;
+					throw new Error(run.stdout);
+				}
+				if (envelope.data.status.pid !== null) track(envelope.data.status.pid, m);
+				return { port: candidate };
+			});
+			await expect(send(port, "/")).rejects.toMatchObject({ code: "ECONNREFUSED" });
+			await expect(
+				send(port, "/v1/listProjects", {
+					method: "POST",
+					headers: { "content-type": "application/json", origin: `http://${here}:${port}` },
+					body: "{}",
+				}),
+			).rejects.toMatchObject({ code: "ECONNREFUSED" });
+		});
 
 		it("never moves to another port when its port is taken", spawns, async () => {
 			const m = machine();

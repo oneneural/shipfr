@@ -58,8 +58,8 @@ Read [the Linux setup](guide.md#linux), or [a missing section](guide.md#nope).
 
 const ENTRIES = ["install", "macos", "linux", "use", "faq", "changelog"];
 
-/** Atlas with two documents, signed in in a window of `width` in `scheme`. */
-async function signedIn(width: number, scheme: "light" | "dark" = "light"): Promise<Page> {
+/** Atlas with two documents, open in a window of `width` in `scheme`. */
+async function openBoard(width: number, scheme: "light" | "dark" = "light"): Promise<Page> {
 	const m = machine();
 	const atlas = m.project("atlas");
 	mkdirSync(join(atlas, "docs"), { recursive: true });
@@ -82,7 +82,7 @@ async function signedIn(width: number, scheme: "light" | "dark" = "light"): Prom
 	return page;
 }
 
-/** Opens a URL of the app, keeping the sign-in, and waits for the document's text. */
+/** Opens a URL of the app in the same browser, and waits for the document's text. */
 async function visit(page: Page, path: string): Promise<void> {
 	await page.goto(new URL(path, page.url()).href);
 	await page.waitForSelector("[data-doc-body] article h1");
@@ -121,7 +121,7 @@ describe.skipIf(browser === null)(
 	() => {
 		for (const scheme of ["light", "dark"] as const) {
 			it(`lists the headings nested beside the text, marks the current section, and scrolls to an entry, in ${scheme}`, async () => {
-				const page = await signedIn(1280, scheme);
+				const page = await openBoard(1280, scheme);
 				await visit(page, "/projects/ATL/docs/docs/guide.md");
 				expect(await js(page, `document.documentElement.classList.contains("dark")`)).toBe(
 					scheme === "dark",
@@ -209,7 +209,7 @@ describe.skipIf(browser === null)(
 		}
 
 		it("opens other.md#section at the section, scrolls to #section in place, and opens an unknown section at the top", async () => {
-			const page = await signedIn(1280);
+			const page = await openBoard(1280);
 
 			// AC-2: a link to a section of another document opens it there.
 			await visit(page, "/projects/ATL/docs/docs/other.md");
@@ -273,7 +273,7 @@ describe.skipIf(browser === null)(
 
 		for (const scheme of ["light", "dark"] as const) {
 			it(`puts the table of contents above the text in a narrow window, the first few with a button for the rest, in ${scheme}`, async () => {
-				const page = await signedIn(900, scheme);
+				const page = await openBoard(900, scheme);
 				await visit(page, "/projects/ATL/docs/docs/guide.md");
 
 				// AC-1: below 960 px it sits above the text.

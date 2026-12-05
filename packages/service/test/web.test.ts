@@ -4,28 +4,19 @@ import { join } from "node:path";
 import {
 	API_ROUTES,
 	EVENTS_ROUTE,
-	type Outcome,
 	SERVICE_STATUS_ROUTE,
 	SERVICE_STOP_ROUTE,
 	type ServiceStatus,
 	type ShipfrApi,
-	WEB_CODE_ROUTE,
-	WEB_SIGN_IN_ROUTE,
-	type WebCode,
 } from "@shipfr/contracts";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import {
-	createEventLog,
-	createServiceApp,
-	createWebApp,
-	createWebSessions,
-	sessionCookieName,
-} from "../src/index.ts";
+import { createEventLog, createServiceApp, createWebApp } from "../src/index.ts";
 
 const TOKEN = "s3cret-token";
 const PORT = 4321;
 const BASE = `http://127.0.0.1:${PORT}`;
-const COOKIE = sessionCookieName(PORT);
+/** The cookie ADR 0007's sign-in set; a browser may still send it, and it changes nothing now. */
+const OLD_COOKIE = `shipfr_session_${PORT}=${"x".repeat(43)}`;
 
 const status = (requests: number): ServiceStatus => ({
 	running: true,
@@ -50,7 +41,6 @@ writeFileSync(join(root, ".secret.html"), "no");
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 function setup(user?: string) {
-	let clock = new Date("2026-11-30T10:00:00Z");
 	const calls: string[] = [];
 	const inputs: unknown[] = [];
 	const api = Object.fromEntries(
@@ -64,7 +54,6 @@ function setup(user?: string) {
 		]),
 	) as unknown as ShipfrApi;
 	const onStop = vi.fn();
-	const now = (): Date => clock;
 	const app = createServiceApp({
 		api,
 		token: TOKEN,
@@ -73,169 +62,83 @@ function setup(user?: string) {
 		onStop,
 		events: createEventLog(),
 		heartbeatMs: 60_000,
-		sessions: createWebSessions({ now }),
 		web: createWebApp(root),
 		...(user === undefined ? {} : { user }),
 	});
 	const request = (path: string, init: RequestInit = {}) => app.request(`${BASE}${path}`, init);
-	const mint = async (): Promise<WebCode> => {
-		const response = await request(WEB_CODE_ROUTE, {
-			method: "POST",
-			headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
-			body: "{}",
-		});
-		const outcome = (await response.json()) as Outcome<WebCode>;
-		if (!outcome.ok) throw new Error(outcome.error.message);
-		return outcome.value;
-	};
-	/** The cookie a sign-in answer sets, as a browser would send it back; undefined when it set none. */
-	const signIn = async (url: string) => {
-		const response = await app.request(url);
-		const set = response.headers.get("set-cookie");
-		return { response, set, cookie: set?.split(";")[0] };
-	};
-	/** A call from the app's own page: same origin, with the browser's cookie. */
-	const fromPage = (
-		path: string,
-		cookie: string | undefined,
-		headers: Record<string, string> = {},
-	) =>
+	/** A call from the app's own page: same origin, JSON, with no token and no cookie (ADR 0023). */
+	const fromPage = (path: string, headers: Record<string, string> = {}) =>
 		request(path, {
 			method: "POST",
 			headers: {
 				"content-type": "application/json",
 				origin: BASE,
 				"sec-fetch-site": "same-origin",
-				...(cookie === undefined ? {} : { cookie }),
 				...headers,
 			},
 			body: "{}",
 		});
-	return {
-		app,
-		request,
-		mint,
-		signIn,
-		fromPage,
-		calls,
-		inputs,
-		onStop,
-		advance: (ms: number) => {
-			clock = new Date(clock.getTime() + ms);
-		},
-	};
+	return { app, request, fromPage, calls, inputs, onStop };
 }
 
-describe("the browser's sign-in", () => {
-	it("swaps a code once for an HttpOnly, SameSite=Strict cookie and redirects to a URL without it", async () => {
-		const { mint, signIn, fromPage, calls } = setup();
-		const { code, expires_at } = await mint();
-		expect(expires_at).toBe("2026-11-30T10:01:00Z");
-		const { response, set, cookie } = await signIn(
-			`${BASE}${WEB_SIGN_IN_ROUTE}?code=${code}&to=%2Fprojects%2FATL`,
-		);
+describe("old sign-in links (ADR 0023)", () => {
+	it.each([
+		["with a code", `?code=${"c".repeat(43)}&to=%2Fprojects%2FATL`, "/projects/ATL"],
+		["with a made-up code", "?code=guess&to=%2Fprojects%2FATL", "/projects/ATL"],
+		["without a code", "?to=%2Fprojects%2FATL", "/projects/ATL"],
+		["bare", "", "/"],
+	])("redirect to their page %s, setting no cookie", async (_name, query, location) => {
+		const { request, calls } = setup();
+		const response = await request(`/signin${query}`);
 		expect(response.status).toBe(303);
-		expect(response.headers.get("location")).toBe("/projects/ATL");
+		expect(response.headers.get("location")).toBe(location);
 		expect(response.headers.get("cache-control")).toBe("no-store");
 		expect(response.headers.get("referrer-policy")).toBe("no-referrer");
-		expect(set).toMatch(
-			new RegExp(`^${COOKIE}=[A-Za-z0-9_-]{43}; Path=/; HttpOnly; SameSite=Strict$`),
-		);
-		expect(set).not.toContain(code);
-		expect(set).not.toMatch(/Domain|Max-Age|Expires/i);
+		expect(response.headers.get("set-cookie")).toBeNull();
 		expect(await response.text()).toBe("");
-
-		const listed = await fromPage(API_ROUTES.listProjects, cookie);
-		expect(listed.status).toBe(200);
-		expect(calls).toEqual(["listProjects"]);
-	});
-
-	it("refuses the exact same URL replayed, as from the browser's history: no cookie, and the API stays shut", async () => {
-		const { mint, signIn, fromPage } = setup();
-		const { code } = await mint();
-		const url = `${BASE}${WEB_SIGN_IN_ROUTE}?code=${code}&to=%2Fprojects%2FATL`;
-		expect((await signIn(url)).cookie).toBeDefined();
-		const replay = await signIn(url);
-		expect(replay.response.status).toBe(303);
-		expect(replay.response.headers.get("location")).toBe("/projects/ATL");
-		expect(replay.set).toBeNull();
-		expect((await fromPage(API_ROUTES.listProjects, undefined)).status).toBe(401);
-	});
-
-	it("refuses a code 60 s after it was minted, and takes one a moment before", async () => {
-		const { mint, signIn, advance } = setup();
-		const late = await mint();
-		const early = await mint();
-		advance(59_999);
-		expect((await signIn(`${BASE}${WEB_SIGN_IN_ROUTE}?code=${early.code}`)).set).not.toBeNull();
-		advance(1);
-		const expired = await signIn(`${BASE}${WEB_SIGN_IN_ROUTE}?code=${late.code}`);
-		expect(expired.response.status).toBe(303);
-		expect(expired.response.headers.get("location")).toBe("/");
-		expect(expired.set).toBeNull();
-	});
-
-	it("refuses an unknown or missing code", async () => {
-		const { signIn } = setup();
-		expect((await signIn(`${BASE}${WEB_SIGN_IN_ROUTE}?code=guess`)).set).toBeNull();
-		expect((await signIn(`${BASE}${WEB_SIGN_IN_ROUTE}`)).set).toBeNull();
+		expect(calls).toEqual([]);
 	});
 
 	it.each(["//evil.example/", "/\\evil.example", "https://evil.example/", "projects", "/ x"])(
-		"redirects only to a path on the service, not %s",
+		"redirect only to a path on the service, not %s",
 		async (to) => {
-			const { mint, signIn } = setup();
-			const { code } = await mint();
-			const { response } = await signIn(
-				`${BASE}${WEB_SIGN_IN_ROUTE}?code=${code}&to=${encodeURIComponent(to)}`,
-			);
+			const response = await setup().request(`/signin?code=c&to=${encodeURIComponent(to)}`);
 			expect(response.headers.get("location")).toBe("/");
 		},
 	);
 
-	it("mints codes only for the token, never for a browser's cookie", async () => {
-		const { mint, signIn, fromPage } = setup();
-		const { cookie } = await signIn(`${BASE}${WEB_SIGN_IN_ROUTE}?code=${(await mint()).code}`);
-		const response = await fromPage(WEB_CODE_ROUTE, cookie);
-		expect(response.status).toBe(403);
-		expect(await response.json()).toMatchObject({
-			error: { code: "service.refused", details: { reason: "token" } },
+	it("mint no code: the code route is gone, even for the token", async () => {
+		const { request } = setup();
+		const response = await request("/v1/web/code", {
+			method: "POST",
+			headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+			body: "{}",
 		});
+		expect(response.status).toBe(404);
 	});
 });
 
-describe("a signed-in browser's calls", () => {
-	async function signedIn(user?: string) {
-		const context = setup(user);
-		const { code } = await context.mint();
-		const { cookie } = await context.signIn(`${BASE}${WEB_SIGN_IN_ROUTE}?code=${code}`);
-		if (cookie === undefined) throw new Error("no cookie");
-		return { ...context, cookie };
-	}
-
-	it("refuses an API call without the cookie with 401, telling the app it is signed out", async () => {
-		const { fromPage, calls } = await signedIn();
-		const response = await fromPage(API_ROUTES.listProjects, undefined);
-		expect(response.status).toBe(401);
-		expect(await response.json()).toMatchObject({
-			error: { code: "service.refused", details: { reason: "token" } },
-		});
-		expect(calls).toEqual([]);
-	});
-
-	it("refuses a cookie this service didn't give", async () => {
-		const { fromPage } = await signedIn();
-		expect((await fromPage(API_ROUTES.listProjects, `${COOKIE}=forged`)).status).toBe(401);
-		expect((await fromPage(API_ROUTES.listProjects, `shipfr_session_4322=x`)).status).toBe(401);
+describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
+	it("reads with no cookie and no token from the app's own page, and an old cookie changes nothing", async () => {
+		const { fromPage, calls } = setup();
+		const response = await fromPage(API_ROUTES.listProjects);
+		expect(response.status).toBe(200);
+		expect(response.headers.get("set-cookie")).toBeNull();
+		expect(response.headers.get("access-control-allow-origin")).toBeNull();
+		expect((await fromPage(API_ROUTES.listProjects, { cookie: OLD_COOKIE })).status).toBe(200);
+		expect(calls).toEqual(["listProjects", "listProjects"]);
 	});
 
 	it.each([
 		["a foreign Origin", { origin: "http://127.0.0.1:3000" }, "origin"],
-		["another site's page", { "sec-fetch-site": "cross-site" }, "origin"],
+		["another site's page", { origin: "https://evil.example" }, "origin"],
+		["an opaque Origin", { origin: "null" }, "origin"],
+		["a cross-site Sec-Fetch-Site", { "sec-fetch-site": "cross-site" }, "origin"],
 		["another port on this host", { "sec-fetch-site": "same-site" }, "origin"],
-	])("refuses the cookie from %s with 403", async (_name, headers, reason) => {
-		const { fromPage, cookie, calls } = await signedIn();
-		const response = await fromPage(API_ROUTES.listProjects, cookie, headers);
+		["a typed-in address", { "sec-fetch-site": "none" }, "origin"],
+	])("refuses a call from %s with 403", async (_name, headers, reason) => {
+		const { fromPage, calls } = setup();
+		const response = await fromPage(API_ROUTES.listProjects, headers);
 		expect(response.status).toBe(403);
 		expect(await response.json()).toMatchObject({
 			error: { code: "service.refused", details: { reason } },
@@ -243,59 +146,86 @@ describe("a signed-in browser's calls", () => {
 		expect(calls).toEqual([]);
 	});
 
-	it("refuses a cookie POST with no Origin", async () => {
-		const { request, cookie } = await signedIn();
+	it("refuses a cross-site GET of the event stream, the status or an image", async () => {
+		const { request } = setup();
+		for (const path of [EVENTS_ROUTE, SERVICE_STATUS_ROUTE, "/v1/image?project=ATL&src=a.png"]) {
+			const response = await request(path, { headers: { "sec-fetch-site": "cross-site" } });
+			expect(response.status, path).toBe(403);
+		}
+	});
+
+	it("refuses a POST with no Origin", async () => {
+		const { request, calls } = setup();
 		const response = await request(API_ROUTES.listProjects, {
 			method: "POST",
-			headers: { cookie, "content-type": "application/json" },
+			headers: { "content-type": "application/json" },
 			body: "{}",
 		});
 		expect(response.status).toBe(403);
+		expect(await response.json()).toMatchObject({ error: { details: { reason: "origin" } } });
+		expect(calls).toEqual([]);
 	});
 
-	it("refuses a foreign Host even with the cookie", async () => {
-		const { app, cookie } = await signedIn();
-		const response = await app.request(`http://rebound.example:${PORT}${API_ROUTES.listProjects}`, {
+	it.each([
+		`http://rebound.example:${PORT}`,
+		`http://localhost.evil.example:${PORT}`,
+		`http://127.0.0.1.nip.io:${PORT}`,
+		`http://127.0.0.1:${PORT + 1}`,
+	])("refuses a request for the host of %s (DNS rebinding), page and API", async (base) => {
+		const { app, calls } = setup();
+		const call = await app.request(`${base}${API_ROUTES.listProjects}`, {
 			method: "POST",
-			headers: { cookie, origin: BASE, "content-type": "application/json" },
+			headers: { origin: base, "content-type": "application/json" },
 			body: "{}",
 		});
-		expect(response.status).toBe(403);
-		expect(await response.json()).toMatchObject({ error: { details: { reason: "host" } } });
+		expect(call.status).toBe(403);
+		expect(await call.json()).toMatchObject({ error: { details: { reason: "host" } } });
+		expect((await app.request(`${base}/`)).status).toBe(403);
+		expect(calls).toEqual([]);
 	});
 
-	it("follows the event stream and reads the status with the cookie", async () => {
-		const { request, cookie } = await signedIn();
+	it("follows the event stream and reads the status with no cookie", async () => {
+		const { request } = setup();
 		const controller = new AbortController();
 		const stream = await request(EVENTS_ROUTE, {
-			headers: { cookie, "sec-fetch-site": "same-origin" },
+			headers: { "sec-fetch-site": "same-origin" },
 			signal: controller.signal,
 		});
 		expect(stream.status).toBe(200);
 		expect(stream.headers.get("content-type")).toContain("text/event-stream");
 		controller.abort();
 		await stream.body?.cancel().catch(() => undefined);
-		const service = await request(SERVICE_STATUS_ROUTE, { headers: { cookie } });
+		const service = await request(SERVICE_STATUS_ROUTE);
 		expect(service.status).toBe(200);
 	});
 
-	it("can't stop the service", async () => {
-		const { fromPage, cookie, onStop } = await signedIn();
-		expect((await fromPage(SERVICE_STOP_ROUTE, cookie)).status).toBe(403);
+	it("can't stop the service: that needs the token, which still can", async () => {
+		const { fromPage, request, onStop } = setup();
+		const refused = await fromPage(SERVICE_STOP_ROUTE);
+		expect(refused.status).toBe(401);
+		expect(await refused.json()).toMatchObject({
+			error: { code: "service.refused", details: { reason: "token" } },
+		});
 		expect(onStop).not.toHaveBeenCalled();
+		const stopped = await request(SERVICE_STOP_ROUTE, {
+			method: "POST",
+			headers: { authorization: `Bearer ${TOKEN}` },
+		});
+		expect(stopped.status).toBe(200);
+		expect(onStop).toHaveBeenCalledOnce();
 	});
 
 	it("searches and reads the index status, but can't rebuild the index (SHIP-13.3)", async () => {
-		const { fromPage, cookie, calls } = await signedIn();
-		expect((await fromPage(API_ROUTES.search, cookie)).status).not.toBe(403);
-		expect((await fromPage(API_ROUTES.indexStatus, cookie)).status).not.toBe(403);
-		const rebuild = await fromPage(API_ROUTES.rebuildIndex, cookie);
-		expect(rebuild.status).toBe(403);
+		const { fromPage, calls } = setup();
+		expect((await fromPage(API_ROUTES.search)).status).not.toBe(401);
+		expect((await fromPage(API_ROUTES.indexStatus)).status).not.toBe(401);
+		const rebuild = await fromPage(API_ROUTES.rebuildIndex);
+		expect(rebuild.status).toBe(401);
 		expect(calls).not.toContain("rebuildIndex");
 	});
 
 	it("reads ready work and executions for Home, but makes no write beyond ADR 0020's six (SHIP-299.4, SHIP-305.5)", async () => {
-		const { request, fromPage, cookie, calls } = await signedIn("dana");
+		const { request, fromPage, calls } = setup("dana");
 		const read = (path: string) =>
 			request(path, {
 				method: "POST",
@@ -303,7 +233,6 @@ describe("a signed-in browser's calls", () => {
 					"content-type": "application/json",
 					origin: BASE,
 					"sec-fetch-site": "same-origin",
-					cookie: cookie ?? "",
 				},
 				body: JSON.stringify({ scope: { cwd: "/", project: "ATL" } }),
 			});
@@ -327,7 +256,7 @@ describe("a signed-in browser's calls", () => {
 			expect.arrayContaining(["nextIssue", "startExecution", "claimIssue", "submitIssue"]),
 		);
 		for (const method of refused) {
-			expect((await fromPage(API_ROUTES[method], cookie)).status, method).toBe(403);
+			expect((await fromPage(API_ROUTES[method])).status, method).toBe(401);
 		}
 		expect(calls).toEqual(["readyIssues", "listExecutions"]);
 	});
@@ -339,26 +268,23 @@ describe("a signed-in browser's calls", () => {
 			task_item: { line: 12, checked: true },
 			actor: "mallory",
 		};
-		const send = (cookie: string | undefined, headers: Record<string, string>) =>
+		const send = (headers: Record<string, string>) =>
 			context.request(API_ROUTES.editIssue, {
 				method: "POST",
-				headers: { "content-type": "application/json", ...headers, ...(cookie ? { cookie } : {}) },
+				headers: { "content-type": "application/json", ...headers },
 				body: JSON.stringify(edit),
 			});
-		const context = await signedIn("dana");
-		expect(
-			(await send(context.cookie, { origin: BASE, "sec-fetch-site": "same-origin" })).status,
-		).toBe(200);
+		const context = setup("dana");
+		expect((await send({ origin: BASE, "sec-fetch-site": "same-origin" })).status).toBe(200);
 		// The token's callers name themselves: the CLI and MCP send their own actor.
-		expect((await send(undefined, { authorization: `Bearer ${TOKEN}` })).status).toBe(200);
+		expect((await send({ authorization: `Bearer ${TOKEN}` })).status).toBe(200);
 		expect(context.inputs).toStrictEqual([{ ...edit, actor: "dana" }, edit]);
 		// With no local user known, the page's actor is dropped rather than believed.
-		const unnamed = await signedIn();
+		const unnamed = setup();
 		await unnamed.request(API_ROUTES.editIssue, {
 			method: "POST",
 			headers: {
 				"content-type": "application/json",
-				cookie: unnamed.cookie,
 				origin: BASE,
 			},
 			body: JSON.stringify(edit),
@@ -368,7 +294,7 @@ describe("a signed-in browser's calls", () => {
 	});
 
 	it("calls only ADR 0020's list: the app's reads, listComments, readyIssues, listExecutions and showExecution among them, createIssue, editIssue, rankIssue, resetClaims, createProject and updateDoc (SHIP-289.2, SHIP-289.3, SHIP-289.9, SHIP-299.3, SHIP-299.4, SHIP-300.5, SHIP-305.3, SHIP-305.5, SHIP-314.1)", async () => {
-		const { fromPage, cookie, calls } = await signedIn("dana");
+		const { fromPage, calls } = setup("dana");
 		const allowed = [
 			"listProjects",
 			"showProject",
@@ -395,7 +321,7 @@ describe("a signed-in browser's calls", () => {
 			"updateDoc",
 		] as const;
 		for (const method of allowed) {
-			expect((await fromPage(API_ROUTES[method], cookie)).status, method).not.toBe(403);
+			expect([401, 403], method).not.toContain((await fromPage(API_ROUTES[method])).status);
 		}
 		const others = (Object.keys(API_ROUTES) as (keyof typeof API_ROUTES)[]).filter(
 			(method) => !(allowed as readonly string[]).includes(method),
@@ -428,8 +354,8 @@ describe("a signed-in browser's calls", () => {
 			]),
 		);
 		for (const method of others) {
-			const response = await fromPage(API_ROUTES[method], cookie);
-			expect(response.status, method).toBe(403);
+			const response = await fromPage(API_ROUTES[method]);
+			expect(response.status, method).toBe(401);
 			expect(await response.json()).toMatchObject({
 				error: { code: "service.refused", details: { reason: "token" } },
 			});
@@ -454,26 +380,29 @@ describe("a signed-in browser's calls", () => {
 		["text/plain", { "content-type": "text/plain" }],
 		["a form", { "content-type": "application/x-www-form-urlencoded" }],
 		["no content type", { "content-type": "" }],
-	])("refuses a cookie POST sent as %s with 403", async (_name, headers) => {
-		const { request, cookie, calls } = await signedIn();
-		const response = await request(API_ROUTES.listProjects, {
-			method: "POST",
-			headers: { origin: BASE, "sec-fetch-site": "same-origin", cookie, ...headers },
-			body: "{}",
-		});
-		expect(response.status).toBe(403);
-		expect(await response.json()).toMatchObject({
-			error: { code: "service.refused", details: { reason: "origin" } },
-		});
-		expect(calls).toEqual([]);
-	});
+	])(
+		"refuses a POST sent as %s with 403: another page could send it without a preflight",
+		async (_name, headers) => {
+			const { request, calls } = setup();
+			const response = await request(API_ROUTES.listProjects, {
+				method: "POST",
+				headers: { origin: BASE, "sec-fetch-site": "same-origin", ...headers },
+				body: "{}",
+			});
+			expect(response.status).toBe(403);
+			expect(await response.json()).toMatchObject({
+				error: { code: "service.refused", details: { reason: "origin" } },
+			});
+			expect(calls).toEqual([]);
+		},
+	);
 
 	it("creates as the local user the service runs as, whatever actor the page sent (ADR 0020)", async () => {
-		const { request, cookie, inputs } = await signedIn("dana");
+		const { request, inputs } = setup("dana");
 		const create = { scope: { cwd: "/" }, title: "Plan the trip", idempotency_key: "web-1" };
 		await request(API_ROUTES.createIssue, {
 			method: "POST",
-			headers: { "content-type": "application/json", cookie, origin: BASE },
+			headers: { "content-type": "application/json", origin: BASE },
 			body: JSON.stringify({ ...create, actor: "mallory" }),
 		});
 		await request(API_ROUTES.createIssue, {
@@ -488,11 +417,11 @@ describe("a signed-in browser's calls", () => {
 	});
 
 	it("drops a claim holder and an override a page sends with an edit", async () => {
-		const { request, cookie, inputs } = await signedIn("dana");
+		const { request, inputs } = setup("dana");
 		const edit = { scope: { cwd: "/" }, ref: "ATL-1", status: "done" };
 		await request(API_ROUTES.editIssue, {
 			method: "POST",
-			headers: { "content-type": "application/json", cookie, origin: BASE },
+			headers: { "content-type": "application/json", origin: BASE },
 			body: JSON.stringify({
 				...edit,
 				holder: { token: "x".repeat(43), actor: "ship-cl1", via: "cli" },
@@ -503,7 +432,7 @@ describe("a signed-in browser's calls", () => {
 	});
 
 	it("moves an issue in the order as the local user, dropping a claim holder the page sends (SHIP-289.3)", async () => {
-		const { request, cookie, inputs } = await signedIn("dana");
+		const { request, inputs } = setup("dana");
 		const move = {
 			scope: { cwd: "/" },
 			ref: "ATL-1",
@@ -514,7 +443,7 @@ describe("a signed-in browser's calls", () => {
 		};
 		await request(API_ROUTES.rankIssue, {
 			method: "POST",
-			headers: { "content-type": "application/json", cookie, origin: BASE },
+			headers: { "content-type": "application/json", origin: BASE },
 			body: JSON.stringify({
 				...move,
 				holder: { token: "x".repeat(43), actor: "ship-cl1", via: "cli" },
@@ -533,11 +462,11 @@ describe("a signed-in browser's calls", () => {
 	});
 
 	it("resets a project's claims as the local user, whatever actor the page sent (SHIP-289.9)", async () => {
-		const { request, cookie, inputs } = await signedIn("dana");
+		const { request, inputs } = setup("dana");
 		const reset = { scope: { cwd: "/", project: "ATL" } };
 		const page = await request(API_ROUTES.resetClaims, {
 			method: "POST",
-			headers: { "content-type": "application/json", cookie, origin: BASE },
+			headers: { "content-type": "application/json", origin: BASE },
 			body: JSON.stringify({ ...reset, actor: "mallory" }),
 		});
 		expect(page.status).toBe(200);
@@ -553,10 +482,10 @@ describe("a signed-in browser's calls", () => {
 	});
 
 	it("refuses a browser's reset when the service can't name the local user, changing nothing (SHIP-289.9)", async () => {
-		const { request, cookie, calls } = await signedIn();
+		const { request, calls } = setup();
 		const response = await request(API_ROUTES.resetClaims, {
 			method: "POST",
-			headers: { "content-type": "application/json", cookie, origin: BASE },
+			headers: { "content-type": "application/json", origin: BASE },
 			body: JSON.stringify({ scope: { cwd: "/", project: "ATL" }, actor: "mallory" }),
 		});
 		expect(response.status).toBe(400);
@@ -582,12 +511,11 @@ describe("a signed-in browser's calls", () => {
 	};
 
 	it("saves a document's source from the page as sent: updateDoc has no actor to replace (SHIP-305.5)", async () => {
-		const { request, cookie, inputs } = await signedIn("dana");
+		const { request, inputs } = setup("dana");
 		const page = await request(API_ROUTES.updateDoc, {
 			method: "POST",
 			headers: {
 				"content-type": "application/json",
-				cookie,
 				origin: BASE,
 				"sec-fetch-site": "same-origin",
 			},
@@ -598,8 +526,7 @@ describe("a signed-in browser's calls", () => {
 	});
 
 	it.each([
-		["no session", {}, 401],
-		["a forged cookie", { cookie: `${COOKIE}=forged` }, 401],
+		["a wrong token", { authorization: "Bearer nope" }, 401],
 		["a foreign Origin", { origin: "http://127.0.0.1:3000" }, 403],
 		["another site's page", { "sec-fetch-site": "cross-site" }, 403],
 		["no Origin", { origin: "" }, 403],
@@ -608,12 +535,11 @@ describe("a signed-in browser's calls", () => {
 	] as const)(
 		"refuses a browser's updateDoc with %s, writing nothing (SHIP-305.5)",
 		async (_name, headers, code) => {
-			const { request, cookie, calls } = await signedIn("dana");
+			const { request, calls } = setup("dana");
 			const sent: Record<string, string> = {
 				"content-type": "application/json",
 				origin: BASE,
 				"sec-fetch-site": "same-origin",
-				...(code === 401 && !("cookie" in headers) ? {} : { cookie }),
 				...headers,
 			};
 			for (const [name, value] of Object.entries(sent)) if (value === "") delete sent[name];
@@ -632,12 +558,11 @@ describe("a signed-in browser's calls", () => {
 	);
 
 	it("creates a project in the home as the local user, whatever actor the page sent (SHIP-299.3)", async () => {
-		const { request, cookie, inputs } = await signedIn("dana");
+		const { request, inputs } = setup("dana");
 		const page = await request(API_ROUTES.createProject, {
 			method: "POST",
 			headers: {
 				"content-type": "application/json",
-				cookie,
 				origin: BASE,
 				"sec-fetch-site": "same-origin",
 			},
@@ -656,8 +581,7 @@ describe("a signed-in browser's calls", () => {
 	});
 
 	it.each([
-		["no session", {}, 401],
-		["a forged cookie", { cookie: `${COOKIE}=forged` }, 401],
+		["a wrong token", { authorization: "Bearer nope" }, 401],
 		["a foreign Origin", { origin: "http://127.0.0.1:3000" }, 403],
 		["another site's page", { "sec-fetch-site": "cross-site" }, 403],
 		["no Origin", { origin: "" }, 403],
@@ -666,12 +590,11 @@ describe("a signed-in browser's calls", () => {
 	] as const)(
 		"refuses a browser's createProject with %s, creating nothing (SHIP-299.3)",
 		async (_name, headers, code) => {
-			const { request, cookie, calls } = await signedIn("dana");
+			const { request, calls } = setup("dana");
 			const sent: Record<string, string> = {
 				"content-type": "application/json",
 				origin: BASE,
 				"sec-fetch-site": "same-origin",
-				...(code === 401 && !("cookie" in headers) ? {} : { cookie }),
 				...headers,
 			};
 			for (const [name, value] of Object.entries(sent)) if (value === "") delete sent[name];
@@ -690,10 +613,10 @@ describe("a signed-in browser's calls", () => {
 	);
 
 	it("refuses a browser's createProject when the service can't name the local user, creating nothing (SHIP-299.3)", async () => {
-		const { request, cookie, calls } = await signedIn();
+		const { request, calls } = setup();
 		const response = await request(API_ROUTES.createProject, {
 			method: "POST",
-			headers: { "content-type": "application/json", cookie, origin: BASE },
+			headers: { "content-type": "application/json", origin: BASE },
 			body: JSON.stringify({ ...project, actor: "mallory" }),
 		});
 		expect(response.status).toBe(400);
@@ -708,12 +631,13 @@ describe("a signed-in browser's calls", () => {
 		expect(calls).toEqual([]);
 	});
 
-	it("never lets the cookie stand in for a wrong token", async () => {
-		const { fromPage, cookie } = await signedIn();
-		const response = await fromPage(API_ROUTES.listProjects, cookie, {
-			authorization: "Bearer nope",
-		});
-		expect(response.status).toBe(401);
+	it("never judges a wrong token by the browser's rules: it is refused, from the page too", async () => {
+		const { fromPage, calls } = setup();
+		for (const authorization of ["Bearer nope", "Bearer", "Basic czNjcmV0LXRva2Vu", ""]) {
+			const response = await fromPage(API_ROUTES.listProjects, { authorization });
+			expect(response.status, authorization).toBe(401);
+		}
+		expect(calls).toEqual([]);
 	});
 });
 
@@ -748,7 +672,7 @@ describe("the web app the service serves", () => {
 		});
 	});
 
-	it("serves its page to anyone on the host, signed in or not, never cached", async () => {
+	it("serves its page to anyone on the host, with no sign-in, never cached", async () => {
 		const { request } = setup();
 		const response = await request("/");
 		expect(response.status).toBe(200);
