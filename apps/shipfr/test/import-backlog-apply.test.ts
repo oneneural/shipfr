@@ -159,7 +159,7 @@ describe("shipfr import backlog --apply and --verify", () => {
 		expect(text.stderr).toContain("(import.differences)");
 	});
 
-	it("runs once, and refuses a source changed since the dry run and a project that holds issues (AC2)", async () => {
+	it("runs once, and refuses a source changed since the dry run, and a status a project in use has no state for (AC2)", async () => {
 		const { m, source, atlas } = await setUp();
 		const first = await revision(m);
 
@@ -202,8 +202,9 @@ describe("shipfr import backlog --apply and --verify", () => {
 			now,
 			"--json",
 		]);
-		expect(busy.code).toBe(4);
-		expect(failed(busy).error.code).toBe("conflict.project_not_empty");
+		// A project in use keeps its workflow (ADR 0019 section 8): the source's Backlog status has no state in it.
+		expect(busy.code).toBe(5);
+		expect(failed(busy).error.code).toBe("import.unmapped_status");
 		expect(contents(beta)).toStrictEqual(held);
 
 		// The flags: one mode, and --source-revision with --apply only.

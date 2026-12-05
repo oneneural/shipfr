@@ -295,6 +295,8 @@ export interface ImportBundleInput {
 	readonly source_revision?: string;
 	/** For `apply`, required: the config file's revision the dry run printed (`conflict.config_changed` otherwise). */
 	readonly config_revision?: string;
+	/** For `apply` into a project in use, required: the plan's revision the dry run printed (`conflict.target_changed`). */
+	readonly plan_revision?: string;
 }
 
 export type BundleImportMode = "init" | "dry_run" | "apply" | "verify";

@@ -1,7 +1,7 @@
 # The Backlog.md import
 
 `shipfr import backlog-md <folder>` (alias `backlog`) brings a Backlog.md folder into a project by [ADR 0017's mapping](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#the-backlogmd-import), in three modes:
-`--dry-run` plans and reports, writing nothing; `--apply` writes the plan into an empty project, once, all or nothing; `--verify` checks that nothing was lost.
+`--dry-run` plans and reports, writing nothing; `--apply` writes the plan into a project, once, all or nothing, adding records only; `--verify` checks that nothing was lost.
 
 ## The pipeline
 
@@ -64,7 +64,14 @@ The report's `source.config` says which file the settings came from.
   A failing record is listed with its diagnostics.
 - **Links** (parent, milestone, dependencies) resolve to the plan's UIDs; one that names no record is kept in `extensions.backlog` and listed as unresolved.
   `references` and `documentation` entries that are paths say whether they name a document of the project; a path links only when it is relative, has no `.` or `..` segment and is inside a mount (ADR 0019's 2026-12-05 amendment).
-- **Collisions:** an issue or milestone ID (the project's milestones read with `loadMilestones`), a path or a workflow file the project already has. The import needs an empty project (`empty_target`); the dry run reports collisions and still succeeds.
+- **Collisions:** an issue or milestone ID, a planned path (`path`: an issue, milestone or comment file; `document_path`), a workflow file, or a planned UID (`uid`, except on a resume) the project already has. The dry run reports collisions and still succeeds; the import refuses them.
+- **A project in use** (ADR 0019 section 8): one holding issues, milestones or comments besides the import's own (`othersOf`: files carrying a UID the plan makes are its own, as on a resume).
+  The plan picks IDs against the project without its own records, and around records with a UID only (`identified`): a file without one still clashes.
+  A renumbered record whose file is already there keeps that file's ID (`settledOf`), so a resume and the check plan the same IDs after the project grew.
+  - Backlog.md tasks whose number is taken move with their subtasks to the next free number, and a taken `m-<n>` takes the next one.
+  - A document's taken record ID takes the next number of its series, keeping its path (both readers). A bundle's issues come placed (`ids: keep|renumber`).
+  - The report gives `target` (what the project holds besides the import), `ids` (each record's source ID and its ShipFR ID, `kept` or not) and `plan_revision` (a SHA-256 over the workflow setting and the planned paths, revisions and times).
+  - Into a project in use, Backlog.md writes no workflow: it maps the statuses its tasks use onto the project's (the `simple` preset when none is set).
 
 ## The report
 
@@ -81,7 +88,8 @@ A folder that is missing, has no config, whose config doesn't parse, or that is 
 
 1. reads the project again and plans again from the source and the project as they are now, refusing what the dry run refuses;
 2. refuses, writing nothing: an origin with `completed_at` (`conflict.already_imported`); a source whose revision is not the one given (`conflict.source_changed`); a resumed run whose source changed or whose written file differs from the plan (`conflict.import_diverged`, `details.paths`);
-   and, for a first run, a project that is not empty: an issue or milestone, a planned path that exists, or a descriptor with `extensions.backlog` (`conflict.project_not_empty`);
+   and, for a first run, a collision or a descriptor with `extensions.backlog` (`conflict.project_not_empty`), or a project in use without `plan_revision` (`conflict.project_not_empty`, with the hint);
+   a `plan_revision` other than the plan's now is `conflict.target_changed` (the project changed since the dry run). A resume also refuses a file carrying one of the plan's UIDs at a path the plan doesn't write (`conflict.import_diverged`);
 3. writes the descriptor: `workflow` when the plan has a workflow file, then `extensions.backlog` with `import` (`source_revision`, `started_at` and the counts) and `config`, every other byte kept (`addExtensionNamespace` in the markdown package);
 4. creates each planned file with the plan's bytes, through the port for its kind (`PreparedFile`), each journaled with its operation (`issue.create`, `milestone.create`, `doc.create`, `workflow.create`), and never over a file;
 5. sets each file's modification time from the plan, adds `completed_at` after `started_at` (`insertNestedKey`), and publishes one change for the whole import: `project.edited` with `fields: ["import"]`.

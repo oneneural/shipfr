@@ -46,6 +46,7 @@ export type ErrorCode =
 	| "conflict.import_diverged"
 	| "conflict.source_changed"
 	| "conflict.config_changed"
+	| "conflict.target_changed"
 	| "execution.ended"
 	| "execution.full"
 	| "execution.wrong_agent"
@@ -142,6 +143,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"conflict.import_diverged": "conflict",
 	"conflict.source_changed": "conflict",
 	"conflict.config_changed": "conflict",
+	"conflict.target_changed": "conflict",
 	"execution.ended": "conflict",
 	"execution.full": "conflict",
 	"execution.wrong_agent": "conflict",

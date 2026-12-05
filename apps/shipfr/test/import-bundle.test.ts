@@ -345,6 +345,69 @@ describe("shipfr import bundle", () => {
 		]);
 	});
 
+	it("adds the bundle to a project in use, a taken key renumbered, with the plan revision the dry run prints (SHIP-293.3)", async () => {
+		const { m, folder, config } = await setUp();
+		const project = ["--project", "OPS"];
+		expect((await m.run(["issue", "create", "--title", "Ours", ...project], folder)).code).toBe(0);
+		expect((await m.run(["milestone", "create", "--title", "Ours", ...project], folder)).code).toBe(
+			0,
+		);
+		expect(
+			(
+				await m.run(
+					["issue", "comment", "OPS-1", "Ours too.", "--actor", "dana", ...project],
+					folder,
+				)
+			).code,
+		).toBe(0);
+		const issues = join(m.home, "ShipFR", "ops", ".shipfr", "issues");
+		const ours = readFileSync(join(issues, "OPS-1-ours.md"), "utf8");
+		expect((await m.run([...IMPORT, "--init"], folder)).code).toBe(0);
+		writeFileSync(
+			config,
+			readFileSync(config, "utf8")
+				.replace('"P1": "?"', '"P1": "high"')
+				.replace('"P2": "?"', '"P2": "low"'),
+		);
+		const dry = await m.run([...IMPORT, "--dry-run"], folder);
+		expect(dry.code).toBe(0);
+		expect(dry.stdout).toContain(
+			"in use: 1 issue, 1 milestone, 0 documents, 1 comment (the import adds records only)",
+		);
+		expect(dry.stdout).toMatch(/\n {2}issue +OPS-1 +OPS-1 +OPS-4 \(renumbered\)\n/);
+		expect(dry.stdout).toMatch(/\n {2}issue +OPS-2 +OPS-2 +OPS-2\n/);
+		// The printed import, as a shell line `words` reads (`$ shipfr ...`).
+		const line = (dry.stdout.split("\n").find((l) => l.startsWith("Import it: ")) ?? "").replace(
+			"Import it: ",
+			"$ ",
+		);
+		expect(line).toMatch(/ --plan-revision sha256:[0-9a-f]{64}$/);
+
+		// Without the plan revision the import is refused, and nothing is written.
+		const before = written(m);
+		const bare = await m.run(words(line.replace(/ --plan-revision \S+$/, ""), m.home), folder);
+		expect(bare.code).toBe(4);
+		expect(bare.stderr).toContain("(conflict.project_not_empty)");
+		expect(written(m)).toStrictEqual(before);
+
+		const applied = await m.run(words(line, m.home), folder);
+		expect(applied.code).toBe(0);
+		expect(applied.stdout).toContain("3 issues, 0 milestones, 0 documents, 0 comments");
+		expect(readFileSync(join(issues, "OPS-1-ours.md"), "utf8")).toBe(ours);
+		const verify = await m.run([...IMPORT, "--verify"], folder);
+		expect(verify.code).toBe(0);
+		expect(verify.stdout).toMatch(/ {2}issue +3 +0\n/);
+		const list = success<{ issues: { id: string; title: string }[] }>(
+			await m.run(["issue", "list", ...project, "--json"], folder),
+		);
+		expect(list.data.issues.map((i) => i.id).sort()).toStrictEqual([
+			"OPS-1",
+			"OPS-2",
+			"OPS-3",
+			"OPS-4",
+		]);
+	});
+
 	it("brings a comment and its reply along as comment files, shown by issue show and compared by verify (SHIP-293.6)", async () => {
 		const { m, folder, config } = await setUp();
 		const bundle = join(folder, "bundle.jsonl");

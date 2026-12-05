@@ -204,12 +204,12 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
 - `shipfr import backlog-md <folder> --dry-run` (alias `import backlog`): reports what importing a Backlog.md folder into the project would write, by [ADR 0017](../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#the-backlogmd-import):
   counts per kind and status, every mapped and lossy field, collisions, unresolved links, workspace paths and every invalid record, then the command that imports it ([output](docs/output.md#importing-from-backlogmd)).
   Writes nothing; a record it would refuse exits 5 with `import.records_invalid`.
-- `shipfr import backlog-md <folder> --apply --source-revision <revision>`: imports what the dry run reported for that revision into an empty project, once, all or nothing: a failure part-way is undone, a killed run resumes.
-  A changed source, a non-empty project or a second import exits 4 and writes nothing.
+- `shipfr import backlog-md <folder> --apply --source-revision <revision>`: imports what the dry run reported for that revision, once, all or nothing, adding records only: a failure part-way is undone, a killed run resumes.
+  A project in use also needs the `--plan-revision` the dry run prints. A changed source, a changed project, a collision or a second import exits 4 and writes nothing.
 - `shipfr import schema`: prints the import bundle's JSON Schema ([ADR 0019](../../docs/adr/0019-importing-from-any-source.md#2-the-interchange-form-the-import-bundle)), alone on stdout so it can be saved to a file; `--json` wraps it.
 - `shipfr import check <bundle>`: checks a bundle (a `.jsonl` file, or a folder holding `bundle.jsonl`) against the schema and lists each problem by line ([output](docs/output.md#checking-an-import-bundle)).
   Writes nothing and needs no project; any error exits 5 with `import.bundle_invalid`.
-- `shipfr import bundle <bundle> --init|--dry-run|--apply|--verify [--name N]`: imports a bundle into an empty project through `.shipfr/imports/<name>.md` (`--name`, else the header's `source.name`) ([output](docs/output.md#importing-a-bundle)).
+- `shipfr import bundle <bundle> --init|--dry-run|--apply|--verify [--name N]`: imports a bundle into a project (as additions only when it is in use, with `--plan-revision`) through `.shipfr/imports/<name>.md` (`--name`, else the header's `source.name`) ([output](docs/output.md#importing-a-bundle)).
   `--init` writes that file pre-filled and never overwrites it; the dry run refuses while a value is `"?"` or a status, priority or type is placed nowhere (`import.config_incomplete`, exit 5);
   `--apply --source-revision R --config-revision R` writes what the dry run reported, once, all or nothing; `--verify` lists each difference and exits 5 on any.
 - `shipfr import backlog-md <folder> --verify`: checks the import in two levels: the project against what the import makes of the source, and the source as read against the Backlog.md files, every value and body byte; lists each difference and exits 5 on any (`import.differences`).

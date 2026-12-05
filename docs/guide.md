@@ -125,7 +125,7 @@ shipfr import backlog-md backlog --apply --source-revision sha256:…   # import
 shipfr import backlog-md backlog --verify    # check both levels: the project against the plan, the source as read
 ```
 
-`import backlog` still works as an alias. The import runs on [ADR 0019](adr/0019-importing-from-any-source.md)'s pipeline: a reader turns the folder into bundle records, then one shared planner, apply and check take them ([core's import notes](../packages/core/docs/import.md)).
+`import backlog` still works as an alias. Into a project you already use, the import adds records only: a taken ID gets the project's next number, nothing is written over, and `--apply` also takes the `--plan-revision` the dry run prints ([importing into a project in use](importing.md#importing-into-a-project-in-use)). The import runs on [ADR 0019](adr/0019-importing-from-any-source.md)'s pipeline: a reader turns the folder into bundle records, then one shared planner, apply and check take them ([core's import notes](../packages/core/docs/import.md)).
 
 ### Importing from any tracker
 

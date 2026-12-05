@@ -495,3 +495,26 @@ A bundle's comments import as ADR 0021's comment files, in the same run as the i
 - **Refused records:** a comment whose `issue` is no issue of the bundle, one with no text, or one over 64 KiB, each with a diagnostic (`import.records_invalid`). Each planned file is also read back by the comment file's own rules.
 - **Writing:** comments come after the issues in the files list and the write order. `createCommentFile` takes the planned bytes, created exclusively and journaled as `comment.add`. A failure undoes them with the rest of the run, and a resume compares them by revision like any other file. The run still publishes one `project.edited`.
 - **The check** reads `.shipfr/comments/` for a bundle import only: each planned comment is matched by UID, with every frontmatter value, `extensions.import` and the body compared. A comment file the plan doesn't account for, such as one added after the import, is a difference. The counts gain the kind `comment`.
+
+## 2026-12-05: As built (SHIP-293.3)
+
+Section 8 (decision-48, 4-A) as built, for `import bundle` and `import backlog-md` alike, through the shared planner, apply and check.
+
+- **In use** means the project holds issues, milestones or comments besides the import's own. The import's own are files carrying a UID the plan makes, as on a resume. A project with only documents still counts as empty, as before.
+- **IDs** are chosen against the project without the import's own records, so a resume and the check plan the same IDs. They are renumbered around records with a UID only: a file without one (edited by hand, or broken) still clashes, and the run is refused rather than planned around what may be the import's own file.
+  - Bundle issues follow `ids: keep|renumber` as before.
+  - A Backlog.md task whose number is taken moves with its subtasks to the next free number, the source ID kept in `extensions.backlog.id`, lossy `renumbered`. A taken `m-<n>` takes the next one.
+  - A document whose record ID the project has takes the next number of its series, with the same path and the source ID in the extension.
+  - A renumbered record whose file the import already wrote keeps the ID that file has, and new numbers count above it (`settledOf`). A resume and the check then plan the same IDs after the project gained records of its own.
+  - The report's `ids` lists every record's source ID and ShipFR ID, `kept` or not.
+- **Collisions** are narrowed to the import's records: an ID, a planned path (`path` for an issue, milestone or comment file, `document_path`), a workflow file, or a planned UID (`uid`, except on a resume). Any collision refuses the import (`conflict.project_not_empty`).
+- **Workflow:**
+  - `workflow: generate` is refused in a project in use even with no `workflow` set, since its issues are read with the `simple` preset and a generated workflow would change them.
+  - Backlog.md into a project in use writes no workflow. It maps by label onto the project's, and only the statuses its tasks use need a state.
+- **A project changed between the dry run and the import.** The import re-plans, and the plan's IDs depend on the project. The report therefore carries `plan_revision` (a SHA-256 over the workflow setting and each planned path, revision and time), and the apply input takes `plan_revision` (`--plan-revision`).
+  - The dry run prints it in the import command only for a project in use.
+  - An import into a project in use without it is `conflict.project_not_empty`. One whose plan moved is `conflict.target_changed`, nothing written.
+  - Empty-project imports and their commands are unchanged.
+- **A resume** needs no plan revision. It is refused (`conflict.import_diverged`) when a written file changed, or when a file carrying one of the plan's UIDs sits at a path the plan doesn't write (its IDs moved).
+- **The check** compares the import's own records only. It no longer lists project records the plan doesn't account for, in any project.
+- **The dry run's text** says `in use: N issues, N milestones, N documents, N comments (the import adds records only)` on the Target line, and lists "IDs (kept, or the project's next)".

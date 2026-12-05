@@ -15,6 +15,7 @@ import {
 	type ImportCollision,
 	type ImportCount,
 	type ImportFieldMapping,
+	type ImportIdChoice,
 	type ImportInvalidRecord,
 	type ImportLossy,
 	type ImportLossyItem,
@@ -35,6 +36,7 @@ import {
 	type NestedMapping,
 	type NestedValue,
 	parseSource,
+	revisionOf,
 } from "@shipfr/markdown";
 import { viewComment } from "./comments.ts";
 import { slugOf } from "./create-issue.ts";
@@ -123,6 +125,8 @@ export interface ImportTarget {
 		readonly paths: ReadonlySet<string>;
 		readonly ids: ReadonlyMap<string, readonly string[]>;
 	};
+	/** Every comment file: its path and its UID when it has one (SHIP-293.3: a project in use). */
+	readonly comments: readonly { readonly path: string; readonly uid: string | null }[];
 	/** Whether `.shipfr/workflows/<name>` already exists, for the name the import would write. */
 	readonly workflowFileExists: (name: string) => boolean;
 	/** The descriptor already has the import's namespace under `extensions` (an import started or finished). */
@@ -429,6 +433,17 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 		for (const same of seen.values()) if (same.length > 1) for (const r of same) duplicated.add(r);
 	}
 	const issueById = new Map(issues.map((e) => [e.record.id, e.record]));
+
+	// What the project holds besides this import's own records (its UIDs, as on a resume): in use when it has issues,
+	// milestones or comments (ADR 0019 section 8, SHIP-293.3).
+	const own = new Set<string>([
+		...issues.map(({ record }) => nameUid(project.uid, mapping.uidName("issue", record.id))),
+		...milestones.map(({ record }) =>
+			nameUid(project.uid, mapping.uidName("milestone", record.id)),
+		),
+		...comments.map(({ record }) => nameUid(project.uid, mapping.uidName("comment", record.id))),
+	]);
+	const others = othersOf(target, own);
 	const milestoneById = new Map(milestones.map((e) => [e.record.id, e.record]));
 	const documentById = new Map(documents.map((e) => [e.record.id, e.record]));
 
@@ -437,7 +452,8 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 	const isDraft = (record: BundleIssue): boolean =>
 		mapping.draftField !== null && record.fields?.[mapping.draftField] === true;
 	const used = unique([
-		...configured,
+		// Into a project in use, Backlog.md's statuses map onto its workflow: only those a record has need a state.
+		...(mapping.place === undefined && others.inUse ? [] : configured),
 		// Archived issues and drafts take their state from their flag, not their status.
 		...issues.flatMap(({ record }) =>
 			record.archived === true || isDraft(record) ? [] : [record.status.trim()],
@@ -448,7 +464,12 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 	let workflowSetting: string | null = null;
 	const statuses: ImportStatusMapping[] = [];
 	const { place } = mapping;
-	if (place === undefined ? target.workflow.setting === null : place.workflow === "generate") {
+	// Backlog.md writes its own workflow only into a project without one in use: one in use keeps its workflow.
+	if (
+		place === undefined
+			? target.workflow.setting === null && !others.inUse
+			: place.workflow === "generate"
+	) {
 		const generated = mapping.generate(configured, project);
 		states = [...generated.states];
 		if (generated.bytes !== null) {
@@ -556,10 +577,38 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 	// Milestones: `.shipfr/milestones/m-<n>-<slug>.md`, `open` unless the source says `done`, the body as given.
 	const milestoneUid = (record: BundleMilestone): string =>
 		nameUid(project.uid, mapping.uidName("milestone", record.id));
+	// Backlog.md's `m-<n>`, or the next free one when the project has it (a bundle's come placed).
+	const milestoneIds = new Map<BundleMilestone, string>();
+	{
+		const numberOf = (id: string | null): number | null => {
+			const match = MILESTONE_ID.exec((id ?? "").toLowerCase());
+			return match === null ? null : Number(match[1]);
+		};
+		const taken = new Set(identified(others.milestones).flatMap((m) => numberOf(m.id) ?? []));
+		const sourceIds = milestones.map(({ record }) => numberOf(record.id));
+		const used = new Set(sourceIds.flatMap((n) => (n === null || taken.has(n) ? [] : [n])));
+		// A renumbered milestone the import already wrote keeps its number (`settledOf`).
+		const settled = settledOf(target.milestones, own);
+		milestones.forEach(({ record }, i) => {
+			const n = sourceIds[i] ?? null;
+			if (n === null) return;
+			if (!taken.has(n)) milestoneIds.set(record, `m-${n}`);
+			else {
+				const had = numberOf(settled.get(milestoneUid(record)) ?? null);
+				if (had !== null && !taken.has(had) && !used.has(had)) {
+					used.add(had);
+					milestoneIds.set(record, `m-${had}`);
+				}
+			}
+		});
+		let next = Math.max(-1, ...taken, ...used) + 1;
+		milestones.forEach(({ record }, i) => {
+			if (sourceIds[i] !== null && !milestoneIds.has(record))
+				milestoneIds.set(record, `m-${next++}`);
+		});
+	}
 	for (const { record, facts } of milestones) {
-		const id =
-			place?.ids.get(record) ??
-			(MILESTONE_ID.test(record.id.toLowerCase()) ? record.id.toLowerCase() : record.id);
+		const id = place?.ids.get(record) ?? milestoneIds.get(record) ?? record.id;
 		const uid = milestoneUid(record);
 		const entry = plan(
 			record,
@@ -571,6 +620,8 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 		entry.status = record.status ?? "open";
 		const copies: Record<string, NestedValue> = {};
 		if (id !== record.id) copies[names.key] = record.id;
+		if (place === undefined && id.toLowerCase() !== record.id.toLowerCase())
+			entry.lossy.add("renumbered");
 		if (record.due !== undefined && place === undefined) {
 			entry.diagnostics.push(notYet("a milestone's due"));
 		}
@@ -598,22 +649,76 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 
 	// Documents: in the mount the path's first segment names, as `<path>`, the body as given.
 	const documentPath = new Map<BundleDocument, string>();
-	for (const { record, facts } of documents) {
-		const id = record.series_id ?? record.id;
+	for (const { record } of documents) {
 		const [mountKey = "docs", ...rest] = (
-			record.path ?? `docs/${fileName(id, record.title)}`
+			record.path ?? `docs/${fileName(record.series_id ?? record.id, record.title)}`
 		).split("/");
 		const mount = project.documentation.find((m) => m.key === mountKey) ?? null;
 		const inside = rest.join("/");
-		const path = mount === null ? `${mountKey}/${inside}` : joinPath(mount.path, inside);
-		documentPath.set(record, path);
+		documentPath.set(
+			record,
+			mount === null ? `${mountKey}/${inside}` : joinPath(mount.path, inside),
+		);
+	}
+	// A record ID another document of the project has takes the next free number of its series; the path stays.
+	const documentIds = new Map<BundleDocument, string>();
+	{
+		const planned = new Set(documentPath.values());
+		const taken = new Map<string, Set<number>>();
+		const take = (id: string): void => {
+			const match = RECORD_ID_PATTERN.exec(id);
+			if (match === null) return;
+			const series = taken.get(match[1] as string) ?? new Set<number>();
+			series.add(Number(match[2]));
+			taken.set(match[1] as string, series);
+		};
+		for (const [id, paths] of target.documents.ids) {
+			if (paths.some((path) => !planned.has(path))) take(id);
+		}
+		const moved: BundleDocument[] = [];
+		for (const { record } of documents) {
+			const id = record.series_id ?? record.id;
+			const match = RECORD_ID_PATTERN.exec(id);
+			if (match !== null && taken.get(match[1] as string)?.has(Number(match[2])) === true)
+				moved.push(record);
+		}
+		const kept = documents.filter(({ record }) => !moved.includes(record));
+		for (const { record } of kept) take(record.series_id ?? record.id);
+		const seriesOf = (record: BundleDocument): string =>
+			(RECORD_ID_PATTERN.exec(record.series_id ?? record.id) as RegExpExecArray)[1] as string;
+		// A renumbered document the import already wrote (at its planned path) keeps the ID it has.
+		const at = new Map<string, string>();
+		for (const [id, paths] of target.documents.ids) for (const path of paths) at.set(path, id);
+		for (const record of moved) {
+			const had = RECORD_ID_PATTERN.exec(at.get(documentPath.get(record) as string) ?? "");
+			if (had === null || had[1] !== seriesOf(record)) continue;
+			if (taken.get(had[1] as string)?.has(Number(had[2])) === true) continue;
+			take(had[0]);
+			documentIds.set(record, had[0]);
+		}
+		for (const record of moved) {
+			if (documentIds.has(record)) continue;
+			const series = seriesOf(record);
+			const next = Math.max(0, ...(taken.get(series) ?? [])) + 1;
+			const id = `${series}-${next}`;
+			take(id);
+			documentIds.set(record, id);
+		}
+	}
+	for (const { record, facts } of documents) {
+		const sourceId = record.series_id ?? record.id;
+		const id = documentIds.get(record) ?? sourceId;
+		const path = documentPath.get(record) as string;
+		const [mountKey = "docs"] = (record.path ?? "docs").split("/");
+		const mount = project.documentation.find((m) => m.key === mountKey) ?? null;
 		const entry = plan(record, facts, id, null, path);
+		if (id !== sourceId) entry.lossy.add("renumbered");
 		entry.status = record.status ?? null;
 		entry.modifiedAt = record.updated_at ?? null;
 		if (mount === null) entry.diagnostics.push(noMount(mountKey, project));
 		entry.diagnostics.push(...(facts.after ?? []));
 		notes(facts, {});
-		const ext = extensionOf(facts, record.fields, {});
+		const ext = extensionOf(facts, record.fields, id === sourceId ? {} : { [names.key]: sourceId });
 		build(entry, () => [
 			formatNewFile(
 				[
@@ -631,12 +736,49 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 	// Issues in `.shipfr/issues/`, in the bundle's order.
 	const issueUid = (record: BundleIssue): string =>
 		nameUid(project.uid, mapping.uidName("issue", record.id));
+	// Backlog.md's task numbers, a taken one moved with its subtasks to the next free number (a bundle's come placed).
+	const moved = new Map<number, number>();
+	if (place === undefined) {
+		const numberOf = (id: string | null): number => {
+			const match = id === null ? null : /^[A-Za-z][A-Za-z0-9]*-([1-9][0-9]*)/.exec(id);
+			return match === null ? 0 : Number(match[1]);
+		};
+		const taken = new Set(
+			identified(others.issues)
+				.map((issue) => numberOf(issue.id))
+				.filter((n) => n > 0),
+		);
+		const tops = issues.map(({ record }) =>
+			numberOf(NUMBERED_KEY.exec(record.key ?? record.id)?.[0] ?? null),
+		);
+		const used = new Set(tops.filter((n) => n > 0 && !taken.has(n)));
+		// A moved task the import already wrote keeps its number, and its subtasks with it (`settledOf`).
+		const settled = settledOf(target.issues, own);
+		issues.forEach(({ record }, i) => {
+			const top = tops[i] ?? 0;
+			if (top === 0 || !taken.has(top) || moved.has(top)) return;
+			const had = numberOf(settled.get(issueUid(record)) ?? null);
+			if (had > 0 && !taken.has(had) && !used.has(had)) {
+				used.add(had);
+				moved.set(top, had);
+			}
+		});
+		let next = Math.max(0, ...taken, ...used) + 1;
+		for (const top of tops)
+			if (top > 0 && taken.has(top) && !moved.has(top)) moved.set(top, next++);
+	}
 	const issueEntries: Planned[] = [];
 	for (const { record, facts } of issues) {
 		const key = record.key ?? record.id;
 		const numbered = NUMBERED_KEY.exec(key);
 		const placed = place?.ids.get(record);
-		const id = placed ?? (numbered === null ? key : `${projectKey}-${numbered[2]}`);
+		const [top = "", ...sub] = numbered?.[2]?.split(".") ?? [];
+		const renumber = moved.get(Number(top));
+		const id =
+			placed ??
+			(numbered === null
+				? key
+				: `${projectKey}-${renumber === undefined ? numbered[2] : [String(renumber), ...sub].join(".")}`);
 		const uid = issueUid(record);
 		const entry = plan(record, facts, id, uid, `${ISSUES_FOLDER}/${fileName(id, record.title)}`);
 		issueEntries.push(entry);
@@ -656,7 +798,7 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 			});
 		} else if (id !== key) {
 			copies[names.key] = key;
-			entry.lossy.add("id_key");
+			entry.lossy.add(renumber === undefined ? "id_key" : "renumbered");
 		}
 
 		// The state: by the status's label, or Canceled when archived and the first backlog state for a draft.
@@ -1091,11 +1233,26 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 				item.id === null ? [] : [[item.id.toLowerCase(), item.path] as const],
 			),
 		);
-	const issueIds = byPath(target.issues);
-	const milestoneIds = byPath(target.milestones);
+	// Only the project's own records clash; this import's, found by their UIDs, are what a resume finds again.
+	const issueIds = byPath(others.issues);
+	const milestoneByIds = byPath(others.milestones);
+	const otherPaths = new Set(
+		[...others.issues, ...others.milestones, ...others.comments].map((f) => f.path),
+	);
+	const uids = new Map(
+		[...target.issues, ...target.milestones, ...target.comments].flatMap((f) =>
+			typeof f.uid === "string" ? [[f.uid, f.path] as const] : [],
+		),
+	);
 	for (const entry of planned) {
+		const before = collisions.length;
 		const lower = entry.id?.toLowerCase() ?? "";
 		const kind = entry.record?.kind;
+		// A UID already in the project, except on a resume, where the import's own files are found by theirs.
+		const holder = entry.uid === null || target.hasOrigin ? undefined : uids.get(entry.uid);
+		if (holder !== undefined) {
+			collisions.push({ kind: "uid", value: entry.uid ?? "", path: entry.path, existing: holder });
+		}
 		if (kind === "issue" && issueIds.has(lower)) {
 			collisions.push({
 				kind: "issue_id",
@@ -1103,12 +1260,12 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 				path: entry.path,
 				existing: issueIds.get(lower) ?? "",
 			});
-		} else if (kind === "milestone" && milestoneIds.has(lower)) {
+		} else if (kind === "milestone" && milestoneByIds.has(lower)) {
 			collisions.push({
 				kind: "milestone_id",
 				value: entry.id ?? "",
 				path: entry.path,
-				existing: milestoneIds.get(lower) ?? "",
+				existing: milestoneByIds.get(lower) ?? "",
 			});
 		} else if (kind === "document") {
 			if (target.documents.paths.has(entry.path)) {
@@ -1123,6 +1280,9 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 				if (existing === entry.path) continue;
 				collisions.push({ kind: "record_id", value: entry.id ?? "", path: entry.path, existing });
 			}
+		}
+		if (collisions.length === before && otherPaths.has(entry.path)) {
+			collisions.push({ kind: "path", value: entry.path, path: entry.path, existing: entry.path });
 		}
 	}
 
@@ -1184,10 +1344,40 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 	lossy.push(...source.configLossy);
 	const plannedPaths = new Set(ordered.map((entry) => entry.path));
 	const emptyTarget =
-		target.issues.length === 0 &&
-		target.milestones.length === 0 &&
+		!others.inUse &&
 		![...plannedPaths].some((path) => target.documents.paths.has(path)) &&
 		!target.hasOrigin;
+	// Each record's readable ID, its source's kept or the project's next, in write order.
+	const ids: ImportIdChoice[] = ordered.flatMap((entry): ImportIdChoice[] => {
+		const { record } = entry;
+		if (
+			record === null ||
+			entry.id === null ||
+			entry.kind === "workflow" ||
+			entry.kind === "comment"
+		)
+			return [];
+		let from: string | undefined;
+		if (record.kind === "issue")
+			from = place === undefined ? (record.key ?? record.id) : record.key;
+		else if (record.kind === "milestone") from = record.id;
+		else if (record.kind === "document") from = record.series_id ?? record.id;
+		if (from === undefined) return [];
+		return [{ kind: entry.kind, record: record.id, from, to: entry.id, kept: from === entry.id }];
+	});
+	// What an import into a project in use must be given: the planned files, so a project changed since is refused.
+	const planRevision = revisionOf(
+		new TextEncoder().encode(
+			[
+				`workflow\t${workflowSetting ?? ""}`,
+				...ordered.flatMap((entry) =>
+					entry.bytes === null
+						? []
+						: [`${entry.path}\t${revisionOf(entry.bytes)}\t${entry.modifiedAt ?? ""}`],
+				),
+			].join("\n"),
+		),
+	);
 
 	const report: ImportReport<S> = {
 		mode: "dry_run",
@@ -1205,6 +1395,14 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 		invalid,
 		finished_milestones: finished,
 		empty_target: emptyTarget,
+		target: {
+			issues: others.issues.length,
+			milestones: others.milestones.length,
+			documents: [...target.documents.paths].filter((path) => !plannedPaths.has(path)).length,
+			comments: others.comments.length,
+		},
+		ids,
+		plan_revision: planRevision,
 		valid: invalid.length === 0 && unmapped.length === 0,
 	};
 	return {
@@ -1305,6 +1503,52 @@ function utcInstant(text: string | undefined): string | undefined {
 	if (text === undefined) return undefined;
 	const time = Date.parse(text);
 	return Number.isNaN(time) ? text : wholeSeconds(new Date(time));
+}
+
+/**
+ * The IDs the import's own files have now, by UID (a resume, or the check after the import). A record the plan
+ * renumbers keeps the ID its file has, so a project that grew since plans the same IDs (SHIP-293.3).
+ */
+export function settledOf(
+	files: readonly { readonly id: string | null; readonly uid?: string | null }[],
+	own: ReadonlySet<string>,
+): Map<string, string> {
+	return new Map(
+		files.flatMap((f) =>
+			typeof f.uid === "string" && own.has(f.uid) && f.id !== null ? [[f.uid, f.id] as const] : [],
+		),
+	);
+}
+
+/**
+ * The records whose IDs an import renumbers around: those with a UID. A file without one (edited by hand, or broken)
+ * still clashes, so the import is refused rather than planned around what may be its own file.
+ */
+export function identified<T extends { readonly uid?: string | null }>(files: readonly T[]): T[] {
+	return files.filter((f) => typeof f.uid === "string");
+}
+
+/** What a project holds besides an import's own records (by their UIDs), and whether it is in use (SHIP-293.3). */
+export function othersOf(
+	target: Pick<ImportTarget, "issues" | "milestones" | "comments">,
+	own: ReadonlySet<string>,
+): {
+	readonly issues: ImportTarget["issues"];
+	readonly milestones: ImportTarget["milestones"];
+	readonly comments: ImportTarget["comments"];
+	readonly inUse: boolean;
+} {
+	const notOwn = <T extends { readonly uid?: string | null }>(files: readonly T[]): T[] =>
+		files.filter((f) => typeof f.uid !== "string" || !own.has(f.uid));
+	const issues = notOwn(target.issues);
+	const milestones = notOwn(target.milestones);
+	const comments = notOwn(target.comments);
+	return {
+		issues,
+		milestones,
+		comments,
+		inUse: issues.length > 0 || milestones.length > 0 || comments.length > 0,
+	};
 }
 
 function notYet(what: string): Diagnostic {

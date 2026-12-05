@@ -386,60 +386,8 @@ export async function compareImport(
 		if (differences.length > before) differing.add(recordKey);
 	}
 
-	// Records the project holds that no planned record accounts for.
-	const extra = (path: string, kind: ImportRecordKind, id: string | null, what: string): void =>
-		differ({
-			level: "bundle",
-			kind,
-			record: id,
-			source: null,
-			path,
-			field: "record",
-			expected: null,
-			actual: id,
-			message: what,
-		});
-	for (const file of issues) {
-		if (!matched.has(file.path))
-			extra(
-				file.path,
-				input.issueKind,
-				str(file.data.id),
-				`${file.path} is an issue the source doesn't have.`,
-			);
-	}
-	for (const file of milestones) {
-		if (!matched.has(file.path)) {
-			extra(
-				file.path,
-				"milestone",
-				str(file.data.id),
-				`${file.path} is a milestone the source doesn't have.`,
-			);
-		}
-	}
-	for (const file of comments) {
-		if (!matched.has(file.path)) {
-			extra(
-				file.path,
-				"comment",
-				str(file.data.id),
-				`${file.path} is a comment the source doesn't have.`,
-			);
-		}
-	}
-	for (const [id, found] of documents) {
-		const kind = id.startsWith("decision-")
-			? "decision"
-			: id.startsWith("doc-")
-				? "document"
-				: null;
-		if (kind === null) continue;
-		for (const file of found) {
-			if (!matched.has(file.path))
-				extra(file.path, kind, id, `${file.path} is a ${kind} the source doesn't have.`);
-		}
-	}
+	// Only the import's own records are compared, found by their UIDs (documents by record ID): a record the project
+	// holds that no planned record accounts for is the project's, made before or after the import (ADR 0019 section 8).
 
 	// Level 2: the reader's, the bundle against the source.
 	for (const difference of input.level2) {
@@ -544,8 +492,4 @@ function objectAt(
 
 function emptyAsAbsent(value: unknown): unknown {
 	return value === null || (Array.isArray(value) && value.length === 0) ? undefined : value;
-}
-
-function str(value: unknown): string | null {
-	return typeof value === "string" ? value : null;
 }

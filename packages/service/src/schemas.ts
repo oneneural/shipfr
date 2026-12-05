@@ -575,6 +575,7 @@ const importBacklog = exact<ImportBacklogInput>()(
 		folder: text,
 		mode: z.enum(["dry_run", "apply", "verify"]),
 		source_revision: text.exactOptional(),
+		plan_revision: text.exactOptional(),
 	}),
 );
 
@@ -595,6 +596,7 @@ const importBundle = exact<ImportBundleInput>()(
 		name: text.exactOptional(),
 		source_revision: text.exactOptional(),
 		config_revision: text.exactOptional(),
+		plan_revision: text.exactOptional(),
 	}),
 );
 
