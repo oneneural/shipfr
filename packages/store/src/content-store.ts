@@ -588,6 +588,7 @@ export function createFileContentStore({
 			const result = editDocument(current.bytes, {
 				fields: edit.fields,
 				...(edit.body === undefined ? {} : { body: edit.body }),
+				...(edit.source === undefined ? {} : { source: edit.source }),
 				expectedRevision: edit.expectedRevision,
 			});
 			if (!result.ok) {

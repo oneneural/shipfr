@@ -210,6 +210,7 @@ describe("showDoc", () => {
 			id: null,
 			status: null,
 			frontmatter: { title: "The guide" },
+			frontmatter_source: "---\ntitle: The guide\n---\n",
 			body: "Body.\n",
 			diagnostics: [],
 		});

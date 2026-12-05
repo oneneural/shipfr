@@ -1,6 +1,6 @@
 # ADR 0020: Browser writes
 
-- **Status:** Proposed, 2026-12-04 (answers 1-A, 2-A, 3-A)
+- **Status:** Proposed, 2026-12-04 (answers 1-A, 2-A, 3-A). Amended 2026-12-05 by SHIP-305.5 ([the browser edits a document's source](#2026-12-05-the-browser-edits-a-documents-source-ship-3055))
 - **Date:** 2026-12-04
 - **Task:** SHIP-289.2, M3 slice 1 (SHIP-289)
 - **Deciders:** the maintainers
@@ -172,3 +172,18 @@ While the view is sorted by anything but the manual order, the web offers no mov
 ## 2026-12-05: the browser reads the images documents and issue bodies show (SHIP-305.3)
 
 `showImage` joins the browser's list as a read, with one route that is not an API method, `GET /v1/image`, which answers an image's bytes ([ADR 0010](0010-documents-are-mounted-in-place-and-linked-by-path.md#2026-12-05-local-images-in-documents-and-issue-bodies-ship-3053)). An `<img>` on the app's own page sends the cookie with `Sec-Fetch-Site: same-origin` and no `Origin`, which the existing checks accept for a GET; a request from another site is 403 and one without the session 401, and neither reaches core. No write is added: core resolves and bounds the address and reads the bytes through the reader ports only.
+
+## 2026-12-05: the browser edits a document's source (SHIP-305.5)
+
+`updateDoc` joins the browser's list, the sixth write: the user edits a document's Markdown source in the browser and saves it, as `shipfr doc update` does ([ADR 0017](0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#writable-documents)), with the coordinator's answers 1-A, 2-A and 3-A (2026-12-05). Nothing else is added. This amends "What the web still never does" above: saving one existing document in a writable mount is the one document write a page may make. `createDoc`, mounts, renames and deletes still need the token.
+
+- **The whole source.** `UpdateDocInput` gains `source`: the document's whole text, frontmatter included, without a BOM, sent alone (not with `body` or a key, `invalid_input` with `reason: "source_with_others"`). The read gains `frontmatter_source`, the frontmatter as it is in the file, so the page opens exactly `frontmatter_source` and `body`. The write keeps the file's BOM and the line endings of the lines the edit left alone, new lines taking the file's newline ([the editing profile](../../packages/markdown/docs/editing-profile.md)), so the file's bytes are what was typed. Frontmatter typed so it no longer parses is written: the document stays a document, with `document.malformed_frontmatter`. The CLI and MCP don't offer `source` (answer 3-A); they keep `body` and the keys.
+- **The same rules as `doc update`.** The project lock, the branch gate, a writable project, a writable mount (`read_only` otherwise), no link out of the mount, the size limit, the write journal, a temporary file renamed into place after one more revision check, and `document.changed` with origin `shipfr`.
+- **The checks are the other writes':** the Host check, a refused foreign `Origin`, `Sec-Fetch-Site` `same-origin` when sent, the service's own `Origin` and `Content-Type: application/json` on the POST, the HttpOnly `SameSite=Strict` cookie, no CORS. A request without the session is 401, one from another origin 403, and neither reaches core (the service's tests pin both).
+- **Who saves:** `UpdateDocInput` has no `actor`, so the service passes it as sent; there is nothing for a page to claim.
+- **Revisions:** a save sends the revision the text was opened at, or last saved at. The 1-A re-send above never applies: the field is the whole text, so any change since the read is a change to it. On `conflict.stale_revision` the page reads the document and shows theirs beside the person's text, the lines only in each marked, with Keep mine (saved at once with their revision and a new key) and Take theirs. Nothing is written over text the page hasn't shown.
+- **A change on disk while editing** (a live event reads the document again) never replaces unsaved text: the editor says the file changed and offers theirs (Compare, Take theirs, Keep mine). With nothing unsaved, it takes the new text.
+- **Idempotency keys:** each save gets one (`web-` and a UUID). A lost answer is sent once more with the same key; a second loss, or `conflict.idempotency_pending`, reads the document and says it may not have been saved unless the file holds the text sent.
+- **A file removed meanwhile** (`not_found.document`, or the watcher's event) keeps the text in the editor, says so and saves nothing; a mount or project that became read-only says why.
+- **The editor** is CodeMirror 6 (MIT), loaded on demand: 323 kB, 105 kB gzipped, in its own chunk, with `@lezer/markdown` rather than `@codemirror/lang-markdown`, which would bring HTML, CSS and JavaScript grammars (179 kB gzipped in all) (answer 2-A). Its styles go in through the inline style SHIP-305.4 allowed ([ADR 0007](0007-the-web-app-packaging-and-sign-in.md#2026-12-05-inline-style-for-diagrams-and-the-renderer-loaded-on-demand-ship-3054)); `script-src` stays strict.
+- **Keys:** E opens the editor; ⌘S saves and Esc leaves; leaving with unsaved text (Esc, Cancel, a link, Back) asks first, and closing the tab gets the browser's question. The app's single keys never fire while the editor has focus.

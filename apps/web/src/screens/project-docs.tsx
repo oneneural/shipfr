@@ -8,7 +8,7 @@ import type {
 } from "@shipfr/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { Link, Navigate, useLocation, useNavigate } from "@tanstack/react-router";
-import { ChevronRight, FileText, Folder, FolderOpen } from "lucide-react";
+import { ChevronRight, FileText, Folder, FolderOpen, Lock, Pencil } from "lucide-react";
 import {
 	type ReactElement,
 	type KeyboardEvent as ReactKeyboardEvent,
@@ -23,10 +23,15 @@ import {
 } from "react";
 import { docQuery, docsQuery } from "../api.ts";
 import { CopyCommand } from "../components/copy-command.tsx";
+import { DocEditor } from "../components/doc-editor.tsx";
 import { type DocLinks, Markdown, plainClick } from "../components/markdown.tsx";
 import { Problems } from "../components/problems.tsx";
 import { StatusIcon } from "../components/status-icon.tsx";
+import { Button } from "../components/ui/button.tsx";
+import { Kbd } from "../components/ui/kbd.tsx";
+import { Tooltip } from "../components/ui/tooltip.tsx";
 import { ViewHeader } from "../components/view-header.tsx";
+import { editBlock } from "../doc-editing.ts";
 import {
 	type DocHeading,
 	type DocNode,
@@ -52,6 +57,7 @@ import { useIssueRefs } from "../issue-refs.ts";
 import { fullTime } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { useDelayed, useWidth } from "../lib/hooks.ts";
+import { useShortcuts } from "../shortcuts.ts";
 import { ApiError, projectName, projectRef } from "../state.ts";
 
 /** The page's title in the browser while a document is open, and once it closes. */
@@ -149,6 +155,7 @@ export function ProjectDocs({
 								project={project}
 								path={path}
 								listed={list.data?.documents}
+								mounts={list.data?.mounts}
 							/>
 						)}
 					</div>
@@ -496,10 +503,12 @@ function DocumentView({
 	project,
 	path,
 	listed,
+	mounts,
 }: {
 	project: ProjectSummary;
 	path: string;
 	listed: DocList["documents"] | undefined;
+	mounts: DocList["mounts"] | undefined;
 }): ReactElement {
 	const ref = projectRef(project);
 	const name = projectName(project);
@@ -565,6 +574,34 @@ function DocumentView({
 		};
 	}, [listed, path, ref, navigate, goTo]);
 
+	// Editing its source (SHIP-305.5): only in a writable mount of a writable project; otherwise the header says why.
+	const [editing, setEditing] = useState(false);
+	const mount = mounts?.find((each) => each.key === shown?.document.mount);
+	const blocked = shown === undefined || mounts === undefined ? null : editBlock(project, mount);
+	const canEdit = shown !== undefined && mounts !== undefined && blocked === null;
+	useShortcuts({
+		"doc.edit": () => {
+			if (!canEdit || editing) return false;
+			setEditing(true);
+			return true;
+		},
+	});
+	// The last document read stays in the editor while a read fails, so a file removed meanwhile keeps its text there.
+	const editingShown = query.data;
+	if (editing && editingShown !== undefined) {
+		return (
+			<DocEditor
+				projectUid={project.uid}
+				shown={editingShown}
+				removed={gone}
+				onClose={() => setEditing(false)}
+				docLinks={docLinks}
+				issueRefs={issueRefs}
+				images={images}
+			/>
+		);
+	}
+
 	return (
 		<section
 			ref={area}
@@ -602,6 +639,32 @@ function DocumentView({
 						{shown.document.revision.replace(/^sha256:/, "").slice(0, 12)}
 					</span>
 				)}
+				{canEdit ? (
+					<Tooltip content="Edit the source">
+						<Button
+							variant="outline"
+							size="sm"
+							data-doc-edit=""
+							className="shrink-0 gap-1.5"
+							onClick={() => setEditing(true)}
+						>
+							<Pencil className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+							Edit
+							<Kbd>E</Kbd>
+						</Button>
+					</Tooltip>
+				) : blocked !== null ? (
+					<Tooltip content={blocked}>
+						<span
+							data-doc-read-only={blocked}
+							className="flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-0.5 text-muted-foreground text-xs"
+						>
+							<Lock className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+							Read-only
+							<span className="sr-only">: {blocked}</span>
+						</span>
+					</Tooltip>
+				) : null}
 			</div>
 			{gone ? (
 				<Notice>

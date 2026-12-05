@@ -292,7 +292,7 @@ describe("a signed-in browser's calls", () => {
 		expect(calls).not.toContain("rebuildIndex");
 	});
 
-	it("reads ready work and executions for Home, but makes no write beyond ADR 0020's five (SHIP-299.4)", async () => {
+	it("reads ready work and executions for Home, but makes no write beyond ADR 0020's six (SHIP-299.4, SHIP-305.5)", async () => {
 		const { request, fromPage, cookie, calls } = await signedIn("dana");
 		const read = (path: string) =>
 			request(path, {
@@ -308,7 +308,14 @@ describe("a signed-in browser's calls", () => {
 		expect((await read(API_ROUTES.readyIssues)).status).toBe(200);
 		expect((await read(API_ROUTES.listExecutions)).status).toBe(200);
 		expect(calls).toEqual(["readyIssues", "listExecutions"]);
-		const writes = ["createIssue", "editIssue", "rankIssue", "resetClaims", "createProject"];
+		const writes = [
+			"createIssue",
+			"editIssue",
+			"rankIssue",
+			"resetClaims",
+			"createProject",
+			"updateDoc",
+		];
 		const refused = (Object.keys(API_ROUTES) as (keyof typeof API_ROUTES)[]).filter(
 			(method) =>
 				!/^(list|show|search|index|ready|home|workspace|issueContext)/.test(method) &&
@@ -358,7 +365,7 @@ describe("a signed-in browser's calls", () => {
 		expect(unnamed.inputs).toStrictEqual([withoutActor]);
 	});
 
-	it("calls only ADR 0020's list: the app's reads, listComments, readyIssues and listExecutions among them, createIssue, editIssue, rankIssue, resetClaims and createProject (SHIP-289.2, SHIP-289.3, SHIP-289.9, SHIP-299.3, SHIP-299.4, SHIP-300.5, SHIP-305.3)", async () => {
+	it("calls only ADR 0020's list: the app's reads, listComments, readyIssues and listExecutions among them, createIssue, editIssue, rankIssue, resetClaims, createProject and updateDoc (SHIP-289.2, SHIP-289.3, SHIP-289.9, SHIP-299.3, SHIP-299.4, SHIP-300.5, SHIP-305.3, SHIP-305.5)", async () => {
 		const { fromPage, cookie, calls } = await signedIn("dana");
 		const allowed = [
 			"listProjects",
@@ -382,6 +389,7 @@ describe("a signed-in browser's calls", () => {
 			"rankIssue",
 			"resetClaims",
 			"createProject",
+			"updateDoc",
 		] as const;
 		for (const method of allowed) {
 			expect((await fromPage(API_ROUTES[method], cookie)).status, method).not.toBe(403);
@@ -394,6 +402,9 @@ describe("a signed-in browser's calls", () => {
 				"addProject",
 				"setHome",
 				"mountDocs",
+				// It saves a document's source (SHIP-305.5), but never creates one.
+				"createDoc",
+				"unmountDocs",
 				"importBacklog",
 				"checkImportBundle",
 				"importBundle",
@@ -557,6 +568,64 @@ describe("a signed-in browser's calls", () => {
 	});
 
 	const project = { key: "ATL", name: "Atlas", folder: "atlas" };
+
+	const save = {
+		scope: { cwd: "/", project: "ATL" },
+		path: "docs/guide.md",
+		expected_revision: `sha256:${"a".repeat(64)}`,
+		source: "# Guide\n",
+		idempotency_key: "web-1",
+	};
+
+	it("saves a document's source from the page as sent: updateDoc has no actor to replace (SHIP-305.5)", async () => {
+		const { request, cookie, inputs } = await signedIn("dana");
+		const page = await request(API_ROUTES.updateDoc, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				cookie,
+				origin: BASE,
+				"sec-fetch-site": "same-origin",
+			},
+			body: JSON.stringify(save),
+		});
+		expect(page.status).toBe(200);
+		expect(inputs).toStrictEqual([save]);
+	});
+
+	it.each([
+		["no session", {}, 401],
+		["a forged cookie", { cookie: `${COOKIE}=forged` }, 401],
+		["a foreign Origin", { origin: "http://127.0.0.1:3000" }, 403],
+		["another site's page", { "sec-fetch-site": "cross-site" }, 403],
+		["no Origin", { origin: "" }, 403],
+		["a form", { "content-type": "application/x-www-form-urlencoded" }, 403],
+		["text/plain", { "content-type": "text/plain" }, 403],
+	] as const)(
+		"refuses a browser's updateDoc with %s, writing nothing (SHIP-305.5)",
+		async (_name, headers, code) => {
+			const { request, cookie, calls } = await signedIn("dana");
+			const sent: Record<string, string> = {
+				"content-type": "application/json",
+				origin: BASE,
+				"sec-fetch-site": "same-origin",
+				...(code === 401 && !("cookie" in headers) ? {} : { cookie }),
+				...headers,
+			};
+			for (const [name, value] of Object.entries(sent)) if (value === "") delete sent[name];
+			const response = await request(API_ROUTES.updateDoc, {
+				method: "POST",
+				headers: sent,
+				body: JSON.stringify(save),
+			});
+			expect(response.status).toBe(code);
+			expect(await response.json()).toMatchObject({
+				ok: false,
+				error: { code: "service.refused" },
+			});
+			expect(calls).toEqual([]);
+		},
+	);
 
 	it("creates a project in the home as the local user, whatever actor the page sent (SHIP-299.3)", async () => {
 		const { request, cookie, inputs } = await signedIn("dana");

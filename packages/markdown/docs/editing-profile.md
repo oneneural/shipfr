@@ -116,6 +116,10 @@ What ShipFR writes, by what the file has:
   When the closing `---` ends the file with no newline, a non-empty body goes after one newline (the file's), the only byte outside the body this adds.
   A body that differs from the file's only in its line breaks is unchanged.
   A heading in the body is never the title (ADR 0001).
+- **A whole source** (`editDocument` with `source`, documents only, [ADR 0020](../../../docs/adr/0020-browser-writes.md#2026-12-05-the-browser-edits-a-documents-source-ship-3055)): the file's whole text is replaced with the text given, frontmatter included and never parsed, so what was typed is what is written, alone (not with keys or a body).
+  The file's BOM stays.
+  The lines the edit left alone, the common leading and trailing lines, keep their own line endings; the new and changed lines between them take the file's first newline (LF in a file with none), so a CRLF file stays CRLF and a file with mixed endings changes only where it was edited.
+  A lone CR is text. A source that differs from the file only in its line endings is unchanged.
 
 **Line edits of the body** (acceptance criteria and Definition of Done):
 instead of a new body, `editSource` takes `lines`, a list of `splice` edits (replace characters `start` to `end` within one body line, never its line break) and `insert` edits (whole new lines before a body line, or at the end).
@@ -174,6 +178,7 @@ The result is read back as for any edit (`refused.unsafe_edit`); after a key rem
 `parseDocument(bytes, fileName)` reads any Markdown file for `doc list` and `doc show`.
 NUL or invalid UTF-8 is `not_markdown`.
 Frontmatter is optional; when it doesn't parse, the warning `document.malformed_frontmatter` is given and the whole text (without a BOM) is the body.
+`frontmatterSource` is the frontmatter as it is in the file, from the opening `---` to the end of the closing line (null when there is none to use), so it and the body are the whole text without a BOM.
 The title is the frontmatter's `title` (a non-empty single line), else the first top-level `#` heading (ATX or Setext) as plain text with whitespace collapsed, else the file name without `.md` or `.markdown`.
 The revision is that of the exact bytes.
 

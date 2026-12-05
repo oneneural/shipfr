@@ -162,7 +162,7 @@ ShipFR writes documents in M2.1. This amends ADR 0010's "never written in M1".
 | --- | --- |
 | `doc create <path> [--file <f> \| -]` | A new document at `<path>`, with the text given. Refused if anything exists there |
 | `doc create <folder> --series <s> --title <t> [--status <v>] [--file <f> \| -]` | A new record `<folder>/<s>-<n>-<slug>.md`, with frontmatter `id`, `title`, `date` (today, a date) and `status` (`proposed` for decisions unless given), then the text given as its body |
-| `doc update <path or id> (--file <f> \| -)` | Replaces the document's body; the frontmatter is kept byte for byte |
+| `doc update <path or id> (--file <f> \| -)` | Replaces the document's body; the frontmatter is kept byte for byte. Over HTTP, `source` replaces the whole text instead ([ADR 0020, SHIP-305.5](0020-browser-writes.md#2026-12-05-the-browser-edits-a-documents-source-ship-3055)) |
 | `doc update <path or id> --title <t> --status <v> --date <d> --superseded-by <id>` | Sets or clears those frontmatter keys, one value splice each, as an issue edit does |
 
 - **Create and update only.** There is no delete, rename or move in M2.1.

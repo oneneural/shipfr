@@ -173,8 +173,10 @@ export async function createDoc(
 
 /**
  * Updates a document (ADR 0017): replaces its body, keeping its frontmatter byte for byte, and sets or clears `title`,
- * `status`, `date` and `superseded_by`, one value splice each. Only if the document still has the revision the
- * caller read: a change since, by ShipFR or anything else, is `conflict.stale_revision`, and nothing is written.
+ * `status`, `date` and `superseded_by`, one value splice each; or replaces its whole text with `source`, as typed, its
+ * byte order mark and the line endings of the lines it leaves alone kept (SHIP-305.5). Only if the document still has
+ * the revision the caller read: a change since, by ShipFR or anything else, is `conflict.stale_revision`, and nothing
+ * is written.
  */
 export async function updateDoc(
 	ports: DocWritePorts,
@@ -255,6 +257,7 @@ export async function updateDoc(
 				const edit: DocumentEdit = {
 					fields: fieldsOf(changes.value),
 					...(changes.value.body === undefined ? {} : { body: changes.value.body }),
+					...(changes.value.source === undefined ? {} : { source: changes.value.source }),
 					expectedRevision: revision,
 				};
 				const write = await ports.content.editDocument(
@@ -451,6 +454,7 @@ function checkCreate(input: Omit<CreateDocInput, "scope">): Outcome<CreateValues
 /** The changes an update asks for, checked. */
 interface UpdateValues {
 	readonly body?: string;
+	readonly source?: string;
 	readonly title?: string | null;
 	readonly status?: string | null;
 	readonly date?: string | null;
@@ -459,6 +463,7 @@ interface UpdateValues {
 
 function checkUpdate(input: Omit<UpdateDocInput, "scope">): Outcome<UpdateValues> {
 	const { body, title, status, date, superseded_by } = input;
+	if (input.source !== undefined) return checkSource(input);
 	if (
 		body === undefined &&
 		title === undefined &&
@@ -522,6 +527,30 @@ function checkUpdate(input: Omit<UpdateDocInput, "scope">): Outcome<UpdateValues
 		...(date === undefined ? {} : { date }),
 		...(superseded_by === undefined ? {} : { superseded_by }),
 	});
+}
+
+/** A whole source (SHIP-305.5): text without a NUL, within the size limit, and nothing else to change with it. */
+function checkSource(input: Omit<UpdateDocInput, "scope">): Outcome<UpdateValues> {
+	const { source } = input;
+	if (
+		input.body !== undefined ||
+		input.title !== undefined ||
+		input.status !== undefined ||
+		input.date !== undefined ||
+		input.superseded_by !== undefined
+	) {
+		return invalid(
+			"A whole source replaces the document alone: send it without a body or a key.",
+			"source_with_others",
+			{},
+		);
+	}
+	if (typeof source !== "string" || source.includes("\0")) {
+		return invalid("The source must be text without a NUL character.", "source", {});
+	}
+	const size = encoder.encode(source).length;
+	if (size > MAX_DOCUMENT_BYTES) return tooLarge(input.path, size);
+	return success({ source });
 }
 
 /** The frontmatter values an update splices, in the order a missing one is inserted. */

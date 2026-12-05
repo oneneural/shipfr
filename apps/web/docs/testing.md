@@ -38,7 +38,7 @@ They cover:
 - smaller windows: the list, the pane and the shortcut bar at 1280 and 768 px with nothing wrapped, overflowing or scrolling sideways, and the sidebar collapsed with `[` and kept across a reload (`web-responsive`);
 - the shortcut map: the reference, the G chords, ⌘⇧P, S, P and A on a selected issue and on an open one (the page loaded directly and the pane, in turn, with a task-list box focused), the priority menu's type-ahead, B, and keys never firing while typing or in a menu or dialog (`web-shortcuts`);
 - search, with its keys and the index's state;
-- docs: the tree and its keys, a document and its links, a hostile document and paths outside a mount; `web-doc-live` follows a document's file on disk;
+- docs: the tree and its keys, a document and its links, a hostile document and paths outside a mount; `web-doc-live` follows a document's file on disk; `web-doc-edit` edits a document's source and `web-doc-edit-live` edits one that changes on disk;
 - where projects live, bindings, sub-issues, milestones, decisions and record IDs (`web-move`); `web-milestone-live` follows a milestone's file on disk;
 - an issue's comments in order, safely, on the page and in the pane, none, an unreadable one, the earlier ones, a comment found by search, and comments from the CLI, MCP and the files followed live (`web-issue-comments`).
 

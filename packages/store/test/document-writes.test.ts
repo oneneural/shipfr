@@ -4,6 +4,7 @@ import {
 	mkdirSync,
 	readdirSync,
 	readFileSync,
+	rmSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
@@ -166,6 +167,49 @@ describe("editDocument", () => {
 		);
 		expect(stale).toStrictEqual({ kind: "stale", currentRevision: revisionOf(readFileSync(path)) });
 		expect(read(path)).toContain("Old body.");
+	});
+
+	it("writes a whole source as given, keeping the BOM and CRLF, through a journaled temporary file (SHIP-305.5)", async () => {
+		const root = project();
+		const path = join(root, "docs", "guide.md");
+		writeFileSync(path, "\uFEFF---\r\ntitle: Guide\r\n---\r\nOld body.\r\n");
+		const store = createFileContentStore();
+		const plans: WritePlan[] = [];
+		const written = await store.editDocument(
+			root,
+			{ mount: "docs", path: "docs/guide.md" },
+			{
+				fields: [],
+				source: "---\ntitle: Guide, fixed\n---\nOld body.\nNew line.\n",
+				expectedRevision: revisionOf(readFileSync(path)),
+			},
+			journal(plans),
+		);
+		const expected = "\uFEFF---\r\ntitle: Guide, fixed\r\n---\r\nOld body.\r\nNew line.\r\n";
+		expect(written).toStrictEqual({
+			kind: "written",
+			revision: revisionOf(encoder.encode(expected)),
+		});
+		expect(read(path)).toBe(expected);
+		expect(plans).toHaveLength(1);
+		expect(plans[0]?.newRevision).toBe(revisionOf(encoder.encode(expected)));
+		expect(readdirSync(join(root, "docs"))).toStrictEqual(["guide.md"]);
+	});
+
+	it("is missing when the file was removed before a source write, and creates nothing", async () => {
+		const root = project();
+		const path = join(root, "docs", "guide.md");
+		const revision = revisionOf(readFileSync(path));
+		const store = createFileContentStore();
+		rmSync(path);
+		expect(
+			await store.editDocument(
+				root,
+				{ mount: "docs", path: "docs/guide.md" },
+				{ fields: [], source: "Mine.\n", expectedRevision: revision },
+			),
+		).toStrictEqual({ kind: "missing" });
+		expect(existsSync(path)).toBe(false);
 	});
 
 	it("never writes through a link: a document link and a folder out of the mount", async () => {
