@@ -97,6 +97,8 @@ const WIDTH_COOKIE = "shipfr_detail_width";
 const PAGE_RAIL_BESIDE = MIN_LIST_WIDTH + MIN_PANEL_WIDTH;
 /** How far ← and → move the panel's edge. */
 const KEY_STEP = 16;
+/** A layer over the list (the palette, a menu, a dialog), which gives focus back where it came from when it closes. */
+const LAYER = '[role="dialog"], [role="menu"], [role="alertdialog"]';
 
 function storedWidth(): number | null {
 	const value = Number(cookieValue(document.cookie, WIDTH_COOKIE));
@@ -341,18 +343,24 @@ export function ProjectIssues({
 	});
 	/**
 	 * The row that has focus (SHIP-299.2): an edit from the palette or S, P and A that moves it to another group or column
-	 * makes it a new element, and focus that fell with the old one goes to the new one, so it is never lost.
+	 * makes it a new element, and focus that fell with the old one goes to the new one, so it is never lost. A layer
+	 * opened from the row (the palette, a menu, a dialog) keeps it: when the row became a new element while the layer
+	 * was open, the layer has nowhere to give focus back, so focus falls to the page as the layer goes, and goes to the
+	 * new row (SHIP-306.1).
 	 */
 	const focusedRow = useRef<HTMLElement | null>(null);
 	useEffect(() => {
 		// Focus the person moves (another row, a button, Tab) or a press anywhere ends the keeping.
 		const onFocusIn = (event: FocusEvent): void => {
 			const target = event.target instanceof HTMLElement ? event.target : null;
-			focusedRow.current =
-				target?.dataset.issue !== undefined &&
-				target.closest("[data-issue-list], [data-issue-board]") !== null
-					? target
-					: null;
+			// Into a layer, the row stays: the layer gives focus back where it came from.
+			if (target?.closest(LAYER) === null) {
+				focusedRow.current =
+					target.dataset.issue !== undefined &&
+					target.closest("[data-issue-list], [data-issue-board]") !== null
+						? target
+						: null;
+			}
 			const key = keepFocus.current;
 			if (key === null || !(event.target instanceof HTMLElement)) return;
 			if (
