@@ -1,0 +1,48 @@
+# How the web app is tested
+
+## The pure parts
+
+From the repo root:
+
+```bash
+pnpm exec vitest run --project web
+pnpm --filter @shipfr/web typecheck   # the app with its own tsconfig.json
+```
+
+The `web` project covers the pure parts:
+
+- `src/state.ts`, `src/issues.ts`, `src/edits.ts`, `src/criteria.ts`, `src/checklist.ts`, `src/issue-view.ts`, `src/search.ts`, `src/comments.ts`, `src/docs.ts`, `src/milestones.ts`, `src/issue-refs.ts`, `src/theme.ts` and `src/places.ts`;
+- `src/palette.ts`, with the command registry `src/commands.ts`;
+- Home and My work's rules, `src/home.ts`, and the names you go by, `src/me.ts`;
+- the shortcut map's reading, `src/keys.ts`;
+- the first-paint script, `public/theme.js`;
+- the Markdown rendering's safety, highlighting and extras: `src/components/markdown.tsx`, `src/components/markdown-extras.ts` and `src/components/highlight.ts`.
+
+## The browser tests
+
+The browser tests are `apps/shipfr/test/web-*.test.ts`.
+playwright-core drives the installed Google Chrome against the built binary and this app's build, so run `pnpm build && pnpm build:web` first (`pnpm check` does).
+Without Chrome they are skipped with the reason, except in CI, where they fail; `SHIPFR_TEST_CHROME` names another Chrome.
+
+They cover:
+
+- the issue list with the pane, the full issue page, the theme and scrolling;
+- a claim's owner shown live;
+- a software-preset project's states, filter, blocks and criteria;
+- filtering and sorting, with reordering off under a sort (`web-filter-sort`);
+- the Backlog and Blocked views with their counts, filters on top and live changes (`web-views`);
+- ticking checklist boxes;
+- creating and editing issues, with a refused move and conflicts (`web-edits`);
+- the command palette: opening, finding each kind, its issue edits, New issue, settings and focus (`web-palette`);
+- Home and My work: the sections across projects, an unavailable project, the keys, the names you go by and live changes from the CLI (`web-home`);
+- the shortcut map: the reference, the G chords, ⌘⇧P, S, P and A on a selected and an open issue, B, and keys never firing while typing or in a menu or dialog (`web-shortcuts`);
+- search, with its keys and the index's state;
+- docs: the tree and its keys, a document and its links, a hostile document and paths outside a mount; `web-doc-live` follows a document's file on disk;
+- where projects live, bindings, sub-issues, milestones, decisions and record IDs (`web-move`); `web-milestone-live` follows a milestone's file on disk;
+- an issue's comments in order, safely, on the page and in the pane, none, an unreadable one, the earlier ones, a comment found by search, and comments from the CLI, MCP and the files followed live (`web-issue-comments`).
+
+How each browser suite works and what it checks in detail: [apps/shipfr/docs/testing.md](../../shipfr/docs/testing.md#the-browser).
+
+## By hand
+
+Screens are also checked by hand, with screenshots in both themes, in each UI change.

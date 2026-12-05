@@ -1,0 +1,132 @@
+# How the app is tested
+
+From the repo root, after `pnpm build` (one suite runs the built binary):
+
+```bash
+pnpm exec vitest run --project shipfr --project shipfr-watch
+```
+
+The packed tarball is tested by `pnpm release:smoke`, with the network denied, before every pull request ([wiring](wiring.md#scriptssmokets)).
+
+## The two projects
+
+- **`shipfr`** holds every test that doesn't wait for file events.
+- **`shipfr-watch`** holds the files that do: `events`, `external-edits`, `external-doc-edits`, `web-issues`, `web-issue-page`, `web-doc-live` and `web-workflow-live`. They run after the rest of the suite, one file at a time, since the suite's own writes make a busy macOS `fseventsd` slow or drop events.
+
+Their 2 s live checks are the product's budget, with the documented 5 s for a change the system was late with: the service's log says a stat check found it, or the test's own watcher heard it late.
+
+## Fixtures and the end-to-end tests
+
+The end-to-end tests copy the byte-exact projects in `test/fixtures/` into a new temporary folder with its own `HOME` and `SHIPFR_HOME`:
+
+- `atlas`, with valid issues;
+- `messy`, with every problem file format v1 reports;
+- `edits`, with one issue per way of writing a file, and its status-edit golden result in `edits-expected/`;
+- `fields`, with one issue per way of writing the title, priority, assignee and due date, and the golden results of each field edit in `fields-expected/`;
+- the files `issue create` writes, in `create-expected/`;
+- broken descriptors.
+
+They run every command in-process and check:
+
+- text, JSON and exit codes, and that read commands change nothing;
+- that `issue create` numbers new issues as ADR 0001 says, never overwrites a file and leaves nothing behind when a write fails;
+- that `issue edit` changes only the values asked for, refuses files and values it must not write, fails safely and never loses a racing change;
+- that `project relocate` follows a renamed, moved or symlinked folder and refuses a copy.
+
+## The service
+
+The service suites (`service-*.test.ts`) start real services from the built binary:
+
+- the lifecycle, the network boundary, files left by a killed service, another version, the idle exit, and a start that outlives its shell;
+- every command both ways with the same text, JSON, stderr, exit code and file bytes (`service-parity`);
+- the service and an in-process CLI racing one edit (`service-locks`).
+
+`service-stop.test.ts` checks that `service stop` waits for the process to exit.
+
+`events.test.ts` follows the service's event stream through `@shipfr/client`:
+
+- one event per write from the CLI and over MCP, and none for a failed, refused, locked or unchanged one;
+- replay after a dropped connection, and `resync` after a restart;
+- the token, Host and Origin checks;
+- the idle exit held off by an open stream, and `stopped` on a stop.
+
+`external-edits.test.ts` changes project files outside ShipFR while the service runs:
+
+- one external event within 2 s for a new, edited, renamed and deleted issue file and an edited descriptor;
+- 20 service writes giving exactly 20 events;
+- a burst of 50 files and a `git checkout`;
+- a project added or relocated while it runs;
+- a watcher made to fail or to go quiet, and CLI and MCP writes that wait for a slow reconcile and succeed (these last three run the service in the test's process).
+
+`open.test.ts` runs `shipfr open` with a recording `BROWSER`: it starts the service from a project folder, opens a link to that project that signs in once (the exact link replayed gets no cookie), prints the link with `--no-browser` from outside a project, and answers the `--json` envelope.
+
+## The browser
+
+The browser tests drive the built web app in the installed Google Chrome through playwright-core, after `pnpm build:web`.
+
+- `web-issues.test.ts`, with issues opening in the pane (the `shipfr_issue_view` cookie): a project's issues grouped by status; an issue opened by click, URL and reload; its body rendered without script, images or unsafe links; the keyboard with a visible focus ring; and the list and an open issue following CLI, MCP and editor changes within 2 s without a reload.
+- `web-issue-page.test.ts` covers the default, an issue as a full page: opened by click and by keyboard over a scrolled list; returning by Esc, Back to issues, the browser's Back and the breadcrumb, with the row selected and the scroll kept to the pixel; the keys scrolling the page and not the list; a body rendered safely; and the page following CLI, MCP and editor changes and a delete within 2 s.
+- `web-docs.test.ts` opens a project's docs from the sidebar and with G then D: the mounted-files tree and its keys; a document's path, rendered text with highlighted code, frontmatter and linked issues; a relative link opened in the app; the issue page's Linked docs; a hostile document that runs nothing and sends no request beyond the service; and paths outside a mount (encoded, traversal, absolute, a symlink, excluded) that say not found and return none of the outside file's bytes, in the browser and over HTTP with its cookie.
+- `web-doc-live.test.ts` follows an open document's file through an edit, a new document and a delete within 2 s.
+- `web-workflow-live.test.ts` shows a project's workflow file edited in an editor as new labels in the list, within the same budget.
+- `web-board.test.ts` covers the board: the List and Board switch kept across a reload; a card dragged to another column and within its own; only the columns the workflow allows taking a drop; a refused move (a gate, a held claim, a status changed since, no answer) put back with its reason; and the keyboard's moves with focus kept on the card; each seen by the CLI and a second browser.
+- `web-theme.test.ts` picks Light, Dark and System by keyboard, follows an OS change on System, keeps the choice and the panel width across a reload and a new sign-in to a service restarted on another port, paints the theme with the app's code refused, and checks that no pane overscrolls and that wheel and keyboard still scroll.
+- `web-claims`, `web-worktrees` and `web-search` cover claims, worktrees and search in the browser.
+
+They share Chrome, `mcpCall` and the pane cookie through `web-harness.ts`.
+Without Chrome they are skipped, except in CI where they fail.
+`SHIPFR_TEST_CHROME` names another Chrome.
+The web app's own tests and the rest of the browser tests: [apps/web/docs/testing.md](../../web/docs/testing.md).
+
+## Crashes
+
+`crash.test.ts` kills a real `shipfr` process with SIGKILL at each step of an issue create and edit: after the journal entry, after the temporary files, after the rename or link, before the receipt.
+It goes through `test/crash-entry.ts`: the real app with a test-only way to stop itself, which never ships.
+The built binary then retries with the same key: one consistent file, no temporary file, exactly one receipt.
+
+It also covers:
+
+- an unkeyed write settled by the next one;
+- a file changed in an editor before the retry: left alone, that issue blocked, others writable, cleared by an edit with the current revision;
+- a service killed mid-write, settled after a restart without an event;
+- a CLI write killed after its rename or before it, which reads leave alone and starting the service alone settles (file, journal, receipt and the claim epoch checked before any other write).
+
+## MCP
+
+`mcp.test.ts` drives `shipfr mcp start` with the MCP SDK's own client:
+
+- every tool against the CLI's `--json` data;
+- the service started on demand;
+- two agents sharing it and racing one edit;
+- a killed or idle-stopped service started again;
+- another version refused;
+- stdout only protocol, and exit 0 when the client goes.
+
+## No network
+
+`no-network.test.ts` loads `test/network-guard.ts` into every `shipfr` process through `NODE_OPTIONS`, the service and the MCP server included.
+The guard records and refuses any connection, UDP send or DNS lookup beyond loopback, and a self-test shows it catches `fetch`, `http`, `https`, `net`, `tls`, DNS and UDP.
+
+On Atlas, with a mounted doc and an issue full of remote images, links, raw HTML and CSS, these make no request beyond the machine:
+
+- every command group, in-process and through the service;
+- all twelve MCP tools;
+- the web app's issue list, issue page, search view and document page in Chrome (every browser request goes to the service, with no CSP violation).
+
+## The rest
+
+- `claims.test.ts`, `fencing.test.ts` (with `test/clock-entry.ts`, a test-only clock), `idempotency.test.ts` and `worktrees.test.ts` cover claims, stale owners, keyed retries and Git worktrees.
+- `docs.test.ts`, `doc-links.test.ts` and `search.test.ts` cover mounted documents, links and search with its index.
+- `test/release-tag.test.ts` covers the tag check.
+
+## Services and ports
+
+Every service a test starts stops after it.
+`harness.ts` stops each service a machine's data folder names (from `service start`, `shipfr open` or an MCP server), after each test and again after the file, before it removes the machine.
+The run's end check (`test/services.ts`) fails the run and names the test if one still runs.
+
+Every test listener takes its port from the repo's `test/ports.ts` (4300 to 4399):
+
+- each test worker has its own block;
+- the service binds the port itself, and the test moves to the next port when it is taken, so a second suite on the machine can run beside it;
+- `--port` tests have their own ports, and 4399 is never bound.

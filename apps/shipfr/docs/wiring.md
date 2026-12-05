@@ -1,0 +1,144 @@
+# How the app is wired and packed
+
+`apps/shipfr` is the `shipfr` binary.
+It wires `@shipfr/core` to the filesystem adapters in `@shipfr/store`, the service in `@shipfr/service`, its client in `@shipfr/client`, the MCP server in `@shipfr/mcp` and the command line in `@shipfr/cli`.
+It holds no logic of its own.
+
+The service serves the web app from `web/` beside `dist/`: `apps/shipfr/web/`, written by `pnpm build:web` from `apps/web`, and gitignored.
+
+## Source files
+
+### `src/bin.ts`
+
+The only file of the app that reads `process`: argv, cwd, env, standard input and output.
+
+### `src/compose.ts`
+
+Builds the in-process `ShipfrApi`, and for the service `createServing`:
+
+- core's reconciler over the same adapters, with the service's event log behind it;
+- the api over the reconciler's sink;
+- `createProjectWatching` over the store's `watchProjectFolders`.
+
+The CLI in-process gets no sink and no watching.
+
+The adapters:
+
+- the data folder, from `SHIPFR_HOME` or the platform default;
+- the home, from `SHIPFR_PROJECTS_HOME` or `~/ShipFR` (with the variable set, the home's calls run in-process, so it is always the command's own);
+- the file registry, the content store and the project locks;
+- the system clock and UUIDv7 IDs.
+
+It gives the CLI:
+
+- standard input, read only for `--body-file -`;
+- file reads relative to the current folder, for `--body-file PATH`;
+- stdout and stderr that drop output once their reader has gone (`shipfr issue list | head -1`), so a closed pipe ends in the command's own exit code rather than a stack trace.
+
+Tests can also pass:
+
+- failing `fileOps`, to simulate a full disk;
+- their own standard input;
+- `service: "off"`, to run in-process while a service runs;
+- `watch`, for the service's watching: a folder watcher that fails, a hold inside each reconcile's lock, a sweep interval.
+
+### `src/routed-api.ts`
+
+The `ShipfrApi` the CLI gets.
+For each command it reads the service's record and sends the call through `@shipfr/client`.
+It runs in-process instead when:
+
+- no service runs;
+- nothing listens at its address (the request was never sent);
+- the service is another version, with a `service.version_mismatch` warning.
+
+### `src/service-control.ts`
+
+Runs the `service` commands:
+
+- `start` spawns `shipfr service start --foreground` detached (standard input ignored, output to `service/service.log`, its own session) and waits up to 10 s for it to answer.
+- `--foreground` runs `runService` in this process, with a new event log for its stream and the watching `createServing` builds.
+- `open` starts the service when none runs, reads the project the folder (or `--project`) names, asks the service for a one-time code and answers the sign-in link.
+- `status` and `stop` ask the running service. `stop` answers only once the service's pid has exited (`isProcessAlive`, polled for up to 60 s, since closing its file watchers can block for that long on a busy macOS).
+- `start` and `stop` remove files a stopped service left.
+
+`SHIPFR_SERVICE_PORT` and `SHIPFR_SERVICE_IDLE_MS` come through `AppIo.env`.
+
+### `src/browser.ts`
+
+Opens a link in the person's browser for `shipfr open`: the program in `BROWSER` if set, else `open` on macOS and `xdg-open` elsewhere.
+It starts it detached, with no shell and the link as its only argument.
+Tests pass their own `browser` in `AppIo`.
+
+### `src/mcp-api.ts`
+
+The `ShipfrApi` the MCP server gets: always through the service, never in-process.
+
+- Each call reads the record. With none or a stale one, it starts the service through `ServiceControl`, and a call that was never sent is sent once more.
+- A keyed write or a holder's claim call whose answer was lost is sent once more too, after the service that lost it answers its status again or is gone (up to 5 s).
+- A running service of another version is the error `service.version_mismatch`.
+
+### `src/mcp-control.ts`
+
+Runs `shipfr mcp start`: the server on the process's stdin and stdout, logs on stderr, the service started at once in the background, and exit 0 when stdin closes.
+
+## Release scripts
+
+`scripts/` holds the release tooling, which reads `process` as tools do.
+[Releasing](../../../docs/releasing.md) says how they are used.
+
+### `scripts/pack.ts`
+
+Bundles and packs the tarball:
+
+- with the licenses of code a package carries inside its own files, listed in `vendored.ts` with their texts in `licenses/`;
+- adds the built web app and checks its packages' licenses too (OFL-1.1 only for font files).
+
+### `scripts/smoke.ts`
+
+Installs a tarball offline and runs, with outbound network denied (`sandbox-exec` on macOS, `unshare` on Linux):
+
+- the Read journey, field edits, a clear, labels, an estimate, a body edit, a move with `project relocate`, a closed pipe and a quoted `no`;
+- dependencies and blocks, workflows with gated moves, acceptance criteria and issue creation;
+- claims: a race between two processes, a reset, a stale owner refused;
+- writes killed mid-way and retried to one receipt;
+- Git worktrees on one queue across a branch switch;
+- a mounted docs folder with links and search (by words, ID and path, the same with `index.sqlite` deleted and rebuilt, claims unchanged);
+- the local service, with its event stream and an edit made outside ShipFR;
+- `mcp start` driven by hand-written JSON-RPC;
+- `open --no-browser` with the sign-in, the app's page and script, a document page and API calls with the cookie included.
+
+Then:
+
+- the journey helper twice, the second time with no `git` on PATH;
+- a project in the ShipFR home bound to a repository and reached from its worktree, with a sub-issue, a milestone and a note there;
+- the synthetic Backlog.md fixture imported: dry run, apply, verify with zero differences.
+
+### `scripts/journey.ts`
+
+The journey helper, against the installed `shipfr`, printed as Markdown:
+
+- two scripted MCP agents racing for a claim;
+- a stale edit;
+- the service killed mid-write and recovered;
+- the search index deleted and rebuilt;
+- an agent refused Review until it checks its acceptance criteria;
+- two launchers racing through the launch recipe;
+- the agent loop: the doctor, two agents under profiles racing for one issue, the context pack, progress, a handoff, a reconnect, the criteria and Definition of Done checked, the submit.
+
+With `--without-git` it runs only the agent loop, outside Git.
+
+### `scripts/release-tag.ts`
+
+Checks a tag against the version.
+
+## The installable package
+
+The installable package is one tarball, `shipfr-<version>.tgz`, attached to each GitHub pre-release ([ADR 0002](../../../docs/adr/0002-ship-shipfr-as-one-bundled-file.md)). It holds:
+
+- `dist/bin.js`: the whole command, the local service and the MCP server included, in one file. Every ShipFR package and its libraries are bundled in: commander, yaml, mdast-util-from-markdown (for document titles), hono, @hono/node-server, zod and the MCP SDK (@modelcontextprotocol/server and core). It loads nothing but Node's own modules.
+- `web/`: the web app the service serves (`index.html` and content-hashed scripts, styles and fonts), built from `apps/web` ([ADR 0007](../../../docs/adr/0007-the-web-app-packaging-and-sign-in.md)).
+- `LICENSE`: ShipFR's license, AGPL-3.0-or-later.
+- `THIRD-PARTY-NOTICES.md`: the bundled libraries' licenses, including those the MCP SDK carries inside its own files (ajv, ajv-formats, content-type, fast-deep-equal, fast-uri, json-schema-traverse). A second section holds those of the web app: React, TanStack Router and Query, Base UI, Lucide, Tailwind CSS and the rest, and the Inter and Geist Mono fonts under the SIL Open Font License 1.1.
+- `package.json`: no dependencies, and `private`, so npm refuses to publish it.
+- `README.md`: the app's README.
