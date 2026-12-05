@@ -12,6 +12,7 @@ import {
 	createServiceApp,
 	createWebSessions,
 	isLocalPeer,
+	isLoopbackPeer,
 	sessionCookieName,
 } from "../src/index.ts";
 
@@ -114,7 +115,7 @@ describe("isLocalPeer", () => {
 		["100.128.0.1", false],
 		["8.8.8.8", false],
 		["192.169.1.1", false],
-		["::1", false],
+		["::1", true],
 		["fe80::1", false],
 		["2001:db8::1", false],
 		["999.168.1.1", false],
@@ -125,7 +126,36 @@ describe("isLocalPeer", () => {
 	});
 });
 
+describe("isLoopbackPeer", () => {
+	it.each([
+		["127.0.0.1", true],
+		["127.8.9.10", true],
+		["::1", true],
+		["::ffff:127.0.0.1", true],
+		["192.168.1.30", false],
+		["10.0.0.5", false],
+		["8.8.8.8", false],
+		["::ffff:192.168.1.30", false],
+		["fe80::1", false],
+		["", false],
+		[undefined, false],
+	])("%s is %s", (address, loopback) => {
+		expect(isLoopbackPeer(address)).toBe(loopback);
+	});
+});
+
 describe("the network setting off (the default)", () => {
+	it("checks no peer, as before: listening on 127.0.0.1 only, every peer is this machine", async () => {
+		const { send, withToken } = setup({ network: false });
+		for (const peer of ["127.0.0.1", null]) {
+			const response = await send(`${LOOPBACK}${API_ROUTES.listProjects}`, {
+				peer,
+				headers: withToken,
+			});
+			expect(response.status).toBe(200);
+		}
+	});
+
 	it("refuses a request for this machine's network address as a foreign host, as before", async () => {
 		const { send, calls, withToken } = setup({ network: false });
 		const response = await send(`${NETWORK}${API_ROUTES.listProjects}`, { headers: withToken });
@@ -140,6 +170,42 @@ describe("the network setting on", () => {
 		const response = await send(`${NETWORK}${API_ROUTES.listProjects}`, { headers: withToken });
 		expect(response.status).toBe(200);
 		expect(await response.json()).toStrictEqual({ ok: true, value: "listProjects", warnings: [] });
+	});
+
+	it.each([
+		["a public peer", "8.8.8.8", "peer"],
+		["a public peer, IPv4-mapped", "::ffff:8.8.8.8", "peer"],
+		["no socket", null, "peer"],
+		["a private peer that isn't this machine", PEER, "host"],
+		["a private peer, IPv4-mapped", `::ffff:${PEER}`, "host"],
+	])(
+		"refuses a request for 127.0.0.1 or localhost from %s, before sign-in or the web app",
+		async (_what, peer, reason) => {
+			const { send, calls, withToken } = setup();
+			for (const base of [LOOPBACK, `http://localhost:${PORT}`]) {
+				for (const [path, method, headers] of [
+					[API_ROUTES.listProjects, "POST", withToken],
+					[`${WEB_SIGN_IN_ROUTE}?code=${"y".repeat(43)}`, "GET", {}],
+					["/", "GET", {}],
+					["/projects/ATL", "GET", {}],
+				] as const) {
+					const response = await send(`${base}${path}`, { peer, method, headers });
+					expect(await refusal(response)).toStrictEqual({ status: 403, reason });
+					expect(response.headers.get("set-cookie")).toBeNull();
+				}
+			}
+			expect(calls).toStrictEqual([]);
+		},
+	);
+
+	it("checks the peer first on a network address too: a public peer is refused whatever it sends", async () => {
+		const { send, withToken } = setup();
+		const response = await send(`${NETWORK}/`, {
+			peer: "203.0.113.9",
+			method: "GET",
+			headers: withToken,
+		});
+		expect(await refusal(response)).toStrictEqual({ status: 403, reason: "peer" });
 	});
 
 	it("still answers 127.0.0.1 and localhost, with their own origins", async () => {

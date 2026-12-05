@@ -190,6 +190,16 @@ describe.skipIf(here === undefined)(
 				expect([foreignPage.status, reason(foreignPage)]).toStrictEqual([403, "origin"]);
 				const rebound = await list(fromPage(cookie), { host: `evil.example:${port}` });
 				expect([rebound.status, reason(rebound)]).toStrictEqual([403, "host"]);
+				// A peer that isn't this machine's loopback can't pass as it by naming 127.0.0.1 or localhost.
+				for (const loopbackHost of [`127.0.0.1:${port}`, `localhost:${port}`]) {
+					const spoofed = await list(fromPage(cookie), {
+						host: loopbackHost,
+						origin: `http://${loopbackHost}`,
+					});
+					expect([spoofed.status, reason(spoofed)]).toStrictEqual([403, "host"]);
+					const page = await send(port, "/", { headers: { host: loopbackHost } });
+					expect([page.status, reason(page)]).toStrictEqual([403, "host"]);
+				}
 				const claim = await send(port, "/v1/claimIssue", {
 					method: "POST",
 					headers: fromPage(cookie),

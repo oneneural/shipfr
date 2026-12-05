@@ -46,12 +46,13 @@ On a home server the founder wanted to open the board from other machines on the
 | --- | --- | --- |
 | Listens on | 127.0.0.1 | 0.0.0.0 (every IPv4 interface) |
 | Hosts answered | `127.0.0.1:<port>`, `localhost:<port>` | those, and `<address>:<port>` for each of this machine's own non-loopback IPv4 addresses |
-| Peers | this machine (nothing else can connect) | loopback, 10/8, 172.16/12, 192.168/16, 169.254/16 and 100.64/10 |
+| Peers | this machine (nothing else can connect) | loopback, 10/8, 172.16/12, 192.168/16, 169.254/16 and 100.64/10; for a loopback host, loopback only |
 | Idle stop | after 30 minutes with no request | never |
 
 - **Only IP literals.** A request whose `Host` is a DNS name is refused, even one that resolves to this machine, such as `server.lan`: that is what DNS rebinding sends. The addresses are read from the interfaces on each request, so a new DHCP lease needs no restart.
 - **Origins stay same-origin.** A request for a loopback host keeps today's rule. A request for a network address carries no `Origin` or exactly `http://<that address>:<port>`. The network address's page can't call 127.0.0.1, and the reverse.
-- **Peers outside a private network are refused,** `403 service.refused` with `details.reason: "peer"`. The setting means the local network, not the internet, and this holds on a machine that has a public address too. 100.64/10 is included because Tailscale and carrier-grade NAT use it. IPv6 is left out: the service listens on IPv4 only.
+- **Peers outside a private network are refused,** `403 service.refused` with `details.reason: "peer"`, checked first on every request whatever its `Host` names. The setting means the local network, not the internet, and this holds on a machine that has a public address too. 100.64/10 is included because Tailscale and carrier-grade NAT use it. IPv6 is left out: the service listens on IPv4 only.
+- **127.0.0.1 and localhost only from this machine.** With network listening on, a request whose `Host` is `127.0.0.1:<port>` or `localhost:<port>` must come from a loopback peer (127/8, `::1`, `::ffff:127.x`). Another machine that names a loopback host, even one on the private network, is refused with `403 service.refused`, `details.reason: "host"`: its Host is a lie about where it sent the request, so it can't pass as this machine to reach `/signin`, the web app or the API.
 - **The token and the cookie don't change.** The token works on any host it answers. A cookie works for [ADR 0020](0020-browser-writes.md)'s browser routes only, from the service's own pages, as before.
 - **Clients on this machine** still use `http://127.0.0.1:<port>`, from the service's record.
 - **No idle stop on the network:** a board reached from elsewhere would otherwise vanish 30 minutes after its last visit, until something on the machine started it again. The guide shows a systemd user unit that starts it at boot.

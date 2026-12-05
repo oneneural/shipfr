@@ -17,7 +17,7 @@ It also serves the web app and signs a browser in ([ADR 0007](../../docs/adr/000
   starts `watching`, writes the record, and stops on request, on a signal or after `idleMs` with no request and no open event stream (`DEFAULT_IDLE_MS`: 30 minutes).
   On a stop, every event stream gets `stopped` and ends.
   Answers `started` (with `stopped` and `stop`), `held` (another service has the lock) or `failed` (`service.start_failed`; `portInUse(port, host)` when the port is taken, never another port).
-- `machineAddresses()` and `isLocalPeer(address)`: this machine's non-loopback IPv4 addresses, and whether a peer is loopback or on a private network.
+- `machineAddresses()`, `isLocalPeer(address)` and `isLoopbackPeer(address)`: this machine's non-loopback IPv4 addresses, whether a peer is loopback or on a private network, and whether it is loopback (the only peer answered for 127.0.0.1 or localhost while on the network).
   A stop asked over HTTP is answered before the watchers close (closing one blocks on macOS).
 - `createEventLog({ keep?, now?, run? })`: the changes the stream sends, in memory.
   It is the `EventSink` the app gives core, so each write core makes through the service is published here; it gives each change a cursor `<run>.<seq>`, keeps the last `keep` (`DEFAULT_KEEP`: 1000) for clients that reconnect, and answers an older cursor, or one from another run, with `resync`.

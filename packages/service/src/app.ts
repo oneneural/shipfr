@@ -23,7 +23,7 @@ import { bodyLimit } from "hono/body-limit";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { createEventLog, type EventLog } from "./event-log.ts";
 import { DEFAULT_HEARTBEAT_MS, eventStream } from "./event-stream.ts";
-import { isLocalPeer } from "./network.ts";
+import { isLocalPeer, isLoopbackPeer } from "./network.ts";
 import { INPUT_SCHEMAS } from "./schemas.ts";
 import { NO_WEB_APP, PAGE_HEADERS, type WebApp, type WebFile } from "./web.ts";
 import { createWebSessions, type WebSessions } from "./web-auth.ts";
@@ -153,7 +153,28 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 		// The adapter builds the URL from the Host header, so this refuses a request a rebound DNS name sent here.
 		const host = new URL(c.req.url).host;
 		const origin = c.req.header("origin");
+		const { network } = options;
+		// On the network, every request's peer is checked first, whatever Host it names (ADR 0022). Off it, the
+		// service listens on 127.0.0.1 only, so every peer is this machine.
+		const peer = (c.env as NodeBindings | undefined)?.incoming?.socket?.remoteAddress;
+		if (network !== undefined && !isLocalPeer(peer)) {
+			return refuse(
+				c,
+				403,
+				"peer",
+				`The service answers only this machine and private network addresses, not ${peer ?? "an unknown peer"}.`,
+			);
+		}
 		if (loopback.includes(host)) {
+			// Another machine naming 127.0.0.1 or localhost is lying about where it sent the request.
+			if (network !== undefined && !isLoopbackPeer(peer)) {
+				return refuse(
+					c,
+					403,
+					"host",
+					"The service answers requests for 127.0.0.1 or localhost only from this machine.",
+				);
+			}
 			if (origin !== undefined && !loopback.some((allowed) => origin === `http://${allowed}`)) {
 				return refuse(
 					c,
@@ -164,7 +185,6 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 			}
 			return next();
 		}
-		const { network } = options;
 		// Only an IP literal of this machine's: a DNS name, even one that resolves here, is refused (ADR 0022).
 		if (
 			network === undefined ||
@@ -177,15 +197,6 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 				network === undefined
 					? "The service answers only requests for 127.0.0.1 or localhost on its port."
 					: "The service answers only requests for 127.0.0.1, localhost or this machine's network addresses on its port.",
-			);
-		}
-		const peer = (c.env as NodeBindings | undefined)?.incoming?.socket?.remoteAddress;
-		if (!isLocalPeer(peer)) {
-			return refuse(
-				c,
-				403,
-				"peer",
-				`The service answers only this machine and private network addresses, not ${peer ?? "an unknown peer"}.`,
 			);
 		}
 		// A page on the network address may call only its own origin, never 127.0.0.1's or another address's.

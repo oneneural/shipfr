@@ -21,22 +21,36 @@ export function machineAddresses(): readonly string[] {
 }
 
 /**
- * Whether a request's peer is this machine or on a private network (ADR 0022): loopback (127/8), the private ranges
- * (10/8, 172.16/12, 192.168/16), link-local (169.254/16) and shared address space (100.64/10, which Tailscale uses).
- * Anything else, a public address or one that isn't IPv4, is refused even when the service listens on the network.
+ * Whether a request's peer is this machine or on a private network (ADR 0022): loopback (127/8, `::1`), the private
+ * ranges (10/8, 172.16/12, 192.168/16), link-local (169.254/16) and shared address space (100.64/10, which Tailscale
+ * uses). Anything else, a public address or another IPv6 one, is refused even when the service listens on the network.
  */
 export function isLocalPeer(address: string | undefined): boolean {
-	const octets = ipv4(address?.startsWith("::ffff:") ? address.slice(7) : address);
+	if (isLoopbackPeer(address)) return true;
+	const octets = ipv4(unmapped(address));
 	if (octets === undefined) return false;
 	const [a, b] = octets as [number, number, number, number];
 	return (
-		a === 127 ||
 		a === 10 ||
 		(a === 172 && b >= 16 && b <= 31) ||
 		(a === 192 && b === 168) ||
 		(a === 169 && b === 254) ||
 		(a === 100 && b >= 64 && b <= 127)
 	);
+}
+
+/**
+ * Whether a request's peer is this machine's loopback (127/8, `::1`, `::ffff:127.x`): the only peer whose request for
+ * 127.0.0.1 or localhost is answered while the service listens on the network (ADR 0022).
+ */
+export function isLoopbackPeer(address: string | undefined): boolean {
+	if (address === "::1") return true;
+	return ipv4(unmapped(address))?.[0] === 127;
+}
+
+/** An IPv4-mapped IPv6 address (`::ffff:192.168.1.30`) as its IPv4 address. */
+function unmapped(address: string | undefined): string | undefined {
+	return address?.startsWith("::ffff:") ? address.slice(7) : address;
 }
 
 /** The four octets of a dotted IPv4 address, or undefined when it isn't one. */

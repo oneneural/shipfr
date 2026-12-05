@@ -73,7 +73,7 @@ Core still checks every value.
 
 - A `Host` other than `127.0.0.1:<port>` or `localhost:<port>`, or with the network setting on, one of this machine's IPv4 addresses on the port (`reason: "host"`).
 - An `Origin` other than `http://127.0.0.1:<port>` or `http://localhost:<port>` (on a network address: other than `http://<that address>:<port>`), a cookie request from another site, or a cookie POST without `Origin` or a JSON `Content-Type` (`reason: "origin"`).
-- On a network address, a peer that is neither this machine nor on a private network (`reason: "peer"`).
+- With the network setting on, a peer that is neither this machine nor on a private network, whatever the `Host` (`reason: "peer"`), and a request for 127.0.0.1 or localhost from a peer that isn't loopback (`reason: "host"`).
 - A cookie on a route it may not call (`reason: "token"`).
 
 The body of every answer is an `Outcome`; clients read it and not the status.
@@ -216,7 +216,8 @@ A file changed there by anything but the service (an editor, `mv`, `rm`, git) gi
 With `network` on in the data folder's `config.json` (`shipfr service set --network`, [ADR 0022](../../../docs/adr/0022-the-service-can-listen-on-the-local-network.md)), the service listens on 0.0.0.0, every IPv4 interface, and:
 
 - **Hosts:** it also answers `<address>:<port>` for each of this machine's own IPv4 addresses that isn't loopback (`machineAddresses()`, read on each request, so a new address needs no restart). Only IP literals: a DNS name is refused, even one that resolves here.
-- **Peers:** a request for a network address must come from loopback or a private range: 10/8, 172.16/12, 192.168/16, 169.254/16 or 100.64/10 (`isLocalPeer`). Anything else, IPv6 included, is 403 `reason: "peer"`.
+- **Peers:** every request, whatever its `Host`, must come from loopback or a private range: 10/8, 172.16/12, 192.168/16, 169.254/16 or 100.64/10 (`isLocalPeer`), checked before anything else. Anything else, IPv6 other than `::1` included, is 403 `reason: "peer"`.
+  A request for `127.0.0.1:<port>` or `localhost:<port>` must come from a loopback peer (127/8, `::1`, `::ffff:127.x`; `isLoopbackPeer`); another machine naming a loopback host is 403 `reason: "host"`.
 - **Origins:** a request for a network address carries no `Origin` or exactly `http://<that address>:<port>`; one for 127.0.0.1 or localhost keeps the loopback rule. A page on one host can't call another.
 - **Sign-in:** codes still need the token. `GET /signin` on a network address sets the same cookie, for that address. `GET /v1/service` lists the addresses in `network` (`http://192.168.1.20:50445`).
 - **Idle:** it never stops when idle.
