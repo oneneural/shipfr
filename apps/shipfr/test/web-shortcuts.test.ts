@@ -15,7 +15,7 @@ import { browser, js, shows } from "./web-harness.ts";
 
 /** Every entry of the map (apps/web `SHORTCUTS`), by group, in the reference's order. */
 const MAP: Readonly<Record<string, readonly string[]>> = {
-	general: ["palette", "reference", "go.search", "go.project", "back"],
+	general: ["palette", "reference", "go.search", "go.project", "back", "sidebar.toggle"],
 	go: [
 		"go.home",
 		"go.my-work",

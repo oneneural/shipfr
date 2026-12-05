@@ -13,7 +13,7 @@ export function Tooltip({
 	content: ReactNode;
 	children: ReactElement;
 	/** For the popup, such as `md:hidden` for a control whose label shows beside its icon on wider screens. */
-	className?: string;
+	className?: string | undefined;
 }): ReactElement {
 	return (
 		<BaseTooltip.Root>

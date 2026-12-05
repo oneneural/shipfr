@@ -28,11 +28,17 @@ import { Progress } from "./progress.tsx";
 import { StatusIcon } from "./status-icon.tsx";
 
 /**
- * The row grid: status, ID, title, priority, labels, assignee, updated. Below 600 px of list width the labels column
- * goes (they stay in the detail), so the rest stays readable down to the list's 480 px minimum.
+ * The row grid: status, ID, title, priority, labels, assignee, updated. As the list narrows, columns go before the
+ * title truncates (SHIP-299.6): the labels below 800 px of list width (the widest column), then the assignee below
+ * 640 px; both stay in the detail. Status, ID, title, priority and the updated time always show, and the title keeps
+ * at least about 330 px down to the 480 px the pane leaves the list.
  */
 const GRID =
-	"grid grid-cols-[16px_64px_minmax(0,1fr)_16px_152px_104px_44px] @max-[600px]:grid-cols-[16px_64px_minmax(0,1fr)_16px_104px_44px] items-center gap-x-3 px-4";
+	"grid grid-cols-[16px_64px_minmax(0,1fr)_16px_152px_104px_44px] @max-[800px]:grid-cols-[16px_64px_minmax(0,1fr)_16px_104px_44px] @max-[640px]:grid-cols-[16px_64px_minmax(0,1fr)_16px_44px] items-center gap-x-3 px-4";
+/** The labels cell and heading: gone below 800 px of list width. */
+const LABELS_CELL = "@max-[800px]:hidden";
+/** The assignee cell and heading: gone below 640 px of list width. */
+const ASSIGNEE_CELL = "@max-[640px]:hidden";
 
 /** How far the pointer goes with the button down before a row starts to move: less is a click. */
 export const DRAG_START_PX = 4;
@@ -112,8 +118,8 @@ export function IssueList({
 				<span>Issue</span>
 				<span>Title</span>
 				<span>Pri.</span>
-				<span className="@max-[600px]:hidden">Labels</span>
-				<span>Assignee</span>
+				<span className={LABELS_CELL}>Labels</span>
+				<span className={ASSIGNEE_CELL}>Assignee</span>
 				<span className="text-right">Updated</span>
 			</div>
 			{groups.map((group) => {
@@ -285,7 +291,7 @@ function IssueRow({
 				)}
 			</span>
 			<PriorityIcon priority={issue.priority} />
-			<span className="flex min-w-0 items-center gap-1 overflow-hidden @max-[600px]:hidden">
+			<span className={cn("flex min-w-0 items-center gap-1 overflow-hidden", LABELS_CELL)}>
 				{labels.shown.map((label) => (
 					<span
 						key={label}
@@ -304,7 +310,11 @@ function IssueRow({
 				) : null}
 			</span>
 			<span
-				className={cn("truncate", issue.assignee === null && "text-muted-foreground")}
+				className={cn(
+					"truncate",
+					issue.assignee === null && "text-muted-foreground",
+					ASSIGNEE_CELL,
+				)}
 				title={issue.assignee ?? undefined}
 			>
 				{issue.assignee ?? "Unassigned"}

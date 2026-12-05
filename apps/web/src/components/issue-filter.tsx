@@ -230,12 +230,12 @@ export function IssueFilterMenu({
 	});
 
 	return (
-		<div ref={bar} className="flex min-w-0 flex-wrap items-center gap-2">
+		<div ref={bar} className="flex flex-wrap items-center gap-2">
 			<Menu open={open} onOpenChange={onOpenChange}>
 				<MenuTrigger data-issue-filter="" aria-keyshortcuts="F" className={TRIGGER}>
 					<ListFilter className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
 					Filter
-					<Kbd>F</Kbd>
+					<Kbd className="@max-[640px]/header:hidden">F</Kbd>
 				</MenuTrigger>
 				<MenuContent className="min-w-44">
 					<FieldMenu field="state" label="State">

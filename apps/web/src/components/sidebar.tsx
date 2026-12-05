@@ -15,6 +15,8 @@ import {
 	Keyboard,
 	ListTodo,
 	OctagonAlert,
+	PanelLeftClose,
+	PanelLeftOpen,
 	Plus,
 	Search,
 	UserRound,
@@ -34,6 +36,7 @@ import {
 import { cn } from "../lib/cn.ts";
 import { focusSearchInput } from "../screens/search.tsx";
 import { keepFocus, newProject, reference, useShortcuts } from "../shortcuts.ts";
+import { railTooltip, toggleSidebar, useSidebarCollapsed } from "../sidebar-state.ts";
 import {
 	isArchived,
 	LOCATION_LABEL,
@@ -52,7 +55,8 @@ import { Tooltip } from "./ui/tooltip.tsx";
 
 /**
  * The sidebar of wireframe 01: the brand, the project switcher, every registered project but the archived ones (a
- * link to the projects page says how many), and the theme at its foot.
+ * link to the projects page says how many), and the theme at its foot. It is an icon rail in a window under 768 px,
+ * or when collapsed by hand (SHIP-299.6, `[`): the `rail` variant in `styles.css`.
  */
 export function Sidebar({
 	projects,
@@ -65,19 +69,27 @@ export function Sidebar({
 	archived?: number;
 }): ReactElement {
 	useGoKeys(current);
+	const collapsed = useSidebarCollapsed();
+	useShortcuts({
+		"sidebar.toggle": () => {
+			toggleSidebar();
+			return true;
+		},
+	});
 	return (
 		<nav
 			aria-label="Workspace"
-			className="flex w-60 shrink-0 flex-col border-r bg-sidebar max-md:w-14"
+			data-sidebar={collapsed ? "collapsed" : "open"}
+			className="flex w-60 shrink-0 flex-col border-r bg-sidebar rail:w-14"
 		>
-			<div className="flex h-12 shrink-0 items-center justify-between px-4 max-md:justify-center max-md:px-0">
-				<Lockup wordmarkClassName="max-md:sr-only" />
-				<span className="text-muted-foreground text-xs max-md:hidden">Workspace</span>
+			<div className="flex h-12 shrink-0 items-center justify-between px-4 rail:justify-center rail:px-0">
+				<Lockup wordmarkClassName="rail:sr-only" />
+				<span className="text-muted-foreground text-xs rail:hidden">Workspace</span>
 			</div>
-			<div className="px-3 pb-3 max-md:hidden">
+			<div className="px-3 pb-3 rail:hidden">
 				<ProjectSwitcher projects={projects ?? []} current={current} />
 			</div>
-			<div className="mx-3 border-t max-md:mx-2" />
+			<div className="mx-3 border-t rail:mx-2" />
 			<div className="flex flex-col gap-px px-2 pt-2">
 				<SearchLink current={current} />
 				<WorkspaceLink
@@ -105,9 +117,9 @@ export function Sidebar({
 					}
 				/>
 			</div>
-			<div className="mx-3 mt-2 border-t max-md:mx-2" />
+			<div className="mx-3 mt-2 border-t rail:mx-2" />
 			<ProjectsHeading />
-			<ul className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto px-2 pb-2 max-md:pt-2">
+			<ul className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto px-2 pb-2 rail:pt-2">
 				{(projects ?? []).map((project) => (
 					<li key={project.uid}>
 						<ProjectLink project={project} current={project.uid === current?.uid} />
@@ -115,7 +127,7 @@ export function Sidebar({
 					</li>
 				))}
 				{archived === 0 ? null : (
-					<li className="max-md:hidden">
+					<li className="rail:hidden">
 						<Link
 							to={PROJECTS_HREF}
 							data-archived-link=""
@@ -128,8 +140,9 @@ export function Sidebar({
 				)}
 			</ul>
 			<div className="flex shrink-0 flex-col gap-px px-2 py-2">
-				<ShortcutsButton />
-				<ThemeMenu />
+				<ShortcutsButton collapsed={collapsed} />
+				<ThemeMenu collapsed={collapsed} />
+				<CollapseButton collapsed={collapsed} />
 			</div>
 		</nav>
 	);
@@ -141,7 +154,7 @@ export function Sidebar({
  */
 function ProjectsHeading(): ReactElement {
 	return (
-		<div className="flex h-9 items-center gap-1 px-2 pt-2 max-md:hidden">
+		<div className="flex h-9 items-center gap-1 px-2 pt-2 rail:hidden">
 			<Link
 				to={PROJECTS_HREF}
 				data-projects-link=""
@@ -168,22 +181,53 @@ function ProjectsHeading(): ReactElement {
 }
 
 /** Opens the shortcut reference, as `?` does (SHIP-299.2). */
-function ShortcutsButton(): ReactElement {
+function ShortcutsButton({ collapsed }: { collapsed: boolean }): ReactElement {
 	const keys = shortcutOf("reference");
 	return (
-		<Tooltip content={titled("Keyboard shortcuts", "reference")} className="md:hidden">
+		<Tooltip content={titled("Keyboard shortcuts", "reference")} className={railTooltip(collapsed)}>
 			<button
 				type="button"
 				data-open-shortcuts=""
 				onClick={() => reference.set(true)}
 				aria-keyshortcuts={ariaKeys("reference")}
 				aria-label="Keyboard shortcuts"
-				className="flex h-7 w-full items-center gap-2 rounded-sm px-2 text-muted-foreground text-xs outline-none transition-colors duration-100 ease-out hover:bg-muted/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-2 max-md:justify-center"
+				className="flex h-7 w-full items-center gap-2 rounded-sm px-2 text-muted-foreground text-xs outline-none transition-colors duration-100 ease-out hover:bg-muted/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-2 rail:justify-center"
 			>
 				<Keyboard className="size-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
-				<span className="flex-1 text-left max-md:hidden">Keyboard shortcuts</span>
+				<span className="flex-1 text-left rail:hidden">Keyboard shortcuts</span>
 				{keys === null ? null : (
-					<Kbd className="max-md:hidden" aria-hidden="true">
+					<Kbd className="rail:hidden" aria-hidden="true">
+						{shortcutSteps(keys, mac()).join(" ")}
+					</Kbd>
+				)}
+			</button>
+		</Tooltip>
+	);
+}
+
+/**
+ * Collapses the sidebar to its rail or opens it again, as `[` does (SHIP-299.6). In a window under 768 px the rail
+ * stays whatever the choice, so the button is only there from 768 px up.
+ */
+function CollapseButton({ collapsed }: { collapsed: boolean }): ReactElement {
+	const keys = shortcutOf("sidebar.toggle");
+	const label = collapsed ? "Expand the sidebar" : "Collapse the sidebar";
+	const Icon = collapsed ? PanelLeftOpen : PanelLeftClose;
+	return (
+		<Tooltip content={titled(label, "sidebar.toggle")} className={railTooltip(collapsed)}>
+			<button
+				type="button"
+				data-sidebar-toggle=""
+				onClick={toggleSidebar}
+				aria-keyshortcuts={ariaKeys("sidebar.toggle")}
+				aria-label={label}
+				aria-expanded={!collapsed}
+				className="flex h-7 w-full items-center gap-2 rounded-sm px-2 text-muted-foreground text-xs outline-none transition-colors duration-100 ease-out hover:bg-muted/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-2 max-md:hidden rail:justify-center"
+			>
+				<Icon className="size-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+				<span className="flex-1 text-left rail:hidden">Collapse sidebar</span>
+				{keys === null ? null : (
+					<Kbd className="rail:hidden" aria-hidden="true">
 						{shortcutSteps(keys, mac()).join(" ")}
 					</Kbd>
 				)}
@@ -208,20 +252,20 @@ function ProjectLink({
 			title={locationText(project)}
 			data-location={project.location}
 			className={cn(
-				"group flex h-8 items-center gap-2 rounded-sm px-2 text-sm transition-colors duration-100 ease-out max-md:justify-center",
+				"group flex h-8 items-center gap-2 rounded-sm px-2 text-sm transition-colors duration-100 ease-out rail:justify-center",
 				current
 					? "bg-muted font-medium text-foreground"
 					: "text-foreground/85 hover:bg-muted/70 hover:text-foreground",
 			)}
 		>
 			<LocationIcon location={project.location} current={current} />
-			<span className="min-w-0 flex-1 truncate max-md:sr-only">
+			<span className="min-w-0 flex-1 truncate rail:sr-only">
 				{projectName(project)}
 				<span className="sr-only">, {LOCATION_LABEL[project.location].toLowerCase()}</span>
 			</span>
 			{state === null ? null : (
 				<span
-					className="flex items-center gap-1 text-destructive text-xs max-md:hidden"
+					className="flex items-center gap-1 text-destructive text-xs rail:hidden"
 					title={state}
 				>
 					<AlertTriangle className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
@@ -230,7 +274,7 @@ function ProjectLink({
 			)}
 			{state !== null || !isArchived(project) ? null : (
 				<span
-					className="flex items-center gap-1 text-muted-foreground text-xs max-md:hidden"
+					className="flex items-center gap-1 text-muted-foreground text-xs rail:hidden"
 					data-archived=""
 				>
 					<Archive className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
@@ -238,7 +282,7 @@ function ProjectLink({
 				</span>
 			)}
 			{project.key === null ? null : (
-				<span className="font-mono text-muted-foreground text-xs tabular-nums max-md:hidden">
+				<span className="font-mono text-muted-foreground text-xs tabular-nums rail:hidden">
 					{project.key}
 				</span>
 			)}
@@ -307,7 +351,7 @@ function ProjectViews({ project }: { project: ProjectListItem }): ReactElement {
 	const style = (active: boolean): string =>
 		cn(VIEW_LINK, active ? "bg-muted font-medium text-foreground" : "text-foreground/85");
 	return (
-		<ul className="mt-px flex flex-col gap-px pl-5 max-md:hidden">
+		<ul className="mt-px flex flex-col gap-px pl-5 rail:hidden">
 			<li>
 				<Link
 					to="/projects/$ref/overview"
@@ -486,15 +530,15 @@ function SearchLink({ current }: { current: ProjectListItem | undefined }): Reac
 			activeOptions={{ includeSearch: false }}
 			aria-keyshortcuts={ariaKeys("go.search")}
 			title={titled("Search", "go.search")}
-			className="flex h-8 items-center gap-2 rounded-sm px-2 text-foreground/85 text-sm transition-colors duration-100 ease-out hover:bg-muted/70 hover:text-foreground data-[status=active]:bg-muted data-[status=active]:font-medium data-[status=active]:text-foreground max-md:justify-center"
+			className="flex h-8 items-center gap-2 rounded-sm px-2 text-foreground/85 text-sm transition-colors duration-100 ease-out hover:bg-muted/70 hover:text-foreground data-[status=active]:bg-muted data-[status=active]:font-medium data-[status=active]:text-foreground rail:justify-center"
 		>
 			<Search
 				className="size-4 shrink-0 text-muted-foreground"
 				strokeWidth={1.5}
 				aria-hidden="true"
 			/>
-			<span className="flex-1 max-md:sr-only">Search</span>
-			<Kbd className="max-md:hidden" aria-hidden="true">
+			<span className="flex-1 rail:sr-only">Search</span>
+			<Kbd className="rail:hidden" aria-hidden="true">
 				/
 			</Kbd>
 		</Link>
@@ -521,13 +565,13 @@ function WorkspaceLink({
 			aria-keyshortcuts={ariaKeys(id)}
 			title={titled(label, id)}
 			data-workspace-link={id}
-			className="group flex h-8 items-center gap-2 rounded-sm px-2 text-foreground/85 text-sm transition-colors duration-100 ease-out hover:bg-muted/70 hover:text-foreground data-[status=active]:bg-muted data-[status=active]:font-medium data-[status=active]:text-foreground max-md:justify-center"
+			className="group flex h-8 items-center gap-2 rounded-sm px-2 text-foreground/85 text-sm transition-colors duration-100 ease-out hover:bg-muted/70 hover:text-foreground data-[status=active]:bg-muted data-[status=active]:font-medium data-[status=active]:text-foreground rail:justify-center"
 		>
 			{icon}
-			<span className="flex-1 max-md:sr-only">{label}</span>
+			<span className="flex-1 rail:sr-only">{label}</span>
 			{keys === null ? null : (
 				<Kbd
-					className="opacity-0 transition-opacity duration-100 group-hover:opacity-100 max-md:hidden"
+					className="opacity-0 transition-opacity duration-100 group-hover:opacity-100 rail:hidden"
 					aria-hidden="true"
 				>
 					{shortcutSteps(keys, mac()).join(" ")}

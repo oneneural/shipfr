@@ -73,6 +73,8 @@ export const SHORTCUTS: readonly ShortcutEntry[] = [
 		anywhere: true,
 	},
 	{ id: "back", title: "Back to the previous selection", group: "general", keys: [[["B"]]] },
+	// [ as in Linear; the sidebar is on the left (SHIP-299.6).
+	{ id: "sidebar.toggle", title: "Toggle the sidebar", group: "general", keys: [[["["]]] },
 	{ id: "go.home", title: "Home", group: "go", keys: [[["G"], ["H"]]] },
 	{ id: "go.my-work", title: "My work", group: "go", keys: [[["G"], ["W"]]] },
 	{ id: "go.projects", title: "Projects", group: "go", keys: [[["G"], ["P"]]] },
@@ -259,6 +261,8 @@ export interface CommandActions {
 	readonly showShortcuts: () => void;
 	/** Opens the new-project dialog (SHIP-299.3, ADR 0020's `createProject`). */
 	readonly createProject: () => void;
+	/** Collapses the sidebar to its rail or opens it again, and keeps the choice (SHIP-299.6). */
+	readonly toggleSidebar: () => void;
 }
 
 /** What draws beside an item: a status or priority as the list draws it, or a symbol (`palette.tsx` maps them). */
@@ -279,6 +283,7 @@ export type SymbolName =
 	| "pane"
 	| "project"
 	| "search"
+	| "sidebar"
 	| "switch"
 	| "theme-light"
 	| "theme-dark"
@@ -591,6 +596,16 @@ export const COMMANDS: readonly Command[] = [
 		shortcut: shortcutOf("reference"),
 		when: () => true,
 		run: (_context, actions) => actions.showShortcuts(),
+	},
+	{
+		id: "sidebar.toggle",
+		title: "Toggle the sidebar",
+		group: "settings",
+		keywords: ["sidebar", "collapse", "expand", "hide", "show", "rail", "navigation"],
+		icon: symbol("sidebar"),
+		shortcut: shortcutOf("sidebar.toggle"),
+		when: () => true,
+		run: (_context, actions) => actions.toggleSidebar(),
 	},
 	{
 		id: "settings.theme",

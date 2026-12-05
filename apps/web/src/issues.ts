@@ -440,22 +440,20 @@ export function invalidationsFor(event: ServiceEvent): readonly QueryPrefix[] | 
 export const MIN_LIST_WIDTH = 480;
 /** Nor does the panel. */
 export const MIN_PANEL_WIDTH = 360;
-/** Below this main-view width the two don't fit side by side, and the panel becomes a sheet over the list. */
+/** Below this main-view width the two don't fit side by side, and the panel covers the list. */
 const SHEET_BELOW = MIN_LIST_WIDTH + MIN_PANEL_WIDTH;
 /** The panel's share of the main view until someone drags it: about wireframe 01's 524 px at 1440. */
 const DEFAULT_SHARE = 0.44;
-/** A sheet is no wider than this, so some of the list still shows behind it. */
-const SHEET_WIDTH = 520;
-
 /**
  * Where the detail panel goes in a main view `area` pixels wide, and how wide it is: beside the list at the width
- * asked for (or 44 %), kept between the two minimums; or, when both minimums don't fit, a sheet over the list.
+ * asked for (or 44 %), kept between the two minimums; or, when both minimums don't fit, a sheet over the whole list
+ * (SHIP-299.6), never a narrow one over rows it cuts off. The list stays mounted under it.
  */
 export function panelLayout(
 	area: number,
 	wanted: number | null,
 ): { mode: "beside" | "sheet"; width: number } {
-	if (area < SHEET_BELOW) return { mode: "sheet", width: Math.min(area, SHEET_WIDTH) };
+	if (area < SHEET_BELOW) return { mode: "sheet", width: area };
 	const width = wanted ?? Math.round(area * DEFAULT_SHARE);
 	return {
 		mode: "beside",

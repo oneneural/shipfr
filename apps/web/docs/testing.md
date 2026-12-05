@@ -11,7 +11,7 @@ pnpm --filter @shipfr/web typecheck   # the app with its own tsconfig.json
 
 The `web` project covers the pure parts:
 
-- `src/state.ts`, `src/issues.ts`, `src/edits.ts`, `src/criteria.ts`, `src/checklist.ts`, `src/issue-view.ts`, `src/search.ts`, `src/comments.ts`, `src/docs.ts`, `src/milestones.ts`, `src/issue-refs.ts`, `src/theme.ts` and `src/places.ts`;
+- `src/state.ts`, `src/issues.ts`, `src/edits.ts`, `src/criteria.ts`, `src/checklist.ts`, `src/issue-view.ts`, `src/search.ts`, `src/comments.ts`, `src/docs.ts`, `src/milestones.ts`, `src/issue-refs.ts`, `src/theme.ts`, `src/sidebar-state.ts`, `src/hints.ts` and `src/places.ts`;
 - `src/palette.ts`, with the command registry `src/commands.ts`;
 - Home and My work's rules, `src/home.ts`, and the names you go by, `src/me.ts`;
 - the shortcut map's reading, `src/keys.ts`;
@@ -35,6 +35,7 @@ They cover:
 - creating and editing issues, with a refused move and conflicts (`web-edits`);
 - the command palette: opening, finding each kind, its issue edits, New issue, settings and focus (`web-palette`);
 - Home and My work: the sections across projects, an unavailable project, the keys, the names you go by and live changes from the CLI (`web-home`);
+- smaller windows: the list, the pane and the shortcut bar at 1280 and 768 px with nothing wrapped, overflowing or scrolling sideways, and the sidebar collapsed with `[` and kept across a reload (`web-responsive`);
 - the shortcut map: the reference, the G chords, ⌘⇧P, S, P and A on a selected and an open issue, B, and keys never firing while typing or in a menu or dialog (`web-shortcuts`);
 - search, with its keys and the index's state;
 - docs: the tree and its keys, a document and its links, a hostile document and paths outside a mount; `web-doc-live` follows a document's file on disk;

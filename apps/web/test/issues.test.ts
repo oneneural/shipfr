@@ -531,8 +531,9 @@ describe("panelLayout", () => {
 		expect(panelLayout(840, null)).toStrictEqual({ mode: "beside", width: 360 });
 	});
 
-	it("becomes a sheet over the list when both don't fit", () => {
-		expect(panelLayout(839, 400)).toStrictEqual({ mode: "sheet", width: 520 });
+	it("covers the whole list when both don't fit, whatever width was asked (SHIP-299.6)", () => {
+		expect(panelLayout(839, 400)).toStrictEqual({ mode: "sheet", width: 839 });
+		expect(panelLayout(584, null)).toStrictEqual({ mode: "sheet", width: 584 });
 		expect(panelLayout(400, null)).toStrictEqual({ mode: "sheet", width: 400 });
 	});
 });

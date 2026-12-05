@@ -1,6 +1,10 @@
 import type { ReactElement, ReactNode } from "react";
 
-/** The top of the main view: where you are (the breadcrumb), then the page's heading. */
+/**
+ * The top of the main view: where you are (the breadcrumb), then the page's heading and its controls. The controls
+ * never shrink into each other (SHIP-299.6): in a narrow header their key chips go (`@max-[640px]/header:`), and the
+ * row wraps onto a second line as a last resort.
+ */
 export function ViewHeader({
 	trail,
 	title,
@@ -24,7 +28,7 @@ export function ViewHeader({
 					</ol>
 				</nav>
 			</div>
-			<div className="flex min-h-14 items-center gap-3 border-b px-6 py-3">
+			<div className="@container/header flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 border-b px-6 py-3">
 				<h1 className="font-semibold text-base">{title}</h1>
 				{children}
 			</div>

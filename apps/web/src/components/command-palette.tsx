@@ -19,6 +19,7 @@ import {
 	Monitor,
 	Moon,
 	OctagonAlert,
+	PanelLeft,
 	PanelRight,
 	Plus,
 	Search,
@@ -69,6 +70,7 @@ import {
 } from "../palette.ts";
 import { paletteHits, queryOf } from "../search.ts";
 import { newProject, paletteRequest, reference, useShortcuts } from "../shortcuts.ts";
+import { toggleSidebar } from "../sidebar-state.ts";
 import { isArchived, projectName, projectRef } from "../state.ts";
 import { StatesContext, viewStates } from "../statuses.ts";
 import { chooseTheme, useTheme } from "../theme.ts";
@@ -94,6 +96,7 @@ const SYMBOL: Readonly<Record<SymbolName, LucideIcon>> = {
 	pane: PanelRight,
 	project: Folder,
 	search: Search,
+	sidebar: PanelLeft,
 	switch: ArrowLeftRight,
 	"theme-light": Sun,
 	"theme-dark": Moon,
@@ -340,6 +343,7 @@ export function CommandPalette({
 			setIssueView: chooseIssueView,
 			showShortcuts: () => reference.set(true),
 			createProject: () => newProject.set(true),
+			toggleSidebar,
 		}),
 		[router, navigate, view, current],
 	);

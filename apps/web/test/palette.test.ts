@@ -11,6 +11,7 @@ import {
 	type CommandContext,
 	commandsFor,
 	type IssueInFocus,
+	shortcutEntry,
 	shortcutOf,
 	shortcutSteps,
 	shortcutWords,
@@ -156,6 +157,7 @@ const actions = () => ({
 	setIssueView: vi.fn<CommandActions["setIssueView"]>(),
 	showShortcuts: vi.fn<CommandActions["showShortcuts"]>(),
 	createProject: vi.fn<CommandActions["createProject"]>(),
+	toggleSidebar: vi.fn<CommandActions["toggleSidebar"]>(),
 });
 
 describe("the command registry (SHIP-299.1)", () => {
@@ -185,6 +187,7 @@ describe("the command registry (SHIP-299.1)", () => {
 			"go.search": ["/"],
 			"go.project": ["⌘⇧P"],
 			reference: ["?"],
+			"sidebar.toggle": ["["],
 		});
 		// Every command's shortcut is its map entry's first.
 		for (const command of COMMANDS) {
@@ -235,6 +238,15 @@ describe("the command registry (SHIP-299.1)", () => {
 		expect(act.createProject).toHaveBeenCalledOnce();
 		COMMANDS.find((c) => c.id === "go.projects")?.run?.(context(), act);
 		expect(act.open).toHaveBeenCalledWith("/projects");
+	});
+
+	it("offers Toggle the sidebar from anywhere, with its key from the map (SHIP-299.6)", () => {
+		expect(ids(context())).toContain("sidebar.toggle");
+		expect(ids(context({ project: null, view: null }))).toContain("sidebar.toggle");
+		const act = actions();
+		COMMANDS.find((c) => c.id === "sidebar.toggle")?.run?.(context(), act);
+		expect(act.toggleSidebar).toHaveBeenCalledOnce();
+		expect(shortcutEntry("sidebar.toggle")?.group).toBe("general");
 	});
 
 	it("offers Go to Home and Go to My work from anywhere but themselves (SHIP-299.4)", () => {
