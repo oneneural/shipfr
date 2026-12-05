@@ -125,6 +125,10 @@ export type DiagnosticCode =
 	| "metadata.unknown_key"
 	| "workflow.invalid"
 	| "service.version_mismatch"
+	/** `service set` changed a setting a running service doesn't use until it restarts (ADR 0022). */
+	| "service.restart_needed"
+	/** `service set --network` with no port set: the network address changes at every start (ADR 0022). */
+	| "service.port_not_set"
 	| "browser.open_failed"
 	| "idempotency.replayed"
 	| "claims.unavailable"

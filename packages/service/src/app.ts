@@ -23,6 +23,7 @@ import { bodyLimit } from "hono/body-limit";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { createEventLog, type EventLog } from "./event-log.ts";
 import { DEFAULT_HEARTBEAT_MS, eventStream } from "./event-stream.ts";
+import { isLocalPeer, isLoopbackPeer } from "./network.ts";
 import { INPUT_SCHEMAS } from "./schemas.ts";
 import { NO_WEB_APP, PAGE_HEADERS, type WebApp, type WebFile } from "./web.ts";
 import { createWebSessions, type WebSessions } from "./web-auth.ts";
@@ -59,6 +60,16 @@ export interface ServiceAppOptions {
 	 * it sends is made as them: its `actor` is this name, whatever the request said (SHIP-271.8). None: no actor.
 	 */
 	readonly user?: string;
+	/**
+	 * Set when the service listens on the local network (ADR 0022): it also answers requests for `addresses()` (this
+	 * machine's own IPv4 addresses) on its port, from a peer on this machine or a private network. None: 127.0.0.1 only.
+	 */
+	readonly network?: { readonly addresses: () => readonly string[] };
+}
+
+/** What the Node adapter passes each request: the socket it came on, whose peer the network check reads. */
+interface NodeBindings {
+	readonly incoming?: { readonly socket?: { readonly remoteAddress?: string } };
 }
 
 type Method = keyof ShipfrApi;
@@ -66,8 +77,11 @@ type Method = keyof ShipfrApi;
 /** How a request to `/v1/` proved itself: the service token, or a signed-in browser's cookie. */
 type Via = "token" | "cookie";
 
-/** Why a request was refused, in `details.reason`: no valid token or cookie, a foreign Host, or a foreign page. */
-type RefusedReason = "token" | "host" | "origin";
+/**
+ * Why a request was refused, in `details.reason`: no valid token or cookie, a foreign Host, a foreign page, or (on the
+ * local network) a peer outside it.
+ */
+type RefusedReason = "token" | "host" | "origin" | "peer";
 
 /** The cookie a signed-in browser holds; the port is in its name, since browsers share cookies across ports. */
 export function sessionCookieName(port: number): string {
@@ -77,7 +91,8 @@ export function sessionCookieName(port: number): string {
 /**
  * The service's HTTP app: one `POST` route per `ShipfrApi` method, answering its `Outcome` as JSON with the HTTP
  * status of its error category, plus the status and stop routes. Every request must come for 127.0.0.1 or localhost
- * on the service's port (DNS rebinding), carry no foreign `Origin`, and carry the token.
+ * on the service's port (DNS rebinding), or with `network`, for one of this machine's own addresses on it, from a
+ * private peer (ADR 0022); carry no foreign `Origin`; and carry the token.
  */
 export function createServiceApp(options: ServiceAppOptions): Hono {
 	const { api, activity } = options;
@@ -134,18 +149,58 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 
 	app.use(async (c, next) => {
 		const port = options.port();
-		const hosts = [`127.0.0.1:${port}`, `localhost:${port}`];
+		const loopback = [`127.0.0.1:${port}`, `localhost:${port}`];
 		// The adapter builds the URL from the Host header, so this refuses a request a rebound DNS name sent here.
-		if (!hosts.includes(new URL(c.req.url).host)) {
+		const host = new URL(c.req.url).host;
+		const origin = c.req.header("origin");
+		const { network } = options;
+		// On the network, every request's peer is checked first, whatever Host it names (ADR 0022). Off it, the
+		// service listens on 127.0.0.1 only, so every peer is this machine.
+		const peer = (c.env as NodeBindings | undefined)?.incoming?.socket?.remoteAddress;
+		if (network !== undefined && !isLocalPeer(peer)) {
+			return refuse(
+				c,
+				403,
+				"peer",
+				`The service answers only this machine and private network addresses, not ${peer ?? "an unknown peer"}.`,
+			);
+		}
+		if (loopback.includes(host)) {
+			// Another machine naming 127.0.0.1 or localhost is lying about where it sent the request.
+			if (network !== undefined && !isLoopbackPeer(peer)) {
+				return refuse(
+					c,
+					403,
+					"host",
+					"The service answers requests for 127.0.0.1 or localhost only from this machine.",
+				);
+			}
+			if (origin !== undefined && !loopback.some((allowed) => origin === `http://${allowed}`)) {
+				return refuse(
+					c,
+					403,
+					"origin",
+					`The service refuses requests from the web page at ${origin}.`,
+				);
+			}
+			return next();
+		}
+		// Only an IP literal of this machine's: a DNS name, even one that resolves here, is refused (ADR 0022).
+		if (
+			network === undefined ||
+			!network.addresses().some((address) => host === `${address}:${port}`)
+		) {
 			return refuse(
 				c,
 				403,
 				"host",
-				"The service answers only requests for 127.0.0.1 or localhost on its port.",
+				network === undefined
+					? "The service answers only requests for 127.0.0.1 or localhost on its port."
+					: "The service answers only requests for 127.0.0.1, localhost or this machine's network addresses on its port.",
 			);
 		}
-		const origin = c.req.header("origin");
-		if (origin !== undefined && !hosts.some((host) => origin === `http://${host}`)) {
+		// A page on the network address may call only its own origin, never 127.0.0.1's or another address's.
+		if (origin !== undefined && origin !== `http://${host}`) {
 			return refuse(
 				c,
 				403,

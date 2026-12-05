@@ -226,14 +226,16 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
 - `shipfr index rebuild`: empties the search index (or `--project`'s part) and builds it again from the files.
 - `shipfr workspace`: the data folder, the registry path, the project count and the home.
 - `shipfr service start [--port N] [--foreground]`: starts one background service for the user on 127.0.0.1 and prints its address and pid; when one runs, reports it and changes nothing.
-  The OS picks the port unless `--port` or `SHIPFR_SERVICE_PORT` sets it.
+  The port is `--port`, else `SHIPFR_SERVICE_PORT`, else the port setting, else one the OS picks; a taken port is `service.start_failed` with `details.reason: "port_in_use"`, never another port.
   `--foreground` runs the service in this process until it stops (what the background start runs).
-  The three `service` commands take no `--project`.
-- `shipfr service status`: whether the service runs: status, address, pid, version, start time and uptime, requests answered and the data folder; not running exits 0 and says whether a stopped service left files behind.
+  The `service` commands take no `--project`.
+- `shipfr service set [--port N | --port auto] [--network | --no-network]`: keeps the service's port, and whether it also listens on the local network, in the data folder's `config.json` ([ADR 0022](../../docs/adr/0022-the-service-can-listen-on-the-local-network.md)).
+  A running service uses them once it restarts (warning `service.restart_needed`); `--network` with no port warns `service.port_not_set` ([service records](docs/output.md#service-records)).
+- `shipfr service status`: whether the service runs: status, address, its network addresses, the saved settings (when any is set), pid, version, start time and uptime, requests answered and the data folder; not running exits 0, shows the saved settings and says whether a stopped service left files behind.
 - `shipfr service stop`: asks the service to stop and waits until it has; not running is exit 0, and files a stopped service left are removed.
 - `shipfr open [--no-browser]`: opens ShipFR in your browser, signed in, on the project you are in (or `--project`; the workspace outside one): starts the service if none runs, asks it for a one-time sign-in link and opens it.
   The link works once, within 60 s, and the browser keeps a session until the service stops.
-  `--no-browser` prints the link instead.
+  `--no-browser` prints the link instead, and when the service listens on the network, the same link at each network address for a browser on another machine.
   When no browser starts, it prints the link with a `browser.open_failed` warning and exits 0.
 - `shipfr agent add <name> [--client C] [--notes TEXT]`: adds an agent profile (ADR 0014) to `agents.json` in the data folder: a unique lowercase name (`claude-1`), what it runs in, and notes.
   A name in use exits 4 with `conflict.agent_exists` ([agent profiles](docs/output.md#agent-profiles)).

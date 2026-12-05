@@ -21,6 +21,36 @@ export interface ServiceStatus {
 	readonly uptime_seconds: number | null;
 	/** Requests answered since it started, this one excluded. */
 	readonly requests: number | null;
+	/**
+	 * The addresses it answers at from the local network (`http://192.168.1.20:50445`, ADR 0022): empty when it
+	 * listens on 127.0.0.1 only, null when it isn't running.
+	 */
+	readonly network: readonly string[] | null;
+	/** The settings in the data folder's `config.json`, which the next start uses (ADR 0022). */
+	readonly settings: ServiceSettings;
+}
+
+/**
+ * The service's settings, kept as `service` in the data folder's `config.json` (ADR 0022). `port` null lets the OS
+ * pick a free port at each start; `network` true listens on the local network too.
+ */
+export interface ServiceSettings {
+	readonly port: number | null;
+	readonly network: boolean;
+}
+
+/** `shipfr service set`: each setting given changes, the others stay. `port` null goes back to a port the OS picks. */
+export interface ServiceSetInput {
+	readonly port?: number | null;
+	readonly network?: boolean;
+}
+
+/** What `shipfr service set` wrote. */
+export interface ServiceSet {
+	readonly previous: ServiceSettings;
+	readonly settings: ServiceSettings;
+	/** Whether a running service listens otherwise than these settings say, so it needs a restart to use them. */
+	readonly restart_needed: boolean;
 }
 
 export type ServiceStartOutcome = "started" | "already_running";
@@ -42,7 +72,7 @@ export interface ServiceStop {
 }
 
 export interface ServiceStartInput {
-	/** The loopback port to listen on; the OS picks a free one when left out. */
+	/** The port to listen on for this start: else `SHIPFR_SERVICE_PORT`, else the port setting, else one the OS picks. */
 	readonly port?: number;
 }
 
@@ -62,6 +92,8 @@ export interface ServiceControl {
 	 * scope's project when the scope names a registered project, and the workspace otherwise.
 	 */
 	open(input: WebOpenInput): Promise<Outcome<WebOpen>>;
+	/** Changes the service's settings in the data folder (ADR 0022); a running service uses them once it restarts. */
+	set(input: ServiceSetInput): Promise<Outcome<ServiceSet>>;
 }
 
 export interface WebOpenInput {
@@ -75,6 +107,11 @@ export interface WebOpen {
 	readonly url: string;
 	/** The service's address, `http://127.0.0.1:<port>`; the app lives at its root. */
 	readonly address: string;
+	/**
+	 * The same one-time link at each address the service answers at from the local network (ADR 0022), for a browser
+	 * on another machine; empty when it listens on 127.0.0.1 only. One code: whichever link opens first uses it.
+	 */
+	readonly network_urls: readonly string[];
 	/** When the code stops working, ISO 8601 in UTC. */
 	readonly expires_at: string;
 	/** The project the link opens; null for the workspace. */

@@ -46,6 +46,11 @@ Read commands never create it; the first write (`shipfr project add`, or `issue 
   `SHIPFR_PROJECTS_HOME` overrides it, and `~/ShipFR` is the home when neither is set.
   A `home` that isn't an absolute path string is `store.registry_invalid`.
   Nothing in the home is machine-local ([the home](#the-shipfr-home)).
+- **`service`** (top level, [ADR 0022](../../../docs/adr/0022-the-service-can-listen-on-the-local-network.md)): the local service's settings, `{ "port": 50445, "network": true }`, written by `shipfr service set` under the registry lock (`createServiceSettings`; every entry and unknown key kept, inside `service` too).
+  `port` is a whole number from 1 to 65535 (absent: the OS picks one at each start); `network` is `true` or `false` (absent: `false`, 127.0.0.1 only).
+  A setting set back to its default is removed, and `service` with it once it is empty.
+  Any other value, or a `service` that isn't an object, is `store.registry_invalid`.
+  The service reads them at every start; `--port` and `SHIPFR_SERVICE_PORT` still override the port for one start.
 - **`archived_at`** in an entry marks an archived project ([ADR 0013](../../../docs/adr/0013-ready-work-next-cross-project-dependencies-and-archived-projects.md)): a UTC timestamp to the second, in the form of `added_at`, set by `project archive` and removed by `project unarchive`.
   A value that isn't a string makes the registry `store.registry_invalid`.
   Archiving changes only that key of that entry; its other keys, unknown ones included, and every other entry stay as read.
@@ -397,7 +402,7 @@ The local service ([ADR 0003](../../../docs/adr/0003-one-local-service-per-user.
 | File | Holds | Written |
 | --- | --- | --- |
 | `service.lock` | The session, pid, host and start time | O_EXCL when the service starts, removed last when it stops |
-| `service.json` | The record clients use: `schema_version` 1, the session, pid, host, `address` (`http://127.0.0.1:<port>`), `port`, the bearer `token` and the `version` | Atomically (temp, fsync, rename) once the port is bound; removed first when it stops |
+| `service.json` | The record clients use: `schema_version` 1, the session, pid, host, `address` (`http://127.0.0.1:<port>`, also when the service listens on the network), `port`, the bearer `token` and the `version` | Atomically (temp, fsync, rename) once the port is bound; removed first when it stops |
 | `service.log` | The start line, the stop line and errors; never a request or the token | Replaced at each start |
 
 - **Private whatever the data folder's mode:** `service/` is created 0700, and on every start it must be a folder (not a link) owned by this user, or the start fails; a looser mode is set back to 0700. The three files are 0600. The data folder itself is still created 0700 when missing.

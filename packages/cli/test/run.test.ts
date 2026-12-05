@@ -216,6 +216,7 @@ function fakeService(
 		status: answer("status"),
 		stop: answer("stop"),
 		open: answer("open"),
+		set: answer("set"),
 	};
 }
 
@@ -1962,6 +1963,7 @@ describe("open", () => {
 		url: "http://127.0.0.1:4310/signin?code=c0de&to=%2Fprojects%2FATL",
 		address: "http://127.0.0.1:4310",
 		expires_at: "2026-11-30T10:01:00Z",
+		network_urls: [],
 		project: { uid: "0193", key: "ATL", name: "Atlas" },
 		started: true,
 		opened: false,
@@ -2012,6 +2014,26 @@ describe("open", () => {
 		);
 	});
 
+	it("prints the network links too with --no-browser when the service listens on the network (ADR 0022)", async () => {
+		const network = "http://192.168.1.20:50445/signin?code=c0de&to=%2Fprojects%2FATL";
+		const { code, stdout } = await run(["open", "--no-browser"], fakeApi(unused), {
+			service: fakeService({
+				open: { ...ok, value: { ...prepared, started: false, network_urls: [network] } },
+			}),
+		});
+		expect(code).toBe(0);
+		expect(stdout).toBe(
+			[
+				"Open one of these links in a browser to sign in to ShipFR (Atlas, ATL). One of them works, once, within 60 s:",
+				"On this machine:",
+				prepared.url,
+				"From another machine on your network:",
+				network,
+				"",
+			].join("\n"),
+		);
+	});
+
 	it("prints the link with a warning when no browser starts", async () => {
 		const { code, stdout, stderr } = await run(["open"], fakeApi(unused), {
 			service: fakeService({ open: ok }),
@@ -2058,6 +2080,8 @@ describe("service commands", () => {
 		started_at: "2026-11-30T10:00:00Z",
 		uptime_seconds: 3725,
 		requests: 12,
+		network: [],
+		settings: { port: null, network: false },
 	};
 	const stopped: ServiceStatus = {
 		...running,
@@ -2068,6 +2092,7 @@ describe("service commands", () => {
 		started_at: null,
 		uptime_seconds: null,
 		requests: null,
+		network: null,
 	};
 	const ok = <T>(value: T): Outcome<T> => ({ ok: true, value, warnings: [] });
 
@@ -2151,6 +2176,41 @@ describe("service commands", () => {
 		});
 	});
 
+	it("status shows the network addresses and the settings when they are set (ADR 0022)", async () => {
+		const onNetwork: ServiceStatus = {
+			...running,
+			address: "http://127.0.0.1:50445",
+			network: ["http://192.168.1.20:50445", "http://10.0.0.7:50445"],
+			settings: { port: 50445, network: true },
+		};
+		const result = await run(["service", "status"], fakeApi(ok(null)), {
+			service: fakeService({ status: ok(onNetwork) }),
+		});
+		expect(result.stdout).toBe(
+			[
+				"Status       running",
+				"Address      http://127.0.0.1:50445",
+				"Network      http://192.168.1.20:50445",
+				"Network      http://10.0.0.7:50445",
+				"Settings     port 50445, network on",
+				"PID          4242",
+				"Version      1.2.3",
+				"Started      2026-11-30T10:00:00Z (up 1h 2m)",
+				"Requests     12",
+				"Data folder  ~/Library/Application Support/shipfr",
+				"",
+			].join("\n"),
+		);
+		const off = await run(["service", "status"], fakeApi(ok(null)), {
+			service: fakeService({
+				status: ok({ ...stopped, settings: { port: 50445, network: false } }),
+			}),
+		});
+		expect(off.stdout).toBe(
+			"The ShipFR service is not running. Commands run in-process.\nSettings  port 50445, network off\n",
+		);
+	});
+
 	it("status says when it isn't running, exit 0, and mentions files left behind", async () => {
 		const plain = await run(["service", "status"], fakeApi(ok(null)), {
 			service: fakeService({ status: ok(stopped) }),
@@ -2225,6 +2285,75 @@ describe("service commands", () => {
 			command: "service.stop",
 			error: { code: "service.unavailable", category: "store_unavailable", retryable: true },
 		});
+	});
+
+	it("set saves the port and the network setting, and says when a running service needs a restart (ADR 0022)", async () => {
+		const seen: [string, unknown][] = [];
+		const saved = {
+			previous: { port: null, network: false },
+			settings: { port: 50445, network: true },
+			restart_needed: true,
+		};
+		const warning = {
+			code: "service.restart_needed",
+			severity: "warning",
+			message: "The running service keeps its port and network until it restarts.",
+		} as const;
+		const service = fakeService({ set: { ok: true, value: saved, warnings: [warning] } }, seen);
+		const text = await run(["service", "set", "--port", "50445", "--network"], fakeApi(ok(null)), {
+			service,
+		});
+		expect(text).toStrictEqual({
+			code: 0,
+			stdout:
+				"Saved the service's settings: port 50445, network on.\nThe running service uses them once it restarts.\n",
+			stderr:
+				"warning: The running service keeps its port and network until it restarts. (service.restart_needed)\n",
+		});
+		const json = await run(
+			["service", "set", "--port", "auto", "--no-network", "--json"],
+			fakeApi(ok(null)),
+			{
+				service,
+			},
+		);
+		expect(JSON.parse(json.stdout)).toStrictEqual({
+			schema_version: 1,
+			ok: true,
+			command: "service.set",
+			data: saved,
+			meta: { warnings: [warning] },
+		});
+		expect(seen).toStrictEqual([
+			["set", { port: 50445, network: true }],
+			["set", { port: null, network: false }],
+		]);
+		const same = await run(["service", "set", "--no-network"], fakeApi(ok(null)), {
+			service: fakeService({
+				set: ok({
+					previous: { port: null, network: false },
+					settings: { port: null, network: false },
+					restart_needed: false,
+				}),
+			}),
+		});
+		expect(same.stdout).toBe(
+			"The service's settings stay: port auto, network off.\nThe next start uses them.\n",
+		);
+	});
+
+	it.each([
+		[["service", "set"], "service set needs --port, --network or --no-network."],
+		[["service", "set", "--port", "0"], "--port needs a whole number from 1 to 65535"],
+		[["service", "set", "--port", "65536"], "--port needs a whole number from 1 to 65535"],
+		[["service", "set", "--port", "4.5"], "--port needs a whole number from 1 to 65535"],
+		[["service", "set", "--network", "--project", "ATL"], "service set takes no --project."],
+	])("set refuses %j as a usage error, changing nothing", async (args, message) => {
+		const seen: [string, unknown][] = [];
+		const result = await run(args, fakeApi(ok(null)), { service: fakeService({}, seen) });
+		expect(result.code).toBe(2);
+		expect(result.stderr).toContain(message);
+		expect(seen).toStrictEqual([]);
 	});
 
 	it("names the service command in a usage error's envelope", async () => {

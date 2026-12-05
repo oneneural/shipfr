@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net";
 import { createAdaptorServer } from "@hono/node-server";
 import type {
 	ImageReader,
+	ServiceSettings,
 	ServiceStatus,
 	ShipfrApi,
 	ShipfrError,
@@ -11,10 +12,14 @@ import type {
 import { type ServiceFiles, type ServiceLock, serviceLockFor } from "@shipfr/store";
 import { createServiceApp } from "./app.ts";
 import { createEventLog, type EventLog } from "./event-log.ts";
+import { ANY_IPV4, machineAddresses } from "./network.ts";
 import type { ProjectWatching } from "./watch.ts";
 import type { WebApp } from "./web.ts";
 
-/** The address the service listens on; nothing listens on any other interface. */
+/**
+ * The address the service listens on, and the one this machine's clients use. Nothing listens on another interface
+ * unless the network setting is on (ADR 0022).
+ */
 export const LOOPBACK = "127.0.0.1";
 
 /** The idle timeout when none is set: 30 minutes with no request. */
@@ -57,6 +62,16 @@ export interface RunServiceOptions {
 	readonly files: ServiceFiles;
 	/** 0 lets the OS pick a free port. */
 	readonly port: number;
+	/**
+	 * Listen on the local network too (ADR 0022): on every IPv4 interface, answering for this machine's own addresses
+	 * from private peers, and never stopping when idle. False by default: 127.0.0.1 only.
+	 */
+	readonly network?: boolean;
+	/** This machine's network addresses the service answers for; read from its interfaces by default (tests fake it). */
+	readonly addresses?: () => readonly string[];
+	/** The settings in `config.json` it started with, for its status (ADR 0022). The defaults when left out. */
+	readonly settings?: ServiceSettings;
+	/** With `network` off, how long with no request before it stops itself. */
 	readonly idleMs: number;
 	readonly version: string;
 	readonly pid: number;
@@ -80,9 +95,9 @@ export type RunServiceResult =
 	| { readonly kind: "failed"; readonly error: ShipfrError };
 
 /**
- * Runs the service: takes the lock, listens on 127.0.0.1, settles interrupted writes, starts watching, then writes the
- * record clients find it by. It stops on
- * request, on a signal, or after `idleMs` with no request: it removes its record first (so a record with nothing
+ * Runs the service: takes the lock, listens on 127.0.0.1 (or with `network`, on every IPv4 interface), settles
+ * interrupted writes, starts watching, then writes the record clients find it by. It stops on request, on a signal,
+ * or (with `network` off) after `idleMs` with no request: it removes its record first (so a record with nothing
  * listening is always stale), finishes requests in flight, closes, and releases its lock.
  */
 export async function runService(options: RunServiceOptions): Promise<RunServiceResult> {
@@ -105,6 +120,9 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 	const stopped = new Promise<void>((resolve) => {
 		markStopped = resolve;
 	});
+	const network = options.network === true;
+	const addresses = options.addresses ?? machineAddresses;
+	const settings = options.settings ?? { port: null, network: false };
 	const address = (): string => `http://${LOOPBACK}:${port}`;
 	const status = (requests: number): ServiceStatus => ({
 		running: true,
@@ -116,12 +134,17 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 		started_at: startedAt.toISOString().replace(/\.\d{3}Z$/, "Z"),
 		uptime_seconds: Math.max(0, Math.floor((now().getTime() - startedAt.getTime()) / 1000)),
 		requests,
+		network: network ? addresses().map((host) => `http://${host}:${port}`) : [],
+		settings,
 	});
 
+	// On the network the service is there to be reached from other machines, so it never stops when idle (ADR 0022).
 	const armIdle = (): void => {
 		if (timer !== undefined) clearTimeout(timer);
 		timer =
-			inFlight === 0 && !stopping ? setTimeout(() => stop("idle"), options.idleMs) : undefined;
+			inFlight === 0 && !stopping && !network
+				? setTimeout(() => stop("idle"), options.idleMs)
+				: undefined;
 	};
 
 	const { watching } = options;
@@ -137,6 +160,7 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 		...(options.web === undefined ? {} : { web: options.web }),
 		...(options.user === undefined ? {} : { user: options.user }),
 		...(options.images === undefined ? {} : { images: options.images }),
+		...(network ? { network: { addresses } } : {}),
 		activity: {
 			begin: () => {
 				inFlight += 1;
@@ -186,10 +210,11 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 		})();
 	}
 
+	const host = network ? ANY_IPV4 : LOOPBACK;
 	try {
 		await new Promise<void>((resolve, reject) => {
 			server.once("error", reject);
-			server.listen(options.port, LOOPBACK, () => {
+			server.listen(options.port, host, () => {
 				server.off("error", reject);
 				resolve();
 			});
@@ -198,17 +223,21 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 		await files.releaseLock(session).catch(() => undefined);
 		const reason = error instanceof Error ? error.message : String(error);
 		log(`${now().toISOString()} could not listen: ${reason}`);
+		// A port that is taken is never swapped for another: the address must stay what the settings say (ADR 0022).
+		const taken = (error as { code?: unknown }).code === "EADDRINUSE";
 		return {
 			kind: "failed",
-			error: {
-				code: "service.start_failed",
-				message: `The service could not listen on ${LOOPBACK}:${options.port}: ${reason}`,
-				hint:
-					options.port === 0
-						? "Try again in a moment."
-						: "Choose another port with --port, or leave it out so the OS picks a free one.",
-				details: { port: options.port },
-			},
+			error: taken
+				? portInUse(options.port, host)
+				: {
+						code: "service.start_failed",
+						message: `The service could not listen on ${host}:${options.port}: ${reason}`,
+						hint:
+							options.port === 0
+								? "Try again in a moment."
+								: "Choose another port with `shipfr service set --port <port>` or `--port`, or let the OS pick one: `shipfr service set --port auto`.",
+						details: { port: options.port, host },
+					},
 		};
 	}
 	port = (server.address() as AddressInfo).port;
@@ -245,7 +274,26 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 	options.onShutdownSignal?.(() => stop("signal"));
 	armIdle();
 	log(`${now().toISOString()} started at ${address()} (pid ${pid}, shipfr ${version})`);
+	if (network) {
+		const reached = status(0).network ?? [];
+		log(
+			`${now().toISOString()} listening on the local network${reached.length === 0 ? " (this machine has no network address yet)" : ` at ${reached.join(", ")}`}`,
+		);
+	}
 	return { kind: "started", status: status(0), stopped, stop };
+}
+
+/**
+ * The error for a port another program holds (ADR 0022): the service never moves to another port, so the address
+ * stays what the settings say.
+ */
+export function portInUse(port: number, host: string): ShipfrError {
+	return {
+		code: "service.start_failed",
+		message: `Port ${port} is in use by another program, so the service could not listen on ${host}:${port}.`,
+		hint: "Stop the program that uses it, or choose another port: `shipfr service set --port <port>`, or `--port <port>` for one start.",
+		details: { reason: "port_in_use", port, host },
+	};
 }
 
 /**

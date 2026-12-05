@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { API_ROUTES, type ShipfrApi } from "@shipfr/contracts";
-import { createServiceFiles } from "@shipfr/store";
+import { createServiceFiles, createServiceSettings } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
 import { testPorts } from "../../../test/ports.ts";
 import { createServiceControl } from "../src/service-control.ts";
@@ -29,6 +29,7 @@ describe("service stop", () => {
 		let checks = 0;
 		const control = createServiceControl({
 			files,
+			settings: createServiceSettings(files.dataFolder),
 			version: "0.0.0-test",
 			env: {},
 			pid: process.pid,
@@ -62,6 +63,7 @@ describe("service stop", () => {
 		let closed = false;
 		const control = createServiceControl({
 			files,
+			settings: createServiceSettings(files.dataFolder),
 			version: "0.0.0-test",
 			env: {},
 			pid: process.pid,

@@ -76,3 +76,6 @@ A ```mermaid block in a document or an issue body draws as a diagram ([how](../.
   - there are no at-rules, image functions or escapes, no event handler attributes, and no links but to the diagram's own parts.
 - A diagram's text can't change mermaid's security level, layout, theme, CSS or HTML labels.
 
+## 2026-12-05: Signing in from another machine (SHIP-318)
+
+With network listening on ([ADR 0022](0022-the-service-can-listen-on-the-local-network.md)), `shipfr open --no-browser` prints the same one-time link at each of the machine's network addresses, so a browser on another machine can sign in. Minting a code still needs the token, a code still works once within 60 s, and the cookie is the same `HttpOnly; SameSite=Strict` cookie, kept for the address the link used. It can't be `Secure`, because the network connection is plain HTTP.

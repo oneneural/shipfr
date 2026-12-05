@@ -49,7 +49,10 @@ export function registerService(cli: Runner, program: Command): void {
 		.description(
 			"start the service in the background (one per user and data folder), or report the one running",
 		)
-		.option("--port <port>", "the loopback port to listen on (default: a free one the OS picks)")
+		.option(
+			"--port <port>",
+			"the port to listen on this time (default: the port setting, else a free one the OS picks)",
+		)
 		.option("--foreground", "run the service in this terminal until it stops")
 		.action(async (_options: unknown, command: Command) => {
 			cli.ran = "service.start";
@@ -97,6 +100,47 @@ export function registerService(cli: Runner, program: Command): void {
 			cli.report("service.stop", await cli.io.service.stop(), (value, here) =>
 				human.serviceStop(value, here),
 			);
+		});
+
+	service
+		.command("set")
+		.description(
+			"keep the service's port, and whether it listens on your local network, for every start",
+		)
+		.option(
+			"--port <port>",
+			"the port to listen on at every start, such as --port 50445; `auto` lets the OS pick one again",
+		)
+		.option(
+			"--network",
+			"also listen on your local network, at this machine's address (plain HTTP; see the guide)",
+		)
+		.option("--no-network", "listen on 127.0.0.1 only (the default)")
+		.action(async (_options: unknown, command: Command) => {
+			cli.ran = "service.set";
+			const options = command.optsWithGlobals<{
+				port?: string;
+				network?: boolean;
+				project?: string;
+			}>();
+			if (options.project !== undefined) return cli.usage("service set takes no --project.");
+			let port: number | null | undefined;
+			if (options.port !== undefined) {
+				port = options.port === "auto" ? null : parsePort(options.port);
+				if (port === undefined) {
+					return cli.usage(
+						"--port needs a whole number from 1 to 65535, such as --port 50445, or auto.",
+					);
+				}
+			}
+			if (port === undefined && options.network === undefined) {
+				return cli.usage("service set needs --port, --network or --no-network.");
+			}
+			const outcome = await cli.io.service.set({
+				...(port === undefined ? {} : { port }),
+				...(options.network === undefined ? {} : { network: options.network }),
+			});
+			cli.report("service.set", outcome, (value, here) => human.serviceSet(value, here));
 		});
 
 	program

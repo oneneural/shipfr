@@ -5,6 +5,8 @@ import {
 	type ImageReader,
 	type Outcome,
 	type ServiceControl,
+	type ServiceSet,
+	type ServiceSettings,
 	type ServiceStart,
 	type ServiceStartInput,
 	type ServiceStatus,
@@ -14,10 +16,13 @@ import {
 	type WebOpen,
 } from "@shipfr/contracts";
 import {
+	ANY_IPV4,
 	createEventLog,
 	DEFAULT_IDLE_MS,
 	type EventLog,
+	LOOPBACK,
 	type ProjectWatching,
+	portInUse,
 	runService,
 	type WebApp,
 } from "@shipfr/service";
@@ -26,11 +31,14 @@ import {
 	type ServiceFiles,
 	type ServiceFilesState,
 	type ServiceRecord,
+	type ServiceSettingsFile,
 	staleFiles,
 } from "@shipfr/store";
 
 export interface ServiceControlDeps {
 	readonly files: ServiceFiles;
+	/** The service's settings in the data folder's `config.json` (ADR 0022), read at every start. */
+	readonly settings: ServiceSettingsFile;
 	readonly version: string;
 	readonly env: Readonly<Record<string, string | undefined>>;
 	/** The Node binary and the shipfr script, to start the service as a new process. */
@@ -82,7 +90,7 @@ type Probe =
 
 /** `shipfr service start`, `status` and `stop`, and the service itself with `start --foreground`. */
 export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
-	const { files } = deps;
+	const { files, settings } = deps;
 	const alive = deps.alive ?? isProcessAlive;
 
 	const probe = async (): Promise<Probe> => {
@@ -127,7 +135,11 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 		}
 	};
 
-	const notRunning = (state: ServiceFilesState, unreachable: boolean): ServiceStatus => {
+	const notRunning = (
+		state: ServiceFilesState,
+		unreachable: boolean,
+		saved: ServiceSettings,
+	): ServiceStatus => {
 		const stale = staleFiles(state, { unreachable });
 		return {
 			running: false,
@@ -139,6 +151,8 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 			started_at: null,
 			uptime_seconds: null,
 			requests: null,
+			network: null,
+			settings: saved,
 		};
 	};
 
@@ -149,15 +163,18 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 		async status() {
 			return guard(async () => {
 				const now = await settle();
-				if (now.kind === "running") return success(now.status);
 				if (now.kind === "busy") return unresponsive(now, files);
-				return success(notRunning(now.state, now.unreachable));
+				// The settings the next start uses, read now: a running service reports the ones it started with.
+				const saved = await settings.read();
+				if (now.kind === "running") return success({ ...now.status, settings: saved });
+				return success(notRunning(now.state, now.unreachable, saved));
 			});
 		},
 
 		async start(input) {
 			return guard(async () => {
-				const port = portOf(input, deps.env);
+				const saved = await settings.read();
+				const port = portOf(input, deps.env, saved);
 				if (!port.ok) return port;
 				const before = await settle();
 				if (before.kind === "running") return already(before.status);
@@ -211,6 +228,14 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 					if (exited !== undefined) break;
 				}
 				const tail = await files.readLogTail(5);
+				// The service's own words for a taken port, rather than "exited" (ADR 0022).
+				if (exited !== undefined && port.value !== 0 && tail.includes("EADDRINUSE")) {
+					const error = portInUse(port.value, saved.network ? ANY_IPV4 : LOOPBACK);
+					return {
+						ok: false,
+						error: { ...error, details: { ...error.details, log: files.logPath, log_tail: tail } },
+					};
+				}
 				return failure(
 					"service.start_failed",
 					exited === undefined
@@ -226,7 +251,8 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 
 		async serve(input) {
 			return guard(async () => {
-				const port = portOf(input, deps.env);
+				const saved = await settings.read();
+				const port = portOf(input, deps.env, saved);
 				if (!port.ok) return port;
 				const idle = idleOf(deps.env);
 				if (!idle.ok) return idle;
@@ -244,6 +270,8 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 					...(recover === undefined ? {} : { recover }),
 					files,
 					port: port.value,
+					network: saved.network,
+					settings: saved,
 					idleMs: idle.value,
 					version: deps.version,
 					pid: deps.pid,
@@ -338,14 +366,58 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 					project === null ? "/" : `/projects/${encodeURIComponent(project.key ?? project.uid)}`;
 				const query = new URLSearchParams({ code: code.value.code });
 				if (to !== "/") query.set("to", to);
+				const link = (base: string): string => `${base}${WEB_SIGN_IN_ROUTE}?${query.toString()}`;
 				return success({
-					url: `${record.address}${WEB_SIGN_IN_ROUTE}?${query.toString()}`,
+					url: link(record.address),
 					address: record.address,
+					network_urls: (now.status.network ?? []).map(link),
 					expires_at: code.value.expires_at,
 					project,
 					started: start.value.outcome === "started",
 					opened: false,
 				} satisfies WebOpen);
+			});
+		},
+
+		async set(input) {
+			return guard(async () => {
+				const written = await settings.set(input);
+				const now = await probe();
+				const next = written.settings;
+				let restart = false;
+				if (now.kind === "running") {
+					// What the running service does, against what the settings now ask for.
+					const listening = now.status.settings.network;
+					const port = Number(new URL(now.record.address).port);
+					restart = listening !== next.network || (next.port !== null && next.port !== port);
+				}
+				const outcome: Outcome<ServiceSet> = {
+					ok: true,
+					value: { ...written, restart_needed: restart },
+					warnings: [
+						...(restart
+							? [
+									{
+										code: "service.restart_needed" as const,
+										severity: "warning" as const,
+										message:
+											"The running service keeps its port and network until it restarts: run `shipfr service stop`, and the next command, `shipfr open` or `shipfr service start` starts it with these settings.",
+									},
+								]
+							: []),
+						...(next.network && next.port === null
+							? [
+									{
+										code: "service.port_not_set" as const,
+										severity: "warning" as const,
+										message:
+											"No port is set, so the network address changes at every start: set one with `shipfr service set --port <port>`.",
+									},
+								]
+							: []),
+					],
+				};
+				return outcome;
 			});
 		},
 	};
@@ -370,14 +442,15 @@ function unresponsive(
 	});
 }
 
-/** The port: `--port`, else `SHIPFR_SERVICE_PORT`, else 0 (the OS picks). */
+/** The port: `--port`, else `SHIPFR_SERVICE_PORT`, else the port setting (ADR 0022), else 0 (the OS picks). */
 function portOf(
 	input: ServiceStartInput,
 	env: Readonly<Record<string, string | undefined>>,
+	saved: ServiceSettings,
 ): Outcome<number> {
 	if (input.port !== undefined) return success(input.port);
 	const text = env.SHIPFR_SERVICE_PORT ?? "";
-	if (text === "") return success(0);
+	if (text === "") return success(saved.port ?? 0);
 	const port = /^\d{1,5}$/.test(text) ? Number(text) : Number.NaN;
 	return port >= 1 && port <= 65535
 		? success(port)
