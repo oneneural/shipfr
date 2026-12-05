@@ -17,6 +17,7 @@ import { revisionOf } from "@shipfr/markdown";
 import { describe, expect, it } from "vitest";
 import { createFileContentStore, createFileProjectLocks, type FileOps } from "../src/index.ts";
 import { bind, failing } from "./failing-ops.ts";
+import { QUEUED_LOCK, queues } from "./queued.ts";
 import { snapshot, tempFolder } from "./temp.ts";
 
 const ISSUE = [
@@ -358,8 +359,8 @@ describe("project locks", () => {
 		expect(readdirSync(join(data, "locks"))).toStrictEqual([]);
 	});
 
-	it("serialises two writers on one project", async () => {
-		const locks = createFileProjectLocks(join(tempFolder(), "data"));
+	it("serialises two writers on one project", queues, async () => {
+		const locks = createFileProjectLocks(join(tempFolder(), "data"), QUEUED_LOCK);
 		const order: string[] = [];
 		const work = (name: string) => async () => {
 			order.push(`${name} in`);

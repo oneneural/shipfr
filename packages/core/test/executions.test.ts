@@ -570,7 +570,8 @@ describe("concurrent writers to one execution", () => {
 		value(await t.start(A));
 		t.ports.locks.queue = true;
 		// Each append yields between its read and its write, so without the lock the second would overwrite the first.
-		t.ports.content.duringAppend = () => new Promise((resolve) => setTimeout(resolve, 1));
+		// A yield with no duration (SHIP-313): the lock alone decides the order, whatever the machine's load.
+		t.ports.content.duringAppend = () => new Promise((resolve) => setImmediate(resolve));
 		const detail = {
 			uid: ATLAS_UID,
 			key: "ATL",

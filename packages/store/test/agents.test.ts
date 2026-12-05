@@ -5,6 +5,7 @@ import type { AgentsDecision } from "@shipfr/core";
 import { describe, expect, it } from "vitest";
 import { createFileAgents } from "../src/index.ts";
 import { failing } from "./failing-ops.ts";
+import { QUEUED_LOCK, queues } from "./queued.ts";
 import { snapshot, tempFolder } from "./temp.ts";
 
 const profile = (name: string, extra: Partial<AgentProfile> = {}): AgentProfile => ({
@@ -126,10 +127,12 @@ describe("adding and removing agent profiles", () => {
 		});
 	});
 
-	it("keeps every one of concurrent adds", async () => {
+	it("keeps every one of concurrent adds", queues, async () => {
 		const data = tempFolder();
 		const names = ["a", "b", "c", "d", "e"];
-		await Promise.all(names.map((n) => createFileAgents(data).update(add(profile(n)))));
+		await Promise.all(
+			names.map((n) => createFileAgents(data, { lock: QUEUED_LOCK }).update(add(profile(n)))),
+		);
 		const { agents } = await createFileAgents(data).read();
 		expect(agents.map((a) => a.name).sort()).toStrictEqual(names);
 	});

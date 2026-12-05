@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { spawns } from "../../../test/timeouts.ts";
 import { createFileRegistry } from "../src/index.ts";
 import { failing, type Step } from "./failing-ops.ts";
+import { QUEUED_LOCK, queues } from "./queued.ts";
 import { snapshot, tempFolder } from "./temp.ts";
 
 const entry = (n: number): RegistryEntry => ({
@@ -136,9 +137,10 @@ describe("updating the registry", () => {
 		});
 	});
 
-	it("keeps both of two concurrent adds", async () => {
+	it("keeps both of two concurrent adds", queues, async () => {
 		const data = tempFolder();
-		await Promise.all([1, 2, 3, 4, 5].map((n) => createFileRegistry(data).update(add(entry(n)))));
+		const queued = () => createFileRegistry(data, { lock: QUEUED_LOCK });
+		await Promise.all([1, 2, 3, 4, 5].map((n) => queued().update(add(entry(n)))));
 		const { entries } = await createFileRegistry(data).read();
 		expect(entries.map((e) => e.uid).sort()).toStrictEqual(
 			[1, 2, 3, 4, 5].map((n) => entry(n).uid),
@@ -306,12 +308,13 @@ describe("moving a registry entry", () => {
 		expect((await registry.read()).entries.at(-1)).toStrictEqual(added);
 	});
 
-	it("keeps an add and a move that race", async () => {
+	it("keeps an add and a move that race", queues, async () => {
 		const data = tempFolder();
 		await createFileRegistry(data).update(add(entry(1)));
+		const queued = () => createFileRegistry(data, { lock: QUEUED_LOCK });
 		await Promise.all([
-			createFileRegistry(data).update(add(entry(2))),
-			createFileRegistry(data).update(move({ ...entry(1), path: "/work/p1" })),
+			queued().update(add(entry(2))),
+			queued().update(move({ ...entry(1), path: "/work/p1" })),
 		]);
 		const { entries } = await createFileRegistry(data).read();
 		expect(entries).toContainEqual({ ...entry(1), path: "/work/p1" });
