@@ -1,8 +1,10 @@
 import type {
 	AddProjectResult,
+	ProjectArchiveResult,
 	ProjectDetail,
 	ProjectList,
 	ProjectSummary,
+	ProjectUnregisterResult,
 	RelocateProjectResult,
 	WorkspaceInfo,
 } from "@shipfr/contracts";
@@ -34,18 +36,21 @@ export function projectList({ projects, home }: ProjectList, ctx: HumanContext):
 		issueCount(p.issue_count),
 		p.location,
 		tilde(p.path, ctx.home),
-		STATE_LABEL[p.state],
+		marks(p),
 	]);
 	const table = columns([["KEY", "NAME", "ISSUES", "IN", "PATH", ""], ...rows]).map(
 		(line, index) => {
 			if (index === 0) return style.dim(line);
 			const project = projects[index - 1];
-			return project !== undefined && project.state !== "ok" ? style.warning(line) : line;
+			if (project === undefined) return line;
+			if (project.state !== "ok") return style.warning(line);
+			return archivedAt(project) === null ? line : style.dim(line);
 		},
 	);
 	const troubled = projects.filter((p) => p.diagnostics.some((d) => d.severity !== "note"));
 	const inHome = projects.filter((p) => p.location === "home").length;
-	const summary = `${count(projects.length, "project")}, ${inHome} in the home (${tilde(home.path, ctx.home)})${troubled.length > 0 ? `, ${troubled.length} with problems` : ""}`;
+	const archived = projects.filter((p) => archivedAt(p) !== null).length;
+	const summary = `${count(projects.length, "project")}, ${inHome} in the home (${tilde(home.path, ctx.home)})${archived > 0 ? `, ${archived} archived` : ""}${troubled.length > 0 ? `, ${troubled.length} with problems` : ""}`;
 	const problems = projects
 		.filter((p) => p.diagnostics.length > 0)
 		.map((p) => `${style.bold(heading(p, ctx))}\n${diagnosticLines(p.diagnostics, ctx)}`);
@@ -65,6 +70,14 @@ export function projectDetail(project: ProjectDetail, ctx: HumanContext): string
 		["Path", tilde(project.path, ctx.home)],
 		["UID", project.uid],
 		["State", project.state === "ok" ? "ok" : STATE_LABEL[project.state]],
+		...(archivedAt(project) === null
+			? []
+			: [
+					["Archived", `${archivedAt(project)} (read only: unarchive to work in it)`] as [
+						string,
+						string,
+					],
+				]),
 		["Issues", issueCount(project.issue_count)],
 		["Added", project.added_at],
 		...(project.git === null
@@ -226,6 +239,45 @@ function branchChange(result: RelocateProjectResult): (readonly [string, string]
 		lines.push(["Was", shortRef(result.previous_home_branch)]);
 	}
 	return lines;
+}
+
+/** `project archive` and `project unarchive`: what changed, and the command that undoes it. */
+export function archiveResult(
+	{ changed, project, undo }: ProjectArchiveResult,
+	ctx: HumanContext,
+): string {
+	const { style } = ctx;
+	const shown = heading(project, ctx);
+	const archived = archivedAt(project) !== null;
+	const line = changed
+		? archived
+			? `Archived ${shown}. Its issues stay readable; writes and claims are refused until it is unarchived.`
+			: `Unarchived ${shown}. It is offered as ready work and can be written again.`
+		: archived
+			? `${shown} was already archived (since ${project.archived_at}). Nothing changed.`
+			: `${shown} is not archived. Nothing changed.`;
+	return `${line}\nNo project file was written: only this machine's registry.\n${style.dim(`Undo: ${undo}`)}\n`;
+}
+
+/** `project unregister`: what is gone, and how to bring it back. */
+export function unregisterResult(
+	{ project, undo }: ProjectUnregisterResult,
+	ctx: HumanContext,
+): string {
+	const { style } = ctx;
+	return `Unregistered ${heading(project, ctx)}. Its files are untouched; ShipFR no longer lists or searches it on this machine.\n${style.dim(`Undo: ${undo}`)}\n`;
+}
+
+/** The last column of a project list row: its state, and Archived. */
+function marks(project: ProjectSummary): string {
+	return [STATE_LABEL[project.state], archivedAt(project) === null ? "" : "archived"]
+		.filter((mark) => mark !== "")
+		.join(", ");
+}
+
+/** When the project was archived; null when it isn't, or the service is older than archiving (SHIP-300.7). */
+function archivedAt(project: ProjectSummary): string | null {
+	return project.archived_at ?? null;
 }
 
 function issueCount(n: number | null): string {

@@ -307,7 +307,7 @@ describe("editIssue", () => {
 		expect(ports.locks.taken).toStrictEqual([]);
 	});
 
-	it("fails with not_found.project for a project missing on disk", async () => {
+	it("fails with project.unavailable for a project missing on disk (SHIP-300.7)", async () => {
 		const content = new MemoryContent().folder(ROOT);
 		const ports = memoryPorts(
 			content,
@@ -320,7 +320,7 @@ describe("editIssue", () => {
 				status: "done",
 			}),
 		);
-		expect(failed.code).toBe("not_found.project");
+		expect(failed.code).toBe("project.unavailable");
 	});
 
 	it("reports a lock failure from the port as that error", async () => {

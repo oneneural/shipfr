@@ -240,7 +240,7 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 }
 
 /**
- * The api, with a project add, create or relocate, and a mount or unmount, answering only once the watching follows it, so a
+ * The api, with a project add, create, relocate or unregister, and a mount or unmount, answering only once the watching follows it, so a
  * client that changes a file right after can count on the event.
  */
 function followProjects(api: ShipfrApi, watching: ProjectWatching): ShipfrApi {
@@ -258,6 +258,12 @@ function followProjects(api: ShipfrApi, watching: ProjectWatching): ShipfrApi {
 		},
 		createProject: async (input) => {
 			const result = await api.createProject(input);
+			await watching.settled();
+			return result;
+		},
+		// An unregistered project is no longer watched once this answers.
+		unregisterProject: async (input) => {
+			const result = await api.unregisterProject(input);
 			await watching.settled();
 			return result;
 		},

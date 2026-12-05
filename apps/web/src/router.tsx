@@ -15,6 +15,7 @@ import { projectsQuery } from "./api.ts";
 import { CommandPalette } from "./components/command-palette.tsx";
 import { NewProjectDialog } from "./components/new-project.tsx";
 import { PausedNotice } from "./components/paused-notice.tsx";
+import { ArchivedNotice } from "./components/project-notice.tsx";
 import { ShortcutHost } from "./components/shortcut-host.tsx";
 import { Sidebar } from "./components/sidebar.tsx";
 import { StatusBar } from "./components/status-bar.tsx";
@@ -30,7 +31,7 @@ import { Projects } from "./screens/projects.tsx";
 import { SearchView } from "./screens/search.tsx";
 import { SignedOut } from "./screens/signed-out.tsx";
 import { plainSearch, searchParams } from "./search.ts";
-import { accessOf, findProject, projectRef } from "./state.ts";
+import { accessOf, findProject, isArchived, offeredProjects, projectRef } from "./state.ts";
 import { type IssueScope, viewParams } from "./view.ts";
 
 /** The frame of wireframe 01: sidebar, main view and status bar; or the signed-out page in its place. */
@@ -46,13 +47,17 @@ function Shell(): ReactElement {
 	// The project in view: the one the URL is in, or the one the search view is scoped to.
 	const ref = params.ref ?? searchProject;
 	const current = list !== undefined && ref !== undefined ? findProject(list, ref) : undefined;
+	// Archived projects are listed on the projects page, not offered in the sidebar or the palette (ADR 0013).
+	const offered = list === undefined ? undefined : offeredProjects(list, current);
+	const archived = list?.filter(isArchived).length ?? 0;
 	return (
 		<div className="flex h-dvh flex-col">
 			<div className="flex min-h-0 flex-1">
-				<Sidebar projects={list} current={current} />
+				<Sidebar projects={offered} current={current} archived={archived} />
 				{/* Focus that a shortcut's view change dropped lands here for a moment (`keepFocus`), never in the void. */}
 				<main className="flex min-w-0 flex-1 flex-col outline-none">
 					{current === undefined ? null : <PausedNotice key={current.uid} project={current} />}
+					{current === undefined ? null : <ArchivedNotice project={current} />}
 					{projects.isError ? (
 						<Problem message={projects.error.message} />
 					) : list === undefined ? null : (
@@ -61,7 +66,7 @@ function Shell(): ReactElement {
 				</main>
 			</div>
 			<StatusBar connection={live.connection} projects={list} current={current} />
-			{list === undefined ? null : <CommandPalette projects={list} current={current} />}
+			{offered === undefined ? null : <CommandPalette projects={offered} current={current} />}
 			<ShortcutHost />
 			<NewProjectDialog />
 		</div>

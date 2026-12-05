@@ -40,7 +40,7 @@ export const STATE_LABEL: Readonly<Record<ProjectState, string>> = {
 	ok: "",
 	read_only: "read-only",
 	invalid: "invalid",
-	missing: "missing",
+	missing: "unavailable",
 };
 
 export function failure(error: ShipfrError, ctx: HumanContext): string {

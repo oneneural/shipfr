@@ -22,6 +22,8 @@ export interface SearchInput {
 	readonly query: string;
 	/** Search every registered project, wherever the command runs. Not with `scope.project`. */
 	readonly all?: boolean;
+	/** A workspace search also searches archived projects (ADR 0013); they are left out unless asked. */
+	readonly archived?: boolean;
 	/** 1 to `SEARCH_LIMIT_MAX`; `SEARCH_LIMIT_DEFAULT` when left out. */
 	readonly limit?: number;
 	/** How many hits to skip, for the next page. */
@@ -94,6 +96,19 @@ export interface SearchResult {
 	readonly total: number;
 	readonly offset: number;
 	readonly index: IndexMode;
+	/**
+	 * Registered projects a workspace search couldn't search because their folder can't be read (ADR 0013), listed
+	 * rather than left out; none for a project search.
+	 */
+	readonly unavailable: readonly UnavailableProject[];
+	/** How many archived projects a workspace search left out (`archived` searches them); 0 for a project search. */
+	readonly archived_left_out: number;
+}
+
+/** A registered project whose folder can't be read as that project: its UID and registered path. */
+export interface UnavailableProject {
+	readonly uid: string;
+	readonly path: string;
 }
 
 /**

@@ -12,6 +12,7 @@ import { refOf } from "./issues.ts";
 import { failure, success } from "./outcome.ts";
 import type { ClaimReader, Clock, ContentReader } from "./ports.ts";
 import { type ReadyWork, readyWork } from "./ready.ts";
+import { archivedError } from "./writable.ts";
 
 /** What `issue next` asks, without its scope. */
 export type NextAsk = Omit<NextIssueInput, "scope">;
@@ -30,6 +31,8 @@ export async function peekNext(
 	if (!checked.ok) return checked;
 	const work = await readyWork(content, claims, project);
 	if (!work.ok) return work;
+	// An archived project offers no work (ADR 0013); claiming is refused before this by the write gate.
+	if (project.archived_at !== null) return { ok: false, error: archivedError(project) };
 	const first = work.value.ready[0];
 	if (first === undefined) return nothingReady(project, work.value);
 	return success({ project: refOf(project), issue: first.row, claim: null }, work.warnings);

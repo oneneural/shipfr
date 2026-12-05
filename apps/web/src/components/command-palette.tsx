@@ -65,7 +65,7 @@ import {
 } from "../palette.ts";
 import { paletteHits, queryOf } from "../search.ts";
 import { newProject, paletteRequest, reference, useShortcuts } from "../shortcuts.ts";
-import { projectName, projectRef } from "../state.ts";
+import { isArchived, projectName, projectRef } from "../state.ts";
 import { StatesContext, viewStates } from "../statuses.ts";
 import { chooseTheme, useTheme } from "../theme.ts";
 import { PriorityIcon } from "./priority-icon.tsx";
@@ -259,6 +259,7 @@ export function CommandPalette({
 			),
 			editable:
 				project?.state === "ok" &&
+				!isArchived(project) &&
 				row.valid &&
 				row.revision !== null &&
 				(row.id ?? row.uid) !== null,

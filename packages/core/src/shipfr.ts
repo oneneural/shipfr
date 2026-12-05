@@ -1,9 +1,11 @@
 import type {
+	ArchiveProjectInput,
 	BacklogImportResult,
 	BindingRoute,
 	Diagnostic,
 	IssueClaim,
 	Outcome,
+	ProjectArchiveResult,
 	ProjectDetail,
 	Scope,
 	ShipfrApi,
@@ -11,6 +13,12 @@ import type {
 import { addProject } from "./add-project.ts";
 import { addAgent, listAgents, removeAgent, showAgent } from "./agents.ts";
 import { applyBacklogImport } from "./apply-backlog.ts";
+import {
+	type ArchiveChange,
+	changeArchive,
+	checkRef,
+	unregisterProject,
+} from "./archive-project.ts";
 import { bindRepository, unbindRepository } from "./bind-repository.ts";
 import { type ClaimOperation, type ClaimRequest, parseRequest, resetClaims } from "./claims.ts";
 import { listComments } from "./comment-reads.ts";
@@ -53,7 +61,7 @@ import { submitIssue } from "./submit.ts";
 import { showWorkflow, useWorkflow, validateWorkflow } from "./use-workflow.ts";
 import { verifyBacklogImport } from "./verify-backlog.ts";
 import { decorate, gateWrite, readWarnings } from "./worktree.ts";
-import { checkProjectReadable } from "./writable.ts";
+import { archivedError, checkProjectReadable } from "./writable.ts";
 import { createDoc, updateDoc } from "./write-docs.ts";
 
 /** ShipFR in-process: every operation over the given ports, with the same results a remote client will return. */
@@ -79,6 +87,15 @@ export function createShipfr(ports: Ports): ShipfrApi {
 		const resolved = await resolveProject(scope, await loadProjects(reader), reader.content, git);
 		if (!resolved.ok) return resolved;
 		const project = resolved.value;
+		// An archived project is read, never written or claimed (ADR 0013); each write checks again under its lock.
+		if (mode === "write" && project.state !== "missing" && project.archived_at !== null) {
+			return decorate(
+				{ ok: false, error: archivedError(project) },
+				[],
+				resolved.worktree,
+				resolved.binding,
+			);
+		}
 		const warnings: Diagnostic[] =
 			mode === "read" && project.state !== "missing" ? await readWarnings(git, project) : [];
 		return decorate(await work(project), warnings, resolved.worktree, resolved.binding);
@@ -159,6 +176,14 @@ export function createShipfr(ports: Ports): ShipfrApi {
 		addProject: (input) => guard(() => addProject(ports, input)),
 		// Writes only the registry, under the project's lock and then the registry's.
 		relocateProject: (input) => guard(() => relocateProject(ports, input)),
+		// Archiving, unarchiving and unregistering write only the registry, under the project's lock (ADR 0013).
+		archiveProject: (input) => guard(() => archiving(input, "archive")),
+		unarchiveProject: (input) => guard(() => archiving(input, "unarchive")),
+		unregisterProject: (input) =>
+			guard(async () => {
+				const named = await namedProject(input);
+				return named.ok ? unregisterProject(ports, named.value) : named;
+			}),
 		// The descriptor's item under the project lock, then this machine's half under the registry lock (ADR 0016).
 		bindRepository: (input) =>
 			guard(async () => {
@@ -372,10 +397,16 @@ export function createShipfr(ports: Ports): ShipfrApi {
 				if (!checked.ok) return checked;
 				const git = onceEach(reader.git);
 				const projects = await loadProjects(reader);
+				// A workspace search leaves archived projects out unless asked (ADR 0013); the index keeps their rows.
+				const searchable =
+					input.archived === true
+						? projects
+						: projects.filter((project) => project.archived_at === null);
 				const everyProject: SearchScope = {
 					kind: "workspace",
-					projects,
+					projects: searchable,
 					registered: projects.map((project) => project.uid),
+					archivedLeftOut: projects.length - searchable.length,
 				};
 				let scope: SearchScope = everyProject;
 				let worktree: string | undefined;
@@ -543,6 +574,27 @@ export function createShipfr(ports: Ports): ShipfrApi {
 				}
 			}),
 	};
+
+	/** The project a command that changes its registration names: required, by key, UID or path. */
+	async function namedProject(input: ArchiveProjectInput): Promise<Outcome<ProjectDetail>> {
+		const ref = checkRef(input?.ref);
+		if (!ref.ok) return ref;
+		const projects = await loadProjects(reader);
+		return resolveProject(
+			{ cwd: input.cwd, project: ref.value },
+			projects,
+			reader.content,
+			onceEach(reader.git),
+		);
+	}
+
+	async function archiving(
+		input: ArchiveProjectInput,
+		change: ArchiveChange,
+	): Promise<Outcome<ProjectArchiveResult>> {
+		const named = await namedProject(input);
+		return named.ok ? changeArchive(ports, named.value, change) : named;
+	}
 
 	/** The project `--project` names, or every registered project. */
 	async function chosenProjects(scope: Scope): Promise<Outcome<readonly ProjectDetail[]>> {

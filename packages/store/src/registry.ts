@@ -101,15 +101,17 @@ export function createFileRegistry(
 				async () => {
 					const current = await load();
 					const decision = decide({ exists: current.exists, entries: current.entries });
-					if (decision.kind !== "add" && decision.kind !== "move" && decision.kind !== "bind") {
-						return decision;
-					}
+					if (decision.kind === "keep" || decision.kind === "refuse") return decision;
 					const projects =
 						decision.kind === "add"
 							? [...current.rawProjects, decision.entry]
 							: decision.kind === "move"
 								? moveEntry(current, decision.entry)
-								: bindEntry(current, decision.entry);
+								: decision.kind === "bind"
+									? bindEntry(current, decision.entry)
+									: decision.kind === "archive"
+										? archiveEntry(current, decision.entry)
+										: unregisterEntry(current, decision.entry);
 					await write({ ...current.raw, schema_version: REGISTRY_VERSION, projects });
 					return decision;
 				},
@@ -163,6 +165,31 @@ function bindEntry(current: RegistryFile, entry: RegistryEntry): unknown[] {
 		);
 		return bindings.length === 0 ? rest : { ...rest, bindings };
 	});
+}
+
+/**
+ * The raw entries with `archived_at` of the one whose UID is `entry.uid` set to `entry.archived_at`, or removed when
+ * that is absent (ADR 0013). Everything else in that entry, its position and the other entries stay exactly as read.
+ */
+function archiveEntry(current: RegistryFile, entry: RegistryEntry): unknown[] {
+	const index = indexOf(current, entry, "archive");
+	return current.rawProjects.map((raw, i) => {
+		if (i !== index) return raw;
+		const { archived_at: _old, ...rest } = raw as Record<string, unknown>;
+		return entry.archived_at === undefined ? rest : { ...rest, archived_at: entry.archived_at };
+	});
+}
+
+/** The raw entries without the one whose UID is `entry.uid` (ADR 0013); the others stay exactly as read. */
+function unregisterEntry(current: RegistryFile, entry: RegistryEntry): unknown[] {
+	const index = indexOf(current, entry, "unregister");
+	return current.rawProjects.filter((_raw, i) => i !== index);
+}
+
+function indexOf(current: RegistryFile, entry: RegistryEntry, what: string): number {
+	const index = current.entries.findIndex((e) => e.uid === entry.uid);
+	if (index === -1) throw new Error(`no registry entry for uid ${entry.uid} to ${what}`);
+	return index;
 }
 
 function parseRegistry(path: string, text: string): RegistryFile {
@@ -219,11 +246,18 @@ function parseRegistry(path: string, text: string): RegistryFile {
 				`has an invalid bindings value in the project entry at index ${index} (it needs a list of objects with key, an absolute common_dir and an absolute path)`,
 			);
 		}
+		const archived = entry.archived_at;
+		if (archived !== undefined && typeof archived !== "string") {
+			throw invalid(
+				`has an invalid archived_at value in the project entry at index ${index} (it needs a timestamp)`,
+			);
+		}
 		const base = {
 			uid: entry.uid as string,
 			path: entry.path as string,
 			added_at: entry.added_at as string,
 			...(bindings.length === 0 ? {} : { bindings }),
+			...(archived === undefined ? {} : { archived_at: archived }),
 		};
 		if (entry.git === undefined) return base;
 		const git = entry.git as Record<string, unknown> | null;

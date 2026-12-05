@@ -109,6 +109,10 @@ export type DiagnosticCode =
 	| "idempotency.replayed"
 	| "claims.unavailable"
 	| "project.branch_switched"
+	/** Ready work in an archived project (ADR 0013): no rows. */
+	| "project.archived"
+	/** A workspace-wide answer left out a project whose folder can't be read (ADR 0013). */
+	| "project.unavailable"
 	| "project.git_unavailable"
 	| "project.home_branch_recorded"
 	| "project.binding_stale"

@@ -17,7 +17,7 @@ export function searchResult(result: SearchResult, ctx: HumanContext): string {
 			result.scope === "workspace"
 				? `${count(result.projects.length, "project")}`
 				: (result.projects[0]?.key ?? result.projects[0]?.path ?? "the project");
-		return `No matches for ${JSON.stringify(result.query)} in ${where}.\n`;
+		return `No matches for ${JSON.stringify(result.query)} in ${where}.\n${leftOut(result, ctx)}`;
 	}
 	const workspace = result.scope === "workspace";
 	const lines: string[] = [];
@@ -45,7 +45,14 @@ export function searchResult(result: SearchResult, ctx: HumanContext): string {
 			? `, ${result.offset + 1} to ${shown} shown; --offset ${shown} for more`
 			: "";
 	lines.push("", style.dim(`${count(result.total, "match", "matches")}${more}.`));
-	return `${lines.join("\n")}\n`;
+	return `${lines.join("\n")}\n${leftOut(result, ctx)}`;
+}
+
+/** What a workspace search left out: archived projects (ADR 0013); unavailable ones come as warnings. */
+function leftOut(result: SearchResult, ctx: HumanContext): string {
+	const n = result.archived_left_out;
+	if (n === 0) return "";
+	return `${ctx.style.dim(`${count(n, "archived project")} left out (--archived to search ${n === 1 ? "it" : "them"}).`)}\n`;
 }
 
 /** `index status`: the file, then one line per project. */

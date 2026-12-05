@@ -71,7 +71,8 @@ function projectArgument(project: Pick<ProjectListItem, "key" | "path">): string
 
 /** The problem a project that isn't ok has: none for an ok one. */
 export function projectProblem(
-	project: Pick<ProjectListItem, "state" | "diagnostics" | "key" | "path">,
+	project: Pick<ProjectListItem, "state" | "diagnostics" | "key" | "path"> &
+		Partial<Pick<ProjectListItem, "uid">>,
 ): ProjectProblem | null {
 	if (project.state === "ok") return null;
 	const first =
@@ -90,7 +91,10 @@ export function projectProblem(
 		}
 		return {
 			message,
-			fix: "If it moved, run this in its new folder. If it was deleted, put it back.",
+			fix:
+				project.uid === undefined
+					? "If it moved, run this in its new folder. If it was deleted, put it back."
+					: `If it moved, run this in its new folder. If it was deleted, put it back, or forget it with \`shipfr project unregister ${project.uid}\` (no file is deleted).`,
 			command: "shipfr project relocate",
 		};
 	}

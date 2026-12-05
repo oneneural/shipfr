@@ -34,6 +34,7 @@ import {
 } from "../components/issue-filter.tsx";
 import { IssueList, IssueListSkeleton } from "../components/issue-list.tsx";
 import { Problems } from "../components/problems.tsx";
+import { UnavailableProject } from "../components/project-notice.tsx";
 import { QuickCreate } from "../components/quick-create.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Kbd } from "../components/ui/kbd.tsx";
@@ -67,7 +68,7 @@ import { useStatusMoves } from "../moving.ts";
 import { keyTarget, movedText, placeInGroup } from "../order.ts";
 import { rankRef, useRanking } from "../ranking.ts";
 import { paletteRequest, useShortcuts } from "../shortcuts.ts";
-import { issueCountLabel, projectName, projectRef, STATE_LABEL } from "../state.ts";
+import { isArchived, issueCountLabel, projectName, projectRef, STATE_LABEL } from "../state.ts";
 import { StatesContext, statusLabel, viewStates } from "../statuses.ts";
 import {
 	backlogStates,
@@ -127,7 +128,9 @@ export function ProjectIssues({
 	const navigate = useNavigate();
 	const router = useRouter();
 	const historyState = useLocation({ select: (location) => location.state });
-	const list = useQuery(issuesQuery(project.uid));
+	// An unavailable project's issues can't be read: its page says so instead of asking (SHIP-108).
+	const unavailable = project.state === "missing";
+	const list = useQuery({ ...issuesQuery(project.uid), enabled: !unavailable });
 	const issues = list.data?.issues;
 	const states = useMemo(() => viewStates(list.data?.states), [list.data?.states]);
 	// The filter and the sort are the URL's (SHIP-289.5), so a reload or a shared link shows the same view.
@@ -167,7 +170,8 @@ export function ProjectIssues({
 	);
 	/** The quick create row's status while it is open (C, New issue, or a group's +); null when closed. */
 	const [creating, setCreating] = useState<string | null>(null);
-	const writable = project.state === "ok" && list.data !== undefined;
+	// An archived project is read, never written (ADR 0013).
+	const writable = project.state === "ok" && !isArchived(project) && list.data !== undefined;
 	/** The workflow's backlog states: the Backlog view's groups, and none on a workflow without a backlog. */
 	const backlog = useMemo(() => backlogStates(states), [states]);
 	/** The view's issues (SHIP-289.6), before the filter: every issue on Issues. */
@@ -681,7 +685,7 @@ export function ProjectIssues({
 							<IssueSortMenu sort={sort} onChange={setSort} writable={writable} />
 						)}
 					</ViewHeader>
-					{state === null && project.diagnostics.length === 0 ? null : (
+					{unavailable || (state === null && project.diagnostics.length === 0) ? null : (
 						<Problems
 							diagnostics={project.diagnostics}
 							title={state === null ? `${name} has problems` : `${name} is ${state.toLowerCase()}`}
@@ -715,7 +719,9 @@ export function ProjectIssues({
 							{manual || !writable || !hasIssues ? null : (
 								<SortedNote sort={sort} onManual={() => setSort(MANUAL)} />
 							)}
-							{list.isError ? (
+							{unavailable ? (
+								<UnavailableProject project={project} />
+							) : list.isError ? (
 								<div role="alert" className="px-6 py-6">
 									<p className="font-medium">ShipFR couldn't read {name}'s issues.</p>
 									<p className="text-muted-foreground">{list.error.message}</p>

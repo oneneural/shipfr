@@ -40,6 +40,7 @@ const project = (
 	diagnostics: [],
 	issue_count: 3,
 	git: null,
+	archived_at: null,
 	...over,
 });
 

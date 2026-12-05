@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import {
 	AlertTriangle,
+	Archive,
 	ChevronDown,
 	CircleDashed,
 	FileText,
@@ -30,7 +31,14 @@ import {
 import { cn } from "../lib/cn.ts";
 import { focusSearchInput } from "../screens/search.tsx";
 import { keepFocus, newProject, reference, useShortcuts } from "../shortcuts.ts";
-import { LOCATION_LABEL, locationText, projectName, projectRef, STATE_LABEL } from "../state.ts";
+import {
+	isArchived,
+	LOCATION_LABEL,
+	locationText,
+	projectName,
+	projectRef,
+	STATE_LABEL,
+} from "../state.ts";
 import { viewStates } from "../statuses.ts";
 import { scopeCounts } from "../view.ts";
 import { Lockup } from "./brand.tsx";
@@ -39,13 +47,19 @@ import { Kbd } from "./ui/kbd.tsx";
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger } from "./ui/menu.tsx";
 import { Tooltip } from "./ui/tooltip.tsx";
 
-/** The sidebar of wireframe 01: the brand, the project switcher, every registered project, and the theme at its foot. */
+/**
+ * The sidebar of wireframe 01: the brand, the project switcher, every registered project but the archived ones (a
+ * link to the projects page says how many), and the theme at its foot.
+ */
 export function Sidebar({
 	projects,
 	current,
+	archived = 0,
 }: {
 	projects: readonly ProjectListItem[] | undefined;
 	current: ProjectListItem | undefined;
+	/** How many archived projects are left out (ADR 0013): the projects page lists them. */
+	archived?: number;
 }): ReactElement {
 	useGoKeys(current);
 	return (
@@ -73,6 +87,18 @@ export function Sidebar({
 						{project.uid === current?.uid ? <ProjectViews project={project} /> : null}
 					</li>
 				))}
+				{archived === 0 ? null : (
+					<li className="max-md:hidden">
+						<Link
+							to={PROJECTS_HREF}
+							data-archived-link=""
+							className="flex h-7 items-center gap-2 rounded-sm px-2 text-muted-foreground text-xs outline-none transition-colors duration-100 ease-out hover:bg-muted/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+						>
+							<Archive className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+							{archived === 1 ? "1 archived project" : `${archived} archived projects`}
+						</Link>
+					</li>
+				)}
 			</ul>
 			<div className="flex shrink-0 flex-col gap-px px-2 py-2">
 				<ShortcutsButton />
@@ -173,6 +199,15 @@ function ProjectLink({
 				>
 					<AlertTriangle className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
 					{state}
+				</span>
+			)}
+			{state !== null || !isArchived(project) ? null : (
+				<span
+					className="flex items-center gap-1 text-muted-foreground text-xs max-md:hidden"
+					data-archived=""
+				>
+					<Archive className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+					Archived
 				</span>
 			)}
 			{project.key === null ? null : (

@@ -2,6 +2,7 @@ import type {
 	AddAgentInput,
 	AddCommentInput,
 	AddProjectInput,
+	ArchiveProjectInput,
 	BindRepositoryInput,
 	ClaimIssueInput,
 	CreateDocInput,
@@ -103,6 +104,8 @@ const createProject = exact<CreateProjectInput>()(
 		actor: text.exactOptional(),
 	}),
 );
+
+const archiveProject = exact<ArchiveProjectInput>()(z.strictObject({ cwd: text, ref: text }));
 
 const setHome = exact<SetHomeInput>()(z.strictObject({ cwd: text, path: text }));
 
@@ -424,6 +427,7 @@ const search = exact<SearchInput>()(
 		scope: scope.readonly(),
 		query: text,
 		all: z.boolean().exactOptional(),
+		archived: z.boolean().exactOptional(),
 		limit: z.number().exactOptional(),
 		offset: z.number().exactOptional(),
 	}),
@@ -562,6 +566,9 @@ const none = z.strictObject({});
 export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	addProject,
 	relocateProject,
+	archiveProject,
+	unarchiveProject: archiveProject,
+	unregisterProject: archiveProject,
 	bindRepository,
 	unbindRepository,
 	createProject,

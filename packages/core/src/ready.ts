@@ -62,7 +62,15 @@ export async function readyIssues(
 
 	const work = await readyWork(content, claims, project);
 	if (!work.ok) return work;
-	const { ready, excluded, states } = work.value;
+	const { excluded, states } = work.value;
+	// An archived project offers no work (ADR 0013): no rows, and a warning that says why.
+	if (project.archived_at !== null) {
+		return success(
+			{ project: refOf(project), issues: [], ready: 0, excluded, next_cursor: null, states },
+			[...work.warnings, archivedWarning(project)],
+		);
+	}
+	const { ready } = work.value;
 	const rest = after === null ? ready : ready.filter(({ key }) => compareKeys(key, after) > 0);
 	const page = rest.slice(0, limit);
 	const last = page.at(-1);
@@ -273,4 +281,14 @@ function decodeCursor(cursor: string, projectUid: string): SortKey | null {
 	} catch {
 		return null;
 	}
+}
+
+/** Why an archived project's ready work is empty (ADR 0013). */
+function archivedWarning(project: ProjectDetail): Diagnostic {
+	const shown = project.key ?? project.path;
+	return {
+		code: "project.archived",
+		severity: "warning",
+		message: `${shown} is archived (since ${project.archived_at}), so none of its issues is offered as ready work. Run \`shipfr project unarchive ${project.key ?? project.uid}\` to work in it again.`,
+	};
 }

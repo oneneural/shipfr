@@ -1,7 +1,7 @@
 import type { ProjectListItem } from "@shipfr/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useRouter } from "@tanstack/react-router";
-import { AlertTriangle, Folder, House, Plus } from "lucide-react";
+import { AlertTriangle, Archive, Folder, House, Plus } from "lucide-react";
 import { type ReactElement, type RefObject, useEffect, useRef, useState } from "react";
 import { issuesQuery, projectsQuery } from "../api.ts";
 import { CopyCommand } from "../components/copy-command.tsx";
@@ -11,7 +11,7 @@ import { fullTime, relativeTime } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { hasIssues, projectProblem, projectStats } from "../projects.ts";
 import { keepFocus, newProject, useShortcuts } from "../shortcuts.ts";
-import { LOCATION_LABEL, projectName, projectRef, STATE_LABEL } from "../state.ts";
+import { isArchived, LOCATION_LABEL, projectName, projectRef, STATE_LABEL } from "../state.ts";
 import { FirstRun } from "./first-run.tsx";
 
 /** Name, health, location, open issues, last change. */
@@ -161,6 +161,7 @@ function ProjectRow({
 			ref={item}
 			data-project={projectRef(project)}
 			data-state={project.state}
+			data-archived={isArchived(project) ? "" : undefined}
 			className="border-b border-border/60"
 		>
 			<Link
@@ -200,7 +201,15 @@ function ProjectRow({
 					)}
 				</span>
 				<span data-project-health="" className="text-xs">
-					{state === null ? (
+					{state === null && isArchived(project) ? (
+						<span
+							className="flex items-center gap-1 text-muted-foreground"
+							title={`Archived ${project.archived_at}: readable, never written; \`shipfr project unarchive\` brings it back`}
+						>
+							<Archive className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+							Archived
+						</span>
+					) : state === null ? (
 						<span className="text-muted-foreground">OK</span>
 					) : (
 						<span className="flex items-center gap-1 text-destructive">

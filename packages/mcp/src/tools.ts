@@ -162,7 +162,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "project_list",
 		title: "List projects",
 		description:
-			"Every registered ShipFR project: key, name, path, state and issue count (as `shipfr project list --json`). Paged: pass next_cursor back as cursor.",
+			"Every registered ShipFR project: key, name, path, state, issue count and archived_at (as `shipfr project list --json`). An archived project (archived_at set) is read but never written or claimed and offers no ready work; a missing one is unavailable (its folder can't be read). Archiving is a person's action, in the CLI. Paged: pass next_cursor back as cursor.",
 		schema: projectListSchema,
 		command: "project.list",
 		readOnly: true,
@@ -317,12 +317,18 @@ export const TOOLS: readonly Tool[] = [
 		name: "search",
 		title: "Search issues and documents",
 		description:
-			"Finds issues, their comments and documents by their words, a readable ID, a UID or a document path (as `shipfr search --json`), in the project, or in every project with all (also when the working folder is in none). An exact ID, UID or path comes first with match id or path, then text matches, best first (a comment's hit has kind comment, its ID and its issue), each with a one-line snippet and highlights ([start, end) character ranges in it). Always current: files changed since the last search are read again first. It writes only ShipFR's search index, never a project file. Paged: pass next_cursor back as cursor; total counts every hit.",
+			"Finds issues, their comments and documents by their words, a readable ID, a UID or a document path (as `shipfr search --json`), in the project, or in every project with all (also when the working folder is in none; archived projects only with archived, and unavailable ones listed in unavailable). An exact ID, UID or path comes first with match id or path, then text matches, best first (a comment's hit has kind comment, its ID and its issue), each with a one-line snippet and highlights ([start, end) character ranges in it). Always current: files changed since the last search are read again first. It writes only ShipFR's search index, never a project file. Paged: pass next_cursor back as cursor; total counts every hit.",
 		schema: searchSchema,
 		command: "search",
 		readOnly: true,
 		async call(api, args, cwd) {
-			const list = JSON.stringify(["search", args.project ?? null, args.all ?? false, args.query]);
+			const list = JSON.stringify([
+				"search",
+				args.project ?? null,
+				args.all ?? false,
+				args.archived ?? false,
+				args.query,
+			]);
 			let offset = 0;
 			if (args.cursor !== undefined) {
 				const at = decode(args.cursor, list);
@@ -343,6 +349,7 @@ export const TOOLS: readonly Tool[] = [
 				scope: scopeOf(cwd, args.project),
 				query: args.query,
 				...(args.all === undefined ? {} : { all: args.all }),
+				...(args.archived === undefined ? {} : { archived: args.archived }),
 				...(args.limit === undefined ? {} : { limit: args.limit }),
 				offset,
 			});

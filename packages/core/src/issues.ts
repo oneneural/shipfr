@@ -43,6 +43,7 @@ import { childrenOf, childrenProgress, parentOf, resolveParent } from "./parents
 import type { ClaimReader, Clock, ContentReader, SourceRead } from "./ports.ts";
 import { numberKey } from "./rank.ts";
 import { type ProjectWorkflow, parseState, readWorkflow, statesOf } from "./workflow.ts";
+import { unavailableError } from "./writable.ts";
 
 /**
  * A project's issues in its manual order (ADR 0018: by rank, an issue without one at its readable number), optionally kept to some statuses (SHIP-26) and to blocked issues or
@@ -392,16 +393,7 @@ export async function loadProjectIssues(
 	project: ProjectDetail,
 	known?: ProjectWorkflow,
 ): Promise<Outcome<{ files: IssueFile[]; workflow: ProjectWorkflow }>> {
-	if (project.state === "missing") {
-		return failure(
-			"not_found.project",
-			project.diagnostics[0]?.message ?? `The project at ${project.path} can't be read.`,
-			{
-				hint: "Run `shipfr project list` to see the registered projects.",
-				details: { uid: project.uid, path: project.path },
-			},
-		);
-	}
+	if (project.state === "missing") return { ok: false, error: unavailableError(project) };
 	const folder = await content.listIssueFiles(project.path);
 	if (folder.kind === "unreadable") {
 		return failure(

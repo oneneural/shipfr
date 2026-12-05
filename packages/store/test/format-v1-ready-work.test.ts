@@ -61,13 +61,13 @@ describe("ADR 0013's registry example", () => {
 	});
 });
 
-describe("a v0.6 registry with ADR 0013's archived_at", () => {
-	it("reads the entries and ignores archived_at", async () => {
+describe("a registry with ADR 0013's archived_at", () => {
+	it("reads the entries with archived_at (SHIP-300.7)", async () => {
 		const data = tempFolder();
 		copyFileSync(example, join(data, "config.json"));
 		expect(await createFileRegistry(data).read()).toStrictEqual({
 			exists: true,
-			entries: [atlas, web],
+			entries: [atlas, { ...web, archived_at: "2026-12-03T11:00:00Z" }],
 		});
 	});
 

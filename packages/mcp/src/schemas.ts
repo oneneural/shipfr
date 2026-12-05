@@ -97,6 +97,7 @@ export type DocUpdateArgs = Project & Omit<UpdateDocInput, "scope">;
 export type SearchArgs = Project & {
 	readonly query: string;
 	readonly all?: boolean;
+	readonly archived?: boolean;
 	readonly limit?: number;
 	readonly cursor?: string;
 };
@@ -484,6 +485,12 @@ export const searchSchema = exact<SearchArgs>()(
 			.boolean()
 			.describe(
 				"Search every registered project. Default: the project, or every project when the working folder is in none.",
+			)
+			.exactOptional(),
+		archived: z
+			.boolean()
+			.describe(
+				"A search of every project also searches archived ones, which it leaves out by default (archived_left_out counts them).",
 			)
 			.exactOptional(),
 		limit: z

@@ -632,6 +632,8 @@ export interface RegistryEntry {
 	readonly git?: RegistryGit;
 	/** This machine's halves of the project's repository bindings (ADR 0016); none when it binds nothing here. */
 	readonly bindings?: readonly RegistryBinding[];
+	/** When the project was archived on this machine (ADR 0013), a UTC timestamp; none when it isn't archived. */
+	readonly archived_at?: string;
 }
 
 /** Where a bound repository is on this machine (ADR 0016): the machine-local half of a binding. */
@@ -677,11 +679,19 @@ export type RegistryDecision =
 	 * in it stays as it is in the file, as do unknown keys of bindings it keeps (ADR 0016).
 	 */
 	| { readonly kind: "bind"; readonly entry: RegistryEntry }
+	/**
+	 * Set the `archived_at` of the entry with this UID to `entry.archived_at`, or remove the key when that is absent
+	 * (ADR 0013); everything else in it and the other entries stay as they are in the file.
+	 */
+	| { readonly kind: "archive"; readonly entry: RegistryEntry }
+	/** Delete the entry with this UID (ADR 0013); the other entries stay exactly as they are in the file. */
+	| { readonly kind: "unregister"; readonly entry: RegistryEntry }
 	| { readonly kind: "refuse"; readonly error: ShipfrError };
 
 export interface RegistryWriter {
 	/**
-	 * Takes the registry lock, reads the current entries, asks `decide`, and on `add`, `move` or `bind` writes the new
+	 * Takes the registry lock, reads the current entries, asks `decide`, and on `add`, `move`, `bind`, `archive` or
+	 * `unregister` writes the new
 	 * registry atomically. Returns the decision. The rule is core's; the adapter only provides the transaction.
 	 */
 	update(decide: (current: RegistrySnapshot) => RegistryDecision): Promise<RegistryDecision>;

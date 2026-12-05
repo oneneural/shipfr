@@ -16,7 +16,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { AlertTriangle, FileText, Flag, X } from "lucide-react";
 import { type ReactElement, type ReactNode, useMemo } from "react";
-import { agentsQuery, issueQuery, issuesQuery } from "../api.ts";
+import { agentsQuery, issueQuery, issuesQuery, projectsQuery } from "../api.ts";
 import { lastChangeBy } from "../changes.ts";
 import {
 	AssigneePicker,
@@ -43,7 +43,7 @@ import { useIssueRefs } from "../issue-refs.ts";
 import { fileName, fullTime, holderVia, isFileRef, shortTime } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { useNow } from "../lib/hooks.ts";
-import { ApiError } from "../state.ts";
+import { ApiError, isArchived } from "../state.ts";
 import { StatesContext, statusLabel, useStates, viewStates } from "../statuses.ts";
 import { useTicking } from "../ticking.ts";
 
@@ -168,6 +168,10 @@ export function useEditing(
 	const edits = useIssueEdits(projectUid, issueRef);
 	const issues = useQuery(issuesQuery(projectUid)).data?.issues;
 	const agents = useQuery(agentsQuery).data?.agents;
+	// An archived project's issues are read, never written (ADR 0013).
+	const archived = useQuery(projectsQuery).data?.projects.some(
+		(project) => project.uid === projectUid && isArchived(project),
+	);
 	const issue = shown?.issue;
 	const assignees = useMemo(
 		() =>
@@ -188,7 +192,8 @@ export function useEditing(
 		issue !== undefined &&
 		issue.valid &&
 		issue.revision !== null &&
-		(issue.id ?? issue.uid) !== null;
+		(issue.id ?? issue.uid) !== null &&
+		archived !== true;
 	return editable ? { ...edits, assignees, labels } : null;
 }
 

@@ -1059,6 +1059,19 @@ export class MemoryRegistry implements Registry {
 			});
 			this.writes += 1;
 		}
+		if (decision.kind === "archive") {
+			this.entries = this.entries.map((e) => {
+				if (e.uid !== decision.entry.uid) return e;
+				const { archived_at: _old, ...rest } = e;
+				const at = decision.entry.archived_at;
+				return at === undefined ? rest : { ...rest, archived_at: at };
+			});
+			this.writes += 1;
+		}
+		if (decision.kind === "unregister") {
+			this.entries = this.entries.filter((e) => e.uid !== decision.entry.uid);
+			this.writes += 1;
+		}
 		return decision;
 	}
 }
@@ -1197,6 +1210,8 @@ export class MemoryLocks implements ProjectLocks {
 	readonly taken: string[] = [];
 	/** True: a second taker waits its turn, as two processes do, instead of failing the test. */
 	queue = false;
+	/** Runs before each lock is taken: another process's change between a command's reads and its lock. */
+	beforeLock: (() => void) | undefined;
 	private last: Promise<unknown> = Promise.resolve();
 
 	async withProjectLock<T>(projectUid: string, work: () => Promise<T>): Promise<T> {
@@ -1210,6 +1225,7 @@ export class MemoryLocks implements ProjectLocks {
 
 	private async hold<T>(projectUid: string, work: () => Promise<T>): Promise<T> {
 		if (this.held.has(projectUid)) throw new Error(`lock ${projectUid} taken twice`);
+		this.beforeLock?.();
 		this.held.add(projectUid);
 		this.taken.push(projectUid);
 		try {

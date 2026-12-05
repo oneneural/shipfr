@@ -38,6 +38,7 @@ async function readProject(
 			entry.git === undefined
 				? null
 				: { common_dir: entry.git.common_dir, home_branch: entry.git.branch },
+		archived_at: entry.archived_at ?? null,
 		description: null,
 		created_at: null,
 		overview: null,
@@ -149,6 +150,7 @@ export function entryOf(
 		added_at,
 		...(git === null ? {} : { git: { common_dir: git.common_dir, branch: git.home_branch } }),
 		...(bindings.length === 0 ? {} : { bindings }),
+		...(project.archived_at === null ? {} : { archived_at: project.archived_at }),
 	};
 }
 
@@ -177,8 +179,9 @@ export function markDuplicateKeys<T extends ProjectSummary>(projects: readonly T
 
 /** The summary fields of a detail, for lists. */
 export function summarize(detail: ProjectDetail): ProjectSummary {
-	const { uid, key, name, path, added_at, git, state, diagnostics, issue_count } = detail;
-	return { uid, key, name, path, added_at, git, state, diagnostics, issue_count };
+	const { uid, key, name, path, added_at, git, archived_at, state, diagnostics, issue_count } =
+		detail;
+	return { uid, key, name, path, added_at, git, archived_at, state, diagnostics, issue_count };
 }
 
 function text(value: unknown): string | null {

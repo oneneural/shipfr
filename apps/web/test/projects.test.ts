@@ -84,6 +84,19 @@ describe("projectProblem", () => {
 		});
 	});
 
+	it("also offers to unregister a missing project by its UID, deleting no file (SHIP-300.7)", () => {
+		const problem = projectProblem({
+			...project("missing", [
+				{ code: "registry.project_missing", severity: "error", message: "There is no project." },
+			]),
+			uid: "019b3fa1-2ce8-7000-8000-000000000001",
+		});
+		expect(problem?.fix).toBe(
+			"If it moved, run this in its new folder. If it was deleted, put it back, or forget it with `shipfr project unregister 019b3fa1-2ce8-7000-8000-000000000001` (no file is deleted).",
+		);
+		expect(problem?.command).toBe("shipfr project relocate");
+	});
+
 	it("offers no relocate for a folder that can't be read", () => {
 		const problem = projectProblem(
 			project("missing", [

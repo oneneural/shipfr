@@ -10,6 +10,7 @@ export {
 } from "./agents.ts";
 export {
 	type AddProjectInput,
+	type ArchiveProjectInput,
 	type CreateIssueInput,
 	type EditIssueInput,
 	LIST_PAGE_DEFAULT,
@@ -347,6 +348,7 @@ export type {
 	AddProjectOutcome,
 	AddProjectResult,
 	PreviousPathState,
+	ProjectArchiveResult,
 	ProjectDetail,
 	ProjectGit,
 	ProjectList,
@@ -354,6 +356,7 @@ export type {
 	ProjectLocation,
 	ProjectState,
 	ProjectSummary,
+	ProjectUnregisterResult,
 	RelocateOutcome,
 	RelocateProjectResult,
 	WorkspaceInfo,
@@ -378,6 +381,7 @@ export {
 	type SearchInput,
 	type SearchMatch,
 	type SearchResult,
+	type UnavailableProject,
 } from "./search.ts";
 export {
 	API_ROUTES,

@@ -262,7 +262,7 @@ describe("a moved project elsewhere", () => {
 		const result = await createShipfr(moved()).listIssues({
 			scope: { cwd: "/", project: ATLAS_UID },
 		});
-		expect(result).toMatchObject({ ok: false, error: { code: "not_found.project" } });
+		expect(result).toMatchObject({ ok: false, error: { code: "project.unavailable" } });
 		expect(!result.ok && result.error.message).toContain("shipfr project relocate");
 	});
 

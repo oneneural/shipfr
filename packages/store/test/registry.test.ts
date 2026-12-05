@@ -57,6 +57,10 @@ describe("reading the registry", () => {
 			'{"schema_version":1,"projects":[{"uid":"019b3fa1-2ce8-7000-8000-000000000001","path":"/a","added_at":"t","bindings":[{"key":"code","common_dir":"/c/.git","path":"c"}]}]}',
 		],
 		[
+			"an archived_at that is not a string",
+			'{"schema_version":1,"projects":[{"uid":"019b3fa1-2ce8-7000-8000-000000000001","path":"/a","added_at":"t","archived_at":1}]}',
+		],
+		[
 			"a git value with a short branch name",
 			'{"schema_version":1,"projects":[{"uid":"019b3fa1-2ce8-7000-8000-000000000001","path":"/a","added_at":"t","git":{"common_dir":"/a/.git","branch":"main"}}]}',
 		],
@@ -328,6 +332,64 @@ describe("moving a registry entry", () => {
 			expect(Object.keys(snapshot(data)).sort()).toStrictEqual([".", "./config.json"]);
 		},
 	);
+});
+
+describe("archiving and unregistering a registry entry (ADR 0013, SHIP-300.7)", () => {
+	const archive = (e: RegistryEntry) => () => ({ kind: "archive", entry: e }) as const;
+	const unregister = (e: RegistryEntry) => () => ({ kind: "unregister", entry: e }) as const;
+	const start = () => {
+		const data = tempFolder();
+		writeFileSync(
+			join(data, "config.json"),
+			JSON.stringify({
+				schema_version: 1,
+				preferences: { theme: "dark" },
+				projects: [entry(1), { ...entry(2), note: "x" }, entry(3)],
+			}),
+		);
+		return data;
+	};
+	const file = (data: string): unknown =>
+		JSON.parse(readFileSync(join(data, "config.json"), "utf8"));
+
+	it("sets and removes archived_at on that entry only, keeping its other keys, its position and every other entry", async () => {
+		const data = start();
+		const registry = createFileRegistry(data);
+		const archived = { ...entry(2), archived_at: "2026-12-05T08:00:00Z" };
+		expect(await registry.update(archive(archived))).toStrictEqual({
+			kind: "archive",
+			entry: archived,
+		});
+		expect(file(data)).toStrictEqual({
+			schema_version: 1,
+			preferences: { theme: "dark" },
+			projects: [
+				entry(1),
+				{ ...entry(2), note: "x", archived_at: "2026-12-05T08:00:00Z" },
+				entry(3),
+			],
+		});
+		expect((await registry.read()).entries[1]).toStrictEqual(archived);
+
+		await registry.update(archive(entry(2)));
+		expect(file(data)).toStrictEqual({
+			schema_version: 1,
+			preferences: { theme: "dark" },
+			projects: [entry(1), { ...entry(2), note: "x" }, entry(3)],
+		});
+		expect((await registry.read()).entries[1]).toStrictEqual(entry(2));
+	});
+
+	it("deletes only that entry, keeping every other entry and key", async () => {
+		const data = start();
+		await createFileRegistry(data).update(unregister(entry(1)));
+		expect(file(data)).toStrictEqual({
+			schema_version: 1,
+			preferences: { theme: "dark" },
+			projects: [{ ...entry(2), note: "x" }, entry(3)],
+		});
+		expect(Object.keys(snapshot(data)).sort()).toStrictEqual([".", "./config.json"]);
+	});
 });
 
 describe("the home in the registry (ADR 0016)", () => {

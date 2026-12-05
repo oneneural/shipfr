@@ -64,6 +64,55 @@ export function registerProject(cli: Runner, program: Command): void {
 			cli.report("project.relocate", outcome, (value, here) => human.relocateResult(value, here));
 		});
 
+	// Archive, unarchive and unregister change only this machine's registry, never a project file (ADR 0013).
+	const registration = (
+		name: "archive" | "unarchive" | "unregister",
+		description: string,
+		call: (input: { cwd: string; ref: string }) => Promise<void>,
+	): void => {
+		project
+			.command(`${name} [ref]`)
+			.description(description)
+			.action(async (ref: string | undefined, _options: unknown, command: Command) => {
+				cli.ran = `project.${name}`;
+				const { project: flag } = command.optsWithGlobals<{ project?: string }>();
+				if (ref !== undefined && flag !== undefined && ref !== flag) {
+					return cli.usage("Name the project once: as an argument or with --project.");
+				}
+				const chosen = ref ?? flag;
+				if (chosen === undefined) {
+					return cli.usage(
+						`project ${name} needs the project: its key, UID or path, such as \`shipfr project ${name} ATL\`.`,
+					);
+				}
+				await call({ cwd: cli.io.cwd, ref: chosen });
+			});
+	};
+	registration(
+		"archive",
+		"hide a project on this machine: still readable, but left out of ready work and workspace search, and never written or claimed; no file changes",
+		async (input) =>
+			cli.report("project.archive", await cli.io.api.archiveProject(input), (value, here) =>
+				human.archiveResult(value, here),
+			),
+	);
+	registration(
+		"unarchive",
+		"bring an archived project back: offered as ready work and writable again",
+		async (input) =>
+			cli.report("project.unarchive", await cli.io.api.unarchiveProject(input), (value, here) =>
+				human.archiveResult(value, here),
+			),
+	);
+	registration(
+		"unregister",
+		"forget a project on this machine without deleting a file; `project add` in its folder brings it back",
+		async (input) =>
+			cli.report("project.unregister", await cli.io.api.unregisterProject(input), (value, here) =>
+				human.unregisterResult(value, here),
+			),
+	);
+
 	project
 		.command("bind [path]")
 		.description(
@@ -117,7 +166,7 @@ export function registerProject(cli: Runner, program: Command): void {
 	project
 		.command("list")
 		.description(
-			"every registered project with its key, name, path and where it lives (home or folder)",
+			"every registered project with its key, name, path and where it lives (home or folder), archived ones marked",
 		)
 		.action(async () => {
 			cli.report("project.list", await cli.io.api.listProjects(), (value, here) =>

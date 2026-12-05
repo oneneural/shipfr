@@ -162,18 +162,24 @@ export const milestoneQuery = (projectUid: string, ref: string) =>
 export const SEARCH_VIEW_LIMIT = 50;
 
 /**
- * A search of one project (`projectUid`) or of every project (null). Every search sits under `["search"]`, so any
- * change refreshes the results on screen (`invalidationsFor`). The previous results stay while the next arrive, so
- * the list never blanks between keystrokes.
+ * A search of one project (`projectUid`) or of every project (null; with `archived`, the archived ones too: ADR 0013).
+ * Every search sits under `["search"]`, so any change refreshes the results on screen (`invalidationsFor`). The
+ * previous results stay while the next arrive, so the list never blanks between keystrokes.
  */
-export const searchQuery = (query: string, projectUid: string | null) =>
+export const searchQuery = (query: string, projectUid: string | null, archived = false) =>
 	queryOptions({
-		queryKey: ["search", projectUid ?? "all", query],
+		queryKey: ["search", projectUid ?? (archived ? "all+archived" : "all"), query],
 		queryFn: (): Promise<SearchResult> =>
 			unwrap(
 				service.search(
 					projectUid === null
-						? { scope: { cwd: NO_FOLDER }, all: true, query, limit: SEARCH_VIEW_LIMIT }
+						? {
+								scope: { cwd: NO_FOLDER },
+								all: true,
+								...(archived ? { archived: true } : {}),
+								query,
+								limit: SEARCH_VIEW_LIMIT,
+							}
 						: { scope: { cwd: NO_FOLDER, project: projectUid }, query, limit: SEARCH_VIEW_LIMIT },
 				),
 			),
