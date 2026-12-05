@@ -73,7 +73,10 @@ describe("the converter author's walkthrough (docs/importing.md)", () => {
 		const m = machine();
 		const folder = converted(m);
 		const config = join(m.home, "ShipFR", "ops", ".shipfr", "imports", "ops-sheet.md");
-		const section = DOC.slice(DOC.indexOf("## Importing the bundle"));
+		const section = DOC.slice(
+			DOC.indexOf("## Importing the bundle"),
+			DOC.indexOf("## Exporting a project"),
+		);
 		const blocks = [
 			...section.matchAll(
 				/```(console|diff title=ops-sheet\.md|markdown title=\S+)\n([\s\S]*?)```\n/g,

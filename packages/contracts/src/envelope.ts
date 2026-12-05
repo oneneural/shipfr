@@ -63,6 +63,7 @@ export type CommandName =
 	| "import.schema"
 	| "import.check"
 	| "import.bundle"
+	| "export.bundle"
 	| "workflow.show"
 	| "workflow.use"
 	| "workflow.validate"

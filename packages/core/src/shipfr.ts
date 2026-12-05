@@ -34,6 +34,7 @@ import { postHandoff, postProgress } from "./execution-posts.ts";
 import { listExecutions, showExecution } from "./execution-reads.ts";
 import { resumeExecution } from "./execution-resume.ts";
 import { claimAndRecord, findTarget, startExecution } from "./execution-writes.ts";
+import { exportBundle } from "./export-bundle.ts";
 import { inHome, locateHome, resolveHome, setHome, showHome } from "./home.ts";
 import { readImage } from "./images.ts";
 import { applyBacklogImport } from "./import-apply.ts";
@@ -634,6 +635,9 @@ export function createShipfr(ports: Ports): Shipfr {
 						);
 				}
 			}),
+		// `export bundle` (SHIP-315.1): reads the project and writes nothing.
+		exportBundle: ({ scope }) =>
+			guard(() => inProject(scope, "read", (project) => exportBundle(reader.content, project))),
 		// `import check` (ADR 0019): reads the bundle, never a project, and writes nothing.
 		checkImportBundle: ({ scope, ...input }) =>
 			guard(() => checkImportBundle(ports.bundle, input, scope.cwd)),

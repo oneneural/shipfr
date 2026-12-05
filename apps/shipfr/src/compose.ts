@@ -1,7 +1,7 @@
 import { randomUUIDv7 } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { readFile, rename, rm, writeFile } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { type Browser, type InputStream, type OutputStream, runCli } from "@shipfr/cli";
@@ -214,6 +214,7 @@ export function main(io: AppIo): Promise<number> {
 		stderr,
 		stdin: inputOf(io.stdin),
 		readFile: async (path) => new Uint8Array(await readFile(resolve(io.cwd, path))),
+		writeFile: (path, bytes) => writeWhole(resolve(io.cwd, path), bytes),
 		api,
 		service,
 		mcp: createMcpControl({
@@ -308,3 +309,19 @@ const VERSION: string = (
 		version: string;
 	}
 ).version;
+
+/**
+ * A file a command writes (`export bundle --output`): a temporary file beside it, then a rename over it, so the file is
+ * whole or as it was. Answers its absolute path.
+ */
+async function writeWhole(target: string, bytes: Uint8Array): Promise<string> {
+	const temporary = join(dirname(target), `.${basename(target)}.${randomUUIDv7()}.tmp`);
+	try {
+		await writeFile(temporary, bytes, { flag: "wx" });
+		await rename(temporary, target);
+	} catch (error) {
+		await rm(temporary, { force: true });
+		throw error;
+	}
+	return target;
+}

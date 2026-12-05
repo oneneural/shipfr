@@ -251,7 +251,7 @@ export async function compareImport(
 	// Comment files only where the import writes them (a bundle's, SHIP-293.6).
 	const comments = input.kinds.includes("comment") ? await readComments(content, project.path) : [];
 	const commentByUid = byUid(comments);
-	const documents = await readDocuments(content, project);
+	const { byId: documents, all: documentsByPath } = await readDocuments(content, project);
 	const differing = new Set<string>();
 	const matched = new Set<string>();
 	for (const entry of plan.records) {
@@ -287,7 +287,8 @@ export async function compareImport(
 						: milestoneByUid
 			).get(entry.uid);
 		} else {
-			const found = documents.get(entry.id) ?? [];
+			// A document the import wrote without a record ID (its source ID is a path) is found at its path.
+			const found = documents.get(entry.id) ?? documentsByPath.filter((d) => d.path === entry.path);
 			const mount = entry.kind === "decision" ? "decisions" : "docs";
 			imported =
 				found.find((d) => d.path === entry.path) ??
@@ -450,24 +451,32 @@ async function readFolder(
 	return files;
 }
 
-/** The project's documents with a record ID, by that ID, each with its mount. */
+/** The project's documents with frontmatter: those with a record ID by that ID, and every one in `all`. */
 async function readDocuments(
 	content: ContentReader,
 	project: ProjectDetail,
-): Promise<Map<string, (Imported & { mount: string })[]>> {
+): Promise<{
+	byId: Map<string, (Imported & { mount: string })[]>;
+	all: (Imported & { mount: string })[];
+}> {
 	const { owner } = await collectDocuments(content, project, await resolveMounts(content, project));
 	const byId = new Map<string, (Imported & { mount: string })[]>();
+	const all: (Imported & { mount: string })[] = [];
 	for (const [path, { mount, file }] of owner) {
 		const read = await readDocumentFile(content, project, mount.mount, file);
 		if (read.kind !== "read" || read.document.frontmatter === null) continue;
+		const found = {
+			path,
+			mount: mount.mount.key,
+			data: read.document.frontmatter,
+			body: read.document.body,
+		};
+		all.push(found);
 		const id = read.document.frontmatter.id;
 		if (typeof id !== "string") continue;
-		byId.set(id, [
-			...(byId.get(id) ?? []),
-			{ path, mount: mount.mount.key, data: read.document.frontmatter, body: read.document.body },
-		]);
+		byId.set(id, [...(byId.get(id) ?? []), found]);
 	}
-	return byId;
+	return { byId, all };
 }
 
 function byUid(files: readonly Imported[]): Map<string, Imported> {

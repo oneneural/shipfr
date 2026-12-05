@@ -371,3 +371,53 @@ export type BundleImportResult =
 	| BundleImportReport
 	| BundleImportApplied
 	| BundleImportCheck;
+
+/**
+ * `shipfr export bundle` (SHIP-315.1, decision-48 9-A): a project written as an import bundle, so other tools read its
+ * records and a ShipFR import of it round-trips. Reads only: nothing in the project is written.
+ */
+export interface ExportBundleInput {
+	readonly scope: Scope;
+}
+
+/** Something of the project the bundle format can't hold, or holds only in another form. */
+export interface ExportNotHeld {
+	readonly item: ExportNotHeldItem;
+	readonly message: string;
+	/** How many records or files it is about. */
+	readonly records: number;
+	/** Up to `EXPORT_EXAMPLES_SHOWN` of them, by ID or path, in the bundle's order. */
+	readonly examples: readonly string[];
+}
+
+export type ExportNotHeldItem =
+	| "workflow"
+	| "uid"
+	| "fields"
+	| "criteria_in_body"
+	| "unresolved_link"
+	| "comment_detail"
+	| "orphan_comment"
+	| "execution"
+	| "project_settings"
+	| "skipped_document"
+	| "unreadable_file";
+
+/** The most examples one not-held item lists. */
+export const EXPORT_EXAMPLES_SHOWN = 5;
+
+/** What `exportBundle` answers: the bundle's text, and what it holds and doesn't. */
+export interface BundleExport {
+	readonly project: ImportProject;
+	/** The bundle, UTF-8 JSON Lines: the header, then one record per line, each line ended by a line feed. */
+	readonly bundle: string;
+	/** `sha256:` over the bundle's UTF-8 bytes; the same project gives the same bundle. */
+	readonly revision: string;
+	/** The bundle's size in UTF-8 bytes. */
+	readonly bytes: number;
+	readonly lines: number;
+	/** How many records of each kind it holds, in the schema's order. */
+	readonly counts: readonly { readonly kind: BundleRecordKind; readonly records: number }[];
+	/** What the bundle can't hold, in a fixed order; empty when it holds everything. */
+	readonly not_held: readonly ExportNotHeld[];
+}

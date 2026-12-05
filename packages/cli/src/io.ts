@@ -26,6 +26,11 @@ export interface CliIo {
 	readonly stdin: InputStream;
 	/** The bytes of a file a command names, such as `--body-file notes.md`, relative to `cwd`. */
 	readFile(path: string): Promise<Uint8Array>;
+	/**
+	 * Writes a file a command names, such as `export bundle --output bundle.jsonl`, relative to `cwd`: whole or not at
+	 * all, replacing a file there. Answers the file's absolute path; throws with the system's message when it can't.
+	 */
+	writeFile(path: string, bytes: Uint8Array): Promise<string>;
 	readonly stdout: OutputStream;
 	readonly stderr: OutputStream;
 	readonly api: ShipfrApi;

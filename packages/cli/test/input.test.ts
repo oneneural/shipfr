@@ -63,6 +63,7 @@ async function run(
 		cwd: CWD,
 		env: { HOME: "/home/dana", TZ: "UTC", ...env },
 		stdin: { isTTY: stdinTTY, readAll: async () => stdin },
+		writeFile: async (path: string) => `${CWD}/${path}`,
 		readFile: async (path: string) => {
 			const file = files[path];
 			if (file === undefined) throw new Error(`ENOENT: no such file or directory, open '${path}'`);

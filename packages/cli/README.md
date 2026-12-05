@@ -212,6 +212,8 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
 - `shipfr import bundle <bundle> --init|--dry-run|--apply|--verify [--name N]`: imports a bundle into a project (as additions only when it is in use, with `--plan-revision`) through `.shipfr/imports/<name>.md` (`--name`, else the header's `source.name`) ([output](docs/output.md#importing-a-bundle)).
   `--init` writes that file pre-filled and never overwrites it; the dry run refuses while a value is `"?"` or a status, priority or type is placed nowhere (`import.config_incomplete`, exit 5);
   `--apply --source-revision R --config-revision R` writes what the dry run reported, once, all or nothing; `--verify` lists each difference and exits 5 on any.
+- `shipfr export bundle [--output FILE]`: writes the project as an import bundle that `shipfr import check` accepts and another ShipFR imports with no differences ([output](docs/output.md#exporting-a-bundle)): the bundle alone on stdout, or to the file with a summary of what it can't hold.
+  Writes nothing in the project; the same project gives the same bytes.
 - `shipfr import backlog-md <folder> --verify`: checks the import in two levels: the project against what the import makes of the source, and the source as read against the Backlog.md files, every value and body byte; lists each difference and exits 5 on any (`import.differences`).
   Writes nothing.
 - `shipfr search [words...] [--kind K] [--type T] [--status S] [--label L] [--assignee A] [--claimed-by C] [--all] [--limit N] [--offset N]`: issues and mounted documents with those words (all must match; `"a phrase"`; the last word also as a prefix), an ID (`ATL-42`) or a path: in the project you are in, or every project with `--all` or outside any.

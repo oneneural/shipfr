@@ -8,6 +8,7 @@ export * from "./human/context.ts";
 export * from "./human/doc.ts";
 export * from "./human/edit.ts";
 export * from "./human/execution.ts";
+export * from "./human/export.ts";
 export { failure, type HumanContext, tilde, warnings } from "./human/format.ts";
 export * from "./human/home.ts";
 export * from "./human/import.ts";
