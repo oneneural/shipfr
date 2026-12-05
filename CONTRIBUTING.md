@@ -14,7 +14,7 @@ Don't report a vulnerability in a public issue. Use GitHub's [private vulnerabil
 
 ## Set up
 
-You need Node 26.13.1 or later, pnpm 12 and, for the browser tests, Google Chrome.
+You need Node 26.13.1 or later, pnpm 12 and, for the browser tests, Google Chrome. The package you build installs on Node 24.16.0 or later; [releasing](docs/releasing.md#smoke-test-on-the-oldest-supported-node) says how to check that.
 
 ```bash
 git clone https://github.com/oneneural/shipfr.git && cd shipfr

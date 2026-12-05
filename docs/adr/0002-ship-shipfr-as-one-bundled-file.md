@@ -1,6 +1,6 @@
 # ADR 0002: Ship shipfr as one bundled file
 
-- **Status:** Accepted, 2026-11-30
+- **Status:** Accepted, 2026-11-30. Amended 2026-12-05 by SHIP-307 ([the package runs on Node 24.16.0 or later](#2026-12-05-the-package-runs-on-node-24160-or-later-ship-307)).
 - **Date:** 2026-11-30
 - **Task:** SHIP-9.5, the Read slice's pre-release (SHIP-9)
 - **Deciders:** the maintainers
@@ -40,3 +40,27 @@ The workspace packages (`@shipfr/contracts`, `core`, `markdown`, `store`, `cli`)
 - A bundled library's license is checked on every pack, in CI on every pull request.
 - Changesets (doc-3 standards) wait until there are several published packages or a public repo; release notes come from the pull request titles (`gh release create --generate-notes`).
 - The bundle is about 440 kB unminified (about 110 kB packed). Minifying would save little and cost readable stack traces.
+
+## 2026-12-05: The package runs on Node 24.16.0 or later (SHIP-307)
+
+The installed package needs Node 24.16.0 or later, not 26.13.1, so people on the Node 24 long-term-support line can install it. Contributors keep Node 26.13.1 (`.node-version` and the root `engines`): the source and tests run `.ts` by type stripping against Node 26's types, and one pinned toolchain keeps `pnpm check` reproducible. Only the bundle has to run on the minimum.
+
+**Why 24.16.0.** On 2026-12-05 the supported Node lines were 22 (maintenance, ends 2027-04-30), 24 (maintenance, ends 2028-04-30) and 26 (active LTS). The tarball packed from 0.11.0-pre.4 was smoke-tested with official nodejs.org builds (darwin-arm64, each checked against its SHASUMS256):
+
+| Node | Result |
+| --- | --- |
+| 20.20.2, 22.23.5, 24.15.0 | Fails at load: `node:crypto` has no `randomUUIDv7` (added in 24.16.0, in no 22.x) |
+| 22.23.5, with `randomUUIDv7` replaced | Fails: `node:sqlite` is experimental on 22 and prints an `ExperimentalWarning` on stderr whenever the runtime store opens, which breaks the `--json` contract |
+| 24.16.0, 24.23.0, 26.13.1 | Passes all 315 smoke checks |
+
+What the bundle needs beyond Node 22.0: `crypto.randomUUIDv7` (24.16.0), `node:sqlite` without the experimental warning (release candidate from 24.15.0), FTS5 in its SQLite, `DatabaseSync#isTransaction` (22.16.0) and commander 15's own `engines` (22.12.0). Its other built-ins, globals and syntax are older. Reaching Node 22 would need our own UUIDv7 and a filter for that warning, for a line that ends in under five months; the maintainers chose 24.16.0.
+
+**What changes.**
+
+- `engines.node` in `apps/shipfr/package.json`, which the pack stages, is `>=24.16.0`. The pack takes the bundle's build target from it (`node24.16.0`, `apps/shipfr/scripts/node-target.ts`) and fails on a range that isn't a plain `>=X.Y.Z`. The target lowers syntax only; the smoke test on the minimum proves the APIs.
+- The Release workflow packs once on the toolchain Node, then smoke-tests that tarball on the minimum and on the toolchain Node. Locally, [releasing](../releasing.md#smoke-test-on-the-oldest-supported-node) says how to run the smoke test on the minimum.
+- Code the bundle includes may use only Node APIs that 24.16.0 has. A newer one raises the minimum through a new amendment.
+
+Windows wasn't tested (no Windows machine). What the code relies on there: the data folder in `%LOCALAPPDATA%\shipfr`, `windowsHide` on its Git calls, per-folder file watching (recursive only on macOS), `chmod` on atomic writes, `lutimes`, npm's `.cmd` shim for the `bin`, and cross-spawn inside the MCP SDK. The smoke test's network sandbox has no Windows form.
+
+The [context](#context) and [consequences](#consequences) above name Node 26.13.1 as they stood on 2026-11-30.

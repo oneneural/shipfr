@@ -10,7 +10,7 @@ The issue format itself is [file format v1](../../../docs/adr/0001-file-format-v
 | --- | --- | --- |
 | [`yaml`][yaml] | 2.9.1, pinned exactly | Its document model gives each node's exact source range, keeps comments, anchors and scalar styles, and reports duplicate keys with positions. Pinned because edits rely on its ranges; a version change is reviewed against the golden tests. |
 | [`mdast-util-from-markdown`][from-markdown], [`mdast-util-to-string`][to-string] | 2.1.0, 4.0.0, pinned exactly | CommonMark parsing for a document's title only: the first top-level `#` heading as plain text. The remark parser, without its plugin pipeline. |
-| Node `node:crypto` | Node 26.13.1 | SHA-256 for revisions. |
+| Node `node:crypto` | Node 24.16.0 or later (the installed package's minimum) | SHA-256 for revisions. |
 
 [yaml]: https://eemeli.org/yaml/
 [from-markdown]: https://github.com/syntax-tree/mdast-util-from-markdown

@@ -939,7 +939,7 @@ function noFts5(): PortFailure {
 	return unavailable(
 		"no_fts5",
 		"This Node's SQLite has no FTS5 full-text search, which ShipFR's search needs.",
-		"Use an official Node.js 26 build: its SQLite includes FTS5. Everything else in ShipFR works without it.",
+		"Use an official Node.js build, 24.16.0 or later: its SQLite includes FTS5. Everything else in ShipFR works without it.",
 	);
 }
 

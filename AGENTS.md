@@ -8,7 +8,7 @@ ShipFR is local-first project management for solo developers and their coding ag
 
 ## Setup and commands
 
-You need Node 26.13.1 or later (`.node-version`) and pnpm 12 (`packageManager` pins the version, and pnpm switches itself to it). The browser tests need Google Chrome installed.
+You need Node 26.13.1 or later (`.node-version`) and pnpm 12 (`packageManager` pins the version, and pnpm switches itself to it). The browser tests need Google Chrome installed. The installed package supports an older Node, 24.16.0 or later (`engines` in `apps/shipfr/package.json`, ADR 0002).
 
 ```bash
 pnpm install
@@ -34,7 +34,7 @@ The committed `.mcp.json` gives coding agents ShipFR's MCP server (`shipfr mcp s
 
 ## Stack rules
 
-- **Node 26 and pnpm 12, pinned.** TypeScript strict, ES modules only.
+- **Node 26 and pnpm 12, pinned,** for development. The shipped bundle runs on Node 24.16.0 or later: don't use a Node API newer than that in code the bundle includes, and smoke it on that Node ([releasing](docs/releasing.md#smoke-test-on-the-oldest-supported-node)). TypeScript strict, ES modules only.
 - **Erasable syntax only:** no enums, namespaces or parameter properties, so Node runs `.ts` by type stripping. Use `import type`, and write `.ts` on relative imports (`tsc` rewrites them in `dist`).
 - **No default exports, no `any` outside tests, explicit return types on public functions.** Each package has one public entry, `src/index.ts`.
 - **Add a library with `pnpm add` in the package that uses it.** Versions several packages share go in the catalog (`pnpm-workspace.yaml`, used as `catalog:`). Internal packages are `workspace:*`. A release must be a day old before it installs (`minimumReleaseAge`); keep that gate on.
