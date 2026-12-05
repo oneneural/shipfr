@@ -130,6 +130,8 @@ In this order, against the installed tarball:
 
 1. In a pull request, set `version` in `apps/shipfr/package.json` (for example `0.2.0-pre.1`) and run `pnpm install` so the lockfile agrees.
    Update the release's own case in `apps/shipfr/test/release-tag.test.ts` (it accepts this tag and refuses the previous one) and the version in the README's install steps.
+   Run `pnpm docs:images` after the version change and commit the new `docs/assets/*.webp`, so the screenshots show the release's web app and version ([docs/assets](assets/README.md)).
+   Run it in any pull request that changes how a captured screen looks, too. It is never part of `pnpm check` or the smoke test.
    Merge it once `pnpm check`, `pnpm release:pack` and `pnpm release:smoke` pass locally (the CI workflow is disabled while the repo is private).
 2. Tag the merge commit on `main` and push the tag:
 

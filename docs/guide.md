@@ -95,6 +95,11 @@ shipfr project reset-claims --actor dana   # ends every live claim in the projec
 
 A project's docs are mounted where they are, never copied, and linked from its issues.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/doc-dark.webp">
+  <img src="assets/doc-light.webp" alt="A mounted document in the web app, with the issues that link to it">
+</picture>
+
 ```bash
 shipfr doc mount docs --exclude drafts   # one item in .shipfr/project.md
 shipfr doc mount README.md            # a single file works too, and so does the project root (.)
@@ -197,6 +202,11 @@ shipfr open --no-browser    # prints the sign-in link instead; it works once, wi
 ```
 
 The browser signs in with a one-time code swapped for a cookie, so the service's token never reaches the page. It stays signed in until the service stops.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/board-dark.webp">
+  <img src="assets/board-light.webp" alt="The web app's board: a project's issues in columns by status">
+</picture>
 
 - **Home and My work:** what needs attention, what is ready and what changed across every project, and your issues across them.
 - **Issues:** a project's issues grouped by workflow state, filtered and sorted, as a list or a board. Drag (or ⌥ ↑ ↓) to put issues in order; drag a card to another column to change its status where the workflow allows.

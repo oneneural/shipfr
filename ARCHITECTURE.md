@@ -12,6 +12,14 @@ The CLI, the MCP server and the web app are three windows onto the same records,
 
 ## Shape
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-dark.svg">
+  <img src="docs/assets/architecture-light.svg" alt="The CLI, the MCP server and the web app reach one local service, which runs core over your Markdown files and SQLite. The CLI runs core in-process when no service runs.">
+</picture>
+
+<details>
+<summary>The same diagram as text, with the ports</summary>
+
 ```text
      CLI                     MCP server                 Web app (browser)
       │                          │                             │
@@ -30,6 +38,8 @@ The CLI, the MCP server and the web app are three windows onto the same records,
                            markdown + store adapters           node:sqlite
                            <project>/.shipfr/ and docs         index.sqlite, runtime.sqlite
 ```
+
+</details>
 
 - **core** is pure TypeScript: no filesystem, network, process or clock. Every operation is a command or a query there, over small ports that the store implements and tests replace.
 - **The service** composes core with the real adapters and is the single writer while it runs ([ADR 0003](docs/adr/0003-one-local-service-per-user.md)).
