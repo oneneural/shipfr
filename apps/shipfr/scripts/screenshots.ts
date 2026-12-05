@@ -284,6 +284,12 @@ async function captureApp(
 		deviceScaleFactor: 2,
 		colorScheme: theme,
 		reducedMotion: "reduce",
+		// The same pictures on any host: US English dates, and the Mac's key labels (⌘⇧P, ⌥↑), which the web app picks
+		// from navigator.platform.
+		locale: "en-US",
+	});
+	await context.addInitScript({
+		content: `Object.defineProperty(Navigator.prototype, "platform", { get: () => "MacIntel" });`,
 	});
 	const shots = new Map<string, { png: Buffer; url: string }>();
 	try {

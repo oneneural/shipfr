@@ -7,6 +7,6 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 - ShipFR is open source under AGPL-3.0-or-later.
 - ShipFR installs and runs on Node 24.16.0 or later, not only on Node 26.
 
-## 0.1.0-pre.1 to 0.11.0-pre.5 (2026-11-30 to 2026-12-05)
+## 0.1.0-pre.1 to 0.11.0-pre.6 (2026-11-30 to 2026-12-05)
 
 - Pre-releases: issues and docs as Markdown files in your project, the `shipfr` CLI with `--json` output, an MCP server for coding agents, a local service and a web app, with claims, workflows, acceptance criteria, dependencies, search and imports.

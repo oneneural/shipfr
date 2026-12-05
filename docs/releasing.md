@@ -17,7 +17,8 @@ pnpm release:pack     # builds the code and the web app, bundles and packs apps/
 pnpm release:smoke    # installs it in a temporary prefix with outbound network denied and runs it end to end (the list is below)
 ```
 
-Run both locally before every pull request (the CI workflow that would run them is disabled while the repo is private); the Release workflow runs both on every tag, the smoke test on two Node versions.
+Run both locally before every pull request (the CI workflow that would run them is disabled while the repo is private).
+Until the public beta, the Release workflow only packs: `pnpm check`, `pnpm release:pack` and `pnpm release:smoke` run locally before each tag instead ([cut a pre-release](#cut-a-pre-release)).
 
 ### The network is denied
 
@@ -29,7 +30,7 @@ The whole smoke test runs with outbound network denied but loopback:
   A network namespace doesn't cut Unix sockets, so without this a lookup reaches systemd-resolved in the host's namespace, which goes out for it (most systemd distributions resolve this way).
   The host needs unprivileged user namespaces, `ip` and `mount`.
 - **Its first checks show the denial:** a connection to 192.0.2.1 (TEST-NET-1, an address no host has) fails at once with `EPERM` or `ENETUNREACH`, and a DNS lookup of `example.com` fails.
-- **Where neither works** (Linux without unprivileged user namespaces), it says `outbound network NOT denied` on one line and runs without. The Release workflow allows user namespaces first, which Ubuntu 24.04 blocks by default.
+- **Where neither works** (Linux without unprivileged user namespaces), it says `outbound network NOT denied` on one line and runs without. The Release workflow's smoke job (commented out until the public beta) allows user namespaces first, which Ubuntu 24.04 blocks by default.
 - **Its last line** says how the network was denied.
 
 `SHIPFR_SMOKE_PORT` moves its service off 4390, so two checkouts can run it at once.
@@ -44,7 +45,7 @@ The test that no code path even tries to reach out is `apps/shipfr/test/no-netwo
 - A package's NOTICE file, if it has one, ships beside its license.
 
 After an upgrade of the MCP SDK or mermaid, copy the new versions' license texts from their npm tarballs and update the table. The web app's lazy chunks (mermaid) go through the same checks; elkjs, whose license is outside the allowlist, is kept out of the build by a stub (`apps/web/vite.config.ts`), and `apps/shipfr/test/third-party.test.ts` checks the pack would refuse it.
-The CI and Release workflows run `pnpm build:web` before the tests (the browser tests need it) and the pack.
+The CI workflow runs `pnpm build:web` before the tests (the browser tests need it) and the pack; the Release workflow runs it before the pack.
 
 ### Check a downloaded tarball
 
@@ -68,7 +69,8 @@ cd - && "$DIR/$FILE/bin/node" apps/shipfr/scripts/smoke.ts   # or pass a tarball
 ```
 
 Its first line names the tarball; it must end with `Smoke test passed`. The machine's own Node and global npm are untouched.
-The Release workflow does the same on every tag: it packs once on the toolchain Node, then smoke-tests that tarball on the minimum and on the toolchain Node, both read from those files.
+The Release workflow's smoke job does the same: it packs once on the toolchain Node, then smoke-tests that tarball on the minimum and on the toolchain Node, both read from those files.
+Until the public beta that job is commented out, so a release is smoke-tested only by the local run before its tag.
 When the minimum changes, change `engines.node` (the bundle's build target follows it, `apps/shipfr/scripts/node-target.ts`), this section's example and the docs that name it, and smoke on the new minimum.
 
 ### What the smoke test runs
@@ -154,7 +156,8 @@ In this order, against the installed tarball:
    Update the release's own case in `apps/shipfr/test/release-tag.test.ts` (it accepts this tag and refuses the previous one) and the version in the README's install steps.
    Run `pnpm docs:images` after the version change and commit the new `docs/assets/*.webp`, so the screenshots show the release's web app and version ([docs/assets](assets/README.md)).
    Run it in any pull request that changes how a captured screen looks, too. It is never part of `pnpm check` or the smoke test.
-   Merge it once `pnpm check`, `pnpm release:pack` and `pnpm release:smoke` pass locally (the CI workflow is disabled while the repo is private).
+   Merge it once `pnpm check`, `pnpm release:pack` and `pnpm release:smoke` pass locally on its last commit, one at a time, and record the commands and their results with the release.
+   Until the public beta this local run is the release's only check: the CI workflow is disabled while the repo is private, and the Release workflow no longer runs the tests or the smoke test, to save the private repo's Actions minutes.
 2. Tag the merge commit on `main` and push the tag:
 
    ```bash
@@ -164,9 +167,10 @@ In this order, against the installed tarball:
    git push origin v0.2.0-pre.1
    ```
 
-3. The Release workflow (`.github/workflows/release.yml`) runs on the tag. It checks the tag is exactly `v` plus the version, then installs, builds (the web app too), typechecks, lints, tests and packs on the toolchain Node, and smoke-tests the installed tarball on the oldest supported Node and on the toolchain Node ([above](#smoke-test-on-the-oldest-supported-node)).
+3. The Release workflow (`.github/workflows/release.yml`) runs on the tag. It checks the tag is exactly `v` plus the version, then installs, builds (the web app too) and packs on the toolchain Node.
+   Its typecheck, lint, test and smoke steps are commented out until the public beta; with them back, it also checks the code and smoke-tests the installed tarball on the oldest supported Node and on the toolchain Node ([above](#smoke-test-on-the-oldest-supported-node)).
    It creates the pre-release `v0.2.0-pre.1` with `shipfr-0.2.0-pre.1.tgz` and `shipfr-0.2.0-pre.1.tgz.sha256`, with notes from the merged pull requests.
-4. Check it from the release, on macOS:
+4. Check it from the release:
 
    ```bash
    cd "$(mktemp -d)"
@@ -178,5 +182,6 @@ In this order, against the installed tarball:
 ## When it fails
 
 - **The tag doesn't match the version:** the first step fails and no release is made. Delete the tag (`git push origin :refs/tags/<tag>` and `git tag -d <tag>`), fix the version or the tag, and push again.
-- **A check or the smoke test fails:** no release is made. Fix it in a pull request, then move the tag to the new commit (delete and push it again), or tag the next `-pre.<n>`.
+- **A local check or the smoke test fails:** don't tag. Fix it in a pull request and run the checks again.
+- **A step of the Release workflow fails:** no release is made. Fix it in a pull request, then move the tag to the new commit (delete and push it again), or tag the next `-pre.<n>`.
 - **A release needs pulling:** `gh release delete <tag> --repo oneneural/shipfr` removes the release; the tag stays until you delete it.

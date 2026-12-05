@@ -28,6 +28,7 @@ pnpm docs:images        # writes docs/assets/*.webp in about 10 seconds
 [`apps/shipfr/scripts/screenshots.ts`](../../apps/shipfr/scripts/screenshots.ts) makes a temporary HOME, seeds the Atlas project with the built `shipfr`, starts its own service (`--port`, 4680 by default), and captures each screen with the installed Google Chrome through playwright-core. It frames each capture in the same Chrome, encodes it as WebP, then stops the service and removes its folders. It needs no network and never touches your data. `SHIPFR_SCREENSHOT_CHROME` names another Chrome.
 
 It fails, and writes nothing, if a capture shows the list's shortcut bar wrapped or cut off. The pictures show port 7300 and `~` for the temporary HOME.
+On any host, the browser reports a Mac and US English, so the pictures show the Mac's key labels (`⌘⇧P`, `⌥↑`) and US dates.
 
 Run it in a pull request that changes how a captured screen looks, and at each release (see [releasing](../releasing.md#cut-a-pre-release)). It is not part of `pnpm check`. Look at every image in both themes before you commit them.
 
