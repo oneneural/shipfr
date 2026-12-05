@@ -541,6 +541,80 @@ describe("the dry run", () => {
 	});
 });
 
+describe("an issue without dates", () => {
+	const undated = RECORDS.map((r) => {
+		const record = r as { kind: string; created_at?: string; updated_at?: string };
+		if (record.kind !== "issue") return r;
+		const { created_at: _c, updated_at: _u, ...rest } = record;
+		return rest;
+	});
+
+	it("takes the import's start time as created_at, reported in the fields, and verifies equal", async () => {
+		const { api, content } = setup({ bundle: bundleText(undated) });
+		const report = value(await dryRun(api));
+		expect(report.valid).toBe(true);
+		expect(report.fields).toContainEqual({
+			kind: "issue",
+			from: "created_at (none)",
+			to: "created_at: the import's start",
+			kept: "changed",
+			records: 4,
+		});
+		const applied = value(
+			await call<BundleImportApplied>(api, {
+				mode: "apply",
+				source_revision: report.source.revision,
+				config_revision: report.config.revision,
+			}),
+		);
+		expect(applied.origin.started_at).toBe("2026-11-29T12:34:56Z");
+		for (const id of ["ENG-7", "ENG-8", "ENG-9", "ENG-10"]) {
+			expect(issueFile(content, id)).toContain('created_at: "2026-11-29T12:34:56Z"\n');
+		}
+		expect(value(await verify(api)).equal).toBe(true);
+	});
+
+	it("keeps the first run's start time when a killed import resumes", async () => {
+		const { api, content, ports } = setup({ bundle: bundleText(undated) });
+		const report = value(await dryRun(api));
+		let creates = 0;
+		let stopped = false;
+		content.beforeCreate = (path) => {
+			if (stopped) throw new Error("killed");
+			if (path.startsWith(".shipfr/issues/") && ++creates === 2) {
+				stopped = true;
+				throw new Error("killed");
+			}
+		};
+		content.discardFiles = async () => [];
+		error(
+			await call(api, {
+				mode: "apply",
+				source_revision: report.source.revision,
+				config_revision: report.config.revision,
+			}),
+		);
+		content.beforeCreate = undefined;
+		Reflect.deleteProperty(content, "discardFiles");
+		// Later, by another clock: the resume and the check use the start time the origin recorded.
+		(ports as { clock: { now: () => Date } }).clock = {
+			now: () => new Date("2026-12-01T08:00:00Z"),
+		};
+		const later = createShipfr(ports);
+		const again = value(await dryRun(later));
+		const resumed = value(
+			await call<BundleImportApplied>(later, {
+				mode: "apply",
+				source_revision: again.source.revision,
+				config_revision: again.config.revision,
+			}),
+		);
+		expect(resumed.resumed).toBe(true);
+		expect(issueFile(content, "ENG-10")).toContain('created_at: "2026-11-29T12:34:56Z"\n');
+		expect(value(await verify(later)).equal).toBe(true);
+	});
+});
+
 describe("the import", () => {
 	it("writes every record as the config places it, and records the origin in the config file", async () => {
 		const { api, content, ports } = setup();

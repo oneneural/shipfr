@@ -176,6 +176,8 @@ export interface ImportRun {
 	readonly verifyCommand: string;
 	/** The detail naming whether the origin's place already held the import's namespace. */
 	readonly namespaceDetail: string;
+	/** The start time the plan was made with, when it depends on it; else the clock's, when nothing was started. */
+	readonly startedAt?: string;
 }
 
 /** What an apply run did. */
@@ -259,7 +261,7 @@ export async function applyPlan(
 	}
 
 	const resumed = read.origin !== null;
-	const startedAt = read.origin?.started_at ?? wholeSeconds(clock.now());
+	const startedAt = read.origin?.started_at ?? run.startedAt ?? wholeSeconds(clock.now());
 	const written: WrittenFile[] = [];
 	let restore: ((session: WriteSession) => Promise<string[]>) | null = null;
 	try {

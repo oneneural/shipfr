@@ -206,6 +206,44 @@ describe("shipfr import bundle", () => {
 		expect(written(m)).toStrictEqual(before);
 	});
 
+	it("refuses a bundle import check refuses, in every mode, as import check does, writing nothing", async () => {
+		const { m, folder } = await setUp();
+		writeFileSync(
+			join(folder, "bad.jsonl"),
+			`${[
+				'{"shipfr_import":1,"source":{"name":"ops-sheet"}}',
+				'{"kind":"issue","id":"t-1","title":"Sign in","status":"open","criteria":[{"text":"Works"}]}',
+			].join("\n")}\n`,
+		);
+		const before = written(m);
+		const bad = ["import", "bundle", "bad.jsonl", "--project", "OPS"];
+		const revisions = [
+			"--source-revision",
+			`sha256:${"0".repeat(64)}`,
+			"--config-revision",
+			`sha256:${"0".repeat(64)}`,
+		];
+		for (const mode of [["--init"], ["--dry-run"], ["--apply", ...revisions], ["--verify"]]) {
+			const text = await m.run([...bad, ...mode], folder);
+			expect(text.code, mode[0]).toBe(5);
+			expect(text.stdout, mode[0]).toContain(
+				"line 2  issue  t-1  error    Missing required key `criteria[0].checked`. (import.bundle_key_missing)",
+			);
+			expect(text.stderr, mode[0]).toContain("(import.bundle_invalid)");
+			expect(text.stderr, mode[0]).not.toContain("TypeError");
+			const json = failed(await m.run([...bad, ...mode, "--json"], folder));
+			expect(json.command).toBe("import.bundle");
+			expect(json.error).toMatchObject({
+				code: "import.bundle_invalid",
+				category: "validation_failed",
+			});
+			expect(
+				(json.error.details.report as { problems: { line: number; code: string }[] }).problems,
+			).toMatchObject([{ line: 2, code: "import.bundle_key_missing" }]);
+		}
+		expect(written(m)).toStrictEqual(before);
+	});
+
 	it("asks for --init, refuses a wrong key by line, and needs both revisions to apply, writing nothing", async () => {
 		const { m, folder, config } = await setUp();
 		const missing = failed(await m.run([...IMPORT, "--dry-run", "--json"], folder));

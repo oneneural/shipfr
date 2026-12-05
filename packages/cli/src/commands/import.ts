@@ -159,8 +159,18 @@ export function registerImport(cli: Runner, program: Command): void {
 			// A refused plan or a failed check still prints the whole report, then the error; --json carries it in
 			// details.report.
 			if (!outcome.ok && !wantsJson(cli.io.argv)) {
-				const report = outcome.error.details?.report as BundleImportResult | undefined;
-				if (report !== undefined) cli.io.stdout.write(human.bundleImportResult(report, cli.ctx));
+				const report = outcome.error.details?.report as
+					| BundleImportResult
+					| BundleCheck
+					| undefined;
+				// A bundle that fails its check is refused with the check itself, printed as `import check` prints it.
+				if (report !== undefined) {
+					cli.io.stdout.write(
+						"mode" in report
+							? human.bundleImportResult(report, cli.ctx)
+							: human.bundleCheck(report, cli.ctx),
+					);
+				}
 			}
 			cli.report("import.bundle", outcome, (value, here) => human.bundleImportResult(value, here));
 		});

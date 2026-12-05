@@ -253,6 +253,11 @@ export interface Placement {
 	readonly relation: (type: string) => "blocked_by" | "parent" | "documents" | "extension";
 	/** Each issue's attachments as links, by the issue's `id`, in bundle order (none with `attachments: skip`). */
 	readonly attachments: ReadonlyMap<string, readonly NestedMapping[]>;
+	/**
+	 * The `created_at` of an issue without one: the import's start time, the same for the whole run and recorded in the
+	 * origin, so a resume and the check plan the same bytes.
+	 */
+	readonly createdAt: string;
 }
 
 /** A source read into bundle records, with the reader's mapping and facts: step 1 of the pipeline. */
@@ -851,6 +856,8 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 		});
 		const fields = place === undefined ? record.fields : bundleFields(fieldsKept, entry);
 		const ext = extensionOf(facts, fields, copies);
+		// A config gives an issue without `created_at` the import's start time; without one it stays out, as before.
+		const createdAt = record.created_at ?? place?.createdAt;
 		const body =
 			place === undefined
 				? (record.body?.text ?? "")
@@ -868,9 +875,9 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 					{ key: "project_uid", value: project.uid, quote: true },
 					{ key: "title", value: record.title, quote: true },
 					{ key: "status", value: entry.status ?? written },
-					...(record.created_at === undefined
+					...(createdAt === undefined
 						? []
-						: [{ key: "created_at", value: record.created_at, quote: true }]),
+						: [{ key: "created_at", value: createdAt, quote: true }]),
 					...(type === undefined ? [] : [{ key: "type", value: type }]),
 					...(priority === null ? [] : [{ key: "priority", value: priority }]),
 					...(assignee === undefined ? [] : [{ key: "assignee", value: assignee, quote: true }]),
@@ -1353,6 +1360,7 @@ function issueRows(
 		rows.push(row("labels", "labels", same(written.labels, record.labels) ? "exact" : "changed"));
 	}
 	if (record.created_at !== undefined) rows.push(row("created_at", "created_at", "exact"));
+	else rows.push(row("created_at (none)", "created_at: the import's start", "changed"));
 	if (record.updated_at !== undefined) rows.push(row("updated_at", "modified time", "changed"));
 	if (record.due !== undefined) rows.push(row("due", "due", "exact"));
 	if (record.estimate !== undefined) rows.push(row("estimate", "estimate", "exact"));

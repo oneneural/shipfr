@@ -63,8 +63,9 @@ import { checked, compareImport } from "./import-verify.ts";
 import { journaledWrite, type WriteSession } from "./journal.ts";
 import { nameUid } from "./name-uid.ts";
 import { failure, success } from "./outcome.ts";
-import type { BundleReader, ContentReader, Ports } from "./ports.ts";
+import type { BundleReader, Clock, ContentReader, Ports } from "./ports.ts";
 import { entryOf, viewProject } from "./project-view.ts";
+import { wholeSeconds } from "./time.ts";
 import { isIssueType } from "./values.ts";
 import { decorate, gateWrite } from "./worktree.ts";
 import { checkProjectReadable, checkProjectWritable } from "./writable.ts";
@@ -79,6 +80,8 @@ import { checkProjectReadable, checkProjectWritable } from "./writable.ts";
 interface BundleReaders {
 	readonly content: ContentReader;
 	readonly bundle: BundleReader;
+	/** The import's start time, for an issue without `created_at`, until an origin records one. */
+	readonly clock: Clock;
 }
 
 const SOURCE_REVISION = /^sha256:[0-9a-f]{64}$/;
@@ -482,6 +485,7 @@ function readBundle(
 	config: ImportConfig,
 	stats: BundleStats,
 	target: ImportTarget,
+	startedAt: string,
 ): ReadBundle<BundleImportSource> {
 	const header = parsed.header as NonNullable<ParsedBundle["header"]>;
 	const records = parsed.records.map((r) => r.record);
@@ -536,6 +540,7 @@ function readBundle(
 			return to !== undefined && to !== UNDECIDED ? to : (RELATIONS_BY_NAME[type] ?? "extension");
 		},
 		attachments,
+		createdAt: startedAt,
 	};
 	const mapping: ImportMapping = {
 		namespace: config.namespace,
@@ -799,6 +804,8 @@ interface PlannedBundle {
 	readonly file: ImportConfigFile;
 	readonly name: string;
 	readonly target: ImportTarget;
+	/** The start time the plan was made with: the origin's, else the clock's now. */
+	readonly startedAt: string;
 }
 
 /**
@@ -862,7 +869,8 @@ async function planBundle(
 			},
 		);
 	}
-	const bundle = readBundle(parsed, summary, config, stats, bundleTarget);
+	const startedAt = config.origin?.started_at ?? wholeSeconds(readers.clock.now());
+	const bundle = readBundle(parsed, summary, config, stats, bundleTarget, startedAt);
 	const plan = planBundleImport(bundle, bundleTarget);
 	const report: BundleImportReport = {
 		...plan.report,
@@ -877,6 +885,7 @@ async function planBundle(
 		file: configFile,
 		name: name.value,
 		target: bundleTarget,
+		startedAt,
 	});
 }
 
@@ -930,13 +939,13 @@ export async function applyBundleImport(
 				const writable = checkProjectWritable(current);
 				if (!writable.ok) return writable;
 				const planned = await planBundle(
-					{ content: ports.content, bundle: ports.bundle },
+					{ content: ports.content, bundle: ports.bundle, clock: ports.clock },
 					current,
 					input,
 					cwd,
 				);
 				if (!planned.ok) return planned;
-				const { plan, report, file, name } = planned.value;
+				const { plan, report, file, name, startedAt } = planned.value;
 				const refused = refusedPlan<BundleImportApplied>(report);
 				if (refused !== null) return refused;
 				const revision = report.source.revision;
@@ -973,6 +982,7 @@ export async function applyBundleImport(
 					},
 					verifyCommand: "shipfr import bundle <bundle> --verify",
 					namespaceDetail: "origin",
+					startedAt,
 				});
 				if (!applied.ok) return applied;
 				const after = await ports.content.readImportConfig(current.path, name);

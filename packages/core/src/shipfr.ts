@@ -601,7 +601,7 @@ export function createShipfr(ports: Ports): Shipfr {
 		// `import bundle` (ADR 0019, SHIP-293.5): through the config file `.shipfr/imports/<name>.md`.
 		importBundle: ({ scope, ...input }) =>
 			guard(async (): Promise<Outcome<BundleImportResult>> => {
-				const readers = { content: reader.content, bundle: ports.bundle };
+				const readers = { content: reader.content, bundle: ports.bundle, clock: ports.clock };
 				switch (input.mode) {
 					case "init":
 						return inProject(scope, "write", (project) =>

@@ -214,6 +214,7 @@ How ops-sheet (Ops tickets spreadsheet, written by to-bundle.mjs 1) imports into
 - **Labels** stay as they are. Add `labels:` to rename one (`"needs-design": design`) or drop it (`"spam": null`).
 - **Fields** go to `extension` (kept under the namespace, `extensions.opssheet`) or `label` (the value becomes a label).
 - **Relations** go to `blocked_by`, `parent`, `documents` or `extension` (kept under the namespace).
+- An issue without `created_at` gets the import's start time, the same for every such issue and kept in `origin.started_at`; the dry run's fields table counts them as `created_at (none)`.
 - `ids: keep` keeps a source key that fits the project (`OPS-1` in OPS) and is not taken; every other issue gets the next number, and the source key stays in the extension. Milestones get the next `m-<n>`.
 - `workflow: generate` writes a workflow from the header's statuses (each needs its `category`) instead of mapping onto the project's. It is refused when the project already has a workflow set.
 - The `namespace` is where the source's own values are kept on each record: lowercase letters and digits.
