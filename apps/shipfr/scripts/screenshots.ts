@@ -230,8 +230,8 @@ interface AppShot {
 
 const APP_SHOTS: readonly AppShot[] = [
 	{
-		// The README's hero: the issues by status with ATL-2 open beside them. At 1600 x 1000 with a 640 px pane the
-		// list keeps 720 px, room for its shortcut bar on one line.
+		// The README's hero: the issues by status with ATL-2 open beside them. At 1600 x 1000 with a 560 px pane the
+		// list keeps 800 px, room for its shortcut bar on one line.
 		name: "hero",
 		viewport: { width: 1600, height: 1000 },
 		cookies: {
