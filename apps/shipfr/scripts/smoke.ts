@@ -2123,10 +2123,16 @@ try {
 			!/https?:|\*/.test(csp),
 		"a link to /projects/ATL/docs/docs/guide.md loads the app's page, with its content security policy (nothing from elsewhere)",
 	);
+	// The docs view is a chunk of its own (SHIP-148), which the entry script names.
 	const appScript = await (await fetch(`${address}${script}`, { headers: fresh })).text();
+	const docsChunk = /project-docs-[\w-]+\.js/.exec(appScript)?.[0];
+	const docsScript =
+		docsChunk === undefined
+			? ""
+			: await (await fetch(`${address}/assets/${docsChunk}`, { headers: fresh })).text();
 	check(
-		appScript.includes("Mounted files") && appScript.includes("Linked issues"),
-		"the installed web app's script has the docs view (the mounted-files tree and linked issues)",
+		docsScript.includes("Mounted files") && docsScript.includes("Linked issues"),
+		"the installed web app has the docs view (the mounted-files tree and linked issues), in a chunk its script names",
 	);
 	const docWeb = (await fromApp("/v1/showDoc", { scope, path: "docs/guide.md" })) as {
 		ok: boolean;

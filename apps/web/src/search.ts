@@ -15,6 +15,21 @@ import { projectRef } from "./state.ts";
 
 export type { SearchHit };
 
+/** The search view's input's id, so `/` can focus it from anywhere (`focusSearchInput`). */
+export const SEARCH_INPUT_ID = "search-input";
+
+/**
+ * Focuses the search view's input and selects its text, if the view is open; false otherwise. Here rather than in the
+ * view, so the sidebar's `/` doesn't put the search screen in the first load (SHIP-148).
+ */
+export function focusSearchInput(): boolean {
+	const input = document.getElementById(SEARCH_INPUT_ID);
+	if (!(input instanceof HTMLInputElement)) return false;
+	input.focus();
+	input.select();
+	return true;
+}
+
 /** A hit the command palette offers: an issue or a document. It opens those; a comment opens from search (ADR 0021). */
 export type PaletteHit = Exclude<SearchHit, CommentHit>;
 

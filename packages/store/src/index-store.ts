@@ -672,13 +672,15 @@ const COLUMNS = `e.id, e.project_uid, e.kind, e.path, e.ref_id, e.uid, e.status,
 /**
  * How linked an entry is (SHIP-311.1), for ranking between equals: an issue's linked documents, its `blocked_by` and
  * the issues of its project it blocks; the issues of its project that link a document; nothing for a comment.
+ * `CROSS JOIN` keeps SQLite from starting at `entries` by project, which walked every entry of the project for each
+ * match: from the link's indexed `uid` or `path` it is a few lookups (SHIP-148: 400 ms to 6 ms for a workspace search).
  */
-const LINKS = `CASE e.kind
+export const LINKS = `CASE e.kind
 	WHEN 'issue' THEN (SELECT count(*) FROM links l WHERE l.entry_id = e.id)
 		+ (SELECT count(*) FROM deps d WHERE d.entry_id = e.id)
-		+ (SELECT count(*) FROM deps d JOIN entries o ON o.id = d.entry_id
+		+ (SELECT count(*) FROM deps d CROSS JOIN entries o ON o.id = d.entry_id
 			WHERE d.uid = e.uid AND o.project_uid = e.project_uid)
-	WHEN 'document' THEN (SELECT count(*) FROM links l JOIN entries o ON o.id = l.entry_id
+	WHEN 'document' THEN (SELECT count(*) FROM links l CROSS JOIN entries o ON o.id = l.entry_id
 		WHERE l.path = e.path_nfc AND o.project_uid = e.project_uid)
 	ELSE 0 END`;
 

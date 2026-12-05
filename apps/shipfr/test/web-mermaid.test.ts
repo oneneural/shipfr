@@ -285,16 +285,20 @@ describe.skipIf(browser === null)("Mermaid diagrams in a browser (SHIP-305.4)", 
 		const { ctx, page, requests } = await context(again());
 		const scripts = (): string[] =>
 			requests.filter((u) => new URL(u).pathname.startsWith("/assets/") && u.endsWith(".js"));
+		// The renderer's own chunk; the screens' chunks, fetched ahead once the page is idle (SHIP-148), are not it.
+		const renderer = (): string[] =>
+			scripts().filter((u) => /\/assets\/(diagram-render|mermaid)[-.]/.test(new URL(u).pathname));
 		requests.length = 0;
 		await page.goto(new URL("/projects/ATL/docs/docs/plain.md", origin).href);
 		await shows(page, `document.querySelector("[data-doc-body] h1")?.textContent === "Plain"`);
 		await page.waitForTimeout(500);
-		expect(scripts()).toHaveLength(1);
+		expect(scripts().length).toBeGreaterThan(0);
+		expect(renderer()).toStrictEqual([]);
 		expect(await js(page, `document.querySelectorAll("[data-diagram]").length`)).toBe(0);
 
 		await page.goto(new URL("/projects/ATL/docs/docs/architecture.md", origin).href);
 		await shows(page, `${blocks("drawn")}.length === 2`, DRAWN);
-		expect(scripts().length).toBeGreaterThan(2);
+		expect(renderer().length).toBeGreaterThan(0);
 		await ctx.close();
 	});
 });

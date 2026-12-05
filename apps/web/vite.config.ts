@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import { realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -52,6 +53,46 @@ function bundledFiles(): Plugin {
 }
 
 /**
+ * The most JavaScript a first load may fetch, in bytes as built (minified, before compression): the entry chunk and
+ * every chunk it imports statically, so before any screen's own chunk (SHIP-148, docs/performance.md). It is Vite's
+ * chunk-size warning; past it the build fails, naming the size and the chunks.
+ */
+const FIRST_LOAD_BUDGET = 900_000;
+
+/** Fails the build when the first load's JavaScript is over `FIRST_LOAD_BUDGET`. */
+function firstLoadBudget(): Plugin {
+	return {
+		name: "shipfr-first-load-budget",
+		apply: "build",
+		generateBundle(_options, bundle) {
+			const chunks = new Map<string, { code: string; imports: readonly string[] }>();
+			const entries: string[] = [];
+			for (const output of Object.values(bundle)) {
+				if (output.type !== "chunk") continue;
+				chunks.set(output.fileName, output);
+				if (output.isEntry) entries.push(output.fileName);
+			}
+			const first = new Set<string>();
+			const visit = (name: string): void => {
+				if (first.has(name)) return;
+				first.add(name);
+				for (const imported of chunks.get(name)?.imports ?? []) visit(imported);
+			};
+			for (const entry of entries) visit(entry);
+			const size = (name: string): number => Buffer.byteLength(chunks.get(name)?.code ?? "");
+			const total = [...first].reduce((sum, name) => sum + size(name), 0);
+			if (total <= FIRST_LOAD_BUDGET) return;
+			const kB = (bytes: number): string => `${(bytes / 1000).toFixed(1)} kB`;
+			const parts = [...first].map((name) => `${name} ${kB(size(name))}`).join(", ");
+			this.error(
+				`The first load is ${kB(total)} of JavaScript, over its ${kB(FIRST_LOAD_BUDGET)} budget (${parts}). ` +
+					"Load what the first view doesn't need on demand (src/lazy.ts), as docs/performance.md says.",
+			);
+		},
+	};
+}
+
+/**
  * Packages mermaid imports that never enter the build (SHIP-305.4): elkjs, whose license is outside the pack's
  * allowlist (diagrams use dagre instead), and KaTeX, which mermaid only calls for math in HTML labels, which are off.
  * Each is swapped for a stub that throws if it is ever reached.
@@ -66,16 +107,16 @@ const stubbed = [
 
 export default defineConfig({
 	// First, so it reads each stylesheet before Tailwind compiles it.
-	plugins: [bundledFiles(), react(), tailwindcss()],
+	plugins: [bundledFiles(), react(), tailwindcss(), firstLoadBudget()],
 	resolve: { alias: stubbed },
 	build: {
 		outDir,
 		emptyOutDir: true,
 		assetsInlineLimit: 0,
 		sourcemap: false,
-		// One bundle is right for an app served from this machine: nothing to gain from splitting it. The one exception
-		// is the diagram renderer (mermaid, SHIP-305.4), about 3.6 MB in lazy chunks that a page loads only when it shows
-		// a diagram, so the first load doesn't carry it. The entry's own size is SHIP-148's (a performance budget).
+		// The entry holds the frame (React, the router, the query cache, Base UI, the sidebar and palette); each screen,
+		// the open issue with its Markdown renderer, the source editor and the diagram renderer (mermaid, about 3.6 MB)
+		// are chunks loaded when first shown (src/lazy.ts). `firstLoadBudget` fails the build past this size.
 		chunkSizeWarningLimit: 900,
 	},
 });

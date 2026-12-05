@@ -14,7 +14,7 @@ import type { IndexEntry, IndexFilter, IndexQuery, IndexSession } from "@shipfr/
 import { PortFailure } from "@shipfr/core";
 import { describe, expect, it } from "vitest";
 import { createFileSearchIndex, INDEX_FILE, INDEX_SCHEMA_VERSION } from "../src/index.ts";
-import { marked, unmarked } from "../src/index-store.ts";
+import { LINKS, marked, unmarked } from "../src/index-store.ts";
 import { snapshot, tempFolder } from "./temp.ts";
 
 // SHIP-13.3, ADR 0011: index.sqlite is a projection of the files. The store owns its states (missing, older, newer,
@@ -653,6 +653,37 @@ describe("ranking and snippets (SHIP-311.1)", () => {
 		index.close();
 	});
 
+	it("counts links from the link's own index, never by walking the project's entries for each match (SHIP-148)", async () => {
+		const folder = tempFolder();
+		const index = createFileSearchIndex(folder);
+		await put(
+			await index.open(),
+			entry("docs/linked.md", "x"),
+			entry("ATL1-a.md", "x", { uid: "u1", links: ["docs/linked.md"], blockedBy: ["u2"] }),
+			entry("ATL2-b.md", "x", { uid: "u2" }),
+		);
+		index.close();
+		const db = new DatabaseSync(join(folder, INDEX_FILE), { readOnly: true });
+		const plan = (
+			db.prepare(`EXPLAIN QUERY PLAN SELECT ${LINKS} AS n FROM entries e`).all() as {
+				detail: string;
+			}[]
+		).map((row) => row.detail);
+		const counts = db
+			.prepare(`SELECT e.path, ${LINKS} AS n FROM entries e ORDER BY e.path`)
+			.all() as { path: string; n: number }[];
+		db.close();
+		// A scan of `entries` by project for each row made a workspace search of 10,000 issues take 400 ms, not 6 ms.
+		expect(plan).toContain("SEARCH d USING INDEX deps_uid (uid=?)");
+		expect(plan).toContain("SEARCH l USING INDEX links_path (path=?)");
+		expect(plan.filter((detail) => /^SEARCH o .*project_uid/.test(detail))).toStrictEqual([]);
+		expect(counts.map((row) => [row.path, Number(row.n)])).toStrictEqual([
+			["ATL1-a.md", 2],
+			["ATL2-b.md", 1],
+			["docs/linked.md", 1],
+		]);
+	});
+
 	it("pages the whole answer, exact rows first, and marks only the rows of the page", async () => {
 		const index = createFileSearchIndex(tempFolder());
 		const session = await index.open();
@@ -1015,7 +1046,7 @@ describe("filters (SHIP-311.2)", () => {
 		expect(header(path).version).toBe(7);
 	});
 
-	it("filters 2,500 issues within twice the CPU time of the same search unfiltered", async () => {
+	it("filters 2,500 issues within five times the CPU time of the same search unfiltered", async () => {
 		const index = createFileSearchIndex(tempFolder());
 		const session = await index.open();
 		const many = Array.from({ length: 2500 }, (_, i) =>
@@ -1049,7 +1080,10 @@ describe("filters (SHIP-311.2)", () => {
 				facets: { holders: [{ name: "a", uids: ["u1", "u2"] }] },
 			}),
 		);
-		expect(filtered).toBeLessThan(plain * 2);
+		// The filter's facets count every match several times over, where the plain search reads one page: about 3 times
+		// its CPU since the plain search stopped walking each project's entries per match (SHIP-148, 150 times faster).
+		// A filter whose cost grew with the matches squared would be far past 5.
+		expect(filtered).toBeLessThan(plain * 5);
 		index.close();
 		// Indexing 2,500 entries and timing fifteen searches takes longer than Vitest's 5 s on a busy machine.
 	}, 60_000);

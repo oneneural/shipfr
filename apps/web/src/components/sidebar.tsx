@@ -36,7 +36,7 @@ import {
 	viewHref,
 } from "../commands.ts";
 import { cn } from "../lib/cn.ts";
-import { focusSearchInput } from "../screens/search.tsx";
+import { focusSearchInput } from "../search.ts";
 import { keepFocus, newProject, reference, useShortcuts } from "../shortcuts.ts";
 import { railTooltip, toggleSidebar, useSidebarCollapsed } from "../sidebar-state.ts";
 import {
