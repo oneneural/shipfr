@@ -326,6 +326,9 @@ const LOSSY_MESSAGES: Readonly<Record<ImportLossyItem, string>> = {
 		"A field or relation type name that is not a plain key becomes one in the extension (Story points to story_points).",
 	field_value:
 		"A field value frontmatter can't hold (a list of numbers or of mappings) is kept as its JSON text; a null field is dropped.",
+	row_id:
+		"A record with no id or key takes its row (CSV) or record (JSON) number as its id: the same file in another order gives other UIDs.",
+	skipped: "Columns or paths mapped to skip are not imported.",
 };
 
 /** What a lossy item means, as the report says it. */
@@ -1369,6 +1372,13 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 		return [{ kind: entry.kind, record: record.id, from, to: entry.id, kept: from === entry.id }];
 	});
 	// What an import into a project in use must be given: the planned files, so a project changed since is refused.
+	// The import's start time (the clock's second until an origin records it) is left out: a record without
+	// `created_at` takes it, and a dry run and an import a second apart plan the same project (SHIP-293.4).
+	const start = place === undefined ? null : `"${place.createdAt}"`;
+	const stable = (bytes: Uint8Array): Uint8Array =>
+		start === null
+			? bytes
+			: new TextEncoder().encode(new TextDecoder().decode(bytes).replaceAll(start, '"<start>"'));
 	const planRevision = revisionOf(
 		new TextEncoder().encode(
 			[
@@ -1376,7 +1386,7 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 				...ordered.flatMap((entry) =>
 					entry.bytes === null
 						? []
-						: [`${entry.path}\t${revisionOf(entry.bytes)}\t${entry.modifiedAt ?? ""}`],
+						: [`${entry.path}\t${revisionOf(stable(entry.bytes))}\t${entry.modifiedAt ?? ""}`],
 				),
 			].join("\n"),
 		),

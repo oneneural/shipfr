@@ -82,7 +82,7 @@ The setup guide: [docs/mcp-setup.md](docs/mcp-setup.md). Every tool: [packages/m
 ## Learn more
 
 - [The guide](docs/guide.md): every command, the ShipFR home, worktrees, repository bindings, the local service, the web app and agents.
-- [Importing from any tracker](docs/importing.md): the import bundle a converter writes, its schema, `shipfr import check`, `shipfr import bundle` with its mapping file, and `shipfr export bundle`, which writes a project as one.
+- [Importing from any tracker](docs/importing.md): the import bundle a converter writes, its schema, `shipfr import check`, `shipfr import bundle` with its mapping file, `shipfr import csv` and `shipfr import json` for a spreadsheet or a JSON export, and `shipfr export bundle`, which writes a project as one.
 - [ARCHITECTURE.md](ARCHITECTURE.md): one engine, three clients, and how a write reaches a file.
 - [DESIGN.md](DESIGN.md): how the web app looks, moves and speaks.
 - [Architecture decision records](docs/adr/README.md), starting with [the file format](docs/adr/0001-file-format-v1.md).

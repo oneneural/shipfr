@@ -3,7 +3,7 @@
 ShipFR imports from a tracker it doesn't know through one file, the **import bundle**: you (or your coding agent) write a short converter that turns the tracker's export into a bundle, check it with `shipfr import check`, and import it.
 ShipFR never runs your converter and never opens the network: the bundle is the snapshot every later step reads ([ADR 0019](adr/0019-importing-from-any-source.md)).
 
-`shipfr import bundle` imports a checked bundle into a project, new or [already in use](#importing-into-a-project-in-use), through a mapping file kept in the project, `.shipfr/imports/<name>.md`, with a dry run before anything is written and a check after that nothing was lost. A Backlog.md folder imports without a converter ([the guide](guide.md#importing-from-backlogmd)).
+`shipfr import bundle` imports a checked bundle into a project, new or [already in use](#importing-into-a-project-in-use), through a mapping file kept in the project, `.shipfr/imports/<name>.md`, with a dry run before anything is written and a check after that nothing was lost. A Backlog.md folder imports without a converter ([the guide](guide.md#importing-from-backlogmd)), and so does a spreadsheet saved as CSV or a JSON export, whose mapping file says which column or path is which field ([below](#importing-a-spreadsheet-or-a-json-export)).
 `shipfr export bundle` writes a ShipFR project as a bundle ([exporting a project](#exporting-a-project)).
 
 ## The bundle
@@ -338,9 +338,102 @@ Unblocked: the key came.
 
 A mapping file written before comments imported may say `comments: wait`: it is refused with its line (`import.config_invalid`). Change it to `write` or `skip`.
 
+## Importing a spreadsheet or a JSON export
+
+A spreadsheet saved as CSV, or a tracker's JSON export, needs no converter: `shipfr import csv` and `shipfr import json` read the file through the mapping file's `columns` (CSV) or `paths` (JSON), which say what each column or path becomes. Everything after that is the bundle's: the same modes, revisions, dry run, import and check, into an empty project or [one in use](#importing-into-a-project-in-use).
+
+```text
+shipfr import csv export.csv --project OPS --init      write .shipfr/imports/csv.md, pre-filled
+shipfr import csv export.csv --project OPS --dry-run   report the plan; write nothing
+shipfr import csv export.csv --project OPS --apply --source-revision sha256:… --config-revision sha256:…
+shipfr import csv export.csv --project OPS --verify    compare every imported record with the file
+```
+
+`shipfr import json` takes the same options. The mapping file is `csv.md` or `json.md` unless `--name` names another, and its `namespace` follows that name, so a second sheet imported with `--name` gets records of its own.
+
+### Columns and paths
+
+`--init` lists each column (or JSON path) with how many rows give it and a few sample values, and writes the mapping file with every column it can match by name already mapped and `"?"` for the rest. The samples are printed, never written into the file. For the spreadsheet above:
+
+```text
+$ shipfr import csv export.csv --project OPS --init
+Wrote .shipfr/imports/csv.md for export.csv into OPS.
+...
+Columns
+  COLUMN      MAPS TO     RECORDS  SAMPLES
+  Ticket      key         3        OPS-1 | OPS-2 | OPS-3
+  Summary     title       3        Rotate the API keys | Renew the TLS certificate | Move backups to the new bucket, then de…
+  Stage       status      3        closed | open | waiting
+  Priority    priority    3        P1 | P2
+  Owner       assignee    3        asha | ben
+  Opened      created_at  3        2026-11-02 | 2026-11-20 | 2026-11-28
+  Depends on  blocked_by  2        OPS-1 | OPS-2
+  Notes       body        2        Rotated on Monday; the old keys stop wo… | Waiting on storage quota.
+...
+```
+
+```yaml
+source: csv
+namespace: csv
+delimiter: ","        # ",", ";", "\t" (a tab) or "|"; --init guesses it from the header
+list_separator: ","   # what separates labels and blocked_by in one cell
+columns:
+  "Ticket": "key"
+  "Summary": "title"
+  "Stage": "status"
+  # ...
+```
+
+The rest of the file (`statuses`, `priorities`, `people`, `labels`, `fields`, `ids`, `milestones`, `workflow`) is the bundle's, [above](#the-mapping-file).
+
+- **Each column maps to one target:** `id`, `key`, `title`, `status`, `priority`, `type`, `labels`, `assignee`, `created_at`, `updated_at`, `due`, `estimate.points`, `estimate.hours`, `estimate.days`, `parent`, `milestone`, `blocked_by`, `body` or `url`; `field`, a custom field, placed by `fields`; or `skip`.
+- **Every column is listed.** One the file has and the mapping file doesn't, or a `"?"`, is `import.config_incomplete`; one listed that the file doesn't have is `import.config_invalid`. `--init` run again writes nothing and lists both.
+- **A target comes from one column**, except `labels`, `blocked_by`, `field` and `skip`. `title` and `status` are required.
+- **Values:** `labels` and `blocked_by` split on `list_separator` (or are a JSON list); an estimate is a number; a `created_at` or `updated_at` given as a date (`2026-11-02`) is that day at midnight UTC.
+- **Records:** each row is one issue. Its ID is the `id` cell, else the `key` cell, else `row-<n>` (lossy `row_id`). A `milestone` cell makes one milestone per name, and an `assignee` cell one person per value, for `people` to map. A `parent` or `blocked_by` that names no row's ID but one row's key is that row.
+- **Not read from a file:** comments, attachments and other relations: `comments`, `attachments` and `relations` are refused in the mapping file.
+
+### CSV
+
+The file is read as spreadsheets write it: a header row naming the columns, then one row per issue. A byte order mark is read past, CRLF and LF line ends both work, and a cell in quotes may hold the delimiter, a line break or a quote written as `""`. Blank rows are skipped. Rows are numbered as the spreadsheet numbers them, the header being row 1.
+
+A file that isn't CSV (a quote that never closes, a header with an empty or repeated name, a row with more cells than the header) is `import.source_invalid`, naming the line.
+
+### JSON
+
+The file is an array of objects, or an object holding one: `records` names it by its path (`issues`, `data.items`), and `--init` finds it. Each record's paths are its keys joined with `.`, down to the values: `fields.status.name`. A key holding a `.` or `\` writes it as `\.` or `\\`. A list is one value. A path that names an object (`fields.custom`) covers every path under it, as `field` or `skip`, and keeps that object whole as one custom field.
+
+```yaml
+source: json
+namespace: json
+records: "data.items"
+paths:
+  "id": "id"
+  "key": "key"
+  "name": "title"
+  "state.name": "status"
+  "owner.login": "assignee"
+  "custom": "field"
+```
+
+`--init` matches a path by its last key, then by the key above it (`state.name` is the status, `owner.login` the assignee).
+
+### A row that can't be imported
+
+A row that can't become a valid issue is refused by its number, with the column that gave the value, and nothing is written (`import.records_invalid`, exit 5):
+
+```text
+Refused or invalid records
+  OPS-4  issue  row 5
+    error   line 5   Row 5, column "Points" (estimate): "two" is not a number. (import.bundle_value)
+    error   line 5   Row 5 has no title: its cell in "Summary" is empty. (import.bundle_key_missing)
+```
+
+Fix the file and run the dry run again: the file's revision changed, so the import needs the new one.
+
 ## Importing into a project in use
 
-A project that already has issues, milestones or comments takes an import as additions only: the import writes new files and never changes or removes one that is there. The same commands do it, for a bundle and for a Backlog.md folder.
+A project that already has issues, milestones or comments takes an import as additions only: the import writes new files and never changes or removes one that is there. The same commands do it, for a bundle, a CSV or JSON file, and a Backlog.md folder.
 
 - **The dry run says so.** Its Target line reads `in use: 4 issues, 1 milestone, 2 documents, 3 comments (the import adds records only)`, and an "IDs" section lists each record's source ID and the ID it gets.
 - **IDs:**

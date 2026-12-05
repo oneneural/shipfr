@@ -1585,6 +1585,11 @@ export interface BundleReader {
 	 * beside the bundle file. Larger than `BUNDLE_MAX_BYTES` is `too_large`.
 	 */
 	readBundle(base: string, path: string): Promise<BundleRead>;
+	/**
+	 * One regular file at `path` resolved against `base`, for the `csv` and `json` readers (SHIP-293.4): its revision is
+	 * over that file alone, in the bundle's form; `files` is 0. A folder is `unreadable`.
+	 */
+	readFile(base: string, path: string): Promise<BundleRead>;
 }
 
 export interface IdGenerator {

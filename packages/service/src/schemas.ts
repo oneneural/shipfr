@@ -15,6 +15,7 @@ import type {
 	ExportBundleInput,
 	ImportBacklogInput,
 	ImportBundleInput,
+	ImportFileInput,
 	IndexStatusInput,
 	IssueContextInput,
 	ListCommentsInput,
@@ -608,6 +609,19 @@ const importBundle = exact<ImportBundleInput>()(
 	}),
 );
 
+const importFile = exact<ImportFileInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		reader: z.enum(["csv", "json"]),
+		file: text,
+		mode: z.enum(["init", "dry_run", "apply", "verify"]),
+		name: text.exactOptional(),
+		source_revision: text.exactOptional(),
+		config_revision: text.exactOptional(),
+		plan_revision: text.exactOptional(),
+	}),
+);
+
 /** Methods that take no input get `{}` as their body. */
 const none = z.strictObject({});
 
@@ -673,4 +687,5 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	checkImportBundle,
 	importBundle,
 	exportBundle,
+	importFile,
 };

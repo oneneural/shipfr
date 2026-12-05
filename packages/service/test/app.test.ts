@@ -233,6 +233,7 @@ const validInputs: Record<keyof ShipfrApi, unknown> = {
 	checkImportBundle: { scope, bundle: "bundle.jsonl" },
 	importBundle: { scope, bundle: "bundle.jsonl", mode: "dry_run" },
 	exportBundle: { scope },
+	importFile: { scope, reader: "csv", file: "tickets.csv", mode: "dry_run" },
 	rankIssue: {
 		scope,
 		ref: "ATL-42",

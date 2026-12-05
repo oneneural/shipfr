@@ -25,6 +25,9 @@ import {
 	tilde,
 } from "./format.ts";
 
+/** The readers of a file through `columns` or `paths` (SHIP-293.4). */
+type ImportFileReader = "csv" | "json";
+
 // Human output of `import backlog-md` (ADR 0017) and `import bundle` (ADR 0019): the dry run's whole plan, in the order
 // a person checks it; what the import wrote; and every difference the check found. `import bundle --init` says what it
 // wrote and what is left to decide.
@@ -99,6 +102,7 @@ function backlogView(result: BacklogImportResult, ctx: HumanContext, config = fa
 function bundleView(
 	result: Exclude<BundleImportResult, BundleImportInit> | BundleImportInit,
 	ctx: HumanContext,
+	reader: ImportFileReader | "bundle" = "bundle",
 ): ImportView {
 	const source = result.source;
 	const config = "config" in result ? result.config : null;
@@ -109,10 +113,15 @@ function bundleView(
 				"Source",
 				`${tilde(source.path, ctx.home)}  ${count(source.lines, "line")}  ${shortRevision(source.revision)}`,
 			],
-			[
-				"Bundle",
-				`${source.name}${source.converter === null ? "" : `, written by ${source.converter}`}${source.exported_at === null ? "" : ` on ${source.exported_at}`}`,
-			],
+			reader === "bundle"
+				? [
+						"Bundle",
+						`${source.name}${source.converter === null ? "" : `, written by ${source.converter}`}${source.exported_at === null ? "" : ` on ${source.exported_at}`}`,
+					]
+				: [
+						"Reader",
+						`${reader}, through the config file's ${reader === "csv" ? "columns" : "paths"}`,
+					],
 			...(config === null
 				? []
 				: ([["Config", `${config.path}  ${shortRevision(config.revision)}`]] as const)),
@@ -124,11 +133,14 @@ function bundleView(
 		// Comments as written: none with `comments: skip`, though the bundle counts them.
 		imported: (total) =>
 			`${count(total("issue"), "issue")}, ${count(total("milestone"), "milestone")}, ${count(total("document"), "document")}, ${count("files" in result ? result.files.filter((f) => f.kind === "comment").length : 0, "comment")}`,
-		equal: "every issue, milestone, document and comment is what the import makes of the bundle.",
+		equal:
+			reader === "bundle"
+				? "every issue, milestone, document and comment is what the import makes of the bundle."
+				: `every issue and milestone is what the import makes of the ${reader.toUpperCase()} file.`,
 		again: (flags) => {
 			const project = result.project.key ?? tilde(result.project.path, ctx.home);
 			const name = config === null ? "" : config.path.slice(config.path.lastIndexOf("/") + 1, -3);
-			return `shipfr import bundle ${quoted(tilde(source.path, ctx.home))} --project ${quoted(project)}${name === source.name || name === "" ? "" : ` --name ${quoted(name)}`} ${flags}`;
+			return `shipfr import ${reader} ${quoted(tilde(source.path, ctx.home))} --project ${quoted(project)}${name === source.name || name === "" ? "" : ` --name ${quoted(name)}`} ${flags}`;
 		},
 	};
 }
@@ -145,24 +157,50 @@ export function importResult(result: BacklogImportResult, ctx: HumanContext): st
 	}
 }
 
-/** `import bundle`, whichever mode ran. */
-export function bundleImportResult(result: BundleImportResult, ctx: HumanContext): string {
+/** `import bundle`, or `import csv|json` (SHIP-293.4), whichever mode ran. */
+export function bundleImportResult(
+	result: BundleImportResult,
+	ctx: HumanContext,
+	reader: ImportFileReader | "bundle" = "bundle",
+): string {
 	switch (result.mode) {
 		case "init":
-			return bundleInit(result, ctx);
+			return bundleInit(result, ctx, reader);
 		case "dry_run":
-			return importReport(result, ctx, bundleView(result, ctx));
+			return importReport(result, ctx, bundleView(result, ctx, reader));
 		case "apply":
-			return importApplied(result, ctx, bundleView(result, ctx));
+			return importApplied(result, ctx, bundleView(result, ctx, reader));
 		default:
-			return importCheck(result, ctx, bundleView(result, ctx));
+			return importCheck(result, ctx, bundleView(result, ctx, reader));
 	}
 }
 
 /** `import bundle --init`: the file written (or found), and each value left to decide. */
-function bundleInit(init: BundleImportInit, ctx: HumanContext): string {
+function bundleInit(
+	init: BundleImportInit,
+	ctx: HumanContext,
+	reader: ImportFileReader | "bundle",
+): string {
 	const { style } = ctx;
-	const view = bundleView(init, ctx);
+	const view = bundleView(init, ctx, reader);
+	const source = reader === "bundle" ? "the bundle" : `the ${reader.toUpperCase()} file`;
+	// A file's columns or paths, with what the config maps each to and a few values, shown here and never written.
+	const fileColumns =
+		init.columns === undefined
+			? []
+			: [
+					"",
+					style.bold(reader === "csv" ? "Columns" : "Paths"),
+					...columns([
+						[reader === "csv" ? "COLUMN" : "PATH", "MAPS TO", "RECORDS", "SAMPLES"],
+						...init.columns.map((c) => [
+							c.name,
+							c.target === "?" ? style.warning("?") : c.target,
+							String(c.records),
+							c.samples.join(" | "),
+						]),
+					]).map((line, i) => `  ${i === 0 ? style.dim(line) : line}`),
+				];
 	const gaps = (title: string, list: readonly ImportConfigGap[]): string[] =>
 		list.length === 0
 			? []
@@ -192,9 +230,10 @@ function bundleInit(init: BundleImportInit, ctx: HumanContext): string {
 			],
 			style,
 		),
+		...fileColumns,
 		...gaps('To decide (each "?" in the file)', init.undecided),
-		...gaps("In the bundle, mapped nowhere", init.unmapped),
-		...gaps("In the file, no longer in the bundle", init.stale),
+		...gaps(`In ${source}, mapped nowhere`, init.unmapped),
+		...gaps(`In the config file, no longer in ${source}`, init.stale),
 		"",
 		left === 0
 			? `Check the file, then run the dry run: ${view.again("--dry-run")}`
@@ -505,7 +544,11 @@ function importReport(
 			? [
 					style.ok("Every planned record passes ShipFR's checks."),
 					...(report.collisions.length > 0
-						? []
+						? [
+								style.error(
+									`${count(report.collisions.length, "collision")} with the project: nothing can be imported until ${report.collisions.length === 1 ? "it is" : "they are"} resolved. A UID already in the project means these records were imported before under this namespace; another namespace in the config file makes new ones.`,
+								),
+							]
 						: report.empty_target
 							? [`Import it: ${view.again(view.apply)}`]
 							: inUse

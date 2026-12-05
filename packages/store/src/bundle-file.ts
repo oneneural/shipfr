@@ -73,6 +73,45 @@ export function createBundleReader(): BundleReader {
 				revision: `sha256:${revision.digest("hex")}`,
 			};
 		},
+		async readFile(base, path): Promise<BundleRead> {
+			let file: string;
+			try {
+				file = await realpath(resolve(base, path));
+				if ((await stat(file)).isDirectory()) {
+					return { kind: "unreadable", message: "it is a folder; give the file itself" };
+				}
+			} catch (error) {
+				if (NOT_THERE.has(errorCode(error) ?? "")) return { kind: "missing" };
+				return { kind: "unreadable", message: reasonOf(error) };
+			}
+			let bytes: Uint8Array;
+			try {
+				const handle = await open(file, READ_FLAGS);
+				try {
+					const info = await handle.stat();
+					if (!info.isFile()) return { kind: "unreadable", message: "it is not a regular file" };
+					if (info.size > BUNDLE_MAX_BYTES)
+						return { kind: "too_large", path: file, size: info.size };
+					bytes = new Uint8Array(await handle.readFile());
+				} finally {
+					await handle.close();
+				}
+			} catch (error) {
+				if (NOT_THERE.has(errorCode(error) ?? "")) return { kind: "missing" };
+				return { kind: "unreadable", message: reasonOf(error) };
+			}
+			// The bundle's form: the file's name, a line feed, its SHA-256 and a line feed.
+			const sha256 = createHash("sha256").update(bytes).digest("hex");
+			const revision = createHash("sha256").update(`${basename(file)}\n${sha256}\n`);
+			return {
+				kind: "read",
+				path: file,
+				bytes,
+				files: 0,
+				skipped: [],
+				revision: `sha256:${revision.digest("hex")}`,
+			};
+		},
 	};
 }
 
