@@ -4,7 +4,8 @@ import { Link } from "@tanstack/react-router";
 import { AlertTriangle, Check, Circle, UserRound, X } from "lucide-react";
 import { type ReactElement, useEffect, useState } from "react";
 import { indexStatusQuery, issuesQuery } from "../api.ts";
-import { agentsLabel, fullTime, heldIssues, holderVia, issueRef, shortTime } from "../issues.ts";
+import { AGENTS_HREF } from "../commands.ts";
+import { agentsLabel, heldIssues } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { useNow } from "../lib/hooks.ts";
 import {
@@ -19,7 +20,7 @@ import {
 } from "../saves.ts";
 import { indexLabel } from "../search.ts";
 import { type Connection, projectRef } from "../state.ts";
-import { ResetClaimsDialog } from "./reset-claims.tsx";
+import { useAcrossProjects } from "../workspace-reads.ts";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "./ui/popover.tsx";
 
 const CONNECTION: Readonly<Record<Connection, { label: string; dot: string }>> = {
@@ -35,7 +36,7 @@ const BAR_BUTTON =
 
 /**
  * The home of "is everything OK?" (design guide, wireframe 04): local mode, the live connection, the agents working in
- * the project in view, the search index's state, whether the browser's own writes saved and any conflict waiting, and
+ * the project in view (or in every project outside one), the search index's state, whether the browser's own writes saved and any conflict waiting, and
  * how many projects are registered (SHIP-289.7).
  */
 export function StatusBar({
@@ -72,12 +73,8 @@ export function StatusBar({
 				/>
 				{label}
 			</span>
-			{current === undefined ? null : (
-				<>
-					<Divider />
-					<Agents project={current} connection={connection} />
-				</>
-			)}
+			<Divider />
+			<Agents project={current} />
 			<Divider />
 			<IndexState />
 			<Divider />
@@ -288,93 +285,48 @@ function ConflictItem({
 }
 
 /**
- * Who works in the project in view (wireframe 04's "2 agents active"): the holders of its live claims, from the list
- * the issues view reads too, so it comes and goes live with the claim events, and a lease that ends goes by this
- * browser's clock. It opens a list of who holds which issue until when, with Reset claims… beside its title, its
- * first control, which a keyboard opening focuses (SHIP-289.9).
+ * Who works in the project in view (wireframe 04's "2 agents active"), or across every project outside one: the
+ * holders of the live claims, from the issue lists the views read too, so it comes and goes live with the claim events,
+ * and a lease that ends goes by this browser's clock. A link to the agents view (SHIP-314.1), which lists them with
+ * their work and heartbeats, and holds Reset claims…; it reads nothing more and writes nothing.
  */
-function Agents({
-	project,
-	connection,
-}: {
-	project: ProjectSummary;
-	connection: Connection;
-}): ReactElement {
+function Agents({ project }: { project: ProjectSummary | undefined }): ReactElement {
+	return project === undefined ? <WorkspaceAgents /> : <ProjectAgents project={project} />;
+}
+
+function ProjectAgents({ project }: { project: ProjectSummary }): ReactElement {
 	const issues = useQuery(issuesQuery(project.uid)).data?.issues;
 	const now = useNow(15_000);
-	const [open, setOpen] = useState(false);
-	const [resetting, setResetting] = useState(false);
 	const held = heldIssues(issues ?? [], now);
-	const ref = projectRef(project);
-	const live = connection === "live";
 	return (
-		<>
-			<Popover open={open} onOpenChange={setOpen}>
-				<PopoverTrigger data-agents={held.length} className={BAR_BUTTON}>
-					<UserRound className="size-3" strokeWidth={1.5} aria-hidden="true" />
-					{issues === undefined ? "Agents…" : agentsLabel(held)}
-				</PopoverTrigger>
-				<PopoverContent
-					side="top"
-					align="start"
-					className="w-[32rem] max-w-[calc(100vw-2rem)]"
-					data-agent-list=""
-				>
-					<div className="mb-2 flex items-center gap-2">
-						<PopoverTitle className="flex-1 font-medium text-sm">Claims in {ref}</PopoverTitle>
-						<button
-							type="button"
-							data-reset-claims-open=""
-							disabled={!live}
-							title={
-								live
-									? `End every live claim in ${ref}, as \`shipfr project reset-claims\` does`
-									: "Not connected to ShipFR"
-							}
-							onClick={() => {
-								setOpen(false);
-								setResetting(true);
-							}}
-							className={cn(BAR_BUTTON, "mx-0 disabled:opacity-50 disabled:hover:bg-transparent")}
-						>
-							Reset claims…
-						</button>
-					</div>
-					{held.length === 0 ? (
-						<p className="text-muted-foreground">
-							No one holds a claim. An agent's claim shows here as it takes one.
-						</p>
-					) : (
-						<ul className="flex flex-col gap-1">
-							{held.map(({ issue, claim }) => (
-								<li
-									key={issue.file}
-									data-held={issueRef(issue)}
-									className="flex items-center gap-2"
-									title={`${claim.actor} (${holderVia(claim)}) holds ${issueRef(issue)} until ${fullTime(claim.expires_at)}`}
-								>
-									<span className="w-24 shrink-0 truncate font-medium">{claim.actor}</span>
-									<Link
-										to="/projects/$ref/issues/$issue"
-										params={{ ref, issue: issueRef(issue) }}
-										onClick={() => setOpen(false)}
-										className="flex min-w-0 flex-1 items-baseline gap-1.5 rounded-sm outline-none hover:underline focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-solid"
-									>
-										<span className="shrink-0 font-mono text-muted-foreground text-xs">
-											{issueRef(issue)}
-										</span>
-										<span className="truncate">{issue.title}</span>
-									</Link>
-									<span className="shrink-0 text-muted-foreground text-xs tabular-nums">
-										until {shortTime(claim.expires_at)}
-									</span>
-								</li>
-							))}
-						</ul>
-					)}
-				</PopoverContent>
-			</Popover>
-			<ResetClaimsDialog project={project} open={resetting} onOpenChange={setResetting} />
-		</>
+		<Link
+			to="/projects/$ref/agents"
+			params={{ ref: projectRef(project) }}
+			data-agents={held.length}
+			title={`Open the agents of ${projectRef(project)}`}
+			className={BAR_BUTTON}
+		>
+			<UserRound className="size-3" strokeWidth={1.5} aria-hidden="true" />
+			{issues === undefined ? "Agents…" : agentsLabel(held)}
+		</Link>
+	);
+}
+
+function WorkspaceAgents(): ReactElement {
+	const across = useAcrossProjects();
+	const now = useNow(15_000);
+	const issues = across.lists.flatMap(({ list }) => list.issues);
+	const held = heldIssues(issues, now);
+	const reading = across.projects === undefined || (across.pending > 0 && held.length === 0);
+	return (
+		<Link
+			to={AGENTS_HREF}
+			data-agents={held.length}
+			title="Open every project's agents"
+			className={BAR_BUTTON}
+		>
+			<UserRound className="size-3" strokeWidth={1.5} aria-hidden="true" />
+			{reading ? "Agents…" : agentsLabel(held)}
+		</Link>
 	);
 }

@@ -5,7 +5,8 @@ import { machine } from "./harness.ts";
 import { type Machine, shipfr, startService } from "./service-harness.ts";
 import { browser, js, shows } from "./web-harness.ts";
 
-// SHIP-289.9 (SHIP-264, ADR 0020): the founder ends a project's claims from the status bar, after a confirmation that
+// SHIP-289.9 (SHIP-264, ADR 0020): the founder ends a project's claims from its agents view (the status bar's count
+// opens it, SHIP-314.1), after a confirmation that
 // names how many live claims it ends and whose, in a real browser (web-harness.ts) against the built binary and web
 // build. Claims are runtime-store records, not files, so no file event is waited for.
 
@@ -72,11 +73,20 @@ async function openAtlas(): Promise<Opened> {
 	return { m, atlas, open, errors: () => [...logged], claim, holder };
 }
 
-/** Opens the agents list from the status bar and asks to reset, by mouse. */
+/** Opens the project's agents view from the status bar and asks to reset, by mouse. */
 async function askToReset(page: Page): Promise<void> {
 	await page.click("footer [data-agents]");
-	await page.click("[data-agent-list] [data-reset-claims-open]");
+	await page.click("[data-reset-claims-open]");
 	await shows(page, `${phase} === "asking"`);
+}
+
+/** Presses Tab until the element with `attribute` has focus, as a keyboard user reaches it. */
+async function tabTo(page: Page, attribute: string): Promise<void> {
+	for (let i = 0; i < 60; i++) {
+		if (await js<boolean>(page, focused(attribute))) return;
+		await page.keyboard.press("Tab");
+	}
+	throw new Error(`Tab never reached [${attribute}]`);
 }
 
 describe.skipIf(browser === null)(
@@ -119,8 +129,10 @@ describe.skipIf(browser === null)(
 			await list.click("[data-reset-confirm]");
 			await shows(list, `${dialog} === null`);
 			await shows(list, `${agents} === "No agents active"`);
-			await shows(list, `${badges} === 0`);
+			await shows(list, `document.querySelector("[data-agents-empty]") !== null`);
 			await shows(board, `${badges} === 0`);
+			await list.goBack();
+			await shows(list, `${badges} === 0`);
 			await shows(board, `${agents} === "No agents active"`);
 			await shows(list, `${bar("[data-save-state]")}?.textContent.includes("Saved")`, 1_000);
 			expect(holder("ATL-42")).toBeNull();
@@ -153,8 +165,9 @@ describe.skipIf(browser === null)(
 
 			await page.focus("footer [data-agents]");
 			await page.keyboard.press("Enter");
-			// Opened from the keyboard, the popover puts focus on its first control: Reset claims….
-			await shows(page, focused("data-reset-claims-open"));
+			// The count opens the agents view; Reset claims… is in its header, a Tab away.
+			await page.waitForSelector("[data-agents-view]");
+			await tabTo(page, "data-reset-claims-open");
 			await page.keyboard.press("Enter");
 			await shows(page, `${phase} === "asking"`);
 			expect(await js<string>(page, message)).toContain(

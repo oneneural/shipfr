@@ -86,6 +86,8 @@ export const SHORTCUTS: readonly ShortcutEntry[] = [
 	{ id: "go.blocked", title: "Blocked", group: "go", keys: [[["G"], ["X"]]] },
 	{ id: "go.milestones", title: "Milestones", group: "go", keys: [[["G"], ["M"]]] },
 	{ id: "go.docs", title: "Docs", group: "go", keys: [[["G"], ["D"]]] },
+	// The design guide's G then A: the project's agents in a project, else every project's (SHIP-314.1).
+	{ id: "go.agents", title: "Agents", group: "go", keys: [[["G"], ["A"]]] },
 	{ id: "create.issue", title: "New issue", group: "issue", keys: [[["C"]]] },
 	{ id: "issue.status", title: "Change status", group: "issue", keys: [[["S"]]] },
 	{ id: "issue.priority", title: "Change priority", group: "issue", keys: [[["P"]]] },
@@ -187,8 +189,18 @@ export const HOME_HREF = "/";
 /** My work (SHIP-299.4): the issues assigned to or claimed by you, across every project. */
 export const MY_WORK_HREF = "/my-work";
 
+/** The agents view across every project (SHIP-314.1): who works on what, its last heartbeat and what it waits on. */
+export const AGENTS_HREF = "/agents";
+
 /** A project's views, in the sidebar's order. */
-export type ProjectView = "overview" | "issues" | "backlog" | "blocked" | "milestones" | "docs";
+export type ProjectView =
+	| "overview"
+	| "issues"
+	| "backlog"
+	| "blocked"
+	| "milestones"
+	| "docs"
+	| "agents";
 
 export interface ViewEntry {
 	readonly view: ProjectView;
@@ -204,6 +216,7 @@ export const PROJECT_VIEWS: readonly ViewEntry[] = [
 	{ view: "blocked", label: "Blocked", shortcut: shortcutOf("go.blocked") },
 	{ view: "milestones", label: "Milestones", shortcut: shortcutOf("go.milestones") },
 	{ view: "docs", label: "Docs", shortcut: shortcutOf("go.docs") },
+	{ view: "agents", label: "Agents", shortcut: shortcutOf("go.agents") },
 ];
 
 /** Where a project's view is: `/projects/<ref>` for its issues, `/projects/<ref>/<view>` for the others. */
@@ -241,8 +254,8 @@ export interface CommandContext {
 	readonly issueOpen: boolean;
 	/** Whether the projects page is in view (SHIP-299.3). */
 	readonly projectsPage: boolean;
-	/** Whether Home or My work is in view (SHIP-299.4); null for any other screen. */
-	readonly workspacePage: "home" | "my-work" | null;
+	/** Whether Home, My work or every project's agents is in view (SHIP-299.4, SHIP-314.1); null for any other screen. */
+	readonly workspacePage: "home" | "my-work" | "agents" | null;
 	readonly issue: IssueInFocus | null;
 	readonly theme: Theme;
 	readonly issueView: IssueView;
@@ -570,6 +583,17 @@ export const COMMANDS: readonly Command[] = [
 		run: (_context, actions) => actions.open(PROJECTS_HREF),
 	},
 	...PROJECT_VIEWS.map(goTo),
+	{
+		id: "go.agents.all",
+		title: "Go to Agents",
+		group: "navigation",
+		keywords: ["agents", "heartbeat", "waiting", "claims", "executions", "workspace"],
+		icon: symbol("agents"),
+		// G then A opens it outside a project; in one, the project's own (`go.agents`).
+		shortcut: null,
+		when: (context) => context.project === null && context.workspacePage !== "agents",
+		run: (_context, actions) => actions.open(AGENTS_HREF),
+	},
 	{
 		id: "go.search",
 		title: "Search",

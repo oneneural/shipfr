@@ -217,7 +217,7 @@ describe.skipIf(browser === null)("the status bar (SHIP-289.7)", () => {
 		expect(errors().filter((line) => !refusedStatus(line))).toStrictEqual([]);
 	});
 
-	it("counts the agents holding claims in the project, lists who holds what until when, and follows them live", async () => {
+	it("counts the agents holding claims in the project, links to its agents view, and follows them live", async () => {
 		const { atlas, m, address, open, errors } = await openAtlas();
 		const page = await open("/projects/ATL");
 		await shows(page, `${agents} === "No agents active"`);
@@ -234,28 +234,31 @@ describe.skipIf(browser === null)("the status bar (SHIP-289.7)", () => {
 		);
 		await shows(page, `${agents} === "2 agents active"`);
 
+		// The count opens the project's agents view (SHIP-314.1): who holds what, until when.
 		await page.click("footer [data-agents]");
-		await page.waitForSelector("[data-agent-list] [data-held]");
+		await page.waitForURL(`${address}/projects/ATL/agents`);
+		await page.waitForSelector("[data-agent-row]");
 		const rows = await js<string[]>(
 			page,
-			`[...document.querySelectorAll("[data-agent-list] [data-held]")].map((row) => row.textContent)`,
+			`[...document.querySelectorAll("[data-agent-row]")].map((row) => row.querySelector("[data-agent-name]").textContent + " " + row.dataset.agentRow)`,
 		);
-		expect(rows).toHaveLength(3);
-		expect(rows.filter((row) => row.startsWith("agent-a"))).toHaveLength(2);
-		expect(rows.find((row) => row.startsWith("agent-b"))).toMatch(
-			/^agent-bATL-43Show trip dates in the headeruntil /,
-		);
-		await page.click('[data-agent-list] [data-held="ATL-43"] a');
+		expect(rows.toSorted()).toStrictEqual(["agent-a ATL-41", "agent-a ATL-42", "agent-b ATL-43"]);
+		expect(
+			await js<string>(page, `document.querySelector('[data-agent-row="ATL-43"]').textContent`),
+		).toMatch(/Show trip dates in the header.*Claim until /);
+		await page.click('[data-agent-row="ATL-43"] [data-agent-issue]');
 		await page.waitForURL(`${address}/projects/ATL/issues/ATL-43`);
 
-		// A release goes live; the bar outside a project shows no agents.
+		// A release goes live; outside a project the bar counts every project's agents, and opens all of them.
 		expect(shipfr(["issue", "release", "ATL-43"], atlas, m, { SHIPFR_ACTOR: "agent-b" }).code).toBe(
 			0,
 		);
 		await shows(page, `${agents} === "1 agent active"`);
 		await page.goto(`${address}/search?q=trip`);
 		await page.waitForSelector("footer [data-save-state]");
-		expect(await js<boolean>(page, `${bar("[data-agents]")} === null`)).toBe(true);
+		await shows(page, `${agents} === "1 agent active"`);
+		await page.click("footer [data-agents]");
+		await page.waitForURL(`${address}/agents`);
 		expect(errors()).toStrictEqual([]);
 	});
 

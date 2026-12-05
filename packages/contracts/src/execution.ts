@@ -57,11 +57,33 @@ export interface ExecutionSummary {
 	readonly last_update: string | null;
 	/** How many entries it has. */
 	readonly entries: number;
+	/** The newest progress report's `Phase`; null when none gave one. */
+	readonly phase: string | null;
+	/** The newest progress report, handoff or submit, its text plain and short; null before the first. */
+	readonly latest: ExecutionLatest | null;
+	/** While it waits: the question it waits on (the last entry's `Blocker` or `Open input`), plain and short. */
+	readonly blocker: string | null;
 	/** The SHA-256 of the file's bytes. */
 	readonly revision: string;
 	/** The file's problems (ADR 0001's and ADR 0014's diagnostics); an error makes it invalid, never written. */
 	readonly diagnostics: readonly Diagnostic[];
 }
+
+/**
+ * Where the work is, for lists (SHIP-314.1): the newest entry that says so, its text as plain text on one line, cut
+ * at a word to at most `EXECUTION_SUMMARY_CHARS` characters with `…`.
+ */
+export interface ExecutionLatest {
+	readonly kind: "progress" | "handoff" | "submitted";
+	/** The number after Progress or Handoff; null for Submitted. */
+	readonly n: number | null;
+	/** Its `At` fact; null when missing. */
+	readonly at: string | null;
+	readonly text: string;
+}
+
+/** At most this many characters in a summary's `latest.text` and `blocker`, the `…` aside. */
+export const EXECUTION_SUMMARY_CHARS = 280;
 
 /** An issue's live execution, as `issue show` gives it. */
 export interface ExecutionView {

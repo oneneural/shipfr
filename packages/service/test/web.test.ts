@@ -365,7 +365,7 @@ describe("a signed-in browser's calls", () => {
 		expect(unnamed.inputs).toStrictEqual([withoutActor]);
 	});
 
-	it("calls only ADR 0020's list: the app's reads, listComments, readyIssues and listExecutions among them, createIssue, editIssue, rankIssue, resetClaims, createProject and updateDoc (SHIP-289.2, SHIP-289.3, SHIP-289.9, SHIP-299.3, SHIP-299.4, SHIP-300.5, SHIP-305.3, SHIP-305.5)", async () => {
+	it("calls only ADR 0020's list: the app's reads, listComments, readyIssues, listExecutions and showExecution among them, createIssue, editIssue, rankIssue, resetClaims, createProject and updateDoc (SHIP-289.2, SHIP-289.3, SHIP-289.9, SHIP-299.3, SHIP-299.4, SHIP-300.5, SHIP-305.3, SHIP-305.5, SHIP-314.1)", async () => {
 		const { fromPage, cookie, calls } = await signedIn("dana");
 		const allowed = [
 			"listProjects",
@@ -384,6 +384,7 @@ describe("a signed-in browser's calls", () => {
 			"listAgents",
 			"readyIssues",
 			"listExecutions",
+			"showExecution",
 			"createIssue",
 			"editIssue",
 			"rankIssue",

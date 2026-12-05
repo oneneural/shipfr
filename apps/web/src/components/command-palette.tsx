@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import {
 	ArrowLeftRight,
+	Bot,
 	Check,
 	CircleDashed,
 	CircleDot,
@@ -39,6 +40,7 @@ import {
 } from "react";
 import { agentsQuery, issuesQuery, searchQuery } from "../api.ts";
 import {
+	AGENTS_HREF,
 	type ChoiceList,
 	COMMANDS,
 	type CommandActions,
@@ -107,6 +109,7 @@ const SYMBOL: Readonly<Record<SymbolName, LucideIcon>> = {
 	blocked: OctagonAlert,
 	milestones: Flag,
 	docs: FileText,
+	agents: Bot,
 };
 
 const mac = (): boolean => /Mac|iPhone|iPad/.test(navigator.platform);
@@ -293,7 +296,14 @@ export function CommandPalette({
 			view,
 			issueOpen: opensAnIssue(pathname),
 			projectsPage: pathname === PROJECTS_HREF,
-			workspacePage: pathname === HOME_HREF ? "home" : pathname === MY_WORK_HREF ? "my-work" : null,
+			workspacePage:
+				pathname === HOME_HREF
+					? "home"
+					: pathname === MY_WORK_HREF
+						? "my-work"
+						: pathname === AGENTS_HREF
+							? "agents"
+							: null,
 			issue,
 			theme,
 			issueView,
