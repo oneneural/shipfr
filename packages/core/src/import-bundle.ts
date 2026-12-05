@@ -53,10 +53,13 @@ import {
 	type ImportMapping,
 	type ImportPlan,
 	type ImportTarget,
+	identified,
 	lossyMessage,
+	othersOf,
 	type Placement,
 	planBundleImport,
 	type ReadBundle,
+	settledOf,
 	type TargetState,
 } from "./import-plan.ts";
 import { checked, compareImport } from "./import-verify.ts";
@@ -284,6 +287,7 @@ function gapsOf(
 	target: ImportTarget,
 	file: string,
 	keyLines: ReadonlyMap<string, number>,
+	inUse: boolean,
 ): ConfigGaps {
 	const states = target.workflow.states ?? [];
 	const generate = generates(config, target);
@@ -342,6 +346,12 @@ function gapsOf(
 		wrong(
 			"workflow",
 			`\`workflow: generate\` writes a workflow for a project that has none, and ${target.project.key ?? "the project"} has \`workflow: ${target.workflow.setting}\`; use existing.`,
+		);
+	} else if (generate && inUse) {
+		// Its issues are read with the project's workflow: a generated one would change them (ADR 0019 section 8).
+		wrong(
+			"workflow",
+			`\`workflow: generate\` writes a workflow for a project that has none, and ${target.project.key ?? "the project"} is in use: its issues keep the workflow they have; use existing.`,
 		);
 	}
 	if (!generate && target.workflow.states === null) {
@@ -434,8 +444,9 @@ function idsOf(
 	const own = new Set(
 		records.map((r) => nameUid(target.project.uid, `${namespace}:${r.kind}:${r.id}`)),
 	);
+	// Only records with a UID are renumbered around; a file without one still clashes (`identified`).
 	const others = <T extends { readonly uid?: string | null }>(files: readonly T[]): T[] =>
-		files.filter((f) => f.uid === undefined || f.uid === null || !own.has(f.uid));
+		identified(files).filter((f) => !own.has(f.uid as string));
 	const fits = new RegExp(`^${key.replace(/[^A-Za-z0-9]/g, "")}-([1-9][0-9]*)$`);
 	const numberOf = (id: string | null): number => {
 		const match = id === null ? null : /^[A-Za-z][A-Za-z0-9]*-([1-9][0-9]*)/.exec(id);
@@ -459,6 +470,18 @@ function idsOf(
 			out.set(issue, `${key}-${n}`);
 		}
 	}
+	// A record the import already wrote keeps the ID its file has, so a project that grew since plans the same IDs.
+	const uidOf = (record: BundleRecord): string =>
+		nameUid(target.project.uid, `${namespace}:${record.kind}:${record.id}`);
+	const settledIssues = settledOf(target.issues, own);
+	for (const issue of issues) {
+		if (out.has(issue)) continue;
+		const match = fits.exec(settledIssues.get(uidOf(issue)) ?? "");
+		if (match === null || taken.has(Number(match[1]))) continue;
+		taken.add(Number(match[1]));
+		out.set(issue, `${key}-${match[1]}`);
+		if (issue.key !== undefined) renumbered.add(issue);
+	}
 	let next = Math.max(0, ...taken) + 1;
 	for (const issue of issues) {
 		if (out.has(issue)) continue;
@@ -466,17 +489,36 @@ function idsOf(
 		next++;
 		if (issue.key !== undefined) renumbered.add(issue);
 	}
-	let milestone =
-		Math.max(
-			0,
-			...others(target.milestones).map((m) => Number(/^m-(\d+)$/i.exec(m.id ?? "")?.[1] ?? 0)),
-		) + 1;
-	for (const record of records) {
-		if (record.kind !== "milestone") continue;
+	const milestoneNumber = (id: string | null | undefined): number =>
+		Number(/^m-(\d+)$/i.exec(id ?? "")?.[1] ?? 0);
+	const takenMilestones = new Set(others(target.milestones).map((m) => milestoneNumber(m.id)));
+	const settledMilestones = settledOf(target.milestones, own);
+	const milestones = records.filter((r) => r.kind === "milestone");
+	for (const record of milestones) {
+		const n = milestoneNumber(settledMilestones.get(uidOf(record)));
+		if (n === 0 || takenMilestones.has(n)) continue;
+		takenMilestones.add(n);
+		out.set(record, `m-${n}`);
+	}
+	let milestone = Math.max(0, ...takenMilestones) + 1;
+	for (const record of milestones) {
+		if (out.has(record)) continue;
 		out.set(record, `m-${milestone}`);
 		milestone++;
 	}
 	return { ids: out, renumbered };
+}
+
+/** Whether the project holds issues, milestones or comments besides this import's own (found by their UIDs). */
+function inUseOf(
+	records: readonly BundleRecord[],
+	target: ImportTarget,
+	namespace: string,
+): boolean {
+	const own = new Set(
+		records.map((r) => nameUid(target.project.uid, `${namespace}:${r.kind}:${r.id}`)),
+	);
+	return othersOf(target, own).inUse;
 }
 
 /** The bundle as the planner reads it: entries, the mapping with the config's placements, and the source facts. */
@@ -744,7 +786,18 @@ export async function initBundleImport(
 					const keyLines = existing.source.ok
 						? existing.source.keyLines
 						: new Map<string, number>();
-					const gaps = gapsOf(read.config, stats, target.value, path, keyLines);
+					const gaps = gapsOf(
+						read.config,
+						stats,
+						target.value,
+						path,
+						keyLines,
+						inUseOf(
+							parsed.records.map((r) => r.record),
+							target.value,
+							read.config.namespace,
+						),
+					);
 					return success(answer(existing.source.revision, false, gaps));
 				}
 				const content = initContent(parsed, stats, target.value, namespaceOf(summary.name));
@@ -859,7 +912,18 @@ async function planBundle(
 	const bundleTarget: ImportTarget = { ...target.value, hasOrigin: config.origin !== null };
 	const stats = statsOf(parsed);
 	const keyLines = file.source.ok ? file.source.keyLines : new Map<string, number>();
-	const gaps = gapsOf(config, stats, bundleTarget, path, keyLines);
+	const gaps = gapsOf(
+		config,
+		stats,
+		bundleTarget,
+		path,
+		keyLines,
+		inUseOf(
+			parsed.records.map((r) => r.record),
+			bundleTarget,
+			config.namespace,
+		),
+	);
 	if (gaps.invalid.length > 0) return configInvalid(path, gaps.invalid);
 	const configFile: ImportConfigFile = { path, revision: file.source.revision };
 	if (gaps.undecided.length > 0 || gaps.unmapped.length > 0) {
@@ -990,6 +1054,7 @@ export async function applyBundleImport(
 					verifyCommand: "shipfr import bundle <bundle> --verify",
 					namespaceDetail: "origin",
 					startedAt,
+					...(input.plan_revision === undefined ? {} : { planRevision: input.plan_revision }),
 				});
 				if (!applied.ok) return applied;
 				const after = await ports.content.readImportConfig(current.path, name);

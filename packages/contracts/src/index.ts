@@ -232,6 +232,7 @@ export type {
 	ImportCountKind,
 	ImportDifference,
 	ImportFieldMapping,
+	ImportIdChoice,
 	ImportInvalidRecord,
 	ImportLossy,
 	ImportLossyItem,
@@ -244,6 +245,7 @@ export type {
 	ImportReport,
 	ImportSourceSummary,
 	ImportStatusMapping,
+	ImportTargetCounts,
 	ImportUnresolved,
 } from "./import.ts";
 export {

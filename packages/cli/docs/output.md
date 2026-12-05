@@ -586,7 +586,9 @@ No mode, two modes, `--apply` without `--source-revision` or `--source-revision`
 - The data is `BacklogImportApplied`:
   `project`, `source` (`folder`, `revision`, `files`), `origin` (`source_revision`, `started_at`, `completed_at`, as recorded in the descriptor's `extensions.backlog.import`), `resumed`, `counts` and `files` (as the dry run's), `workflow`, and `written`, the files this run wrote.
   Text output says what was imported, the source, the target, the workflow, the files written and when it finished, then the command that checks it.
-- It runs once, into an empty project: one with issues, milestones, a planned path or `extensions.backlog` is `conflict.project_not_empty`, and one already imported `conflict.already_imported` (exit 4).
+- It runs once, adding records only. A planned path or UID the project has, or `extensions.backlog`, is `conflict.project_not_empty`, and one already imported is `conflict.already_imported` (exit 4).
+  A project in use (issues, milestones or comments besides the import's own) needs `--plan-revision`, which the dry run prints in its last line then. Without it the import is `conflict.project_not_empty`; with one that no longer matches, because the project changed since the dry run, it is `conflict.target_changed` (exit 4).
+  The dry run's data adds `target` (`issues`, `milestones`, `documents`, `comments`), `ids` (`kind`, `record`, `from`, `to`, `kept`) and `plan_revision`. Its text says `in use: …` on the Target line and lists "IDs (kept, or the project's next)" for a project in use.
   A source changed since the dry run (another revision) is `conflict.source_changed` (exit 4): run the dry run again.
   It refuses what the dry run refuses, with the same codes.
   Nothing is written in any of these cases.
@@ -596,7 +598,7 @@ No mode, two modes, `--apply` without `--source-revision` or `--source-revision`
 ### The check
 
 `--verify` checks the import in ADR 0019's two levels and writes nothing.
-Level `bundle` plans the source's records again and compares each planned file with the project's, every frontmatter value and every body byte, with the origin and the kept settings, and lists records the project holds that the plan doesn't.
+Level `bundle` plans the source's records again and compares each planned file with the project's, every frontmatter value and every body byte, with the origin and the kept settings. It compares the import's own records only: a record the project holds that the plan doesn't is the project's (ADR 0019 section 8).
 Level `source` maps the records the reader made back to Backlog.md form and compares them with the source files, byte for byte.
 
 - The data is `BacklogImportCheck`: `project`, `source`, `origin` (null when the project records no import), `levels` (`bundle`, `source`), `counts` (`kind`, `compared`, `differing`), `differences` and `equal`.
@@ -621,7 +623,7 @@ Level `source` maps the records the reader made back to Backlog.md form and comp
 
 ## Importing a bundle
 
-`import bundle <bundle>` imports a converter's bundle into an empty project through `.shipfr/imports/<name>.md` ([importing from any tracker](../../../docs/importing.md#importing-the-bundle), [core's notes](../../core/docs/import.md#importing-a-bundle)), in four modes, exactly one of them:
+`import bundle <bundle>` imports a converter's bundle into a project, as additions only when it is in use (as for Backlog.md, above), through `.shipfr/imports/<name>.md` ([importing from any tracker](../../../docs/importing.md#importing-the-bundle), [core's notes](../../core/docs/import.md#importing-a-bundle)), in four modes, exactly one of them:
 `--init`, `--dry-run`, `--apply --source-revision <r> --config-revision <r>` and `--verify`. `--name <name>` names the config file (default: the header's `source.name`).
 No mode, two modes, `--apply` without both revisions or a revision without `--apply` is `invalid_input` (exit 2). The command is `import.bundle`.
 
@@ -1101,7 +1103,8 @@ Lists that contain broken projects or issues still succeed and show them; so doe
   Retry once the other program has finished.
 - `conflict.document_exists` (`conflict`): `doc create`: a file or link already has the path (`details.path`).
   Nothing was written.
-- `conflict.project_not_empty` (`conflict`): `import backlog --apply`: the project has issues, milestones, a planned path or `extensions.backlog` (`details.collisions`), or a planned file appeared during the run (undone, `details.undone`).
+- `conflict.project_not_empty` (`conflict`): `import backlog-md --apply` or `import bundle --apply`: a planned path or UID is there or `extensions.backlog` is set (`details.collisions`), a project in use was given no `--plan-revision` (`details.target`), or a planned file appeared during the run (undone, `details.undone`).
+- `conflict.target_changed` (`conflict`): `import backlog-md --apply` or `import bundle --apply` with a `--plan-revision` the plan no longer has: the project changed since the dry run (`details.expected`, `details.actual`); nothing was written.
   Nothing is left of the import.
 - `conflict.already_imported` (`conflict`): `import backlog --apply`: the project's import finished already (`details.origin`).
   Nothing was written.

@@ -1,8 +1,9 @@
-import type {
-	BacklogImportReport,
-	ImportBacklogInput,
-	Outcome,
-	ProjectDetail,
+import {
+	type BacklogImportReport,
+	COMMENTS_FOLDER,
+	type ImportBacklogInput,
+	type Outcome,
+	type ProjectDetail,
 } from "@shipfr/contracts";
 import { type BacklogBundle, readBacklogBundle } from "./backlog-md-reader.ts";
 import {
@@ -92,6 +93,18 @@ export async function readTarget(
 		typeof extensions === "object" &&
 		extensions !== null &&
 		Object.hasOwn(extensions as object, namespace);
+	const comments: { path: string; uid: string | null }[] = [];
+	const listed = await content.listCommentFiles(project.path);
+	if (listed.kind === "read") {
+		for (const name of listed.names) {
+			const read = await content.readCommentFile(project.path, name);
+			const uid = read.kind === "read" && read.source.ok ? read.source.data.uid : null;
+			comments.push({
+				path: `${COMMENTS_FOLDER}/${name}`,
+				uid: typeof uid === "string" ? uid : null,
+			});
+		}
+	}
 	const workflowName = `${(project.key ?? "").toLowerCase()}.md`;
 	const workflowRead = await content.readWorkflowFile(project.path, workflowName);
 	return success({
@@ -111,6 +124,7 @@ export async function readTarget(
 			uid: file.fields.uid,
 		})),
 		documents: { paths: new Set(documents.paths), ids: documents.ids },
+		comments,
 		workflowFileExists: (name) => name === workflowName && workflowRead.kind !== "missing",
 		hasOrigin,
 	});

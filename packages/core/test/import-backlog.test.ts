@@ -476,7 +476,7 @@ describe("what the dry run reports", () => {
 		expect(planned?.lossy).toContain("task_references");
 	});
 
-	it("lists what the project already holds that the plan collides with", async () => {
+	it("lists what the project already holds that the plan collides with, renumbering taken IDs (SHIP-293.3)", async () => {
 		const { api } = setup(adrSource(), {
 			extra: (content) => {
 				content.issue(
@@ -499,32 +499,19 @@ describe("what the dry run reports", () => {
 		});
 		const report = value(await run(api));
 		expect(report.empty_target).toBe(false);
+		// A project in use keeps its workflow, so none is written; a taken milestone or task ID takes the next number
+		// (ADR 0019 section 8). A document's path stays the source's, so one that is there clashes.
+		expect(report.workflow).toBeNull();
 		expect(report.collisions).toStrictEqual([
-			{
-				kind: "workflow_file",
-				value: "ship.md",
-				path: ".shipfr/workflows/ship.md",
-				existing: ".shipfr/workflows/ship.md",
-			},
-			{
-				kind: "milestone_id",
-				value: "m-0",
-				path: ".shipfr/milestones/m-0-m1-offline-delivery-loop.md",
-				existing: ".shipfr/milestones/m-0-existing.md",
-			},
 			{
 				kind: "document_path",
 				value: "docs/doc-3-architecture-and-tech-stack.md",
 				path: "docs/doc-3-architecture-and-tech-stack.md",
 				existing: "docs/doc-3-architecture-and-tech-stack.md",
 			},
-			{
-				kind: "issue_id",
-				value: "SHIP-13",
-				path: ".shipfr/issues/SHIP-13-task-ship-13.md",
-				existing: ".shipfr/issues/SHIP-13-existing.md",
-			},
 		]);
+		expect(report.files.map((f) => f.id)).toContain("m-1");
+		expect(report.files.map((f) => f.id)).toContain("SHIP-14");
 	});
 
 	it("replaces another key and keeps the original ID, maps archived tasks and drafts, and @ assignees", async () => {
@@ -849,6 +836,123 @@ describe("the Backlog.md import", () => {
 	});
 });
 
+describe("a Backlog.md import into a project in use", () => {
+	const OURS = issueText(13, {
+		uid: '"019b4a2c-5f10-7000-8000-000000000913"',
+		id: '"SHIP-13"',
+		project_uid: `"${SHIP_UID}"`,
+	});
+	const MILESTONE_OURS = [
+		"---",
+		"schema_version: 1",
+		'uid: "019b4a2c-5f10-7000-8000-000000000900"',
+		'id: "m-0"',
+		`project_uid: "${SHIP_UID}"`,
+		'title: "Ours"',
+		"status: open",
+		"---",
+		"",
+	].join("\n");
+	const DOC_OURS = "---\nid: doc-3\ntitle: Ours\n---\nOurs.\n";
+	const inUse = (content: MemoryContent): void => {
+		content.issue(ROOT, "SHIP-13-ours.md", OURS);
+		content.milestone(ROOT, "m-0-ours.md", MILESTONE_OURS);
+		content.document(ROOT, "docs/ours.md", DOC_OURS);
+	};
+
+	it("renumbers a taken task with its subtasks, a milestone and a document, maps onto the project's workflow and writes nothing that was there", async () => {
+		const { api, content } = setup(adrSource(), { extra: inUse });
+		const report = value(await run(api));
+		expect(report.valid).toBe(true);
+		expect(report.workflow).toBeNull();
+		expect(report.statuses).toStrictEqual([{ from: "Done", to: "done" }]);
+		expect(report.target).toStrictEqual({ issues: 1, milestones: 1, documents: 1, comments: 0 });
+		expect(report.collisions).toStrictEqual([]);
+		expect(report.ids.map((i) => [i.from, i.to, i.kept])).toStrictEqual([
+			["m-0", "m-1", false],
+			["doc-3", "doc-4", false],
+			["decision-33", "decision-33", true],
+			["SHIP-13", "SHIP-14", false],
+			["SHIP-13.6", "SHIP-14.6", false],
+			["SHIP-13.7", "SHIP-14.7", false],
+		]);
+		const before = state(content);
+		const bare = error(await applyImport(api, report.source.revision));
+		expect(bare.code).toBe("conflict.project_not_empty");
+		expect(state(content)).toBe(before);
+
+		const applied = value(
+			(await api.importBacklog({
+				scope: { cwd: ROOT },
+				folder: SOURCE,
+				mode: "apply",
+				source_revision: report.source.revision,
+				plan_revision: report.plan_revision,
+			})) as Outcome<BacklogImportApplied>,
+		);
+		expect(applied.written).toBe(report.files.length);
+		expect(decoder.decode(content.issues.get(ROOT)?.get("SHIP-13-ours.md") as Uint8Array)).toBe(
+			OURS,
+		);
+		expect(content.milestoneText(ROOT, "m-0-ours.md")).toBe(MILESTONE_OURS);
+		expect(decoder.decode(content.documents.get(`${ROOT}/docs/ours.md`) as Uint8Array)).toBe(
+			DOC_OURS,
+		);
+		expect(content.workflows.get(ROOT)?.size ?? 0).toBe(0);
+		const child = [...(content.issues.get(ROOT) ?? [])].find(([name]) =>
+			name.startsWith("SHIP-14.6-"),
+		);
+		const parent = [...(content.issues.get(ROOT) ?? [])].find(([name]) =>
+			name.startsWith("SHIP-14-"),
+		);
+		const parentUid = /uid: "([^"]+)"/.exec(decoder.decode(parent?.[1] as Uint8Array))?.[1];
+		expect(decoder.decode(child?.[1] as Uint8Array)).toContain(`parent_uid: "${parentUid}"`);
+		expect(decoder.decode(child?.[1] as Uint8Array)).toContain('  backlog:\n    id: "SHIP-13.6"\n');
+		expect(
+			decoder.decode(
+				content.documents.get(`${ROOT}/docs/doc-3-architecture-and-tech-stack.md`) as Uint8Array,
+			),
+		).toMatch(/^---\nid: doc-4\n/);
+		expect(value(await verifyImport(api)).equal).toBe(true);
+
+		// The project grows after the import: SHIP-14, m-1 and doc-4 stay where they are, and the check still holds.
+		content.issue(
+			ROOT,
+			"SHIP-15-later.md",
+			OURS.replace("000000000913", "000000000915").replace('id: "SHIP-13"', 'id: "SHIP-15"'),
+		);
+		content.milestone(
+			ROOT,
+			"m-2-later.md",
+			MILESTONE_OURS.replace("000000000900", "000000000902").replace('id: "m-0"', 'id: "m-2"'),
+		);
+		content.document(ROOT, "docs/later.md", DOC_OURS.replace("doc-3", "doc-5"));
+		expect(value(await verifyImport(api)).equal).toBe(true);
+	});
+
+	it("refuses an import into a project that changed since the dry run, writing nothing", async () => {
+		const { api, content } = setup(adrSource(), { extra: inUse });
+		const report = value(await run(api));
+		content.issue(
+			ROOT,
+			"SHIP-14-theirs.md",
+			issueText(14, { id: '"SHIP-14"', project_uid: `"${SHIP_UID}"` }),
+		);
+		const before = state(content);
+		const changed = error(
+			await api.importBacklog({
+				scope: { cwd: ROOT },
+				folder: SOURCE,
+				mode: "apply",
+				source_revision: report.source.revision,
+				plan_revision: report.plan_revision,
+			}),
+		);
+		expect(changed.code).toBe("conflict.target_changed");
+		expect(state(content)).toBe(before);
+	});
+});
+
 describe("the import's check", () => {
 	it("finds no difference for every task, milestone, document and decision just imported", async () => {
 		const { api } = setup(richSource());
@@ -869,7 +973,7 @@ describe("the import's check", () => {
 		});
 	});
 
-	it("lists a changed body byte, a changed value and a record added since, and refuses", async () => {
+	it("lists a changed body byte and a changed value, leaves a record added since alone, and refuses", async () => {
 		const { api, content } = setup(richSource());
 		value(await applyImport(api));
 		const issues = content.issues.get(ROOT) ?? new Map();
@@ -884,10 +988,10 @@ describe("the import's check", () => {
 		expect(failed.code).toBe("import.differences");
 		const report = failed.details?.report as BacklogImportCheck;
 		expect(report.equal).toBe(false);
+		// The check compares the import's own records only: SHIP-99 is the project's (ADR 0019 section 8).
 		expect(report.differences.map((d) => [d.level, d.record, d.field])).toStrictEqual([
 			["bundle", "SHIP-13.7", "type"],
 			["bundle", "SHIP-13.7", "body"],
-			["bundle", "ATL-99", "record"],
 		]);
 		expect(report.levels).toStrictEqual(["bundle", "source"]);
 		// Level 1 speaks ShipFR's terms: what the import wrote, and what the file holds now.

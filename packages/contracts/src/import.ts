@@ -19,6 +19,12 @@ export interface ImportBacklogInput {
 	 * has it (`conflict.source_changed`), so it writes exactly what the dry run said.
 	 */
 	readonly source_revision?: string;
+	/**
+	 * For `apply` into a project in use, required: the plan's revision the dry run reported (`plan_revision`). A plan that
+	 * moved since, because the project changed, is refused (`conflict.target_changed`). Without it the project must be
+	 * empty (SHIP-293.3).
+	 */
+	readonly plan_revision?: string;
 }
 
 /** `dry_run` plans and writes nothing; `apply` writes the plan; `verify` checks a finished import against the source. */
@@ -252,8 +258,16 @@ export interface ImportLossy {
 
 /** A planned record that clashes with what the target project already holds. */
 export interface ImportCollision {
-	readonly kind: "issue_id" | "milestone_id" | "document_path" | "record_id" | "workflow_file";
-	/** The clashing ID, the path for `document_path`, or the file name for `workflow_file`. */
+	/** `path`: a planned issue, milestone or comment file is there; `uid`: a planned UID is already in the project (SHIP-293.3). */
+	readonly kind:
+		| "issue_id"
+		| "milestone_id"
+		| "document_path"
+		| "record_id"
+		| "workflow_file"
+		| "path"
+		| "uid";
+	/** The clashing ID or UID, the path for `document_path` and `path`, or the file name for `workflow_file`. */
 	readonly value: string;
 	/** The planned file. */
 	readonly path: string;
@@ -326,8 +340,33 @@ export interface ImportReport<S extends { readonly revision: string } = BacklogI
 	readonly finished_milestones: readonly string[];
 	/** True when the target project is empty as the import needs it: no issue, no milestone, no planned path, no origin. */
 	readonly empty_target: boolean;
+	/** What the project holds besides the import's own records; a project with issues, milestones or comments is in use. */
+	readonly target: ImportTargetCounts;
+	/** Each record with a source ID: the readable ID it gets, kept or renumbered, in write order (SHIP-293.3). */
+	readonly ids: readonly ImportIdChoice[];
+	/** A SHA-256 over the planned files and their revisions: what `apply` into a project in use must be given. */
+	readonly plan_revision: string;
 	/** True when every planned record passes ShipFR's validation and none is refused. */
 	readonly valid: boolean;
+}
+
+/** How many records of each kind a project holds besides an import's own. */
+export interface ImportTargetCounts {
+	readonly issues: number;
+	readonly milestones: number;
+	readonly documents: number;
+	readonly comments: number;
+}
+
+/** The readable ID a source record gets: its source key or ID kept, or the project's next. */
+export interface ImportIdChoice {
+	readonly kind: ImportRecordKind;
+	/** The record's ID in the source. */
+	readonly record: string;
+	/** The source's readable key (its ID when it has none). */
+	readonly from: string;
+	readonly to: string;
+	readonly kept: boolean;
 }
 
 /** A Backlog.md folder as the report summarises it. */

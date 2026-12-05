@@ -364,6 +364,9 @@ function importReport(
 			: columns([head, ...rows]).map((line, i) => `  ${i === 0 ? style.dim(line) : line}`);
 
 	const target = report.project;
+	const held = report.target;
+	// A project in use takes the import as additions only, with the plan's revision (ADR 0019 section 8).
+	const inUse = held.issues + held.milestones + held.comments > 0;
 	const lines = [
 		style.bold(
 			`Dry run: import from ${view.from} into ${shown(target.key, "(no key)")}. Nothing was written.`,
@@ -374,7 +377,13 @@ function importReport(
 				...view.source,
 				[
 					"Target",
-					`${shown(target.key, "(no key)")}  ${shown(target.name, "(no name)")}  ${tilde(target.path, ctx.home)}  ${report.empty_target ? "empty" : style.warning("not empty: the import needs an empty project")}`,
+					`${shown(target.key, "(no key)")}  ${shown(target.name, "(no name)")}  ${tilde(target.path, ctx.home)}  ${
+						report.empty_target
+							? "empty"
+							: inUse
+								? `in use: ${count(held.issues, "issue")}, ${count(held.milestones, "milestone")}, ${count(held.documents, "document")}, ${count(held.comments, "comment")} (the import adds records only)`
+								: style.warning("not empty: the import needs an empty project")
+					}`,
 				],
 				[
 					"Workflow",
@@ -428,6 +437,21 @@ function importReport(
 					`  ${l.item.padEnd(18)} ${count(l.records, "record").padEnd(12)} ${l.message}${l.values === undefined ? "" : ` (${l.values.join(", ")})`}`,
 			),
 		),
+		...(inUse
+			? section(
+					"IDs (kept, or the project's next)",
+					table(
+						["KIND", "RECORD", "SOURCE", "SHIPFR"],
+						report.ids.map((i) => [
+							KIND_LABEL[i.kind],
+							i.record,
+							i.from,
+							i.kept ? i.to : style.warning(`${i.to} (renumbered)`),
+						]),
+					),
+					"none",
+				)
+			: []),
 		...section(
 			"Collisions with the project",
 			table(
@@ -480,9 +504,15 @@ function importReport(
 		...(report.valid
 			? [
 					style.ok("Every planned record passes ShipFR's checks."),
-					...(report.empty_target && report.collisions.length === 0
-						? [`Import it: ${view.again(view.apply)}`]
-						: []),
+					...(report.collisions.length > 0
+						? []
+						: report.empty_target
+							? [`Import it: ${view.again(view.apply)}`]
+							: inUse
+								? [
+										`Import it: ${view.again(`${view.apply} --plan-revision ${report.plan_revision}`)}`,
+									]
+								: []),
 				]
 			: [
 					style.error(

@@ -25,17 +25,21 @@ export function registerImport(cli: Runner, program: Command): void {
 		.command("backlog-md <folder>")
 		.alias("backlog")
 		.description(
-			"map a Backlog.md folder (the one holding tasks/, with config.yml inside or backlog.config.yml beside it), or the project holding backlog.config.yml, into an empty project: --dry-run reports every file it would write, --apply writes them, --verify proves nothing was lost (`backlog` is the same command, its name in v0.10)",
+			"map a Backlog.md folder (the one holding tasks/, with config.yml inside or backlog.config.yml beside it), or the project holding backlog.config.yml, into a project, adding records only: --dry-run reports every file it would write, --apply writes them, --verify proves nothing was lost (`backlog` is the same command, its name in v0.10)",
 		)
 		.option("--dry-run", "report the plan and write nothing")
 		.option(
 			"--apply",
-			"import, once, into an empty project, all or nothing (needs --source-revision from the dry run)",
+			"import, once, all or nothing, adding records only (needs --source-revision from the dry run, and --plan-revision in a project in use)",
 		)
 		.option("--verify", "compare every imported record with the source and list each difference")
 		.option(
 			"--source-revision <revision>",
 			"with --apply: the source revision the dry run printed; a source changed since is refused",
+		)
+		.option(
+			"--plan-revision <revision>",
+			"with --apply into a project in use: the plan revision the dry run printed; a project changed since is refused",
 		)
 		.action(async (folder: string, _options: unknown, command: Command) => {
 			cli.ran = "import.backlog-md";
@@ -45,6 +49,7 @@ export function registerImport(cli: Runner, program: Command): void {
 				apply?: true;
 				verify?: true;
 				sourceRevision?: string;
+				planRevision?: string;
 			}>();
 			const modes: ImportMode[] = [
 				...(options.dryRun === true ? (["dry_run"] as const) : []),
@@ -57,8 +62,11 @@ export function registerImport(cli: Runner, program: Command): void {
 					"import backlog-md needs one of --dry-run (report the plan), --apply (import) or --verify (check the import).",
 				);
 			}
-			if (options.sourceRevision !== undefined && mode !== "apply") {
-				return cli.usage("--source-revision goes with --apply only.");
+			if (
+				(options.sourceRevision !== undefined || options.planRevision !== undefined) &&
+				mode !== "apply"
+			) {
+				return cli.usage("--source-revision and --plan-revision go with --apply only.");
 			}
 			if (mode === "apply" && options.sourceRevision === undefined) {
 				return cli.usage(
@@ -72,6 +80,7 @@ export function registerImport(cli: Runner, program: Command): void {
 				...(options.sourceRevision === undefined
 					? {}
 					: { source_revision: options.sourceRevision }),
+				...(options.planRevision === undefined ? {} : { plan_revision: options.planRevision }),
 			});
 			// A refused plan or a failed check still prints the whole report, then the error; --json carries it in
 			// details.report.
@@ -85,7 +94,7 @@ export function registerImport(cli: Runner, program: Command): void {
 	group
 		.command("bundle <bundle>")
 		.description(
-			"import a converter's bundle (a .jsonl file, or a folder holding bundle.jsonl) into an empty project through .shipfr/imports/<name>.md: --init writes that file pre-filled, --dry-run reports every file it would write, --apply writes them, --verify proves nothing was lost",
+			"import a converter's bundle (a .jsonl file, or a folder holding bundle.jsonl) into a project through .shipfr/imports/<name>.md, adding records only: --init writes that file pre-filled, --dry-run reports every file it would write, --apply writes them, --verify proves nothing was lost",
 		)
 		.option(
 			"--init",
@@ -94,7 +103,7 @@ export function registerImport(cli: Runner, program: Command): void {
 		.option("--dry-run", "report the plan and write nothing")
 		.option(
 			"--apply",
-			"import, once, into an empty project, all or nothing (needs --source-revision and --config-revision from the dry run)",
+			"import, once, all or nothing, adding records only (needs --source-revision and --config-revision from the dry run, and --plan-revision in a project in use)",
 		)
 		.option("--verify", "compare every imported record with the bundle and list each difference")
 		.option("--name <name>", "the config file's name (default: the bundle's source.name)")
@@ -105,6 +114,10 @@ export function registerImport(cli: Runner, program: Command): void {
 		.option(
 			"--config-revision <revision>",
 			"with --apply: the config file revision the dry run printed; a file changed since is refused",
+		)
+		.option(
+			"--plan-revision <revision>",
+			"with --apply into a project in use: the plan revision the dry run printed; a project changed since is refused",
 		)
 		.action(async (bundle: string, _options: unknown, command: Command) => {
 			cli.ran = "import.bundle";
@@ -117,6 +130,7 @@ export function registerImport(cli: Runner, program: Command): void {
 				name?: string;
 				sourceRevision?: string;
 				configRevision?: string;
+				planRevision?: string;
 			}>();
 			const modes: BundleImportMode[] = [
 				...(options.init === true ? (["init"] as const) : []),
@@ -131,10 +145,14 @@ export function registerImport(cli: Runner, program: Command): void {
 				);
 			}
 			if (
-				(options.sourceRevision !== undefined || options.configRevision !== undefined) &&
+				(options.sourceRevision !== undefined ||
+					options.configRevision !== undefined ||
+					options.planRevision !== undefined) &&
 				mode !== "apply"
 			) {
-				return cli.usage("--source-revision and --config-revision go with --apply only.");
+				return cli.usage(
+					"--source-revision, --config-revision and --plan-revision go with --apply only.",
+				);
 			}
 			if (
 				mode === "apply" &&
@@ -155,6 +173,7 @@ export function registerImport(cli: Runner, program: Command): void {
 				...(options.configRevision === undefined
 					? {}
 					: { config_revision: options.configRevision }),
+				...(options.planRevision === undefined ? {} : { plan_revision: options.planRevision }),
 			});
 			// A refused plan or a failed check still prints the whole report, then the error; --json carries it in
 			// details.report.

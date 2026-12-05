@@ -133,6 +133,7 @@ async function apply(
 					),
 		verifyCommand: "shipfr import backlog-md <folder> --verify",
 		namespaceDetail: "backlog_extension",
+		...(input.plan_revision === undefined ? {} : { planRevision: input.plan_revision }),
 	});
 	if (!applied.ok) return applied;
 	return success({
@@ -179,6 +180,10 @@ export interface ImportRun {
 	readonly namespaceDetail: string;
 	/** The start time the plan was made with, when it depends on it; else the clock's, when nothing was started. */
 	readonly startedAt?: string;
+	/** The plan's revision the dry run reported: needed to import into a project in use (SHIP-293.3). */
+	readonly planRevision?: string;
+	/** The import's command with `--plan-revision`, for the hint when it is missing. */
+	readonly applyCommand?: string;
 }
 
 /** What an apply run did. */
@@ -219,6 +224,39 @@ export async function applyPlan(
 	const moved = run.check(read);
 	if (moved !== null) return moved;
 
+	// A project in use takes the import only with the plan the dry run reported (ADR 0019 section 8, SHIP-293.3).
+	const { target } = report;
+	const inUse = target.issues + target.milestones + target.comments > 0;
+	if (run.planRevision !== undefined && run.planRevision !== report.plan_revision) {
+		return failure(
+			"conflict.target_changed",
+			`${shown(current)} changed since the dry run, so the import would write other files than it reported; nothing was written.`,
+			{
+				hint: "Run the dry run again, read what it reports now, and run the import it prints.",
+				details: { expected: run.planRevision, actual: report.plan_revision },
+			},
+		);
+	}
+	if (inUse && run.planRevision === undefined && read.origin === null) {
+		const held = (
+			[
+				[target.issues, "issue"],
+				[target.milestones, "milestone"],
+				[target.comments, "comment"],
+			] as const
+		)
+			.map(([n, noun]) => `${n} ${noun}${n === 1 ? "" : "s"}`)
+			.join(", ");
+		return failure(
+			"conflict.project_not_empty",
+			`${shown(current)} is in use (${held}), and the import was given no plan revision; nothing was written.`,
+			{
+				hint: `An import into a project in use adds records only, with the plan the dry run reported: run the dry run and the import it prints, with --plan-revision${run.applyCommand === undefined ? "" : ` (${run.applyCommand})`}.`,
+				details: { target },
+			},
+		);
+	}
+
 	// What the run finds there: an import to resume, or a project that must be empty.
 	const existing = new Set<string>();
 	if (read.origin !== null) {
@@ -230,6 +268,11 @@ export async function applyPlan(
 			if (now === revisionOf(write.bytes)) existing.add(write.path);
 			else diverged.push(write.path);
 		}
+		// A file the stopped run wrote (one of the plan's UIDs) that the plan now puts elsewhere: its IDs moved.
+		const planned = new Set(plan.writes.map((w) => w.path));
+		for (const path of await ownPaths(ports, current.path, report)) {
+			if (!planned.has(path)) diverged.push(path);
+		}
 		if (diverged.length > 0) {
 			return failure(
 				"conflict.import_diverged",
@@ -240,7 +283,19 @@ export async function applyPlan(
 				},
 			);
 		}
-	} else if (read.namespace || !report.empty_target || report.collisions.length > 0) {
+	} else if (report.collisions.length > 0 && inUse) {
+		return failure(
+			"conflict.project_not_empty",
+			`${shown(current)} already has ${report.collisions.length === 1 ? "a file or UID" : "files or UIDs"} the import would write: ${report.collisions
+				.slice(0, 3)
+				.map((c) => c.existing)
+				.join(", ")}${report.collisions.length > 3 ? ", ..." : ""}; nothing was written.`,
+			{
+				hint: "An import adds records only and never writes over one. The dry run lists each collision: move or remove what is in the way, then run the dry run again.",
+				details: { collisions: report.collisions },
+			},
+		);
+	} else if (read.namespace || (!inUse && !report.empty_target) || report.collisions.length > 0) {
 		return failure(
 			"conflict.project_not_empty",
 			`${shown(current)} is not empty: the import runs once, into a project with no issues, no milestones and none of the planned files; nothing was written.`,
@@ -543,6 +598,32 @@ function operationOf(kind: ImportPlannedFile["kind"]): KeyedOperation {
 		default:
 			return "issue.create";
 	}
+}
+
+/** The issue, milestone and comment files that carry a UID the plan writes, wherever they are. */
+async function ownPaths(
+	ports: Ports,
+	root: string,
+	report: ImportPlan<ReportSource>["report"],
+): Promise<string[]> {
+	const { content } = ports;
+	const uids = new Set(report.files.flatMap((f) => (f.uid === null ? [] : [f.uid])));
+	const paths: string[] = [];
+	const folders = [
+		[ISSUES_FOLDER, content.listIssueFiles, content.readIssueFile],
+		[MILESTONES_FOLDER, content.listMilestoneFiles, content.readMilestoneFile],
+		[COMMENTS_FOLDER, content.listCommentFiles, content.readCommentFile],
+	] as const;
+	for (const [folder, list, read] of folders) {
+		const listed = await list.call(content, root);
+		if (listed.kind !== "read") continue;
+		for (const name of listed.names) {
+			const file = await read.call(content, root, name);
+			const uid = file.kind === "read" && file.source.ok ? file.source.data.uid : null;
+			if (typeof uid === "string" && uids.has(uid)) paths.push(`${folder}/${name}`);
+		}
+	}
+	return paths;
 }
 
 /** A planned file's revision now, or null when nothing is there. */

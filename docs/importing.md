@@ -3,7 +3,7 @@
 ShipFR imports from a tracker it doesn't know through one file, the **import bundle**: you (or your coding agent) write a short converter that turns the tracker's export into a bundle, check it with `shipfr import check`, and import it.
 ShipFR never runs your converter and never opens the network: the bundle is the snapshot every later step reads ([ADR 0019](adr/0019-importing-from-any-source.md)).
 
-`shipfr import bundle` imports a checked bundle into an empty project through a mapping file kept in the project, `.shipfr/imports/<name>.md`, with a dry run before anything is written and a check after that nothing was lost. A Backlog.md folder imports without a converter ([the guide](guide.md#importing-from-backlogmd)).
+`shipfr import bundle` imports a checked bundle into a project, new or [already in use](#importing-into-a-project-in-use), through a mapping file kept in the project, `.shipfr/imports/<name>.md`, with a dry run before anything is written and a check after that nothing was lost. A Backlog.md folder imports without a converter ([the guide](guide.md#importing-from-backlogmd)).
 
 ## The bundle
 
@@ -153,7 +153,7 @@ Fix the converter, run it again and check again. `shipfr import check --json` gi
 
 ## Importing the bundle
 
-The import goes into an empty project: one with no issues, milestones or records yet. Make one, or use one you have:
+The walkthrough imports into an empty project, one with no issues, milestones or comments yet; a project you already use takes the import too, as additions only ([below](#importing-into-a-project-in-use)). Make one, or use one you have:
 
 ```console
 $ shipfr project create OPS --name Ops
@@ -336,6 +336,28 @@ Unblocked: the key came.
 - **Refused, never dropped:** a comment whose `issue` is no issue of the bundle, one with no text, or one over 64 KiB. The dry run lists each (`import.records_invalid`) and nothing is written.
 
 A mapping file written before comments imported may say `comments: wait`: it is refused with its line (`import.config_invalid`). Change it to `write` or `skip`.
+
+## Importing into a project in use
+
+A project that already has issues, milestones or comments takes an import as additions only: the import writes new files and never changes or removes one that is there. The same commands do it, for a bundle and for a Backlog.md folder.
+
+- **The dry run says so.** Its Target line reads `in use: 4 issues, 1 milestone, 2 documents, 3 comments (the import adds records only)`, and an "IDs" section lists each record's source ID and the ID it gets.
+- **IDs:**
+  - A source key that is free is kept. One the project has takes the project's next number, and the source key stays in the extension. With `ids: keep`, `ENG-7` stays `ENG-7` unless the project has `ENG-7`; then it becomes, say, `ENG-12`.
+  - A Backlog.md task moves with its subtasks (`task-3` and `task-3.1` become `KEY-12` and `KEY-12.1`).
+  - Milestones take the next `m-<n>`. A document whose record ID the project has (`doc-1`, `decision-1`) takes the next free number of its series and keeps its path.
+- **Statuses** map onto the project's workflow: `workflow: generate` is refused (`import.config_invalid`), since the project's issues keep the workflow they have. A Backlog.md folder maps its statuses by label onto the project's workflow (the `simple` workflow when none is set), and only the statuses its tasks use need a state.
+- **Nothing is written over.** A planned file that is there (an issue, milestone, comment, document or workflow file), or a UID the project already has, is a collision. The dry run lists each one, and the import is refused (`conflict.project_not_empty`).
+- **Links** resolve inside the import only. Link an imported issue to one of yours afterwards with a normal edit.
+- **The plan's revision.** The dry run's last line carries a third revision, `--plan-revision sha256:…`, for the files it plans:
+
+```text
+Import it: shipfr import bundle ~/ops/bundle.jsonl --project OPS --apply --source-revision sha256:… --config-revision sha256:… --plan-revision sha256:…
+```
+
+  If the project changes after the dry run so that the plan moves (someone takes a key the import would keep), the import is refused (`conflict.target_changed`) and writes nothing: run the dry run again. Without `--plan-revision` an import still needs an empty project.
+- **Once, and resumable.** A second run of the same mapping file is refused (`conflict.already_imported`). A stopped run resumes from a new dry run: the IDs are chosen as against the project without the import's own records, and a renumbered record the import already wrote keeps its ID, so they come out the same. A resume is refused (`conflict.import_diverged`) when a file it wrote changed or now sits where the plan doesn't put it.
+- **The check** compares the import's own records only, found by their UIDs (documents by record ID). A record of yours, made before or after the import, is not a difference.
 
 ## What the check reports
 

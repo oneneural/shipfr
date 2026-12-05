@@ -11,6 +11,7 @@ import { parseSource, revisionOf } from "@shipfr/markdown";
 import { describe, expect, it } from "vitest";
 import { readImportConfig } from "../src/import-config.ts";
 import { createShipfr, PortFailure } from "../src/index.ts";
+import { nameUid } from "../src/name-uid.ts";
 import {
 	descriptorText,
 	issueText,
@@ -542,6 +543,243 @@ describe("the dry run", () => {
 	});
 });
 
+describe("a project already in use", () => {
+	const EXISTING = {
+		issue: [
+			"---",
+			"schema_version: 1",
+			'uid: "019b4a2c-5f10-7000-8000-000000000907"',
+			'id: "ENG-7"',
+			`project_uid: "${ENG_UID}"`,
+			'title: "Ours"',
+			"status: todo",
+			'created_at: "2026-10-01T09:00:00Z"',
+			"---",
+			"Ours.",
+			"",
+		].join("\n"),
+		milestone: [
+			"---",
+			"schema_version: 1",
+			'uid: "019b4a2c-5f10-7000-8000-000000000901"',
+			'id: "m-1"',
+			`project_uid: "${ENG_UID}"`,
+			'title: "Ours"',
+			"status: open",
+			"---",
+			"",
+		].join("\n"),
+		document: "---\nid: doc-1\ntitle: Notes\n---\nNotes.\n",
+		comment: [
+			"---",
+			"schema_version: 1",
+			'uid: "019b4a2c-5f10-7000-8000-000000000971"',
+			'id: "ENG-7-c1"',
+			`project_uid: "${ENG_UID}"`,
+			'issue_uid: "019b4a2c-5f10-7000-8000-000000000907"',
+			'actor: "dana"',
+			'via: "cli"',
+			'created_at: "2026-10-02T09:00:00Z"',
+			"---",
+			"Ours too.",
+			"",
+		].join("\n"),
+	};
+	/** An issue, a milestone, a document and a comment of the project's own: ENG-7 and m-1 are taken. */
+	const inUse = (content: MemoryContent): void => {
+		content.issue(ROOT, "ENG-7-ours.md", EXISTING.issue);
+		content.milestone(ROOT, "m-1-ours.md", EXISTING.milestone);
+		content.document(ROOT, "docs/notes.md", EXISTING.document);
+		content.comment(ROOT, "ENG-7-c1.md", EXISTING.comment);
+	};
+	const untouched = (content: MemoryContent): void => {
+		expect(issueFile(content, "ENG-7")).toBe(EXISTING.issue);
+		expect(content.milestoneText(ROOT, "m-1-ours.md")).toBe(EXISTING.milestone);
+		expect(decoder.decode(content.documents.get(`${ROOT}/docs/notes.md`) as Uint8Array)).toBe(
+			EXISTING.document,
+		);
+		expect(content.commentText(ROOT, "ENG-7-c1.md")).toBe(EXISTING.comment);
+	};
+	/** The import as the dry run printed it; `null` leaves out the plan's revision. */
+	const applyIn = (
+		api: Api,
+		report: BundleImportReport,
+		plan: string | null = report.plan_revision,
+	) =>
+		call<BundleImportApplied>(api, {
+			mode: "apply",
+			source_revision: report.source.revision,
+			config_revision: report.config.revision,
+			...(plan === null ? {} : { plan_revision: plan }),
+		});
+
+	it("adds the bundle's records beside the project's own, a taken key renumbered, and writes nothing that was there", async () => {
+		const { api, content } = setup({ extra: inUse });
+		const report = value(await dryRun(api));
+		expect(report.valid).toBe(true);
+		expect(report.empty_target).toBe(false);
+		expect(report.target).toStrictEqual({ issues: 1, milestones: 1, documents: 1, comments: 1 });
+		expect(report.collisions).toStrictEqual([]);
+		// ENG-7 is the project's: t-1 takes the next number; ENG-8 is free and kept; OPS-2 doesn't fit the key.
+		expect(report.ids).toStrictEqual([
+			{ kind: "milestone", record: "ms-1", from: "ms-1", to: "m-2", kept: false },
+			{ kind: "issue", record: "t-1", from: "ENG-7", to: "ENG-9", kept: false },
+			{ kind: "issue", record: "t-2", from: "OPS-2", to: "ENG-10", kept: false },
+			{ kind: "issue", record: "t-4", from: "ENG-8", to: "ENG-8", kept: true },
+		]);
+		expect(report.files.map((f) => f.id)).toStrictEqual([
+			"m-2",
+			"ENG-9",
+			"ENG-10",
+			"ENG-11",
+			"ENG-8",
+			"ENG-9-c1",
+		]);
+		expect(report.plan_revision).toMatch(/^sha256:[0-9a-f]{64}$/);
+
+		// Without the plan's revision, the import needs an empty project, as before.
+		const before = state(content);
+		const bare = error(await applyIn(api, report, null));
+		expect(bare.code).toBe("conflict.project_not_empty");
+		expect(bare.hint).toContain("--plan-revision");
+		expect(state(content)).toBe(before);
+
+		const applied = value(await applyIn(api, report));
+		expect(applied).toMatchObject({ resumed: false, written: 6 });
+		untouched(content);
+		expect(issueFile(content, "ENG-9")).toContain('  ops:\n    key: "ENG-7"\n');
+		expect(content.commentText(ROOT, "ENG-9-c1.md")).toContain('id: "ENG-9-c1"\n');
+		const check = value(await verify(api));
+		expect(check.equal).toBe(true);
+		expect(check.counts).toContainEqual({ kind: "issue", compared: 4, differing: 0 });
+		const again = error(await applyIn(api, value(await dryRun(api))));
+		expect(again.code).toBe("conflict.already_imported");
+		untouched(content);
+
+		// The project grows after the import: the renumbered records keep the IDs they have, and the check still holds.
+		content.issue(
+			ROOT,
+			"ENG-12-later.md",
+			EXISTING.issue.replace(/000000000907"\nid: "ENG-7"/, '000000000912"\nid: "ENG-12"'),
+		);
+		content.milestone(
+			ROOT,
+			"m-3-later.md",
+			EXISTING.milestone.replace(/000000000901"\nid: "m-1"/, '000000000903"\nid: "m-3"'),
+		);
+		expect(value(await verify(api)).equal).toBe(true);
+	});
+
+	it("refuses a planned path or UID the project has, workflow: generate, and a project changed since the dry run, writing nothing", async () => {
+		// A comment file at a planned path.
+		const stray = setup({
+			extra: (c) => {
+				inUse(c);
+				c.comment(ROOT, "ENG-9-c1.md", "Left behind.\n");
+			},
+		});
+		const strayReport = value(await dryRun(stray.api));
+		expect(strayReport.collisions).toStrictEqual([
+			{
+				kind: "path",
+				value: ".shipfr/comments/ENG-9-c1.md",
+				path: ".shipfr/comments/ENG-9-c1.md",
+				existing: ".shipfr/comments/ENG-9-c1.md",
+			},
+		]);
+		let before = state(stray.content);
+		expect(error(await applyIn(stray.api, strayReport)).code).toBe("conflict.project_not_empty");
+		expect(state(stray.content)).toBe(before);
+
+		// An issue carrying the UID a bundle record gets.
+		const t2 = nameUid(ENG_UID, "ops:issue:t-2");
+		const copied = setup({
+			extra: (c) => {
+				inUse(c);
+				c.issue(
+					ROOT,
+					"ENG-30-copy.md",
+					EXISTING.issue.replace(/uid: "[^"]+"\nid: "ENG-7"/, `uid: "${t2}"\nid: "ENG-30"`),
+				);
+			},
+		});
+		const copiedReport = value(await dryRun(copied.api));
+		expect(copiedReport.collisions).toMatchObject([
+			{
+				kind: "uid",
+				value: t2,
+				// The file with t-2's UID reads as the import's own, so t-2 keeps its ID; a first run refuses it.
+				path: ".shipfr/issues/ENG-30-mail.md",
+				existing: ".shipfr/issues/ENG-30-copy.md",
+			},
+		]);
+		before = state(copied.content);
+		expect(error(await applyIn(copied.api, copiedReport)).code).toBe("conflict.project_not_empty");
+		expect(state(copied.content)).toBe(before);
+
+		// workflow: generate would change the workflow the project's issues are read with.
+		const generating = setup({
+			extra: inUse,
+			config: CONFIG_TEXT.replace("---\nMapping", "workflow: generate\n---\nMapping"),
+		});
+		const refused = error(await dryRun(generating.api));
+		expect(refused.code).toBe("import.config_invalid");
+		expect(JSON.stringify(refused.details)).toContain("is in use");
+
+		// ENG-9 taken after the dry run: the plan moved, so the import is refused.
+		const moved = setup({ extra: inUse });
+		const movedReport = value(await dryRun(moved.api));
+		moved.content.issue(
+			ROOT,
+			"ENG-9-theirs.md",
+			EXISTING.issue.replace(
+				/uid: "[^"]+"\nid: "ENG-7"/,
+				`uid: "019b4a2c-5f10-7000-8000-000000000909"\nid: "ENG-9"`,
+			),
+		);
+		before = state(moved.content);
+		const changed = error(await applyIn(moved.api, movedReport));
+		expect(changed.code).toBe("conflict.target_changed");
+		expect(state(moved.content)).toBe(before);
+
+		// An empty project that is in use by the time of the import is refused too.
+		const filled = setup();
+		const filledReport = value(await dryRun(filled.api));
+		expect(filledReport.plan_revision).toMatch(/^sha256:/);
+		inUse(filled.content);
+		before = state(filled.content);
+		expect(error(await applyIn(filled.api, filledReport, null)).code).toBe(
+			"conflict.project_not_empty",
+		);
+		expect(state(filled.content)).toBe(before);
+	});
+
+	it("resumes a killed import into a project in use with the same plan, then verifies only its own records", async () => {
+		const killed = setup({ extra: inUse });
+		const first = value(await dryRun(killed.api));
+		let stopped = false;
+		killed.content.beforeCreate = (path) => {
+			if (stopped || path === ".shipfr/issues/ENG-11-docs.md") {
+				stopped = true;
+				throw new Error("killed");
+			}
+		};
+		killed.content.discardFiles = async () => [];
+		error(await applyIn(killed.api, first));
+		killed.content.beforeCreate = undefined;
+		Reflect.deleteProperty(killed.content, "discardFiles");
+		const again = value(await dryRun(killed.api));
+		expect(again.resumes).toBe(true);
+		expect(again.collisions).toStrictEqual([]);
+		expect(again.plan_revision).toBe(first.plan_revision);
+		expect(again.files.map((f) => f.id)).toStrictEqual(first.files.map((f) => f.id));
+		const resumed = value(await applyIn(killed.api, again));
+		expect(resumed).toMatchObject({ resumed: true, written: 3 });
+		untouched(killed.content);
+		expect(value(await verify(killed.api)).equal).toBe(true);
+	});
+});
+
 describe("comments", () => {
 	/** The fixture's issues and people, and comments on two issues: out of time order, a reply, no author, a lost parent. */
 	const withComments = (comments: readonly unknown[]): string =>
@@ -658,7 +896,7 @@ describe("comments", () => {
 			differing: 0,
 		});
 
-		// An edited comment and one added since are differences.
+		// An edited comment is a difference; one added since is not the import's, so the check leaves it alone.
 		content.comment(
 			ROOT,
 			"ENG-7-c2.md",
@@ -675,7 +913,6 @@ describe("comments", () => {
 		const refused = error(await verify(api));
 		expect((refused.details as { report: BundleImportCheck }).report.differences).toMatchObject([
 			{ kind: "comment", record: "c-2", field: "body", expected: "Second.", actual: "Changed." },
-			{ kind: "comment", record: "ENG-9-c2", field: "record" },
 		]);
 	});
 

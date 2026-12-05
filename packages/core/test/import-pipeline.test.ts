@@ -48,6 +48,7 @@ const TARGET: ImportTarget = {
 	milestones: [],
 	documents: { paths: new Set(["docs/guide.md"]), ids: new Map() },
 	workflowFileExists: () => false,
+	comments: [],
 	hasOrigin: false,
 };
 
