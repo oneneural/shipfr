@@ -59,7 +59,7 @@ export type CommandName =
 	| "doc.update"
 	| "doc.mount"
 	| "doc.unmount"
-	| "import.backlog"
+	| "import.backlog-md"
 	| "workflow.show"
 	| "workflow.use"
 	| "workflow.validate"

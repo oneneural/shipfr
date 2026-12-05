@@ -4,17 +4,19 @@ import { wantsJson } from "../argv.ts";
 import * as human from "../human.ts";
 import { type Runner, scopeOf } from "../runner.ts";
 
-// `import backlog`: the Backlog.md import (ADR 0017). The dry run and the check read the source and the project and
-// write nothing; the import writes the dry run's plan into an empty project, once.
+// `import backlog-md` (alias `backlog`): the Backlog.md import (ADR 0017), on ADR 0019's pipeline. The dry run and the
+// check read the source and the project and write nothing; the import writes the dry run's plan into an empty project,
+// once.
 export function registerImport(cli: Runner, program: Command): void {
 	const group = program
 		.command("import")
 		.description("bring another tracker's records into a project");
 
 	group
-		.command("backlog <folder>")
+		.command("backlog-md <folder>")
+		.alias("backlog")
 		.description(
-			"map a Backlog.md folder (the one holding tasks/, with config.yml inside or backlog.config.yml beside it), or the project holding backlog.config.yml, into an empty project: --dry-run reports every file it would write, --apply writes them, --verify proves nothing was lost",
+			"map a Backlog.md folder (the one holding tasks/, with config.yml inside or backlog.config.yml beside it), or the project holding backlog.config.yml, into an empty project: --dry-run reports every file it would write, --apply writes them, --verify proves nothing was lost (`backlog` is the same command, its name in v0.10)",
 		)
 		.option("--dry-run", "report the plan and write nothing")
 		.option(
@@ -27,7 +29,7 @@ export function registerImport(cli: Runner, program: Command): void {
 			"with --apply: the source revision the dry run printed; a source changed since is refused",
 		)
 		.action(async (folder: string, _options: unknown, command: Command) => {
-			cli.ran = "import.backlog";
+			cli.ran = "import.backlog-md";
 			const options = command.optsWithGlobals<{
 				project?: string;
 				dryRun?: true;
@@ -43,7 +45,7 @@ export function registerImport(cli: Runner, program: Command): void {
 			const mode = modes[0];
 			if (modes.length !== 1 || mode === undefined) {
 				return cli.usage(
-					"import backlog needs one of --dry-run (report the plan), --apply (import) or --verify (check the import).",
+					"import backlog-md needs one of --dry-run (report the plan), --apply (import) or --verify (check the import).",
 				);
 			}
 			if (options.sourceRevision !== undefined && mode !== "apply") {
@@ -51,7 +53,7 @@ export function registerImport(cli: Runner, program: Command): void {
 			}
 			if (mode === "apply" && options.sourceRevision === undefined) {
 				return cli.usage(
-					"--apply needs --source-revision: run import backlog --dry-run first and give the revision it prints.",
+					"--apply needs --source-revision: run import backlog-md --dry-run first and give the revision it prints.",
 				);
 			}
 			const outcome = await cli.io.api.importBacklog({
@@ -68,6 +70,6 @@ export function registerImport(cli: Runner, program: Command): void {
 				const report = outcome.error.details?.report as BacklogImportResult | undefined;
 				if (report !== undefined) cli.io.stdout.write(human.importResult(report, cli.ctx));
 			}
-			cli.report("import.backlog", outcome, (value, here) => human.importResult(value, here));
+			cli.report("import.backlog-md", outcome, (value, here) => human.importResult(value, here));
 		});
 }

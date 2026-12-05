@@ -17,7 +17,7 @@ import {
 	tilde,
 } from "./format.ts";
 
-// Human output of `import backlog` (ADR 0017): the dry run's whole plan, in the order a person checks it; what the
+// Human output of `import backlog-md` (ADR 0017): the dry run's whole plan, in the order a person checks it; what the
 // import wrote; and every difference the check found.
 
 const KIND_LABEL: Readonly<Record<ImportRecordKind | ImportCheckKind | "workflow", string>> = {
@@ -33,7 +33,7 @@ const KIND_LABEL: Readonly<Record<ImportRecordKind | ImportCheckKind | "workflow
 	origin: "origin",
 };
 
-/** `import backlog`, whichever mode ran. */
+/** `import backlog-md`, whichever mode ran. */
 export function importResult(result: BacklogImportResult, ctx: HumanContext): string {
 	switch (result.mode) {
 		case "dry_run":
@@ -53,14 +53,14 @@ function again(
 ): string {
 	const folder = tilde(result.source.folder, ctx.home);
 	const project = result.project.key ?? tilde(result.project.path, ctx.home);
-	return `shipfr import backlog ${quoted(folder)} --project ${quoted(project)} ${flags}`;
+	return `shipfr import backlog-md ${quoted(folder)} --project ${quoted(project)} ${flags}`;
 }
 
 function quoted(value: string): string {
 	return /^[\w@%+=:,./~-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
 }
 
-/** `import backlog --apply`: what was written, and how to check it. */
+/** `import backlog-md --apply`: what was written, and how to check it. */
 function importApplied(applied: BacklogImportApplied, ctx: HumanContext): string {
 	const { style } = ctx;
 	const total = (...kinds: ImportRecordKind[]): number =>
@@ -102,7 +102,7 @@ function importApplied(applied: BacklogImportApplied, ctx: HumanContext): string
 	return `${lines.join("\n")}\n`;
 }
 
-/** `import backlog --verify`: what was compared, and every difference. */
+/** `import backlog-md --verify`: what was compared, and every difference. */
 function importCheck(check: BacklogImportCheck, ctx: HumanContext): string {
 	const { style } = ctx;
 	const value = (data: unknown): string => {
@@ -130,6 +130,16 @@ function importCheck(check: BacklogImportCheck, ctx: HumanContext): string {
 					`${shown(check.project.key, "(no key)")}  ${shown(check.project.name, "(no name)")}  ${tilde(check.project.path, ctx.home)}`,
 				],
 				[
+					"Levels",
+					check.levels
+						.map((level) =>
+							level === "bundle"
+								? "bundle (the project against what the import makes of the source)"
+								: "source (the source as the reader read it, mapped back)",
+						)
+						.join(", "),
+				],
+				[
 					"Imported",
 					check.origin === null
 						? style.warning("no import recorded")
@@ -152,8 +162,9 @@ function importCheck(check: BacklogImportCheck, ctx: HumanContext): string {
 			"",
 			style.bold(`Differences (${check.differences.length})`),
 			...columns([
-				["RECORD", "FIELD", "SOURCE", "IMPORTED", "FILE"],
+				["LEVEL", "RECORD", "FIELD", "EXPECTED", "FOUND", "FILE"],
 				...check.differences.map((d) => [
+					d.level,
 					d.record ?? KIND_LABEL[d.kind],
 					d.line === undefined ? d.field : `${d.field}:${d.line}`,
 					value(d.expected),
@@ -176,7 +187,7 @@ function importCheck(check: BacklogImportCheck, ctx: HumanContext): string {
 	return `${lines.join("\n")}\n`;
 }
 
-/** `import backlog --dry-run`: the source and the target, counts, the mapping, what to check, then every file. */
+/** `import backlog-md --dry-run`: the source and the target, counts, the mapping, what to check, then every file. */
 function importReport(report: BacklogImportReport, ctx: HumanContext): string {
 	const { style } = ctx;
 	const section = (title: string, lines: readonly string[], none?: string): string[] =>

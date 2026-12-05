@@ -884,11 +884,14 @@ describe("the import's check", () => {
 		expect(failed.code).toBe("import.differences");
 		const report = failed.details?.report as BacklogImportCheck;
 		expect(report.equal).toBe(false);
-		expect(report.differences.map((d) => [d.record, d.field])).toStrictEqual([
-			["SHIP-13.7", "type"],
-			["SHIP-13.7", "body"],
-			["ATL-99", "record"],
+		expect(report.differences.map((d) => [d.level, d.record, d.field])).toStrictEqual([
+			["bundle", "SHIP-13.7", "type"],
+			["bundle", "SHIP-13.7", "body"],
+			["bundle", "ATL-99", "record"],
 		]);
+		expect(report.levels).toStrictEqual(["bundle", "source"]);
+		// Level 1 speaks ShipFR's terms: what the import wrote, and what the file holds now.
+		expect(report.differences[0]).toMatchObject({ expected: "feature", actual: "chore" });
 		expect(report.differences[1]).toMatchObject({ path: `.shipfr/issues/${name}` });
 		expect(report.differences[1]?.line).toBeGreaterThan(0);
 		expect(report.counts.find((c) => c.kind === "task")).toMatchObject({

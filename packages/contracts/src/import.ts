@@ -73,15 +73,25 @@ export interface BacklogImportApplied {
 	readonly written: number;
 }
 
+/**
+ * A level of the check (ADR 0019, "Verify in two levels"): `bundle`, shared, compares the project with what the plan
+ * makes of the bundle; `source`, the reader's, compares the bundle with the source (Backlog.md: mapped back to
+ * Backlog.md form, byte for byte).
+ */
+export type ImportCheckLevel = "bundle" | "source";
+
 /** What one compared item is: a source record, the descriptor's settings, or the origin. */
 export type ImportCheckKind = ImportRecordKind | "config" | "origin";
 
 /**
- * One difference `--verify` found between a source record and what the import made of it, mapped back to Backlog.md
- * form. `field` is a frontmatter key, `body`, `record` (the record is missing on one side, or in another folder) or,
- * for the origin and settings, the key compared.
+ * One difference `--verify` found. At level `bundle`, between what the import makes of a bundle record and the
+ * project's file: `field` is a frontmatter key (`extensions.<namespace>.<key>` for the extension), `body`, `folder` or
+ * `record` (the record is missing on one side), or for the origin and settings the key compared. At level `source`,
+ * between the bundle record mapped back to the source's form and the source record: `field` is the source's key.
  */
 export interface ImportDifference {
+	/** Which level of the check found it (ADR 0019): `bundle` (the project against the bundle) or `source`. */
+	readonly level: ImportCheckLevel;
 	readonly kind: ImportCheckKind;
 	/** The record's Backlog.md ID; null for the origin and settings. */
 	readonly record: string | null;
@@ -94,7 +104,7 @@ export interface ImportDifference {
 	readonly expected: unknown;
 	/** What the imported record maps back to; null when it has nothing there. */
 	readonly actual: unknown;
-	/** For `body`: the first line (1-based, in the source's body) where the two differ. */
+	/** For `body`: the first line (1-based, in the expected body) where the two differ. */
 	readonly line?: number;
 	readonly message: string;
 }
@@ -113,6 +123,8 @@ export interface BacklogImportCheck {
 	readonly source: ImportSourceSummary;
 	/** The origin the descriptor records; null when the project has none (nothing was imported). */
 	readonly origin: ImportOrigin | null;
+	/** The levels that ran, in order. */
+	readonly levels: readonly ImportCheckLevel[];
 	readonly counts: readonly ImportCheckCount[];
 	readonly differences: readonly ImportDifference[];
 	/** True when there is no difference. */

@@ -12,7 +12,6 @@ import type {
 } from "@shipfr/contracts";
 import { addProject } from "./add-project.ts";
 import { addAgent, listAgents, removeAgent, showAgent } from "./agents.ts";
-import { applyBacklogImport } from "./apply-backlog.ts";
 import {
 	type ArchiveChange,
 	changeArchive,
@@ -33,7 +32,9 @@ import { listExecutions, showExecution } from "./execution-reads.ts";
 import { resumeExecution } from "./execution-resume.ts";
 import { claimAndRecord, findTarget, startExecution } from "./execution-writes.ts";
 import { inHome, locateHome, resolveHome, setHome, showHome } from "./home.ts";
+import { applyBacklogImport } from "./import-apply.ts";
 import { importBacklogDryRun } from "./import-backlog.ts";
+import { verifyBacklogImport } from "./import-verify.ts";
 import { indexStatus, rebuildIndex } from "./index-admin.ts";
 import { listIssues, showIssue } from "./issues.ts";
 import { listMilestones, showMilestone } from "./milestone-views.ts";
@@ -59,7 +60,6 @@ import { resolveProject } from "./scope.ts";
 import { checkSearchInput, type SearchScope, search } from "./search.ts";
 import { submitIssue } from "./submit.ts";
 import { showWorkflow, useWorkflow, validateWorkflow } from "./use-workflow.ts";
-import { verifyBacklogImport } from "./verify-backlog.ts";
 import { decorate, gateWrite, readWarnings } from "./worktree.ts";
 import { archivedError, checkProjectReadable } from "./writable.ts";
 import { createDoc, updateDoc } from "./write-docs.ts";

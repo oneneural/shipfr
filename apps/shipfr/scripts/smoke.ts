@@ -2325,8 +2325,8 @@ try {
 	const backlog = join(home, "backlog");
 	cpSync(join(app, "test", "fixtures", "backlog-project"), backlog, { recursive: true });
 	const sourceBefore = treeState(backlog);
-	const importArgs = ["import", "backlog", backlog, "--project", "IMP"];
-	const dry = json([...importArgs, "--dry-run"], home, "import.backlog", true);
+	const importArgs = ["import", "backlog-md", backlog, "--project", "IMP"];
+	const dry = json([...importArgs, "--dry-run"], home, "import.backlog-md", true);
 	const dryReport = dry.data as {
 		source?: { revision?: string };
 		files?: readonly unknown[];
@@ -2343,7 +2343,7 @@ try {
 	const applied = json(
 		[...importArgs, "--apply", "--source-revision", dryReport.source?.revision ?? ""],
 		home,
-		"import.backlog",
+		"import.backlog-md",
 		true,
 	);
 	check(
@@ -2358,7 +2358,7 @@ try {
 		"the imported project lists its 8 issues, a dotted subtask among them",
 		imported,
 	);
-	const verified = json([...importArgs, "--verify"], home, "import.backlog", true);
+	const verified = json([...importArgs, "--verify"], home, "import.backlog-md", true);
 	const verify = verified.data as {
 		equal?: boolean;
 		differences?: readonly unknown[];

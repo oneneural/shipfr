@@ -4,7 +4,7 @@ import type {
 	Outcome,
 	ProjectDetail,
 } from "@shipfr/contracts";
-import { type BacklogPlan, planBacklogImport } from "./backlog-plan.ts";
+import { type BacklogBundle, readBacklogBundle } from "./backlog-md-reader.ts";
 import {
 	type BacklogConfig,
 	CONFIG_FILE,
@@ -16,6 +16,7 @@ import {
 	type SourceRecord,
 } from "./backlog-source.ts";
 import { readRecords } from "./docs.ts";
+import { type ImportPlan, type ImportTarget, planBundleImport } from "./import-plan.ts";
 import { loadIssues } from "./issues.ts";
 import { loadMilestones } from "./milestones.ts";
 import { failure, success } from "./outcome.ts";
@@ -28,16 +29,22 @@ interface ImportReaders {
 	readonly backlog: BacklogReader;
 }
 
+/** A plan, with the bundle it was made from (the check maps the bundle back to the source). */
+export interface PlannedImport extends ImportPlan {
+	readonly read: BacklogBundle;
+}
+
 /**
- * Plans the Backlog.md import into a project (ADR 0017) from what the source and the project hold now. Reads only:
- * the source through the Backlog.md reader, the project through the content reader; nothing is written to either.
+ * Plans the Backlog.md import into a project (ADR 0019's pipeline): the `backlog-md` reader turns the folder into
+ * bundle records, then the shared planner maps and plans them against what the project holds now. Reads only: the
+ * source through the Backlog.md reader, the project through the content reader; nothing is written to either.
  */
 export async function planImport(
 	readers: ImportReaders,
 	project: ProjectDetail,
 	input: Pick<ImportBacklogInput, "folder">,
 	cwd: string,
-): Promise<Outcome<BacklogPlan>> {
+): Promise<Outcome<PlannedImport>> {
 	const readable = checkProjectReadable(project);
 	if (!readable.ok) return readable;
 	if (project.key === null) {
@@ -51,54 +58,60 @@ export async function planImport(
 	}
 	const source = await readBacklogSource(readers.backlog, input, cwd);
 	if (!source.ok) return source;
-	const { read, config, records, problems } = source.value;
+	const { read: folder, config, records, problems } = source.value;
+	const read = readBacklogBundle({
+		folder: folder.folder,
+		revision: folder.revision,
+		files: folder.files.length,
+		configPath: folder.config,
+		config,
+		records,
+		problems,
+	});
+	const target = await readTarget(readers.content, project, read.bundle.mapping.namespace);
+	if (!target.ok) return target;
+	return success({ ...planBundleImport(read.bundle, target.value), read });
+}
 
-	const issues = await loadIssues(readers.content, project);
+/** What the project holds now, as the planner needs it. */
+export async function readTarget(
+	content: ContentReader,
+	project: ProjectDetail,
+	namespace: string,
+): Promise<Outcome<ImportTarget>> {
+	const issues = await loadIssues(content, project);
 	if (!issues.ok) return issues;
-	const milestones = await loadMilestones(readers.content, project);
+	const milestones = await loadMilestones(content, project);
 	if (!milestones.ok) return milestones;
-	const workflow = await readWorkflow(readers.content, project);
-	const documents = await readRecords(readers.content, project);
-	const descriptor = await readers.content.readDescriptor(project.path);
+	const workflow = await readWorkflow(content, project);
+	const documents = await readRecords(content, project);
+	const descriptor = await content.readDescriptor(project.path);
 	const extensions =
 		descriptor.kind === "read" && descriptor.source.ok ? descriptor.source.data.extensions : null;
 	const hasOrigin =
 		typeof extensions === "object" &&
 		extensions !== null &&
-		Object.hasOwn(extensions as object, "backlog");
-	const workflowName = `${project.key.toLowerCase()}.md`;
-	const workflowRead = await readers.content.readWorkflowFile(project.path, workflowName);
-
-	const plan = planBacklogImport(
-		{
-			folder: read.folder,
-			revision: read.revision,
-			files: read.files.length,
-			configPath: read.config,
-			config,
-			records,
-			problems,
+		Object.hasOwn(extensions as object, namespace);
+	const workflowName = `${(project.key ?? "").toLowerCase()}.md`;
+	const workflowRead = await content.readWorkflowFile(project.path, workflowName);
+	return success({
+		project,
+		workflow: {
+			setting: workflow.setting,
+			states: workflow.definition?.states ?? null,
 		},
-		{
-			project,
-			workflow: {
-				setting: workflow.setting,
-				states: workflow.definition?.states ?? null,
-			},
-			issues: issues.value.map((file) => ({
-				id: typeof file.rawId === "string" ? file.rawId : file.detail.id,
-				path: `.shipfr/issues/${file.name}`,
-			})),
-			milestones: milestones.value.map((file) => ({
-				id: typeof file.rawId === "string" ? file.rawId : file.fields.id,
-				path: file.fields.file,
-			})),
-			documents: { paths: new Set(documents.paths), ids: documents.ids },
-			workflowFileExists: (name) => name === workflowName && workflowRead.kind !== "missing",
-			hasOrigin,
-		},
-	);
-	return success(plan);
+		issues: issues.value.map((file) => ({
+			id: typeof file.rawId === "string" ? file.rawId : file.detail.id,
+			path: `.shipfr/issues/${file.name}`,
+		})),
+		milestones: milestones.value.map((file) => ({
+			id: typeof file.rawId === "string" ? file.rawId : file.fields.id,
+			path: file.fields.file,
+		})),
+		documents: { paths: new Set(documents.paths), ids: documents.ids },
+		workflowFileExists: (name) => name === workflowName && workflowRead.kind !== "missing",
+		hasOrigin,
+	});
 }
 
 /**
@@ -156,7 +169,7 @@ function configFailure(folder: string, path: string, problem: SourceProblem): Ou
 }
 
 /** The Backlog.md folder as the import reads it: the files, the config and the records, or why it can't. */
-export interface ReadBacklogSource {
+interface ReadBacklogSource {
 	readonly read: Extract<BacklogFolderRead, { kind: "read" }>;
 	readonly config: BacklogConfig;
 	readonly records: readonly SourceRecord[];
@@ -164,7 +177,7 @@ export interface ReadBacklogSource {
 }
 
 /** Reads the Backlog.md folder the input names (relative to `cwd`) through the reader; never writes it. */
-export async function readBacklogSource(
+async function readBacklogSource(
 	backlog: BacklogReader,
 	input: Pick<ImportBacklogInput, "folder">,
 	cwd: string,
