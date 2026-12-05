@@ -168,7 +168,12 @@ export function StatusPicker({
 					}}
 				>
 					{moves.map((state) => (
-						<MenuRadioItem key={state.slug} value={state.slug} data-status-option={state.slug}>
+						<MenuRadioItem
+							key={state.slug}
+							value={state.slug}
+							label={state.label}
+							data-status-option={state.slug}
+						>
 							<StatusIcon status={state.slug} />
 							{state.label}
 						</MenuRadioItem>
@@ -208,12 +213,12 @@ export function PriorityPicker({
 						if (next !== opened.seen()) onPick(next, opened.seen());
 					}}
 				>
-					<MenuRadioItem value="none" data-priority-option="none">
+					<MenuRadioItem value="none" label="No priority" data-priority-option="none">
 						<PriorityIcon priority={null} />
 						No priority
 					</MenuRadioItem>
 					{PRIORITIES.map((p) => (
-						<MenuRadioItem key={p} value={p} data-priority-option={p}>
+						<MenuRadioItem key={p} value={p} label={PRIORITY_LABEL[p]} data-priority-option={p}>
 							<PriorityIcon priority={p} />
 							{PRIORITY_LABEL[p]}
 						</MenuRadioItem>

@@ -36,7 +36,7 @@ They cover:
 - the command palette: opening, finding each kind, its issue edits, New issue, settings and focus (`web-palette`);
 - Home and My work: the sections across projects, an unavailable project, the keys, the names you go by and live changes from the CLI (`web-home`);
 - smaller windows: the list, the pane and the shortcut bar at 1280 and 768 px with nothing wrapped, overflowing or scrolling sideways, and the sidebar collapsed with `[` and kept across a reload (`web-responsive`);
-- the shortcut map: the reference, the G chords, ⌘⇧P, S, P and A on a selected and an open issue, B, and keys never firing while typing or in a menu or dialog (`web-shortcuts`);
+- the shortcut map: the reference, the G chords, ⌘⇧P, S, P and A on a selected issue and on an open one (the page loaded directly and the pane, in turn, with a task-list box focused), the priority menu's type-ahead, B, and keys never firing while typing or in a menu or dialog (`web-shortcuts`);
 - search, with its keys and the index's state;
 - docs: the tree and its keys, a document and its links, a hostile document and paths outside a mount; `web-doc-live` follows a document's file on disk;
 - where projects live, bindings, sub-issues, milestones, decisions and record IDs (`web-move`); `web-milestone-live` follows a milestone's file on disk;

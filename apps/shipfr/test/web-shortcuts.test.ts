@@ -5,11 +5,11 @@ import type { Browser, Page } from "playwright-core";
 import { describe, expect, it } from "vitest";
 import { machine } from "./harness.ts";
 import { type Machine, shipfr, startService } from "./service-harness.ts";
-import { browser, js, shows } from "./web-harness.ts";
+import { browser, js, PANE_COOKIE, shows } from "./web-harness.ts";
 
 // SHIP-299.2: the shortcut map in a real browser (web-harness.ts), against the built binary and web build. `?` and
 // the sidebar open the reference of every shortcut by group; the G chords reach each view and search; ⌘⇧P switches
-// project; S, P and A open the selected issue's choices in the palette and the open issue's own pickers, which write
+// project; S, P and A open the palette at the choices of the selected or open issue (page or pane), which write
 // through ADR 0020's edits; B goes back to the issue and view you came from; no key fires while typing, in a menu or
 // in a dialog. Its writes are ShipFR's own, whose events need no file event, so this file runs with the rest.
 
@@ -83,6 +83,19 @@ const focusKept = (page: Page): Promise<boolean> =>
 		`document.activeElement !== null && document.activeElement !== document.body && document.activeElement.isConnected`,
 	);
 
+/** The palette is open at the issue's `field` choices, its input focused. */
+async function choices(page: Page, field: string): Promise<void> {
+	await shows(page, `document.activeElement?.hasAttribute("data-palette-input")`);
+	await shows(page, `document.querySelector('[data-palette-item^="choice:${field}:"]') !== null`);
+}
+
+/** Types to narrow the palette's choices and picks the first with Enter; the palette closes. */
+async function pick(page: Page, text: string): Promise<void> {
+	await page.keyboard.type(text);
+	await page.keyboard.press("Enter");
+	await shows(page, `document.querySelector("[data-palette]") === null`);
+}
+
 /** Presses keys in turn, as a person does (G then B). */
 async function chord(page: Page, ...keys: string[]): Promise<void> {
 	for (const key of keys) await page.keyboard.press(key);
@@ -118,6 +131,10 @@ describe.skipIf(browser === null)("the shortcut map in a browser (SHIP-299.2)", 
 			`Object.fromEntries([...document.querySelectorAll("[data-shortcut-group]")].map((g) => [g.dataset.shortcutGroup, [...g.querySelectorAll("[data-shortcut-entry]")].map((e) => e.dataset.shortcutEntry)]))`,
 		);
 		expect(groups).toStrictEqual(MAP);
+		// S, P and A are said to act on the open issue, else the selected one.
+		expect(
+			await js(page, `document.querySelector(${JSON.stringify(REFERENCE)}).innerText`),
+		).toContain("S, P and A act on the open issue (page or pane), else the selected one.");
 		// The keys as words, as the palette shows them: one map.
 		expect(
 			await js(
@@ -251,42 +268,109 @@ describe.skipIf(browser === null)("the shortcut map in a browser (SHIP-299.2)", 
 		expect(errors).toStrictEqual([]);
 	});
 
-	it("opens the open issue's own pickers with S, P and A, which write with their save states", async () => {
+	it("opens the palette at the open issue's choices with S, P and A on the page loaded directly, in turn, and saves", async () => {
 		const { atlas, page, errors } = await signedIn();
 		await page.goto(new URL("/projects/ATL/issues/ATL-43", page.url()).href);
-		await page.waitForSelector('[data-issue-page] [data-edit="status"]');
-
+		// As soon as the page shows, whether or not it has read the project's list yet: the key waits for it.
+		await page.waitForSelector("[data-issue-page]");
 		await page.keyboard.press("s");
-		await page.waitForSelector('[role="menu"] [data-status-option="specification"]');
+		await choices(page, "status");
 		expect(
 			await js(
 				page,
-				`[...document.querySelectorAll("[data-status-option]")].map((e) => e.dataset.statusOption)`,
+				`[...document.querySelectorAll("[data-palette-item]")].map((e) => e.dataset.paletteItem)`,
 			),
-		).toStrictEqual(["specification", "ready", "in_progress", "canceled"]);
-		await page.click('[data-status-option="specification"]');
+		).toStrictEqual([
+			"choice:status:specification",
+			"choice:status:ready",
+			"choice:status:in_progress",
+			"choice:status:canceled",
+		]);
+		await pick(page, "spec");
+		expect(await waitForField(atlas, "ATL-43", "status", "specification")).toBe("specification");
 		await shows(
 			page,
 			`document.querySelector('[data-issue-page] [data-edit="status"]')?.dataset.value === "specification"`,
 		);
-		expect(await waitForField(atlas, "ATL-43", "status", "specification")).toBe("specification");
-		// The menu gave focus back to its field: never lost.
-		await shows(page, `document.activeElement?.dataset.edit === "status"`);
 
+		// Straight after: P sets the priority, A the assignee, each saved.
 		await page.keyboard.press("p");
-		await page.waitForSelector('[role="menu"] [data-priority-option="urgent"]');
-		await page.click('[data-priority-option="urgent"]');
+		await choices(page, "priority");
+		await pick(page, "Urgent");
 		expect(await waitForField(atlas, "ATL-43", "priority", "urgent")).toBe("urgent");
-		await shows(page, `document.querySelector('[role="menu"]') === null`);
-
 		await page.keyboard.press("a");
-		await page.waitForSelector('[data-picker="assignee"] input');
-		await shows(page, `document.activeElement?.closest('[data-picker="assignee"]') !== null`);
+		await choices(page, "assignee");
 		await page.keyboard.type("kim");
+		await shows(
+			page,
+			`document.querySelector('[data-palette-item="choice:assignee:kim"]') !== null`,
+		);
 		await page.keyboard.press("Enter");
 		expect(await waitForField(atlas, "ATL-43", "assignee", "kim")).toBe("kim");
 		// Saved, which rests as All saved after 2 s.
 		await shows(page, `/\\bSaved\\b|All saved/.test(document.body.innerText)`);
+
+		// Whatever in the issue has focus, but a text field: a field's button, a task-list box.
+		await page.focus('[data-issue-page] [data-edit="priority"]');
+		await page.keyboard.press("p");
+		await choices(page, "priority");
+		await pick(page, "Low");
+		expect(await waitForField(atlas, "ATL-43", "priority", "low")).toBe("low");
+		await shows(page, `document.activeElement?.dataset.edit === "priority"`);
+		expect(errors).toStrictEqual([]);
+	});
+
+	it("acts on the issue open in the pane with S, P and A, P right after a status change included", async () => {
+		const { atlas, page, errors } = await signedIn();
+		await page.context().addCookies([PANE_COOKIE]);
+		await page.reload();
+		await page.waitForSelector('[data-issue="ATL-42"]');
+		await page.focus('[data-issue="ATL-42"]');
+		await page.keyboard.press("Enter");
+		await page.waitForSelector('[data-open-issue] [data-edit="status"]');
+		await shows(page, `document.activeElement?.dataset.issue === "ATL-42"`);
+
+		await page.keyboard.press("s");
+		await choices(page, "status");
+		await pick(page, "Specification");
+		await page.keyboard.press("p");
+		await choices(page, "priority");
+		await pick(page, "Medium");
+		await page.keyboard.press("a");
+		await choices(page, "assignee");
+		await page.keyboard.type("kim");
+		await shows(
+			page,
+			`document.querySelector('[data-palette-item="choice:assignee:kim"]') !== null`,
+		);
+		await page.keyboard.press("Enter");
+		expect(await waitForField(atlas, "ATL-42", "status", "specification")).toBe("specification");
+		expect(await waitForField(atlas, "ATL-42", "priority", "medium")).toBe("medium");
+		expect(await waitForField(atlas, "ATL-42", "assignee", "kim")).toBe("kim");
+		// Focus went back to the row it came from.
+		await shows(page, `document.activeElement?.dataset.issue === "ATL-42"`);
+
+		// A task-list box in the issue has focus: S still opens the issue's status choices.
+		await page.focus('[data-open-issue] input[type="checkbox"]');
+		await page.keyboard.press("s");
+		await choices(page, "status");
+		// Esc goes back to the commands, then closes, and focus is back on the box.
+		await page.keyboard.press("Escape");
+		await page.keyboard.press("Escape");
+		await shows(page, `document.querySelector("[data-palette]") === null`);
+		await shows(page, `document.activeElement?.type === "checkbox"`);
+		expect(errors).toStrictEqual([]);
+	});
+
+	it("finds a priority by its name when typed in the open issue's priority menu", async () => {
+		const { atlas, page, errors } = await signedIn();
+		await page.goto(new URL("/projects/ATL/issues/ATL-43", page.url()).href);
+		await page.click('[data-issue-page] [data-edit="priority"]');
+		await page.waitForSelector('[role="menu"] [data-priority-option="high"]');
+		await page.keyboard.type("High");
+		await shows(page, `document.activeElement?.dataset.priorityOption === "high"`);
+		await page.keyboard.press("Enter");
+		expect(await waitForField(atlas, "ATL-43", "priority", "high")).toBe("high");
 		expect(errors).toStrictEqual([]);
 	});
 

@@ -127,8 +127,9 @@ export function ShortcutReference(): ReactElement {
 						))}
 					</div>
 					<p className="shrink-0 border-t px-5 py-2.5 text-muted-foreground text-xs">
-						Single keys never act while you type in a field, a menu or a dialog. G chords take the
-						second key within a second.
+						S, P and A act on the open issue (page or pane), else the selected one. Single keys
+						never act while you type in a field, a menu or a dialog. G chords take the second key
+						within a second.
 					</p>
 				</Dialog.Popup>
 			</Dialog.Portal>
