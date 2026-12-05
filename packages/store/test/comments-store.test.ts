@@ -32,6 +32,33 @@ function project(): string {
 const folder = (root: string): string => join(root, ".shipfr", "comments");
 
 describe("comment files on disk", () => {
+	it("creates a comment file from given bytes, as an import writes it (SHIP-293.6), and never replaces one", async () => {
+		const root = project();
+		const store = createFileContentStore();
+		const bytes = new TextEncoder().encode(CREATED);
+		const plans: WritePlan[] = [];
+		expect(
+			await store.createCommentFile(
+				root,
+				NAME,
+				{ bytes },
+				{
+					begin: async (plan) => {
+						plans.push(plan);
+					},
+				},
+			),
+		).toStrictEqual({ kind: "created", revision: revisionOf(bytes) });
+		expect(plans).toMatchObject([{ file: NAME, newRevision: revisionOf(bytes) }]);
+		expect(readFileSync(join(folder(root), NAME), "utf8")).toBe(CREATED);
+		expect(
+			await store.createCommentFile(root, NAME, {
+				bytes: new TextEncoder().encode("---\n---\nTheirs.\n"),
+			}),
+		).toStrictEqual({ kind: "exists" });
+		expect(readFileSync(join(folder(root), NAME), "utf8")).toBe(CREATED);
+	});
+
 	it("creates the folder and the file, journaled first, lists, stamps and reads it, and never replaces one", async () => {
 		const root = project();
 		const store = createFileContentStore();

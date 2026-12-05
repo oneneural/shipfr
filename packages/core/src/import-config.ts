@@ -35,7 +35,7 @@ export interface ImportConfig {
 	readonly fields: ReadonlyMap<string, "extension" | "label" | "?">;
 	readonly relations: ReadonlyMap<string, RelationPlace | "?">;
 	readonly milestones: "milestone" | "?";
-	readonly comments: "wait" | "skip" | "?";
+	readonly comments: "write" | "skip" | "?";
 	readonly attachments: "link" | "skip" | "?";
 	readonly workflow: "existing" | "generate" | "?";
 	/** The origin ShipFR records; null before the first `--apply`. */
@@ -280,9 +280,16 @@ export function readImportConfig(source: ParsedSource, file: string): ConfigRead
 		label: "milestones as labels",
 		extension: "milestones kept in the extension",
 	});
-	const comments = choice("comments", ["wait", "skip"] as const, "wait", {
-		write: "comments are imported by a later release",
-	});
+	// `wait` was the only value before comments imported (SHIP-293.5): refused, so the choice is made, not guessed.
+	let comments: "write" | "skip" | "?" = "write";
+	if (data.comments === "wait") {
+		wrong(
+			"comments",
+			"`comments: wait` was for releases that couldn't import comments; use write or skip.",
+		);
+	} else {
+		comments = choice("comments", ["write", "skip"] as const, "write");
+	}
 	const attachments = choice("attachments", ["link", "skip"] as const, "link");
 	const workflow = choice("workflow", ["existing", "generate"] as const, "existing");
 	if (
@@ -415,7 +422,7 @@ export function initConfigText(content: InitContent): string {
 	block("relations", content.relations, false);
 	lines.push("milestones: milestone");
 	lines.push(
-		`comments: wait # ${content.comments} ${content.comments === 1 ? "comment" : "comments"}: wait (imported by a later release) or skip`,
+		`comments: write # ${content.comments} ${content.comments === 1 ? "comment" : "comments"}: write (as comment files on their issues) or skip`,
 	);
 	lines.push(
 		`attachments: link # ${content.attachments} ${content.attachments === 1 ? "attachment" : "attachments"}: link (kept as links) or skip`,

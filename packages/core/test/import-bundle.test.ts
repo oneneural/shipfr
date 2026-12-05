@@ -232,6 +232,7 @@ function state(content: MemoryContent): string {
 			milestones: files(content.milestones),
 			workflows: files(content.workflows),
 			imports: files(content.importConfigs),
+			comments: files(content.comments),
 			documents: [...content.documents].map(([k, b]) => [k, text(b)]),
 			folders: [...content.folders].sort(),
 		},
@@ -261,7 +262,7 @@ describe("the config file", () => {
 			namespace: "ops",
 			ids: "keep",
 			milestones: "milestone",
-			comments: "wait",
+			comments: "write",
 			attachments: "link",
 			workflow: "existing",
 			origin: null,
@@ -304,7 +305,7 @@ describe("the config file", () => {
 				"fields:",
 				'  "Story points": estimate.points',
 				"milestones: label",
-				"comments: write",
+				"comments: wait",
 				"workflow: maybe",
 				"---",
 				"",
@@ -324,7 +325,7 @@ describe("the config file", () => {
 			`${CONFIG}: \`fields\` maps "Story points" to "estimate.points": a field onto a ShipFR key is not built yet; use extension or label.`,
 		);
 		expect(config.diagnostics.map((d) => d.message)).toContain(
-			`${CONFIG}: \`comments: write\` is not built yet (comments are imported by a later release); use wait or skip.`,
+			`${CONFIG}: \`comments: wait\` was for releases that couldn't import comments; use write or skip.`,
 		);
 	});
 });
@@ -356,7 +357,7 @@ describe("--init", () => {
 				'  "Bug": "bug" # 1 record, by name',
 				"ids: keep # keep: the source key when it fits the project; renumber: always the next number",
 				"people:",
-				'  "u-1": "asha" # 1 record, handle',
+				'  "u-1": "asha" # 2 records, handle',
 				'  "u-2": "Bo Chen" # 1 record, name',
 				"# labels, kept as they are unless mapped here (old: new, or old: null to drop):",
 				'#   "auth": 1 record',
@@ -371,7 +372,7 @@ describe("--init", () => {
 				'  "blocked_by": "blocked_by" # 1 record',
 				'  "related": "extension" # 1 record',
 				"milestones: milestone",
-				"comments: wait # 1 comment: wait (imported by a later release) or skip",
+				"comments: write # 1 comment: write (as comment files on their issues) or skip",
 				"attachments: link # 1 attachment: link (kept as links) or skip",
 				"workflow: existing # existing: the project's workflow; generate: one written from the statuses",
 				"---",
@@ -493,18 +494,19 @@ describe("the dry run", () => {
 			[".shipfr/issues/ENG-9-mail.md", "ENG-9", "in_progress"],
 			[".shipfr/issues/ENG-10-docs.md", "ENG-10", "done"],
 			[".shipfr/issues/ENG-8-sign-in-with-sso.md", "ENG-8", "canceled"],
+			[".shipfr/comments/ENG-7-c1.md", "ENG-7-c1", null],
 		]);
 		expect(report.counts.map((c) => [c.kind, c.total])).toStrictEqual([
 			["issue", 4],
 			["milestone", 1],
 			["document", 0],
-			["person", 2],
 			["comment", 1],
+			["person", 2],
 			["attachment", 1],
 		]);
 		expect(report.lossy.map((l) => [l.item, l.records])).toStrictEqual([
-			["file_name", 5],
-			["frontmatter_style", 5],
+			["file_name", 6],
+			["frontmatter_style", 6],
 			["renumbered", 1],
 			["text_body", 1],
 			["relation_extension", 1],
@@ -512,7 +514,6 @@ describe("the dry run", () => {
 			["field_key", 1],
 			["field_value", 1],
 			["person", 2],
-			["comment", 1],
 		]);
 		expect(report.unresolved).toStrictEqual([
 			{ record: "t-1", field: "blocked_by", value: "t-99" },
@@ -538,6 +539,251 @@ describe("the dry run", () => {
 			"ENG-3",
 			"ENG-4",
 		]);
+	});
+});
+
+describe("comments", () => {
+	/** The fixture's issues and people, and comments on two issues: out of time order, a reply, no author, a lost parent. */
+	const withComments = (comments: readonly unknown[]): string =>
+		bundleText([...RECORDS.filter((r) => (r as { kind: string }).kind !== "comment"), ...comments]);
+	const COMMENTS = [
+		{
+			kind: "comment",
+			id: "c-2",
+			issue: "t-1",
+			author: "u-2",
+			created_at: "2026-11-03T10:00:00Z",
+			body: { format: "markdown", text: "Second.\r\n\r\n" },
+		},
+		{
+			kind: "comment",
+			id: "c-1",
+			issue: "t-1",
+			author: "u-1",
+			created_at: "2026-11-02T10:00:00Z",
+			body: { format: "markdown", text: "\nFirst, **with** Markdown." },
+		},
+		{
+			kind: "comment",
+			id: "c-3",
+			issue: "t-1",
+			author: "u-9",
+			created_at: "2026-11-03T10:00:00Z",
+			parent: "c-1",
+			body: { format: "markdown", text: "A reply." },
+		},
+		{
+			kind: "comment",
+			id: "c-4",
+			issue: "t-2",
+			parent: "c-99",
+			body: { format: "text", text: "Plain *text*." },
+		},
+	];
+
+	it("plans one comment file per record, numbered per issue in time order, with replies and their source", async () => {
+		const { api } = setup({ bundle: withComments(COMMENTS) });
+		const report = value(await dryRun(api));
+		expect(report.valid).toBe(true);
+		const comments = report.files.filter((f) => f.kind === "comment");
+		expect(comments.map((f) => [f.path, f.id, f.source])).toStrictEqual([
+			[".shipfr/comments/ENG-7-c1.md", "ENG-7-c1", "line 11"],
+			[".shipfr/comments/ENG-7-c2.md", "ENG-7-c2", "line 10"],
+			[".shipfr/comments/ENG-7-c3.md", "ENG-7-c3", "line 12"],
+			[".shipfr/comments/ENG-9-c1.md", "ENG-9-c1", "line 13"],
+		]);
+		expect(report.counts).toContainEqual({ kind: "comment", total: 4, statuses: {} });
+		expect(report.unresolved).toContainEqual({ record: "c-4", field: "parent", value: "c-99" });
+		expect(report.lossy.map((l) => l.item)).not.toContain("comment");
+		expect(report.fields).toContainEqual({
+			kind: "comment",
+			from: "parent",
+			to: "reply_to",
+			kept: "changed",
+			records: 2,
+		});
+	});
+
+	it("writes each comment as ADR 0021's file, all with the issues, and verifies them", async () => {
+		const { api, content } = setup({ bundle: withComments(COMMENTS) });
+		const applied = value(await apply(api));
+		expect(applied.written).toBe(9);
+		const uid = (id: string): string => applied.files.find((f) => f.id === id)?.uid ?? "";
+		expect(content.commentText(ROOT, "ENG-7-c3.md")).toBe(
+			[
+				"---",
+				"schema_version: 1",
+				`uid: "${uid("ENG-7-c3")}"`,
+				'id: "ENG-7-c3"',
+				`project_uid: "${ENG_UID}"`,
+				`issue_uid: "${uid("ENG-7")}"`,
+				'actor: "u-9"',
+				'via: "import bundle"',
+				'created_at: "2026-11-03T10:00:00Z"',
+				`reply_to: "${uid("ENG-7-c1")}"`,
+				"extensions:",
+				"  import:",
+				'    source: "ops"',
+				'    id: "c-3"',
+				"---",
+				"A reply.",
+				"",
+			].join("\n"),
+		);
+		expect(content.commentText(ROOT, "ENG-7-c1.md")).toContain('actor: "asha"\n');
+		expect(content.commentText(ROOT, "ENG-7-c1.md")).toMatch(
+			/---\nFirst, \*\*with\*\* Markdown\.\n$/,
+		);
+		expect(content.commentText(ROOT, "ENG-7-c2.md")).toContain('actor: "Bo Chen"\n');
+		expect(content.commentText(ROOT, "ENG-7-c2.md")).toMatch(/---\nSecond\.\n$/);
+		// No author: the source's name; no time: the import's start; a parent outside the bundle kept with the source.
+		const lone = content.commentText(ROOT, "ENG-9-c1.md");
+		expect(lone).toContain(
+			'actor: "ops"\nvia: "import bundle"\ncreated_at: "2026-11-29T12:34:56Z"\n',
+		);
+		expect(lone).toContain(
+			'  import:\n    source: "ops"\n    id: "c-4"\n    parent: "c-99"\n---\nPlain *text*.\n',
+		);
+		// Every reader sees them: issue show, in order, with the reply named.
+		const shown = value(await api.showIssue({ scope: { cwd: ROOT }, ref: "ENG-7" }));
+		expect(shown.comments?.total).toBe(3);
+		expect(shown.comments?.latest.map((c) => [c.id, c.actor, c.reply_to])).toStrictEqual([
+			["ENG-7-c1", "asha", null],
+			["ENG-7-c2", "Bo Chen", null],
+			["ENG-7-c3", "u-9", "ENG-7-c1"],
+		]);
+		expect(value(await verify(api)).counts).toContainEqual({
+			kind: "comment",
+			compared: 4,
+			differing: 0,
+		});
+
+		// An edited comment and one added since are differences.
+		content.comment(
+			ROOT,
+			"ENG-7-c2.md",
+			content.commentText(ROOT, "ENG-7-c2.md").replace("Second.", "Changed."),
+		);
+		value(
+			await api.addComment({
+				scope: { cwd: ROOT },
+				ref: "ENG-9",
+				body: "Later.",
+				author: { actor: "dana", via: "cli" },
+			}),
+		);
+		const refused = error(await verify(api));
+		expect((refused.details as { report: BundleImportCheck }).report.differences).toMatchObject([
+			{ kind: "comment", record: "c-2", field: "body", expected: "Second.", actual: "Changed." },
+			{ kind: "comment", record: "ENG-9-c2", field: "record" },
+		]);
+	});
+
+	it("comments: skip imports none and says so", async () => {
+		const { api, content } = setup({
+			bundle: withComments(COMMENTS),
+			config: CONFIG_TEXT.replace("---\nMapping", "comments: skip\n---\nMapping"),
+		});
+		const report = value(await dryRun(api));
+		expect(report.files.some((f) => f.kind === "comment")).toBe(false);
+		expect(report.lossy).toContainEqual({
+			item: "comment",
+			message: expect.stringContaining("comments: skip"),
+			records: 4,
+		});
+		value(await apply(api));
+		expect(content.comments.get(ROOT)?.size ?? 0).toBe(0);
+		expect(value(await verify(api)).equal).toBe(true);
+	});
+
+	it("refuses a comment on no issue of the bundle, an empty one and comments: wait, writing nothing", async () => {
+		for (const [bundle, config, code] of [
+			[
+				withComments([
+					{ kind: "comment", id: "c-1", issue: "t-77", body: { format: "markdown", text: "Hi" } },
+				]),
+				undefined,
+				"import.records_invalid",
+			],
+			[
+				withComments([
+					{ kind: "comment", id: "c-1", issue: "t-1", body: { format: "markdown", text: " \n " } },
+				]),
+				undefined,
+				"import.records_invalid",
+			],
+			[
+				withComments([{ kind: "comment", id: "c-1", issue: "t-1" }]),
+				undefined,
+				"import.records_invalid",
+			],
+			[
+				withComments(COMMENTS),
+				CONFIG_TEXT.replace("---\nMapping", "comments: wait\n---\nMapping"),
+				"import.config_invalid",
+			],
+		] as const) {
+			const { api, content } = setup({ bundle, ...(config === undefined ? {} : { config }) });
+			const before = state(content);
+			expect(error(await dryRun(api)).code).toBe(code);
+			const refused = await call(api, {
+				mode: "apply",
+				source_revision: `sha256:${"0".repeat(64)}`,
+				config_revision: `sha256:${"0".repeat(64)}`,
+			});
+			expect(refused.ok).toBe(false);
+			expect(state(content)).toBe(before);
+		}
+	});
+
+	it("undoes the comments with the issues when a write fails part-way, and resumes a killed run", async () => {
+		const failing = setup({ bundle: withComments(COMMENTS) });
+		const before = state(failing.content);
+		const report = value(await dryRun(failing.api));
+		failing.content.beforeCreate = (path) => {
+			if (path === ".shipfr/comments/ENG-7-c3.md") throw new Error("disk full");
+		};
+		const failed = error(
+			await call(failing.api, {
+				mode: "apply",
+				source_revision: report.source.revision,
+				config_revision: report.config.revision,
+			}),
+		);
+		expect(failed.message).toContain("The import was undone: the project is as it was.");
+		failing.content.beforeCreate = undefined;
+		expect(state(failing.content)).toBe(before);
+
+		const killed = setup({ bundle: withComments(COMMENTS) });
+		const first = value(await dryRun(killed.api));
+		let stopped = false;
+		killed.content.beforeCreate = (path) => {
+			if (stopped || path === ".shipfr/comments/ENG-7-c2.md") {
+				stopped = true;
+				throw new Error("killed");
+			}
+		};
+		killed.content.discardFiles = async () => [];
+		error(
+			await call(killed.api, {
+				mode: "apply",
+				source_revision: first.source.revision,
+				config_revision: first.config.revision,
+			}),
+		);
+		killed.content.beforeCreate = undefined;
+		Reflect.deleteProperty(killed.content, "discardFiles");
+		expect([...(killed.content.comments.get(ROOT)?.keys() ?? [])]).toStrictEqual(["ENG-7-c1.md"]);
+		const again = value(await dryRun(killed.api));
+		const resumed = value(
+			await call<BundleImportApplied>(killed.api, {
+				mode: "apply",
+				source_revision: again.source.revision,
+				config_revision: again.config.revision,
+			}),
+		);
+		expect(resumed).toMatchObject({ resumed: true, written: 3 });
+		expect(value(await verify(killed.api)).equal).toBe(true);
 	});
 });
 
@@ -619,7 +865,7 @@ describe("the import", () => {
 	it("writes every record as the config places it, and records the origin in the config file", async () => {
 		const { api, content, ports } = setup();
 		const applied = value(await apply(api));
-		expect(applied).toMatchObject({ mode: "apply", resumed: false, written: 5 });
+		expect(applied).toMatchObject({ mode: "apply", resumed: false, written: 6 });
 		expect(issueFile(content, "ENG-7")).toBe(
 			[
 				"---",
@@ -839,7 +1085,7 @@ describe("the import", () => {
 				config_revision: again.config.revision,
 			}),
 		);
-		expect(resumed).toMatchObject({ resumed: true, written: 2 });
+		expect(resumed).toMatchObject({ resumed: true, written: 3 });
 		expect(value(await verify(api)).equal).toBe(true);
 	});
 

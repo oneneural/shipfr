@@ -495,12 +495,12 @@ export interface ContentWriter {
 	): Promise<void>;
 	/**
 	 * Writes a new entry of `.shipfr/comments/` (creating the folder when missing) as `createIssueFile` writes an issue:
-	 * atomically, never over an existing file (ADR 0021).
+	 * atomically, never over an existing file (ADR 0021). An import gives the bytes it planned (SHIP-293.6).
 	 */
 	createCommentFile(
 		root: string,
 		name: string,
-		file: NewIssueFile,
+		file: NewIssueFile | PreparedFile,
 		journal?: WriteJournal,
 	): Promise<IssueCreateWrite>;
 	/** `settleWrite` for a write to `.shipfr/comments/`. */

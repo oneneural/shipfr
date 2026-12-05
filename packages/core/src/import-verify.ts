@@ -1,12 +1,13 @@
-import type {
-	BacklogImportCheck,
-	ImportBacklogInput,
-	ImportCheckCount,
-	ImportDifference,
-	ImportOrigin,
-	ImportRecordKind,
-	Outcome,
-	ProjectDetail,
+import {
+	type BacklogImportCheck,
+	COMMENTS_FOLDER,
+	type ImportBacklogInput,
+	type ImportCheckCount,
+	type ImportDifference,
+	type ImportOrigin,
+	type ImportRecordKind,
+	type Outcome,
+	type ProjectDetail,
 } from "@shipfr/contracts";
 import { parseSource } from "@shipfr/markdown";
 import { checkBacklogBundle, firstDifference, lineOf, same } from "./backlog-md-reader.ts";
@@ -247,6 +248,9 @@ export async function compareImport(
 	const milestones = await readFolder(content, project.path, "milestones");
 	const issueByUid = byUid(issues);
 	const milestoneByUid = byUid(milestones);
+	// Comment files only where the import writes them (a bundle's, SHIP-293.6).
+	const comments = input.kinds.includes("comment") ? await readComments(content, project.path) : [];
+	const commentByUid = byUid(comments);
 	const documents = await readDocuments(content, project);
 	const differing = new Set<string>();
 	const matched = new Set<string>();
@@ -275,7 +279,13 @@ export async function compareImport(
 			});
 		let imported: Imported | undefined;
 		if (entry.uid !== null) {
-			imported = (entry.record.kind === "issue" ? issueByUid : milestoneByUid).get(entry.uid);
+			imported = (
+				entry.kind === "comment"
+					? commentByUid
+					: entry.record.kind === "issue"
+						? issueByUid
+						: milestoneByUid
+			).get(entry.uid);
 		} else {
 			const found = documents.get(entry.id) ?? [];
 			const mount = entry.kind === "decision" ? "decisions" : "docs";
@@ -335,16 +345,18 @@ export async function compareImport(
 				);
 			}
 		}
-		const wantExt = objectAt(want.data, ["extensions", namespace]);
-		const haveExt = objectAt(imported.data, ["extensions", namespace]);
+		// A comment keeps its source in `extensions.import` (ADR 0021); every other record in the import's namespace.
+		const own = entry.kind === "comment" ? "import" : namespace;
+		const wantExt = objectAt(want.data, ["extensions", own]);
+		const haveExt = objectAt(imported.data, ["extensions", own]);
 		for (const key of [...new Set([...Object.keys(wantExt), ...Object.keys(haveExt)])]) {
 			if (!same(wantExt[key], haveExt[key])) {
 				at(
-					`extensions.${namespace}.${key}`,
+					`extensions.${own}.${key}`,
 					wantExt[key],
 					haveExt[key],
 					imported.path,
-					`extensions.${namespace}.${key} is not what the import made of the source.`,
+					`extensions.${own}.${key} is not what the import made of the source.`,
 				);
 			}
 		}
@@ -406,6 +418,16 @@ export async function compareImport(
 			);
 		}
 	}
+	for (const file of comments) {
+		if (!matched.has(file.path)) {
+			extra(
+				file.path,
+				"comment",
+				str(file.data.id),
+				`${file.path} is a comment the source doesn't have.`,
+			);
+		}
+	}
 	for (const [id, found] of documents) {
 		const kind = id.startsWith("decision-")
 			? "decision"
@@ -434,6 +456,23 @@ export async function compareImport(
 		};
 	});
 	return { differences, counts };
+}
+
+/** Every comment file that reads, with its frontmatter and body. */
+async function readComments(content: ContentReader, root: string): Promise<Imported[]> {
+	const listing = await content.listCommentFiles(root);
+	if (listing.kind !== "read") return [];
+	const files: Imported[] = [];
+	for (const name of listing.names) {
+		const read = await content.readCommentFile(root, name);
+		if (read.kind !== "read" || !read.source.ok) continue;
+		files.push({
+			path: `${COMMENTS_FOLDER}/${name}`,
+			data: read.source.data,
+			body: read.source.body,
+		});
+	}
+	return files;
 }
 
 /** Every `.md` file of `.shipfr/issues/` or `.shipfr/milestones/` that reads, with its frontmatter and body. */

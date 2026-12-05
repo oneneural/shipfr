@@ -1,5 +1,6 @@
 import {
 	type BacklogImportApplied,
+	COMMENTS_FOLDER,
 	type ImportBacklogInput,
 	type ImportOrigin,
 	type ImportPlannedFile,
@@ -504,6 +505,8 @@ async function create(
 		case "milestone":
 		case "archived_milestone":
 			return (await content.createMilestoneFile(project.path, name, { bytes }, journal)).kind;
+		case "comment":
+			return (await content.createCommentFile(project.path, name, { bytes }, journal)).kind;
 		case "document":
 		case "decision": {
 			// The mount the planned path is in: the deepest that holds it (a bundle's document names its mount).
@@ -532,6 +535,8 @@ function operationOf(kind: ImportPlannedFile["kind"]): KeyedOperation {
 		case "milestone":
 		case "archived_milestone":
 			return "milestone.create";
+		case "comment":
+			return "comment.add";
 		case "document":
 		case "decision":
 			return "doc.create";
@@ -545,13 +550,20 @@ async function revisionAt(ports: Ports, root: string, path: string): Promise<str
 	const { content } = ports;
 	const name = path.slice(path.lastIndexOf("/") + 1);
 	const folder = path.slice(0, path.lastIndexOf("/"));
-	if (folder === ISSUES_FOLDER || folder === MILESTONES_FOLDER || folder === WORKFLOWS_FOLDER) {
+	if (
+		folder === ISSUES_FOLDER ||
+		folder === MILESTONES_FOLDER ||
+		folder === WORKFLOWS_FOLDER ||
+		folder === COMMENTS_FOLDER
+	) {
 		const read =
 			folder === ISSUES_FOLDER
 				? await content.readIssueFile(root, name)
 				: folder === MILESTONES_FOLDER
 					? await content.readMilestoneFile(root, name)
-					: await content.readWorkflowFile(root, name);
+					: folder === COMMENTS_FOLDER
+						? await content.readCommentFile(root, name)
+						: await content.readWorkflowFile(root, name);
 		if (read.kind === "missing") return null;
 		// Something there that can't be read is not what the plan wrote.
 		return read.kind === "read" ? read.source.revision : "unreadable";

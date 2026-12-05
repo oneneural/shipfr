@@ -121,9 +121,10 @@ function bundleView(
 		statusHead: "SOURCE",
 		kept: "the extension",
 		apply: `--apply --source-revision ${source.revision} --config-revision ${config?.revision ?? ""}`,
+		// Comments as written: none with `comments: skip`, though the bundle counts them.
 		imported: (total) =>
-			`${count(total("issue"), "issue")}, ${count(total("milestone"), "milestone")}, ${count(total("document"), "document")}`,
-		equal: "every issue, milestone and document is what the import makes of the bundle.",
+			`${count(total("issue"), "issue")}, ${count(total("milestone"), "milestone")}, ${count(total("document"), "document")}, ${count("files" in result ? result.files.filter((f) => f.kind === "comment").length : 0, "comment")}`,
+		equal: "every issue, milestone, document and comment is what the import makes of the bundle.",
 		again: (flags) => {
 			const project = result.project.key ?? tilde(result.project.path, ctx.home);
 			const name = config === null ? "" : config.path.slice(config.path.lastIndexOf("/") + 1, -3);

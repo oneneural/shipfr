@@ -848,18 +848,19 @@ export class MemoryContent implements ContentStore {
 	async createCommentFile(
 		root: string,
 		name: string,
-		file: NewIssueFile,
+		file: NewIssueFile | PreparedFile,
 		journal?: WriteJournal,
 	): Promise<IssueCreateWrite> {
-		const bytes = formatNewFile(file.fields, file.body);
+		const bytes = bytesOf(file);
 		await this.begin(journal, {
 			file: name,
 			newRevision: revisionOf(bytes),
 			temps: [`.${name}.1.0000000a.tmp`, `.${name}.1.0000000b.tmp`],
-			edited: file.fields.map(({ key }) => key),
+			edited: keysOf(file),
 			body: null,
 		});
 		await this.duringCommentCreate?.(root, name);
+		this.beforeCreate?.(`.shipfr/comments/${name}`);
 		if (this.comments.get(root)?.has(name) === true) return { kind: "exists" };
 		this.commentWrites.push({ name, locked: (this.locks?.held.size ?? 0) > 0 });
 		this.comment(root, name, bytes);
@@ -1050,7 +1051,9 @@ export class MemoryContent implements ContentStore {
 						? this.milestones.get(root)
 						: folder === ".shipfr/workflows"
 							? this.workflows.get(root)
-							: undefined;
+							: folder === ".shipfr/comments"
+								? this.comments.get(root)
+								: undefined;
 			const key = store === undefined ? posix.join(root, path) : name;
 			const now = store === undefined ? this.documents.get(key) : store.get(key);
 			if (now === undefined) continue;
