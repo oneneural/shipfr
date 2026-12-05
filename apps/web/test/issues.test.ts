@@ -169,6 +169,40 @@ describe("filterIssues", () => {
 		).toStrictEqual(["ATL-5"]);
 	});
 
+	// SHIP-299.5: the Overview's Claimed count opens the list filtered to the live claims.
+	it("keeps issues with a live claim, or those without, by the given clock", () => {
+		const now = Date.parse("2026-12-05T12:00:00.000Z");
+		const held = (actor: string, expires: string): IssueListItem["claim"] => ({
+			actor,
+			via: "cli",
+			agent: null,
+			session: null,
+			generation: 1,
+			epoch: 1,
+			claimed_at: "2026-12-05T11:00:00.000Z",
+			renewed_at: "2026-12-05T11:00:00.000Z",
+			expires_at: expires,
+		});
+		const claimed = [
+			issue(1, "todo", { claim: held("dana", "2026-12-05T12:30:00.000Z") }),
+			// Its lease ran out since the list was read: no longer claimed.
+			issue(2, "todo", { claim: held("kim", "2026-12-05T11:59:00.000Z") }),
+			issue(3, "in_progress", { claim: held("ship-cl", "2026-12-05T13:00:00.000Z") }),
+			issue(4, "todo"),
+		];
+		expect(ids(filterIssues(claimed, { ...NO_FILTER, claimed: true }, [], now))).toStrictEqual([
+			"ATL-1",
+			"ATL-3",
+		]);
+		expect(ids(filterIssues(claimed, { ...NO_FILTER, claimed: false }, [], now))).toStrictEqual([
+			"ATL-2",
+			"ATL-4",
+		]);
+		expect(
+			ids(filterIssues(claimed, { ...NO_FILTER, claimed: true, states: ["todo"] }, [], now)),
+		).toStrictEqual(["ATL-1"]);
+	});
+
 	describe("by label, priority, type, assignee and milestone (SHIP-289.5)", () => {
 		const m1 = { id: "m-1", uid: "mu-1" };
 		const m2 = { id: "m-2", uid: "mu-2" };

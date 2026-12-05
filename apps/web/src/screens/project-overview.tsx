@@ -1,23 +1,46 @@
-import type { DocMount, ProjectListItem, ProjectRepository } from "@shipfr/contracts";
+import type {
+	DocMount,
+	IssueListItem,
+	MilestoneSummary,
+	ProjectListItem,
+	ProjectRepository,
+} from "@shipfr/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { FolderGit2, House, Link2Off } from "lucide-react";
+import { AlertTriangle, Flag, FolderGit2, House, Link2Off, UserRound } from "lucide-react";
 import type { ReactElement, ReactNode } from "react";
-import { projectQuery } from "../api.ts";
+import { issuesQuery, milestonesQuery, projectQuery } from "../api.ts";
 import { CopyCommand } from "../components/copy-command.tsx";
 import { Markdown } from "../components/markdown.tsx";
+import { MilestoneProgressBar } from "../components/milestone-progress.tsx";
 import { Problems } from "../components/problems.tsx";
+import { StatusIcon } from "../components/status-icon.tsx";
 import { ViewHeader } from "../components/view-header.tsx";
 import { useIssueRefs } from "../issue-refs.ts";
-import { fullTime } from "../issues.ts";
+import { fileName, fullTime, relativeTime } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
-import { useDelayed } from "../lib/hooks.ts";
+import { useDelayed, useNow } from "../lib/hooks.ts";
+import { milestoneRef } from "../milestones.ts";
+import {
+	openGoals,
+	recentProgress,
+	type StatusCounts,
+	statusCounts,
+	statusLinks,
+} from "../overview.ts";
 import { issueCountLabel, LOCATION_LABEL, projectName, projectRef, STATE_LABEL } from "../state.ts";
+import { StatesContext, viewStates } from "../statuses.ts";
+
+/** A link in the overview's rows and counts: no chrome until hovered or focused. */
+const ROW_LINK =
+	"outline-none transition-colors duration-100 ease-out hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring";
 
 /**
- * A project's overview (SHIP-282.11): where it lives (the home or its own folder, ADR 0016), the code repositories it
- * binds with this machine's checkout of each, its doc mounts, and its descriptor's text as Markdown. Live: a change to
- * the descriptor (a bind, a mount) reads it again.
+ * A project's overview (SHIP-282.11, SHIP-299.5): where it is heading and how it is going (its open milestones, its
+ * issues' counts by state with blocked and claimed, and its recent progress), then where it lives (the home or its own
+ * folder, ADR 0016), the code repositories it binds with this machine's checkout of each, its doc mounts, and its
+ * descriptor's text as Markdown. Reads only the project, its milestones and its issue list. Live: every change in the
+ * project (a move, a new milestone, a bind) reads them again.
  */
 export function ProjectOverview({ project }: { project: ProjectListItem }): ReactElement {
 	const name = projectName(project);
@@ -41,6 +64,8 @@ export function ProjectOverview({ project }: { project: ProjectListItem }): Reac
 					{detail?.description == null ? null : (
 						<p className="text-[15px] leading-6">{detail.description}</p>
 					)}
+					<Goals project={project} />
+					<ProjectStatus project={project} />
 					<Section title="Where it lives">
 						<dl className="grid grid-cols-[140px_minmax(0,1fr)] gap-x-6 gap-y-3 text-sm">
 							<dt className="text-muted-foreground">Location</dt>
@@ -141,7 +166,7 @@ function Section({
 }): ReactElement {
 	const id = `overview-${title.toLowerCase().replace(/[^a-z]+/g, "-")}`;
 	return (
-		<section aria-labelledby={id} className="flex flex-col gap-3">
+		<section aria-labelledby={id} data-overview-section={id} className="flex flex-col gap-3">
 			<h2 id={id} className="flex items-center gap-2 border-b pb-2 font-semibold text-sm">
 				{title}
 				{count === undefined ? null : (
@@ -250,5 +275,352 @@ function Mounts({
 				</li>
 			))}
 		</ul>
+	);
+}
+
+/** What a section shows while its read is out: nothing for the first 150 ms, then two quiet lines. */
+function Waiting({ pending }: { pending: boolean }): ReactElement | null {
+	const slow = useDelayed(pending, 150);
+	if (!slow) return null;
+	return (
+		<div className="flex flex-col gap-2" aria-hidden="true">
+			<span className="h-3 w-3/4 rounded-sm bg-muted" />
+			<span className="h-3 w-1/2 rounded-sm bg-muted" />
+		</div>
+	);
+}
+
+function Failed({ what, message }: { what: string; message: string }): ReactElement {
+	return (
+		<div role="alert" className="text-sm">
+			<p className="font-medium">ShipFR couldn't read {what}.</p>
+			<p className="text-muted-foreground">{message}</p>
+		</div>
+	);
+}
+
+/**
+ * Goals (SHIP-299.5): the project's milestones not marked done, in order, each with its progress and due date and
+ * opening its page; or, plainly, that there are none, with the command that makes one.
+ */
+function Goals({ project }: { project: ProjectListItem }): ReactElement {
+	const ref = projectRef(project);
+	const list = useQuery(milestonesQuery(project.uid));
+	const milestones = list.data?.milestones;
+	const goals = milestones === undefined ? undefined : openGoals(milestones);
+	return (
+		<Section title="Goals" {...(goals === undefined ? {} : { count: goals.length })}>
+			{list.isError ? (
+				<Failed what="the milestones" message={list.error.message} />
+			) : milestones === undefined || goals === undefined ? (
+				<Waiting pending={list.isPending} />
+			) : goals.length === 0 ? (
+				<div data-goals-empty="" className="flex max-w-xl flex-col gap-3 text-sm">
+					<p className="text-muted-foreground">
+						{milestones.length === 0
+							? "No milestones yet. A milestone groups issues toward one outcome and shows how far they are."
+							: `No open milestones: all ${milestones.length} are marked done.`}
+					</p>
+					<CopyCommand command={'shipfr milestone create --title "First release"'} />
+				</div>
+			) : (
+				<ul data-goals="" className="flex flex-col">
+					{goals.map((goal) => (
+						<li key={goal.file} className="border-b border-border/60 last:border-b-0">
+							<GoalRow goal={goal} projectRef={ref} />
+						</li>
+					))}
+				</ul>
+			)}
+		</Section>
+	);
+}
+
+const GOAL_GRID =
+	"grid h-10 grid-cols-[16px_48px_minmax(0,1fr)_168px_112px] items-center gap-x-3 px-2 text-sm max-lg:grid-cols-[16px_48px_minmax(0,1fr)_120px]";
+
+function GoalRow({
+	goal,
+	projectRef: ref,
+}: {
+	goal: MilestoneSummary;
+	projectRef: string;
+}): ReactElement {
+	const target = milestoneRef(goal);
+	const troubled = goal.diagnostics.some((d) => d.severity !== "note");
+	const cells = (
+		<>
+			<Flag className="size-4 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
+			<span className="truncate font-mono text-muted-foreground text-xs">{goal.id ?? "-"}</span>
+			<span className="flex min-w-0 items-center gap-2">
+				<span className={cn("truncate", goal.title === null && "text-muted-foreground")}>
+					{goal.title ?? fileName(goal.file)}
+				</span>
+				{troubled ? (
+					<span
+						className="flex shrink-0 items-center text-status-progress"
+						title={goal.diagnostics.map((d) => d.message).join("\n")}
+					>
+						<AlertTriangle className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+						<span className="sr-only">Has problems</span>
+					</span>
+				) : null}
+			</span>
+			<MilestoneProgressBar progress={goal.progress} />
+			<span
+				data-goal-due={goal.due ?? ""}
+				className="whitespace-nowrap text-right font-mono text-muted-foreground text-xs tabular-nums max-lg:hidden"
+			>
+				{goal.due === null ? "No due date" : `Due ${goal.due}`}
+			</span>
+		</>
+	);
+	if (target === null) {
+		return (
+			<div data-goal="" className={GOAL_GRID}>
+				{cells}
+			</div>
+		);
+	}
+	return (
+		<Link
+			to="/projects/$ref/milestones/$milestone"
+			params={{ ref, milestone: target }}
+			data-goal={target}
+			className={cn(GOAL_GRID, ROW_LINK, "rounded-sm")}
+		>
+			{cells}
+		</Link>
+	);
+}
+
+/**
+ * Status and Recent progress (SHIP-299.5), from the project's issue list: the count in each state, blocked and claimed,
+ * each opening the list filtered to it; then the issues done last and the other latest changes, each opening its issue.
+ */
+function ProjectStatus({ project }: { project: ProjectListItem }): ReactElement {
+	const ref = projectRef(project);
+	const list = useQuery(issuesQuery(project.uid));
+	const now = useNow(30_000);
+	const data = list.data;
+	const failed = list.isError ? <Failed what="the issues" message={list.error.message} /> : null;
+	if (data === undefined) {
+		return (
+			<>
+				<Section title="Status">{failed ?? <Waiting pending={list.isPending} />}</Section>
+				<Section title="Recent progress">{failed ?? <Waiting pending={list.isPending} />}</Section>
+			</>
+		);
+	}
+	const counts = statusCounts(data, now);
+	const progress = recentProgress(data);
+	return (
+		<StatesContext.Provider value={viewStates(data.states)}>
+			<Section title="Status" count={counts.total}>
+				<StatusCountLinks counts={counts} projectRef={ref} />
+			</Section>
+			<Section title="Recent progress">
+				{progress.doneTotal + progress.changedTotal === 0 ? (
+					<p data-progress-empty="" className="text-muted-foreground text-sm">
+						No issues yet. Each issue moved to Done, and every other change, shows here as it
+						happens.
+					</p>
+				) : (
+					<div className="flex flex-col gap-4">
+						<ProgressList
+							kind="done"
+							title="Done lately"
+							issues={progress.done}
+							more={progress.doneTotal - progress.done.length}
+							empty="Nothing is done yet."
+							projectRef={ref}
+							now={now}
+						/>
+						<ProgressList
+							kind="changed"
+							title="Other changes"
+							issues={progress.changed}
+							more={progress.changedTotal - progress.changed.length}
+							empty="No other changes."
+							projectRef={ref}
+							now={now}
+						/>
+					</div>
+				)}
+			</Section>
+		</StatesContext.Provider>
+	);
+}
+
+/** The counts as links: each state in workflow order, then blocked and claimed; unreadable statuses only as words. */
+function StatusCountLinks({
+	counts,
+	projectRef: ref,
+}: {
+	counts: StatusCounts;
+	projectRef: string;
+}): ReactElement {
+	const link = cn(ROW_LINK, "flex h-8 items-center gap-2 rounded-md px-2 text-sm");
+	const number = (n: number) => (
+		<span data-count="" className="font-medium tabular-nums">
+			{n}
+		</span>
+	);
+	return (
+		<div className="flex flex-col gap-2">
+			<ul data-status-counts="" className="-mx-2 flex flex-wrap items-center gap-x-2 gap-y-1">
+				{counts.states.map((state) => {
+					const to = statusLinks.state(state.slug);
+					return (
+						<li key={state.slug}>
+							<Link
+								to={to.to}
+								params={{ ref }}
+								search={to.search}
+								data-status-count={state.slug}
+								className={cn(link, state.count === 0 && "text-muted-foreground")}
+							>
+								<StatusIcon status={state.slug} />
+								<span className={cn(state.count > 0 && "text-muted-foreground")}>
+									{state.label}
+								</span>
+								{number(state.count)}
+							</Link>
+						</li>
+					);
+				})}
+				<li aria-hidden="true" className="mx-1 h-4 w-px bg-border" />
+				<li>
+					<Link
+						to={statusLinks.blocked.to}
+						params={{ ref }}
+						search={statusLinks.blocked.search}
+						data-status-count="blocked"
+						className={cn(link, counts.blocked === 0 && "text-muted-foreground")}
+					>
+						<Flag
+							className={cn(
+								"size-4",
+								counts.blocked > 0 ? "text-destructive" : "text-muted-foreground",
+							)}
+							strokeWidth={1.5}
+							aria-hidden="true"
+						/>
+						<span className={cn(counts.blocked > 0 && "text-muted-foreground")}>Blocked</span>
+						{number(counts.blocked)}
+					</Link>
+				</li>
+				<li>
+					<Link
+						to={statusLinks.claimed.to}
+						params={{ ref }}
+						search={statusLinks.claimed.search}
+						data-status-count="claimed"
+						className={cn(link, counts.claimed === 0 && "text-muted-foreground")}
+					>
+						<UserRound
+							className="size-4 text-muted-foreground"
+							strokeWidth={1.5}
+							aria-hidden="true"
+						/>
+						<span className={cn(counts.claimed > 0 && "text-muted-foreground")}>Claimed</span>
+						{number(counts.claimed)}
+					</Link>
+				</li>
+			</ul>
+			{counts.unreadable === 0 ? null : (
+				<p
+					data-status-unreadable=""
+					className="flex items-center gap-1.5 text-status-progress text-xs"
+				>
+					<AlertTriangle className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+					{counts.unreadable === 1
+						? "1 issue has a status ShipFR can't read; the list shows it under every state."
+						: `${counts.unreadable} issues have a status ShipFR can't read; the list shows them under every state.`}
+				</p>
+			)}
+		</div>
+	);
+}
+
+/** One part of Recent progress: its issues newest first, each opening its issue, and how many more there are. */
+function ProgressList({
+	kind,
+	title,
+	issues,
+	more,
+	empty,
+	projectRef: ref,
+	now,
+}: {
+	kind: "done" | "changed";
+	title: string;
+	issues: readonly IssueListItem[];
+	more: number;
+	empty: string;
+	projectRef: string;
+	now: number;
+}): ReactElement {
+	const id = `overview-progress-${kind}`;
+	return (
+		<div data-progress={kind} className="flex flex-col gap-1">
+			<h3 id={id} className="font-medium text-muted-foreground text-xs">
+				{title}
+			</h3>
+			{issues.length === 0 ? (
+				<p className="text-muted-foreground text-sm">{empty}</p>
+			) : (
+				<ul aria-labelledby={id} className="-mx-2 flex flex-col">
+					{issues.map((issue) => {
+						const target = issue.id ?? issue.uid;
+						const cells = (
+							<>
+								<StatusIcon status={issue.status} blocked={issue.blocked} />
+								<span className="w-20 shrink-0 truncate font-mono text-muted-foreground text-xs tabular-nums">
+									{issue.id ?? ""}
+								</span>
+								<span
+									className={cn(
+										"min-w-0 flex-1 truncate",
+										issue.title === null && "text-muted-foreground",
+									)}
+								>
+									{issue.title ?? fileName(issue.file)}
+								</span>
+								<span className="w-16 shrink-0 text-right text-muted-foreground text-xs tabular-nums">
+									{issue.updated_at === null ? null : (
+										<time dateTime={issue.updated_at} title={fullTime(issue.updated_at)}>
+											{relativeTime(issue.updated_at, now)}
+										</time>
+									)}
+								</span>
+							</>
+						);
+						const row = "flex h-9 items-center gap-3 rounded-sm px-2 text-sm";
+						return (
+							<li key={issue.uid ?? issue.file}>
+								{target === null ? (
+									<div className={row}>{cells}</div>
+								) : (
+									<Link
+										to="/projects/$ref/issues/$issue"
+										params={{ ref, issue: target }}
+										data-progress-row={target}
+										className={cn(row, ROW_LINK)}
+									>
+										{cells}
+									</Link>
+								)}
+							</li>
+						);
+					})}
+				</ul>
+			)}
+			{more <= 0 ? null : (
+				<p className="text-muted-foreground text-xs">
+					{more} more {kind === "done" ? "done" : "changed"} before these
+				</p>
+			)}
+		</div>
 	);
 }

@@ -4,7 +4,7 @@ import {
 	type Priority,
 	type WorkflowState,
 } from "@shipfr/contracts";
-import { type IssueFilter, NO_FILTER } from "./issues.ts";
+import type { IssueFilter } from "./issues.ts";
 
 /**
  * What a project's issues are sorted by (SHIP-289.5): the project's manual order (the default, ADR 0018), or a field.
@@ -128,11 +128,12 @@ export function sortIssues<T extends Sorted>(issues: readonly T[], sort: IssueSo
  * The view's part of a project's URL (SHIP-289.5): the filter and the sort as plain text, each list comma-separated,
  * each left out when empty or the default. `none` is a field's "none" choice; milestones go by ID.
  *
- * `?state=todo,in_progress&blocked=yes&label=web,none&priority=urgent,high&type=bug&assignee=dana&milestone=m-2&sort=priority&dir=asc`
+ * `?state=todo,in_progress&blocked=yes&claimed=yes&label=web,none&priority=urgent,high&type=bug&assignee=dana&milestone=m-2&sort=priority&dir=asc`
  */
 export interface ViewParams {
 	readonly state?: string;
 	readonly blocked?: string;
+	readonly claimed?: string;
 	readonly label?: string;
 	readonly priority?: string;
 	readonly type?: string;
@@ -145,6 +146,7 @@ export interface ViewParams {
 const PARAM_KEYS = [
 	"state",
 	"blocked",
+	"claimed",
 	"label",
 	"priority",
 	"type",
@@ -190,11 +192,11 @@ function textOf(values: readonly (string | null)[]): string | undefined {
 
 /**
  * The filter and sort a URL names. Values are kept as written (a label no issue has still filters, to nothing);
- * priorities that aren't one are dropped, and so are an unknown blocked choice, sort or direction.
+ * priorities that aren't one are dropped, and so are an unknown blocked or claimed choice, sort or direction.
  */
 export function viewFromParams(params: ViewParams): { filter: IssueFilter; sort: IssueSort } {
-	const blocked =
-		params.blocked === "yes" ? true : params.blocked === "no" ? false : NO_FILTER.blocked;
+	const blocked = yesNo(params.blocked);
+	const claimed = yesNo(params.claimed);
 	const key = SORT_KEYS.find((each) => each === params.sort) ?? "manual";
 	const direction =
 		params.dir === "asc" || params.dir === "desc" ? params.dir : DEFAULT_DIRECTION[key];
@@ -202,6 +204,7 @@ export function viewFromParams(params: ViewParams): { filter: IssueFilter; sort:
 		filter: {
 			states: valuesOf(params.state).filter((value): value is string => value !== null),
 			blocked,
+			claimed,
 			labels: valuesOf(params.label),
 			priorities: valuesOf(params.priority)
 				.map((value) => (value === null ? null : value.toLowerCase()))
@@ -217,11 +220,17 @@ export function viewFromParams(params: ViewParams): { filter: IssueFilter; sort:
 	};
 }
 
+/** `yes` or `no` as true or false; anything else is no filter. */
+function yesNo(text: string | undefined): boolean | null {
+	return text === "yes" ? true : text === "no" ? false : null;
+}
+
 /** The URL values for a filter and sort: only what isn't the default. */
 export function paramsOf(filter: IssueFilter, sort: IssueSort): ViewParams {
 	const entries: [keyof ViewParams, string | undefined][] = [
 		["state", textOf(filter.states)],
 		["blocked", filter.blocked === null ? undefined : filter.blocked ? "yes" : "no"],
+		["claimed", filter.claimed === null ? undefined : filter.claimed ? "yes" : "no"],
 		["label", textOf(filter.labels)],
 		["priority", textOf(filter.priorities)],
 		["type", textOf(filter.types)],

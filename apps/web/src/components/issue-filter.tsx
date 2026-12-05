@@ -53,20 +53,38 @@ import {
 	MenuTrigger,
 } from "./ui/menu.tsx";
 
-type BlockedChoice = "any" | "blocked" | "not_blocked";
+/** The fields that are on, off or either: blocked, and a live claim (SHIP-299.5). */
+type Flag = "blocked" | "claimed";
+type FlagChoice<F extends Flag = Flag> = "any" | F | `not_${F}`;
 
-const BLOCKED_CHOICES: readonly { value: BlockedChoice; label: string }[] = [
-	{ value: "any", label: "Blocked or not" },
-	{ value: "blocked", label: "Blocked" },
-	{ value: "not_blocked", label: "Not blocked" },
-];
+const FLAG: Readonly<
+	Record<Flag, { label: string; on: string; off: string; choices: readonly FlagChoice[] }>
+> = {
+	blocked: {
+		label: "Blocked",
+		on: "Blocked",
+		off: "Not blocked",
+		choices: ["any", "blocked", "not_blocked"],
+	},
+	claimed: {
+		label: "Claimed",
+		on: "Claimed",
+		off: "Not claimed",
+		choices: ["any", "claimed", "not_claimed"],
+	},
+};
 
-function choiceOf(blocked: boolean | null): BlockedChoice {
-	return blocked === null ? "any" : blocked ? "blocked" : "not_blocked";
+function choiceText(flag: Flag, choice: FlagChoice): string {
+	const { label, on, off } = FLAG[flag];
+	return choice === "any" ? `${label} or not` : choice === flag ? on : off;
 }
 
-function blockedOf(choice: BlockedChoice): boolean | null {
-	return choice === "any" ? null : choice === "blocked";
+function choiceOf(flag: Flag, value: boolean | null): FlagChoice {
+	return value === null ? "any" : value ? flag : `not_${flag}`;
+}
+
+function flagOf(flag: Flag, choice: FlagChoice): boolean | null {
+	return choice === "any" ? null : choice === flag;
 }
 
 /** A field as the menu and its chip name it, and its "none" choice. */
@@ -87,7 +105,7 @@ const TRIGGER =
 	"flex h-7 items-center gap-1.5 rounded-md border px-2 text-muted-foreground text-xs outline-none transition-colors duration-100 ease-out hover:bg-muted/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-2 data-popup-open:bg-muted data-popup-open:text-foreground";
 
 /**
- * The filter (F, SHIP-289.5): a menu of fields (State, Blocked, Label, Priority, Type, Assignee, Milestone), each
+ * The filter (F, SHIP-289.5): a menu of fields (State, Blocked, Claimed, Label, Priority, Type, Assignee, Milestone), each
  * opening its values with their counts (→ or Enter, or hover; type a letter to jump). Values of one field add up;
  * fields narrow each other. What is on shows beside it as chips that each take one field away, and Clear takes all.
  */
@@ -161,15 +179,18 @@ export function IssueFilterMenu({
 						cleared: { states: [] },
 					},
 				]),
-		...(filter.blocked === null
-			? []
-			: [
-					{
-						key: "blocked",
-						label: filter.blocked ? "Blocked" : "Not blocked",
-						cleared: { blocked: null },
-					},
-				]),
+		...(["blocked", "claimed"] as const).flatMap((flag) => {
+			const value = filter[flag];
+			return value === null
+				? []
+				: [
+						{
+							key: flag,
+							label: value ? FLAG[flag].on : FLAG[flag].off,
+							cleared: { [flag]: null },
+						},
+					];
+		}),
 		...(["labels", "priorities", "types", "assignees", "milestones"] as const).flatMap((field) =>
 			filter[field].length === 0
 				? []
@@ -231,27 +252,29 @@ export function IssueFilterMenu({
 							</MenuCheckboxItem>
 						))}
 					</FieldMenu>
-					{blockedField ? (
-						<FieldMenu field="blocked" label="Blocked">
-							<MenuRadioGroup
-								value={choiceOf(filter.blocked)}
-								onValueChange={(value: BlockedChoice) =>
-									onChange({ ...filter, blocked: blockedOf(value) })
-								}
-							>
-								{BLOCKED_CHOICES.map((choice) => (
-									<MenuRadioItem
-										key={choice.value}
-										value={choice.value}
-										closeOnClick={false}
-										data-filter-blocked={choice.value}
-									>
-										{choice.label}
-									</MenuRadioItem>
-								))}
-							</MenuRadioGroup>
-						</FieldMenu>
-					) : null}
+					{(blockedField ? (["blocked", "claimed"] as const) : (["claimed"] as const)).map(
+						(flag) => (
+							<FieldMenu key={flag} field={flag} label={FLAG[flag].label}>
+								<MenuRadioGroup
+									value={choiceOf(flag, filter[flag])}
+									onValueChange={(value: FlagChoice) =>
+										onChange({ ...filter, [flag]: flagOf(flag, value) })
+									}
+								>
+									{FLAG[flag].choices.map((choice) => (
+										<MenuRadioItem
+											key={choice}
+											value={choice}
+											closeOnClick={false}
+											{...{ [`data-filter-${flag}`]: choice }}
+										>
+											{choiceText(flag, choice)}
+										</MenuRadioItem>
+									))}
+								</MenuRadioGroup>
+							</FieldMenu>
+						),
+					)}
 					<MenuSeparator />
 					<FieldMenu field="labels" label="Label">
 						<Values
