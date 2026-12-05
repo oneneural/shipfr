@@ -1,0 +1,1004 @@
+import {
+	type BacklogImportReport,
+	type BundleDocument,
+	type BundleIssue,
+	type BundleMilestone,
+	type BundleRecord,
+	type Diagnostic,
+	FORMAT_VERSION,
+	type ImportBundleHeader,
+	type ImportCollision,
+	type ImportCount,
+	type ImportFieldMapping,
+	type ImportInvalidRecord,
+	type ImportLossy,
+	type ImportLossyItem,
+	type ImportPlannedFile,
+	type ImportRecordKind,
+	type ImportReference,
+	type ImportStatusMapping,
+	type ImportUnresolved,
+	MILESTONES_FOLDER,
+	type ProjectDetail,
+	RECORD_ID_PATTERN,
+	type WorkflowCategory,
+} from "@shipfr/contracts";
+import {
+	type FileEntry,
+	formatNewFile,
+	type NestedMapping,
+	type NestedValue,
+	parseSource,
+} from "@shipfr/markdown";
+import { slugOf } from "./create-issue.ts";
+import { joinPath } from "./doc-paths.ts";
+import { ISSUES_FOLDER } from "./issue-view.ts";
+import { checkMilestoneSet, type MilestoneFile, viewMilestone } from "./milestones.ts";
+import { nameUid } from "./name-uid.ts";
+import { readRecordKeys } from "./record-ids.ts";
+import { validateIssue } from "./validate-issue.ts";
+import { validateWorkflow } from "./validate-workflow.ts";
+
+/**
+ * The import pipeline's shared steps (ADR 0019, "One pipeline"): a reader turns a source into bundle records
+ * (`ReadBundle`); `planBundleImport` maps and plans them into a project, as a value the dry run reports, the import
+ * applies and the check plans again. Nothing here knows a source's files: what is per source arrives as the reader's
+ * mapping and its facts about each record.
+ */
+
+/** One file the import would write: its path relative to the project root, its bytes and its modification time. */
+interface PlannedWrite {
+	readonly path: string;
+	readonly bytes: Uint8Array;
+	/** ISO 8601 in UTC, set after the write (ADR 0017 call 3); null to leave the time of the write. */
+	readonly modifiedAt: string | null;
+}
+
+/** One planned record as the check finds it again: its bundle record, its file and its bytes. */
+interface PlannedRecord {
+	readonly record: BundleRecord;
+	readonly kind: ImportRecordKind;
+	readonly from: string | null;
+	/** The ShipFR ID written (`SHIP-13.7`, `m-0`, `doc-4`). */
+	readonly id: string;
+	/** The UID written, for issues and milestones; null for documents. */
+	readonly uid: string | null;
+	readonly path: string;
+	/** Null when the record can't be written at all (a value frontmatter can't hold). */
+	readonly bytes: Uint8Array | null;
+}
+
+/**
+ * The whole plan: the report the dry run prints, the files in write order, and what the descriptor gets. The import
+ * applies exactly this value; the same bundle and project always give the same plan.
+ */
+export interface ImportPlan {
+	readonly report: BacklogImportReport;
+	readonly writes: readonly PlannedWrite[];
+	readonly descriptor: {
+		/** The `workflow` value to set, when the import writes the workflow file; null to leave it. */
+		readonly workflow: string | null;
+		/** `extensions.<namespace>.config`: the source's settings ShipFR keeps. */
+		readonly config: NestedMapping;
+	};
+	/** The extensions namespace the import writes and records its origin in. */
+	readonly namespace: string;
+	/** Every planned record, in write order, for the check. */
+	readonly records: readonly PlannedRecord[];
+	/** Document keys of the wrong form (`document.bad_value`): shown, never refused (ADR 0010). */
+	readonly warnings: readonly Diagnostic[];
+}
+
+/** What the target project holds now, as the plan needs it. */
+export interface ImportTarget {
+	readonly project: ProjectDetail;
+	/** The project's `workflow` value, null when it has none; and its states, null while it is invalid. */
+	readonly workflow: {
+		readonly setting: string | null;
+		readonly states: readonly TargetState[] | null;
+	};
+	/** Every issue file: its ID as written (or null) and its path. */
+	readonly issues: readonly { readonly id: string | null; readonly path: string }[];
+	/** Every milestone file: its ID as written (or null) and its path. */
+	readonly milestones: readonly { readonly id: string | null; readonly path: string }[];
+	/** Every document's path, and each record ID with the paths that have it. */
+	readonly documents: {
+		readonly paths: ReadonlySet<string>;
+		readonly ids: ReadonlyMap<string, readonly string[]>;
+	};
+	/** Whether `.shipfr/workflows/<name>` already exists, for the name the import would write. */
+	readonly workflowFileExists: (name: string) => boolean;
+	/** The descriptor already has the import's namespace under `extensions` (an import started or finished). */
+	readonly hasOrigin: boolean;
+}
+
+/** A state of the workflow the issues are written in. */
+export interface TargetState {
+	readonly slug: string;
+	readonly label: string;
+	readonly category: WorkflowCategory;
+}
+
+/** A row of the report's field table, before it is counted. */
+export type FieldRow = Omit<ImportFieldMapping, "records">;
+
+/**
+ * One entry of a record's field table, in the order the reader met it: a row, or a slot the planner fills because
+ * only the mapping knows it: whether the key was kept (`key`), how the priority mapped (`priority`), and the state a
+ * draft takes (`draft_state`).
+ */
+export type RecordNote = FieldRow | { readonly slot: "key" | "priority" | "draft_state" };
+
+/** What a reader knows about one record that is not the record itself. */
+interface RecordFacts {
+	/** What the report calls it (`task`, `archived_task`, `draft`, `document`, `decision`, ...). */
+	readonly kind: ImportRecordKind;
+	/** Where in the source it came from (a file relative to the source folder); null when nowhere in particular. */
+	readonly from: string | null;
+	/**
+	 * The order of the keys under `extensions.<namespace>`: `fields`' keys and the names the planner keeps the source's
+	 * word under (`ImportMapping.names`). Without one, the planner's come first, then `fields` in order.
+	 */
+	readonly layout?: readonly string[];
+	readonly notes?: readonly RecordNote[];
+	/** What in the record is not kept byte for byte, as the reader made it. */
+	readonly lossy?: readonly ImportLossyItem[];
+	/** Diagnostics shown before the planner's own (the source's duplicate IDs). */
+	readonly before?: readonly Diagnostic[];
+	/** Diagnostics shown after the planner's own (keys the extension can't hold, headings that can't move). */
+	readonly after?: readonly Diagnostic[];
+}
+
+/** One bundle record and the reader's facts about it. */
+export interface BundleEntry {
+	readonly record: BundleRecord;
+	readonly facts: RecordFacts;
+}
+
+/** What the reader knows about the source as a whole. */
+interface SourceFacts {
+	readonly summary: BacklogImportReport["source"];
+	readonly counts: readonly ImportCount[];
+	/** Files of the source that are no record, each refused. */
+	readonly problems: readonly ImportInvalidRecord[];
+	/** The source's settings the descriptor keeps in `extensions.<namespace>.config`. */
+	readonly config: NestedMapping;
+	/** The settings' rows of the field table, given the workflow file the import writes (or null). */
+	readonly configRows: (workflowPath: string | null) => readonly FieldRow[];
+	/** The settings' lossy items, listed after the records'. */
+	readonly configLossy: readonly ImportLossy[];
+}
+
+/** The workflow the mapping writes when the project has none (`workflow: generate`, ADR 0019). */
+export interface GeneratedWorkflow {
+	/** Its states. */
+	readonly states: readonly TargetState[];
+	/** The state a source status takes in it; null for one it has none for. */
+	readonly slugOf: (status: string) => string | null;
+	/** The file's bytes; null when the source holds a status it can't write a state for, so no file is written. */
+	readonly bytes: Uint8Array | null;
+}
+
+/**
+ * How a source's words become ShipFR's (ADR 0019, "The per-import config file"). Today only built-in readers' defaults
+ * give one; the config file that writes one by hand is SHIP-293.2's.
+ */
+export interface ImportMapping {
+	/** The extensions namespace (`backlog`), and the origin's place: `extensions.<namespace>.import`. */
+	readonly namespace: string;
+	/** The name a record's UID is made from, in the project's UID (`task:<id>` for backlog-md, ADR 0019 section 6). */
+	readonly uidName: (kind: "issue" | "milestone", id: string) => string;
+	/** The source's own names, under which the source's word is kept when the mapped value doesn't give it back. */
+	readonly names: {
+		readonly key: string;
+		readonly status: string;
+		readonly priority: string;
+		readonly parent: ImportUnresolved["field"];
+		readonly milestone: ImportUnresolved["field"];
+	};
+	/** A source priority as ShipFR writes it; null for none; any other value as written, which validation refuses. */
+	readonly priority: (written: string) => string | null;
+	/** Each relation type that becomes `blocked_by` or `documents`. */
+	readonly relations: Readonly<Record<string, "blocked_by" | "documents">>;
+	/** The `fields` flag that puts an issue in the workflow's first backlog state (backlog-md's drafts); or null. */
+	readonly draftField: string | null;
+	/** The workflow written into a project that has none, from the header's statuses. */
+	readonly generate: (statuses: readonly string[], project: ProjectDetail) => GeneratedWorkflow;
+}
+
+/** A source read into bundle records, with the reader's mapping and facts: step 1 of the pipeline. */
+export interface ReadBundle {
+	readonly header: ImportBundleHeader;
+	readonly entries: readonly BundleEntry[];
+	readonly source: SourceFacts;
+	readonly mapping: ImportMapping;
+}
+
+const WORKFLOWS_FOLDER = ".shipfr/workflows";
+/** A readable key the import keeps the number of: a prefix, `-`, a number, then any `.number`. */
+const NUMBERED_KEY = /^([A-Za-z][A-Za-z0-9]*)-([1-9][0-9]*(?:\.[1-9][0-9]*)*)$/;
+const MILESTONE_ID = /^m-(0|[1-9][0-9]*)$/;
+const URL = /^[a-z][a-z0-9+.-]*:\/\//i;
+/** Issue keys the planner can't place yet: refused with a diagnostic, never dropped. */
+const ISSUE_KEYS_LATER = ["criteria", "done_criteria", "due", "estimate", "url"] as const;
+
+const LOSSY_MESSAGES: Readonly<Record<ImportLossyItem, string>> = {
+	file_name: "File names follow ShipFR's <id>-<slug>.md; nothing refers to a Backlog.md file name.",
+	frontmatter_style: "Frontmatter key order and quoting are ShipFR's; the values are equal.",
+	section_markers: "Backlog.md's section marker lines are removed.",
+	criteria_ids: "Criteria IDs #n become AC-n (and DOD-n).",
+	headings_demoted:
+		"Headings inside a marked section move down one level, or two in a section that holds a level-1 heading.",
+	priority:
+		"A priority written otherwise becomes ShipFR's (Must high, Should medium, Could low, Later none); the value as written stays in the extension.",
+	assignee:
+		"A leading @ (or a second entry) is dropped from assignee; the list stays in the extension.",
+	updated_date:
+		"updated_date becomes the file's modification time until the first edit; the original stays in the extension.",
+	ordinal: "ordinal (manual ordering) has no meaning in ShipFR; kept in the extension.",
+	task_references: "References to other tasks are kept in the extension, not shown.",
+	modified_files: "modified_files is kept in the extension.",
+	document_type: "A document's type is kept in the extension.",
+	archived: "Archived tasks become Canceled (archived milestones done), flagged in the extension.",
+	draft: "Drafts become Backlog, flagged in the extension.",
+	config_settings: "Config settings with no meaning in ShipFR are not kept.",
+	default_status:
+		"default_status is kept in the extension, but new issues start in the workflow's first state.",
+	id_key:
+		"The project key differs from task_prefix: the key is replaced, the original ID kept in the extension.",
+};
+
+/** What a lossy item means, as the report says it. */
+export function lossyMessage(item: ImportLossyItem): string {
+	return LOSSY_MESSAGES[item];
+}
+
+const LOSSY_ORDER: readonly ImportLossyItem[] = [
+	"file_name",
+	"frontmatter_style",
+	"section_markers",
+	"criteria_ids",
+	"headings_demoted",
+	"priority",
+	"assignee",
+	"updated_date",
+	"ordinal",
+	"task_references",
+	"modified_files",
+	"document_type",
+	"archived",
+	"draft",
+	"id_key",
+];
+
+/** One record the plan is building, before its bytes are checked. */
+interface Planned {
+	readonly record: BundleRecord | null;
+	readonly facts: RecordFacts | null;
+	readonly kind: ImportRecordKind | "workflow";
+	readonly id: string | null;
+	readonly uid: string | null;
+	path: string;
+	status: string | null;
+	modifiedAt: string | null;
+	readonly lossy: Set<ImportLossyItem>;
+	readonly diagnostics: Diagnostic[];
+	bytes: Uint8Array | null;
+	/** The state's category, for issues: which milestones are finished. */
+	category: WorkflowCategory | null;
+	milestoneUid: string | null;
+}
+
+/**
+ * Plans the import of a bundle into a project: every file it would write, each checked by ShipFR's own rules, and the
+ * report. Reads nothing and writes nothing: the source was read into the bundle, and the target, before.
+ */
+export function planBundleImport(bundle: ReadBundle, target: ImportTarget): ImportPlan {
+	const { project } = target;
+	const projectKey = project.key ?? "";
+	const { mapping, source } = bundle;
+	const { names } = mapping;
+	const invalid: ImportInvalidRecord[] = [...source.problems];
+	const fields = new Map<string, ImportFieldMapping>();
+	const field = (row: FieldRow): void => {
+		const key = `${row.kind}\u0000${row.from}\u0000${row.to}`;
+		const now = fields.get(key);
+		// One record changed is enough for the field to be changed (MoSCoW priorities beside ShipFR's own).
+		const sticky = now?.kept === "changed" ? "changed" : row.kept;
+		fields.set(key, { ...row, kept: sticky, records: (now?.records ?? 0) + 1 });
+	};
+	const unresolved: ImportUnresolved[] = [];
+	const references: ImportReference[] = [];
+	const collisions: ImportCollision[] = [];
+	const warnings: Diagnostic[] = [];
+
+	// The records by kind; kinds the planner doesn't import yet are refused, never dropped.
+	const issues: { record: BundleIssue; facts: RecordFacts }[] = [];
+	const milestones: { record: BundleMilestone; facts: RecordFacts }[] = [];
+	const documents: { record: BundleDocument; facts: RecordFacts }[] = [];
+	const later: ImportInvalidRecord[] = [];
+	for (const { record, facts } of bundle.entries) {
+		if (record.kind === "issue") issues.push({ record, facts });
+		else if (record.kind === "milestone") milestones.push({ record, facts });
+		else if (record.kind === "document") documents.push({ record, facts });
+		else {
+			later.push({
+				record: record.id,
+				kind: facts.kind,
+				source: facts.from,
+				path: null,
+				diagnostics: [notYet(`${record.kind} records`)],
+			});
+		}
+	}
+	// IDs two records of a kind share, each refused; the reader may have refused them already.
+	const duplicated = new Set<BundleRecord>();
+	for (const group of [issues, milestones, documents]) {
+		const seen = new Map<string, BundleRecord[]>();
+		for (const { record } of group) seen.set(record.id, [...(seen.get(record.id) ?? []), record]);
+		for (const same of seen.values()) if (same.length > 1) for (const r of same) duplicated.add(r);
+	}
+	const issueById = new Map(issues.map((e) => [e.record.id, e.record]));
+	const milestoneById = new Map(milestones.map((e) => [e.record.id, e.record]));
+	const documentById = new Map(documents.map((e) => [e.record.id, e.record]));
+
+	// The statuses: onto the workflow the import writes, or the project's own by label (ADR 0017, The workflow).
+	const configured = (bundle.header.statuses ?? []).map((s) => s.name);
+	const isDraft = (record: BundleIssue): boolean =>
+		mapping.draftField !== null && record.fields?.[mapping.draftField] === true;
+	const used = unique([
+		...configured,
+		// Archived issues and drafts take their state from their flag, not their status.
+		...issues.flatMap(({ record }) =>
+			record.archived === true || isDraft(record) ? [] : [record.status.trim()],
+		),
+	]);
+	let states: TargetState[] | null;
+	let workflowFile: Planned | null = null;
+	let workflowSetting: string | null = null;
+	const statuses: ImportStatusMapping[] = [];
+	if (target.workflow.setting === null) {
+		const generated = mapping.generate(configured, project);
+		states = [...generated.states];
+		if (generated.bytes !== null) {
+			const name = `${projectKey.toLowerCase()}.md`;
+			workflowSetting = name;
+			workflowFile = {
+				record: null,
+				facts: null,
+				kind: "workflow",
+				id: null,
+				uid: null,
+				path: `${WORKFLOWS_FOLDER}/${name}`,
+				status: null,
+				modifiedAt: null,
+				lossy: new Set(),
+				diagnostics: [],
+				bytes: generated.bytes,
+				category: null,
+				milestoneUid: null,
+			};
+			if (target.workflowFileExists(name)) {
+				collisions.push({
+					kind: "workflow_file",
+					value: name,
+					path: workflowFile.path,
+					existing: workflowFile.path,
+				});
+			}
+		}
+		for (const status of used) {
+			const slug = generated.slugOf(status);
+			const to = slug !== null && states.some((s) => s.slug === slug) ? slug : null;
+			statuses.push({ from: status, to });
+		}
+	} else {
+		states = target.workflow.states === null ? null : [...target.workflow.states];
+		for (const status of used) {
+			const state = states?.find((s) => s.label.toLowerCase() === status.toLowerCase());
+			statuses.push({ from: status, to: state?.slug ?? null });
+		}
+	}
+	const unmapped = statuses.filter((s) => s.to === null).map((s) => s.from);
+	const stateOf = (status: string): TargetState | null => {
+		const to = statuses.find((s) => s.from.toLowerCase() === status.toLowerCase())?.to ?? null;
+		return states?.find((s) => s.slug === to) ?? null;
+	};
+	const canceled = states?.find((s) => s.category === "canceled") ?? null;
+	const firstBacklog = states?.find((s) => s.category === "backlog") ?? states?.[0] ?? null;
+
+	const planned: Planned[] = [];
+	const plan = (
+		record: BundleRecord,
+		facts: RecordFacts,
+		id: string,
+		uid: string | null,
+		path: string,
+	): Planned => {
+		const entry: Planned = {
+			record,
+			facts,
+			kind: facts.kind,
+			id,
+			uid,
+			path,
+			status: null,
+			modifiedAt: null,
+			lossy: new Set(["file_name", "frontmatter_style", ...(facts.lossy ?? [])]),
+			diagnostics: [...(facts.before ?? [])],
+			bytes: null,
+			category: null,
+			milestoneUid: null,
+		};
+		if (
+			duplicated.has(record) &&
+			!entry.diagnostics.some((d) => d.code === "import.duplicate_id")
+		) {
+			entry.diagnostics.push({
+				code: "import.duplicate_id",
+				severity: "error",
+				message: `Another ${facts.kind.replace("_", " ")} of the source has the ID ${record.id}; neither is imported until one is changed.`,
+				key: "id",
+			});
+		}
+		planned.push(entry);
+		return entry;
+	};
+	/** The rows of the record's field table, its slots filled. */
+	const notes = (
+		facts: RecordFacts,
+		slots: Partial<Record<"key" | "priority" | "draft_state", FieldRow>>,
+	): void => {
+		for (const note of facts.notes ?? []) {
+			if ("slot" in note) {
+				const row = slots[note.slot];
+				if (row !== undefined) field(row);
+			} else field(note);
+		}
+	};
+
+	// Milestones: `.shipfr/milestones/m-<n>-<slug>.md`, `open` unless the source says `done`, the body as given.
+	const milestoneUid = (record: BundleMilestone): string =>
+		nameUid(project.uid, mapping.uidName("milestone", record.id));
+	for (const { record, facts } of milestones) {
+		const id = MILESTONE_ID.test(record.id.toLowerCase()) ? record.id.toLowerCase() : record.id;
+		const uid = milestoneUid(record);
+		const entry = plan(
+			record,
+			facts,
+			id,
+			uid,
+			`${MILESTONES_FOLDER}/${fileName(id, record.title)}`,
+		);
+		entry.status = record.status ?? "open";
+		const copies: Record<string, NestedValue> = {};
+		if (id !== record.id) copies[names.key] = record.id;
+		if (record.due !== undefined) entry.diagnostics.push(notYet("a milestone's due"));
+		entry.diagnostics.push(...(facts.after ?? []));
+		notes(facts, {});
+		const ext = extensionOf(facts, record.fields, copies);
+		build(entry, () => [
+			formatNewFile(
+				[
+					{ key: "schema_version", value: FORMAT_VERSION },
+					{ key: "uid", value: uid, quote: true },
+					{ key: "id", value: id, quote: true },
+					{ key: "project_uid", value: project.uid, quote: true },
+					{ key: "title", value: record.title, quote: true },
+					{ key: "status", value: entry.status ?? "open" },
+					...extensionEntry(mapping.namespace, ext),
+				],
+				record.body?.text ?? "",
+			),
+		]);
+	}
+
+	// Documents: in the mount the path's first segment names, as `<path>`, the body as given.
+	const documentPath = new Map<BundleDocument, string>();
+	for (const { record, facts } of documents) {
+		const id = record.series_id ?? record.id;
+		const [mountKey = "docs", ...rest] = (
+			record.path ?? `docs/${fileName(id, record.title)}`
+		).split("/");
+		const mount = project.documentation.find((m) => m.key === mountKey) ?? null;
+		const inside = rest.join("/");
+		const path = mount === null ? `${mountKey}/${inside}` : joinPath(mount.path, inside);
+		documentPath.set(record, path);
+		const entry = plan(record, facts, id, null, path);
+		entry.status = record.status ?? null;
+		entry.modifiedAt = record.updated_at ?? null;
+		if (mount === null) entry.diagnostics.push(noMount(mountKey, project));
+		entry.diagnostics.push(...(facts.after ?? []));
+		notes(facts, {});
+		const ext = extensionOf(facts, record.fields, {});
+		build(entry, () => [
+			formatNewFile(
+				[
+					{ key: "id", value: id },
+					{ key: "title", value: record.title, quote: true },
+					...(record.date === undefined ? [] : [{ key: "date", value: record.date, quote: true }]),
+					...(record.status === undefined ? [] : [{ key: "status", value: record.status }]),
+					...extensionEntry(mapping.namespace, ext),
+				],
+				record.body?.text ?? "",
+			),
+		]);
+	}
+
+	// Issues in `.shipfr/issues/`, in the bundle's order.
+	const issueUid = (record: BundleIssue): string =>
+		nameUid(project.uid, mapping.uidName("issue", record.id));
+	const issueEntries: Planned[] = [];
+	for (const { record, facts } of issues) {
+		const key = record.key ?? record.id;
+		const numbered = NUMBERED_KEY.exec(key);
+		const id = numbered === null ? key : `${projectKey}-${numbered[2]}`;
+		const uid = issueUid(record);
+		const entry = plan(record, facts, id, uid, `${ISSUES_FOLDER}/${fileName(id, record.title)}`);
+		issueEntries.push(entry);
+		const copies: Record<string, NestedValue> = {};
+		if (numbered === null) {
+			entry.diagnostics.push({
+				code: "import.source_invalid",
+				severity: "error",
+				message: `${facts.from ?? record.id}: the id ${key} is not a task ID such as ${projectKey}-1 or ${projectKey}-1.2.`,
+				key: "id",
+			});
+		} else if (id !== key) {
+			copies[names.key] = key;
+			entry.lossy.add("id_key");
+		}
+
+		// The state: by the status's label, or Canceled when archived and the first backlog state for a draft.
+		const written = record.status.trim();
+		const draft = isDraft(record);
+		let state: TargetState | null;
+		let flagged = false;
+		if (record.archived === true) {
+			state = canceled;
+			flagged = true;
+		} else if (draft) {
+			state = firstBacklog;
+			flagged = true;
+		} else {
+			state = stateOf(written);
+		}
+		// The status as written, whenever the state doesn't say it exactly: a state from a flag, or a label in another
+		// case or with spaces. The check maps it back.
+		if (written !== "" && (flagged || (state !== null && state.label !== record.status)))
+			copies[names.status] = record.status;
+		if (state === null) {
+			entry.diagnostics.push({
+				code: "import.unmapped_status",
+				severity: "error",
+				message: !flagged
+					? `The status ${JSON.stringify(written)} is no state of the workflow.`
+					: `The workflow has no ${draft && record.archived !== true ? "first" : "canceled"} state for this ${facts.kind.replace("_", " ")}.`,
+				key: "status",
+			});
+		}
+		entry.status = state?.slug ?? null;
+		entry.category = state?.category ?? null;
+		entry.diagnostics.push(...(facts.after ?? []));
+		for (const later of ISSUE_KEYS_LATER) {
+			if (record[later] !== undefined) entry.diagnostics.push(notYet(`an issue's ${later}`));
+		}
+
+		// priority, through the mapping; the source's word kept whenever `priority` doesn't say it exactly.
+		let priority: string | null = null;
+		if (record.priority !== undefined) {
+			priority = mapping.priority(record.priority);
+			if (priority !== record.priority) {
+				copies[names.priority] = record.priority;
+				entry.lossy.add("priority");
+			}
+		}
+
+		// Links: the parent, the milestone and relations, by the UIDs the plan gives the records they name.
+		let parentUid: string | null = null;
+		if (typeof record.parent === "string") {
+			const parent = issueById.get(record.parent);
+			if (parent === undefined) {
+				copies[names.parent] = record.parent;
+				unresolved.push({ record: record.id, field: names.parent, value: record.parent });
+			} else parentUid = issueUid(parent);
+		}
+		if (record.milestone !== undefined) {
+			const milestone = milestoneById.get(record.milestone);
+			if (milestone === undefined) {
+				copies[names.milestone] = record.milestone;
+				unresolved.push({ record: record.id, field: names.milestone, value: record.milestone });
+			} else entry.milestoneUid = milestoneUid(milestone);
+		}
+		const blockedBy: string[] = [];
+		const documentsList: string[] = [];
+		const missing = new Set<string>();
+		for (const relation of record.relations ?? []) {
+			const to = mapping.relations[relation.type];
+			const linkField = relation.type as ImportUnresolved["field"];
+			if (to === "blocked_by") {
+				const blocker = issueById.get(relation.target);
+				if (blocker === undefined) {
+					missing.add(relation.type);
+					unresolved.push({ record: record.id, field: linkField, value: relation.target });
+				} else if (!blockedBy.includes(issueUid(blocker))) blockedBy.push(issueUid(blocker));
+			} else if (to === "documents") {
+				const trimmed = relation.target.trim();
+				const document = documentById.get(trimmed);
+				if (document !== undefined) {
+					const path = documentPath.get(document) as string;
+					if (!documentsList.includes(path)) documentsList.push(path);
+					continue;
+				}
+				if (RECORD_ID_PATTERN.test(trimmed.toLowerCase())) {
+					unresolved.push({ record: record.id, field: linkField, value: relation.target });
+					continue;
+				}
+				// A path links only when it is a document of the project: relative, without `..`, inside a mount
+				// (ADR 0019, 2026-12-05 amendment).
+				const path = trimmed.replace(/^\.\//, "");
+				const resolves =
+					!URL.test(path) && isProjectPath(path, project) && target.documents.paths.has(path);
+				references.push({
+					record: record.id,
+					field: relation.type as ImportReference["field"],
+					value: relation.target,
+					resolves,
+					document: resolves ? path : null,
+				});
+				if (resolves && !documentsList.includes(path)) documentsList.push(path);
+			} else {
+				entry.diagnostics.push(notYet(`the relation type ${JSON.stringify(relation.type)}`));
+			}
+		}
+		// A link to a record outside the bundle is kept under the source's name (the reader may keep it already).
+		for (const type of missing) {
+			copies[type] = (record.relations ?? []).filter((r) => r.type === type).map((r) => r.target);
+		}
+		entry.modifiedAt = record.updated_at ?? null;
+
+		notes(facts, {
+			key: { kind: "task", from: "id", to: "id", kept: id === key ? "exact" : "changed" },
+			...(record.priority === undefined
+				? {}
+				: {
+						priority: {
+							kind: "task",
+							from: "priority",
+							to: "priority",
+							kept: priority === record.priority ? "exact" : "changed",
+						},
+					}),
+			draft_state: {
+				kind: "task",
+				from: "drafts/",
+				to: `status: ${firstBacklog?.slug ?? "backlog"}`,
+				kept: "changed",
+			},
+		});
+		const ext = extensionOf(facts, record.fields, copies);
+		const labels = record.labels ?? [];
+		build(entry, () => [
+			formatNewFile(
+				[
+					{ key: "schema_version", value: FORMAT_VERSION },
+					{ key: "uid", value: uid, quote: true },
+					{ key: "id", value: id, quote: true },
+					{ key: "project_uid", value: project.uid, quote: true },
+					{ key: "title", value: record.title, quote: true },
+					{ key: "status", value: entry.status ?? written },
+					...(record.created_at === undefined
+						? []
+						: [{ key: "created_at", value: record.created_at, quote: true }]),
+					...(record.type === undefined ? [] : [{ key: "type", value: record.type }]),
+					...(priority === null ? [] : [{ key: "priority", value: priority }]),
+					...(record.assignee === undefined
+						? []
+						: [{ key: "assignee", value: record.assignee, quote: true }]),
+					...(labels.length === 0 ? [] : [{ key: "labels", value: [...labels] }]),
+					...(parentUid === null ? [] : [{ key: "parent_uid", value: parentUid, quote: true }]),
+					...(entry.milestoneUid === null
+						? []
+						: [{ key: "milestone_uid", value: entry.milestoneUid, quote: true }]),
+					...(blockedBy.length === 0 ? [] : [{ key: "blocked_by", value: blockedBy, quote: true }]),
+					...(documentsList.length === 0 ? [] : [{ key: "documents", value: documentsList }]),
+					...extensionEntry(mapping.namespace, ext),
+				],
+				record.body?.text ?? "",
+			),
+		]);
+	}
+
+	// Each planned file read back and checked by ShipFR's own rules.
+	const slugs = states?.map((s) => s.slug) ?? null;
+	const all = [...(workflowFile === null ? [] : [workflowFile]), ...planned];
+	// Milestone files are read as `milestone list` reads them, then checked together (ADR 0017 milestone rules).
+	const milestoneFiles = new Map<MilestoneFile, Planned>();
+	for (const entry of all) {
+		if (entry.bytes === null) continue;
+		const read = parseSource(entry.bytes);
+		if (!read.ok) {
+			entry.diagnostics.push(...read.diagnostics);
+			continue;
+		}
+		const kind = entry.record?.kind ?? "workflow";
+		switch (kind) {
+			case "workflow":
+				entry.diagnostics.push(...errorsOf(validateWorkflow(read).diagnostics));
+				break;
+			case "milestone":
+				milestoneFiles.set(
+					viewMilestone(entry.path.slice(MILESTONES_FOLDER.length + 1), {
+						kind: "read",
+						source: read,
+						modifiedAt: entry.modifiedAt ?? "",
+					}),
+					entry,
+				);
+				break;
+			case "document":
+				for (const warning of readRecordKeys(read.data).diagnostics) {
+					warnings.push({ ...warning, message: `${entry.path}: ${warning.message}` });
+				}
+				break;
+			default:
+				entry.diagnostics.push(...errorsOf(validateIssue(read, slugs).diagnostics));
+		}
+	}
+	const viewed = [...milestoneFiles.keys()];
+	checkMilestoneSet(project.uid, viewed).forEach((file, i) => {
+		milestoneFiles.get(viewed[i] as MilestoneFile)?.diagnostics.push(...errorsOf(file.diagnostics));
+	});
+
+	// Collisions with what the project holds.
+	const byPath = (list: readonly { id: string | null; path: string }[]) =>
+		new Map(
+			list.flatMap((item) =>
+				item.id === null ? [] : [[item.id.toLowerCase(), item.path] as const],
+			),
+		);
+	const issueIds = byPath(target.issues);
+	const milestoneIds = byPath(target.milestones);
+	for (const entry of planned) {
+		const lower = entry.id?.toLowerCase() ?? "";
+		const kind = entry.record?.kind;
+		if (kind === "issue" && issueIds.has(lower)) {
+			collisions.push({
+				kind: "issue_id",
+				value: entry.id ?? "",
+				path: entry.path,
+				existing: issueIds.get(lower) ?? "",
+			});
+		} else if (kind === "milestone" && milestoneIds.has(lower)) {
+			collisions.push({
+				kind: "milestone_id",
+				value: entry.id ?? "",
+				path: entry.path,
+				existing: milestoneIds.get(lower) ?? "",
+			});
+		} else if (kind === "document") {
+			if (target.documents.paths.has(entry.path)) {
+				collisions.push({
+					kind: "document_path",
+					value: entry.path,
+					path: entry.path,
+					existing: entry.path,
+				});
+			}
+			for (const existing of target.documents.ids.get(entry.id ?? "") ?? []) {
+				if (existing === entry.path) continue;
+				collisions.push({ kind: "record_id", value: entry.id ?? "", path: entry.path, existing });
+			}
+		}
+	}
+
+	// Which open milestones have only finished issues: they import open, and a person closes them (call 8).
+	const finished: string[] = [];
+	for (const entry of planned) {
+		if (entry.record?.kind !== "milestone" || entry.status !== "open") continue;
+		const own = issueEntries.filter((issue) => issue.milestoneUid === entry.uid);
+		if (own.length > 0 && own.every((i) => i.category === "done" || i.category === "canceled")) {
+			finished.push(entry.id ?? "");
+		}
+	}
+
+	// The source's settings.
+	for (const row of source.configRows(workflowFile?.path ?? null)) field(row);
+
+	// The invalid records, the files and the report.
+	invalid.push(...later);
+	for (const entry of all) {
+		if (!entry.diagnostics.some((d) => d.severity === "error")) continue;
+		invalid.push({
+			record: entry.record?.id ?? null,
+			kind: entry.kind,
+			source: entry.facts?.from ?? null,
+			path: entry.path,
+			diagnostics: entry.diagnostics,
+		});
+	}
+	const ofKind = (kind: ImportRecordKind): Planned[] => planned.filter((p) => p.kind === kind);
+	const ordered = [
+		...(workflowFile === null ? [] : [workflowFile]),
+		...planned.filter((p) => p.record?.kind === "milestone").sort(byId),
+		...ofKind("document").sort(byPathOrder),
+		...planned.filter((p) => p.record?.kind === "document" && p.kind !== "document").sort(byId),
+		...issueEntries,
+	];
+	const files: ImportPlannedFile[] = ordered.map((entry) => ({
+		path: entry.path,
+		kind: entry.kind,
+		id: entry.id,
+		uid: entry.uid,
+		source: entry.facts?.from ?? null,
+		status: entry.status,
+		modified_at: entry.modifiedAt,
+		lossy: LOSSY_ORDER.filter((item) => entry.lossy.has(item)),
+	}));
+	const lossy: ImportLossy[] = [];
+	for (const item of LOSSY_ORDER) {
+		const records = ordered.filter((entry) => entry.lossy.has(item)).length;
+		if (records > 0) lossy.push({ item, message: LOSSY_MESSAGES[item], records });
+	}
+	lossy.push(...source.configLossy);
+	const plannedPaths = new Set(ordered.map((entry) => entry.path));
+	const emptyTarget =
+		target.issues.length === 0 &&
+		target.milestones.length === 0 &&
+		![...plannedPaths].some((path) => target.documents.paths.has(path)) &&
+		!target.hasOrigin;
+
+	const report: BacklogImportReport = {
+		mode: "dry_run",
+		project: { uid: project.uid, key: project.key, name: project.name, path: project.path },
+		source: source.summary,
+		counts: [...source.counts],
+		statuses,
+		workflow: workflowFile?.path ?? null,
+		files,
+		fields: [...fields.values()],
+		lossy,
+		collisions,
+		unresolved,
+		references,
+		invalid,
+		finished_milestones: finished,
+		empty_target: emptyTarget,
+		valid: invalid.length === 0 && unmapped.length === 0,
+	};
+	return {
+		report,
+		writes: ordered.flatMap((entry) =>
+			entry.bytes === null
+				? []
+				: [{ path: entry.path, bytes: entry.bytes, modifiedAt: entry.modifiedAt }],
+		),
+		descriptor: { workflow: workflowSetting, config: source.config },
+		namespace: mapping.namespace,
+		records: ordered.flatMap((entry) =>
+			entry.record === null || entry.facts === null || entry.kind === "workflow"
+				? []
+				: [
+						{
+							record: entry.record,
+							kind: entry.kind,
+							from: entry.facts.from,
+							id: entry.id ?? "",
+							uid: entry.uid,
+							path: entry.path,
+							bytes: entry.bytes,
+						},
+					],
+		),
+		warnings,
+	};
+}
+
+/**
+ * True for a path a link may name in the project: relative, `/`-separated, without `.` or `..` segments, inside one of
+ * the project's mounts (ADR 0019, 2026-12-05 amendment).
+ */
+export function isProjectPath(path: string, project: ProjectDetail): boolean {
+	if (path === "" || path.startsWith("/") || path.startsWith("~") || /^[A-Za-z]:/.test(path))
+		return false;
+	if (path.includes("\\")) return false;
+	const segments = path.split("/");
+	if (segments.some((s) => s === "" || s === "." || s === "..")) return false;
+	return project.documentation.some((m) => m.path === "." || path.startsWith(`${m.path}/`));
+}
+
+/**
+ * The record's `extensions.<namespace>`: `fields` and the planner's copies of the source's words, in the reader's
+ * layout; without one, the copies first, then `fields` in order. A key in both takes the value in `fields`.
+ */
+function extensionOf(
+	facts: RecordFacts,
+	fields: Readonly<Record<string, unknown>> | undefined,
+	copies: Readonly<Record<string, NestedValue>>,
+): Record<string, NestedValue> {
+	const given = fields ?? {};
+	const order = unique(
+		[...(facts.layout ?? Object.keys(copies)), ...Object.keys(given), ...Object.keys(copies)],
+		false,
+	);
+	const ext: Record<string, NestedValue> = {};
+	for (const name of order) {
+		const value = Object.hasOwn(given, name) ? given[name] : copies[name];
+		if (value === undefined) continue;
+		ext[name] = value as NestedValue;
+	}
+	return ext;
+}
+
+/** `<id>-<slug>.md`, or `<id>.md` when the title gives no slug (ADR 0001 File names). */
+export function fileName(id: string, title: string): string {
+	const slug = slugOf(title);
+	return slug === "" ? `${id}.md` : `${id}-${slug}.md`;
+}
+
+/** Builds a planned file's bytes; a value `formatNewFile` can't write refuses the record instead of the run. */
+function build(entry: Planned, make: () => [Uint8Array]): void {
+	try {
+		[entry.bytes] = make();
+	} catch (error) {
+		entry.diagnostics.push({
+			code: "import.source_invalid",
+			severity: "error",
+			message: `${entry.facts?.from ?? entry.path}: a value can't be written as ShipFR frontmatter (${error instanceof Error ? error.message : String(error)}).`,
+		});
+	}
+}
+
+/** `extensions: { <namespace>: ... }`, quoted throughout as in ADR 0017's examples; nothing when it is empty. */
+function extensionEntry(
+	namespace: string,
+	ext: Readonly<Record<string, NestedValue>>,
+): FileEntry[] {
+	return Object.keys(ext).length === 0
+		? []
+		: [{ key: "extensions", value: { [namespace]: ext }, quote: true }];
+}
+
+function notYet(what: string): Diagnostic {
+	return {
+		code: "import.source_invalid",
+		severity: "error",
+		message: `The import can't place ${what} yet (SHIP-293.2); nothing of this record is imported.`,
+	};
+}
+
+function noMount(key: string, project: ProjectDetail): Diagnostic {
+	return {
+		code: "import.mount_missing",
+		severity: "error",
+		message: `${project.key ?? project.path} has no \`${key}\` mount to import this into; mount one with \`shipfr doc mount ${key}\`.`,
+	};
+}
+
+function errorsOf(diagnostics: readonly Diagnostic[]): Diagnostic[] {
+	return diagnostics.filter((d) => d.severity === "error");
+}
+
+function byId(a: Planned, b: Planned): number {
+	const na = Number(/-(\d+)$/.exec(a.id ?? "")?.[1] ?? Number.NaN);
+	const nb = Number(/-(\d+)$/.exec(b.id ?? "")?.[1] ?? Number.NaN);
+	if (na !== nb && !Number.isNaN(na) && !Number.isNaN(nb)) return na - nb;
+	return byPathOrder(a, b);
+}
+
+function byPathOrder(a: Planned, b: Planned): number {
+	return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
+}
+
+/** Each value once, in order; case ignored and empty values dropped unless `caseless` is false. */
+function unique(values: readonly string[], caseless = true): string[] {
+	const seen = new Set<string>();
+	const out: string[] = [];
+	for (const value of values) {
+		const key = caseless ? value.toLowerCase() : value;
+		if ((caseless && value === "") || seen.has(key)) continue;
+		seen.add(key);
+		out.push(value);
+	}
+	return out;
+}

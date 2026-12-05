@@ -113,10 +113,12 @@ shipfr index status                   # the index is a copy ShipFR can delete an
 ### Importing from Backlog.md
 
 ```bash
-shipfr import backlog backlog --dry-run   # what it would write and what doesn't map; writes nothing
-shipfr import backlog backlog --apply --source-revision sha256:…   # import once, all or nothing
-shipfr import backlog backlog --verify    # compare every imported record with the source
+shipfr import backlog-md backlog --dry-run   # what it would write and what doesn't map; writes nothing
+shipfr import backlog-md backlog --apply --source-revision sha256:…   # import once, all or nothing
+shipfr import backlog-md backlog --verify    # check both levels: the project against the plan, the source as read
 ```
+
+`import backlog` still works as an alias. The import runs on [ADR 0019](adr/0019-importing-from-any-source.md)'s pipeline: a reader turns the folder into bundle records, then one shared planner, apply and check take them ([core's import notes](../packages/core/docs/import.md)).
 
 ## Keep projects in the ShipFR home
 

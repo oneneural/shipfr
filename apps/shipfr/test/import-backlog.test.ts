@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { failed, machine, snapshot, success } from "./harness.ts";
 import { shipfr, startService } from "./service-harness.ts";
 
-// SHIP-282.9: `shipfr import backlog <folder> --dry-run` (ADR 0017) reads a Backlog.md folder and the project, reports
+// SHIP-282.9: `shipfr import backlog-md <folder> --dry-run` (alias `backlog`, ADR 0017) reads a Backlog.md folder and the project, reports
 // what it would write and what doesn't map, and writes nothing to either.
 
 type M = ReturnType<typeof machine>;
@@ -176,12 +176,27 @@ describe("shipfr import backlog --dry-run", () => {
 		expect(snapshot(atlas)).toStrictEqual(before.atlas);
 	});
 
+	it("runs as backlog-md, and as backlog, the alias v0.10 released, with the same report (SHIP-293.1)", async () => {
+		const { m } = await setUp();
+		const named = await m.run(["import", "backlog-md", ...DRY_RUN.slice(2), "--json"]);
+		const alias = await m.run([...DRY_RUN, "--json"]);
+		expect(named.code).toBe(0);
+		expect(alias.code).toBe(0);
+		expect(success<BacklogImportReport>(named).command).toBe("import.backlog-md");
+		expect(success<BacklogImportReport>(alias).command).toBe("import.backlog-md");
+		expect(success<BacklogImportReport>(named).data).toStrictEqual(
+			success<BacklogImportReport>(alias).data,
+		);
+		const text = await m.run(["import", "backlog-md", ...DRY_RUN.slice(2)]);
+		expect(text.stdout).toBe((await m.run(DRY_RUN)).stdout);
+	});
+
 	it("refuses without --dry-run, and a folder that isn't Backlog.md's", async () => {
 		const { m } = await setUp();
 		const without = await m.run(["import", "backlog", "backlog", "--project", "ATL", "--json"]);
 		expect(without.code).toBe(2);
 		expect(failed(without).error.code).toBe("invalid_input");
-		expect(failed(without).command).toBe("import.backlog");
+		expect(failed(without).command).toBe("import.backlog-md");
 
 		const notBacklog = await m.run([
 			"import",

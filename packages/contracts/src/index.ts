@@ -213,6 +213,7 @@ export type {
 	ImportBacklogInput,
 	ImportCheckCount,
 	ImportCheckKind,
+	ImportCheckLevel,
 	ImportCollision,
 	ImportCount,
 	ImportDifference,
@@ -230,6 +231,23 @@ export type {
 	ImportStatusMapping,
 	ImportUnresolved,
 } from "./import.ts";
+export {
+	BUNDLE_RECORD_KEYS,
+	type BundleAttachment,
+	type BundleBody,
+	type BundleComment,
+	type BundleCriterion,
+	type BundleDocument,
+	type BundleIssue,
+	type BundleMilestone,
+	type BundlePerson,
+	type BundleRecord,
+	type BundleRecordKind,
+	type BundleRelation,
+	IMPORT_BUNDLE_VERSION,
+	type ImportBundleHeader,
+	type ImportBundleStatus,
+} from "./import-bundle.ts";
 export {
 	BLOCKED_TYPE_LABEL,
 	BLOCKED_TYPES,

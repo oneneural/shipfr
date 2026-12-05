@@ -14,9 +14,9 @@ import {
 	type NestedMapping,
 	revisionOf,
 } from "@shipfr/markdown";
-import type { BacklogPlan } from "./backlog-plan.ts";
 import { publish } from "./events.ts";
 import { planImport, refusedPlan } from "./import-backlog.ts";
+import type { ImportPlan } from "./import-plan.ts";
 import { ISSUES_FOLDER } from "./issue-view.ts";
 import { journaledWrite, type WriteSession } from "./journal.ts";
 import { caught, failure, success } from "./outcome.ts";
@@ -29,9 +29,9 @@ import { checkProjectWritable } from "./writable.ts";
 const WORKFLOWS_FOLDER = ".shipfr/workflows";
 const SOURCE_REVISION = /^sha256:[0-9a-f]{64}$/;
 
-/** The origin the descriptor records (ADR 0017, Repeat rules), as read, and whether `extensions.backlog` exists. */
+/** The origin the descriptor records (ADR 0017, Repeat rules), as read, and whether the import's namespace exists. */
 interface ReadOrigin {
-	/** `extensions.backlog` is there, with or without an origin. */
+	/** `extensions.<namespace>` is there, with or without an origin. */
 	readonly namespace: boolean;
 	readonly origin: ImportOrigin | null;
 }
@@ -46,7 +46,7 @@ class ImportStop extends Error {
 }
 
 /**
- * The Backlog.md import (`shipfr import backlog <folder> --apply`, ADR 0017). Under the project lock, after the write
+ * The import's apply step (ADR 0019's pipeline; `shipfr import backlog-md <folder> --apply`, ADR 0017). Under the project lock, after the write
  * gate, through the write journal: plans again from the source and the project as they are now, refuses what the dry
  * run refuses, and refuses a source whose revision is not the one given (the dry run's), a project that is not empty,
  * and one already imported. Then it records the origin in the descriptor, writes every planned file with its exact
@@ -66,7 +66,7 @@ export async function applyBacklogImport(
 			"invalid_input",
 			"Give the source revision the dry run reported, so the import writes exactly what it said.",
 			{
-				hint: "Run `shipfr import backlog <folder> --dry-run` first; it prints the revision to give with --source-revision.",
+				hint: "Run `shipfr import backlog-md <folder> --dry-run` first; it prints the revision to give with --source-revision.",
 				details: { field: "source_revision" },
 			},
 		);
@@ -114,14 +114,14 @@ async function apply(
 			},
 		);
 	}
-	const read = readOrigin(await content.readDescriptor(current.path));
+	const read = readOrigin(await content.readDescriptor(current.path), plan.namespace);
 	const revision = report.source.revision;
 	if (read.origin?.completed_at !== null && read.origin?.completed_at !== undefined) {
 		return failure(
 			"conflict.already_imported",
 			`${shown(current)} already holds an import from Backlog.md, finished at ${read.origin.completed_at}; nothing was written.`,
 			{
-				hint: "The import runs once. Check it with `shipfr import backlog <folder> --verify`.",
+				hint: "The import runs once. Check it with `shipfr import backlog-md <folder> --verify`.",
 				details: { origin: read.origin },
 			},
 		);
@@ -233,7 +233,7 @@ async function apply(
 			);
 		const completedAt = wholeSeconds(clock.now());
 		const done = insertNestedKey(now, {
-			path: ["extensions", "backlog", "import"],
+			path: ["extensions", plan.namespace, "import"],
 			after: "started_at",
 			key: "completed_at",
 			value: completedAt,
@@ -322,8 +322,8 @@ function undoneNote(left: readonly string[]): string {
 		: ` ShipFR undid the import except ${left.join(", ")}, which changed meanwhile or could not be removed; the next \`--apply\` resumes or refuses with what it finds.`;
 }
 
-/** The descriptor with `workflow` (when the plan writes one) and the origin in `extensions.backlog` (ADR 0017). */
-function originBytes(before: Uint8Array, plan: BacklogPlan, startedAt: string): Uint8Array {
+/** The descriptor with `workflow` (when the plan writes one) and the origin in `extensions.<namespace>` (ADR 0017). */
+function originBytes(before: Uint8Array, plan: ImportPlan, startedAt: string): Uint8Array {
 	let bytes = before;
 	if (plan.descriptor.workflow !== null) {
 		const set = editSource(bytes, {
@@ -349,7 +349,7 @@ function originBytes(before: Uint8Array, plan: BacklogPlan, startedAt: string): 
 	};
 	if (Object.keys(plan.descriptor.config).length > 0) value.config = plan.descriptor.config;
 	const added = addExtensionNamespace(bytes, {
-		namespace: "backlog",
+		namespace: plan.namespace,
 		value,
 		quote: true,
 		expectedRevision: revisionOf(bytes),
@@ -484,15 +484,16 @@ function foldersOf(paths: readonly string[]): string[] {
 	return [...folders].sort((a, b) => a.split("/").length - b.split("/").length);
 }
 
-/** The origin in the descriptor's `extensions.backlog.import`, as written; malformed values read as none. */
+/** The origin in the descriptor's `extensions.<namespace>.import`, as written; malformed values read as none. */
 export function readOrigin(
 	read: Awaited<ReturnType<Ports["content"]["readDescriptor"]>>,
+	namespace: string,
 ): ReadOrigin {
 	if (read.kind !== "read" || !read.source.ok) return { namespace: false, origin: null };
 	const extensions = read.source.data.extensions;
 	const backlog =
 		typeof extensions === "object" && extensions !== null
-			? (extensions as Record<string, unknown>).backlog
+			? (extensions as Record<string, unknown>)[namespace]
 			: undefined;
 	if (backlog === undefined) return { namespace: false, origin: null };
 	const origin =

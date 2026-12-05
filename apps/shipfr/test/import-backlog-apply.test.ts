@@ -58,7 +58,7 @@ describe("shipfr import backlog --apply and --verify", () => {
 			await m.run([...IMPORT, "--dry-run", "--json"]),
 		).data;
 		expect(dry.stdout).toContain(
-			`Import it: shipfr import backlog ~/backlog --project ATL --apply --source-revision ${report.source.revision}`,
+			`Import it: shipfr import backlog-md ~/backlog --project ATL --apply --source-revision ${report.source.revision}`,
 		);
 
 		const run = await m.run([
@@ -130,7 +130,7 @@ describe("shipfr import backlog --apply and --verify", () => {
 			"Workflow  wrote .shipfr/workflows/atl.md and set it as the project's workflow",
 		);
 		expect(run.stdout).toContain(
-			"Check that nothing was lost: shipfr import backlog ~/backlog --project ATL --verify",
+			"Check that nothing was lost: shipfr import backlog-md ~/backlog --project ATL --verify",
 		);
 	});
 
