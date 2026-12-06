@@ -429,7 +429,12 @@ describe("archiving a document", () => {
 		);
 		expect(again.change).toBe("unchanged");
 		value(
-			await api.updateDoc({ scope, path, expected_revision: read.revision, body: "\nStill here.\n" }),
+			await api.updateDoc({
+				scope,
+				path,
+				expected_revision: read.revision,
+				body: "\nStill here.\n",
+			}),
 		);
 		read = value(await api.showDoc({ scope, path })).document;
 		expect(read).toMatchObject({ archived_at: "2026-11-29", body: "\nStill here.\n" });
