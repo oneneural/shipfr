@@ -1,8 +1,10 @@
 import {
 	DECISION_STATUSES,
+	type DocLink,
 	type DocList,
 	type DocumentRefusal,
 	type DocumentSummary,
+	type LinkProblemReason,
 	SUGGESTED_DOCUMENT_STATUSES,
 	SUGGESTED_DOCUMENT_TYPES,
 } from "@shipfr/contracts";
@@ -419,4 +421,46 @@ export function reviewText(
 	if (document.review_state === null) return "Not reviewed";
 	const when = document.reviewed_at === null ? "Reviewed" : `Reviewed ${document.reviewed_at}`;
 	return document.review_state === "changed" ? `${when}, changed since` : when;
+}
+
+/** Why a link names no document, to a person (ADR 0027, SHIP-330.3). */
+export const LINK_PROBLEM_TEXT: Readonly<Record<LinkProblemReason, string>> = {
+	missing: "No such document",
+	outside_mount: "Outside the mounted folders",
+	excluded: "Excluded from its mount",
+	not_markdown: "Not Markdown text",
+	too_large: "Larger than 1 MiB",
+	case_mismatch: "Differs only in case from",
+	no_record: "No document has that record ID",
+};
+
+/** One file's broken and ambiguous links, as the Broken links list shows them. */
+export interface LinkFile {
+	readonly file: string;
+	readonly source: DocLink["source"];
+	/** The issue's ID, for an issue's file. */
+	readonly issue: string | null;
+	readonly links: readonly DocLink[];
+}
+
+/** The links grouped by their file, in the order given (the report's: by file, then line). */
+export function linksByFile(links: readonly DocLink[]): LinkFile[] {
+	const files = new Map<
+		string,
+		{ file: string; source: DocLink["source"]; issue: string | null; links: DocLink[] }
+	>();
+	for (const link of links) {
+		let entry = files.get(link.file);
+		if (entry === undefined) {
+			entry = { file: link.file, source: link.source, issue: link.issue, links: [] };
+			files.set(link.file, entry);
+		}
+		entry.links.push(link);
+	}
+	return [...files.values()];
+}
+
+/** A link as its file writes it: `[[target]]` for a wiki link, the path from the project root for a relative one. */
+export function writtenLink(link: Pick<DocLink, "form" | "target">): string {
+	return link.form === "wiki" ? `[[${link.target}]]` : link.target;
 }

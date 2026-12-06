@@ -1,5 +1,5 @@
 import type { Scope } from "./api.ts";
-import type { Diagnostic } from "./diagnostic.ts";
+import type { Diagnostic, LinkProblemReason } from "./diagnostic.ts";
 import type { IssueStatus, ProjectRef } from "./issue.ts";
 
 /**
@@ -384,4 +384,54 @@ export interface UnmountDocsInput {
 	readonly idempotency_key?: string;
 	/** Who unmounts it, named in its change event and the activity log, never written to a file (ADR 0024). */
 	readonly actor?: string;
+}
+
+/** A body's link to a document, as `listDocLinks` checks it (ADR 0027). */
+export interface DocLink {
+	/** The linking file, relative to the project root: a document's path, or `.shipfr/issues/<name>` for an issue. */
+	readonly file: string;
+	/** What the file is. */
+	readonly source: "document" | "issue";
+	/** The issue's readable ID, for an issue; null otherwise. */
+	readonly issue: string | null;
+	/** The first line, in the file, that links this target; null when the index row has none. */
+	readonly line: number | null;
+	readonly form: "relative" | "wiki";
+	/** A relative link's path from the project root, or a wiki link's target as written. */
+	readonly target: string;
+	/** `resolved` (one document), `unresolved` (none) or `ambiguous` (more than one). */
+	readonly state: "resolved" | "unresolved" | "ambiguous";
+	/** The document it names, when resolved; null otherwise. */
+	readonly path: string | null;
+	/** Why it is unresolved; null otherwise. */
+	readonly reason: LinkProblemReason | null;
+	/** The listed path, for `case_mismatch`; null otherwise. */
+	readonly listed_path: string | null;
+	/** Every document it may name, for an ambiguous link; empty otherwise. */
+	readonly candidates: readonly string[];
+}
+
+/** The links of a project's documents and issue bodies, checked against its documents now (ADR 0027). */
+export interface DocLinks {
+	readonly project: ProjectRef;
+	/** Every link checked, or with `problems` only the unresolved and ambiguous ones; by file, then line. */
+	readonly links: readonly DocLink[];
+	/** How many files and links were checked, and how many links are unresolved or ambiguous. */
+	readonly checked: {
+		readonly documents: number;
+		readonly issues: number;
+		readonly links: number;
+		readonly unresolved: number;
+		readonly ambiguous: number;
+	};
+}
+
+/**
+ * Every relative and wiki link to a document in the project's document bodies and issue bodies, each target once per
+ * file (ADR 0027). Reads only: never stale, never writes.
+ */
+export interface ListDocLinksInput {
+	readonly scope: Scope;
+	/** Only the links that are unresolved or ambiguous. */
+	readonly problems?: boolean;
 }

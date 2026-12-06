@@ -102,6 +102,7 @@ function fakeApi(
 		updateDoc: answer("updateDoc"),
 		appendDoc: answer("appendDoc"),
 		showDoc: answer("showDoc"),
+		listDocLinks: answer("listDocLinks"),
 		showImage: answer("showImage"),
 		mountDocs: answer("mountDocs"),
 		unmountDocs: answer("unmountDocs"),
@@ -174,7 +175,7 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("tools/list", () => {
-	it("lists the forty-five tools with titles, annotations and object input schemas", async () => {
+	it("lists the forty-six tools with titles, annotations and object input schemas", async () => {
 		const client = await connect(fakeApi());
 		const { tools } = await client.listTools();
 		expect(tools.map((t) => t.name)).toStrictEqual([
@@ -188,6 +189,7 @@ describe("tools/list", () => {
 			"issue_context",
 			"doc_list",
 			"doc_show",
+			"doc_links",
 			"search",
 			"issue_create",
 			"issue_comment",
@@ -636,6 +638,13 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 			{ scope: { cwd: CWD, project: "ATL" }, lease_minutes: 30 },
 		],
 		["doc_show", { path: "docs/a.md" }, "showDoc", { scope: { cwd: CWD }, path: "docs/a.md" }],
+		["doc_links", {}, "listDocLinks", { scope: { cwd: CWD }, problems: true }],
+		[
+			"doc_links",
+			{ project: "ATL", problems: false },
+			"listDocLinks",
+			{ scope: { cwd: CWD, project: "ATL" }, problems: false },
+		],
 		[
 			"doc_create",
 			{ project: "ATL", path: "decisions", series: "decision", title: "T", body: "B\n" },

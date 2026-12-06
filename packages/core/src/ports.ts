@@ -1460,7 +1460,7 @@ export interface IndexEntry {
 export interface IndexBodyLink {
 	/** Relative to the project root, NFC; not checked against the project's documents. */
 	readonly path: string;
-	/** The first line of the body that links it, from 1. */
+	/** The first line of the file that links it, from 1, frontmatter counted (index schema 10). */
 	readonly line: number;
 }
 
@@ -1468,7 +1468,7 @@ export interface IndexBodyLink {
 interface IndexWikiLink {
 	/** Trimmed, NFC; never empty. */
 	readonly target: string;
-	/** The first line of the body that writes it, from 1. */
+	/** The first line of the file that writes it, from 1, frontmatter counted (index schema 10). */
 	readonly line: number;
 }
 
@@ -1674,6 +1674,10 @@ export interface IndexedIssue {
 	readonly bodyLinks: readonly string[];
 	/** The wiki targets its body writes, raw (ADR 0027), in NFC. */
 	readonly wikiLinks: readonly string[];
+	/** The first line naming each of `bodyLinks`, in the same order; null when the row has none. */
+	readonly bodyLinkLines: readonly (number | null)[];
+	/** The first line writing each of `wikiLinks`, in the same order; null when the row has none. */
+	readonly wikiLinkLines: readonly (number | null)[];
 	readonly blockedBy: readonly string[];
 	readonly parentUid: string | null;
 }
@@ -1688,6 +1692,10 @@ export interface IndexedDocument {
 	readonly bodyLinks: readonly string[];
 	/** The wiki targets its body writes, raw, in NFC. */
 	readonly wikiLinks: readonly string[];
+	/** The first line naming each of `bodyLinks`, in the same order; null when the row has none. */
+	readonly bodyLinkLines: readonly (number | null)[];
+	/** The first line writing each of `wikiLinks`, in the same order; null when the row has none. */
+	readonly wikiLinkLines: readonly (number | null)[];
 }
 
 /** What `inspect` finds: the file's state and, when it can be read, each project's stamps and time. */

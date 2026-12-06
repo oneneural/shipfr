@@ -48,6 +48,10 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
 - `doc_show`, as `shipfr doc show`
   - Arguments: `path` (relative to the project root, as `doc_list` gives it, or a record ID such as `decision-1`)
   - `data`: `DocShow`: the document's `frontmatter`, `body`, `title` and `revision`, `linked_documents`: the other documents whose body links to it with a relative Markdown link or a wiki link, and `linked_issues`: the issues that link to it through `documents` or their body ([ADR 0027](../../../docs/adr/0027-connected-documents.md))
+- `doc_links`, as `shipfr doc links --problems`
+  - Arguments: `problems?` (default true: only the broken and ambiguous links; false: every link)
+  - `data`: `DocLinks`: each link of the project's document and issue bodies by `file` and `line` (the file's, frontmatter counted), with its `form`, `target`, `state` and its `reason` (`missing`, `outside_mount`, `excluded`, `not_markdown`, `too_large`, `case_mismatch` with `listed_path`, `no_record`) or `candidates`, and `checked` ([ADR 0027](../../../docs/adr/0027-connected-documents.md#2026-12-06-broken-and-ambiguous-links-as-built-ship-3303)).
+    `doc_show` and `issue_show` carry the same problems of their body as `link.document_unresolved` and `link.document_ambiguous` warnings with `details`
 - `search`, as `shipfr search`
   - Arguments: `query?`, `kind?` (`issue`, `document`, `comment`, any of them), `type?`, `status?` (a state's slug or label, or a category), `label?` (all must match), `assignee?`, `claimed_by?`, `all?`, `archived?` (with `all`: search archived projects too), `limit?` (1 to 100, default 20), `cursor?` (bound to the query and the filters)
   - With a filter and no `query`, it lists what the filter keeps; an unknown status or type is `invalid_input` with the known ones in `details.allowed`
@@ -246,6 +250,7 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   An added path that is not a document now is `not_found.document` with `details.reason`, and nothing is written; the file gets the listed spelling.
   A link stored on the issue that no longer resolves is a `link.document_unresolved` warning on it, never an error.
   `doc_show`'s `linked_documents` and `linked_issues` are always current and never written to the document.
+  A body link that names no document or several is a warning on `doc_show` and `issue_show`, and `doc_links` lists every one of the project's, always current; none is ever an error.
 - **Search** ([ADR 0011](../../../docs/adr/0011-search-through-a-rebuildable-index.md)) is always current: files changed since the last search are read again before it answers.
   It writes only ShipFR's own index, never a project file, so it is a read for an agent.
   Words must all match, `"a phrase"` matches in order, the last word matches as a prefix; nothing else is syntax.

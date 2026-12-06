@@ -105,6 +105,7 @@ const inputs: { [K in keyof ShipfrApi]: Parameters<ShipfrApi[K]> } = {
 	resetClaims: [{ scope: { cwd: "/a" }, actor: "dana" }],
 	listDocs: [{ scope: { cwd: "/a" }, mount: "docs" }],
 	showDoc: [{ scope: { cwd: "/a" }, path: "docs/a.md" }],
+	listDocLinks: [{ scope: { cwd: "/a" }, problems: true }],
 	showImage: [{ scope: { cwd: "/a" }, src: "img/a.png", document: "docs/a.md" }],
 	createDoc: [{ scope: { cwd: "/a" }, path: "docs/new.md", body: "# New\n" }],
 	updateDoc: [

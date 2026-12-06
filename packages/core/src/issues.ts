@@ -31,6 +31,7 @@ import {
 	viewIssue,
 	withDiagnostics,
 } from "./issue-view.ts";
+import { bodyLinkWarnings } from "./link-problems.ts";
 import { resolveLinks } from "./links.ts";
 import {
 	loadMilestones,
@@ -255,6 +256,7 @@ export async function showIssue(
 async function showFound(
 	{
 		content,
+		index,
 		seals,
 		check,
 	}: LookupPorts & { readonly seals: ReviewSeals; readonly check: GitLinkCheck },
@@ -279,7 +281,16 @@ async function showFound(
 		found.value.detail.documents,
 		found.value.keyLines.get("documents"),
 	);
-	const match = withDiagnostics(found.value, links.warnings);
+	const detail = found.value.detail;
+	// Each body link that names no document, or several (ADR 0027), resolved against the project root.
+	const bodyLinks = await bodyLinkWarnings(
+		{ content, index },
+		project,
+		detail.body ?? "",
+		"",
+		(detail.body_line ?? 1) - 1,
+	);
+	const match = withDiagnostics(found.value, [...links.warnings, ...bodyLinks]);
 
 	const blockers = match.detail.blocked_by.map((uid) => blockerOf(files, uid));
 	const children = childrenOf(files, match.detail.uid);

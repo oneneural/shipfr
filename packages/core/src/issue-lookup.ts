@@ -19,7 +19,7 @@ import { type ProjectWorkflow, statesOf } from "./workflow.ts";
 /** What the lookup reads: the issue files, the search index's rows (and, to repair them, the index), the clock. */
 export type LookupPorts = {
 	readonly content: ContentReader;
-	readonly index: Pick<SearchIndex, "issueLinks" | "open">;
+	readonly index: Pick<SearchIndex, "issueLinks" | "documentLinks" | "open">;
 	readonly clock: Clock;
 };
 

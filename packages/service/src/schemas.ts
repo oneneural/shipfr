@@ -25,6 +25,7 @@ import {
 	type IssueContextInput,
 	type ListActivityInput,
 	type ListCommentsInput,
+	type ListDocLinksInput,
 	type ListDocsInput,
 	type ListEvidenceInput,
 	type ListExecutionsInput,
@@ -486,6 +487,10 @@ const listDocs = exact<ListDocsInput>()(
 
 const showDoc = exact<ShowDocInput>()(z.strictObject({ scope: scope.readonly(), path: text }));
 
+const listDocLinks = exact<ListDocLinksInput>()(
+	z.strictObject({ scope: scope.readonly(), problems: z.boolean().exactOptional() }),
+);
+
 const showImage = exact<ShowImageInput>()(
 	z.strictObject({ scope: scope.readonly(), src: z.string(), document: text.exactOptional() }),
 );
@@ -808,6 +813,7 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	resetClaims,
 	listDocs,
 	showDoc,
+	listDocLinks,
 	showImage,
 	createDoc,
 	updateDoc,

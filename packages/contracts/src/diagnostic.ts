@@ -45,6 +45,8 @@ export type LinkCode =
 	| "link.unresolved"
 	| "link.cycle"
 	| "link.document_unresolved"
+	/** A body's wiki link that names more than one document: a file name two share, or a record ID two have (ADR 0027). */
+	| "link.document_ambiguous"
 	/** `parent_uid` matches no issue of the project (ADR 0017). */
 	| "link.parent_unresolved"
 	/** `parent_uid` entries form a cycle, the issue's own UID included (ADR 0017). */
@@ -187,4 +189,39 @@ export interface Diagnostic {
 	readonly key?: string;
 	readonly line?: number;
 	readonly column?: number;
+	/** For a body's link to a document (ADR 0027): the target as written, why it doesn't resolve, and the candidates. */
+	readonly details?: LinkDiagnosticDetails;
+}
+
+/**
+ * Why a body's link names no document, or more than one (ADR 0027):
+ * - `missing`: no such file (or, for a wiki name, no document has that file name);
+ * - `outside_mount`: no mount holds it, or it leads out of its mount through a symbolic link;
+ * - `excluded`: inside a hidden folder, `.shipfr` or `node_modules`, or left out by its mount's exclusions;
+ * - `not_markdown`: listed, but not UTF-8 text (or a wiki path that is not a `.md` or `.markdown` file);
+ * - `too_large`: listed, but larger than `MAX_DOCUMENT_BYTES`;
+ * - `case_mismatch`: a listed document's path differs from it only in case (`listed_path` names it);
+ * - `no_record`: a wiki target of a record ID's form that no document has.
+ */
+export type LinkProblemReason =
+	| "missing"
+	| "outside_mount"
+	| "excluded"
+	| "not_markdown"
+	| "too_large"
+	| "case_mismatch"
+	| "no_record";
+
+/** What a `link.document_unresolved` or `link.document_ambiguous` about a body's link carries. */
+export interface LinkDiagnosticDetails {
+	/** The link's target: a relative link's path from the project root, or a wiki link's target as written. */
+	readonly target: string;
+	/** Which form the link has. */
+	readonly form: "relative" | "wiki";
+	/** Why it doesn't resolve; null for an ambiguous link. */
+	readonly reason: LinkProblemReason | null;
+	/** The listed path, for `case_mismatch`; null otherwise. */
+	readonly listed_path: string | null;
+	/** Every document it may name, sorted, for an ambiguous link; empty otherwise. */
+	readonly candidates: readonly string[];
 }

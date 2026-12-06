@@ -105,6 +105,7 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 		resetClaims: answer,
 		listDocs: answer,
 		showDoc: answer,
+		listDocLinks: answer,
 		showImage: answer,
 		createDoc: answer,
 		updateDoc: answer,
@@ -3458,6 +3459,7 @@ describe("shipfr doc", () => {
 				...fakeApi(outcome),
 				listDocs: record("listDocs"),
 				showDoc: record("showDoc"),
+				listDocLinks: record("listDocLinks"),
 				mountDocs: record("mountDocs"),
 				unmountDocs: record("unmountDocs"),
 			},
@@ -3469,6 +3471,8 @@ describe("shipfr doc", () => {
 		await run(["doc", "list", "--mount", "docs", "--project", "ATL"], api);
 		await run(["doc", "list", "--limit", "5", "--cursor", "abc"], api);
 		await run(["doc", "show", "docs/guide.md"], api);
+		await run(["doc", "links"], api);
+		await run(["doc", "links", "--problems", "--project", "ATL"], api);
 		await run(
 			[
 				"doc",
@@ -3496,6 +3500,8 @@ describe("shipfr doc", () => {
 			["listDocs", { scope: { ...scope, project: "ATL" }, mount: "docs" }],
 			["listDocs", { scope, limit: 5, cursor: "abc" }],
 			["showDoc", { scope, path: "docs/guide.md" }],
+			["listDocLinks", { scope }],
+			["listDocLinks", { scope: { ...scope, project: "ATL" }, problems: true }],
 			[
 				"mountDocs",
 				{
@@ -4062,6 +4068,76 @@ describe("shipfr doc", () => {
 				details: { reason: "path_form" },
 			},
 		});
+	});
+
+	it("lists broken and ambiguous links by file and line, with why (SHIP-330.3)", async () => {
+		const link = {
+			source: "document",
+			issue: null,
+			state: "unresolved",
+			path: null,
+			listed_path: null,
+			candidates: [],
+		} as const;
+		const value = {
+			project: ATLAS,
+			links: [
+				{
+					...link,
+					file: "docs/a.md",
+					line: 3,
+					form: "relative",
+					target: "docs/gone.md",
+					reason: "missing",
+				},
+				{
+					...link,
+					file: "docs/a.md",
+					line: 5,
+					form: "relative",
+					target: "docs/readme.md",
+					reason: "case_mismatch",
+					listed_path: "docs/README.md",
+				},
+				{
+					...link,
+					file: ".shipfr/issues/ATL-1-x.md",
+					source: "issue",
+					issue: "ATL-1",
+					line: 9,
+					form: "wiki",
+					target: "guide",
+					state: "ambiguous",
+					reason: null,
+					candidates: ["docs/guide.md", "docs/old/guide.md"],
+				},
+			],
+			checked: { documents: 4, issues: 1, links: 7, unresolved: 2, ambiguous: 1 },
+		} as const;
+		const shown = await run(
+			["doc", "links", "--problems"],
+			fakeApi({ ok: true, value, warnings: [] }),
+		);
+		expect(shown.code).toBe(0);
+		expect(shown.stdout).toMatch(/docs\/a\.md:3\s+docs\/gone\.md\s+no such document/);
+		expect(shown.stdout).toMatch(
+			/docs\/a\.md:5\s+docs\/readme\.md\s+differs only in case from docs\/README\.md/,
+		);
+		expect(shown.stdout).toMatch(
+			/\.shipfr\/issues\/ATL-1-x\.md:9\s+\[\[guide\]\]\s+ambiguous: docs\/guide\.md, docs\/old\/guide\.md\s+ATL-1/,
+		);
+		expect(shown.stdout).toContain("7 links in 4 documents and 1 issue: 2 broken, 1 ambiguous.");
+		const none = await run(
+			["doc", "links"],
+			fakeApi({
+				ok: true,
+				value: { ...value, links: [], checked: { ...value.checked, unresolved: 0, ambiguous: 0 } },
+				warnings: [],
+			}),
+		);
+		expect(none.stdout).toContain("7 links in 4 documents and 1 issue: none broken or ambiguous.");
+		const json = await run(["doc", "links", "--json"], fakeApi({ ok: true, value, warnings: [] }));
+		expect(JSON.parse(json.stdout)).toMatchObject({ ok: true, command: "doc.links", data: value });
 	});
 
 	it("says what mount and unmount changed", async () => {

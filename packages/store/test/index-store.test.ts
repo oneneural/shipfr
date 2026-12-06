@@ -467,7 +467,9 @@ describe("links (SHIP-13.4)", () => {
 			status: "todo",
 			links: ["docs/a.md", "docs/café.md"],
 			bodyLinks: [],
+			bodyLinkLines: [],
 			wikiLinks: [],
+			wikiLinkLines: [],
 			blockedBy: [],
 			parentUid: null,
 		});
@@ -555,13 +557,17 @@ describe("wiki links (SHIP-330.2, ADR 0027)", () => {
 		);
 		expect((await index.issueLinks(P))?.get("ATL1-one.md")).toMatchObject({
 			bodyLinks: ["docs/a.md"],
+			bodyLinkLines: [2],
 			wikiLinks: ["decision-34", "Café notes"],
+			wikiLinkLines: [3, 4],
 		});
 		expect((await index.documentLinks(P))?.get("docs/a.md")).toStrictEqual({
 			stamp: "s-1",
 			title: "A",
 			bodyLinks: [],
+			bodyLinkLines: [],
 			wikiLinks: ["docs/a.md"],
+			wikiLinkLines: [1],
 		});
 		const db = new DatabaseSync(join(folder, INDEX_FILE), { readOnly: true });
 		expect(
@@ -598,6 +604,29 @@ describe("wiki links (SHIP-330.2, ADR 0027)", () => {
 	});
 });
 
+describe("link lines (SHIP-330.3, ADR 0027)", () => {
+	it("takes a version 9 index, whose link lines counted from the body, for an older one: emptied and built again", async () => {
+		const folder = tempFolder();
+		const path = join(folder, INDEX_FILE);
+		const first = createFileSearchIndex(folder);
+		await put(
+			await first.open(),
+			entry("docs/a.md", "z", { title: "A", bodyLinks: [{ path: "docs/b.md", line: 2 }] }),
+		);
+		first.close();
+		const v9 = new DatabaseSync(path);
+		v9.exec("PRAGMA user_version = 9;");
+		v9.close();
+		expect(await createFileSearchIndex(folder).documentLinks(P)).toBeNull();
+		const index = createFileSearchIndex(folder);
+		const session = await index.open();
+		expect(session.notes).toMatchObject([{ kind: "rebuilt", reason: "older" }]);
+		expect(await session.stamps(P)).toStrictEqual(new Map());
+		index.close();
+		expect(header(path).version).toBe(10);
+	});
+});
+
 describe("body links (SHIP-330.1, ADR 0027)", () => {
 	it("keeps each body's links apart from an issue's documents, with their lines, replaced with the entry", async () => {
 		const folder = tempFolder();
@@ -619,11 +648,32 @@ describe("body links (SHIP-330.1, ADR 0027)", () => {
 		expect(issues?.get("ATL1-one.md")).toMatchObject({
 			links: ["docs/a.md"],
 			bodyLinks: ["docs/a.md", "docs/café.md"],
+			bodyLinkLines: [3, 5],
 		});
 		expect(await index.documentLinks(P)).toStrictEqual(
 			new Map([
-				["docs/a.md", { stamp: "s-1", title: "A", bodyLinks: ["docs/b.md"], wikiLinks: [] }],
-				["docs/b.md", { stamp: "s-2", title: "B", bodyLinks: [], wikiLinks: [] }],
+				[
+					"docs/a.md",
+					{
+						stamp: "s-1",
+						title: "A",
+						bodyLinks: ["docs/b.md"],
+						bodyLinkLines: [1],
+						wikiLinks: [],
+						wikiLinkLines: [],
+					},
+				],
+				[
+					"docs/b.md",
+					{
+						stamp: "s-2",
+						title: "B",
+						bodyLinks: [],
+						bodyLinkLines: [],
+						wikiLinks: [],
+						wikiLinkLines: [],
+					},
+				],
 			]),
 		);
 		const db = new DatabaseSync(join(folder, INDEX_FILE), { readOnly: true });
@@ -651,7 +701,19 @@ describe("body links (SHIP-330.1, ADR 0027)", () => {
 			],
 		});
 		expect(await index.documentLinks(P)).toStrictEqual(
-			new Map([["docs/a.md", { stamp: "s-3", title: "A", bodyLinks: [], wikiLinks: [] }]]),
+			new Map([
+				[
+					"docs/a.md",
+					{
+						stamp: "s-3",
+						title: "A",
+						bodyLinks: [],
+						bodyLinkLines: [],
+						wikiLinks: [],
+						wikiLinkLines: [],
+					},
+				],
+			]),
 		);
 		index.close();
 	});

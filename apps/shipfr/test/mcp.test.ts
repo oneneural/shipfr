@@ -187,6 +187,7 @@ describe("shipfr mcp start (AC1)", () => {
 				"activity_list",
 				"doc_append",
 				"doc_create",
+				"doc_links",
 				"doc_list",
 				"doc_mount",
 				"doc_show",

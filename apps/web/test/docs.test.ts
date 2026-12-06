@@ -1,4 +1,4 @@
-import type { DocList, DocumentSummary, MountView } from "@shipfr/contracts";
+import type { DocLink, DocList, DocumentSummary, MountView } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import {
 	docHref,
@@ -9,7 +9,9 @@ import {
 	frontmatterEntries,
 	isMissingDocument,
 	LIFECYCLE_KEYS,
+	LINK_PROBLEM_TEXT,
 	lifecycleChoices,
+	linksByFile,
 	resolveDocLink,
 	reviewText,
 	sectionIds,
@@ -19,6 +21,7 @@ import {
 	tableOfContents,
 	tocFirst,
 	tocSize,
+	writtenLink,
 } from "../src/docs.ts";
 import { ApiError } from "../src/state.ts";
 
@@ -454,5 +457,50 @@ describe("a document's lifecycle (ADR 0027)", () => {
 			"Reviewed 2026-12-05, changed since",
 		);
 		expect([...LIFECYCLE_KEYS]).toContain("reviewed_revision");
+	});
+});
+
+describe("broken links (SHIP-330.3)", () => {
+	const link = (file: string, line: number, target: string): DocLink => ({
+		file,
+		source: file.startsWith(".shipfr/") ? "issue" : "document",
+		issue: file.startsWith(".shipfr/") ? "ATL-1" : null,
+		line,
+		form: "relative",
+		target,
+		state: "unresolved",
+		path: null,
+		reason: "missing",
+		listed_path: null,
+		candidates: [],
+	});
+
+	it("groups the links by file, keeping the report's order", () => {
+		const grouped = linksByFile([
+			link(".shipfr/issues/ATL-1-x.md", 11, "docs/gone.md"),
+			link("docs/a.md", 3, "docs/b.md"),
+			link("docs/a.md", 7, "docs/c.md"),
+		]);
+		expect(
+			grouped.map((file) => [file.file, file.source, file.issue, file.links.map((l) => l.line)]),
+		).toStrictEqual([
+			[".shipfr/issues/ATL-1-x.md", "issue", "ATL-1", [11]],
+			["docs/a.md", "document", null, [3, 7]],
+		]);
+		expect(linksByFile([])).toStrictEqual([]);
+	});
+
+	it("writes a wiki link in brackets and a relative one as its path, with a sentence for each reason", () => {
+		expect(writtenLink({ form: "wiki", target: "guide" })).toBe("[[guide]]");
+		expect(writtenLink({ form: "relative", target: "docs/a.md" })).toBe("docs/a.md");
+		expect(Object.keys(LINK_PROBLEM_TEXT).sort()).toStrictEqual([
+			"case_mismatch",
+			"excluded",
+			"missing",
+			"no_record",
+			"not_markdown",
+			"outside_mount",
+			"too_large",
+		]);
 	});
 });

@@ -16,7 +16,7 @@ The types and constants every ShipFR package shares, so the CLI, the MCP server 
   `BLOCKED_TYPES` with `BLOCKED_TYPE_LABEL` (ADR 0012).
 - **The API:** `ShipfrApi` (`addProject`, `relocateProject`, `archiveProject`, `unarchiveProject`, `unregisterProject` (`ArchiveProjectInput`, `ProjectArchiveResult`, `ProjectUnregisterResult`), `listProjects`, `showProject`, `workspace`, `listIssues`, `readyIssues`, `nextIssue`, `showIssue`,
   `editIssue`, `createIssue` with `CreateIssueInput`), each returning an `Outcome<T>`: a value with warnings (and `worktree`, the Git worktree a command reached its project from), or one `ShipfrError`.
-- **Diagnostics:** `Diagnostic` (`code`, `severity`, `message`, `key`, `line`, `column`) and its codes: `malformed.*` and `refused.*` from the editing profile; ADR 0001's `validation.*`, `identity.*`, `link.*`, `schema.unsupported` and `metadata.unknown_key`;
+- **Diagnostics:** `Diagnostic` (`code`, `severity`, `message`, `key`, `line`, `column`, and for a body's link to a document `details`, `LinkDiagnosticDetails` with a `LinkProblemReason`) and its codes: `malformed.*` and `refused.*` from the editing profile; ADR 0001's `validation.*`, `identity.*`, `link.*`, `schema.unsupported` and `metadata.unknown_key`;
   `file.unreadable` for an issue entry that can't be read; and `registry.*` for registrations that no longer match the disk.
 - **Errors:** `ErrorCode`, each with one `ErrorCategory` from the product brief's taxonomy (`ERROR_CATEGORY`), and `isRetryable`.
 - **Parsed files:** `ParsedSource`, what `@shipfr/markdown` returns for a file and the content store hands to core.
@@ -27,6 +27,7 @@ The types and constants every ShipFR package shares, so the CLI, the MCP server 
 - **Search** (`search.ts`): `SearchInput` (with `archived`), `SearchResult` (with `unavailable`, each an `UnavailableProject`, and `archived_left_out`) with `SearchHit` (`IssueHit`, `DocumentHit`, `CommentHit`, each with `match`, `snippet` and `highlights`),
   `IndexStatus` (`IndexFileView`, `IndexProjectView`), `IndexRebuild`, and the limits `SEARCH_LIMIT_DEFAULT`, `SEARCH_LIMIT_MAX`, `SEARCH_QUERY_MAX`;
   the error `store.index_unavailable` and the warnings `index.rebuilt` and `index.bypassed` ([ADR 0011](../../docs/adr/0011-search-through-a-rebuildable-index.md)).
+- **Document links** (`docs.ts`, [ADR 0027](../../docs/adr/0027-connected-documents.md#2026-12-06-broken-and-ambiguous-links-as-built-ship-3303)): `ListDocLinksInput`, `DocLinks` and `DocLink`, `listDocLinks`'s report of a project's links to documents; the warnings `link.document_unresolved` and `link.document_ambiguous`.
 - **Paging:** `LIST_PAGE_DEFAULT` (50, MCP's page when it isn't told) and `LIST_PAGE_MAX` (200); `limit` and `cursor` on `ListIssuesInput` and `ListDocsInput`, `next_cursor` on `IssueList` and `DocList`.
 - **Ready work** (ADR 0013): `ReadyIssuesInput`, `ReadyList` (a page of `ReadyIssue` rows, `ready`, `excluded` by `ReadyExclusion`, `next_cursor`), `READY_EXCLUSIONS` (the order an issue's first reason is counted in), `READY_PAGE_DEFAULT` (20) and `READY_PAGE_MAX` (100).
   Next: `NextIssueInput` (`claim?`, `holder?`, `lease_minutes?`, `idempotency_key?`) and `NextIssue` (`issue`, the ready row, and `claim`), with the error code `ready.none` (`not_found`).

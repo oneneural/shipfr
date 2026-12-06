@@ -64,6 +64,7 @@ export type CommandName =
 	| "milestone.edit"
 	| "doc.list"
 	| "doc.show"
+	| "doc.links"
 	| "doc.create"
 	| "doc.update"
 	| "doc.append"

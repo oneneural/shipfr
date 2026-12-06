@@ -44,9 +44,11 @@ import { errorCode } from "./io-failure.ts";
  * (SHIP-311.1): bodies as plain text with their headings (a column of their own and their places), and each issue's
  * `blocked_by` as rows, for ranking by links. 8 (SHIP-330.1, ADR 0027): each link row has its `kind`, an issue's
  * `documents` entry or a link written in an issue's or a document's body, and that body link's `line`. 9 (SHIP-330.2):
- * wiki links, raw, as rows of kind `wiki` (their target in `path`), so an index built before them is built again.
+ * wiki links, raw, as rows of kind `wiki` (their target in `path`), so an index built before them is built again. 10
+ * (SHIP-330.3): a body link's `line` counts the file's lines, frontmatter included, so a broken link is reported where
+ * a person finds it; an index whose lines counted from the body is built again.
  */
-export const INDEX_SCHEMA_VERSION = 9;
+export const INDEX_SCHEMA_VERSION = 10;
 
 /** `PRAGMA application_id`, "SHPI": tells the index from the runtime store ("SHPR") and any other database. */
 const APPLICATION_ID = 0x53485049;
@@ -1104,7 +1106,7 @@ function readIssueLinks(db: DatabaseSync, projectUid: string): Map<string, Index
 		blocked_by: string;
 		parent_uid: string | null;
 	}[];
-	const byId = new Map<number, Record<string, string[]>>();
+	const byId = new Map<number, Record<string, { paths: string[]; lines: (number | null)[] }>>();
 	for (const row of rows) {
 		const blockedBy = listOf(row.blocked_by);
 		// A row whose list can't be read stands in for nothing: the caller reads that file.
@@ -1112,7 +1114,13 @@ function readIssueLinks(db: DatabaseSync, projectUid: string): Map<string, Index
 		const links: string[] = [];
 		const bodyLinks: string[] = [];
 		const wikiLinks: string[] = [];
-		byId.set(row.id, { documents: links, body: bodyLinks, wiki: wikiLinks });
+		const bodyLinkLines: (number | null)[] = [];
+		const wikiLinkLines: (number | null)[] = [];
+		byId.set(row.id, {
+			documents: { paths: links, lines: [] },
+			body: { paths: bodyLinks, lines: bodyLinkLines },
+			wiki: { paths: wikiLinks, lines: wikiLinkLines },
+		});
 		issues.set(row.path, {
 			stamp: row.stamp,
 			id: row.ref_id,
@@ -1122,12 +1130,16 @@ function readIssueLinks(db: DatabaseSync, projectUid: string): Map<string, Index
 			links,
 			bodyLinks,
 			wikiLinks,
+			bodyLinkLines,
+			wikiLinkLines,
 			blockedBy,
 			parentUid: row.parent_uid,
 		});
 	}
 	for (const link of linkRows(db, projectUid, "issue")) {
-		byId.get(link.entry_id)?.[link.kind]?.push(link.path);
+		const list = byId.get(link.entry_id)?.[link.kind];
+		list?.paths.push(link.path);
+		list?.lines.push(link.line);
 	}
 	return issues;
 }
@@ -1140,15 +1152,29 @@ function readDocumentLinks(db: DatabaseSync, projectUid: string): Map<string, In
 			"SELECT id, path, stamp, title FROM entries WHERE project_uid = ? AND kind = 'document'",
 		)
 		.all(projectUid) as { id: number; path: string; stamp: string; title: string | null }[];
-	const byId = new Map<number, Record<string, string[]>>();
+	const byId = new Map<number, Record<string, { paths: string[]; lines: (number | null)[] }>>();
 	for (const row of rows) {
 		const bodyLinks: string[] = [];
 		const wikiLinks: string[] = [];
-		byId.set(row.id, { body: bodyLinks, wiki: wikiLinks });
-		documents.set(row.path, { stamp: row.stamp, title: row.title, bodyLinks, wikiLinks });
+		const bodyLinkLines: (number | null)[] = [];
+		const wikiLinkLines: (number | null)[] = [];
+		byId.set(row.id, {
+			body: { paths: bodyLinks, lines: bodyLinkLines },
+			wiki: { paths: wikiLinks, lines: wikiLinkLines },
+		});
+		documents.set(row.path, {
+			stamp: row.stamp,
+			title: row.title,
+			bodyLinks,
+			wikiLinks,
+			bodyLinkLines,
+			wikiLinkLines,
+		});
 	}
 	for (const link of linkRows(db, projectUid, "document")) {
-		byId.get(link.entry_id)?.[link.kind]?.push(link.path);
+		const list = byId.get(link.entry_id)?.[link.kind];
+		list?.paths.push(link.path);
+		list?.lines.push(link.line);
 	}
 	return documents;
 }
@@ -1158,13 +1184,18 @@ function linkRows(
 	db: DatabaseSync,
 	projectUid: string,
 	kind: "issue" | "document",
-): { entry_id: number; kind: string; path: string }[] {
+): { entry_id: number; kind: string; path: string; line: number | null }[] {
 	return db
 		.prepare(
-			`SELECT l.entry_id, l.kind, l.path FROM links l JOIN entries e ON e.id = l.entry_id
+			`SELECT l.entry_id, l.kind, l.path, l.line FROM links l JOIN entries e ON e.id = l.entry_id
 			WHERE e.project_uid = ? AND e.kind = ? ORDER BY l.rowid`,
 		)
-		.all(projectUid, kind) as { entry_id: number; kind: string; path: string }[];
+		.all(projectUid, kind) as {
+		entry_id: number;
+		kind: string;
+		path: string;
+		line: number | null;
+	}[];
 }
 
 /** A JSON list of strings as `put` writes it; null for anything else. */
