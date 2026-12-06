@@ -354,6 +354,9 @@ async function writeRank(
 			return success({ revision, modifiedAt: detail.updated_at });
 		case "stale":
 			return stale(shown, detail.file, revision, write.currentRevision);
+		case "review_exists":
+			// Only an issue edit that writes a review with it (an override, ADR 0026) gets this.
+			throw new Error("a review was written with an edit that asked for none");
 		case "missing":
 			return failure("not_found.issue", `${detail.file} was removed while ShipFR was ranking it.`, {
 				details: { file: detail.file },

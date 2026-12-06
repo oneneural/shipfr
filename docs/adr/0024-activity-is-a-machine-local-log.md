@@ -1,6 +1,6 @@
 # ADR 0024: Activity is a machine-local log
 
-- **Status:** Accepted, 2026-12-06, with the coordinator's go on option C (2026-12-06). Settles [ADR 0014](0014-agent-profiles-executions-handoffs-and-reconnects.md)'s call 11 ("a durable activity log is M3's") in a different place than it expected. Amended 2026-12-06 by SHIP-314.4 ([statuses by name, and who changed a project](#2026-12-06-statuses-by-name-and-who-changed-a-project-ship-3144)) and SHIP-329.2 ([plan reviews, and schema 3](#2026-12-06-plan-reviews-and-schema-3-ship-3292)) and SHIP-329.3 ([evidence, and schema 4](#2026-12-06-evidence-and-schema-4-ship-3293)).
+- **Status:** Accepted, 2026-12-06, with the coordinator's go on option C (2026-12-06). Settles [ADR 0014](0014-agent-profiles-executions-handoffs-and-reconnects.md)'s call 11 ("a durable activity log is M3's") in a different place than it expected. Amended 2026-12-06 by SHIP-314.4 ([statuses by name, and who changed a project](#2026-12-06-statuses-by-name-and-who-changed-a-project-ship-3144)) and SHIP-329.2 ([plan reviews, and schema 3](#2026-12-06-plan-reviews-and-schema-3-ship-3292)), SHIP-329.3 ([evidence, and schema 4](#2026-12-06-evidence-and-schema-4-ship-3293)) and SHIP-329.5 ([overrides, and schema 5](#2026-12-06-overrides-and-schema-5-ship-3295)).
 - **Date:** 2026-12-06
 - **Task:** SHIP-314.3, in M3
 - **Deciders:** the maintainers
@@ -95,3 +95,10 @@ Evidence on acceptance criteria ([ADR 0026](0026-completion-contracts-plan-revis
 
 - **Schema 4:** the table gains the column `evidence`, the record as JSON, and `user_version` becomes 4. The first write by this ShipFR migrates a log of schema 1 to 3 in one transaction; a read never does, and reads an older log with `evidence: null` on every entry.
 - **An older ShipFR** then finds a newer schema and leaves the file alone, as for schema 3. Upgrade every copy that shares the data folder.
+
+## 2026-12-06: Overrides, and schema 5 (SHIP-329.5)
+
+A move a person overrode ([ADR 0026](0026-completion-contracts-plan-revisions-reviews-and-evidence.md#2026-12-06-overrides-as-built-ship-3295)) stays one `issue.moved` entry, and says so: `ActivityEntry.move` gains `override: { reason, review } | null`, the override's reason and the ID of the `override` review written with it (null when the workflow refused nothing, so none was written). The CLI says "moved ATL-42 from Review to Done by override: Checked by hand. (ATL-42-r3)"; the web says the same after the issue.
+
+- **Schema 5:** the table gains the column `move_override` (JSON), and `user_version` becomes 5. The first write by this ShipFR migrates a log of schema 1 to 4 in one transaction; a read never does, and reads an older log with `override: null` on every move.
+- **An older ShipFR** then finds a newer schema and leaves the file alone, as for schema 4.

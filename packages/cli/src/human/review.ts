@@ -5,6 +5,7 @@ import type {
 	ReviewAdd,
 	ReviewList,
 	ReviewView,
+	WorkflowState,
 } from "@shipfr/contracts";
 import {
 	diagnosticLines,
@@ -13,6 +14,7 @@ import {
 	labelled,
 	projectLine,
 	shortRevision,
+	statusLabel,
 } from "./format.ts";
 
 // Human output of plan reviews (ADR 0026).
@@ -129,19 +131,39 @@ export function issueReviewLines(
 	reviews: IssueReviews,
 	issueRef: string,
 	ctx: HumanContext,
+	states: readonly WorkflowState[] = [],
 ): string[] {
 	const { style } = ctx;
 	if (reviews.reviews.length === 0) return [];
 	const lines = [style.bold(`Reviews  ${reviews.reviews.length}`)];
-	for (const review of reviews.reviews) lines.push(reviewLine(review, ctx));
+	for (const review of reviews.reviews) {
+		lines.push(reviewLine(review, ctx, states));
+		// An override says why and what it skipped, on the issue itself (ADR 0026).
+		if (review.decision === "override") lines.push(...overrideLines(review));
+	}
 	lines.push(style.dim(`The plan and its reviews: shipfr issue reviews ${issueRef}`));
 	return lines;
 }
 
-/** One review on a line: its ID, decision, standing, who and when. */
-function reviewLine(review: ReviewView, ctx: HumanContext): string {
+/** An override's reason and the reasons it skipped, indented under its line. */
+function overrideLines(review: ReviewView): string[] {
+	return [
+		...(review.reason === null ? [] : [indent(`Reason   ${review.reason}`)]),
+		...(review.refused ?? []).map((reason, i) =>
+			indent(`${i === 0 ? "Skipped" : "       "}  ${reason.message}`),
+		),
+	];
+}
+
+/** One review on a line: its ID, decision (an override's or reopen's move with it), standing, who and when. */
+function reviewLine(
+	review: ReviewView,
+	ctx: HumanContext,
+	states: readonly WorkflowState[] = [],
+): string {
 	const { style } = ctx;
-	return `${style.bold(review.id)}  ${decisionText(review)}  ${standingText(review, ctx)}  ${review.actor ?? "unknown"}${review.via === null ? "" : ` (${review.via})`}  ${style.dim(review.created_at ?? "")}`;
+	const move = review.move === null ? "" : ` ${moveText(review.move, states)}`;
+	return `${style.bold(review.id)}  ${decisionText(review)}${move}  ${standingText(review, ctx)}  ${review.actor ?? "unknown"}${review.via === null ? "" : ` (${review.via})`}  ${style.dim(review.created_at ?? "")}`;
 }
 
 /** One review in full: its line, its plan revision and reason, its problems, then the plan text it reviewed. */
@@ -149,11 +171,22 @@ function reviewLines(review: ReviewView, ctx: HumanContext): string[] {
 	const { style } = ctx;
 	const lines = [reviewLine(review, ctx)];
 	if (review.plan_revision !== null) lines.push(indent(`Plan    ${review.plan_revision}`));
-	if (review.move !== null) lines.push(indent(`Move    ${review.move.from} to ${review.move.to}`));
+	if (review.move !== null) lines.push(indent(`Move    ${moveText(review.move)}`));
 	if (review.reason !== null) lines.push(indent(`Reason  ${review.reason}`));
+	for (const [i, reason] of (review.refused ?? []).entries()) {
+		lines.push(indent(`${i === 0 ? "Skipped" : "       "} ${reason.message}`));
+	}
 	if (review.diagnostics.length > 0) lines.push(diagnosticLines(review.diagnostics, ctx));
 	if (review.body !== null && review.body !== "") lines.push(style.dim(indent(review.body)));
 	return lines;
+}
+
+/** A review's move by the statuses' labels: the project's when given, else the presets', else the slugs. */
+function moveText(
+	move: NonNullable<ReviewView["move"]>,
+	states: readonly WorkflowState[] = [],
+): string {
+	return `${statusLabel(move.from, states)} to ${statusLabel(move.to, states)}`;
 }
 
 function decisionText(review: ReviewView): string {

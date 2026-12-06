@@ -536,7 +536,10 @@ export class MemoryContent implements ContentStore {
 		direction: "back" | "forward",
 	): Promise<void> {
 		this.settled.push({ root, file: write.file, temps: write.temps, direction });
-		for (const temp of write.temps) this.temps.delete(`${root}\0${temp}`);
+		// Only the issue's own: a review written with it is settled on its own, as the store's `isTempOf` keeps apart.
+		for (const temp of write.temps) {
+			if (!temp.startsWith("reviews/")) this.temps.delete(`${root}\0${temp}`);
+		}
 	}
 
 	async editIssueFields(
@@ -559,13 +562,31 @@ export class MemoryContent implements ContentStore {
 			return { kind: "refused", diagnostics: error.diagnostics };
 		}
 		if (result.change === "unchanged") return { kind: "unchanged" };
+		// An override's review goes with the edit (ADR 0026): its temporary files are listed after the issue's.
+		const review = edit.review;
+		const reviewBytes = review === undefined ? null : bytesOf(review.file);
 		await this.begin(journal, {
 			file: name,
 			newRevision: result.revision,
-			temps: [`.${name}.1.0000000a.tmp`],
+			temps: [
+				`.${name}.1.0000000a.tmp`,
+				...(review === undefined
+					? []
+					: [`reviews/.${review.name}.1.0000000c.tmp`, `reviews/.${review.name}.1.0000000d.tmp`]),
+			],
 			edited: result.edited.map(({ key }) => key),
 			body: result.body,
 		});
+		if (review !== undefined && reviewBytes !== null) {
+			if (this.reviews.get(root)?.has(review.name) === true) return { kind: "review_exists" };
+			// Placed first, its copy kept as a temporary file until the issue file is written, as the store does.
+			this.reviewWrites.push({ name: review.name, locked: (this.locks?.held.size ?? 0) > 0 });
+			this.review(root, review.name, reviewBytes);
+			const copy = `${root}\0reviews/.${review.name}.1.0000000d.tmp`;
+			this.temps.set(copy, reviewBytes);
+			await this.duringOverrideWrite?.(root, review.name);
+			this.temps.delete(copy);
+		}
 		this.issueWrites.push({
 			root,
 			name,
@@ -580,6 +601,7 @@ export class MemoryContent implements ContentStore {
 			edited: result.edited.map(({ key }) => key),
 			body: result.body,
 			modifiedAt: MEMORY_WRITTEN_MTIME,
+			...(reviewBytes === null ? {} : { reviewRevision: revisionOf(reviewBytes) }),
 		};
 	}
 
@@ -893,6 +915,10 @@ export class MemoryContent implements ContentStore {
 	duringReviewCreate: ((root: string, name: string) => Promise<void> | void) | undefined;
 	/** A review folder that can't be listed, by root, and why. */
 	readonly unlistableReviews = new Map<string, string>();
+	/** Runs once an override's review is in place and before its issue file is written (ADR 0026). */
+	duringOverrideWrite: ((root: string, name: string) => Promise<void> | void) | undefined;
+	/** Every `undoReviewWrite`, in order: the review file it was asked to take back. */
+	readonly undoneReviews: { root: string; file: string; temps: readonly string[] }[] = [];
 
 	/** Puts a review file in place, as a person would; a string that isn't bytes is an unreadable entry's reason. */
 	review(root: string, name: string, text: string | Uint8Array, unreadable = false): this {
@@ -968,6 +994,21 @@ export class MemoryContent implements ContentStore {
 		direction: "back" | "forward",
 	): Promise<void> {
 		this.settled.push({ root, file: write.file, temps: write.temps, direction });
+		for (const temp of write.temps) this.temps.delete(`${root}\0reviews/${temp}`);
+	}
+
+	/** Takes the review back when a temporary file left by its write (in `temps`, as `reviews/<name>`) holds its bytes. */
+	async undoReviewWrite(root: string, write: Pick<WritePlan, "file" | "temps">): Promise<void> {
+		this.undoneReviews.push({ root, file: write.file, temps: write.temps });
+		const placed = this.reviews.get(root)?.get(write.file);
+		const own = write.temps.map((temp) => this.temps.get(`${root}\0reviews/${temp}`));
+		if (
+			placed instanceof Uint8Array &&
+			own.some((bytes) => bytes !== undefined && Buffer.from(bytes).equals(Buffer.from(placed)))
+		) {
+			this.reviews.get(root)?.delete(write.file);
+		}
+		for (const temp of write.temps) this.temps.delete(`${root}\0reviews/${temp}`);
 	}
 
 	/** Evidence files by project root, then file name (ADR 0026). */

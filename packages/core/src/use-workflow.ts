@@ -432,6 +432,9 @@ async function moveStatus(
 						},
 					},
 				);
+			case "review_exists":
+				// Only an issue edit that writes a review with it (an override, ADR 0026) gets this.
+				throw new Error("a review was written with an edit that asked for none");
 			case "missing":
 				return failure(
 					"not_found.issue",

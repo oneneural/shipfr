@@ -64,11 +64,16 @@ export interface MoveOptions extends MoveFlags {
 	readonly actor?: string;
 }
 
-/** `--check`, and `--override` with its `--reason`, as the edit takes them; a usage message when they don't fit. */
+/**
+ * `--check`, and `--override` with its `--reason`, as the edit takes them; a usage message when they don't fit. The
+ * override carries the CLI's terminal mark (`via: "terminal"`) when `terminal` says a person runs it (ADR 0026): a
+ * terminal on standard input and output and no `--json`, as `issue approve` needs; `cli` otherwise.
+ */
 export function moveOptionsOf(
 	options: MoveFlags,
 	example: string,
-): { check?: true; override?: { reason: string } } | string {
+	terminal: boolean,
+): { check?: true; override?: { reason: string; via: "terminal" | "cli" } } | string {
 	if (options.override === true && options.reason === undefined) {
 		return `--override needs --reason saying why, such as ${example} --override --reason "Reviewed in the meeting".`;
 	}
@@ -78,7 +83,12 @@ export function moveOptionsOf(
 	return {
 		...(options.check === true ? { check: true as const } : {}),
 		...(options.override === true && options.reason !== undefined
-			? { override: { reason: options.reason } }
+			? {
+					override: {
+						reason: options.reason,
+						via: terminal ? ("terminal" as const) : ("cli" as const),
+					},
+				}
 			: {}),
 	};
 }

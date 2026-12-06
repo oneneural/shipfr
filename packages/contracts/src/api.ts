@@ -82,6 +82,7 @@ import type {
 	IssueEdit,
 	IssueList,
 	IssueShow,
+	OverrideVia,
 	SectionEditInput,
 	TaskItemInput,
 } from "./issue.ts";
@@ -348,10 +349,15 @@ export interface EditIssueInput {
 	readonly check?: boolean;
 	/**
 	 * A person's override (ADR 0012): the move skips the workflow's transition and gates, never the claim fence, the
-	 * revision check or the file's validity. The reason and the actor are in the result (`move.override`) and the
-	 * service's event, not in the file. Needs `status`. The CLI sends it (`--override --reason`); MCP has no override.
+	 * revision check or the file's validity. When the move was refused, an `override` review recording the reasons it
+	 * skipped is written with it, in the same journaled write (ADR 0026); the result's `move.override` names it. Needs
+	 * `status`. The CLI sends it (`--override --reason`); MCP has no override, and the web gets none.
+	 *
+	 * `via` is how it was made, as the review records it: `terminal` (the CLI with a terminal on standard input and
+	 * output and without `--json`), else `cli`. A refusal that includes `plan_approval` needs `terminal`: anything else
+	 * is `review.person_required`, and nothing is written.
 	 */
-	readonly override?: { readonly reason: string };
+	readonly override?: { readonly reason: string; readonly via?: OverrideVia };
 	/**
 	 * Only show what the edit would do (SHIP-300.6): every check a write makes runs against the files and claims as they
 	 * are now (the values, the branch, the claim fence, the revision, documents, parents, dependencies, criteria and a

@@ -116,7 +116,8 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
   only along a transition (`next`), and only when the gates of the state entered hold (the actor's live claim, done prerequisites, every acceptance criterion and Definition of Done item checked; the simple preset has none).
   A refused move exits 5 with `workflow.transition_refused`, prints every reason on its own line and writes nothing.
   `--check` answers the same without writing.
-  `--override --reason` is a person's override: it skips the transition and the gates (never the claim fence or the revision), and the reason is in the result and the service's event, not the file ([moving](docs/output.md#moving-an-issue)).
+  `--override --reason` is a person's override: it skips the transition and the gates (never the claim fence or the revision), and records an `override` review with the reasons it skipped, which `issue show`, `issue reviews` and `activity` list ([moving](docs/output.md#moving-an-issue)).
+  Overriding a missing plan approval needs a person: a terminal on standard input and output, without `--json`; otherwise `review.person_required`.
 - `shipfr issue rank <ref> (--top|--bottom|--before REF|--after REF|--clear) [--expected-revision R]
   [--idempotency-key K] [--actor NAME]`:
   puts the issue in the project's one manual order, which `issue list` follows and `issue ready` follows after priority, writing only its `rank` (a rebalance re-ranks the ranked issues around the place when it has no room).

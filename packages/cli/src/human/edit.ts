@@ -230,6 +230,19 @@ ${labelled([["Revision", shortRevision(result.revision)]], style).join("\n")}
 						"Override",
 						`${move.override.reason}${move.override.actor === null ? "" : style.dim(` (by ${move.override.actor})`)}`,
 					] as [string, string],
+					// What it skipped, and the review that records it with the move (ADR 0026).
+					...move.override.refused.map((reason, i): [string, string] => [
+						i === 0 ? "Skipped" : "",
+						reason.message,
+					]),
+					...(move.override.review === null
+						? []
+						: [
+								[
+									"Recorded",
+									`${move.override.review}  ${style.dim(`.shipfr/reviews/${move.override.review}.md`)}`,
+								] as [string, string],
+							]),
 				]),
 		[
 			"Revision",

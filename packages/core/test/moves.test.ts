@@ -391,12 +391,17 @@ describe("a person's override", () => {
 				actor: "dana",
 			}),
 		);
-		expect(moved.move).toStrictEqual({
+		expect(moved.move).toMatchObject({
 			from: "triage",
 			to: "review",
 			check: false,
-			override: { reason: "Reviewed in the planning meeting", actor: "dana" },
+			override: { reason: "Reviewed in the planning meeting", actor: "dana", review: "ATL-1-r1" },
 		});
+		expect([...new Set(moved.move?.override?.refused.map((r) => r.code))]).toStrictEqual([
+			"transition",
+			"acceptance_criteria",
+			"definition_of_done",
+		]);
 		expect(t.text("ATL-1-one.md")).toBe(before.replace("status: triage\n", "status: review\n"));
 		expect(t.ports.events.changes).toHaveLength(1);
 		expect(t.ports.events.changes[0]).toMatchObject({

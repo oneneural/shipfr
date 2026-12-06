@@ -86,14 +86,31 @@ describe("who and what an entry says", () => {
 				entry({
 					kind: "issue.moved",
 					fields: ["status", "assignee"],
-					move: { from: "todo", to: "in_progress" },
+					move: { from: "todo", to: "in_progress", override: null },
 				}),
 				states,
 			),
 		).toStrictEqual({ verb: "moved", after: "from To Do to In Progress, and edited assignee" });
 		expect(
-			whatOf(entry({ kind: "issue.moved", move: { from: null, to: "todo" } }), states).after,
+			whatOf(
+				entry({ kind: "issue.moved", move: { from: null, to: "todo", override: null } }),
+				states,
+			).after,
 		).toBe("from no status to To Do");
+		// SHIP-329.5: a move a person overrode says so, with the reason and its review.
+		expect(
+			whatOf(
+				entry({
+					kind: "issue.moved",
+					move: {
+						from: "todo",
+						to: "in_progress",
+						override: { reason: "Checked by hand.", review: "ATL-1-r3" },
+					},
+				}),
+				states,
+			).after,
+		).toBe("from To Do to In Progress by override: Checked by hand. (ATL-1-r3)");
 		expect(
 			whatOf(
 				entry({ kind: "execution.ended", execution: { id: "ATL-1-e2", outcome: "submitted" } }),

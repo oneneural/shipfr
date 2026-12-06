@@ -64,6 +64,8 @@ const MIGRATIONS: readonly string[] = [
 	ALTER TABLE activity ADD COLUMN review_decision TEXT;`,
 	// 4: the evidence an `evidence.*` entry is about (ADR 0026), as JSON: its ID, outcome, provenance and criteria.
 	"ALTER TABLE activity ADD COLUMN evidence TEXT;",
+	// 5: the override an `issue.moved` was made by (ADR 0026), as JSON: its reason and the review that records it.
+	"ALTER TABLE activity ADD COLUMN move_override TEXT;",
 ];
 
 export const ACTIVITY_SCHEMA_VERSION = MIGRATIONS.length;
@@ -130,6 +132,7 @@ interface Row {
 	readonly review_decision?: string | null;
 	/** Absent from a log of schema version 1 to 3, read before a write migrates it. */
 	readonly evidence?: string | null;
+	readonly move_override?: string | null;
 	readonly execution_id: string | null;
 	readonly execution_outcome: string | null;
 	readonly fields: string | null;
@@ -194,8 +197,8 @@ export function createFileActivityStore(
 					`INSERT INTO activity (at, at_ms, project_uid, project_key, kind, origin, actor, actor_folded, agent,
 						agent_folded, issue_uid, issue_id, issue_file, document_path, document_mount, document_previous,
 						comment_id, execution_id, execution_outcome, fields, move_from, move_to, git_link, review_id, review_decision,
-						evidence)
-					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+						evidence, move_override)
+					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				).run(
 					record.at,
 					Number.isFinite(atMs) ? atMs : 0,
@@ -223,6 +226,7 @@ export function createFileActivityStore(
 					record.review?.id ?? null,
 					record.review?.decision ?? null,
 					record.evidence === null ? null : JSON.stringify(record.evidence),
+					record.move?.override == null ? null : JSON.stringify(record.move.override),
 				);
 				if (Number.isFinite(atMs)) {
 					try {
@@ -370,6 +374,20 @@ function evidenceOf(text: string | null): ActivityRecord["evidence"] {
 	}
 }
 
+/** A `move_override` column's JSON as the move's override; null when absent or not what ShipFR writes. */
+function overrideOf(text: string | null): NonNullable<ActivityRecord["move"]>["override"] {
+	if (text === null) return null;
+	try {
+		const value: unknown = JSON.parse(text);
+		if (value === null || typeof value !== "object") return null;
+		const { reason, review } = value as Record<string, unknown>;
+		if (typeof reason !== "string") return null;
+		return { reason, review: typeof review === "string" ? review : null };
+	} catch {
+		return null;
+	}
+}
+
 function recordOf(row: Row): (ActivityRecord & { readonly seq: number }) | null {
 	if (!KINDS.has(row.kind) || !ORIGINS.has(row.origin)) return null;
 	const kind = row.kind as ActivityKind;
@@ -403,7 +421,14 @@ function recordOf(row: Row): (ActivityRecord & { readonly seq: number }) | null 
 		execution:
 			row.execution_id === null ? null : { id: row.execution_id, outcome: row.execution_outcome },
 		fields: fieldsOf(row.fields),
-		move: kind === "issue.moved" ? { from: row.move_from, to: row.move_to } : null,
+		move:
+			kind === "issue.moved"
+				? {
+						from: row.move_from,
+						to: row.move_to,
+						override: overrideOf(row.move_override ?? null),
+					}
+				: null,
 	};
 }
 

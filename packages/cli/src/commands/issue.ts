@@ -366,7 +366,11 @@ export function registerIssue(cli: Runner, program: Command): Command {
 			const options = command.optsWithGlobals<EditOptions>();
 			const flags = editFields(options);
 			if (typeof flags === "string") return cli.usage(flags);
-			const moveOptions = moveOptionsOf(options, "issue edit ATL-42 --status review");
+			const moveOptions = moveOptionsOf(
+				options,
+				"issue edit ATL-42 --status review",
+				personAt(cli),
+			);
 			if (typeof moveOptions === "string") return cli.usage(moveOptions);
 			let json: EditJson = {};
 			if (options.input !== undefined) {
@@ -468,7 +472,7 @@ export function registerIssue(cli: Runner, program: Command): Command {
 			if (options.to === undefined) {
 				return cli.usage("issue move needs --to, such as --to in_progress.");
 			}
-			const moveOptions = moveOptionsOf(options, "issue move ATL-42 --to review");
+			const moveOptions = moveOptionsOf(options, "issue move ATL-42 --to review", personAt(cli));
 			if (typeof moveOptions === "string") return cli.usage(moveOptions);
 			const holder = await cli.editHolder({ status: options.to }, options);
 			if (holder !== null && !holder.ok) return cli.fail("issue.move", holder.error);
@@ -562,4 +566,9 @@ function createFlagged(options: CreateOptions): string[] {
 		["acceptance_criteria", options.ac.length > 0],
 	];
 	return set.filter(([, given]) => given).map(([key]) => key);
+}
+
+/** Whether a person runs this command (ADR 0026): a terminal on standard input and output, and no `--json`. */
+function personAt(cli: Runner): boolean {
+	return !cli.json && cli.io.stdin.isTTY === true && cli.io.stdout.isTTY === true;
 }

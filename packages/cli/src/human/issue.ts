@@ -298,7 +298,7 @@ export function issueShow(
 	}
 	// The plan's reviews (ADR 0026), each verified, unverified or stale.
 	if (reviews !== undefined && reviews.reviews.length > 0) {
-		lines.push("", ...issueReviewLines(reviews, issue.id ?? issue.uid ?? issue.file, ctx));
+		lines.push("", ...issueReviewLines(reviews, issue.id ?? issue.uid ?? issue.file, ctx, states));
 	}
 	// Each acceptance criterion's evidence (ADR 0026), when the issue has any record.
 	if (evidence !== undefined && evidence.records.length > 0) {

@@ -257,7 +257,17 @@ export interface FieldsEdit {
 	/** Line edits in the body (ADR 0012's criteria): every other byte of the body is kept. Not with `body`. */
 	readonly lines?: readonly BodyLineEdit[];
 	readonly expectedRevision: string;
+	/**
+	 * A new entry of `.shipfr/reviews/` written with the edit, in the same journaled write (an override's review,
+	 * ADR 0026): it is linked into place first, never over an existing file (`review_exists`, nothing written), and
+	 * the issue file's replace commits both. An issue changed meanwhile removes it again. The journal entry lists its
+	 * temporary files after the issue's, each as `reviews/<name>` (`REVIEW_TEMP_PREFIX`). Only for an issue.
+	 */
+	readonly review?: { readonly name: string; readonly file: NewIssueFile };
 }
+
+/** How a journal entry of an issue edit names a temporary file of the review written with it (ADR 0026). */
+export const REVIEW_TEMP_PREFIX = "reviews/";
 
 /** What happened to an issue file the writer was asked to edit. Nothing is written unless it is `written`. */
 export type IssueWrite =
@@ -270,11 +280,15 @@ export type IssueWrite =
 			readonly body: string | null;
 			/** The new file's modification time, ISO 8601 in UTC; null when the adapter can't tell. */
 			readonly modifiedAt: string | null;
+			/** The revision of the review written with the edit (`FieldsEdit.review`); absent without one. */
+			readonly reviewRevision?: string;
 	  }
 	| { readonly kind: "unchanged" }
 	| { readonly kind: "stale"; readonly currentRevision: string }
 	| { readonly kind: "refused"; readonly diagnostics: readonly Diagnostic[] }
-	| { readonly kind: "missing" };
+	| { readonly kind: "missing" }
+	/** The review written with the edit (`FieldsEdit.review`) has a name another file holds: nothing was written. */
+	| { readonly kind: "review_exists" };
 
 /** One frontmatter key of a new issue file, in the order core chose. */
 export interface NewIssueField {
@@ -590,6 +604,12 @@ export interface ContentWriter {
 		write: Pick<WritePlan, "file" | "temps">,
 		direction: "back" | "forward",
 	): Promise<void>;
+	/**
+	 * Undoes the review written with an issue edit that never landed (`FieldsEdit.review`, ADR 0026): the review file
+	 * is removed when one of the write's temporary files still holds its bytes, which proves ShipFR placed it, and the
+	 * temporary files go. Best effort, as settling is.
+	 */
+	undoReviewWrite(root: string, write: Pick<WritePlan, "file" | "temps">): Promise<void>;
 	/** Writes a new entry of `.shipfr/milestones/` (ADR 0017) as `createIssueFile` writes an issue. */
 	createMilestoneFile(
 		root: string,

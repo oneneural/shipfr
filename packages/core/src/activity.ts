@@ -100,7 +100,14 @@ export function activityOf(change: Change, at: Date): ActivityRecord | null {
 		fields: change.fields === null ? null : [...change.fields],
 		move:
 			kind === "issue.moved"
-				? { from: change.move?.from ?? null, to: change.move?.to ?? null }
+				? {
+						from: change.move?.from ?? null,
+						to: change.move?.to ?? null,
+						override:
+							change.override === undefined
+								? null
+								: { reason: change.override.reason, review: change.override.review ?? null },
+					}
 				: null,
 	};
 }

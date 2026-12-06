@@ -62,7 +62,13 @@ function whatOf(entry: ActivityEntry, states: readonly WorkflowState[] = []): st
 				slug == null ? "no status" : statusLabel(slug, states);
 			const others = (entry.fields ?? []).filter((field) => field !== "status");
 			const also = others.length === 0 ? "" : ` (and ${others.join(", ")})`;
-			return `moved ${issue} from ${label(entry.move?.from)} to ${label(entry.move?.to)}${also}${title}`;
+			// A move made by override says so, with its reason and the review that records it (ADR 0026).
+			const override = entry.move?.override ?? null;
+			const by =
+				override === null
+					? ""
+					: ` by override: ${override.reason}${override.review === null ? "" : ` (${override.review})`}`;
+			return `moved ${issue} from ${label(entry.move?.from)} to ${label(entry.move?.to)}${also}${by}${title}`;
 		}
 		case "issue.renamed":
 			return `renamed ${issue}'s file${title}`;

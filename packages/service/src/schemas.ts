@@ -241,8 +241,11 @@ const editIssue = exact<EditIssueInput>()(
 			.exactOptional(),
 		check: z.boolean().exactOptional(),
 		dry_run: z.boolean().exactOptional(),
-		// A person's override from the CLI (ADR 0012); MCP's tools never send one.
-		override: z.strictObject({ reason: text }).readonly().exactOptional(),
+		// A person's override from the CLI (ADR 0012), with its terminal mark (ADR 0026); MCP's tools never send one.
+		override: z
+			.strictObject({ reason: text, via: z.enum(["terminal", "cli"]).exactOptional() })
+			.readonly()
+			.exactOptional(),
 		task_item: z
 			.strictObject({ line: z.number(), checked: z.boolean() })
 			.readonly()

@@ -148,3 +148,64 @@ async function sameFile(path: string): Promise<string | null> {
 		return null;
 	}
 }
+
+/**
+ * The first half of `createFile`, for a file that must land with another write or not at all (an override's review
+ * with its issue edit, ADR 0026): both temporary files are written and the first is linked to `path`, never over an
+ * existing file (false, with nothing left behind). The copy stays, so `finishPlacedFile` completes the create once the
+ * other write has landed, and `unplaceFile` takes it back if that write didn't; a crash in between leaves a temporary
+ * file with the same bytes, which proves the name holds this write's file.
+ */
+export async function placeFile(
+	path: string,
+	bytes: Uint8Array,
+	ops: FileOps,
+	temps: readonly [claim: string, copy: string],
+): Promise<boolean> {
+	const claim = await writeTemp(temps[0], bytes, ops, undefined);
+	try {
+		await writeTemp(temps[1], bytes, ops, undefined);
+	} catch (error) {
+		await ops.unlink(claim).catch(() => undefined);
+		throw error;
+	}
+	try {
+		await ops.link(claim, path);
+	} catch (error) {
+		await ops.unlink(claim).catch(() => undefined);
+		await ops.unlink(temps[1]).catch(() => undefined);
+		if (errorCode(error) === "EEXIST") return false;
+		throw error;
+	}
+	await syncFolder(dirname(path), ops);
+	return true;
+}
+
+/** The second half of `createFile` after `placeFile`: the copy takes the name, and the claim goes. */
+export async function finishPlacedFile(
+	path: string,
+	ops: FileOps,
+	temps: readonly [claim: string, copy: string],
+): Promise<void> {
+	const linked = await sameFile(temps[0]);
+	await ops.unlink(temps[0]).catch(() => undefined);
+	if (linked !== null && (await sameFile(path)) === linked) {
+		await ops.rename(temps[1], path).catch(() => undefined);
+	}
+	await ops.unlink(temps[1]).catch(() => undefined);
+	await syncFolder(dirname(path), ops);
+}
+
+/** Takes back a file `placeFile` linked, when the write it went with didn't land: the name and both temporary files. */
+export async function unplaceFile(
+	path: string,
+	ops: FileOps,
+	temps: readonly [claim: string, copy: string],
+): Promise<void> {
+	const linked = await sameFile(temps[0]);
+	if (linked !== null && (await sameFile(path)) === linked)
+		await ops.unlink(path).catch(() => undefined);
+	await ops.unlink(temps[0]).catch(() => undefined);
+	await ops.unlink(temps[1]).catch(() => undefined);
+	await syncFolder(dirname(path), ops);
+}

@@ -67,7 +67,7 @@ const LIST: ActivityList = {
 			actor: "ship-cl",
 			agent: "claude-1",
 			fields: ["status"],
-			move: { from: "todo", to: "in_progress" },
+			move: { from: "todo", to: "in_progress", override: null },
 		}),
 		entry("6", {}),
 		entry("5", {
@@ -201,9 +201,13 @@ describe("shipfr activity", () => {
 				entry("3", {
 					kind: "issue.moved",
 					fields: ["status", "assignee", "labels"],
-					move: { from: "todo", to: "in_progress" },
+					move: { from: "todo", to: "in_progress", override: null },
 				}),
-				entry("2", { kind: "issue.moved", fields: ["status"], move: { from: null, to: "parked" } }),
+				entry("2", {
+					kind: "issue.moved",
+					fields: ["status"],
+					move: { from: null, to: "parked", override: null },
+				}),
 			],
 			// An invalid or unreadable workflow lists no states.
 			workflow_states: { [PROJECT.uid]: [] },
@@ -215,6 +219,30 @@ describe("shipfr activity", () => {
 			"2026-12-06 10:15  dana  moved ATL-1 from To Do to In Progress (and assignee, labels)  Plan the trip",
 			"2026-12-06 10:15  dana  moved ATL-1 from no status to parked  Plan the trip",
 		]);
+	});
+
+	it("says a move was by override, with its reason and review (SHIP-329.5)", async () => {
+		const overridden: ActivityList = {
+			...LIST,
+			entries: [
+				entry("3", {
+					kind: "issue.moved",
+					fields: ["status"],
+					move: {
+						from: "review",
+						to: "done",
+						override: { reason: "Checked by hand.", review: "ATL-1-r3" },
+					},
+				}),
+			],
+			workflow_states: { [PROJECT.uid]: [] },
+			next_cursor: null,
+		};
+		const { api } = recording({ ok: true, value: overridden, warnings: [] });
+		const done = await run(["activity"], api);
+		expect(done.stdout.split("\n")[3]).toBe(
+			"2026-12-06 10:15  dana  moved ATL-1 from Review to Done by override: Checked by hand. (ATL-1-r3)  Plan the trip",
+		);
 	});
 
 	it("says when nothing matches, and how long activity is kept", async () => {

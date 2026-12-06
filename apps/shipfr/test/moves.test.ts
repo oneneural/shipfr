@@ -231,20 +231,57 @@ describe("issue move from a project folder", () => {
 			"Shipped outside ShipFR",
 		]);
 		expect(overridden.code).toBe(0);
-		expect(data(overridden.envelope).move).toStrictEqual({
+		const move = data(overridden.envelope).move;
+		expect(move).toMatchObject({
 			from: "ready",
 			to: "done",
 			check: false,
-			override: { reason: "Shipped outside ShipFR", actor: "dana" },
+			override: { reason: "Shipped outside ShipFR", actor: "dana", review: "ATL-42-r1" },
 		});
-		// Only the status line: the reason is not in the file.
+		const refused = move?.override?.refused ?? [];
+		expect(refused.map((reason) => reason.code)).toContain("transition");
+		// Only the status line in the issue: the reason and what it skipped are in its override review (SHIP-329.5).
 		expect(read(w, ATL_42)).toBe(before.replace("status: ready\n", "status: done\n"));
+		const review = read(w, join(".shipfr", "reviews", "ATL-42-r1.md"));
+		expect(review).toContain("decision: override\n");
+		expect(review).toContain("move:\n  from: ready\n  to: done\n");
+		expect(review).toContain('reason: "Shipped outside ShipFR"\n');
+		expect(review).toContain(`actor: "dana"\nvia: cli\n`);
+		expect(review).toMatch(/\nseal: "?hmac-sha256:[0-9a-f]{64}"?\n---\n$/);
+		for (const reason of refused) expect(review).toContain(reason.message);
 		await until(() => events.some((e) => e.type === "change"));
 		expect(events.find((e) => e.type === "change")).toMatchObject({
 			kind: "issue.edited",
 			fields: ["status"],
-			override: { reason: "Shipped outside ShipFR", actor: "dana" },
+			override: { reason: "Shipped outside ShipFR", actor: "dana", review: "ATL-42-r1", refused },
+			review: { id: "ATL-42-r1", decision: "override", file: ".shipfr/reviews/ATL-42-r1.md" },
 		});
+		// Its own review is never reported again as changed outside ShipFR.
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		expect(events.filter((e) => e.type === "change" && e.kind === "review.changed")).toStrictEqual(
+			[],
+		);
+
+		// Shown on the issue and in activity (SHIP-329.5).
+		const shown = cli<IssueShow>(w, ["issue", "show", "ATL-42"]);
+		expect(data(shown.envelope).reviews?.reviews).toMatchObject([
+			{
+				id: "ATL-42-r1",
+				decision: "override",
+				standing: "verified",
+				reason: "Shipped outside ShipFR",
+				move: { from: "ready", to: "done" },
+				refused,
+				via: "cli",
+			},
+		]);
+		const text = human(w, ["issue", "show", "ATL-42"]);
+		expect(text).toContain("ATL-42-r1  override Ready to Done  verified  dana (cli)");
+		expect(text).toContain("  Reason   Shipped outside ShipFR\n");
+		expect(text).toContain(`  Skipped  ${refused[0]?.message}\n`);
+		expect(human(w, ["activity"])).toContain(
+			"moved ATL-42 from Ready to Done by override: Shipped outside ShipFR (ATL-42-r1)",
+		);
 
 		// The override never passes someone else's claim.
 		expect(cli(w, ["issue", "claim", "ATL-43"], "agent-a").code).toBe(0);

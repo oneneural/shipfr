@@ -38,6 +38,7 @@ import {
 	type NewIssueFile,
 	PortFailure,
 	type PreparedFile,
+	REVIEW_TEMP_PREFIX,
 	type SourceRead,
 	type WriteJournal,
 	type WritePlan,
@@ -52,7 +53,15 @@ import {
 	parseSource,
 	revisionOf,
 } from "@shipfr/markdown";
-import { createFile, replaceFile, syncFolder, tempPath } from "./atomic.ts";
+import {
+	createFile,
+	finishPlacedFile,
+	placeFile,
+	replaceFile,
+	syncFolder,
+	tempPath,
+	unplaceFile,
+} from "./atomic.ts";
 import { createDocumentReader, type OpenForRead, stampOf } from "./documents.ts";
 import { type FileOps, nodeFileOps } from "./file-ops.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
@@ -173,6 +182,8 @@ export function createFileContentStore({
 		what: string,
 		edit: FieldsEdit,
 		journal: WriteJournal | undefined,
+		/** Where a review written with the edit goes (`.shipfr/reviews/`); null where none may be (a milestone). */
+		reviewFolder: string | null = null,
 	): Promise<IssueWrite> {
 		if (basename(name) !== name || name.startsWith(".")) {
 			throw refusal(join(folder, name), `is not ${what} file name`);
@@ -196,15 +207,23 @@ export function createFileContentStore({
 			throw refusal(path, `would be larger than ${MAX_FILE_BYTES} bytes, the most ShipFR reads`);
 		}
 
+		// The review written with the edit (an override's, ADR 0026), linked into place before the issue is replaced.
+		const review = edit.review === undefined ? null : plannedReview(reviewFolder, edit.review);
 		// Recorded before anything is written: a failure to record leaves the file untouched.
 		const temp = tempPath(path);
 		await journal?.begin({
 			file: name,
 			newRevision: result.revision,
-			temps: [basename(temp)],
+			temps: [
+				basename(temp),
+				...(review === null
+					? []
+					: review.temps.map((reviewTemp) => `${REVIEW_TEMP_PREFIX}${basename(reviewTemp)}`)),
+			],
 			edited: result.edited.map(({ key }) => key),
 			body: result.body,
 		});
+		if (review !== null && !(await placeReview(review))) return { kind: "review_exists" };
 		let latest = edit.expectedRevision;
 		let replaced: boolean;
 		try {
@@ -219,18 +238,70 @@ export function createFileContentStore({
 				},
 			});
 		} catch (error) {
+			// The issue file is as it was, so the review goes too: both land or neither does.
+			if (review !== null) await unplaceFile(review.path, fileOps, review.temps);
 			if (error instanceof PortFailure) throw error;
 			throw ioFailure("write", path, error);
 		}
-		return replaced
-			? {
-					kind: "written",
-					revision: result.revision,
-					edited: result.edited.map(({ key }) => key),
-					body: result.body,
-					modifiedAt: await modifiedAt(path),
-				}
-			: { kind: "stale", currentRevision: latest };
+		if (!replaced) {
+			if (review !== null) await unplaceFile(review.path, fileOps, review.temps);
+			return { kind: "stale", currentRevision: latest };
+		}
+		// The issue file's replace committed both; the review's create is finished, as `createFile` finishes one.
+		if (review !== null) await finishPlacedFile(review.path, fileOps, review.temps);
+		return {
+			kind: "written",
+			revision: result.revision,
+			edited: result.edited.map(({ key }) => key),
+			body: result.body,
+			modifiedAt: await modifiedAt(path),
+			...(review === null ? {} : { reviewRevision: review.revision }),
+		};
+	}
+
+	/** A review to write with an issue edit: where it goes, its bytes and revision, and its two temporary files. */
+	function plannedReview(
+		folder: string | null,
+		review: NonNullable<FieldsEdit["review"]>,
+	): PlannedReview {
+		const path = join(folder ?? "", review.name);
+		if (
+			folder === null ||
+			basename(review.name) !== review.name ||
+			review.name.startsWith(".") ||
+			!review.name.endsWith(".md")
+		) {
+			throw refusal(path, "is not a review file name");
+		}
+		const bytes = formatNewFile(review.file.fields, review.file.body);
+		if (bytes.length > MAX_FILE_BYTES) {
+			throw refusal(path, `would be larger than ${MAX_FILE_BYTES} bytes, the most ShipFR reads`);
+		}
+		return {
+			folder,
+			path,
+			bytes,
+			revision: revisionOf(bytes),
+			temps: [tempPath(path), tempPath(path)],
+		};
+	}
+
+	/** Links a review into place (`placeFile`), making its folder when missing; false when the name is taken. */
+	async function placeReview(review: PlannedReview): Promise<boolean> {
+		let madeFolder = false;
+		try {
+			madeFolder = (await mkdir(review.folder)) === undefined;
+		} catch (error) {
+			if (errorCode(error) !== "EEXIST") throw ioFailure("create", review.folder, error);
+		}
+		try {
+			const placed = await placeFile(review.path, review.bytes, fileOps, review.temps);
+			if (!placed && madeFolder) await rmdir(review.folder).catch(() => undefined);
+			return placed;
+		} catch (error) {
+			if (madeFolder) await rmdir(review.folder).catch(() => undefined);
+			throw ioFailure("write", review.path, error);
+		}
 	}
 
 	/** Settles a write to a file of `folder` that stopped mid-way: its temporary files go, a create's copy is placed. */
@@ -437,6 +508,29 @@ export function createFileContentStore({
 			return settleIn(evidencePath(root), write, direction);
 		},
 
+		async undoReviewWrite(root, write): Promise<void> {
+			const folder = reviewsPath(root);
+			const { file } = write;
+			if (basename(file) !== file || file.startsWith(".") || !file.endsWith(".md")) return;
+			const target = join(folder, file);
+			const own = write.temps.filter((temp) => isTempOf(file, temp)).map((t) => join(folder, t));
+			// Best effort, as settling is: the name is ShipFR's file only if a temporary file of the write holds its bytes.
+			const placed = await regularFile(target);
+			if (placed !== null) {
+				for (const temp of own) {
+					const candidate = await regularFile(temp);
+					if (candidate === null) continue;
+					if (candidate.ino !== placed.ino && !sameBytes(candidate.bytes, placed.bytes)) continue;
+					await fileOps.unlink(target).catch(() => undefined);
+					await syncFolder(folder, fileOps);
+					break;
+				}
+			}
+			for (const temp of own) {
+				if ((await regularFile(temp)) !== null) await fileOps.unlink(temp).catch(() => undefined);
+			}
+		},
+
 		listMilestoneFiles(root): Promise<IssueFolderRead> {
 			return listMarkdown(milestonesPath(root));
 		},
@@ -477,7 +571,7 @@ export function createFileContentStore({
 		},
 
 		editIssueFields(root, name, edit: FieldsEdit, journal?: WriteJournal): Promise<IssueWrite> {
-			return editFieldsIn(issuesPath(root), name, "an issue", edit, journal);
+			return editFieldsIn(issuesPath(root), name, "an issue", edit, journal, reviewsPath(root));
 		},
 
 		createIssueFile(
@@ -1297,4 +1391,13 @@ async function isFile(path: string): Promise<boolean> {
 
 function reason(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
+}
+
+/** A review written with an issue edit (ADR 0026), as `plannedReview` lays it out. */
+interface PlannedReview {
+	readonly folder: string;
+	readonly path: string;
+	readonly bytes: Uint8Array;
+	readonly revision: string;
+	readonly temps: readonly [claim: string, copy: string];
 }

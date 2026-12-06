@@ -111,7 +111,7 @@ export function whatOf(entry: ActivityEntry, states: readonly WorkflowState[] | 
 			const others = (entry.fields ?? []).filter((field) => field !== "status");
 			return {
 				verb: "moved",
-				after: `from ${label(entry.move?.from ?? null)} to ${label(entry.move?.to ?? null)}${others.length === 0 ? "" : `, and edited ${fieldList(others.map(fieldLabel))}`}`,
+				after: `from ${label(entry.move?.from ?? null)} to ${label(entry.move?.to ?? null)}${overrideText(entry.move?.override ?? null)}${others.length === 0 ? "" : `, and edited ${fieldList(others.map(fieldLabel))}`}`,
 			};
 		}
 		case "issue.renamed":
@@ -266,4 +266,10 @@ export function namesIn(entries: readonly ActivityEntry[]): readonly string[] {
 		if (entry.agent !== null) names.add(entry.agent);
 	}
 	return [...names].sort((a, b) => a.localeCompare(b));
+}
+
+/** A move a person overrode (ADR 0026): by override, its reason and the review that records it. */
+function overrideText(override: NonNullable<ActivityEntry["move"]>["override"]): string {
+	if (override === null) return "";
+	return ` by override: ${override.reason}${override.review === null ? "" : ` (${override.review})`}`;
 }

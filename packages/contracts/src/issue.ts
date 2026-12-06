@@ -615,11 +615,30 @@ export interface IssueEdit {
 	readonly dry_run?: true;
 }
 
+/** How an override was made, as its review records it (ADR 0026): the CLI in a terminal, or the CLI without one. */
+export type OverrideVia = "terminal" | "cli";
+
+/** The gates a move's override needs a person for (ADR 0026, call E): a missing plan approval. */
+export const PERSON_GATES: readonly string[] = ["plan_approval"];
+
+/** One reason an override skipped, as its review records it (ADR 0026): the refusal's code and message. */
+export interface SkippedReason {
+	readonly code: string;
+	readonly message: string;
+}
+
 /** A person's override of a move (ADR 0012): the transition and the gates were skipped, for this reason. */
 export interface MoveOverride {
 	readonly reason: string;
 	/** Who overrode: the claim holder's or the CLI actor's name; null when the caller named no one. */
 	readonly actor: string | null;
+	/** The reasons the move was refused and the override skipped, in the refusal's order; empty when none was. */
+	readonly refused: readonly SkippedReason[];
+	/**
+	 * The `override` review that records it (ADR 0026), `<issue ID>-r<n>`, written with the move; null when the move
+	 * was allowed anyway, so nothing was skipped and no review was written.
+	 */
+	readonly review: string | null;
 }
 
 /** A status change along the workflow: allowed, checked only, or overridden. */

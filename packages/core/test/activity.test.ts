@@ -135,8 +135,38 @@ describe("activityOf", () => {
 			AT,
 		);
 		expect(record?.kind).toBe("issue.moved");
-		expect(record?.move).toStrictEqual({ from: "todo", to: "in_progress" });
+		expect(record?.move).toStrictEqual({ from: "todo", to: "in_progress", override: null });
 		expect(record?.fields).toStrictEqual(["status", "priority"]);
+	});
+
+	it("records a move made by override with its reason and its review (SHIP-329.5)", () => {
+		const record = activityOf(
+			{
+				...edited(["status"]),
+				move: { from: "review", to: "done" },
+				override: {
+					reason: "Checked by hand.",
+					actor: "dana",
+					refused: [{ code: "acceptance_criteria", message: "AC-2 is not checked" }],
+					review: "ATL-1-r3",
+				},
+				review: {
+					uid: uid(9),
+					id: "ATL-1-r3",
+					file: ".shipfr/reviews/ATL-1-r3.md",
+					decision: "override",
+					revision: `sha256:${"a".repeat(64)}`,
+				},
+			},
+			AT,
+		);
+		expect(record?.kind).toBe("issue.moved");
+		expect(record?.move).toStrictEqual({
+			from: "review",
+			to: "done",
+			override: { reason: "Checked by hand.", review: "ATL-1-r3" },
+		});
+		expect(record?.review).toStrictEqual({ id: "ATL-1-r3", decision: "override" });
 	});
 
 	it("names the claim changes plainly and leaves out renewals, progress, relocations and unregistrations", () => {
@@ -261,7 +291,11 @@ describe("listActivity", () => {
 			["issue.moved", "dana", "ATL-1", "Renamed"],
 			["issue.edited", "dana", "ATL-1", "Renamed"],
 		]);
-		expect(list.entries[1]?.move).toStrictEqual({ from: "todo", to: "in_progress" });
+		expect(list.entries[1]?.move).toStrictEqual({
+			from: "todo",
+			to: "in_progress",
+			override: null,
+		});
 		// The project's workflow states, so a client names the move "from To Do to In Progress" (SHIP-314.4).
 		expect(list.workflow_states).toStrictEqual({ [ATLAS_UID]: SIMPLE_WORKFLOW.states });
 		expect(list.next_cursor).toBeNull();
@@ -456,7 +490,7 @@ describe("project writes name who made them (SHIP-314.4)", () => {
 			["project.edited", "ATL", "dana", ["workflow"]],
 		]);
 		const moved = value(await t.api.listActivity({ scope: { cwd: ROOT }, kind: ["issue.moved"] }));
-		expect(moved.entries[0]?.move).toStrictEqual({ from: "todo", to: "ready" });
+		expect(moved.entries[0]?.move).toStrictEqual({ from: "todo", to: "ready", override: null });
 		expect(moved.workflow_states).toStrictEqual({ [ATLAS_UID]: SOFTWARE_WORKFLOW.states });
 	});
 
