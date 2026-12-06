@@ -1985,6 +1985,7 @@ export class MemoryIndex implements SearchIndex {
 						status: e.status,
 						links: e.links,
 						bodyLinks: e.bodyLinks.map((link) => link.path),
+						wikiLinks: e.wikiLinks.map((link) => link.target),
 						blockedBy: e.blockedBy,
 						parentUid: e.parentUid,
 					},
@@ -2004,7 +2005,12 @@ export class MemoryIndex implements SearchIndex {
 				.filter((e) => e.kind === "document")
 				.map((e) => [
 					e.path,
-					{ stamp: e.stamp, title: e.title, bodyLinks: e.bodyLinks.map((link) => link.path) },
+					{
+						stamp: e.stamp,
+						title: e.title,
+						bodyLinks: e.bodyLinks.map((link) => link.path),
+						wikiLinks: e.wikiLinks.map((link) => link.target),
+					},
 				]),
 		);
 	}

@@ -67,7 +67,7 @@ shipfr/
 └── test/           shared test helpers: ports, timeouts, the real-home guard, service and file-event checks
 ```
 
-Dependencies point one way: `contracts` ← `markdown` ← `core` ← `store` ← `service`; `contracts` ← `client` ← `apps/web`; `contracts` ← `mcp` and `cli`.
+Dependencies point one way: `contracts` ← `markdown` ← `core` ← `store` ← `service`; `contracts` ← `client` ← `apps/web`; `contracts` ← `mcp` and `cli`. The web app also imports `@shipfr/markdown/wiki-links`, the wiki link syntax and resolver, which has no runtime import but the contracts, so the browser reads wiki links as the CLI and the index do ([ADR 0027](docs/adr/0027-connected-documents.md)).
 
 `apps/shipfr` depends on everything. It hands the CLI and MCP a client, so neither depends on `client` itself. What each package owns and must never do is the table in [AGENTS.md](AGENTS.md#packages-and-boundaries).
 

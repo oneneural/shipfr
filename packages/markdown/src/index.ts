@@ -73,7 +73,7 @@ export {
 	type NestedValue,
 } from "./format-new-file.ts";
 export { type BodyHeading, openFence, readHeadings } from "./headings.ts";
-export { type BodyLink, readLinks } from "./links.ts";
+export { type BodyLink, type BodyWikiLink, readLinks, readWikiLinks } from "./links.ts";
 export { documentRevision, type ParsedDocument, parseDocument } from "./parse-document.ts";
 export { type ParseIssueResult, parseIssue, parseSource } from "./parse-issue.ts";
 export { type ParsedYamlFile, parseYamlFile } from "./parse-yaml-file.ts";
@@ -90,3 +90,17 @@ export {
 	sectionKey,
 	sectionTextProblem,
 } from "./sections.ts";
+export {
+	isRecordTarget,
+	resolveWikiTarget,
+	type WikiDocument,
+	type WikiIndex,
+	type WikiLinkNode,
+	type WikiParts,
+	type WikiResolution,
+	wikiIndex,
+	wikiLinkFromMarkdown,
+	wikiLinkSyntax,
+	wikiNameKey,
+	wikiParts,
+} from "./wiki-links.ts";

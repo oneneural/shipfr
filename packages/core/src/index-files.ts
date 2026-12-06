@@ -2,7 +2,7 @@ import type { IssueDetail, ProjectDetail } from "@shipfr/contracts";
 import { plainText } from "@shipfr/markdown";
 import { inBatches } from "./batches.ts";
 import { viewComment } from "./comments.ts";
-import { bodyDocumentLinks, folderOf } from "./doc-links.ts";
+import { bodyDocumentLinks, bodyWikiTargets, folderOf } from "./doc-links.ts";
 import { collectDocuments, readDocumentFile, resolveMounts } from "./docs.ts";
 import { fileNameId, normalizeIssueId } from "./issue-ids.ts";
 import { viewIssue } from "./issue-view.ts";
@@ -87,6 +87,7 @@ export async function currentFiles(
 					searchable: true,
 					links: [],
 					bodyLinks: bodyDocumentLinks(body, folderOf(path)),
+					wikiLinks: bodyWikiTargets(body),
 					blockedBy: [],
 					parentUid: null,
 					...NO_ISSUE_VALUES,
@@ -180,6 +181,7 @@ export function issueEntryOf(name: string, stamp: string, detail: IssueDetail): 
 		links: detail.documents.map((path) => path.normalize("NFC")),
 		// An issue body's links are resolved against the project root, as its images are (ADR 0027).
 		bodyLinks: bodyDocumentLinks(detail.body ?? "", ""),
+		wikiLinks: bodyWikiTargets(detail.body ?? ""),
 		blockedBy: detail.blocked_by,
 		parentUid: detail.parent_uid ?? null,
 		issueType: detail.type?.toLowerCase() ?? null,
@@ -222,6 +224,7 @@ function commentEntry(
 		searchable: file.body !== null,
 		links: [],
 		bodyLinks: [],
+		wikiLinks: [],
 		blockedBy: [],
 		parentUid: file.issueUid,
 		actor: file.actor,
@@ -250,6 +253,7 @@ function unsearchable(
 		searchable: false,
 		links: [],
 		bodyLinks: [],
+		wikiLinks: [],
 		blockedBy: [],
 		parentUid: null,
 		headings: [],

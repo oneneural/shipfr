@@ -53,13 +53,14 @@ The committed `.mcp.json` gives coding agents ShipFR's MCP server (`shipfr mcp s
 | `packages/client` | `ShipfrApi` over `fetch` to the service, and the event subscription | Imports `node:*`; retries a request |
 | `packages/mcp` | The MCP server's tools over one `ShipfrApi` ([tools](packages/mcp/docs/tools.md)) | Finds or starts the service; reads `process` or files; decides a rule |
 | `packages/cli` | Commands, human output, `--json` envelopes and exit codes ([output](packages/cli/docs/output.md)) | Reads `process`; calls core or the store directly |
-| `apps/web` | The web app: screens, routes, the query cache, live updates ([README](apps/web/README.md)) | Imports core, the store, the service or `node:*`; sees the token |
+| `apps/web` | The web app: screens, routes, the query cache, live updates ([README](apps/web/README.md)) | Imports core, the store, the service, `node:*` or any of `markdown` but `@shipfr/markdown/wiki-links`; sees the token |
 | `apps/shipfr` | The `shipfr` binary: wires everything, picks the service or in-process per command ([README](apps/shipfr/README.md)) | Holds logic; reads `process` outside `src/bin.ts` |
 
 Dependencies point one way:
 
 - `contracts` ← `markdown` ← `core` ← `store` ← `service`
 - `contracts` ← `client` ← `apps/web`
+- `markdown` ← `apps/web` through `@shipfr/markdown/wiki-links` only (the wiki link syntax and resolver, which import nothing at runtime but the contracts), so every client reads wiki links alike
 - `contracts` ← `mcp`, and `contracts` ← `cli`
 - everything ← `apps/shipfr`, which gives the CLI and MCP their client and serves the web app's build
 
