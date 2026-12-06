@@ -650,6 +650,7 @@ describe("issue commands", () => {
 						option: "eight",
 						option_label: "8 digits",
 						request_revision: null,
+						request_changed: false,
 						actor: "jo",
 						agent: null,
 						via: "terminal",
