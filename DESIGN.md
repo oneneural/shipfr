@@ -33,9 +33,14 @@ colors:
     on-primary: "oklch(0.202 0.017 129)"
     destructive: "oklch(0.65 0.2 25)"
   status:
-    in-progress: "oklch(0.8 0.15 80)"
-    review: "oklch(0.7 0.15 290)"
-    done: "oklch(0.72 0.15 150)"
+    light:
+      in-progress: "oklch(0.54 0.13 70)"
+      review: "oklch(0.52 0.17 290)"
+      done: "oklch(0.52 0.13 150)"
+    dark:
+      in-progress: "oklch(0.8 0.15 80)"
+      review: "oklch(0.7 0.15 290)"
+      done: "oklch(0.72 0.15 150)"
 typography:
   meta:
     fontFamily: Inter
@@ -222,7 +227,7 @@ One accent and near-grey neutrals with a faint green tint taken from the brand c
 - **The accent is rare:** the primary action, the focus ring and the selection. Never a background for large areas.
 - **Status colours** always come with an icon and a label: To Do is an empty circle in muted text; In Progress a half-filled circle in amber (`status.in-progress`); Review a circle with a dot in violet (`status.review`); Done a filled circle with a check in green (`status.done`). Blocked is a flag, not a status: a small red badge on the status icon.
 - Code highlighting and GitHub-style callouts have their own token sets in `styles.css` (`--code-*`, `--callout-*`), tuned per theme. The source editor colours Markdown with the `--code-*` tokens, and its conflict view marks lines with `--diff-theirs` and `--diff-mine`, translucent tints of `destructive` and green under `foreground` text.
-- Every text and icon pair meets WCAG 2.2 AA in both themes: 4.5:1 for text, 3:1 for icons and borders that carry meaning. On-primary text is 6.9:1 in light and 14.4:1 in dark.
+- Every text and icon pair meets WCAG 2.2 AA in both themes: 4.5:1 for text, 3:1 for icons and borders that carry meaning. On-primary text is 6.9:1 in light and 14.4:1 in dark. The status colours are darker in light than in dark, so each is at least 4.5:1 on `muted` in both, as text or icon (`apps/web/test/contrast.test.ts` checks the text tokens on every surface).
 
 ## Typography
 
@@ -298,7 +303,7 @@ Motion is subtle, fast and purposeful: it shows where something came from and wh
 - Nothing but the agent pulse runs longer than 300 ms, and the user never waits for an animation before acting.
 - Animate `opacity` and `transform` only; never layout properties on long lists.
 - Data refreshed in the background updates in place, without motion.
-- Under `prefers-reduced-motion`, drop transforms, keep short opacity fades, and make the agent pulse static.
+- Under `prefers-reduced-motion`, motion is off: every animation and transition ends at once (0.01 ms, so end events still come), the agent pulse rests static, and nothing scrolls smoothly. A browser test checks it (`web-accessibility`).
 
 ## Voice & Content Strategy
 
@@ -327,6 +332,16 @@ Use the shared components in `apps/web/src/components/ui/`; change a component t
 - **Editing:** edit in place (click or the property's shortcut, pick from a filtered menu); no modal forms for single fields. Every change saves at once and shows its state ("Saving…", then a check that fades after 1 s). A stale write never overwrites another change: show a conflict banner and keep the user's text. A board drag is a workflow move; if it is refused, the card returns and the reason shows inline.
 - **Feedback:** nothing for waits under 150 ms; skeleton rows in the real layout above that, never a spinner in content. Offline or a stopped service turns the status bar amber with the reason.
 - **Keyboard:** `⌘ K` palette, `/` search, `C` create, `J`/`K` or arrows to move, `Enter`/`Esc` to open and go back, `X` to select, `S`/`P`/`A`/`L` to set status, priority, assignee and labels, `G` then a letter to go to a view, `E` to edit a document (then `⌘ S` saves and `Esc` leaves), `⌘ ⇧ P` to switch project, `[` to collapse the sidebar, `?` for all shortcuts. The map is `SHORTCUTS` in `apps/web/src/commands.ts`. Single letters never fire while typing or with a menu open, and none takes a browser or OS shortcut.
+
+## Accessibility
+
+The app meets WCAG 2.2 AA in light and dark, by keyboard and with a screen reader.
+
+- **Keyboard:** every core action works without a mouse or a drag, with the focus ring in view. Enter on a focused button or link presses it; a list's Enter opens its selected row. A dialog, menu, picker or the create row gives focus back where it came from when it closes, and an in-place edit gives it back to what it edited.
+- **Names:** dialogs, menus, lists, fields and the source editor have roles and names. A control's name contains its visible words (a property button is "Status: In Progress"), so speech control finds it by what it shows.
+- **Announcements:** saves and refusals are said once through the status bar's live region; a board move says where the card went.
+- **Motion:** under `prefers-reduced-motion` nothing animates (Motion & Micro-interactions).
+- **Checked by:** axe-core's WCAG 2.2 AA rules on every main screen, its dialogs and menus, in both themes, plus a keyboard walk of the core actions, reduced motion and the names and announcements, in the browser test `web-accessibility`; the colour tokens' contrast in a unit test; and by hand in each UI change. How to run them: `@apps/web/docs/testing.md`.
 
 ## Do's and Don'ts
 

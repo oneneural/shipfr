@@ -225,7 +225,8 @@ function ShortcutsButton({ collapsed }: { collapsed: boolean }): ReactElement {
  */
 function CollapseButton({ collapsed }: { collapsed: boolean }): ReactElement {
 	const keys = shortcutOf("sidebar.toggle");
-	const label = collapsed ? "Expand the sidebar" : "Collapse the sidebar";
+	// The name is the button's own words, so speech control finds it by what it shows (WCAG 2.5.3).
+	const label = collapsed ? "Expand sidebar" : "Collapse sidebar";
 	const Icon = collapsed ? PanelLeftOpen : PanelLeftClose;
 	return (
 		<Tooltip content={titled(label, "sidebar.toggle")} className={railTooltip(collapsed)}>

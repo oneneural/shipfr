@@ -188,6 +188,7 @@ export function IssueBoard({
 								)}
 							</h2>
 							<ul
+								aria-label={column.label}
 								data-column-cards=""
 								className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2"
 							>

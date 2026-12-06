@@ -14,7 +14,8 @@ import { Menu, MenuContent, MenuRadioGroup, MenuRadioItem, MenuTrigger } from ".
 
 /**
  * Quick create (ADR 0020), as in Linear: a row at the top of the list with a title and a status, the workflow's first
- * state unless a group's + chose another. Enter creates the issue and selects it; Esc closes the row. A refusal stays
+ * state unless a group's + chose another. Enter creates the issue and selects it; Esc or Cancel closes the row and gives
+ * focus back to where it was when the row opened (a row, the New issue button; SHIP-149). A refusal stays
  * in the row, with the title. The draft keeps one idempotency key until ShipFR answers it (ADR 0020): a lost answer is
  * sent once more with it, and pressing Enter again on the same title and status sends it again, so a create that did
  * land is never made twice. A changed title or status is a new draft, with a new key. The status bar shows it saving
@@ -37,6 +38,15 @@ export function QuickCreate({
 	onClose: () => void;
 }): ReactElement {
 	const queryClient = useQueryClient();
+	/** What had focus as the row opened (it renders before its field takes focus). */
+	const [returnTo] = useState(() => document.activeElement);
+	const close = (): void => {
+		// Before the row goes, so focus never falls to the page with the field.
+		if (returnTo instanceof HTMLElement && returnTo.isConnected && returnTo !== document.body) {
+			returnTo.focus({ preventScroll: true });
+		}
+		onClose();
+	};
 	const [title, setTitle] = useState("");
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -122,7 +132,7 @@ export function QuickCreate({
 						} else if (event.key === "Escape") {
 							event.preventDefault();
 							event.stopPropagation();
-							onClose();
+							close();
 						}
 					}}
 					className="h-8 min-w-0 flex-1 rounded-sm border border-input bg-background px-2 text-sm outline-none focus-visible:border-ring"
@@ -131,7 +141,7 @@ export function QuickCreate({
 					Create
 					<Kbd>Enter</Kbd>
 				</Button>
-				<Button size="sm" variant="ghost" onClick={onClose}>
+				<Button size="sm" variant="ghost" onClick={close}>
 					Cancel
 				</Button>
 			</div>

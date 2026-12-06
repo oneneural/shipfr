@@ -1,0 +1,413 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Envelope, IssueDetail, WebOpen } from "@shipfr/contracts";
+import type { Browser, BrowserContext, Page } from "playwright-core";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { axeViolations } from "./axe.ts";
+import { machine } from "./harness.ts";
+import { type Machine, shipfr, startService, until } from "./service-harness.ts";
+import { browser, js, shows } from "./web-harness.ts";
+
+// SHIP-149: accessibility in a real browser (web-harness.ts). axe's WCAG 2.2 AA rules over every main screen in light
+// and dark, color contrast included (axe.ts); the core actions by keyboard alone with the focus ring in view; motion off
+// under reduced motion; and the roles, names, focus return and live announcements a screen reader relies on.
+
+interface Opened {
+	readonly m: Machine;
+	readonly atlas: string;
+	readonly origin: string;
+	readonly page: Page;
+	readonly context: BrowserContext;
+	readonly errors: string[];
+}
+
+/** Atlas with a docs mount (a README with code, a callout and a link), its service, and a page on its issues. */
+async function openAtlas(
+	options: { colorScheme?: "light" | "dark"; reducedMotion?: "reduce" } = {},
+): Promise<Opened> {
+	const m = machine();
+	const atlas = m.project("atlas");
+	mkdirSync(join(atlas, "docs"), { recursive: true });
+	writeFileSync(
+		join(atlas, "docs", "README.md"),
+		"# Docs\n\nStart with the [format](format.md) and `shipfr issue list`.\n\n```ts\nconst trips = 3;\n```\n\n> [!NOTE]\n> IDs are kept on import.\n\n- [ ] A task\n- [x] A done task\n",
+	);
+	writeFileSync(join(atlas, "docs", "format.md"), "# Format\n\nIDs are kept.\n");
+	expect(shipfr(["project", "add"], atlas, m).code).toBe(0);
+	expect(shipfr(["doc", "mount", "docs"], atlas, m).code).toBe(0);
+	await startService(m);
+	const open = JSON.parse(
+		shipfr(["open", "--no-browser", "--json"], atlas, m).stdout,
+	) as Envelope<WebOpen>;
+	if (!open.ok) throw new Error(JSON.stringify(open.error));
+	const context = await (browser as Browser).newContext({
+		viewport: { width: 1440, height: 900 },
+		colorScheme: options.colorScheme ?? "light",
+		reducedMotion: options.reducedMotion ?? "no-preference",
+	});
+	onTestFinished(() => context.close());
+	const page = await context.newPage();
+	const errors: string[] = [];
+	page.on("pageerror", (error) => errors.push(error.message));
+	await page.goto(open.data.url);
+	await page.waitForSelector('[data-issue="ATL-42"]');
+	return { m, atlas, origin: new URL(page.url()).origin, page, context, errors };
+}
+
+/** Fails with axe's own words, the rule and the elements, when the page has a serious or critical violation. */
+async function accessible(page: Page, where: string): Promise<void> {
+	const found = await axeViolations(page);
+	const lines = found.map((v) => `${v.impact} ${v.rule} (${v.help}):\n  ${v.targets.join("\n  ")}`);
+	expect(lines, where).toStrictEqual([]);
+}
+
+const focused = (attribute: string): string =>
+	`document.activeElement?.hasAttribute(${JSON.stringify(attribute)})`;
+
+/**
+ * The focused element's ring, once its colour transition ends: the design's 2 px outline in the ring colour (DESIGN.md,
+ * Do's and Don'ts). Returns what it found, so a failure names the element.
+ */
+async function ring(page: Page): Promise<string> {
+	await page.evaluate(
+		"Promise.all((document.activeElement?.getAnimations() ?? []).map((a) => a.finished.catch(() => undefined)))",
+	);
+	return js<string>(
+		page,
+		`(() => {
+			const e = document.activeElement;
+			if (e === null || e === document.body) return "nothing focused";
+			const probe = document.createElement("i");
+			probe.style.outlineColor = "var(--ring)";
+			document.body.append(probe);
+			const color = getComputedStyle(probe).outlineColor;
+			probe.remove();
+			const s = getComputedStyle(e);
+			const ok = e.matches(":focus-visible") && s.outlineStyle === "solid" && s.outlineWidth === "2px" && s.outlineColor === color;
+			return ok ? "ring" : e.outerHTML.slice(0, 120) + " → " + s.outlineStyle + " " + s.outlineWidth + " " + s.outlineColor;
+		})()`,
+	);
+}
+
+/** The CLI's view of an issue. */
+function show(m: Machine, atlas: string, ref: string): IssueDetail {
+	const out = JSON.parse(shipfr(["issue", "show", ref, "--json"], atlas, m).stdout) as Envelope<{
+		issue: IssueDetail;
+	}>;
+	if (!out.ok) throw new Error(JSON.stringify(out.error));
+	return out.data.issue;
+}
+
+/** The status bar's live region: what a screen reader hears about saves. */
+const announcedSave = `(document.querySelector("footer [role=status].sr-only")?.textContent ?? "")`;
+
+describe.skipIf(browser === null)("accessibility in a browser (SHIP-149)", () => {
+	it.each(["light", "dark"] as const)(
+		"has no serious or critical axe violations, color contrast included, on each screen in %s",
+		async (colorScheme) => {
+			const { page, origin, errors } = await openAtlas({ colorScheme });
+			await shows(
+				page,
+				`document.documentElement.classList.contains("dark") === ${colorScheme === "dark"}`,
+			);
+
+			await accessible(page, "issue list");
+			await page.keyboard.press("c");
+			await page.waitForSelector("[data-create-title]");
+			await accessible(page, "create");
+			await page.keyboard.press("Escape");
+			await shows(page, `document.querySelector("[data-quick-create]") === null`);
+
+			await page.keyboard.press("Control+k");
+			await shows(page, focused("data-palette-input"));
+			await accessible(page, "palette");
+			// The palette's settings: the theme's choices.
+			await page.keyboard.type("Change theme");
+			await page.keyboard.press("Enter");
+			await shows(page, `document.querySelector("[data-palette-input]")?.placeholder === "Theme…"`);
+			await accessible(page, "palette, theme");
+			await page.keyboard.press("Escape");
+			await page.keyboard.press("Escape");
+			await shows(page, `document.querySelector('[role="dialog"]') === null`);
+
+			// The sidebar's theme menu, and the shortcuts reference.
+			await page.focus('[aria-label^="Theme:"]');
+			await page.keyboard.press("Enter");
+			await shows(page, `document.activeElement?.getAttribute("role") === "menuitemradio"`);
+			await accessible(page, "theme menu");
+			await page.keyboard.press("Escape");
+			await page.keyboard.press("?");
+			await page.waitForSelector('[role="dialog"]');
+			await accessible(page, "shortcuts");
+			await page.keyboard.press("Escape");
+			await shows(page, `document.querySelector('[role="dialog"]') === null`);
+
+			await page.click('[data-layout="board"]');
+			await page.waitForSelector('[data-issue-board] [data-issue="ATL-42"]');
+			await accessible(page, "board");
+			await page.click('[data-layout="list"]');
+
+			await page.goto(`${origin}/projects/ATL/issues/ATL-42`);
+			await page.waitForSelector("[data-issue-page] article");
+			await accessible(page, "issue page");
+			await page.click('[data-issue-page] [data-edit="status"]');
+			await page.waitForSelector("[data-status-option]");
+			await accessible(page, "status menu");
+			await page.keyboard.press("Escape");
+
+			await page.goto(`${origin}/projects/ATL/docs/docs/README.md`);
+			await page.waitForSelector("[data-doc-page] h1");
+			await accessible(page, "document page");
+			await page.keyboard.press("e");
+			await page.waitForSelector(".doc-source .cm-content");
+			await accessible(page, "document editor");
+
+			await page.goto(`${origin}/projects`);
+			await page.waitForSelector("[data-projects]");
+			await accessible(page, "projects page");
+			await page.click('[data-project="ATL"] [data-project-actions]');
+			await page.waitForSelector('[data-project-archive="archive"]');
+			await accessible(page, "project actions");
+			await page.keyboard.press("Escape");
+			await shows(page, `document.querySelector('[role="menu"]') === null`);
+			await page.click("[data-new-project-open]");
+			await page.waitForSelector("[data-new-project-dialog] input[name=key]");
+			await accessible(page, "new project");
+			expect(errors).toStrictEqual([]);
+		},
+	);
+
+	it("does the core actions by keyboard alone, with the focus ring in view at each step", async () => {
+		const { m, atlas, page, errors } = await openAtlas();
+
+		// The palette: ⌘K (Ctrl K here), find an issue by its ID, open it.
+		await page.keyboard.press("Control+k");
+		await shows(page, focused("data-palette-input"));
+		await page.keyboard.type("ATL-43");
+		await shows(
+			page,
+			`document.querySelector('[role="option"][aria-selected="true"]')?.textContent.includes("ATL-43")`,
+		);
+		await page.keyboard.press("Enter");
+		await page.waitForSelector('[data-issue-page="ATL-43"], [data-issue-page] article');
+		// Esc goes back to the list with that issue in focus.
+		await page.keyboard.press("Escape");
+		await shows(page, `document.activeElement?.dataset.issue === "ATL-43"`);
+		expect(await ring(page)).toBe("ring");
+
+		// J and K move through the list; Enter opens the issue.
+		await page.keyboard.press("k");
+		await shows(page, `document.activeElement?.dataset.issue === "ATL-42"`);
+		expect(await ring(page)).toBe("ring");
+		await page.keyboard.press("j");
+		await shows(page, `document.activeElement?.dataset.issue === "ATL-43"`);
+		await page.keyboard.press("Enter");
+		await page.waitForSelector("[data-issue-page] article");
+
+		// The title: Tab to it, Enter edits, Enter saves.
+		for (let i = 0; i < 30 && !(await js<boolean>(page, focused("data-edit-title-text"))); i++) {
+			await page.keyboard.press("Tab");
+		}
+		expect(await js(page, focused("data-edit-title-text"))).toBe(true);
+		expect(await ring(page)).toBe("ring");
+		await page.keyboard.press("Enter");
+		await shows(page, `document.activeElement?.tagName === "INPUT"`);
+		await page.keyboard.press("Control+a");
+		await page.keyboard.type("Show trip dates in the page header");
+		await page.keyboard.press("Enter");
+		await until(() => show(m, atlas, "ATL-43").title === "Show trip dates in the page header");
+		await shows(page, `${announcedSave} === "Saved"`);
+
+		// The status: S offers the statuses in the palette; typing and Enter pick In Progress, and focus comes back.
+		await page.keyboard.press("s");
+		await shows(page, focused("data-palette-input"));
+		await shows(page, `document.querySelector('[data-palette-item^="choice:status:"]') !== null`);
+		await page.keyboard.type("In Progress");
+		await page.keyboard.press("Enter");
+		await shows(page, `document.querySelector("[data-palette]") === null`);
+		await until(() => show(m, atlas, "ATL-43").status === "in_progress");
+		await shows(page, focused("data-edit-title-text"));
+		expect(await ring(page)).toBe("ring");
+
+		// Back to the list, and C creates an issue from the keyboard.
+		await page.keyboard.press("Escape");
+		await shows(page, `document.activeElement?.dataset.issue === "ATL-43"`);
+		await page.keyboard.press("c");
+		await shows(page, focused("data-create-title"));
+		await page.keyboard.type("Pack the bags");
+		await page.keyboard.press("Enter");
+		await until(() => show(m, atlas, "ATL-44").title === "Pack the bags");
+		await shows(page, `document.querySelector('[data-issue="ATL-44"]')?.dataset.selected === ""`);
+
+		// The board: Tab to its switch, Enter, then Alt → moves the card a column on.
+		for (
+			let i = 0;
+			i < 40 && (await js(page, `document.activeElement?.dataset.layout`)) !== "board";
+			i++
+		) {
+			await page.keyboard.press("Tab");
+		}
+		expect(await ring(page)).toBe("ring");
+		await page.keyboard.press("Enter");
+		await page.waitForSelector('[data-issue-board] [data-issue="ATL-44"]');
+		for (
+			let i = 0;
+			i < 40 && (await js(page, `document.activeElement?.dataset.issue`)) !== "ATL-44";
+			i++
+		) {
+			await page.keyboard.press("Tab");
+		}
+		expect(await js(page, `document.activeElement?.dataset.issue`)).toBe("ATL-44");
+		expect(await ring(page)).toBe("ring");
+		await page.keyboard.press("Alt+ArrowRight");
+		await until(() => show(m, atlas, "ATL-44").status === "in_progress");
+		await shows(page, `document.activeElement?.dataset.issue === "ATL-44"`);
+
+		// Archive the project: G then P to the projects page, Tab to the row's actions, Enter, then Archive.
+		await page.keyboard.press("g");
+		await page.keyboard.press("p");
+		await page.waitForSelector('[data-project="ATL"]');
+		await page.focus('[data-project="ATL"] a');
+		await page.keyboard.press("Tab");
+		await shows(page, focused("data-project-actions"));
+		expect(await ring(page)).toBe("ring");
+		await page.keyboard.press("Enter");
+		await shows(page, `document.querySelector('[data-project-archive="archive"]') !== null`);
+		await shows(page, `document.activeElement?.getAttribute("role") === "menuitem"`);
+		if ((await js(page, `document.activeElement?.dataset.projectArchive`)) !== "archive") {
+			await page.keyboard.press("ArrowDown");
+		}
+		await page.keyboard.press("Enter");
+		await shows(
+			page,
+			`document.querySelector('[data-project="ATL"]')?.hasAttribute("data-archived") === true`,
+		);
+		expect(shipfr(["project", "show", "--json"], atlas, m).stdout).toMatch(
+			/"archived_at": "\d{4}-/,
+		);
+		expect(errors).toStrictEqual([]);
+	});
+
+	it("turns animations and transitions off under prefers-reduced-motion", async () => {
+		const { page } = await openAtlas({ reducedMotion: "reduce" });
+		/** Every running animation's and the element's transitions' longest time, in milliseconds. */
+		const longest = (selector: string): Promise<number> =>
+			js<number>(
+				page,
+				`(() => {
+					const ms = (value) => Math.max(...value.split(",").map((part) => part.trim().endsWith("ms") ? parseFloat(part) : parseFloat(part) * 1000));
+					const animations = document.getAnimations().map((a) => a.effect?.getComputedTiming().duration ?? 0).map(Number);
+					const elements = [...document.querySelectorAll(${JSON.stringify(selector)})];
+					const transitions = elements.map((e) => ms(getComputedStyle(e).transitionDuration));
+					return Math.max(0, ...animations, ...transitions);
+				})()`,
+			);
+		// The rows and buttons' hover fades, and the live dot's pulse.
+		expect(await longest("[data-issue], button, a")).toBeLessThanOrEqual(0.01);
+		expect(
+			await js(
+				page,
+				`document.getAnimations().every((a) => a.effect?.getComputedTiming().iterations !== Infinity || a.playState === "finished")`,
+			),
+		).toBe(true);
+		// A dialog and a menu open at once: nothing animates as they come in.
+		await page.keyboard.press("Control+k");
+		await shows(page, focused("data-palette-input"));
+		expect(await longest('[role="dialog"], [role="dialog"] *')).toBeLessThanOrEqual(0.01);
+		await page.keyboard.press("Escape");
+		await shows(page, `document.querySelector('[role="dialog"]') === null`);
+		await page.focus('[aria-label^="Theme:"]');
+		await page.keyboard.press("Enter");
+		await shows(page, `document.activeElement?.getAttribute("role") === "menuitemradio"`);
+		expect(await longest('[role="menu"], [role="menu"] *')).toBeLessThanOrEqual(0.01);
+		await page.keyboard.press("Escape");
+		await shows(page, `document.querySelector('[role="menu"]') === null`);
+		// Without the setting, the same menu still moves (the check above isn't vacuous).
+		await page.emulateMedia({ reducedMotion: "no-preference" });
+		expect(await longest("[data-issue]")).toBeGreaterThan(50);
+	});
+
+	it("names dialogs, menus, lists and the editor, gives focus back when a dialog closes, and announces saves and refusals", async () => {
+		const { m, atlas, origin, page, errors } = await openAtlas();
+		/** The role and accessible name of what `selector` finds, as the accessibility tree has them. */
+		const named = async (selector: string): Promise<string> => {
+			await page.waitForSelector(selector);
+			const [node] = (await page.locator(selector).first().ariaSnapshotJSON({ depth: 0 })) as {
+				role?: string;
+				name?: string;
+			}[];
+			return `${node?.role ?? "?"}: ${node?.name ?? ""}`;
+		};
+
+		// The lists: each status group is a named list.
+		expect(await named('[data-issue-list] section:has([data-issue="ATL-42"]) ul')).toBe(
+			"list: To Do",
+		);
+
+		// The palette is a named dialog; Esc gives focus back to the row it came from.
+		await page.focus('[data-issue="ATL-43"]');
+		await page.keyboard.press("Control+k");
+		await shows(page, focused("data-palette-input"));
+		expect(await named('[role="dialog"]')).toBe("dialog: Command palette");
+		expect(await named("[data-palette-input]")).toMatch(/^combobox: /);
+		await page.keyboard.press("Escape");
+		await shows(page, `document.activeElement?.dataset.issue === "ATL-43"`);
+
+		// The shortcuts reference likewise.
+		await page.keyboard.press("?");
+		expect(await named('[role="dialog"]')).toBe("dialog: Keyboard shortcuts");
+		await page.keyboard.press("Escape");
+		await shows(page, `document.activeElement?.dataset.issue === "ATL-43"`);
+
+		// A menu: named by its button, and focus goes back to the button when it closes.
+		await page.focus('[aria-label^="Theme:"]');
+		await page.keyboard.press("Enter");
+		expect(await named('[role="menu"]')).toBe("menu: Theme: System");
+		await page.keyboard.press("Escape");
+		await shows(page, `document.activeElement?.getAttribute("aria-label") === "Theme: System"`);
+
+		// The create row's field is named, and Esc gives focus back to the list.
+		await page.focus('[data-issue="ATL-43"]');
+		await page.keyboard.press("c");
+		expect(await named("[data-create-title]")).toBe("textbox: New issue title");
+		await page.keyboard.press("Escape");
+		await shows(page, `document.activeElement?.dataset.issue === "ATL-43"`);
+
+		// The issue page's properties say the field and its value.
+		await page.goto(`${origin}/projects/ATL/issues/ATL-42`);
+		await page.waitForSelector("[data-issue-page] article");
+		expect(await named('[data-issue-page] [data-edit="status"]')).toBe("button: Status: To Do");
+
+		// A save, then a refused one, each said once in the status bar's live region.
+		await page.click('[data-issue-page] [data-edit="priority"]');
+		await page.click('[role="menuitemradio"]:has-text("Low")');
+		await until(() => show(m, atlas, "ATL-42").priority === "low");
+		await shows(page, `${announcedSave} === "Saved"`);
+		await page.route("**/v1/editIssue", (route) =>
+			route.fulfill({
+				status: 422,
+				contentType: "application/json",
+				body: JSON.stringify({
+					ok: false,
+					error: { code: "validation.failed", message: "ATL-42 can't take that priority now." },
+				}),
+			}),
+		);
+		await page.click('[data-issue-page] [data-edit="priority"]');
+		await page.click('[role="menuitemradio"]:has-text("Medium")');
+		await shows(
+			page,
+			`${announcedSave}.startsWith("Not saved") && ${announcedSave}.includes("ATL-42 can't take that priority now.")`,
+		);
+		await page.unroute("**/v1/editIssue");
+
+		// The document editor: a named region, and a named text box for the source.
+		await page.goto(`${origin}/projects/ATL/docs/docs/README.md`);
+		await page.waitForSelector("[data-doc-page] h1");
+		await page.keyboard.press("e");
+		await page.waitForSelector(".doc-source .cm-content");
+		expect(await named('[aria-label^="Editing "]')).toBe("region: Editing docs/README.md");
+		expect(await named(".doc-source .cm-content")).toBe("textbox: Source of docs/README.md");
+		expect(errors).toStrictEqual([]);
+	});
+});

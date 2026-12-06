@@ -96,8 +96,9 @@ describe("criteria in the body", () => {
 		);
 		expect(html).toMatch(/<h2[^>]*>Goal<a [^>]*data-heading-anchor.*?<\/a><\/h2>/);
 		expect(html).toMatch(/<h2[^>]*>Notes<a [^>]*data-heading-anchor.*?<\/a><\/h2>/);
+		// A task that is no criterion keeps a read-only box, named by its text (SHIP-149).
 		expect(html).toMatch(
-			/<li class="relative pl-6[^"]*"><input type="checkbox" disabled=""[^>]*\/> Ask Dana/,
+			/<li data-checked="false" [^>]*><span[^>]*><input type="checkbox" disabled=""[^>]*aria-labelledby="([^"]+)".*?<span id="\1">Ask Dana/,
 		);
 	});
 
