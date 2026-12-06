@@ -136,7 +136,7 @@ In this order, against the installed tarball:
     - Two MCP agents racing for a claim, a stale edit, the service killed mid-write and recovered, and the search index deleted and rebuilt.
     - With the project on the software preset, an agent refused moving its issue to Review with each unchecked acceptance criterion as a reason until it checks them. A check-only move gives the same, and another agent's tick under its claim is refused.
     - In a second project, in a Git repository: a third agent's move to In Progress without a claim refused for the claim, and two launchers running the [launch recipe](../packages/mcp/docs/launch-recipe.md) at once, the loser making no worktree.
-    - In a third project, whose workflow file has a Definition of Done, the agent loop: `mcp doctor` (the project, MCP 2025-11-25, 45 tools), then two agents under profiles calling `issue_next` with claim and start at once.
+    - In a third project, whose workflow file has a Definition of Done, the agent loop: `mcp doctor` (the project, MCP 2025-11-25, and a tool count and names that match what the server lists over `tools/list`), then two agents under profiles calling `issue_next` with claim and start at once.
       The loser is refused before any work: no issue, no execution, its move to In Progress refused and unwritten.
     - The winner's context pack (`issue_context`), progress, a handoff, a clean close that keeps the claim, and a resume by the handle in a new session after the other profile's is refused.
     - A submit refused with each unchecked criterion and Definition of Done item as a reason until it checks them, then the submit for review. Every write is attributed to the profile and session.
