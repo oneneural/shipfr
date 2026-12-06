@@ -49,35 +49,35 @@ Run it on a quiet machine: a load average above the number of cores makes every 
 
 ## Results
 
-Measured 2026-12-06 on the maintainers' home server: Intel Core i7-12700H (20 threads), 15 GiB, Linux 7.3, Node 26.13.1, the release bundle of 0.11.0-pre.7 with the issue reads [below](#issue-reads), load average 3.1 at the start and 2.2 at the end (2.2 to 3.0 while it ran; the 5-minute average 20 to 16, from other work on the machine); the full fixture, 50 runs at the service and 20 through the CLI, in a project of 1,000 issues.
+Measured 2026-12-06 on the maintainers' home server: Intel Core i7-12700H (20 threads), 15 GiB, Linux 7.3, Node 26.13.1, the release bundle of 0.11.0-pre.7 with the issue reads [below](#issue-reads) and the compile cache [below](#the-process-start), load average 3.3 at the start and 2.0 at the end (the 5-minute average 10 to 8, from other work on the machine); the full fixture, 50 runs at the service and 20 through the CLI, in a project of 1,000 issues.
 
 | Measure | At the service, p50 / p95 | Through the CLI, p50 / p95 | Budget |
 | --- | ---: | ---: | --- |
-| Search: one word, in a project | 18 / 21 ms | 158 / 167 ms | Met |
-| Search: two words, a phrase, word start, an ID, a word and a filter | 8 to 19 / 10 to 25 ms | 142 to 165 / 151 to 195 ms | Met |
-| Search: one word, across the workspace | 63 / 71 ms | 211 / 225 ms | Met at the service; missed through the CLI |
-| issue show | 11 / 15 ms | 154 / 173 ms | Met |
-| issue list, first page of 50 | 15 / 22 ms | 151 / 154 ms | Met |
-| issue list, whole project | 19 / 27 ms | 159 / 167 ms | Met |
-| issue create | 38 / 49 ms | 174 / 207 ms | Met at the service; p50 only through the CLI ([below](#what-misses)) |
-| issue edit (title) | 24 / 35 ms | 161 / 177 ms | Met |
-| issue move (status) | 27 / 47 ms | 164 / 173 ms | Met |
-| `shipfr --version`, the process start alone | | 131 / 154 ms | |
+| Search: one word, in a project | 20 / 38 ms | 122 / 124 ms | Met |
+| Search: two words, a phrase, word start, an ID, a word and a filter | 10 to 20 / 14 to 37 ms | 112 to 129 / 122 to 141 ms | Met |
+| Search: one word, across the workspace | 66 / 72 ms | 187 / 203 ms | Met at the service; p50 only through the CLI ([below](#what-misses)) |
+| issue show | 11 / 18 ms | 110 / 124 ms | Met |
+| issue list, first page of 50 | 14 / 18 ms | 113 / 119 ms | Met |
+| issue list, whole project | 19 / 23 ms | 124 / 133 ms | Met |
+| issue create | 42 / 55 ms | 142 / 154 ms | Met |
+| issue edit (title) | 30 / 39 ms | 132 / 157 ms | Met |
+| issue move (status) | 28 / 38 ms | 130 / 156 ms | Met |
+| `shipfr --version`, the process start alone | | 89 / 92 ms | |
 
 | Start | Cold (no index) | Warm | Budget |
 | --- | ---: | ---: | --- |
-| `shipfr service start` | 1,214 ms | 1,599 ms | |
-| `shipfr open --no-browser`, the first after the start | 491 ms | 164 ms | |
-| The page: sign-in link to issue rows | 669 ms | 739 ms | |
-| A useful board from a stopped service | 2,451 ms | 2,558 ms | Met |
-| The board again, service running | 602 ms | 640 ms | |
-| The first search in a project, then across the workspace | 165 ms, 1,404 ms (builds the index) | 158 ms, 68 ms | |
+| `shipfr service start` | 1,234 ms | 1,135 ms | |
+| `shipfr open --no-browser`, the first after the start | 530 ms | 510 ms | |
+| The page: sign-in link to issue rows | 736 ms | 667 ms | |
+| A useful board from a stopped service | 2,658 ms | 2,367 ms | Met |
+| The board again, service running | 640 ms | 660 ms | |
+| The first search in a project, then across the workspace | 199 ms, 1,503 ms (builds the index) | 169 ms, 75 ms | |
 
 | Service memory (RSS) | |
 | --- | ---: |
-| Idle, after a cold start and the board | 298 MB |
-| Peak during the operations | 426 MB |
-| After every operation | 267 MB |
+| Idle, after a cold start and the board | 301 MB |
+| Peak during the operations | 417 MB |
+| After every operation | 444 MB |
 
 ### Fixed with the benchmark
 
@@ -102,12 +102,26 @@ Before, with the parse reused, and with the checks reused too, on the same machi
 
 The service's first pass over every file got faster too, so `shipfr open` just after a start went from about 1.2 s to 0.2 to 0.4 s, and with it the useful board from a stopped service.
 
+### The process start
+
+Every command through the CLI is a new Node process, and starting it was most of each command's time: V8 compiled the 4.1 MB bundle on every start.
+The entry now turns on Node's compile cache before it loads the rest of shipfr, so later starts read the compiled code from the cache folder instead ([ADR 0002](adr/0002-ship-shipfr-as-one-bundled-file.md#2026-12-06-the-bundle-is-an-entry-and-the-code-it-loads-ship-1484); where the cache lives and how it is kept: [the data folder](../packages/store/docs/data-folder.md#the-compile-cache)).
+Three rounds of `pnpm bench` on the same machine (2026-12-06), the release bundle of 0.11.0-pre.7 before and after, run one after the other; through the CLI, p50 / p95:
+
+| Round (load at the start and end) | `shipfr --version`, before | After | issue create, before | After |
+| --- | ---: | ---: | ---: | ---: |
+| 1 (4.0 to 3.3, then 3.3 to 2.0) | 126 / 134 ms | 89 / 92 ms | 190 / 228 ms | 142 / 154 ms |
+| 2 (2.0 to 1.5, then 1.5 to 6.3) | 123 / 125 ms | 86 / 96 ms | 181 / 189 ms | 166 / 185 ms |
+| 3 (2.8 to 2.0, then 4.5 to 2.8) | 128 / 133 ms | 93 / 97 ms | 191 / 208 ms | 149 / 164 ms |
+
+The start is 29 to 42 ms faster at p95, and every operation through the CLI gains about as much; at the service nothing changes.
+In round 2 other work raised the load to 6.3 during the "after" run, which widened its tails.
+
 ### What misses
 
 Each is a task of its own, with these measurements.
 
-- **issue create through the CLI:** p50 174 ms, p95 207 ms (203 ms in another run at load 2.5 to 4.7). The process start alone is 131 / 154 ms of it, and create reads the project twice at the service (for the next ID, then to check the new file against the rest), 38 / 49 ms. What is left of each read is reading and hashing every file (about 7 ms for 1,300 files) and the checks across files. Node's compile cache (`module.enableCompileCache()`) took the bundle's start from 121 to 86 ms (p95 125 to 92 ms) on the same machine, which would bring create well under 200 ms.
-- **A workspace search through the CLI:** 211 / 225 ms; 63 / 71 ms of it at the service, the rest the process start.
+- **A workspace search through the CLI:** 187 / 203 ms (from 211 / 225 ms before the compile cache); 66 / 72 ms of it at the service, the rest the process start.
 - **The board:** met in these runs, by less than 0.5 s; the page still renders all 1,000 rows from a 739 KB list.
 - **Memory:** no budget yet; the maintainers set one from these numbers.
 

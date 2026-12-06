@@ -69,7 +69,7 @@ The [context](#context) and [consequences](#consequences) above name Node 26.13.
 
 The bundle is two files: `dist/bin.js`, the entry, and `dist/compose.js`, everything else. The entry turns on Node's compile cache, then imports `compose.js`.
 
-**Why.** Starting the process was most of each command's time: 131 / 154 ms (p50 / p95) of `shipfr issue create`'s 174 / 207 ms through the CLI, so create missed the 200 ms budget ([performance](../performance.md)). Most of the start is V8 compiling the 4.1 MB bundle. Node's compile cache keeps the compiled code on disk, but `module.enableCompileCache()` covers only modules loaded after the call, and a one-file bundle is already compiled by the time its first line runs. A small entry that turns the cache on and then loads the rest gets the whole saving: `shipfr --version` from 121 to 86 ms p50 on the maintainers' home server.
+**Why.** Starting the process was most of each command's time: 131 / 154 ms (p50 / p95) of `shipfr issue create`'s 174 / 207 ms through the CLI, so create missed the 200 ms budget ([performance](../performance.md)). Most of the start is V8 compiling the 4.1 MB bundle. Node's compile cache keeps the compiled code on disk, but `module.enableCompileCache()` covers only modules loaded after the call, and a one-file bundle is already compiled by the time its first line runs. A small entry that turns the cache on and then loads the rest gets the whole saving: `shipfr --version` went from 123 to 128 ms p50 (125 to 134 ms p95) to 86 to 93 ms (92 to 97 ms), and `issue create` through the CLI met 200 ms at p95 in every round, on the maintainers' home server ([performance](../performance.md#the-process-start)).
 
 **What changes.**
 
