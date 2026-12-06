@@ -39,6 +39,12 @@ export interface ServiceAppOptions {
 	readonly onStop: () => void;
 	/** Told when each request starts and ends, and each event stream opens and closes, for the idle timer. */
 	readonly activity?: { begin(): void; end(): void };
+	/**
+	 * Asked before each ShipFR method runs: false refuses it unrun, because the service is stopping (503
+	 * `service.unavailable`, `details: { sent: false, reason: "stopping" }`); true runs it, and `end` follows once its
+	 * answer is made. None: every call runs.
+	 */
+	readonly calls?: { begin(): boolean; end(): void };
 	/** The changes `GET /v1/events` streams; the api's writes publish to it. A new, empty log by default. */
 	readonly events?: EventLog;
 	/** How often an idle event stream sends a comment line. Default 15 s. */
@@ -251,7 +257,25 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 				);
 			}
 			const input = browser ? asBrowser(method, parsed.data, options.user) : parsed.data;
-			return answer(c, await call(api, method, input));
+			// Checked once the body is read, so a refused call's connection closes cleanly. A stopping service runs no
+			// call, so a client that gets no answer from a clean stop knows its call never ran (SHIP-326).
+			if (options.calls?.begin() === false) {
+				return answer(
+					c,
+					fail(
+						"service.unavailable",
+						"The service is stopping, so it didn't run this call. Nothing was written.",
+						{ sent: false, reason: "stopping" },
+						"Send it again: with no service running, the CLI runs it in-process and MCP starts the service again.",
+					),
+					503,
+				);
+			}
+			try {
+				return answer(c, await call(api, method, input));
+			} finally {
+				options.calls?.end();
+			}
 		});
 	}
 

@@ -120,7 +120,7 @@ describe("mcpApi after a lost answer", () => {
 			title: "Unkeyed",
 		});
 		expect(outcome.ok).toBe(false);
-		expect(!outcome.ok && outcome.error.details).toStrictEqual({ sent: true });
+		expect(!outcome.ok && outcome.error.details).toStrictEqual({ sent: true, closed: true });
 		expect(service.sent).toStrictEqual([`4390 ${API_ROUTES.editIssue}`]);
 	});
 
@@ -143,5 +143,69 @@ describe("mcpApi after a lost answer", () => {
 		});
 		expect(outcome.ok).toBe(false);
 		expect(service.sent.at(-1)).toBe(`4390 ${API_ROUTES.editIssue}`);
+	});
+});
+
+// SHIP-326: a service refuses calls unrun once it starts to stop, and removes its record a moment later.
+describe("mcpApi and a stopping service", () => {
+	it("waits for the stopping service's record to go, starts a new one, and sends the call there once", async () => {
+		const old = record("old", 4390);
+		const fresh = record("new", 4391);
+		let current: ServiceRecord | null = old;
+		let readsWhileStopping = 0;
+		let refused = false;
+		const sent: string[] = [];
+		const files = {
+			read: async (): Promise<ServiceFilesState> => {
+				// The record stays for two more reads after the refusal, as when the stop is just beginning.
+				if (refused && current === old && ++readsWhileStopping > 2) current = null;
+				return {
+					record: current,
+					lock: current ?? old,
+					lockDead: false,
+					lockBroken: false,
+					lockStarting: false,
+				};
+			},
+		} as unknown as ServiceFiles;
+		const control = {
+			start: async (): Promise<Outcome<ServiceStart>> => {
+				current = fresh;
+				return {
+					ok: true,
+					value: { outcome: "started", status: { address: fresh.address, pid: fresh.pid } },
+					warnings: [],
+				} as unknown as Outcome<ServiceStart>;
+			},
+		} as unknown as ServiceControl;
+		const fetch = (async (input: string | URL | Request) => {
+			const url = new URL(String(input));
+			sent.push(`${url.port} ${url.pathname}`);
+			if (url.port === String(old.port)) {
+				refused = true;
+				return new Response(
+					JSON.stringify({
+						ok: false,
+						error: {
+							code: "service.unavailable",
+							message: "The service is stopping, so it didn't run this call. Nothing was written.",
+							details: { sent: false, reason: "stopping" },
+						},
+					}),
+					{ status: 503 },
+				);
+			}
+			return answer({ ok: true, value: { applied: true }, warnings: [] });
+		}) as typeof globalThis.fetch;
+		const api = mcpApi({ files, version: VERSION, control, log: () => undefined, fetch });
+		const outcome = await api.api.editIssue({
+			scope: { cwd: "/dev/atlas" },
+			ref: "ATL-1",
+			expected_revision: "sha256:1",
+			title: "Unkeyed",
+		});
+		expect(outcome).toStrictEqual({ ok: true, value: { applied: true }, warnings: [] });
+		expect(sent).toStrictEqual([`4390 ${API_ROUTES.editIssue}`, `4391 ${API_ROUTES.editIssue}`]);
+		expect(readsWhileStopping).toBeGreaterThan(2);
 	});
 });

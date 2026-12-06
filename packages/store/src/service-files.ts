@@ -229,6 +229,20 @@ export function staleFiles(
 	return { lock: lockStale, record: recordStale };
 }
 
+/**
+ * Whether the service of `session` stopped cleanly (or is stopping): its record is gone and its lock is still held by
+ * a live process or released. A clean stop removes the record first and never cuts a call it ran (SHIP-326), so a
+ * client cut off with no answer may then run the call another way. A crash leaves the record, or the lock with a dead
+ * process, and a new service's lock hides what happened: false for each.
+ */
+export function stoppedCleanly(state: ServiceFilesState, session: string): boolean {
+	const { record, lock } = state;
+	if (record?.session === session) return false;
+	return lock === null
+		? !state.lockStarting && !state.lockBroken
+		: lock.session === session && !state.lockDead;
+}
+
 async function ensureFolder(dataFolder: string, folder: string): Promise<void> {
 	try {
 		await mkdir(dataFolder, { recursive: true, mode: 0o700 });

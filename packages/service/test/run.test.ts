@@ -284,7 +284,7 @@ describe("running the service", () => {
 		expect(readdirSync(f.folder)).toStrictEqual([]);
 	});
 
-	it("writes its record only once watching has started, and closes watching first when it stops", async () => {
+	it("writes its record only once watching has started, and removes it before watching closes when it stops", async () => {
 		const f = files();
 		const order: string[] = [];
 		let open = (): void => undefined;
@@ -318,7 +318,8 @@ describe("running the service", () => {
 		expect((await f.read()).record?.address).toBe(result.status.address);
 		result.stop("asked");
 		await result.stopped;
-		expect(order).toStrictEqual(["start", "close, record there"]);
+		// The record goes first, so a client refused for the stop finds no service when it looks again (SHIP-326).
+		expect(order).toStrictEqual(["start", "close, record gone"]);
 	});
 
 	// SHIP-262: interrupted writes are settled before anyone can find the service, and before watching starts.
@@ -414,6 +415,111 @@ describe("running the service", () => {
 		await result.stopped;
 		expect(answered.code).toBe(0);
 		expect(answered.out).toMatch(/^200 .*"outcome":"stopped"/);
+	});
+
+	// SHIP-326: a clean stop runs no call once it begins and never cuts one it ran, so a client cut off by it with no
+	// answer knows its call never ran.
+	it("refuses a call that arrives once a stop has begun, unrun", async () => {
+		const f = files();
+		const ran: string[] = [];
+		let letClose = (): void => undefined;
+		const closing = new Promise<void>((resolve) => {
+			letClose = resolve;
+		});
+		const result = await onTestPort({
+			api: {
+				...api,
+				workspace: async () => {
+					ran.push("workspace");
+					return api.workspace();
+				},
+			},
+			files: f,
+			idleMs: 60_000,
+			version: "0.2.0-pre.1",
+			pid: process.pid,
+			// The stop holds here, still listening, until the test lets it go on.
+			watching: {
+				start: async () => undefined,
+				settled: async () => undefined,
+				close: () => closing,
+			},
+		});
+		if (result.kind !== "started") throw new Error(result.kind);
+		const { record } = await f.read();
+		result.stop("idle");
+		const response = await post(
+			result.status.address ?? "",
+			record?.token ?? "",
+			API_ROUTES.workspace,
+		);
+		expect(response.status).toBe(503);
+		expect(await response.json()).toMatchObject({
+			ok: false,
+			error: { code: "service.unavailable", details: { sent: false, reason: "stopping" } },
+		});
+		expect(ran).toStrictEqual([]);
+		// Its status still answers while it stops.
+		const status = await fetch(`${result.status.address}/v1/service`, {
+			headers: { authorization: `Bearer ${record?.token}` },
+		});
+		expect(status.status).toBe(200);
+		letClose();
+		await result.stopped;
+	});
+
+	it("waits for the calls in flight to answer before it closes their connections", async () => {
+		const f = files();
+		const log: string[] = [];
+		let entered = (): void => undefined;
+		const inCall = new Promise<void>((resolve) => {
+			entered = resolve;
+		});
+		let finish = (): void => undefined;
+		const finished = new Promise<void>((resolve) => {
+			finish = resolve;
+		});
+		let waiting = (): void => undefined;
+		const stopWaits = new Promise<void>((resolve) => {
+			waiting = resolve;
+		});
+		const result = await onTestPort({
+			api: {
+				...api,
+				workspace: async () => {
+					entered();
+					await finished;
+					return { ok: true, value: "edited", warnings: [] } as never;
+				},
+			},
+			files: f,
+			idleMs: 60_000,
+			version: "0.2.0-pre.1",
+			pid: process.pid,
+			log: (line) => {
+				log.push(line);
+				if (line.includes("stopping: waiting")) waiting();
+			},
+		});
+		if (result.kind !== "started") throw new Error(result.kind);
+		const { record } = await f.read();
+		const answer = post(result.status.address ?? "", record?.token ?? "", API_ROUTES.workspace);
+		await inCall;
+		result.stop("signal");
+		await stopWaits;
+		let stopped = false;
+		void result.stopped.then(() => {
+			stopped = true;
+		});
+		finish();
+		const response = await answer;
+		expect(await response.json()).toStrictEqual({ ok: true, value: "edited", warnings: [] });
+		await result.stopped;
+		expect(stopped).toBe(true);
+		expect(log.some((line) => / stopping: waiting for 1 call\(s\) in flight$/.test(line))).toBe(
+			true,
+		);
+		expect(log.at(-1)).toMatch(/ stopped: signal$/);
 	});
 
 	it("answers a project add or relocate, and a mount or unmount, only once watching has followed it", async () => {

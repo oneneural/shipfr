@@ -15,10 +15,12 @@ import { describe, expect, it } from "vitest";
 import { spawns } from "../../../test/timeouts.ts";
 import {
 	createServiceFiles,
+	type ServiceFilesState,
 	type ServiceLock,
 	type ServiceRecord,
 	serviceLockFor,
 	staleFiles,
+	stoppedCleanly,
 } from "../src/index.ts";
 import { failing, type Step } from "./failing-ops.ts";
 import { tempFolder } from "./temp.ts";
@@ -281,5 +283,42 @@ describe("stale service files", () => {
 		await files.writeRecord(recordOf(dead));
 		expect(await files.removeStale({ unreachable: false })).toBe(true);
 		expect(readdirSync(files.folder)).toStrictEqual([]);
+	});
+});
+
+// SHIP-326: a client cut off with no answer runs its call another way only after a clean stop.
+describe("a service that stopped cleanly", () => {
+	const state = (over: Partial<ServiceFilesState>): ServiceFilesState => ({
+		record: null,
+		lock: null,
+		lockDead: false,
+		lockBroken: false,
+		lockStarting: false,
+		...over,
+	});
+	const mine = lockOf("s1");
+	const next = lockOf("s2");
+
+	it("is one whose record is gone and whose lock it still holds, or has released", () => {
+		expect(stoppedCleanly(state({ lock: mine }), "s1")).toBe(true);
+		expect(stoppedCleanly(state({}), "s1")).toBe(true);
+	});
+
+	it("is not one whose record is still there, live or crashed", () => {
+		expect(stoppedCleanly(state({ lock: mine, record: recordOf(mine) }), "s1")).toBe(false);
+		expect(
+			stoppedCleanly(state({ lock: mine, lockDead: true, record: recordOf(mine) }), "s1"),
+		).toBe(false);
+	});
+
+	it("is not one that crashed after its stop began: its lock's process is gone", () => {
+		expect(stoppedCleanly(state({ lock: mine, lockDead: true }), "s1")).toBe(false);
+	});
+
+	it("can't be told once another service starts", () => {
+		expect(stoppedCleanly(state({ lock: next }), "s1")).toBe(false);
+		expect(stoppedCleanly(state({ lock: next, record: recordOf(next) }), "s1")).toBe(false);
+		expect(stoppedCleanly(state({ lockStarting: true }), "s1")).toBe(false);
+		expect(stoppedCleanly(state({ lockBroken: true }), "s1")).toBe(false);
 	});
 });

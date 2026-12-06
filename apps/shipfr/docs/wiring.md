@@ -53,7 +53,11 @@ It runs in-process instead when:
 
 - no service runs;
 - nothing listens at its address (the request was never sent);
+- the service refused the call because it is stopping (`details.reason: "stopping"`: it never ran);
+- the connection closed with no answer and the service's files show it stopped cleanly (`closedUnanswered` and `stoppedCleanly`): a clean stop never cuts a call it ran ([HTTP API](../../../packages/service/docs/http-api.md#lifecycle));
 - the service is another version, with a `service.version_mismatch` warning.
+
+Any other call that was sent and lost its answer is reported, never run again: it may have been applied.
 
 ### `src/service-control.ts`
 
@@ -82,7 +86,7 @@ Tests pass their own `browser` in `AppIo`.
 
 The `ShipfrApi` the MCP server gets: always through the service, never in-process.
 
-- Each call reads the record. With none or a stale one, it starts the service through `ServiceControl`, and a call that was never sent is sent once more.
+- Each call reads the record. With none or a stale one, it starts the service through `ServiceControl`, and a call that never ran is sent once more: never sent, refused by a stopping service (after its record is gone, up to 5 s), or cut off with no answer by a clean stop, as the CLI judges it.
 - A keyed write or a holder's claim call whose answer was lost is sent once more too, after the service that lost it answers its status again or is gone (up to 5 s).
 - A running service of another version is the error `service.version_mismatch`.
 

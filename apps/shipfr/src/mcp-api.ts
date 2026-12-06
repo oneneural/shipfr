@@ -2,6 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { answerLost, createServiceClient, neverSent } from "@shipfr/client";
 import type { Outcome, ServiceControl, ShipfrApi, ShipfrError } from "@shipfr/contracts";
 import type { ServiceFiles } from "@shipfr/store";
+import { neverRan } from "./routed-api.ts";
 
 export interface McpApiDeps {
 	readonly files: ServiceFiles;
@@ -31,8 +32,9 @@ export interface McpApi {
 /**
  * What MCP calls: every method goes through the one local service (doc-3), so however many agents connect there
  * is one write authority. Each call reads the service's record; with none, or a stale one, it starts the service
- * first. A call that never reached the service (it exited between the read and the send) starts it and is sent
- * once more. One that was sent and lost its answer may have applied: a write with an idempotency key is sent once
+ * first. A call that never ran there (the service exited between the read and the send, refused it because it was
+ * stopping, or stopped cleanly and closed the connection with no answer, SHIP-326) starts it and is sent once more.
+ * One that was sent and lost its answer may have applied: a write with an idempotency key is sent once
  * more, since the key makes it apply at most once (the repeat gets the first result); anything else is reported
  * and never sent again. Before that one resend it waits until the service that lost the answer answers again or is
  * gone: a service killed mid-call looks alive for a moment, and a resend sent to it then is lost too.
@@ -57,19 +59,22 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 		return starting;
 	};
 
-	/** The client for the running service, starting it when none runs. */
-	const client = async (): Promise<Outcome<ShipfrApi>> => {
+	/** The client for the running service and its session, starting it when none runs. */
+	const client = async (): Promise<Outcome<{ api: ShipfrApi; session: string }>> => {
 		for (let attempt = 0; attempt < 2; attempt += 1) {
 			const { record, lock, lockDead } = await deps.files.read();
 			if (record !== null && lock !== null && !lockDead && lock.session === record.session) {
 				if (record.version !== deps.version) return mismatch(record.version, deps.version);
 				return {
 					ok: true,
-					value: createServiceClient({
-						address: record.address,
-						token: record.token,
-						...(deps.fetch === undefined ? {} : { fetch: deps.fetch }),
-					}),
+					value: {
+						session: record.session,
+						api: createServiceClient({
+							address: record.address,
+							token: record.token,
+							...(deps.fetch === undefined ? {} : { fetch: deps.fetch }),
+						}),
+					},
 					warnings: [],
 				};
 			}
@@ -104,23 +109,36 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 		}
 	};
 
+	/**
+	 * After a refusal from a stopping service: waits until its record is gone (it is removed as the stop begins), so
+	 * the next call starts a new service instead of finding the stopping one. Gives up after `settleMs`.
+	 */
+	const awaitGone = async (session: string): Promise<void> => {
+		const deadline = Date.now() + (deps.settleMs ?? 5_000);
+		while ((await deps.files.read()).record?.session === session && Date.now() < deadline) {
+			await delay(SETTLE_POLL_MS);
+		}
+	};
+
 	const through =
 		<K extends keyof ShipfrApi>(method: K) =>
 		async (...args: Parameters<ShipfrApi[K]>): Promise<Awaited<ReturnType<ShipfrApi[K]>>> => {
 			type Result = Awaited<ReturnType<ShipfrApi[K]>>;
 			const run = (api: ShipfrApi): Promise<Result> =>
 				(api[method] as (...a: Parameters<ShipfrApi[K]>) => Promise<Result>)(...args);
-			// Nothing was listening: the service went away since its record was read. Nothing happened, so start it
-			// again and send the call once more.
+			// The call never ran: nothing was listening (the service went away since its record was read), or it was
+			// stopping. Nothing happened, so start it again and send the call once more.
 			let unsentRetries = 1;
 			// The answer was lost after the call was sent: only a keyed write or a holder's own claim call may go again.
 			let lostResends = isKeyedWrite(method, args[0]) || isHolderCall(method) ? 1 : 0;
 			for (;;) {
-				const api = await client();
-				if (!api.ok) return api as Result;
-				const outcome = await run(api.value);
-				if (neverSent(outcome) && unsentRetries > 0) {
+				const found = await client();
+				if (!found.ok) return found as Result;
+				const { api, session } = found.value;
+				const outcome = await run(api);
+				if (unsentRetries > 0 && (await neverRan(outcome, deps.files, session))) {
 					unsentRetries -= 1;
+					if (stopping(outcome)) await awaitGone(session);
 					continue;
 				}
 				if (answerLost(outcome) && lostResends > 0) {
@@ -198,8 +216,8 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 			importFile: through("importFile"),
 		},
 		async ensure() {
-			const api = await client();
-			return api.ok ? { ok: true, value: null, warnings: [] } : api;
+			const found = await client();
+			return found.ok ? { ok: true, value: null, warnings: [] } : found;
 		},
 		async serviceVersion() {
 			const { record, lock, lockDead } = await deps.files.read();
@@ -249,6 +267,11 @@ function isHolderCall(method: keyof ShipfrApi): boolean {
 		method === "startExecution" ||
 		method === "resumeExecution"
 	);
+}
+
+/** The service's refusal of a call because it was stopping. */
+function stopping(outcome: Outcome<unknown>): boolean {
+	return neverSent(outcome) && !outcome.ok && outcome.error.details?.reason === "stopping";
 }
 
 function mismatch(running: string, mine: string): Outcome<never> {
