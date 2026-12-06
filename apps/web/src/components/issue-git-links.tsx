@@ -265,9 +265,11 @@ export function IssueGitLinks({
 									</span>
 									<Button
 										size="sm"
-										variant="destructive"
+										variant="outline"
 										type="submit"
 										data-git-link-remove-send=""
+										// A filled destructive button falls below 4.5:1 in dark: the word carries the colour.
+										className="text-destructive"
 										autoFocus
 										disabled={sending}
 									>
