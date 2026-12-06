@@ -879,7 +879,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "doc_update",
 		title: "Update a document",
 		description:
-			"Replaces a document's body, keeping its frontmatter byte for byte, and sets or clears its title, status, date or superseded_by, one value each (as `shipfr doc update --json`). expected_revision is required: the revision from doc_show. A document changed since, by anyone, is conflict.stale_revision with details.current_revision and nothing is written: show it again before retrying. Setting a key on a document without frontmatter is edit.refused. Pass a new idempotency_key (a UUID) so the call can be sent again safely if its answer is lost.",
+			"Replaces a document's body, keeping its frontmatter byte for byte, and sets or clears its title, status, date, superseded_by, type and owner, one value each, or records a review (as `shipfr doc update --json` and `shipfr doc review --json`). expected_revision is required: the revision from doc_show. A document changed since, by anyone, is conflict.stale_revision with details.current_revision and nothing is written: show it again before retrying. On a document without frontmatter, setting only lifecycle keys (status, type, owner, superseded_by, review) adds a new frontmatter block at its start and keeps every other byte; any other key there, or any key on a frontmatter that can't be read, is edit.refused. doc_show and doc_list give review_state: current, or changed once the body changed since the review (a hint, never an error). Pass a new idempotency_key (a UUID) so the call can be sent again safely if its answer is lost.",
 		schema: docUpdateSchema,
 		command: "doc.update",
 		readOnly: false,

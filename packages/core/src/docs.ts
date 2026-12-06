@@ -11,9 +11,10 @@ import {
 	type MountView,
 	type Outcome,
 	type ProjectDetail,
+	type ReviewState,
 	type SkippedFile,
 } from "@shipfr/contracts";
-import { documentRevision, parseDocument } from "@shipfr/markdown";
+import { documentRevision, parseDocument, revisionOf } from "@shipfr/markdown";
 import { type BacklinkPorts, linkedDocuments, linkedIssues, wikiMatcher } from "./backlinks.ts";
 import { checkPathForm, isMarkdownName, isWithin, joinPath, relativeTo } from "./doc-paths.ts";
 import { type Exclusions, exclusionsOf, isDefaultExcluded } from "./exclusions.ts";
@@ -106,7 +107,14 @@ export async function listDocs(
 		documents.push(summary);
 	}
 	documents.sort((a, b) => compare(a.path, b.path));
-	warnings.push(...recordWarnings(records, supersededBy, new Set(documents.map((d) => d.path))));
+	warnings.push(
+		...recordWarnings(
+			records,
+			supersededBy,
+			new Set(documents.map((d) => d.path)),
+			new Set(owner.keys()),
+		),
+	);
 	const kept = skipped.filter((file) => shown(file.mount));
 	kept.sort((a, b) => compare(a.path, b.path));
 
@@ -243,7 +251,7 @@ export async function readRecords(
 	return { ids, supersededBy, paths };
 }
 
-/** A document shown with the warnings only the whole project tells: a record ID another has, a `superseded_by` none has. */
+/** A document shown with the warnings only the whole project tells: a record ID another has, a `superseded_by` none is. */
 async function withRecordWarnings(
 	content: ContentReader,
 	project: ProjectDetail,
@@ -256,6 +264,7 @@ async function withRecordWarnings(
 		records.ids,
 		later === null ? [] : [[document.path, later]],
 		new Set([document.path]),
+		new Set(records.paths),
 	);
 	return found.length === 0
 		? document
@@ -264,12 +273,14 @@ async function withRecordWarnings(
 
 /**
  * `document.duplicate_id` for each record ID that more than one document has, naming every path, and
- * `link.document_unresolved` for each `superseded_by` that names no record: those about the documents in `shown`.
+ * `link.document_unresolved` for each `superseded_by` that names no record and no document path (`paths`, every
+ * document the mounts list): those about the documents in `shown`.
  */
 function recordWarnings(
 	ids: ReadonlyMap<string, readonly string[]>,
 	supersededBy: readonly (readonly [string, string])[],
 	shown: ReadonlySet<string>,
+	paths: ReadonlySet<string>,
 ): Diagnostic[] {
 	const warnings: Diagnostic[] = [];
 	for (const [id, paths] of [...ids].sort(([a], [b]) => compare(a, b))) {
@@ -283,7 +294,7 @@ function recordWarnings(
 		});
 	}
 	for (const [path, later] of supersededBy) {
-		if (!shown.has(path) || ids.has(later)) continue;
+		if (!shown.has(path) || ids.has(later) || paths.has(later)) continue;
 		warnings.push({
 			code: "link.document_unresolved",
 			severity: "warning",
@@ -491,12 +502,33 @@ export async function readDocumentFile(
 			modified_at: read.modifiedAt,
 			id: record.id?.id ?? null,
 			status: record.status,
+			type: record.type,
+			owner: record.owner,
+			reviewed_at: record.reviewedAt,
+			review_state: reviewStateOf(record.reviewedRevision, parsed.body),
+			superseded_by: record.supersededBy,
 			frontmatter: parsed.frontmatter,
 			body: parsed.body,
 			frontmatter_source: parsed.frontmatterSource,
 			diagnostics: [...parsed.diagnostics, ...record.diagnostics],
 		},
 	};
+}
+
+const encoder = new TextEncoder();
+
+/**
+ * The revision of a document's body alone (ADR 0027): `sha256:` and the hex digest of its text after the frontmatter,
+ * as UTF-8. What `reviewed_revision` records, so a change to the frontmatter alone keeps a review current.
+ */
+export function bodyRevision(body: string): string {
+	return revisionOf(encoder.encode(body));
+}
+
+/** `current` while the body is the one reviewed, `changed` after it changed, null when no review is recorded. */
+function reviewStateOf(reviewed: string | null, body: string): ReviewState | null {
+	if (reviewed === null) return null;
+	return reviewed === bodyRevision(body) ? "current" : "changed";
 }
 
 /**

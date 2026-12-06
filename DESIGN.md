@@ -274,7 +274,7 @@ What each surface shows without a click:
 | Issue row | Status icon, ID, title, priority icon, up to two labels then `+n`, assignee or claiming agent with a live dot, linked-doc indicator, updated time (`now`, `18 m`, `3 h`, `2 d`, then a date; the full time on hover) |
 | Issue page | Title; objective and acceptance criteria as a checklist near the top; the properties rail (status, criteria progress, the plan's revision and review state, priority, assignee, claim owner and last heartbeat, milestone, labels, dependencies and blockers, linked docs, branch); the Git links, each with its proof (a pull request merged only as told, a branch never), adding, marking merged and removing in place; then activity |
 | Board card | ID, title, priority, claim owner, blocked flag (the column is the status) |
-| Document page | The file's path, revision, Edit (or Read-only and why), what links to it (Linked from: documents, then issues); while editing, the save state and a conflict banner when needed |
+| Document page | The file's path, revision, Edit (or Read-only and why), what links to it (Linked from: documents, then issues), its lifecycle at the top of its properties (type, status, owner, superseded by, and the review with "changed since" marked by an amber warning icon); while editing, the save state and a conflict banner when needed |
 | Agents view | Each agent with a live claim: what it works on, its last heartbeat as `12 s ago`, Waiting for you with the question, its phase and latest word, the claim's end; then recent handoffs and submits |
 
 Secondary detail (raw history, settings) lives one level down. Never turn an issue into a long form.

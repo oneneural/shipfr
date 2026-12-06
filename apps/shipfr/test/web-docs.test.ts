@@ -166,7 +166,14 @@ describe.skipIf(browser === null)("docs in a browser (SHIP-13.5)", () => {
 				page,
 				`[...document.querySelectorAll("[data-property^='fm:']")].map((p) => p.dataset.property + "=" + p.querySelector("dd").textContent)`,
 			),
-		).toStrictEqual(["fm:title=Import recovery", "fm:owner=platform", "fm:tags=importrecovery"]);
+		).toStrictEqual(["fm:title=Import recovery", "fm:tags=importrecovery"]);
+		// SHIP-330.4: `owner` is a lifecycle key (ADR 0027), shown in its own group rather than twice.
+		expect(
+			await js(
+				page,
+				`document.querySelector('[data-property="lifecycle:owner"] [data-edit="owner"]').textContent`,
+			),
+		).toBe("platform");
 		expect(
 			await js(
 				page,

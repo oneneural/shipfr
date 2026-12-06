@@ -499,7 +499,9 @@ export const docUpdateSchema = exact<DocUpdateArgs>()(
 		title: text.nullable().describe("Sets the frontmatter title; null clears it.").exactOptional(),
 		status: text
 			.nullable()
-			.describe("Sets the frontmatter status; null clears it.")
+			.describe(
+				"Sets the frontmatter status: one of proposed, accepted, superseded, deprecated for a decision record, any one line for another document (draft, proposed, accepted, deprecated, superseded are usual); null clears it.",
+			)
 			.exactOptional(),
 		date: text
 			.nullable()
@@ -507,7 +509,27 @@ export const docUpdateSchema = exact<DocUpdateArgs>()(
 			.exactOptional(),
 		superseded_by: text
 			.nullable()
-			.describe("Sets superseded_by to a record ID (decision-43); null clears it.")
+			.describe(
+				"Sets superseded_by to the document that replaces this one: a record ID (decision-43) or a document path from the project root (docs/search-v2.md); null clears it.",
+			)
+			.exactOptional(),
+		type: text
+			.nullable()
+			.describe(
+				"Sets the document's type, a lowercase slug (spec, adr, guide, research, runbook, note are usual); null clears it.",
+			)
+			.exactOptional(),
+		owner: text
+			.nullable()
+			.describe(
+				"Sets who looks after the document, a person or an agent, one line; null clears it.",
+			)
+			.exactOptional(),
+		review: z
+			.boolean()
+			.describe(
+				"true records a review: reviewed_at today (UTC) and reviewed_revision, the SHA-256 of the body as it is now, in one write. Not with body: save the body first. false clears both.",
+			)
 			.exactOptional(),
 		idempotency_key: idempotencyKey,
 	}),

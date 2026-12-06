@@ -3,6 +3,7 @@ import type {
 	DocList,
 	DocMountResult,
 	DocShow,
+	DocumentSummary,
 	DocWriteResult,
 } from "@shipfr/contracts";
 import {
@@ -55,14 +56,23 @@ Nothing is mounted. Mount a folder or a Markdown file with \`shipfr doc mount <p
 	if (list.documents.length === 0) {
 		lines.push("", "No documents.");
 	} else {
-		// Records (ADR 0017) show their ID and status, when the list has any.
-		const records = list.documents.some((document) => document.id !== null);
-		const cells = list.documents.map((document) =>
-			records
-				? [document.path, document.id ?? "", document.status ?? "", document.title]
-				: [document.path, document.title],
-		);
-		const head = records ? ["PATH", "ID", "STATUS", "TITLE"] : ["PATH", "TITLE"];
+		// Records (ADR 0017) show their ID, and a lifecycle (ADR 0027) its keys: each column only when a document has it.
+		const has = (pick: (document: DocumentSummary) => string | null): boolean =>
+			list.documents.some((document) => pick(document) !== null);
+		const shownColumns: [string, (document: DocumentSummary) => string | null][] = [
+			["ID", (document) => document.id],
+			["TYPE", (document) => document.type],
+			["STATUS", (document) => document.status],
+			["OWNER", (document) => document.owner],
+			["REVIEWED", (document) => reviewLabel(document)],
+		];
+		const picked = shownColumns.filter(([, pick]) => has(pick));
+		const cells = list.documents.map((document) => [
+			document.path,
+			...picked.map(([, pick]) => pick(document) ?? ""),
+			document.title,
+		]);
+		const head = ["PATH", ...picked.map(([name]) => name), "TITLE"];
 		lines.push(
 			"",
 			...columns([head, ...cells]).map((line, i) => (i === 0 ? style.dim(line) : line)),
@@ -92,7 +102,7 @@ export function docShow(
 	const fields: [string, string][] = [
 		["Path", `${document.path}  ${shortRevision(document.revision)}`],
 		...optional("ID", document.id),
-		...optional("Status", document.status),
+		...lifecycleFields(document),
 		["Mount", document.mount],
 		["Project", projectLine(project, ctx)],
 		["Modified", document.modified_at],
@@ -156,7 +166,7 @@ export function docWrite(result: DocWriteResult, ctx: HumanContext): string {
 	const fields: [string, string][] = [
 		["Title", document.title],
 		...optional("ID", document.id),
-		...optional("Status", document.status),
+		...lifecycleFields(document),
 		["Mount", document.mount],
 		[
 			"Revision",
@@ -196,4 +206,22 @@ export function docAppend(result: DocAppendResult, ctx: HumanContext): string {
 ${style.ok(what)}
 ${labelled(fields, style).join("\n")}
 `;
+}
+
+/** A document's lifecycle (ADR 0027) as labelled lines: only the keys it has. */
+function lifecycleFields(document: DocumentSummary): [string, string][] {
+	return [
+		...optional("Type", document.type),
+		...optional("Status", document.status),
+		...optional("Owner", document.owner),
+		...optional("Reviewed", reviewLabel(document)),
+		...optional("Superseded by", document.superseded_by),
+	];
+}
+
+/** When it was reviewed, with "changed since review" once the body changed after it (a hint, never an error). */
+function reviewLabel(document: DocumentSummary): string | null {
+	if (document.review_state === null) return null;
+	const when = document.reviewed_at ?? "yes";
+	return document.review_state === "changed" ? `${when}, changed since review` : when;
 }

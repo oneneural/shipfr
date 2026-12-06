@@ -765,6 +765,7 @@ export function createFileContentStore({
 				...(edit.body === undefined ? {} : { body: edit.body }),
 				...(edit.source === undefined ? {} : { source: edit.source }),
 				expectedRevision: edit.expectedRevision,
+				...(edit.insertFrontmatter === true ? { insertFrontmatter: true } : {}),
 			});
 			if (!result.ok) {
 				const { error } = result;

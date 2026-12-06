@@ -67,6 +67,7 @@ export type CommandName =
 	| "doc.create"
 	| "doc.update"
 	| "doc.append"
+	| "doc.review"
 	| "doc.mount"
 	| "doc.unmount"
 	| "import.backlog-md"

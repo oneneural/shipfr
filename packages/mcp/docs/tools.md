@@ -137,8 +137,9 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
 - `doc_create`, as `shipfr doc create`
   - Arguments: `path` (a new `.md` file inside a mount, or with `series` the folder for the record), `series?`, `title?` and `status?` (with `series` only), `body?`, `idempotency_key?`
   - `data`: `DocWriteResult`: `change` `created`, the `document` with its `revision`
-- `doc_update`, as `shipfr doc update`
-  - Arguments: `path` (or a record ID), `expected_revision`, `body?`, and `title?`, `status?`, `date?`, `superseded_by?` (`null` clears one), `idempotency_key?`
+- `doc_update`, as `shipfr doc update` and `shipfr doc review`
+  - Arguments: `path` (or a record ID), `expected_revision`, `body?`, and `title?`, `status?`, `date?`, `superseded_by?` (a record ID or a document path), `type?`, `owner?` (`null` clears one), `review?` (`true` records a review of the body as it is, `false` clears it; not with `body`), `idempotency_key?`
+  - On a document without frontmatter, setting only lifecycle keys (`status`, `type`, `owner`, `superseded_by`, `review`) adds a frontmatter block at its start; `doc_show` and `doc_list` give `review_state` (`current`, `changed`, null) ([ADR 0027](../../../docs/adr/0027-connected-documents.md#2026-12-06-lifecycle-as-built-ship-3304))
   - `data`: `DocWriteResult`: `change` `updated` or `unchanged`, the `document` read back, `previous_revision`
 - `doc_append`, as `shipfr doc append`
   - Arguments: `path` (or a record ID), `expected_revision`, `heading` (`## Notes` also fixes the level), `heading_line?` (from an `ambiguous_heading` refusal's `candidates`), `text`, `idempotency_key?`

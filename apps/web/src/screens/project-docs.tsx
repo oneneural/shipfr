@@ -26,6 +26,7 @@ import { docQuery, docsQuery } from "../api.ts";
 import { AppendHere } from "../components/append-here.tsx";
 import { CopyCommand } from "../components/copy-command.tsx";
 import { DocEditor } from "../components/doc-editor.tsx";
+import { DocLifecycle } from "../components/doc-lifecycle.tsx";
 import {
 	type DocLinks,
 	type HeadingAppending,
@@ -33,6 +34,7 @@ import {
 	plainClick,
 } from "../components/markdown.tsx";
 import { Problems } from "../components/problems.tsx";
+import { Property } from "../components/property.tsx";
 import { StatusIcon } from "../components/status-icon.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Kbd } from "../components/ui/kbd.tsx";
@@ -49,6 +51,7 @@ import {
 	foldersOf,
 	frontmatterEntries,
 	isMissingDocument,
+	LIFECYCLE_KEYS,
 	REFUSAL_TEXT,
 	recordStatusTone,
 	resolveDocLink,
@@ -730,6 +733,9 @@ function DocumentView({
 							<Rail
 								shown={shown}
 								projectRef={ref}
+								projectUid={project.uid}
+								listed={listed}
+								editable={canEdit}
 								part="links"
 								contents={<Contents sections={sections} stacked />}
 							/>
@@ -752,12 +758,24 @@ function DocumentView({
 								/>
 							)}
 						</article>
-						{wide ? null : <Rail shown={shown} projectRef={ref} part="properties" />}
+						{wide ? null : (
+							<Rail
+								shown={shown}
+								projectRef={ref}
+								projectUid={project.uid}
+								listed={listed}
+								editable={canEdit}
+								part="properties"
+							/>
+						)}
 					</div>
 					{wide ? (
 						<Rail
 							shown={shown}
 							projectRef={ref}
+							projectUid={project.uid}
+							listed={listed}
+							editable={canEdit}
 							part="beside"
 							contents={<Contents sections={sections} stacked={false} />}
 						/>
@@ -1040,18 +1058,29 @@ function BodySkeleton(): ReactElement {
 function Rail({
 	shown,
 	projectRef: ref,
+	projectUid,
+	listed,
+	editable,
 	part,
 	contents,
 }: {
 	shown: DocShow;
 	projectRef: string;
+	projectUid: string;
+	/** The project's documents, for the lifecycle's choices (ADR 0027). */
+	listed: DocList["documents"] | undefined;
+	/** Whether its lifecycle can be changed here: a writable mount of a writable project. */
+	editable: boolean;
 	part: "beside" | "links" | "properties";
 	/** The table of contents, after what links here, beside the text and above it (SHIP-305.2). */
 	contents?: ReactNode;
 }): ReactElement {
 	const { document } = shown;
 	const wide = part === "beside";
-	const entries = frontmatterEntries(document.frontmatter);
+	// The lifecycle's keys show in their own group above the rest of the frontmatter, not twice.
+	const entries = frontmatterEntries(document.frontmatter).filter(
+		(entry) => !LIFECYCLE_KEYS.has(entry.key),
+	);
 	const [allLinks, setAllLinks] = useState(false);
 	const total = shown.linked_documents.length + shown.linked_issues.length;
 	// Stacked, the first few links in their order (documents first), with a button for the rest.
@@ -1112,6 +1141,13 @@ function Rail({
 				<section aria-label="Properties">
 					<h2 className="pb-1 font-semibold text-sm">Properties</h2>
 					<dl className={wide ? "flex flex-col" : "grid grid-cols-2 gap-x-6"}>
+						<DocLifecycle
+							shown={shown}
+							projectUid={projectUid}
+							projectRef={ref}
+							listed={listed ?? []}
+							editable={editable}
+						/>
 						{entries.map(({ key, value }) => (
 							<Property key={`fm:${key}`} label={key} data={`fm:${key}`}>
 								{value.kind === "empty" ? (
@@ -1218,24 +1254,4 @@ function sizeText(bytes: number): string {
 	if (bytes < 1024) return `${bytes} B`;
 	if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
 	return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
-
-function Property({
-	label,
-	data,
-	children,
-}: {
-	label: string;
-	data?: string;
-	children: ReactNode;
-}): ReactElement {
-	return (
-		<div
-			data-property={data}
-			className="flex flex-col gap-1 border-b border-border/60 py-2 last:border-b-0"
-		>
-			<dt className="break-all text-muted-foreground text-xs">{label}</dt>
-			<dd className="min-w-0 text-sm">{children}</dd>
-		</div>
-	);
 }

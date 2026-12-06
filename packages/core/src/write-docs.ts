@@ -13,7 +13,13 @@ import {
 import { checkActor } from "./archive-project.ts";
 import { slugOf } from "./create-issue.ts";
 import { checkPathForm, isMarkdownName, isWithin, joinPath, relativeTo } from "./doc-paths.ts";
-import { findDocument, findDocumentOrRecord, readRecords, refusedDocument } from "./docs.ts";
+import {
+	bodyRevision,
+	findDocument,
+	findDocumentOrRecord,
+	readRecords,
+	refusedDocument,
+} from "./docs.ts";
 import { parseExpectedRevision, short } from "./edit-issue.ts";
 import { publish } from "./events.ts";
 import { exclusionsOf, isDefaultExcluded } from "./exclusions.ts";
@@ -34,9 +40,11 @@ import type {
 } from "./ports.ts";
 import { entryOf, viewProject } from "./project-view.ts";
 import {
+	isDocumentType,
 	isRecordDate,
 	isRecordStatus,
 	isSeries,
+	isSupersededBy,
 	numberInName,
 	parseRecordId,
 } from "./record-ids.ts";
@@ -186,7 +194,8 @@ export async function createDoc(
 
 /**
  * Updates a document (ADR 0017): replaces its body, keeping its frontmatter byte for byte, and sets or clears `title`,
- * `status`, `date` and `superseded_by`, one value splice each; or replaces its whole text with `source`, as typed, its
+ * `status`, `date`, `superseded_by`, `type`, `owner` and a review (`reviewed_at` and `reviewed_revision`, ADR 0027),
+ * one value splice each, giving a document with no frontmatter a new block when only lifecycle keys are set; or replaces its whole text with `source`, as typed, its
  * byte order mark and the line endings of the lines it leaves alone kept (SHIP-305.5). Only if the document still has
  * the revision the caller read: a change since, by ShipFR or anything else, is `conflict.stale_revision`, and nothing
  * is written.
@@ -269,11 +278,15 @@ export async function updateDoc(
 						{ status: changes.value.status },
 					);
 				}
+				const fields = fieldsOf(changes.value, ports.clock.now(), document.body);
 				const edit: DocumentEdit = {
-					fields: fieldsOf(changes.value),
+					fields,
 					...(changes.value.body === undefined ? {} : { body: changes.value.body }),
 					...(changes.value.source === undefined ? {} : { source: changes.value.source }),
 					expectedRevision: revision,
+					...(fields.every((field) => field.value === null || LIFECYCLE_KEYS.has(field.key))
+						? { insertFrontmatter: true }
+						: {}),
 				};
 				const write = await ports.content.editDocument(
 					current.path,
@@ -316,7 +329,7 @@ export async function updateDoc(
 							"edit.refused",
 							`${document.path} has no frontmatter ShipFR can edit key by key, so it was not edited.`,
 							{
-								hint: "ShipFR never adds or fixes a document's frontmatter: edit it by hand, or replace only the body.",
+								hint: "ShipFR adds a frontmatter only for lifecycle keys (status, type, owner, superseded_by, a review) and never fixes one: edit it by hand, or replace only the body.",
 								details: { path: document.path, diagnostics: write.diagnostics },
 							},
 						);
@@ -477,21 +490,48 @@ interface UpdateValues {
 	readonly status?: string | null;
 	readonly date?: string | null;
 	readonly superseded_by?: string | null;
+	readonly type?: string | null;
+	readonly owner?: string | null;
+	/** True records a review of the body as it is; false clears it. */
+	readonly review?: boolean;
 }
 
+/** The keys a document's lifecycle has (ADR 0027): setting only these gives a document with no frontmatter a new block. */
+const LIFECYCLE_KEYS: ReadonlySet<string> = new Set([
+	"status",
+	"type",
+	"owner",
+	"superseded_by",
+	"reviewed_at",
+	"reviewed_revision",
+]);
+
 function checkUpdate(input: Omit<UpdateDocInput, "scope">): Outcome<UpdateValues> {
-	const { body, title, status, date, superseded_by } = input;
+	const { body, title, status, date, superseded_by, type, owner, review } = input;
 	if (input.source !== undefined) return checkSource(input);
 	if (
 		body === undefined &&
 		title === undefined &&
 		status === undefined &&
 		date === undefined &&
-		superseded_by === undefined
+		superseded_by === undefined &&
+		type === undefined &&
+		owner === undefined &&
+		review === undefined
 	) {
 		return invalid(
-			"Give a new body, or a key to set or clear (title, status, date, superseded_by).",
+			"Give a new body, or a key to set or clear (title, status, date, superseded_by, type, owner, review).",
 			"empty",
+			{},
+		);
+	}
+	if (review !== undefined && typeof review !== "boolean") {
+		return invalid("`review` is true, to record a review, or false, to clear it.", "review", {});
+	}
+	if (review === true && body !== undefined) {
+		return invalid(
+			"A review records the body as it is: save the body first, then record the review.",
+			"review",
 			{},
 		);
 	}
@@ -516,6 +556,8 @@ function checkUpdate(input: Omit<UpdateDocInput, "scope">): Outcome<UpdateValues
 		["status", status],
 		["date", date],
 		["superseded_by", superseded_by],
+		["type", type],
+		["owner", owner],
 	] as const) {
 		const problem = line(key, value);
 		if (problem !== null) return problem;
@@ -529,13 +571,20 @@ function checkUpdate(input: Omit<UpdateDocInput, "scope">): Outcome<UpdateValues
 			},
 		);
 	}
-	if (typeof superseded_by === "string" && parseRecordId(superseded_by) === null) {
+	if (typeof superseded_by === "string" && !isSupersededBy(superseded_by)) {
 		return invalid(
-			`${JSON.stringify(superseded_by)} is not a record ID such as decision-42.`,
+			`${JSON.stringify(superseded_by)} is neither a record ID such as decision-42 nor a document path from the project root.`,
 			"superseded_by",
 			{
 				superseded_by,
 			},
+		);
+	}
+	if (typeof type === "string" && !isDocumentType(type)) {
+		return invalid(
+			`${JSON.stringify(type)} is not a document type: a lowercase slug such as spec, guide or runbook.`,
+			"type",
+			{ type },
 		);
 	}
 	return success({
@@ -544,6 +593,9 @@ function checkUpdate(input: Omit<UpdateDocInput, "scope">): Outcome<UpdateValues
 		...(status === undefined ? {} : { status }),
 		...(date === undefined ? {} : { date }),
 		...(superseded_by === undefined ? {} : { superseded_by }),
+		...(type === undefined ? {} : { type }),
+		...(owner === undefined ? {} : { owner }),
+		...(review === undefined ? {} : { review }),
 	});
 }
 
@@ -555,7 +607,10 @@ function checkSource(input: Omit<UpdateDocInput, "scope">): Outcome<UpdateValues
 		input.title !== undefined ||
 		input.status !== undefined ||
 		input.date !== undefined ||
-		input.superseded_by !== undefined
+		input.superseded_by !== undefined ||
+		input.type !== undefined ||
+		input.owner !== undefined ||
+		input.review !== undefined
 	) {
 		return invalid(
 			"A whole source replaces the document alone: send it without a body or a key.",
@@ -571,14 +626,28 @@ function checkSource(input: Omit<UpdateDocInput, "scope">): Outcome<UpdateValues
 	return success({ source });
 }
 
-/** The frontmatter values an update splices, in the order a missing one is inserted. */
-function fieldsOf(values: UpdateValues): DocumentEdit["fields"] {
+/**
+ * The frontmatter values an update splices, in the order a missing one is inserted. A review records today's date in
+ * UTC, as a new record's `date`, and the revision of `body`, the body as it is now.
+ */
+function fieldsOf(values: UpdateValues, now: Date, body: string): DocumentEdit["fields"] {
 	const fields: { key: string; value: string | null; quote?: boolean }[] = [];
 	if (values.title !== undefined) fields.push({ key: "title", value: values.title, quote: true });
 	if (values.date !== undefined) fields.push({ key: "date", value: values.date, quote: true });
+	if (values.type !== undefined) fields.push({ key: "type", value: values.type });
 	if (values.status !== undefined) fields.push({ key: "status", value: values.status });
+	if (values.owner !== undefined) fields.push({ key: "owner", value: values.owner });
 	if (values.superseded_by !== undefined) {
 		fields.push({ key: "superseded_by", value: values.superseded_by });
+	}
+	if (values.review !== undefined) {
+		const reviewed = values.review;
+		fields.push({
+			key: "reviewed_at",
+			value: reviewed ? now.toISOString().slice(0, 10) : null,
+			quote: true,
+		});
+		fields.push({ key: "reviewed_revision", value: reviewed ? bodyRevision(body) : null });
 	}
 	return fields;
 }
