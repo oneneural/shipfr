@@ -144,6 +144,9 @@ const inputs: { [K in keyof ShipfrApi]: Parameters<ShipfrApi[K]> } = {
 			text: "More.\n",
 		},
 	],
+	renameDoc: [
+		{ scope: { cwd: "/a" }, from: "docs/a.md", to: "docs/b.md", plan: `sha256:${"a".repeat(64)}` },
+	],
 	mountDocs: [{ scope: { cwd: "/a" }, path: "docs", exclude: ["drafts"] }],
 	unmountDocs: [{ scope: { cwd: "/a" }, key: "docs" }],
 	search: [{ scope: { cwd: "/a" }, query: "import", all: true, limit: 5, offset: 10 }],

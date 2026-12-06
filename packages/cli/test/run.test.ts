@@ -116,6 +116,7 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 		createDoc: answer,
 		updateDoc: answer,
 		appendDoc: answer,
+		renameDoc: answer,
 		mountDocs: answer,
 		unmountDocs: answer,
 		search: answer,

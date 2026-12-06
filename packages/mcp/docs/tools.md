@@ -1,6 +1,6 @@
 # MCP tools
 
-`shipfr mcp start` serves these 47 tools (`TOOLS` in `src/tools.ts`).
+`shipfr mcp start` serves these 48 tools (`TOOLS` in `src/tools.ts`).
 Every result is the `--json` envelope of the matching CLI command ([output](../../cli/docs/output.md)), so an agent branches on `error.code` exactly as a script does.
 
 ## The tools
