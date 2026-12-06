@@ -127,13 +127,15 @@ function runClosed(
 }
 
 describe("the shipfr binary with a closed stdout", () => {
+	// Each test registers Atlas in-process (the same files `project add` writes from the binary), so its own time goes
+	// to the runs it compares.
 	async function setUp() {
 		const m = machine();
 		const atlas = m.project("atlas");
 		const env = { PATH: process.env.PATH, HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1" };
 		const open = (args: readonly string[]) =>
 			spawnSync(process.execPath, [bin, ...args], { cwd: atlas, env, encoding: "utf8" });
-		expect(open(["project", "add"]).status).toBe(0);
+		expect((await m.run(["project", "add"], atlas)).code).toBe(0);
 		return { m, atlas, env, open };
 	}
 
@@ -153,9 +155,12 @@ describe("the shipfr binary with a closed stdout", () => {
 		["nonsense"],
 	];
 
-	it("exits as it would with the pipe open, with the same stderr and no stack trace", async () => {
-		const { atlas, env, open } = await setUp();
-		for (const command of COMMANDS) {
+	// One test per command (with and without --json), so each stays far inside its time on a busy machine: the 13
+	// commands ran as one test of about 46 processes, 11 s alone and past 60 s under load (SHIP-325).
+	it.each(COMMANDS.map((command) => [command.join(" "), command] as const))(
+		"exits as it would with the pipe open, with the same stderr and no stack trace: %s",
+		async (_name, command) => {
+			const { atlas, env, open } = await setUp();
 			for (const args of command[0]?.startsWith("--")
 				? [command]
 				: [command, [...command, "--json"]]) {
@@ -168,8 +173,8 @@ describe("the shipfr binary with a closed stdout", () => {
 				});
 				expect(got.stderr).not.toMatch(/EPIPE|node:events|Unhandled/);
 			}
-		}
-	});
+		},
+	);
 
 	it("exits with the usual code when stderr is closed too", async () => {
 		const { atlas, env, open } = await setUp();

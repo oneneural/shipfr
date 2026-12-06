@@ -3,11 +3,12 @@ import type { Browser, ConsoleMessage, Page } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { machine } from "./harness.ts";
 import { type Machine, shipfr, startService } from "./service-harness.ts";
-import { browser, js, shows } from "./web-harness.ts";
+import { browser, js, shows, showsLive } from "./web-harness.ts";
 
 // SHIP-289.6: the Backlog and Blocked views in a real browser (web-harness.ts), against the built binary and web build.
 // Both are views of the one issue list the page reads, with SHIP-289.5's filter and sort on top, kept in the URL.
-// Changes from the CLI go through the service, which streams them, so every live wait is the 2 s budget.
+// Changes from the CLI go through the service, which streams them, so every live wait is the 2 s budget (`showsLive`).
+// A wait after the page's own click, key, load or write is an arrival check (`shows`).
 
 interface Opened {
 	readonly m: Machine;
@@ -264,17 +265,17 @@ describe.skipIf(browser === null)(
 			const page = await open("/projects/ATL/backlog");
 			await shows(page, `${rows} === "ATL-44,ATL-45,ATL-46"`);
 			run(atlas, "issue", "move", "ATL-44", "--to", "specification");
-			await shows(
+			await showsLive(
 				page,
 				`${JSON.stringify(["Triage: ATL-45", "Specification: ATL-44, ATL-46"].join())} === (${groups}).join()`,
 			);
 			run(atlas, "issue", "move", "ATL-44", "--to", "ready");
-			await shows(page, `${rows} === "ATL-45,ATL-46"`);
-			await shows(page, `${heading} === "Backlog2 issues"`);
-			await shows(page, `${count("backlog")} === "2"`);
+			await showsLive(page, `${rows} === "ATL-45,ATL-46"`);
+			await showsLive(page, `${heading} === "Backlog2 issues"`);
+			await showsLive(page, `${count("backlog")} === "2"`);
 			run(atlas, "issue", "create", "--title", "Share a trip", "--status", "triage");
-			await shows(page, `${rows} === "ATL-45,ATL-47,ATL-46"`);
-			await shows(page, `${count("backlog")} === "3"`);
+			await showsLive(page, `${rows} === "ATL-45,ATL-47,ATL-46"`);
+			await showsLive(page, `${count("backlog")} === "3"`);
 			// Quick create in the view starts in its first state, and the new issue shows in it.
 			await page.keyboard.press("c");
 			await page.waitForSelector("[data-create-title]");
@@ -341,8 +342,8 @@ describe.skipIf(browser === null)(
 
 			// Live: an issue unblocked leaves, one blocked joins, with its reason.
 			run(atlas, "issue", "unblock", "ATL-31");
-			await shows(page, `${rows} === "ATL-46,ATL-42"`);
-			await shows(page, `${count("blocked")} === "2"`);
+			await showsLive(page, `${rows} === "ATL-46,ATL-42"`);
+			await showsLive(page, `${count("blocked")} === "2"`);
 			run(
 				atlas,
 				"issue",
@@ -357,14 +358,14 @@ describe.skipIf(browser === null)(
 				"--owner",
 				"ship-cl",
 			);
-			await shows(page, `${rows} === "ATL-46,ATL-42,ATL-9"`);
+			await showsLive(page, `${rows} === "ATL-46,ATL-42,ATL-9"`);
 			expect(await detail("ATL-9")).toStrictEqual([
 				"Blocked · Conflict",
 				"Two drafts",
 				"Next: Merge them",
 				"Next by ship-cl",
 			]);
-			await shows(page, `${heading} === "Blocked3 issues"`);
+			await showsLive(page, `${heading} === "Blocked3 issues"`);
 
 			// Opened from the view, Back returns to it.
 			await page.click('[data-issue="ATL-46"]');

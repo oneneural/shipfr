@@ -5,8 +5,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { API_ROUTES, type ShipfrApi } from "@shipfr/contracts";
 import { createServiceFiles, createServiceSettings } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
-import { testPorts } from "../../../test/ports.ts";
 import { createServiceControl } from "../src/service-control.ts";
+import { serveOnTestPort } from "./service-harness.ts";
 
 const made: string[] = [];
 afterEach(() => {
@@ -40,12 +40,7 @@ describe("service stop", () => {
 				return checks <= 5;
 			},
 		});
-		let served: Awaited<ReturnType<typeof control.serve>> | undefined;
-		for (const port of testPorts()) {
-			served = await control.serve({ port });
-			if (served.ok || !served.error.message.includes("EADDRINUSE")) break;
-		}
-		expect(served?.ok).toBe(true);
+		await serveOnTestPort(control);
 		const started = Date.now();
 		const stop = await control.stop();
 		expect((await files.read()).lock).toBeNull();
@@ -82,12 +77,7 @@ describe("service stop", () => {
 			// The service runs in this process: its pid is gone once its lock is released.
 			alive: () => false,
 		});
-		let served: Awaited<ReturnType<typeof control.serve>> | undefined;
-		for (const port of testPorts()) {
-			served = await control.serve({ port });
-			if (served.ok || !served.error.message.includes("EADDRINUSE")) break;
-		}
-		expect(served?.ok).toBe(true);
+		await serveOnTestPort(control);
 		const stop = await control.stop();
 		expect(stop).toMatchObject({ ok: true, value: { outcome: "stopped", pid: process.pid } });
 		expect(closed).toBe(true);

@@ -10,7 +10,15 @@ import type { Envelope, IssueClaim, IssueList, IssueShow, ServiceEvent } from "@
 import { afterEach, describe, expect, it } from "vitest";
 import { main } from "../src/compose.ts";
 import { machine, snapshot } from "./harness.ts";
-import { alive, bin, serviceFiles, shipfr, startService, until } from "./service-harness.ts";
+import {
+	alive,
+	bin,
+	holdOffIdle,
+	serviceFiles,
+	shipfr,
+	startService,
+	until,
+} from "./service-harness.ts";
 
 // SHIP-12.5: claims from the built binary and in-process, through the service and over MCP. Every service started
 // here is stopped after the test (service-harness's afterEach); every MCP client is closed.
@@ -462,7 +470,9 @@ describe("claims outlive the service (AC5)", () => {
 		const { m, atlas } = await registered();
 		// In-process first, honoured by the service.
 		data(json<IssueClaim>(["issue", "claim", "ATL-42"], atlas, m, "ship-cl"));
-		const service = await startService(m, { SHIPFR_SERVICE_IDLE_MS: "1500" });
+		const service = await startService(m, { SHIPFR_SERVICE_IDLE_MS: "5000" });
+		// Held off the idle exit until these went through it, however long each CLI takes to start (SHIP-325).
+		const stream = await holdOffIdle(m);
 		expect(errorOf(json(["issue", "claim", "ATL-42"], atlas, m, "ship-cx")).code).toBe(
 			"conflict.claim_held",
 		);
@@ -471,7 +481,9 @@ describe("claims outlive the service (AC5)", () => {
 		);
 		// Through the service, then honoured in-process once it has exited on idle.
 		data(json<IssueClaim>(["issue", "claim", "ATL-41"], atlas, m, "ship-cx"));
-		await until(() => !alive(service.pid), 20_000);
+		expect(alive(service.pid)).toBe(true);
+		stream.close();
+		await until(() => !alive(service.pid), 30_000);
 		expect(serviceFiles(m).read()).toBeNull();
 		expect(errorOf(json(["issue", "claim", "ATL-41"], atlas, m, "ship-cl")).details).toMatchObject({
 			actor: "ship-cx",

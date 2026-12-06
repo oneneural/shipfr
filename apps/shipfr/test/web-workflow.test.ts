@@ -3,13 +3,14 @@ import type { Browser, Page } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { machine } from "./harness.ts";
 import { type Machine, shipfr, startService } from "./service-harness.ts";
-import { browser, js, mcpCall, shows } from "./web-harness.ts";
+import { browser, js, mcpCall, shows, showsLive } from "./web-harness.ts";
 
 // SHIP-271.7: a project on the software preset (ADR 0012) in a real browser (web-harness.ts), against the built binary
 // and web build. The list shows the workflow's labels in its order, a blocked badge with its type and criteria
 // progress, and filters by state and blocked; the issue page shows each criterion with its box, ID and removed state,
 // the block's note, owner and next action, and what the issue waits on and blocks. Changes from the CLI and MCP go
-// through the service, which streams them, so every live wait is the 2 s budget (LIVE_MS) and no file event is needed.
+// through the service, which streams them, so every live wait is the 2 s budget (`showsLive`) and no file event is needed.
+// A wait after the page's own click or load is an arrival check (`shows`).
 
 /** Atlas on the software preset: its To Do issues mapped to Ready. ATL-42 is blocked (no type) and waits on ATL-31. */
 async function softwareAtlas(): Promise<{ m: Machine; atlas: string; page: Page }> {
@@ -89,10 +90,10 @@ describe.skipIf(browser === null)("workflows, blocks and criteria in the web (SH
 				m,
 			).code,
 		).toBe(0);
-		await shows(page, `${rowText("ATL-42")}.includes("Blocked · Decision")`);
+		await showsLive(page, `${rowText("ATL-42")}.includes("Blocked · Decision")`);
 		expect(shipfr(["issue", "ac", "add", "ATL-42", "Codes expire"], atlas, m).code).toBe(0);
 		expect(shipfr(["issue", "ac", "check", "ATL-42", "AC-1"], atlas, m).code).toBe(0);
-		await shows(page, `${rowText("ATL-42")}.includes("1/3")`);
+		await showsLive(page, `${rowText("ATL-42")}.includes("1/3")`);
 
 		// MCP adds a Definition of Done item to ATL-43: its row gets progress.
 		const result = (await mcpCall(m, atlas, "issue_criteria", {
@@ -103,7 +104,7 @@ describe.skipIf(browser === null)("workflows, blocks and criteria in the web (SH
 			texts: ["Docs updated"],
 		})) as { isError?: boolean };
 		expect(result.isError).toBeUndefined();
-		await shows(page, `${rowText("ATL-43")}.includes("0/1")`);
+		await showsLive(page, `${rowText("ATL-43")}.includes("0/1")`);
 
 		// F opens the filter; its State field the states in workflow order with their counts; Review keeps only ATL-9.
 		await page.keyboard.press("f");
@@ -220,7 +221,7 @@ describe.skipIf(browser === null)("workflows, blocks and criteria in the web (SH
 
 		// The CLI checks AC-2 and MCP removes DOD-1: the page shows each within 2 s.
 		expect(shipfr(["issue", "ac", "check", "ATL-42", "AC-2"], atlas, m).code).toBe(0);
-		await shows(page, `${criterion("AC-2")}?.dataset.checked === "true"`);
+		await showsLive(page, `${criterion("AC-2")}?.dataset.checked === "true"`);
 		const result = (await mcpCall(m, atlas, "issue_criteria", {
 			ref: "ATL-42",
 			expected_revision: revisionOf(m, atlas, "ATL-42"),
@@ -229,10 +230,10 @@ describe.skipIf(browser === null)("workflows, blocks and criteria in the web (SH
 			ids: ["DOD-1"],
 		})) as { isError?: boolean };
 		expect(result.isError).toBeUndefined();
-		await shows(page, `${criterion("DOD-1")}?.dataset.removed === "true"`);
+		await showsLive(page, `${criterion("DOD-1")}?.dataset.removed === "true"`);
 		expect(await js<string>(page, `${criterion("DOD-1")}.textContent`)).toContain("Removed");
 		// Nothing left to check in the Definition of Done, so the rail drops it.
-		await shows(page, `!${rail}.includes("Definition of Done")`);
+		await showsLive(page, `!${rail}.includes("Definition of Done")`);
 
 		// ATL-31 blocks ATL-42.
 		await page.click('[data-issue-links="blocked-by"] a');

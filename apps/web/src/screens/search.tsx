@@ -109,16 +109,19 @@ function Search({
 		setText(params.q);
 		setSent(params.q);
 	}, [params.q]);
-	// What was sent goes in the URL, replacing the entry, so history holds searches, not keystrokes.
+	// What was sent goes in the URL, replacing the entry, so history holds searches, not keystrokes. Only while the
+	// browser is still on the search: a link clicked meanwhile has put its own address in history already, and this
+	// screen stays until that page renders, so a pause in typing that ends on a busy machine would take its place.
 	useEffect(() => {
 		if (sent === shownQ.current) return;
+		if (router.latestLocation.pathname !== "/search") return;
 		shownQ.current = sent;
 		void navigate({
 			to: "/search",
 			search: urlOf(sent, scopeRef, params),
 			replace: true,
 		});
-	}, [sent, params, scopeRef, navigate]);
+	}, [sent, params, scopeRef, navigate, router]);
 
 	const query = queryOf(sent);
 	const filters = filtersOf(params);

@@ -143,6 +143,8 @@ describe.skipIf(browser === null)("search in a browser (SHIP-13.6)", () => {
 
 		// The sidebar's Search opens it too, in the project in view.
 		await page.click('nav[aria-label="Workspace"] a[href^="/projects/STU"]');
+		// The page first, then its list, so a failure says which didn't come.
+		await shows(page, `location.pathname === "/projects/STU"`);
 		await page.waitForSelector('[data-issue="STU-1"]');
 		await page.click('nav[aria-label="Workspace"] a[aria-keyshortcuts="/"]');
 		await shows(page, `location.search === "?project=STU"`);
@@ -162,6 +164,37 @@ describe.skipIf(browser === null)("search in a browser (SHIP-13.6)", () => {
 			page,
 			`document.querySelector("[data-index-state]")?.textContent === "Index up to date"`,
 		);
+	});
+
+	it("goes where a link clicked just after typing goes, though the search's pause in typing ends before that page renders", async () => {
+		const { page: board } = await openBoard();
+		// A page whose issues screen hasn't come yet: a click to a project waits for its chunk, with the search still on
+		// screen, as on a busy machine.
+		const page = await board.context().newPage();
+		let release = (): void => {};
+		const held = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		await page.route("**/assets/project-issues-*.js", async (route: Route) => {
+			await held;
+			await route.continue();
+		});
+		await page.goto(`${new URL(board.url()).origin}/search?project=ATL`);
+		await page.waitForSelector("#search-input");
+		await page.focus("#search-input");
+		await page.keyboard.type("docs/sess");
+		// Clicked from the page at once (Playwright's click first waits for the link to be ready, which can outlast the
+		// pause), so the 120 ms pause in typing ends while that page waits; the search must not take its place.
+		await page.evaluate(
+			`document.querySelector('nav[aria-label="Workspace"] a[href^="/projects/STU"]').click()`,
+		);
+		await new Promise((resolve) => setTimeout(resolve, 500));
+		release();
+		await shows(page, `document.querySelector('[data-issue="STU-1"]') !== null`);
+		expect(path(page)).toBe("/projects/STU");
+		// The search is still in history behind it.
+		await page.goBack();
+		await shows(page, `location.pathname === "/search"`);
 	});
 
 	it("shows plain snippets with the matched words in bold, a document's heading, and an archived project's hits marked (SHIP-311.1)", async () => {

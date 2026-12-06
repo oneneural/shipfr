@@ -3,9 +3,9 @@ import { useIsFetching, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { AlertTriangle, Check, Circle, UserRound, X } from "lucide-react";
 import { type ReactElement, useEffect, useState } from "react";
-import { indexStatusQuery, issuesQuery } from "../api.ts";
+import { agentsQuery, indexStatusQuery, issuesQuery } from "../api.ts";
 import { AGENTS_HREF } from "../commands.ts";
-import { agentsLabel, heldIssues } from "../issues.ts";
+import { agentsLabel, heldIssues, profilesLabel } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { useNow } from "../lib/hooks.ts";
 import {
@@ -20,7 +20,6 @@ import {
 } from "../saves.ts";
 import { indexLabel } from "../search.ts";
 import { type Connection, projectRef } from "../state.ts";
-import { useAcrossProjects } from "../workspace-reads.ts";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "./ui/popover.tsx";
 
 const CONNECTION: Readonly<Record<Connection, { label: string; dot: string }>> = {
@@ -36,7 +35,7 @@ const BAR_BUTTON =
 
 /**
  * The home of "is everything OK?" (design guide, wireframe 04): local mode, the live connection, the agents working in
- * the project in view (or in every project outside one), the search index's state, whether the browser's own writes saved and any conflict waiting, and
+ * the project in view (or the workspace's agents outside one), the search index's state, whether the browser's own writes saved and any conflict waiting, and
  * how many projects are registered (SHIP-289.7).
  */
 export function StatusBar({
@@ -285,10 +284,12 @@ function ConflictItem({
 }
 
 /**
- * Who works in the project in view (wireframe 04's "2 agents active"), or across every project outside one: the
- * holders of the live claims, from the issue lists the views read too, so it comes and goes live with the claim events,
- * and a lease that ends goes by this browser's clock. A link to the agents view (SHIP-314.1), which lists them with
- * their work and heartbeats, and holds Reset claims…; it reads nothing more and writes nothing.
+ * Who works in the project in view (wireframe 04's "2 agents active"): the holders of its live claims, from the issue
+ * list the views read too, so it comes and goes live with the claim events, and a lease that ends goes by this browser's
+ * clock. Outside a project, the workspace's agent profiles (`listAgents`): counting every project's live claims would
+ * read every project's issues on every page, and the projects page reads a row's issues only once it comes near the
+ * view. A link to the agents view (SHIP-314.1), which lists who is active with their work and heartbeats, and holds
+ * Reset claims…; it reads nothing more and writes nothing.
  */
 function Agents({ project }: { project: ProjectSummary | undefined }): ReactElement {
 	return project === undefined ? <WorkspaceAgents /> : <ProjectAgents project={project} />;
@@ -313,20 +314,16 @@ function ProjectAgents({ project }: { project: ProjectSummary }): ReactElement {
 }
 
 function WorkspaceAgents(): ReactElement {
-	const across = useAcrossProjects();
-	const now = useNow(15_000);
-	const issues = across.lists.flatMap(({ list }) => list.issues);
-	const held = heldIssues(issues, now);
-	const reading = across.projects === undefined || (across.pending > 0 && held.length === 0);
+	const profiles = useQuery(agentsQuery).data?.agents;
 	return (
 		<Link
 			to={AGENTS_HREF}
-			data-agents={held.length}
+			data-agents={profiles?.length ?? 0}
 			title="Open every project's agents"
 			className={BAR_BUTTON}
 		>
 			<UserRound className="size-3" strokeWidth={1.5} aria-hidden="true" />
-			{reading ? "Agents…" : agentsLabel(held)}
+			{profiles === undefined ? "Agents…" : profilesLabel(profiles.length)}
 		</Link>
 	);
 }

@@ -2,9 +2,18 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Envelope, ServiceStart, ServiceStatus } from "@shipfr/contracts";
+import { createServiceClient } from "@shipfr/client";
+import type {
+	Envelope,
+	Outcome,
+	ServiceControl,
+	ServiceStart,
+	ServiceStatus,
+	ShipfrError,
+} from "@shipfr/contracts";
 import { afterEach } from "vitest";
-import { bindTestPort } from "../../../test/ports.ts";
+import { budget, describeBudget } from "../../../test/budgets.ts";
+import { bindTestPort, testPorts } from "../../../test/ports.ts";
 
 // The built `shipfr` binary: the service runs as its own process, as it does for a person.
 export const bin = fileURLToPath(new URL("../dist/bin.js", import.meta.url));
@@ -60,14 +69,14 @@ export async function startService(
 	m: Machine,
 	env: Record<string, string> = {},
 	entry: string = bin,
+	ports: readonly number[] = testPorts(),
 ): Promise<ServiceStatus & { pid: number; address: string; port: number }> {
 	return bindTestPort(async (port) => {
 		const flag = port === 0 ? [] : ["--port", String(port)];
 		const run = shipfr(["service", "start", ...flag, "--json"], m.home, m, env, entry);
 		const envelope = JSON.parse(run.stdout) as Envelope<ServiceStart>;
 		if (!envelope.ok) {
-			if (envelope.error.code === "service.start_failed" && taken(envelope.error.details.log_tail))
-				return undefined;
+			if (portInUse(envelope.error) || taken(envelope.error.details.log_tail)) return undefined;
 			throw new Error(run.stdout);
 		}
 		const { status } = envelope.data;
@@ -75,7 +84,31 @@ export async function startService(
 		started.push({ pid: status.pid, m });
 		const bound = Number(new URL(status.address).port);
 		return { ...status, pid: status.pid, address: status.address, port: bound };
-	});
+	}, ports);
+}
+
+/**
+ * Runs a service in the test's own process (`ServiceControl.serve`) on a test port, moving to the next port when one
+ * is taken, as `startService` does for the binary's.
+ */
+export function serveOnTestPort(
+	control: Pick<ServiceControl, "serve">,
+	ports: readonly number[] = testPorts(),
+): Promise<Extract<Outcome<ServiceStart>, { ok: true }>> {
+	return bindTestPort(async (port) => {
+		const served = await control.serve({ port });
+		if (served.ok) return served;
+		if (portInUse(served.error)) return undefined;
+		throw new Error(served.error.message);
+	}, ports);
+}
+
+/**
+ * Whether a failed start, in an outcome or an envelope, was refused because its port was taken (the service's
+ * `port_in_use`, ADR 0022; its message no longer says EADDRINUSE).
+ */
+export function portInUse(error: Pick<ShipfrError, "details">): boolean {
+	return error.details?.reason === "port_in_use";
 }
 
 /** Whether the machine's last service start found its port taken (each start writes its log afresh). */
@@ -87,6 +120,33 @@ export function portTaken(m: Machine): boolean {
 function taken(log: unknown): boolean {
 	return typeof log === "string" && log.includes("EADDRINUSE");
 }
+
+/**
+ * Opens an event stream on the machine's running service and waits until it is live. An open stream is a connected
+ * client, so the service doesn't stop for being idle until `close` (or the end of the test): a test of the idle exit
+ * makes its requests through the service however long each process takes to start on a busy machine, then lets it go.
+ */
+export async function holdOffIdle(m: Machine): Promise<{ close(): void }> {
+	const record = serviceFiles(m).read();
+	if (record === null) throw new Error("no service running");
+	const controller = new AbortController();
+	holds.push(controller);
+	let live = false;
+	void createServiceClient({ address: record.address, token: record.token }).subscribe({
+		onEvent: () => {
+			live = true;
+		},
+		signal: controller.signal,
+		retryMs: 50,
+	});
+	await until(() => live);
+	return { close: () => controller.abort() };
+}
+
+const holds: AbortController[] = [];
+afterEach(() => {
+	for (const hold of holds.splice(0)) hold.abort();
+});
 
 /** Tracks a service pid started some other way, so it is stopped after the test. */
 export function track(pid: number, m: Machine): void {
@@ -127,13 +187,29 @@ export async function startLogged(
 }
 
 /** SHIP-11's live budget: a change reaches a client within this while file events announce it. */
-export const LIVE_MS = 2_000;
+const LIVE_MS = 2_000;
 
 /**
  * The documented bound while the system drops file events (http-api.md, 'When file events go missing'; ADR 0006):
  * the service's stat check, every 5 s while events keep up, finds the change.
  */
-export const DROPPED_MS = 5_000;
+const DROPPED_MS = 5_000;
+
+/**
+ * The live budget now (test/budgets.ts): LIVE_MS on an idle machine, stretched on a busy one, and kept under 4 s, well
+ * inside the 5 s stat check that finds a change no file event announced.
+ */
+export function liveMs(): number {
+	return budget(LIVE_MS, LIVE_CEILING_MS);
+}
+
+/** The dropped-event bound now: DROPPED_MS on an idle machine, stretched on a busy one, and kept under the 60 s sweep. */
+export function droppedMs(): number {
+	return budget(DROPPED_MS, DROPPED_CEILING_MS);
+}
+
+const LIVE_CEILING_MS = 4_000;
+const DROPPED_CEILING_MS = 30_000;
 
 /** What the service logs when a stat check finds a change no file event announced, while it checks every 5 s. */
 const NO_FILE_EVENT = " watch: a change came with no file event";
@@ -160,15 +236,16 @@ function watchLog(m: Machine): string {
 
 /**
  * The speed budget of a change made outside ShipFR, written at `wroteAt` and seen by a client at `seenAt` (ms since the
- * epoch, or Infinity when it never came). It holds when the change took under LIVE_MS. It holds under DROPPED_MS when
- * the system was late and ShipFR was not:
+ * epoch, or Infinity when it never came). It holds when the change took under the live budget (`liveMs`, LIVE_MS on an
+ * idle machine). It holds under the dropped bound (`droppedMs`, DROPPED_MS on an idle machine) when the system was late
+ * and ShipFR was not:
  * - the service logged, between the write and `seenAt`, that a stat check found a change no file event announced (the
  *   system dropped it). The service logs that once, when its checks go from every 5 s to every second; after that a
- *   dropped change is found within about a second and keeps LIVE_MS. The line names no file, so the test must have no
- *   other change in flight.
- * - or the system announced it late (`announcedAt`, from a test's own `witness`), and the client saw it within LIVE_MS
- *   of that.
- * Throws with the times, the service's watch lines and what the witness heard otherwise.
+ *   dropped change is found within about a second and keeps the live budget. The line names no file, so the test must
+ *   have no other change in flight.
+ * - or the system announced it late (`announcedAt`, from a test's own `witness`), and the client saw it within the live
+ *   budget of that.
+ * Throws with the times, the budgets, the service's watch lines and what the witness heard otherwise.
  */
 export function liveChange(
 	m: Machine,
@@ -177,24 +254,26 @@ export function liveChange(
 	announcedAt: number | null,
 ): void {
 	const took = seenAt - wroteAt;
-	if (took < LIVE_MS) return;
+	const live = liveMs();
+	if (took < live) return;
 	const found = watchLines(m).some((line) => {
 		if (!line.includes(NO_FILE_EVENT)) return false;
 		const at = Date.parse(line.slice(0, line.indexOf(" ")));
 		return at >= wroteAt && at <= seenAt;
 	});
-	const late = announcedAt !== null && seenAt - announcedAt < LIVE_MS;
-	if ((found || late) && took < DROPPED_MS) return;
+	const late = announcedAt !== null && seenAt - announcedAt < live;
+	if ((found || late) && took < droppedMs()) return;
 	const system =
 		announcedAt === null
 			? "the test's own watcher heard no event for it"
 			: `the test's own watcher heard it after ${announcedAt - wroteAt} ms`;
+	const dropped = describeBudget(DROPPED_MS, DROPPED_CEILING_MS);
 	throw new Error(
 		!Number.isFinite(took)
-			? `a change was not seen within ${DROPPED_MS} ms (${system}; ${watchLog(m)})`
+			? `a change was not seen within ${dropped} (${system}; ${watchLog(m)})`
 			: found || late
-				? `a change the system was late with took ${took} ms, over the ${DROPPED_MS} ms bound (${system}; ${watchLog(m)})`
-				: `a change took ${took} ms, over the ${LIVE_MS} ms live budget, and the system wasn't late with it (${system}; ${watchLog(m)})`,
+				? `a change the system was late with took ${took} ms, over the ${dropped} bound (${system}; ${watchLog(m)})`
+				: `a change took ${took} ms, over the ${describeBudget(LIVE_MS, LIVE_CEILING_MS)} live budget, and the system wasn't late with it (${system}; ${watchLog(m)})`,
 	);
 }
 

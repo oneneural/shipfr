@@ -385,6 +385,15 @@ export function agentsLabel(held: readonly HeldIssue[]): string {
 	return holders === 1 ? "1 agent active" : `${holders} agents active`;
 }
 
+/**
+ * How many agent profiles the workspace has, in words: the status bar's count outside a project, from `listAgents`
+ * alone, so a page that reads projects lazily (the projects page) isn't made to read every project's issues.
+ */
+export function profilesLabel(profiles: number): string {
+	if (profiles === 0) return "No agent profiles";
+	return profiles === 1 ? "1 agent profile" : `${profiles} agent profiles`;
+}
+
 /** A lease's end as the person reads it: the time today, else the date and time. */
 export function shortTime(iso: string): string {
 	const at = new Date(iso);

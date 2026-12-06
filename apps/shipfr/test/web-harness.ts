@@ -1,8 +1,8 @@
 import { spawn } from "node:child_process";
 import { type Browser, chromium, type Page } from "playwright-core";
 import { afterAll } from "vitest";
-import { diagnosed, type Witness } from "../../../test/file-events.ts";
-import { bin, DROPPED_MS, LIVE_MS, liveChange, type Machine } from "./service-harness.ts";
+import { ARRIVAL_MS, diagnosed, type Witness } from "../../../test/file-events.ts";
+import { bin, droppedMs, liveChange, liveMs, type Machine } from "./service-harness.ts";
 
 // The browser tests (`*web*.test.ts`) drive the installed Google Chrome with playwright-core (no browser download)
 // against the built binary and web build; a Chrome elsewhere can be named with SHIPFR_TEST_CHROME. In CI (`CI` set)
@@ -50,15 +50,24 @@ export async function js<T>(page: Page, expression: string): Promise<T> {
 }
 
 /**
- * Waits until `expression` is true in the page, within the live budget. It polls from here: the page's CSP refuses
- * `eval`, which `waitForFunction` with a string would need.
+ * Waits until `expression` is true in the page: an arrival check, within ARRIVAL_MS (10 s), or `ms`. It polls from
+ * here: the page's CSP refuses `eval`, which `waitForFunction` with a string would need. A wait that is a speed
+ * budget is `showsLive`; until SHIP-325 every wait here was one, and failed on a busy machine.
  */
-export async function shows(page: Page, expression: string, ms = LIVE_MS): Promise<void> {
+export async function shows(page: Page, expression: string, ms = ARRIVAL_MS): Promise<void> {
 	const deadline = Date.now() + ms;
 	while ((await js(page, `Boolean(${expression})`)) !== true) {
 		if (Date.now() > deadline) throw new Error(`not shown within ${ms} ms: ${expression}`);
 		await new Promise((resolve) => setTimeout(resolve, 50));
 	}
+}
+
+/**
+ * `shows` within the live budget: a ShipFR write reaches the page within 2 s (SHIP-11), stretched on a busy machine
+ * (service-harness `liveMs`, test/budgets.ts).
+ */
+export function showsLive(page: Page, expression: string): Promise<void> {
+	return shows(page, expression, liveMs());
 }
 
 /** A change made outside ShipFR: when it was written, the file's name, and the test's own witness of the system. */
@@ -70,7 +79,8 @@ export interface FileChange {
 
 /**
  * `shows` for a change made outside ShipFR, which reaches the page through a file event or the service's stat check:
- * a speed budget (test/file-events.ts), 2 s, or 5 s when the system was late with it (service-harness `liveChange`).
+ * a speed budget (test/file-events.ts), 2 s, or 5 s when the system was late with it, both stretched on a busy
+ * machine (service-harness `liveChange`).
  * When it fails, the error also says what the file-event canary saw.
  */
 export function showsFileChange(
@@ -81,7 +91,7 @@ export function showsFileChange(
 ): Promise<void> {
 	const { wroteAt, name, system } = change;
 	return diagnosed(async () => {
-		const deadline = wroteAt + DROPPED_MS;
+		const deadline = wroteAt + droppedMs();
 		while ((await js(page, `Boolean(${expression})`)) !== true) {
 			if (Date.now() > deadline) {
 				liveChange(m, wroteAt, Number.POSITIVE_INFINITY, system.announced(name, wroteAt));

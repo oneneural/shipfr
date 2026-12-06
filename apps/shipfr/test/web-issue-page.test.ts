@@ -6,14 +6,15 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { witness } from "../../../test/file-events.ts";
 import { machine } from "./harness.ts";
 import { type Machine, shipfr, startService } from "./service-harness.ts";
-import { browser, js, mcpCall, shows, showsFileChange } from "./web-harness.ts";
+import { browser, js, mcpCall, shows, showsFileChange, showsLive } from "./web-harness.ts";
 
 // SHIP-11.8: opening an issue shows it as a full page (the default, decision-23), in a real browser (web-harness.ts)
 // against the built binary and web build. Back, Esc, the button and the breadcrumb return to the list as it was;
 // the page follows changes from the CLI, MCP and an editor. The pane beside the list is web-issues.test.ts.
 // Its live test waits for file events, so the file runs after the rest of the suite, one file at a time
-// (vitest.config.ts, project shipfr-watch). Every live wait is the 2 s speed budget (SHIP-11); an editor's change may
-// take the documented 5 s when the system was late with it (web-harness `showsFileChange`).
+// (vitest.config.ts, project shipfr-watch). Every live wait, for a change made outside the page, is the 2 s speed
+// budget (SHIP-11, `showsLive`); an editor's change may take the documented 5 s when the system was late with it
+// (web-harness `showsFileChange`). A wait after the page's own click, key or load is an arrival check (`shows`).
 
 const ATLAS_UID = "019b3fa1-2ce8-7000-8000-000000000001";
 
@@ -233,6 +234,8 @@ describe.skipIf(browser === null)("an issue as a full page (SHIP-11.8)", () => {
 		await page.goto(`${address}/projects/ATL/issues/ATL-42`);
 		await page.waitForSelector("[data-issue-page] article");
 		await shows(page, `${page$}.querySelector('article [aria-label="Properties"]') !== null`);
+		// The body comes with the issue's read, after the properties the list already had.
+		await shows(page, `${page$}.querySelector("article").textContent.includes("Goal")`);
 		expect(
 			await js(
 				page,
@@ -401,7 +404,7 @@ describe.skipIf(browser === null)("an issue as a full page (SHIP-11.8)", () => {
 			expect(
 				shipfr(["issue", "edit", "ATL-9", "--status", status, "--title", title], atlas, m).code,
 			).toBe(0);
-			await shows(page, `${pageTitle} === ${JSON.stringify(title)}`);
+			await showsLive(page, `${pageTitle} === ${JSON.stringify(title)}`);
 			// The keys that move the list's selection (and, in the pane, the open issue) do nothing to the page.
 			for (const key of ["ArrowUp", "k", "ArrowDown", "j", "Home", "End"])
 				await page.keyboard.press(key);
@@ -446,8 +449,8 @@ describe.skipIf(browser === null)("an issue as a full page (SHIP-11.8)", () => {
 				m,
 			).code,
 		).toBe(0);
-		await shows(page, `${pageTitle} === "Add email and passkey sign-in"`);
-		await shows(
+		await showsLive(page, `${pageTitle} === "Add email and passkey sign-in"`);
+		await showsLive(
 			page,
 			`${page$}.querySelector('[aria-label="Properties"]').textContent.includes("Review")`,
 		);
@@ -464,7 +467,7 @@ describe.skipIf(browser === null)("an issue as a full page (SHIP-11.8)", () => {
 			title: "Sign in with email",
 		})) as { isError?: boolean };
 		expect(result.isError).toBeUndefined();
-		await shows(page, `${pageTitle} === "Sign in with email"`);
+		await showsLive(page, `${pageTitle} === "Sign in with email"`);
 
 		// An editor's save to the body.
 		let wroteAt = Date.now();
@@ -491,7 +494,7 @@ describe.skipIf(browser === null)("an issue as a full page (SHIP-11.8)", () => {
 		expect(await js(page, "window.__notReloaded === true")).toBe(true);
 		await page.click('button:has-text("Back to issues")');
 		await page.waitForURL(`${address}/projects/ATL`);
-		await shows(page, `!document.querySelector('[data-issue="ATL-42"]')`);
+		await showsLive(page, `!document.querySelector('[data-issue="ATL-42"]')`);
 
 		expect(problems).toStrictEqual([]);
 		await context.close();

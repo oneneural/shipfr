@@ -6,14 +6,23 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { witness } from "../../../test/file-events.ts";
 import { machine } from "./harness.ts";
 import { type Machine, shipfr, startService } from "./service-harness.ts";
-import { browser, js, mcpCall, PANE_COOKIE, shows, showsFileChange } from "./web-harness.ts";
+import {
+	browser,
+	js,
+	mcpCall,
+	PANE_COOKIE,
+	shows,
+	showsFileChange,
+	showsLive,
+} from "./web-harness.ts";
 
 // SHIP-300.5: an issue's comments (ADR 0021) in a real browser (web-harness.ts), against the built binary and web
 // build: read-only, in order with author, via and time, the Markdown rendered as the body is, safely; following
 // comments added from the CLI and MCP (`comment.added`) and comment files edited or removed by hand (the service
 // watches `.shipfr/comments/` and says `comment.changed`). Its live tests wait for file events, so the file runs after
 // the rest of the suite, one file at a time (vitest.config.ts, project shipfr-watch). A ShipFR write is the 2 s budget;
-// an editor's change may take the documented 5 s when the system was late with it (web-harness `showsFileChange`).
+// an editor's change may take the documented 5 s when the system was late with it (web-harness `showsFileChange`). A
+// wait after the page's own click or load is an arrival check (`shows`).
 
 const ATLAS_UID = "019b3fa1-2ce8-7000-8000-000000000001";
 const ATL_42_UID = "019b3fa1-2ce8-7000-8000-000000000042";
@@ -132,7 +141,7 @@ describe.skipIf(browser === null)("an issue's comments in the browser (SHIP-300.
 
 		// From the CLI, through the service: within the live budget, without a reload.
 		comment(m, atlas, ["ATL-42", "Added from the CLI."]);
-		await shows(page, `${comment$("ATL-42-c4")}?.textContent.includes("Added from the CLI.")`);
+		await showsLive(page, `${comment$("ATL-42-c4")}?.textContent.includes("Added from the CLI.")`);
 
 		// Edited by hand.
 		const c1File = join(comments, "ATL-42-c1.md");
@@ -182,7 +191,7 @@ describe.skipIf(browser === null)("an issue's comments in the browser (SHIP-300.
 		await page.evaluate("window.__sameDocument = true");
 
 		await mcpCall(m, atlas, "issue_comment", { ref: "ATL-42", body: "From an agent." });
-		await shows(
+		await showsLive(
 			page,
 			`document.querySelector('[data-open-issue] [data-comment="ATL-42-c1"]')?.textContent.includes("From an agent.")`,
 		);

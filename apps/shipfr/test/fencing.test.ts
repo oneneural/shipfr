@@ -16,7 +16,15 @@ import type {
 } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { machine } from "./harness.ts";
-import { alive, bin, serviceFiles, shipfr, startService, until } from "./service-harness.ts";
+import {
+	alive,
+	bin,
+	holdOffIdle,
+	serviceFiles,
+	shipfr,
+	startService,
+	until,
+} from "./service-harness.ts";
 
 // SHIP-12.6 (SHIP-39, SHIP-40): a stale agent can't change an issue's execution state, and the claim epoch ends
 // every claim from before a recovery or a reset. Processes run the built binary, `test/clock-entry.ts` (the real app
@@ -277,12 +285,19 @@ describe("a stale agent can't change the status (AC2, AC3)", () => {
 describe("the claim epoch (AC4)", () => {
 	it("survives a clean restart and the idle exit: claims made before still pass the fence", async () => {
 		const w = await registered();
-		const service = await startService(w.m, { SHIPFR_SERVICE_IDLE_MS: "1500" });
+		const service = await startService(w.m, { SHIPFR_SERVICE_IDLE_MS: "5000" });
+		// An open event stream holds off the idle exit (events.test.ts), so the claim goes through the service however
+		// long the CLI takes to start on a busy machine; the idle exit comes once the stream closes. (A claim that arrived
+		// as the service stopped was cut off with UND_ERR_SOCKET, SHIP-325.)
+		const stream = await holdOffIdle(w.m);
 		expect(
 			data(cli<IssueClaim>(w, ["issue", "claim", "ATL-42"], "agent-a", { entry: bin })).claim
 				?.epoch,
 		).toBe(1);
-		await until(() => !alive(service.pid), 20_000);
+		expect(alive(service.pid)).toBe(true);
+		stream.close();
+		await until(() => !alive(service.pid), 30_000);
+		expect(readFileSync(serviceFiles(w.m).log, "utf8")).toMatch(/stopped: idle\n/);
 		// In-process after the idle exit.
 		expect(
 			cli(w, ["issue", "edit", "ATL-42", "--status", "in_progress"], "agent-a", { entry: bin })
