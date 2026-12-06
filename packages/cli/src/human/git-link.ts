@@ -1,4 +1,10 @@
-import type { GitLinkAdd, GitLinkList, GitLinkView, IssueGitLinks } from "@shipfr/contracts";
+import type {
+	DerivedGitLink,
+	GitLinkAdd,
+	GitLinkList,
+	GitLinkView,
+	IssueGitLinks,
+} from "@shipfr/contracts";
 import {
 	count,
 	diagnosticLines,
@@ -14,14 +20,28 @@ import {
 /** Said wherever links are listed: a branch is never shown as merged. */
 const NOT_PROOF = "a branch is not proof of merge";
 
-/** `issue link`: the link recorded, where it is, and its revision. */
-export function gitLinkAdd({ project, issue, link }: GitLinkAdd, ctx: HumanContext): string {
+/** `issue link` and `issue unlink`: what the write did, the record, where it is, and its revision. */
+export function gitLinkAdd(
+	{ project, issue, link, change }: GitLinkAdd,
+	ctx: HumanContext,
+): string {
 	const { style } = ctx;
+	const name = issue.id ?? issue.uid;
+	const target = targetText(link);
+	const heading =
+		change === "added"
+			? `${style.bold(`Linked ${target}`)} to ${name}`
+			: change === "changed"
+				? `${style.bold(`Changed ${target}`)} on ${name}`
+				: change === "removed"
+					? `${style.bold(`Removed ${target}`)} from ${name}`
+					: `${style.bold(`Unchanged ${target}`)} on ${name}: ${link.removed ? "already removed" : "it says this already"}, nothing written`;
 	const lines = [
-		`${style.bold(`Linked ${targetText(link)}`)} to ${issue.id ?? issue.uid}  ${style.dim(link.id)}`,
+		`${heading}  ${style.dim(link.id)}`,
 		...labelled(
 			[
 				["Repository", repositoryText(link) ?? "not named"],
+				...stateRows(link),
 				...gitRows(link),
 				["By", authorText(link)],
 				["At", link.created_at ?? "unknown"],
@@ -41,7 +61,7 @@ export function gitLinkAdd({ project, issue, link }: GitLinkAdd, ctx: HumanConte
 export function gitLinkList(list: GitLinkList, history: boolean, ctx: HumanContext): string {
 	const { style } = ctx;
 	const name = list.issue.id ?? list.issue.uid ?? "?";
-	if (list.records.length === 0) return `${name} has no Git links.\n`;
+	if (list.records.length === 0 && list.derived.length === 0) return `${name} has no Git links.\n`;
 	const shown = history ? list.records : list.current;
 	const lines = [
 		`${style.bold(name)}  ${history ? count(list.records.length, "Git link record") : count(list.current.length, "Git link")}  ${style.dim(`(${NOT_PROOF})`)}`,
@@ -52,6 +72,7 @@ export function gitLinkList(list: GitLinkList, history: boolean, ctx: HumanConte
 	if (!history && list.records.length > list.current.length) {
 		lines.push(style.dim(`${count(list.records.length, "record")} in all: --history lists each.`));
 	}
+	lines.push(...derivedLines(list.derived, ctx));
 	return `${lines.join("\n")}\n`;
 }
 
@@ -62,7 +83,7 @@ export function issueGitLinkLines(
 	ctx: HumanContext,
 ): string[] {
 	const { style } = ctx;
-	if (links.records === 0) return [];
+	if (links.records === 0 && links.derived.length === 0) return [];
 	const lines = [
 		`${style.bold(`Git links  ${links.current.length}`)}  ${style.dim(`(${NOT_PROOF})`)}`,
 	];
@@ -74,6 +95,22 @@ export function issueGitLinkLines(
 	if (links.records > links.current.length + links.invalid.length) {
 		lines.push(style.dim(`  Earlier records: shipfr issue links ${issueRef} --history`));
 	}
+	lines.push(...derivedLines(links.derived, ctx));
+	return lines;
+}
+
+/** The links an issue's executions name (ADR 0028, call D): never records, never merged. */
+function derivedLines(derived: readonly DerivedGitLink[], ctx: HumanContext): string[] {
+	const { style } = ctx;
+	if (derived.length === 0) return [];
+	const lines = [`  ${style.dim("From executions (derived, not records)")}`];
+	for (const link of derived) {
+		const parts = [link.entry];
+		if (link.branch !== null) parts.push(`branch ${link.branch}`);
+		parts.push(link.proof);
+		if (link.at !== null) parts.push(style.dim(link.at));
+		lines.push(`  ${style.bold(link.execution)}  ${parts.join("  ")}`);
+	}
 	return lines;
 }
 
@@ -83,8 +120,13 @@ function linkLines(link: GitLinkView, ctx: HumanContext, history: boolean): stri
 	const parts = [targetText(link)];
 	const repository = repositoryText(link);
 	if (repository !== null && link.kind !== "pull_request") parts.push(repository);
-	if (link.kind === "pull_request")
+	if (link.proof !== undefined) {
+		// One issue's read: worded as ADR 0028's table says, with local Git's answer.
+		if (link.proof !== "") parts.push(link.proof);
+	} else if (link.kind === "pull_request" && !link.removed) {
 		parts.push(link.state === null ? "state not told" : `${link.state} (told)`);
+		if (link.merge_commit !== null) parts.push(`merge commit ${link.merge_commit.slice(0, 12)}`);
+	}
 	if (link.removed) parts.push("removed");
 	parts.push(`${link.source ?? "told"} by ${authorText(link)}`);
 	if (history) parts.push(link.created_at ?? "");
@@ -110,6 +152,16 @@ function targetText(link: GitLinkView): string {
 		default:
 			return "a Git link";
 	}
+}
+
+/** A pull request's state and merge commit, as told. */
+function stateRows(link: GitLinkView): [string, string][] {
+	if (link.kind !== "pull_request" || link.removed) return [];
+	const rows: [string, string][] = [
+		["State", link.state === null ? "not told" : `${link.state} (told)`],
+	];
+	if (link.merge_commit !== null) rows.push(["Merge commit", link.merge_commit]);
+	return rows;
 }
 
 /** What local Git said, for `issue link`: the head, the base, the subject and the changed paths. */

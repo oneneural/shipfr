@@ -540,6 +540,7 @@ describe("reading Git links", () => {
 			current: [],
 			records: 0,
 			invalid: [],
+			derived: [],
 		});
 		content.unlistableGitLinks.set(ROOT, "permission denied");
 		const shown = await api.showIssue({ scope, ref: "ATL-1" });

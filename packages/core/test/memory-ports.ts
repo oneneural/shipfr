@@ -84,6 +84,9 @@ import type {
 	MountRead,
 	NewDocument,
 	NewIssueFile,
+	Place,
+	PlaceAsk,
+	PlacesRead,
 	PortFailure,
 	Ports,
 	PreparedFile,
@@ -1489,6 +1492,38 @@ export class MemoryGit implements GitReader {
 			c.commit.startsWith(commit),
 		);
 		return found.length === 1 && found[0] !== undefined ? found[0] : { kind: "none" };
+	}
+
+	/** Each repository's commits that are in each base, by common Git directory and then base name. */
+	readonly ancestors = new Map<string, Map<string, string[]>>();
+	/** Each repository's `origin/HEAD` as a short name, by common Git directory. */
+	readonly originHeads = new Map<string, string>();
+	/** What `places` answers for a folder, set by a test (a timeout, say); otherwise from `commits` and `ancestors`. */
+	readonly placesReads = new Map<string, PlacesRead>();
+	/** Every `places` call. */
+	readonly placesCalls: { folder: string; asks: readonly PlaceAsk[] }[] = [];
+
+	async places(folder: string, asks: readonly PlaceAsk[]): Promise<PlacesRead> {
+		this.placesCalls.push({ folder, asks });
+		const set = this.placesReads.get(folder);
+		if (set !== undefined) return set;
+		const read = await this.inspect(folder);
+		if (read.kind !== "worktree") return read;
+		const known = this.commits.get(read.commonDir) ?? [];
+		const bases = this.ancestors.get(read.commonDir) ?? new Map<string, string[]>();
+		const fallback =
+			this.originHeads.get(read.commonDir) ?? read.branch?.replace(/^refs\/heads\//, "") ?? null;
+		const places = asks.map((ask): Place => {
+			const found = known.filter((c) => c.commit.startsWith(ask.commit));
+			const commit = found.length === 1 ? found[0]?.commit : undefined;
+			if (commit === undefined) return { status: "not_found" };
+			const base = ask.base ?? fallback;
+			if (base === null) return { status: "no_base" };
+			const inBase = bases.get(base);
+			if (inBase === undefined) return { status: "base_not_found", base };
+			return { status: inBase.includes(commit) ? "in_base" : "not_in_base", base };
+		});
+		return { kind: "places", places };
 	}
 }
 

@@ -1,4 +1,9 @@
-import type { AddGitLinkInput, GitLinkKind } from "@shipfr/contracts";
+import {
+	type AddGitLinkInput,
+	type GitLinkKind,
+	PULL_REQUEST_STATES,
+	type PullRequestState,
+} from "@shipfr/contracts";
 import type { Command } from "commander";
 import * as human from "../human.ts";
 import { keyedHint, keyOf, type Runner, scopeOf } from "../runner.ts";
@@ -11,9 +16,19 @@ interface LinkOptions {
 	readonly pr?: string;
 	readonly checkout?: boolean;
 	readonly base?: string;
+	readonly state?: string;
+	readonly mergeCommit?: string;
 	readonly repo?: string;
 	readonly remote?: string;
 	readonly path?: readonly string[];
+	readonly note?: string;
+	readonly bodyFile?: string;
+	readonly idempotencyKey?: string;
+	readonly actor?: string;
+}
+
+interface UnlinkOptions {
+	readonly project?: string;
 	readonly note?: string;
 	readonly bodyFile?: string;
 	readonly idempotencyKey?: string;
@@ -49,6 +64,14 @@ export function registerLink(cli: Runner, issue: Command): void {
 		.option(
 			"--base <ref>",
 			"with --checkout: what the changed paths are compared with, such as main (default: origin's HEAD, when this clone has it)",
+		)
+		.option(
+			"--state <state>",
+			`with --pr: its state as you tell it, one of ${PULL_REQUEST_STATES.join(", ")}`,
+		)
+		.option(
+			"--merge-commit <sha>",
+			"with --pr: the commit it was merged as (implies --state merged)",
 		)
 		.option("--repo <key>", "the repository, by its key in `shipfr project show`")
 		.option("--remote <url>", "the repository's remote, as `git remote get-url origin` prints it")
@@ -88,6 +111,20 @@ export function registerLink(cli: Runner, issue: Command): void {
 					"--base goes with --checkout: it is what the checkout's changed paths are compared with.",
 				);
 			}
+			if (
+				(options.state !== undefined || options.mergeCommit !== undefined) &&
+				target?.[0] !== "pull_request"
+			) {
+				return cli.usage(
+					"--state and --merge-commit go with --pr: only a pull request has a state, such as --pr <url> --state merged.",
+				);
+			}
+			if (
+				options.state !== undefined &&
+				!(PULL_REQUEST_STATES as readonly string[]).includes(options.state)
+			) {
+				return cli.usage(`--state is one of ${PULL_REQUEST_STATES.join(", ")}.`);
+			}
 			if (options.note !== undefined && options.bodyFile !== undefined) {
 				return cli.usage("Give --note or --body-file, not both.");
 			}
@@ -109,6 +146,8 @@ export function registerLink(cli: Runner, issue: Command): void {
 				...(target === undefined
 					? { checkout: true, ...(options.base === undefined ? {} : { base: options.base }) }
 					: targetOf(target)),
+				...(options.state === undefined ? {} : { state: options.state as PullRequestState }),
+				...(options.mergeCommit === undefined ? {} : { merge_commit: options.mergeCommit }),
 				...(options.repo === undefined ? {} : { repository: options.repo }),
 				...(options.remote === undefined ? {} : { remote: options.remote }),
 				...(options.path === undefined ? {} : { paths: options.path }),
@@ -118,6 +157,50 @@ export function registerLink(cli: Runner, issue: Command): void {
 			};
 			const outcome = await cli.io.api.addGitLink(input);
 			cli.report("issue.link", keyedHint(outcome, options), (result, here) =>
+				human.gitLinkAdd(result, here),
+			);
+		});
+
+	issue
+		.command("unlink <ref> <link>")
+		.description(
+			"remove a Git link from an issue, by its ID from `shipfr issue links`: a new record that removes it, so --history keeps the rest",
+		)
+		.option("--note <text>", "why, in Markdown")
+		.option("--body-file <path>", "the note: this file's, or standard input's with -")
+		.option(
+			"--idempotency-key <key>",
+			"apply this write at most once: running it again with the same key returns the first result",
+		)
+		.option("--actor <name>", "who removes it (default: SHIPFR_ACTOR, else your user name)")
+		.action(async (ref: string, link: string, _options: unknown, command: Command) => {
+			cli.ran = "issue.unlink";
+			const options = command.optsWithGlobals<UnlinkOptions>();
+			if (options.note !== undefined && options.bodyFile !== undefined) {
+				return cli.usage("Give --note or --body-file, not both.");
+			}
+			let note: string | undefined = options.note;
+			if (options.bodyFile !== undefined) {
+				const read = await readBody(cli.io, `issue unlink ${ref}`, options.bodyFile);
+				if (!read.ok) return cli.fail("issue.unlink", read.error);
+				note = read.body;
+			}
+			const actor = cli.actorOf(options);
+			if (actor === null) {
+				return cli.usage(
+					"No actor for the removal: give --actor <name> or set SHIPFR_ACTOR, such as --actor dana.",
+				);
+			}
+			const outcome = await cli.io.api.addGitLink({
+				scope: scopeOf(cli.io.cwd, options.project),
+				ref,
+				link,
+				removed: true,
+				...(note === undefined ? {} : { note }),
+				author: { actor, via: "cli" },
+				...keyOf(options),
+			});
+			cli.report("issue.unlink", keyedHint(outcome, options), (result, here) =>
 				human.gitLinkAdd(result, here),
 			);
 		});

@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { realpath } from "node:fs/promises";
-import type { CheckoutRead, CommitRead, GitRead, GitReader } from "@shipfr/core";
+import type { CheckoutRead, CommitRead, GitRead, GitReader, Place, PlacesRead } from "@shipfr/core";
 
 export interface GitReaderOptions {
 	/** The environment Git runs with (for PATH and HOME); every `GIT_*` variable is removed from it. */
@@ -19,6 +19,8 @@ type Ran =
 			readonly missing: boolean;
 			/** Killed for taking longer than the timeout. */
 			readonly timedOut: boolean;
+			/** Git's exit status; null when it didn't exit on its own. */
+			readonly exitCode: number | null;
 			readonly stderr: string;
 			readonly message: string;
 	  };
@@ -39,9 +41,9 @@ export function createGitReader({
 		if (value !== undefined && !name.startsWith("GIT_")) clean[name] = value;
 	}
 
-	const run = (cwd: string, args: readonly string[]): Promise<Ran> =>
+	const run = (cwd: string, args: readonly string[], input?: string): Promise<Ran> =>
 		new Promise((resolve) => {
-			execFile(
+			const child = execFile(
 				command,
 				["--no-optional-locks", "-c", "core.fsmonitor=false", ...args],
 				{
@@ -58,17 +60,21 @@ export function createGitReader({
 						resolve({ ok: true, stdout });
 						return;
 					}
-					const code = (error as NodeJS.ErrnoException).code;
+					const code = (error as { code?: unknown }).code;
 					resolve({
 						ok: false,
 						// ENOENT for the program itself; a missing cwd shows up the same way, and is checked by the caller.
 						missing: code === "ENOENT",
 						timedOut: error.killed === true,
+						exitCode: typeof code === "number" ? code : null,
 						stderr: String(stderr),
 						message: error.killed ? `git took longer than ${timeoutMs} ms` : error.message,
 					});
 				},
 			);
+			// A command that reads its input gets it all at once; one that doesn't gets an empty, closed stdin.
+			child.stdin?.on("error", () => undefined);
+			child.stdin?.end(input ?? "");
 		});
 
 	const inspect = async (folder: string): Promise<GitRead> => {
@@ -222,7 +228,77 @@ export function createGitReader({
 				paths: names(changed.stdout),
 			};
 		},
+		/**
+		 * Where commits are (ADR 0028, call C): `cat-file --batch-check` once for all of them, then
+		 * `merge-base --is-ancestor` for each one the repository has. A commit with no base of its own is compared with
+		 * `origin`'s HEAD (`symbolic-ref -q --short refs/remotes/origin/HEAD`), else HEAD's branch
+		 * (`symbolic-ref -q --short HEAD`), asked once and only when needed. No `log`, no `fetch`. A call that fails to
+		 * run or takes too long makes the whole answer `unavailable`.
+		 */
+		async places(folder, asks): Promise<PlacesRead> {
+			if (asks.length === 0) return { kind: "places", places: [] };
+			const wanted = asks.map((ask) => (/^[0-9a-f]{4,64}$/i.test(ask.commit) ? ask.commit : ""));
+			const batch = await run(
+				folder,
+				["cat-file", "--batch-check=%(objectname) %(objecttype)"],
+				// A line per commit; an empty line answers `missing`.
+				`${wanted.join("\n")}\n`,
+			);
+			if (!batch.ok) {
+				if (batch.missing) {
+					return (await exists(folder))
+						? { kind: "unavailable", message: `git can't be run: ${batch.message}` }
+						: { kind: "none" };
+				}
+				if (/not a git repository/i.test(batch.stderr)) return { kind: "none" };
+				return failedPlaces(batch);
+			}
+			const lines = batch.stdout.split("\n");
+			let fallback: string | null | undefined;
+			const defaultBase = async (): Promise<string | null | Extract<Ran, { ok: false }>> => {
+				if (fallback !== undefined) return fallback;
+				for (const ref of ["refs/remotes/origin/HEAD", "HEAD"]) {
+					const ran = await run(folder, ["symbolic-ref", "-q", "--short", ref]);
+					if (!ran.ok && ran.timedOut) return ran;
+					const name = ran.ok ? ran.stdout.trim() : "";
+					if (name !== "") {
+						fallback = name;
+						return name;
+					}
+				}
+				fallback = null;
+				return null;
+			};
+			const places: Place[] = [];
+			for (const [i, ask] of asks.entries()) {
+				const [id = "", type = ""] = (lines[i] ?? "").split(" ");
+				if (wanted[i] === "" || type !== "commit" || !/^[0-9a-f]{40,64}$/.test(id)) {
+					places.push({ status: "not_found" });
+					continue;
+				}
+				const base = ask.base ?? (await defaultBase());
+				if (base !== null && typeof base !== "string") return failedPlaces(base);
+				if (base === null) {
+					places.push({ status: "no_base" });
+					continue;
+				}
+				if (base.startsWith("-")) {
+					places.push({ status: "base_not_found", base });
+					continue;
+				}
+				const ran = await run(folder, ["merge-base", "--is-ancestor", id, base]);
+				if (ran.ok) places.push({ status: "in_base", base });
+				else if (ran.timedOut || ran.missing) return failedPlaces(ran);
+				else if (ran.exitCode === 1) places.push({ status: "not_in_base", base });
+				else places.push({ status: "base_not_found", base });
+			}
+			return { kind: "places", places };
+		},
 	};
+
+	function failedPlaces(ran: Extract<Ran, { ok: false }>): PlacesRead {
+		return { kind: "unavailable", message: firstLine(ran.stderr) || ran.message };
+	}
 
 	async function unborn(folder: string): Promise<GitRead> {
 		const dirs = await run(folder, [

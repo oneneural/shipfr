@@ -13,7 +13,7 @@ import { type LiveClaims, liveClaims, shownClaim } from "./claims.ts";
 import { issueCommentsOf } from "./comments.ts";
 import { blockerOf, blocksOf } from "./dependencies.ts";
 import { liveExecutionOf } from "./execution-reads.ts";
-import { issueGitLinksOf } from "./git-links.ts";
+import { type GitLinkCheck, issueGitLinksOf } from "./git-link-checks.ts";
 import {
 	compareIssueIds,
 	compareNumbers,
@@ -229,7 +229,7 @@ function blockedUnknown(detail: IssueDetail): boolean {
  * file gives. The index's rows for files read here are then brought up to date.
  */
 export async function showIssue(
-	ports: LookupPorts & { readonly seals: ReviewSeals },
+	ports: LookupPorts & { readonly seals: ReviewSeals; readonly check: GitLinkCheck },
 	claims: { readonly reader: ClaimReader; readonly clock: Clock },
 	project: ProjectDetail,
 	ref: string,
@@ -252,7 +252,11 @@ export async function showIssue(
 }
 
 async function showFound(
-	{ content, seals }: LookupPorts & { readonly seals: ReviewSeals },
+	{
+		content,
+		seals,
+		check,
+	}: LookupPorts & { readonly seals: ReviewSeals; readonly check: GitLinkCheck },
 	claims: { readonly reader: ClaimReader; readonly clock: Clock },
 	project: ProjectDetail,
 	wanted: IssueRef,
@@ -301,7 +305,8 @@ async function showFound(
 				},
 			];
 	// Only the issue's Git link files (ADR 0028): unreadable is a warning, and so is each record with errors.
-	const gitLinks = await issueGitLinksOf(content, project, match.detail);
+	// Local Git is asked only here, for one issue's read (ADR 0028, call C): never for lists, the board or search.
+	const gitLinks = await issueGitLinksOf(content, check, project, match.detail);
 	const gitLinkWarnings = gitLinks.ok
 		? gitLinks.value.invalid.map((link) => ({
 				code: "git_links.invalid" as const,
@@ -345,7 +350,9 @@ async function showFound(
 			claim: shown.claim,
 			execution,
 			comments: comments.ok ? comments.value : { total: 0, latest: [] },
-			git_links: gitLinks.ok ? gitLinks.value : { current: [], records: 0, invalid: [] },
+			git_links: gitLinks.ok
+				? gitLinks.value
+				: { current: [], records: 0, invalid: [], derived: [] },
 			...(reviews.ok ? { reviews: reviews.value } : {}),
 			states: statesOf(workflow),
 		},

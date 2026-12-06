@@ -25,6 +25,56 @@ export const PULL_REQUEST_STATES: readonly PullRequestState[] = ["open", "merged
 /** Where a link's facts came from: `told` by whoever recorded it, or read from a `checkout` by local Git. */
 export type GitLinkSource = "told" | "checkout";
 
+/** At most this many commits are compared with a base in one issue's read (ADR 0028): the newest links' first. */
+export const GIT_LINK_LOCAL_CHECK_MAX = 20;
+
+/**
+ * Where a link's commit is in local Git (ADR 0028, call C), as one issue's read finds it; computed, never stored.
+ * - `in_base`: an ancestor of `base` (`git merge-base --is-ancestor`).
+ * - `not_in_base`: in the repository, not in `base`.
+ * - `not_found`: not in the local repository.
+ * - `not_checked`: `reason` says why.
+ */
+export interface GitLinkLocal {
+	/** The commit checked: a pull request's merge commit, a branch's head, a commit, or an execution's revision. */
+	readonly commit: string;
+	readonly status: "in_base" | "not_in_base" | "not_found" | "not_checked";
+	/** The branch it was compared with; null when it wasn't. */
+	readonly base: string | null;
+	/**
+	 * Why it wasn't checked, or wasn't compared: `no_repository` (no local repository for it), `git_unavailable`,
+	 * `no_base`, `base_not_found` or `past_newest` (beyond the newest `GIT_LINK_LOCAL_CHECK_MAX`); null otherwise.
+	 */
+	readonly reason:
+		| "no_repository"
+		| "git_unavailable"
+		| "no_base"
+		| "base_not_found"
+		| "past_newest"
+		| null;
+	/** Git's own message, for `git_unavailable`; null otherwise. */
+	readonly message: string | null;
+}
+
+/** A Git link as ShipFR knew it already, from an execution's `Branch` and `Revision` facts (ADR 0028, call D). */
+export interface DerivedGitLink {
+	/** The execution (`ATL-44-e2`). */
+	readonly execution: string;
+	/** The entry the facts are from: `Submitted`, or `Handoff 2`. */
+	readonly entry: string;
+	/** The entry's `At` fact; null when missing. */
+	readonly at: string | null;
+	readonly branch: string | null;
+	readonly revision: string | null;
+	/** The revision in local Git, when it is a commit ID; null otherwise. */
+	readonly local: GitLinkLocal | null;
+	/** How every client words it; never "merged". */
+	readonly proof: string;
+}
+
+/** What a write did (ADR 0028): a new link, a change of a current one, a removal, or nothing, as the same facts. */
+export type GitLinkChange = "added" | "changed" | "removed" | "unchanged";
+
 /** Who records a Git link: a label, not proof, as for a comment (ADR 0021, ADR 0028). */
 export type GitLinkAuthor = CommentAuthor;
 
@@ -77,6 +127,13 @@ export interface GitLinkView {
 	/** The SHA-256 of the file's bytes; null when it can't be read. */
 	readonly revision: string | null;
 	readonly diagnostics: readonly Diagnostic[];
+	/** On a current link of one issue's read: its commit in local Git; null when it names none. */
+	readonly local?: GitLinkLocal | null;
+	/**
+	 * On a current link of one issue's read: how every client words it (ADR 0028's table), such as
+	 * `merged (told by dana); merge commit 3310adc9e1f0 is in local main`. A branch is never worded merged.
+	 */
+	readonly proof?: string;
 }
 
 /**
@@ -88,6 +145,8 @@ export interface IssueGitLinks {
 	readonly current: readonly GitLinkView[];
 	readonly records: number;
 	readonly invalid: readonly GitLinkView[];
+	/** The links its executions' facts name, newest first; never records (ADR 0028, call D). */
+	readonly derived: readonly DerivedGitLink[];
 }
 
 /**
@@ -108,6 +167,17 @@ export interface AddGitLinkInput {
 	readonly checkout?: boolean;
 	/** With `checkout`: what the changed paths are compared with; default `origin`'s HEAD when it exists locally. */
 	readonly base?: string;
+	/**
+	 * A link ID (`ATL-42-g1`) naming the target to change or remove, instead of `kind` and its target; takes no
+	 * `repository` or `remote` either.
+	 */
+	readonly link?: string;
+	/** For a pull request: its state, as told. */
+	readonly state?: PullRequestState;
+	/** For a pull request: the commit it was merged as (7 to 64 hex digits); implies `merged` when no state is given. */
+	readonly merge_commit?: string;
+	/** Removes the target's link: a record with `removed: true`; takes no other fact than a note. */
+	readonly removed?: boolean;
 	/** The branch's short name, for `branch`; a pull request's head branch, optionally. */
 	readonly branch?: string;
 	/** For `commit`: 7 to 64 hex digits. */
@@ -131,7 +201,9 @@ export interface AddGitLinkInput {
 export interface GitLinkAdd {
 	readonly project: ProjectRef;
 	readonly issue: { readonly uid: string; readonly id: string | null };
+	/** The record written; for `unchanged`, the target's newest record, as it stands. */
 	readonly link: GitLinkView;
+	readonly change: GitLinkChange;
 }
 
 /** An issue's Git links: the current ones, and every record oldest first. */
@@ -148,4 +220,6 @@ export interface GitLinkList {
 	readonly current: readonly GitLinkView[];
 	/** Every record of the issue, oldest first, removals and invalid files included. */
 	readonly records: readonly GitLinkView[];
+	/** As `IssueGitLinks.derived`. */
+	readonly derived: readonly DerivedGitLink[];
 }

@@ -10,6 +10,7 @@ export type ErrorCode =
 	| "not_found.image"
 	| "not_found.mount"
 	| "not_found.binding"
+	| "not_found.git_link"
 	| "not_found.criterion"
 	| "not_found.agent"
 	| "not_found.execution"
@@ -112,6 +113,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"not_found.image": "not_found",
 	"not_found.mount": "not_found",
 	"not_found.binding": "not_found",
+	"not_found.git_link": "not_found",
 	"not_found.criterion": "not_found",
 	"not_found.agent": "not_found",
 	"not_found.execution": "not_found",

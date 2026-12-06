@@ -1,4 +1,4 @@
-import type { GitLinkKind } from "./git-link.ts";
+import type { GitLinkKind, PullRequestState } from "./git-link.ts";
 import type { EditableField, MoveOverride } from "./issue.ts";
 import type { ReviewDecision } from "./review.ts";
 
@@ -169,6 +169,10 @@ export interface RecordChange {
 		readonly kind: GitLinkKind;
 		/** What it names, as shown: the branch, the commit or the pull request (`PR #812`, else its URL). */
 		readonly target: string;
+		/** What the record did: a new link, a change of the current one, or its removal. */
+		readonly change: "added" | "changed" | "removed";
+		/** A pull request's state as the record tells it; null otherwise. */
+		readonly state: PullRequestState | null;
 	};
 	/** The review a `review.added` or `review.changed` is about (ADR 0026); absent otherwise. */
 	readonly review?: {

@@ -277,3 +277,32 @@ The Context's "nothing runs `git log`, `diff` or `cat-file`" was true of `inspec
   - Outside a work tree, without `git`, or when the commit isn't there, it is stored as told, with no warning. Its `source` stays `told`.
 - **Order.** Git is read before the project lock, as it decides nothing about the project's files; a binding is matched under the lock with the project read again.
 
+
+## 2026-12-06: Changes, removal and merged proof (SHIP-331.3)
+
+SHIP-331.3 builds calls B, C and D as decided above and fixes what they left open.
+
+- **Inputs.** `addGitLink` takes `state` and `merge_commit` (pull requests only), `removed: true`, and `link`, a link ID that names the target instead of the kind and its target (with no `repository` or `remote` either). A merge commit is 7 to 64 hex digits and implies `state: merged` when no state is given; with another state it is `invalid_input`. A removal takes no other fact than a note. `checkout` takes none of these. The CLI has `issue link --pr <url> --state <state> --merge-commit <sha>` and `issue unlink <ref> <link ID> [--note | --body-file]`; MCP `issue_link` takes the same fields, so the tool count stays forty-four.
+- **Settling a write.** Under the project lock, core reads the issue's link files and finds the target's newest valid record, removals included; a record with errors takes no part. A told short commit also matches a record of the same repository whose commit starts with it. Then:
+  - A removal of a current link writes a record with the target's kind and target, `removed: true` and the note. A removal of a removed target writes nothing; of a target never linked, or a link ID that isn't one of the issue's, it is `not_found.git_link`.
+  - A change carries forward what it doesn't give from the current record: a pull request's head branch, state and merge commit (a state other than merged drops the merge commit); a told branch's head, base and paths; a told commit's subject, paths and full ID. A note is never carried forward. A checkout capture is a fresh read, so its Git facts aren't carried either.
+  - When the facts equal the current record's, and the note is left out or the same, nothing is written: no file, no event, no activity. The answer is `change: unchanged` with the newest record, and an idempotency key keeps that answer as its receipt.
+  - Otherwise the record is written as before, and `change` is `added` (no current link) or `changed`.
+- **The record.** `state` and `merge_commit` are written after `subject`, and `removed: true` before `source`, in the frontmatter order above.
+- **Events and activity.** `git_link.added` keeps its name and gains `change` (`added`, `changed` or `removed`) and `state`. The activity entry's `git_link` holds both; an entry written before has `change: added` and `state: null`. Activity reads "changed PR #812 (merged, as told) on ATL-44" and "removed PR #812 from ATL-44".
+- **Who told it.** A pull request's state is worded as told by the actor of the first record in the newest run of the target's records with that state, so a later note doesn't change who said it merged.
+- **The local check.** Only `showIssue` (CLI `issue show`, MCP `issue_show`, the browser's read) and `listGitLinks` run it. It checks commits only: a merged pull request's merge commit, a branch's head, a commit, and an execution's revision when it is a commit ID. The newest 20 are asked (the current links newest first, then the executions); the rest are "not checked (only the newest 20 commits are checked)".
+  - **The repository**, per link: the binding's checkout on this machine; else the project folder when its `origin` is the link's remote; else the caller's folder when its `origin` is. A link that names no repository or remote, such as an execution's revision, asks the project's only bound checkout on this machine, else the caller's folder. None is "not checked (no local repository for it)", as is a folder in no repository.
+  - **The commands**, once per repository through the store's Git reader: `cat-file --batch-check=%(objectname) %(objecttype)` with every commit on standard input, then `merge-base --is-ancestor <commit> <base>` for each commit found. Finding the default base adds `symbolic-ref -q --short refs/remotes/origin/HEAD`, and without it `symbolic-ref -q --short HEAD`, only when a commit has no base of its own; a link's `origin` match reads `config --get remote.origin.url`. So the checks themselves are two kinds of call; the rest locate the repository and its base. Nothing runs `log` or `fetch`.
+  - **The base**, per commit: a branch link's `base`; else `origin`'s HEAD (`origin/main`); else the checkout's current branch. A detached HEAD without `origin` has none: "not checked (no base branch)". A base the clone doesn't have is "not checked (base X not found locally)".
+  - **Failures.** Git missing, failing or past its 5-second limit makes every link of that repository "not checked" with Git's message, such as "not checked (git took longer than 5000 ms)". The read never fails on it.
+- **The words** (`proof`, the same in every client), with `local` carrying the answer (`in_base`, `not_in_base`, `not_found` or `not_checked` with a `reason`):
+
+| Link | Shown as |
+| --- | --- |
+| Pull request | "merged (told by dana); merge commit 3310adc9e1f0 is in local main", "… is present locally, not in main", "… is not found locally" or "… is not checked (why)"; "open (told by lee)", "closed (told by lee)"; else "state not told" |
+| Branch | "head 4f2c9e1d0a7b is in local main", "… is present locally, not in main", "… is not found locally" or "… is not checked (why)"; "head not recorded" without a head. Never "merged" |
+| Commit | "in local main", "present locally, not in main", "not found locally" or "not checked (why)" |
+| Execution | "revision 3310adc9e1f0 is in local main" and the like; "revision X not checked (not a commit ID)"; "no revision recorded" |
+
+- **Derived links** (`derived`, on `issue show` and `issue links`): for each of the issue's executions, its newest Handoff or Submitted entry that has a `Branch` or `Revision` fact, newest execution first, with the execution's ID, the entry, its `At`, the branch, the revision, `local` and `proof`. They are never written as records. The CLI prints them under "From executions (derived, not records)".
