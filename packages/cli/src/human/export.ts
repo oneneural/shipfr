@@ -1,7 +1,13 @@
-import type { BundleExport, BundleRecordKind } from "@shipfr/contracts";
+import type {
+	ArchiveExport,
+	BundleExport,
+	BundleRecordKind,
+	ExportFileRole,
+	ExportSkipReason,
+} from "@shipfr/contracts";
 import { columns, count, type HumanContext, labelled, shortRevision, tilde } from "./format.ts";
 
-// Human output of `export bundle` (SHIP-315.1): what the bundle holds, where it went, and what it can't hold.
+// Human output of `export bundle` (SHIP-315.1) and `export archive` (SHIP-315.2): what each holds and where it went.
 
 const NOUN: Readonly<Record<BundleRecordKind, [string, string]>> = {
 	issue: ["issue", "issues"],
@@ -61,6 +67,67 @@ export function bundleExport(
 			output === null
 				? "Nothing in the project was written. Check the saved bundle with shipfr import check <file>."
 				: `Nothing in the project was written. Check it: shipfr import check ${tilde(output, ctx.home)}`,
+		),
+	);
+	return `${lines.join("\n")}\n`;
+}
+
+const ROLE_NOUN: Readonly<Record<ExportFileRole, [string, string]>> = {
+	descriptor: ["descriptor", "descriptors"],
+	issue: ["issue", "issues"],
+	milestone: ["milestone", "milestones"],
+	workflow: ["workflow", "workflows"],
+	comment: ["comment", "comments"],
+	execution: ["execution", "executions"],
+	import: ["import config", "import configs"],
+	document: ["document", "documents"],
+	image: ["image", "images"],
+	other: ["other file", "other files"],
+};
+
+const SKIP_REASON: Readonly<Record<ExportSkipReason, string>> = {
+	symlink: "a symbolic link, not followed",
+	not_regular: "not a regular file",
+	too_large: "too large",
+	unreadable: "can't be read",
+};
+
+/** `export archive` (SHIP-315.2): what the archive holds, where it went, what was skipped and how to unpack it. */
+export function archiveExport(result: ArchiveExport, ctx: HumanContext): string {
+	const { style } = ctx;
+	const held = result.counts.filter((c) => c.files > 0 && c.role !== "descriptor");
+	const files = result.counts.reduce((sum, c) => sum + c.files, 0);
+	const project = [result.project.key, result.project.name].filter((v) => v !== null).join("  ");
+	const where = tilde(result.output, ctx.home);
+	const name = result.output.slice(
+		Math.max(result.output.lastIndexOf("/"), result.output.lastIndexOf("\\")) + 1,
+	);
+	const lines = [
+		style.bold(
+			`Exported ${project} to ${where}: ${held.length === 0 ? "the descriptor" : held.map((c) => count(c.files, ROLE_NOUN[c.role][0], ROLE_NOUN[c.role][1])).join(", ")}.`,
+		),
+		"",
+		...labelled(
+			[
+				[
+					"Archive",
+					`${where}  ${count(result.bytes, "byte")}  ${count(files, "file")} of ${count(result.file_bytes, "byte")}  ${shortRevision(result.revision)}`,
+				],
+				["Folder", `${result.root}/, with the manifest shipfr-export.json`],
+			],
+			style,
+		),
+	];
+	if (result.skipped.length > 0) {
+		lines.push("", `Skipped (${result.skipped.length})`);
+		lines.push(...columns(result.skipped.map((s) => [`  ${s.path}`, SKIP_REASON[s.reason]])));
+	}
+	lines.push(
+		"",
+		`Left out: ${result.left_out.join(", ")} (shipfr-export.json says why).`,
+		"",
+		style.ok(
+			`Nothing in the project was written. Unpack it anywhere and register it: unzip ${name} && cd ${result.root} && shipfr project add`,
 		),
 	);
 	return `${lines.join("\n")}\n`;

@@ -1,4 +1,11 @@
-import type { McpControl, Outcome, ServiceControl, ShipfrApi } from "@shipfr/contracts";
+import type {
+	ArchiveExport,
+	ExportArchiveInput,
+	McpControl,
+	Outcome,
+	ServiceControl,
+	ShipfrApi,
+} from "@shipfr/contracts";
 
 // Everything the CLI takes from its process.
 
@@ -34,6 +41,11 @@ export interface CliIo {
 	readonly stdout: OutputStream;
 	readonly stderr: OutputStream;
 	readonly api: ShipfrApi;
+	/**
+	 * Writes the project's zip archive (`export archive`, ADR 0025) in this process, never through the service.
+	 * `output` is relative to `cwd`; never replaces a file.
+	 */
+	exportArchive(input: ExportArchiveInput): Promise<Outcome<ArchiveExport>>;
 	/** Starts, inspects and stops the local service. */
 	readonly service: ServiceControl;
 	/** Serves MCP on standard input and output (`shipfr mcp start`). */

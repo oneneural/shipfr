@@ -1,4 +1,5 @@
 import {
+	type ArchiveExport,
 	type BundleExport,
 	type CommentAdd,
 	type CommentList,
@@ -6,6 +7,7 @@ import {
 	type DocList,
 	ERROR_CATEGORY,
 	type ErrorCode,
+	type ExportArchiveInput,
 	type IssueClaim,
 	type IssueCreate,
 	type IssueEdit,
@@ -28,7 +30,7 @@ import {
 } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { tilde } from "../src/human.ts";
-import { type Browser, type HolderTokens, runCli } from "../src/index.ts";
+import { type Browser, type CliIo, type HolderTokens, runCli } from "../src/index.ts";
 
 /** A token as the holder files would give it, made from the actor so a test can find it in output. */
 const tokenOf = (actor: string): string =>
@@ -149,6 +151,10 @@ async function run(
 		},
 		user,
 		written = new Map<string, Uint8Array>(),
+		archive = async () => ({
+			ok: false,
+			error: { code: "internal", message: "export archive is not used here." },
+		}),
 	}: {
 		tty?: boolean;
 		env?: object;
@@ -162,6 +168,7 @@ async function run(
 		holders?: HolderTokens;
 		user?: string;
 		written?: Map<string, Uint8Array>;
+		archive?: CliIo["exportArchive"];
 	} = {},
 ) {
 	let stdout = "";
@@ -190,6 +197,7 @@ async function run(
 		},
 		stderr: { write: (t: string) => (stderr += t), isTTY: tty },
 		api,
+		exportArchive: archive,
 		service,
 		mcp,
 		browser,
@@ -246,7 +254,7 @@ describe("exit codes follow the error's category", () => {
 			category: ERROR_CATEGORY[code],
 			message: "m",
 			hint: null,
-			retryable: code === "store.locked" || code === "service.unavailable",
+			retryable: ["store.locked", "service.unavailable", "export.changed"].includes(code),
 			details: {},
 		});
 	});
@@ -4166,5 +4174,99 @@ describe("export bundle (SHIP-315.1)", () => {
 		expect(failed.code).toBe(6);
 		expect(failed.stdout).toBe("");
 		expect(failed.stderr).toContain("nope/b.jsonl can't be written: ENOENT");
+	});
+});
+
+describe("export archive (SHIP-315.2)", () => {
+	const unused: Outcome<unknown> = {
+		ok: false,
+		error: { code: "internal", message: "export archive never calls the API." },
+	};
+	const exported: ArchiveExport = {
+		project: {
+			uid: "019b3fa1-2ce8-7000-8000-000000000001",
+			key: "ATL",
+			name: "Atlas",
+			path: "/home/dana/dev/atlas",
+		},
+		output: "/home/dana/out/atlas.zip",
+		bytes: 4023,
+		revision: `sha256:${"cd".repeat(32)}`,
+		root: "atlas",
+		counts: [
+			{ role: "descriptor", files: 1 },
+			{ role: "issue", files: 2 },
+			{ role: "milestone", files: 0 },
+			{ role: "workflow", files: 0 },
+			{ role: "comment", files: 0 },
+			{ role: "execution", files: 0 },
+			{ role: "import", files: 0 },
+			{ role: "document", files: 1 },
+			{ role: "image", files: 1 },
+			{ role: "other", files: 0 },
+		],
+		file_bytes: 2201,
+		skipped: [{ path: "docs/out.md", reason: "symlink" }],
+		left_out: ["claims", "search_index"],
+	};
+
+	it("passes the scope and --output to the in-process writer, and prints what it wrote", async () => {
+		const asked: ExportArchiveInput[] = [];
+		const result = await run(
+			["export", "archive", "--output", "../out/atlas.zip"],
+			fakeApi(unused),
+			{
+				archive: async (input) => {
+					asked.push(input);
+					return { ok: true, value: exported, warnings: [] };
+				},
+			},
+		);
+		expect(result.code).toBe(0);
+		expect(asked).toEqual([{ scope: { cwd: "/home/dana/dev/atlas" }, output: "../out/atlas.zip" }]);
+		expect(result.stdout).toContain(
+			"Exported ATL  Atlas to ~/out/atlas.zip: 2 issues, 1 document, 1 image.",
+		);
+		expect(result.stdout).toContain(
+			"Archive  ~/out/atlas.zip  4023 bytes  5 files of 2201 bytes  sha256:cdcdcdcdcdcd",
+		);
+		expect(result.stdout).toContain("docs/out.md  a symbolic link, not followed");
+		expect(result.stdout).toContain("unzip atlas.zip && cd atlas && shipfr project add");
+	});
+
+	it("reports as data with --json, and fails with the writer's error and exit code", async () => {
+		const json = await run(["export", "archive", "--json", "--project", "ATL"], fakeApi(unused), {
+			archive: async () => ({ ok: true, value: exported, warnings: [] }),
+		});
+		expect(json.code).toBe(0);
+		const envelope = JSON.parse(json.stdout);
+		expect(envelope.command).toBe("export.archive");
+		expect(envelope.data).toEqual(exported);
+
+		const exists = await run(["export", "archive", "--json"], fakeApi(unused), {
+			archive: async () => ({
+				ok: false,
+				error: {
+					code: "export.exists",
+					message: "/home/dana/dev/atlas/atlas.zip already exists.",
+					details: { path: "/home/dana/dev/atlas/atlas.zip" },
+				},
+			}),
+		});
+		expect(exists.code).toBe(4);
+		expect(JSON.parse(exists.stdout)).toMatchObject({
+			ok: false,
+			command: "export.archive",
+			error: { code: "export.exists" },
+		});
+
+		const changed = await run(["export", "archive"], fakeApi(unused), {
+			archive: async () => ({
+				ok: false,
+				error: { code: "export.changed", message: "A file changed while exporting." },
+			}),
+		});
+		expect(changed.code).toBe(4);
+		expect(changed.stderr).toContain("A file changed while exporting.");
 	});
 });

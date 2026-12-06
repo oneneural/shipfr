@@ -408,15 +408,18 @@ export async function collectDocuments(
 	content: ContentReader,
 	project: ProjectDetail,
 	resolved: readonly ResolvedMount[],
+	wanted: (name: string) => boolean = isMarkdownName,
 ): Promise<CollectedDocuments> {
 	const owner = new Map<string, { mount: ResolvedMount; file: DocumentFile }>();
 	const skipped: SkippedFile[] = [];
+	// Other files than documents (an archive's images, ADR 0025) are a folder mount's only.
+	const markdown = wanted === isMarkdownName;
 	for (const mount of resolved) {
-		if (mount.held !== "folder" && mount.held !== "file") continue;
+		if (mount.held !== "folder" && (mount.held !== "file" || !markdown)) continue;
 		const listing = await content.listMount(
 			project.path,
 			mount.mount.path,
-			mountFilter(mount.exclusions),
+			mountFilter(mount.exclusions, wanted),
 		);
 		if (listing.kind !== "listed") continue;
 		for (const entry of listing.entries) {
@@ -436,8 +439,11 @@ export async function collectDocuments(
  * What a walk of a mount follows: its exclusions (the defaults and its patterns) and Markdown names. `doc list`, the
  * search index and the service's watching of mount folders all walk with this one filter.
  */
-function mountFilter(exclusions: Exclusions): MountFilter {
-	return { excluded: (path) => exclusions.excludes(path), wanted: isMarkdownName };
+function mountFilter(
+	exclusions: Exclusions,
+	wanted: (name: string) => boolean = isMarkdownName,
+): MountFilter {
+	return { excluded: (path) => exclusions.excludes(path), wanted };
 }
 
 /** A mount as the service's watching of its folders takes it: its path and the filter its walk follows. */

@@ -7,6 +7,7 @@ import type {
 	Diagnostic,
 	EditableField,
 	ExecutionOutcome,
+	ExportSkipReason,
 	HomeGit,
 	IndexFileView,
 	IndexMode,
@@ -1698,6 +1699,83 @@ export interface Ports {
 	readonly events?: EventSink;
 	/** The activity log, read by `listActivity`; none reads as an empty log (tests). */
 	readonly activity?: ActivityStore;
+	/** Writing archives (ADR 0025): only the CLI's in-process ShipFR has it; `export archive` needs it. */
+	readonly archive?: ArchivePorts;
+}
+
+/**
+ * One entry under `.shipfr/` that `export archive` found (ADR 0025): a regular file, a symbolic link (never followed
+ * or entered), anything else, such as a pipe, or an entry that couldn't be read. `path` is relative to the project root (`.shipfr/issues/ATL-1-x.md`).
+ */
+export interface ShipfrEntry {
+	readonly path: string;
+	/** `unreadable`: it, or the folder it names, couldn't be read (such as for want of permission). */
+	readonly kind: "file" | "symlink" | "other" | "unreadable";
+	readonly size: number;
+	/** ISO 8601 in UTC. */
+	readonly modifiedAt: string;
+}
+
+export type ShipfrListing =
+	| { readonly kind: "listed"; readonly entries: readonly ShipfrEntry[] }
+	| { readonly kind: "unreadable"; readonly message: string };
+
+/** One file's bytes under `.shipfr/`, read without following a link; or why not. */
+export type ShipfrFileRead =
+	| { readonly kind: "read"; readonly bytes: Uint8Array; readonly modifiedAt: string }
+	| { readonly kind: "refused"; readonly reason: "missing" | ExportSkipReason };
+
+/** Reading every file under `.shipfr/` for an archive (ADR 0025). Reads never write, create or touch anything. */
+export interface ShipfrFilesReader {
+	/**
+	 * Every entry under `.shipfr/`, in every folder, sorted by path: folders are entered, never listed, and a symbolic
+	 * link is listed and never followed. Names starting with `.` (editor locks, ShipFR's temporary files) are left
+	 * out, as are their folders. A missing `.shipfr/` lists as empty.
+	 */
+	listShipfrFiles(root: string): Promise<ShipfrListing>;
+	/** One listed file, opened without following a link, at most `limit` bytes; a regular file only. */
+	readShipfrFile(root: string, path: string, limit: number): Promise<ShipfrFileRead>;
+}
+
+/** One entry an archive gets: a file's bytes, or a folder (`bytes` null). `path` is the full name in the archive. */
+export interface ArchiveEntry {
+	readonly path: string;
+	readonly bytes: Uint8Array | null;
+	/** ISO 8601 in UTC: the entry's modification time. */
+	readonly modifiedAt: string;
+}
+
+/** An archive being written to a temporary file; nothing is at the target until `commit`. */
+export interface ArchiveSink {
+	add(entry: ArchiveEntry): Promise<void>;
+	/** Finishes the archive and puts it at the target, never over a file there (`exists`, the temporary file removed). */
+	commit(): Promise<
+		{ readonly kind: "written"; readonly bytes: number } | { readonly kind: "exists" }
+	>;
+	/** Removes the temporary file; nothing is left behind. */
+	abort(): Promise<void>;
+}
+
+export type ArchiveOpen =
+	| {
+			readonly kind: "opened";
+			readonly sink: ArchiveSink;
+			/** The target with its folder's real path, to check it is not inside the project's `.shipfr/`. */
+			readonly real: string;
+	  }
+	| { readonly kind: "exists" };
+
+/** Writes zip archives (ADR 0025): a folder that can't be written throws `io.failure`. */
+export interface ArchiveWriter {
+	open(target: string): Promise<ArchiveOpen>;
+}
+
+/** What `export archive` needs beyond the content reader; only the process that asked has it, never the service. */
+export interface ArchivePorts {
+	readonly files: ShipfrFilesReader;
+	readonly writer: ArchiveWriter;
+	/** The ShipFR version the manifest names. */
+	readonly version: string;
 }
 
 /** An expected failure inside a port, such as an unreadable registry or a held lock. */
