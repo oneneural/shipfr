@@ -124,6 +124,11 @@ export interface ContextIssueSection {
 	/** The live claim; null when no one holds it, or when claims can't be read (`claims_known` false). */
 	readonly claim: ContextClaim | null;
 	readonly claims_known: boolean;
+	/**
+	 * The plan's revision (ADR 0026), as `IssuePlan.revision`; null when the issue has no plan. Absent only from a
+	 * service older than v0.12.
+	 */
+	readonly plan_revision?: string | null;
 	/** The body as the Markdown form holds it inside its fence; absent from `sections` when left out. */
 	readonly body?: string;
 	readonly cut?: ContextCut | null;

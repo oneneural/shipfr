@@ -1,4 +1,10 @@
-import type { Blocker, EditableField, FieldChange, IssueEdit } from "@shipfr/contracts";
+import {
+	type Blocker,
+	type EditableField,
+	type FieldChange,
+	type IssueEdit,
+	SECTION_SHORT_NAMES,
+} from "@shipfr/contracts";
 import {
 	estimateValue,
 	fieldValue,
@@ -60,6 +66,12 @@ ${labelled(fields, style).join("\n")}
 `;
 }
 
+/** Whether a section is the issue's plan: `Plan` or Backlog.md's `Implementation Plan`, in any case (ADR 0026). */
+function isPlanSection(section: string): boolean {
+	const key = section.trim().toLowerCase();
+	return (SECTION_SHORT_NAMES.plan ?? []).some((name) => name.toLowerCase() === key);
+}
+
 /** `issue note`: which section got what, where it is, and the revision. */
 export function issueNote(result: IssueEdit, ctx: HumanContext): string {
 	const { style } = ctx;
@@ -79,6 +91,15 @@ export function issueNote(result: IssueEdit, ctx: HumanContext): string {
 		}
 	}
 	const fields: [string, string][] = [
+		// The plan's revision after a plan write (ADR 0026); `--json` carries it after every section write.
+		...(edit?.plan_revision === undefined || !isPlanSection(edit.section)
+			? []
+			: [
+					[
+						"Plan",
+						edit.plan_revision === null ? style.dim("none") : shortRevision(edit.plan_revision),
+					] as [string, string],
+				]),
 		[
 			"Revision",
 			result.change === "unchanged"

@@ -5,11 +5,13 @@ import type {
 	EstimateUnit,
 	IssueCriteria,
 	IssueDetail,
+	IssuePlan,
 	IssueState,
 	IssueStatus,
 	IssueSummary,
 	Priority,
 } from "@shipfr/contracts";
+import { readPlan } from "@shipfr/markdown";
 import { criteriaDiagnostics, criteriaOf, readCriteria } from "./criteria.ts";
 import { hasError, locate, sortDiagnostics } from "./frontmatter-rules.ts";
 import type { SourceRead } from "./ports.ts";
@@ -133,7 +135,15 @@ function checkIssue(
 		return {
 			...none,
 			detail: complete(
-				{ ...empty, body: null, body_line: null, criteria: null, revision: null, updated_at: null },
+				{
+					...empty,
+					body: null,
+					body_line: null,
+					criteria: null,
+					plan: null,
+					revision: null,
+					updated_at: null,
+				},
 				diagnostics,
 				false,
 			),
@@ -150,6 +160,7 @@ function checkIssue(
 					body: null,
 					body_line: null,
 					criteria: null,
+					plan: null,
 					revision: source.revision,
 					updated_at: read.modifiedAt,
 				},
@@ -191,6 +202,7 @@ function checkIssue(
 		body: source.body,
 		body_line: source.bodyLine,
 		criteria: criteriaView,
+		plan: planOf(source.body, source.bodyLine),
 		revision: source.revision,
 		updated_at: read.modifiedAt,
 		rank: isRank(source.data.rank) ? source.data.rank : null,
@@ -275,6 +287,7 @@ export function standInIssue(name: string, values: StandInValues): IssueFile {
 				body: null,
 				body_line: null,
 				criteria: null,
+				plan: null,
 				revision: null,
 				updated_at: null,
 			},
@@ -396,6 +409,7 @@ function complete(
 		body,
 		body_line,
 		criteria,
+		plan,
 		revision,
 		updated_at,
 		rank,
@@ -431,10 +445,21 @@ function complete(
 		body,
 		body_line,
 		criteria,
+		plan: plan ?? null,
 		revision,
 		updated_at,
 		rank: rank ?? null,
 	};
+}
+
+/**
+ * The issue's plan and its revision (ADR 0026), read from the body; `bodyLine` is the file line the body starts on.
+ * Null when the body has no Plan section or only blank lines under it.
+ */
+function planOf(body: string, bodyLine: number): IssuePlan | null {
+	const plan = readPlan(body);
+	if (plan === null) return null;
+	return { revision: plan.revision, section: plan.title, line: bodyLine + plan.heading };
 }
 
 /** Both sections' progress as a body reads: what an edit's answer says once the body has changed (SHIP-288). */

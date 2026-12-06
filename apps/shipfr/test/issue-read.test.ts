@@ -246,6 +246,7 @@ describe("shipfr issue show", () => {
 				"Estimate  3 points",
 				"Due       2026-12-15",
 				"Waits on  ATL-31  Design the session flow  (In Progress)",
+				"Plan      none",
 				"Created   2026-11-29T10:05:00Z",
 				`UID       ${uid(42)}`,
 				"Project   ATL  Atlas  ~/dev/atlas",

@@ -1,8 +1,8 @@
 # Context for ATL-51: Email the owner when a shared trip is opened
 
 - Project: ATL, 019b3fa1-2ce8-7000-8000-000000000001
-- Size: 3651 bytes of a 49152-byte budget, about 913 tokens (an estimate: bytes divided by 4, not a tokenizer's count)
-- Pack revision: sha256:6a99d2e0fb1a3d863c62f4ce92ab8cf4cf3186fd71ec623f9a814e3b5c8e0afb
+- Size: 3664 bytes of a 49152-byte budget, about 916 tokens (an estimate: bytes divided by 4, not a tokenizer's count)
+- Pack revision: sha256:fa70cf2df0318db255147e1005e2f8f5097a6f42b3de17bb0ed4d37cab06032e
 - Project instructions: none (no AGENTS.md in the project root)
 - Left out: 1
 
@@ -21,6 +21,7 @@ Left out:
 - Priority: medium
 - Blocked: no
 - Claim: yours, as ship-cl (dana, mcp claude-code), generation 1, until 2026-12-03T14:00:00Z
+- Plan: none
 
 ```markdown
 ## Goal

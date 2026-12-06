@@ -222,6 +222,7 @@ async function packIssue(
 						expires_at: shown.claim.expires_at,
 					},
 		claims_known: read === null || read.kind === "read",
+		plan_revision: detail.plan?.revision ?? null,
 	};
 	const criteria = {
 		source: { ...issueSource },

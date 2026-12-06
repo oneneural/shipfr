@@ -360,6 +360,7 @@ export {
 	type IssueList,
 	type IssueListItem,
 	type IssueMove,
+	type IssuePlan,
 	type IssueShow,
 	type IssueState,
 	type IssueStatus,

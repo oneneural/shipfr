@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type {
 	ClaimHolder,
 	EditIssueInput,
@@ -73,6 +74,7 @@ function atlas(text = withBody(BODY)) {
 		ports,
 		claim: (holder: ClaimHolder) => api.claimIssue({ scope: { cwd: ROOT }, ref: "ATL-1", holder }),
 		text: (): string => decoder.decode(content.issueBytes(ROOT, FILE)),
+		show: () => api.showIssue({ scope: { cwd: ROOT }, ref: "ATL-1" }),
 		edit: (input: Omit<EditIssueInput, "scope" | "ref">): Promise<Outcome<IssueEdit>> =>
 			api.editIssue({ scope: { cwd: ROOT }, ref: "ATL-1", ...input }),
 		section: (
@@ -81,6 +83,11 @@ function atlas(text = withBody(BODY)) {
 		): Promise<Outcome<IssueEdit>> =>
 			api.editIssue({ scope: { cwd: ROOT }, ref: "ATL-1", section, ...more }),
 	};
+}
+
+/** A plan text's revision by ADR 0026's rule, worked out here independently of the code under test. */
+function sha(text: string): string {
+	return `sha256:${createHash("sha256").update(text, "utf8").digest("hex")}`;
 }
 
 function ok<T>(outcome: Outcome<T>): T {
@@ -112,6 +119,7 @@ describe("issue sections: append", () => {
 			created: false,
 			entry,
 			line: 27,
+			plan_revision: sha("Old plan.\n\n### Open points\n\nNone."),
 		});
 		expect(shipfr.text().split("\n")[26]).toBe("## Implementation Notes");
 	});
@@ -267,5 +275,52 @@ describe("issue sections: refusals", () => {
 			await shipfr.section({ name: "plan", mode: "set", text: "x" }, { actor: "dana", body: "y" }),
 		);
 		expect(refused).toMatchObject({ code: "invalid_input", details: { field: "section" } });
+	});
+});
+
+describe("the plan's revision (ADR 0026, SHIP-329.1)", () => {
+	const OLD = sha("Old plan.\n\n### Open points\n\nNone.");
+
+	it("issue show gives the plan's revision, its heading and its file line", async () => {
+		const shipfr = atlas();
+		const { issue } = ok(await shipfr.show());
+		const line = shipfr.text().split("\n").indexOf("## Implementation Plan") + 1;
+		expect(issue.plan).toEqual({ revision: OLD, section: "Implementation Plan", line });
+	});
+
+	it("a plan write returns the new revision, which issue show then agrees with", async () => {
+		const shipfr = atlas();
+		const { issue } = ok(await shipfr.show());
+		const result = ok(
+			await shipfr.section(
+				{ name: "plan", mode: "set", text: "New plan.\n" },
+				{ actor: "dana", expected_revision: issue.revision ?? "" },
+			),
+		);
+		expect(result.section?.plan_revision).toBe(sha("New plan."));
+		expect(ok(await shipfr.show()).issue.plan?.revision).toBe(sha("New plan."));
+		const appended = ok(await shipfr.section({ name: "plan", mode: "append", text: "Step two." }));
+		expect(appended.section?.plan_revision).toBe(sha("New plan.\n\n2026-11-29 dana: Step two."));
+	});
+
+	it("a write to another section returns the plan's revision unchanged", async () => {
+		const shipfr = atlas();
+		const result = ok(await shipfr.section({ name: "Tail", mode: "append", text: "More." }));
+		expect(result.section?.plan_revision).toBe(OLD);
+	});
+
+	it("is null with no plan, and a first plan write creates one", async () => {
+		const shipfr = atlas(withBody("## Description\n\nShare it.\n"));
+		expect(ok(await shipfr.show()).issue.plan).toBeNull();
+		const notes = ok(await shipfr.section({ name: "notes", mode: "append", text: "Hi." }));
+		expect(notes.section?.plan_revision).toBeNull();
+		const result = ok(await shipfr.section({ name: "plan", mode: "append", text: "Do it." }));
+		expect(result.section?.plan_revision).toBe(sha("2026-11-29 dana: Do it."));
+		expect(ok(await shipfr.show()).issue.plan?.section).toBe("Plan");
+	});
+
+	it("keeps the revision when the file's line endings are CRLF", async () => {
+		const shipfr = atlas(withBody(BODY).replaceAll("\n", "\r\n"));
+		expect(ok(await shipfr.show()).issue.plan?.revision).toBe(OLD);
 	});
 });

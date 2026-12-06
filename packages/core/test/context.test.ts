@@ -132,10 +132,10 @@ describe("ADR 0015's examples", () => {
 			issue: { id: "ATL-51", uid: ATL51_UID },
 			format: "markdown",
 			budget_bytes: 49152,
-			bytes: 3651,
-			estimated_tokens: 913,
+			bytes: 3664,
+			estimated_tokens: 916,
 			token_estimate: "bytes/4",
-			pack_revision: "sha256:6a99d2e0fb1a3d863c62f4ce92ab8cf4cf3186fd71ec623f9a814e3b5c8e0afb",
+			pack_revision: "sha256:fa70cf2df0318db255147e1005e2f8f5097a6f42b3de17bb0ed4d37cab06032e",
 			omitted: [
 				{
 					section: "documents",
@@ -340,20 +340,20 @@ describe("the budget", () => {
 				scope: t.scope,
 				ref: "ATL-51",
 				holder: HOLDER,
-				budget_bytes: 1593,
+				budget_bytes: 1606,
 			}),
 		);
 		expect(refused.code).toBe("context.budget_too_small");
-		expect(refused.details).toStrictEqual({ required_bytes: 1594, budget_bytes: 1593 });
+		expect(refused.details).toStrictEqual({ required_bytes: 1607, budget_bytes: 1606 });
 		const exact = value(
 			await t.api.issueContext({
 				scope: t.scope,
 				ref: "ATL-51",
 				holder: HOLDER,
-				budget_bytes: 1594,
+				budget_bytes: 1607,
 			}),
 		);
-		expect(exact.bytes).toBe(1594);
+		expect(exact.bytes).toBe(1607);
 	});
 
 	it("keeps a part that fits exactly", async () => {

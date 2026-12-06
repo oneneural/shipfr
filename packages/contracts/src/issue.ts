@@ -150,6 +150,25 @@ export interface IssueDetail extends IssueSummary {
 	readonly body_line: number | null;
 	/** The acceptance criteria and Definition of Done read from the body (ADR 0012); null when there is no body. */
 	readonly criteria: IssueCriteria | null;
+	/**
+	 * The issue's plan and its revision (ADR 0026), derived from the body on each read and never stored; null when the
+	 * body has no Plan section, only blank lines under it, or can't be read. Absent only from a service older than v0.12.
+	 */
+	readonly plan?: IssuePlan | null;
+}
+
+/** An issue's plan (ADR 0026): the body section `issue note --section plan` writes, and the revision of its text. */
+export interface IssuePlan {
+	/**
+	 * `sha256:` and the 64 hex digits of the plan's text: its lines joined by LF, blank lines at both ends left out. A
+	 * change of line endings or of those blank lines keeps it; any other edit, by ShipFR or by hand, changes it. Clients
+	 * show its first 12 hex digits, as for a file's revision.
+	 */
+	readonly revision: string;
+	/** The heading's text as the file has it: `Plan`, or Backlog.md's `Implementation Plan`. */
+	readonly section: string;
+	/** The heading's line in the file, 1-based. */
+	readonly line: number;
 }
 
 /** The two task lists an issue's body may hold (ADR 0012), in the order they are shown. */
@@ -296,6 +315,11 @@ export interface SectionEdit {
 	readonly entry: string | null;
 	/** The heading's line in the file now, 1-based. */
 	readonly line: number;
+	/**
+	 * The issue's plan revision after the write (ADR 0026), whichever section was written; null when it has no plan.
+	 * Absent only from a service older than v0.12.
+	 */
+	readonly plan_revision?: string | null;
 }
 
 /** What a criteria command did with each item, and the section after it. */

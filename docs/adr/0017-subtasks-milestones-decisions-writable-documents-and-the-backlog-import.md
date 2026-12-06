@@ -874,3 +874,7 @@ The decision stands. A dry run on copies of two other Backlog.md 1.57 projects r
 Out of scope here: the `docs` and `decisions` mounts and a workflow with every status (such as Ready) are still set up before the import. SHIP-291 designs the general import architecture this reader will sit on.
 
 The rules as built: [packages/core/docs/import.md](../../packages/core/docs/import.md#where-the-config-is).
+
+## 2026-12-06: The plan's revision (ADR 0026)
+
+[ADR 0026](0026-completion-contracts-plan-revisions-reviews-and-evidence.md#the-plans-revision) derives a revision from the plan section (`## Plan`, else `## Implementation Plan`): the SHA-256 of its text, line endings read as LF and blank lines around it left out. Issue reads carry it, and a section write's answer gives it after the write; nothing about how sections are found or written changes.

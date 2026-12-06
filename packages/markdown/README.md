@@ -58,3 +58,5 @@ To add one, add the fixture and its case in `test/cases.ts`, run once with `SHIP
 core's `test/context.test.ts` builds the packs from them byte for byte, and `test/context-pack.test.ts` checks the renderer's text rules.
 `test/fixtures/format-v1-records/` and `test/format-v1-records.test.ts` do the same for [ADR 0017](../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md)'s dotted child, milestones, decisions, a workflow file and Backlog.md import examples,
 and check that the imported issue is what the ADR's mapping makes of its Backlog.md source.
+`test/fixtures/format-v1-reviews/` and `test/format-v1-reviews.test.ts` do the same for [ADR 0026](../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md)'s issue with a plan, reviews, evidence and workflow with the new gates,
+and read them by the ADR's rules independently of the code: the plan's revision, the seals (made with a test key), the criteria digests and staleness.

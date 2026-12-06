@@ -664,6 +664,8 @@ function issueFacts(issue: ContextIssueSection): string {
 	if (issue.due !== null) lines.push(`- Due: ${issue.due}`);
 	lines.push(`- Blocked: ${blockedText(issue)}`);
 	lines.push(`- Claim: ${claimText(issue)}`);
+	// The plan's revision (ADR 0026), or none.
+	if (issue.plan_revision !== undefined) lines.push(`- Plan: ${issue.plan_revision ?? "none"}`);
 	return `${lines.join("\n")}\n`;
 }
 

@@ -1,0 +1,573 @@
+# ADR 0026: Completion contracts: plan revisions, reviews and evidence
+
+- **Status:** Accepted, 2026-12-06, with the coordinator's go on SHIP-329's plan (calls A, B, C, E and G as proposed; D as recommended; F with SHIP's own workflow left as it is)
+- **Date:** 2026-12-06
+- **Task:** SHIP-329.1, the first subtask of M4 slice 1, completion contracts (SHIP-329); the format for SHIP-181, SHIP-182, SHIP-153, SHIP-154, SHIP-155, SHIP-168 and SHIP-169
+- **Deciders:** the maintainers
+
+## Summary
+
+A project can say what Done needs beyond checked boxes: a person's approval of the issue's plan as it stands now, and evidence for each acceptance criterion. Everything stays in file format v1 ([ADR 0001](0001-file-format-v1.md)): `schema_version` stays 1, and the issue file gains nothing.
+
+- **The plan's revision** is the SHA-256 of the issue's Plan section, derived on every read and never stored in the issue. Any edit of the plan, by ShipFR or by hand, gives a new revision.
+- **Reviews** are one file each in `.shipfr/reviews/`, created by ShipFR and never edited: a person's approval of a plan revision or request for changes, a recorded override, and a reopen. An approval keeps the plan text it approved.
+- **Only a person approves.** ShipFR records an approval only from the web app or from the CLI in a terminal, never through MCP or a non-interactive command, and seals it with a key kept in ShipFR's data folder. An approval written or edited by hand is shown as unverified and never counts.
+- **Evidence** is one file each in `.shipfr/evidence/`: who or what produced it, whether the issue's own worker reported it or someone else observed it, its source and outcome, and the plan revision and criterion texts it covered. It is stale when any of those changes, or when the issue was reopened after it.
+- **Three new gates,** `plan_approval`, `evidence` and `observed_evidence`, let a workflow file require them. A move short of them is refused with every reason, as today. The presets don't change.
+- **An override** is recorded as a review, on the issue and in its activity. **A reopen** is recorded too, and makes earlier evidence stale while approvals of an unchanged plan still count.
+
+This record fixes the format. SHIP-329.1 builds the plan's revision in every client; SHIP-329.2 to SHIP-329.6 build the rest, each against this record.
+
+## Context
+
+Doc-1's M4 done-when starts with "an issue can require evidence and a human approval bound to a specific plan revision". Until now:
+
+- The plan is the issue's `## Plan` section (`Implementation Plan` for a Backlog.md import), open to anyone, with no revision of its own ([ADR 0017](0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#issue-body-sections)).
+- Acceptance criteria are task lists with IDs, and checked is self-reported ([ADR 0012](0012-workflows-acceptance-criteria-and-blocks.md)). The gates are `claim`, `prerequisites`, `acceptance_criteria` and `definition_of_done`. Workflow files reserve `checks`, `approvals` and `evidence`, and an unknown gate makes the workflow invalid.
+- An override (`--override --reason`, CLI only) skips the transition and the gates, and its reason and actor live only in the result and the change event. Activity ([ADR 0024](0024-activity-is-a-machine-local-log.md)) records the move, not the override.
+- Comments are one append-only file each, created exclusively under the project lock and journaled, with idempotency keys ([ADR 0021](0021-comments-are-one-markdown-file-each.md)).
+- The service tells a browser's call (no token, from its own page) from a token call (the CLI and MCP), and the browser's actor is the local user the service runs as ([ADR 0020](0020-browser-writes.md), [ADR 0023](0023-the-board-opens-without-signing-in.md)).
+
+The inputs are the product brief (sections 9.4 to 9.8, 16.5, 17.3 and 19.1), the catalog items above, decision-34 (a lasting format waits for the coordinator's go) and SHIP-329's plan, accepted with the calls in [Calls](#calls).
+
+## Decision
+
+### Layout
+
+| Path | Holds |
+| --- | --- |
+| `<project>/.shipfr/reviews/<issue ID>-r<n>.md` | One review: an approval, a change request, an override or a reopen |
+| `<project>/.shipfr/evidence/<issue ID>-ev<n>.md` | One evidence record |
+
+Both folders were reserved by ADR 0001. Files sit directly in the folder; subfolders are reserved. The ID is the issue's readable ID (dotted for a child, `ATL-1.2-r1`), then `-r` or `-ev` and a number one more than the highest among that issue's records in the folder, by file name and by frontmatter `id`, found under the project lock. The file name is the ID and `.md`, never renamed. The UID (UUIDv7) is the record's identity.
+
+Both are written as comments are (ADR 0021): under the project lock, after the pause check and the write journal; created exclusively through a temporary file hard-linked to its name, retried with the next number up to three times; never edited or deleted by ShipFR; an `idempotency_key` makes a resend return the first record. Neither changes the issue file, so neither makes another writer's `expected_revision` stale. A person may edit or delete one by hand; ShipFR shows it as it is and never repairs it.
+
+### The plan's revision
+
+The **plan** is the section `issue note --section plan` writes ([ADR 0017](0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#issue-body-sections)): the first `## Plan`, else the first `## Implementation Plan`, found by ADR 0012's section rule.
+
+The **plan's revision** is `sha256:` and the hex SHA-256 of the plan's text: the lines after its heading to the section's end, with a CRLF read as LF, blank lines (empty or only spaces and tabs) at both ends left out, joined by LF with no final line break. Stored with its 64 hex digits; clients show the first 12, as for a file's revision.
+
+- **No plan** is null: no such section, or nothing but blank lines under it.
+- **Any edit of the plan text** gives a new revision: a word, a blank line inside it, trailing spaces, an appended entry (`issue note --section plan` without `--set` appends one). A change of line endings, or of the blank lines around the text, keeps it.
+- **Never stored in the issue.** The issue gains no key. An `approved_by:` (or any such) key written by hand is an unknown key, the note `metadata.unknown_key` as ADR 0001 says, and means nothing.
+- **Shown** by `issue show` (text and `--json`), MCP `issue_show`, the service's `showIssue`, the web issue page and the context pack (`- Plan:` in the issue's facts, `plan_revision` in its JSON); a section write's answer gives the plan's revision after it (`section.plan_revision`).
+
+### Reviews
+
+A review file is UTF-8 text in the structure of every v1 file: YAML frontmatter, then a body. Frontmatter keys, in the order ShipFR writes them:
+
+| Key | Required | Type and allowed values |
+| --- | --- | --- |
+| `schema_version` | yes | Integer, `1` |
+| `uid` | yes | The review's UID |
+| `id` | yes | `<issue ID>-r<n>` |
+| `project_uid` | yes | The descriptor's `uid`; another is `validation.project_mismatch` |
+| `issue_uid` | yes | The issue's UID |
+| `decision` | yes | `approved`, `changes_requested`, `override` or `reopened` |
+| `plan_revision` | yes | The plan's revision the review was made on (`sha256:` and 64 hex digits), or null when the issue had no plan. Required non-null for `approved` and `changes_requested` |
+| `move` | for `override` and `reopened` | Mapping of `from` and `to`, the states' slugs |
+| `refused` | for `override` | List of mappings of `code` and `message`: the reasons the move was refused and the override skipped, in the refusal's order |
+| `reason` | for `changes_requested` and `override`; optional for `reopened` | Non-empty string: what to change, or why |
+| `actor` | yes | Who made it |
+| `agent` | no | The agent profile of the session that moved the issue (an override or reopen made through MCP or with a claim) |
+| `via` | yes | How it was made: `web`, `terminal` (the CLI with a terminal on standard input and output), `cli` (the CLI without one) or `mcp` and the client's name. Only `web` or `terminal` for `approved` and `changes_requested` |
+| `session` | no | The MCP session's UID, as `agent` |
+| `created_at` | yes | UTC, whole seconds, stamped under the lock |
+| `seal` | no | `hmac-sha256:` and 64 hex digits: ShipFR's [seal](#the-seal). A review without one is unverified |
+| `extensions` | no | Namespaces, as ADR 0001 |
+
+The **body**: for `approved` and `changes_requested`, the plan text as the person reviewed it, exactly the text whose revision `plan_revision` names, so every reviewed version of the plan is kept and "what changed since it was approved" is the difference between the last approval's body and the plan now. For `override` and `reopened`, nothing.
+
+Rule breaks are ADR 0001's `validation.*` diagnostics on the review file; a file named for one ID whose `id` is another is `identity.file_name_mismatch`, as for comments. A review with an error is listed with its diagnostics and never counts.
+
+#### Who writes each
+
+| Decision | Written when | By |
+| --- | --- | --- |
+| `approved` | A person approves the plan revision they were shown | A person: the web app, or `shipfr issue approve` in a terminal |
+| `changes_requested` | A person asks for changes to the plan revision they were shown, with a reason | A person: the web app, or `shipfr issue request-changes --reason` in a terminal |
+| `override` | A move refused by the workflow is made with `--override --reason` | Whoever overrides, as today; a person when the refusal names `plan_approval` ([Overrides](#overrides)) |
+| `reopened` | A move from a `done`-category state to one that is neither `done` nor `canceled` | Whoever makes the move ([Reopening](#reopening)) |
+
+An approval or change request names the plan revision the page or the terminal showed. If the plan changed since, it is refused with `conflict.stale_revision` (`details.field: "plan"`, `details.current_revision` the plan's revision now) and nothing is written.
+
+#### Only a person approves (calls B and C)
+
+1. **Only a person's surfaces record an approval or a change request.** The web issue page, and the CLI's `issue approve` and `issue request-changes` only when standard input and standard output are terminals and `--json` isn't given, after the person has seen the plan and its revision and confirmed. MCP has no tool for either. The service accepts the call (`reviewPlan`) from a browser page, or from a token call carrying the CLI's terminal mark; anything else is `review.person_required` and nothing is written. A coding agent runs commands without a terminal, so its CLI call is refused too.
+2. **A review ShipFR didn't write isn't trusted.** ShipFR seals each review it writes. A review whose seal checks on this machine is **verified**; one with no seal, a seal that doesn't match, or a seal this machine can't check (no key here: written on another machine, or the key was lost) is **unverified**. An unverified review is shown with why, and never satisfies a gate.
+3. **What local mode can honestly promise** (brief sections 9.8 and 19.1): ShipFR never records an approval through an agent's interface, MCP or a non-interactive CLI, and never trusts one written into a file. It can't stop an agent that sets out to impersonate the owner on the owner's machine: faking a terminal, scripting the browser's routes, or reading the key. The owner controls the files and the processes, and ShipFR says so where it shows approvals (`issue approve --help`, the docs) rather than claim more. With network listening on, anyone who can open the board is the local user ([ADR 0023](0023-the-board-opens-without-signing-in.md)) and can approve; the network setting's guide says so. Authenticated people arrive with hosted mode (M6).
+
+#### The seal
+
+`seal` is `hmac-sha256:` and the hex HMAC-SHA256, keyed by the 32 bytes of `review.key` in ShipFR's data folder ([data folder](../../packages/store/docs/data-folder.md)), of this UTF-8 text:
+
+```text
+shipfr-review-seal-v1
+schema_version=<value>
+uid=<value>
+id=<value>
+project_uid=<value>
+issue_uid=<value>
+decision=<value>
+plan_revision=<value>
+reason=<value>
+move=<value>
+refused=<value>
+actor=<value>
+agent=<value>
+via=<value>
+session=<value>
+created_at=<value>
+body=<value>
+```
+
+Each line ends with LF, the last included. A key's `<value>` is its value as read from the frontmatter, in JSON with every mapping's keys sorted, no spaces and non-ASCII characters as they are; a key the file lacks is `null`. `body`'s value is the plan text revision of the body by the rule above, as a JSON string, or `null` for an empty body. So a seal covers what the review says and the text it reviewed, survives a change of line endings or YAML quoting, and doesn't fit another review (it covers the UID and ID).
+
+- **The key** is 32 random bytes in `review.key`, mode 0600, created with the first review this data folder writes. It is never printed, logged, sent or put in a project. Deleting it makes every review this machine sealed unverified; a new key is made with the next review.
+- **Not sealed:** evidence (its provenance is a cooperative label, [Evidence](#evidence)), and nothing in the issue.
+
+#### The plan's state
+
+Read from the issue's verified `approved` and `changes_requested` reviews, newest first by `created_at`, then number:
+
+| State | When |
+| --- | --- |
+| No plan | The issue has no plan |
+| Unreviewed | It has a plan, and no verified review is of its current revision |
+| Approved | The newest verified review of the current revision is `approved` |
+| Changes requested | The newest verified review of the current revision is `changes_requested` |
+| Stale | No verified review is of the current revision, and the newest verified one was of an earlier revision: the plan changed since it was reviewed |
+
+Each review is shown as verified, unverified (with why: `no_seal`, `bad_seal`, `no_key`) or, for `approved` and `changes_requested`, stale when its `plan_revision` isn't the plan's current revision.
+
+### Evidence
+
+An evidence file's frontmatter keys, in the order ShipFR writes them:
+
+| Key | Required | Type and allowed values |
+| --- | --- | --- |
+| `schema_version` | yes | Integer, `1` |
+| `uid` | yes | The record's UID |
+| `id` | yes | `<issue ID>-ev<n>` |
+| `project_uid` | yes | The descriptor's `uid` |
+| `issue_uid` | yes | The issue's UID |
+| `criteria` | yes | List of 1 to 64 mappings of `id` (an acceptance criterion's ID, `AC-<n>`) and `text_sha256` (`sha256:` and the hex SHA-256 of the criterion's text as ADR 0012 reads it, a removed one's without its `~~`), each ID once |
+| `plan_revision` | yes | The plan's revision when it was recorded, or null when the issue had no plan |
+| `outcome` | yes | `passed` or `failed` |
+| `provenance` | yes | `self_reported` or `observed` ([below](#provenance)) |
+| `source` | yes | Non-empty string without line breaks: what produced it, a command, a check, a CI run, or what a person looked at |
+| `artifact` | no | A path relative to the project root, or an `http` or `https` URL, of what the evidence rests on |
+| `artifact_sha256` | no | `sha256:` and 64 hex digits, the artifact's bytes when it is a file ShipFR read |
+| `execution` | no | The recorder's live execution on the issue ([ADR 0014](0014-agent-profiles-executions-handoffs-and-reconnects.md)), by ID |
+| `commit` | no | A Git commit the evidence was produced on, 7 to 64 hex digits. Recorded and shown; nothing compares it until Git links (M4 slice 3) |
+| `actor` | yes | Who recorded it |
+| `agent`, `via`, `session` | as comments | ADR 0021's attribution |
+| `created_at` | yes | UTC, whole seconds, stamped under the lock |
+| `extensions` | no | Namespaces, as ADR 0001 |
+
+The body is free Markdown, at most 64 KiB: what was run or looked at and what it showed. ShipFR never runs a command a record names (brief section 19.4).
+
+#### Provenance
+
+Derived by ShipFR when it records, never taken as given:
+
+- **`self_reported`** when the recorder holds the issue's live claim, or is the actor or agent profile of the issue's live execution: the issue's own worker.
+- **`observed`** when anyone else records it (CI, a reviewer agent, a person in the web app), with a `source`. The claim holder asking for `observed` is refused (`invalid_input`, `details.reason: "self_reported"`).
+
+In local mode, `observed` means "not recorded by the issue's own worker". It is a label cooperating clients keep, not proof: anything that can run the CLI can record as another actor. The docs say so.
+
+#### Staleness
+
+Computed on every read and never written. A record is **stale** for a criterion it covers when any of these holds, and each reason is shown:
+
+| Reason | When |
+| --- | --- |
+| `plan_changed` | Its `plan_revision` isn't the plan's current revision (null and null are equal) |
+| `criterion_changed` | The criterion's text digest differs, or the criterion was removed or is gone |
+| `reopened` | It was recorded before the issue's newest `reopened` review (by `created_at`) |
+
+A criterion's **evidence** is the newest record covering it that isn't stale for it; older ones are shown as superseded history. A checked box stays a separate, self-reported fact.
+
+### Gates
+
+Three gates join ADR 0012's, for a state's `requires` in a workflow file:
+
+| Gate | Holds when | Reasons (every one) |
+| --- | --- | --- |
+| `plan_approval` | The plan's state is Approved | "ATL-44 has no plan"; "The plan has no approval"; "The plan changed since dana approved it (ATL-44-r2)"; "dana requested changes to the plan (ATL-44-r5)"; and "ATL-44-r6 is unverified, so it doesn't count" for each unverified review of the current revision |
+| `evidence` | Every acceptance criterion, removed ones aside, has evidence that passed | "AC-2 has no evidence"; "AC-2's evidence ATL-44-ev1 is stale: the plan changed"; "AC-4's evidence ATL-44-ev5 failed" |
+| `observed_evidence` | The same, counting only `observed` records | As `evidence`, and "AC-1 has only self-reported evidence" |
+
+- A reason has `code` (the gate's name), `message`, and the facts an agent needs: the criterion's `id`, the review's or record's `id`, and the stale reasons. `workflow.transition_refused` lists every reason, as ADR 0012 says, so the CLI, MCP's `issue_move` and `issue_submit`, the web board and status picker show the same list, and `--check` returns it without writing.
+- The evidence gates cover acceptance criteria only (call G). The Definition of Done keeps its own gate on its boxes.
+- An issue with no acceptance criteria passes the evidence gates, as it passes `acceptance_criteria`.
+- **The presets don't change** (call F). A project opts in through its own workflow file, as the example below does. SHIP's own workflow (`ship.md`) stays as it is.
+
+### Overrides
+
+`--override --reason` keeps ADR 0012's rule: it skips the transition and the gates, never the workflow's validity, the claim fence, the revision check or the file's validity. It now also writes an `override` review with the reasons it skipped, in the same journaled write as the move: both land or neither does.
+
+- **Shown** on the issue (every client lists its reviews) and in activity: the move's entry says it was by override and gives the reason. The `issue.edited` event carries it as today.
+- **A person for a missing approval** (call E): an override whose refusal includes a `plan_approval` reason needs a person, as an approval does (the CLI in a terminal); otherwise it is `review.person_required`. Any other override works as today.
+- MCP still has no override, and the web app gets none here ([ADR 0020](0020-browser-writes.md) is unchanged).
+
+### Reopening
+
+A **reopen** is a move from a `done`-category state to a state in neither the `done` nor the `canceled` category. ShipFR writes a `reopened` review with the move, in the same journaled write, and its answer states the consequences, which the issue then shows (call D):
+
+| What | After a reopen |
+| --- | --- |
+| Claims | Unchanged: the claim fence already decides who may move the issue, and a Done issue normally has none, since a submit releases it. A reopen takes no claim |
+| Approvals | Kept, and still count while the plan is unchanged: they approved the plan, not the result. Editing the plan stales them as always |
+| Evidence | Every record from before the reopen is stale (`reopened`) and stays in its file as history: Done needs new evidence |
+| Overrides and earlier reviews | Kept as history |
+| Release links | None exist yet; M4's releases (slice 6) add what a reopen does to them |
+
+Nothing is edited or deleted. A status changed out of Done by hand writes no `reopened` review, so its evidence stays current: the local-mode limit, documented with the rest.
+
+### Surfaces
+
+| Surface | Adds |
+| --- | --- |
+| CLI | `issue approve <ref>`, `issue request-changes <ref> --reason <text>`, `issue plan <ref> [--diff]`, `issue reviews <ref>`, `issue evidence <ref> --ac <ids> --passed\|--failed --source <text> [--observed] [--artifact <path\|url>] [--body-file <path\|->]` and a listing; `issue show` lists the plan's state, reviews and each criterion's evidence |
+| MCP | `issue_evidence` (provenance from the session); `issue_show` carries the plan, reviews and evidence. No approve or override tool |
+| Service | `reviewPlan` (a browser method; a token caller needs the terminal mark), `addEvidence`, `listReviews` and `listEvidence`, with ADR 0020's list amended for what the browser may call |
+| Web | The plan's revision and state, Approve and Request changes, what changed since the last approval, each criterion's evidence, the reviews and overrides, and a person's own observation recorded as evidence |
+| Events and activity | `review.added` (with its decision) and `evidence.added`; a file created, changed or removed outside ShipFR is `review.changed` or `evidence.changed`, both folders watched as `comments/` is ([ADR 0006](0006-watching-project-files.md)). Each is one activity entry |
+| Context pack | The plan's revision now (SHIP-329.1); its state and each criterion's evidence in the completion part with the gates |
+| Export | Both folders, with roles of their own ([ADR 0025](0025-a-project-exports-as-a-zip-of-its-files-with-a-manifest.md)) |
+
+### Diagnostics and errors
+
+Proposed names, in the style of ADR 0001; each subtask adds the ones it builds to `@shipfr/contracts`, where they become final.
+
+| Code | Kind | When |
+| --- | --- | --- |
+| `review.unverified` | note on a review | No seal, a seal that doesn't match, or no key on this machine; `details.reason` `no_seal`, `bad_seal` or `no_key` |
+| `validation.*`, `identity.file_name_mismatch` | on a review or evidence file | A rule of its keys is broken, as for comments |
+| `review.person_required` | error, `validation_failed` | An approval, a change request or an override of a missing approval from anything but a person's surface. Nothing is written |
+| `conflict.stale_revision` | error, `conflict` | An approval or change request of a plan revision that is no longer the plan's (`details.field: "plan"`) |
+| `not_found.criterion` | error, `not_found` | Evidence for a criterion the issue lacks or has removed, as ADR 0012's |
+| `workflow.transition_refused` | error, `validation_failed` | As ADR 0012, with the new gates' reasons |
+
+### Versioning: `schema_version` stays 1
+
+ADR 0001's test for giving meaning to reserved names holds for each addition:
+
+- **The two folders** were reserved by ADR 0001. An older ShipFR never reads them, so it shows no approvals or evidence and never writes them. Checked with v0.11.0-pre.8 on 2026-12-06, with the examples below copied into both folders: `project show` said State ok, `issue list`, `issue edit` and `search` worked as before, search didn't index them, and every file kept its bytes.
+- **The issue file** gains nothing.
+- **The new gates:** a workflow that names one is, to an older ShipFR, a workflow with an unknown gate. It fails closed: v0.11.0-pre.8, run on 2026-12-06 in a temporary home on a project whose workflow file had `requires: [plan_approval, evidence]`, refused `workflow use` naming both gates (`validation.bad_value`), and with the descriptor set by hand it showed issues but refused every issue write (`workflow.invalid`). It never skips the gate.
+
+### Examples
+
+These are the normative examples, kept byte-equal to the test fixtures in [packages/markdown/test/fixtures/format-v1-reviews/](../../packages/markdown/test/fixtures/format-v1-reviews/) by `packages/markdown/test/format-v1-reviews.test.ts`. The test also reads them by this record's rules, independently of the code: the plan's revision, the seals, the criteria digests and staleness. The reviews are sealed with a test key, the 32 bytes 0 to 31, never a real one.
+
+The story: Dana asked for changes to ATL-44's first plan (`r1`), then approved the plan as it stands from a terminal (`r2`). The agent reported tests for AC-1 and AC-4 (`ev1`), CI observed AC-2 (`ev2`). Done needs observed evidence, so Dana overrode the refusal for AC-1 and AC-4 (`r3`), then reopened the issue the next day (`r4`). Now `r2` still approves the unchanged plan, and both evidence records are stale (`reopened`): Done needs new evidence.
+
+`.shipfr/workflows/delivery.md`, ADR 0012's delivery workflow with the new gates on Done:
+
+<!-- fixture: format-v1-reviews/delivery.md -->
+````markdown
+---
+schema_version: 1
+name: "Atlas delivery"
+description: "ADR 0012's delivery workflow, with a person's approval of the plan and observed evidence before Done."
+states:
+  - slug: triage
+    label: "Triage"
+    category: backlog
+    next: [ready, canceled]
+  - slug: ready
+    label: "Ready"
+    category: unstarted
+    next: [in_progress, triage, canceled]
+  - slug: in_progress
+    label: "In Progress"
+    category: started
+    next: [review, ready, canceled]
+    requires: [claim, prerequisites]
+  - slug: review
+    label: "Review"
+    category: review
+    next: [done, in_progress, canceled]
+    requires: [acceptance_criteria]
+  - slug: done
+    label: "Done"
+    category: done
+    next: [in_progress]
+    requires: [plan_approval, observed_evidence]
+  - slug: canceled
+    label: "Canceled"
+    category: canceled
+    next: [triage]
+---
+
+Done needs a person's approval of the plan as it stands and, for every acceptance criterion, passed evidence that someone other than the issue's own worker recorded. This text is for people: ShipFR shows it with the workflow and never parses it.
+````
+
+`.shipfr/issues/ATL-44-share-a-trip-by-link.md`, reopened and In Progress. Its plan's revision is `sha256:bec6a2aa019d…`:
+
+<!-- fixture: format-v1-reviews/ATL-44-share-a-trip-by-link.md -->
+````markdown
+---
+schema_version: 1
+uid: "019b3fa1-2ce8-7000-8000-000000000044"
+id: "ATL-44"
+project_uid: "019b3fa1-2ce8-7000-8000-000000000001"
+title: "Share a trip by link"
+status: in_progress
+created_at: "2026-12-03T09:00:00Z"
+---
+
+## Goal
+
+Anyone with the link sees the trip, read-only, without an account.
+
+## Acceptance criteria
+
+- [x] AC-1 The link opens the trip without signing in.
+- [x] AC-2 A revoked link says the trip is no longer shared.
+- [ ] AC-3 ~~The link expires after seven days.~~
+- [x] AC-4 The owner revokes the link from the trip page.
+
+## Plan
+
+1. Add a share token to trips, stored hashed.
+2. `GET /t/:token` renders the trip read-only.
+3. Revoking deletes the token; the link then says the trip is no longer shared.
+````
+
+`.shipfr/reviews/ATL-44-r1.md`, a change request of the earlier plan, now stale:
+
+<!-- fixture: format-v1-reviews/ATL-44-r1.md -->
+````markdown
+---
+schema_version: 1
+uid: "019b4a10-7c00-7000-8000-000000000101"
+id: "ATL-44-r1"
+project_uid: "019b3fa1-2ce8-7000-8000-000000000001"
+issue_uid: "019b3fa1-2ce8-7000-8000-000000000044"
+decision: changes_requested
+plan_revision: "sha256:ddb049c950c1137f798d4ebc3fdfc6ab85fc02497f0f6f33fb08a9748400ec3b"
+reason: "Say what a revoked link shows."
+actor: "dana"
+via: web
+created_at: "2026-12-06T09:00:00Z"
+seal: "hmac-sha256:11d133ae3d6b5e39fb944308c7b8b1d2355d765262bf36fdb2b14639794aed68"
+---
+
+1. Add a share token to trips, stored hashed.
+2. `GET /t/:token` renders the trip read-only.
+````
+
+`.shipfr/reviews/ATL-44-r2.md`, the approval of the plan as it stands, from a terminal:
+
+<!-- fixture: format-v1-reviews/ATL-44-r2.md -->
+````markdown
+---
+schema_version: 1
+uid: "019b4a10-7c00-7000-8000-000000000102"
+id: "ATL-44-r2"
+project_uid: "019b3fa1-2ce8-7000-8000-000000000001"
+issue_uid: "019b3fa1-2ce8-7000-8000-000000000044"
+decision: approved
+plan_revision: "sha256:bec6a2aa019d6424f2c61da9f2e9e85b7035edd37fb3e22e5e12c43fce7f49fa"
+actor: "dana"
+via: terminal
+created_at: "2026-12-06T09:30:00Z"
+seal: "hmac-sha256:51612e641e804947ac94ea9d610331a6bed505990dd6faff0c2a56fb7a344676"
+---
+
+1. Add a share token to trips, stored hashed.
+2. `GET /t/:token` renders the trip read-only.
+3. Revoking deletes the token; the link then says the trip is no longer shared.
+````
+
+`.shipfr/reviews/ATL-44-r3.md`, an override of the refused move to Done:
+
+<!-- fixture: format-v1-reviews/ATL-44-r3.md -->
+````markdown
+---
+schema_version: 1
+uid: "019b4a10-7c00-7000-8000-000000000103"
+id: "ATL-44-r3"
+project_uid: "019b3fa1-2ce8-7000-8000-000000000001"
+issue_uid: "019b3fa1-2ce8-7000-8000-000000000044"
+decision: override
+plan_revision: "sha256:bec6a2aa019d6424f2c61da9f2e9e85b7035edd37fb3e22e5e12c43fce7f49fa"
+move:
+  from: review
+  to: done
+refused:
+  - code: observed_evidence
+    message: "AC-1 has only self-reported evidence"
+  - code: observed_evidence
+    message: "AC-4 has only self-reported evidence"
+reason: "Checked AC-1 and AC-4 by hand on staging."
+actor: "dana"
+via: terminal
+created_at: "2026-12-06T11:10:00Z"
+seal: "hmac-sha256:56eb30809ca1b66ce05b1cf6c5808216354b4d087b5890fae6d462adfbefebb4"
+---
+````
+
+`.shipfr/reviews/ATL-44-r4.md`, the reopen:
+
+<!-- fixture: format-v1-reviews/ATL-44-r4.md -->
+````markdown
+---
+schema_version: 1
+uid: "019b4a10-7c00-7000-8000-000000000104"
+id: "ATL-44-r4"
+project_uid: "019b3fa1-2ce8-7000-8000-000000000001"
+issue_uid: "019b3fa1-2ce8-7000-8000-000000000044"
+decision: reopened
+plan_revision: "sha256:bec6a2aa019d6424f2c61da9f2e9e85b7035edd37fb3e22e5e12c43fce7f49fa"
+move:
+  from: done
+  to: in_progress
+reason: "The revoked link still shows the trip's title."
+actor: "dana"
+via: web
+created_at: "2026-12-07T08:20:00Z"
+seal: "hmac-sha256:35a96a54341ef64556c2bf3c986b97591442680f7c899de026fa1129fae8bdff"
+---
+````
+
+`.shipfr/evidence/ATL-44-ev1.md`, self-reported by the agent's execution:
+
+<!-- fixture: format-v1-reviews/ATL-44-ev1.md -->
+````markdown
+---
+schema_version: 1
+uid: "019b4a10-7c00-7000-8000-000000000201"
+id: "ATL-44-ev1"
+project_uid: "019b3fa1-2ce8-7000-8000-000000000001"
+issue_uid: "019b3fa1-2ce8-7000-8000-000000000044"
+criteria:
+  - id: "AC-1"
+    text_sha256: "sha256:f4886769543fd1999cba36a585f8f05c6b5c3a31b36b4c0a37254703a91b8cf0"
+  - id: "AC-4"
+    text_sha256: "sha256:a64674d9b69c177191005f5b85cad48da02cf611291e1f73aa6321c64cf838b7"
+plan_revision: "sha256:bec6a2aa019d6424f2c61da9f2e9e85b7035edd37fb3e22e5e12c43fce7f49fa"
+outcome: passed
+provenance: self_reported
+source: "pnpm vitest run --project web test/share-link.test.ts"
+execution: "ATL-44-e1"
+commit: "4f1e2ab"
+actor: "dana"
+agent: "ship-cl"
+via: "mcp claude-code"
+session: "019b4a10-7c00-7000-8000-000000000a01"
+created_at: "2026-12-06T10:40:00Z"
+---
+
+`pnpm vitest run --project web test/share-link.test.ts`: 14 passed. The share-link suite opens a link signed out (AC-1) and revokes one from the trip page (AC-4).
+````
+
+`.shipfr/evidence/ATL-44-ev2.md`, observed by CI:
+
+<!-- fixture: format-v1-reviews/ATL-44-ev2.md -->
+````markdown
+---
+schema_version: 1
+uid: "019b4a10-7c00-7000-8000-000000000202"
+id: "ATL-44-ev2"
+project_uid: "019b3fa1-2ce8-7000-8000-000000000001"
+issue_uid: "019b3fa1-2ce8-7000-8000-000000000044"
+criteria:
+  - id: "AC-2"
+    text_sha256: "sha256:4428833584604d42a41057584853501771c36f6df63d9deb2c78150f69bcafda"
+plan_revision: "sha256:bec6a2aa019d6424f2c61da9f2e9e85b7035edd37fb3e22e5e12c43fce7f49fa"
+outcome: passed
+provenance: observed
+source: "ci: GitHub Actions run 812, job test"
+artifact: "https://github.com/acme/atlas/actions/runs/812"
+commit: "4f1e2ab"
+actor: "ci"
+via: cli
+created_at: "2026-12-06T10:55:00Z"
+---
+
+Run 812 passed on 4f1e2ab. Its revoked-link test shows the "no longer shared" page.
+````
+
+What `issue show ATL-44` will say once SHIP-329.2 to SHIP-329.6 are built (the layout is theirs to settle):
+
+```text
+Plan       sha256:bec6a2aa019d  approved by dana (ATL-44-r2, terminal, verified)
+Reviews    ATL-44-r1  changes requested by dana  stale: the plan changed
+           ATL-44-r2  approved by dana
+           ATL-44-r3  override Review to Done by dana: Checked AC-1 and AC-4 by hand on staging.
+           ATL-44-r4  reopened by dana: The revoked link still shows the trip's title.
+Acceptance criteria  3/3 checked (self-reported)
+  [x] AC-1  The link opens the trip without signing in.  stale (reopened): passed, self-reported  ATL-44-ev1
+  [x] AC-2  A revoked link says the trip is no longer shared.  stale (reopened): passed, observed  ATL-44-ev2
+  [x] AC-4  The owner revokes the link from the trip page.  stale (reopened): passed, self-reported  ATL-44-ev1
+```
+
+## Calls
+
+The coordinator's go on SHIP-329's plan (2026-12-06) settled these:
+
+| Call | Settled |
+| --- | --- |
+| A. Where reviews and evidence live | One file per record in `.shipfr/reviews/` and `.shipfr/evidence/`, append-only like comments; the issue file gains nothing |
+| B. What makes a review verified | A seal with a key in the data folder; verified only on the machine that holds the key |
+| C. Who is a person | The web app, or the CLI in a terminal; MCP and non-interactive CLI calls can't approve, and the local-mode limit is stated |
+| D. What a reopen does | Evidence goes stale; approvals of an unchanged plan still count |
+| E. Overrides | Overriding a missing approval needs a person; other overrides are unchanged, and every override is recorded |
+| F. The presets | Unchanged; projects opt in through their workflow file, and SHIP's `ship.md` doesn't adopt the gates |
+| G. What the evidence gates cover | Acceptance criteria only |
+
+## Alternatives considered
+
+| Topic | Option | Trade-off | Outcome |
+| --- | --- | --- | --- |
+| Plan revision | **Derived from the section's text** | Works for hand edits too; nothing to store or keep in step | **Chosen** |
+| | A counter or revision key in the issue | Readable numbers, but a hand edit doesn't bump it, and every plan write touches the frontmatter | Rejected |
+| | The plan as a file of its own | Its own Git history, but a second file per issue and a move away from ADR 0017's sections | Rejected |
+| Where reviews and evidence live | **One file per record** | Committed with the project, readable, never clobbered, never stale another writer | **Chosen** (A) |
+| | Keys in the issue's frontmatter | Every review rewrites the issue and stales other writers; trivially written by hand | Rejected |
+| | A ledger only in the data folder | Invisible in the project and lost with the machine | Rejected |
+| | Entries in execution files | Only the claim holder writes an execution, so CI and reviewers couldn't record | Rejected |
+| Trust in a review | **A seal keyed in the data folder** | A hand-written or edited review is unverified; checked offline | **Chosen** (B) |
+| | A ledger row per review in the data folder | The same trust, one more database | Rejected |
+| | An `approved_by` field | Anyone can write it (brief section 9.8) | Rejected |
+| Who approves | **The web app or a terminal** | Both are a person's; an agent's tools are neither | **Chosen** (C) |
+| | The web app only | A person in a terminal is a person too | Rejected |
+| A reopen | **Stale evidence, approvals kept while the plan is unchanged** | The result was wrong, not the plan; editing the plan still asks again | **Chosen** (D) |
+| | Stale both | Stricter: a person re-approves an unchanged plan | Rejected |
+| Provenance | **Derived from the recorder** | The worker can't call its own evidence observed | **Chosen** |
+| | Given by the caller | Any agent could say "observed" | Rejected |
+| Staleness | **Computed on read** | Never out of date, nothing written on a plan edit | **Chosen** |
+| | Written into the record | Records would change after they are made | Rejected |
+
+## Consequences
+
+What a user will notice:
+
+- **Every issue shows its plan's revision** from SHIP-329.1 on; nothing else changes until a project's workflow names a new gate.
+- **An agent can't approve its own plan,** and a hand-written approval says it is unverified. A person approves from the board or a terminal.
+- **Evidence says where it came from and when it no longer applies.** A checked box is still only a box.
+- **Overrides and reopens are on the record,** in the project's files, not only in this machine's activity.
+- **An older ShipFR** shows none of this, and refuses issue writes in a project whose workflow uses a new gate. Upgrade every copy.
+
+Limits accepted:
+
+- Local mode trusts the owner's machine: an agent determined to impersonate the owner can (brief section 9.8).
+- A seal is checked only where its key is. A second machine or a fresh data folder shows earlier approvals as unverified until a person approves again.
+- `observed` is cooperative, not proof.
+- A status moved out of Done by hand writes no reopen, so its evidence stays current.
+
+For the next tasks:
+
+| Task | Builds |
+| --- | --- |
+| SHIP-329.2 | Reviews: approve and request changes from the web and a terminal, the seal and its key, verified and unverified, the plan's state, `issue plan --diff`; closes SHIP-181 and SHIP-182 |
+| SHIP-329.3 | Evidence: recording from the CLI, MCP and the web, provenance, staleness; closes SHIP-168 and SHIP-169 |
+| SHIP-329.4 | The three gates; closes SHIP-153 |
+| SHIP-329.5 | Recorded overrides, and a person for a missing approval; closes SHIP-154 |
+| SHIP-329.6 | Reopening with its consequences; closes SHIP-155 |
