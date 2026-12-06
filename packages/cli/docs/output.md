@@ -663,6 +663,18 @@ They take `import bundle`'s modes, flags, usage errors and results, above; `--na
   Over HTTP and in-process, `BundleExport` carries the text in `bundle`.
 - Text output: `Exported ATL  Atlas to ~/out/bundle.jsonl: 4 issues, 2 milestones, 2 documents, 2 people, 2 comments.`, the bundle's lines, bytes and revision, each not-held item with its count, examples and message, and `Nothing in the project was written. Check it: shipfr import check ~/out/bundle.jsonl` (on stderr, without `--output`: `Check the saved bundle with shipfr import check <file>.`).
 
+## Exporting an archive
+
+`export archive` writes the project's files as they are, with the manifest `shipfr-export.json`, to one zip ([the archive](../../../docs/importing.md#exporting-an-archive), [ADR 0025](../../../docs/adr/0025-a-project-exports-as-a-zip-of-its-files-with-a-manifest.md)). The command is `export.archive`.
+
+- It runs in the CLI's own process through `exportArchive` (`ArchiveExporter`, beside `ShipfrApi`), never through the service, and writes nothing in the project.
+- **`--output <file>`** (relative to the current directory) names the archive; without it, `<project folder name>.zip` in the current directory.
+  A file there is `export.exists` (exit 4), checked before any file is read and again as the archive is put in place; it is never replaced. A target inside the project's `.shipfr/` is `invalid_input` (exit 2), and a folder that can't be written `io.failure` (exit 6).
+- A file changed, added or removed while exporting is `export.changed` (exit 4, retryable) with `details.paths`; a project a zip without ZIP64 can't hold (65,535 entries or 4 GiB) is `export.too_large` (exit 5). Neither leaves an archive.
+- The data (`--json`) is `ArchiveExport`: `project`, `output` (absolute), `bytes` (the archive's size), `revision` (the manifest's), `root` (the top folder), `counts` (`role`, `files`, every role in order:
+  `descriptor`, `issue`, `milestone`, `workflow`, `comment`, `execution`, `import`, `document`, `image`, `other`), `file_bytes` (the files' size before compression), `skipped` (`path`, `reason`: `symlink`, `not_regular`, `too_large` or `unreadable`) and `left_out` (the manifest's items, in order).
+- Text output: `Exported ATL  Atlas to ~/out/atlas.zip: 2 issues, 1 milestone, 2 documents, 1 image.`, the archive's size, its files and their bytes, the revision, its folder, each skipped file with why, what is left out, and how to unpack it: `unzip atlas.zip && cd atlas && shipfr project add`.
+
 ## Archiving and unregistering a project
 
 `project archive [<ref>]`, `project unarchive [<ref>]` and `project unregister [<ref>]` ([ADR 0013](../../../docs/adr/0013-ready-work-next-cross-project-dependencies-and-archived-projects.md#archiving-and-removing-a-project)) change this machine's registry only:
@@ -1169,6 +1181,8 @@ Lists that contain broken projects or issues still succeed and show them; so doe
   Nothing was written.
 - `conflict.import_diverged` (`conflict`): `import backlog --apply` resuming an unfinished import whose source changed or whose written file differs from the plan (`details.paths`).
   Nothing was written.
+- `export.exists` (`conflict`): `export archive`: a file is at the target (`details.path`); it is never replaced, and nothing was written.
+- `export.changed` (`conflict`): `export archive`: a file changed, appeared or went while exporting (`details.paths`); no archive was written. Retryable once nothing writes to the project.
 - `conflict.stale_revision` (`conflict`): `issue edit` or `doc update`: the file no longer has the expected revision, or changed while ShipFR was writing; nothing was written.
   `details.current_revision` is the revision now.
   `mcp setup --write`: the client's file changed while ShipFR wrote it (`details.path`).
@@ -1210,6 +1224,7 @@ Lists that contain broken projects or issues still succeed and show them; so doe
   Nothing was written.
 - `import.source_invalid` (`validation_failed`): `import backlog`: the folder is missing, has no config (`config.yml` inside or `backlog.config.yml` beside it), its config doesn't parse, or it is not the folder `backlog.config.yml` names (`details.reason`, `details.diagnostics`).
   Nothing was written.
+- `export.too_large` (`validation_failed`): `export archive`: the project has more than 65,535 files and folders to archive, or more than 4 GiB (`details.entries`, `details.bytes`); nothing was written.
 - `schema.unsupported` (`schema_unsupported`): `issue edit` on an issue, or `issue create` or `issue edit` in a project, with a newer schema.
   Reads and `project add` show such a project read-only with a `schema.unsupported` warning instead.
 
@@ -1240,6 +1255,9 @@ Lists that contain broken projects or issues still succeed and show them; so doe
   or `issue edit` refused a symbolic link, a hard-linked or a read-only file, or an edit that would make the file larger than 1 MiB.
 
 ## Changes by version
+
+**New after v0.11.0-pre.7, the archive:** `export archive` (`export.archive`; `exportArchive` on `ArchiveExporter`, in the CLI's process only, [ADR 0025](../../../docs/adr/0025-a-project-exports-as-a-zip-of-its-files-with-a-manifest.md)), `ExportArchiveInput`, `ArchiveExport`, the manifest `ExportManifest` and its constants,
+and the errors `export.exists`, `export.changed` (retryable) and `export.too_large`.
 
 **New after v0.11.0-pre.7:** the activity log ([ADR 0024](../../../docs/adr/0024-activity-is-a-machine-local-log.md), [above](#activity)): `activity` (`activity`; `listActivity` on `ShipfrApi`, `POST /v1/listActivity`; MCP's `activity_list`), `ListActivityInput`, `ActivityList`, `ActivityEntry`, `ActivityKind`, `ACTIVITY_KINDS`, `ACTIVITY_RETENTION_DAYS`, `ACTIVITY_MAX_ENTRIES`, `ACTIVITY_LIST_DEFAULT` and `ACTIVITY_LIST_MAX`; the warning `activity.unavailable`;
 `move` (`from`, `to`) on an `issue.edited` event that changed `status`, and `actor` on `document.changed`; `actor` on `CreateDocInput` and `UpdateDocInput` (`doc create` and `doc update --actor`); the CLI sends its actor with `issue create`, edits and `issue dep`.

@@ -1,4 +1,5 @@
 import type {
+	ArchiveExporter,
 	ArchiveProjectInput,
 	BacklogImportResult,
 	BindingRoute,
@@ -36,6 +37,7 @@ import { postHandoff, postProgress } from "./execution-posts.ts";
 import { listExecutions, showExecution } from "./execution-reads.ts";
 import { resumeExecution } from "./execution-resume.ts";
 import { claimAndRecord, findTarget, startExecution } from "./execution-writes.ts";
+import { exportArchive } from "./export-archive.ts";
 import { exportBundle } from "./export-bundle.ts";
 import { inHome, locateHome, resolveHome, setHome, showHome } from "./home.ts";
 import { readImage } from "./images.ts";
@@ -77,7 +79,7 @@ import { archivedError, checkProjectReadable } from "./writable.ts";
 import { createDoc, updateDoc } from "./write-docs.ts";
 
 /** ShipFR in-process, and the image reader the service's image route uses (SHIP-305.3). */
-export type Shipfr = ShipfrApi & ImageReader;
+export type Shipfr = ShipfrApi & ImageReader & ArchiveExporter;
 
 /** ShipFR in-process: every operation over the given ports, with the same results a remote client will return. */
 export function createShipfr(ports: Ports): Shipfr {
@@ -720,6 +722,23 @@ export function createShipfr(ports: Ports): Shipfr {
 						);
 				}
 			}),
+		// `export archive` (SHIP-315.2, ADR 0025): reads the project and writes only the archive, in this process.
+		exportArchive: ({ scope, output }) =>
+			guard(() =>
+				inProject(scope, "read", async (project) => {
+					const archive = ports.archive;
+					if (archive === undefined) {
+						return failure(
+							"internal",
+							"This ShipFR can't write archives: export archive runs in the shipfr command.",
+						);
+					}
+					return exportArchive(reader.content, archive, project, {
+						cwd: scope.cwd,
+						...(output === undefined ? {} : { output }),
+					});
+				}),
+			),
 		// `import check` (ADR 0019): reads the bundle, never a project, and writes nothing.
 		checkImportBundle: ({ scope, ...input }) =>
 			guard(() => checkImportBundle(ports.bundle, input, scope.cwd)),

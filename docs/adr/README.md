@@ -38,3 +38,4 @@ ShipFR's lasting product and architecture choices, one record each: the context,
 | [0022: The service can listen on the local network](0022-the-service-can-listen-on-the-local-network.md) | Accepted, 2026-12-05; sign-in superseded 2026-12-05 by [0023](0023-the-board-opens-without-signing-in.md) |
 | [0023: The board opens without signing in](0023-the-board-opens-without-signing-in.md) | Accepted, 2026-12-05 |
 | [0024: Activity is a machine-local log](0024-activity-is-a-machine-local-log.md) | Accepted, 2026-12-06 |
+| [0025: A project exports as a zip of its files with a manifest](0025-a-project-exports-as-a-zip-of-its-files-with-a-manifest.md) | Accepted, 2026-12-06 |

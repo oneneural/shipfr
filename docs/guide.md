@@ -163,6 +163,16 @@ shipfr export bundle --output bundle.jsonl --json # the summary as data, with wh
 
 It writes nothing in the project, and the same project gives the same bytes, so two exports can be diffed.
 
+`shipfr export archive` writes the project's files as they are into one zip, with a manifest, to move the project or keep a copy ([the archive](importing.md#exporting-an-archive)):
+
+```bash
+shipfr export archive                             # <project folder>.zip here; never replaces a file
+shipfr export archive --output ~/out/atlas.zip --json
+unzip atlas.zip && cd atlas && shipfr project add # on another machine: the same project
+```
+
+It holds everything under `.shipfr/`, the mounts' documents and the images in them; claims, activity, the index and this machine's paths stay out, and `shipfr-export.json` lists every file with its SHA-256 and says what is left out.
+
 ## Keep projects in the ShipFR home
 
 ```bash

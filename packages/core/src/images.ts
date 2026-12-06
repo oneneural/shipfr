@@ -80,6 +80,11 @@ function extensionOf(path: string): string {
 
 const EXTENSIONS: ReadonlySet<string> = new Set(IMAGE_EXTENSIONS);
 
+/** True for a file name an image may have: `.png`, `.jpg`, `.jpeg`, `.gif` or `.webp`, any case (not `.svg`). */
+export function isImageName(name: string): boolean {
+	return EXTENSIONS.has(extensionOf(name));
+}
+
 /**
  * Finds and reads the image an address names (SHIP-305.3). In a document (`input.document`) the address is resolved
  * against the document's folder and must stay in the document's mount, outside its exclusions; in an issue body

@@ -115,6 +115,7 @@ export function commandOf(argv: readonly string[]): CommandName {
 	if (words[0] === "import" && words[1] === "check") return "import.check";
 	if (words[0] === "import" && words[1] === "bundle") return "import.bundle";
 	if (words[0] === "export" && words[1] === "bundle") return "export.bundle";
+	if (words[0] === "export" && words[1] === "archive") return "export.archive";
 	if (words[0] === "import" && words[1] === "csv") return "import.csv";
 	if (words[0] === "import" && words[1] === "json") return "import.json";
 	if (words[0] === "workflow") {

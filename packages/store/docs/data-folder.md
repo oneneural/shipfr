@@ -471,6 +471,20 @@ It only reads: no lock, no index refresh, no hook.
 - **Import config files**: `readImportConfig(root, name)` and `readImportConfigBytes` read `.shipfr/imports/<name>.md` by the same rules.
 - Reading opens files read-only and never changes a byte, an mtime or a folder entry; the tests check every path before and after.
 
+## Reading and writing an archive
+
+`shipfr export archive` ([ADR 0025](../../../docs/adr/0025-a-project-exports-as-a-zip-of-its-files-with-a-manifest.md)) reads `.shipfr/` with `createShipfrFilesReader()` and writes the zip with `createZipWriter()` (`archive.ts`); the mounts' documents and images are read with the document reads above.
+
+- **`listShipfrFiles(root)`** walks `.shipfr/` in name order with `readdirSync` and one `lstat` per entry, entering folders and never a symbolic link, which it lists as `symlink`; a pipe or another special file is `other`, an entry it can't stat `unreadable`.
+  Names starting with `.` are left out, folders included. A missing `.shipfr/` lists as empty. Nothing is opened.
+- **`readShipfrFile(root, path, limit)`** takes only a `.shipfr/...` path without empty, `.`-led or backslashed segments, refuses a folder on the way that is a link, opens the file with `O_NOFOLLOW` and `O_NONBLOCK`, and reads a regular file of at most `limit` bytes, checked on the open file and again on the bytes.
+- Reading never writes, creates or touches anything; the tests compare every path before and after.
+- **The zip writer** refuses a target that exists, resolves the target's folder to its real path (a folder that isn't there is `io.failure`), and writes each entry, as core adds it, to a hidden temporary file beside the target (`tempPath`, created with `wx`).
+  `commit` writes the central directory, fsyncs and closes the file, hard-links it to the target (EEXIST: the target appeared, `exists`), removes the temporary name and fsyncs the folder.
+  Where the volume can't hard-link (`EPERM`, `ENOTSUP` and the like) it copies with `COPYFILE_EXCL` and fsyncs the copy, removing a copy that failed part way.
+  A failed write (a full disk is `io.failure` with `details.errno` `ENOSPC`), a too large archive (`export.too_large`) and `abort` remove the temporary file.
+- **Entries:** deflate (`deflateRawSync`), or stored when that is not smaller; CRC-32 from `node:zlib`; UTF-8 names (flag bit 11); DOS time in UTC and the extended timestamp field (0x5455) in UTC seconds; made by Unix, files 0644 and folders 0755. No ZIP64, data descriptors, comments or encryption.
+
 ## Reading a Backlog.md folder
 
 `createBacklogReader().readBacklogFolder(base, path)` ([ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#the-backlogmd-import)) reads the source of `shipfr import backlog`.

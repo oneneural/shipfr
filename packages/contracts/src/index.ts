@@ -210,6 +210,24 @@ export {
 	type StartExecutionInput,
 	type SubmitIssueInput,
 } from "./execution.ts";
+export {
+	type ArchiveExport,
+	type ArchiveExporter,
+	EXPORT_FILE_MAX_BYTES,
+	EXPORT_FILE_ROLES,
+	EXPORT_LEFT_OUT,
+	EXPORT_MANIFEST_NAME,
+	EXPORT_MANIFEST_VERSION,
+	EXPORT_MAX_BYTES,
+	EXPORT_MAX_ENTRIES,
+	type ExportArchiveInput,
+	type ExportFileRole,
+	type ExportLeftOutItem,
+	type ExportManifest,
+	type ExportManifestFile,
+	type ExportSkipped,
+	type ExportSkipReason,
+} from "./export-archive.ts";
 export type {
 	CreateProjectInput,
 	CreateProjectResult,

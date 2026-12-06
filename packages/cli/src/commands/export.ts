@@ -15,7 +15,7 @@ type BundleExportWritten = Omit<BundleExport, "bundle"> & { readonly output: str
 export function registerExport(cli: Runner, program: Command): void {
 	const group = program
 		.command("export")
-		.description("write a project's records in a form other tools read");
+		.description("write a project's records or files in a form other tools read");
 
 	group
 		.command("bundle")
@@ -62,5 +62,24 @@ export function registerExport(cli: Runner, program: Command): void {
 			cli.report("export.bundle", { ...outcome, value: written }, (value, here) =>
 				human.bundleExport(value, value.output, here),
 			);
+		});
+
+	// `export archive` (SHIP-315.2, ADR 0025): the project's files as they are, in one zip with a manifest. Written by
+	// this process, never the service; an existing file is never replaced.
+	group
+		.command("archive")
+		.description(
+			"write the project's files as they are on disk (everything under .shipfr/, the mounts' documents and their images) to one zip archive with a manifest, shipfr-export.json; unpack it anywhere and run shipfr project add; writes nothing in the project and never replaces a file",
+		)
+		.option("--output <file>", "the archive to write (default: <project folder name>.zip here)")
+		.action(async (_options: unknown, command: Command) => {
+			cli.ran = "export.archive";
+			const options = command.optsWithGlobals<{ project?: string; output?: string }>();
+			const outcome = await cli.io.exportArchive({
+				scope: scopeOf(cli.io.cwd, options.project),
+				...(options.output === undefined ? {} : { output: options.output }),
+			});
+			if (!outcome.ok) return cli.fail("export.archive", outcome.error);
+			cli.report("export.archive", outcome, (value, here) => human.archiveExport(value, here));
 		});
 }

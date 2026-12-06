@@ -22,9 +22,13 @@ describe("error codes", () => {
 		}
 	});
 
-	it("marks only a held lock and an unreachable service as retryable", () => {
+	it("marks only a held lock, an unreachable service and an export whose files changed as retryable", () => {
 		const codes = Object.keys(ERROR_CATEGORY) as ErrorCode[];
-		expect(codes.filter(isRetryable)).toStrictEqual(["store.locked", "service.unavailable"]);
+		expect(codes.filter(isRetryable)).toStrictEqual([
+			"export.changed",
+			"store.locked",
+			"service.unavailable",
+		]);
 	});
 });
 

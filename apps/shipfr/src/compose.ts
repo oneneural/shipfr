@@ -39,6 +39,8 @@ import {
 	createHomeFolders,
 	createServiceFiles,
 	createServiceSettings,
+	createShipfrFilesReader,
+	createZipWriter,
 	type FileActivityStore,
 	type FileOps,
 	type FileRuntimeStore,
@@ -211,6 +213,8 @@ export function main(io: AppIo): Promise<number> {
 	const inProcess = createShipfr({
 		...ports,
 		events: createActivitySink(ports.activity, ports.clock),
+		// `export archive` writes its file here, never through the service (ADR 0025).
+		archive: { files: createShipfrFilesReader(), writer: createZipWriter(), version: VERSION },
 	});
 	const log = (line: string): unknown => stderr.write(`${line}\n`);
 	const service = createServiceControl({
@@ -238,6 +242,11 @@ export function main(io: AppIo): Promise<number> {
 		stdin: inputOf(io.stdin),
 		readFile: async (path) => new Uint8Array(await readFile(resolve(io.cwd, path))),
 		writeFile: (path, bytes) => writeWhole(resolve(io.cwd, path), bytes),
+		exportArchive: ({ output, ...input }) =>
+			inProcess.exportArchive({
+				...input,
+				...(output === undefined ? {} : { output: resolve(io.cwd, output) }),
+			}),
 		api,
 		service,
 		mcp: createMcpControl({

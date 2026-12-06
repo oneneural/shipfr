@@ -64,6 +64,7 @@ export type CommandName =
 	| "import.check"
 	| "import.bundle"
 	| "export.bundle"
+	| "export.archive"
 	| "import.csv"
 	| "import.json"
 	| "workflow.show"

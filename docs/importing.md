@@ -4,7 +4,7 @@ ShipFR imports from a tracker it doesn't know through one file, the **import bun
 ShipFR never runs your converter and never opens the network: the bundle is the snapshot every later step reads ([ADR 0019](adr/0019-importing-from-any-source.md)).
 
 `shipfr import bundle` imports a checked bundle into a project, new or [already in use](#importing-into-a-project-in-use), through a mapping file kept in the project, `.shipfr/imports/<name>.md`, with a dry run before anything is written and a check after that nothing was lost. A Backlog.md folder imports without a converter ([the guide](guide.md#importing-from-backlogmd)), and so does a spreadsheet saved as CSV or a JSON export, whose mapping file says which column or path is which field ([below](#importing-a-spreadsheet-or-a-json-export)).
-`shipfr export bundle` writes a ShipFR project as a bundle ([exporting a project](#exporting-a-project)).
+`shipfr export bundle` writes a ShipFR project as a bundle ([exporting a project](#exporting-a-project)), and `shipfr export archive` writes its files as they are, in one zip with a manifest ([exporting an archive](#exporting-an-archive)).
 
 ## The bundle
 
@@ -523,3 +523,63 @@ A record is named by its readable ID; one whose readable ID another record of it
 
 To import an export into another project, give that project the same documentation mounts first (`shipfr doc mount docs`): a document goes into the mount its path names.
 An import keeps a readable key only when it fits the project, as `<KEY>-<n>`; any other key, a dotted one such as `ATL-1.1` included, takes the project's next number and stays in the extension. Milestones are numbered from `m-1` in the bundle's order.
+
+## Exporting an archive
+
+`shipfr export archive` writes the project's files, exactly as they are on disk, into one zip with a manifest, to move the project to another machine or keep a copy ([ADR 0025](adr/0025-a-project-exports-as-a-zip-of-its-files-with-a-manifest.md)).
+Where a bundle holds records another tool reads, the archive holds the files themselves: nothing is converted, so nothing is lost.
+
+```console
+$ shipfr export archive --output ~/out/atlas.zip
+Exported ATL  Atlas to ~/out/atlas.zip: 2 issues, 1 milestone, 1 comment, 2 documents, 1 image.
+
+Archive  ~/out/atlas.zip  4585 bytes  8 files of 1281 bytes  sha256:572c9255b22a
+Folder   atlas/, with the manifest shipfr-export.json
+
+Left out: claims, search_index, activity, machine_paths, locks_and_journal, service, git, other_mount_files, bound_repository_documents (shipfr-export.json says why).
+
+Nothing in the project was written. Unpack it anywhere and register it: unzip atlas.zip && cd atlas && shipfr project add
+```
+
+Without `--output` it writes `<project folder>.zip` in the current folder. It never replaces a file (`export.exists`), and writes nothing in the project.
+
+**What it holds,** byte for byte, under one folder named after the project's folder:
+
+- every file under `.shipfr/`: the descriptor, issues, milestones, workflows, comments, executions and import configs, valid or not, except names starting with `.` (editor and temporary files);
+- every document the mounts list, as `shipfr doc list` finds them;
+- images in folder mounts (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, at most 10 MiB each), so a document's pictures travel with it;
+- `shipfr-export.json`, the manifest, beside `.shipfr/`.
+
+**What it leaves out** is this machine's state, listed in the manifest with why: claims and executions' leases, the search index, activity, where the project and its bound repositories are on this machine, locks and the write journal, the local service's files, Git history, other files in the mounts, and documents in bound repositories.
+A symbolic link is never followed out of the project or archived; it is listed as skipped, as is a file over 64 MiB, a pipe or a file that can't be read.
+
+**The manifest,** `shipfr-export.json`, names the project and every file:
+
+```json
+{
+  "shipfr_export": 1,
+  "format": "archive",
+  "shipfr_version": "0.11.0-pre.7",
+  "project": { "uid": "019b3fa1-2ce8-7000-8000-000000000001", "key": "ATL", "name": "Atlas" },
+  "root": "atlas",
+  "revision": "sha256:572c9255b22a...",
+  "files": [
+    { "path": ".shipfr/comments/ATL-1-c1.md", "role": "comment", "size": 264, "sha256": "f45e0018..." },
+    { "path": ".shipfr/project.md", "role": "descriptor", "size": 213, "sha256": "..." },
+    { "path": "docs/guide.md", "role": "document", "size": 44, "sha256": "..." }
+  ],
+  "skipped": [],
+  "left_out": [
+    { "what": "claims", "why": "Claims, executions' leases and holder tokens are this machine's runtime state (runtime.sqlite); an unpacked project starts with none." }
+  ]
+}
+```
+
+Each file's `sha256` is the digest of its bytes, so `sha256sum` (or `shasum -a 256` on macOS) checks an unpacked file, and ShipFR's revision of the file is `sha256:` and that digest.
+The manifest has no time in it, so the same files give the same archive. `shipfr_export` stays `1` while keys are only added.
+
+**A file changed while exporting** stops the export with `export.changed` and no archive: every file is read twice and the files are listed again, so the archive holds one moment's bytes. Run it again once nothing is writing.
+
+**Unpacking it** with any zip tool (Windows Explorer, macOS Finder, `unzip`, `tar -xf` on macOS and Windows) gives a project folder. Run `shipfr project add` in it: the project has the same UID, issues, documents and revisions, and starts with no claims.
+Modification times come back to the second. On the machine that still has the original registered, `project add` refuses the copy as for any copy: run `shipfr project relocate` in the copy to move the registration to it, or unregister the original first.
+Bind its repositories again with `shipfr project bind`.

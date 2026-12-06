@@ -65,6 +65,9 @@ export type ErrorCode =
 	| "import.config_missing"
 	| "import.config_invalid"
 	| "import.config_incomplete"
+	| "export.changed"
+	| "export.exists"
+	| "export.too_large"
 	| "schema.unsupported"
 	| "store.registry_invalid"
 	| "store.agents_invalid"
@@ -162,6 +165,9 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"import.config_missing": "not_found",
 	"import.config_invalid": "validation_failed",
 	"import.config_incomplete": "validation_failed",
+	"export.changed": "conflict",
+	"export.exists": "conflict",
+	"export.too_large": "validation_failed",
 	"schema.unsupported": "schema_unsupported",
 	"store.registry_invalid": "store_unavailable",
 	"store.agents_invalid": "store_unavailable",
@@ -188,6 +194,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 const RETRYABLE: ReadonlySet<ErrorCode> = new Set<ErrorCode>([
 	"store.locked",
 	"service.unavailable",
+	"export.changed",
 ]);
 
 export function isRetryable(code: ErrorCode): boolean {
