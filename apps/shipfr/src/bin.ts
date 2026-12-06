@@ -1,16 +1,21 @@
 #!/usr/bin/env node
 import { homedir, userInfo } from "node:os";
 import process from "node:process";
-import { main } from "./compose.ts";
+import { ownVersion, startCompileCache } from "./compile-cache.ts";
 
 // The one file that reads the process; everything else gets these values passed in.
+// It turns on Node's compile cache before it imports the rest of shipfr, which the cache then covers (SHIP-148.4), so
+// it imports nothing else statically: the pack fails if the entry grows past this file and compile-cache.ts.
+const home = homedir();
+startCompileCache({ env: process.env, platform: process.platform, home, version: ownVersion() });
+const { main } = await import("./compose.ts");
 const user = osUser();
 process.exitCode = await main({
 	argv: process.argv.slice(2),
 	cwd: process.cwd(),
 	env: process.env,
 	platform: process.platform,
-	home: homedir(),
+	home,
 	...(user === undefined ? {} : { user }),
 	stdin: process.stdin,
 	stdout: process.stdout,
