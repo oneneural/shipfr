@@ -9,6 +9,7 @@ import {
 	type ReviewDecision,
 	type ReviewStanding,
 	type ReviewView,
+	type SkippedReason,
 	type UnverifiedReason,
 } from "@shipfr/contracts";
 import { planText, reviewSealMessage } from "@shipfr/markdown";
@@ -163,6 +164,8 @@ export interface ReviewFile {
 	readonly planRevision: string | null;
 	readonly reason: string | null;
 	readonly move: { readonly from: string; readonly to: string } | null;
+	/** An override's skipped reasons, each its code and message; null when the file has none valid. */
+	readonly refused: readonly SkippedReason[] | null;
 	readonly actor: string | null;
 	readonly agent: string | null;
 	readonly via: string | null;
@@ -198,6 +201,7 @@ async function viewReview(
 		planRevision: null,
 		reason: null,
 		move: null,
+		refused: null,
 		actor: null,
 		agent: null,
 		via: null,
@@ -318,6 +322,7 @@ async function viewReview(
 		planRevision: value("plan_revision"),
 		reason: value("reason"),
 		move: value("move"),
+		refused: skippedOf(value("refused")),
 		actor: value("actor"),
 		agent: value("agent"),
 		via,
@@ -328,6 +333,15 @@ async function viewReview(
 		diagnostics: sortDiagnostics([...ordered, ...notes]),
 		valid,
 	};
+}
+
+/** An override's `refused` as results show it: each item's code and message, any other key left out. */
+function skippedOf(value: unknown): readonly SkippedReason[] | null {
+	if (!Array.isArray(value)) return null;
+	return value.map((item) => {
+		const { code, message } = item as { readonly code: string; readonly message: string };
+		return { code, message };
+	});
 }
 
 const UNVERIFIED_MESSAGE: Readonly<Record<UnverifiedReason, string>> = {
@@ -465,6 +479,7 @@ function reviewViewOf(file: ReviewFile, current: string | null): ReviewView {
 		plan_revision: file.planRevision,
 		reason: file.reason,
 		move: file.move,
+		refused: file.refused,
 		actor: file.actor,
 		agent: file.agent,
 		via: file.via,

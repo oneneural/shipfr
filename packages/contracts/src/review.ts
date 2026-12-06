@@ -1,6 +1,6 @@
 import type { Scope } from "./api.ts";
 import type { Diagnostic } from "./diagnostic.ts";
-import type { IssuePlan, ProjectRef } from "./issue.ts";
+import type { IssuePlan, ProjectRef, SkippedReason } from "./issue.ts";
 
 /** The folder of review files, relative to the project root (ADR 0001 reserved it; ADR 0026). */
 export const REVIEWS_FOLDER = ".shipfr/reviews";
@@ -56,6 +56,8 @@ export interface ReviewView {
 	readonly reason: string | null;
 	/** For an override or a reopen: the move, as the states' slugs. */
 	readonly move: { readonly from: string; readonly to: string } | null;
+	/** For an override: the reasons the move was refused and the override skipped, in the refusal's order. */
+	readonly refused: readonly SkippedReason[] | null;
 	readonly actor: string | null;
 	readonly agent: string | null;
 	readonly via: string | null;

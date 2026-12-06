@@ -913,21 +913,28 @@ export function createReconciler(
 					!OTHER_FILE_KINDS.has(change.kind);
 				// ShipFR's own comment (ADR 0021) or review (ADR 0026): seen with its revision, so the watcher doesn't
 				// report it again.
+				// An override's review comes with its move, as an `issue.edited` carrying the review's own revision.
 				const own =
 					change.kind === "comment.added"
-						? { kind: COMMENT_RECORDS, record: change.comment }
+						? { kind: COMMENT_RECORDS, record: change.comment, revision: change.revision }
 						: change.kind === "review.added"
-							? { kind: REVIEW_RECORDS, record: change.review }
+							? { kind: REVIEW_RECORDS, record: change.review, revision: change.revision }
 							: change.kind === "evidence.added"
-								? { kind: EVIDENCE_RECORDS, record: change.evidence }
-								: null;
+								? { kind: EVIDENCE_RECORDS, record: change.evidence, revision: change.revision }
+								: change.kind === "issue.edited" && change.review?.revision !== undefined
+									? {
+											kind: REVIEW_RECORDS,
+											record: change.review,
+											revision: change.review.revision,
+										}
+									: null;
 				const ownSeen = own === null ? null : state?.[own.kind.state];
 				if (own !== null && own.record !== undefined && ownSeen != null) {
 					const name = own.record.file.slice(own.kind.folder.length + 1);
 					ownSeen.set(name, {
 						stamp: null,
 						read: {
-							revision: change.revision,
+							revision: own.revision,
 							uid: own.record.uid,
 							id: own.record.id,
 							issueUid: change.issue?.uid ?? null,

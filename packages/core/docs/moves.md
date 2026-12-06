@@ -46,9 +46,15 @@ The fence and the revision check still run, so a check on someone else's claimed
 
 ## A person's override
 
-`override: { reason }` (`--override --reason` on the CLI) skips the transition and the gates.
+`override: { reason, via }` (`--override --reason` on the CLI) skips the transition and the gates.
 It never skips the workflow's validity, the claim fence, the revision check or the file's validity.
-The result's `move.override` and the `issue.edited` event's `override` carry `{ reason, actor }` (the holder's or the CLI actor's name); the file gets only the status.
+`via` is `terminal` when the CLI ran in a terminal without `--json`, else `cli` (the default).
+
+- **Recorded** ([ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#2026-12-06-overrides-as-built-ship-3295)): the move is judged as one without `override`. When it would have been refused, an `override` review (who, when, the reason, the reasons skipped, the move and the plan's revision) is written in the same journaled write as the status: both land or neither does ([reviews](reviews.md#an-overrides-review)). When nothing was refused, only the status is written.
+- **A person for a missing approval:** when a reason is `plan_approval` and `via` isn't `terminal`, the move is `review.person_required` (`details.reasons` every reason) and nothing is written.
+- **The result's `move.override`** and the `issue.edited` event's `override` carry `{ reason, actor, refused, review }`: each skipped reason's `code` and `message`, and the review's ID (null when none was written). The event also names the review in `review`, with its file's revision.
+- **No actor** on a move that writes a review is `invalid_input` on `actor`. A dry run names the review it would write.
+
 MCP's tools have no override; the HTTP API takes one because the CLI goes through it.
 
 ## Creating an issue in a state

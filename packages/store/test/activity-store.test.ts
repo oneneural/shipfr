@@ -106,7 +106,7 @@ describe("recording and reading", () => {
 		first.close();
 		const db = new DatabaseSync(join(data, ACTIVITY_FILE));
 		db.exec(
-			"ALTER TABLE activity DROP COLUMN review_id; ALTER TABLE activity DROP COLUMN review_decision; ALTER TABLE activity DROP COLUMN evidence; PRAGMA user_version = 2;",
+			"ALTER TABLE activity DROP COLUMN move_override; ALTER TABLE activity DROP COLUMN review_id; ALTER TABLE activity DROP COLUMN review_decision; ALTER TABLE activity DROP COLUMN evidence; PRAGMA user_version = 2;",
 		);
 		db.close();
 		const store = open(data);
@@ -123,17 +123,19 @@ describe("recording and reading", () => {
 			],
 		});
 		const check = new DatabaseSync(join(data, ACTIVITY_FILE));
-		expect(check.prepare("PRAGMA user_version").get()?.user_version).toBe(4);
+		expect(check.prepare("PRAGMA user_version").get()?.user_version).toBe(5);
 		check.close();
 	});
 
-	it("keeps an evidence entry's record, and moves a log of schema 3 (reviews, no evidence) to schema 4 (ADR 0026)", async () => {
+	it("keeps an evidence entry's record, and moves a log of schema 3 (reviews, no evidence) to the latest (ADR 0026)", async () => {
 		const data = tempFolder();
 		const first = open(data);
 		expect(first.record(entry(1))).toStrictEqual({ kind: "recorded" });
 		first.close();
 		const db = new DatabaseSync(join(data, ACTIVITY_FILE));
-		db.exec("ALTER TABLE activity DROP COLUMN evidence; PRAGMA user_version = 3;");
+		db.exec(
+			"ALTER TABLE activity DROP COLUMN move_override; ALTER TABLE activity DROP COLUMN evidence; PRAGMA user_version = 3;",
+		);
 		db.close();
 		const store = open(data);
 		// A read of the old log never migrates it.
@@ -166,7 +168,46 @@ describe("recording and reading", () => {
 			],
 		});
 		const check = new DatabaseSync(join(data, ACTIVITY_FILE));
-		expect(check.prepare("PRAGMA user_version").get()?.user_version).toBe(4);
+		expect(check.prepare("PRAGMA user_version").get()?.user_version).toBe(5);
+		check.close();
+	});
+
+	it("keeps a move's override (ADR 0026), and moves a log of schema 4 (evidence, no override) to schema 5, reading its moves without one", async () => {
+		const data = tempFolder();
+		const first = open(data);
+		const plain = entry(1, {
+			kind: "issue.moved",
+			fields: ["status"],
+			move: { from: "todo", to: "done", override: null },
+		});
+		expect(first.record(plain)).toStrictEqual({ kind: "recorded" });
+		first.close();
+		const db = new DatabaseSync(join(data, ACTIVITY_FILE));
+		db.exec("ALTER TABLE activity DROP COLUMN move_override; PRAGMA user_version = 4;");
+		db.close();
+		const older = open(data);
+		expect(await older.read(all)).toMatchObject({ records: [{ ...plain, seq: 1 }] });
+		older.close();
+		const store = open(data);
+		const overridden = entry(2, {
+			kind: "issue.moved",
+			fields: ["status"],
+			move: {
+				from: "review",
+				to: "done",
+				override: { reason: "Checked by hand on staging.", review: "ATL-2-r3" },
+			},
+			review: { id: "ATL-2-r3", decision: "override" },
+		});
+		expect(store.record(overridden)).toStrictEqual({ kind: "recorded" });
+		expect(await store.read(all)).toMatchObject({
+			records: [
+				{ ...overridden, seq: 2 },
+				{ ...plain, seq: 1 },
+			],
+		});
+		const check = new DatabaseSync(join(data, ACTIVITY_FILE));
+		expect(check.prepare("PRAGMA user_version").get()?.user_version).toBe(5);
 		check.close();
 	});
 
@@ -179,7 +220,7 @@ describe("recording and reading", () => {
 			kind: "issue.moved",
 			agent: "ship-cl",
 			fields: ["status"],
-			move: { from: "todo", to: "done" },
+			move: { from: "todo", to: "done", override: null },
 		});
 		const doc = entry(3, {
 			kind: "document.saved",
@@ -220,7 +261,7 @@ describe("recording and reading", () => {
 		// The log as v0.11 left it: none of the later columns, user_version 1.
 		const db = new DatabaseSync(join(data, ACTIVITY_FILE));
 		db.exec(
-			"ALTER TABLE activity DROP COLUMN git_link; ALTER TABLE activity DROP COLUMN review_id; ALTER TABLE activity DROP COLUMN review_decision; ALTER TABLE activity DROP COLUMN evidence; PRAGMA user_version = 1;",
+			"ALTER TABLE activity DROP COLUMN git_link; ALTER TABLE activity DROP COLUMN review_id; ALTER TABLE activity DROP COLUMN review_decision; ALTER TABLE activity DROP COLUMN evidence; ALTER TABLE activity DROP COLUMN move_override; PRAGMA user_version = 1;",
 		);
 		db.close();
 		const store = open(data);
@@ -245,7 +286,7 @@ describe("recording and reading", () => {
 			],
 		});
 		const check = new DatabaseSync(join(data, ACTIVITY_FILE));
-		expect(check.prepare("PRAGMA user_version").get()?.user_version).toBe(4);
+		expect(check.prepare("PRAGMA user_version").get()?.user_version).toBe(5);
 		check.close();
 	});
 

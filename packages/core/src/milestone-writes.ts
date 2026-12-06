@@ -301,6 +301,9 @@ async function edit(
 			return success(result([], revision, before.updated_at));
 		case "stale":
 			return stale(shown, fields.file, expected ?? revision, write.currentRevision);
+		case "review_exists":
+			// Only an issue edit that writes a review with it (an override, ADR 0026) gets this.
+			throw new Error("a review was written with an edit that asked for none");
 		case "missing":
 			return failure(
 				"not_found.milestone",

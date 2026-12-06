@@ -14,6 +14,7 @@ import { issueQuery, NO_FOLDER, reviewsQuery, service } from "../api.ts";
 import { newKey } from "../edits.ts";
 import { fullTime, shortTime } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
+import { statusLabel, useStates } from "../statuses.ts";
 import { Button } from "./ui/button.tsx";
 
 /** The plan's state as the page says it (ADR 0026). */
@@ -272,8 +273,13 @@ export function IssuePlanReview({
 	);
 }
 
-/** One review: its ID, decision, standing, who, how and when, and its reason. */
+/**
+ * One review: its ID, decision, standing, who, how and when, and its reason. An override also says the move it made
+ * and the reasons it skipped (ADR 0026).
+ */
 function ReviewRow({ review }: { review: ReviewView }): ReactElement {
+	const states = useStates();
+	const skipped = review.refused ?? [];
 	return (
 		<li
 			data-review={review.id}
@@ -282,6 +288,11 @@ function ReviewRow({ review }: { review: ReviewView }): ReactElement {
 		>
 			<span className="flex flex-wrap items-baseline gap-x-2">
 				<span className="font-medium">{decisionText(review)}</span>
+				{review.move === null ? null : (
+					<span data-review-move="">
+						{statusLabel(review.move.from, states)} to {statusLabel(review.move.to, states)}
+					</span>
+				)}
 				<Standing review={review} />
 				<span className="text-muted-foreground">
 					{review.actor ?? "unknown"}
@@ -299,6 +310,19 @@ function ReviewRow({ review }: { review: ReviewView }): ReactElement {
 				<span className="font-mono text-[12px] text-muted-foreground">{review.id}</span>
 			</span>
 			{review.reason === null ? null : <span className="break-words">{review.reason}</span>}
+			{skipped.length === 0 ? null : (
+				<div data-review-skipped="" className="flex flex-col gap-0.5 text-muted-foreground">
+					<span>Skipped</span>
+					<ul className="flex list-disc flex-col gap-0.5 pl-5">
+						{skipped.map((reason, index) => (
+							// biome-ignore lint/suspicious/noArrayIndexKey: the refusal's reasons are positional and never reordered.
+							<li key={index} className="break-words">
+								{reason.message}
+							</li>
+						))}
+					</ul>
+				</div>
+			)}
 		</li>
 	);
 }

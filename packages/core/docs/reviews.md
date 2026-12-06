@@ -33,6 +33,16 @@ Then, under the project lock, inside `journaledWrite` (operation `review.add`, e
 The issue file is never written, so a review can't make an edit stale.
 The journal settles a stopped review write as it settles a comment write.
 
+## An override's review
+
+An override that skipped something writes an `override` review with its move, in one journaled write ([moves](moves.md#a-persons-override), [ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#2026-12-06-overrides-as-built-ship-3295)).
+
+1. The move's reasons are judged; the review's ID is numbered under the lock as above, its fields made and sealed, with an empty body.
+2. The store links the review into place, then replaces the issue file: that rename commits both. A stale or failed issue write takes the review back.
+3. A name that appeared meanwhile is numbered again, three times in all, then `conflict.issue_exists`.
+4. The journal lists the review's temporary files with the issue's (`reviews/<temp>`). A killed write settles by the issue file's revision: moved, the review is finished; not moved, it is removed when a temporary file proves it ShipFR's (`undoReviewWrite`), else kept.
+5. The `issue.edited` event names the review, so the reconciler never reports it as `review.changed`.
+
 ## Judging one
 
 Each review gets a `standing`:

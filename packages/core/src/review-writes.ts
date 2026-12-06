@@ -15,6 +15,7 @@ import { parseIdempotencyKey } from "./idempotency.ts";
 import { findIssue, loadIssues, parseIssueRef, refOf } from "./issues.ts";
 import { journaledWrite } from "./journal.ts";
 import { failure, success } from "./outcome.ts";
+import { nextReviewIdNow } from "./override-review.ts";
 import type {
 	Clock,
 	ContentStore,
@@ -28,7 +29,6 @@ import type {
 	RuntimeStore,
 } from "./ports.ts";
 import { entryOf, viewProject } from "./project-view.ts";
-import { nextReviewId } from "./reviews.ts";
 import { wholeSeconds } from "./time.ts";
 import { isSingleLine } from "./values.ts";
 import { decorate, gateWrite } from "./worktree.ts";
@@ -146,19 +146,9 @@ export async function reviewPlan(
 				const body = `${plan.text}\n`;
 				let name = "";
 				for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
-					const listed = await ports.content.listReviewFiles(current.path);
-					if (listed.kind === "unreadable") {
-						return failure(
-							"io.failure",
-							`${REVIEWS_FOLDER} at ${current.path} can't be read: ${listed.message}.`,
-							{ details: { path: current.path } },
-						);
-					}
-					const id = nextReviewId(
-						issueId,
-						listed.names,
-						await frontmatterIds(ports, current, issueId, listed.names),
-					);
+					const next = await nextReviewIdNow(ports.content, current, issueId);
+					if (!next.ok) return next;
+					const id = next.value;
 					name = `${id}.md`;
 					const unsealed = newFields(
 						{ uid, id, projectUid: current.uid, issueUid, createdAt },
@@ -189,6 +179,7 @@ export async function reviewPlan(
 							plan_revision: shown,
 							reason: reason.value,
 							move: null,
+							refused: null,
 							actor: author.value.actor,
 							agent: null,
 							via: author.value.via,
@@ -248,28 +239,6 @@ export async function reviewPlan(
 /** A plan revision as messages show it: `sha256:` and the first 12 hex digits. */
 function short(revision: string): string {
 	return revision.slice(0, "sha256:".length + 12);
-}
-
-/**
- * The `id`s in the frontmatter of the issue's review files, read under the lock, so a file a person named otherwise
- * still holds its number. Only files whose names already say they are the issue's are read.
- */
-async function frontmatterIds(
-	ports: ReviewPorts,
-	project: ProjectDetail,
-	issueId: string,
-	names: readonly string[],
-): Promise<(string | null)[]> {
-	const prefix = `${issueId.toLowerCase()}-r`;
-	const ids: (string | null)[] = [];
-	for (const name of names) {
-		if (!name.toLowerCase().startsWith(prefix)) continue;
-		const read = await ports.content.readReviewFile(project.path, name);
-		if (read.kind !== "read" || !read.source.ok) continue;
-		const id = read.source.data.id;
-		ids.push(typeof id === "string" ? id : null);
-	}
-	return ids;
 }
 
 /** ADR 0026's keys in the order ShipFR writes them, but for `seal`, which follows them. */

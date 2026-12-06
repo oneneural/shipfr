@@ -130,8 +130,16 @@ export interface ActivityEntry {
 	readonly execution: { readonly id: string; readonly outcome: string | null } | null;
 	/** The fields an edit changed, in `EDITABLE_FIELDS` order (a project edit's area); null when not known. */
 	readonly fields: readonly string[] | null;
-	/** For `issue.moved`: the status it had and has, as the workflow's state slugs. */
-	readonly move: { readonly from: string | null; readonly to: string | null } | null;
+	/**
+	 * For `issue.moved`: the status it had and has, as the workflow's state slugs, and the override it was made by
+	 * (ADR 0026): its reason and the `override` review written with it (null when nothing was skipped). `override` is
+	 * null for a move made by the workflow's rules, and in entries from before SHIP-329.5.
+	 */
+	readonly move: {
+		readonly from: string | null;
+		readonly to: string | null;
+		readonly override: { readonly reason: string; readonly review: string | null } | null;
+	} | null;
 }
 
 export interface ListActivityInput {

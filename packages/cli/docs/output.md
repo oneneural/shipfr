@@ -388,7 +388,7 @@ A review is its own file, `.shipfr/reviews/<issue ID>-r<n>.md`, sealed with the 
   `issue approve --help` says what this can't promise: anything that runs as you can fake a terminal or read the key.
 - **`issue approve`, `issue request-changes`** (`issue.approve`, `issue.request-changes`, `ReviewAdd`): `project`, `issue`, `review` (`ReviewView`) and the plan's `state` after it.
   Text: `Approved the plan of ATL-42  ATL-42-r1`, then the plan revision, the reason, the state, who, the file with its revision, and the project.
-- **`ReviewView`:** `id`, `uid`, `file`, `decision`, `plan_revision`, `reason`, `move`, `actor`, `agent`, `via`, `session`, `created_at`, `standing` (`verified`, `unverified`, `stale` or `invalid`), `unverified` (`no_seal`, `bad_seal` or `no_key`, else null), `body` (the plan text reviewed), `revision` and `diagnostics`.
+- **`ReviewView`:** `id`, `uid`, `file`, `decision`, `plan_revision`, `reason`, `move`, `refused` (an override's skipped reasons, each `code` and `message`; null otherwise), `actor`, `agent`, `via`, `session`, `created_at`, `standing` (`verified`, `unverified`, `stale` or `invalid`), `unverified` (`no_seal`, `bad_seal` or `no_key`, else null), `body` (the plan text reviewed), `revision` and `diagnostics`.
   An unverified or invalid review never counts, so a review written or edited by hand never approves a plan; nor does an `approved_by` key.
 - **`issue plan`** (`issue.plan`, `ReviewList`): `project`, `issue`, `plan` (`IssuePlan`), `plan_text`, `state` (`no_plan`, `unreviewed`, `approved`, `changes_requested` or `stale`), `reviews` (oldest first) and `diff`.
   Text: `Plan of ATL-42`, its revision, state and section, then the text. With `--diff`, what changed since the newest verified (or stale) approval instead: `Since ATL-42-r1 approved sha256:3c9a0d41b2e7, now sha256:9f1e...:`, then each line prefixed `  `, `- ` or `+ `; `No approved revision to compare with.` when there is none.
@@ -494,8 +494,12 @@ hint: Fix each reason, then move it again; --check (check: true over MCP) answer
 
 - **`--check`** (on `issue move` and `issue edit --status`) runs every check and writes nothing: the same refusal, or `change: "unchanged"` with `move.check: true` (text: `ATL-43 can move from Ready to In Progress. Nothing was written (--check).`). Not with `--idempotency-key` or `--override`.
 - **`--override --reason <text>`** is a person's override: it skips the transition and the gates, never the claim fence (`conflict.claim_held`), the revision or the file's checks.
-  `move.override` is `{ "reason", "actor" }`, and the service's `issue.edited` event carries the same `override`; the file gets only the status.
-  Text: `Moved from Triage to Done, skipping the workflow's rules.` and `Override  <reason> (by <actor>)`.
+  It sends `override.via`: `terminal` when standard input and output are terminals and `--json` isn't given, else `cli`.
+  When the workflow refused the move, an `override` review is written with it ([ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#2026-12-06-overrides-as-built-ship-3295)): the issue file gets only the status, and `.shipfr/reviews/<ID>-r<n>.md` the reason, the skipped reasons and the move.
+  `move.override` is `{ "reason", "actor", "refused", "review" }` (each skipped reason's `code` and `message`; the review's ID, null when nothing was refused), and the service's `issue.edited` event carries the same `override`.
+  Text: `Moved from Triage to Done, skipping the workflow's rules.`, `Override  <reason> (by <actor>)`, a `Skipped` line for each reason, and `Recorded  <review ID>  .shipfr/reviews/<review ID>.md`.
+  A refusal that includes `plan_approval` needs a person: without a terminal, or with `--json`, the override is `review.person_required` (exit 5) and nothing is written.
+  `issue show` and `issue reviews` list the override with its move, reason and skipped reasons; `activity` says `moved ATL-42 from Review to Done by override: <reason> (<review ID>)`.
   `--override` without `--reason`, or `--reason` alone, is a usage error (exit 2).
 - **`issue create --status`** into a gated state runs its gates on the new issue (no claim; its items unchecked): refused the same way with `from: null`, `issue: null` (text: `A new issue can't start in In Progress`).
 
@@ -1301,6 +1305,7 @@ Lists that contain broken projects or issues still succeed and show them; so doe
   `details.reasons` lists every reason ([moving](#moving-an-issue)).
   Nothing was written.
 - `review.person_required` (`validation_failed`): `issue approve` or `issue request-changes` without a terminal on standard input and output, or with `--json` (`details.reason`); through the service, a token call without the CLI's terminal mark. Nothing was written ([plan reviews](#plan-reviews)).
+  Also an `--override` whose refusal includes `plan_approval`, made without a terminal or with `--json` (`details.reason: "plan_approval"`, `details.reasons`) ([moving](#moving-an-issue)).
 - `workflow.invalid` (`validation_failed`): `workflow validate` of an invalid workflow, `workflow use` of one, or any issue write while the project's workflow is invalid; `details` has `workflow`, `file` and `diagnostics`.
   Nothing was written.
   Fix the file or `shipfr workflow use simple`.
@@ -1350,6 +1355,8 @@ Lists that contain broken projects or issues still succeed and show them; so doe
   or `issue edit` refused a symbolic link, a hard-linked or a read-only file, or an edit that would make the file larger than 1 MiB.
 
 ## Changes by version
+
+**New after v0.11.0-pre.8, recorded overrides:** an override writes an `override` review with its move ([ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#2026-12-06-overrides-as-built-ship-3295)): `via` on `EditIssueInput.override` (`OverrideVia`), `refused` and `review` on `MoveOverride` (`SkippedReason`), `refused` on `ReviewView`, `PERSON_GATES`, `review` on an `issue.edited` event, `override` on an activity entry's `move` (`activity.sqlite` schema 5), and `review.person_required` for an override of a missing plan approval.
 
 **New after v0.11.0-pre.8:** Git links ([ADR 0028](../../../docs/adr/0028-git-links-are-one-markdown-file-each.md), [above](#git-links)): `issue link` and `issue links` (`issue.link`, `issue.links`; `addGitLink` and `listGitLinks` on `ShipfrApi`, `POST /v1/addGitLink` and `POST /v1/listGitLinks`; MCP's `issue_link` and `issue_links`),
 `AddGitLinkInput`, `GitLinkAdd`, `GitLinkAuthor`, `GitLinkView`, `GitLinkList`, `IssueGitLinks`, `GitLinkKind`, `GitLinkSource`, `PullRequestState` and their constants; `git_links` on `IssueShow`; the warnings `git_links.unreadable` and `git_links.invalid`;

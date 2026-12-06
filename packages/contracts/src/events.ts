@@ -130,7 +130,8 @@ export interface RecordChange {
 		  )[]
 		| null;
 	/**
-	 * For an `issue.edited` whose move a person overrode (ADR 0012): the reason and who overrode. Absent otherwise.
+	 * For an `issue.edited` whose move a person overrode (ADR 0012): the reason, who overrode, the reasons skipped and
+	 * the `override` review written with it (ADR 0026). Absent otherwise.
 	 */
 	readonly override?: MoveOverride;
 	/**
@@ -179,7 +180,10 @@ export interface RecordChange {
 		/** A pull request's state as the record tells it; null otherwise. */
 		readonly state: PullRequestState | null;
 	};
-	/** The review a `review.added` or `review.changed` is about (ADR 0026); absent otherwise. */
+	/**
+	 * The review a `review.added` or `review.changed` is about (ADR 0026), or the `override` review an `issue.edited`
+	 * wrote with its move; absent otherwise.
+	 */
 	readonly review?: {
 		/** Null only for a `review.changed` whose file has no valid `uid` (or had none when last read). */
 		readonly uid: string | null;
@@ -189,6 +193,8 @@ export interface RecordChange {
 		readonly file: string;
 		/** What the review decides; null for a `review.changed` (read the review again). */
 		readonly decision: ReviewDecision | null;
+		/** The review file's revision, for an `issue.edited`'s override review (`revision` is the issue file's then). */
+		readonly revision?: string;
 	};
 	/** The evidence an `evidence.added` or `evidence.changed` is about (ADR 0026); absent otherwise. */
 	readonly evidence?: {

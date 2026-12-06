@@ -779,3 +779,35 @@ describe("the reconciler and evidence files (SHIP-329.3)", () => {
 		expect(external().map((c) => c.kind)).toStrictEqual(["evidence.changed"]);
 	});
 });
+
+// SHIP-329.5: an override's review is written with its move, and the move's change carries it, so the watcher never
+// reports ShipFR's own override review as an outside change.
+describe("the reconciler and an override's review (SHIP-329.5)", () => {
+	it("never reports the review an override wrote with its move, and still reports an outside edit of it", async () => {
+		const content = new MemoryContent()
+			.descriptor(ROOT, descriptorText(ATLAS_UID, "ATL", "Atlas", ["workflow: software"]))
+			.issue(ROOT, "ATL-1-one.md", issueText(1, { status: "ready" }));
+		const ports = memoryPorts(content, new MemoryRegistry().with(ENTRY));
+		const reconciler = createReconciler(ports);
+		const api = createShipfr({ ...ports, events: reconciler.sink });
+		const external = (): Change[] => ports.events.changes.filter((c) => c.origin === "external");
+		await reconciler.reconcile(ENTRY, "all");
+		const moved = await api.editIssue({
+			scope: { cwd: ROOT },
+			ref: "ATL-1",
+			status: "in_progress",
+			override: { reason: "Pairing on it." },
+			actor: "dana",
+		});
+		expect(moved.ok && moved.value.move?.override?.review).toBe("ATL-1-r1");
+		await reconciler.reconcile(ENTRY, ["ATL-1-one.md", "reviews/", "reviews/ATL-1-r1.md"]);
+		await reconciler.reconcile(ENTRY, "all");
+		expect(external()).toStrictEqual([]);
+		expect(ports.events.changes.map((c) => [c.kind, c.origin])).toStrictEqual([
+			["issue.edited", "shipfr"],
+		]);
+		content.review(ROOT, "ATL-1-r1.md", `${content.reviewText(ROOT, "ATL-1-r1.md")}Edited.\n`);
+		await reconciler.reconcile(ENTRY, ["reviews/ATL-1-r1.md"]);
+		expect(external().map((c) => c.kind)).toStrictEqual(["review.changed"]);
+	});
+});

@@ -12,12 +12,16 @@ import {
 	type IssueMove,
 	type IssueStatus,
 	type IssueSummary,
+	type MoveReason,
 	type Outcome,
+	type OverrideVia,
 	type ProjectDetail,
+	REVIEWS_FOLDER,
 	type SectionEdit,
+	type SkippedReason,
 	type TextField,
 } from "@shipfr/contracts";
-import { applyBodyLines, type BodyLineEdit } from "@shipfr/markdown";
+import { applyBodyLines, type BodyLineEdit, readPlan } from "@shipfr/markdown";
 import { attributionOf, fenceCheck, holdsLiveClaim, parseActor, parseHolder } from "./claims.ts";
 import { criteriaEditOf, flipsABox, planCriteria, planHolds, readCriteria } from "./criteria.ts";
 import { blockerOf, nextBlockedBy } from "./dependencies.ts";
@@ -47,6 +51,12 @@ import {
 import { loadMilestones, resolveMilestone } from "./milestones.ts";
 import { moveReasons, overrideOf, parseDryRun, parseMoveOptions, refusedMove } from "./move.ts";
 import { failure, success } from "./outcome.ts";
+import {
+	nextReviewIdNow,
+	overrideNeedsPerson,
+	overrideReviewFields,
+	skippedOf,
+} from "./override-review.ts";
 import { parentCyclePath, resolveParent } from "./parents.ts";
 import type {
 	ClaimState,
@@ -56,14 +66,19 @@ import type {
 	EventSink,
 	FieldEdit,
 	GitReader,
+	IdGenerator,
 	InterruptedWrite,
+	IssueWrite,
 	ProjectLocks,
 	Registry,
+	ReviewSeals,
 	RuntimeStore,
+	WriteJournal,
 } from "./ports.ts";
 import { entryOf, viewProject } from "./project-view.ts";
 import { planSectionWrite } from "./sections.ts";
 import { planTaskItem } from "./task-items.ts";
+import { wholeSeconds } from "./time.ts";
 import { checkWorkflowValid, readWorkflow, statesOf } from "./workflow.ts";
 import { decorate, gateWrite } from "./worktree.ts";
 import { checkProjectWritable } from "./writable.ts";
@@ -79,8 +94,14 @@ interface EditPorts {
 	readonly locks: ProjectLocks;
 	readonly clock: Clock;
 	readonly runtime: RuntimeStore;
+	/** To seal an override's review (ADR 0026). */
+	readonly seals: ReviewSeals;
+	readonly ids: IdGenerator;
 	readonly events?: EventSink;
 }
+
+/** How often an override's review name that appeared after the scan is numbered again before giving up. */
+const REVIEW_ATTEMPTS = 3;
 
 /**
  * Changes an issue's title, status, blocked keys, priority, assignee, labels, estimate, due date, dependencies,
@@ -398,41 +419,93 @@ export async function editIssue(
 				const changes = changesOf(values, detail, documents, blockedBy, criteriaBody);
 				// A status change is a move: the workflow's one rule, judged on the issue as this write would leave it.
 				let move: IssueMove | undefined;
+				// What an override skipped (ADR 0026): written as an `override` review with the move, when anything was.
+				let skipped: readonly SkippedReason[] = [];
+				const bodyAfter = (): string => {
+					const after = changes.find((change) => change.field === "body");
+					return after?.field === "body" ? after.value : (detail.body ?? "");
+				};
 				const status = changes.find((change) => change.field === "status");
 				if (status !== undefined && status.field === "status" && status.value !== null) {
 					const to = status.value;
-					if (override === null) {
-						const after = changes.find((change) => change.field === "body");
-						const reasons = moveReasons(
+					// Judged for an override too, so its review can say what it skipped.
+					const reasons = moveReasons(
+						workflow.value,
+						previousStatus,
+						to,
+						{ blockedBy: blockedBy ?? detail.blocked_by, body: bodyAfter() },
+						{
+							holdsClaim: fence !== null && holdsLiveClaim(fence, ports.clock.now()),
+							files: loaded.value,
+						},
+					);
+					if (override === null && reasons.length > 0) {
+						return refusedMove<IssueEdit>(
 							workflow.value,
+							{ shown, file: detail.file },
 							previousStatus,
 							to,
-							{
-								blockedBy: blockedBy ?? detail.blocked_by,
-								body: after?.field === "body" ? after.value : (detail.body ?? ""),
-							},
-							{
-								holdsClaim: fence !== null && holdsLiveClaim(fence, ports.clock.now()),
-								files: loaded.value,
-							},
+							reasons,
 						);
-						if (reasons.length > 0) {
-							return refusedMove<IssueEdit>(
-								workflow.value,
-								{ shown, file: detail.file },
-								previousStatus,
-								to,
-								reasons,
-							);
+					}
+					if (override !== null && reasons.length > 0) {
+						// A missing plan approval is a person's to stand in for, as an approval is (ADR 0026, call E).
+						if (overrideNeedsPerson(reasons) && override.via !== "terminal") {
+							return personRequired(shown, reasons);
 						}
+						skipped = skippedOf(reasons);
 					}
 					move = {
 						from: previousStatus,
 						to,
 						check,
-						override: overrideOf(override, holder?.actor ?? actor),
+						override: overrideOf(override?.reason ?? null, holder?.actor ?? actor, skipped, null),
 					};
 				}
+				// The override's review: its ID and file, numbered under the lock, and its identity, made once.
+				let review: OverrideReviewPlan | null = null;
+				if (skipped.length > 0 && override !== null && move !== undefined && !check) {
+					if (detail.uid === null || detail.id === null) {
+						return failure(
+							"validation.failed",
+							`${detail.file} has no valid \`uid\` or \`id\`, so the override's review can't name it. Nothing was written.`,
+							{
+								hint: `Fix ${detail.file} so \`shipfr issue show\` reads it, then move it again.`,
+								details: { file: detail.file },
+							},
+						);
+					}
+					const who = holder?.actor ?? actor;
+					if (who === null) {
+						return failure(
+							"invalid_input",
+							"An override's review names who overrode, and this move names no one. Nothing was written.",
+							{
+								hint: "Send an actor (the CLI's --actor, SHIPFR_ACTOR or your user name) or a claim holder.",
+								details: { field: "actor" },
+							},
+						);
+					}
+					review = {
+						uid: ports.ids.uuid(),
+						issueUid: detail.uid,
+						issueId: detail.id,
+						createdAt: wholeSeconds(ports.clock.now()),
+						planRevision: readPlan(bodyAfter())?.revision ?? null,
+						from: move.from ?? "",
+						to: move.to,
+						reason: override.reason,
+						via: override.via,
+						actor: who,
+						agent: holder?.agent ?? null,
+						session: holder?.session ?? null,
+					};
+				}
+				/** The move with the override's review named: what the result and the event say once it is written. */
+				const named = (id: string): void => {
+					if (move?.override == null) return;
+					move = { ...move, override: { ...move.override, review: id } };
+				};
 				const result = (
 					changed: readonly FieldChange[],
 					now: string,
@@ -458,20 +531,26 @@ export async function editIssue(
 						revision: now,
 					};
 				};
-				// A dry run answers what the write would: every check passed, and nothing is written.
-				if (dryRun) return success({ ...result(changes, revision), dry_run: true as const });
+				// A dry run answers what the write would: every check passed, and nothing is written. An override's review
+				// is named as the write would number it now.
+				if (dryRun) {
+					if (review !== null) {
+						const next = await nextReviewIdNow(ports.content, current, review.issueId);
+						if (!next.ok) return next;
+						named(next.value);
+					}
+					return success({ ...result(changes, revision), dry_run: true as const });
+				}
 				// A check writes nothing: the move would be allowed, and every other check passed.
 				if (changes.length === 0 || check) return success(result([], revision));
 
 				const body = changes.find((change) => change.field === "body");
-				const write = await ports.content.editIssueFields(
-					current.path,
-					name,
-					{
-						fields: changes.flatMap(fieldEdit),
-						...(lines !== undefined ? { lines } : body === undefined ? {} : { body: body.value }),
-						expectedRevision: revision,
-					},
+				const edit = {
+					fields: changes.flatMap(fieldEdit),
+					...(lines !== undefined ? { lines } : body === undefined ? {} : { body: body.value }),
+					expectedRevision: revision,
+				};
+				const attempt = (): WriteJournal =>
 					session.attempt({
 						issueUid: detail.uid,
 						issueId: detail.id,
@@ -479,8 +558,46 @@ export async function editIssue(
 						// What the receipt will hold, but `updated_at`, which is read from the file if it is settled later.
 						planned: (plan) =>
 							result(writtenChanges(changes, plan.edited, plan.body), plan.newRevision, null),
-					}),
-				);
+					});
+				let write: IssueWrite | null = null;
+				let reviewName: string | null = null;
+				if (review === null) {
+					write = await ports.content.editIssueFields(current.path, name, edit, attempt());
+				} else {
+					// The override's review goes with the move, in the same journaled write: both land or neither does.
+					for (let tried = 0; tried < REVIEW_ATTEMPTS; tried += 1) {
+						const next = await nextReviewIdNow(ports.content, current, review.issueId);
+						if (!next.ok) return next;
+						const fields = await overrideReviewFields(ports.seals, {
+							...review,
+							id: next.value,
+							projectUid: current.uid,
+							move: { from: review.from, to: review.to },
+							refused: skipped,
+						});
+						if (!fields.ok) return fields;
+						named(next.value);
+						reviewName = `${next.value}.md`;
+						write = await ports.content.editIssueFields(
+							current.path,
+							name,
+							{ ...edit, review: { name: reviewName, file: { fields: fields.value, body: "" } } },
+							attempt(),
+						);
+						if (write.kind !== "review_exists") break;
+						await session.discard();
+					}
+				}
+				if (write === null || write.kind === "review_exists") {
+					return failure(
+						"conflict.issue_exists",
+						`${REVIEWS_FOLDER}/${reviewName ?? ""} appeared while ShipFR was writing the override's review, ${REVIEW_ATTEMPTS} times; nothing was written.`,
+						{
+							hint: "Another program is writing review files here. Try again when it has finished.",
+							details: { file: `${REVIEWS_FOLDER}/${reviewName ?? ""}` },
+						},
+					);
+				}
 				switch (write.kind) {
 					case "written": {
 						session.wrote();
@@ -503,6 +620,18 @@ export async function editIssue(
 							fields: edited.changes.map((change) => change.field),
 							...moveOf(edited.changes),
 							...(edited.move?.override == null ? {} : { override: edited.move.override }),
+							// The override's review, written with the move (ADR 0026), so the watcher counts it as seen.
+							...(review === null || reviewName === null || write.reviewRevision === undefined
+								? {}
+								: {
+										review: {
+											uid: review.uid,
+											id: reviewName.replace(/\.md$/, ""),
+											file: `${REVIEWS_FOLDER}/${reviewName}`,
+											decision: "override" as const,
+											revision: write.reviewRevision,
+										},
+									}),
 							...by,
 						});
 						return success(edited);
@@ -856,4 +985,35 @@ function moveOf(changes: readonly FieldChange[]): {
 	const status = changes.find((change) => change.field === "status");
 	if (status === undefined || status.field !== "status") return {};
 	return { move: { from: status.previous, to: status.value } };
+}
+
+/** An override's review before it is numbered (ADR 0026): who, when, why and the move. */
+interface OverrideReviewPlan {
+	readonly uid: string;
+	readonly issueUid: string;
+	readonly issueId: string;
+	readonly createdAt: string;
+	readonly planRevision: string | null;
+	readonly from: string;
+	readonly to: string;
+	readonly reason: string;
+	readonly via: OverrideVia;
+	readonly actor: string;
+	readonly agent: string | null;
+	readonly session: string | null;
+}
+
+/**
+ * An override of a missing plan approval from anything but the CLI in a terminal (ADR 0026, call E): only a person
+ * stands in for a person's approval. Nothing is written.
+ */
+function personRequired(shown: string, reasons: readonly MoveReason[]): Outcome<never> {
+	return failure(
+		"review.person_required",
+		`${shown}'s move is refused for a missing plan approval, and only a person overrides that: with the CLI in a terminal, without --json. Nothing was written.`,
+		{
+			hint: "Ask a person to approve the plan (the web issue page, or `shipfr issue approve`), or to run the override themselves in a terminal.",
+			details: { reason: "plan_approval", reasons },
+		},
+	);
 }

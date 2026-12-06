@@ -413,6 +413,8 @@ export {
 	type MoveOverride,
 	type MoveReason,
 	type MoveReasonCode,
+	type OverrideVia,
+	PERSON_GATES,
 	PRIORITIES,
 	PRIORITY_LABEL,
 	type Priority,
@@ -422,6 +424,7 @@ export {
 	type SectionEditInput,
 	type SectionMode,
 	type SectionProgress,
+	type SkippedReason,
 	type TaskItemInput,
 	type TextField,
 } from "./issue.ts";

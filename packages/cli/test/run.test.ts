@@ -607,6 +607,63 @@ describe("issue commands", () => {
 		);
 	});
 
+	it("lists an override on issue show: who, when, the move, the reason and what it skipped (SHIP-329.5)", async () => {
+		const showValue: IssueShow = {
+			project: list.project,
+			issue: {
+				...issue,
+				project_uid: null,
+				created_at: null,
+				blocked_reason: null,
+				estimate: null,
+				due: null,
+				blocked_by: [],
+				documents: [],
+				body: null,
+				body_line: null,
+				criteria: null,
+			},
+			blockers: [],
+			blocks: [],
+			documents: [],
+			claim: null,
+			execution: null,
+			states: SIMPLE_WORKFLOW.states,
+			reviews: {
+				state: "no_plan",
+				reviews: [
+					{
+						id: "ATL-42-r1",
+						uid: "019b3fa1-2ce8-7000-8000-0000000b0001",
+						file: ".shipfr/reviews/ATL-42-r1.md",
+						decision: "override",
+						plan_revision: null,
+						reason: "Checked by hand.",
+						move: { from: "in_progress", to: "done" },
+						refused: [{ code: "acceptance_criteria", message: "AC-1 is not checked" }],
+						actor: "dana",
+						agent: null,
+						via: "terminal",
+						session: null,
+						created_at: "2026-12-06T10:15:00Z",
+						standing: "verified",
+						unverified: null,
+						body: "",
+						revision: null,
+						diagnostics: [],
+					},
+				],
+			},
+		};
+		const shown = await run(
+			["issue", "show", "ATL-42"],
+			fakeApi({ ok: true, value: showValue, warnings: [] }),
+		);
+		expect(shown.stdout).toContain(
+			"\nReviews  1\nATL-42-r1  override In Progress to Done  verified  dana (terminal)  2026-12-06T10:15:00Z\n  Reason   Checked by hand.\n  Skipped  AC-1 is not checked\nThe plan and its reviews: shipfr issue reviews ATL-42\n",
+		);
+	});
+
 	it("passes the ref, the status and the expected revision of issue edit to the API", async () => {
 		let seen: unknown;
 		const api = fakeApi({ ok: true, value: null, warnings: [] });
@@ -741,14 +798,21 @@ describe("issue commands", () => {
 				idempotency_key: "k-1",
 			},
 			{ scope, ref: "ATL-42", holder, status: "In Progress", check: true },
-			{ scope, ref: "ATL-42", holder, status: "done", override: { reason: "Shipped by hand" } },
+			{
+				scope,
+				ref: "ATL-42",
+				holder,
+				status: "done",
+				// No terminal on standard input and output here: the CLI says so, as ADR 0026's review records it.
+				override: { reason: "Shipped by hand", via: "cli" },
+			},
 			{
 				scope,
 				ref: "ATL-42",
 				holder,
 				status: "done",
 				check: true,
-				override: { reason: "Shipped" },
+				override: { reason: "Shipped", via: "cli" },
 			},
 		]);
 	});
@@ -816,10 +880,24 @@ describe("issue commands", () => {
 		);
 		const overridden = await run(
 			["issue", "move", "ATL-42", "--to", "review", "--override", "--reason", "Reviewed live"],
-			moved({ ...move, override: { reason: "Reviewed live", actor: "dana" } }, true),
+			moved(
+				{
+					...move,
+					override: {
+						reason: "Reviewed live",
+						actor: "dana",
+						refused: [
+							{ code: "acceptance_criteria", message: "AC-1 is not checked" },
+							{ code: "acceptance_criteria", message: "AC-2 is not checked" },
+						],
+						review: "ATL-42-r3",
+					},
+				},
+				true,
+			),
 		);
 		expect(overridden.stdout).toContain(
-			"Moved from In Progress to Review, skipping the workflow's rules.\nOverride  Reviewed live (by dana)\n",
+			"Moved from In Progress to Review, skipping the workflow's rules.\nOverride  Reviewed live (by dana)\nSkipped   AC-1 is not checked\n          AC-2 is not checked\nRecorded  ATL-42-r3  .shipfr/reviews/ATL-42-r3.md\n",
 		);
 
 		const refusal = {
@@ -4896,6 +4974,7 @@ describe("issue approve, request-changes, plan and reviews (ADR 0026, SHIP-329.2
 		plan_revision: PLAN,
 		reason: null,
 		move: null,
+		refused: null,
 		actor: "dana",
 		agent: null,
 		via: "terminal",
@@ -5064,6 +5143,28 @@ describe("issue approve, request-changes, plan and reviews (ADR 0026, SHIP-329.2
 			command: "issue.reviews",
 			data: { state: "stale" },
 		});
+	});
+
+	it("lists an override with its move, reason and the reasons it skipped (SHIP-329.5)", async () => {
+		const override = review(3, {
+			decision: "override",
+			plan_revision: null,
+			move: { from: "review", to: "done" },
+			refused: [
+				{ code: "acceptance_criteria", message: "AC-1 is not checked" },
+				{ code: "acceptance_criteria", message: "AC-2 is not checked" },
+			],
+			reason: "Checked by hand.",
+			via: "cli",
+			body: "",
+		});
+		const { api } = recordingReviews({ ...list, reviews: [override] });
+		const reviews = await run(["issue", "reviews", "ATL-1"], api);
+		expect(reviews.code).toBe(0);
+		expect(reviews.stdout).toContain("ATL-1-r3  override Review to Done  verified  dana (cli)");
+		expect(reviews.stdout).toContain(
+			"Move    Review to Done\n  Reason  Checked by hand.\n  Skipped AC-1 is not checked\n          AC-2 is not checked\n",
+		);
 	});
 });
 

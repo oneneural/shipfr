@@ -2,6 +2,8 @@ import {
 	type MoveOverride,
 	type MoveReason,
 	type Outcome,
+	type OverrideVia,
+	type SkippedReason,
 	stateLabel,
 	type WorkflowDefinition,
 	type WorkflowState,
@@ -179,9 +181,12 @@ export function refusedMove<T>(
 export function parseMoveOptions(input: {
 	readonly status?: string;
 	readonly check?: boolean;
-	readonly override?: { readonly reason: string };
+	readonly override?: { readonly reason: string; readonly via?: OverrideVia };
 	readonly idempotency_key?: string;
-}): Outcome<{ readonly check: boolean; readonly override: string | null }> {
+}): Outcome<{
+	readonly check: boolean;
+	readonly override: { readonly reason: string; readonly via: OverrideVia } | null;
+}> {
 	const { check, override } = input;
 	if (check !== undefined && typeof check !== "boolean") {
 		return failure("invalid_input", "check must be true or false.", {
@@ -218,12 +223,24 @@ export function parseMoveOptions(input: {
 					details: { field: "override.reason" },
 				});
 	if (!reason.ok) return reason;
-	return success({ check: false, override: reason.value });
+	// How it was made, as its review records it (ADR 0026): the CLI's terminal mark, else the CLI without one.
+	const via = override.via ?? "cli";
+	if (via !== "terminal" && via !== "cli") {
+		return failure("invalid_input", "override.via is terminal or cli.", {
+			details: { field: "override.via", value: via },
+		});
+	}
+	return success({ check: false, override: { reason: reason.value, via } });
 }
 
-/** The override as the result and the event record it. */
-export function overrideOf(reason: string | null, actor: string | null): MoveOverride | null {
-	return reason === null ? null : { reason, actor };
+/** The override as the result and the event record it: the reasons it skipped and the review that records them. */
+export function overrideOf(
+	reason: string | null,
+	actor: string | null,
+	refused: readonly SkippedReason[],
+	review: string | null,
+): MoveOverride | null {
+	return reason === null ? null : { reason, actor, refused, review };
 }
 
 /** `dry_run` as a boolean (SHIP-300.6); not with `check`, which is a move's own check. */

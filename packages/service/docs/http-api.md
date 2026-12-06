@@ -52,7 +52,7 @@ and checking or unchecking one on a claimed issue needs the holder, as does a ne
 fenced the same way when the box is a criterion ([criteria](../../core/docs/criteria.md#one-box-by-its-line)); `section` (`name`, `mode` `append` or `set`, `text`) writes one `##` section of the body, open on a claimed issue,
 and names the holder's profile or the `actor` in an appended entry ([sections](../../core/docs/sections.md)); `listIssues` also takes `label`, `assignee` and `type` lists; `createIssue` takes `acceptance_criteria`; `editIssue` and `createIssue` take `dry_run`,
 which makes every check and writes nothing, answering what the write would with `dry_run: true` ([dry runs](../../cli/docs/output.md#dry-runs));
-`check` (only check, write nothing) and `override` (`{ reason }`, a person's override of the workflow's transition and gates, which the CLI sends and MCP never does) go with a `status` ([moves](../../core/docs/moves.md));
+`check` (only check, write nothing) and `override` (`{ reason, via }`, a person's override of the workflow's transition and gates, recorded as an `override` review, which the CLI sends with `via` `terminal` or `cli` and MCP never does) go with a `status` ([moves](../../core/docs/moves.md#a-persons-override));
 a refused move is `workflow.transition_refused` with every reason in `details.reasons`; the holder and actor are not part of a key's request; the service keeps only the token's SHA-256 and never answers,
 logs or streams it ([ADR 0009](../../../docs/adr/0009-claims-are-leases-in-the-runtime-store.md)).
 A repeat by the same holder changes nothing more, so these may be sent again too.
