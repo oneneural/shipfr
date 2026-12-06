@@ -460,7 +460,8 @@ describe("archiving a document", () => {
 
 	it("is left out of doc list unless asked, and counted", async () => {
 		const { api } = atlas();
-		const all = value(await api.listDocs({ scope }));
+		const allOutcome = await api.listDocs({ scope });
+		const all = value(allOutcome);
 		const read = value(await api.showDoc({ scope, path: "docs/search-v2.md" })).document;
 		value(
 			await api.updateDoc({
@@ -470,13 +471,17 @@ describe("archiving a document", () => {
 				archived: true,
 			}),
 		);
-		const listed = value(await api.listDocs({ scope }));
+		const listedOutcome = await api.listDocs({ scope });
+		const listed = value(listedOutcome);
 		expect(listed.documents.map((d) => d.path)).toStrictEqual(
 			all.documents.map((d) => d.path).filter((p) => p !== "docs/search-v2.md"),
 		);
 		expect(listed).toMatchObject({ total: all.total - 1, archived_left_out: 1 });
 		// The superseded_by that names it still resolves: the warnings see every document.
-		expect(listed.warnings).toStrictEqual(all.warnings);
+		expect(listedOutcome.ok && listedOutcome.warnings).toStrictEqual(
+			allOutcome.ok && allOutcome.warnings,
+		);
+		expect(allOutcome.ok && allOutcome.warnings.length).toBeGreaterThan(0);
 		expect(listed.mounts).toStrictEqual(all.mounts);
 
 		const asked = value(await api.listDocs({ scope, archived: true }));
