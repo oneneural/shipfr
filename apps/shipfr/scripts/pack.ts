@@ -1,5 +1,5 @@
 // Packs the installable shipfr tarball: `pnpm release:pack` from the repo root (it builds the code and the web app first).
-// Bundles the tsc-built binary and everything it imports, except Node's own modules, into one file, adds the built web
+// Bundles the tsc-built binary and everything it imports, except Node's own modules, into two files, adds the built web
 // app (`web/`), stages a package with no dependencies and runs `npm pack`. The bundle targets the Node in the package's
 // `engines.node` (node-target.ts). ADR 0002 and ADR 0007 say why;
 // docs/releasing.md says how a release uses it.
@@ -118,6 +118,11 @@ function checkOnlyBuiltins(imports: readonly string[], code: string): void {
 	if (outside.length > 0) fail(`the bundle still imports ${[...new Set(outside)].join(", ")}`);
 }
 
+/**
+ * Bundles into two files: `dist/bin.js`, the entry, holds only bin.ts and compile-cache.ts, so it turns on Node's
+ * compile cache before it imports `dist/compose.js`, everything else, which the cache then covers (ADR 0002's
+ * 2026-12-06 amendment).
+ */
 async function bundle(target: string): Promise<ThirdParty[]> {
 	const build = await rolldown({
 		input: entry,
@@ -127,16 +132,44 @@ async function bundle(target: string): Promise<ThirdParty[]> {
 		external: (id) => id.startsWith("node:") || builtinModules.includes(id),
 		logLevel: "warn",
 	});
-	const { output } = await build.write({ file: join(stage, "dist", "bin.js"), format: "esm" });
+	const { output } = await build.write({
+		dir: join(stage, "dist"),
+		format: "esm",
+		entryFileNames: "bin.js",
+		// The rest keeps its module's name, as in the tsc build: dist/compose.js.
+		chunkFileNames: "[name].js",
+	});
 	await build.close();
-	const [chunk, ...others] = output;
-	if (chunk === undefined || chunk.type !== "chunk" || others.length > 0) {
-		fail("expected the bundle to be exactly one file");
+	const chunks = output.filter((item) => item.type === "chunk");
+	const main = chunks.find((chunk) => chunk.isEntry);
+	const rest = chunks.find((chunk) => !chunk.isEntry);
+	if (main === undefined || rest === undefined || chunks.length !== 2 || output.length !== 2) {
+		fail("expected the bundle to be exactly two files, dist/bin.js and dist/compose.js");
 	}
-	checkOnlyBuiltins([...chunk.imports, ...chunk.dynamicImports], chunk.code);
-	if (!chunk.code.startsWith("#!/usr/bin/env node\n")) fail("the bundle lost its #! line");
+	const entryModules = main.moduleIds.map((id) => relative(join(app, "dist"), id)).sort();
+	if (entryModules.join(" ") !== "bin.js compile-cache.js") {
+		fail(
+			`dist/bin.js must hold only bin.js and compile-cache.js, so the compile cache covers the rest; it holds ${entryModules.join(", ")}`,
+		);
+	}
+	if (
+		main.fileName !== "bin.js" ||
+		rest.fileName !== "compose.js" ||
+		main.dynamicImports.join() !== "compose.js"
+	) {
+		fail(
+			`expected dist/bin.js to import dist/compose.js, got ${main.fileName} importing ${main.dynamicImports.join(", ")}`,
+		);
+	}
+	for (const chunk of chunks) {
+		checkOnlyBuiltins(
+			[...chunk.imports, ...chunk.dynamicImports].filter((id) => id !== "compose.js"),
+			chunk.code,
+		);
+	}
+	if (!main.code.startsWith("#!/usr/bin/env node\n")) fail("the bundle lost its #! line");
 	chmodSync(join(stage, "dist", "bin.js"), 0o755);
-	return judged(chunk.moduleIds);
+	return judged(rest.moduleIds);
 }
 
 function stageManifest(source: Manifest): void {

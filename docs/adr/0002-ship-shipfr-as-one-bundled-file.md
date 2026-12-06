@@ -1,6 +1,6 @@
 # ADR 0002: Ship shipfr as one bundled file
 
-- **Status:** Accepted, 2026-11-30. Amended 2026-12-05 by SHIP-307 ([the package runs on Node 24.16.0 or later](#2026-12-05-the-package-runs-on-node-24160-or-later-ship-307)).
+- **Status:** Accepted, 2026-11-30. Amended 2026-12-05 by SHIP-307 ([the package runs on Node 24.16.0 or later](#2026-12-05-the-package-runs-on-node-24160-or-later-ship-307)) and 2026-12-06 by SHIP-148.4 ([the bundle is an entry and the code it loads](#2026-12-06-the-bundle-is-an-entry-and-the-code-it-loads-ship-1484)).
 - **Date:** 2026-11-30
 - **Task:** SHIP-9.5, the Read slice's pre-release (SHIP-9)
 - **Deciders:** the maintainers
@@ -64,3 +64,19 @@ What the bundle needs beyond Node 22.0: `crypto.randomUUIDv7` (24.16.0), `node:s
 Windows wasn't tested (no Windows machine). What the code relies on there: the data folder in `%LOCALAPPDATA%\shipfr`, `windowsHide` on its Git calls, per-folder file watching (recursive only on macOS), `chmod` on atomic writes, `lutimes`, npm's `.cmd` shim for the `bin`, and cross-spawn inside the MCP SDK. The smoke test's network sandbox has no Windows form.
 
 The [context](#context) and [consequences](#consequences) above name Node 26.13.1 as they stood on 2026-11-30.
+
+## 2026-12-06: The bundle is an entry and the code it loads (SHIP-148.4)
+
+The bundle is two files: `dist/bin.js`, the entry, and `dist/compose.js`, everything else. The entry turns on Node's compile cache, then imports `compose.js`.
+
+**Why.** Starting the process was most of each command's time: 131 / 154 ms (p50 / p95) of `shipfr issue create`'s 174 / 207 ms through the CLI, so create missed the 200 ms budget ([performance](../performance.md)). Most of the start is V8 compiling the 4.1 MB bundle. Node's compile cache keeps the compiled code on disk, but `module.enableCompileCache()` covers only modules loaded after the call, and a one-file bundle is already compiled by the time its first line runs. A small entry that turns the cache on and then loads the rest gets the whole saving: `shipfr --version` from 121 to 86 ms p50 on the maintainers' home server.
+
+**What changes.**
+
+- `apps/shipfr/scripts/pack.ts` bundles to the two files and fails if there is any other chunk, or if the entry holds any module but `bin.ts` and `compile-cache.ts` (only Node's own modules besides), so the cache keeps covering the rest. The second file keeps its module's name, as in the tsc build.
+- The package still has no dependencies and loads nothing but Node's own modules; `bin` still names `dist/bin.js`.
+- Where the cache lives, how it follows ShipFR's version and how a missing, stale, damaged or unwritable cache is handled: [the data folder](../../packages/store/docs/data-folder.md#the-compile-cache).
+
+**Alternatives.** Setting `NODE_COMPILE_CACHE` before Node starts would cache the one file, but a `bin` can't set its own environment portably, and the variable would reach every process ShipFR starts. Re-importing the one file after turning the cache on would compile it twice on the first run and keep both copies in memory.
+
+The [decision](#decision) and [consequences](#consequences) above say "one file" as they stood on 2026-11-30.

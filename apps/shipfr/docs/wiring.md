@@ -11,6 +11,9 @@ The service serves the web app from `web/` beside `dist/`: `apps/shipfr/web/`, w
 ### `src/bin.ts`
 
 The only file of the app that reads `process`: argv, cwd, env, standard input and output.
+It first turns on Node's compile cache (`src/compile-cache.ts`), then imports `compose.ts` and everything behind it, so the cache covers all of that code and the next command starts faster.
+It imports nothing else statically, and the pack fails if the entry grows past those two files.
+Where the cache lives and how it is kept: [the data folder](../../../packages/store/docs/data-folder.md#the-compile-cache).
 
 ### `src/compose.ts`
 
@@ -96,6 +99,8 @@ Runs `shipfr mcp start`: the server on the process's stdin and stdout, logs on s
 
 Bundles and packs the tarball:
 
+- into two files, the entry `dist/bin.js` (only `bin.ts` and `compile-cache.ts`) and `dist/compose.js` (the rest), failing on any other split;
+
 - with the licenses of code a package carries inside its own files, listed in `vendored.ts` with their texts in `licenses/`;
 - judging each license in `third-party.ts`: the allowlist, an SPDX `OR` by its allowed alternative, and the few manifests without a `license` field by their license file;
 - adds the built web app and checks its packages' licenses too (OFL-1.1 only for font files).
@@ -146,7 +151,7 @@ Not a release script: `pnpm lint` runs it. It fails on a private reference in an
 
 The installable package is one tarball, `shipfr-<version>.tgz`, attached to each GitHub pre-release ([ADR 0002](../../../docs/adr/0002-ship-shipfr-as-one-bundled-file.md)). It holds:
 
-- `dist/bin.js`: the whole command, the local service and the MCP server included, in one file. Every ShipFR package and its libraries are bundled in: commander, yaml, mdast-util-from-markdown (for document titles), hono, @hono/node-server, zod and the MCP SDK (@modelcontextprotocol/server and core). It loads nothing but Node's own modules.
+- `dist/bin.js` and `dist/compose.js`: the whole command, the local service and the MCP server included. `bin.js` is the entry, a few kB that turn on Node's compile cache and import `compose.js`, which holds the rest. Every ShipFR package and its libraries are bundled in: commander, yaml, mdast-util-from-markdown (for document titles), hono, @hono/node-server, zod and the MCP SDK (@modelcontextprotocol/server and core). It loads nothing but Node's own modules.
 - `web/`: the web app the service serves (`index.html` and content-hashed scripts, styles and fonts), built from `apps/web` ([ADR 0007](../../../docs/adr/0007-the-web-app-packaging-and-sign-in.md)).
 - `LICENSE`: ShipFR's license, AGPL-3.0-or-later.
 - `THIRD-PARTY-NOTICES.md`: the bundled libraries' licenses, including those the MCP SDK carries inside its own files (ajv, ajv-formats, content-type, fast-deep-equal, fast-uri, json-schema-traverse). A second section holds those of the web app: React, TanStack Router and Query, Base UI, Lucide, Tailwind CSS and the rest, and the Inter and Geist Mono fonts under the SIL Open Font License 1.1.

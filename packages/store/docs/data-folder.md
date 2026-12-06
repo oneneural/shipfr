@@ -14,6 +14,7 @@ ShipFR keeps machine-local state in one user data folder. Project files never ho
 The data folder is not the ShipFR home, the folder of project content (`~/ShipFR` by default, [ADR 0016](../../../docs/adr/0016-the-shipfr-home-and-repository-bindings.md)): `SHIPFR_HOME` names the data folder, and the home has its own setting (below).
 `shipfr workspace` prints it.
 Read commands never create it; the first write (`shipfr project add`, or `issue edit` with a custom `SHIPFR_HOME`) does, with mode 0700.
+Node's compile cache is kept outside it, in the platform's cache folder ([below](#the-compile-cache)).
 
 ## The registry, `config.json`
 
@@ -430,6 +431,27 @@ The local service ([ADR 0003](../../../docs/adr/0003-one-local-service-per-user.
   A lock that can't be parsed and is under 5 s old reads as a service starting (`lockStarting`): `service start`, `status` and `stop`, and a start that lost the lock to another, wait for it (up to 10 s) and then use the service that took it.
   Over 5 s old it is a crash's and is stale (above).
 - The service writes project files through the same project locks (above) as an in-process CLI, so the two never write at once.
+
+## The compile cache
+
+Every `shipfr` process, a command, the service or the MCP server, starts by turning on Node's compile cache (`module.enableCompileCache`) for the code it then loads, so the next start skips compiling it: about 35 ms of each command's start ([performance](../../../docs/performance.md#the-process-start)).
+`apps/shipfr/src/compile-cache.ts` does it, from the entry, before it imports the rest; it is not part of the store.
+
+| Platform | Folder |
+| --- | --- |
+| Linux and other Unix | `$XDG_CACHE_HOME/shipfr/compile/<version>` when it is absolute, otherwise `~/.cache/shipfr/compile/<version>` |
+| macOS | `~/Library/Caches/shipfr/compile/<version>` |
+| Windows (later target) | `%LOCALAPPDATA%\shipfr-cache\compile\<version>` |
+
+- **Never in the data folder, a project or the ShipFR home:** it is the one thing any command writes, read commands included, and it holds only Node's compiled code. `SHIPFR_HOME` doesn't move it: entries are checked against the code they came from, so data folders can share it.
+- **Node's variables come first:** with `NODE_DISABLE_COMPILE_CACHE` set (to anything, as Node reads it) there is no cache and nothing is created; with `NODE_COMPILE_CACHE` set, Node uses that folder and ShipFR creates and removes nothing.
+- **Layout:** `<version>` is ShipFR's version from its `package.json`. ShipFR creates it with mode 0700; inside it Node keeps a folder per Node version and architecture (`v26.13.1-x64-<hash>-<uid>`) and one file per module path, 0600.
+- **Size:** about 1.4 MB for the installed package (one file, `dist/compose.js`) per Node version it runs on; a checkout's tsc build is one small file per module.
+- **A new version:** the first run of a version whose folder doesn't exist yet creates it and then removes the other versions' folders under `compile/` (only folders, and nothing else of the cache root), so an upgrade never reads the old version's cache and the cache stays one version's.
+  A second install of another version that runs while this one's folder exists leaves it alone; when the two alternate after an upgrade, each first start of a new folder costs one uncached start.
+- **Stale or damaged:** Node checks each entry against the hash and size of the code it loads and the entry's own checksum; an entry that doesn't match (a rebuild under the same version, a cut-short or corrupt file) is ignored and rewritten at exit, through a temporary file and a rename, so a reader never sees half an entry.
+- **Missing or unwritable:** a missing folder is created on the first run; one that can't be created or written (a read-only cache folder, no home) leaves the command uncached.
+- **Silent:** whatever the cache's state, a command prints the same output and exits with the same code, `--json` included; nothing about the cache reaches stdout or stderr, and nothing in it is ever the user's data, so deleting it is always safe.
 
 ## Asking Git
 

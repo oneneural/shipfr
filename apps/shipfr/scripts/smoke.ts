@@ -25,9 +25,10 @@ import {
 } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { compileCacheFolder } from "../src/compile-cache.ts";
 
 const DEAD_REGISTRY = "http://127.0.0.1:4399/";
 // The service's port in the smoke test, kept for it in the workspace's test/ports.ts (no other test binds it).
@@ -476,6 +477,23 @@ try {
 		versionRun.code === 0 && versionRun.stdout === `${version}\n`,
 		`shipfr --version prints ${version}`,
 		versionRun,
+	);
+	// SHIP-148.4: the entry turns on Node's compile cache in the platform's cache folder, and a warm start prints the same.
+	const cache = join(
+		compileCacheFolder({ env: {}, platform: process.platform, home }) ?? "",
+		version,
+	);
+	const cached = existsSync(cache)
+		? readdirSync(cache).flatMap((node) => readdirSync(join(cache, node)))
+		: [];
+	const warmRun = shipfr(["--version"], home);
+	check(
+		cached.length > 0 &&
+			warmRun.code === 0 &&
+			warmRun.stdout === `${version}\n` &&
+			warmRun.stderr === "",
+		`shipfr keeps its compile cache in ${relative(home, cache)}, and a warm start prints the same`,
+		warmRun,
 	);
 
 	// project add: an existing project, and a new one with --init.

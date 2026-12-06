@@ -121,6 +121,6 @@ A single-page app built with Vite and served by the service. It needs no sign-in
 
 ## Shipping
 
-`shipfr` ships as one bundled npm tarball with no runtime dependencies, the web build inside it ([ADR 0002](docs/adr/0002-ship-shipfr-as-one-bundled-file.md)).
+`shipfr` ships as one bundled npm tarball with no runtime dependencies, the web build inside it; its small entry turns on Node's compile cache before it loads the rest ([ADR 0002](docs/adr/0002-ship-shipfr-as-one-bundled-file.md)).
 
 `pnpm release:pack` builds it and checks every bundled license; `pnpm release:smoke` installs it in a temporary prefix and runs it end to end with the network denied. Cutting a release: [docs/releasing.md](docs/releasing.md).
