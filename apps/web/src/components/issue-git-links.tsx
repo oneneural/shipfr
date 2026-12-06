@@ -190,7 +190,7 @@ export function IssueGitLinks({
 						>
 							<LinkLine link={link}>
 								{writable && asking === null ? (
-									<span className="ml-auto flex shrink-0 items-center gap-1">
+									<span className="-my-1 flex shrink-0 items-center gap-1">
 										{canMarkMerged(link) ? (
 											<Button
 												size="sm"
@@ -218,7 +218,7 @@ export function IssueGitLinks({
 							{asking?.kind === "merge" && asking.link.file === link.file ? (
 								<form
 									data-git-link-merge-form=""
-									className="mt-1 flex flex-wrap items-end gap-2 rounded-sm border p-2"
+									className="mt-1 ml-6 flex flex-wrap items-end gap-2 rounded-sm border p-2"
 									onKeyDown={cancelOnEscape}
 									onSubmit={(event) => {
 										event.preventDefault();
@@ -253,7 +253,7 @@ export function IssueGitLinks({
 							{asking?.kind === "remove" && asking.link.file === link.file ? (
 								<form
 									data-git-link-remove-form=""
-									className="mt-1 flex flex-wrap items-center gap-2 rounded-sm border p-2"
+									className="mt-1 ml-6 flex flex-wrap items-center gap-2 rounded-sm border p-2"
 									onKeyDown={cancelOnEscape}
 									onSubmit={(event) => {
 										event.preventDefault();
@@ -451,42 +451,44 @@ function LinkLine({ link, children }: { link: GitLinkView; children?: ReactNode 
 	const repository = linkRepository(link);
 	const proof = linkProof(link);
 	return (
-		<>
-			<span className="flex min-w-0 flex-wrap items-center gap-x-2">
-				<KindIcon kind={link.kind} />
-				<Target link={link} />
-				{repository === null || link.kind === "pull_request" ? null : (
-					<span className="text-muted-foreground">{repository}</span>
-				)}
-				{proof === "" ? null : <span data-git-link-proof="">{proof}</span>}
-				<span className="text-muted-foreground">
-					{link.source === "checkout" ? "read" : "told"} by {linkAuthor(link)}
+		<div className="flex items-start gap-2">
+			<KindIcon kind={link.kind} />
+			<div className="flex min-w-0 flex-1 flex-col gap-0.5">
+				<span className="flex flex-wrap items-baseline gap-x-2">
+					<Target link={link} />
+					{repository === null || link.kind === "pull_request" ? null : (
+						<span className="text-muted-foreground">{repository}</span>
+					)}
+					{proof === "" ? null : <span data-git-link-proof="">{proof}</span>}
+					<span className="text-muted-foreground">
+						{link.source === "checkout" ? "read" : "told"} by {linkAuthor(link)}
+					</span>
+					{link.created_at === null ? null : (
+						<time
+							dateTime={link.created_at}
+							title={fullTime(link.created_at)}
+							className="text-muted-foreground"
+						>
+							{shortTime(link.created_at)}
+						</time>
+					)}
+					<span className="font-mono text-[12px] text-muted-foreground">{link.id}</span>
 				</span>
-				{link.created_at === null ? null : (
-					<time
-						dateTime={link.created_at}
-						title={fullTime(link.created_at)}
-						className="text-muted-foreground"
-					>
-						{shortTime(link.created_at)}
-					</time>
+				{link.subject === null ? null : <span className="break-words">{link.subject}</span>}
+				{link.paths.length === 0 ? null : (
+					<span className="break-words text-muted-foreground">
+						{link.paths.length} changed {link.paths.length === 1 ? "path" : "paths"}
+						{link.base === null ? "" : ` since ${link.base}`}
+						{link.paths_truncated > 0 ? ` (and ${link.paths_truncated} more)` : ""}:{" "}
+						{link.paths.join(", ")}
+					</span>
 				)}
-				<span className="font-mono text-[12px] text-muted-foreground">{link.id}</span>
-				{children}
-			</span>
-			{link.subject === null ? null : <span className="pl-6 break-words">{link.subject}</span>}
-			{link.paths.length === 0 ? null : (
-				<span className="pl-6 break-words text-muted-foreground">
-					{link.paths.length} changed {link.paths.length === 1 ? "path" : "paths"}
-					{link.base === null ? "" : ` since ${link.base}`}
-					{link.paths_truncated > 0 ? ` (and ${link.paths_truncated} more)` : ""}:{" "}
-					{link.paths.join(", ")}
-				</span>
-			)}
-			{link.note === null ? null : (
-				<span className="pl-6 whitespace-pre-wrap break-words">{link.note}</span>
-			)}
-		</>
+				{link.note === null ? null : (
+					<span className="whitespace-pre-wrap break-words">{link.note}</span>
+				)}
+			</div>
+			{children}
+		</div>
 	);
 }
 
@@ -518,7 +520,11 @@ function KindIcon({ kind }: { kind: GitLinkKind | null }): ReactElement {
 	const Icon =
 		kind === "pull_request" ? GitPullRequest : kind === "commit" ? GitCommitHorizontal : GitBranch;
 	return (
-		<Icon className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
+		<Icon
+			className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+			strokeWidth={1.5}
+			aria-hidden="true"
+		/>
 	);
 }
 
