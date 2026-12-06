@@ -562,28 +562,32 @@ export class MemoryContent implements ContentStore {
 			return { kind: "refused", diagnostics: error.diagnostics };
 		}
 		if (result.change === "unchanged") return { kind: "unchanged" };
-		// An override's review goes with the edit (ADR 0026): its temporary files are listed after the issue's.
-		const review = edit.review;
-		const reviewBytes = review === undefined ? null : bytesOf(review.file);
+		// An override's or reopen's reviews go with the edit (ADR 0026): their temporary files are listed after the issue's.
+		const reviews = edit.reviews ?? [];
+		const reviewBytes = reviews.map((review) => bytesOf(review.file));
 		await this.begin(journal, {
 			file: name,
 			newRevision: result.revision,
 			temps: [
 				`.${name}.1.0000000a.tmp`,
-				...(review === undefined
-					? []
-					: [`reviews/.${review.name}.1.0000000c.tmp`, `reviews/.${review.name}.1.0000000d.tmp`]),
+				...reviews.flatMap((review) => [
+					`reviews/.${review.name}.1.0000000c.tmp`,
+					`reviews/.${review.name}.1.0000000d.tmp`,
+				]),
 			],
 			edited: result.edited.map(({ key }) => key),
 			body: result.body,
 		});
-		if (review !== undefined && reviewBytes !== null) {
-			if (this.reviews.get(root)?.has(review.name) === true) return { kind: "review_exists" };
+		if (reviews.some((review) => this.reviews.get(root)?.has(review.name) === true)) {
+			return { kind: "review_exists" };
+		}
+		for (const [i, review] of reviews.entries()) {
+			const bytes = reviewBytes[i] as Uint8Array;
 			// Placed first, its copy kept as a temporary file until the issue file is written, as the store does.
 			this.reviewWrites.push({ name: review.name, locked: (this.locks?.held.size ?? 0) > 0 });
-			this.review(root, review.name, reviewBytes);
+			this.review(root, review.name, bytes);
 			const copy = `${root}\0reviews/.${review.name}.1.0000000d.tmp`;
-			this.temps.set(copy, reviewBytes);
+			this.temps.set(copy, bytes);
 			await this.duringOverrideWrite?.(root, review.name);
 			this.temps.delete(copy);
 		}
@@ -601,7 +605,7 @@ export class MemoryContent implements ContentStore {
 			edited: result.edited.map(({ key }) => key),
 			body: result.body,
 			modifiedAt: MEMORY_WRITTEN_MTIME,
-			...(reviewBytes === null ? {} : { reviewRevision: revisionOf(reviewBytes) }),
+			...(reviewBytes.length === 0 ? {} : { reviewRevisions: reviewBytes.map(revisionOf) }),
 		};
 	}
 

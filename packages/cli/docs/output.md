@@ -522,7 +522,27 @@ hint: Fix each reason, then move it again; --check (check: true over MCP) answer
   Text: `Moved from Triage to Done, skipping the workflow's rules.`, `Override  <reason> (by <actor>)`, a `Skipped` line for each reason, and `Recorded  <review ID>  .shipfr/reviews/<review ID>.md`.
   A refusal that includes `plan_approval` needs a person: without a terminal, or with `--json`, the override is `review.person_required` (exit 5) and nothing is written.
   `issue show` and `issue reviews` list the override with its move, reason and skipped reasons; `activity` says `moved ATL-42 from Review to Done by override: <reason> (<review ID>)`.
-  `--override` without `--reason`, or `--reason` alone, is a usage error (exit 2).
+  `--override` without `--reason`, or `--reason` on an `issue edit` without `--status`, is a usage error (exit 2).
+- **A reopen**, a move from a Done state to one that is neither Done nor Canceled, writes a `reopened` review with the move, both or neither ([ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#2026-12-07-reopening-as-built-ship-3296)).
+  `--reason <text>` without `--override` is the reopen's reason (optional; on a move that isn't a reopen, `invalid_input` with `details.field: "reopen.reason"`, exit 2); with `--override`, the override's reason is the reopen's too, and an override that skipped something writes both reviews.
+  The CLI sends `reopen.via` as for an override (`terminal` or `cli`).
+  `IssueEdit.reopen` is `{ "review", "reason", "evidence", "approvals", "claim", "consequences" }`: the review's ID (null with `--check`), the evidence records now stale, the approvals that still count, the live claim (null when there is none) and the sentences below. The `issue.edited` event names the review in `review`, and both in `reviews` with an override.
+  Text, for `issue move` and `issue edit --status`:
+
+```
+Reopened, moving it from Done to In Progress.
+Recorded  ATL-44-r4  .shipfr/reviews/ATL-44-r4.md
+Reason    The revoked link still shows the title.
+What the reopen does
+  - ATL-44-ev1 and ATL-44-ev2 are now stale (reopened) and no longer count: Done needs new evidence
+  - ATL-44-r2 still approves the plan while it is unchanged
+  - The issue has no claim, and the reopen takes none
+  - No record was edited or deleted
+```
+
+  `--check` says `ATL-44 can move from Done to In Progress, reopening it.` and `What the reopen would do`, and writes nothing.
+  `issue show` and `issue reviews` list the reopen (`ATL-44-r4  reopened Done to In Progress  verified  dana (cli)`, then its reason), and the evidence before it as `stale` (`the issue was reopened`); `activity` says `reopened ATL-44, moving it from Done to In Progress (ATL-44-r4)`.
+  A status changed out of Done by editing the file writes no review: nothing records that reopen, and the evidence stays current.
 - **`issue create --status`** into a gated state runs its gates on the new issue (no claim; its items unchecked): refused the same way with `from: null`, `issue: null` (text: `A new issue can't start in In Progress`).
 
 ## Putting issues in order
@@ -1407,6 +1427,8 @@ Lists that contain broken projects or issues still succeed and show them; so doe
   or `issue edit` refused a symbolic link, a hard-linked or a read-only file, or an edit that would make the file larger than 1 MiB.
 
 ## Changes by version
+
+**New after v0.11.0-pre.8, reopening:** a move out of Done writes a `reopened` review with it ([ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#2026-12-07-reopening-as-built-ship-3296), [above](#moving-an-issue)): `reopen` on `EditIssueInput` (`{ reason, via }`) and on `IssueEdit` (`IssueReopen`), `--reason` without `--override` on a move, `reopen_reason` on MCP's `issue_move`, and `reviews` on an `issue.edited` event (`ChangeReview`, also now the type of its `review`).
 
 **New after v0.11.0-pre.8, requests to people:** `issue ask`, `request show`, `request list`, `request answer` and `request withdraw` ([ADR 0029](../../../docs/adr/0029-requests-to-people-and-the-agent-delegate.md), [above](#requests)), with the commands `issue.ask`, `request.show`, `request.list`, `request.answer` and `request.withdraw`; `AskRequestInput`, `ShowRequestInput`, `ListRequestsInput`, `AnswerRequestInput`, `WithdrawRequestInput`, `RequestAsk`, `RequestShow`, `RequestList`, `RequestResolve`, `RequestView`, `ResolutionView` and their constants; the error codes `not_found.request`, `request.resolved`, `request.person_required`, `request.own_request` and `conflict.request_exists`; `request_changed` on `ResolutionView`; and the diagnostics `request.resolution_ignored` and `request.changed_since_answer`. Checks that branch on the command or error code need these.
 

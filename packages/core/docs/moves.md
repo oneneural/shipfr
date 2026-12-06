@@ -64,6 +64,18 @@ It never skips the workflow's validity, the claim fence, the revision check or t
 
 MCP's tools have no override; the HTTP API takes one because the CLI goes through it.
 
+## Reopening
+
+A move from a `done`-category state to one in neither `done` nor `canceled` reopens the issue ([ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#2026-12-07-reopening-as-built-ship-3296), `isReopen` in `src/reopen.ts`).
+It is judged as any other move, and writes a `reopened` review with it in the same journaled write: both land or neither does ([reviews](reviews.md#an-overrides-review)).
+
+- **The input:** `reopen: { reason?, via? }`, each one line, with a `status` (`invalid_input` on `reopen` without one). `--reason` on `issue move` and `issue edit --status` without `--override` is the reason; a reason on a move that isn't a reopen is `invalid_input` on `reopen.reason`. An override that reopens records its own reason on the reopen too.
+- **The review:** the move, the plan's revision, the reason when given, the actor (the claim holder's, else the edit's), the holder's agent and session, and `via`: the holder's (`mcp <client>`), else `reopen.via` (`terminal`, `cli`, or `web`, which the service sets for the browser).
+- **An override that reopens** writes two reviews with the move, the override's then the reopen's.
+- **The result's `reopen`** (`IssueReopen`): `review` (its ID, null on a check), `reason`, `evidence` (every record before, now stale), `approvals` (verified approvals of the plan as the move leaves it, which still count), `claim` (the live claim, unchanged) and `consequences`, the four sentences every client shows (`reopenConsequences`).
+- **The event** names the reopen's review in `review`, and both in `reviews` when an override reopened the issue.
+- **Not recorded:** a status changed out of Done by editing the file writes no review, so its evidence stays current.
+
 ## Creating an issue in a state
 
 `createIssue` runs the gates of the state it starts in against the new issue, with no claim and its new items unchecked: refused as above with `from` null and the hint to start in the workflow's first state.

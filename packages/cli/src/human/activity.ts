@@ -68,7 +68,11 @@ function whatOf(entry: ActivityEntry, states: readonly WorkflowState[] = []): st
 				override === null
 					? ""
 					: ` by override: ${override.reason}${override.review === null ? "" : ` (${override.review})`}`;
-			return `moved ${issue} from ${label(entry.move?.from)} to ${label(entry.move?.to)}${also}${by}${title}`;
+			// A move out of Done reopened the issue (ADR 0026): it says so, with the review that records it.
+			const reopened = entry.review?.decision === "reopened" ? entry.review.id : null;
+			return reopened === null
+				? `moved ${issue} from ${label(entry.move?.from)} to ${label(entry.move?.to)}${also}${by}${title}`
+				: `reopened ${issue}, moving it from ${label(entry.move?.from)} to ${label(entry.move?.to)} (${reopened})${also}${by}${title}`;
 		}
 		case "issue.renamed":
 			return `renamed ${issue}'s file${title}`;

@@ -217,8 +217,11 @@ type DependencyKeys = "add_blocked_by" | "remove_blocked_by";
  * box by line to the web page.
  */
 type CriteriaKeys = "criteria" | "task_item" | "section";
-/** `issue_move` checks a move; nothing over MCP overrides one (ADR 0012). A dry run is the CLI's for now (SHIP-300.6). */
-type MoveKeys = "check" | "override" | "dry_run";
+/**
+ * `issue_move` checks a move and gives a reopen's reason; nothing over MCP overrides one (ADR 0012). A dry run is the
+ * CLI's for now (SHIP-300.6).
+ */
+type MoveKeys = "check" | "override" | "dry_run" | "reopen";
 /** As `EditIssueInput`, but the revision the agent read is required; the holder is the session's, never an argument. */
 export type IssueEditArgs = Project &
 	Omit<
@@ -239,6 +242,8 @@ export type IssueMoveArgs = Project & {
 	readonly ref: string;
 	readonly to: string;
 	readonly check?: boolean;
+	/** Why a move out of Done reopens the issue (ADR 0026): one line, recorded in its `reopened` review. */
+	readonly reopen_reason?: string;
 	readonly expected_revision: string;
 	readonly idempotency_key?: string;
 };
@@ -919,6 +924,11 @@ export const issueMoveSchema = exact<IssueMoveArgs>()(
 			.boolean()
 			.describe(
 				"true: only check the move and write nothing. The answer is the same workflow.transition_refused with the same details.reasons, or ok with move.check true. Not with idempotency_key.",
+			)
+			.exactOptional(),
+		reopen_reason: text
+			.describe(
+				"Only for a move out of a done state into one that is neither done nor canceled (a reopen): why, one line, recorded in the reopened review written with the move.",
 			)
 			.exactOptional(),
 		expected_revision: expectedRevision,

@@ -27,6 +27,7 @@ export type EditJson = Omit<
 	| "expected_revision"
 	| "check"
 	| "override"
+	| "reopen"
 	| "dry_run"
 	| "section"
 	| "task_item"

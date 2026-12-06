@@ -67,21 +67,41 @@ export interface MoveOptions extends MoveFlags {
 /**
  * `--check`, and `--override` with its `--reason`, as the edit takes them; a usage message when they don't fit. The
  * override carries the CLI's terminal mark (`via: "terminal"`) when `terminal` says a person runs it (ADR 0026): a
- * terminal on standard input and output and no `--json`, as `issue approve` needs; `cli` otherwise.
+ * terminal on standard input and output and no `--json`, as `issue approve` needs; `cli` otherwise. A move (`moving`)
+ * also says how it was made, should it reopen the issue (ADR 0026, Reopening), and `--reason` without `--override` is
+ * the reopen's reason.
  */
 export function moveOptionsOf(
 	options: MoveFlags,
 	example: string,
 	terminal: boolean,
-): { check?: true; override?: { reason: string; via: "terminal" | "cli" } } | string {
+	moving = true,
+):
+	| {
+			check?: true;
+			override?: { reason: string; via: "terminal" | "cli" };
+			reopen?: { reason?: string; via: "terminal" | "cli" };
+	  }
+	| string {
 	if (options.override === true && options.reason === undefined) {
 		return `--override needs --reason saying why, such as ${example} --override --reason "Reviewed in the meeting".`;
 	}
-	if (options.reason !== undefined && options.override !== true) {
-		return "--reason goes with --override: it says why the workflow's rules are skipped.";
+	if (options.reason !== undefined && options.override !== true && !moving) {
+		return "--reason goes with --override, or with a move out of Done: it says why.";
 	}
+	const via = terminal ? ("terminal" as const) : ("cli" as const);
 	return {
 		...(options.check === true ? { check: true as const } : {}),
+		...(moving
+			? {
+					reopen: {
+						...(options.reason !== undefined && options.override !== true
+							? { reason: options.reason }
+							: {}),
+						via,
+					},
+				}
+			: {}),
 		...(options.override === true && options.reason !== undefined
 			? {
 					override: {

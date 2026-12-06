@@ -372,6 +372,15 @@ export interface EditIssueInput {
 	 */
 	readonly override?: { readonly reason: string; readonly via?: OverrideVia };
 	/**
+	 * A reopen's details (ADR 0026, Reopening). Every move from a `done`-category state to one in neither the `done` nor
+	 * the `canceled` category is a reopen, given this or not: a `reopened` review is written with it, in the same
+	 * journaled write, and the result's `reopen` states the consequences. `reason` (one line) goes in the review; on a
+	 * move that isn't a reopen, or without `status`, it is `invalid_input`. `via` is how it was made, as the review
+	 * records it: `terminal` or `cli` from the CLI, `web` from the browser (the service sets it); a claim holder's `via`
+	 * comes first, and `cli` is the default.
+	 */
+	readonly reopen?: { readonly reason?: string; readonly via?: string };
+	/**
 	 * Only show what the edit would do (SHIP-300.6): every check a write makes runs against the files and claims as they
 	 * are now (the values, the branch, the claim fence, the revision, documents, parents, dependencies, criteria and a
 	 * move's transition and gates), and the result is the one a write would give, with `dry_run` true and the current

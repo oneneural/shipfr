@@ -405,12 +405,14 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 		const before =
 			now !== undefined &&
 			(entry.expectedRevision === null ? now === null : now === entry.expectedRevision);
-		// The review written with an issue edit (an override's, ADR 0026) goes the way the issue file went: kept when
-		// the edit landed, removed when it never did. Blocked, only its temporary files go.
-		const companion = reviewOf(entry);
+		// The reviews written with an issue edit (an override's, a reopen's, ADR 0026) go the way the issue file went: kept when
+		// the edit landed, removed when it never did. Blocked, only their temporary files go.
+		const companions = reviewsOf(entry);
 		if (now === entry.newRevision) {
 			await settle("forward");
-			if (companion !== null) await content.settleReviewWrite(project.path, companion, "forward");
+			for (const companion of companions) {
+				await content.settleReviewWrite(project.path, companion, "forward");
+			}
 			// An execution write's key is freed, sent again to open or append from the claim as it is now, unless it is
 			// a keyed entry's append, planned in full: its key gets that answer, so a resend never appends twice. A
 			// submit's status is its first step of three: its key is freed, so the same submit runs again and finishes. A
@@ -430,11 +432,13 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 			await runtime.endWrite(entry.id, { key: entry.key, receipt }, clock.now());
 		} else if (before) {
 			await settle("back");
-			if (companion !== null) await content.undoReviewWrite(project.path, companion);
+			for (const companion of companions) await content.undoReviewWrite(project.path, companion);
 			await runtime.endWrite(entry.id, { key: entry.key, receipt: null }, clock.now());
 		} else {
 			await settle("back");
-			if (companion !== null) await content.settleReviewWrite(project.path, companion, "back");
+			for (const companion of companions) {
+				await content.settleReviewWrite(project.path, companion, "back");
+			}
 			const at = clock.now();
 			await runtime.blockWrite(entry.id, now ?? null, at);
 			blocked.push({
@@ -449,15 +453,20 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 }
 
 /**
- * The review an issue edit wrote with it (`FieldsEdit.review`, an override's, ADR 0026), from the entry's temporary
- * files named `reviews/.<name>.<pid>.<hex>.tmp`: its file name and those temporary files. Null for any other write.
+ * The reviews an issue edit wrote with it (`FieldsEdit.reviews`: an override's, a reopen's, ADR 0026), from the
+ * entry's temporary files named `reviews/.<name>.<pid>.<hex>.tmp`: each file name, once, with its own temporary files.
+ * None for any other write.
  */
-function reviewOf(entry: WriteEntry): { readonly file: string; readonly temps: string[] } | null {
+function reviewsOf(entry: WriteEntry): { readonly file: string; readonly temps: string[] }[] {
 	const temps = entry.temps
 		.filter((temp) => temp.startsWith(REVIEW_TEMP_PREFIX))
 		.map((temp) => temp.slice(REVIEW_TEMP_PREFIX.length));
-	const file = temps.map((temp) => REVIEW_TEMP.exec(temp)?.[1]).find((name) => name !== undefined);
-	return file === undefined ? null : { file, temps };
+	const files = new Map<string, string[]>();
+	for (const temp of temps) {
+		const file = REVIEW_TEMP.exec(temp)?.[1];
+		if (file !== undefined) files.set(file, [...(files.get(file) ?? []), temp]);
+	}
+	return [...files].map(([file, own]) => ({ file, temps: own }));
 }
 
 const REVIEW_TEMP = /^\.(.+\.md)\.\d+\.[0-9a-f]{8}\.tmp$/;

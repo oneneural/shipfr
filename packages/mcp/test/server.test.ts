@@ -449,6 +449,7 @@ describe("tools/list", () => {
 			"ref",
 			"to",
 			"check",
+			"reopen_reason",
 			"expected_revision",
 			"idempotency_key",
 		]);

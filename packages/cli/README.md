@@ -110,13 +110,14 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
   changes the values given in one write, splicing only them into the file.
   Done is a person's call: a milestone may be done with open issues.
   Without a change it exits 2; with only `--expected-revision` it checks the revision.
-- `shipfr issue move <ref> --to STATE [--check] [--override --reason TEXT] [--expected-revision R]
+- `shipfr issue move <ref> --to STATE [--check] [--override --reason TEXT | --reason TEXT] [--expected-revision R]
   [--idempotency-key K] [--actor NAME]`:
   moves the issue to another state of its workflow, writing only its status line:
   only along a transition (`next`), and only when the gates of the state entered hold (the actor's live claim, done prerequisites, every acceptance criterion and Definition of Done item checked; the simple preset has none).
   A refused move exits 5 with `workflow.transition_refused`, prints every reason on its own line and writes nothing.
   `--check` answers the same without writing.
   `--override --reason` is a person's override: it skips the transition and the gates (never the claim fence or the revision), and records an `override` review with the reasons it skipped, which `issue show`, `issue reviews` and `activity` list ([moving](docs/output.md#moving-an-issue)).
+  A move out of Done reopens the issue: it records a `reopened` review with the move and prints what that does; `--reason` without `--override` gives the reopen's reason.
   Overriding a missing plan approval needs a person: a terminal on standard input and output, without `--json`; otherwise `review.person_required`.
 - `shipfr issue rank <ref> (--top|--bottom|--before REF|--after REF|--clear) [--expected-revision R]
   [--idempotency-key K] [--actor NAME]`:
