@@ -3,7 +3,7 @@ import type { Browser, ConsoleMessage, Page } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { machine } from "./harness.ts";
 import { type Machine, shipfr, startService } from "./service-harness.ts";
-import { browser, js, shows } from "./web-harness.ts";
+import { browser, js, showsLive } from "./web-harness.ts";
 
 // SHIP-289.6: the Backlog and Blocked views in a real browser (web-harness.ts), against the built binary and web build.
 // Both are views of the one issue list the page reads, with SHIP-289.5's filter and sort on top, kept in the URL.
@@ -129,7 +129,7 @@ const path = (page: Page): string => {
 
 async function closeMenus(page: Page): Promise<void> {
 	await page.keyboard.press("Escape");
-	await shows(page, `document.querySelector("[data-filter-field], [data-sort]") === null`);
+	await showsLive(page, `document.querySelector("[data-filter-field], [data-sort]") === null`);
 }
 
 describe.skipIf(browser === null)(
@@ -138,7 +138,7 @@ describe.skipIf(browser === null)(
 		it("puts Backlog and Blocked beside Issues with their counts, each its own URL", async () => {
 			const { open, errors } = await openWorkspace();
 			const page = await open("/projects/ATL");
-			await shows(page, `${count("blocked")} === "3"`);
+			await showsLive(page, `${count("blocked")} === "3"`);
 			expect(await js<string[]>(page, sidebar)).toStrictEqual([
 				"Overview -",
 				"Issues8",
@@ -149,8 +149,8 @@ describe.skipIf(browser === null)(
 				"Agents -",
 			]);
 			await page.click('[data-view="backlog"]');
-			await shows(page, `location.pathname === "/projects/ATL/backlog"`);
-			await shows(page, `${heading} === "Backlog3 issues"`);
+			await showsLive(page, `location.pathname === "/projects/ATL/backlog"`);
+			await showsLive(page, `${heading} === "Backlog3 issues"`);
 			expect(
 				await js<string | null>(
 					page,
@@ -158,22 +158,22 @@ describe.skipIf(browser === null)(
 				),
 			).toBe("page");
 			await page.click('[data-view="blocked"]');
-			await shows(page, `location.pathname === "/projects/ATL/blocked"`);
-			await shows(page, `${heading} === "Blocked3 issues"`);
+			await showsLive(page, `location.pathname === "/projects/ATL/blocked"`);
+			await showsLive(page, `${heading} === "Blocked3 issues"`);
 			// G then I and G then B go between them.
 			await page.keyboard.press("g");
 			await page.keyboard.press("i");
-			await shows(page, `location.pathname === "/projects/ATL"`);
+			await showsLive(page, `location.pathname === "/projects/ATL"`);
 			await page.keyboard.press("g");
 			await page.keyboard.press("b");
-			await shows(page, `location.pathname === "/projects/ATL/backlog"`);
+			await showsLive(page, `location.pathname === "/projects/ATL/backlog"`);
 			expect(errors()).toStrictEqual([]);
 		});
 
 		it("shows the backlog states' issues in manual order, reorderable, with the filter and sort on top in the URL", async () => {
 			const { open, errors, cli } = await openWorkspace();
 			const page = await open("/projects/ATL/backlog");
-			await shows(page, `${rows} === "ATL-44,ATL-45,ATL-46"`);
+			await showsLive(page, `${rows} === "ATL-44,ATL-45,ATL-46"`);
 			expect(await js<string[]>(page, groups)).toStrictEqual([
 				"Triage: ATL-44, ATL-45",
 				"Specification: ATL-46",
@@ -210,8 +210,8 @@ describe.skipIf(browser === null)(
 			// Reorder in a group, as on Issues: the same move as `issue rank`.
 			await page.focus('[data-issue="ATL-45"]');
 			await page.keyboard.press("Alt+ArrowUp");
-			await shows(page, `${rows} === "ATL-45,ATL-44,ATL-46"`);
-			await shows(
+			await showsLive(page, `${rows} === "ATL-45,ATL-44,ATL-46"`);
+			await showsLive(
 				page,
 				`document.querySelector("[data-order-announce]").textContent.startsWith("ATL-45 moved")`,
 			);
@@ -221,17 +221,17 @@ describe.skipIf(browser === null)(
 			await page.click("[data-issue-filter]");
 			await page.hover('[data-filter-field="labels"]');
 			await page.click('[data-filter-value="labels:ui"]');
-			await shows(page, `${rows} === "ATL-45"`);
+			await showsLive(page, `${rows} === "ATL-45"`);
 			await closeMenus(page);
 			expect(path(page)).toBe("/projects/ATL/backlog?label=ui");
 			expect(await js<string[]>(page, chips)).toStrictEqual(["Label: ui"]);
 			expect(await js<string>(page, heading)).toBe("Backlog1 of 3 issues");
 			await page.reload();
-			await shows(page, `${rows} === "ATL-45"`);
+			await showsLive(page, `${rows} === "ATL-45"`);
 
 			// An issue opened from the view opens over it, and Esc returns to the view as it was.
 			await page.click('[data-issue="ATL-45"]');
-			await shows(page, `location.pathname === "/projects/ATL/backlog/issues/ATL-45"`);
+			await showsLive(page, `location.pathname === "/projects/ATL/backlog/issues/ATL-45"`);
 			await page.waitForSelector("[data-issue-page]");
 			expect(
 				await js<string>(
@@ -240,9 +240,9 @@ describe.skipIf(browser === null)(
 				),
 			).toContain("Backlog");
 			await page.keyboard.press("Escape");
-			await shows(page, `location.pathname === "/projects/ATL/backlog"`);
+			await showsLive(page, `location.pathname === "/projects/ATL/backlog"`);
 			expect(path(page)).toBe("/projects/ATL/backlog?label=ui");
-			await shows(page, `document.activeElement?.dataset.issue === "ATL-45"`);
+			await showsLive(page, `document.activeElement?.dataset.issue === "ATL-45"`);
 
 			// A sort on top, kept in the URL with the filter.
 			await page.click("[data-filter-clear]");
@@ -250,8 +250,8 @@ describe.skipIf(browser === null)(
 			await page.click('[data-sort="title"]');
 			await closeMenus(page);
 			expect(path(page)).toBe("/projects/ATL/backlog?sort=title");
-			await shows(page, `${rows} === "ATL-44,ATL-45,ATL-46"`);
-			await shows(
+			await showsLive(page, `${rows} === "ATL-44,ATL-45,ATL-46"`);
+			await showsLive(
 				page,
 				`document.querySelector("[data-reorder-off]")?.textContent.includes("Sorted by Title")`,
 			);
@@ -261,32 +261,32 @@ describe.skipIf(browser === null)(
 		it("follows changes live: an issue that moves on leaves the backlog, a new one in it joins", async () => {
 			const { atlas, open, errors, run } = await openWorkspace();
 			const page = await open("/projects/ATL/backlog");
-			await shows(page, `${rows} === "ATL-44,ATL-45,ATL-46"`);
+			await showsLive(page, `${rows} === "ATL-44,ATL-45,ATL-46"`);
 			run(atlas, "issue", "move", "ATL-44", "--to", "specification");
-			await shows(
+			await showsLive(
 				page,
 				`${JSON.stringify(["Triage: ATL-45", "Specification: ATL-44, ATL-46"].join())} === (${groups}).join()`,
 			);
 			run(atlas, "issue", "move", "ATL-44", "--to", "ready");
-			await shows(page, `${rows} === "ATL-45,ATL-46"`);
-			await shows(page, `${heading} === "Backlog2 issues"`);
-			await shows(page, `${count("backlog")} === "2"`);
+			await showsLive(page, `${rows} === "ATL-45,ATL-46"`);
+			await showsLive(page, `${heading} === "Backlog2 issues"`);
+			await showsLive(page, `${count("backlog")} === "2"`);
 			run(atlas, "issue", "create", "--title", "Share a trip", "--status", "triage");
-			await shows(page, `${rows} === "ATL-45,ATL-47,ATL-46"`);
-			await shows(page, `${count("backlog")} === "3"`);
+			await showsLive(page, `${rows} === "ATL-45,ATL-47,ATL-46"`);
+			await showsLive(page, `${count("backlog")} === "3"`);
 			// Quick create in the view starts in its first state, and the new issue shows in it.
 			await page.keyboard.press("c");
 			await page.waitForSelector("[data-create-title]");
 			await page.keyboard.type("Pack lists");
 			await page.keyboard.press("Enter");
-			await shows(page, `${rows} === "ATL-45,ATL-47,ATL-48,ATL-46"`);
+			await showsLive(page, `${rows} === "ATL-45,ATL-47,ATL-48,ATL-46"`);
 			expect(errors()).toStrictEqual([]);
 		});
 
 		it("shows every blocked issue grouped by status, with its type, reason, next action and who is next", async () => {
 			const { atlas, open, errors, run } = await openWorkspace();
 			const page = await open("/projects/ATL/blocked");
-			await shows(page, `${rows} === "ATL-46,ATL-42,ATL-31"`);
+			await showsLive(page, `${rows} === "ATL-46,ATL-42,ATL-31"`);
 			expect(await js<string[]>(page, groups)).toStrictEqual([
 				"Specification: ATL-46",
 				"Ready: ATL-42",
@@ -329,19 +329,19 @@ describe.skipIf(browser === null)(
 			expect(await js<unknown>(page, `document.querySelector("[data-quick-create]")`)).toBe(null);
 			await page.hover('[data-filter-field="priorities"]');
 			await page.click('[data-filter-value="priorities:high"]');
-			await shows(page, `${rows} === "ATL-46,ATL-42"`);
+			await showsLive(page, `${rows} === "ATL-46,ATL-42"`);
 			await closeMenus(page);
 			expect(path(page)).toBe("/projects/ATL/blocked?priority=high");
 			expect(await js<string>(page, heading)).toBe("Blocked2 of 3 issues");
 			// A blocked value in the URL is the view's own condition: dropped, never a chip.
 			await page.goto(`${new URL(page.url()).origin}/projects/ATL/blocked?blocked=no`);
-			await shows(page, `${rows} === "ATL-46,ATL-42,ATL-31"`);
+			await showsLive(page, `${rows} === "ATL-46,ATL-42,ATL-31"`);
 			expect(await js<string[]>(page, chips)).toStrictEqual([]);
 
 			// Live: an issue unblocked leaves, one blocked joins, with its reason.
 			run(atlas, "issue", "unblock", "ATL-31");
-			await shows(page, `${rows} === "ATL-46,ATL-42"`);
-			await shows(page, `${count("blocked")} === "2"`);
+			await showsLive(page, `${rows} === "ATL-46,ATL-42"`);
+			await showsLive(page, `${count("blocked")} === "2"`);
 			run(
 				atlas,
 				"issue",
@@ -356,21 +356,21 @@ describe.skipIf(browser === null)(
 				"--owner",
 				"ship-cl",
 			);
-			await shows(page, `${rows} === "ATL-46,ATL-42,ATL-9"`);
+			await showsLive(page, `${rows} === "ATL-46,ATL-42,ATL-9"`);
 			expect(await detail("ATL-9")).toStrictEqual([
 				"Blocked · Conflict",
 				"Two drafts",
 				"Next: Merge them",
 				"Next by ship-cl",
 			]);
-			await shows(page, `${heading} === "Blocked3 issues"`);
+			await showsLive(page, `${heading} === "Blocked3 issues"`);
 
 			// Opened from the view, Back returns to it.
 			await page.click('[data-issue="ATL-46"]');
-			await shows(page, `location.pathname === "/projects/ATL/blocked/issues/ATL-46"`);
+			await showsLive(page, `location.pathname === "/projects/ATL/blocked/issues/ATL-46"`);
 			await page.click("text=Back to blocked issues");
-			await shows(page, `location.pathname === "/projects/ATL/blocked"`);
-			await shows(page, `${rows} === "ATL-46,ATL-42,ATL-9"`);
+			await showsLive(page, `location.pathname === "/projects/ATL/blocked"`);
+			await showsLive(page, `${rows} === "ATL-46,ATL-42,ATL-9"`);
 			expect(errors()).toStrictEqual([]);
 		});
 
@@ -384,7 +384,7 @@ describe.skipIf(browser === null)(
 				"To Do, In Progress, Review, Done and Canceled",
 			);
 			expect(await js<string>(page, heading)).toBe("Backlog");
-			await shows(page, `${count("blocked")} === "0"`);
+			await showsLive(page, `${count("blocked")} === "0"`);
 			expect(await js<string | null>(page, count("backlog"))).toBe(null);
 
 			await page.click('[data-view="blocked"]');

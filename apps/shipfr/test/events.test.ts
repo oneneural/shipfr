@@ -398,10 +398,11 @@ describe("the service's event stream", () => {
 
 	it("holds off the idle exit while a stream is open, and ends open streams with stopped on a stop", async () => {
 		const m = machine();
-		const idleMs = 1000;
+		// Long enough that the stream opens before the service idles out on a busy machine (SHIP-325), and held well past it.
+		const idleMs = 3000;
 		const service = await startService(m, { SHIPFR_SERVICE_IDLE_MS: String(idleMs) });
 		const watcher = await watch(m);
-		await new Promise((resolve) => setTimeout(resolve, 2500));
+		await new Promise((resolve) => setTimeout(resolve, idleMs + 1500));
 		expect(alive(service.pid)).toBe(true);
 		expect(JSON.parse(shipfr(["service", "status", "--json"], m.home, m).stdout).data.running).toBe(
 			true,

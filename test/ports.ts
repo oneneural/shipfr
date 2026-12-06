@@ -2,7 +2,8 @@ import { availableParallelism } from "node:os";
 
 // Every test listener in the workspace takes its port from here, so no two pickers share ports without knowing.
 // ShipFR's test ports are 4300 to 4399 (HERDR.md, founder 2026-11-29):
-// - 4300 to 4389: every listener whose port doesn't matter, one block per Vitest worker;
+// - 4300 to 4389: every listener whose port doesn't matter, one block per Vitest worker (`SHIPFR_TEST_PORTS` moves
+//   them, so each checkout on a shared machine can have its own);
 // - 4390: the smoke test's service (apps/shipfr/scripts/smoke.ts), its own process (SHIPFR_SMOKE_PORT moves it);
 // - 4391 to 4398: tests about `--port` itself (`PORT_FLAG_PORTS`), and no other test;
 // - 4399: never bound (`DEAD_PORT`), a port nothing listens on.
@@ -15,12 +16,40 @@ export const DEAD_PORT = 4399;
 /** The ports of tests about `--port` itself, used by no other test. */
 export const PORT_FLAG_PORTS: readonly number[] = range(4391, 4398);
 
-const SHARED: readonly number[] = range(4300, 4389);
+/** The shared ports when `SHIPFR_TEST_PORTS` doesn't name others. */
+const DEFAULT_SHARED = "4300-4389";
+
+/**
+ * The shared ports `SHIPFR_TEST_PORTS` names, as `<first>-<last>` (`4520-4539`), or the default block. A value that
+ * isn't such a range, or that takes in a port kept for something else, throws, so a typo can't move a run onto the
+ * founder's service or another project's ports unnoticed.
+ */
+export function sharedPorts(text: string | undefined = process.env.SHIPFR_TEST_PORTS): number[] {
+	const value = text === undefined || text.trim() === "" ? DEFAULT_SHARED : text.trim();
+	const match = /^(\d{1,5})-(\d{1,5})$/.exec(value);
+	const first = Number(match?.[1]);
+	const last = Number(match?.[2]);
+	if (match === null || first < 1024 || last > 65535 || first > last) {
+		throw new Error(
+			`SHIPFR_TEST_PORTS is ${JSON.stringify(text)}, not a range of ports such as 4520-4539 (from 1024 to 65535).`,
+		);
+	}
+	const ports = range(first, last);
+	const kept = ports.filter((port) => port === DEAD_PORT || PORT_FLAG_PORTS.includes(port));
+	if (kept.length > 0) {
+		throw new Error(
+			`SHIPFR_TEST_PORTS takes in ${kept.join(", ")}, kept for the --port tests and the port nothing listens on (4391 to 4399).`,
+		);
+	}
+	return ports;
+}
+
+const SHARED: readonly number[] = sharedPorts();
 
 // Vitest numbers its workers 1 to maxWorkers across every project of the run, and a worker runs one test file at a
-// time, so each worker's block is its own. More workers than cores wrap onto a block in use, and the retry below
-// copes with that.
-const workers = Math.max(1, availableParallelism());
+// time, so each worker's block is its own. More workers than cores, or than ports, wrap onto a block in use, and the
+// retry below copes with that.
+const workers = Math.max(1, Math.min(availableParallelism(), SHARED.length));
 const size = Math.max(1, Math.floor(SHARED.length / workers));
 const first = ((Number(process.env.VITEST_POOL_ID ?? "1") - 1) % workers) * size;
 
@@ -32,7 +61,7 @@ const first = ((Number(process.env.VITEST_POOL_ID ?? "1") - 1) % workers) * size
  */
 export function testPorts(): readonly number[] {
 	const block = SHARED.slice(first, first + size);
-	const at = Math.floor(Math.random() * size);
+	const at = Math.floor(Math.random() * block.length);
 	return [
 		...block.slice(at),
 		...block.slice(0, at),

@@ -8,6 +8,7 @@ import { createServiceFiles, createServiceSettings, type FileOps } from "@shipfr
 import { afterEach, describe, expect, it } from "vitest";
 import { testPorts } from "../../../test/ports.ts";
 import { createServiceControl } from "../src/service-control.ts";
+import { portInUse } from "./service-harness.ts";
 
 const made: string[] = [];
 const stops: (() => Promise<unknown>)[] = [];
@@ -71,7 +72,7 @@ describe("two services starting at once", () => {
 			// The second never binds: it finds the lock taken first.
 			const lost = await controlFor(data).serve({ port });
 			const won = await winning;
-			if (!won.ok && won.error.message.includes("EADDRINUSE")) continue;
+			if (!won.ok && portInUse(won.error)) continue;
 			stops.push(() => first.stop());
 
 			expect(won).toMatchObject({ ok: true, value: { outcome: "started" } });

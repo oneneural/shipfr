@@ -6,11 +6,11 @@ import type { Browser } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { machine } from "./harness.ts";
 import { serviceFiles, shipfr, startService, until } from "./service-harness.ts";
-import { browser, js, shows } from "./web-harness.ts";
+import { browser, js, shows, showsLive } from "./web-harness.ts";
 
 // SHIP-282.10 AC5: the service sees a Backlog.md import as one batch. The import is a ShipFR write: it publishes one
 // `project.edited` (fields `import`) and the page reads the project again, showing the new issues within the live
-// budget (`shows`, 2 s). The hundreds of file events the writes raise after it publish nothing more, and no stat check
+// budget (`showsLive`, 2 s). The hundreds of file events the writes raise after it publish nothing more, and no stat check
 // finds a change no file event announced. In the file-event project, since it waits on file events that must not
 // matter.
 
@@ -52,7 +52,7 @@ describe.skipIf(browser === null)("a Backlog.md import through the service (SHIP
 		await page.goto(open.data.url);
 		await page.goto(new URL("/projects/ATL", page.url()).href);
 		// The empty project's page, with its event stream open.
-		await shows(page, `document.body.textContent.includes("No issues yet")`, 10_000);
+		await shows(page, `document.body.textContent.includes("No issues yet")`);
 		await page.evaluate("window.__sameDocument = true");
 
 		const dry = JSON.parse(
@@ -66,7 +66,7 @@ describe.skipIf(browser === null)("a Backlog.md import through the service (SHIP
 		);
 		expect(applied.code).toBe(0);
 		// Within the live budget of the import's end, without a reload.
-		await shows(
+		await showsLive(
 			page,
 			`["ATL-1", "ATL-1.1", "ATL-2", "ATL-6"].every((id) => document.querySelector('[data-issue="' + id + '"]') !== null)`,
 		);

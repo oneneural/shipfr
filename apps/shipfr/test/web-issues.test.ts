@@ -6,7 +6,15 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { witness } from "../../../test/file-events.ts";
 import { machine } from "./harness.ts";
 import { type Machine, shipfr, startService } from "./service-harness.ts";
-import { browser, js, mcpCall, PANE_COOKIE, shows, showsFileChange } from "./web-harness.ts";
+import {
+	browser,
+	js,
+	mcpCall,
+	PANE_COOKIE,
+	shows,
+	showsFileChange,
+	showsLive,
+} from "./web-harness.ts";
 
 // SHIP-11.5: the issue list and detail in a real browser (web-harness.ts), against the built binary and web build,
 // following changes made by the CLI, MCP and an editor. These cover the pane beside the list, which the
@@ -187,7 +195,7 @@ describe.skipIf(browser === null)("the issue list and detail in a browser (SHIP-
 		await page.waitForURL(`${address}/projects/ATL/issues/ATL-9`);
 		await page.keyboard.press("ArrowUp");
 		await page.waitForURL(`${address}/projects/ATL/issues/ATL-31`);
-		await shows(
+		await showsLive(
 			page,
 			`document.querySelector("aside h2")?.textContent === "Design the session flow"`,
 		);
@@ -197,11 +205,7 @@ describe.skipIf(browser === null)("the issue list and detail in a browser (SHIP-
 
 		// The file with no ID opens by its file name, from the list's row.
 		await page.goto(`${address}/projects/ATL/issues/file:ATL-50-broken.md`);
-		await shows(
-			page,
-			`document.querySelector("aside")?.textContent.includes("Frontmatter YAML")`,
-			10_000,
-		);
+		await shows(page, `document.querySelector("aside")?.textContent.includes("Frontmatter YAML")`);
 
 		// Each project shows its own issues.
 		await page.goto(`${address}/projects/STU`);
@@ -222,8 +226,8 @@ describe.skipIf(browser === null)("the issue list and detail in a browser (SHIP-
 
 		// CLI edit with the detail open: the row moves group, and the detail follows.
 		expect(shipfr(["issue", "edit", "ATL-31", "--status", "review"], atlas, m).code).toBe(0);
-		await shows(page, `${groupOf("ATL-31")}?.startsWith("Review")`);
-		await shows(
+		await showsLive(page, `${groupOf("ATL-31")}?.startsWith("Review")`);
+		await showsLive(
 			page,
 			`[...document.querySelectorAll("aside dd")][0]?.textContent.includes("Review")`,
 		);
@@ -232,7 +236,7 @@ describe.skipIf(browser === null)("the issue list and detail in a browser (SHIP-
 		expect(
 			shipfr(["issue", "create", "--title", "Add a map to the trip page"], atlas, m).code,
 		).toBe(0);
-		await shows(page, `${rowText("ATL-52")}.includes("Add a map to the trip page")`);
+		await showsLive(page, `${rowText("ATL-52")}.includes("Add a map to the trip page")`);
 
 		// MCP edit.
 		const shown = JSON.parse(
@@ -245,7 +249,7 @@ describe.skipIf(browser === null)("the issue list and detail in a browser (SHIP-
 			title: "Write the README and the quick start",
 		})) as { isError?: boolean };
 		expect(result.isError).toBeUndefined();
-		await shows(page, `${rowText("ATL-9")}.includes("Write the README and the quick start")`);
+		await showsLive(page, `${rowText("ATL-9")}.includes("Write the README and the quick start")`);
 
 		// An editor's save, then a rename that keeps the ID.
 		const file43 = join(issues, "ATL-43-show-trip-dates-in-the-header.md");
@@ -288,7 +292,7 @@ describe.skipIf(browser === null)("the issue list and detail in a browser (SHIP-
 			{ wroteAt, name: created, system },
 			`!document.querySelector('[data-issue="ATL-52"]')`,
 		);
-		await shows(
+		await showsLive(
 			page,
 			`document.querySelector("aside")?.textContent.includes("ATL-52 is no longer in Atlas")`,
 		);

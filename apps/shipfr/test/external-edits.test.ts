@@ -22,11 +22,18 @@ import type { WatchFolders } from "@shipfr/service";
 import { createServiceFiles, createServiceSettings, watchProjectFolders } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
 import { diagnosed, witness } from "../../../test/file-events.ts";
-import { testPorts } from "../../../test/ports.ts";
 import { createServing } from "../src/compose.ts";
 import { createServiceControl } from "../src/service-control.ts";
 import { machine, VERSION } from "./harness.ts";
-import { bin, liveChange, serviceFiles, shipfr, startService, until } from "./service-harness.ts";
+import {
+	bin,
+	liveChange,
+	serveOnTestPort,
+	serviceFiles,
+	shipfr,
+	startService,
+	until,
+} from "./service-harness.ts";
 
 // SHIP-11.3: while the service runs, files changed outside ShipFR (a plain write, mv, rm, git) reach every subscribed
 // client as one change marked external, and the service's own writes are never reported a second time. Most tests run
@@ -184,17 +191,11 @@ async function serveHere(m: M, watch: NonNullable<Parameters<typeof createServin
 		// The service runs in this process, so `stop` must not wait for this pid to exit.
 		alive: () => false,
 	});
-	for (const port of testPorts()) {
-		const served = await control.serve({ port });
-		if (served.ok) {
-			cleanups.push(async () => {
-				await control.stop();
-			});
-			return { log };
-		}
-		if (!served.error.message.includes("EADDRINUSE")) throw new Error(served.error.message);
-	}
-	throw new Error("no free test port");
+	await serveOnTestPort(control);
+	cleanups.push(async () => {
+		await control.stop();
+	});
+	return { log };
 }
 
 describe("edits made outside ShipFR while the service runs", () => {
