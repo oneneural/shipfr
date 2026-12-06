@@ -6,6 +6,7 @@ import type {
 	Outcome,
 	ShipfrError,
 } from "@shipfr/contracts";
+import { reviewSealMessage } from "@shipfr/markdown";
 import { describe, expect, it } from "vitest";
 import { createShipfr } from "../src/index.ts";
 import {
@@ -108,6 +109,7 @@ function atlas(text = body(), status = "doing") {
 	return {
 		api,
 		content,
+		seals: ports.seals,
 		tick: (ms = 1000) => {
 			now += ms;
 		},
@@ -179,6 +181,8 @@ function error<T>(outcome: Outcome<T>): ShipfrError {
 	return outcome.error;
 }
 
+const warningCodes = <T>(outcome: Outcome<T>): string[] =>
+	outcome.ok ? outcome.warnings.map((warning) => warning.code) : [];
 const reasonsOf = (e: ShipfrError): MoveReason[] => e.details?.reasons as MoveReason[];
 const messages = (e: ShipfrError): string[] => reasonsOf(e).map((reason) => reason.message);
 const of = (e: ShipfrError, code: string): MoveReason[] =>
@@ -475,5 +479,162 @@ describe("the context pack's completion policy (SHIP-329.4)", () => {
 		expect(value(await t.api.issueContext({ scope, ref: "ATL-1" })).markdown).toContain(
 			"- Done: done (Done) has what it needs (plan_approval, observed_evidence)\n",
 		);
+	});
+});
+
+describe("the gates when the review or evidence folder can't be read (SHIP-329.4)", () => {
+	it("refuses a gated move, its check and a submit as io.failure naming the folder, and writes nothing", async () => {
+		const t = atlas();
+		const before = t.text();
+		t.content.unlistableReviews.set(ROOT, "permission denied");
+		for (const moved of [
+			await t.edit({ status: "done" }),
+			await t.edit({ status: "done", check: true }),
+		]) {
+			expect(error(moved)).toMatchObject({
+				code: "io.failure",
+				details: { folder: ".shipfr/reviews" },
+			});
+		}
+		expect(t.text()).toBe(before);
+		// A move into a state with no completion gate reads neither folder.
+		expect(value(await t.edit({ status: "todo" })).issue.status).toBe("todo");
+		t.put(body());
+
+		t.content.unlistableReviews.delete(ROOT);
+		t.content.unlistableEvidence.set(ROOT, "permission denied");
+		value(await t.api.claimIssue({ scope, ref: "ATL-1", holder: AGENT }));
+		const claimed = t.text();
+		const submitted = error(
+			await t.api.submitIssue({ scope, ref: "ATL-1", holder: AGENT, summary: "Done." }),
+		);
+		expect(submitted).toMatchObject({
+			code: "io.failure",
+			details: { folder: ".shipfr/evidence" },
+		});
+		expect(t.text()).toBe(claimed);
+	});
+
+	it("leaves the pack's plan and evidence gates unjudged, under the folder's own warning, never stated as fact", async () => {
+		const t = atlas(body({ criteria: [`- [x] AC-1 ${AC1}`] }));
+		const json = async () =>
+			value(await t.api.issueContext({ scope, ref: "ATL-1", format: "json" }));
+		t.content.unlistableEvidence.set(ROOT, "permission denied");
+		const evidenceGone = await json();
+		expect(evidenceGone.sections?.completion?.done).toStrictEqual({
+			to: "done",
+			label: "Done",
+			requires: ["plan_approval", "observed_evidence"],
+			allowed: false,
+			reasons: [],
+			unjudged: ["plan_approval", "observed_evidence"],
+		});
+		const codes = warningCodes(await t.api.issueContext({ scope, ref: "ATL-1", format: "json" }));
+		expect(codes.filter((code) => code === "evidence.unreadable")).toHaveLength(1);
+		expect(codes).not.toContain("reviews.unreadable");
+		const markdown = value(await t.api.issueContext({ scope, ref: "ATL-1" })).markdown;
+		expect(markdown).toContain(
+			"- Done: done (Done) still needs: plan_approval and observed_evidence can't be judged now: the issue's review or evidence files can't be read\n",
+		);
+		expect(markdown).not.toContain("has no approval");
+		// The Review move needs evidence: unknown in the table, and not allowed.
+		const review = evidenceGone.sections?.completion?.moves.find((move) => move.to === "review");
+		expect(review).toMatchObject({ allowed: false, reasons: [], unjudged: ["evidence"] });
+		expect(markdown).toContain("| review | review | evidence | refused: evidence unknown |");
+
+		t.content.unlistableEvidence.delete(ROOT);
+		t.content.unlistableReviews.set(ROOT, "permission denied");
+		const reviewsGone = await t.api.issueContext({ scope, ref: "ATL-1", format: "json" });
+		expect(warningCodes(reviewsGone)).toContain("reviews.unreadable");
+		expect(warningCodes(reviewsGone)).not.toContain("evidence.unreadable");
+		// A move into a state with no completion gate is judged as always.
+		const todo = value(reviewsGone).sections?.completion?.moves.find((move) => move.to === "todo");
+		expect(todo).toStrictEqual(expect.objectContaining({ allowed: true, reasons: [] }));
+		expect(todo).not.toHaveProperty("unjudged");
+	});
+});
+
+describe("a review with errors through the gate (SHIP-329.4)", () => {
+	it("names a review of the plan that has errors, which never counts", async () => {
+		const t = atlas();
+		// An approval of the plan as it is that breaks a rule: its time isn't one.
+		t.content.review(
+			ROOT,
+			"ATL-1-r1.md",
+			handReview(1).replace('created_at: "2026-12-06T09:30:00Z"', 'created_at: "yesterday"'),
+		);
+		const refused = error(await t.edit({ status: "done" }));
+		expect(of(refused, "plan_approval")).toStrictEqual([
+			expect.objectContaining({ problem: "no_approval", message: "The plan has no approval" }),
+			expect.objectContaining({
+				problem: "invalid",
+				review: "ATL-1-r1",
+				message: "ATL-1-r1 has errors, so it doesn't count",
+			}),
+		]);
+	});
+});
+
+describe("the pack's reasons mid-sentence (SHIP-329.4)", () => {
+	it("keeps a person's capitalised name as written, and lowers only ShipFR's own first words", async () => {
+		const t = atlas(body({ criteria: [`- [x] AC-1 ${AC1}`] }));
+		value(
+			await t.api.reviewPlan({
+				scope,
+				ref: "ATL-1",
+				decision: "changes_requested",
+				plan_revision: REV,
+				reason: "Say how long it lasts.",
+				author: { actor: "Dana", via: "terminal" },
+			}),
+		);
+		const markdown = value(await t.api.issueContext({ scope, ref: "ATL-1" })).markdown;
+		expect(markdown).toContain(
+			"- Done: done (Done) still needs: Dana requested changes to the plan (ATL-1-r1); AC-1 has no evidence\n",
+		);
+	});
+});
+
+describe("evidence made stale by a reopen, through the gate (SHIP-329.4)", () => {
+	it("names evidence recorded before a verified reopen as stale, and an unsealed reopen changes nothing", async () => {
+		const t = atlas(body({ criteria: [`- [x] AC-1 ${AC1}`] }));
+		value(await t.approve());
+		t.content.evidenceFile(ROOT, "ATL-1-ev1.md", evidenceText(1));
+		const data = {
+			schema_version: 1,
+			uid: uid(702),
+			id: "ATL-1-r2",
+			project_uid: ATLAS_UID,
+			issue_uid: uid(1),
+			decision: "reopened",
+			plan_revision: REV,
+			move: { from: "done", to: "doing" },
+			actor: "dana",
+			via: "terminal",
+			created_at: "2026-12-06T09:30:00Z",
+		};
+		const lines = (seal: string | null) =>
+			[
+				"---",
+				...Object.entries(data).map(([k, v]) => `${k}: ${JSON.stringify(v)}`),
+				...(seal === null ? [] : [`seal: "${seal}"`]),
+				"---",
+				"",
+			].join("\n");
+		// Without its seal, the reopen never counts: Done has what it needs.
+		t.content.review(ROOT, "ATL-1-r2.md", lines(null));
+		expect(value(await t.edit({ status: "done", check: true })).move?.check).toBe(true);
+		// Sealed, it makes the evidence before it stale.
+		const seal = await t.seals.seal(reviewSealMessage(data, ""));
+		t.content.review(ROOT, "ATL-1-r2.md", lines(seal));
+		const refused = error(await t.edit({ status: "done" }));
+		expect(of(refused, "observed_evidence")).toStrictEqual([
+			expect.objectContaining({
+				problem: "stale",
+				evidence: "ATL-1-ev1",
+				stale: ["reopened"],
+				message: "AC-1's evidence ATL-1-ev1 is stale: the issue was reopened",
+			}),
+		]);
 	});
 });

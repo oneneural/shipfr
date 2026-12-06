@@ -5,7 +5,9 @@ import type {
 	MoveReason,
 	Outcome,
 	ReviewView,
+	ShipfrError,
 } from "@shipfr/contracts";
+import { EVIDENCE_FOLDER, REVIEWS_FOLDER } from "@shipfr/contracts";
 import { readPlan } from "@shipfr/markdown";
 import { readCriteria } from "./criteria.ts";
 import {
@@ -33,7 +35,8 @@ export const NO_COMPLETION_FILES: CompletionFiles = { reviews: [], evidence: [] 
 
 /**
  * The issue's review and evidence files, each seal checked, for a move into a state that requires one of ADR 0026's
- * gates. A folder that can't be read is `io.failure`: the gates can't be judged, so nothing is written.
+ * gates. A folder that can't be read is `io.failure` (`details.folder` names it): the gates can't be judged, so nothing
+ * is written.
  */
 export async function loadCompletionFiles(
 	ports: { readonly content: ContentReader; readonly seals: ReviewSeals },
@@ -41,10 +44,15 @@ export async function loadCompletionFiles(
 	issue: { readonly id: string | null; readonly uid: string | null },
 ): Promise<Outcome<CompletionFiles>> {
 	const reviews = await loadIssueReviews(ports, project.path, project.uid, issue);
-	if (!reviews.ok) return reviews;
+	if (!reviews.ok) return inFolder(reviews.error, REVIEWS_FOLDER);
 	const evidence = await loadIssueEvidence(ports.content, project.path, project.uid, issue);
-	if (!evidence.ok) return evidence;
+	if (!evidence.ok) return inFolder(evidence.error, EVIDENCE_FOLDER);
 	return success({ reviews: reviews.value, evidence: evidence.value });
+}
+
+/** A folder's failure with the folder named in `details.folder`, so a reader can say which one couldn't be read. */
+function inFolder<T>(error: ShipfrError, folder: string): Outcome<T> {
+	return { ok: false, error: { ...error, details: { ...error.details, folder } } };
 }
 
 type PlanReason = Extract<MoveReason, { code: "plan_approval" }>;

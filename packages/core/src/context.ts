@@ -23,6 +23,7 @@ import {
 	type CriteriaList,
 	type CriterionEvidence,
 	type Diagnostic,
+	EVIDENCE_FOLDER,
 	type GitLinkView,
 	type IssueContext,
 	type IssueContextInput,
@@ -292,16 +293,24 @@ async function packIssue(
 				(gate) => gate === "plan_approval" || gate === "evidence" || gate === "observed_evidence",
 			),
 		) ?? false;
-	let completionFiles: CompletionFiles | undefined;
+	let completionFiles: CompletionFiles | "unreadable" | undefined;
 	if (gated) {
 		const loaded = await loadCompletionFiles({ content, seals }, project, detail);
 		if (loaded.ok) completionFiles = loaded.value;
 		else {
-			warnings.push({
-				code: "reviews.unreadable",
-				severity: "warning",
-				message: `${loaded.error.message} The completion policy judges the plan and evidence gates without them.`,
-			});
+			completionFiles = "unreadable";
+			const code =
+				loaded.error.details?.folder === EVIDENCE_FOLDER
+					? ("evidence.unreadable" as const)
+					: ("reviews.unreadable" as const);
+			// The evidence folder's failure is already a warning above: said once.
+			if (!warnings.some((warning) => warning.code === code)) {
+				warnings.push({
+					code,
+					severity: "warning",
+					message: `${loaded.error.message} The completion policy leaves the plan and evidence gates unjudged.`,
+				});
+			}
 		}
 	}
 	const completion = completionOf(workflow, detail.status, {
@@ -955,7 +964,8 @@ function completionOf(
 		readonly holds: boolean;
 		readonly files: readonly IssueFile[];
 		readonly shown: string;
-		readonly completion?: CompletionFiles;
+		/** The review and evidence files; `unreadable` when they couldn't be read, so ADR 0026's gates go unjudged. */
+		readonly completion?: CompletionFiles | "unreadable";
 	},
 ): ContextCompletionSection {
 	const source: ContextSource =
@@ -991,8 +1001,9 @@ function completionOf(
 		};
 	}
 	const { states } = definition;
-	const judge = (to: string): MoveReason[] =>
-		moveReasons(
+	const unreadable = subject.completion === "unreadable";
+	const judge = (to: string): MoveReason[] => {
+		const reasons = moveReasons(
 			definition,
 			current.slug,
 			to,
@@ -1001,18 +1012,33 @@ function completionOf(
 				holdsClaim: subject.holds,
 				files: subject.files,
 				shown: subject.shown,
-				...(subject.completion === undefined ? {} : { completion: subject.completion }),
+				...(subject.completion === undefined || subject.completion === "unreadable"
+					? {}
+					: { completion: subject.completion }),
 			},
 		);
+		// Without the files, ADR 0026's gates would be judged on none: their reasons aren't facts, so they are left out.
+		return unreadable ? reasons.filter((reason) => !COMPLETION_GATES.has(reason.code)) : reasons;
+	};
+	/** The gates of `to` that couldn't be judged, as a section's `unjudged`: present only when there are some. */
+	const unjudgedOf = (to: string): { unjudged?: string[] } => {
+		if (!unreadable) return {};
+		const gates = (states.find((state) => state.slug === to)?.requires ?? []).filter((gate) =>
+			COMPLETION_GATES.has(gate),
+		);
+		return gates.length === 0 ? {} : { unjudged: gates };
+	};
 	const moves: ContextMove[] = nextOf(current, states).map((target) => {
 		const reasons = judge(target.slug);
+		const unjudged = unjudgedOf(target.slug);
 		return {
 			to: target.slug,
 			label: target.label,
 			category: target.category,
 			requires: target.requires,
-			allowed: reasons.length === 0,
+			allowed: reasons.length === 0 && unjudged.unjudged === undefined,
 			reasons,
+			...unjudged,
 		};
 	});
 	// Submit (ADR 0014), as issue submit decides it: the issue's own review state (a resend moves nothing), else the
@@ -1039,7 +1065,14 @@ function completionOf(
 		const reasons: MoveReason[] = subject.holds
 			? gates
 			: [{ code: "claim", message: `Submitting needs your live claim` }, ...gates];
-		submit = { to: review.slug, label: review.label, allowed: reasons.length === 0, reasons };
+		const unjudged = review.slug === current.slug ? {} : unjudgedOf(review.slug);
+		submit = {
+			to: review.slug,
+			label: review.label,
+			allowed: reasons.length === 0 && unjudged.unjudged === undefined,
+			reasons,
+			...unjudged,
+		};
 	}
 	// What Done still needs (ADR 0026): the gates of the done state the route ends at, judged now.
 	const route = routeToDone(definition, current);
@@ -1051,12 +1084,14 @@ function completionOf(
 			? null
 			: (() => {
 					const reasons = judge(doneState.slug).filter((reason) => reason.code !== "transition");
+					const unjudged = unjudgedOf(doneState.slug);
 					return {
 						to: doneState.slug,
 						label: doneState.label,
 						requires: doneState.requires,
-						allowed: reasons.length === 0,
+						allowed: reasons.length === 0 && unjudged.unjudged === undefined,
 						reasons,
+						...unjudged,
 					};
 				})();
 	return {
@@ -1070,6 +1105,13 @@ function completionOf(
 		route_to_done: route,
 	};
 }
+
+/** ADR 0026's gates, which read the issue's review and evidence files. */
+const COMPLETION_GATES: ReadonlySet<string> = new Set([
+	"plan_approval",
+	"evidence",
+	"observed_evidence",
+]);
 
 /** The states a state may move to: `next` as written, or every other state in workflow order for `any`. */
 function nextOf(state: WorkflowState, states: readonly WorkflowState[]): WorkflowState[] {

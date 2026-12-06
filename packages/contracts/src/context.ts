@@ -195,6 +195,12 @@ export interface ContextMove {
 	readonly requires: readonly string[];
 	readonly allowed: boolean;
 	readonly reasons: readonly MoveReason[];
+	/**
+	 * The gates of ADR 0026 (`plan_approval`, `evidence`, `observed_evidence`) that couldn't be judged, because the
+	 * issue's review or evidence files couldn't be read: their reasons are left out, and `allowed` is false. Absent when
+	 * every gate was judged.
+	 */
+	readonly unjudged?: readonly string[];
 }
 
 export interface ContextCompletionSection {
@@ -214,6 +220,8 @@ export interface ContextCompletionSection {
 			| MoveReason
 			| { readonly code: "review_state"; readonly message: string }
 		)[];
+		/** As on a move: the gates that couldn't be judged; absent when every gate was. */
+		readonly unjudged?: readonly string[];
 	} | null;
 	readonly moves: readonly ContextMove[];
 	/**
@@ -226,6 +234,8 @@ export interface ContextCompletionSection {
 		readonly requires: readonly string[];
 		readonly allowed: boolean;
 		readonly reasons: readonly MoveReason[];
+		/** As on a move: the gates that couldn't be judged; absent when every gate was. */
+		readonly unjudged?: readonly string[];
 	} | null;
 	/** The shortest route along `next` to a state of the `done` category; empty when done; null when there is none. */
 	readonly route_to_done:

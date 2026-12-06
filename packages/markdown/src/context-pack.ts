@@ -827,7 +827,7 @@ function completionPart(completion: ContextCompletionSection): string {
 		else {
 			const target = `to ${submit.to} (${submit.label ?? submit.to})`;
 			lines.push(
-				`- Submit: ${target}, ${submit.allowed ? "allowed now" : `refused now: ${longReasons(submit.reasons)}`}`,
+				`- Submit: ${target}, ${submit.allowed ? "allowed now" : `refused now: ${withUnjudged(longReasons(submit.reasons), submit.unjudged)}`}`,
 			);
 		}
 	}
@@ -846,17 +846,35 @@ function completionPart(completion: ContextCompletionSection): string {
 	const { done } = completion;
 	if (done !== null && done !== undefined && done.requires.length > 0) {
 		lines.push(
-			`- Done: ${done.to} (${done.label}) ${done.allowed ? `has what it needs (${needs(done.requires)})` : `still needs: ${longReasons(done.reasons)}`}`,
+			`- Done: ${done.to} (${done.label}) ${done.allowed ? `has what it needs (${needs(done.requires)})` : `still needs: ${withUnjudged(longReasons(done.reasons), done.unjudged)}`}`,
 		);
 	}
 	if (completion.moves.length > 0) {
 		lines.push("", "| Move to | Category | Needs | Now |", "| --- | --- | --- | --- |");
 		for (const move of completion.moves) {
-			const now = move.allowed ? "allowed" : `refused: ${shortReasons(move.reasons)}`;
+			const now = move.allowed
+				? "allowed"
+				: `refused: ${withUnjudged(shortReasons(move.reasons), move.unjudged, true)}`;
 			lines.push(`| ${move.to} | ${move.category} | ${needs(move.requires)} | ${now} |`);
 		}
 	}
 	return `${lines.join("\n")}\n`;
+}
+
+/**
+ * Reasons with the gates that couldn't be judged (ADR 0026: the review or evidence files couldn't be read) said as
+ * unknown, never as a fact; `short` for a table cell.
+ */
+function withUnjudged(
+	reasons: string,
+	unjudged: readonly string[] | undefined,
+	short = false,
+): string {
+	if (unjudged === undefined || unjudged.length === 0) return reasons;
+	const unknown = short
+		? `${unjudged.join(", ")} unknown`
+		: `${listed(unjudged)} can't be judged now: the issue's review or evidence files can't be read`;
+	return reasons === "" ? unknown : `${reasons}; ${unknown}`;
 }
 
 function needs(requires: readonly string[]): string {
@@ -900,9 +918,24 @@ function shortReasons(reasons: readonly Reason[]): string {
 	return out.join("; ").replaceAll("|", "\\|");
 }
 
-/** A sentence's first word in lower case, mid-sentence; an ID (`ATL-44`, `AC-2`) or a name is kept as written. */
+/**
+ * The words ShipFR starts a reason's sentence with, which go in lower case mid-sentence. Any other first word is kept
+ * as written: an ID (`ATL-44`, `AC-2`), a state's label (`In Progress`), a person's name (`Dana`) or a quoted text.
+ */
+const SENTENCE_STARTS: ReadonlySet<string> = new Set([
+	"A",
+	"An",
+	"The",
+	"Moving",
+	"Someone",
+	"Submitting",
+	"No",
+]);
+
+/** A reason's first word in lower case, mid-sentence, when it is one of ShipFR's own sentence starts. */
 function lowerFirst(text: string): string {
-	return /^[A-Z][a-z]/.test(text) ? `${text[0]?.toLowerCase()}${text.slice(1)}` : text;
+	const first = text.split(" ", 1)[0] ?? "";
+	return SENTENCE_STARTS.has(first) ? `${text[0]?.toLowerCase()}${text.slice(1)}` : text;
 }
 
 /** `a`, `a and b`, `a, b and c`. */
