@@ -1098,6 +1098,80 @@ export class MemoryContent implements ContentStore {
 		this.settled.push({ root, file: write.file, temps: write.temps, direction });
 	}
 
+	/** Request and resolution files by project root, then file name (ADR 0029). */
+	readonly requests = new Map<string, Map<string, Uint8Array | string>>();
+	/** Every request or resolution created, in order, with whether the project lock was held. */
+	readonly requestWrites: { name: string; locked: boolean }[] = [];
+	/** Runs between a request create's journal entry and its write, as another writer without the lock would. */
+	duringRequestCreate: ((root: string, name: string) => Promise<void> | void) | undefined;
+	/** A request folder that can't be listed, by root, and why. */
+	readonly unlistableRequests = new Map<string, string>();
+
+	/** Puts a request or resolution file in place, as a person would; a string that isn't bytes is an unreadable entry's reason. */
+	requestFile(root: string, name: string, text: string | Uint8Array, unreadable = false): this {
+		let files = this.requests.get(root);
+		if (files === undefined) {
+			files = new Map();
+			this.requests.set(root, files);
+		}
+		files.set(
+			name,
+			unreadable ? (text as string) : typeof text === "string" ? encoder.encode(text) : text,
+		);
+		return this;
+	}
+
+	/** The bytes of a request or resolution file, as written now. */
+	requestText(root: string, name: string): string {
+		const bytes = this.requests.get(root)?.get(name);
+		if (bytes === undefined || typeof bytes === "string")
+			throw new Error(`no request file ${name}`);
+		return new TextDecoder().decode(bytes);
+	}
+
+	async listRequestFiles(root: string): Promise<IssueFolderRead> {
+		const reason = this.unlistableRequests.get(root);
+		if (reason !== undefined) return { kind: "unreadable", message: reason };
+		return { kind: "read", names: [...(this.requests.get(root)?.keys() ?? [])].sort() };
+	}
+
+	async readRequestFile(root: string, name: string): Promise<SourceRead> {
+		const entry = this.requests.get(root)?.get(name);
+		if (entry === undefined) return { kind: "missing" };
+		if (typeof entry === "string") return { kind: "unreadable", message: entry };
+		return { kind: "read", source: parseSource(entry), modifiedAt: MEMORY_MTIME };
+	}
+
+	async createRequestFile(
+		root: string,
+		name: string,
+		file: NewIssueFile,
+		journal?: WriteJournal,
+	): Promise<IssueCreateWrite> {
+		const bytes = bytesOf(file);
+		await this.begin(journal, {
+			file: name,
+			newRevision: revisionOf(bytes),
+			temps: [`.${name}.1.0000000a.tmp`, `.${name}.1.0000000b.tmp`],
+			edited: keysOf(file),
+			body: null,
+		});
+		await this.duringRequestCreate?.(root, name);
+		this.beforeCreate?.(`.shipfr/requests/${name}`);
+		if (this.requests.get(root)?.has(name) === true) return { kind: "exists" };
+		this.requestWrites.push({ name, locked: (this.locks?.held.size ?? 0) > 0 });
+		this.requestFile(root, name, bytes);
+		return { kind: "created", revision: revisionOf(bytes) };
+	}
+
+	async settleRequestWrite(
+		root: string,
+		write: Pick<WritePlan, "file" | "temps">,
+		direction: "back" | "forward",
+	): Promise<void> {
+		this.settled.push({ root, file: write.file, temps: write.temps, direction });
+	}
+
 	/** Git link files by project root, then file name (ADR 0028). */
 	readonly gitLinks = new Map<string, Map<string, Uint8Array | string>>();
 	/** Every Git link created, in order, with whether the project lock was held. */

@@ -1,0 +1,331 @@
+# ADR 0029: Requests to people, their answers, and the agent delegate
+
+- **Status:** Accepted, 2026-12-07, with the coordinator's go on SHIP-333's plan (calls 1-A to 9-A, as recommended). Requests and resolutions built 2026-12-07 by SHIP-333.1.
+- **Date:** 2026-12-07
+- **Task:** SHIP-333.1, the first subtask of M4 slice 4, people in the loop (SHIP-333); the format for SHIP-333.2 to SHIP-333.5 and catalog items SHIP-171, SHIP-176, SHIP-183 and SHIP-188
+- **Deciders:** the maintainers
+
+## Summary
+
+An agent that needs a person asks through ShipFR instead of writing into its terminal. The question is a durable record linked to its issue and execution. People see pending requests in one inbox and answer there, from a terminal, or inline in an agent's client that supports MCP elicitation. Separately, an issue keeps its accountable person beside the agent it is delegated to.
+
+- **A request** is one file, `.shipfr/requests/<issue ID>-q<n>.md` (`ATL-44-q1.md`): a `question` answered in text, or a `decision` answered by choosing one of its options. It names who asked, from where, the asker's live execution, and whether a person must answer (`answer_by: person`, the default) or anyone may (`anyone`).
+- **Its resolution** is one file beside it, `<request ID>-resolution.md` (`ATL-44-q1-resolution.md`), sealed as reviews are: `answered` or `withdrawn`. There is at most one, because it is created exclusively under a fixed name: **the first answer wins** (call 1).
+- **States** are derived on read: `pending`, `answered` or `withdrawn`. There is no expiry (call 4).
+- **A person's answer** comes from the web, from the CLI in a terminal, or from MCP elicitation (call 3). `anyone` requests may be answered from any surface, a coordinator agent through MCP included (call 2). The asker never answers its own request.
+- **Answering never starts, restarts or signals a process.** The agent sees the answer on its next read.
+- **Asking doesn't touch the issue file** (call 6). Every request belongs to an issue (call 5).
+- **`delegate`** is a new optional issue key naming the agent profile the work is delegated to. `assignee` stays the accountable person (call 7).
+- **Format v1 holds.** ADR 0001 reserved every unnamed folder under `.shipfr/`. An older ShipFR keeps `delegate` byte for byte and reports it as `metadata.unknown_key`. `schema_version` stays 1.
+
+## Context
+
+Today an agent that needs a decision stops and writes a question into its pane or into an issue note: this project's agents end a message with a `QUESTION_WAITING` line. Nothing durable says that a decision is pending, who must make it, or what the answer was. Product brief sections 7.1, 12.9 and 17.3 call for durable questions and approvals linked to the issue and execution, with status, options and resolution, in an inbox that is in-app first. The market research of 2026-11-29 adds two table stakes:
+
+- a decision stays visible through reconnects and in other clients, with MCP elicitation where the client supports it;
+- the accountable person and the agent delegate show side by side, as Linear and Jira do.
+
+What already exists:
+
+- Executions (ADR 0014) derive a `waiting` state from a blocker or open input.
+- Reviews (ADR 0026) are sealed, append-only records, and a person's decision comes only from a terminal or the web.
+- The pinned MCP SDK (`@modelcontextprotocol/server` 2.4.0) supports elicitation in the 2026-07-28 revision (`inputRequired`, multi-round-trip) and, through its legacy shim, on 2025 connections.
+
+## Decision
+
+### Layout (call 1)
+
+| Path | Holds |
+| --- | --- |
+| `<project>/.shipfr/requests/<issue ID>-q<n>.md` | One request |
+| `<project>/.shipfr/requests/<issue ID>-q<n>-resolution.md` | That request's resolution, if any |
+
+- **Flat folder.** Files sit directly in the folder; subfolders are reserved.
+- **The request's ID** is the issue's readable ID (dotted for a child, `ATL-1.2-q1`), then `-q` and a number one more than the highest among that issue's requests. The highest is found by file name and by frontmatter `id`, under the project lock. Resolution files don't count.
+- **The resolution's ID** is the request's ID and `-resolution`.
+- **File names** are the ID and `.md`, never renamed. The UID (UUIDv7) is each record's identity.
+- **Written as reviews are** ([ADR 0021](0021-comments-are-one-markdown-file-each.md), [ADR 0026](0026-completion-contracts-plan-revisions-reviews-and-evidence.md)):
+  - under the project lock, after the pause check and the write journal;
+  - created exclusively through a temporary file hard-linked to its name;
+  - never edited or deleted by ShipFR;
+  - an `idempotency_key` makes a resend return the first answer.
+- **A request is numbered again on a lost race.** A request whose name appears meanwhile is retried with the next number, up to three times.
+- **A resolution is never numbered again.** Its name taken means the request is resolved: the first answer wins, and the second is refused with `request.resolved` naming the first.
+- **The issue file never changes,** so asking or answering never makes another writer's `expected_revision` stale.
+- **Hand edits:** a person may edit or delete either file by hand. ShipFR shows it as it is and never repairs it.
+
+### The request
+
+UTF-8 text in the structure of every v1 file: YAML frontmatter, then a body. The keys, in the order ShipFR writes them:
+
+| Key | Required | Type and allowed values |
+| --- | --- | --- |
+| `schema_version` | yes | Integer, `1` |
+| `uid` | yes | The request's UID |
+| `id` | yes | `<issue ID>-q<n>` |
+| `project_uid` | yes | The descriptor's `uid`; another is `validation.project_mismatch` |
+| `issue_uid` | yes | The issue's UID |
+| `kind` | yes | `question` (answered in text) or `decision` (answered by choosing one option, with an optional note) |
+| `title` | yes | The question as the inbox shows it: one line, 1 to 200 characters |
+| `options` | for `decision`; absent for `question` | A list of 2 to 10 mappings: `key` (a lowercase letter or digit, then lowercase letters, digits and `-`, at most 32 characters; unique in the list), `label` (one line, 1 to 100 characters) and optional `description` (one line, at most 300 characters) |
+| `answer_by` | yes | `person` (the default) or `anyone` (call 2) |
+| `to` | no | Who should answer, in the form of `assignee` (one line, at most 100 characters). A hint for the inbox's "for you" filter; it limits nothing |
+| `execution` | no | The asker's live execution on the issue ([ADR 0014](0014-agent-profiles-executions-handoffs-and-reconnects.md)), by ID: filled in by ShipFR when the asker holds the issue's live claim or is its live execution's agent profile, never taken as given |
+| `actor` | yes | Who asked |
+| `agent`, `via`, `session` | as comments | ADR 0021's attribution: `via` is `cli`, `terminal`, `mcp <client>` or `web` |
+| `created_at` | yes | UTC, whole seconds, stamped under the lock |
+| `extensions` | no | Namespaces, as ADR 0001 |
+
+The **body** is the context for whoever answers: free Markdown, at most 16 KiB, possibly empty. Requests are not sealed. An ask is cooperative, as evidence is.
+
+### The resolution
+
+| Key | Required | Type and allowed values |
+| --- | --- | --- |
+| `schema_version` | yes | Integer, `1` |
+| `uid` | yes | The resolution's UID |
+| `id` | yes | `<request ID>-resolution` |
+| `project_uid` | yes | The descriptor's `uid` |
+| `issue_uid` | yes | The request's `issue_uid` |
+| `request_uid` | yes | The request's UID; another is `validation.bad_value` and the resolution resolves nothing |
+| `request_revision` | yes | `sha256:` and the 64 hex digits of the request file's bytes as the answerer was shown them |
+| `outcome` | yes | `answered` or `withdrawn` |
+| `option` | for an answered `decision`; absent otherwise | One of the request's option keys |
+| `actor` | yes | Who answered or withdrew |
+| `agent`, `via`, `session` | as comments | `via` is `web`, `terminal`, `cli`, `mcp <client>` or `elicitation <client>` |
+| `created_at` | yes | UTC, whole seconds, stamped under the lock |
+| `seal` | no | `hmac-sha256:` and 64 hex digits: [the seal](#the-seal). A resolution without one is unverified |
+| `extensions` | no | Namespaces, as ADR 0001 |
+
+The **body** is the answer to a question (required, non-blank), a decision's note, or why the request was withdrawn (both optional): free Markdown, at most 16 KiB.
+
+#### The seal
+
+`seal` is ADR 0026's seal, keyed by the same `review.key` in ShipFR's data folder, of this text. Each line ends with LF, the last included:
+
+```text
+shipfr-request-resolution-seal-v1
+schema_version=<value>
+uid=<value>
+id=<value>
+project_uid=<value>
+issue_uid=<value>
+request_uid=<value>
+request_revision=<value>
+outcome=<value>
+option=<value>
+actor=<value>
+agent=<value>
+via=<value>
+session=<value>
+created_at=<value>
+body=<value>
+```
+
+Values are as ADR 0026's: canonical JSON of the frontmatter value (mappings' keys sorted, no spaces, `null` for a key the file lacks). `body` is ADR 0026's text revision of the body (`sha256:` of its text with CRLF read as LF and blank lines at both ends left out), as a JSON string, or `null` for an empty body. The seal covers what was answered (`request_revision`) and who answered, and doesn't fit another resolution.
+
+### States, and who moves each
+
+Read from the request and its resolution file:
+
+| State | When | Who moves it there |
+| --- | --- | --- |
+| `pending` | No resolution file, or one that doesn't [count](#when-a-resolution-counts) (shown with why) | The asker: an agent through MCP or the CLI, or a person through the CLI |
+| `answered` | A resolution that counts, with `outcome: answered` | `answer_by: person`: a person, in the web, in a terminal (ADR 0026's terminal rule) or inline through MCP elicitation (call 3). `anyone`: any actor through any surface. Never the asker |
+| `withdrawn` | A resolution that counts, with `outcome: withdrawn` | The asker (the same actor, or the same agent profile), or a person from the web or a terminal, dismissing it with a reason |
+
+- **No expiry** (call 4). A request waits until someone answers or withdraws it.
+- **An answer is final.** To change it, the agent asks again.
+- **The asker's execution ending changes nothing.** The request stays pending, and the inbox shows that its execution ended. The next session reads the answer from the issue.
+
+#### A person's surfaces
+
+`via` is `web` (the service sets it for a browser call), `terminal` (the CLI with a terminal on standard input and output and without `--json`, after showing the request and asking for confirmation), or `elicitation` followed by the client's name (MCP's elicitation: the client shows the form to its user, not to the model).
+
+#### When a resolution counts
+
+A resolution counts when all of these hold:
+
+1. Its file is valid, and its `request_uid` is the request's UID.
+2. Its seal checks on this machine.
+3. It follows the rule for its outcome:
+   - **An answer:** its actor is not the request's actor, and its agent is not the request's agent when both have one. For `answer_by: person`, its `via` is a person's surface. A decision's answer names one of the request's options, and a question's answer has a body.
+   - **A withdrawal:** it is made by the request's actor or agent profile, or its `via` is a person's surface.
+
+A resolution that doesn't count is listed with the request, with why (`no_seal`, `bad_seal`, `no_key`, or the rule it breaks), and the request stays `pending`. Its name is still taken, so a new answer is refused with `request.resolved`. The hint says to remove the file by hand to answer again: ShipFR never removes a file it can't vouch for.
+
+#### Refusals
+
+| Code | When |
+| --- | --- |
+| `not_found.request` | No request has that ID or UID in the project |
+| `request.resolved` | The request already has a resolution file (the stale answer). `details.resolution` is the winner: its outcome, actor, via, time and whether it counts |
+| `conflict.stale_revision` | The request file's revision is not the one the answerer was shown (`details.field: "request"`, `details.current_revision`) |
+| `request.person_required` | An answer to an `answer_by: person` request, or a withdrawal by someone other than the asker, from a surface that isn't a person's |
+| `request.own_request` | The asker answering its own request |
+| `invalid_input` | An unknown or missing option, a question answered without text, a value out of bounds |
+
+### Asking, and learning the answer
+
+- **Asking:**
+  - MCP `issue_ask` (from SHIP-333.2) and `shipfr issue ask <ref>` write the request first, so it is durable before anything else happens.
+  - Without elicitation, the call returns at once with the request: `state: pending` and its `id`.
+  - The service's token route `askRequest` is the same call.
+- **Reading the answer:**
+  - `request show` / `request_show` (MCP from SHIP-333.2) gives the state and the resolution. MCP `request_show` takes `wait_seconds` (at most 120). `shipfr issue ask --wait <seconds>` blocks until the request is resolved or the time runs out.
+  - The service's change events (`request.created`, `request.resolved`) let a waiting reader return as soon as it is resolved, and it re-reads the file in any case.
+- **Exit code 7.** An `issue ask --wait` or `request show --wait` that times out with the request still pending exits **7**: codes 0 to 6 are taken (0 success, 1 internal, 2 invalid argument, 3 not found, 4 conflict, 5 validation, 6 store or I/O). The JSON envelope is still `ok: true`, with `state: pending`.
+- **The issue's requests.** `issue show`, the context pack, `execution show` and `execution resume` carry the issue's pending requests and those resolved since the execution started, with their answers. So a resumed session, or one that lost its memory, sees the answer on its next read.
+- **Never restarted.** Answering writes the resolution and emits `request.resolved`, and nothing else happens. No process is started, restarted or signalled. A configured action on an answer is left to run control (M4 slice 5) and is not part of this record.
+
+### Amendment to ADR 0014: a pending request makes an execution `waiting`
+
+An execution is `waiting` (alive, the agent waiting for an answer) when it is running and one of these holds:
+
+- its last entry is a Progress with a Blocker, or a Handoff with Open input, as before;
+- **or** the issue has a `pending` request whose `execution` is this execution.
+
+The state is derived, never written. [ADR 0014](0014-agent-profiles-executions-handoffs-and-reconnects.md#states-and-liveness) links here. Built by SHIP-333.2.
+
+### MCP elicitation (call 3)
+
+1. `issue_ask` writes the request, then reads the client's `elicitation` capability: the 2026-07-28 request envelope's `clientCapabilities`, or the capabilities given at `initialize` on 2025 connections.
+2. **A capable client** gets `inputRequired` with one form. A decision is a single-select of its option keys, titled with their labels, plus an optional note. A question is one text field. `requestState` carries the request's UID and revision under an HMAC (the SDK's `createRequestStateCodec`). A tampered state is refused by the SDK's hook.
+3. **On the client's retry:**
+   - **Accepted:** the answer is recorded as the resolution with `via: elicitation <client>`, and the call returns the answered request.
+   - **Declined or cancelled:** nothing is written, and the call returns the request still pending, in the inbox.
+   - **Resolved meanwhile** (in the web first): the exclusive create loses. The call returns the winning resolution and says the inline answer was not recorded.
+4. **A client without the capability,** or a 2025 shim that times out, leaves the request pending. It is the same request every other client shows.
+5. **A reconnect** loses only the in-flight form. The request is in a file, and the same `idempotency_key` returns it.
+
+A request is never a gate. Plan approval still needs ADR 0026's review from the web or a terminal. Built by SHIP-333.4.
+
+### The inbox (call 9)
+
+- **The CLI:** `shipfr inbox` lists pending requests across registered projects, newest first, with who asked, about what and since when, `to`, and the asker's execution state. `--for <name>` keeps those for a name, and `--resolved` shows the last 14 days' resolutions.
+- **The web:** `/inbox` shows the same rows, as wireframe 06, with a decision's options as buttons, a question's text box and a withdraw action. It also derives review requests: issues in a review-category state whose plan is unreviewed or stale, linking to the issue page's approval. No record is added for those.
+- Built by SHIP-333.3.
+
+### Amendment to ADR 0020: the browser answers and withdraws requests
+
+The browser may call `listRequests` and `showRequest` (reads), and `answerRequest` and `withdrawRequest` (writes). A page's write is the local user's, with `via: web`: the service drops any author the page sent, and a service that can't name its user refuses it. A token call can never claim `via: web`, so a program can't pass for a page. [ADR 0020](0020-browser-writes.md) links here. Built by SHIP-333.3; until then these methods are token-only.
+
+### The agent delegate (call 7)
+
+An issue gains one optional key, inserted before the closing `---` by `issue edit` when the file lacks it:
+
+| Key | Required | Type and allowed values |
+| --- | --- | --- |
+| `delegate` | no | The agent profile the work is delegated to: an [ADR 0014](0014-agent-profiles-executions-handoffs-and-reconnects.md#agent-profiles) profile name (a lowercase letter, then lowercase letters, digits and `-`), or null. Another value is ADR 0001's `validation.bad_value` |
+
+- **`assignee` is the accountable person.** ADR 0001 lets it name a person or an agent; from here, ShipFR's docs and clients present it as the person, and `delegate` as the agent.
+- **Derived, never stored:** the requester (the actor of the edit that set `delegate`, from the activity log) and the current attempt (the issue's live execution and claim).
+- **Claims are unchanged:** any agent may claim, because a profile proves nothing in local mode. A claim held by another agent shows as "claimed by X, delegated to Y".
+- **`issue_next`** from an MCP session with a profile skips issues delegated to another profile (call 8). Lists show every issue, with a delegate column and filter.
+- **Older ShipFR** keeps the key byte for byte and reports `metadata.unknown_key`. A v1 reader that ignores it can't misread the file, so `schema_version` stays 1 (ADR 0001, "When the version changes").
+- Built by SHIP-333.5.
+
+### Bounds
+
+| What | At most |
+| --- | --- |
+| A request's title | 200 characters, one line |
+| A request's options | 10, each key 32, label 100, description 300 characters |
+| `to` | 100 characters, one line |
+| A request's or a resolution's body | 16 KiB of UTF-8 |
+
+### Versioning: `schema_version` stays 1
+
+`.shipfr/requests/` was reserved by ADR 0001, issue files keep their meaning, and `delegate` is an ignorable key. A v0.11 ShipFR ignores the folder and keeps the key.
+
+### Examples
+
+A decision, asked by an agent through MCP:
+
+```markdown
+---
+schema_version: 1
+uid: "019aa1c2-7f00-7000-8000-000000000001"
+id: "ATL-44-q1"
+project_uid: "019a0000-0000-7000-8000-000000000000"
+issue_uid: "019a0000-0000-7000-8000-000000000044"
+kind: decision
+title: "Which threshold flags a stale index?"
+options:
+  - key: "1m"
+    label: "After 1 minute"
+  - key: "5m"
+    label: "After 5 minutes"
+    description: "Fewer false alarms on slow disks"
+answer_by: person
+to: "jo"
+execution: "ATL-44-e1"
+actor: "jo"
+agent: "claude-main"
+via: "mcp claude-code"
+session: "019aa1c2-0000-7000-8000-00000000abcd"
+created_at: "2026-12-07T10:00:00Z"
+---
+The indicator shows when the index is behind the files. One minute catches more, five minutes flickers less.
+```
+
+Its answer, from the web:
+
+```markdown
+---
+schema_version: 1
+uid: "019aa1c3-0000-7000-8000-000000000002"
+id: "ATL-44-q1-resolution"
+project_uid: "019a0000-0000-7000-8000-000000000000"
+issue_uid: "019a0000-0000-7000-8000-000000000044"
+request_uid: "019aa1c2-7f00-7000-8000-000000000001"
+request_revision: "sha256:4f1c0e…"
+outcome: answered
+option: "5m"
+actor: "jo"
+via: "web"
+created_at: "2026-12-07T10:12:31Z"
+seal: "hmac-sha256:9b2e…"
+---
+Five minutes; slow disks are common for our users.
+```
+
+A question withdrawn by its asker:
+
+```markdown
+---
+schema_version: 1
+uid: "019aa1c4-0000-7000-8000-000000000003"
+id: "ATL-44-q2-resolution"
+project_uid: "019a0000-0000-7000-8000-000000000000"
+issue_uid: "019a0000-0000-7000-8000-000000000044"
+request_uid: "019aa1c3-1000-7000-8000-000000000004"
+request_revision: "sha256:a07d…"
+outcome: withdrawn
+actor: "ship-cl"
+via: "cli"
+created_at: "2026-12-07T11:02:00Z"
+seal: "hmac-sha256:51c0…"
+---
+Found the answer in the design notes.
+```
+
+## Alternatives considered
+
+- **Appending the answer to the request file, as executions do (call 1-B):** one file, but ShipFR would edit a file another party wrote, and the seal would have to skip the asker's part.
+- **Two folders, `requests/` and `answers/` (call 1-C):** the same safety, with one more watcher and folder.
+- **Persons only (call 2-B):** would leave out this project's own pattern, a coordinator agent answering its executors.
+- **Elicited answers only for `anyone` requests (call 3-B):** the protocol shows the form to the user, and AC-3 asks for the inline answer to resolve the request.
+- **An optional `expires_at` (call 4-B):** another state derived from the clock; a crashed agent's question would vanish from the inbox.
+- **Project-level requests (call 5-B):** another numbering and file name, and no issue to give the inbox context.
+- **Asking sets `blocked` (call 6-B):** revision churn and claim-fence conflicts with the asker's own edits. `issue block --type decision` stays available.
+- **An `owner` key with `assignee` as the agent (call 7-B), or no key (7-C):** against the products taken as reference, or nothing to show before an agent starts.
+
+## Consequences
+
+- An agent's question and its answer are files in the project, committed with it, readable in any editor and kept after the agent is gone.
+- The first answer wins without a lock-free race: the file system's exclusive create decides.
+- A resolution ShipFR didn't write, or can't check, never resolves a request. Removing it is a person's step by hand.
+- `shipfr export archive` carries the request files byte for byte, as every file under `.shipfr/`, with the manifest role `other`; the archive's roles don't change ([ADR 0025](0025-a-project-exports-as-a-zip-of-its-files-with-a-manifest.md)).
+- Local mode can't promise more than ADR 0026 does: anything that runs as the user can fake a terminal or read the key. The seal tells ShipFR's own answers from files written by hand.
+- `delegate` moves the agent out of `assignee`. This workspace keeps the executor in `assignee` until SHIP-333.5 ships; moving it to `delegate` is a rules change for the founder.

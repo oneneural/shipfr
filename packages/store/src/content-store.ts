@@ -512,6 +512,30 @@ export function createFileContentStore({
 			return settleIn(evidencePath(root), write, direction);
 		},
 
+		listRequestFiles(root): Promise<IssueFolderRead> {
+			return listMarkdown(requestsPath(root));
+		},
+
+		readRequestFile(root, name): Promise<SourceRead> {
+			if (basename(name) !== name || name.startsWith(".") || !name.endsWith(".md")) {
+				return Promise.resolve({ kind: "unreadable", message: "it is not a request file name" });
+			}
+			return readRegular(join(requestsPath(root), name));
+		},
+
+		createRequestFile(
+			root,
+			name,
+			file: NewIssueFile,
+			journal?: WriteJournal,
+		): Promise<IssueCreateWrite> {
+			return createIn(requestsPath(root), name, "a request", file, journal);
+		},
+
+		settleRequestWrite(root, write, direction): Promise<void> {
+			return settleIn(requestsPath(root), write, direction);
+		},
+
 		async undoReviewWrite(root, write): Promise<void> {
 			const folder = reviewsPath(root);
 			const { file } = write;
@@ -1362,6 +1386,11 @@ function commentsPath(root: string): string {
 
 function gitLinksPath(root: string): string {
 	return join(root, ".shipfr", "git-links");
+}
+
+/** `.shipfr/requests/` of a project (ADR 0029). */
+function requestsPath(root: string): string {
+	return join(root, ".shipfr", "requests");
 }
 
 /** `.shipfr/evidence/` of a project (ADR 0026). */

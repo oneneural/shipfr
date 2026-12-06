@@ -220,6 +220,13 @@ export interface ContentReader {
 	listEvidenceFiles(root: string): Promise<IssueFolderRead>;
 	/** One entry of `.shipfr/evidence/`, by name; symbolic links are not followed. */
 	readEvidenceFile(root: string, name: string): Promise<SourceRead>;
+	/**
+	 * The names of the `*.md` entries directly in `.shipfr/requests/`, except names starting with `.` (ADR 0029):
+	 * requests and their resolutions alike.
+	 */
+	listRequestFiles(root: string): Promise<IssueFolderRead>;
+	/** One entry of `.shipfr/requests/`, by name; symbolic links are not followed. */
+	readRequestFile(root: string, name: string): Promise<SourceRead>;
 	/** The same entries as `listEvidenceFiles`, each with its stamp; nothing is opened (for the watcher's reconcile). */
 	stampEvidenceFiles(root: string): Promise<IssueStampsRead>;
 	/** The names of the `*.md` entries directly in `.shipfr/milestones/`, except names starting with `.` (ADR 0017). */
@@ -592,6 +599,23 @@ export interface ContentWriter {
 		file: NewIssueFile,
 		journal?: WriteJournal,
 	): Promise<IssueCreateWrite>;
+	/**
+	 * Writes a new entry of `.shipfr/requests/` (creating the folder when missing), a request or a resolution, as
+	 * `createReviewFile` writes a review: atomically, never over an existing file (ADR 0029). For a resolution, the
+	 * name taken is the first answer winning.
+	 */
+	createRequestFile(
+		root: string,
+		name: string,
+		file: NewIssueFile,
+		journal?: WriteJournal,
+	): Promise<IssueCreateWrite>;
+	/** `settleWrite` for a write to `.shipfr/requests/`. */
+	settleRequestWrite(
+		root: string,
+		write: Pick<WritePlan, "file" | "temps">,
+		direction: "back" | "forward",
+	): Promise<void>;
 	/** `settleWrite` for a write to `.shipfr/git-links/`. */
 	settleGitLinkWrite(
 		root: string,
@@ -1067,6 +1091,10 @@ export type KeyedOperation =
 	| "review.add"
 	/** An evidence file made (ADR 0026): its key, and the journal entry of the new file. */
 	| "evidence.add"
+	/** A request file made (ADR 0029): its key, and the journal entry of the new file. */
+	| "request.ask"
+	/** A request's resolution file made, an answer or a withdrawal (ADR 0029): its key, and the journal entry. */
+	| "request.resolve"
 	/** A milestone file made or edited (ADR 0017): its key, and the journal entry of the file. */
 	| "milestone.create"
 	| "milestone.edit"

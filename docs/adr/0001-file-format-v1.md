@@ -358,3 +358,7 @@ A project may also live in the ShipFR home (`~/ShipFR/<folder>/`), made by `ship
 ## 2026-12-06: Git link files (SHIP-331.1)
 
 [ADR 0028](0028-git-links-are-one-markdown-file-each.md) gives the reserved folder **`.shipfr/git-links/`** its meaning: one Markdown file per Git link record, `<issue ID>-g<n>.md` directly in the folder, with the frontmatter keys `schema_version`, `uid`, `id`, `project_uid`, `issue_uid`, `kind`, `source`, `actor`, `via` and `created_at`, and the optional `repository`, `remote`, `branch`, `head`, `base`, `commit`, `subject`, `url`, `number`, `state`, `merge_commit`, `paths`, `paths_truncated`, `removed`, `agent`, `session` and `extensions`. The body is an optional note. ShipFR creates a link file exclusively and never edits or removes one. Issue files don't change, and a link never changes an issue's revision. A v1 reader that doesn't know the folder ignores it, so `schema_version` stays 1.
+
+## 2026-12-07: Request files (SHIP-333.1)
+
+[ADR 0029](0029-requests-to-people-and-the-agent-delegate.md) gives the folder **`.shipfr/requests/`** its meaning: one Markdown file per request to a person, `<issue ID>-q<n>.md`, and at most one resolution beside it, `<request ID>-resolution.md`, an answer or a withdrawal sealed as a review is. Their keys are in ADR 0029. ShipFR creates each file exclusively and never edits or removes one. Issue files don't change, and a request never changes an issue's revision. A v1 reader that doesn't know the folder ignores it, so `schema_version` stays 1.

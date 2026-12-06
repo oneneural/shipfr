@@ -1,0 +1,340 @@
+import type { RequestOptionInput, RequestState } from "@shipfr/contracts";
+import type { Command } from "commander";
+import * as human from "../human.ts";
+import { collect, keyedHint, keyOf, type Runner, scopeOf } from "../runner.ts";
+import { readBody } from "./issue-input.ts";
+
+interface AskOptions {
+	readonly project?: string;
+	readonly option: string[];
+	readonly describe: string[];
+	readonly bodyFile?: string;
+	readonly answerBy?: string;
+	readonly to?: string;
+	readonly idempotencyKey?: string;
+	readonly actor?: string;
+}
+
+interface AnswerOptions {
+	readonly project?: string;
+	readonly option?: string;
+	readonly text?: string;
+	readonly bodyFile?: string;
+	readonly idempotencyKey?: string;
+	readonly actor?: string;
+}
+
+interface WithdrawOptions {
+	readonly project?: string;
+	readonly reason?: string;
+	readonly idempotencyKey?: string;
+	readonly actor?: string;
+}
+
+const STATES: readonly RequestState[] = ["pending", "answered", "withdrawn"];
+
+/** What `issue ask --help` says a request is (ADR 0029). */
+const ASK_HELP = `
+The request is one new file in .shipfr/requests/, linked to the issue and to your live execution on it; the issue
+file doesn't change. With --option it is a decision, answered by choosing one; without, a question answered in text.
+
+By default only a person answers (--answer-by person): in the web inbox, with \`shipfr request answer\` in a
+terminal, or inline in an agent's client that supports MCP elicitation. --answer-by anyone lets any actor answer from
+any surface, such as a coordinating agent. You can't answer your own request; withdraw it instead. Answering never
+starts or restarts a process: read the answer with \`shipfr request show <id>\`.`;
+
+/** What `request answer --help` and `request withdraw --help` say about a person's answer (ADR 0029). */
+const PERSON_HELP = `
+In a terminal (standard input and output, without --json) it shows the request and its revision and asks you to
+type yes; the answer is then a person's (via terminal). Anywhere else it is sent as the CLI's (via cli), which only a
+request with --answer-by anyone accepts. The answer is a new file beside the request, sealed with a key in ShipFR's
+data folder; the first answer wins, and a later one is refused (request.resolved).`;
+
+// `issue ask` and `request show|list|answer|withdraw` (ADR 0029): a durable question to a person, and its answer, as
+// files in `.shipfr/requests/`.
+export function registerAsk(cli: Runner, issue: Command): void {
+	issue
+		.command("ask <ref> <title>")
+		.description(
+			"ask a person (or anyone) a question on an issue, or for a decision with --option; it waits in the inbox",
+		)
+		.option(
+			"--option <key=label>",
+			"an option of a decision, such as --option 5m='After 5 minutes'; repeat for each (2 to 10)",
+			collect,
+			[],
+		)
+		.option(
+			"--describe <key=text>",
+			"a one-line description of an option; repeat for more",
+			collect,
+			[],
+		)
+		.option(
+			"--body-file <path>",
+			"the context for whoever answers: this file's text, or standard input's with -",
+		)
+		.option("--answer-by <who>", "person (the default) or anyone")
+		.option("--to <name>", "who should answer, as a hint for their inbox")
+		.option(
+			"--idempotency-key <key>",
+			"apply this write at most once: running it again with the same key returns the first result",
+		)
+		.option("--actor <name>", "who asks (default: SHIPFR_ACTOR, else your user name)")
+		.addHelpText("after", ASK_HELP)
+		.action(async (ref: string, title: string, _options: unknown, command: Command) => {
+			cli.ran = "issue.ask";
+			const options = command.optsWithGlobals<AskOptions>();
+			const parsed = parseOptions(options.option, options.describe);
+			if (typeof parsed === "string") return cli.usage(parsed);
+			if (
+				options.answerBy !== undefined &&
+				options.answerBy !== "person" &&
+				options.answerBy !== "anyone"
+			) {
+				return cli.usage("--answer-by takes person or anyone.");
+			}
+			let body: string | undefined;
+			if (options.bodyFile !== undefined) {
+				const read = await readBody(cli.io, `issue ask ${ref}`, options.bodyFile);
+				if (!read.ok) return cli.fail("issue.ask", read.error);
+				body = read.body;
+			}
+			const actor = cli.actorOf(options);
+			if (actor === null) {
+				return cli.usage(
+					"No actor for the request: give --actor <name> or set SHIPFR_ACTOR, such as --actor ship-cl.",
+				);
+			}
+			const outcome = await cli.io.api.askRequest({
+				scope: scopeOf(cli.io.cwd, options.project),
+				ref,
+				kind: parsed.length > 0 ? "decision" : "question",
+				title,
+				...(parsed.length > 0 ? { options: parsed } : {}),
+				...(body === undefined ? {} : { body }),
+				...(options.answerBy === undefined ? {} : { answer_by: options.answerBy }),
+				...(options.to === undefined ? {} : { to: options.to }),
+				author: { actor, via: "cli" },
+				...keyOf(options),
+			});
+			cli.report("issue.ask", keyedHint(outcome, options), (value, here) =>
+				human.requestAsk(value, here),
+			);
+		});
+}
+
+export function registerRequest(cli: Runner, program: Command): void {
+	const request = program
+		.command("request")
+		.description("see, answer and withdraw the requests agents and people ask on issues");
+
+	request
+		.command("show <id>")
+		.description("one request (ATL-44-q1) with its state, options and answer")
+		.action(async (id: string, _options: unknown, command: Command) => {
+			cli.ran = "request.show";
+			const { project } = command.optsWithGlobals<{ project?: string }>();
+			const outcome = await cli.io.api.showRequest({ scope: scopeOf(cli.io.cwd, project), id });
+			cli.report("request.show", outcome, (value, here) => human.requestShow(value, here));
+		});
+
+	request
+		.command("list")
+		.description("the project's requests, newest first: pending ones unless --state says otherwise")
+		.option("--issue <ref>", "only this issue's requests")
+		.option(
+			"--state <states>",
+			"pending, answered, withdrawn or all, comma-separated (default: pending)",
+		)
+		.action(async (_options: unknown, command: Command) => {
+			cli.ran = "request.list";
+			const options = command.optsWithGlobals<{
+				project?: string;
+				issue?: string;
+				state?: string;
+			}>();
+			const states = parseStates(options.state);
+			if (typeof states === "string") return cli.usage(states);
+			const outcome = await cli.io.api.listRequests({
+				scope: scopeOf(cli.io.cwd, options.project),
+				...(options.issue === undefined ? {} : { issue: options.issue }),
+				...(states === null ? {} : { state: states }),
+			});
+			cli.report("request.list", outcome, (value, here) => human.requestList(value, here));
+		});
+
+	request
+		.command("answer <id>")
+		.description(
+			"answer a request: a decision with --option <key>, a question with --text or --body-file; shows it first in a terminal",
+		)
+		.option("--option <key>", "the option you choose, for a decision")
+		.option("--text <answer>", "the answer, for a question; a decision's note")
+		.option("--body-file <path>", "the answer from this file, or standard input's with -")
+		.option(
+			"--idempotency-key <key>",
+			"apply this write at most once: running it again with the same key returns the first result",
+		)
+		.option("--actor <name>", "who answers (default: SHIPFR_ACTOR, else your user name)")
+		.addHelpText("after", PERSON_HELP)
+		.action(async (id: string, _options: unknown, command: Command) => {
+			cli.ran = "request.answer";
+			const options = command.optsWithGlobals<AnswerOptions>();
+			if (options.text !== undefined && options.bodyFile !== undefined) {
+				return cli.usage("Give --text or --body-file, not both.");
+			}
+			let body = options.text;
+			if (options.bodyFile !== undefined) {
+				const read = await readBody(cli.io, `request answer ${id}`, options.bodyFile);
+				if (!read.ok) return cli.fail("request.answer", read.error);
+				body = read.body;
+			}
+			const actor = cli.actorOf(options);
+			if (actor === null) {
+				return cli.usage(
+					"No actor for the answer: give --actor <name> or set SHIPFR_ACTOR, such as --actor dana.",
+				);
+			}
+			const scope = scopeOf(cli.io.cwd, options.project);
+			const shown = await confirmed(cli, "request.answer", scope, id, "Answer");
+			if (shown === null) return;
+			const outcome = await cli.io.api.answerRequest({
+				scope,
+				id,
+				request_revision: shown.revision,
+				...(options.option === undefined ? {} : { option: options.option }),
+				...(body === undefined ? {} : { body }),
+				author: { actor, via: shown.via },
+				...keyOf(options),
+			});
+			cli.report("request.answer", keyedHint(outcome, options), (value, here) =>
+				human.requestResolve(value, here),
+			);
+		});
+
+	request
+		.command("withdraw <id>")
+		.description("withdraw a request you asked, or dismiss one as a person in a terminal")
+		.option("--reason <text>", "why it is withdrawn")
+		.option(
+			"--idempotency-key <key>",
+			"apply this write at most once: running it again with the same key returns the first result",
+		)
+		.option("--actor <name>", "who withdraws it (default: SHIPFR_ACTOR, else your user name)")
+		.addHelpText("after", PERSON_HELP)
+		.action(async (id: string, _options: unknown, command: Command) => {
+			cli.ran = "request.withdraw";
+			const options = command.optsWithGlobals<WithdrawOptions>();
+			const actor = cli.actorOf(options);
+			if (actor === null) {
+				return cli.usage(
+					"No actor for the withdrawal: give --actor <name> or set SHIPFR_ACTOR, such as --actor dana.",
+				);
+			}
+			const scope = scopeOf(cli.io.cwd, options.project);
+			const shown = await confirmed(cli, "request.withdraw", scope, id, "Withdraw");
+			if (shown === null) return;
+			const outcome = await cli.io.api.withdrawRequest({
+				scope,
+				id,
+				request_revision: shown.revision,
+				...(options.reason === undefined ? {} : { reason: options.reason }),
+				author: { actor, via: shown.via },
+				...keyOf(options),
+			});
+			cli.report("request.withdraw", keyedHint(outcome, options), (value, here) =>
+				human.requestResolve(value, here),
+			);
+		});
+}
+
+/**
+ * Reads the request to answer or withdraw and the revision it names. With a terminal on standard input and output and
+ * without `--json`, a person's turn (ADR 0029): the request is shown, they type yes, and the call carries the
+ * terminal mark. Anywhere else it is the CLI's (`cli`), with no question asked. Null when it failed or wasn't
+ * confirmed (already reported).
+ */
+async function confirmed(
+	cli: Runner,
+	command: "request.answer" | "request.withdraw",
+	scope: ReturnType<typeof scopeOf>,
+	id: string,
+	verb: string,
+): Promise<{ readonly revision: string; readonly via: "terminal" | "cli" } | null> {
+	const { io } = cli;
+	const read = await io.api.showRequest({ scope, id });
+	if (!read.ok) {
+		cli.fail(command, read.error);
+		return null;
+	}
+	const revision = read.value.request.revision;
+	if (revision === null) {
+		cli.fail(command, {
+			code: "validation.failed",
+			message: `${read.value.request.file} can't be read, so it can't be ${verb === "Answer" ? "answered" : "withdrawn"}.`,
+			details: { file: read.value.request.file },
+		});
+		return null;
+	}
+	const terminal =
+		!cli.json &&
+		io.stdin.isTTY === true &&
+		io.stdout.isTTY === true &&
+		io.stdin.readLine !== undefined;
+	if (!terminal) return { revision, via: "cli" };
+	if (read.value.request.state !== "pending") return { revision, via: "terminal" };
+	io.stdout.write(human.requestShow(read.value, cli.ctx));
+	io.stdout.write(`\n${verb} ${read.value.request.id} as shown above? Type yes to confirm: `);
+	const answer = (await io.stdin.readLine?.()) ?? null;
+	if (answer === null || !/^\s*y(es)?\s*$/i.test(answer)) {
+		cli.fail(command, {
+			code: "invalid_input",
+			message: "Not confirmed, so nothing was written.",
+			hint: "Run it again and type yes to confirm.",
+			details: { field: "confirmation" },
+		});
+		return null;
+	}
+	return { revision, via: "terminal" };
+}
+
+/** `--option key=label` and `--describe key=text` as a decision's options, or a usage message. */
+function parseOptions(
+	given: readonly string[],
+	described: readonly string[],
+): RequestOptionInput[] | string {
+	const options: { key: string; label: string; description?: string }[] = [];
+	for (const entry of given) {
+		const at = entry.indexOf("=");
+		if (at <= 0 || at === entry.length - 1) {
+			return `--option takes key=label, such as --option 5m='After 5 minutes'; found ${JSON.stringify(entry)}.`;
+		}
+		options.push({ key: entry.slice(0, at).trim(), label: entry.slice(at + 1).trim() });
+	}
+	for (const entry of described) {
+		const at = entry.indexOf("=");
+		const key = at <= 0 ? "" : entry.slice(0, at).trim();
+		const option = options.find((one) => one.key === key);
+		if (option === undefined || at === entry.length - 1) {
+			return `--describe takes key=text for one of the --option keys; found ${JSON.stringify(entry)}.`;
+		}
+		option.description = entry.slice(at + 1).trim();
+	}
+	return options;
+}
+
+/** `--state` as the states to list: pending when left out, every state for `all`; a usage message when unknown. */
+function parseStates(given: string | undefined): RequestState[] | null | string {
+	if (given === undefined) return ["pending"];
+	const names = given
+		.split(",")
+		.map((name) => name.trim())
+		.filter((name) => name !== "");
+	if (names.includes("all")) return null;
+	const unknown = names.filter((name) => !(STATES as readonly string[]).includes(name));
+	if (unknown.length > 0 || names.length === 0) {
+		return `--state takes pending, answered, withdrawn or all; found ${JSON.stringify(given)}.`;
+	}
+	return names as RequestState[];
+}

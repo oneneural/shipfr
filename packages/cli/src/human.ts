@@ -20,6 +20,7 @@ export * from "./human/mcp.ts";
 export * from "./human/milestone.ts";
 export * from "./human/project.ts";
 export * from "./human/rank.ts";
+export * from "./human/request.ts";
 export * from "./human/review.ts";
 export * from "./human/search.ts";
 export * from "./human/service.ts";

@@ -160,6 +160,40 @@ const validInputs: Record<keyof ShipfrApi, unknown> = {
 		idempotency_key: "k-e",
 	},
 	listEvidence: { scope, ref: "ATL-1" },
+	askRequest: {
+		scope,
+		ref: "ATL-1",
+		kind: "decision",
+		title: "Which port?",
+		body: "The service needs one.\n",
+		options: [
+			{ key: "a", label: "4660" },
+			{ key: "b", label: "4670", description: "Further from the others." },
+		],
+		answer_by: "person",
+		to: "dana",
+		author: { actor: "ship-cl", via: "mcp claude-code", agent: "ship-cl", session: "s-1" },
+		idempotency_key: "k-q",
+	},
+	showRequest: { scope, id: "ATL-1-q1" },
+	listRequests: { scope, issue: "ATL-1", state: ["pending", "answered"] },
+	answerRequest: {
+		scope,
+		id: "ATL-1-q1",
+		request_revision: `sha256:${"b".repeat(64)}`,
+		option: "a",
+		body: "4660, it is free.\n",
+		author: { actor: "dana", via: "terminal" },
+		idempotency_key: "k-qa",
+	},
+	withdrawRequest: {
+		scope,
+		id: "ATL-1-q1",
+		request_revision: `sha256:${"b".repeat(64)}`,
+		reason: "Found it in the docs.",
+		author: { actor: "ship-cl", via: "cli" },
+		idempotency_key: "k-qw",
+	},
 	listMilestones: { scope },
 	showMilestone: { scope, ref: "m-1" },
 	createMilestone: { scope, title: "Launch", status: "open", due: "2026-12-20", body: "x\n" },
@@ -444,6 +478,37 @@ describe("the service's API routes", () => {
 		const answer = await response.text();
 		expect(answer).not.toContain(HOLDER.token);
 		expect(calls).toStrictEqual([]);
+	});
+
+	it.each(["askRequest", "answerRequest", "withdrawRequest"] as const)(
+		"refuses a token call to %s that claims to answer as the web page (ADR 0029)",
+		async (method) => {
+			const { api, calls } = recordingApi();
+			const { send } = setup(api);
+			const input = validInputs[method] as { author: object };
+			const response = await send(API_ROUTES[method], {
+				body: { ...input, author: { ...input.author, via: "web" } },
+			});
+			expect(response.status).toBe(400);
+			expect(await response.json()).toMatchObject({
+				ok: false,
+				error: { code: "invalid_input", details: { field: "author.via" } },
+			});
+			expect(calls).toStrictEqual([]);
+		},
+	);
+
+	it.each([
+		["not_found.request", 404],
+		["request.resolved", 409],
+		["request.person_required", 422],
+		["request.own_request", 422],
+	])("answers a request's %s failure with HTTP %i", async (code, httpStatus) => {
+		const failure = { ok: false, error: { code, message: "m" } };
+		const { send } = setup(recordingApi(failure as Outcome<unknown>).api);
+		const response = await send(API_ROUTES.answerRequest, { body: validInputs.answerRequest });
+		expect(response.status).toBe(httpStatus);
+		expect(await response.json()).toStrictEqual(failure);
 	});
 
 	it("names the fields a body gets wrong", async () => {

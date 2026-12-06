@@ -94,6 +94,29 @@ const inputs: { [K in keyof ShipfrApi]: Parameters<ShipfrApi[K]> } = {
 		},
 	],
 	listEvidence: [{ scope: { cwd: "/a" }, ref: "ATL-1" }],
+	askRequest: [
+		{
+			scope: { cwd: "/a" },
+			ref: "ATL-1",
+			kind: "question",
+			title: "Which port?",
+			author: { actor: "ship-cl", via: "cli" },
+		},
+	],
+	showRequest: [{ scope: { cwd: "/a" }, id: "ATL-1-q1" }],
+	listRequests: [{ scope: { cwd: "/a" }, state: ["pending"] }],
+	answerRequest: [
+		{
+			scope: { cwd: "/a" },
+			id: "ATL-1-q1",
+			request_revision: `sha256:${"b".repeat(64)}`,
+			body: "4660.",
+			author: { actor: "dana", via: "terminal" },
+		},
+	],
+	withdrawRequest: [
+		{ scope: { cwd: "/a" }, id: "ATL-1-q1", request_revision: `sha256:${"b".repeat(64)}` },
+	],
 	listMilestones: [{ scope: { cwd: "/a" } }],
 	showMilestone: [{ scope: { cwd: "/a" }, ref: "m-1" }],
 	createMilestone: [{ scope: { cwd: "/a" }, title: "Launch", due: "2026-12-20" }],

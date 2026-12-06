@@ -1,6 +1,6 @@
 # ADR 0020: Browser writes
 
-- **Status:** Proposed, 2026-12-04 (answers 1-A, 2-A, 3-A). Its cookie superseded 2026-12-05 by [ADR 0023](0023-the-board-opens-without-signing-in.md): the browser's list and checks below hold for a request without the token, with no sign-in. Amended 2026-12-05 by SHIP-305.5 ([the browser edits a document's source](#2026-12-05-the-browser-edits-a-documents-source-ship-3055)) and SHIP-301 ([the browser archives and unarchives a project](#2026-12-05-the-browser-archives-and-unarchives-a-project-ship-301)), and 2026-12-06 by SHIP-329.2 ([the browser reviews a plan](#2026-12-06-the-browser-reviews-a-plan-ship-3292)), SHIP-329.3 ([the browser records evidence](#2026-12-06-the-browser-records-evidence-ship-3293)) and SHIP-331.4 ([the browser links Git](#2026-12-06-the-browser-links-git-ship-3314))
+- **Status:** Proposed, 2026-12-04 (answers 1-A, 2-A, 3-A). Its cookie superseded 2026-12-05 by [ADR 0023](0023-the-board-opens-without-signing-in.md): the browser's list and checks below hold for a request without the token, with no sign-in. Amended 2026-12-05 by SHIP-305.5 ([the browser edits a document's source](#2026-12-05-the-browser-edits-a-documents-source-ship-3055)) and SHIP-301 ([the browser archives and unarchives a project](#2026-12-05-the-browser-archives-and-unarchives-a-project-ship-301)), and 2026-12-06 by SHIP-329.2 ([the browser reviews a plan](#2026-12-06-the-browser-reviews-a-plan-ship-3292)), SHIP-329.3 ([the browser records evidence](#2026-12-06-the-browser-records-evidence-ship-3293)) and SHIP-331.4 ([the browser links Git](#2026-12-06-the-browser-links-git-ship-3314)), and 2026-12-07 by [ADR 0029](0029-requests-to-people-and-the-agent-delegate.md) ([the browser answers and withdraws requests](#2026-12-07-the-browser-answers-and-withdraws-requests-adr-0029))
 - **Date:** 2026-12-04
 - **Task:** SHIP-289.2, M3 slice 1 (SHIP-289)
 - **Deciders:** the maintainers
@@ -243,3 +243,7 @@ While the view is sorted by anything but the manual order, the web offers no mov
 ## 2026-12-06: the browser reads a project's broken links (SHIP-330.3)
 
 `listDocLinks` joins the browser's list as a read: the docs view lists the project's broken and ambiguous document links ([ADR 0027](0027-connected-documents.md#2026-12-06-broken-and-ambiguous-links-as-built-ship-3303)). It writes nothing, so it needs no user and no confirmation. Nothing else is added.
+
+## 2026-12-07: the browser answers and withdraws requests (ADR 0029)
+
+`listRequests` and `showRequest` join the browser's list as reads, and `answerRequest` and `withdrawRequest` as writes, as [ADR 0029](0029-requests-to-people-and-the-agent-delegate.md#amendment-to-adr-0020-the-browser-answers-and-withdraws-requests) records: a page's answer is the local user's, with `via: web`, and a token call can never claim `via: web`. The methods join the list with the inbox (SHIP-333.3); until then they are token-only, and the service already refuses a token call that claims `via: web`.

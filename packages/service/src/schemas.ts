@@ -6,8 +6,10 @@ import {
 	type AddEvidenceInput,
 	type AddGitLinkInput,
 	type AddProjectInput,
+	type AnswerRequestInput,
 	type AppendDocInput,
 	type ArchiveProjectInput,
+	type AskRequestInput,
 	type BindRepositoryInput,
 	type CheckImportBundleInput,
 	type ClaimIssueInput,
@@ -32,6 +34,7 @@ import {
 	type ListGitLinksInput,
 	type ListIssuesInput,
 	type ListMilestonesInput,
+	type ListRequestsInput,
 	type ListReviewsInput,
 	type MountDocsInput,
 	type NextIssueInput,
@@ -57,6 +60,7 @@ import {
 	type ShowImageInput,
 	type ShowIssueInput,
 	type ShowMilestoneInput,
+	type ShowRequestInput,
 	type ShowWorkflowInput,
 	type StartExecutionInput,
 	type SubmitIssueInput,
@@ -65,6 +69,7 @@ import {
 	type UpdateDocInput,
 	type UseWorkflowInput,
 	type ValidateWorkflowInput,
+	type WithdrawRequestInput,
 } from "@shipfr/contracts";
 import { z } from "zod";
 
@@ -363,6 +368,75 @@ const addEvidence = exact<AddEvidenceInput>()(
 
 const listEvidence = exact<ListEvidenceInput>()(
 	z.strictObject({ scope: scope.readonly(), ref: text }),
+);
+
+// Requests (ADR 0029): who asks, answers or withdraws, as a comment names it. A page's author is set by the service
+// (from SHIP-333.3), and a token call can never claim `via: web`, which the dispatch checks before core sees it.
+const requestAuthor = z
+	.strictObject({
+		actor: text,
+		via: text,
+		agent: text.exactOptional(),
+		session: text.exactOptional(),
+	})
+	.readonly();
+
+const askRequest = exact<AskRequestInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		ref: text,
+		kind: z.enum(["question", "decision"]),
+		title: text,
+		body: text.exactOptional(),
+		options: z
+			.array(
+				z.strictObject({ key: text, label: text, description: text.exactOptional() }).readonly(),
+			)
+			.readonly()
+			.exactOptional(),
+		answer_by: z.enum(["person", "anyone"]).exactOptional(),
+		to: text.exactOptional(),
+		author: requestAuthor,
+		idempotency_key: text.exactOptional(),
+	}),
+);
+
+const showRequest = exact<ShowRequestInput>()(
+	z.strictObject({ scope: scope.readonly(), id: text }),
+);
+
+const listRequests = exact<ListRequestsInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		issue: text.exactOptional(),
+		state: z
+			.array(z.enum(["pending", "answered", "withdrawn"]))
+			.readonly()
+			.exactOptional(),
+	}),
+);
+
+const answerRequest = exact<AnswerRequestInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		id: text,
+		request_revision: text,
+		option: text.exactOptional(),
+		body: text.exactOptional(),
+		author: requestAuthor.exactOptional(),
+		idempotency_key: text.exactOptional(),
+	}),
+);
+
+const withdrawRequest = exact<WithdrawRequestInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		id: text,
+		request_revision: text,
+		reason: text.exactOptional(),
+		author: requestAuthor.exactOptional(),
+		idempotency_key: text.exactOptional(),
+	}),
 );
 
 const listComments = exact<ListCommentsInput>()(
@@ -804,6 +878,11 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	listReviews,
 	addEvidence,
 	listEvidence,
+	askRequest,
+	showRequest,
+	listRequests,
+	answerRequest,
+	withdrawRequest,
 	listMilestones,
 	showMilestone,
 	createMilestone,

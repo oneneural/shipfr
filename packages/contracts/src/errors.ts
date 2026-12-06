@@ -16,6 +16,7 @@ export type ErrorCode =
 	| "not_found.execution"
 	| "not_found.milestone"
 	| "not_found.heading"
+	| "not_found.request"
 	| "scope.no_project"
 	| "scope.ambiguous"
 	| "identity.ambiguous_id"
@@ -61,6 +62,9 @@ export type ErrorCode =
 	| "workflow.transition_refused"
 	| "edit.refused"
 	| "review.person_required"
+	| "request.resolved"
+	| "request.person_required"
+	| "request.own_request"
 	| "import.source_invalid"
 	| "import.unmapped_status"
 	| "import.records_invalid"
@@ -120,6 +124,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"not_found.execution": "not_found",
 	"not_found.milestone": "not_found",
 	"not_found.heading": "not_found",
+	"not_found.request": "not_found",
 	"scope.no_project": "not_found",
 	"scope.ambiguous": "ambiguous_project",
 	"identity.ambiguous_id": "ambiguous_issue",
@@ -165,6 +170,9 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"workflow.transition_refused": "validation_failed",
 	"edit.refused": "validation_failed",
 	"review.person_required": "validation_failed",
+	"request.resolved": "conflict",
+	"request.person_required": "validation_failed",
+	"request.own_request": "validation_failed",
 	"import.source_invalid": "validation_failed",
 	"import.unmapped_status": "validation_failed",
 	"import.records_invalid": "validation_failed",

@@ -77,6 +77,8 @@ import { rankIssue } from "./rank-issue.ts";
 import { readyIssues } from "./ready.ts";
 import { relocateProject } from "./relocate-project.ts";
 import { staleWarning } from "./repositories.ts";
+import { listRequests, showRequest } from "./request-reads.ts";
+import { answerRequest, askRequest, withdrawRequest } from "./request-writes.ts";
 import { listReviews } from "./review-reads.ts";
 import { reviewPlan } from "./review-writes.ts";
 import { resolveProject } from "./scope.ts";
@@ -435,6 +437,25 @@ export function createShipfr(ports: Ports): Shipfr {
 					listEvidence({ content: reader.content, seals: ports.seals }, project, input),
 				),
 			),
+		// A request is a new file in `.shipfr/requests/`, and its resolution one beside it, sealed (ADR 0029).
+		askRequest: ({ scope, ...input }) =>
+			guard(() => inProject(scope, "write", (project) => askRequest(ports, project, input))),
+		showRequest: ({ scope, ...input }) =>
+			guard(() =>
+				inProject(scope, "read", (project) =>
+					showRequest({ content: reader.content, seals: ports.seals }, project, input),
+				),
+			),
+		listRequests: ({ scope, ...input }) =>
+			guard(() =>
+				inProject(scope, "read", (project) =>
+					listRequests({ content: reader.content, seals: ports.seals }, project, input),
+				),
+			),
+		answerRequest: ({ scope, ...input }) =>
+			guard(() => inProject(scope, "write", (project) => answerRequest(ports, project, input))),
+		withdrawRequest: ({ scope, ...input }) =>
+			guard(() => inProject(scope, "write", (project) => withdrawRequest(ports, project, input))),
 		// Milestone files and the issues whose progress they derive: read through the reader only (ADR 0017).
 		listMilestones: ({ scope }) =>
 			guard(() => inProject(scope, "read", (project) => listMilestones(reader.content, project))),
