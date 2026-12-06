@@ -497,16 +497,19 @@ export async function editIssue(
 				// A reopen (ADR 0026, Reopening): out of a `done`-category state into one in neither `done` nor `canceled`.
 				const reopening = move !== undefined && isReopen(workflow.value, previousStatus, move.to);
 				const reopenReason = reopenAsked.value?.reason ?? null;
-				if (reopenReason !== null && !reopening) {
+				// A status that isn't changing (a move sent again once it landed) is unchanged, its reason with it.
+				if (reopenReason !== null && move !== undefined && !reopening) {
 					return failure(
 						"invalid_input",
-						`A reopen's reason is for a move out of Done, and ${move === undefined ? `${shown}'s status isn't changing` : `${shown}'s move to ${move.to} isn't one`}. Nothing was written.`,
+						`A reopen's reason is for a move out of Done, and ${shown}'s move to ${move.to} isn't one. Nothing was written.`,
 						{
 							hint: "Leave out the reason (--reason), or give it with --override when you override the workflow's rules.",
 							details: { field: "reopen.reason" },
 						},
 					);
 				}
+				// The moment a move's reviews are stamped with: one, so a reopen's answer and its review agree to the second.
+				const reviewedAt = wholeSeconds(ports.clock.now());
 				let reopen: IssueReopen | undefined;
 				if (reopening) {
 					// What the reopen does, read under the lock: every record from before goes stale, approvals of the plan as
@@ -529,6 +532,8 @@ export async function editIssue(
 							evidence: evidenced.value,
 							plan: readPlan(bodyAfter())?.revision ?? null,
 							claim: fence === null ? null : liveClaimOf(fence, ports.clock.now()),
+							reopenedAt: reviewedAt,
+							would: check || dryRun,
 						}),
 					};
 				}
@@ -549,11 +554,19 @@ export async function editIssue(
 					}
 					const who = holder?.actor ?? actor;
 					if (who === null) {
+						// A review must name who made it (ADR 0026), and nothing here may choose a name. A browser's move names the
+						// user the service runs as (ADR 0020); a service that can't name its user can't record a reopen, as it
+						// can't record a reset, so a terminal must make that move.
+						const fromWeb = reopenAsked.value?.via === "web";
 						return failure(
 							"invalid_input",
-							`${overriding ? "An override's" : "A reopen's"} review names who moved the issue, and this move names no one. Nothing was written.`,
+							fromWeb
+								? `This service can't tell which user it runs as, so it can't record who reopened ${shown}. Nothing was written.`
+								: `${overriding ? "An override's" : "A reopen's"} review names who moved the issue, and this move names no one. Nothing was written.`,
 							{
-								hint: "Send an actor (the CLI's --actor, SHIPFR_ACTOR or your user name) or a claim holder.",
+								hint: fromWeb
+									? `Run \`shipfr issue move ${shown} --to ${move.to}\` in a terminal instead.`
+									: "Send an actor (the CLI's --actor, SHIPFR_ACTOR or your user name) or a claim holder.",
 								details: { field: "actor" },
 							},
 						);
@@ -561,7 +574,7 @@ export async function editIssue(
 					const common = {
 						issueUid: detail.uid,
 						issueId: detail.id,
-						createdAt: wholeSeconds(ports.clock.now()),
+						createdAt: reviewedAt,
 						planRevision: readPlan(bodyAfter())?.revision ?? null,
 						from: move.from ?? "",
 						to: move.to,

@@ -56,6 +56,7 @@ async function atlas(workflow = "software") {
 		ROOT,
 		descriptorText(ATLAS_UID, "ATL", "Atlas", [`workflow: ${workflow}`]),
 	);
+	if (workflow.endsWith(".md")) content.workflow(ROOT, workflow, GATED);
 	content.issue(ROOT, "ATL-1-one.md", issue(1, "done"));
 	content.issue(ROOT, "ATL-2-two.md", issueText(2, { status: "triage" }));
 	const ports = memoryPorts(
@@ -129,6 +130,32 @@ const CONSEQUENCES = [
 	"The issue has no claim, and the reopen takes none",
 	"No record was edited or deleted",
 ];
+
+const WOULD = [
+	"ATL-1-ev1 would be stale (reopened) and no longer count: Done would need new evidence",
+	"ATL-1-r1 would still approve the plan while it is unchanged",
+	"The issue has no claim, and the reopen would take none",
+	"No record would be edited or deleted",
+];
+
+/** Done needs observed evidence on every criterion; the other states need nothing. */
+const GATED = [
+	"---",
+	"schema_version: 1",
+	'name: "Gated"',
+	"states:",
+	"  - slug: doing",
+	'    label: "Doing"',
+	"    category: started",
+	"    next: any",
+	"  - slug: done",
+	'    label: "Done"',
+	"    category: done",
+	"    next: any",
+	"    requires: [observed_evidence]",
+	"---",
+	"",
+].join("\n");
 
 describe("what a reopen is (ADR 0026)", () => {
 	it("is a move from a done state to one in neither done nor canceled", async () => {
@@ -280,8 +307,10 @@ describe("a reopen's review and consequences (SHIP-329.6)", () => {
 		const before = t.text();
 		const checked = value(await t.edit({ status: "ready", check: true, actor: "dana" }));
 		expect(checked.reopen).toMatchObject({ review: null, evidence: ["ATL-1-ev1"] });
+		// A check and a dry run write nothing, so they say what the reopen would do.
+		expect(checked.reopen?.consequences).toStrictEqual(WOULD);
 		const dry = value(await t.edit({ status: "ready", dry_run: true, actor: "dana" }));
-		expect(dry.reopen).toMatchObject({ review: "ATL-1-r2", consequences: CONSEQUENCES });
+		expect(dry.reopen).toMatchObject({ review: "ATL-1-r2", consequences: WOULD });
 		expect(t.text()).toBe(before);
 		expect(t.reviews()).toStrictEqual(["ATL-1-r1.md"]);
 	});
@@ -361,5 +390,93 @@ describe("a killed reopen write leaves all or none (SHIP-329.6)", () => {
 				expect.objectContaining({ file: "ATL-1-r3.md", direction: "forward" }),
 			]),
 		);
+	});
+});
+
+describe("a reopen and the evidence gates (SHIP-329.6, AC-2)", () => {
+	it("leaves earlier evidence no longer satisfying Done's evidence gate, until new evidence is recorded", async () => {
+		const t = await atlas("gated.md");
+		value(await t.edit({ status: "doing", actor: "dana" }));
+		const refused = error(await t.edit({ status: "done", actor: "dana" }));
+		expect(refused.code).toBe("workflow.transition_refused");
+		expect(
+			((refused.details?.reasons ?? []) as { code: string; message: string }[]).map(
+				(r) => r.message,
+			),
+		).toStrictEqual([
+			"AC-1's evidence ATL-1-ev1 is stale: the issue was reopened",
+			"AC-2's evidence ATL-1-ev1 is stale: the issue was reopened",
+		]);
+		t.tick();
+		value(
+			await t.api.addEvidence({
+				scope,
+				ref: "ATL-1",
+				criteria: ["AC-1", "AC-2"],
+				outcome: "passed",
+				source: "ci: run 813",
+				author: { actor: "ci", via: "cli" },
+			}),
+		);
+		expect(value(await t.edit({ status: "done", actor: "dana" })).issue.status).toBe("done");
+	});
+});
+
+describe("a reopen's answer agrees with staleness to the second (SHIP-329.6)", () => {
+	it("names as stale only evidence recorded before the reopen's second, as the issue then shows", async () => {
+		const t = await atlas();
+		// Recorded in the same second the reopen is about to be stamped with.
+		value(
+			await t.api.addEvidence({
+				scope,
+				ref: "ATL-1",
+				criteria: ["AC-1"],
+				outcome: "passed",
+				source: "ci: run 813",
+				author: { actor: "ci", via: "cli" },
+			}),
+		);
+		const moved = value(await t.edit({ status: "ready", actor: "dana" }));
+		expect(moved.reopen?.evidence).toStrictEqual(["ATL-1-ev1"]);
+		expect(moved.reopen?.consequences).toContain(
+			"ATL-1-ev2 was recorded in the reopen's second or later, so it still counts",
+		);
+		const shown = await t.show();
+		expect(
+			shown.evidence?.criteria.map((c) => [c.id, c.current?.id ?? null, c.stale.map((e) => e.id)]),
+		).toStrictEqual([
+			["AC-1", "ATL-1-ev2", ["ATL-1-ev1"]],
+			["AC-2", null, ["ATL-1-ev1"]],
+		]);
+	});
+});
+
+describe("a reopen sent again, and one nobody can be named for (SHIP-329.6)", () => {
+	it("answers a move sent again with its reason, once it landed, as unchanged", async () => {
+		const t = await atlas();
+		const input = { status: "ready", reopen: { reason: "It broke again." }, actor: "dana" };
+		expect(value(await t.edit(input)).reopen?.review).toBe("ATL-1-r2");
+		const again = value(await t.edit(input));
+		expect(again.change).toBe("unchanged");
+		expect(again.reopen).toBeUndefined();
+		expect(t.reviews()).toStrictEqual(["ATL-1-r1.md", "ATL-1-r2.md"]);
+	});
+
+	it("refuses a browser's reopen when the service can't name its user, naming the terminal's command", async () => {
+		const t = await atlas();
+		const before = t.text();
+		expect(error(await t.edit({ status: "ready", reopen: { via: "web" } }))).toMatchObject({
+			code: "invalid_input",
+			message:
+				"This service can't tell which user it runs as, so it can't record who reopened ATL-1. Nothing was written.",
+			hint: "Run `shipfr issue move ATL-1 --to ready` in a terminal instead.",
+			details: { field: "actor" },
+		});
+		// A move that isn't a reopen needs no name, as before.
+		expect(value(await t.edit({ status: "triage", reopen: { via: "web" } }, "ATL-2")).change).toBe(
+			"unchanged",
+		);
+		expect(t.text()).toBe(before);
+		expect(t.reviews()).toStrictEqual(["ATL-1-r1.md"]);
 	});
 });

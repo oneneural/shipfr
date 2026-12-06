@@ -579,14 +579,17 @@ function staleFor(
 	if (now === undefined || now.removed || now.digest !== criterion.text_sha256) {
 		reasons.push("criterion_changed");
 	}
-	if (
-		basis.reopenedAt !== null &&
-		file.createdAt !== null &&
-		Date.parse(file.createdAt) < Date.parse(basis.reopenedAt)
-	) {
-		reasons.push("reopened");
-	}
+	if (basis.reopenedAt !== null && staleByReopen(file, basis.reopenedAt)) reasons.push("reopened");
 	return reasons;
+}
+
+/**
+ * Whether a record is stale from a reopen at `reopenedAt` (ADR 0026): recorded before the reopen's second. Both times
+ * are whole seconds, so a record from the same second, or from a clock that stepped back, still stands. The one rule
+ * for staleness and for what a reopen's answer says it makes stale.
+ */
+export function staleByReopen(file: Pick<EvidenceFile, "createdAt">, reopenedAt: string): boolean {
+	return file.createdAt !== null && Date.parse(file.createdAt) < Date.parse(reopenedAt);
 }
 
 /** A record as results show it, each criterion with why it is stale for it. */

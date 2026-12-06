@@ -1,5 +1,5 @@
 import type { ClaimView, IssueReopen, WorkflowDefinition } from "@shipfr/contracts";
-import type { EvidenceFile } from "./evidence.ts";
+import { type EvidenceFile, staleByReopen } from "./evidence.ts";
 import { issueReviewsOf, type ReviewFile } from "./reviews.ts";
 
 // ADR 0026, Reopening (call D): a move out of Done writes a `reopened` review, and its answer states what that does.
@@ -18,17 +18,23 @@ export function isReopen(workflow: WorkflowDefinition, from: string | null, to: 
 }
 
 /**
- * A reopen's consequences, as every client states them: the issue's evidence records from before (all of them, now
- * stale), the verified approvals of the plan as it stands (they still count), and the claim (unchanged). `plan` is the
- * plan's revision as the move leaves it; `claim` the issue's live claim.
+ * A reopen's consequences, as every client states them: the evidence records the reopen makes stale (those recorded
+ * before `reopenedAt`, the reopen review's `created_at`, by the same rule as staleness), the verified approvals of the
+ * plan as it stands (they still count), and the claim (unchanged). `plan` is the plan's revision as the move leaves
+ * it; `claim` the issue's live claim; `would` words them for a check or a dry run, which write nothing.
  */
 export function reopenConsequences(input: {
 	readonly reviews: readonly ReviewFile[];
 	readonly evidence: readonly EvidenceFile[];
 	readonly plan: string | null;
 	readonly claim: ClaimView | null;
+	readonly reopenedAt: string;
+	readonly would: boolean;
 }): Omit<IssueReopen, "review" | "reason"> {
-	const evidence = input.evidence.flatMap((file) => (file.id === null ? [] : [file.id]));
+	const ids = (files: readonly EvidenceFile[]) =>
+		files.flatMap((file) => (file.id === null ? [] : [file.id]));
+	const evidence = ids(input.evidence.filter((file) => staleByReopen(file, input.reopenedAt)));
+	const standing = ids(input.evidence.filter((file) => !staleByReopen(file, input.reopenedAt)));
 	const approvals = issueReviewsOf(input.reviews, input.plan)
 		.reviews.filter(
 			(view) =>
@@ -37,22 +43,39 @@ export function reopenConsequences(input: {
 				view.plan_revision === input.plan,
 		)
 		.map((view) => view.id);
-	const { claim } = input;
+	const { claim, would } = input;
+	const one = (words: readonly string[], single: string, many: string) =>
+		words.length === 1 ? single : many;
 	return {
 		evidence,
 		approvals,
 		claim,
 		consequences: [
 			evidence.length === 0
-				? "There is no evidence to make stale: Done needs evidence recorded from now on"
-				: `${listed(evidence)} ${evidence.length === 1 ? "is" : "are"} now stale (reopened) and no longer ${evidence.length === 1 ? "counts" : "count"}: Done needs new evidence`,
+				? would
+					? "There is no evidence to make stale: Done would need evidence recorded from then on"
+					: "There is no evidence to make stale: Done needs evidence recorded from now on"
+				: would
+					? `${listed(evidence)} would be stale (reopened) and no longer ${one(evidence, "count", "count")}: Done would need new evidence`
+					: `${listed(evidence)} ${one(evidence, "is", "are")} now stale (reopened) and no longer ${one(evidence, "counts", "count")}: Done needs new evidence`,
+			...(standing.length === 0
+				? []
+				: [
+						`${listed(standing)} ${one(standing, "was", "were")} recorded in the reopen's second or later, so ${one(standing, "it", "they")} ${would ? "would still count" : one(standing, "still counts", "still count")}`,
+					]),
 			approvals.length === 0
 				? "The plan has no approval to keep"
-				: `${listed(approvals)} still ${approvals.length === 1 ? "approves" : "approve"} the plan while it is unchanged`,
+				: would
+					? `${listed(approvals)} would still approve the plan while it is unchanged`
+					: `${listed(approvals)} still ${one(approvals, "approves", "approve")} the plan while it is unchanged`,
 			claim === null
-				? "The issue has no claim, and the reopen takes none"
-				: `${claim.actor}'s claim is unchanged`,
-			"No record was edited or deleted",
+				? would
+					? "The issue has no claim, and the reopen would take none"
+					: "The issue has no claim, and the reopen takes none"
+				: would
+					? `${claim.actor}'s claim would be unchanged`
+					: `${claim.actor}'s claim is unchanged`,
+			would ? "No record would be edited or deleted" : "No record was edited or deleted",
 		],
 	};
 }

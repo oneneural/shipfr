@@ -524,9 +524,9 @@ hint: Fix each reason, then move it again; --check (check: true over MCP) answer
   `issue show` and `issue reviews` list the override with its move, reason and skipped reasons; `activity` says `moved ATL-42 from Review to Done by override: <reason> (<review ID>)`.
   `--override` without `--reason`, or `--reason` on an `issue edit` without `--status`, is a usage error (exit 2).
 - **A reopen**, a move from a Done state to one that is neither Done nor Canceled, writes a `reopened` review with the move, both or neither ([ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#2026-12-07-reopening-as-built-ship-3296)).
-  `--reason <text>` without `--override` is the reopen's reason (optional; on a move that isn't a reopen, `invalid_input` with `details.field: "reopen.reason"`, exit 2); with `--override`, the override's reason is the reopen's too, and an override that skipped something writes both reviews.
+  `--reason <text>` without `--override` is the reopen's reason (optional; on a move that isn't a reopen, `invalid_input` with `details.field: "reopen.reason"`, exit 2; a move sent again once it landed is `unchanged`); with `--override`, the override's reason is the reopen's too, and an override that skipped something writes both reviews.
   The CLI sends `reopen.via` as for an override (`terminal` or `cli`).
-  `IssueEdit.reopen` is `{ "review", "reason", "evidence", "approvals", "claim", "consequences" }`: the review's ID (null with `--check`), the evidence records now stale, the approvals that still count, the live claim (null when there is none) and the sentences below. The `issue.edited` event names the review in `review`, and both in `reviews` with an override.
+  `IssueEdit.reopen` is `{ "review", "reason", "evidence", "approvals", "claim", "consequences" }`: the review's ID (null with `--check`), the evidence records now stale (recorded before the reopen's second, as `issue show` then shows them; a later one is named as still counting), the approvals that still count, the live claim (null when there is none) and the sentences below. The `issue.edited` event names the review in `review`, and both in `reviews` with an override.
   Text, for `issue move` and `issue edit --status`:
 
 ```
@@ -540,7 +540,7 @@ What the reopen does
   - No record was edited or deleted
 ```
 
-  `--check` says `ATL-44 can move from Done to In Progress, reopening it.` and `What the reopen would do`, and writes nothing.
+  `--check` says `ATL-44 can move from Done to In Progress, reopening it.` and `What the reopen would do`, with each sentence worded as would (`... would be stale (reopened) ...`, `No record would be edited or deleted`), and writes nothing.
   `issue show` and `issue reviews` list the reopen (`ATL-44-r4  reopened Done to In Progress  verified  dana (cli)`, then its reason), and the evidence before it as `stale` (`the issue was reopened`); `activity` says `reopened ATL-44, moving it from Done to In Progress (ATL-44-r4)`.
   A status changed out of Done by editing the file writes no review: nothing records that reopen, and the evidence stays current.
 - **`issue create --status`** into a gated state runs its gates on the new issue (no claim; its items unchecked): refused the same way with `from: null`, `issue: null` (text: `A new issue can't start in In Progress`).

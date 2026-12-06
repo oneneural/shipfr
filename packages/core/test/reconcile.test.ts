@@ -902,6 +902,8 @@ describe("the reconciler and Git link files (SHIP-331.4)", () => {
 		content.gitLink(ROOT, "ATL-1-g1.md", `${content.gitLinkText(ROOT, "ATL-1-g1.md")}Edited.\n`);
 		await reconciler.reconcile(ENTRY, ["git-links/ATL-1-g1.md"]);
 		expect(external().map((c) => c.kind)).toStrictEqual(["git_link.changed"]);
+	});
+});
 
 // SHIP-329.6: an override that reopens the issue writes two reviews with its move; the move's change carries both.
 describe("the reconciler and a reopen's reviews (SHIP-329.6)", () => {
