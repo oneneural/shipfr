@@ -564,7 +564,11 @@ function asBrowser(method: Method, input: unknown, user: string | undefined): un
 			checkout: _checkout,
 			base: _base,
 			...rest
-		} = input as { readonly author?: unknown; readonly checkout?: unknown; readonly base?: unknown };
+		} = input as {
+			readonly author?: unknown;
+			readonly checkout?: unknown;
+			readonly base?: unknown;
+		};
 		return user === undefined ? rest : { ...rest, author: { actor: user, via: "web" } };
 	}
 	if (method === "updateDoc" || method === "appendDoc") {

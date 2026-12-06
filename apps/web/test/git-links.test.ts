@@ -81,7 +81,11 @@ describe("what a Git link says", () => {
 		expect(recordText({ ...PR, state: "open", proof: "ignored" })).toBe("open (told)");
 		expect(recordText(link({ source: "checkout" }))).toBe("read from a checkout");
 		expect(
-			recordText(link({ diagnostics: [{ code: "x", severity: "error", message: "bad" }] })),
+			recordText(
+				link({
+					diagnostics: [{ code: "validation.missing_key", severity: "error", message: "bad" }],
+				}),
+			),
 		).toBe("has errors, not counted");
 	});
 

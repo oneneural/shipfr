@@ -115,7 +115,7 @@ The user's agent profiles ([ADR 0014](../../../docs/adr/0014-agent-profiles-exec
   The lock file works like `config.lock`: O_EXCL, the owner's pid, host and token, a dead holder on this host broken, a live one waited for about 2 seconds, then `store.locked` (retryable, exit 6).
 - The lock keeps ShipFR processes that share a data folder from interleaving. It can't stop an editor or another program; the revision checks below cover them.
 - While the service runs, its reconcile of outside changes (ADR 0006) takes the same lock, only when it found a file that differs, while it reads those files again; a write waits for it.
-  Watching itself (`watchProjectFolders`) writes nothing, in the project or the data folder, and its `check()` only lists `issues/`, `workflows/`, `milestones/`, `comments/`, `reviews/` and `evidence/` and takes each file's `lstat`, opening none,
+  Watching itself (`watchProjectFolders`) writes nothing, in the project or the data folder, and its `check()` only lists `issues/`, `workflows/`, `milestones/`, `comments/`, `reviews/`, `evidence/` and `git-links/` and takes each file's `lstat`, opening none,
   as `checkDocuments()` only walks the mounts (as `doc list` does, `lstat` and `realpath`) and opens no document; so a project paused by a branch switch ([ADR 0008](../../../docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md)) is watched and checked like any other.
 
 ## The runtime store, `runtime.sqlite`
@@ -398,7 +398,7 @@ list and stamp the `.md` names not starting with `.`, read one without following
 There is no function to change or remove a comment.
 Core decides every value, the number and the order ([comments](../../core/docs/comments.md)).
 
-`listGitLinkFiles`, `readGitLinkFile`, `createGitLinkFile` and `settleGitLinkWrite` ([ADR 0028](../../../docs/adr/0028-git-links-are-one-markdown-file-each.md)) do the same for `.shipfr/git-links/<issue ID>-g<n>.md`, creating the folder with the first link; core decides every value ([Git links](../../core/docs/git-links.md)).
+`listGitLinkFiles`, `readGitLinkFile`, `stampGitLinkFiles`, `createGitLinkFile` and `settleGitLinkWrite` ([ADR 0028](../../../docs/adr/0028-git-links-are-one-markdown-file-each.md)) do the same for `.shipfr/git-links/<issue ID>-g<n>.md`, creating the folder with the first link; core decides every value ([Git links](../../core/docs/git-links.md)).
 
 ## Review files and the review key, `review.key`
 

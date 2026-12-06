@@ -51,3 +51,7 @@ No claim is checked and the issue file is never written.
   `folderFor` picks each one's folder: the binding's checkout on this machine, else the project folder or the caller's folder whose `origin` is the link's remote; a link naming neither asks the project's only bound checkout, else the caller's folder. Each folder gets one `git.places` call.
   `none` and no folder are `no_repository`, `unavailable` is `git_unavailable` with Git's message; `proofOf` words the answer as ADR 0028's table says. A pull request's state is told by the first actor of the newest run of records with that state (`toldBy`); a branch is never worded merged.
 - **Derived links** (`derivedLinks`): the issue's execution files, and in each its newest Handoff or Submitted entry with a `Branch` or `Revision` fact, newest execution first. An executions folder that can't be read gives none.
+
+## Changes made outside ShipFR
+
+The reconciler sees `.shipfr/git-links/` as it sees `.shipfr/comments/` (`GIT_LINK_RECORDS`, [ADR 0028](../../../docs/adr/0028-git-links-are-one-markdown-file-each.md#2026-12-06-the-web-and-outside-edits-ship-3314)): a file created, edited or removed outside ShipFR gives one `git_link.changed` (origin `external`) with the link's `uid` and `id`, its issue, and the kind, target (as `gitLinkTarget` words it) and state the file holds now, read through `viewGitLink`; all three are null once the file is gone or has no valid kind, and `change` is null. ShipFR's own `git_link.added` is recorded as seen and never reported again.
