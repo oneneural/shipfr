@@ -484,8 +484,7 @@ function HitRow({
 			data-active={active ? "" : undefined}
 			onClick={onOpen}
 			className={cn(
-				"mx-2 flex flex-col gap-0.5 rounded-sm px-4 py-1.5 outline-none transition-colors duration-100 ease-out hover:bg-muted/70 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring focus-visible:-outline-offset-2",
-				active && "bg-muted hover:bg-muted",
+				"mx-2 flex flex-col gap-0.5 rounded-sm px-4 py-1.5 outline-none transition-colors duration-100 ease-out hover:bg-muted/70 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring focus-visible:-outline-offset-2 aria-selected:item-highlight aria-selected:hover:bg-muted",
 			)}
 		>
 			<span className="flex min-w-0 items-center gap-3 text-sm">

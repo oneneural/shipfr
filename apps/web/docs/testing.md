@@ -16,7 +16,7 @@ The `web` project covers the pure parts:
 - Home and My work's rules, `src/home.ts`, and the names you go by, `src/me.ts`;
 - the shortcut map's reading, `src/keys.ts`;
 - the first-paint script, `public/theme.js`;
-- the theme's text colours against every surface in both themes, `src/styles.css` (`contrast.test.ts`);
+- the theme's text colours against every surface in both themes, and the highlight bar at 3:1, `src/styles.css` (`contrast.test.ts`);
 - the Markdown rendering's safety, highlighting and extras: `src/components/markdown.tsx`, `src/components/markdown-extras.ts` and `src/components/highlight.ts`.
 
 ## The browser tests

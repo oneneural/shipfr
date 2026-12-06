@@ -39,6 +39,12 @@
 	--primary: oklch(0.46 0.12 132);
 	--primary-foreground: oklch(1 0 0);
 	--ring: var(--primary);
+	/*
+	 * The highlight (SHIP-149.2): the 2 px bar beside the item the arrows reach in a menu, picker or the palette, over
+	 * its --muted fill. The fill alone is about 1.1:1 on the popover; the bar is at least 3:1 on the popover, --muted
+	 * and the background in both themes (WCAG 1.4.11). The accent, so it follows each theme's --primary.
+	 */
+	--highlight: var(--primary);
 	--destructive: oklch(0.55 0.21 25);
 	--sidebar: oklch(0.975 0.005 120);
 	/*
@@ -115,6 +121,7 @@
 	--color-primary: var(--primary);
 	--color-primary-foreground: var(--primary-foreground);
 	--color-ring: var(--ring);
+	--color-highlight: var(--highlight);
 	--color-destructive: var(--destructive);
 	--color-sidebar: var(--sidebar);
 	--color-status-progress: var(--status-progress);
@@ -149,6 +156,26 @@
 
 	--ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
 	--shadow-popover: 0 8px 24px -8px oklch(0 0 0 / 18%), 0 2px 6px -2px oklch(0 0 0 / 10%);
+}
+
+/*
+ * The item the arrows reach in a menu, picker or the palette (DESIGN.md, Components): the quiet --muted fill and a
+ * 2 px --highlight bar at its inline start, inset 6 px top and bottom, like the table of contents' current section.
+ * Drawn over the item's padding, so nothing moves. Use it behind the item's own state, as
+ * `data-highlighted:item-highlight` or `aria-selected:item-highlight`.
+ */
+@utility item-highlight {
+	position: relative;
+	background-color: var(--color-muted);
+	&::before {
+		content: "";
+		position: absolute;
+		inset-block: 6px;
+		inset-inline-start: 0;
+		width: 2px;
+		border-radius: 9999px;
+		background-color: var(--color-highlight);
+	}
 }
 
 @layer base {
