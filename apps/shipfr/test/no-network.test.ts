@@ -189,7 +189,7 @@ describe("no outbound requests (SHIP-13.7)", () => {
 				return envelope.data;
 			};
 			const tools = (await client.listTools()).tools.map((tool) => tool.name).sort();
-			expect(tools).toHaveLength(46);
+			expect(tools).toHaveLength(47);
 			await call("project_list");
 			await call("project_show");
 			await call("issue_list");
@@ -234,6 +234,7 @@ describe("no outbound requests (SHIP-13.7)", () => {
 			await call("issue_release", { ref: "ATL-43" });
 			await call("doc_list");
 			await call("doc_show", { path: "docs/remote.md" });
+			await call("doc_links");
 			await call("search", { query: "remote content" });
 		} finally {
 			await client.close();

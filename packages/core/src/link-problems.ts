@@ -25,7 +25,7 @@ import { checkProjectReadable } from "./writable.ts";
 // the project lists now, never against anything stored resolved, so the answer is never stale and nothing is written.
 
 /** What a link to a document leads to now. */
-export type LinkCheck =
+type LinkCheck =
 	| { readonly state: "resolved"; readonly path: string }
 	| {
 			readonly state: "unresolved";
@@ -42,11 +42,11 @@ export type LinkCheck =
  * record ID's form asks, the record IDs (which reads every document). A listed file is read at most once, to tell a
  * document from one too large or not text.
  */
-export interface LinkCatalog {
+interface LinkCatalog {
 	check(form: "relative" | "wiki", target: string): Promise<LinkCheck>;
 }
 
-export async function linkCatalog(
+async function linkCatalog(
 	content: ContentReader,
 	project: ProjectDetail,
 	options: {
@@ -178,7 +178,7 @@ function reasonText(
 }
 
 /** A link's warning (ADR 0027): `link.document_unresolved` or `link.document_ambiguous`; null for a link that is fine. */
-export function linkWarning(
+function linkWarning(
 	form: "relative" | "wiki",
 	target: string,
 	check: LinkCheck,
