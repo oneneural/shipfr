@@ -1,0 +1,217 @@
+import { readLinks, readWikiLinks, resolveWikiTarget, type WikiIndex } from "@shipfr/markdown";
+import { resolveAddress } from "./relative-address.ts";
+
+// The text side of a rename (ADR 0027): where a body's links to a renamed document are, and what each becomes. Pure:
+// it reads only the text and the lookups it is given, and every byte outside an address or a wiki target is kept.
+
+/** One change to a text: `[start, end)` in UTF-16 code units replaced by `text`. */
+export interface TextSplice {
+	readonly start: number;
+	readonly end: number;
+	readonly text: string;
+}
+
+/** A link a rename should change but can't write well: its address spans lines, say. */
+export interface UnwritableLink {
+	/** Its first line in the text, from 1. */
+	readonly line: number;
+	readonly why: string;
+}
+
+/** What a rename does to one text's links. */
+export interface LinkRewrite {
+	readonly splices: readonly TextSplice[];
+	readonly unwritable: readonly UnwritableLink[];
+}
+
+/** How a text's links are read and where its paths lead, before and after the rename. */
+export interface RenameLinks {
+	/** The folder relative links resolve against: the text's own now ("" for an issue body). */
+	readonly base: string;
+	/** The folder they are written relative to after the rename: `base`, except for the moved document. */
+	readonly newBase: string;
+	/** Where a document path now leads after the rename: the renamed one moves, the rest stay. */
+	readonly moved: (path: string) => string;
+	/** The project's documents before and after the rename, for wiki links. */
+	readonly before: WikiIndex;
+	readonly after: WikiIndex;
+}
+
+const MARKDOWN_NAME = /\.(md|markdown)$/i;
+
+/**
+ * A relative address from the folder `base` to the path `to`, both relative to the project root: `../` for each of
+ * the folder's segments it doesn't share, then the rest of the path.
+ */
+export function relativePath(base: string, to: string): string {
+	const from = base === "" ? [] : base.split("/");
+	const target = to.split("/");
+	let shared = 0;
+	while (shared < from.length && shared < target.length - 1 && from[shared] === target[shared]) {
+		shared += 1;
+	}
+	return [...from.slice(shared).map(() => ".."), ...target.slice(shared)].join("/");
+}
+
+/** A path written as a Markdown link address: each segment percent-encoded when `encode`, else as it is. */
+function addressOf(path: string, encode: boolean): string {
+	if (!encode) return path;
+	return path
+		.split("/")
+		.map((segment) => (segment === ".." ? segment : encodeURIComponent(segment)))
+		.join("/");
+}
+
+/** Characters a bare (not `<...>`) link address can't hold as they are. */
+const NEEDS_ESCAPE = /[\s()<>]/;
+
+/** The raw destination of an inline link or a definition in its source: where it is and whether it is `<...>`. */
+function destinationOf(
+	source: string,
+	kind: "inline" | "definition",
+): { start: number; end: number; angled: boolean } | null {
+	let at: number;
+	if (kind === "inline") {
+		// The destination follows the last `](` that opens the link's parenthesis: the text may hold `](` of its own only
+		// inside code, which CommonMark has ended before.
+		at = source.lastIndexOf("](");
+		if (at < 0) return null;
+		at += 2;
+	} else {
+		at = source.indexOf("]:");
+		if (at < 0) return null;
+		at += 2;
+	}
+	while (
+		at < source.length &&
+		(source[at] === " " || source[at] === "\t" || source[at] === "\n" || source[at] === "\r")
+	) {
+		at += 1;
+	}
+	if (source[at] === "<") {
+		const close = source.indexOf(">", at + 1);
+		return close < 0 ? null : { start: at + 1, end: close, angled: true };
+	}
+	let end = at;
+	let depth = 0;
+	while (end < source.length) {
+		const char = source[end] as string;
+		if (char === "\\") {
+			end += 2;
+			continue;
+		}
+		if (/\s/.test(char)) break;
+		if (char === "(") depth += 1;
+		if (char === ")") {
+			if (depth === 0) break;
+			depth -= 1;
+		}
+		end += 1;
+	}
+	return end > at ? { start: at, end, angled: false } : null;
+}
+
+/**
+ * The splices that point a text's relative links and wiki links at where their documents are after the rename
+ * (`RenameLinks`), keeping each address's style (`<...>`, percent escapes, a leading `./`), its `?` and `#` part, a
+ * wiki link's section and label, and every other byte.
+ * - A relative link or definition is rewritten when the document it leads to moves, or when the text itself moves
+ *   folder (the moved document's own links).
+ * - A wiki link by path is rewritten when its document moves; by name when its document moves and the name changes,
+ *   or when the name would lead elsewhere after the rename (written as the new name when that is unique, else as the
+ *   path). A record ID link is left alone.
+ */
+export function rewriteLinks(text: string, links: RenameLinks): LinkRewrite {
+	const splices: TextSplice[] = [];
+	const unwritable: UnwritableLink[] = [];
+	for (const link of readLinks(text)) {
+		const raw = link.url.trim();
+		const at = raw.search(/[?#]/);
+		const address = at < 0 ? raw : raw.slice(0, at);
+		const suffix = at < 0 ? "" : raw.slice(at);
+		if (!MARKDOWN_NAME.test(address)) continue;
+		const resolved = resolveAddress(address, links.base);
+		if (!resolved.ok) continue;
+		const target = links.moved(resolved.path);
+		if (target === resolved.path && links.newBase === links.base) continue;
+		const source = text.slice(link.start, link.end);
+		const destination = destinationOf(source, link.kind);
+		if (destination === null) {
+			unwritable.push({ line: link.line, why: "its address can't be found in the text" });
+			continue;
+		}
+		const written = source.slice(destination.start, destination.end);
+		if (/[\r\n]/.test(written)) {
+			unwritable.push({ line: link.line, why: "its address spans lines" });
+			continue;
+		}
+		const writtenAt = written.search(/[?#]/);
+		const writtenPath = writtenAt < 0 ? written : written.slice(0, writtenAt);
+		const writtenSuffix = writtenAt < 0 ? "" : written.slice(writtenAt);
+		const dotted = writtenPath.startsWith("./");
+		let relative = relativePath(links.newBase, target);
+		if (dotted && !relative.startsWith("../")) relative = `./${relative}`;
+		const encode =
+			!destination.angled && (/%[0-9a-f]{2}/i.test(writtenPath) || NEEDS_ESCAPE.test(relative));
+		const next = `${addressOf(relative, encode)}${suffix === "" ? "" : writtenSuffix}`;
+		if (next === written) continue;
+		splices.push({
+			start: link.start + destination.start,
+			end: link.start + destination.end,
+			text: next,
+		});
+	}
+	for (const link of readWikiLinks(text)) {
+		if (link.target === "") continue;
+		const before = resolveWikiTarget(link.target, links.before);
+		if (before.kind !== "document" || before.by === "id") continue;
+		const target = links.moved(before.path);
+		const after = resolveWikiTarget(link.target, links.after);
+		if (after.kind === "document" && after.path === target) continue;
+		let next: string;
+		if (before.by === "path") {
+			next = target;
+		} else {
+			const extension = MARKDOWN_NAME.exec(link.target)?.[0] ?? "";
+			const name = target.slice(target.lastIndexOf("/") + 1).replace(MARKDOWN_NAME, "");
+			const named = resolveWikiTarget(`${name}${extension}`, links.after);
+			next =
+				named.kind === "document" && named.path === target && !name.includes("/")
+					? `${name}${extension}`
+					: target;
+		}
+		const source = text.slice(link.start, link.end);
+		const inside = source.slice(2, -2);
+		let head = inside.length;
+		for (const stop of ["#", "|"]) {
+			const found = inside.indexOf(stop);
+			if (found >= 0 && found < head) head = found;
+		}
+		if (head > 0 && inside[head - 1] === "\\" && inside[head] === "|") head -= 1;
+		const part = inside.slice(0, head);
+		const lead = part.length - part.trimStart().length;
+		const trimmed = part.trim();
+		if (trimmed.normalize("NFC") !== link.target) {
+			unwritable.push({ line: link.line, why: "its target can't be found in the text" });
+			continue;
+		}
+		splices.push({
+			start: link.start + 2 + lead,
+			end: link.start + 2 + lead + trimmed.length,
+			text: next,
+		});
+	}
+	splices.sort((a, b) => a.start - b.start);
+	return { splices, unwritable };
+}
+
+/** A text with its splices made, in order; they never overlap. */
+export function spliced(text: string, splices: readonly TextSplice[]): string {
+	let out = "";
+	let at = 0;
+	for (const splice of splices) {
+		out += text.slice(at, splice.start) + splice.text;
+		at = splice.end;
+	}
+	return out + text.slice(at);
+}
