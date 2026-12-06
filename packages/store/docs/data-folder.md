@@ -433,7 +433,10 @@ It only reads: no lock, no index refresh, no hook.
   Names starting with `.` (editor lock files), subfolders and other extensions are skipped.
   A listed entry is checked with lstat first: a symbolic link is not followed, and it, or anything that is not a regular file, or a file over 1 MiB, is reported as unreadable.
   Files are then opened with `O_NOFOLLOW` and `O_NONBLOCK` where the platform has them, so a link or a pipe swapped in after the check is not followed or waited on.
+  Like a document's, the read is synchronous ([ADR 0006](../../../docs/adr/0006-watching-project-files.md#2026-12-06-issue-files-are-read-synchronously-and-their-parses-reused-ship-1481)); so are the other `.shipfr/` files' reads, and the descriptor is opened with `O_NONBLOCK` too.
   A missing `issues/` folder lists as empty.
+  Every read reads the file's bytes again. The content store keeps the parse of each issue file it read and gives it again only when the bytes just read have the same revision, so an edit outside ShipFR is always parsed, whatever its size, times or inode.
+  Kept parses are frozen, and bounded by the bytes of their files (16 MiB, `parse-cache.ts`), least recently used going first: the 19.7 fixture's 10,000 issues are about 11.6 MB.
 - **Documents**: a mount's path is resolved to its real path and must stay inside the project root's.
   A walk lists folders in name order (names in NFC), enters each real folder once (so a link cycle ends), and follows a symbolic link only while its target stays inside the mount; a link to a file outside is reported, never read.
   Only regular files count; a pipe is never opened.

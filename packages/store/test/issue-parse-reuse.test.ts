@@ -1,0 +1,220 @@
+import {
+	mkdirSync,
+	readFileSync,
+	renameSync,
+	rmSync,
+	statSync,
+	symlinkSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import type { SourceRead } from "@shipfr/core";
+import { describe, expect, it } from "vitest";
+import { createFileContentStore } from "../src/index.ts";
+import { createParseCache } from "../src/parse-cache.ts";
+import { tempFolder } from "./temp.ts";
+
+// SHIP-148.1: an issue file's parse is reused only while its bytes are unchanged. Every read still reads the file, and a
+// parse is reused only when the bytes just read have the revision of the ones it was made from, so no edit outside
+// ShipFR, whatever its size, times or inode, is ever hidden.
+
+const UID = "019b3fa1-2ce8-7000-8000-000000000001";
+const NAME = "ATL-1-one.md";
+
+function issue(title: string, status = "todo"): string {
+	return `---\nschema_version: 1\nuid: "${UID}"\nid: "ATL-1"\ntitle: "${title}"\nstatus: ${status}\n---\n\nBody.\n`;
+}
+
+function project(): { root: string; path: (name?: string) => string } {
+	const root = tempFolder();
+	mkdirSync(join(root, ".shipfr", "issues"), { recursive: true });
+	return { root, path: (name = NAME) => join(root, ".shipfr", "issues", name) };
+}
+
+type Read = Extract<SourceRead, { kind: "read" }>;
+
+function readOf(read: SourceRead): Read {
+	if (read.kind !== "read") throw new Error(`not read: ${JSON.stringify(read)}`);
+	return read;
+}
+
+function title(read: SourceRead): unknown {
+	const { source } = readOf(read);
+	return source.ok ? source.data.title : undefined;
+}
+
+describe("reusing an issue file's parse", () => {
+	it("reuses the parse while the bytes are the same, and still gives the file's current time", async () => {
+		const store = createFileContentStore();
+		const { root, path } = project();
+		writeFileSync(path(), issue("One"));
+		const first = readOf(await store.readIssueFile(root, NAME));
+		utimesSync(path(), new Date("2030-01-01T00:00:00Z"), new Date("2030-01-01T00:00:00Z"));
+		const second = readOf(await store.readIssueFile(root, NAME));
+		expect(second.source).toBe(first.source);
+		expect(second.modifiedAt).toBe("2030-01-01T00:00:00.000Z");
+		expect(first.modifiedAt).not.toBe(second.modifiedAt);
+	});
+
+	it("parses a file edited outside ShipFR again", async () => {
+		const store = createFileContentStore();
+		const { root, path } = project();
+		writeFileSync(path(), issue("One"));
+		const before = readOf(await store.readIssueFile(root, NAME));
+		writeFileSync(path(), issue("A longer title"));
+		const after = readOf(await store.readIssueFile(root, NAME));
+		expect(title(after)).toBe("A longer title");
+		expect(after.source.revision).not.toBe(before.source.revision);
+	});
+
+	it("parses a file written in place with the same size and times again", async () => {
+		const store = createFileContentStore();
+		const { root, path } = project();
+		writeFileSync(path(), issue("One"));
+		const { atime, mtime, size, ino } = statSync(path());
+		await store.readIssueFile(root, NAME);
+		writeFileSync(path(), issue("Two"));
+		utimesSync(path(), atime, mtime);
+		const now = statSync(path());
+		expect([now.size, now.mtimeMs, now.ino]).toStrictEqual([size, mtime.getTime(), ino]);
+		expect(title(await store.readIssueFile(root, NAME))).toBe("Two");
+	});
+
+	it("parses a file replaced by another with the same size and times again", async () => {
+		const store = createFileContentStore();
+		const { root, path } = project();
+		writeFileSync(path(), issue("One"));
+		const { atime, mtime } = statSync(path());
+		await store.readIssueFile(root, NAME);
+		writeFileSync(path("draft.tmp"), issue("Two"));
+		utimesSync(path("draft.tmp"), atime, mtime);
+		renameSync(path("draft.tmp"), path());
+		expect(statSync(path()).mtimeMs).toBe(mtime.getTime());
+		expect(title(await store.readIssueFile(root, NAME))).toBe("Two");
+	});
+
+	it("reads a file deleted and created again as it is now", async () => {
+		const store = createFileContentStore();
+		const { root, path } = project();
+		writeFileSync(path(), issue("One"));
+		const first = readOf(await store.readIssueFile(root, NAME));
+		rmSync(path());
+		expect(await store.readIssueFile(root, NAME)).toStrictEqual({ kind: "missing" });
+		writeFileSync(path(), issue("Two"));
+		expect(title(await store.readIssueFile(root, NAME))).toBe("Two");
+		rmSync(path());
+		writeFileSync(path(), issue("One"));
+		// The same bytes again: the same parse is right for them.
+		expect(readOf(await store.readIssueFile(root, NAME)).source).toStrictEqual(first.source);
+	});
+
+	it("follows a rename: the old name is gone, and a file renamed onto it is read as itself", async () => {
+		const store = createFileContentStore();
+		const { root, path } = project();
+		const other = "ATL-2-two.md";
+		writeFileSync(path(), issue("One"));
+		writeFileSync(path(other), issue("Two"));
+		await store.readIssueFile(root, NAME);
+		await store.readIssueFile(root, other);
+		renameSync(path(), path("ATL-1-renamed.md"));
+		expect(await store.readIssueFile(root, NAME)).toStrictEqual({ kind: "missing" });
+		expect(title(await store.readIssueFile(root, "ATL-1-renamed.md"))).toBe("One");
+		renameSync(path(other), path());
+		expect(title(await store.readIssueFile(root, NAME))).toBe("Two");
+		expect(await store.readIssueFile(root, other)).toStrictEqual({ kind: "missing" });
+	});
+
+	it("reports a file made malformed, and reads it again once it is fixed", async () => {
+		const store = createFileContentStore();
+		const { root, path } = project();
+		writeFileSync(path(), issue("One"));
+		await store.readIssueFile(root, NAME);
+		writeFileSync(path(), issue("One").replace('title: "One"', 'title: "One'));
+		const broken = readOf(await store.readIssueFile(root, NAME));
+		expect(broken.source.ok).toBe(false);
+		// Reused while it stays malformed, diagnostics and all.
+		expect(readOf(await store.readIssueFile(root, NAME)).source).toBe(broken.source);
+		writeFileSync(path(), issue("Fixed"));
+		expect(title(await store.readIssueFile(root, NAME))).toBe("Fixed");
+	});
+
+	it("never gives a kept parse for what is no longer a regular file", async () => {
+		const store = createFileContentStore();
+		const { root, path } = project();
+		writeFileSync(path(), issue("One"));
+		writeFileSync(path("target.txt"), issue("One"));
+		await store.readIssueFile(root, NAME);
+		rmSync(path());
+		symlinkSync(path("target.txt"), path());
+		expect(await store.readIssueFile(root, NAME)).toMatchObject({ kind: "unreadable" });
+		rmSync(path());
+		mkdirSync(path());
+		expect(await store.readIssueFile(root, NAME)).toMatchObject({ kind: "unreadable" });
+	});
+
+	it("keeps each project's file of the same name apart", async () => {
+		const store = createFileContentStore();
+		const a = project();
+		const b = project();
+		writeFileSync(a.path(), issue("In A"));
+		writeFileSync(b.path(), issue("In B"));
+		expect(title(await store.readIssueFile(a.root, NAME))).toBe("In A");
+		expect(title(await store.readIssueFile(b.root, NAME))).toBe("In B");
+		expect(title(await store.readIssueFile(a.root, NAME))).toBe("In A");
+	});
+
+	it("gives a parse no caller can change", async () => {
+		const store = createFileContentStore();
+		const { root, path } = project();
+		writeFileSync(path(), issue("One").replace("status: todo", "status: todo\nlabels: [a, b]"));
+		const { source } = readOf(await store.readIssueFile(root, NAME));
+		if (!source.ok) throw new Error("not parsed");
+		const labels = source.data.labels as string[];
+		expect(() => labels.push("c")).toThrow(TypeError);
+		expect(() => {
+			(source.data as Record<string, unknown>).title = "Changed";
+		}).toThrow(TypeError);
+		expect(title(await store.readIssueFile(root, NAME))).toBe("One");
+		expect(readFileSync(path(), "utf8")).toContain("labels: [a, b]");
+	});
+
+	it("keeps at most its bound of bytes, the least recently used going first", async () => {
+		const { root, path } = project();
+		const size = Buffer.byteLength(issue("Title 0"));
+		const store = createFileContentStore({ parseCacheBytes: size * 3 });
+		for (let n = 0; n < 4; n++) writeFileSync(path(`ATL-${n}.md`), issue(`Title ${n}`));
+		const first = readOf(await store.readIssueFile(root, "ATL-0.md")).source;
+		const second = readOf(await store.readIssueFile(root, "ATL-1.md")).source;
+		await store.readIssueFile(root, "ATL-2.md");
+		// ATL-0 used again, so ATL-1 is the least recent when ATL-3 comes.
+		expect(readOf(await store.readIssueFile(root, "ATL-0.md")).source).toBe(first);
+		await store.readIssueFile(root, "ATL-3.md");
+		expect(readOf(await store.readIssueFile(root, "ATL-0.md")).source).toBe(first);
+		const again = readOf(await store.readIssueFile(root, "ATL-1.md")).source;
+		expect(again).not.toBe(second);
+		expect(again).toStrictEqual(second);
+	});
+});
+
+describe("the parse cache's bound", () => {
+	const bytes = (text: string): Uint8Array => new TextEncoder().encode(text);
+
+	it("never holds more bytes than its bound, or a file larger than it", () => {
+		const one = bytes(issue("One"));
+		const cache = createParseCache(one.length * 10);
+		for (let n = 0; n < 100; n++) cache.parse(`/p/${n}.md`, bytes(issue(`Title ${n}`.padEnd(5))));
+		expect(cache.size().entries).toBeLessThanOrEqual(10);
+		expect(cache.size().bytes).toBeLessThanOrEqual(one.length * 10);
+		cache.parse("/p/big.md", bytes(issue("x".repeat(one.length * 10))));
+		expect(cache.size().bytes).toBeLessThanOrEqual(one.length * 10);
+	});
+
+	it("drops a path's earlier parse when its bytes change, counting only the new ones", () => {
+		const cache = createParseCache(1024);
+		cache.parse("/p/1.md", bytes(issue("One")));
+		const longer = bytes(issue("A much longer title"));
+		cache.parse("/p/1.md", longer);
+		expect(cache.size()).toStrictEqual({ entries: 1, bytes: longer.length });
+	});
+});

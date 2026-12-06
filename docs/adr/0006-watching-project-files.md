@@ -222,3 +222,21 @@ Comments are one Markdown file each in `.shipfr/comments/` ([ADR 0021](0021-comm
 - An edited, removed or copied-in comment shows live in the browser with the issues' bounds: a client reads the project again on any change in it.
 - One more watcher per project that has a comments folder; the stat check and a full look list and stat the comment files too (about 10 µs a file), and read only those whose stamp changed.
 - A `touch` of a comment file not read since the start is reported once, since only its stamp was seen.
+
+## 2026-12-06: Issue files are read synchronously, and their parses reused (SHIP-148.1)
+
+### Context
+
+Every issue list, create, edit, move and milestone list reads and parses every issue file of the project, so on the 19.7 fixture (1,000 issues a project) create missed 200 ms at the service and every one of them missed it through the CLI (docs/performance.md). For 1,000 issue files the parse took about 60 ms, and the read, five promise-API calls a file (`lstat`, the open, `fstat`, the read, the close), about 18 ms, against 5 ms for the same calls made synchronously.
+
+### Decision
+
+- **The store reads `.shipfr/` files synchronously,** as it reads documents: issue, comment, milestone, execution, workflow and import config files and the descriptor, with every check they had (`lstat` first, an open with `O_NOFOLLOW` where the file must not be a link, the size from the open file). Every open now has `O_NONBLOCK`, so a pipe named like the descriptor is reported as not a regular file instead of blocking the service. The port stays a promise, so core is unchanged.
+- **The content store reuses an issue file's parse while its bytes are the same.** Each read still reads the file and hashes the bytes; the parse kept for that path is given again only when the revision matches. A stamp (inode, size and times) was not enough: a write of the same size within one tick of the file system's clock keeps it. Kept parses are frozen and bounded by the bytes of their files (16 MiB, least recently used first).
+
+### Consequences
+
+- At the service, on the 19.7 fixture, list, create, edit, move and the milestone list take about a quarter of the time they did ([performance](../performance.md#issue-reads)).
+- An edit outside ShipFR is always read and parsed, whatever its size, times or inode; the store's and apps/shipfr's tests cover a same-size write with the times set back, a replace by rename, a delete and re-create, a rename and a malformed file.
+- Reading a project's issue files no longer yields to other requests between files: 1,000 of them block the service for about 5 ms.
+- The service keeps up to 16 MiB of issue files' parses: a parse of the fixture's 1.2 KB issue files holds about 6 KB of heap, so its 10,000 issues take about 60 MB once every project was read. The benchmark's service memory stayed below its earlier numbers (290 MB idle, 350 MB at its peak).

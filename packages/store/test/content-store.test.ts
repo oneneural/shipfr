@@ -1,7 +1,9 @@
+import { execFileSync } from "node:child_process";
 import {
 	chmodSync,
 	mkdirSync,
 	readFileSync,
+	rmSync,
 	symlinkSync,
 	utimesSync,
 	writeFileSync,
@@ -178,6 +180,19 @@ describe("reading issue files", () => {
 			chmodSync(join(issues, "ATL-7-locked.md"), 0o644);
 		}
 	});
+
+	it.skipIf(process.platform === "win32")(
+		"never waits on a pipe named like an issue file or the descriptor: the read is synchronous",
+		async () => {
+			const root = withIssues();
+			execFileSync("mkfifo", [join(root, ".shipfr", "issues", "ATL-10-pipe.md")]);
+			const notRegular = { kind: "unreadable", message: "it is not a regular file" };
+			expect(await store.readIssueFile(root, "ATL-10-pipe.md")).toStrictEqual(notRegular);
+			rmSync(join(root, ".shipfr", "project.md"));
+			execFileSync("mkfifo", [join(root, ".shipfr", "project.md")]);
+			expect(await store.readDescriptor(root)).toStrictEqual(notRegular);
+		},
+	);
 
 	it("reports a file removed since the listing as missing", async () => {
 		expect(await store.readIssueFile(withIssues(), "ATL-8-gone.md")).toStrictEqual({
