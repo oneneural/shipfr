@@ -284,6 +284,19 @@ export async function updateDoc(
 					document.body,
 					document.archived_at,
 				);
+				// Archiving an archived document leaves nothing to write.
+				if (
+					fields.length === 0 &&
+					changes.value.body === undefined &&
+					changes.value.source === undefined
+				) {
+					return success({
+						project: refOf(current),
+						change: "unchanged",
+						document,
+						previous_revision: revision,
+					});
+				}
 				const edit: DocumentEdit = {
 					fields,
 					...(changes.value.body === undefined ? {} : { body: changes.value.body }),
