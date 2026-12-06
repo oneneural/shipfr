@@ -142,6 +142,7 @@ shipfr doc update decision-1 --status accepted   # refused if the file changed s
 echo "Ran it on Linux." | shipfr doc append docs/setup.md --heading Notes --body-file -   # at the end of that section
 shipfr doc update docs/spec.md --type spec --owner dana   # a lifecycle; --clear owner removes it
 shipfr doc review docs/spec.md        # reviewed today; doc show says "changed since review" after a body edit
+shipfr doc archive docs/old-spec.md   # archived_at today, the file stays put; doc list --archived shows it, search ranks it last
 shipfr issue edit MYP-1 --add-doc docs/guide.md   # link a document; --remove-doc unlinks
 shipfr issue create --title "Write the setup" --add-doc docs/setup.md   # link a document at creation
 shipfr search import recovery         # issues, documents and comments with those words (or an ID, or a path)

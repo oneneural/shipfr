@@ -75,6 +75,14 @@ The summary carries `type`, `status`, `owner`, `reviewed_at`, `superseded_by` an
 - **Writing:** `updateDoc` sets or clears `type`, `owner`, `status` and `superseded_by`, one splice each; `review: true` writes `reviewed_at` (today in UTC) and `reviewed_revision` of the body as it is, in the same write, and `review: false` clears both. A review with a new `body` is refused (`review`).
 - **A new block:** on a document with no frontmatter at all, setting only lifecycle keys passes `insertFrontmatter` to `editDocument`, which writes a new block of those keys at the start, after any byte order mark, in the file's newline, and keeps every other byte. `title` or `date` there, or any key on a frontmatter that can't be read, is still `edit.refused`.
 
+### Archive
+
+`archived_at` (a date or a timestamp, read with the lifecycle keys) marks a document archived ([ADR 0027](../../../docs/adr/0027-connected-documents.md#2026-12-07-archive-as-built-ship-3305)); the summary carries it, null when unset or of the wrong form.
+
+- **Writing:** `updateDoc` with `archived: true` writes `archived_at` (today in UTC, quoted) and `archived: false` writes `null`, one splice, a lifecycle key (so a document without frontmatter gets a new block). The file never moves, so no link changes. On a document archived already, `archived: true` writes nothing and answers `unchanged`, keeping its day.
+- **Listing:** `listDocs` leaves archived documents out unless `archived: true`, after the filters and before paging, and counts them in `archived_left_out`. The warnings and the mounts' `document_count` still see every document, so a `superseded_by` naming an archived document resolves.
+- **Reading and search:** an archived document is shown and written as any other. The index keeps its `archived_at` ([search](search.md)), so a hit is marked and ranks after the active hits of its band.
+
 ## Writing documents
 
 `createDoc` and `updateDoc` write a document inside a mount (ADR 0017 amends ADR 0010's "never written").
