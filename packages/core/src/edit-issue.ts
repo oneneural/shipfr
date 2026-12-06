@@ -965,6 +965,9 @@ function fieldEdit(change: FieldChange): FieldEdit[] {
 		case "blocked_reason":
 		case "blocked_owner":
 		case "blocked_next_action":
+		// The delegate is double-quoted as `issue create` writes it, so a set, a clear and the same set again give the
+		// same bytes (ADR 0029).
+		case "delegate":
 			return [{ key: change.field, value: change.value, quote: true }];
 		default:
 			return [{ key: change.field, value: change.value }];
