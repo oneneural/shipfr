@@ -182,6 +182,8 @@ export type DiagnosticCode =
 	| "git_link.no_base"
 	/** `.shipfr/evidence/` can't be read: an issue is shown without its evidence (ADR 0026). */
 	| "evidence.unreadable"
+	/** `.shipfr/requests/` can't be read: an issue, execution or context pack is shown without its requests (ADR 0029). */
+	| "requests.unreadable"
 	/** `activity.sqlite` can't be read (ADR 0024): the activity answer is empty; `message` says why. */
 	| "activity.unavailable";
 

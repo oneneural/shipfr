@@ -63,9 +63,48 @@ export function requestAsk({ project, request }: RequestAsk, ctx: HumanContext):
 			],
 			style,
 		),
-		style.dim(`It waits in the inbox. Read the answer: shipfr request show ${request.id}`),
 	];
+	// After `--wait`, the answer or the withdrawal that came.
+	if (request.state === "pending") {
+		lines.push(
+			style.dim(`It waits in the inbox. Read the answer: shipfr request show ${request.id}`),
+		);
+	} else {
+		lines.push("", ...requestLines(request, ctx));
+	}
 	return `${lines.join("\n")}\n`;
+}
+
+/**
+ * An issue's or an execution's requests (ADR 0029), as `issue show` and `execution show` end with them: one line
+ * each, newest first, with the answer's first line when there is one.
+ */
+export function requestSummaryLines(requests: readonly RequestView[], ctx: HumanContext): string[] {
+	const { style } = ctx;
+	const pending = requests.filter((request) => request.state === "pending").length;
+	const lines = [
+		`${style.bold("Requests")}  ${pending === 0 ? "none pending" : style.warning(`${pending} pending`)}`,
+	];
+	for (const request of requests) {
+		lines.push(
+			`  ${request.id}  ${stateText(request.state, ctx)}  ${request.title ?? ""}${request.agent === null && request.actor === null ? "" : style.dim(`  asked by ${request.agent ?? request.actor}`)}`,
+		);
+		const { resolution } = request;
+		if (resolution?.counts) {
+			const choice =
+				resolution.option === null
+					? ""
+					: `${resolution.option}${resolution.option_label === null ? "" : ` (${resolution.option_label})`}`;
+			const text = (resolution.body ?? "").split("\n").find((line) => line.trim() !== "") ?? "";
+			const what = [choice, text].filter((part) => part !== "").join(": ");
+			lines.push(
+				`      ${what === "" ? resolution.outcome : what}${style.dim(`  by ${resolverText(resolution)}`)}`,
+			);
+		}
+	}
+	const first = requests[0];
+	if (first !== undefined) lines.push(style.dim(`  Read one: shipfr request show ${first.id}`));
+	return lines;
 }
 
 /** `request show`: the request in full, its options, its context, then its answer or that it waits. */

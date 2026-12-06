@@ -1,6 +1,7 @@
 import {
 	type Diagnostic,
 	type Outcome,
+	type ProjectDetail,
 	REQUEST_OPTION_DESCRIPTION_MAX,
 	REQUEST_OPTION_KEY_MAX,
 	REQUEST_OPTION_LABEL_MAX,
@@ -836,4 +837,72 @@ export function nextRequestId(
 /** `sha256:` and the first 12 hex digits, as messages show a revision. */
 function shortRevision(revision: string | null): string {
 	return revision === null ? "unknown" : revision.slice(0, "sha256:".length + 12);
+}
+
+/** What reading an issue's requests needs: the files, and the key that checks a resolution's seal. */
+export interface RequestReadPorts {
+	readonly content: ContentReader;
+	readonly seals: ReviewSeals;
+}
+
+/**
+ * All of one issue's requests, newest first (ADR 0029). A request filed under the issue's ID whose `issue_uid` names
+ * another issue is left out.
+ */
+export async function issueRequestsOf(
+	ports: RequestReadPorts,
+	project: ProjectDetail,
+	issue: { readonly uid: string; readonly id: string | null },
+): Promise<Outcome<RequestView[]>> {
+	const loaded = await loadRequests(
+		ports,
+		project.path,
+		project.uid,
+		issue.id === null ? () => true : namesIssueRequest(issue.id),
+	);
+	if (!loaded.ok) return loaded;
+	const ids = new Map([[issue.uid, issue.id]]);
+	return success(
+		loaded.value
+			.filter((record) => record.request.issueUid === issue.uid)
+			.map((record) => requestViewOf(record, ids)),
+	);
+}
+
+/**
+ * The requests `issue show`, `execution show` and the context pack carry: every pending one, and those resolved at or
+ * after `since` (an execution's start); all of them when `since` is null.
+ */
+export function currentRequests(
+	views: readonly RequestView[],
+	since: string | null,
+): RequestView[] {
+	return views.filter(
+		(view) =>
+			view.state === "pending" || since === null || (view.resolution?.created_at ?? "") >= since,
+	);
+}
+
+/**
+ * The executions a pending request names, lowercase, with the newest such request's title (ADR 0029's amendment to
+ * ADR 0014): each is `waiting` while it runs. `views` are newest first.
+ */
+export function askingOf(views: readonly RequestView[]): ReadonlyMap<string, string> {
+	const asking = new Map<string, string>();
+	for (const view of views) {
+		if (view.execution === null || view.state !== "pending") continue;
+		const key = view.execution.toLowerCase();
+		if (!asking.has(key)) asking.set(key, view.title ?? "");
+	}
+	return asking;
+}
+
+/** `askingOf` over a whole project's requests; empty when the folder can't be read, so executions show as before. */
+export async function askingExecutions(
+	ports: RequestReadPorts,
+	project: ProjectDetail,
+): Promise<ReadonlyMap<string, string>> {
+	const loaded = await loadRequests(ports, project.path, project.uid);
+	if (!loaded.ok) return new Map();
+	return askingOf(loaded.value.map((record) => requestViewOf(record, new Map())));
 }

@@ -443,10 +443,19 @@ export type Liveness =
 			readonly claims: ReadonlyMap<string, ClaimRecord>;
 			readonly time: ClaimTime;
 			readonly epoch: ClaimEpoch;
+			/** Lowercase execution ID to the title of the newest pending request it asked (ADR 0029). */
+			readonly asking: ReadonlyMap<string, string>;
 	  }
 	| { readonly kind: "unavailable" };
 
-export function livenessOf(read: ExecutionsRead, clock: Date): Liveness {
+const NOT_ASKING: ReadonlyMap<string, string> = new Map();
+
+/** `asking` is `askingExecutions`' map: an execution a pending request names is `waiting` while it runs. */
+export function livenessOf(
+	read: ExecutionsRead,
+	clock: Date,
+	asking: ReadonlyMap<string, string> = NOT_ASKING,
+): Liveness {
 	if (read.kind === "unavailable") return { kind: "unavailable" };
 	return {
 		kind: "read",
@@ -454,6 +463,7 @@ export function livenessOf(read: ExecutionsRead, clock: Date): Liveness {
 		claims: read.claims,
 		time: claimTime(clock, read.highWater),
 		epoch: read.epoch,
+		asking,
 	};
 }
 
@@ -482,7 +492,15 @@ function stateOf(
 		liveness.epoch,
 	);
 	if (end !== null) return { state: end.outcome, endedAt: end.at, lastUpdate };
-	return { state: isWaiting(file) ? "waiting" : "running", endedAt: null, lastUpdate };
+	const waiting = isWaiting(file) || askedOf(file, liveness) !== null;
+	return { state: waiting ? "waiting" : "running", endedAt: null, lastUpdate };
+}
+
+/** The title of the newest pending request this execution asked, or null (ADR 0029's amendment to ADR 0014). */
+function askedOf(file: ExecutionFile, liveness: Liveness): string | null {
+	if (liveness.kind !== "read" || liveness.asking.size === 0) return null;
+	const id = file.id ?? executionNameId(file.name);
+	return id === null ? null : (liveness.asking.get(id.toLowerCase()) ?? null);
 }
 
 /** Running, and the last entry asks for an answer: a Progress with a Blocker, or a Handoff with Open input. */
@@ -529,16 +547,20 @@ export function summarize(
 		state,
 		last_update: lastUpdate,
 		entries: file.body?.entries.length ?? 0,
-		...whereItIs(file, state),
+		...whereItIs(file, state, askedOf(file, liveness)),
 		revision: file.revision ?? "",
 		diagnostics: file.diagnostics,
 	};
 }
 
-/** Where the work is (SHIP-314.1): the newest phase, the newest progress, handoff or submit, and what it waits on. */
+/**
+ * Where the work is (SHIP-314.1): the newest phase, the newest progress, handoff or submit, and what it waits on:
+ * the last entry's Blocker or Open input, else the title of a pending request it asked (`asked`).
+ */
 function whereItIs(
 	file: ExecutionFile,
 	state: ExecutionState,
+	asked: string | null,
 ): Pick<ExecutionSummary, "phase" | "latest" | "blocker"> {
 	const entries = file.body?.entries ?? [];
 	const fact = (entry: ExecutionEntrySource, label: string): string | null =>
@@ -571,7 +593,12 @@ function whereItIs(
 				: last.kind === "Handoff"
 					? field(last, "Open input")
 					: null;
-	return { phase, latest, blocker: asks === null || asks === "" ? null : shortPlain(asks) };
+	const blocker = asks !== null && asks !== "" ? asks : state === "waiting" ? asked : null;
+	return {
+		phase,
+		latest,
+		blocker: blocker === null || blocker === "" ? null : shortPlain(blocker),
+	};
 }
 
 /** The same, after an entry an agent just posted (`written`) on an execution summarized before it. */

@@ -537,6 +537,10 @@ export function createFileContentStore({
 			return listMarkdown(requestsPath(root));
 		},
 
+		stampRequestFiles(root): Promise<IssueStampsRead> {
+			return stampMarkdown(requestsPath(root));
+		},
+
 		readRequestFile(root, name): Promise<SourceRead> {
 			if (basename(name) !== name || name.startsWith(".") || !name.endsWith(".md")) {
 				return Promise.resolve({ kind: "unreadable", message: "it is not a request file name" });

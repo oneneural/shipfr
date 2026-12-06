@@ -350,6 +350,37 @@ describe("watchProjectFolders", waitsForFileEvents, () => {
 		});
 	});
 
+	it("hints a request file as requests/<name>, in a requests folder made after it started (ADR 0029)", async () => {
+		const { root } = project();
+		const requests = join(root, ".shipfr", "requests");
+		const w = watching(root);
+		await settled(w, root);
+		await untilMade(
+			() => mkdirSync(requests, { recursive: true }),
+			() => w.names().includes("requests/"),
+		);
+		expect(w.watch.current()).toBe(true);
+		await settled(w, root);
+		w.hints.length = 0;
+		await untilMade(
+			() => writeFileSync(join(requests, "ATL-1-q1.md"), `---\nid: ${Date.now()}\n---\n`),
+			() => w.names().includes("requests/ATL-1-q1.md"),
+		);
+		expect(w.names().filter((name) => !name.startsWith("requests/"))).toStrictEqual([]);
+		w.watch.check();
+		writeFileSync(join(requests, "ATL-1-q1-resolution.md"), `---\nid: ${Date.now()}\n---\n`);
+		expect(w.watch.check()).toMatchObject({
+			kind: "names",
+			names: ["requests/ATL-1-q1-resolution.md"],
+		});
+		// The folder going, with its files: those files, and every record again.
+		rmSync(requests, { recursive: true, force: true });
+		expect(w.watch.check()).toMatchObject({
+			kind: "names",
+			names: ["requests/ATL-1-q1-resolution.md", "requests/ATL-1-q1.md", "requests/"],
+		});
+	});
+
 	it("picks up an issues folder made after it started, and the writes in it", async () => {
 		const { root, issues } = project(false);
 		const w = watching(root);

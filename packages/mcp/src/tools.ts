@@ -7,6 +7,9 @@ import {
 	type MilestonePage,
 	type Outcome,
 	type ProjectPage,
+	REQUEST_WAIT_POLL_MS,
+	REQUEST_WAIT_SECONDS_MAX,
+	type RequestShow,
 	type Scope,
 	type SearchPage,
 	type ServerInfo,
@@ -45,6 +48,7 @@ import {
 	executionProgressSchema,
 	executionResumeSchema,
 	executionShowSchema,
+	type IssueAskArgs,
 	type IssueBlockArgs,
 	type IssueClaimArgs,
 	type IssueCommentArgs,
@@ -68,6 +72,7 @@ import {
 	type IssueShowArgs,
 	type IssueSubmitArgs,
 	type IssueUnblockArgs,
+	issueAskSchema,
 	issueBlockSchema,
 	issueClaimSchema,
 	issueCommentSchema,
@@ -104,6 +109,14 @@ import {
 	type ProjectShowArgs,
 	projectListSchema,
 	projectShowSchema,
+	type RequestAnswerArgs,
+	type RequestListArgs,
+	type RequestShowArgs,
+	type RequestWithdrawArgs,
+	requestAnswerSchema,
+	requestListSchema,
+	requestShowSchema,
+	requestWithdrawSchema,
 	type SearchArgs,
 	type ServerInfoArgs,
 	searchSchema,
@@ -173,6 +186,25 @@ function rest<
 >(args: A): Omit<A, "project" | "limit" | "cursor"> {
 	const { project: _p, limit: _l, cursor: _c, ...others } = args;
 	return others;
+}
+
+/**
+ * Reads a request, then again every `REQUEST_WAIT_POLL_MS` while it is pending, until it is resolved or `waitMs` has
+ * passed (ADR 0029). The file is the truth, so each read is a fresh one; a failed read ends the wait with its error.
+ */
+async function waitForRequest(
+	read: () => Promise<Outcome<RequestShow>>,
+	waitMs: number,
+): Promise<Outcome<RequestShow>> {
+	const until = Date.now() + waitMs;
+	let shown = await read();
+	while (shown.ok && shown.value.request.state === "pending" && Date.now() < until) {
+		await new Promise((resolve) =>
+			setTimeout(resolve, Math.min(REQUEST_WAIT_POLL_MS, until - Date.now())),
+		);
+		shown = await read();
+	}
+	return shown;
 }
 
 export const TOOLS: readonly Tool[] = [
@@ -524,6 +556,74 @@ export const TOOLS: readonly Tool[] = [
 			const { token: _token, ...author } = session.holder();
 			const { project, ...evidence } = args;
 			return api.addEvidence({ scope: scopeOf(cwd, project), ...evidence, author });
+		},
+	}),
+	tool<IssueAskArgs>({
+		name: "issue_ask",
+		title: "Ask a person on an issue",
+		description:
+			"Asks a question or requests a decision on an issue (as `shipfr issue ask --json`), when you need a person's answer to go on: one new Markdown file in .shipfr/requests/, named <issue ID>-q<n>, attributed to this session and linked to your live execution, which then shows as waiting. It needs no claim, never changes the issue file, and returns at once with the request (state: pending); it waits in the person's inbox. Read the answer with request_show (wait_seconds to wait for it), or later in issue_show, issue_context or execution_resume. An answer_by: person request (the default) is answered only by a person, never by an agent; nothing restarts or signals you. Pass a new idempotency_key (a UUID) so the call can be sent again safely if its answer is lost.",
+		schema: issueAskSchema,
+		command: "issue.ask",
+		readOnly: false,
+		call: (api, args, cwd, session) => {
+			const { token: _token, ...author } = session.holder();
+			const { project, ...ask } = args;
+			return api.askRequest({ scope: scopeOf(cwd, project), ...ask, author });
+		},
+	}),
+	tool<RequestShowArgs>({
+		name: "request_show",
+		title: "Show a request and its answer",
+		description: `One request to a person (as \`shipfr request show --json\`): its state (pending, answered or withdrawn), options, context and revision, and its resolution with the answer, who gave it and from where. With wait_seconds (at most ${REQUEST_WAIT_SECONDS_MAX}), it reads the request again every second until it is answered or withdrawn or the time runs out, then answers with the request as it is: still pending means no answer yet, so call again or carry on with other work.`,
+		schema: requestShowSchema,
+		command: "request.show",
+		readOnly: true,
+		call: (api, args, cwd) =>
+			waitForRequest(
+				() => api.showRequest({ scope: scopeOf(cwd, args.project), id: args.id }),
+				(args.wait_seconds ?? 0) * 1000,
+			),
+	}),
+	tool<RequestListArgs>({
+		name: "request_list",
+		title: "List requests to people",
+		description:
+			"A project's requests to people, newest first (as `shipfr request list --json`): each with its state, options, asker and resolution. Filter by issue and by state (pending, answered, withdrawn).",
+		schema: requestListSchema,
+		command: "request.list",
+		readOnly: true,
+		call: (api, args, cwd) => {
+			const { project, ...ask } = args;
+			return api.listRequests({ scope: scopeOf(cwd, project), ...ask });
+		},
+	}),
+	tool<RequestAnswerArgs>({
+		name: "request_answer",
+		title: "Answer another agent's request",
+		description:
+			"Answers a request another agent asked with answer_by: anyone (as `shipfr request answer --json`): a decision's option, or a question's answer in body, with the request_revision you read. The first answer wins: a request answered already is request.resolved, naming the answer. You can't answer your own request (request.own_request), nor an answer_by: person one (request.person_required): only a person answers those, in the web or a terminal.",
+		schema: requestAnswerSchema,
+		command: "request.answer",
+		readOnly: false,
+		call: (api, args, cwd, session) => {
+			const { token: _token, ...author } = session.holder();
+			const { project, ...answer } = args;
+			return api.answerRequest({ scope: scopeOf(cwd, project), ...answer, author });
+		},
+	}),
+	tool<RequestWithdrawArgs>({
+		name: "request_withdraw",
+		title: "Withdraw your request",
+		description:
+			"Withdraws a request you asked and no longer need (as `shipfr request withdraw --json`), with the request_revision you read and an optional reason. Only its asker withdraws from MCP; a request answered or withdrawn already is request.resolved.",
+		schema: requestWithdrawSchema,
+		command: "request.withdraw",
+		readOnly: false,
+		call: (api, args, cwd, session) => {
+			const { token: _token, ...author } = session.holder();
+			const { project, ...withdraw } = args;
+			return api.withdrawRequest({ scope: scopeOf(cwd, project), ...withdraw, author });
 		},
 	}),
 	tool<IssueEditArgs>({

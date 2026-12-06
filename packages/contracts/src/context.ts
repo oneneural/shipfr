@@ -17,6 +17,9 @@ export const CONTEXT_BUDGET_MAX = 1_048_576;
 export const CONTEXT_ROW_LIMIT = 50;
 /** At most this many of an issue's comments, the latest; the earlier ones are one left-out entry (`limit`). */
 export const CONTEXT_COMMENT_LIMIT = 20;
+
+/** At most this many of an issue's requests to people in a pack (ADR 0029), newest first. */
+export const CONTEXT_REQUEST_LIMIT = 10;
 /** A prerequisite's handoff summary keeps at most this many bytes, cut at a line. */
 export const CONTEXT_PREREQUISITE_HANDOFF_BYTES = 1_000;
 /** A cut text keeps at least this many bytes, or the part is left out. */
@@ -50,6 +53,8 @@ export type ContextSourceKind =
 	| "execution"
 	/** A comment file (ADR 0021). */
 	| "comment"
+	/** A request file (ADR 0029), with its resolution when one counts. */
+	| "request"
 	| "document"
 	/** The project's descriptor, read for its repositories (ADR 0016). */
 	| "descriptor"
@@ -71,6 +76,7 @@ export type ContextOmittedSection =
 	| "issue"
 	| "instructions"
 	| "handoff"
+	| "requests"
 	| "comments"
 	| "prerequisites"
 	| "documents"
@@ -293,6 +299,36 @@ export interface ContextComment {
 	readonly text: string;
 }
 
+/** One of the issue's requests to people (ADR 0029), with its answer when it has one. */
+export interface ContextRequest {
+	readonly source: ContextSource;
+	readonly id: string;
+	readonly kind: "question" | "decision" | null;
+	readonly title: string | null;
+	readonly state: "pending" | "answered" | "withdrawn";
+	readonly answer_by: "person" | "anyone";
+	readonly to: string | null;
+	readonly execution: string | null;
+	readonly options: readonly { readonly key: string; readonly label: string }[];
+	readonly actor: string | null;
+	readonly agent: string | null;
+	readonly via: string | null;
+	readonly created_at: string | null;
+	/** The request's context, as written; empty when it has none. */
+	readonly text: string;
+	/** The resolution that counts; null while pending. */
+	readonly resolution: {
+		readonly outcome: "answered" | "withdrawn";
+		readonly option: string | null;
+		readonly option_label: string | null;
+		readonly actor: string | null;
+		readonly via: string | null;
+		readonly created_at: string | null;
+		/** The answer's text, or why it was withdrawn; empty when there is none. */
+		readonly text: string;
+	} | null;
+}
+
 export interface ContextDocument {
 	readonly source: ContextSource;
 	readonly path: string;
@@ -365,6 +401,8 @@ export interface ContextSections {
 	readonly criteria: ContextCriteriaSection;
 	readonly completion: ContextCompletionSection;
 	readonly handoff: ContextHandoffSection | null;
+	/** The issue's requests to people that fit, newest first (ADR 0029). Absent from a service older than v0.12. */
+	readonly requests?: readonly ContextRequest[];
 	/** The latest comments that fit, oldest first (ADR 0021). Absent only from a service older than v0.11. */
 	readonly comments?: readonly ContextComment[];
 	readonly prerequisites: readonly ContextPrerequisite[];

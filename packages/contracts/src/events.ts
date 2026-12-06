@@ -1,6 +1,7 @@
 import type { EvidenceOutcome, EvidenceProvenance } from "./evidence.ts";
 import type { GitLinkKind, PullRequestState } from "./git-link.ts";
 import type { EditableField, MoveOverride } from "./issue.ts";
+import type { RequestState } from "./request.ts";
 import type { ReviewDecision } from "./review.ts";
 
 /**
@@ -19,8 +20,10 @@ import type { ReviewDecision } from "./review.ts";
  * outside ShipFR gives `git_link.changed` (origin `external`). A review gives `review.added` (ADR 0026),
  * naming the review, its decision and its issue, and a review file created, edited or removed outside ShipFR gives
  * `review.changed` (origin `external`). Evidence gives `evidence.added` (ADR 0026), naming the record, its outcome and
- * its issue, and an evidence file created, edited or removed outside ShipFR gives `evidence.changed`. A client meeting
- * a kind it doesn't know reads the project again.
+ * its issue, and an evidence file created, edited or removed outside ShipFR gives `evidence.changed`. Asking a person
+ * gives `request.created` and answering or withdrawing it `request.resolved` (ADR 0029), naming the request and its
+ * issue, and a request or resolution file created, edited or removed outside ShipFR gives `request.changed`. A client
+ * meeting a kind it doesn't know reads the project again.
  */
 export type ChangeKind =
 	| "issue.created"
@@ -49,6 +52,9 @@ export type ChangeKind =
 	| "review.changed"
 	| "evidence.added"
 	| "evidence.changed"
+	| "request.created"
+	| "request.resolved"
+	| "request.changed"
 	| "document.changed";
 
 /** Who made a change: the service itself (through the CLI, MCP or the API), or something else (an editor, git). */
@@ -94,14 +100,16 @@ export interface RecordChange {
 	};
 	/**
 	 * The issue the change is about; null for a project change, and for a `comment.changed`, `review.changed`,
-	 * `evidence.changed` or `git_link.changed` whose file names no issue of the project that ShipFR has seen.
+	 * `evidence.changed`, `git_link.changed` or `request.changed` whose file names no issue of the project that ShipFR has
+	 * seen.
 	 */
 	readonly issue: ChangedIssue | null;
 	/**
 	 * The revision of the file now: the issue file's, or the descriptor's for `project.added` and `project.edited`, or
 	 * the comment file's for `comment.added` and `comment.changed` (null once it is removed), the Git link file's for
 	 * `git_link.added` and `git_link.changed` (null once it is removed), the review file's for `review.added` and `review.changed` and the evidence file's for `evidence.added` and
-	 * `evidence.changed` (null once it is removed), or the
+	 * `evidence.changed` (null once it is removed), the request's or resolution's file for a `request.*` change (null
+	 * once it is removed), or the
 	 * execution file's
 	 * for an `execution.*` change.
 	 * Null for `project.relocated`, which writes only the registry, for a claim change, which writes no file, for
@@ -211,6 +219,20 @@ export interface RecordChange {
 		readonly provenance: EvidenceProvenance | null;
 		/** The criteria it covers, `AC-<n>`; empty for an `evidence.changed`. */
 		readonly criteria: readonly string[];
+	};
+	/**
+	 * The request a `request.*` change is about (ADR 0029); absent otherwise. `file` is the file written or changed: the
+	 * request's for `request.created`, its resolution's for `request.resolved`, either for `request.changed`.
+	 */
+	readonly request?: {
+		/** The request's `uid`; null only for a `request.changed` whose file has no valid one. */
+		readonly uid: string | null;
+		/** `<issue ID>-q<n>`, the request's ID even when `file` is its resolution's. */
+		readonly id: string;
+		/** Relative to the project root. */
+		readonly file: string;
+		/** The request's state after the write; null for a `request.changed` (read the request again). */
+		readonly state: RequestState | null;
 	};
 	/** The execution an `execution.*` change is about; absent otherwise. */
 	readonly execution?: {

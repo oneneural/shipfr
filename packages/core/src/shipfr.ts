@@ -643,13 +643,13 @@ export function createShipfr(ports: Ports): Shipfr {
 		listExecutions: ({ scope, ...ask }) =>
 			guard(() =>
 				inProject(scope, "read", (project) =>
-					listExecutions({ content: reader.content, claims }, project, ask),
+					listExecutions({ content: reader.content, claims, seals: ports.seals }, project, ask),
 				),
 			),
 		showExecution: ({ scope, ...ask }) =>
 			guard(() =>
 				inProject(scope, "read", (project) =>
-					showExecution({ content: reader.content, claims }, project, ask),
+					showExecution({ content: reader.content, claims, seals: ports.seals }, project, ask),
 				),
 			),
 		// The activity log (ADR 0024), and the issue files and index rows for titles; writes nothing.

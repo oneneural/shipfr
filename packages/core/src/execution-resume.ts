@@ -8,7 +8,7 @@ import type {
 } from "@shipfr/contracts";
 import { attributionOf, decideResume, parseRequest } from "./claims.ts";
 import { publish } from "./events.ts";
-import { sameName, shownExecution } from "./execution-reads.ts";
+import { executionRequestsOf, sameName, shownExecution } from "./execution-reads.ts";
 import {
 	appendTo,
 	changeOf,
@@ -163,7 +163,15 @@ export async function resumeExecution(
 			}
 		}
 		now ??= { file, summary: await summaryNow(ports, project, file, target.value) };
-		const shown = shownExecution(project, now.file, now.summary, {}, []);
+		const requests = await executionRequestsOf(ports, project, now.summary);
+		const shown = shownExecution(
+			project,
+			now.file,
+			now.summary,
+			{},
+			requests.warnings,
+			requests.requests,
+		);
 		if (!shown.ok) return shown;
 		return success(
 			{

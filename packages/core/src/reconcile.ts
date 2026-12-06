@@ -9,6 +9,7 @@ import {
 	type GitLinkKind,
 	type ProjectDetail,
 	type PullRequestState,
+	REQUESTS_FOLDER,
 	REVIEWS_FOLDER,
 	type RecordChange,
 } from "@shipfr/contracts";
@@ -32,6 +33,7 @@ import {
 	EVIDENCE_SCOPE,
 	GIT_LINKS_SCOPE,
 	PortFailure,
+	REQUESTS_SCOPE,
 	REVIEWS_SCOPE,
 } from "./ports.ts";
 import { viewProject } from "./project-view.ts";
@@ -55,6 +57,8 @@ const OTHER_FILE_KINDS: ReadonlySet<ChangeKind> = new Set<ChangeKind>([
 	"git_link.added",
 	"review.added",
 	"evidence.added",
+	"request.created",
+	"request.resolved",
 	"execution.started",
 	"execution.updated",
 	"execution.ended",
@@ -210,20 +214,27 @@ interface Seen {
 	evidence: Map<string, SeenComment> | null;
 	/** The Git link files by name in `.shipfr/git-links/` (ADR 0028), seen as comment files are. */
 	gitLinks: Map<string, SeenComment> | null;
+	/** The request and resolution files by name in `.shipfr/requests/` (ADR 0029), seen as comment files are. */
+	requests: Map<string, SeenComment> | null;
 }
 
 /**
  * A folder of records ShipFR creates one file each and the watcher reports by name, `<scope><name>`: comments (ADR 0021),
- * reviews (ADR 0026) and Git links (ADR 0028). All are seen, compared and reported alike.
+ * reviews (ADR 0026), evidence (ADR 0026), Git links (ADR 0028) and requests with their resolutions (ADR 0029). All are
+ * seen, compared and reported alike.
  */
 interface RecordFolder {
-	readonly state: "comments" | "reviews" | "evidence" | "gitLinks";
+	readonly state: "comments" | "reviews" | "evidence" | "gitLinks" | "requests";
 	readonly scope: string;
 	readonly folder: string;
 	/** The number at the end of a record's ID, to find its issue by the ID its name starts with. */
 	readonly suffix: RegExp;
-	readonly added: "comment.added" | "review.added" | "evidence.added" | "git_link.added";
-	readonly changed: "comment.changed" | "review.changed" | "evidence.changed" | "git_link.changed";
+	readonly changed:
+		| "comment.changed"
+		| "review.changed"
+		| "evidence.changed"
+		| "git_link.changed"
+		| "request.changed";
 }
 
 const COMMENT_RECORDS: RecordFolder = {
@@ -231,7 +242,6 @@ const COMMENT_RECORDS: RecordFolder = {
 	scope: COMMENTS_SCOPE,
 	folder: COMMENTS_FOLDER,
 	suffix: /-c[0-9]+$/i,
-	added: "comment.added",
 	changed: "comment.changed",
 };
 
@@ -240,7 +250,6 @@ const REVIEW_RECORDS: RecordFolder = {
 	scope: REVIEWS_SCOPE,
 	folder: REVIEWS_FOLDER,
 	suffix: /-r[0-9]+$/i,
-	added: "review.added",
 	changed: "review.changed",
 };
 
@@ -249,7 +258,6 @@ const EVIDENCE_RECORDS: RecordFolder = {
 	scope: EVIDENCE_SCOPE,
 	folder: EVIDENCE_FOLDER,
 	suffix: /-ev[0-9]+$/i,
-	added: "evidence.added",
 	changed: "evidence.changed",
 };
 
@@ -258,8 +266,16 @@ const GIT_LINK_RECORDS: RecordFolder = {
 	scope: GIT_LINKS_SCOPE,
 	folder: GIT_LINKS_FOLDER,
 	suffix: /-g[0-9]+$/i,
-	added: "git_link.added",
 	changed: "git_link.changed",
+};
+
+/** A request's file is `<issue ID>-q<n>.md` and its resolution's `<issue ID>-q<n>-resolution.md` (ADR 0029). */
+const REQUEST_RECORDS: RecordFolder = {
+	state: "requests",
+	scope: REQUESTS_SCOPE,
+	folder: REQUESTS_FOLDER,
+	suffix: /-q[0-9]+(-resolution)?$/i,
+	changed: "request.changed",
 };
 
 const RECORD_FOLDERS: readonly RecordFolder[] = [
@@ -267,6 +283,7 @@ const RECORD_FOLDERS: readonly RecordFolder[] = [
 	REVIEW_RECORDS,
 	EVIDENCE_RECORDS,
 	GIT_LINK_RECORDS,
+	REQUEST_RECORDS,
 ];
 
 /** The record files of each folder that may differ from what was seen, with their stamps when taken. */
@@ -350,22 +367,28 @@ export function createReconciler(
 				},
 			};
 		}
-		// A review or evidence record is only told apart here, never judged: it is judged where it is shown.
+		// A review, evidence or request record is only told apart here, never judged: it is judged where it is shown.
 		const read =
 			kind === REVIEW_RECORDS
 				? await content.readReviewFile(entry.path, name)
-				: await content.readEvidenceFile(entry.path, name);
+				: kind === REQUEST_RECORDS
+					? await content.readRequestFile(entry.path, name)
+					: await content.readEvidenceFile(entry.path, name);
+		// A resolution is reported as its request's: the request's ID and UID (ADR 0029).
+		const fileId = name.replace(/\.md$/, "");
+		const ownId = kind === REQUEST_RECORDS ? fileId.replace(/-resolution$/i, "") : fileId;
 		if (read.kind === "missing") return "gone";
 		if (read.kind === "unreadable") {
-			return { revision: null, uid: null, id: name.replace(/\.md$/, ""), issueUid: null };
+			return { revision: null, uid: null, id: ownId, issueUid: null };
 		}
 		const data = read.source.ok ? read.source.data : {};
 		const text = (key: string): string | null =>
 			typeof data[key] === "string" ? (data[key] as string) : null;
+		const resolution = kind === REQUEST_RECORDS && ownId !== fileId;
 		return {
 			revision: read.source.revision,
-			uid: text("uid"),
-			id: text("id") ?? name.replace(/\.md$/, ""),
+			uid: resolution ? text("request_uid") : text("uid"),
+			id: resolution ? ownId : (text("id") ?? ownId),
 			issueUid: text("issue_uid"),
 		};
 	};
@@ -382,7 +405,9 @@ export function createReconciler(
 					? await content.stampReviewFiles(root)
 					: kind === EVIDENCE_RECORDS
 						? await content.stampEvidenceFiles(root)
-						: await content.stampGitLinkFiles(root);
+						: kind === REQUEST_RECORDS
+							? await content.stampRequestFiles(root)
+							: await content.stampGitLinkFiles(root);
 		if (stamps.kind !== "read") return null;
 		return new Map(stamps.files.map((file) => [file.name, file.stamp]));
 	};
@@ -503,6 +528,7 @@ export function createReconciler(
 			reviews: null,
 			evidence: null,
 			gitLinks: null,
+			requests: null,
 		};
 		seen.set(entry.uid, state);
 		try {
@@ -856,16 +882,18 @@ export function createReconciler(
 						? { review: { ...record, decision: null } }
 						: kind === EVIDENCE_RECORDS
 							? { evidence: { ...record, outcome: null, provenance: null, criteria: [] } }
-							: {
-									// What the file holds now; nothing once it is gone, since the link's facts went with it.
-									git_link: {
-										...record,
-										kind: now === "gone" ? null : (now.link?.kind ?? null),
-										target: now === "gone" ? null : (now.link?.target ?? null),
-										change: null,
-										state: now === "gone" ? null : (now.link?.state ?? null),
-									},
-								}),
+							: kind === REQUEST_RECORDS
+								? { request: { ...record, state: null } }
+								: {
+										// What the file holds now; nothing once it is gone, since the link's facts went with it.
+										git_link: {
+											...record,
+											kind: now === "gone" ? null : (now.link?.kind ?? null),
+											target: now === "gone" ? null : (now.link?.target ?? null),
+											change: null,
+											state: now === "gone" ? null : (now.link?.state ?? null),
+										},
+									}),
 			});
 		}
 		return changes;
@@ -998,15 +1026,17 @@ export function createReconciler(
 								? [{ kind: EVIDENCE_RECORDS, record: change.evidence, revision: change.revision }]
 								: change.kind === "git_link.added"
 									? [{ kind: GIT_LINK_RECORDS, record: change.git_link, revision: change.revision }]
-									: change.kind === "issue.edited"
-										? (
-												change.reviews ?? (change.review === undefined ? [] : [change.review])
-											).flatMap((review) =>
-												review.revision === undefined
-													? []
-													: [{ kind: REVIEW_RECORDS, record: review, revision: review.revision }],
-											)
-										: [];
+									: change.kind === "request.created" || change.kind === "request.resolved"
+										? [{ kind: REQUEST_RECORDS, record: change.request, revision: change.revision }]
+										: change.kind === "issue.edited"
+											? (
+													change.reviews ?? (change.review === undefined ? [] : [change.review])
+												).flatMap((review) =>
+													review.revision === undefined
+														? []
+														: [{ kind: REVIEW_RECORDS, record: review, revision: review.revision }],
+												)
+											: [];
 				for (const own of owns) {
 					const ownSeen = state?.[own.kind.state];
 					if (own.record === undefined || ownSeen == null) continue;
@@ -1041,6 +1071,7 @@ export function createReconciler(
 					state.reviews = null;
 					state.evidence = null;
 					state.gitLinks = null;
+					state.requests = null;
 					state.workflowStale = true;
 					state.milestonesStale = true;
 					state.mountsStale = true;

@@ -1,4 +1,5 @@
 import type {
+	ExecutionView,
 	IssueDetail,
 	IssueList,
 	IssueShow,
@@ -43,8 +44,16 @@ import {
 import { failure, success } from "./outcome.ts";
 import { checkPage, pageOf } from "./page.ts";
 import { childrenOf, childrenProgress, parentOf, resolveParent } from "./parents.ts";
-import type { ClaimReader, Clock, ContentReader, ReviewSeals, SourceRead } from "./ports.ts";
+import type {
+	ClaimRead,
+	ClaimReader,
+	Clock,
+	ContentReader,
+	ReviewSeals,
+	SourceRead,
+} from "./ports.ts";
 import { numberKey } from "./rank.ts";
+import { askingOf, currentRequests, issueRequestsOf } from "./requests.ts";
 import { issueReviewsOf, loadIssueReviews } from "./reviews.ts";
 import { type ProjectWorkflow, parseState, readWorkflow, statesOf } from "./workflow.ts";
 import { unavailableError } from "./writable.ts";
@@ -309,11 +318,36 @@ async function showFound(
 			: await claims.reader.readClaim({ projectUid: project.uid, issueUid: match.detail.uid });
 	const now = claims.clock.now();
 	const shown = read === null ? { claim: null, warnings: [] } : shownClaim(read, now);
-	// One execution file at most: the live one under the live claim (ADR 0014).
+	// Only the issue's request files (ADR 0029), each resolution's seal checked; unreadable is a warning.
+	const requests =
+		match.detail.uid === null
+			? success([])
+			: await issueRequestsOf({ content, seals }, project, {
+					uid: match.detail.uid,
+					id: match.detail.id,
+				});
+	const requestWarnings = requests.ok
+		? []
+		: [
+				{
+					code: "requests.unreadable" as const,
+					severity: "warning" as const,
+					message: requests.error.message,
+				},
+			];
+	// One execution file at most: the live one under the live claim (ADR 0014), waiting while a request it asked is.
 	const execution =
 		read === null
 			? null
-			: await liveExecutionOf(content, project, match.detail.id, read, shown.claim, now);
+			: await liveExecutionOf(
+					content,
+					project,
+					match.detail.id,
+					read,
+					shown.claim,
+					now,
+					askingOf(requests.ok ? requests.value : []),
+				);
 	// Only the issue's comment files (ADR 0021); a folder that can't be read is a warning, not a failed show.
 	const comments = await issueCommentsOf(content, project, match.detail);
 	const commentWarnings = comments.ok
@@ -398,6 +432,10 @@ async function showFound(
 				: { current: [], records: 0, invalid: [], derived: [] },
 			...(reviews.ok ? { reviews: reviews.value } : {}),
 			...(evidence.ok ? { evidence: evidence.value } : {}),
+			// Pending, and resolved since the live execution started; all of them when none runs.
+			...(requests.ok
+				? { requests: currentRequests(requests.value, liveStart(read, execution)) }
+				: {}),
 			states: statesOf(workflow),
 		},
 		[
@@ -406,8 +444,15 @@ async function showFound(
 			...gitLinkWarnings,
 			...reviewWarnings,
 			...evidenceWarnings,
+			...requestWarnings,
 		],
 	);
+}
+
+/** When the live execution started, from the runtime store's row for it; null when there is none. */
+function liveStart(read: ClaimRead | null, execution: ExecutionView | null): string | null {
+	if (read === null || read.kind !== "read" || execution === null) return null;
+	return read.executions.find((row) => row.uid === execution.uid)?.startedAt ?? null;
 }
 
 /** The one file a reference names: two matches are `identity.ambiguous_id`, none `not_found.issue`. */

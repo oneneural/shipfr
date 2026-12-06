@@ -319,6 +319,61 @@ describe("edits made outside ShipFR while the service runs", () => {
 		});
 	});
 
+	it("gives request.created and request.resolved for an ask and an answer, and request.changed live for an outside edit (ADR 0029)", async () => {
+		const m = machine();
+		const atlas = m.project("atlas");
+		expect(shipfr(["project", "add"], atlas, m).code).toBe(0);
+		await startService(m);
+		const stream = await follow(m);
+		const asked = json<{ request: { id: string; uid: string; revision: string } }>(
+			["issue", "ask", "ATL-42", "Which port?", "--answer-by", "anyone", "--actor", "ship-cl"],
+			atlas,
+			m,
+		).request;
+		const [created] = await stream.settle(1, 1000);
+		expect(created).toMatchObject({
+			kind: "request.created",
+			origin: "shipfr",
+			issue: { id: "ATL-42" },
+			revision: asked.revision,
+			request: {
+				uid: asked.uid,
+				id: "ATL-42-q1",
+				file: ".shipfr/requests/ATL-42-q1.md",
+				state: "pending",
+			},
+		});
+		json(["request", "answer", "ATL-42-q1", "--text", "4660.", "--actor", "jo"], atlas, m);
+		const [resolved] = (await stream.settle(2, 1000)).slice(-1);
+		expect(resolved).toMatchObject({
+			kind: "request.resolved",
+			origin: "shipfr",
+			request: {
+				uid: asked.uid,
+				id: "ATL-42-q1",
+				file: ".shipfr/requests/ATL-42-q1-resolution.md",
+				state: "answered",
+			},
+		});
+
+		const file = join(atlas, ".shipfr", "requests", "ATL-42-q1.md");
+		const wroteAt = Date.now();
+		appendFileSync(file, "Edited by hand.\n");
+		const [changed] = (await stream.settle(3)).slice(-1);
+		await stream.live(2, wroteAt, "ATL-42-q1.md");
+		expect(changed).toMatchObject({
+			kind: "request.changed",
+			origin: "external",
+			issue: { id: "ATL-42" },
+			request: {
+				uid: asked.uid,
+				id: "ATL-42-q1",
+				file: ".shipfr/requests/ATL-42-q1.md",
+				state: null,
+			},
+		});
+	});
+
 	it("gives issue.deleted within the live budget for a file `issue create` made with no service running", async () => {
 		const m = machine();
 		const atlas = m.project("atlas");

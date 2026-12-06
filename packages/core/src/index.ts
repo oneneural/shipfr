@@ -138,6 +138,7 @@ export {
 	EVIDENCE_SCOPE,
 	GIT_LINKS_SCOPE,
 	PortFailure,
+	REQUESTS_SCOPE,
 	REVIEW_TEMP_PREFIX,
 	REVIEWS_SCOPE,
 } from "./ports.ts";

@@ -2,6 +2,7 @@ import type { Scope } from "./api.ts";
 import type { ClaimHolder, ClaimView } from "./claim.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 import type { ProjectRef } from "./issue.ts";
+import type { RequestView } from "./request.ts";
 
 /**
  * Where an execution stands (ADR 0014): `running` and `waiting` while its claim is live; then how it ended, recorded
@@ -198,6 +199,12 @@ export interface ExecutionShow {
 	readonly last_handoff: ExecutionEntry | null;
 	readonly entries: readonly ExecutionEntry[];
 	readonly next_cursor: string | null;
+	/**
+	 * Its issue's requests to people (ADR 0029), newest first: every pending one, and those resolved since this
+	 * execution started, with their answers. Absent from a service older than v0.12, and when `.shipfr/requests/` can't
+	 * be read (with a `requests.unreadable` warning).
+	 */
+	readonly requests?: readonly RequestView[];
 }
 
 /**
