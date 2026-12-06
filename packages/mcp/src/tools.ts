@@ -851,7 +851,12 @@ export const TOOLS: readonly Tool[] = [
 		schema: docMountSchema,
 		command: "doc.mount",
 		readOnly: false,
-		call: (api, args, cwd) => api.mountDocs({ scope: scopeOf(cwd, args.project), ...rest(args) }),
+		call: (api, args, cwd, session) =>
+			api.mountDocs({
+				scope: scopeOf(cwd, args.project),
+				...rest(args),
+				actor: session.holder().actor,
+			}),
 	}),
 	tool<DocUnmountArgs>({
 		name: "doc_unmount",
@@ -861,7 +866,12 @@ export const TOOLS: readonly Tool[] = [
 		schema: docUnmountSchema,
 		command: "doc.unmount",
 		readOnly: false,
-		call: (api, args, cwd) => api.unmountDocs({ scope: scopeOf(cwd, args.project), ...rest(args) }),
+		call: (api, args, cwd, session) =>
+			api.unmountDocs({
+				scope: scopeOf(cwd, args.project),
+				...rest(args),
+				actor: session.holder().actor,
+			}),
 	}),
 	tool<MilestoneListArgs>({
 		name: "milestone_list",
@@ -903,8 +913,12 @@ export const TOOLS: readonly Tool[] = [
 		schema: milestoneCreateSchema,
 		command: "milestone.create",
 		readOnly: false,
-		call: (api, args, cwd) =>
-			api.createMilestone({ scope: scopeOf(cwd, args.project), ...rest(args) }),
+		call: (api, args, cwd, session) =>
+			api.createMilestone({
+				scope: scopeOf(cwd, args.project),
+				...rest(args),
+				actor: session.holder().actor,
+			}),
 	}),
 	tool<MilestoneEditArgs>({
 		name: "milestone_edit",
@@ -914,8 +928,12 @@ export const TOOLS: readonly Tool[] = [
 		schema: milestoneEditSchema,
 		command: "milestone.edit",
 		readOnly: false,
-		call: (api, args, cwd) =>
-			api.editMilestone({ scope: scopeOf(cwd, args.project), ...rest(args) }),
+		call: (api, args, cwd, session) =>
+			api.editMilestone({
+				scope: scopeOf(cwd, args.project),
+				...rest(args),
+				actor: session.holder().actor,
+			}),
 	}),
 	tool<ServerInfoArgs>({
 		name: "server_info",

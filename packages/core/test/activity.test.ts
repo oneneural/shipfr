@@ -1,4 +1,9 @@
-import type { Change, RecordChange } from "@shipfr/contracts";
+import {
+	type Change,
+	type RecordChange,
+	SIMPLE_WORKFLOW,
+	SOFTWARE_WORKFLOW,
+} from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import {
 	type ActivityQuery,
@@ -65,11 +70,13 @@ class MemoryActivity implements ActivityStore {
 	}
 }
 
-function workspace() {
+/** Two registered projects, Atlas with one issue, recording into the log; `more` adds to their content first. */
+function workspace(more: (content: MemoryContent) => void = () => undefined) {
 	const content = new MemoryContent()
 		.descriptor(ROOT, descriptorText(ATLAS_UID, "ATL", "Atlas"))
 		.descriptor(OTHER, descriptorText(RESEARCH_UID, "RES", "Research"));
 	content.issue(ROOT, ONE, issueText(1));
+	more(content);
 	const registry = new MemoryRegistry()
 		.with({ uid: ATLAS_UID, path: ROOT, added_at: ADDED })
 		.with({ uid: RESEARCH_UID, path: OTHER, added_at: ADDED });
@@ -81,7 +88,7 @@ function workspace() {
 		activity,
 		events: fanOut(createActivitySink(activity, base.clock), events),
 	};
-	return { api: createShipfr(ports), activity, events };
+	return { api: createShipfr(ports), activity, events, content };
 }
 
 function value<T>(outcome: { ok: true; value: T } | { ok: false; error: { message: string } }): T {
@@ -252,6 +259,8 @@ describe("listActivity", () => {
 			["issue.edited", "dana", "ATL-1", "Renamed"],
 		]);
 		expect(list.entries[1]?.move).toStrictEqual({ from: "todo", to: "in_progress" });
+		// The project's workflow states, so a client names the move "from To Do to In Progress" (SHIP-314.4).
+		expect(list.workflow_states).toStrictEqual({ [ATLAS_UID]: SIMPLE_WORKFLOW.states });
 		expect(list.next_cursor).toBeNull();
 	});
 
@@ -287,6 +296,7 @@ describe("listActivity", () => {
 		expect(all.project).toBeNull();
 		expect(all.projects.map((each) => each.key)).toStrictEqual(["ATL", "RES"]);
 		expect(all.entries.map((entry) => entry.project.key)).toStrictEqual(["ATL", "RES"]);
+		expect(Object.keys(all.workflow_states)).toStrictEqual([ATLAS_UID, RESEARCH_UID]);
 		const outside = value(await api.listActivity({ scope: { cwd: "/elsewhere" } }));
 		expect(outside.scope).toBe("workspace");
 		expect(outside.entries).toHaveLength(2);
@@ -393,5 +403,103 @@ describe("listActivity", () => {
 		expect((await api.createDoc({ scope: { cwd: ROOT }, path: "docs/b.md", actor: "" })).ok).toBe(
 			false,
 		);
+	});
+});
+
+describe("project writes name who made them (SHIP-314.4)", () => {
+	const NEW = "/dev/new";
+	const NEW_UID = uid(90);
+
+	it("records the actor of an add, a mount and unmount, a milestone and a workflow switch", async () => {
+		const t = workspace((c) => {
+			c.descriptor(NEW, descriptorText(NEW_UID, "NEW", "New"));
+			c.folder(`${ROOT}/docs`);
+		});
+		value(await t.api.addProject({ cwd: NEW, actor: "dana" }));
+		value(await t.api.mountDocs({ scope: { cwd: ROOT }, path: "docs", actor: "ship-cl" }));
+		value(await t.api.unmountDocs({ scope: { cwd: ROOT }, key: "docs", actor: "ship-cl" }));
+		const milestone = value(
+			await t.api.createMilestone({ scope: { cwd: ROOT }, title: "Beta", actor: "dana" }),
+		);
+		value(
+			await t.api.editMilestone({
+				scope: { cwd: ROOT },
+				ref: "m-1",
+				expected_revision: milestone.milestone.revision ?? "",
+				status: "done",
+				actor: "dana",
+			}),
+		);
+		// A page with no entries reads no workflow.
+		const none = value(await t.api.listActivity({ scope: { cwd: ROOT }, kind: ["issue.moved"] }));
+		expect(none.workflow_states).toStrictEqual({});
+		value(
+			await t.api.useWorkflow({
+				scope: { cwd: ROOT },
+				workflow: "software",
+				map: { todo: "ready" },
+				actor: "dana",
+			}),
+		);
+		expect(
+			t.activity.rows.map((row) => [row.kind, row.project.key, row.actor, row.fields]),
+		).toStrictEqual([
+			["project.added", "NEW", "dana", null],
+			["project.edited", "ATL", "ship-cl", ["documentation"]],
+			["project.edited", "ATL", "ship-cl", ["documentation"]],
+			["project.edited", "ATL", "dana", ["milestones"]],
+			["project.edited", "ATL", "dana", ["milestones"]],
+			["issue.moved", "ATL", "dana", ["status"]],
+			["project.edited", "ATL", "dana", ["workflow"]],
+		]);
+		const moved = value(await t.api.listActivity({ scope: { cwd: ROOT }, kind: ["issue.moved"] }));
+		expect(moved.entries[0]?.move).toStrictEqual({ from: "todo", to: "ready" });
+		expect(moved.workflow_states).toStrictEqual({ [ATLAS_UID]: SOFTWARE_WORKFLOW.states });
+	});
+
+	it("names who relocated a project in its change event, and names no one when the write names no one", async () => {
+		const t = workspace((c) => c.descriptor(NEW, descriptorText(NEW_UID, "NEW", "New")));
+		value(await t.api.addProject({ cwd: NEW }));
+		t.content.descriptors.delete(NEW);
+		t.content.descriptor("/dev/moved", descriptorText(NEW_UID, "NEW", "New"));
+		value(await t.api.relocateProject({ cwd: "/dev/moved", actor: "dana" }));
+		expect(
+			t.events.changes
+				.filter((change) => change.project.uid === NEW_UID)
+				.map((change) => [change.kind, change.actor]),
+		).toStrictEqual([
+			["project.added", undefined],
+			["project.relocated", "dana"],
+		]);
+	});
+
+	it("refuses a bad actor before writing, and keeps the actor out of a keyed write's comparison", async () => {
+		const t = workspace((c) => {
+			c.descriptor(NEW, descriptorText(NEW_UID, "NEW", "New"));
+			c.folder(`${ROOT}/docs`);
+		});
+		const bad = await t.api.addProject({ cwd: NEW, actor: " " });
+		expect(bad.ok ? null : [bad.error.code, bad.error.details?.field]).toStrictEqual([
+			"invalid_input",
+			"actor",
+		]);
+		expect(t.activity.rows).toStrictEqual([]);
+		const key = "0b5c2f4e-7a1d-4c3b-9e8f-112233445566";
+		const mounted = value(
+			await t.api.mountDocs({
+				scope: { cwd: ROOT },
+				path: "docs",
+				idempotency_key: key,
+				actor: "dana",
+			}),
+		);
+		const again = await t.api.mountDocs({
+			scope: { cwd: ROOT },
+			path: "docs",
+			idempotency_key: key,
+			actor: "ship-cl",
+		});
+		expect(again.ok && again.value.revision).toBe(mounted.revision);
+		expect(t.activity.rows.map((row) => row.actor)).toStrictEqual(["dana"]);
 	});
 });

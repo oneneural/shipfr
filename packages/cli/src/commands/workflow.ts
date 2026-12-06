@@ -1,6 +1,6 @@
 import type { Command } from "commander";
 import * as human from "../human.ts";
-import { collect, keyedHint, keyOf, type Runner, scopeOf } from "../runner.ts";
+import { byActor, collect, keyedHint, keyOf, type Runner, scopeOf } from "../runner.ts";
 
 // `workflow`. Workflows (SHIP-79 to SHIP-81, ADR 0012): the project's states, from a preset or a file in
 // .shipfr/workflows/.
@@ -83,7 +83,7 @@ export function registerWorkflow(cli: Runner, program: Command): void {
 				scope: scopeOf(cli.io.cwd, options.project),
 				workflow: name,
 				...(mapped ? { map } : {}),
-				...(holder === null ? {} : holder.value),
+				...(holder === null ? byActor(cli, options) : holder.value),
 				...(options.expectedRevision === undefined
 					? {}
 					: { expected_revision: options.expectedRevision }),

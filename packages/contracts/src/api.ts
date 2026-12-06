@@ -150,6 +150,8 @@ export interface AddProjectInput {
 		/** Defaults to the folder name. */
 		readonly name?: string;
 	};
+	/** Who adds it, named in its change event and the activity log, never written to a file (ADR 0024). */
+	readonly actor?: string;
 }
 
 /**
@@ -160,6 +162,8 @@ export interface RelocateProjectInput {
 	readonly cwd: string;
 	/** A folder in the moved project, relative to `cwd`. Defaults to `cwd`. */
 	readonly path?: string;
+	/** Who relocates it, named in its change event and the activity log, never written to a file (ADR 0024). */
+	readonly actor?: string;
 }
 
 /**

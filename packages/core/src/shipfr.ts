@@ -33,6 +33,7 @@ import { createIssue } from "./create-issue.ts";
 import { createProject } from "./create-project.ts";
 import { listDocs, resolveMounts, showDoc } from "./docs.ts";
 import { editIssue } from "./edit-issue.ts";
+import { attributed } from "./events.ts";
 import { postHandoff, postProgress } from "./execution-posts.ts";
 import { listExecutions, showExecution } from "./execution-reads.ts";
 import { resumeExecution } from "./execution-resume.ts";
@@ -118,6 +119,20 @@ export function createShipfr(ports: Ports): Shipfr {
 		return decorate(await work(project), warnings, resolved.worktree, resolved.binding);
 	};
 
+	/**
+	 * A project write as `actor` names it (ADR 0024): checked as an archive's actor is, then named on each change the
+	 * write publishes, so its event and activity entry say who. It stays out of the write's own input, so an
+	 * idempotency key's comparison never sees it.
+	 */
+	const as = async <T>(
+		actor: string | undefined,
+		write: (ports: Ports) => Promise<Outcome<T>>,
+	): Promise<Outcome<T>> => {
+		const checked = checkActor(actor);
+		if (!checked.ok) return checked;
+		return write(checked.value === null ? ports : attributed(ports, { actor: checked.value }));
+	};
+
 	const claim =
 		(operation: ClaimOperation) =>
 		({
@@ -190,9 +205,10 @@ export function createShipfr(ports: Ports): Shipfr {
 				}
 			});
 	return {
-		addProject: (input) => guard(() => addProject(ports, input)),
+		addProject: ({ actor, ...input }) => guard(() => as(actor, (by) => addProject(by, input))),
 		// Writes only the registry, under the project's lock and then the registry's.
-		relocateProject: (input) => guard(() => relocateProject(ports, input)),
+		relocateProject: ({ actor, ...input }) =>
+			guard(() => as(actor, (by) => relocateProject(by, input))),
 		// Archiving, unarchiving and unregistering write only the registry, under the project's lock (ADR 0013).
 		archiveProject: (input) => guard(() => archiving(input, "archive")),
 		unarchiveProject: (input) => guard(() => archiving(input, "unarchive")),
@@ -204,7 +220,7 @@ export function createShipfr(ports: Ports): Shipfr {
 				return named.ok ? unregisterProject(ports, named.value, actor.value) : named;
 			}),
 		// The descriptor's item under the project lock, then this machine's half under the registry lock (ADR 0016).
-		bindRepository: (input) =>
+		bindRepository: ({ actor, ...input }) =>
 			guard(async () => {
 				const folder = await reader.content.resolveDirectory(input.cwd, input.path ?? ".");
 				if (folder === null) {
@@ -249,12 +265,12 @@ export function createShipfr(ports: Ports): Shipfr {
 						},
 					);
 				}
-				return bindRepository(ports, resolved.value, projects, input, here);
+				return as(actor, (by) => bindRepository(by, resolved.value, projects, input, here));
 			}),
-		unbindRepository: ({ cwd, project, ...input }) =>
+		unbindRepository: ({ cwd, project, actor, ...input }) =>
 			guard(() =>
 				inProject(project === undefined ? { cwd } : { cwd, project }, "write", (found) =>
-					unbindRepository(ports, found, input),
+					as(actor, (by) => unbindRepository(by, found, input)),
 				),
 			),
 		// Writes the home's new folder, then the registry (ADR 0016).
@@ -373,10 +389,18 @@ export function createShipfr(ports: Ports): Shipfr {
 				inProject(scope, "read", (project) => showMilestone(reader.content, project, ref)),
 			),
 		// The two writes to milestone files: the writer, the project lock, the branch gate and the journal.
-		createMilestone: ({ scope, ...input }) =>
-			guard(() => inProject(scope, "write", (project) => createMilestone(ports, project, input))),
-		editMilestone: ({ scope, ...input }) =>
-			guard(() => inProject(scope, "write", (project) => editMilestone(ports, project, input))),
+		createMilestone: ({ scope, actor, ...input }) =>
+			guard(() =>
+				inProject(scope, "write", (project) =>
+					as(actor, (by) => createMilestone(by, project, input)),
+				),
+			),
+		editMilestone: ({ scope, actor, ...input }) =>
+			guard(() =>
+				inProject(scope, "write", (project) =>
+					as(actor, (by) => editMilestone(by, project, input)),
+				),
+			),
 		// Claims change only the runtime store, in one transaction each; reads of them never write (SHIP-37).
 		claimIssue: claim("claim"),
 		renewClaim: claim("renew"),
@@ -417,10 +441,14 @@ export function createShipfr(ports: Ports): Shipfr {
 		updateDoc: ({ scope, ...input }) =>
 			guard(() => inProject(scope, "write", (project) => updateDoc(ports, project, input))),
 		// The two writes to the descriptor: the writer, the project lock, the branch gate and the journal.
-		mountDocs: ({ scope, ...input }) =>
-			guard(() => inProject(scope, "write", (project) => mountDocs(ports, project, input))),
-		unmountDocs: ({ scope, ...input }) =>
-			guard(() => inProject(scope, "write", (project) => unmountDocs(ports, project, input))),
+		mountDocs: ({ scope, actor, ...input }) =>
+			guard(() =>
+				inProject(scope, "write", (project) => as(actor, (by) => mountDocs(by, project, input))),
+			),
+		unmountDocs: ({ scope, actor, ...input }) =>
+			guard(() =>
+				inProject(scope, "write", (project) => as(actor, (by) => unmountDocs(by, project, input))),
+			),
 		// Writes only the derived index (ADR 0011): the reader, the index and the clock, never a writer (SHIP-45).
 		search: (input) =>
 			guard(async () => {
@@ -620,7 +648,7 @@ export function createShipfr(ports: Ports): Shipfr {
 			),
 		// The Backlog.md import (ADR 0017): the dry run and the check read the source and the project and write nothing;
 		// the import writes the plan into the project, under its lock, and never the source.
-		importBacklog: ({ scope, ...input }) =>
+		importBacklog: ({ scope, actor, ...input }) =>
 			guard(async (): Promise<Outcome<BacklogImportResult>> => {
 				switch (input.mode) {
 					case "dry_run":
@@ -643,7 +671,7 @@ export function createShipfr(ports: Ports): Shipfr {
 						);
 					case "apply":
 						return inProject(scope, "write", (project) =>
-							applyBacklogImport(ports, project, input, scope.cwd),
+							as(actor, (by) => applyBacklogImport(by, project, input, scope.cwd)),
 						);
 					default:
 						return failure("invalid_input", "Choose the dry run, the import or the check.", {

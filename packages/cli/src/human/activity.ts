@@ -1,5 +1,12 @@
-import type { ActivityEntry, ActivityList } from "@shipfr/contracts";
-import { columns, type HumanContext, moreLines, projectLine, shown } from "./format.ts";
+import type { ActivityEntry, ActivityList, WorkflowState } from "@shipfr/contracts";
+import {
+	columns,
+	type HumanContext,
+	moreLines,
+	projectLine,
+	shown,
+	statusLabel,
+} from "./format.ts";
 
 // Human output of the activity log (ADR 0024): one line per change, newest first.
 
@@ -17,7 +24,7 @@ export function activityList(list: ActivityList, ctx: HumanContext): string {
 		localTime(entry.at, ctx.timeZone),
 		...(workspace ? [entry.project.key ?? entry.project.uid] : []),
 		whoOf(entry),
-		whatOf(entry),
+		whatOf(entry, list.workflow_states[entry.project.uid]),
 	]);
 	return `${[
 		style.bold(heading),
@@ -38,8 +45,8 @@ function whoOf(entry: ActivityEntry): string {
 		: entry.actor;
 }
 
-/** What a change did, in a few words, naming its item. */
-function whatOf(entry: ActivityEntry): string {
+/** What a change did, in a few words, naming its item; a move names its statuses by the project's workflow. */
+function whatOf(entry: ActivityEntry, states: readonly WorkflowState[] = []): string {
 	const issue =
 		entry.issue === null ? "an issue" : shown(entry.issue.id, entry.issue.uid ?? "an issue");
 	const title = entry.issue?.title == null ? "" : `  ${entry.issue.title}`;
@@ -50,8 +57,13 @@ function whatOf(entry: ActivityEntry): string {
 			const fields = entry.fields === null ? "" : ` (${entry.fields.join(", ")})`;
 			return `${entry.origin === "external" ? "changed" : "edited"} ${issue}${fields}${title}`;
 		}
-		case "issue.moved":
-			return `moved ${issue} from ${entry.move?.from ?? "?"} to ${entry.move?.to ?? "?"}${title}`;
+		case "issue.moved": {
+			const label = (slug: string | null | undefined): string =>
+				slug == null ? "no status" : statusLabel(slug, states);
+			const others = (entry.fields ?? []).filter((field) => field !== "status");
+			const also = others.length === 0 ? "" : ` (and ${others.join(", ")})`;
+			return `moved ${issue} from ${label(entry.move?.from)} to ${label(entry.move?.to)}${also}${title}`;
+		}
 		case "issue.renamed":
 			return `renamed ${issue}'s file${title}`;
 		case "issue.deleted":

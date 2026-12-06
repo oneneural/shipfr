@@ -1,6 +1,7 @@
 import type { Scope } from "./api.ts";
 import type { ChangeOrigin } from "./events.ts";
 import type { ProjectRef } from "./issue.ts";
+import type { WorkflowState } from "./workflow.ts";
 
 /**
  * What an activity entry records (ADR 0024). Each comes from one change event (`ChangeKind`): an `issue.edited` that
@@ -124,6 +125,12 @@ export interface ActivityList {
 	/** For the workspace: every registered project, so a client names each entry's project. */
 	readonly projects: readonly ProjectRef[];
 	readonly entries: readonly ActivityEntry[];
+	/**
+	 * The workflow states of each project the entries name, by project UID, in workflow order: a move's `from` and `to`
+	 * are shown by their labels ("from To Do to In Progress"). Empty for a project whose workflow is invalid or can't be
+	 * read; then a status is shown by its preset label, else its slug.
+	 */
+	readonly workflow_states: Readonly<Record<string, readonly WorkflowState[]>>;
 	/** Pass as `cursor` for the next, older page; null on the last page. */
 	readonly next_cursor: string | null;
 	/** How long entries are kept, in days, and at most how many (ADR 0024). */

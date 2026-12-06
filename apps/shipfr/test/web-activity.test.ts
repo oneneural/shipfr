@@ -1,3 +1,4 @@
+import { userInfo } from "node:os";
 import type { Envelope, WebOpen } from "@shipfr/contracts";
 import { createFileActivityStore } from "@shipfr/store";
 import type { Browser, ConsoleMessage, Page } from "playwright-core";
@@ -130,7 +131,7 @@ describe.skipIf(browser === null)("the activity feed in the browser (SHIP-314.3)
 		expect((await js<string[]>(page, rows)).slice(0, 3)).toStrictEqual([
 			"comment.added agent-a",
 			"issue.moved ship-cl",
-			"project.added Someone",
+			`project.added ${userInfo().username}`,
 		]);
 		expect(await js<number>(page, count)).toBe(50);
 		expect(
@@ -185,7 +186,7 @@ describe.skipIf(browser === null)("the activity feed in the browser (SHIP-314.3)
 		).toBe("No activity matches these filters.");
 		await page.click("[data-activity-clear]");
 		await shows(page, `${count} === 1`);
-		expect(await js<string[]>(page, rows)).toStrictEqual(["project.added Someone"]);
+		expect(await js<string[]>(page, rows)).toStrictEqual([`project.added ${userInfo().username}`]);
 
 		// G then V goes to the project's own Activity; the item link opens the issue by keyboard.
 		await page.goto(`${new URL(page.url()).origin}/projects/ATL`);

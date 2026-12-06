@@ -100,6 +100,7 @@ const addProject = exact<AddProjectInput>()(
 		cwd: text,
 		path: text.exactOptional(),
 		init: z.strictObject({ key: text, name: text.exactOptional() }).readonly().exactOptional(),
+		actor: text.exactOptional(),
 	}),
 );
 
@@ -120,7 +121,7 @@ const archiveProject = exact<ArchiveProjectInput>()(
 const setHome = exact<SetHomeInput>()(z.strictObject({ cwd: text, path: text }));
 
 const relocateProject = exact<RelocateProjectInput>()(
-	z.strictObject({ cwd: text, path: text.exactOptional() }),
+	z.strictObject({ cwd: text, path: text.exactOptional(), actor: text.exactOptional() }),
 );
 
 const bindRepository = exact<BindRepositoryInput>()(
@@ -132,6 +133,7 @@ const bindRepository = exact<BindRepositoryInput>()(
 		path_base: text.exactOptional(),
 		remote: text.exactOptional(),
 		no_remote: z.boolean().exactOptional(),
+		actor: text.exactOptional(),
 	}),
 );
 
@@ -141,6 +143,7 @@ const unbindRepository = exact<UnbindRepositoryInput>()(
 		project: text.exactOptional(),
 		key: text,
 		local: z.boolean().exactOptional(),
+		actor: text.exactOptional(),
 	}),
 );
 
@@ -323,6 +326,7 @@ const createMilestone = exact<CreateMilestoneInput>()(
 		due: text.exactOptional(),
 		body: text.exactOptional(),
 		idempotency_key: text.exactOptional(),
+		actor: text.exactOptional(),
 	}),
 );
 
@@ -336,6 +340,7 @@ const editMilestone = exact<EditMilestoneInput>()(
 		body: text.exactOptional(),
 		expected_revision: text.exactOptional(),
 		idempotency_key: text.exactOptional(),
+		actor: text.exactOptional(),
 	}),
 );
 
@@ -428,6 +433,7 @@ const mountDocs = exact<MountDocsInput>()(
 		landing: text.exactOptional(),
 		expected_revision: text.exactOptional(),
 		idempotency_key: text.exactOptional(),
+		actor: text.exactOptional(),
 	}),
 );
 
@@ -437,6 +443,7 @@ const unmountDocs = exact<UnmountDocsInput>()(
 		key: text,
 		expected_revision: text.exactOptional(),
 		idempotency_key: text.exactOptional(),
+		actor: text.exactOptional(),
 	}),
 );
 
@@ -599,6 +606,7 @@ const importBacklog = exact<ImportBacklogInput>()(
 		mode: z.enum(["dry_run", "apply", "verify"]),
 		source_revision: text.exactOptional(),
 		plan_revision: text.exactOptional(),
+		actor: text.exactOptional(),
 	}),
 );
 

@@ -107,7 +107,7 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   - `data`: `ExecutionList`: this page's `executions`, newest first (bounded rows: each with its `phase`, its `latest` progress report, handoff or submit as short plain text, and while waiting its `blocker`; never the whole text), `total`, `next_cursor`
 - `activity_list`, as `shipfr activity`
   - Arguments: `all?` (true: every project), `actor?` (an actor or agent profile, any case), `kind?` (a list of activity kinds, such as `issue.moved` and `comment.added`), `limit?` (1 to 200, default 50), `cursor?`
-  - `data`: `ActivityList`: this page's `entries`, newest first (each with `cursor`, `at`, `kind`, `origin`, `project`, `actor`, `agent`, `issue` with its current `title`, `document`, `comment`, `execution`, `fields` and `move`), `next_cursor`, and `retention` (90 days, 100,000 entries); the same entries as `shipfr activity --json` ([activity](../../cli/docs/output.md#activity), [ADR 0024](../../../docs/adr/0024-activity-is-a-machine-local-log.md))
+  - `data`: `ActivityList`: this page's `entries`, newest first (each with `cursor`, `at`, `kind`, `origin`, `project`, `actor`, `agent`, `issue` with its current `title`, `document`, `comment`, `execution`, `fields` and `move`), `workflow_states` (each named project's workflow states by UID, to show a move's statuses by label), `next_cursor`, and `retention` (90 days, 100,000 entries); the same entries as `shipfr activity --json` ([activity](../../cli/docs/output.md#activity), [ADR 0024](../../../docs/adr/0024-activity-is-a-machine-local-log.md))
 - `execution_show`, as `shipfr execution show`
   - Arguments: `ref` (an execution's ID such as `ATL-44-e1` or UID; or an issue, for its live execution, else its latest), `limit?` (1 to 50 entries, default 10), `cursor?`
   - `data`: `ExecutionShow`: the `execution` summary, `preamble`, `last_handoff` in full, and a page of `entries`, newest first
@@ -363,7 +363,7 @@ Every step an agent takes is attributable to a named agent profile ([ADR 0014](.
   Reads and failures carry none.
 - **In the claim and the change events:** the claim keeps `agent` and `session` beside `actor` and `via` (`issue_show`'s `claim`, `shipfr issue show`, `conflict.claim_held`).
   The service's change event of every claim call and of every edit made under the session's holder (moves, blocks, criterion checks and other edits) carries `actor`, `agent` and `session`.
-  `issue_create`'s `issue.created` event, and `doc_create`'s and `doc_update`'s `document.changed`, name the session's actor.
+  `issue_create`'s `issue.created` event, `doc_create`'s and `doc_update`'s `document.changed`, and the `project.edited` of `doc_mount`, `doc_unmount`, `milestone_create` and `milestone_edit` name the session's actor.
 - **In the activity log:** the service keeps every one of those changes in this machine's activity log, with its actor and agent profile; `activity_list` reads it ([ADR 0024](../../../docs/adr/0024-activity-is-a-machine-local-log.md)).
 
 ## The service

@@ -82,7 +82,7 @@ describe("shipfr activity and MCP activity_list (AC-2, AC-4)", () => {
 			"dana comment.added ATL-43",
 			"ship-cl issue.edited ATL-9",
 			"ship-cl issue.moved ATL-43 todo>in_progress",
-			"shipfr project.added ",
+			"dana project.added ",
 		];
 		const viaMcp = await call<ActivityList>("activity_list", {});
 		const viaCli = cli<ActivityList>(["activity"], atlas, m);

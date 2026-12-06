@@ -1,7 +1,7 @@
 import { LIST_PAGE_MAX, type UpdateDocInput } from "@shipfr/contracts";
 import type { Command } from "commander";
 import * as human from "../human.ts";
-import { collect, keyedHint, keyOf, type Runner, scopeOf } from "../runner.ts";
+import { byActor, collect, keyedHint, keyOf, type Runner, scopeOf } from "../runner.ts";
 import { readBody } from "./issue-input.ts";
 
 /** The frontmatter keys `doc update --clear` takes, as the API names them. */
@@ -105,7 +105,7 @@ export function registerDoc(cli: Runner, program: Command): void {
 				...(options.status === undefined ? {} : { status: options.status }),
 				...(body === undefined ? {} : { body }),
 				...keyOf(options),
-				...actorOf(cli, options),
+				...byActor(cli, options),
 			});
 			cli.report("doc.create", keyedHint(outcome, options), (value, here) =>
 				human.docWrite(value, here),
@@ -190,7 +190,7 @@ export function registerDoc(cli: Runner, program: Command): void {
 				...fields,
 				...(body === undefined ? {} : { body }),
 				...keyOf(options),
-				...actorOf(cli, options),
+				...byActor(cli, options),
 			});
 			cli.report("doc.update", keyedHint(outcome, options), (value, here) =>
 				human.docWrite(value, here),
@@ -231,6 +231,7 @@ export function registerDoc(cli: Runner, program: Command): void {
 					? {}
 					: { expected_revision: options.expectedRevision }),
 				...keyOf(options),
+				...byActor(cli),
 			});
 			cli.report("doc.mount", keyedHint(outcome, options), (value, here) =>
 				human.docMount(value, here),
@@ -258,6 +259,7 @@ export function registerDoc(cli: Runner, program: Command): void {
 					? {}
 					: { expected_revision: options.expectedRevision }),
 				...keyOf(options),
+				...byActor(cli),
 			});
 			cli.report("doc.unmount", keyedHint(outcome, options), (value, here) =>
 				human.docMount(value, here),
@@ -296,10 +298,4 @@ interface MountOptions {
 	readonly expectedRevision?: string;
 	readonly idempotencyKey?: string;
 	readonly actor?: string;
-}
-
-/** Who saved a document, for the activity log (ADR 0024): `--actor`, SHIPFR_ACTOR, else the user; none if unknown. */
-function actorOf(cli: Runner, options: { readonly actor?: string }): { actor?: string } {
-	const actor = cli.actorOf(options);
-	return actor === null ? {} : { actor };
 }

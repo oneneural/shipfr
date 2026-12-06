@@ -102,8 +102,8 @@ export type DocShowArgs = Project & { readonly path: string };
 export type DocCreateArgs = Project & Omit<CreateDocInput, "scope" | "actor">;
 // A whole source (SHIP-305.5) is the browser's: the tool replaces a body or sets keys. The actor is the session's.
 export type DocUpdateArgs = Project & Omit<UpdateDocInput, "scope" | "source" | "actor">;
-export type DocMountArgs = Project & Omit<MountDocsInput, "scope">;
-export type DocUnmountArgs = Project & Omit<UnmountDocsInput, "scope">;
+export type DocMountArgs = Project & Omit<MountDocsInput, "scope" | "actor">;
+export type DocUnmountArgs = Project & Omit<UnmountDocsInput, "scope" | "actor">;
 export type SearchArgs = Project & {
 	readonly query?: string;
 	readonly kind?: readonly SearchKind[];
@@ -131,10 +131,12 @@ export type IssueCommentsArgs = Project & {
 };
 export type MilestoneListArgs = Project & Paging;
 export type MilestoneShowArgs = Project & { readonly ref: string };
-export type MilestoneCreateArgs = Project & Omit<CreateMilestoneInput, "scope">;
+export type MilestoneCreateArgs = Project & Omit<CreateMilestoneInput, "scope" | "actor">;
 /** As `EditMilestoneInput`, but the revision the agent read is required, as for issue_edit. */
 export type MilestoneEditArgs = Project &
-	Omit<EditMilestoneInput, "scope" | "expected_revision"> & { readonly expected_revision: string };
+	Omit<EditMilestoneInput, "scope" | "expected_revision" | "actor"> & {
+		readonly expected_revision: string;
+	};
 /** The holder and actor come from the server's session, never from the agent. */
 export type IssueClaimArgs = Project & {
 	readonly ref: string;

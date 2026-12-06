@@ -1,6 +1,6 @@
 import type { Command } from "commander";
 import * as human from "../human.ts";
-import { type ClaimOptions, NO_ACTOR, type Runner, scopeOf } from "../runner.ts";
+import { byActor, type ClaimOptions, NO_ACTOR, type Runner, scopeOf } from "../runner.ts";
 import { registerCreate } from "./home.ts";
 
 // `project`: register, list and inspect projects, and end every claim in one; and `workspace`.
@@ -40,6 +40,7 @@ export function registerProject(cli: Runner, program: Command): void {
 				cwd: cli.io.cwd,
 				...(path === undefined ? {} : { path }),
 				...(init === undefined ? {} : { init }),
+				...byActor(cli),
 			});
 			cli.report("project.add", outcome, (value, here) => human.addResult(value, here));
 		});
@@ -60,6 +61,7 @@ export function registerProject(cli: Runner, program: Command): void {
 			const outcome = await cli.io.api.relocateProject({
 				cwd: cli.io.cwd,
 				...(path === undefined ? {} : { path }),
+				...byActor(cli),
 			});
 			cli.report("project.relocate", outcome, (value, here) => human.relocateResult(value, here));
 		});
@@ -68,7 +70,7 @@ export function registerProject(cli: Runner, program: Command): void {
 	const registration = (
 		name: "archive" | "unarchive" | "unregister",
 		description: string,
-		call: (input: { cwd: string; ref: string }) => Promise<void>,
+		call: (input: { cwd: string; ref: string; actor?: string }) => Promise<void>,
 	): void => {
 		project
 			.command(`${name} [ref]`)
@@ -85,7 +87,7 @@ export function registerProject(cli: Runner, program: Command): void {
 						`project ${name} needs the project: its key, UID or path, such as \`shipfr project ${name} ATL\`.`,
 					);
 				}
-				await call({ cwd: cli.io.cwd, ref: chosen });
+				await call({ cwd: cli.io.cwd, ref: chosen, ...byActor(cli) });
 			});
 	};
 	registration(
@@ -141,6 +143,7 @@ export function registerProject(cli: Runner, program: Command): void {
 				...(options.pathBase === undefined ? {} : { path_base: options.pathBase }),
 				...(typeof options.remote === "string" ? { remote: options.remote } : {}),
 				...(options.remote === false ? { no_remote: true } : {}),
+				...byActor(cli),
 			});
 			cli.report("project.bind", outcome, (value, here) => human.bindingResult(value, here));
 		});
@@ -159,6 +162,7 @@ export function registerProject(cli: Runner, program: Command): void {
 				key,
 				...(options.project === undefined ? {} : { project: options.project }),
 				...(options.local === true ? { local: true } : {}),
+				...byActor(cli),
 			});
 			cli.report("project.unbind", outcome, (value, here) => human.bindingResult(value, here));
 		});
