@@ -398,6 +398,24 @@ A review is its own file, `.shipfr/reviews/<issue ID>-r<n>.md`, sealed with the 
 - **`issue show`** carries `reviews` (`state` and `reviews`): the text adds `Review  Approved` (or the state) after `Plan`, and a `Reviews  <n>` part with one line per review.
   A reviews folder that can't be listed gives none and the warning `reviews.unreadable`.
 
+### Evidence
+
+`issue evidence <ref> --ac <ids> --passed|--failed --source <text>` records evidence on acceptance criteria, and `issue evidence <ref>` reads it ([ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#evidence), [the rules](../../core/docs/evidence.md)).
+A record is its own file, `.shipfr/evidence/<issue ID>-ev<n>.md`, written once; the issue file never changes, and a checked box stays a separate fact.
+
+- **Recording.** `--ac` takes `AC-1,AC-4` or `1,4`; one of `--passed` and `--failed`; `--source` says what produced it, one line. `--artifact` (a path in the project or a URL), `--commit` and `--body-file` are optional. Missing ones are usage errors (exit 2), and so is `--observed` or `--source` without `--ac`.
+  A criterion that isn't on the issue, is struck through or is there twice is `not_found` (exit 3, `details.reason` `missing`, `removed` or `duplicate`), and nothing is written.
+- **Provenance** is derived, never taken: `self_reported` when you hold the issue's claim (or are its live execution's actor or agent profile), with the execution's ID; `observed` for anyone else. `--observed` as the claim holder is `invalid_input` (exit 2, `details: { field: "observed", reason: "self_reported" }`). Claims that can't be read are `io.failure`, and nothing is written.
+  In local mode `observed` means "not recorded by the issue's own worker": anything that runs the CLI can name another actor.
+- **`issue evidence --ac ...`** (`issue.evidence`, `EvidenceAdd`): `project`, `issue`, `evidence` (`EvidenceView`) and `criteria`, the evidence of each criterion it covers after it.
+  Text: `Recorded evidence on ATL-44  ATL-44-ev1`, then the outcome and provenance (`passed, observed`), criteria, source, artifact, commit, execution, plan, who, the file with its revision, and the project; a self-reported record adds a line saying a gate that asks for observed evidence needs someone else's.
+- **`EvidenceView`:** `id`, `uid`, `file`, `criteria` (each `id`, `text_sha256` and `stale`, its reasons), `plan_revision`, `outcome`, `provenance`, `source`, `artifact`, `artifact_sha256`, `execution`, `commit`, `actor`, `agent`, `via`, `session`, `created_at`, `body`, `valid`, `revision` and `diagnostics`.
+  A stale reason is `plan_changed`, `criterion_changed` or `reopened`, worked out on every read. An invalid record counts for no criterion.
+- **`issue evidence`** (`issue.evidence-list`, `EvidenceList`): `project`, `issue`, `plan` (its revision), `criteria` and `records` (oldest first). Each of `criteria` (`CriterionEvidence`) has `id`, `text`, `checked`, `removed`, `current` (the newest record that isn't stale for it, or null), `stale` (each with its `reasons`) and `history` (older ones that aren't stale).
+  Text: `Evidence of ATL-44  1 of 2 criteria have current evidence that passed`, then each criterion with its box, `passed, observed  ATL-44-ev1  ci: run 812`, `stale  ATL-44-ev2  failed, self-reported: the criterion changed` and `earlier  ...` lines, then every record with its body.
+- **`issue show`** carries `evidence` (`criteria` and `records`): the text adds an `Evidence  <n>` part with one line per criterion when there are records.
+  An evidence folder that can't be listed gives none and the warning `evidence.unreadable`.
+
 ## Milestones
 
 Milestones group a project's issues (ADR 0017): files in `.shipfr/milestones/`, which an issue names with `milestone_uid` ([rules](../../core/docs/milestones.md)).

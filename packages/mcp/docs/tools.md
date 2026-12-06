@@ -1,6 +1,6 @@
 # MCP tools
 
-`shipfr mcp start` serves these 45 tools (`TOOLS` in `src/tools.ts`).
+`shipfr mcp start` serves these 46 tools (`TOOLS` in `src/tools.ts`).
 Every result is the `--json` envelope of the matching CLI command ([output](../../cli/docs/output.md)), so an agent branches on `error.code` exactly as a script does.
 
 ## The tools
@@ -60,6 +60,10 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
 - `issue_comment`, as `shipfr issue comment`
   - Arguments: `ref`, `body` (Markdown, up to 64 KiB), `idempotency_key?`
   - `data`: `CommentAdd`: `project`, `issue` (`uid`, `id`) and `comment`: its `id` (`ATL-42-c3`), `uid`, `file`, `actor`, `agent`, `via`, `session`, `created_at`, `body` and `revision`.
+    The author is always this session's, never an argument
+- `issue_evidence`, as `shipfr issue evidence --ac`
+  - Arguments: `ref`, `criteria` (`AC-1` or `1`, 1 to 64), `outcome` (`passed` or `failed`), `source` (one line, at most 1024 bytes), `observed?`, `artifact?` (a path in the project or an `http`/`https` URL), `commit?`, `body?` (Markdown, up to 64 KiB), `idempotency_key?`
+  - `data`: `EvidenceAdd`: `project`, `issue`, `evidence` (`EvidenceView`, with the `provenance` ShipFR derived) and `criteria`, the evidence of each criterion it covers after it.
     The author is always this session's, never an argument
 - `issue_comments`, as `shipfr issue comments`
   - Arguments: `ref`, `limit?` (1 to 200, default 50), `cursor?`
@@ -179,6 +183,9 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   Any edit of the plan, an `issue_section` append included, gives a new revision; an approval names the revision it approved.
 - **Plan reviews** ([ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#reviews)): there is no tool to approve a plan or request changes to it. Only a person reviews, from the web app or `shipfr issue approve` in a terminal; the service refuses a call without the terminal mark (`review.person_required`), and this server never sends one.
   `issue_show` carries `reviews`: the plan's `state` (`no_plan`, `unreviewed`, `approved`, `changes_requested` or `stale`) and each review with its `standing`. A review written or edited by hand is `unverified` and never counts, so writing a file in `.shipfr/reviews/` never approves a plan.
+- **Evidence** ([ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#evidence)): `issue_evidence` writes one new file, `.shipfr/evidence/<issue ID>-ev<n>.md`, attributed to the session; it needs no revision and never changes the issue file.
+  Provenance is derived: `self_reported` when this session holds the issue's claim or runs its live execution (with that execution's ID), `observed` otherwise. Asking for `observed` while holding the claim is `invalid_input` (`details.reason: "self_reported"`), so a worker can't vouch for its own work.
+  There is no list tool: `issue_show` carries `evidence`, each criterion's `current` record, its `stale` ones with their reasons (`plan_changed`, `criterion_changed`, `reopened`) and `history`, then every record; `issue_context` puts each criterion's current and stale evidence on its line. A checked box stays separate and self-reported.
 - **Dependencies** ([ADR 0001](../../../docs/adr/0001-file-format-v1.md#dependencies)): `issue_dep_add` records that an issue waits on others of the same project, storing their UIDs in its `blocked_by`; `issue_dep_remove` takes them off.
   One already listed (or not listed) changes nothing and is in `dependencies.already`.
   Waiting on itself or closing a cycle is `dependency.cycle` with `details.cycle` (the path, each with `uid` and `id`); an issue of another project is `dependency.cross_project`, until cross-project dependencies arrive.

@@ -30,6 +30,8 @@ The output and its fields are in [the CLI's output reference](../../cli/docs/out
 10. **The project's instructions file** ([ADR 0015, 2026-12-05](../../../docs/adr/0015-the-context-pack-and-mcp-setup-and-preflight.md#2026-12-05-the-projects-instructions-file-in-the-pack-ship-3142)): `readInstructions` reads `AGENTS.md` (`CONTEXT_INSTRUCTIONS_FILE`) in the project root through the document ports, as a one-file mount: `inspectMount`, `locateDocument`, then `readDocument` with `MAX_DOCUMENT_BYTES`, so a link out of the root is refused and a file over the limit is never opened.
     None is `absent`, never an error; one that is a folder, leads out of the root or isn't UTF-8 is `unreadable` (`not_a_file`, `outside_root`, `not_utf8`); one over the limit is `too_large`.
     The renderer shows it as `## Project instructions` after the issue, labelled `Trust: project configuration`, fills it after the body and before comments, and reports what became of it in the header and in `instructions` (`ContextInstructionsState`); a file read is a source of kind `instructions`, and `sections.instructions` in the JSON form. Nothing writes it.
+11. **Evidence** ([evidence](evidence.md)): `loadEvidenceOf` reads the issue's evidence files and review files once, and each acceptance criterion gets its `evidence`: the current record (`id`, `outcome`, `provenance`, `source`, `actor`) and the stale ones with their reasons.
+    The Markdown puts it under the criterion's line, `  - Evidence: ATL-44-ev1 passed, observed by ci (ci: run 812)` or `  - Evidence: none current` then `  - Stale: ATL-44-ev2 (criterion changed)`; a criterion with no evidence gets no line, so a pack without evidence keeps its bytes. Nothing writes them.
 
 ## What it decides
 

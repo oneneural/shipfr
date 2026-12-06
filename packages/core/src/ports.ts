@@ -65,6 +65,9 @@ export const COMMENTS_SCOPE = "comments/";
 /** As `COMMENTS_SCOPE`, for a review file in `.shipfr/reviews/` (ADR 0026): `reviews/<name>`, or `reviews/` for all. */
 export const REVIEWS_SCOPE = "reviews/";
 
+/** As `COMMENTS_SCOPE`, for an evidence file in `.shipfr/evidence/` (ADR 0026): `evidence/<name>`, or `evidence/` for all. */
+export const EVIDENCE_SCOPE = "evidence/";
+
 /** A mount as the service's watching of its folders is given it: its path relative to the root, and its walk's filter. */
 export interface WatchMount {
 	readonly path: string;
@@ -209,6 +212,12 @@ export interface ContentReader {
 	readReviewFile(root: string, name: string): Promise<SourceRead>;
 	/** The same entries as `listReviewFiles`, each with its stamp; nothing is opened (for the watcher's reconcile). */
 	stampReviewFiles(root: string): Promise<IssueStampsRead>;
+	/** The names of the `*.md` entries directly in `.shipfr/evidence/`, except names starting with `.` (ADR 0026). */
+	listEvidenceFiles(root: string): Promise<IssueFolderRead>;
+	/** One entry of `.shipfr/evidence/`, by name; symbolic links are not followed. */
+	readEvidenceFile(root: string, name: string): Promise<SourceRead>;
+	/** The same entries as `listEvidenceFiles`, each with its stamp; nothing is opened (for the watcher's reconcile). */
+	stampEvidenceFiles(root: string): Promise<IssueStampsRead>;
 	/** The names of the `*.md` entries directly in `.shipfr/milestones/`, except names starting with `.` (ADR 0017). */
 	listMilestoneFiles(root: string): Promise<IssueFolderRead>;
 	/** One entry of `.shipfr/milestones/`, by name; symbolic links are not followed. */
@@ -270,13 +279,18 @@ export type IssueWrite =
 /** One frontmatter key of a new issue file, in the order core chose. */
 export interface NewIssueField {
 	readonly key: string;
-	/** A scalar, the labels (at least one), or the estimate as its value and unit. */
+	/**
+	 * A scalar, null, the labels (at least one), the estimate as its value and unit, or a list of mappings of plain keys
+	 * to strings (an evidence record's criteria).
+	 */
 	readonly value:
 		| string
 		| number
 		| boolean
+		| null
 		| readonly string[]
-		| Readonly<Record<string, string | number>>;
+		| Readonly<Record<string, string | number>>
+		| readonly Readonly<Record<string, string>>[];
 	/** Double-quote a string value (UIDs, IDs, text, timestamps and dates, as in ADR 0001's example). */
 	readonly quote?: boolean;
 }
@@ -551,6 +565,13 @@ export interface ContentWriter {
 		file: NewIssueFile,
 		journal?: WriteJournal,
 	): Promise<IssueCreateWrite>;
+	/** Writes a new entry of `.shipfr/evidence/` (creating the folder when missing) as `createReviewFile` writes a review. */
+	createEvidenceFile(
+		root: string,
+		name: string,
+		file: NewIssueFile,
+		journal?: WriteJournal,
+	): Promise<IssueCreateWrite>;
 	/** `settleWrite` for a write to `.shipfr/git-links/`. */
 	settleGitLinkWrite(
 		root: string,
@@ -559,6 +580,12 @@ export interface ContentWriter {
 	): Promise<void>;
 	/** `settleWrite` for a write to `.shipfr/reviews/`. */
 	settleReviewWrite(
+		root: string,
+		write: Pick<WritePlan, "file" | "temps">,
+		direction: "back" | "forward",
+	): Promise<void>;
+	/** `settleWrite` for a write to `.shipfr/evidence/`. */
+	settleEvidenceWrite(
 		root: string,
 		write: Pick<WritePlan, "file" | "temps">,
 		direction: "back" | "forward",
@@ -1012,6 +1039,8 @@ export type KeyedOperation =
 	| "git_link.add"
 	/** A review file made (ADR 0026): its key, and the journal entry of the new file. */
 	| "review.add"
+	/** An evidence file made (ADR 0026): its key, and the journal entry of the new file. */
+	| "evidence.add"
 	/** A milestone file made or edited (ADR 0017): its key, and the journal entry of the file. */
 	| "milestone.create"
 	| "milestone.edit"
@@ -1807,6 +1836,7 @@ export interface ActivityRecord {
 	readonly comment: ActivityEntry["comment"];
 	readonly git_link: ActivityEntry["git_link"];
 	readonly review: ActivityEntry["review"];
+	readonly evidence: ActivityEntry["evidence"];
 	readonly execution: ActivityEntry["execution"];
 	readonly fields: readonly string[] | null;
 	readonly move: ActivityEntry["move"];

@@ -62,6 +62,8 @@ function fakeApi(
 		archiveProject: answer("archiveProject"),
 		reviewPlan: answer("reviewPlan"),
 		listReviews: answer("listReviews"),
+		addEvidence: answer("addEvidence"),
+		listEvidence: answer("listEvidence"),
 		unarchiveProject: answer("unarchiveProject"),
 		unregisterProject: answer("unregisterProject"),
 		createProject: answer("createProject"),
@@ -187,6 +189,7 @@ describe("tools/list", () => {
 			"issue_comments",
 			"issue_link",
 			"issue_links",
+			"issue_evidence",
 			"issue_edit",
 			"issue_move",
 			"issue_rank",
@@ -1028,6 +1031,29 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 			},
 		],
 		["issue_links", { ref: "ATL-1" }, "listGitLinks", { scope: { cwd: CWD }, ref: "ATL-1" }],
+		[
+			"issue_evidence",
+			{
+				ref: "ATL-1",
+				criteria: ["AC-1", "AC-4"],
+				outcome: "passed",
+				source: "pnpm test",
+				artifact: "test-output.log",
+				idempotency_key: "k-e",
+			},
+			"addEvidence",
+			{
+				scope: { cwd: CWD },
+				ref: "ATL-1",
+				criteria: ["AC-1", "AC-4"],
+				outcome: "passed",
+				source: "pnpm test",
+				artifact: "test-output.log",
+				idempotency_key: "k-e",
+				// The session's attribution without its token (ADR 0026): provenance is derived from it, never an argument.
+				author: { actor: "ship-cl", via: "mcp test" },
+			},
+		],
 	])("%s %j", async (name, args, method, input) => {
 		const calls: Calls = [];
 		const lists = {
@@ -2077,7 +2103,7 @@ describe("server_info", () => {
 			service: { version: "1.2.3", current: true },
 			tools: { count: TOOLS.length, names: TOOLS.map((t) => t.name) },
 		});
-		expect(data.tools.count).toBe(45);
+		expect(data.tools.count).toBe(46);
 		expect(JSON.stringify(envelope)).not.toContain(TOKEN);
 		expect(calls).toContainEqual(["showProject", { cwd: CWD }]);
 	});
@@ -2206,6 +2232,24 @@ describe("issue_comments (SHIP-300.4, ADR 0021)", () => {
 			const { envelope, isError } = await call(client, "issue_link", args);
 			expect(isError).toBe(true);
 			expect(envelope).toMatchObject({ command: "issue.link", error: { code: "invalid_input" } });
+		}
+	});
+
+	it("refuses issue_evidence without an outcome or source, or with an author or provenance argument", async () => {
+		const client = await connect(fakeApi());
+		const valid = { ref: "ATL-1", criteria: ["AC-1"], outcome: "passed", source: "pnpm test" };
+		for (const args of [
+			{ ref: "ATL-1", criteria: ["AC-1"], source: "pnpm test" },
+			{ ref: "ATL-1", criteria: ["AC-1"], outcome: "passed" },
+			{ ...valid, author: { actor: "someone" } },
+			{ ...valid, provenance: "observed" },
+		]) {
+			const { envelope, isError } = await call(client, "issue_evidence", args);
+			expect(isError).toBe(true);
+			expect(envelope).toMatchObject({
+				command: "issue.evidence",
+				error: { code: "invalid_input" },
+			});
 		}
 	});
 

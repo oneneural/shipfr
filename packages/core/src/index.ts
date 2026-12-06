@@ -132,7 +132,7 @@ export type {
 	WritePlan,
 	WrittenFile,
 } from "./ports.ts";
-export { COMMENTS_SCOPE, PortFailure, REVIEWS_SCOPE } from "./ports.ts";
+export { COMMENTS_SCOPE, EVIDENCE_SCOPE, PortFailure, REVIEWS_SCOPE } from "./ports.ts";
 export {
 	createReconciler,
 	READS_PER_TURN,

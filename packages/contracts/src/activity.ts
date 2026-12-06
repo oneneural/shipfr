@@ -1,5 +1,6 @@
 import type { Scope } from "./api.ts";
 import type { ChangeOrigin } from "./events.ts";
+import type { EvidenceOutcome, EvidenceProvenance } from "./evidence.ts";
 import type { PullRequestState } from "./git-link.ts";
 import type { ProjectRef } from "./issue.ts";
 import type { ReviewDecision } from "./review.ts";
@@ -25,6 +26,8 @@ export type ActivityKind =
 	| "git_link.added"
 	| "review.added"
 	| "review.changed"
+	| "evidence.added"
+	| "evidence.changed"
 	| "document.saved"
 	| "execution.started"
 	| "execution.ended"
@@ -48,6 +51,8 @@ export const ACTIVITY_KINDS: readonly ActivityKind[] = [
 	"git_link.added",
 	"review.added",
 	"review.changed",
+	"evidence.added",
+	"evidence.changed",
 	"document.saved",
 	"execution.started",
 	"execution.ended",
@@ -111,6 +116,16 @@ export interface ActivityEntry {
 	} | null;
 	/** The review a `review.*` entry is about (ADR 0026), with its decision for `review.added`. */
 	readonly review: { readonly id: string; readonly decision: ReviewDecision | null } | null;
+	/**
+	 * The evidence an `evidence.*` entry is about (ADR 0026): its ID, and for `evidence.added` its outcome, provenance
+	 * and the criteria it covers.
+	 */
+	readonly evidence: {
+		readonly id: string;
+		readonly outcome: EvidenceOutcome | null;
+		readonly provenance: EvidenceProvenance | null;
+		readonly criteria: readonly string[];
+	} | null;
 	/** The execution an `execution.*` entry is about; `outcome` for `execution.ended`. */
 	readonly execution: { readonly id: string; readonly outcome: string | null } | null;
 	/** The fields an edit changed, in `EDITABLE_FIELDS` order (a project edit's area); null when not known. */

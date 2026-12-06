@@ -118,6 +118,7 @@ describe("activityOf", () => {
 			document: null,
 			comment: null,
 			review: null,
+			evidence: null,
 			execution: null,
 			git_link: null,
 			fields: ["title", "labels"],

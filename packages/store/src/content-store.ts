@@ -348,6 +348,10 @@ export function createFileContentStore({
 			return stampMarkdown(reviewsPath(root));
 		},
 
+		stampEvidenceFiles(root): Promise<IssueStampsRead> {
+			return stampMarkdown(evidencePath(root));
+		},
+
 		listGitLinkFiles(root): Promise<IssueFolderRead> {
 			return listMarkdown(gitLinksPath(root));
 		},
@@ -407,6 +411,30 @@ export function createFileContentStore({
 
 		settleReviewWrite(root, write, direction): Promise<void> {
 			return settleIn(reviewsPath(root), write, direction);
+		},
+
+		listEvidenceFiles(root): Promise<IssueFolderRead> {
+			return listMarkdown(evidencePath(root));
+		},
+
+		readEvidenceFile(root, name): Promise<SourceRead> {
+			if (basename(name) !== name || name.startsWith(".") || !name.endsWith(".md")) {
+				return Promise.resolve({ kind: "unreadable", message: "it is not an evidence file name" });
+			}
+			return readRegular(join(evidencePath(root), name));
+		},
+
+		createEvidenceFile(
+			root,
+			name,
+			file: NewIssueFile,
+			journal?: WriteJournal,
+		): Promise<IssueCreateWrite> {
+			return createIn(evidencePath(root), name, "an evidence", file, journal);
+		},
+
+		settleEvidenceWrite(root, write, direction): Promise<void> {
+			return settleIn(evidencePath(root), write, direction);
 		},
 
 		listMilestoneFiles(root): Promise<IssueFolderRead> {
@@ -1235,6 +1263,11 @@ function commentsPath(root: string): string {
 
 function gitLinksPath(root: string): string {
 	return join(root, ".shipfr", "git-links");
+}
+
+/** `.shipfr/evidence/` of a project (ADR 0026). */
+function evidencePath(root: string): string {
+	return join(root, ".shipfr", "evidence");
 }
 
 /** `.shipfr/reviews/` of a project (ADR 0026). */

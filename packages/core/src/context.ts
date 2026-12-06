@@ -20,6 +20,7 @@ import {
 	type ContextSections,
 	type ContextSource,
 	type CriteriaList,
+	type CriterionEvidence,
 	type Diagnostic,
 	type IssueContext,
 	type IssueContextInput,
@@ -44,6 +45,7 @@ import {
 import { claimTime, shownClaim } from "./claims.ts";
 import { commentViewOf, loadIssueComments } from "./comments.ts";
 import { findDocument } from "./docs.ts";
+import { loadEvidenceOf } from "./evidence.ts";
 import {
 	type ExecutionFile,
 	type Liveness,
@@ -58,7 +60,14 @@ import { type IssueFile, viewIssue } from "./issue-view.ts";
 import { findIssue, loadProjectIssues, parseIssueRef } from "./issues.ts";
 import { moveReasons } from "./move.ts";
 import { failure, success } from "./outcome.ts";
-import type { ClaimRead, ClaimReader, Clock, ContentReader, SearchIndex } from "./ports.ts";
+import type {
+	ClaimRead,
+	ClaimReader,
+	Clock,
+	ContentReader,
+	ReviewSeals,
+	SearchIndex,
+} from "./ports.ts";
 import { issuesByUid, resolvePrerequisite } from "./prerequisites.ts";
 import { DESCRIPTOR_FILE } from "./project-view.ts";
 import { submitTarget } from "./submit.ts";
@@ -66,6 +75,8 @@ import { type ProjectWorkflow, readWorkflow, statesOf } from "./workflow.ts";
 
 interface ContextPorts {
 	readonly content: ContentReader;
+	/** To tell a verified reopen, which makes earlier evidence stale (ADR 0026). */
+	readonly seals: ReviewSeals;
 	readonly index: Pick<SearchIndex, "issueLinks" | "open">;
 	readonly claims: { readonly reader: ClaimReader; readonly clock: Clock };
 }
@@ -92,7 +103,7 @@ export async function issueContext(
 }
 
 async function packIssue(
-	{ content, index, claims }: ContextPorts,
+	{ content, index, claims, seals }: ContextPorts,
 	project: ProjectDetail,
 	input: Omit<IssueContextInput, "scope">,
 	held: { lookup: IssueLookup | null },
@@ -224,9 +235,26 @@ async function packIssue(
 		claims_known: read === null || read.kind === "read",
 		plan_revision: detail.plan?.revision ?? null,
 	};
+	// Each acceptance criterion's evidence (ADR 0026); evidence that can't be read is a warning, never a failed pack.
+	const evidence = await loadEvidenceOf(
+		{ content, seals },
+		project,
+		detail,
+		detail.plan?.revision ?? null,
+	);
+	if (!evidence.ok) {
+		warnings.push({
+			code: "evidence.unreadable",
+			severity: "warning",
+			message: evidence.error.message,
+		});
+	}
 	const criteria = {
 		source: { ...issueSource },
-		acceptance_criteria: listOf(detail.criteria?.acceptance_criteria),
+		acceptance_criteria: listOf(
+			detail.criteria?.acceptance_criteria,
+			evidence.ok ? evidence.value.criteria : null,
+		),
 		definition_of_done: listOf(detail.criteria?.definition_of_done),
 		checked_is_self_reported: true as const,
 	};
@@ -657,12 +685,37 @@ function isHolder(holder: ClaimHolder): boolean {
 	return typeof holder === "object" && holder !== null && typeof holder.token === "string";
 }
 
-function listOf(list: CriteriaList | undefined): ContextCriteriaList {
+function listOf(
+	list: CriteriaList | undefined,
+	evidence: readonly CriterionEvidence[] | null = null,
+): ContextCriteriaList {
 	if (list === undefined) return { checked: 0, total: 0, items: [] };
+	const byId = new Map((evidence ?? []).map((one) => [one.id, one]));
 	return {
 		checked: list.checked,
 		total: list.total,
-		items: list.items.map(({ id, text, checked, removed }) => ({ id, text, checked, removed })),
+		items: list.items.map(({ id, text, checked, removed }) => {
+			const found = evidence === null || id === null ? undefined : byId.get(id);
+			const item = { id, text, checked, removed };
+			if (evidence === null || id === null) return item;
+			const current = found?.current ?? null;
+			return {
+				...item,
+				evidence: {
+					current:
+						current === null
+							? null
+							: {
+									id: current.id,
+									outcome: current.outcome,
+									provenance: current.provenance,
+									source: current.source,
+									actor: current.actor,
+								},
+					stale: (found?.stale ?? []).map((one) => ({ id: one.id, reasons: one.reasons })),
+				},
+			};
+		}),
 	};
 }
 

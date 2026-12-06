@@ -2,6 +2,7 @@ import type { ClaimView } from "./claim.ts";
 import type { IssueComments } from "./comment.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 import type { DocumentRefusal } from "./docs.ts";
+import type { IssueEvidence } from "./evidence.ts";
 import type { ExecutionView } from "./execution.ts";
 import type { IssueGitLinks } from "./git-link.ts";
 import type { MilestoneLink } from "./milestone.ts";
@@ -480,6 +481,11 @@ export interface IssueShow {
 	 * warning).
 	 */
 	readonly reviews?: IssueReviews;
+	/**
+	 * Each acceptance criterion's evidence and every evidence record (ADR 0026). Absent only from a service older than
+	 * v0.12, and when `.shipfr/evidence/` can't be read (with an `evidence.unreadable` warning).
+	 */
+	readonly evidence?: IssueEvidence;
 	/** The project's workflow states, in workflow order, to show each status by its label; empty while invalid. */
 	readonly states: readonly WorkflowState[];
 }

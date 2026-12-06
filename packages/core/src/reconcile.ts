@@ -4,6 +4,7 @@ import {
 	type ChangeKind,
 	COMMENTS_FOLDER,
 	type DocumentChange,
+	EVIDENCE_FOLDER,
 	type ProjectDetail,
 	REVIEWS_FOLDER,
 	type RecordChange,
@@ -22,7 +23,7 @@ import type {
 	RegistryReader,
 	WatchMount,
 } from "./ports.ts";
-import { COMMENTS_SCOPE, PortFailure, REVIEWS_SCOPE } from "./ports.ts";
+import { COMMENTS_SCOPE, EVIDENCE_SCOPE, PortFailure, REVIEWS_SCOPE } from "./ports.ts";
 import { viewProject } from "./project-view.ts";
 import { readWorkflow } from "./workflow.ts";
 
@@ -35,13 +36,15 @@ const CLAIM_KINDS: ReadonlySet<ChangeKind> = new Set<ChangeKind>([
 ]);
 
 /**
- * The changes that write a file other than their issue's (a comment's, a Git link's, a review's, an execution's): their
+ * The changes that write a file other than their issue's (a comment's, a Git link's, a review's, an evidence record's, an execution's):
+ * their
  * `revision` is that file's, so it says nothing about the issue file.
  */
 const OTHER_FILE_KINDS: ReadonlySet<ChangeKind> = new Set<ChangeKind>([
 	"comment.added",
 	"git_link.added",
 	"review.added",
+	"evidence.added",
 	"execution.started",
 	"execution.updated",
 	"execution.ended",
@@ -188,6 +191,8 @@ interface Seen {
 	comments: Map<string, SeenComment> | null;
 	/** The review files by name in `.shipfr/reviews/` (ADR 0026), seen as comment files are. */
 	reviews: Map<string, SeenComment> | null;
+	/** The evidence files by name in `.shipfr/evidence/` (ADR 0026), seen as comment files are. */
+	evidence: Map<string, SeenComment> | null;
 }
 
 /**
@@ -195,13 +200,13 @@ interface Seen {
  * and reviews (ADR 0026). Both are seen, compared and reported alike.
  */
 interface RecordFolder {
-	readonly state: "comments" | "reviews";
+	readonly state: "comments" | "reviews" | "evidence";
 	readonly scope: string;
 	readonly folder: string;
 	/** The number at the end of a record's ID, to find its issue by the ID its name starts with. */
 	readonly suffix: RegExp;
-	readonly added: "comment.added" | "review.added";
-	readonly changed: "comment.changed" | "review.changed";
+	readonly added: "comment.added" | "review.added" | "evidence.added";
+	readonly changed: "comment.changed" | "review.changed" | "evidence.changed";
 }
 
 const COMMENT_RECORDS: RecordFolder = {
@@ -222,7 +227,16 @@ const REVIEW_RECORDS: RecordFolder = {
 	changed: "review.changed",
 };
 
-const RECORD_FOLDERS: readonly RecordFolder[] = [COMMENT_RECORDS, REVIEW_RECORDS];
+const EVIDENCE_RECORDS: RecordFolder = {
+	state: "evidence",
+	scope: EVIDENCE_SCOPE,
+	folder: EVIDENCE_FOLDER,
+	suffix: /-ev[0-9]+$/i,
+	added: "evidence.added",
+	changed: "evidence.changed",
+};
+
+const RECORD_FOLDERS: readonly RecordFolder[] = [COMMENT_RECORDS, REVIEW_RECORDS, EVIDENCE_RECORDS];
 
 /** The record files of each folder that may differ from what was seen, with their stamps when taken. */
 type RecordCandidates = ReadonlyMap<
@@ -280,8 +294,11 @@ export function createReconciler(
 			const view = commentViewOf(file, []);
 			return { revision: file.revision, uid: file.uid, id: view.id, issueUid: file.issueUid };
 		}
-		// A review is only told apart here, never judged: its seal is checked where it is shown.
-		const read = await content.readReviewFile(entry.path, name);
+		// A review or evidence record is only told apart here, never judged: it is judged where it is shown.
+		const read =
+			kind === REVIEW_RECORDS
+				? await content.readReviewFile(entry.path, name)
+				: await content.readEvidenceFile(entry.path, name);
 		if (read.kind === "missing") return "gone";
 		if (read.kind === "unreadable") {
 			return { revision: null, uid: null, id: name.replace(/\.md$/, ""), issueUid: null };
@@ -305,7 +322,9 @@ export function createReconciler(
 		const stamps =
 			kind === COMMENT_RECORDS
 				? await content.stampCommentFiles(root)
-				: await content.stampReviewFiles(root);
+				: kind === REVIEW_RECORDS
+					? await content.stampReviewFiles(root)
+					: await content.stampEvidenceFiles(root);
 		if (stamps.kind !== "read") return null;
 		return new Map(stamps.files.map((file) => [file.name, file.stamp]));
 	};
@@ -424,6 +443,7 @@ export function createReconciler(
 			ownDocuments: new Map(),
 			comments: null,
 			reviews: null,
+			evidence: null,
 		};
 		seen.set(entry.uid, state);
 		try {
@@ -769,7 +789,9 @@ export function createReconciler(
 				fields: null,
 				...(kind === COMMENT_RECORDS
 					? { comment: record }
-					: { review: { ...record, decision: null } }),
+					: kind === REVIEW_RECORDS
+						? { review: { ...record, decision: null } }
+						: { evidence: { ...record, outcome: null, provenance: null, criteria: [] } }),
 			});
 		}
 		return changes;
@@ -896,7 +918,9 @@ export function createReconciler(
 						? { kind: COMMENT_RECORDS, record: change.comment }
 						: change.kind === "review.added"
 							? { kind: REVIEW_RECORDS, record: change.review }
-							: null;
+							: change.kind === "evidence.added"
+								? { kind: EVIDENCE_RECORDS, record: change.evidence }
+								: null;
 				const ownSeen = own === null ? null : state?.[own.kind.state];
 				if (own !== null && own.record !== undefined && ownSeen != null) {
 					const name = own.record.file.slice(own.kind.folder.length + 1);
@@ -928,6 +952,7 @@ export function createReconciler(
 					state.files = null;
 					state.comments = null;
 					state.reviews = null;
+					state.evidence = null;
 					state.workflowStale = true;
 					state.milestonesStale = true;
 					state.mountsStale = true;

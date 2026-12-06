@@ -52,6 +52,8 @@ export type CommandName =
 	| "issue.request-changes"
 	| "issue.plan"
 	| "issue.reviews"
+	| "issue.evidence"
+	| "issue.evidence-list"
 	| "issue.claim"
 	| "issue.renew"
 	| "issue.release"

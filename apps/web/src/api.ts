@@ -69,10 +69,12 @@ export const issueQuery = (projectUid: string, ref: string) =>
 			// says so.
 			const unreadable = result.warnings.find((w) => w.code === "comments.unreadable");
 			const reviews = result.warnings.find((w) => w.code === "reviews.unreadable");
+			const evidence = result.warnings.find((w) => w.code === "evidence.unreadable");
 			return {
 				...result.value,
 				...(unreadable === undefined ? {} : { comments_unreadable: unreadable.message }),
 				...(reviews === undefined ? {} : { reviews_unreadable: reviews.message }),
+				...(evidence === undefined ? {} : { evidence_unreadable: evidence.message }),
 			};
 		},
 		// An issue that is gone stays gone: say so at once rather than after retries.
@@ -83,6 +85,7 @@ export const issueQuery = (projectUid: string, ref: string) =>
 export type IssueRead = IssueShow & {
 	readonly comments_unreadable?: string;
 	readonly reviews_unreadable?: string;
+	readonly evidence_unreadable?: string;
 };
 
 /**

@@ -89,6 +89,7 @@ export {
 	type ContextCriteriaList,
 	type ContextCriteriaSection,
 	type ContextCriterion,
+	type ContextCriterionEvidence,
 	type ContextCut,
 	type ContextDocument,
 	type ContextFormat,
@@ -181,6 +182,24 @@ export {
 	type ServiceEventType,
 	type StoppedReason,
 } from "./events.ts";
+export {
+	type AddEvidenceInput,
+	type CriterionEvidence,
+	EVIDENCE_BODY_MAX,
+	EVIDENCE_CRITERIA_MAX,
+	EVIDENCE_FOLDER,
+	EVIDENCE_SOURCE_MAX,
+	type EvidenceAdd,
+	type EvidenceCriterion,
+	type EvidenceList,
+	type EvidenceOutcome,
+	type EvidenceProvenance,
+	type EvidenceStaleReason,
+	type EvidenceSummary,
+	type EvidenceView,
+	type IssueEvidence,
+	type ListEvidenceInput,
+} from "./evidence.ts";
 export {
 	EXECUTION_ENTRIES_DEFAULT,
 	EXECUTION_ENTRIES_MAX,

@@ -4,6 +4,7 @@ import {
 	type ContextCompletionSection,
 	type ContextCriteriaList,
 	type ContextCriteriaSection,
+	type ContextCriterionEvidence,
 	type ContextCut,
 	type ContextDocument,
 	type ContextHandoffSection,
@@ -712,9 +713,30 @@ function criteriaPart(criteria: ContextCriteriaSection): string {
 			const id = item.id === null ? "" : `${item.id} `;
 			const text = item.removed ? `~~${item.text}~~` : item.text;
 			lines.push(`- [${item.checked ? "x" : " "}] ${id}${text}`);
+			// A criterion without any evidence says nothing more: the line alone means none.
+			if (item.evidence !== undefined) lines.push(...evidenceLines(item.evidence));
 		}
 	}
 	return `${lines.join("\n")}\n`;
+}
+
+/** An acceptance criterion's evidence under its line (ADR 0026): what stands for it, and what went stale and why. */
+function evidenceLines(evidence: ContextCriterionEvidence): string[] {
+	const { current } = evidence;
+	const lines =
+		current === null
+			? evidence.stale.length === 0
+				? []
+				: ["  - Evidence: none current"]
+			: [
+					`  - Evidence: ${current.id} ${current.outcome ?? "unknown"}, ${current.provenance === "observed" ? "observed" : "self-reported"} by ${current.actor ?? "unknown"}${current.source === null ? "" : ` (${current.source})`}`,
+				];
+	for (const stale of evidence.stale) {
+		lines.push(
+			`  - Stale: ${stale.id} (${stale.reasons.map((r) => r.replace("_", " ")).join(", ")})`,
+		);
+	}
+	return lines;
 }
 
 function completionPart(completion: ContextCompletionSection): string {

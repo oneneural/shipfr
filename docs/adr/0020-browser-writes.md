@@ -1,6 +1,6 @@
 # ADR 0020: Browser writes
 
-- **Status:** Proposed, 2026-12-04 (answers 1-A, 2-A, 3-A). Its cookie superseded 2026-12-05 by [ADR 0023](0023-the-board-opens-without-signing-in.md): the browser's list and checks below hold for a request without the token, with no sign-in. Amended 2026-12-05 by SHIP-305.5 ([the browser edits a document's source](#2026-12-05-the-browser-edits-a-documents-source-ship-3055)) and SHIP-301 ([the browser archives and unarchives a project](#2026-12-05-the-browser-archives-and-unarchives-a-project-ship-301)), and 2026-12-06 by SHIP-329.2 ([the browser reviews a plan](#2026-12-06-the-browser-reviews-a-plan-ship-3292))
+- **Status:** Proposed, 2026-12-04 (answers 1-A, 2-A, 3-A). Its cookie superseded 2026-12-05 by [ADR 0023](0023-the-board-opens-without-signing-in.md): the browser's list and checks below hold for a request without the token, with no sign-in. Amended 2026-12-05 by SHIP-305.5 ([the browser edits a document's source](#2026-12-05-the-browser-edits-a-documents-source-ship-3055)) and SHIP-301 ([the browser archives and unarchives a project](#2026-12-05-the-browser-archives-and-unarchives-a-project-ship-301)), and 2026-12-06 by SHIP-329.2 ([the browser reviews a plan](#2026-12-06-the-browser-reviews-a-plan-ship-3292)) and SHIP-329.3 ([the browser records evidence](#2026-12-06-the-browser-records-evidence-ship-3293))
 - **Date:** 2026-12-04
 - **Task:** SHIP-289.2, M3 slice 1 (SHIP-289)
 - **Deciders:** the maintainers
@@ -222,3 +222,11 @@ While the view is sorted by anything but the manual order, the web offers no mov
 ## 2026-12-06: the browser appends under a heading (SHIP-330.7)
 
 `appendDoc` joins the browser's list, the tenth write: "Append here" on a document's heading appends text at the end of its section, as `shipfr doc append` does ([ADR 0027](0027-connected-documents.md#2026-12-06-append-under-a-heading-as-built-ship-3307)). It has `updateDoc`'s rules: a writable mount of a writable project, the revision the page shows, a key, and the local user as its `actor`, replacing any the page sent. Nothing else is added.
+
+## 2026-12-06: the browser records evidence (SHIP-329.3)
+
+`addEvidence` joins the browser's list, the eleventh write, and `listEvidence` as a read: the issue page records a person's observation on one or more acceptance criteria and shows each criterion's evidence ([ADR 0026](0026-completion-contracts-plan-revisions-reviews-and-evidence.md#evidence)). Nothing else is added. This amends "What the web still never does" above: one new evidence file in `.shipfr/evidence/` is the one evidence write a page may make.
+
+- **The checks are the other writes':** the Host check, a refused foreign `Origin`, `Sec-Fetch-Site` `same-origin` when sent, the service's own `Origin` and `Content-Type: application/json` on the POST, no CORS. The input is strict: it has no `provenance`, which ShipFR derives.
+- **Who records:** the local user. For a browser request the service sets `author` to `{ actor: <the user it runs as>, via: "web" }`, replacing any the page sent. A service that can't name its user refuses it (`invalid_input`). A person who holds the issue's claim records `self_reported`; anyone else `observed`.
+- **No terminal mark:** unlike a review, evidence may come from an agent or CI, so a token caller needs no `author.via`; MCP's `issue_evidence` records it too. Each call carries an idempotency key, so a lost answer is sent once more safely.

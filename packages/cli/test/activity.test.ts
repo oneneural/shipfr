@@ -40,6 +40,7 @@ function entry(cursor: string, overrides: Partial<ActivityEntry>): ActivityEntry
 		comment: null,
 		git_link: null,
 		review: null,
+		evidence: null,
 		execution: null,
 		fields: ["title"],
 		move: null,

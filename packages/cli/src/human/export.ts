@@ -79,6 +79,7 @@ const ROLE_NOUN: Readonly<Record<ExportFileRole, [string, string]>> = {
 	workflow: ["workflow", "workflows"],
 	comment: ["comment", "comments"],
 	review: ["review", "reviews"],
+	evidence: ["evidence record", "evidence records"],
 	execution: ["execution", "executions"],
 	import: ["import config", "import configs"],
 	document: ["document", "documents"],

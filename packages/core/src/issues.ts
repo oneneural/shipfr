@@ -12,6 +12,7 @@ import type {
 import { type LiveClaims, liveClaims, shownClaim } from "./claims.ts";
 import { issueCommentsOf } from "./comments.ts";
 import { blockerOf, blocksOf } from "./dependencies.ts";
+import { loadEvidenceOf } from "./evidence.ts";
 import { liveExecutionOf } from "./execution-reads.ts";
 import { type GitLinkCheck, issueGitLinksOf } from "./git-link-checks.ts";
 import {
@@ -43,7 +44,7 @@ import { checkPage, pageOf } from "./page.ts";
 import { childrenOf, childrenProgress, parentOf, resolveParent } from "./parents.ts";
 import type { ClaimReader, Clock, ContentReader, ReviewSeals, SourceRead } from "./ports.ts";
 import { numberKey } from "./rank.ts";
-import { loadReviewsOf } from "./reviews.ts";
+import { issueReviewsOf, loadIssueReviews } from "./reviews.ts";
 import { type ProjectWorkflow, parseState, readWorkflow, statesOf } from "./workflow.ts";
 import { unavailableError } from "./writable.ts";
 
@@ -321,12 +322,16 @@ async function showFound(
 				},
 			];
 	// Only the issue's review files (ADR 0026), each seal checked; a folder that can't be read is a warning too.
-	const reviews = await loadReviewsOf(
+	const planRevision = match.detail.plan?.revision ?? null;
+	const reviewFiles = await loadIssueReviews(
 		{ content, seals },
-		project,
+		project.path,
+		project.uid,
 		match.detail,
-		match.detail.plan?.revision ?? null,
 	);
+	const reviews = reviewFiles.ok
+		? success(issueReviewsOf(reviewFiles.value, planRevision))
+		: reviewFiles;
 	const reviewWarnings = reviews.ok
 		? []
 		: [
@@ -334,6 +339,23 @@ async function showFound(
 					code: "reviews.unreadable" as const,
 					severity: "warning" as const,
 					message: reviews.error.message,
+				},
+			];
+	// Only the issue's evidence files, judged against its criteria, plan and verified reopens now (ADR 0026).
+	const evidence = await loadEvidenceOf(
+		{ content, seals },
+		project,
+		match.detail,
+		planRevision,
+		reviewFiles.ok ? reviewFiles.value : [],
+	);
+	const evidenceWarnings = evidence.ok
+		? []
+		: [
+				{
+					code: "evidence.unreadable" as const,
+					severity: "warning" as const,
+					message: evidence.error.message,
 				},
 			];
 	return success(
@@ -354,9 +376,16 @@ async function showFound(
 				? gitLinks.value
 				: { current: [], records: 0, invalid: [], derived: [] },
 			...(reviews.ok ? { reviews: reviews.value } : {}),
+			...(evidence.ok ? { evidence: evidence.value } : {}),
 			states: statesOf(workflow),
 		},
-		[...shown.warnings, ...commentWarnings, ...gitLinkWarnings, ...reviewWarnings],
+		[
+			...shown.warnings,
+			...commentWarnings,
+			...gitLinkWarnings,
+			...reviewWarnings,
+			...evidenceWarnings,
+		],
 	);
 }
 

@@ -3,6 +3,7 @@ import {
 	ACTIVITY_LIST_DEFAULT,
 	ACTIVITY_LIST_MAX,
 	type ActivityKind,
+	type AddEvidenceInput,
 	type AddGitLinkInput,
 	type AppendDocInput,
 	COMMENT_BODY_MAX,
@@ -15,6 +16,9 @@ import {
 	type CriteriaSection,
 	type EditIssueInput,
 	type EditMilestoneInput,
+	EVIDENCE_BODY_MAX,
+	EVIDENCE_CRITERIA_MAX,
+	EVIDENCE_SOURCE_MAX,
 	EXECUTION_ENTRIES_DEFAULT,
 	EXECUTION_ENTRIES_MAX,
 	EXECUTION_FACT_MAX,
@@ -137,6 +141,7 @@ export type IssueCommentsArgs = Project & {
 /** The author is always the session's, never an argument (ADR 0028). */
 export type IssueLinkArgs = Project & Omit<AddGitLinkInput, "scope" | "author">;
 export type IssueLinksArgs = Project & { readonly ref: string };
+export type IssueEvidenceArgs = Project & Omit<AddEvidenceInput, "scope" | "author">;
 export type MilestoneListArgs = Project & Paging;
 export type MilestoneShowArgs = Project & { readonly ref: string };
 export type MilestoneCreateArgs = Project & Omit<CreateMilestoneInput, "scope" | "actor">;
@@ -763,6 +768,37 @@ export const issueLinkSchema = exact<IssueLinkArgs>()(
 );
 
 export const issueLinksSchema = exact<IssueLinksArgs>()(z.strictObject({ project, ref }));
+
+export const issueEvidenceSchema = exact<IssueEvidenceArgs>()(
+	z.strictObject({
+		project,
+		ref,
+		criteria: z
+			.array(text)
+			.readonly()
+			.describe(
+				`The acceptance criteria it covers, 1 to ${EVIDENCE_CRITERIA_MAX}: AC-1 or 1. One the issue lacks, has removed or has twice is not_found.criterion.`,
+			),
+		outcome: z.enum(["passed", "failed"]).describe("What the evidence showed."),
+		source: text.describe(
+			`What produced it, on one line of at most ${EVIDENCE_SOURCE_MAX} bytes: the command run, the check, or the CI run. ShipFR never runs it.`,
+		),
+		observed: z
+			.boolean()
+			.describe(
+				"Asks for observed. Refused (invalid_input, details.reason self_reported) when this session holds the issue's claim or runs its execution; anyone else's evidence is observed anyway.",
+			)
+			.exactOptional(),
+		artifact: text
+			.describe("What it rests on: a path relative to the project root, or an http or https URL.")
+			.exactOptional(),
+		commit: text.describe("The Git commit it was produced on: 7 to 64 hex digits.").exactOptional(),
+		body: text
+			.describe(`What was run and what it showed, in Markdown, at most ${EVIDENCE_BODY_MAX} bytes.`)
+			.exactOptional(),
+		idempotency_key: idempotencyKey,
+	}),
+);
 
 export const issueEditSchema = exact<IssueEditArgs>()(
 	z.strictObject({

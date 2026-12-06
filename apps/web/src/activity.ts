@@ -15,6 +15,7 @@ export type ActivityGroup =
 	| "comments"
 	| "git"
 	| "reviews"
+	| "evidence"
 	| "documents"
 	| "executions"
 	| "projects";
@@ -35,6 +36,7 @@ export const ACTIVITY_GROUPS: readonly {
 	{ group: "comments", label: "Comments", kinds: ["comment.added", "comment.changed"] },
 	{ group: "git", label: "Git links", kinds: ["git_link.added"] },
 	{ group: "reviews", label: "Plan reviews", kinds: ["review.added", "review.changed"] },
+	{ group: "evidence", label: "Evidence", kinds: ["evidence.added", "evidence.changed"] },
 	{ group: "documents", label: "Documents", kinds: ["document.saved"] },
 	{ group: "executions", label: "Executions", kinds: ["execution.started", "execution.ended"] },
 	{
@@ -147,6 +149,22 @@ export function whatOf(entry: ActivityEntry, states: readonly WorkflowState[] | 
 			};
 		case "review.changed":
 			return { verb: "changed a review on", after: entry.review?.id ?? null };
+		case "evidence.added": {
+			const evidence = entry.evidence;
+			const how =
+				evidence === null
+					? []
+					: [
+							evidence.outcome,
+							evidence.provenance === "self_reported" ? "self-reported" : evidence.provenance,
+						].filter((part) => part !== null);
+			return {
+				verb: `recorded ${how.length === 0 ? "" : `${how.join(", ")} `}evidence${evidence !== null && evidence.criteria.length > 0 ? ` for ${evidence.criteria.join(", ")}` : ""} on`,
+				after: evidence?.id ?? null,
+			};
+		}
+		case "evidence.changed":
+			return { verb: "changed evidence on", after: entry.evidence?.id ?? null };
 		case "document.saved":
 			return { verb: "saved", after: null };
 		case "execution.started":

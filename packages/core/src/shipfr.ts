@@ -35,6 +35,8 @@ import { createProject } from "./create-project.ts";
 import { listDocs, resolveMounts, showDoc } from "./docs.ts";
 import { editIssue } from "./edit-issue.ts";
 import { attributed } from "./events.ts";
+import { listEvidence } from "./evidence-reads.ts";
+import { addEvidence } from "./evidence-writes.ts";
 import { postHandoff, postProgress } from "./execution-posts.ts";
 import { listExecutions, showExecution } from "./execution-reads.ts";
 import { resumeExecution } from "./execution-resume.ts";
@@ -353,7 +355,11 @@ export function createShipfr(ports: Ports): Shipfr {
 		issueContext: ({ scope, ...ask }) =>
 			guard(() =>
 				inProject(scope, "read", (project) =>
-					issueContext({ content: reader.content, index: ports.index, claims }, project, ask),
+					issueContext(
+						{ content: reader.content, index: ports.index, claims, seals: ports.seals },
+						project,
+						ask,
+					),
 				),
 			),
 		// Reads the issue files and the live claims in one read-only pass: never a project file or the runtime store.
@@ -411,6 +417,15 @@ export function createShipfr(ports: Ports): Shipfr {
 			guard(() =>
 				inProject(scope, "read", (project) =>
 					listReviews({ content: reader.content, seals: ports.seals }, project, input),
+				),
+			),
+		// Evidence is a new file in `.shipfr/evidence/` (ADR 0026), written as a comment is, its provenance derived here.
+		addEvidence: ({ scope, ...input }) =>
+			guard(() => inProject(scope, "write", (project) => addEvidence(ports, project, input))),
+		listEvidence: ({ scope, ...input }) =>
+			guard(() =>
+				inProject(scope, "read", (project) =>
+					listEvidence({ content: reader.content, seals: ports.seals }, project, input),
 				),
 			),
 		// Milestone files and the issues whose progress they derive: read through the reader only (ADR 0017).

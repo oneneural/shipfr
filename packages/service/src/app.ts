@@ -437,8 +437,9 @@ function refuse(c: Context, status: 401 | 403, reason: RefusedReason, message: s
  * an issue, editing one,
  * moving one in the manual order (SHIP-289.3), ending a project's claims after a confirmation (SHIP-289.9),
  * creating a project in the home (SHIP-299.3), saving a document in a writable mount (SHIP-305.5), archiving or
- * unarchiving a project (SHIP-301), and a person's review of an issue's plan with its reviews (ADR 0026: a token call
- * needs the CLI's terminal mark for that). Everything else, adding an existing folder, unregistering a project, the home,
+ * unarchiving a project (SHIP-301), a person's review of an issue's plan with its reviews (ADR 0026: a token call
+ * needs the CLI's terminal mark for that), and a person's observation recorded as evidence, with an issue's evidence
+ * (ADR 0026). Everything else, adding an existing folder, unregistering a project, the home,
  * binding, mount, import, workflow, document create, milestone, agent and execution writes, every other claim write
  * and the index rebuild, needs the token. A new browser feature amends ADR 0020 and this list.
  */
@@ -449,6 +450,7 @@ const BROWSER_METHODS: readonly Method[] = [
 	"showIssue",
 	"listComments",
 	"listReviews",
+	"listEvidence",
 	"listMilestones",
 	"showMilestone",
 	"listDocs",
@@ -472,6 +474,7 @@ const BROWSER_METHODS: readonly Method[] = [
 	"archiveProject",
 	"unarchiveProject",
 	"reviewPlan",
+	"addEvidence",
 ];
 
 /**
@@ -484,6 +487,7 @@ const NEEDS_USER: Partial<Record<Method, { readonly who: string; readonly comman
 	archiveProject: { who: "who archived the project", command: "shipfr project archive" },
 	unarchiveProject: { who: "who unarchived the project", command: "shipfr project unarchive" },
 	reviewPlan: { who: "who reviewed the plan", command: "shipfr issue approve" },
+	addEvidence: { who: "who observed it", command: "shipfr issue evidence" },
 };
 
 /** Whether a token call's review carries the CLI's terminal mark (ADR 0026): its author's `via` is `terminal`. */
@@ -541,6 +545,11 @@ function asBrowser(method: Method, input: unknown, user: string | undefined): un
 	}
 	if (method === "reviewPlan") {
 		// A page's review is the local user's, from the web (ADR 0026): never a name or a surface the page sent.
+		const { author: _author, ...rest } = input as { readonly author?: unknown };
+		return user === undefined ? rest : { ...rest, author: { actor: user, via: "web" } };
+	}
+	if (method === "addEvidence") {
+		// A page's evidence is the local user's observation, from the web (ADR 0026): never a name the page sent.
 		const { author: _author, ...rest } = input as { readonly author?: unknown };
 		return user === undefined ? rest : { ...rest, author: { actor: user, via: "web" } };
 	}

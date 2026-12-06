@@ -224,7 +224,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 		expect(calls).not.toContain("rebuildIndex");
 	});
 
-	it("reads ready work and executions for Home, but makes no write beyond ADR 0020's ten (SHIP-299.4, SHIP-305.5, SHIP-301, ADR 0026, SHIP-330.7)", async () => {
+	it("reads ready work and executions for Home, but makes no write beyond ADR 0020's eleven (SHIP-299.4, SHIP-305.5, SHIP-301, ADR 0026, SHIP-330.7)", async () => {
 		const { request, fromPage, calls } = setup("dana");
 		const read = (path: string) =>
 			request(path, {
@@ -250,6 +250,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 			"archiveProject",
 			"unarchiveProject",
 			"reviewPlan",
+			"addEvidence",
 		];
 		const refused = (Object.keys(API_ROUTES) as (keyof typeof API_ROUTES)[]).filter(
 			(method) =>
@@ -303,7 +304,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 		expect(unnamed.inputs).toStrictEqual([withoutActor]);
 	});
 
-	it("calls only ADR 0020's list: the app's reads, listComments, listReviews, readyIssues, listExecutions, showExecution and listActivity among them, createIssue, editIssue, rankIssue, resetClaims, createProject, updateDoc, appendDoc, archiveProject, unarchiveProject and reviewPlan (SHIP-289.2, SHIP-289.3, SHIP-289.9, SHIP-299.3, SHIP-299.4, SHIP-300.5, SHIP-305.3, SHIP-305.5, SHIP-314.1, SHIP-301, SHIP-314.3, ADR 0026, SHIP-330.7)", async () => {
+	it("calls only ADR 0020's list: the app's reads, listComments, listReviews, listEvidence, readyIssues, listExecutions, showExecution and listActivity among them, createIssue, editIssue, rankIssue, resetClaims, createProject, updateDoc, appendDoc, archiveProject, unarchiveProject, reviewPlan and addEvidence (SHIP-289.2, SHIP-289.3, SHIP-289.9, SHIP-299.3, SHIP-299.4, SHIP-300.5, SHIP-305.3, SHIP-305.5, SHIP-314.1, SHIP-301, SHIP-314.3, ADR 0026, SHIP-330.7)", async () => {
 		const { fromPage, calls } = setup("dana");
 		const allowed = [
 			"listProjects",
@@ -312,6 +313,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 			"showIssue",
 			"listComments",
 			"listReviews",
+			"listEvidence",
 			"listMilestones",
 			"showMilestone",
 			"listDocs",
@@ -335,6 +337,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 			"archiveProject",
 			"unarchiveProject",
 			"reviewPlan",
+			"addEvidence",
 		] as const;
 		for (const method of allowed) {
 			expect([401, 403], method).not.toContain((await fromPage(API_ROUTES[method])).status);
@@ -937,5 +940,47 @@ describe("a review of the plan through the service (ADR 0026)", () => {
 			error: { code: "invalid_input", hint: expect.stringContaining("shipfr issue approve") },
 		});
 		expect(context.calls).toStrictEqual([]);
+	});
+});
+
+describe("evidence through the service (ADR 0026)", () => {
+	const evidence = {
+		scope: { cwd: "/", project: "ATL" },
+		ref: "ATL-1",
+		criteria: ["AC-1"],
+		outcome: "passed",
+		source: "Opened the link signed out in Firefox",
+	};
+	const post = (
+		context: ReturnType<typeof setup>,
+		body: unknown,
+		headers: Record<string, string>,
+	) =>
+		context.request(API_ROUTES.addEvidence, {
+			method: "POST",
+			headers: { "content-type": "application/json", ...headers },
+			body: JSON.stringify(body),
+		});
+	const page = { origin: BASE, "sec-fetch-site": "same-origin" };
+	const token = { authorization: `Bearer ${TOKEN}` };
+
+	it("makes a page's evidence the local user's observation, from the web, whatever author the page sent", async () => {
+		const context = setup("dana");
+		const sent = { ...evidence, author: { actor: "ci", via: "cli", agent: "ship-cl" } };
+		expect((await post(context, sent, page)).status).toBe(200);
+		expect((await post(context, evidence, page)).status).toBe(200);
+		expect(context.inputs).toStrictEqual([
+			{ ...evidence, author: { actor: "dana", via: "web" } },
+			{ ...evidence, author: { actor: "dana", via: "web" } },
+		]);
+	});
+
+	it("takes a token call with its own author, and never a provenance", async () => {
+		const context = setup("dana");
+		const ci = { ...evidence, author: { actor: "ci", via: "cli" } };
+		expect((await post(context, ci, token)).status).toBe(200);
+		const response = await post(context, { ...ci, provenance: "observed" }, token);
+		expect(response.status).toBe(400);
+		expect(context.inputs).toStrictEqual([ci]);
 	});
 });
