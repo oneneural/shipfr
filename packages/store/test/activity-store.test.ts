@@ -290,6 +290,23 @@ describe("recording and reading", () => {
 		check.close();
 	});
 
+	it("keeps a Git link file changed outside ShipFR with no change, kind or target (ADR 0028)", async () => {
+		const store = open(tempFolder());
+		const changed = entry(1, {
+			kind: "git_link.changed",
+			origin: "external",
+			actor: null,
+			fields: null,
+			git_link: { id: "ATL-1-g2", kind: null, target: null, change: null, state: null },
+		});
+		expect(store.record(changed)).toStrictEqual({ kind: "recorded" });
+		expect(await store.read(all)).toStrictEqual({
+			kind: "read",
+			more: false,
+			records: [{ ...changed, seq: 1 }],
+		});
+	});
+
 	it("pages before a sequence number and filters by project, actor or agent (any case) and kind", async () => {
 		const data = tempFolder();
 		const store = open(data);

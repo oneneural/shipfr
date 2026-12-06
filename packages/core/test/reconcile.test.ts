@@ -811,3 +811,96 @@ describe("the reconciler and an override's review (SHIP-329.5)", () => {
 		expect(external().map((c) => c.kind)).toStrictEqual(["review.changed"]);
 	});
 });
+
+// SHIP-331.4: Git link files (ADR 0028) changed outside ShipFR are reported live, as `git_link.changed`, with what the
+// file holds now; ShipFR's own `git_link.added` is never reported a second time.
+
+/** A Git link file as a person writes it: a branch told, or a pull request with its state. */
+function gitLinkText(n: number, extra = ""): string {
+	return `---\nschema_version: 1\nuid: "${uid(850 + n)}"\nid: "ATL-1-g${n}"\nproject_uid: "${ATLAS_UID}"\nissue_uid: "${uid(1)}"\nkind: branch\nbranch: "atl-1-work"\nsource: told\nactor: "asha"\nvia: "cli"\ncreated_at: "2026-11-30T10:00:00Z"\n${extra}---\n`;
+}
+
+const gitLinkChange = (
+	n: number,
+	revision: string | null,
+	link: { kind: "branch" | "pull_request" | null; target: string | null; state?: "merged" | null },
+): Change => ({
+	kind: "git_link.changed",
+	origin: "external",
+	project,
+	issue: { uid: uid(1), id: "ATL-1", file: "ATL-1-one.md", previous_file: null },
+	revision,
+	fields: null,
+	git_link: {
+		uid: uid(850 + n),
+		id: `ATL-1-g${n}`,
+		file: `.shipfr/git-links/ATL-1-g${n}.md`,
+		kind: link.kind,
+		target: link.target,
+		change: null,
+		state: link.state ?? null,
+	},
+});
+
+describe("the reconciler and Git link files (SHIP-331.4)", () => {
+	it("reports a Git link file created, edited and removed outside ShipFR, once each, with what it holds", async () => {
+		const { content, reconciler, external } = setup();
+		await reconciler.reconcile(ENTRY, "all");
+		content.gitLink(ROOT, "ATL-1-g1.md", gitLinkText(1));
+		await reconciler.reconcile(ENTRY, ["git-links/ATL-1-g1.md"]);
+		const edited = gitLinkText(1)
+			.replace(
+				'kind: branch\nbranch: "atl-1-work"',
+				'kind: pull_request\nurl: "https://github.com/acme/atlas/pull/9"\nnumber: 9',
+			)
+			.replace(
+				'created_at: "2026-11-30T10:00:00Z"\n',
+				'created_at: "2026-11-30T10:00:00Z"\nstate: merged\n',
+			);
+		content.gitLink(ROOT, "ATL-1-g1.md", edited);
+		await reconciler.reconcile(ENTRY, ["git-links/"]);
+		content.gitLinks.get(ROOT)?.delete("ATL-1-g1.md");
+		await reconciler.reconcile(ENTRY, "all");
+		expect(external()).toStrictEqual([
+			gitLinkChange(1, rev(gitLinkText(1)), { kind: "branch", target: "branch atl-1-work" }),
+			gitLinkChange(1, rev(edited), { kind: "pull_request", target: "PR #9", state: "merged" }),
+			gitLinkChange(1, null, { kind: null, target: null }),
+		]);
+		await reconciler.reconcile(ENTRY, "all");
+		expect(external()).toHaveLength(3);
+	});
+
+	it("reports a Git link file with errors with no kind or target, under the issue its name starts with", async () => {
+		const { content, reconciler, external } = setup();
+		await reconciler.reconcile(ENTRY, "all");
+		content.gitLink(ROOT, "ATL-1-g2.md", "---\nkind: [\n---\n");
+		await reconciler.reconcile(ENTRY, ["git-links/ATL-1-g2.md"]);
+		expect(external()).toMatchObject([
+			{
+				kind: "git_link.changed",
+				issue: { id: "ATL-1" },
+				git_link: { uid: null, id: "ATL-1-g2", kind: null, target: null, change: null },
+			},
+		]);
+	});
+
+	it("never reports ShipFR's own Git link again, and still reports the next outside edit of it", async () => {
+		const { api, content, reconciler, changes, external } = setup();
+		await reconciler.reconcile(ENTRY, "all");
+		const added = await api.addGitLink({
+			scope: { cwd: ROOT },
+			ref: "ATL-1",
+			kind: "branch",
+			branch: "atl-1-work",
+			author: { actor: "dana", via: "cli" },
+		});
+		expect(added.ok).toBe(true);
+		await reconciler.reconcile(ENTRY, ["git-links/", "git-links/ATL-1-g1.md"]);
+		await reconciler.reconcile(ENTRY, "all");
+		expect(external()).toStrictEqual([]);
+		expect(changes.map((c) => [c.kind, c.origin])).toStrictEqual([["git_link.added", "shipfr"]]);
+		content.gitLink(ROOT, "ATL-1-g1.md", `${content.gitLinkText(ROOT, "ATL-1-g1.md")}Edited.\n`);
+		await reconciler.reconcile(ENTRY, ["git-links/ATL-1-g1.md"]);
+		expect(external().map((c) => c.kind)).toStrictEqual(["git_link.changed"]);
+	});
+});

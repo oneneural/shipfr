@@ -15,7 +15,8 @@ import type { ReviewDecision } from "./review.ts";
  * and ending it give `execution.started`, `execution.updated` and `execution.ended` (ADR 0014), naming the execution
  * and its issue. Adding a comment gives `comment.added` (ADR 0021), naming the comment and its issue, and a comment file
  * created, edited or removed outside ShipFR gives `comment.changed` (origin `external`, SHIP-300.5). Recording a Git
- * link gives `git_link.added` (ADR 0028), naming the link and its issue. A review gives `review.added` (ADR 0026),
+ * link gives `git_link.added` (ADR 0028), naming the link and its issue, and a Git link file created, edited or removed
+ * outside ShipFR gives `git_link.changed` (origin `external`). A review gives `review.added` (ADR 0026),
  * naming the review, its decision and its issue, and a review file created, edited or removed outside ShipFR gives
  * `review.changed` (origin `external`). Evidence gives `evidence.added` (ADR 0026), naming the record, its outcome and
  * its issue, and an evidence file created, edited or removed outside ShipFR gives `evidence.changed`. A client meeting
@@ -43,6 +44,7 @@ export type ChangeKind =
 	| "comment.added"
 	| "comment.changed"
 	| "git_link.added"
+	| "git_link.changed"
 	| "review.added"
 	| "review.changed"
 	| "evidence.added"
@@ -91,14 +93,14 @@ export interface RecordChange {
 		readonly path: string;
 	};
 	/**
-	 * The issue the change is about; null for a project change, and for a `comment.changed`, `review.changed` or `evidence.changed`
-	 * whose file names no issue of the project that ShipFR has seen.
+	 * The issue the change is about; null for a project change, and for a `comment.changed`, `review.changed`,
+	 * `evidence.changed` or `git_link.changed` whose file names no issue of the project that ShipFR has seen.
 	 */
 	readonly issue: ChangedIssue | null;
 	/**
 	 * The revision of the file now: the issue file's, or the descriptor's for `project.added` and `project.edited`, or
 	 * the comment file's for `comment.added` and `comment.changed` (null once it is removed), the Git link file's for
-	 * `git_link.added`, the review file's for `review.added` and `review.changed` and the evidence file's for `evidence.added` and
+	 * `git_link.added` and `git_link.changed` (null once it is removed), the review file's for `review.added` and `review.changed` and the evidence file's for `evidence.added` and
 	 * `evidence.changed` (null once it is removed), or the
 	 * execution file's
 	 * for an `execution.*` change.
@@ -165,18 +167,23 @@ export interface RecordChange {
 		/** Relative to the project root. */
 		readonly file: string;
 	};
-	/** The Git link a `git_link.added` is about (ADR 0028); absent otherwise. */
+	/**
+	 * The Git link a `git_link.added` or `git_link.changed` is about (ADR 0028); absent otherwise. A `git_link.changed`
+	 * carries what the file holds now, as far as it can be read: null values once it is removed or when it has errors.
+	 */
 	readonly git_link?: {
-		readonly uid: string;
-		/** `<issue ID>-g<n>`. */
+		/** Null only for a `git_link.changed` whose file has no valid `uid` (or had none when last read). */
+		readonly uid: string | null;
+		/** `<issue ID>-g<n>`, from the file name when the frontmatter has no valid one. */
 		readonly id: string;
 		/** Relative to the project root. */
 		readonly file: string;
-		readonly kind: GitLinkKind;
-		/** What it names, as shown: the branch, the commit or the pull request (`PR #812`, else its URL). */
-		readonly target: string;
-		/** What the record did: a new link, a change of the current one, or its removal. */
-		readonly change: "added" | "changed" | "removed";
+		/** Null only for a `git_link.changed` whose file is gone or has no valid kind. */
+		readonly kind: GitLinkKind | null;
+		/** What it names, as shown: the branch, the commit or the pull request (`PR #812`, else its URL); null as `kind`. */
+		readonly target: string | null;
+		/** What the record did: a new link, a change of the current one, or its removal; null for a `git_link.changed`. */
+		readonly change: "added" | "changed" | "removed" | null;
 		/** A pull request's state as the record tells it; null otherwise. */
 		readonly state: PullRequestState | null;
 	};

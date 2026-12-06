@@ -293,6 +293,35 @@ describe("watchProjectFolders", waitsForFileEvents, () => {
 		expect(w.watch.check()).toMatchObject({ kind: "names", names: ["comments/"] });
 	});
 
+	it("hints a Git link file as git-links/<name>, in a git-links folder made after it started (ADR 0028)", async () => {
+		const { root } = project();
+		const links = join(root, ".shipfr", "git-links");
+		const w = watching(root);
+		await settled(w, root);
+		await untilMade(
+			() => mkdirSync(links, { recursive: true }),
+			() => w.names().includes("git-links/"),
+		);
+		expect(w.watch.current()).toBe(true);
+		await settled(w, root);
+		w.hints.length = 0;
+		await untilMade(
+			() => writeFileSync(join(links, "ATL-1-g1.md"), `---\nid: ${Date.now()}\n---\n`),
+			() => w.names().includes("git-links/ATL-1-g1.md"),
+		);
+		expect(w.names().filter((name) => !name.startsWith("git-links/"))).toStrictEqual([]);
+		writeFileSync(join(links, ".ATL-1-g2.md.1.tmp"), "a");
+		await pause(150);
+		expect(w.names().some((name) => name.includes("tmp"))).toBe(false);
+		w.watch.check();
+		writeFileSync(join(links, "ATL-1-g1.md"), `---\nid: changed ${Date.now()}\n---\n`);
+		expect(w.watch.check()).toMatchObject({ kind: "names", names: ["git-links/ATL-1-g1.md"] });
+		rmSync(join(links, "ATL-1-g1.md"));
+		expect(w.watch.check()).toMatchObject({ kind: "names", names: ["git-links/ATL-1-g1.md"] });
+		rmSync(links, { recursive: true, force: true });
+		expect(w.watch.check()).toMatchObject({ kind: "names", names: ["git-links/"] });
+	});
+
 	it("hints an evidence file as evidence/<name>, in an evidence folder made after it started (ADR 0026)", async () => {
 		const { root } = project();
 		const evidence = join(root, ".shipfr", "evidence");

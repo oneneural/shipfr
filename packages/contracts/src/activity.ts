@@ -24,6 +24,7 @@ export type ActivityKind =
 	| "comment.added"
 	| "comment.changed"
 	| "git_link.added"
+	| "git_link.changed"
 	| "review.added"
 	| "review.changed"
 	| "evidence.added"
@@ -49,6 +50,7 @@ export const ACTIVITY_KINDS: readonly ActivityKind[] = [
 	"comment.added",
 	"comment.changed",
 	"git_link.added",
+	"git_link.changed",
 	"review.added",
 	"review.changed",
 	"evidence.added",
@@ -104,14 +106,16 @@ export interface ActivityEntry {
 	/** The comment a `comment.*` entry is about. */
 	readonly comment: { readonly id: string } | null;
 	/**
-	 * The Git link a `git_link.added` entry is about: its ID, kind and what it names, as shown, what the record did,
+	 * The Git link a `git_link.*` entry is about: its ID, kind and what it names, as shown, what the record did,
 	 * and a pull request's state as told (ADR 0028). An entry from before SHIP-331.3 reads as `added` with no state.
+	 * A `git_link.changed` entry (a file changed outside ShipFR) has `change` null, and `kind` and `target` null when
+	 * the file was gone or had errors.
 	 */
 	readonly git_link: {
 		readonly id: string;
-		readonly kind: string;
-		readonly target: string;
-		readonly change: "added" | "changed" | "removed";
+		readonly kind: string | null;
+		readonly target: string | null;
+		readonly change: "added" | "changed" | "removed" | null;
 		readonly state: PullRequestState | null;
 	} | null;
 	/** The review a `review.*` entry is about (ADR 0026), with its decision for `review.added`. */

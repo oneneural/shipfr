@@ -1,6 +1,6 @@
 # ADR 0028: Git links are one Markdown file each
 
-- **Status:** Accepted, 2026-12-06, with the coordinator's go on SHIP-331 (calls A to F accepted as proposed). Amended 2026-12-06 by SHIP-331.2 ([the checkout capture](#2026-12-06-the-checkout-capture-ship-3312)).
+- **Status:** Accepted, 2026-12-06, with the coordinator's go on SHIP-331 (calls A to F accepted as proposed). Amended 2026-12-06 by SHIP-331.2 ([the checkout capture](#2026-12-06-the-checkout-capture-ship-3312)), SHIP-331.3 ([changes, removal and merged proof](#2026-12-06-changes-removal-and-merged-proof-ship-3313)) and SHIP-331.4 ([the web and outside edits](#2026-12-06-the-web-and-outside-edits-ship-3314)).
 - **Date:** 2026-12-06
 - **Task:** SHIP-331.1, in M4 (slice 3, SHIP-331); the format for SHIP-331.2 to SHIP-331.5 and catalog item SHIP-177
 - **Deciders:** the maintainers
@@ -306,3 +306,12 @@ SHIP-331.3 builds calls B, C and D as decided above and fixes what they left ope
 | Execution | "revision 3310adc9e1f0 is in local main" and the like; "revision X not checked (not a commit ID)"; "no revision recorded" |
 
 - **Derived links** (`derived`, on `issue show` and `issue links`): for each of the issue's executions, its newest Handoff or Submitted entry that has a `Branch` or `Revision` fact, newest execution first, with the execution's ID, the entry, its `At`, the branch, the revision, `local` and `proof`. They are never written as records. The CLI prints them under "From executions (derived, not records)".
+
+## 2026-12-06: The web and outside edits (SHIP-331.4)
+
+SHIP-331.4 builds call F, the browser's write, and the watch the surfaces section promised.
+
+- **The issue page** shows a Git links section between the plan review and the comments: the count of current links and "a branch is not proof of merge", then each current link with its kind's icon, its target (a pull request's URL opens in a new tab), its repository, the `proof` the issue's read gives, who told it, when and its ID, with its subject, paths and note. Records with errors follow ("has errors, not counted", with their diagnostics), then "From executions (derived, not records)". "History" lists every record, oldest first, through `listGitLinks`.
+- **Writes, all as told:** "Link a branch, commit or PR" opens a form in place (kind, the branch, commit or URL, and an optional note); "Mark merged" on a pull request not merged as told takes an optional merge commit; the remove button asks to confirm in place. Each sends `addGitLink` with an idempotency key, by `link` ID for a change or a removal. A refusal shows under the form, with focus on the field `details.field` names; the same facts again say that nothing was written. Escape closes a form. An archived project's page shows no write.
+- **The browser's write** is the local user's, from the web, and drops `checkout` and `base` ([ADR 0020](0020-browser-writes.md#2026-12-06-the-browser-links-git-ship-3314)).
+- **Live:** the store's watcher reports `.shipfr/git-links/` as it reports comments and reviews ([ADR 0006](0006-watching-project-files.md#2026-12-06-git-link-files-ship-3314)). A file created, edited or removed outside ShipFR gives `git_link.changed` (origin `external`), naming the link and its issue, with the kind, target and state the file holds now (null once it is gone or has errors) and `change` null; its `uid` is null when the file has none. The activity log records it ([ADR 0024](0024-activity-is-a-machine-local-log.md#2026-12-06-git-link-files-changed-outside-shipfr-ship-3314)). Any change in the project reads the issue again, so a link from the CLI, MCP or a file shows without a reload.

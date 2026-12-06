@@ -34,7 +34,7 @@ export const ACTIVITY_GROUPS: readonly {
 		kinds: ["issue.claimed", "issue.released", "issue.revoked", "project.claims_reset"],
 	},
 	{ group: "comments", label: "Comments", kinds: ["comment.added", "comment.changed"] },
-	{ group: "git", label: "Git links", kinds: ["git_link.added"] },
+	{ group: "git", label: "Git links", kinds: ["git_link.added", "git_link.changed"] },
 	{ group: "reviews", label: "Plan reviews", kinds: ["review.added", "review.changed"] },
 	{ group: "evidence", label: "Evidence", kinds: ["evidence.added", "evidence.changed"] },
 	{ group: "documents", label: "Documents", kinds: ["document.saved"] },
@@ -165,6 +165,8 @@ export function whatOf(entry: ActivityEntry, states: readonly WorkflowState[] | 
 		}
 		case "evidence.changed":
 			return { verb: "changed evidence on", after: entry.evidence?.id ?? null };
+		case "git_link.changed":
+			return { verb: "changed a Git link on", after: entry.git_link?.id ?? null };
 		case "document.saved":
 			return { verb: "saved", after: null };
 		case "execution.started":

@@ -427,6 +427,10 @@ export function createFileContentStore({
 			return listMarkdown(gitLinksPath(root));
 		},
 
+		stampGitLinkFiles(root): Promise<IssueStampsRead> {
+			return stampMarkdown(gitLinksPath(root));
+		},
+
 		readGitLinkFile(root, name): Promise<SourceRead> {
 			if (basename(name) !== name || name.startsWith(".") || !name.endsWith(".md")) {
 				return Promise.resolve({ kind: "unreadable", message: "it is not a Git link file name" });

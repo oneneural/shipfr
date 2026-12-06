@@ -278,3 +278,11 @@ Evidence records are one Markdown file each in `.shipfr/evidence/` ([ADR 0026](0
 - **The hints:** an event for a `.md` name there is `evidence/<name>`; an unnamed event, or the folder coming or going, is `evidence/`, every evidence file. The stat check compares the evidence files' stats too.
 - **The event:** an evidence file created, edited or removed outside ShipFR gives one `evidence.changed` with `origin: "external"`, naming the record (`outcome` and `provenance` null, `criteria` empty: it is told apart here, never judged) and its issue. ShipFR's own `evidence.added` is recorded as seen and not reported again. Whether a record counts, and for which criteria, is decided where it is shown.
 - **Cost:** one more watcher per project that has an evidence folder.
+
+## 2026-12-06: Git link files (SHIP-331.4)
+
+Git links are one Markdown file each in `.shipfr/git-links/` ([ADR 0028](0028-git-links-are-one-markdown-file-each.md#the-file)), and the issue page shows them live, so the folder is watched as `comments/` and `reviews/` are ([review files](#2026-12-06-review-files-ship-3292)).
+
+- **The hints:** an event for a `.md` name there is `git-links/<name>`; an unnamed event, or the folder coming or going, is `git-links/`, every link file. The stat check compares the link files' stats too.
+- **The event:** a link file created, edited or removed outside ShipFR gives one `git_link.changed` with `origin: "external"`, naming the link and its issue, with the kind, target and state the file holds now (null once it is gone or when it has errors) and `change` null. ShipFR's own `git_link.added` is recorded as seen and not reported again.
+- **Cost:** one more watcher per project that has a Git links folder, as for comments and reviews.

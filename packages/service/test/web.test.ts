@@ -224,7 +224,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 		expect(calls).not.toContain("rebuildIndex");
 	});
 
-	it("reads ready work and executions for Home, but makes no write beyond ADR 0020's eleven (SHIP-299.4, SHIP-305.5, SHIP-301, ADR 0026, SHIP-330.7)", async () => {
+	it("reads ready work and executions for Home, but makes no write beyond ADR 0020's twelve (SHIP-299.4, SHIP-305.5, SHIP-301, ADR 0026, SHIP-330.7, ADR 0028)", async () => {
 		const { request, fromPage, calls } = setup("dana");
 		const read = (path: string) =>
 			request(path, {
@@ -251,6 +251,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 			"unarchiveProject",
 			"reviewPlan",
 			"addEvidence",
+			"addGitLink",
 		];
 		const refused = (Object.keys(API_ROUTES) as (keyof typeof API_ROUTES)[]).filter(
 			(method) =>
@@ -304,7 +305,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 		expect(unnamed.inputs).toStrictEqual([withoutActor]);
 	});
 
-	it("calls only ADR 0020's list: the app's reads, listComments, listReviews, listEvidence, readyIssues, listExecutions, showExecution and listActivity among them, createIssue, editIssue, rankIssue, resetClaims, createProject, updateDoc, appendDoc, archiveProject, unarchiveProject, reviewPlan and addEvidence (SHIP-289.2, SHIP-289.3, SHIP-289.9, SHIP-299.3, SHIP-299.4, SHIP-300.5, SHIP-305.3, SHIP-305.5, SHIP-314.1, SHIP-301, SHIP-314.3, ADR 0026, SHIP-330.7)", async () => {
+	it("calls only ADR 0020's list: the app's reads, listComments, listReviews, listEvidence, readyIssues, listExecutions, showExecution and listActivity among them, createIssue, editIssue, rankIssue, resetClaims, createProject, updateDoc, appendDoc, archiveProject, unarchiveProject, reviewPlan, addEvidence, listGitLinks and addGitLink (SHIP-289.2, SHIP-289.3, SHIP-289.9, SHIP-299.3, SHIP-299.4, SHIP-300.5, SHIP-305.3, SHIP-305.5, SHIP-314.1, SHIP-301, SHIP-314.3, ADR 0026, SHIP-330.7, ADR 0028)", async () => {
 		const { fromPage, calls } = setup("dana");
 		const allowed = [
 			"listProjects",
@@ -338,6 +339,8 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 			"unarchiveProject",
 			"reviewPlan",
 			"addEvidence",
+			"listGitLinks",
+			"addGitLink",
 		] as const;
 		for (const method of allowed) {
 			expect([401, 403], method).not.toContain((await fromPage(API_ROUTES[method])).status);
@@ -982,5 +985,56 @@ describe("evidence through the service (ADR 0026)", () => {
 		const response = await post(context, { ...ci, provenance: "observed" }, token);
 		expect(response.status).toBe(400);
 		expect(context.inputs).toStrictEqual([ci]);
+	});
+});
+
+describe("a Git link through the service (ADR 0028)", () => {
+	const link = {
+		scope: { cwd: "/", project: "ATL" },
+		ref: "ATL-1",
+		kind: "branch",
+		branch: "atl-1-work",
+		author: { actor: "web", via: "web" },
+	};
+	const post = (
+		context: ReturnType<typeof setup>,
+		body: unknown,
+		headers: Record<string, string>,
+	) =>
+		context.request(API_ROUTES.addGitLink, {
+			method: "POST",
+			headers: { "content-type": "application/json", ...headers },
+			body: JSON.stringify(body),
+		});
+	const page = { origin: BASE, "sec-fetch-site": "same-origin" };
+	const token = { authorization: `Bearer ${TOKEN}` };
+
+	it("makes a page's link the local user's, from the web, and only as told, whatever the page sent", async () => {
+		const context = setup("dana");
+		const sent = {
+			...link,
+			checkout: true,
+			base: "main",
+			author: { actor: "mallory", via: "mcp", agent: "claude-1" },
+		};
+		expect((await post(context, sent, page)).status).toBe(200);
+		expect(context.inputs).toStrictEqual([{ ...link, author: { actor: "dana", via: "web" } }]);
+	});
+
+	it("takes a token call's author as sent", async () => {
+		const context = setup("dana");
+		const sent = { ...link, author: { actor: "ship-cl", via: "cli" } };
+		expect((await post(context, sent, token)).status).toBe(200);
+		expect(context.inputs).toStrictEqual([sent]);
+	});
+
+	it("refuses a page's link when the service can't name the local user", async () => {
+		const context = setup();
+		const response = await post(context, link, page);
+		expect(response.status).toBe(400);
+		expect(await response.json()).toMatchObject({
+			error: { code: "invalid_input", hint: expect.stringContaining("shipfr issue link") },
+		});
+		expect(context.calls).toStrictEqual([]);
 	});
 });

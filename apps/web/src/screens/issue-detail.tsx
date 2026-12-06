@@ -7,6 +7,7 @@ import {
 	CRITERIA_SECTION_LABEL,
 	CRITERIA_SECTIONS,
 	type IssueDetail as Detail,
+	type IssueGitLinks as GitLinks,
 	type IssueEvidence,
 	type IssueSummary,
 	type LinkedDocument,
@@ -32,6 +33,7 @@ import {
 } from "../components/edit-fields.tsx";
 import { IssueComments } from "../components/issue-comments.tsx";
 import { IssueEvidencePanel } from "../components/issue-evidence.tsx";
+import { IssueGitLinks } from "../components/issue-git-links.tsx";
 import { IssuePlanReview, PLAN_STATE_LABEL } from "../components/issue-plan.tsx";
 import { Markdown } from "../components/markdown.tsx";
 import { PriorityIcon, priorityText } from "../components/priority-icon.tsx";
@@ -83,6 +85,8 @@ export type Shown =
 			readonly evidence: IssueEvidence | null;
 			/** Why its evidence can't be read, when it can't. */
 			readonly evidenceUnreadable: string | undefined;
+			/** Its Git links (ADR 0028); null from a service older than v0.12. */
+			readonly gitLinks: GitLinks | null;
 	  }
 	| { readonly kind: "summary"; readonly issue: IssueSummary };
 
@@ -139,6 +143,7 @@ export function useShownIssue(
 					reviewsUnreadable: query.data.reviews_unreadable,
 					evidence: query.data.evidence ?? null,
 					evidenceUnreadable: query.data.evidence_unreadable,
+					gitLinks: query.data.git_links ?? null,
 				}
 			: row === undefined
 				? null
@@ -493,6 +498,15 @@ export function IssueBody({
 					issueRef={issueRef}
 					evidence={shown.evidence ?? { criteria: [], records: [] }}
 					unreadable={shown.evidenceUnreadable}
+					writable={writable}
+				/>
+			) : null}
+			{shown.kind === "full" && shown.gitLinks !== null ? (
+				<IssueGitLinks
+					projectUid={projectUid}
+					issueRef={issueRef}
+					issueId={shown.issue.id ?? issueRef}
+					links={shown.gitLinks}
 					writable={writable}
 				/>
 			) : null}

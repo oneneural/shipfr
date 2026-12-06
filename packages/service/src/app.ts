@@ -438,8 +438,8 @@ function refuse(c: Context, status: 401 | 403, reason: RefusedReason, message: s
  * moving one in the manual order (SHIP-289.3), ending a project's claims after a confirmation (SHIP-289.9),
  * creating a project in the home (SHIP-299.3), saving a document in a writable mount (SHIP-305.5), archiving or
  * unarchiving a project (SHIP-301), a person's review of an issue's plan with its reviews (ADR 0026: a token call
- * needs the CLI's terminal mark for that), and a person's observation recorded as evidence, with an issue's evidence
- * (ADR 0026). Everything else, adding an existing folder, unregistering a project, the home,
+ * needs the CLI's terminal mark for that), a person's observation recorded as evidence, with an issue's evidence
+ * (ADR 0026), and an issue's Git links with their history, adding one as told (ADR 0028). Everything else, adding an existing folder, unregistering a project, the home,
  * binding, mount, import, workflow, document create, milestone, agent and execution writes, every other claim write
  * and the index rebuild, needs the token. A new browser feature amends ADR 0020 and this list.
  */
@@ -475,6 +475,8 @@ const BROWSER_METHODS: readonly Method[] = [
 	"unarchiveProject",
 	"reviewPlan",
 	"addEvidence",
+	"listGitLinks",
+	"addGitLink",
 ];
 
 /**
@@ -488,6 +490,7 @@ const NEEDS_USER: Partial<Record<Method, { readonly who: string; readonly comman
 	unarchiveProject: { who: "who unarchived the project", command: "shipfr project unarchive" },
 	reviewPlan: { who: "who reviewed the plan", command: "shipfr issue approve" },
 	addEvidence: { who: "who observed it", command: "shipfr issue evidence" },
+	addGitLink: { who: "who linked Git", command: "shipfr issue link" },
 };
 
 /** Whether a token call's review carries the CLI's terminal mark (ADR 0026): its author's `via` is `terminal`. */
@@ -551,6 +554,21 @@ function asBrowser(method: Method, input: unknown, user: string | undefined): un
 	if (method === "addEvidence") {
 		// A page's evidence is the local user's observation, from the web (ADR 0026): never a name the page sent.
 		const { author: _author, ...rest } = input as { readonly author?: unknown };
+		return user === undefined ? rest : { ...rest, author: { actor: user, via: "web" } };
+	}
+	if (method === "addGitLink") {
+		// A page's Git link is the local user's, from the web, and only as told (ADR 0028): the service never reads its
+		// own folder's checkout for a page, and never takes an author, agent or session the page sent.
+		const {
+			author: _author,
+			checkout: _checkout,
+			base: _base,
+			...rest
+		} = input as {
+			readonly author?: unknown;
+			readonly checkout?: unknown;
+			readonly base?: unknown;
+		};
 		return user === undefined ? rest : { ...rest, author: { actor: user, via: "web" } };
 	}
 	if (method === "updateDoc" || method === "appendDoc") {

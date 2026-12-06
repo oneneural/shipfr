@@ -12,6 +12,7 @@ import {
 	EXECUTION_LIST_MAX,
 	type ExecutionList,
 	type ExecutionShow,
+	type GitLinkList,
 	type ImageShow,
 	type IndexStatus,
 	type IssueList,
@@ -97,6 +98,18 @@ export const reviewsQuery = (projectUid: string, ref: string) =>
 		queryKey: ["project", projectUid, "issue", ref, "reviews"],
 		queryFn: (): Promise<ReviewList> =>
 			unwrap(service.listReviews({ scope: { cwd: NO_FOLDER, project: projectUid }, ref })),
+	});
+
+/**
+ * An issue's Git links with every record, oldest first (ADR 0028), for the history the issue page shows on demand.
+ * Under the issue's key, so a change in the project (a link added anywhere, a link file edited outside ShipFR) reads it
+ * again.
+ */
+export const gitLinksQuery = (projectUid: string, ref: string) =>
+	queryOptions({
+		queryKey: ["project", projectUid, "issue", ref, "git-links"],
+		queryFn: (): Promise<GitLinkList> =>
+			unwrap(service.listGitLinks({ scope: { cwd: NO_FOLDER, project: projectUid }, ref })),
 	});
 
 /**
