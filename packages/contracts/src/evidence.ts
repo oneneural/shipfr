@@ -64,8 +64,10 @@ export interface EvidenceView {
 	readonly artifact_sha256: string | null;
 	/** The recorder's live execution on the issue, by ID. */
 	readonly execution: string | null;
-	/** A Git commit it was produced on; recorded and shown, never compared yet. */
+	/** A Git commit it was produced on, as recorded. */
 	readonly commit: string | null;
+	/** That commit beside the issue's newest branch head or merge commit; informational, never makes it stale. */
+	readonly commit_check: EvidenceCommitCheck | null;
 	readonly actor: string | null;
 	readonly agent: string | null;
 	readonly via: string | null;
@@ -79,6 +81,23 @@ export interface EvidenceView {
 	readonly valid: boolean;
 }
 
+/**
+ * An evidence record's commit beside the issue's newest Git link commit (ADR 0028), compared on every read from the
+ * link records, without Git: a merged pull request's merge commit when the issue has one, else the newest branch
+ * link's head. Informational only: it never makes the record stale and no gate reads it.
+ */
+export interface EvidenceCommitCheck {
+	/** The Git link whose commit it is compared with, `<issue ID>-g<n>`. */
+	readonly link: string;
+	readonly against: "branch_head" | "merge_commit";
+	/** That link's commit, as recorded. */
+	readonly commit: string;
+	/** True when one commit ID is a prefix of the other, case ignored. */
+	readonly same: boolean;
+	/** For a person: `made at 4f1e2ab; the branch head is now 9d81b07`, or `made at 4f1e2ab, the branch head now`. */
+	readonly text: string;
+}
+
 /** A record as a criterion's line names it: enough to say what it showed and who produced it. */
 export interface EvidenceSummary {
 	readonly id: string;
@@ -87,6 +106,8 @@ export interface EvidenceSummary {
 	readonly source: string | null;
 	readonly actor: string | null;
 	readonly created_at: string | null;
+	/** Only when the commits differ: the record's commit beside the issue's newest one. */
+	readonly commit_check?: EvidenceCommitCheck;
 }
 
 /**

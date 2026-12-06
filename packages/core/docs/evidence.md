@@ -8,7 +8,7 @@ Core decides every rule; the store lists, reads and creates files, since core im
 
 - `evidence.ts`: the rules.
   `loadIssueEvidence` reads an issue's evidence files (the names `<ID>-ev<n>.md`), keeps those whose `issue_uid` is the issue's and judges each against `EVIDENCE_RULES`.
-  `nextEvidenceId` numbers a new one; `evidenceBasis` reads what staleness is measured against (the plan's revision, each criterion's digest, the newest verified reopen); `issueEvidenceOf` gives `issue show`'s `evidence`; `loadEvidenceOf` does both for one issue.
+  `nextEvidenceId` numbers a new one; `evidenceBasis` reads what staleness is measured against (the plan's revision, each criterion's digest, the newest verified reopen); `issueEvidenceOf` gives `issue show`'s `evidence`; `loadEvidenceOf` does both for one issue, with the issue's current Git links (`readCurrentGitLinks` when the caller has none).
   `criterionDigest` is a criterion's `text_sha256`.
 - `evidence-writes.ts`: `addEvidence`.
 - `evidence-reads.ts`: `listEvidence`.
@@ -56,6 +56,13 @@ A checked box is kept as `checked` beside it, never mixed in.
 `listEvidence` answers `EvidenceList`: the project, the issue, the plan's revision, each criterion's evidence and every record, oldest first.
 `showIssue` carries `evidence` (`IssueEvidence`: the criteria and the records); an evidence folder that can't be listed is the warning `evidence.unreadable`, never a failure.
 The context pack puts each criterion's `evidence` (`current` and `stale`) on its acceptance criterion.
+
+## Beside the issue's Git links
+
+A record's `commit` is set beside the issue's newest Git link commit on every read ([ADR 0028](../../../docs/adr/0028-git-links-are-one-markdown-file-each.md#2026-12-06-git-links-in-the-context-pack-and-beside-evidence-ship-3315)).
+`newestGitCommit` picks, among the current links newest first, the first merged pull request's `merge_commit` or branch's `head`; `evidenceBasis` carries it as `gitCommit`, and `commitCheckOf` gives each record its `commit_check`: the link, `against` (`branch_head` or `merge_commit`), its commit, `same` (one ID a prefix of the other, case ignored) and `text` ("made at 4f1e2ab; the branch head is now 9d81b07").
+A record without a commit, or an issue without such a link, has `commit_check: null`; a criterion's summary carries it only when the commits differ.
+It reads the link files only (`readCurrentGitLinks`, or the links `issue show` and the pack already read), never Git, and it never makes a record stale: no gate or count reads it.
 
 ## Changes made outside ShipFR
 

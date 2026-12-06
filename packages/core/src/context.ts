@@ -12,6 +12,7 @@ import {
 	type ContextCriteriaList,
 	type ContextDocument,
 	type ContextFormat,
+	type ContextGitLink,
 	type ContextHandoffSection,
 	type ContextIssueSection,
 	type ContextMove,
@@ -22,6 +23,7 @@ import {
 	type CriteriaList,
 	type CriterionEvidence,
 	type Diagnostic,
+	type GitLinkView,
 	type IssueContext,
 	type IssueContextInput,
 	MAX_DOCUMENT_BYTES,
@@ -54,6 +56,8 @@ import {
 	splitExecutionId,
 	summarize,
 } from "./executions.ts";
+import { type GitLinkCheck, issueGitLinksOf } from "./git-link-checks.ts";
+import { gitLinkTarget } from "./git-links.ts";
 import { fileNameId } from "./issue-ids.ts";
 import { type IssueLookup, lookupIssues } from "./issue-lookup.ts";
 import { type IssueFile, viewIssue } from "./issue-view.ts";
@@ -79,11 +83,13 @@ interface ContextPorts {
 	readonly seals: ReviewSeals;
 	readonly index: Pick<SearchIndex, "issueLinks" | "documentLinks" | "open">;
 	readonly claims: { readonly reader: ClaimReader; readonly clock: Clock };
+	/** Local Git, to check the issue's Git links as `issue show` does (ADR 0028). */
+	readonly check: Pick<GitLinkCheck, "git">;
 }
 
 /**
  * The context pack (ADR 0015): one issue, the project's instructions file, its criteria, its completion policy, its last
- * handoff, its prerequisites and its linked documents, each named by its source, within a byte budget. A read: it writes no project file, reads the
+ * handoff, its prerequisites, its linked documents and its Git links, each named by its source, within a byte budget. A read: it writes no project file, reads the
  * runtime store read-only, and reads only the files it names. A prerequisite's UID, or an issue whose file name doesn't
  * carry its ID, is found through the lookup (SHIP-300.3): the search index's rows stand in for the issue files whose
  * stamps it still holds, so only the files that changed are read, and those rows are then brought up to date (the
@@ -103,7 +109,7 @@ export async function issueContext(
 }
 
 async function packIssue(
-	{ content, index, claims, seals }: ContextPorts,
+	{ content, index, claims, seals, check }: ContextPorts,
 	project: ProjectDetail,
 	input: Omit<IssueContextInput, "scope">,
 	held: { lookup: IssueLookup | null },
@@ -235,12 +241,32 @@ async function packIssue(
 		claims_known: read === null || read.kind === "read",
 		plan_revision: detail.plan?.revision ?? null,
 	};
-	// Each acceptance criterion's evidence (ADR 0026); evidence that can't be read is a warning, never a failed pack.
+	// The issue's current Git links (ADR 0028), checked in local Git and worded as `issue show` words them, from the
+	// project folder and the bound checkouts, never the caller's folder, so the pack stays the same from anywhere; links
+	// that can't be read are a warning, never a failed pack.
+	const gitLinks = await issueGitLinksOf(
+		content,
+		{ git: check.git, folder: project.path },
+		project,
+		detail,
+	);
+	if (!gitLinks.ok) {
+		warnings.push({
+			code: "git_links.unreadable",
+			severity: "warning",
+			message: gitLinks.error.message,
+		});
+	}
+	const currentLinks = gitLinks.ok ? gitLinks.value.current : [];
+	// Each acceptance criterion's evidence (ADR 0026), each record's commit beside the newest link's (ADR 0028);
+	// evidence that can't be read is a warning, never a failed pack.
 	const evidence = await loadEvidenceOf(
 		{ content, seals },
 		project,
 		detail,
 		detail.plan?.revision ?? null,
+		undefined,
+		currentLinks,
 	);
 	if (!evidence.ok) {
 		warnings.push({
@@ -456,6 +482,20 @@ async function packIssue(
 					more: Math.max(0, bound.length - CONTEXT_ROW_LIMIT),
 				};
 
+	// The issue's current Git links (ADR 0028), newest first; none, no section.
+	const linkRows = [...currentLinks].reverse().flatMap((view) => {
+		const row = contextGitLinkOf(view);
+		return row === null ? [] : [row];
+	});
+	const gitLinkPart: ContextPackParts["gitLinks"] =
+		linkRows.length === 0
+			? null
+			: {
+					rows: linkRows.slice(0, CONTEXT_ROW_LIMIT),
+					more: Math.max(0, linkRows.length - CONTEXT_ROW_LIMIT),
+					readWith: `issue_links ${ref}`,
+				};
+
 	// The project's instructions file (SHIP-314.2): `AGENTS.md` in the project root, read as a document is.
 	const instructions = await readInstructions(content, project);
 
@@ -474,6 +514,7 @@ async function packIssue(
 		prerequisites,
 		documents,
 		repositories,
+		gitLinks: gitLinkPart,
 	};
 	const pack = renderContextPack(parts);
 	if (!pack.ok) {
@@ -518,6 +559,9 @@ async function packIssue(
 	if (repositories !== null) {
 		sources.push({ ...repositories.source, included: pack.repositories ? "whole" : "omitted" });
 	}
+	gitLinkPart?.rows.forEach((link, i) => {
+		sources.push({ ...link.source, included: pack.gitLinks[i] === true ? "whole" : "omitted" });
+	});
 
 	if (pack.omitted.length > 0) {
 		warnings.push({
@@ -597,6 +641,16 @@ async function packIssue(
 			];
 		}),
 		...(repositories !== null && pack.repositories ? { repositories: repositories.rows } : {}),
+		...(pack.gitLinks.includes(true) && gitLinkPart != null
+			? {
+					git_links: gitLinkPart.rows
+						.filter((_, i) => pack.gitLinks[i] === true)
+						.map((link) => ({
+							...link,
+							source: { ...link.source, included: "whole" as const },
+						})),
+				}
+			: {}),
 	};
 	return success({ ...head, sections }, warnings);
 }
@@ -711,11 +765,35 @@ function listOf(
 									provenance: current.provenance,
 									source: current.source,
 									actor: current.actor,
+									...(current.commit_check === undefined
+										? {}
+										: { commit_check: current.commit_check }),
 								},
 					stale: (found?.stale ?? []).map((one) => ({ id: one.id, reasons: one.reasons })),
 				},
 			};
 		}),
+	};
+}
+
+/** A current link as the pack shows it (ADR 0028): its newest record is its source. Null for one without a kind. */
+function contextGitLinkOf(view: GitLinkView): ContextGitLink | null {
+	if (view.kind === null) return null;
+	return {
+		source: {
+			kind: "git_link",
+			path: view.file,
+			uid: view.uid,
+			revision: view.revision,
+			included: "whole",
+		},
+		id: view.id,
+		kind: view.kind,
+		target: gitLinkTarget(view),
+		repository: view.repository,
+		remote: view.remote,
+		url: view.url,
+		proof: view.proof ?? "not checked",
 	};
 }
 

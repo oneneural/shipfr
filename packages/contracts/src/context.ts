@@ -1,13 +1,19 @@
 import type { Scope } from "./api.ts";
 import type { ClaimHolder } from "./claim.ts";
-import type { EvidenceOutcome, EvidenceProvenance, EvidenceStaleReason } from "./evidence.ts";
+import type {
+	EvidenceCommitCheck,
+	EvidenceOutcome,
+	EvidenceProvenance,
+	EvidenceStaleReason,
+} from "./evidence.ts";
+import type { GitLinkKind } from "./git-link.ts";
 import type { Estimate, MoveReason, Priority } from "./issue.ts";
 
 /** The context pack's byte budget when the call gives none (ADR 0015, call 3): 48 KiB, about 12,000 tokens. */
 export const CONTEXT_BUDGET_DEFAULT = 49_152;
 export const CONTEXT_BUDGET_MIN = 1_024;
 export const CONTEXT_BUDGET_MAX = 1_048_576;
-/** At most this many prerequisites and documents each; the rest are one left-out entry (`limit`). */
+/** At most this many prerequisites, documents and Git links each; the rest are one left-out entry (`limit`). */
 export const CONTEXT_ROW_LIMIT = 50;
 /** At most this many of an issue's comments, the latest; the earlier ones are one left-out entry (`limit`). */
 export const CONTEXT_COMMENT_LIMIT = 20;
@@ -46,7 +52,9 @@ export type ContextSourceKind =
 	| "comment"
 	| "document"
 	/** The project's descriptor, read for its repositories (ADR 0016). */
-	| "descriptor";
+	| "descriptor"
+	/** A Git link record (ADR 0028): the newest record of a current link. */
+	| "git_link";
 
 /** One file the pack read (or the preset it used), in the order of the parts. */
 export interface ContextSource {
@@ -66,7 +74,8 @@ export type ContextOmittedSection =
 	| "comments"
 	| "prerequisites"
 	| "documents"
-	| "repositories";
+	| "repositories"
+	| "git_links";
 
 export type ContextOmittedReason = "budget" | "limit" | "unresolved" | "unreadable" | "too_large";
 
@@ -80,7 +89,7 @@ export interface ContextCut {
 /** A part not in the pack, or cut (ADR 0015, What is left out). */
 export interface ContextOmission {
 	readonly section: ContextOmittedSection;
-	/** The issue ID, `<execution ID> Handoff <n>`, a prerequisite's ID (or UID) or a document's path. */
+	/** The issue ID, `<execution ID> Handoff <n>`, a prerequisite's ID (or UID), a document's path or a Git link's ID. */
 	readonly ref: string;
 	readonly reason: ContextOmittedReason;
 	/** ADR 0010's refusal, a diagnostic code, `cross_project`, or for `limit` how many more; else null. */
@@ -156,6 +165,8 @@ export interface ContextCriterionEvidence {
 		readonly provenance: EvidenceProvenance | null;
 		readonly source: string | null;
 		readonly actor: string | null;
+		/** Only when the record's commit differs from the issue's newest Git link commit (ADR 0028): informational. */
+		readonly commit_check?: EvidenceCommitCheck;
 	} | null;
 	readonly stale: readonly {
 		readonly id: string;
@@ -279,6 +290,22 @@ export interface ContextRepository {
 	readonly local_path: string | null;
 }
 
+/** One of the issue's current Git links (ADR 0028), as the pack shows it: what it names and what proves it. */
+export interface ContextGitLink {
+	readonly source: ContextSource;
+	/** `ATL-44-g2`. */
+	readonly id: string;
+	readonly kind: GitLinkKind;
+	/** As a line names it: `branch atl-44`, `commit 3310adc9e1f0`, `PR #812`. */
+	readonly target: string;
+	readonly repository: string | null;
+	readonly remote: string | null;
+	/** A pull request's URL. */
+	readonly url: string | null;
+	/** What is known of it, as `issue show` words it: `merged (told by dana); merge commit 3310adc9e1f0 is in local main`. */
+	readonly proof: string;
+}
+
 /**
  * What became of the project's instructions file: none in the project root (`absent`), in whole, cut or left out to
  * fit the budget, over `MAX_DOCUMENT_BYTES` and never read (`too_large`), or not a readable UTF-8 file (`unreadable`).
@@ -321,6 +348,8 @@ export interface ContextSections {
 	readonly documents: readonly ContextDocument[];
 	/** The project's repositories (ADR 0016); present only when the descriptor lists one and the section is in. */
 	readonly repositories?: readonly ContextRepository[];
+	/** The issue's current Git links that fit, newest first (ADR 0028); present only when one is in. */
+	readonly git_links?: readonly ContextGitLink[];
 }
 
 /** The context pack (ADR 0015): one issue, bounded, every part named by its source. */

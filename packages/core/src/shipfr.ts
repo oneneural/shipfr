@@ -357,7 +357,13 @@ export function createShipfr(ports: Ports): Shipfr {
 			guard(() =>
 				inProject(scope, "read", (project) =>
 					issueContext(
-						{ content: reader.content, index: ports.index, claims, seals: ports.seals },
+						{
+							content: reader.content,
+							index: ports.index,
+							claims,
+							seals: ports.seals,
+							check: { git: reader.git },
+						},
 						project,
 						ask,
 					),

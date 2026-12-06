@@ -537,3 +537,209 @@ describe("evidence in the context pack", () => {
 		);
 	});
 });
+
+/** A Git link file of ATL-1 (ADR 0028), as another ShipFR wrote it. */
+function linkText(id: string, at: string, keys: Record<string, string>): string {
+	const data: Record<string, string> = {
+		schema_version: "1",
+		uid: `"${uid(900 + Number(id.split("-g")[1]))}"`,
+		id: `"${id}"`,
+		project_uid: `"${ATLAS_UID}"`,
+		issue_uid: `"${uid(1)}"`,
+		...keys,
+		source: "told",
+		actor: '"asha"',
+		via: '"cli"',
+		created_at: `"${at}"`,
+	};
+	const lines = Object.entries(data).map(([name, text]) => `${name}: ${text}`);
+	return `---\n${lines.join("\n")}\n---\n`;
+}
+
+const HEAD = "9d81b07c3e5f60c1d2e3f4a5b6c7d8e9f0012345";
+const MERGE = "3310adc9e1f0a1b2c3d4e5f60718293a4b5c6d7e";
+const branchLink = (id = "ATL-1-g1", at = "2026-12-06T08:00:00Z", head = HEAD): string =>
+	linkText(id, at, { kind: "branch", branch: '"atl-1-share"', head: `"${head}"` });
+const mergedPr = (id = "ATL-1-g2", at = "2026-12-06T08:30:00Z"): string =>
+	linkText(id, at, {
+		kind: "pull_request",
+		url: '"https://github.com/acme/atlas/pull/812"',
+		number: "812",
+		state: "merged",
+		merge_commit: `"${MERGE}"`,
+	});
+
+describe("evidence beside the issue's Git links (ADR 0028, call E)", () => {
+	it("shows a record's commit beside the newest branch head when they differ, and stays current", async () => {
+		const { api, content } = atlas();
+		content.gitLink(ROOT, "ATL-1-g1.md", branchLink());
+		const added = value(await api.addEvidence(record({ commit: "4F1E2AB" })));
+		const check = {
+			link: "ATL-1-g1",
+			against: "branch_head",
+			commit: HEAD,
+			same: false,
+			text: "made at 4f1e2ab; the branch head is now 9d81b07",
+		};
+		expect(added.evidence.commit_check).toEqual(check);
+		expect(added.criteria[0]?.current?.commit_check).toEqual(check);
+		const listed = value(await api.listEvidence({ scope, ref: "ATL-1" }));
+		expect(listed.records[0]?.commit_check).toEqual(check);
+		expect(listed.criteria[0]).toMatchObject({
+			id: "AC-1",
+			current: { id: "ATL-1-ev1", commit_check: check },
+			stale: [],
+		});
+		const shown = value(await api.showIssue({ scope, ref: "ATL-1" }));
+		expect(shown.evidence?.criteria[0]?.current?.commit_check).toEqual(check);
+	});
+
+	it("says nothing more when the commits are the same, either one a prefix, case ignored", async () => {
+		const { api, content } = atlas();
+		content.gitLink(ROOT, "ATL-1-g1.md", branchLink());
+		value(await api.addEvidence(record({ commit: HEAD.slice(0, 10).toUpperCase() })));
+		const listed = value(await api.listEvidence({ scope, ref: "ATL-1" }));
+		expect(listed.records[0]?.commit_check).toEqual({
+			link: "ATL-1-g1",
+			against: "branch_head",
+			commit: HEAD,
+			same: true,
+			text: "made at 9d81b07, the branch head now",
+		});
+		expect(listed.criteria[0]?.current).not.toHaveProperty("commit_check");
+	});
+
+	it("compares with the newest link: a merged pull request's merge commit, else a branch's head", async () => {
+		const { api, content } = atlas();
+		content.gitLink(ROOT, "ATL-1-g1.md", branchLink());
+		content.gitLink(ROOT, "ATL-1-g2.md", mergedPr());
+		value(await api.addEvidence(record({ commit: "4f1e2ab" })));
+		let listed = value(await api.listEvidence({ scope, ref: "ATL-1" }));
+		expect(listed.records[0]?.commit_check).toMatchObject({
+			link: "ATL-1-g2",
+			against: "merge_commit",
+			commit: MERGE,
+			same: false,
+			text: "made at 4f1e2ab; the merge commit of PR #812 is 3310adc",
+		});
+		// A newer branch link is the newest commit; a commit link names no branch and is passed over.
+		content.gitLink(ROOT, "ATL-1-g3.md", branchLink("ATL-1-g3", "2026-12-06T09:30:00Z", "4f1e2ab"));
+		content.gitLink(
+			ROOT,
+			"ATL-1-g4.md",
+			linkText("ATL-1-g4", "2026-12-06T09:40:00Z", { kind: "commit", commit: '"abcdef1"' }),
+		);
+		listed = value(await api.listEvidence({ scope, ref: "ATL-1" }));
+		expect(listed.records[0]?.commit_check).toMatchObject({ link: "ATL-1-g3", same: true });
+	});
+
+	it("compares nothing without a commit, without links, or when the only link was removed", async () => {
+		const { api, content } = atlas();
+		value(await api.addEvidence(record({ commit: "4f1e2ab" })));
+		value(await api.addEvidence(record()));
+		let listed = value(await api.listEvidence({ scope, ref: "ATL-1" }));
+		expect(listed.records.map((one) => one.commit_check)).toEqual([null, null]);
+		content.gitLink(ROOT, "ATL-1-g1.md", branchLink());
+		content.gitLink(
+			ROOT,
+			"ATL-1-g2.md",
+			linkText("ATL-1-g2", "2026-12-06T08:10:00Z", {
+				kind: "branch",
+				branch: '"atl-1-share"',
+				removed: "true",
+			}),
+		);
+		listed = value(await api.listEvidence({ scope, ref: "ATL-1" }));
+		expect(listed.records.map((one) => one.commit_check)).toEqual([null, null]);
+	});
+});
+
+describe("Git links in the context pack (ADR 0028)", () => {
+	it("lists the current links newest first with their proof, and each criterion's commit when it differs", async () => {
+		const { api, content } = atlas();
+		content.gitLink(ROOT, "ATL-1-g1.md", branchLink());
+		content.gitLink(ROOT, "ATL-1-g2.md", mergedPr());
+		value(await api.addEvidence(record({ commit: "4f1e2ab" })));
+		const pack = value(await api.issueContext({ scope, ref: "ATL-1" }));
+		expect(pack.markdown).toContain(
+			"## Git links\n\nA branch is not proof of merge: each line says what is known of the link, and what was told is not checked against a Git host.\n\n- ATL-1-g2 PR #812 (https://github.com/acme/atlas/pull/812): merged (told by asha); merge commit 3310adc9e1f0 is not checked (no local repository for it)\n- ATL-1-g1 branch atl-1-share: head 9d81b07c3e5f is not checked (no local repository for it)\n",
+		);
+		expect(pack.markdown).toContain(
+			"  - Commit: made at 4f1e2ab; the merge commit of PR #812 is 3310adc (informational)\n",
+		);
+		const json = value(await api.issueContext({ scope, ref: "ATL-1", format: "json" }));
+		expect(json.sections?.git_links).toMatchObject([
+			{
+				id: "ATL-1-g2",
+				kind: "pull_request",
+				target: "PR #812",
+				source: { kind: "git_link", path: ".shipfr/git-links/ATL-1-g2.md", included: "whole" },
+			},
+			{ id: "ATL-1-g1", kind: "branch", target: "branch atl-1-share" },
+		]);
+		expect(json.sources.filter((one) => one.kind === "git_link").map((one) => one.path)).toEqual([
+			".shipfr/git-links/ATL-1-g2.md",
+			".shipfr/git-links/ATL-1-g1.md",
+		]);
+		expect(json.sections?.criteria.acceptance_criteria.items[0]).toMatchObject({
+			evidence: { current: { id: "ATL-1-ev1", commit_check: { link: "ATL-1-g2", same: false } } },
+		});
+	});
+
+	it("fills links newest first, each whole or left out, and names what the budget and the row limit leave out", async () => {
+		const { api, content } = atlas();
+		for (let n = 1; n <= 55; n++) {
+			const minute = String(n).padStart(2, "0");
+			content.gitLink(
+				ROOT,
+				`ATL-1-g${n}.md`,
+				linkText(`ATL-1-g${n}`, `2026-12-06T08:${minute}:00Z`, {
+					kind: "branch",
+					branch: `"atl-1-try-${n}"`,
+				}),
+			);
+		}
+		const full = value(await api.issueContext({ scope, ref: "ATL-1" }));
+		const budget = full.bytes - 600;
+		const pack = value(await api.issueContext({ scope, ref: "ATL-1", budget_bytes: budget }));
+		expect(pack.bytes).toBeLessThanOrEqual(budget);
+		const shown = [...(pack.markdown ?? "").matchAll(/^- (ATL-1-g\d+) branch /gm)].map((m) => m[1]);
+		// The newest 50 are offered; those that fit are the newest of them, in order.
+		expect(shown.length).toBeGreaterThan(0);
+		expect(shown.length).toBeLessThan(50);
+		expect(shown).toEqual(Array.from({ length: shown.length }, (_, i) => `ATL-1-g${55 - i}`));
+		const left = pack.omitted.filter((one) => one.section === "git_links");
+		expect(left).toHaveLength(50 - shown.length + 1);
+		expect(left[0]).toMatchObject({
+			ref: `ATL-1-g${55 - shown.length}`,
+			reason: "budget",
+			read_with: "issue_links ATL-1",
+		});
+		expect(left.at(-1)).toStrictEqual({
+			section: "git_links",
+			ref: "ATL-1",
+			reason: "limit",
+			detail: "5 more",
+			bytes: null,
+			cut: null,
+			read_with: "issue_links ATL-1",
+		});
+		expect(pack.markdown).toContain(
+			`- ATL-1-g${55 - shown.length} (Git link): budget, ${left[0]?.bytes} bytes; read it with issue_links ATL-1\n`,
+		);
+		expect(pack.markdown).toContain(
+			"- ATL-1 (git_links): limit, 5 more; read them with issue_links ATL-1\n",
+		);
+		const sources = pack.sources.filter((one) => one.kind === "git_link");
+		expect(sources).toHaveLength(50);
+		expect(sources.filter((one) => one.included === "whole")).toHaveLength(shown.length);
+	});
+
+	it("has no section when the issue has no current link", async () => {
+		const { api } = atlas();
+		const pack = value(await api.issueContext({ scope, ref: "ATL-1" }));
+		expect(pack.markdown).not.toContain("## Git links");
+		const json = value(await api.issueContext({ scope, ref: "ATL-1", format: "json" }));
+		expect(json.sections).not.toHaveProperty("git_links");
+	});
+});

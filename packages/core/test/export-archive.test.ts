@@ -141,6 +141,7 @@ function atlas() {
 		.set(".shipfr/milestones/m-1-launch.md", "---\nschema_version: 1\n---\n")
 		.set(".shipfr/comments/ATL-1-c1.md", "---\nschema_version: 1\n---\nHi.\n")
 		.set(".shipfr/executions/ATL-1-e1.md", "---\nschema_version: 1\n---\n")
+		.set(".shipfr/git-links/ATL-1-g1.md", "---\nschema_version: 1\nkind: branch\n---\n")
 		.set(".shipfr/workflows/default.md", "---\nschema_version: 1\n---\n")
 		.set(".shipfr/imports/linear.md", "---\nschema_version: 1\n---\n")
 		.set(".shipfr/notes/todo.txt", "keep me")
@@ -195,6 +196,8 @@ describe("export archive", () => {
 			"atlas/.shipfr/comments/ATL-1-c1.md",
 			"atlas/.shipfr/executions/",
 			"atlas/.shipfr/executions/ATL-1-e1.md",
+			"atlas/.shipfr/git-links/",
+			"atlas/.shipfr/git-links/ATL-1-g1.md",
 			"atlas/.shipfr/imports/",
 			"atlas/.shipfr/imports/linear.md",
 			"atlas/.shipfr/issues/",
@@ -230,6 +233,7 @@ describe("export archive", () => {
 			{ role: "milestone", files: 1 },
 			{ role: "workflow", files: 1 },
 			{ role: "comment", files: 1 },
+			{ role: "git_link", files: 1 },
 			{ role: "execution", files: 1 },
 			{ role: "import", files: 1 },
 			{ role: "document", files: 3 },

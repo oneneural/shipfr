@@ -359,6 +359,7 @@ async function showFound(
 		match.detail,
 		planRevision,
 		reviewFiles.ok ? reviewFiles.value : [],
+		gitLinks.ok ? gitLinks.value.current : [],
 	);
 	const evidenceWarnings = evidence.ok
 		? []

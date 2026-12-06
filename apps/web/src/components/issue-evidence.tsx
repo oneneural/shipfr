@@ -138,6 +138,14 @@ function CriterionRow({ criterion }: { criterion: CriterionEvidence }): ReactEle
 			) : (
 				<RecordLine record={current} />
 			)}
+			{current?.commit_check === undefined ? null : (
+				<span
+					data-evidence-commit={current.commit_check.link}
+					className="min-w-0 break-words text-muted-foreground text-xs"
+				>
+					{sentence(current.commit_check.text)}
+				</span>
+			)}
 			{criterion.stale.map((stale) => (
 				<span
 					key={stale.id}
@@ -161,6 +169,11 @@ function CriterionRow({ criterion }: { criterion: CriterionEvidence }): ReactEle
 			)}
 		</li>
 	);
+}
+
+/** "made at 4f1e2ab; ..." as a sentence starts: "Made at 4f1e2ab; ...". */
+function sentence(text: string): string {
+	return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 }
 
 /** The record that stands for a criterion: what it showed, who produced it and how, its source and when. */

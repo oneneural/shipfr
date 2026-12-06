@@ -49,6 +49,7 @@ const SHIPFR_ROLES: Readonly<Record<string, ExportFileRole>> = {
 	comments: "comment",
 	reviews: "review",
 	evidence: "evidence",
+	"git-links": "git_link",
 	executions: "execution",
 	imports: "import",
 };
