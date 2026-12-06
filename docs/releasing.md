@@ -123,7 +123,7 @@ In this order, against the installed tarball:
     - It mounts `docs` through the service (one `project.edited`) and sees one `document.changed` for a line appended to a document outside ShipFR.
     - It stops the service: the pid is gone when the command returns, and the stream ends with `stopped`. No record or lock is left, and commands run in-process again.
 15. **MCP.** `shipfr mcp start`, driven with hand-written JSON-RPC lines:
-    - `initialize` (2025-11-25), `tools/list` (47 tools), `issue_list` with revisions, and `issue_ready` answering the `issue.ready` envelope.
+    - `initialize` (2025-11-25), `tools/list` (48 tools), `issue_list` with revisions, and `issue_ready` answering the `issue.ready` envelope.
     - `issue_edit` with the revision it read (the file changes), the same edit again (`conflict.stale_revision`, nothing written), and `issue_criteria` adding an acceptance criterion.
     - Stdout held only the answers; it started the service and said so on stderr; closing its stdin exits 0 with the service still running; and `service stop` leaves no record or lock.
 16. **The web app.** `shipfr open --no-browser --json` starts the service.
