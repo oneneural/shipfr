@@ -126,8 +126,15 @@ export function whatOf(entry: ActivityEntry, states: readonly WorkflowState[] | 
 			return { verb: "commented on", after: null };
 		case "comment.changed":
 			return { verb: "changed a comment on", after: null };
-		case "git_link.added":
-			return { verb: `linked ${entry.git_link?.target ?? "Git"} to`, after: null };
+		case "git_link.added": {
+			const target = entry.git_link?.target ?? "a Git link";
+			const state = entry.git_link?.state == null ? "" : ` (${entry.git_link.state}, as told)`;
+			if (entry.git_link?.change === "removed")
+				return { verb: `removed ${target} from`, after: null };
+			if (entry.git_link?.change === "changed")
+				return { verb: `changed ${target}${state} on`, after: null };
+			return { verb: `linked ${target}${state} to`, after: null };
+		}
 		case "review.added":
 			return {
 				verb:

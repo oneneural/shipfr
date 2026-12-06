@@ -156,7 +156,7 @@ It sends no CORS headers, and the answer is `cache-control: no-store`.
   `.shipfr/executions/` is not watched, so a change made there outside ShipFR sends nothing.
   A comment added ([ADR 0021](../../../docs/adr/0021-comments-are-one-markdown-file-each.md)) is `comment.added`, with `issue` (its `uid`, `id` and `file`), `comment` (`uid`, `id`, `file`), the comment file's `revision` and the author's `actor`, `agent` and `session`;
   a comment file changed outside ShipFR is `comment.changed` ([below](#changes-made-outside-shipfr)).
-  A Git link recorded ([ADR 0028](../../../docs/adr/0028-git-links-are-one-markdown-file-each.md)) is `git_link.added`, with `issue`, `git_link` (`uid`, `id`, `file`, `kind`, `target`), the link file's `revision` and the author's `actor`, `agent` and `session`.
+  A Git link recorded ([ADR 0028](../../../docs/adr/0028-git-links-are-one-markdown-file-each.md)) is `git_link.added`, with `issue`, `git_link` (`uid`, `id`, `file`, `kind`, `target`, `change`: `added`, `changed` or `removed`, and the told `state`), the link file's `revision` and the author's `actor`, `agent` and `session`.
   An execution, comment or Git link write never stands for a change of its issue's file, so the issue is never then reported as edited outside ShipFR.
   A claim change never stands for a file change, so a claimed issue is never then reported as edited outside ShipFR.
   A lease that runs out sends nothing; clients judge it by `expires_at`.

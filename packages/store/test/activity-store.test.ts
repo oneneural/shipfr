@@ -183,7 +183,13 @@ describe("recording and reading", () => {
 		const linked = entry(2, {
 			kind: "git_link.added",
 			fields: null,
-			git_link: { id: "ATL-1-g1", kind: "pull_request", target: "PR #812" },
+			git_link: {
+				id: "ATL-1-g1",
+				kind: "pull_request",
+				target: "PR #812",
+				change: "changed",
+				state: "merged",
+			},
 		});
 		expect(store.record(linked)).toStrictEqual({ kind: "recorded" });
 		expect(await store.read(all)).toStrictEqual({

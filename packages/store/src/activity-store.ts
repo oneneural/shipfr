@@ -319,10 +319,17 @@ function gitLinkOf(text: string | null): ActivityRecord["git_link"] {
 	try {
 		const value: unknown = JSON.parse(text);
 		if (value === null || typeof value !== "object") return null;
-		const { id, kind, target } = value as Record<string, unknown>;
-		return typeof id === "string" && typeof kind === "string" && typeof target === "string"
-			? { id, kind, target }
-			: null;
+		const { id, kind, target, change, state } = value as Record<string, unknown>;
+		if (typeof id !== "string" || typeof kind !== "string" || typeof target !== "string")
+			return null;
+		return {
+			id,
+			kind,
+			target,
+			// Entries from before changes and removals (SHIP-331.3) were all additions.
+			change: change === "changed" || change === "removed" ? change : "added",
+			state: state === "open" || state === "merged" || state === "closed" ? state : null,
+		};
 	} catch {
 		return null;
 	}

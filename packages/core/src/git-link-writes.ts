@@ -8,11 +8,14 @@ import {
 	GIT_LINKS_FOLDER,
 	type GitLinkAdd,
 	type GitLinkAuthor,
+	type GitLinkChange,
 	type GitLinkKind,
 	type GitLinkSource,
 	type GitLinkView,
 	type Outcome,
 	type ProjectDetail,
+	PULL_REQUEST_STATES,
+	type PullRequestState,
 } from "@shipfr/contracts";
 import { AGENT_NAME } from "./agents.ts";
 import { publish } from "./events.ts";
@@ -20,9 +23,12 @@ import {
 	branchProblem,
 	type GitLinkFile,
 	gitLinkTarget,
+	isGitLinkId,
+	loadIssueGitLinks,
 	nextGitLinkId,
 	parsePullRequestUrl,
 	pathProblem,
+	targetOf,
 	viewGitLink,
 } from "./git-links.ts";
 import { parseIdempotencyKey } from "./idempotency.ts";
@@ -87,6 +93,14 @@ interface TargetFacts {
 	/** How many changed paths were left out past `GIT_LINK_PATHS_MAX`. */
 	readonly pathsTruncated: number;
 	readonly source: GitLinkSource;
+	/** A pull request's state, as told. */
+	readonly state: PullRequestState | null;
+	/** The commit a pull request was merged as, as told. */
+	readonly mergeCommit: string | null;
+	/** A record that removes the target's link. */
+	readonly removed: boolean;
+	/** The link ID naming the target, instead of the kind and its target; the rest is filled from its records. */
+	readonly link: string | null;
 }
 
 /** What local Git said about a told commit, kept when the caller's repository is the link's. */
@@ -124,7 +138,12 @@ export async function addGitLink(
 ): Promise<Outcome<GitLinkAdd>> {
 	const ref = parseIssueRef(input.ref);
 	if (!ref.ok) return ref;
-	const told = input.checkout === true ? parseCheckoutInput(input) : parseTarget(input);
+	const told =
+		input.checkout === true
+			? parseCheckoutInput(input)
+			: input.link !== undefined
+				? parseLinkInput(input)
+				: parseTarget(input);
 	if (!told.ok) return told;
 	const author = parseAuthor(input.author);
 	if (!author.ok) return author;
@@ -165,7 +184,7 @@ export async function addGitLink(
 				if (!writable.ok) return writable;
 				const repository = resolveRepository(facts, current, captured?.commonDir ?? null);
 				if (!repository.ok) return repository;
-				const enriched = withCommit(facts, repository.value, local);
+				const resolved = { ...withCommit(facts, repository.value, local), ...repository.value };
 				const issues = await loadIssues(ports.content, current);
 				if (!issues.ok) return issues;
 				const found = findIssue(issues.value, ref.value, current, "Link Git to");
@@ -181,6 +200,27 @@ export async function addGitLink(
 						},
 					);
 				}
+				// The target's records, read under the lock: a change carries the current facts forward, and a repeat of
+				// them writes nothing.
+				const loaded = await loadIssueGitLinks(ports.content, current.path, current.uid, {
+					uid: issueUid,
+					id: issueId,
+				});
+				if (!loaded.ok) return loaded;
+				const settled = settleChange(resolved, loaded.value, issueId);
+				if (!settled.ok) return settled;
+				if (settled.value.change === "unchanged") {
+					return success(
+						{
+							project: refOf(current),
+							issue: { uid: issueUid, id: issueId },
+							link: settled.value.latest,
+							change: "unchanged" as const,
+						},
+						warnings,
+					);
+				}
+				const { facts: record, change } = settled.value;
 				const uid = ports.ids.uuid();
 				const createdAt = wholeSeconds(ports.clock.now());
 				let name = "";
@@ -201,14 +241,15 @@ export async function addGitLink(
 					name = `${id}.md`;
 					const fields = newFields(
 						{ uid, id, projectUid: current.uid, issueUid, createdAt },
-						{ ...enriched, ...repository.value },
+						record,
 						author.value,
 					);
-					const body = enriched.note === null ? "" : enriched.note;
+					const body = record.note === null ? "" : record.note;
 					const planned = (revision: string): GitLinkAdd => ({
 						project: refOf(current),
 						issue: { uid: issueUid, id: issueId },
 						link: plannedView(name, fields, body, revision, current.uid),
+						change,
 					});
 					const write = await ports.content.createGitLinkFile(
 						current.path,
@@ -241,8 +282,10 @@ export async function addGitLink(
 							uid,
 							id,
 							file: result.link.file,
-							kind: facts.kind,
+							kind: record.kind,
 							target: gitLinkTarget(result.link),
+							change,
+							state: record.state,
 						},
 					});
 					return success(result, warnings);
@@ -390,32 +433,15 @@ function parseTarget(input: Omit<AddGitLinkInput, "scope">): Outcome<TargetFacts
 		);
 	}
 
-	const paths: string[] = [];
-	if (input.paths !== undefined) {
-		if (!Array.isArray(input.paths))
-			return invalid("paths", "Changed paths are a list of strings.");
-		for (const path of input.paths as readonly unknown[]) {
-			const problem = typeof path === "string" ? pathProblem(path) : "it is not a string";
-			if (problem !== null) {
-				return invalid(
-					"paths",
-					`${JSON.stringify(path)} is not a changed path: ${problem}.`,
-					"Give paths relative to the repository's root, as `git diff --name-only` prints them.",
-				);
-			}
-			if (!paths.includes(path as string)) paths.push(path as string);
-		}
-		if (paths.length > GIT_LINK_PATHS_MAX) {
-			return invalid(
-				"paths",
-				`A Git link records at most ${GIT_LINK_PATHS_MAX} changed paths; ${paths.length} were given.`,
-			);
-		}
-	}
-
+	const paths = parsePaths(input.paths);
+	if (!paths.ok) return paths;
+	const change = parseChangeFacts(input, kind);
+	if (!change.ok) return change;
 	const note = parseNote(input.note);
 	if (!note.ok) return note;
 	return success({
+		...change.value,
+		link: null,
 		kind,
 		branch,
 		commit,
@@ -424,7 +450,7 @@ function parseTarget(input: Omit<AddGitLinkInput, "scope">): Outcome<TargetFacts
 		urlRemote,
 		repository,
 		remote: remote ?? urlRemote,
-		paths,
+		paths: paths.value,
 		note: note.value,
 		head: null,
 		base: null,
@@ -439,6 +465,15 @@ const READ_FROM_GIT = ["kind", "branch", "commit", "url", "remote", "paths"] as 
 
 /** Checks what a checkout capture may be given (ADR 0028): the base, the repository's key and the note. */
 function parseCheckoutInput(input: Omit<AddGitLinkInput, "scope">): Outcome<TargetFacts> {
+	for (const name of ["link", "state", "merge_commit", "removed"] as const) {
+		if (input[name] !== undefined) {
+			return invalid(
+				name,
+				`A link read from the checkout records what Git reads there, so ${name} can't be given with it.`,
+				"Record the change as told, without --checkout.",
+			);
+		}
+	}
 	for (const name of READ_FROM_GIT) {
 		if (input[name] !== undefined) {
 			return invalid(
@@ -489,7 +524,355 @@ function parseCheckoutInput(input: Omit<AddGitLinkInput, "scope">): Outcome<Targ
 		subject: null,
 		pathsTruncated: 0,
 		source: "checkout",
+		state: null,
+		mergeCommit: null,
+		removed: false,
+		link: null,
 	});
+}
+
+/** The keys that name a target, so they can't be given with a link ID, which names it already. */
+const NAMED_BY_LINK = ["kind", "branch", "commit", "url", "repository", "remote", "base"] as const;
+
+/**
+ * Checks a change or removal of the link a link ID names (ADR 0028): the state, merge commit, paths and note it may
+ * carry. Its kind and target come from the link's records, under the lock.
+ */
+function parseLinkInput(input: Omit<AddGitLinkInput, "scope">): Outcome<TargetFacts> {
+	const link = input.link;
+	if (typeof link !== "string" || !isGitLinkId(link)) {
+		return invalid(
+			"link",
+			`${JSON.stringify(link)} is not a Git link ID, such as ATL-42-g1.`,
+			"Find it with `shipfr issue links <ref>`.",
+		);
+	}
+	for (const name of NAMED_BY_LINK) {
+		if (input[name] !== undefined) {
+			return invalid(
+				name,
+				`A link ID names the link already, so ${name} can't be given with it.`,
+				"Give the link ID, or the kind and its target, not both.",
+			);
+		}
+	}
+	const paths = parsePaths(input.paths);
+	if (!paths.ok) return paths;
+	const change = parseChangeFacts(input, null);
+	if (!change.ok) return change;
+	const note = parseNote(input.note);
+	if (!note.ok) return note;
+	return success({
+		...change.value,
+		link,
+		// Placeholders until the link's records are read.
+		kind: "branch",
+		branch: null,
+		commit: null,
+		url: null,
+		number: null,
+		urlRemote: null,
+		repository: null,
+		remote: null,
+		paths: paths.value,
+		note: note.value,
+		head: null,
+		base: null,
+		subject: null,
+		pathsTruncated: 0,
+		source: "told",
+	});
+}
+
+/** Changed paths as given: valid, each once, at most `GIT_LINK_PATHS_MAX`. */
+function parsePaths(given: unknown): Outcome<string[]> {
+	const paths: string[] = [];
+	if (given === undefined) return success(paths);
+	if (!Array.isArray(given)) return invalid("paths", "Changed paths are a list of strings.");
+	for (const path of given as readonly unknown[]) {
+		const problem = typeof path === "string" ? pathProblem(path) : "it is not a string";
+		if (problem !== null) {
+			return invalid(
+				"paths",
+				`${JSON.stringify(path)} is not a changed path: ${problem}.`,
+				"Give paths relative to the repository's root, as `git diff --name-only` prints them.",
+			);
+		}
+		if (!paths.includes(path as string)) paths.push(path as string);
+	}
+	if (paths.length > GIT_LINK_PATHS_MAX) {
+		return invalid(
+			"paths",
+			`A Git link records at most ${GIT_LINK_PATHS_MAX} changed paths; ${paths.length} were given.`,
+		);
+	}
+	return success(paths);
+}
+
+/**
+ * A pull request's state and merge commit, and a removal (ADR 0028, SHIP-331.3). A merge commit says the pull request
+ * merged; a removal takes no other fact than a note. `kind` is null when a link ID names the target, so the kind is
+ * checked later.
+ */
+function parseChangeFacts(
+	input: Omit<AddGitLinkInput, "scope">,
+	kind: GitLinkKind | null,
+): Outcome<Pick<TargetFacts, "state" | "mergeCommit" | "removed">> {
+	if (input.removed !== undefined && typeof input.removed !== "boolean") {
+		return invalid("removed", "`removed` is true, or left out.");
+	}
+	const removed = input.removed === true;
+	let state: PullRequestState | null = null;
+	if (input.state !== undefined) {
+		if (!(PULL_REQUEST_STATES as readonly unknown[]).includes(input.state)) {
+			return invalid(
+				"state",
+				`${JSON.stringify(input.state)} is not a pull request state: give one of ${PULL_REQUEST_STATES.join(", ")}.`,
+			);
+		}
+		state = input.state;
+	}
+	let mergeCommit: string | null = null;
+	if (input.merge_commit !== undefined) {
+		const text =
+			typeof input.merge_commit === "string" ? input.merge_commit.trim().toLowerCase() : "";
+		if (!COMMIT.test(text)) {
+			return invalid(
+				"merge_commit",
+				`${JSON.stringify(input.merge_commit)} is not a commit ID: give 7 to 64 hex digits.`,
+				"Copy it from the pull request page or `git log --oneline` on the base branch.",
+			);
+		}
+		mergeCommit = text;
+	}
+	if (removed) {
+		for (const name of ["state", "merge_commit", "paths"] as const) {
+			if (input[name] !== undefined) {
+				return invalid(
+					name,
+					`A removal takes no other fact than a note, so ${name} can't be given with it.`,
+				);
+			}
+		}
+	}
+	if (kind !== null && kind !== "pull_request" && (state !== null || mergeCommit !== null)) {
+		return invalid(
+			state !== null ? "state" : "merge_commit",
+			`Only a pull request has a state or a merge commit; a ${kind} link takes neither.`,
+		);
+	}
+	if (state !== null && state !== "merged" && mergeCommit !== null) {
+		return invalid(
+			"merge_commit",
+			`A merge commit says the pull request merged, so its state can't be ${state}.`,
+			"Leave the merge commit out, or give the state merged.",
+		);
+	}
+	// A merge commit told without a state says the pull request merged.
+	return success({
+		state: mergeCommit !== null && state === null ? "merged" : state,
+		mergeCommit,
+		removed,
+	});
+}
+
+/** What a write does to its target (ADR 0028): a record to write, or nothing, with the target's newest record. */
+type Settled =
+	| { readonly change: "unchanged"; readonly latest: GitLinkView }
+	| { readonly change: Exclude<GitLinkChange, "unchanged">; readonly facts: TargetFacts };
+
+/**
+ * Settles a write against the target's records, read under the lock (ADR 0028, SHIP-331.3). A link ID gives the kind
+ * and target from its records. A removal of a current link is a record with `removed: true`; of a removed one, nothing.
+ * A change carries forward the facts it doesn't give; the same facts as the current record (and no new note) write
+ * nothing. A target never linked can't be removed, nor a link ID that isn't the issue's.
+ */
+function settleChange(
+	given: TargetFacts,
+	files: readonly GitLinkFile[],
+	issueId: string,
+): Outcome<Settled> {
+	let facts = given;
+	let latest: GitLinkView | null;
+	if (given.link !== null) {
+		const wanted = given.link.toLowerCase();
+		const named = files.find((file) => file.valid && file.view.id.toLowerCase() === wanted);
+		if (named === undefined || named.view.kind === null) {
+			return failure("not_found.git_link", `${issueId} has no valid Git link ${given.link}.`, {
+				hint: `List its links with \`shipfr issue links ${issueId} --history\`.`,
+				details: { link: given.link, issue: issueId },
+			});
+		}
+		latest = latestFor(files, named.view) ?? named.view;
+		const kind = named.view.kind;
+		if (kind !== "pull_request" && (facts.state !== null || facts.mergeCommit !== null)) {
+			return invalid(
+				facts.state !== null ? "state" : "merge_commit",
+				`${named.view.id} links a ${kind}; only a pull request has a state or a merge commit.`,
+			);
+		}
+		facts = {
+			...facts,
+			kind,
+			repository: latest.repository,
+			remote: latest.remote,
+			url: latest.url,
+			number: latest.number,
+			branch: kind === "branch" ? latest.branch : null,
+			commit: latest.commit,
+		};
+	} else {
+		latest = latestFor(files, facts);
+	}
+	if (facts.removed) {
+		if (latest === null) {
+			return failure(
+				"not_found.git_link",
+				`${issueId} has no link to ${gitLinkTarget(facts)} to remove.`,
+				{
+					hint: `List its links with \`shipfr issue links ${issueId}\`.`,
+					details: { issue: issueId, target: gitLinkTarget(facts) },
+				},
+			);
+		}
+		if (latest.removed) return success({ change: "unchanged", latest });
+		return success({ change: "removed", facts: removalOf(latest, facts.note) });
+	}
+	const previous = latest !== null && !latest.removed ? latest : null;
+	const record = carryForward(facts, previous);
+	if (previous !== null && sameFacts(record, previous)) {
+		return success({ change: "unchanged", latest: previous });
+	}
+	return success({ change: previous === null ? "added" : "changed", facts: record });
+}
+
+/**
+ * The target's newest valid record, removals included. A told commit also matches a record of the same repository
+ * whose commit starts with it, or that it starts with, as a short and a full ID name one commit.
+ */
+function latestFor(
+	files: readonly GitLinkFile[],
+	facts: Pick<GitLinkView, "kind" | "branch" | "commit" | "url" | "repository" | "remote">,
+): GitLinkView | null {
+	const key = targetOf(facts);
+	if (key === null) return null;
+	let exact: GitLinkView | null = null;
+	let prefixed: GitLinkView | null = null;
+	const place = facts.repository ?? facts.remote ?? "";
+	for (const file of files) {
+		if (!file.valid) continue;
+		if (targetOf(file.view) === key) exact = file.view;
+		else if (
+			facts.kind === "commit" &&
+			file.view.kind === "commit" &&
+			facts.commit !== null &&
+			file.view.commit !== null &&
+			(file.view.repository ?? file.view.remote ?? "") === place &&
+			(file.view.commit.startsWith(facts.commit) || facts.commit.startsWith(file.view.commit))
+		) {
+			prefixed = file.view;
+		}
+	}
+	return exact ?? prefixed;
+}
+
+/** A removal of the target `latest` names: its kind and target, and the note. */
+function removalOf(latest: GitLinkView, note: string | null): TargetFacts {
+	return {
+		kind: latest.kind ?? "branch",
+		branch: latest.kind === "branch" ? latest.branch : null,
+		commit: latest.kind === "commit" ? latest.commit : null,
+		url: latest.url,
+		number: latest.number,
+		urlRemote: null,
+		repository: latest.repository,
+		remote: latest.remote,
+		paths: [],
+		note,
+		head: null,
+		base: null,
+		subject: null,
+		pathsTruncated: 0,
+		source: "told",
+		state: null,
+		mergeCommit: null,
+		removed: true,
+		link: null,
+	};
+}
+
+/**
+ * The facts a change doesn't give, from the current record (ADR 0028, SHIP-331.3): a pull request's head branch, state
+ * and merge commit (a state other than merged drops the merge commit), a told branch's head, base and paths, a told
+ * commit's subject and paths, and the full ID of a commit told short. A note is never carried forward; a checkout
+ * capture is a fresh read, so its Git facts aren't either.
+ */
+function carryForward(facts: TargetFacts, previous: GitLinkView | null): TargetFacts {
+	if (previous === null) return facts;
+	const told = facts.source === "told";
+	const noPaths = facts.paths.length === 0;
+	const next: TargetFacts = {
+		...facts,
+		repository: facts.repository ?? previous.repository,
+		remote: facts.remote ?? previous.remote,
+	};
+	switch (facts.kind) {
+		case "pull_request": {
+			const merged = (facts.state ?? previous.state) === "merged";
+			return {
+				...next,
+				branch: facts.branch ?? previous.branch,
+				state: facts.state ?? previous.state,
+				mergeCommit: merged ? (facts.mergeCommit ?? previous.merge_commit) : null,
+			};
+		}
+		case "branch":
+			if (!told) return next;
+			return {
+				...next,
+				head: facts.head ?? previous.head,
+				base: facts.base ?? previous.base,
+				paths: noPaths ? previous.paths : facts.paths,
+				pathsTruncated: noPaths ? previous.paths_truncated : facts.pathsTruncated,
+			};
+		case "commit":
+			if (!told) return next;
+			return {
+				...next,
+				commit:
+					previous.commit !== null &&
+					facts.commit !== null &&
+					previous.commit.startsWith(facts.commit)
+						? previous.commit
+						: facts.commit,
+				subject: facts.subject ?? previous.subject,
+				paths: noPaths ? previous.paths : facts.paths,
+				pathsTruncated: noPaths ? previous.paths_truncated : facts.pathsTruncated,
+			};
+	}
+}
+
+/** Whether a change says nothing new: the same facts as the current record, and no other note. */
+function sameFacts(facts: TargetFacts, previous: GitLinkView): boolean {
+	return (
+		facts.kind === previous.kind &&
+		facts.repository === previous.repository &&
+		facts.remote === previous.remote &&
+		facts.url === previous.url &&
+		facts.number === previous.number &&
+		facts.branch === previous.branch &&
+		facts.head === previous.head &&
+		facts.base === previous.base &&
+		facts.commit === previous.commit &&
+		facts.subject === previous.subject &&
+		facts.state === previous.state &&
+		facts.mergeCommit === previous.merge_commit &&
+		facts.pathsTruncated === previous.paths_truncated &&
+		facts.paths.length === previous.paths.length &&
+		facts.paths.every((path, i) => path === previous.paths[i]) &&
+		// A read note has no final newline; a written one does.
+		(facts.note === null || facts.note.replace(/\n+$/, "") === previous.note)
+	);
 }
 
 /** Paths Git printed, as a link keeps them: valid ones, each once, at most `GIT_LINK_PATHS_MAX`; the rest counted. */
@@ -728,9 +1111,13 @@ function newFields(
 	if (facts.base !== null) fields.push({ key: "base", value: facts.base, quote: true });
 	if (facts.commit !== null) fields.push({ key: "commit", value: facts.commit, quote: true });
 	if (facts.subject !== null) fields.push({ key: "subject", value: facts.subject, quote: true });
+	if (facts.state !== null) fields.push({ key: "state", value: facts.state });
+	if (facts.mergeCommit !== null)
+		fields.push({ key: "merge_commit", value: facts.mergeCommit, quote: true });
 	if (facts.paths.length > 0) fields.push({ key: "paths", value: facts.paths });
 	if (facts.pathsTruncated > 0)
 		fields.push({ key: "paths_truncated", value: facts.pathsTruncated });
+	if (facts.removed) fields.push({ key: "removed", value: true });
 	fields.push({ key: "source", value: facts.source });
 	fields.push({ key: "actor", value: author.actor, quote: true });
 	if (author.agent !== undefined) fields.push({ key: "agent", value: author.agent, quote: true });

@@ -88,10 +88,14 @@ shipfr issue comments MYP-2           # every comment, oldest first; issue show 
 shipfr issue link MYP-2 --pr https://github.com/me/app/pull/12   # its own file, .shipfr/git-links/MYP-2-g1.md
 shipfr issue link MYP-2 --branch myp-2-login --path src/login.ts # as told: no Git or network needed
 shipfr issue link MYP-2 --checkout --base main # from your checkout: branch, head, origin, the paths changed since main
+shipfr issue link MYP-2 --pr https://github.com/me/app/pull/12 --merge-commit 3310adc  # it merged, as you tell it
+shipfr issue unlink MYP-2 MYP-2-g2    # removes that link; the history keeps it
 shipfr issue links MYP-2              # the current links; --history lists every record
 ```
 
-A branch name is never shown as proof of a merge.
+Each change is a new record, and the same facts again write nothing.
+A branch name is never shown as proof of a merge: a pull request is merged only as someone told it, and `issue show` names who.
+It also asks your local Git, without fetching, whether the merge commit, a branch's head or a commit is in the base branch, and lists the branches and revisions the issue's executions handed over.
 
 ### Claims and agent work
 

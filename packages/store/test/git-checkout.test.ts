@@ -275,3 +275,85 @@ describe("every command a capture and a commit read run", spawns, () => {
 		]);
 	});
 });
+
+describe("where commits are (SHIP-331.3, ADR 0028 call C)", spawns, () => {
+	it("asks cat-file once for every commit, then merge-base for each one found, against origin's HEAD or the base given", async () => {
+		const s = scratch();
+		const repo = s.repo("repo");
+		const first = s.commit(repo, { "a.txt": "1" }, "start");
+		const second = s.commit(repo, { "b.txt": "2" }, "more");
+		fakeClone(s, repo);
+		s.git(repo, "switch", "-q", "-c", "feat");
+		const feature = s.commit(repo, { "c.txt": "3" }, "feature");
+		const unknown = "0123456789abcdef0123456789abcdef01234567";
+		s.calls();
+		const read = await s.reader.places(repo, [
+			{ commit: first.slice(0, 12), base: null },
+			{ commit: feature, base: null },
+			{ commit: unknown, base: null },
+			{ commit: feature, base: "feat" },
+			{ commit: second, base: "nope" },
+		]);
+		expect(read).toStrictEqual({
+			kind: "places",
+			places: [
+				{ status: "in_base", base: "origin/main" },
+				{ status: "not_in_base", base: "origin/main" },
+				{ status: "not_found" },
+				{ status: "in_base", base: "feat" },
+				{ status: "base_not_found", base: "nope" },
+			],
+		});
+		expect(s.calls()).toStrictEqual([
+			"cat-file --batch-check=%(objectname) %(objecttype)",
+			"symbolic-ref -q --short refs/remotes/origin/HEAD",
+			`merge-base --is-ancestor ${first} origin/main`,
+			`merge-base --is-ancestor ${feature} origin/main`,
+			`merge-base --is-ancestor ${feature} feat`,
+			`merge-base --is-ancestor ${second} nope`,
+		]);
+		// Nothing asked, nothing run.
+		expect(await s.reader.places(repo, [])).toStrictEqual({ kind: "places", places: [] });
+		expect(s.calls()).toStrictEqual([]);
+	});
+
+	it("compares with HEAD's branch without origin, and has no base on a detached HEAD", async () => {
+		const s = scratch();
+		const repo = s.repo("repo");
+		const first = s.commit(repo, { "a.txt": "1" }, "start");
+		s.calls();
+		expect(await s.reader.places(repo, [{ commit: first, base: null }])).toStrictEqual({
+			kind: "places",
+			places: [{ status: "in_base", base: "main" }],
+		});
+		expect(s.calls()).toStrictEqual([
+			"cat-file --batch-check=%(objectname) %(objecttype)",
+			"symbolic-ref -q --short refs/remotes/origin/HEAD",
+			"symbolic-ref -q --short HEAD",
+			`merge-base --is-ancestor ${first} main`,
+		]);
+		s.git(repo, "switch", "-q", "--detach");
+		expect(await s.reader.places(repo, [{ commit: first, base: null }])).toStrictEqual({
+			kind: "places",
+			places: [{ status: "no_base" }],
+		});
+	});
+
+	it("is none outside a repository, and unavailable when Git is missing or takes too long", async () => {
+		const s = scratch();
+		const ask = [{ commit: "abcdef1", base: null }];
+		expect(await s.reader.places(s.root, ask)).toStrictEqual({ kind: "none" });
+		const missing = createGitReader({ env: s.env, command: join(s.root, "no-such-git") });
+		expect(await missing.places(s.root, ask)).toMatchObject({ kind: "unavailable" });
+		const repo = s.repo("repo");
+		s.commit(repo, { "a.txt": "1" }, "start");
+		const slow = join(s.root, "git-slow");
+		writeFileSync(slow, "#!/bin/sh\nexec sleep 30\n");
+		chmodSync(slow, 0o755);
+		const timed = createGitReader({ env: s.env, command: slow, timeoutMs: 200 });
+		expect(await timed.places(repo, ask)).toStrictEqual({
+			kind: "unavailable",
+			message: "git took longer than 200 ms",
+		});
+	});
+});

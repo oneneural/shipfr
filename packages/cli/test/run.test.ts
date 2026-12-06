@@ -4187,6 +4187,7 @@ describe("issue link and issue links (SHIP-331.1, ADR 0028)", () => {
 		project,
 		issue: { uid: "019b3fa1-2ce8-7000-8000-000000000041", id: "ATL-1" },
 		link: link(1),
+		change: "added",
 	};
 
 	function recordingLinks() {
@@ -4319,6 +4320,12 @@ describe("issue link and issue links (SHIP-331.1, ADR 0028)", () => {
 		[["issue", "link", "ATL-1", "--checkout", "--path", "a.ts"], "leave out --remote and --path"],
 		[["issue", "link", "ATL-1", "--branch", "a", "--base", "main"], "--base goes with --checkout"],
 		[["issue", "link", "ATL-1", "--branch", "a", "--note", "x", "--body-file", "n.md"], "not both"],
+		[["issue", "link", "ATL-1", "--branch", "a", "--state", "merged"], "go with --pr"],
+		[["issue", "link", "ATL-1", "--checkout", "--merge-commit", "abc1234"], "go with --pr"],
+		[
+			["issue", "link", "ATL-1", "--pr", "https://x.dev/p/1", "--state", "done"],
+			"--state is one of",
+		],
 	])("refuses %j as a usage error, exit 2, without calling the API", async (argv, message) => {
 		const { api, inputs } = recordingLinks();
 		const result = await run([...argv, "--json"], api, {
@@ -4369,6 +4376,7 @@ describe("issue link and issue links (SHIP-331.1, ADR 0028)", () => {
 				}),
 			],
 			records: [link(1), link(2, { state: "merged" })],
+			derived: [],
 		};
 		const api = fakeApi({ ok: true, value: list, warnings: [] });
 		expect((await run(["issue", "links", "ATL-1"], api)).stdout).toBe(
@@ -4388,6 +4396,130 @@ describe("issue link and issue links (SHIP-331.1, ADR 0028)", () => {
 		);
 		const none = fakeApi({ ok: true, value: { ...list, current: [], records: [] }, warnings: [] });
 		expect((await run(["issue", "links", "ATL-1"], none)).stdout).toBe("ATL-1 has no Git links.\n");
+	});
+
+	it("sends --state and --merge-commit with --pr, and issue unlink as a removal by link ID (SHIP-331.3)", async () => {
+		const { api, inputs } = recordingLinks();
+		const env = { SHIPFR_ACTOR: "dana" };
+		const url = "https://github.com/acme/atlas/pull/812";
+		const told = ["issue", "link", "ATL-1", "--pr", url, "--state", "open"];
+		expect((await run(told, api, { env })).code).toBe(0);
+		const merged = ["issue", "link", "ATL-1", "--pr", url, "--merge-commit", "3310adc9e1f0"];
+		expect((await run(merged, api, { env })).code).toBe(0);
+		const unlink = [
+			"issue",
+			"unlink",
+			"ATL-1",
+			"ATL-1-g2",
+			"--note",
+			"Wrong PR.",
+			"--actor",
+			"lee",
+		];
+		expect((await run(unlink, api, { env })).code).toBe(0);
+		const scope = { cwd: "/home/dana/dev/atlas" };
+		expect(inputs).toStrictEqual([
+			{
+				scope,
+				ref: "ATL-1",
+				kind: "pull_request",
+				url,
+				state: "open",
+				author: { actor: "dana", via: "cli" },
+			},
+			{
+				scope,
+				ref: "ATL-1",
+				kind: "pull_request",
+				url,
+				merge_commit: "3310adc9e1f0",
+				author: { actor: "dana", via: "cli" },
+			},
+			{
+				scope,
+				ref: "ATL-1",
+				link: "ATL-1-g2",
+				removed: true,
+				note: "Wrong PR.",
+				author: { actor: "lee", via: "cli" },
+			},
+		]);
+		const missing = await run(["issue", "unlink", "ATL-1", "--json"], api, { env });
+		expect(missing.code).toBe(2);
+	});
+
+	it.each([
+		[
+			"changed" as const,
+			{ state: "merged" as const, merge_commit: "3310adc9e1f0" },
+			"Changed PR #812 https://github.com/acme/atlas/pull/812 on ATL-1  ATL-1-g1\n",
+		],
+		[
+			"removed" as const,
+			{ removed: true },
+			"Removed PR #812 https://github.com/acme/atlas/pull/812 from ATL-1  ATL-1-g1\n",
+		],
+		[
+			"unchanged" as const,
+			{ state: "open" as const },
+			"Unchanged PR #812 https://github.com/acme/atlas/pull/812 on ATL-1: it says this already, nothing written  ATL-1-g1\n",
+		],
+	])("words a %s link", async (change, more, heading) => {
+		const value: GitLinkAdd = { ...added, link: link(1, more), change };
+		const api = fakeApi({ ok: true, value, warnings: [] });
+		const result = await run(["issue", "unlink", "ATL-1", "ATL-1-g1"], api, {
+			env: { SHIPFR_ACTOR: "dana" },
+		});
+		expect(result.stdout.startsWith(heading)).toBe(true);
+		if (change === "changed") {
+			expect(result.stdout).toContain("State         merged (told)");
+			expect(result.stdout).toContain("Merge commit  3310adc9e1f0");
+		}
+	});
+
+	it("shows each current link's proof and the links executions name, never a branch as merged (SHIP-331.3)", async () => {
+		const list: GitLinkList = {
+			project,
+			issue: added.issue,
+			current: [
+				link(2, {
+					state: "merged",
+					merge_commit: "3310adc9e1f0",
+					proof: "merged (told by dana); merge commit 3310adc9e1f0 is in local main",
+				}),
+				link(3, {
+					kind: "branch",
+					url: null,
+					number: null,
+					branch: "merged-atl-1",
+					head: "4f2c9e1d0a7b",
+					proof: "head 4f2c9e1d0a7b is present locally, not in main",
+				}),
+			],
+			records: [link(2), link(3)],
+			derived: [
+				{
+					execution: "ATL-1-e2",
+					entry: "Submitted",
+					at: "2026-12-06T04:00:00Z",
+					branch: "atl-1",
+					revision: "9d8c7b6a5f4e3d2c",
+					local: null,
+					proof: "revision 9d8c7b6a5f4e is not found locally",
+				},
+			],
+		};
+		const api = fakeApi({ ok: true, value: list, warnings: [] });
+		expect((await run(["issue", "links", "ATL-1"], api)).stdout).toBe(
+			[
+				"ATL-1  2 Git links  (a branch is not proof of merge)",
+				"  ATL-1-g2  PR #812 https://github.com/acme/atlas/pull/812  merged (told by dana); merge commit 3310adc9e1f0 is in local main  told by dana (cli)",
+				"  ATL-1-g3  branch merged-atl-1 at 4f2c9e1d0a7b  atlas (github.com/acme/atlas)  head 4f2c9e1d0a7b is present locally, not in main  told by dana (cli)",
+				"  From executions (derived, not records)",
+				"  ATL-1-e2  Submitted  branch atl-1  revision 9d8c7b6a5f4e is not found locally  2026-12-06T04:00:00Z",
+				"",
+			].join("\n"),
+		);
 	});
 });
 

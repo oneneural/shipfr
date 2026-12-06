@@ -292,7 +292,10 @@ describe("issue link --checkout (SHIP-331.2)", () => {
 		expect(added.meta.warnings.map((w) => w.code)).toStrictEqual(["git_link.dirty"]);
 		const text = await link(["--checkout", "--base", "main"]);
 		expect(text.code).toBe(0);
-		expect(text.stdout).toContain(`Linked branch atl-42-sign-in at ${head.slice(0, 12)} to ATL-42`);
+		// The same branch again, with another base: a change of its link (SHIP-331.3).
+		expect(text.stdout).toContain(
+			`Changed branch atl-42-sign-in at ${head.slice(0, 12)} on ATL-42  ATL-42-g2`,
+		);
 		expect(text.stdout).toMatch(/Base +main\n/);
 		expect(text.stdout).toMatch(
 			/Paths +2 changed paths since main: src\/auth\.ts, src\/session\.ts\n/,
@@ -386,5 +389,154 @@ describe("issue link --checkout (SHIP-331.2)", () => {
 				},
 			},
 		});
+	});
+});
+
+/** Merges the code repository's branch into main with a merge commit, and moves origin/main to it, as a fetch would. */
+function mergeIntoMain(m: ReturnType<typeof machine>, code: string): string {
+	const git = (...args: string[]): string => {
+		const run = spawnSync(
+			"git",
+			[
+				"-c",
+				"user.name=t",
+				"-c",
+				"user.email=t@example.invalid",
+				"-c",
+				"commit.gpgsign=false",
+				...args,
+			],
+			{
+				cwd: code,
+				env: { PATH: process.env.PATH, HOME: m.home, GIT_CONFIG_NOSYSTEM: "1" },
+				encoding: "utf8",
+			},
+		);
+		if (run.status !== 0) throw new Error(`git ${args.join(" ")}: ${run.stderr}`);
+		return run.stdout.trim();
+	};
+	git("switch", "-q", "main");
+	git("merge", "-q", "--no-ff", "-m", "Merge atl-42-sign-in", "atl-42-sign-in");
+	git("update-ref", "refs/remotes/origin/main", "main");
+	return git("rev-parse", "HEAD");
+}
+
+describe("changes, removal and merged proof (SHIP-331.3)", () => {
+	it("records a state, a merge commit and a removal as new records, writes nothing for a repeat, and words the proof", async () => {
+		const m = machine();
+		const project = m.project("atlas");
+		expect((await m.run(["project", "add"], project)).code).toBe(0);
+		const { code, head } = codeRepository(m);
+		const env = { PATH: process.env.PATH ?? "", SHIPFR_ACTOR: "dana" };
+		const inCode = (args: readonly string[], actor = "dana") =>
+			m.runWith({ ...env, SHIPFR_ACTOR: actor }, [...args, "--project", "ATL"], code);
+		const pr = "https://github.com/acme/atlas/pull/812";
+		success<GitLinkAdd>(await inCode(["issue", "link", "ATL-42", "--checkout", "--json"]));
+		success<GitLinkAdd>(await inCode(["issue", "link", "ATL-42", "--pr", pr, "--json"]));
+		const open = success<GitLinkAdd>(
+			await inCode(["issue", "link", "ATL-42", "--pr", pr, "--state", "open", "--json"], "lee"),
+		);
+		expect(open.data).toMatchObject({
+			change: "changed",
+			link: { id: "ATL-42-g3", state: "open" },
+		});
+		const merge = mergeIntoMain(m, code);
+		const merged = await inCode(["issue", "link", "ATL-42", "--pr", pr, "--merge-commit", merge]);
+		expect(merged.code).toBe(0);
+		expect(merged.stdout).toContain(`Changed PR #812 ${pr} on ATL-42  ATL-42-g4\n`);
+		expect(merged.stdout).toMatch(/State +merged \(told\)\n/);
+		const repeat = success<GitLinkAdd>(
+			await inCode(["issue", "link", "ATL-42", "--pr", pr, "--state", "merged", "--json"]),
+		);
+		expect(repeat.data).toMatchObject({ change: "unchanged", link: { id: "ATL-42-g4" } });
+		expect(readdirSync(join(project, LINKS))).toHaveLength(4);
+
+		// One issue's read, from the code repository: local Git places the merge commit and the branch's head.
+		const shown = success<IssueShow>(await inCode(["issue", "show", "ATL-42", "--json"]));
+		expect(shown.data.git_links?.current.map((l) => [l.id, l.proof])).toStrictEqual([
+			["ATL-42-g1", `head ${head.slice(0, 12)} is in local origin/main`],
+			[
+				"ATL-42-g4",
+				`merged (told by dana); merge commit ${merge.slice(0, 12)} is in local origin/main`,
+			],
+		]);
+		const text = await inCode(["issue", "show", "ATL-42"]);
+		expect(text.stdout).toContain(
+			`  ATL-42-g1  branch atl-42-sign-in at ${head.slice(0, 12)}  github.com/acme/atlas  head ${head.slice(0, 12)} is in local origin/main  checkout by dana (cli)\n`,
+		);
+		// From the project folder, which is in no repository and binds none, the merge isn't checked.
+		const away = success<IssueShow>(
+			await m.runWith(env, ["issue", "show", "ATL-42", "--json"], project),
+		);
+		expect(away.data.git_links?.current[1]?.proof).toBe(
+			`merged (told by dana); merge commit ${merge.slice(0, 12)} is not checked (no local repository for it)`,
+		);
+
+		const removed = await inCode(["issue", "unlink", "ATL-42", "ATL-42-g4", "--note", "Wrong PR."]);
+		expect(removed.code).toBe(0);
+		expect(removed.stdout).toContain(`Removed PR #812 ${pr} from ATL-42  ATL-42-g5\n`);
+		expect(readFileSync(join(project, LINKS, "ATL-42-g5.md"), "utf8")).toContain(
+			"removed: true\nsource: told",
+		);
+		const again = success<GitLinkAdd>(
+			await inCode(["issue", "unlink", "ATL-42", "ATL-42-g2", "--json"]),
+		);
+		expect(again.data.change).toBe("unchanged");
+		const never = await inCode(["issue", "unlink", "ATL-42", "ATL-42-g9", "--json"]);
+		expect(failed(never).error.code).toBe("not_found.git_link");
+		const listed = success<GitLinkList>(await inCode(["issue", "links", "ATL-42", "--json"]));
+		expect(listed.data.current.map((l) => l.id)).toStrictEqual(["ATL-42-g1"]);
+		expect(listed.data.records).toHaveLength(5);
+		const history = await inCode(["issue", "links", "ATL-42", "--history"]);
+		expect(history.stdout).toContain("5 Git link records");
+		expect(history.stdout).toContain("open (told)");
+
+		const activity = await m.run(["activity"], project);
+		expect(activity.stdout).toMatch(/lee +changed PR #812 \(open, as told\) on ATL-42/);
+		expect(activity.stdout).toMatch(/dana +changed PR #812 \(merged, as told\) on ATL-42/);
+		expect(activity.stdout).toMatch(/dana +removed PR #812 from ATL-42/);
+	});
+
+	it("changes and removes a link from MCP by its ID, and issue_show carries the proof", async () => {
+		const m = machine();
+		const project = m.project("atlas");
+		expect(shipfr(["project", "add"], project, m, { SHIPFR_ACTOR: "dana" }).code).toBe(0);
+		const transport = new StdioClientTransport({
+			command: process.execPath,
+			args: [bin, "mcp", "start", "--actor", "ship-cl"],
+			cwd: project,
+			env: { PATH: process.env.PATH ?? "", HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1" },
+			stderr: "pipe",
+		});
+		const client = new Client({ name: "claude-code", version: "0" });
+		await client.connect(transport);
+		agents.push(client);
+		const call = async <T>(name: string, args: Record<string, unknown>): Promise<Envelope<T>> =>
+			(await client.callTool({ name, arguments: args }))
+				.structuredContent as unknown as Envelope<T>;
+		const pr = "https://github.com/acme/atlas/pull/9";
+		await call("issue_link", { ref: "ATL-42", kind: "pull_request", url: pr });
+		const merged = await call<GitLinkAdd>("issue_link", {
+			ref: "ATL-42",
+			link: "ATL-42-g1",
+			state: "merged",
+		});
+		expect(merged).toMatchObject({
+			ok: true,
+			data: { change: "changed", link: { state: "merged", actor: "ship-cl" } },
+		});
+		const shown = await call<IssueShow>("issue_show", { ref: "ATL-42" });
+		expect(shown.ok && shown.data.git_links?.current[0]?.proof).toBe("merged (told by ship-cl)");
+		const removed = await call<GitLinkAdd>("issue_link", {
+			ref: "ATL-42",
+			link: "ATL-42-g2",
+			removed: true,
+		});
+		expect(removed).toMatchObject({
+			ok: true,
+			data: { change: "removed", link: { id: "ATL-42-g3" } },
+		});
+		const listed = await call<GitLinkList>("issue_links", { ref: "ATL-42" });
+		expect(listed.ok && listed.data.current).toStrictEqual([]);
 	});
 });

@@ -488,7 +488,15 @@ It only reads: no lock, no index refresh, no hook.
 A detached HEAD or an unborn branch stops after step 2. No `git` binary, a timeout or a failed `status` or `diff` is `unavailable`.
 
 `commit(folder, id)` reads a commit: `rev-parse --verify -q --end-of-options <id>^{commit}` for its full ID, `cat-file commit <id>` for its subject, and `diff-tree -r --no-commit-id --name-only -z --no-renames --root --diff-merges=first-parent <id>` for its paths (a merge's against its first parent); any failure is `none`.
-Neither ever runs `log` or `fetch`, or reaches a remote.
+
+`places(folder, asks)` says where commits are, for one issue's read of its Git links ([ADR 0028](../../../docs/adr/0028-git-links-are-one-markdown-file-each.md#2026-12-06-changes-removal-and-merged-proof-ship-3313)):
+
+1. `cat-file --batch-check=%(objectname) %(objecttype)` once, with every commit on standard input: which the repository has (`not_found` otherwise; a folder in no repository is `none`).
+2. Only when a commit found has no base of its own: `symbolic-ref -q --short refs/remotes/origin/HEAD`, else `symbolic-ref -q --short HEAD`, asked once (neither: `no_base`).
+3. `merge-base --is-ancestor <commit> <base>` for each commit found: exit 0 is `in_base`, 1 is `not_in_base`, anything else `base_not_found`.
+
+No asks, no calls. No `git` binary, or any call past the limit, makes the whole answer `unavailable`.
+None of these ever runs `log` or `fetch`, or reaches a remote.
 
 ## Reading project files
 

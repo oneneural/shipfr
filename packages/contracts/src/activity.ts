@@ -1,5 +1,6 @@
 import type { Scope } from "./api.ts";
 import type { ChangeOrigin } from "./events.ts";
+import type { PullRequestState } from "./git-link.ts";
 import type { ProjectRef } from "./issue.ts";
 import type { ReviewDecision } from "./review.ts";
 import type { WorkflowState } from "./workflow.ts";
@@ -97,8 +98,17 @@ export interface ActivityEntry {
 	} | null;
 	/** The comment a `comment.*` entry is about. */
 	readonly comment: { readonly id: string } | null;
-	/** The Git link a `git_link.added` entry is about: its ID, kind and what it names, as shown (ADR 0028). */
-	readonly git_link: { readonly id: string; readonly kind: string; readonly target: string } | null;
+	/**
+	 * The Git link a `git_link.added` entry is about: its ID, kind and what it names, as shown, what the record did,
+	 * and a pull request's state as told (ADR 0028). An entry from before SHIP-331.3 reads as `added` with no state.
+	 */
+	readonly git_link: {
+		readonly id: string;
+		readonly kind: string;
+		readonly target: string;
+		readonly change: "added" | "changed" | "removed";
+		readonly state: PullRequestState | null;
+	} | null;
 	/** The review a `review.*` entry is about (ADR 0026), with its decision for `review.added`. */
 	readonly review: { readonly id: string; readonly decision: ReviewDecision | null } | null;
 	/** The execution an `execution.*` entry is about; `outcome` for `execution.ended`. */

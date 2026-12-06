@@ -334,7 +334,13 @@ export function createShipfr(ports: Ports): Shipfr {
 			guard(() =>
 				inProject(scope, "read", (project) =>
 					showIssue(
-						{ content: reader.content, index: ports.index, clock: ports.clock, seals: ports.seals },
+						{
+							content: reader.content,
+							index: ports.index,
+							clock: ports.clock,
+							seals: ports.seals,
+							check: { git: reader.git, folder: scope.cwd },
+						},
 						claims,
 						project,
 						ref,
@@ -392,7 +398,9 @@ export function createShipfr(ports: Ports): Shipfr {
 			),
 		listGitLinks: ({ scope, ...input }) =>
 			guard(() =>
-				inProject(scope, "read", (project) => listGitLinks(reader.content, project, input)),
+				inProject(scope, "read", (project) =>
+					listGitLinks(reader.content, project, input, { git: reader.git, folder: scope.cwd }),
+				),
 			),
 		// A review is a new sealed file in `.shipfr/reviews/` (ADR 0026), written as a comment is; only a person's surface
 		// may send one, which the service enforces for its callers and core checks by `via`.
@@ -878,6 +886,7 @@ function onceEach(git: GitReader): GitReader {
 		origin: (folder) => git.origin(folder),
 		checkout: (folder, base) => git.checkout(folder, base),
 		commit: (folder, commit) => git.commit(folder, commit),
+		places: (folder, asks) => git.places(folder, asks),
 	};
 }
 

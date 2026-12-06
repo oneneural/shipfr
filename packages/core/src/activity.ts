@@ -80,7 +80,13 @@ export function activityOf(change: Change, at: Date): ActivityRecord | null {
 		git_link:
 			change.git_link === undefined
 				? null
-				: { id: change.git_link.id, kind: change.git_link.kind, target: change.git_link.target },
+				: {
+						id: change.git_link.id,
+						kind: change.git_link.kind,
+						target: change.git_link.target,
+						change: change.git_link.change,
+						state: change.git_link.state,
+					},
 		review:
 			change.review === undefined
 				? null

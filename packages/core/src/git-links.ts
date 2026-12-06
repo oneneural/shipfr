@@ -6,9 +6,7 @@ import {
 	type GitLinkKind,
 	type GitLinkSource,
 	type GitLinkView,
-	type IssueGitLinks,
 	type Outcome,
-	type ProjectDetail,
 	PULL_REQUEST_STATES,
 	type PullRequestState,
 } from "@shipfr/contracts";
@@ -47,6 +45,11 @@ const COMMIT = /^[0-9a-f]{7,64}$/;
 const BRANCH_MAX = 255;
 const URL_MAX = 2048;
 const PATH_MAX = 1024;
+
+/** Whether the text is a Git link ID (`ATL-42-g1`, any case). */
+export function isGitLinkId(text: string): boolean {
+	return new RegExp(GIT_LINK_ID.source, "i").test(text);
+}
 
 /** The Git link ID a file name is, `ATL-44-g1` for `ATL-44-g1.md`, or null. */
 function gitLinkNameId(name: string): string | null {
@@ -510,7 +513,9 @@ function sortGitLinks(files: readonly GitLinkFile[]): GitLinkFile[] {
  * What a link names (ADR 0028): its kind, its repository (the key, else the remote) and its branch, commit or URL. A
  * pull request's URL names its repository already. Null for a record without a valid kind or target.
  */
-function targetOf(view: GitLinkView): string | null {
+export function targetOf(
+	view: Pick<GitLinkView, "kind" | "branch" | "commit" | "url" | "repository" | "remote">,
+): string | null {
 	if (view.kind === null) return null;
 	const value = view[TARGET_KEY[view.kind]];
 	if (value === null) return null;
@@ -573,20 +578,4 @@ export function nextGitLinkId(
 		if (n !== null && file.view.id.toLowerCase().startsWith(prefix) && n > highest) highest = n;
 	}
 	return `${issueId}-g${highest + 1}`;
-}
-
-/** What `issue show` carries of an issue's Git links (ADR 0028). */
-export async function issueGitLinksOf(
-	content: ContentReader,
-	project: ProjectDetail,
-	issue: { readonly uid: string | null; readonly id: string | null },
-): Promise<Outcome<IssueGitLinks>> {
-	const loaded = await loadIssueGitLinks(content, project.path, project.uid, issue);
-	if (!loaded.ok) return loaded;
-	const files = loaded.value;
-	return success({
-		current: currentGitLinks(files),
-		records: files.length,
-		invalid: files.filter((file) => !file.valid).map((file) => file.view),
-	});
 }

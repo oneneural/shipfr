@@ -929,6 +929,30 @@ export type CommitRead =
 	  };
 
 /** Asking Git about a folder. Read-only: it never changes the repository, and never reaches a remote. */
+/** One commit to place in local Git (ADR 0028, call C): compared with `base`, else origin's HEAD, else HEAD's branch. */
+export interface PlaceAsk {
+	/** 7 to 64 hex digits. */
+	readonly commit: string;
+	readonly base: string | null;
+}
+
+/** Where one asked commit is in local Git. */
+export type Place =
+	/** An ancestor of `base`, or not. */
+	| { readonly status: "in_base" | "not_in_base"; readonly base: string }
+	/** Not in the repository. */
+	| { readonly status: "not_found" }
+	/** In the repository, with no base to compare with. */
+	| { readonly status: "no_base" }
+	/** In the repository; `base` isn't. */
+	| { readonly status: "base_not_found"; readonly base: string };
+
+export type PlacesRead =
+	| { readonly kind: "none" }
+	| { readonly kind: "unavailable"; readonly message: string }
+	/** One place per asked commit, in the order asked. */
+	| { readonly kind: "places"; readonly places: readonly Place[] };
+
 export interface GitReader {
 	inspect(folder: string): Promise<GitRead>;
 	/**
@@ -940,6 +964,11 @@ export interface GitReader {
 	checkout(folder: string, base: string | null): Promise<CheckoutRead>;
 	/** A commit by its full or abbreviated ID, from the repository holding `folder`. */
 	commit(folder: string, commit: string): Promise<CommitRead>;
+	/**
+	 * Where commits are in the repository holding `folder` (ADR 0028, call C): which it has, and which of those are
+	 * ancestors of their base. Read-only; nothing is fetched.
+	 */
+	places(folder: string, asks: readonly PlaceAsk[]): Promise<PlacesRead>;
 }
 
 /** One lock per project, held while a write reads, decides and writes, so ShipFR writers never interleave. */

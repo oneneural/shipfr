@@ -676,12 +676,34 @@ export const issueLinkSchema = exact<IssueLinkArgs>()(
 		checkout: z
 			.boolean()
 			.describe(
-				"true: read the link from this session's folder's Git checkout instead: its branch, HEAD commit, origin remote and the paths changed since base (at most 500), as a branch link (a commit link on a detached HEAD). Give no kind, branch, commit, url, remote or paths with it. Refused git_link.no_checkout outside a work tree or without git; warns git_link.dirty with uncommitted changes.",
+				"true: read the link from this session's folder's Git checkout instead: its branch, HEAD commit, origin remote and the paths changed since base (at most 500), as a branch link (a commit link on a detached HEAD). Give no kind, branch, commit, url, remote, paths, link, state, merge_commit or removed with it. Refused git_link.no_checkout outside a work tree or without git; warns git_link.dirty with uncommitted changes.",
 			)
 			.exactOptional(),
 		base: text
 			.describe(
 				"With checkout: the branch, tag or commit the changed paths are compared with (main, origin/main); default origin's HEAD when this clone has it. Nothing is fetched.",
+			)
+			.exactOptional(),
+		link: text
+			.describe(
+				"A link ID (ATL-42-g1, from issue_links) naming the link to change or remove, instead of kind and its target; give no kind, branch, commit, url, repository or remote with it.",
+			)
+			.exactOptional(),
+		state: z
+			.enum(["open", "merged", "closed"])
+			.describe(
+				"For a pull request: its state, as you tell it; it is shown as told by you. Nothing asks the Git host.",
+			)
+			.exactOptional(),
+		merge_commit: text
+			.describe(
+				"For a pull request: the commit it was merged as, 7 to 64 hex digits; implies state merged. issue_show then says whether local Git has it in the base branch.",
+			)
+			.exactOptional(),
+		removed: z
+			.boolean()
+			.describe(
+				"true: remove the link (a new record that removes it; history keeps the rest). Give the link, or the kind and target, and at most a note.",
 			)
 			.exactOptional(),
 		branch: text

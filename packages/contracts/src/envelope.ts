@@ -47,6 +47,7 @@ export type CommandName =
 	| "issue.comments"
 	| "issue.link"
 	| "issue.links"
+	| "issue.unlink"
 	| "issue.approve"
 	| "issue.request-changes"
 	| "issue.plan"
