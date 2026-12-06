@@ -137,7 +137,11 @@ describe.skipIf(browser === null)("Home and My work (SHIP-299.4)", () => {
 		await shows(page, `${count("attention")} === "3"`);
 		w.run(w.atlas, ["issue", "move", "ATL-43", "--to", "review"]);
 		await shows(page, `${count("attention")} === "4"`);
-		expect(await js<string[]>(page, rowsOf("ready", "data-ready"))).not.toContain("ATL-43");
+		// The ready section comes from another read, which a busy machine can answer after the attention count's.
+		await shows(
+			page,
+			`JSON.stringify(${rowsOf("ready", "data-ready")}) === JSON.stringify(["STU-2"])`,
+		);
 		w.run(w.studio, ["issue", "unblock", "STU-1"]);
 		await shows(page, `${count("attention")} === "3"`);
 	});
