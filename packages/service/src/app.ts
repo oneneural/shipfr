@@ -398,9 +398,10 @@ function refuse(c: Context, status: 401 | 403, reason: RefusedReason, message: s
  * view, the issue's agent work and the execution page, SHIP-314.1), creating
  * an issue, editing one,
  * moving one in the manual order (SHIP-289.3), ending a project's claims after a confirmation (SHIP-289.9),
- * creating a project in the home (SHIP-299.3) and saving a document in a writable mount (SHIP-305.5). Everything else,
- * adding an existing folder, the home, binding, mount, import, workflow, document create, milestone, agent and
- * execution writes, every other claim write and the index rebuild, needs the token. A new browser feature amends ADR 0020 and this list.
+ * creating a project in the home (SHIP-299.3), saving a document in a writable mount (SHIP-305.5) and archiving or
+ * unarchiving a project (SHIP-301). Everything else, adding an existing folder, unregistering a project, the home,
+ * binding, mount, import, workflow, document create, milestone, agent and execution writes, every other claim write
+ * and the index rebuild, needs the token. A new browser feature amends ADR 0020 and this list.
  */
 const BROWSER_METHODS: readonly Method[] = [
 	"listProjects",
@@ -426,6 +427,8 @@ const BROWSER_METHODS: readonly Method[] = [
 	"resetClaims",
 	"createProject",
 	"updateDoc",
+	"archiveProject",
+	"unarchiveProject",
 ];
 
 /**
@@ -435,6 +438,8 @@ const BROWSER_METHODS: readonly Method[] = [
 const NEEDS_USER: Partial<Record<Method, { readonly who: string; readonly command: string }>> = {
 	resetClaims: { who: "who reset the claims", command: "shipfr project reset-claims" },
 	createProject: { who: "who created the project", command: "shipfr project create" },
+	archiveProject: { who: "who archived the project", command: "shipfr project archive" },
+	unarchiveProject: { who: "who unarchived the project", command: "shipfr project unarchive" },
 };
 
 /**
@@ -458,14 +463,20 @@ const BROWSER_ROUTES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * A browser's request as the local user makes it: a create's (issue or project), an edit's, a move's or a reset's `actor` is
- * the user the service runs as, never a name the page sent, so the change event and the epoch's record say who it was
- * (SHIP-271.8, ADR 0020). A page holds no claim and has no override (ADR 0020), so a `holder` or `override` it sends
+ * A browser's request as the local user makes it: a create's (issue or project), an edit's, a move's, a reset's, an
+ * archive's or an unarchive's `actor` is the user the service runs as, never a name the page sent, so the change event
+ * and the epoch's record say who it was (SHIP-271.8, ADR 0020, SHIP-301). A page holds no claim and has no override (ADR 0020), so a `holder` or `override` it sends
  * is dropped.
  */
 function asBrowser(method: Method, input: unknown, user: string | undefined): unknown {
 	if (typeof input !== "object" || input === null) return input;
-	if (method === "createIssue" || method === "resetClaims" || method === "createProject") {
+	if (
+		method === "createIssue" ||
+		method === "resetClaims" ||
+		method === "createProject" ||
+		method === "archiveProject" ||
+		method === "unarchiveProject"
+	) {
 		const { actor: _actor, ...rest } = input as { readonly actor?: string };
 		return user === undefined ? rest : { ...rest, actor: user };
 	}

@@ -1,14 +1,18 @@
 import type { Diagnostic, IssueListItem, WorkflowState } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import {
+	archiveAction,
+	archiveRefusal,
 	createInput,
 	defaultFolder,
 	folderProblem,
 	joinPath,
 	keyProblem,
+	lostNotice,
 	projectProblem,
 	projectStats,
 	refusalOf,
+	unchangedNotice,
 } from "../src/projects.ts";
 
 const state = (slug: string, category: WorkflowState["category"]): WorkflowState =>
@@ -194,5 +198,50 @@ describe("the new-project form", () => {
 		expect(joinPath("/home/dana/ShipFR", "atlas")).toBe("/home/dana/ShipFR/atlas");
 		expect(joinPath("/home/dana/ShipFR/", "atlas")).toBe("/home/dana/ShipFR/atlas");
 		expect(joinPath("C:\\Users\\dana\\ShipFR", "atlas")).toBe("C:\\Users\\dana\\ShipFR\\atlas");
+	});
+});
+
+describe("archiving from the projects page (SHIP-301)", () => {
+	const ARCHIVED = { archived_at: "2026-12-05T10:00:00Z" };
+	const ACTIVE = { archived_at: null };
+
+	it("offers Archive on an active project and Unarchive on an archived one", () => {
+		expect(archiveAction(ACTIVE)).toMatchObject({ change: "archive", label: "Archive" });
+		// A service older than archiving sends no archived_at: the project is active.
+		expect(archiveAction({})).toMatchObject({ change: "archive" });
+		expect(archiveAction(ARCHIVED)).toMatchObject({ change: "unarchive", label: "Unarchive" });
+		expect(archiveAction(ACTIVE).description).toContain("Its files stay as they are");
+	});
+
+	it("says a change someone else had made already is so, and shows a refusal in the service's words", () => {
+		expect(unchangedNotice("archive", "Atlas")).toStrictEqual({
+			tone: "note",
+			message: "Atlas was already archived.",
+			hint: null,
+		});
+		expect(unchangedNotice("unarchive", "Atlas").message).toBe("Atlas was already unarchived.");
+		expect(
+			archiveRefusal({
+				message: "ATL has a live claim, so ShipFR won't archive it.",
+				hint: "Let the holders release them.",
+			}),
+		).toStrictEqual({
+			tone: "refused",
+			message: "ATL has a live claim, so ShipFR won't archive it.",
+			hint: "Let the holders release them.",
+		});
+		expect(archiveRefusal({ message: "No." }).hint).toBeNull();
+	});
+
+	it("after a lost answer, says nothing when the projects show it done, and says it may not be otherwise", () => {
+		expect(lostNotice("archive", "Atlas", ARCHIVED)).toBeNull();
+		expect(lostNotice("unarchive", "Atlas", ACTIVE)).toBeNull();
+		expect(lostNotice("archive", "Atlas", ACTIVE)).toMatchObject({
+			tone: "refused",
+			message: "ShipFR didn't answer, so Atlas may not have been archived.",
+		});
+		expect(lostNotice("unarchive", "Atlas", undefined)?.message).toContain(
+			"may not have been unarchived",
+		);
 	});
 });

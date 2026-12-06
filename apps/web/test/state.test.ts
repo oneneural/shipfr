@@ -9,6 +9,7 @@ import {
 	offeredProjects,
 	projectName,
 	projectRef,
+	retries,
 	STATE_LABEL,
 	unwrap,
 } from "../src/state.ts";
@@ -31,6 +32,28 @@ describe("accessOf", () => {
 	it("reads an unavailable service as unreachable", () => {
 		const down = { code: "service.unavailable", message: "down" } as ShipfrError;
 		expect(accessOf(new ApiError(down))).toBe("unreachable");
+	});
+});
+
+describe("retries", () => {
+	const unavailable = {
+		code: "project.unavailable",
+		message: "Atlas is unavailable.",
+	} as ShipfrError;
+
+	it("never tries an unavailable project's read again: its panel shows on the first answer (SHIP-301)", () => {
+		expect(retries(0, new ApiError(unavailable))).toBe(false);
+	});
+
+	it("tries another failure twice, but not a refused page or a stopped service", () => {
+		const locked = new ApiError({ code: "store.locked", message: "busy" } as ShipfrError);
+		expect(retries(0, locked)).toBe(true);
+		expect(retries(1, new Error("boom"))).toBe(true);
+		expect(retries(2, locked)).toBe(false);
+		expect(retries(0, new ApiError(refused("origin")))).toBe(false);
+		expect(
+			retries(0, new ApiError({ code: "service.unavailable", message: "down" } as ShipfrError)),
+		).toBe(false);
 	});
 });
 

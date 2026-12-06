@@ -218,3 +218,76 @@ export function joinPath(home: string, folder: string): string {
 	const separator = home.includes("\\") && !home.includes("/") ? "\\" : "/";
 	return home.endsWith(separator) ? `${home}${folder}` : `${home}${separator}${folder}`;
 }
+
+/** Archiving from the projects page (SHIP-301, ADR 0020's `archiveProject` and `unarchiveProject`). */
+export type ArchiveChange = "archive" | "unarchive";
+
+/** The one archive action a project's row offers: Archive on an active project, Unarchive on an archived one. */
+export interface ArchiveAction {
+	readonly change: ArchiveChange;
+	readonly label: string;
+	/** What it does, for the item's tooltip and screen readers. */
+	readonly description: string;
+	/** Shown under the row while it is sent. */
+	readonly pending: string;
+}
+
+export function archiveAction(
+	project: Partial<Pick<ProjectListItem, "archived_at">>,
+): ArchiveAction {
+	return (project.archived_at ?? null) === null
+		? {
+				change: "archive",
+				label: "Archive",
+				description:
+					"Hide it from the sidebar, ready work and search, and stop its writes. Its files stay as they are.",
+				pending: "Archiving…",
+			}
+		: {
+				change: "unarchive",
+				label: "Unarchive",
+				description:
+					"Bring it back to the sidebar, ready work and search, and allow its writes again.",
+				pending: "Unarchiving…",
+			};
+}
+
+/** What the row says after an archive or unarchive that wasn't simply done: a refusal, or a note. */
+export interface ArchiveNotice {
+	readonly tone: "refused" | "note";
+	readonly message: string;
+	readonly hint: string | null;
+}
+
+/** The note for an archive or unarchive that changed nothing: someone else had already made it so. */
+export function unchangedNotice(change: ArchiveChange, name: string): ArchiveNotice {
+	return {
+		tone: "note",
+		message:
+			change === "archive" ? `${name} was already archived.` : `${name} was already unarchived.`,
+		hint: null,
+	};
+}
+
+/** The row's refusal: the service's words, and its hint when it gives one. */
+export function archiveRefusal(error: Pick<ShipfrError, "message" | "hint">): ArchiveNotice {
+	return { tone: "refused", message: error.message, hint: error.hint ?? null };
+}
+
+/**
+ * After an answer that never came: the projects read again say whether the change was made. Archiving twice changes
+ * nothing, so asking again is safe, but the page leaves that to the person.
+ */
+export function lostNotice(
+	change: ArchiveChange,
+	name: string,
+	now: Pick<ProjectListItem, "archived_at"> | undefined,
+): ArchiveNotice | null {
+	if (now !== undefined && ((now.archived_at ?? null) !== null) === (change === "archive"))
+		return null;
+	return {
+		tone: "refused",
+		message: `ShipFR didn't answer, so ${name} may not have been ${change === "archive" ? "archived" : "unarchived"}.`,
+		hint: "Check that the ShipFR service is running, then try again.",
+	};
+}

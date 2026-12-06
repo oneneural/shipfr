@@ -224,7 +224,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 		expect(calls).not.toContain("rebuildIndex");
 	});
 
-	it("reads ready work and executions for Home, but makes no write beyond ADR 0020's six (SHIP-299.4, SHIP-305.5)", async () => {
+	it("reads ready work and executions for Home, but makes no write beyond ADR 0020's eight (SHIP-299.4, SHIP-305.5, SHIP-301)", async () => {
 		const { request, fromPage, calls } = setup("dana");
 		const read = (path: string) =>
 			request(path, {
@@ -246,6 +246,8 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 			"resetClaims",
 			"createProject",
 			"updateDoc",
+			"archiveProject",
+			"unarchiveProject",
 		];
 		const refused = (Object.keys(API_ROUTES) as (keyof typeof API_ROUTES)[]).filter(
 			(method) =>
@@ -253,7 +255,13 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 				!writes.includes(method),
 		);
 		expect(refused).toEqual(
-			expect.arrayContaining(["nextIssue", "startExecution", "claimIssue", "submitIssue"]),
+			expect.arrayContaining([
+				"nextIssue",
+				"startExecution",
+				"claimIssue",
+				"submitIssue",
+				"unregisterProject",
+			]),
 		);
 		for (const method of refused) {
 			expect((await fromPage(API_ROUTES[method])).status, method).toBe(401);
@@ -293,7 +301,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 		expect(unnamed.inputs).toStrictEqual([withoutActor]);
 	});
 
-	it("calls only ADR 0020's list: the app's reads, listComments, readyIssues, listExecutions and showExecution among them, createIssue, editIssue, rankIssue, resetClaims, createProject and updateDoc (SHIP-289.2, SHIP-289.3, SHIP-289.9, SHIP-299.3, SHIP-299.4, SHIP-300.5, SHIP-305.3, SHIP-305.5, SHIP-314.1)", async () => {
+	it("calls only ADR 0020's list: the app's reads, listComments, readyIssues, listExecutions and showExecution among them, createIssue, editIssue, rankIssue, resetClaims, createProject, updateDoc, archiveProject and unarchiveProject (SHIP-289.2, SHIP-289.3, SHIP-289.9, SHIP-299.3, SHIP-299.4, SHIP-300.5, SHIP-305.3, SHIP-305.5, SHIP-314.1, SHIP-301)", async () => {
 		const { fromPage, calls } = setup("dana");
 		const allowed = [
 			"listProjects",
@@ -319,6 +327,8 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 			"resetClaims",
 			"createProject",
 			"updateDoc",
+			"archiveProject",
+			"unarchiveProject",
 		] as const;
 		for (const method of allowed) {
 			expect([401, 403], method).not.toContain((await fromPage(API_ROUTES[method])).status);
@@ -329,6 +339,8 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 		expect(others).toEqual(
 			expect.arrayContaining([
 				"addProject",
+				// It archives and unarchives a project (SHIP-301), but never forgets one.
+				"unregisterProject",
 				"setHome",
 				"mountDocs",
 				// It saves a document's source (SHIP-305.5), but never creates one.
@@ -627,6 +639,73 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 				message: expect.stringContaining("who created the project"),
 				hint: expect.stringContaining("shipfr project create"),
 			},
+		});
+		expect(calls).toEqual([]);
+	});
+
+	it.each(["archiveProject", "unarchiveProject"] as const)(
+		"calls %s as the local user, whatever actor the page sent (SHIP-301)",
+		async (method) => {
+			const { request, inputs } = setup("dana");
+			const named = { cwd: "/", ref: "01a24420-a53e-7000-8000-000000000001" };
+			const page = await request(API_ROUTES[method], {
+				method: "POST",
+				headers: {
+					"content-type": "application/json",
+					origin: BASE,
+					"sec-fetch-site": "same-origin",
+				},
+				body: JSON.stringify({ ...named, actor: "mallory" }),
+			});
+			expect(page.status).toBe(200);
+			await request(API_ROUTES[method], {
+				method: "POST",
+				headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` },
+				body: JSON.stringify(named),
+			});
+			expect(inputs).toStrictEqual([{ ...named, actor: "dana" }, named]);
+		},
+	);
+
+	it.each([
+		["archiveProject", "who archived the project", "shipfr project archive"],
+		["unarchiveProject", "who unarchived the project", "shipfr project unarchive"],
+	] as const)(
+		"refuses a browser's %s when the service can't name the local user, changing nothing (SHIP-301)",
+		async (method, who, command) => {
+			const { request, calls } = setup();
+			const response = await request(API_ROUTES[method], {
+				method: "POST",
+				headers: { "content-type": "application/json", origin: BASE },
+				body: JSON.stringify({ cwd: "/", ref: "ATL" }),
+			});
+			expect(response.status).toBe(400);
+			expect(await response.json()).toMatchObject({
+				ok: false,
+				error: {
+					code: "invalid_input",
+					message: expect.stringContaining(who),
+					hint: expect.stringContaining(command),
+				},
+			});
+			expect(calls).toEqual([]);
+		},
+	);
+
+	it("never unregisters a project from a page: that needs the token (SHIP-301)", async () => {
+		const { request, calls } = setup("dana");
+		const response = await request(API_ROUTES.unregisterProject, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				origin: BASE,
+				"sec-fetch-site": "same-origin",
+			},
+			body: JSON.stringify({ cwd: "/", ref: "ATL" }),
+		});
+		expect(response.status).toBe(401);
+		expect(await response.json()).toMatchObject({
+			error: { code: "service.refused", details: { reason: "token" } },
 		});
 		expect(calls).toEqual([]);
 	});

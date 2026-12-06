@@ -5,6 +5,12 @@ import { AlertTriangle, Archive, Folder, House, Plus } from "lucide-react";
 import { type ReactElement, type RefObject, useEffect, useRef, useState } from "react";
 import { issuesQuery, projectsQuery } from "../api.ts";
 import { CopyCommand } from "../components/copy-command.tsx";
+import {
+	type ArchiveState,
+	ArchiveStatus,
+	IDLE,
+	ProjectActions,
+} from "../components/project-actions.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { ViewHeader } from "../components/view-header.tsx";
 import { fullTime, relativeTime } from "../issues.ts";
@@ -33,6 +39,8 @@ const AHEAD = "200px";
  * lives, its open issues and when one last changed. A project that isn't ok says what is wrong and how to fix it under
  * its row. J and K (or ↓ and ↑), Home and End move the selection, Enter opens it, and a click opens any. G then P comes
  * here from anywhere, as do the sidebar's Projects and the palette. With no project registered, the first-run screen.
+ * Each row's actions menu (Tab from the selected row, or a click) archives or unarchives it (SHIP-301), saying under
+ * the row why when it is refused.
  *
  * A row reads its project's issues (the list the sidebar and the project's page share) only once it comes near the
  * view, so a home with many projects opens at once; a project whose issues can't be read shows its health and says
@@ -74,7 +82,14 @@ export function Projects(): ReactElement | null {
 		"list.up": () => select(at.current - 1),
 		"list.first": () => select(0),
 		"list.last": () => select(count - 1),
-		"list.open": () => {
+		"list.open": (event) => {
+			// Enter on a row's actions button opens its menu, not the project.
+			if (
+				event.target instanceof Element &&
+				event.target.closest("[data-project-actions]") !== null
+			) {
+				return false;
+			}
 			const project = projects[at.current];
 			if (project === undefined) return false;
 			void router
@@ -110,16 +125,17 @@ export function Projects(): ReactElement | null {
 			<div ref={scroller} className="@container min-h-0 flex-1 overflow-y-auto" data-projects="">
 				<div
 					aria-hidden="true"
-					className={cn(
-						GRID,
-						"sticky top-0 z-10 h-8 border-b bg-background text-muted-foreground text-xs",
-					)}
+					className="sticky top-0 z-10 flex h-8 items-center border-b bg-background pr-3 text-muted-foreground text-xs"
 				>
-					<span>Name</span>
-					<span>Health</span>
-					<span className={LOCATION_CELL}>Location</span>
-					<span className="text-right">Open</span>
-					<span className={cn("text-right", UPDATED_CELL)}>Updated</span>
+					<div className={cn(GRID, "min-w-0 flex-1")}>
+						<span>Name</span>
+						<span>Health</span>
+						<span className={LOCATION_CELL}>Location</span>
+						<span className="text-right">Open</span>
+						<span className={cn("text-right", UPDATED_CELL)}>Updated</span>
+					</div>
+					{/* Over the rows' actions buttons. */}
+					<span className="w-7 shrink-0" />
 				</div>
 				<ul aria-label="Projects">
 					{projects.map((project, index) => (
@@ -162,6 +178,7 @@ function ProjectRow({
 	const problem = projectProblem(project);
 	const stats = issues.data === undefined ? null : projectStats(issues.data);
 	const problemId = `project-problem-${project.uid}`;
+	const [archiving, setArchiving] = useState<ArchiveState>(IDLE);
 	const now = Date.now();
 	return (
 		<li
@@ -171,103 +188,117 @@ function ProjectRow({
 			data-archived={isArchived(project) ? "" : undefined}
 			className="border-b border-border/60"
 		>
-			<Link
-				to="/projects/$ref"
-				params={{ ref: projectRef(project) }}
-				ref={rowRef}
-				tabIndex={selected ? 0 : -1}
-				data-selected={selected ? "" : undefined}
-				aria-describedby={problem === null ? undefined : problemId}
-				onFocus={onFocus}
+			<div
 				className={cn(
-					GRID,
-					"h-11 text-sm outline-none transition-colors duration-100 ease-out",
-					"hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring",
-					selected && "bg-muted",
+					"flex items-center pr-3 transition-colors duration-100 ease-out hover:bg-muted/60",
+					selected && "bg-muted hover:bg-muted",
 				)}
 			>
-				<span className="flex min-w-0 items-center gap-2">
-					{project.location === "home" ? (
-						<House
-							className="size-4 shrink-0 text-muted-foreground"
-							strokeWidth={1.5}
-							aria-hidden="true"
-						/>
-					) : (
-						<Folder
-							className="size-4 shrink-0 text-muted-foreground"
-							strokeWidth={1.5}
-							aria-hidden="true"
-						/>
+				<Link
+					to="/projects/$ref"
+					params={{ ref: projectRef(project) }}
+					ref={rowRef}
+					tabIndex={selected ? 0 : -1}
+					data-selected={selected ? "" : undefined}
+					aria-describedby={problem === null ? undefined : problemId}
+					onFocus={onFocus}
+					className={cn(
+						GRID,
+						"h-11 min-w-0 flex-1 text-sm outline-none transition-colors duration-100 ease-out",
+						"focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring",
 					)}
-					<span className="truncate font-medium">{projectName(project)}</span>
-					{project.key === null ? null : (
-						<span data-project-key="" className="font-mono text-muted-foreground text-xs">
-							{project.key}
-						</span>
-					)}
-				</span>
-				<span data-project-health="" className="text-xs">
-					{state === null && isArchived(project) ? (
-						<span
-							className="flex items-center gap-1 text-muted-foreground"
-							title={`Archived ${project.archived_at}: readable, never written; \`shipfr project unarchive\` brings it back`}
-						>
-							<Archive className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-							Archived
-						</span>
-					) : state === null ? (
-						<span className="text-muted-foreground">OK</span>
-					) : (
-						<span className="flex items-center gap-1 text-destructive">
-							<AlertTriangle className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-							{state}
-						</span>
-					)}
-				</span>
-				<span
-					data-project-location=""
-					className={cn("flex min-w-0 items-center gap-2 text-xs", LOCATION_CELL)}
-					title={project.path}
 				>
-					<span className="shrink-0 text-foreground/85">{LOCATION_LABEL[project.location]}</span>
-					<span
-						className="truncate font-mono text-muted-foreground"
-						style={{ direction: "rtl", textAlign: "left" }}
-					>
-						{/* Truncated from the start, so the folder's own name stays in view. */}
-						<bdi>{project.path}</bdi>
+					<span className="flex min-w-0 items-center gap-2">
+						{project.location === "home" ? (
+							<House
+								className="size-4 shrink-0 text-muted-foreground"
+								strokeWidth={1.5}
+								aria-hidden="true"
+							/>
+						) : (
+							<Folder
+								className="size-4 shrink-0 text-muted-foreground"
+								strokeWidth={1.5}
+								aria-hidden="true"
+							/>
+						)}
+						<span className="truncate font-medium">{projectName(project)}</span>
+						{project.key === null ? null : (
+							<span data-project-key="" className="font-mono text-muted-foreground text-xs">
+								{project.key}
+							</span>
+						)}
 					</span>
-				</span>
-				<span data-project-open="" className="text-right text-xs tabular-nums">
-					{!readable ? (
-						<span className="text-muted-foreground">-</span>
-					) : issues.isError ? (
-						<span className="text-destructive" title={issues.error.message}>
-							Can't read
+					<span data-project-health="" className="text-xs">
+						{state === null && isArchived(project) ? (
+							<span
+								className="flex items-center gap-1 text-muted-foreground"
+								title={`Archived ${project.archived_at}: readable, never written; \`shipfr project unarchive\` brings it back`}
+							>
+								<Archive className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+								Archived
+							</span>
+						) : state === null ? (
+							<span className="text-muted-foreground">OK</span>
+						) : (
+							<span className="flex items-center gap-1 text-destructive">
+								<AlertTriangle className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+								{state}
+							</span>
+						)}
+					</span>
+					<span
+						data-project-location=""
+						className={cn("flex min-w-0 items-center gap-2 text-xs", LOCATION_CELL)}
+						title={project.path}
+					>
+						<span className="shrink-0 text-foreground/85">{LOCATION_LABEL[project.location]}</span>
+						<span
+							className="truncate font-mono text-muted-foreground"
+							style={{ direction: "rtl", textAlign: "left" }}
+						>
+							{/* Truncated from the start, so the folder's own name stays in view. */}
+							<bdi>{project.path}</bdi>
 						</span>
-					) : stats === null ? (
-						<span className="text-muted-foreground">
-							<span aria-hidden="true">…</span>
-							<span className="sr-only">Loading</span>
-						</span>
-					) : (
-						stats.open
-					)}
-				</span>
-				<span
-					data-project-updated=""
-					className={cn("text-right text-muted-foreground text-xs tabular-nums", UPDATED_CELL)}
-				>
-					{stats === null ? null : stats.lastChange === null ? (
-						"No issues"
-					) : (
-						<time dateTime={stats.lastChange} title={fullTime(stats.lastChange)}>
-							{relativeTime(stats.lastChange, now)}
-						</time>
-					)}
-				</span>
-			</Link>
+					</span>
+					<span data-project-open="" className="text-right text-xs tabular-nums">
+						{!readable ? (
+							<span className="text-muted-foreground">-</span>
+						) : issues.isError ? (
+							<span className="text-destructive" title={issues.error.message}>
+								Can't read
+							</span>
+						) : stats === null ? (
+							<span className="text-muted-foreground">
+								<span aria-hidden="true">…</span>
+								<span className="sr-only">Loading</span>
+							</span>
+						) : (
+							stats.open
+						)}
+					</span>
+					<span
+						data-project-updated=""
+						className={cn("text-right text-muted-foreground text-xs tabular-nums", UPDATED_CELL)}
+					>
+						{stats === null ? null : stats.lastChange === null ? (
+							"No issues"
+						) : (
+							<time dateTime={stats.lastChange} title={fullTime(stats.lastChange)}>
+								{relativeTime(stats.lastChange, now)}
+							</time>
+						)}
+					</span>
+				</Link>
+				<ProjectActions
+					project={project}
+					selected={selected}
+					state={archiving}
+					onState={setArchiving}
+					onFocus={onFocus}
+				/>
+			</div>
+			<ArchiveStatus state={archiving} onDismiss={() => setArchiving(IDLE)} />
 			{problem === null ? null : (
 				<div
 					id={problemId}

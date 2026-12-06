@@ -123,6 +123,27 @@ describe("project archive and unarchive", () => {
 		expect(t.content.writes).toBe(0);
 	});
 
+	it("names the actor a call sends in its event, written to no file; a bad one is refused before anything (SHIP-301)", async () => {
+		const t = workspace();
+		value(await t.api.archiveProject({ cwd: "/", ref: ATLAS_UID, actor: "dana" }));
+		value(await t.api.unarchiveProject({ cwd: "/", ref: ATLAS_UID, actor: "dana" }));
+		value(await t.api.archiveProject({ cwd: "/", ref: "RES" }));
+		expect(
+			t.ports.events.changes.map((c) => [c.kind, "actor" in c ? c.actor : undefined]),
+		).toStrictEqual([
+			["project.archived", "dana"],
+			["project.unarchived", "dana"],
+			["project.archived", undefined],
+		]);
+		expect(JSON.stringify(t.registry.entries)).not.toContain("dana");
+		expect(t.content.writes).toBe(0);
+		const writes = t.registry.writes;
+		expect(error(await t.api.archiveProject({ cwd: "/", ref: "ATL", actor: "" }))).toMatchObject({
+			code: "invalid_input",
+		});
+		expect(t.registry.writes).toBe(writes);
+	});
+
 	it("is refused while the project has a live claim, with nothing written; unarchive never is", async () => {
 		const t = workspace();
 		value(await t.api.claimIssue({ scope: { cwd: ATLAS }, ref: "ATL-1", holder: HOLDER }));
@@ -337,13 +358,26 @@ describe("an unavailable project (SHIP-108)", () => {
 		expect(t.content.writes).toBe(0);
 	});
 
+	// SHIP-301 AC-4, decided: the registry records no key (only the descriptor does), so it never knows an unavailable
+	// project's key. Naming one by key stays not_found.project with the unavailable projects and the hint, while its
+	// UID and path answer project.unavailable.
 	it("can't be named by key: not_found.project lists the unavailable projects", async () => {
 		const t = workspace({ atlasGone: true });
-		expect(error(await t.api.listIssues({ scope: { cwd: "/", project: "ATL" } }))).toMatchObject({
-			code: "not_found.project",
-			details: { ref: "ATL", unavailable: [{ uid: ATLAS_UID, path: ATLAS }] },
-			hint: expect.stringContaining("is unavailable, so its key can't be read"),
-		});
+		expect(t.registry.entries.every((entry) => !("key" in entry))).toBe(true);
+		for (const ref of ["ATL", "atl"]) {
+			expect(error(await t.api.listIssues({ scope: { cwd: "/", project: ref } }))).toMatchObject({
+				code: "not_found.project",
+				details: { ref, unavailable: [{ uid: ATLAS_UID, path: ATLAS }] },
+				hint: expect.stringContaining(
+					"is unavailable, so its key can't be read: name it by its UID or path",
+				),
+			});
+		}
+		for (const ref of [ATLAS_UID, ATLAS]) {
+			expect(error(await t.api.listIssues({ scope: { cwd: "/", project: ref } }))).toMatchObject({
+				code: "project.unavailable",
+			});
+		}
 	});
 
 	it("is listed by a workspace search, with a warning, never searched as empty", async () => {

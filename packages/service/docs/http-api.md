@@ -8,7 +8,7 @@ The same port serves the web app, which needs no sign-in ([below](#the-web-app),
 
 | Route | Body | Answer |
 | --- | --- | --- |
-| `POST /v1/<method>`, for each method listed below | The method's input as JSON (`AddProjectInput`, `ArchiveProjectInput` (`cwd`, `ref`), `ScopeInput`, `EditIssueInput`, `ClaimIssueInput`, `ShowDocInput` and the rest) | The method's `Outcome` |
+| `POST /v1/<method>`, for each method listed below | The method's input as JSON (`AddProjectInput`, `ArchiveProjectInput` (`cwd`, `ref`, an optional `actor`), `ScopeInput`, `EditIssueInput`, `ClaimIssueInput`, `ShowDocInput` and the rest) | The method's `Outcome` |
 | `POST /v1/listProjects`, `POST /v1/workspace`, `POST /v1/home`, `POST /v1/listAgents` | `{}` | The method's `Outcome` |
 | `GET /v1/service` | none | `Outcome<ServiceStatus>`; `requests` counts the requests answered before this one |
 | `GET /v1/image?project=<ref>&src=<address>[&document=<path>]` | none | An image's bytes, or its refusal as an `Outcome` ([images](#images)) |
@@ -84,13 +84,13 @@ The body of every answer is an `Outcome`; clients read it and not the status.
 - **Browser requests:** a request with no `Authorization` header is a browser's, and needs no sign-in or cookie ([ADR 0023](../../../docs/adr/0023-the-board-opens-without-signing-in.md)).
   It passes only for [ADR 0020](../../../docs/adr/0020-browser-writes.md)'s methods:
   the reads the web app uses (`listProjects`, `showProject`, `listIssues`, `showIssue`, `listComments`, `listMilestones`, `showMilestone`, `listDocs`, `showDoc`, `showImage`, `search`, `indexStatus`, `showWorkflow`, `listAgents`, and `readyIssues` and `listExecutions` for Home) and the writes `createIssue`,
-  `editIssue`, `rankIssue`, `resetClaims`, `createProject` (a new folder in the home only: `addProject` and `setHome` still need the token) and `updateDoc` (a document in a writable mount: `createDoc` and the mount writes still need the token); plus `GET /v1/image`, `GET /v1/events` and `GET /v1/service`.
+  `editIssue`, `rankIssue`, `resetClaims`, `createProject` (a new folder in the home only: `addProject` and `setHome` still need the token), `updateDoc` (a document in a writable mount: `createDoc` and the mount writes still need the token), and `archiveProject` and `unarchiveProject` (`unregisterProject` still needs the token); plus `GET /v1/image`, `GET /v1/events` and `GET /v1/service`.
   Every other method (`addComment` among them: the browser reads comments, never writes one; `nextIssue` and the execution writes too: it reads ready work and executions, never takes or works one), `rebuildIndex` and stop need the token (401, `reason: "token"`).
   `Sec-Fetch-Site`, if sent, must be `same-origin`, and every POST must carry `Origin` (the service's own) and `Content-Type: application/json`, so no form another page could send without a preflight is read (403, `reason: "origin"`).
-  The browser acts as the local user, so a `createIssue`, `editIssue`, `rankIssue`, `resetClaims` or `createProject` it sends is made as the user the service runs as:
+  The browser acts as the local user, so a `createIssue`, `editIssue`, `rankIssue`, `resetClaims`, `createProject`, `archiveProject` or `unarchiveProject` it sends is made as the user the service runs as:
   the service sets its `actor` to that name, replacing any the page sent (ADR 0020), and drops any `holder` (and an edit's `override`), since a page holds no claim and has no override (ADR 0020).
   `updateDoc` has no `actor`, so it passes as sent; its `document.changed` event says origin `shipfr`, as the CLI's does.
-  A service that can't name its user refuses a browser's `resetClaims` and `createProject` (`invalid_input`, the hint naming `shipfr project reset-claims` or `shipfr project create`), since each records who made it and a page never says.
+  A service that can't name its user refuses a browser's `resetClaims`, `createProject`, `archiveProject` and `unarchiveProject` (`invalid_input`, the hint naming the terminal command, such as `shipfr project reset-claims`), since each records who made it and a page never says.
   A request with a bearer header is judged on the token alone: a wrong one is 401, never judged as a browser's.
 - **The trade-off:** anyone who can reach the service can read and edit every project in it, as the local user: with the network setting on, anyone on the local network; on this machine, any other user account. The Host, Origin and peer checks keep other web pages and other networks out ([ADR 0023](../../../docs/adr/0023-the-board-opens-without-signing-in.md)).
 
