@@ -67,7 +67,8 @@ export function editDocument(bytes: Uint8Array, input: EditDocumentInput): EditD
 	const bom = decoded.text.slice(0, decoded.bomLength);
 	const text = decoded.text.slice(decoded.bomLength);
 	const newline = text.match(/\r?\n/)?.[0] ?? "\n";
-	const next = (body ?? text).replace(/\r?\n/g, newline);
+	// Only a new body is written in the file's newline: without one, the text stays byte for byte, mixed endings and all.
+	const next = body === undefined ? text : body.replace(/\r?\n/g, newline);
 	const set = fields.filter((field) => field.value !== null);
 	if (set.length > 0) return withNewBlock(bom, next, newline, set, currentRevision);
 	if (next === text) {
@@ -95,12 +96,12 @@ export function editDocument(bytes: Uint8Array, input: EditDocumentInput): EditD
 
 /**
  * A document with no frontmatter given a new block (ADR 0027): `---`, the keys set, as `formatNewFile` writes them,
- * and `---`, in the file's newline, after any byte order mark, then the text, every byte of it as it was. Checked by
- * reading it back: the block must hold exactly those keys and values.
+ * and `---`, in the file's newline, after any byte order mark, then the body: the text, every byte of it as it was, or
+ * the new body as written. Checked by reading it back: the block must hold exactly those keys and values.
  */
 function withNewBlock(
 	bom: string,
-	text: string,
+	body: string,
 	newline: string,
 	set: readonly FieldValue[],
 	previousRevision: string,
@@ -121,7 +122,7 @@ function withNewBlock(
 	} catch (error) {
 		return fail({ code: "invalid_input", message: (error as Error).message });
 	}
-	const written = encoder.encode(`${bom}${block}${text}`);
+	const written = encoder.encode(`${bom}${block}${body}`);
 	const read = readIssueSource(written);
 	const keys = read.ok ? Object.keys(read.source.data) : [];
 	const same =
@@ -136,7 +137,7 @@ function withNewBlock(
 		previousRevision,
 		change: "edited",
 		edited: set.map((field) => ({ key: field.key, how: "inserted" as const })),
-		body: text,
+		body,
 	};
 }
 

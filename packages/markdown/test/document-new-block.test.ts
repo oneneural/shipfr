@@ -56,6 +56,30 @@ describe("a new frontmatter block on a document without one (ADR 0027)", () => {
 		expect(written("", [{ key: "type", value: "note" }])).toBe("---\ntype: note\n---\n");
 	});
 
+	it("keeps every byte of a file with mixed endings and no final newline, byte for byte", () => {
+		// A CRLF line, then LF lines, a lone CR inside a line, and no final newline: the block takes the first ending.
+		const before = "# Guide\r\nFirst line.\nSecond\rline.\n\nLast, no newline";
+		const result = edit(before, [{ key: "type", value: "guide" }]);
+		if (!result.ok) throw new Error(JSON.stringify(result.error));
+		const block = bytes("---\r\ntype: guide\r\n---\r\n");
+		expect([...result.bytes]).toEqual([...block, ...bytes(before)]);
+		expect(result.body).toBe(before);
+		// Clearing a key on such a file writes nothing.
+		const cleared = edit(before, [{ key: "type", value: null }]);
+		if (!cleared.ok) throw new Error("not ok");
+		expect(cleared.change).toBe("unchanged");
+		expect([...cleared.bytes]).toEqual([...bytes(before)]);
+	});
+
+	it("returns the body as written when a new body comes with the keys", () => {
+		const result = edit("Old.\r\nText.\n", [{ key: "type", value: "spec" }], {
+			body: "New.\nMore.\n",
+		});
+		if (!result.ok) throw new Error(JSON.stringify(result.error));
+		expect(text(result.bytes)).toBe("---\r\ntype: spec\r\n---\r\nNew.\r\nMore.\r\n");
+		expect(result.body).toBe("New.\r\nMore.\r\n");
+	});
+
 	it("quotes what needs it, and skips the keys being cleared", () => {
 		expect(
 			written("Text.\n", [
