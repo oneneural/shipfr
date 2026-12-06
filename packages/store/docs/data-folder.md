@@ -115,7 +115,7 @@ The user's agent profiles ([ADR 0014](../../../docs/adr/0014-agent-profiles-exec
   The lock file works like `config.lock`: O_EXCL, the owner's pid, host and token, a dead holder on this host broken, a live one waited for about 2 seconds, then `store.locked` (retryable, exit 6).
 - The lock keeps ShipFR processes that share a data folder from interleaving. It can't stop an editor or another program; the revision checks below cover them.
 - While the service runs, its reconcile of outside changes (ADR 0006) takes the same lock, only when it found a file that differs, while it reads those files again; a write waits for it.
-  Watching itself (`watchProjectFolders`) writes nothing, in the project or the data folder, and its `check()` only lists `issues/`, `workflows/`, `milestones/` and `comments/` and takes each file's `lstat`, opening none,
+  Watching itself (`watchProjectFolders`) writes nothing, in the project or the data folder, and its `check()` only lists `issues/`, `workflows/`, `milestones/`, `comments/` and `reviews/` and takes each file's `lstat`, opening none,
   as `checkDocuments()` only walks the mounts (as `doc list` does, `lstat` and `realpath`) and opens no document; so a project paused by a branch switch ([ADR 0008](../../../docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md)) is watched and checked like any other.
 
 ## The runtime store, `runtime.sqlite`
@@ -192,8 +192,9 @@ It is this machine's only: it is never in a project, never committed, and nothin
 
 - **Written by** core's event sink (`createActivitySink`) through `createFileActivityStore`: the service for every change it makes or its reconciler sees (outside changes included), and the in-process CLI for its own writes.
   The first entry creates the data folder (0700) and the file (0600, opened exclusively) before SQLite opens it. Reads never create or migrate it.
-- **Format:** SQLite through `node:sqlite`, `PRAGMA application_id` `0x53485041` ("SHPA"), `PRAGMA user_version` 2 (2 added the `git_link` column, ADR 0028; an older file gains it in place, keeping its entries), WAL (`-wal` and `-shm` beside it) and `synchronous NORMAL`.
-  One table, `activity`: `seq` (`INTEGER PRIMARY KEY AUTOINCREMENT`, the order and the paging cursor), the entry's time (as text and milliseconds), project UID and key, kind, origin, actor and agent (each also folded to lower case for the filter), issue UID, ID and file, document path, mount and previous path, comment ID, execution ID and outcome, the changed fields as JSON, and a move's from and to.
+- **Format:** SQLite through `node:sqlite`, `PRAGMA application_id` `0x53485041` ("SHPA"), `PRAGMA user_version` 3 (2 added the `git_link` column, ADR 0028; 3 added the review columns, ADR 0026), WAL (`-wal` and `-shm` beside it) and `synchronous NORMAL`.
+  One table, `activity`: `seq` (`INTEGER PRIMARY KEY AUTOINCREMENT`, the order and the paging cursor), the entry's time (as text and milliseconds), project UID and key, kind, origin, actor and agent (each also folded to lower case for the filter), issue UID, ID and file, document path, mount and previous path, comment ID, execution ID and outcome, the changed fields as JSON, a move's from and to, a Git link (JSON), and a review's ID and decision.
+  The first write migrates an older log in place in one transaction, keeping its entries; a read never does, and reads its rows without what the later columns hold. An older ShipFR then finds a newer schema and shows activity as unavailable ([ADR 0024](../../../docs/adr/0024-activity-is-a-machine-local-log.md#2026-12-06-plan-reviews-and-schema-3-ship-3292)).
   Indexes on project, folded actor, folded agent (each with `seq`) and time. No titles or bodies: titles are read from the index or the files when the log is read.
 - **Retention:** 90 days and 100,000 entries. Recording prunes at most once an hour per process, by the new entry's time: rows older than 90 days, then the oldest beyond 100,000.
 - **Recording never fails a write.** It runs inside the write's project lock with a 5 s busy timeout. A file ShipFR can't use (`unreadable`, `not_a_file` (a link or folder), `not_a_database`, `foreign` (another program's `application_id`), `newer_schema`, `damaged` (fails `quick_check`)) is left exactly as it was and the entry skipped; it is checked again only when the file's `lstat` changes. A busy file skips that entry. The service logs the first skip of each reason.
@@ -398,6 +399,18 @@ There is no function to change or remove a comment.
 Core decides every value, the number and the order ([comments](../../core/docs/comments.md)).
 
 `listGitLinkFiles`, `readGitLinkFile`, `createGitLinkFile` and `settleGitLinkWrite` ([ADR 0028](../../../docs/adr/0028-git-links-are-one-markdown-file-each.md)) do the same for `.shipfr/git-links/<issue ID>-g<n>.md`, creating the folder with the first link; core decides every value ([Git links](../../core/docs/git-links.md)).
+
+## Review files and the review key, `review.key`
+
+`listReviewFiles`, `readReviewFile`, `stampReviewFiles`, `createReviewFile` and `settleReviewWrite` do for `.shipfr/reviews/<issue ID>-r<n>.md` what the comment functions do for `.shipfr/comments/` ([ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#reviews)).
+There is no function to change or remove a review. Core decides every value and whether a review counts ([reviews](../../core/docs/reviews.md)).
+
+`createReviewSeals(dataFolder)` is core's `ReviewSeals`: `seal(message)` answers `hmac-sha256:` and the hex HMAC-SHA256 of the text with the key, and `check(message, seal)` answers `verified`, `bad_seal` or `no_key`, comparing in constant time.
+
+- **The key** is `review.key` in the data folder: 32 random bytes, mode 0600. The first seal makes it: the bytes go to a temporary file created exclusively at 0600, which is linked to `review.key` and removed, and the folder is synced; if another writer linked one first, that key is used. So two writers at once seal with one key.
+- **Read on every call,** never kept in memory, never printed, logged, sent or put in a project or an answer. A check never makes it.
+- **Never used or replaced** when `review.key` isn't a regular file of 32 bytes (a link, a folder, the wrong length): a seal is refused (`io.failure`, nothing written) and a check answers `no_key`. A looser mode is set back to 0600.
+- **Deleting it** makes every review this machine sealed unverified (`no_key`, then `bad_seal` once a new key is made with the next review). Copying it to another machine makes that machine trust these reviews.
 
 ## The Backlog.md import's writes
 

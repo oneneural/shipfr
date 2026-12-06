@@ -73,6 +73,16 @@ const inputs: { [K in keyof ShipfrApi]: Parameters<ShipfrApi[K]> } = {
 		},
 	],
 	listGitLinks: [{ scope: { cwd: "/a" }, ref: "ATL-1" }],
+	reviewPlan: [
+		{
+			scope: { cwd: "/a" },
+			ref: "ATL-1",
+			decision: "approved",
+			plan_revision: `sha256:${"b".repeat(64)}`,
+			author: { actor: "dana", via: "terminal" },
+		},
+	],
+	listReviews: [{ scope: { cwd: "/a" }, ref: "ATL-1" }],
 	listMilestones: [{ scope: { cwd: "/a" } }],
 	showMilestone: [{ scope: { cwd: "/a" }, ref: "m-1" }],
 	createMilestone: [{ scope: { cwd: "/a" }, title: "Launch", due: "2026-12-20" }],

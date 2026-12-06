@@ -1,6 +1,6 @@
 # ADR 0026: Completion contracts: plan revisions, reviews and evidence
 
-- **Status:** Accepted, 2026-12-06, with the coordinator's go on SHIP-329's plan (calls A, B, C, E and G as proposed; D as recommended; F with SHIP's own workflow left as it is)
+- **Status:** Accepted, 2026-12-06, with the coordinator's go on SHIP-329's plan (calls A, B, C, E and G as proposed; D as recommended; F with SHIP's own workflow left as it is). Reviews built 2026-12-06 by SHIP-329.2 ([reviews as built](#2026-12-06-reviews-as-built-ship-3292))
 - **Date:** 2026-12-06
 - **Task:** SHIP-329.1, the first subtask of M4 slice 1, completion contracts (SHIP-329); the format for SHIP-181, SHIP-182, SHIP-153, SHIP-154, SHIP-155, SHIP-168 and SHIP-169
 - **Deciders:** the maintainers
@@ -571,3 +571,15 @@ For the next tasks:
 | SHIP-329.4 | The three gates; closes SHIP-153 |
 | SHIP-329.5 | Recorded overrides, and a person for a missing approval; closes SHIP-154 |
 | SHIP-329.6 | Reopening with its consequences; closes SHIP-155 |
+
+## 2026-12-06: Reviews as built (SHIP-329.2)
+
+SHIP-329.2 builds [Reviews](#reviews), its seal and the plan's state, as decided above. What it settles that the decision left open:
+
+- **Standing `invalid`:** a review file that breaks a rule is listed with its diagnostics as `invalid`, and its seal isn't read. With `verified`, `unverified` and `stale`, it is `ReviewView.standing`; `unverified` carries `no_seal`, `bad_seal` or `no_key`, also given as the note `review.unverified`.
+- **The reason** of a change request is one line of at most 4096 bytes (`REVIEW_REASON_MAX`); an approval refuses one.
+- **The next number** is one more than the highest `r<n>` among the issue's review file names and IDs, so a gap is never filled. Two reviews at once each get their own, under the project lock.
+- **The key** is made under a temporary name and linked into place, so two writers at once use the same key and neither replaces it. A `review.key` that isn't a regular file of 32 bytes is never used or replaced: a seal is refused (`io.failure`, nothing written) and a check says `no_key`. A looser mode is set back to 0600.
+- **The difference since the last approval** (`issue plan --diff`, the web's Changes since approval, `ReviewList.diff`) is a line diff of the newest verified, or stale, approval's plan text against the plan now. An unverified approval is never compared with.
+- **Reads:** `listReviews` answers the plan, its text, its state, every review and the difference. `showIssue` carries `reviews` (the state and every review); a reviews folder that can't be listed is the warning `reviews.unreadable` and an issue with no reviews, never a failure.
+- **Where it shows:** the CLI's `issue approve`, `issue request-changes`, `issue plan` and `issue reviews`, and the plan's state and reviews in `issue show`; MCP's `issue_show`; the issue page's Plan review panel; the activity log and the event stream ([ADR 0024](0024-activity-is-a-machine-local-log.md#2026-12-06-plan-reviews-and-schema-3-ship-3292), [ADR 0006](0006-watching-project-files.md#2026-12-06-review-files-ship-3292)); the browser's list ([ADR 0020](0020-browser-writes.md#2026-12-06-the-browser-reviews-a-plan-ship-3292)); and export, as the role `review`.

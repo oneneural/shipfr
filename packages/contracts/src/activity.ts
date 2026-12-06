@@ -1,6 +1,7 @@
 import type { Scope } from "./api.ts";
 import type { ChangeOrigin } from "./events.ts";
 import type { ProjectRef } from "./issue.ts";
+import type { ReviewDecision } from "./review.ts";
 import type { WorkflowState } from "./workflow.ts";
 
 /**
@@ -21,6 +22,8 @@ export type ActivityKind =
 	| "comment.added"
 	| "comment.changed"
 	| "git_link.added"
+	| "review.added"
+	| "review.changed"
 	| "document.saved"
 	| "execution.started"
 	| "execution.ended"
@@ -42,6 +45,8 @@ export const ACTIVITY_KINDS: readonly ActivityKind[] = [
 	"comment.added",
 	"comment.changed",
 	"git_link.added",
+	"review.added",
+	"review.changed",
 	"document.saved",
 	"execution.started",
 	"execution.ended",
@@ -94,6 +99,8 @@ export interface ActivityEntry {
 	readonly comment: { readonly id: string } | null;
 	/** The Git link a `git_link.added` entry is about: its ID, kind and what it names, as shown (ADR 0028). */
 	readonly git_link: { readonly id: string; readonly kind: string; readonly target: string } | null;
+	/** The review a `review.*` entry is about (ADR 0026), with its decision for `review.added`. */
+	readonly review: { readonly id: string; readonly decision: ReviewDecision | null } | null;
 	/** The execution an `execution.*` entry is about; `outcome` for `execution.ended`. */
 	readonly execution: { readonly id: string; readonly outcome: string | null } | null;
 	/** The fields an edit changed, in `EDITABLE_FIELDS` order (a project edit's area); null when not known. */

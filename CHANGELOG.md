@@ -5,6 +5,8 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 ## Unreleased
 
 - `shipfr issue link` and MCP's `issue_link` record a Git branch, commit or pull request on an issue, as you tell it, in its own file in `.shipfr/git-links/`; `issue show`, `issue links` and MCP's `issue_show` and `issue_links` list them, and activity records each. The issue file never changes, and it works outside Git ([ADR 0028](docs/adr/0028-git-links-are-one-markdown-file-each.md)).
+- A person approves an issue's plan, or asks for changes to it, from the issue page or with `shipfr issue approve` and `shipfr issue request-changes` in a terminal; each review names the exact plan revision and is its own sealed file in `.shipfr/reviews/`. A coding agent can't: MCP has no tool for it, and the CLI refuses without a terminal or with `--json`. A review written or edited by hand shows as unverified and never counts. `shipfr issue plan --diff` and the issue page show what changed since the last approval ([ADR 0026](docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md)).
+- The activity log moves to schema 3 with the first change this version records; an older ShipFR then shows activity as unavailable, so upgrade every copy that shares the data folder.
 - Every issue shows its plan's revision: `issue show`, `issue note --section plan`, MCP's `issue_show` and `issue_section`, the context pack and the issue page. It changes with any edit of the plan, so a later approval can name exactly the plan it approved ([ADR 0026](docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md)).
 - ShipFR is open source under AGPL-3.0-or-later.
 - ShipFR installs and runs on Node 24.16.0 or later, not only on Node 26.

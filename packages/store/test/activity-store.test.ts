@@ -3,6 +3,7 @@ import { once } from "node:events";
 import {
 	chmodSync,
 	existsSync,
+	mkdirSync,
 	readFileSync,
 	renameSync,
 	statSync,
@@ -47,6 +48,7 @@ function entry(n: number, overrides: Partial<ActivityRecord> = {}): ActivityReco
 		document: null,
 		comment: null,
 		git_link: null,
+		review: null,
 		execution: null,
 		fields: ["title"],
 		move: null,
@@ -57,6 +59,73 @@ function entry(n: number, overrides: Partial<ActivityRecord> = {}): ActivityReco
 const all = { projects: [P1, P2], limit: 200 };
 
 describe("recording and reading", () => {
+	it("keeps a review's ID and decision, and moves a log of schema 1 on without losing its entries (ADR 0026)", async () => {
+		const data = join(tempFolder(), "data");
+		mkdirSync(data, { recursive: true });
+		// A log as v0.11 left it: schema 1, without the review columns.
+		const old = new DatabaseSync(join(data, ACTIVITY_FILE));
+		old.exec(`CREATE TABLE activity (
+			seq INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, at_ms INTEGER NOT NULL, project_uid TEXT NOT NULL,
+			project_key TEXT, kind TEXT NOT NULL, origin TEXT NOT NULL, actor TEXT, actor_folded TEXT, agent TEXT,
+			agent_folded TEXT, issue_uid TEXT, issue_id TEXT, issue_file TEXT, document_path TEXT, document_mount TEXT,
+			document_previous TEXT, comment_id TEXT, execution_id TEXT, execution_outcome TEXT, fields TEXT, move_from TEXT,
+			move_to TEXT);
+			INSERT INTO activity (at, at_ms, project_uid, project_key, kind, origin, actor, actor_folded, issue_uid, issue_id,
+			issue_file, fields) VALUES ('2026-12-06T10:00:01Z', ${Date.UTC(2026, 11, 6, 10, 0, 1)}, '${P1}', 'ATL',
+			'issue.edited', 'shipfr', 'dana', 'dana', 'u1', 'ATL-1', 'ATL-1-x.md', '["title"]');
+			PRAGMA application_id = 1397248065; PRAGMA user_version = 1;`);
+		old.close();
+		const store = open(data);
+		// A read of the old log never migrates it, and shows its entry as it was.
+		expect(await store.read(all)).toStrictEqual({
+			kind: "read",
+			more: false,
+			records: [{ ...entry(1), seq: 1 }],
+		});
+		const reviewed = entry(2, {
+			kind: "review.added",
+			fields: null,
+			review: { id: "ATL-2-r1", decision: "approved" },
+		});
+		expect(store.record(reviewed)).toStrictEqual({ kind: "recorded" });
+		expect(await store.read(all)).toStrictEqual({
+			kind: "read",
+			more: false,
+			records: [
+				{ ...reviewed, seq: 2 },
+				{ ...entry(1), seq: 1 },
+			],
+		});
+	});
+
+	it("moves a log of schema 2 (Git links, no reviews) to schema 3, keeping its entries", async () => {
+		const data = tempFolder();
+		const first = open(data);
+		expect(first.record(entry(1))).toStrictEqual({ kind: "recorded" });
+		first.close();
+		const db = new DatabaseSync(join(data, ACTIVITY_FILE));
+		db.exec(
+			"ALTER TABLE activity DROP COLUMN review_id; ALTER TABLE activity DROP COLUMN review_decision; PRAGMA user_version = 2;",
+		);
+		db.close();
+		const store = open(data);
+		const asked = entry(2, {
+			kind: "review.added",
+			fields: null,
+			review: { id: "ATL-2-r1", decision: "changes_requested" },
+		});
+		expect(store.record(asked)).toStrictEqual({ kind: "recorded" });
+		expect(await store.read(all)).toMatchObject({
+			records: [
+				{ ...asked, seq: 2 },
+				{ ...entry(1), seq: 1 },
+			],
+		});
+		const check = new DatabaseSync(join(data, ACTIVITY_FILE));
+		expect(check.prepare("PRAGMA user_version").get()?.user_version).toBe(3);
+		check.close();
+	});
+
 	it("keeps each entry as recorded and gives them newest first, made 0600 on the first entry", async () => {
 		const data = join(tempFolder(), "data");
 		const store = open(data);
@@ -99,14 +168,16 @@ describe("recording and reading", () => {
 		});
 	});
 
-	it("keeps a Git link entry's link (ADR 0028), and moves a schema 1 log to schema 2 keeping its entries", async () => {
+	it("keeps a Git link entry's link (ADR 0028), and moves a schema 1 log to the current schema (3) keeping its entries", async () => {
 		const data = tempFolder();
 		const first = open(data);
 		expect(first.record(entry(1))).toStrictEqual({ kind: "recorded" });
 		first.close();
-		// The log as v0.11 left it: no git_link column, user_version 1.
+		// The log as v0.11 left it: none of the later columns, user_version 1.
 		const db = new DatabaseSync(join(data, ACTIVITY_FILE));
-		db.exec("ALTER TABLE activity DROP COLUMN git_link; PRAGMA user_version = 1;");
+		db.exec(
+			"ALTER TABLE activity DROP COLUMN git_link; ALTER TABLE activity DROP COLUMN review_id; ALTER TABLE activity DROP COLUMN review_decision; PRAGMA user_version = 1;",
+		);
 		db.close();
 		const store = open(data);
 		const linked = entry(2, {
@@ -124,7 +195,7 @@ describe("recording and reading", () => {
 			],
 		});
 		const check = new DatabaseSync(join(data, ACTIVITY_FILE));
-		expect(check.prepare("PRAGMA user_version").get()?.user_version).toBe(2);
+		expect(check.prepare("PRAGMA user_version").get()?.user_version).toBe(3);
 		check.close();
 	});
 

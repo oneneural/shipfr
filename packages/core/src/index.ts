@@ -111,7 +111,9 @@ export type {
 	RegistryReader,
 	RegistrySnapshot,
 	RegistryWriter,
+	ReviewSeals,
 	RuntimeStore,
+	SealCheck,
 	SearchIndex,
 	ShipfrEntry,
 	ShipfrFileRead,
@@ -125,7 +127,7 @@ export type {
 	WritePlan,
 	WrittenFile,
 } from "./ports.ts";
-export { COMMENTS_SCOPE, PortFailure } from "./ports.ts";
+export { COMMENTS_SCOPE, PortFailure, REVIEWS_SCOPE } from "./ports.ts";
 export {
 	createReconciler,
 	READS_PER_TURN,

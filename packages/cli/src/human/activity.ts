@@ -80,6 +80,17 @@ function whatOf(entry: ActivityEntry, states: readonly WorkflowState[] = []): st
 			return `changed ${entry.comment === null ? "a comment" : `comment ${entry.comment.id}`} on ${issue}`;
 		case "git_link.added":
 			return `linked ${entry.git_link?.target ?? "Git"} to ${issue}${title}`;
+		case "review.added": {
+			const verb =
+				entry.review?.decision === "approved"
+					? "approved the plan of"
+					: entry.review?.decision === "changes_requested"
+						? "requested changes to the plan of"
+						: "reviewed";
+			return `${verb} ${issue}${entry.review === null ? "" : ` (${entry.review.id})`}${title}`;
+		}
+		case "review.changed":
+			return `changed ${entry.review === null ? "a review" : `review ${entry.review.id}`} on ${issue}`;
 		case "document.saved":
 			return `saved ${entry.document?.path ?? "a document"}`;
 		case "execution.started":

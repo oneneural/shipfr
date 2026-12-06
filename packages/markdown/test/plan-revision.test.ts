@@ -10,7 +10,7 @@ const PLAN = "1. Add a share token.\n2. Render the trip read-only.";
 describe("readPlan (ADR 0026)", () => {
 	it("hashes the plan's lines joined by LF, without the blank lines around them", () => {
 		const body = `## Goal\n\nShare a trip.\n\n## Plan\n\n${PLAN}\n\n## Notes\n\nnone\n`;
-		expect(readPlan(body)).toEqual({ title: "Plan", heading: 4, revision: sha(PLAN) });
+		expect(readPlan(body)).toEqual({ title: "Plan", heading: 4, revision: sha(PLAN), text: PLAN });
 	});
 
 	it("reads CRLF as LF, so a change of line endings is the same plan", () => {
@@ -52,16 +52,17 @@ describe("readPlan (ADR 0026)", () => {
 			title: "Implementation Plan",
 			heading: 0,
 			revision: sha(PLAN),
+			text: PLAN,
 		});
 		const both = `## Implementation Plan\n\nold\n\n## plan ##\n\n${PLAN}\n`;
-		expect(readPlan(both)).toEqual({ title: "plan", heading: 4, revision: sha(PLAN) });
+		expect(readPlan(both)).toEqual({ title: "plan", heading: 4, revision: sha(PLAN), text: PLAN });
 		// A blank Plan is the plan issue note writes to, so the imported one doesn't stand in for it.
 		expect(readPlan(`## Plan\n\n## Implementation Plan\n\n${PLAN}\n`)).toBeNull();
 	});
 
 	it("uses the first of two Plan headings, and never a heading inside fenced code", () => {
 		const body = `\`\`\`\n## Plan\nfenced\n\`\`\`\n\n## Plan\n\n${PLAN}\n\n## Plan\n\nsecond\n`;
-		expect(readPlan(body)).toEqual({ title: "Plan", heading: 5, revision: sha(PLAN) });
+		expect(readPlan(body)).toEqual({ title: "Plan", heading: 5, revision: sha(PLAN), text: PLAN });
 	});
 
 	it("ends the plan at the next level-1 or level-2 heading, keeping ### headings in it", () => {

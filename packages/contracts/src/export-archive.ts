@@ -26,6 +26,7 @@ export type ExportFileRole =
 	| "milestone"
 	| "workflow"
 	| "comment"
+	| "review"
 	| "execution"
 	| "import"
 	| "document"
@@ -38,6 +39,7 @@ export const EXPORT_FILE_ROLES: readonly ExportFileRole[] = [
 	"milestone",
 	"workflow",
 	"comment",
+	"review",
 	"execution",
 	"import",
 	"document",

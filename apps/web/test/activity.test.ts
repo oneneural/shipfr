@@ -26,6 +26,7 @@ function entry(overrides: Partial<ActivityEntry>): ActivityEntry {
 		document: null,
 		comment: null,
 		git_link: null,
+		review: null,
 		execution: null,
 		fields: null,
 		move: null,

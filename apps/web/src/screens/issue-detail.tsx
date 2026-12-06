@@ -10,6 +10,7 @@ import {
 	type IssueSummary,
 	type LinkedDocument,
 	type MilestoneLink,
+	type IssueReviews as Reviews,
 	type WorkflowState,
 } from "@shipfr/contracts";
 import { useQuery } from "@tanstack/react-query";
@@ -29,6 +30,7 @@ import {
 	StatusPicker,
 } from "../components/edit-fields.tsx";
 import { IssueComments } from "../components/issue-comments.tsx";
+import { IssuePlanReview, PLAN_STATE_LABEL } from "../components/issue-plan.tsx";
 import { Markdown } from "../components/markdown.tsx";
 import { PriorityIcon, priorityText } from "../components/priority-icon.tsx";
 import { Problems } from "../components/problems.tsx";
@@ -71,6 +73,10 @@ export type Shown =
 			readonly comments: Comments | null;
 			/** Why its comments can't be read, when they can't. */
 			readonly commentsUnreadable: string | undefined;
+			/** Its plan's state and reviews (ADR 0026); null from a service older than v0.12, or when they can't be read. */
+			readonly reviews: Reviews | null;
+			/** Why its reviews can't be read, when they can't. */
+			readonly reviewsUnreadable: string | undefined;
 	  }
 	| { readonly kind: "summary"; readonly issue: IssueSummary };
 
@@ -123,6 +129,8 @@ export function useShownIssue(
 					milestone: query.data.milestone ?? null,
 					comments: query.data.comments ?? null,
 					commentsUnreadable: query.data.comments_unreadable,
+					reviews: query.data.reviews ?? null,
+					reviewsUnreadable: query.data.reviews_unreadable,
 				}
 			: row === undefined
 				? null
@@ -390,6 +398,13 @@ export function IssueBody({
 		full?.revision == null ? null : full.body_line,
 	);
 	const issueRefs = useIssueRefs(full?.body ?? "", projectUid);
+	// A review is a write (ADR 0026): an archived project's issues are read, never written (ADR 0013).
+	const writable =
+		useQuery(projectsQuery).data?.projects.some(
+			(project) => project.uid === projectUid && isArchived(project),
+		) !== true &&
+		full !== null &&
+		full.valid;
 	// An issue body's images resolve against the project root (SHIP-305.3).
 	const images = useMemo((): ImageSource => ({ projectUid }), [projectUid]);
 	return (
@@ -447,6 +462,18 @@ export function IssueBody({
 			) : null}
 			{shown.kind === "full" && shown.children.length > 0 ? (
 				<SubIssues issues={shown.children} progress={shown.childrenProgress} project={project} />
+			) : null}
+			{shown.kind === "full" &&
+			full?.plan !== undefined &&
+			(shown.reviews !== null || shown.reviewsUnreadable !== undefined) ? (
+				<IssuePlanReview
+					projectUid={projectUid}
+					issueRef={issueRef}
+					plan={full.plan}
+					reviews={shown.reviews ?? { state: "no_plan", reviews: [] }}
+					unreadable={shown.reviewsUnreadable}
+					writable={writable}
+				/>
 			) : null}
 			{shown.kind === "full" && shown.comments !== null ? (
 				<IssueComments
@@ -536,6 +563,7 @@ export function Properties({
 }): ReactElement {
 	const { issue } = shown;
 	const full = shown.kind === "full" ? shown.issue : null;
+	const planState = shown.kind === "full" ? shown.reviews?.state : undefined;
 	const states = useStates();
 	return (
 		<dl className={className}>
@@ -609,12 +637,17 @@ export function Properties({
 					{full.plan === null ? (
 						<span className="text-muted-foreground">No plan</span>
 					) : (
-						<span
-							data-plan-revision={full.plan.revision}
-							className="font-mono text-[12px] text-muted-foreground"
-							title={`${full.plan.revision}, the revision of the ${full.plan.section} section (line ${full.plan.line})`}
-						>
-							{full.plan.revision.replace(/^sha256:/, "").slice(0, 12)}
+						<span className="flex flex-wrap items-baseline gap-x-2">
+							<span
+								data-plan-revision={full.plan.revision}
+								className="font-mono text-[12px] text-muted-foreground"
+								title={`${full.plan.revision}, the revision of the ${full.plan.section} section (line ${full.plan.line})`}
+							>
+								{full.plan.revision.replace(/^sha256:/, "").slice(0, 12)}
+							</span>
+							{planState === undefined ? null : (
+								<span data-plan-property-state={planState}>{PLAN_STATE_LABEL[planState]}</span>
+							)}
 						</span>
 					)}
 				</Property>

@@ -22,6 +22,11 @@ export interface InputStream {
 	readonly isTTY?: boolean;
 	/** Everything until the end of the stream. */
 	readAll(): Promise<Uint8Array>;
+	/**
+	 * One line the person types, without its line break; null at the end of the stream. Only asked for on a terminal,
+	 * to confirm a person's own act (`issue approve`, ADR 0026).
+	 */
+	readLine?(): Promise<string | null>;
 }
 
 /** Everything the CLI uses from its process, passed in, so it runs the same in tests and reads nothing global. */

@@ -340,19 +340,12 @@ export function createFileContentStore({
 			return readRegular(join(commentsPath(root), name));
 		},
 
-		async stampCommentFiles(root): Promise<IssueStampsRead> {
-			const listed = await listMarkdown(commentsPath(root));
-			if (listed.kind !== "read") return listed;
-			const folder = commentsPath(root);
-			const stamped = listed.names.map((name): { name: string; stamp: string } | null => {
-				try {
-					return { name, stamp: stampOf(lstatSync(`${folder}${sep}${name}`)) };
-				} catch (error) {
-					if (NOT_THERE.has(errorCode(error) ?? "")) return null;
-					return { name, stamp: `unreadable:${reason(error)}` };
-				}
-			});
-			return { kind: "read", files: stamped.filter((file) => file !== null) };
+		stampCommentFiles(root): Promise<IssueStampsRead> {
+			return stampMarkdown(commentsPath(root));
+		},
+
+		stampReviewFiles(root): Promise<IssueStampsRead> {
+			return stampMarkdown(reviewsPath(root));
 		},
 
 		listGitLinkFiles(root): Promise<IssueFolderRead> {
@@ -390,6 +383,30 @@ export function createFileContentStore({
 
 		settleCommentWrite(root, write, direction): Promise<void> {
 			return settleIn(commentsPath(root), write, direction);
+		},
+
+		listReviewFiles(root): Promise<IssueFolderRead> {
+			return listMarkdown(reviewsPath(root));
+		},
+
+		readReviewFile(root, name): Promise<SourceRead> {
+			if (basename(name) !== name || name.startsWith(".") || !name.endsWith(".md")) {
+				return Promise.resolve({ kind: "unreadable", message: "it is not a review file name" });
+			}
+			return readRegular(join(reviewsPath(root), name));
+		},
+
+		createReviewFile(
+			root,
+			name,
+			file: NewIssueFile,
+			journal?: WriteJournal,
+		): Promise<IssueCreateWrite> {
+			return createIn(reviewsPath(root), name, "a review", file, journal);
+		},
+
+		settleReviewWrite(root, write, direction): Promise<void> {
+			return settleIn(reviewsPath(root), write, direction);
 		},
 
 		listMilestoneFiles(root): Promise<IssueFolderRead> {
@@ -987,6 +1004,21 @@ function readSourceNow(path: string, flags: number, parse: Parse): SourceRead {
 }
 
 /** The Markdown files of one of `.shipfr/`'s folders, sorted; none when it doesn't exist. */
+/** The `*.md` entries of a record folder (comments, reviews), each with its stamp; nothing is opened. */
+async function stampMarkdown(folder: string): Promise<IssueStampsRead> {
+	const listed = await listMarkdown(folder);
+	if (listed.kind !== "read") return listed;
+	const stamped = listed.names.map((name): { name: string; stamp: string } | null => {
+		try {
+			return { name, stamp: stampOf(lstatSync(`${folder}${sep}${name}`)) };
+		} catch (error) {
+			if (NOT_THERE.has(errorCode(error) ?? "")) return null;
+			return { name, stamp: `unreadable:${reason(error)}` };
+		}
+	});
+	return { kind: "read", files: stamped.filter((file) => file !== null) };
+}
+
 async function listMarkdown(folder: string): Promise<IssueFolderRead> {
 	let names: string[];
 	try {
@@ -1203,6 +1235,11 @@ function commentsPath(root: string): string {
 
 function gitLinksPath(root: string): string {
 	return join(root, ".shipfr", "git-links");
+}
+
+/** `.shipfr/reviews/` of a project (ADR 0026). */
+function reviewsPath(root: string): string {
+	return join(root, ".shipfr", "reviews");
 }
 
 function milestonesPath(root: string): string {

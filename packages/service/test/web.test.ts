@@ -224,7 +224,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 		expect(calls).not.toContain("rebuildIndex");
 	});
 
-	it("reads ready work and executions for Home, but makes no write beyond ADR 0020's eight (SHIP-299.4, SHIP-305.5, SHIP-301)", async () => {
+	it("reads ready work and executions for Home, but makes no write beyond ADR 0020's nine (SHIP-299.4, SHIP-305.5, SHIP-301, ADR 0026)", async () => {
 		const { request, fromPage, calls } = setup("dana");
 		const read = (path: string) =>
 			request(path, {
@@ -248,6 +248,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 			"updateDoc",
 			"archiveProject",
 			"unarchiveProject",
+			"reviewPlan",
 		];
 		const refused = (Object.keys(API_ROUTES) as (keyof typeof API_ROUTES)[]).filter(
 			(method) =>
@@ -301,7 +302,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 		expect(unnamed.inputs).toStrictEqual([withoutActor]);
 	});
 
-	it("calls only ADR 0020's list: the app's reads, listComments, readyIssues, listExecutions, showExecution and listActivity among them, createIssue, editIssue, rankIssue, resetClaims, createProject, updateDoc, archiveProject and unarchiveProject (SHIP-289.2, SHIP-289.3, SHIP-289.9, SHIP-299.3, SHIP-299.4, SHIP-300.5, SHIP-305.3, SHIP-305.5, SHIP-314.1, SHIP-301, SHIP-314.3)", async () => {
+	it("calls only ADR 0020's list: the app's reads, listComments, listReviews, readyIssues, listExecutions, showExecution and listActivity among them, createIssue, editIssue, rankIssue, resetClaims, createProject, updateDoc, archiveProject, unarchiveProject and reviewPlan (SHIP-289.2, SHIP-289.3, SHIP-289.9, SHIP-299.3, SHIP-299.4, SHIP-300.5, SHIP-305.3, SHIP-305.5, SHIP-314.1, SHIP-301, SHIP-314.3, ADR 0026)", async () => {
 		const { fromPage, calls } = setup("dana");
 		const allowed = [
 			"listProjects",
@@ -309,6 +310,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 			"listIssues",
 			"showIssue",
 			"listComments",
+			"listReviews",
 			"listMilestones",
 			"showMilestone",
 			"listDocs",
@@ -330,6 +332,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 			"updateDoc",
 			"archiveProject",
 			"unarchiveProject",
+			"reviewPlan",
 		] as const;
 		for (const method of allowed) {
 			expect([401, 403], method).not.toContain((await fromPage(API_ROUTES[method])).status);
@@ -839,5 +842,68 @@ describe("the web app the service serves", () => {
 		expect(
 			(await request("/v1/nope", { headers: { authorization: `Bearer ${TOKEN}` } })).status,
 		).toBe(404);
+	});
+});
+
+describe("a review of the plan through the service (ADR 0026)", () => {
+	const review = {
+		scope: { cwd: "/", project: "ATL" },
+		ref: "ATL-1",
+		decision: "approved",
+		plan_revision: `sha256:${"c".repeat(64)}`,
+	};
+	const post = (
+		context: ReturnType<typeof setup>,
+		body: unknown,
+		headers: Record<string, string>,
+	) =>
+		context.request(API_ROUTES.reviewPlan, {
+			method: "POST",
+			headers: { "content-type": "application/json", ...headers },
+			body: JSON.stringify(body),
+		});
+	const page = { origin: BASE, "sec-fetch-site": "same-origin" };
+	const token = { authorization: `Bearer ${TOKEN}` };
+
+	it("makes a page's review the local user's, from the web, whatever author the page sent", async () => {
+		const context = setup("dana");
+		const sent = { ...review, author: { actor: "mallory", via: "terminal" } };
+		expect((await post(context, sent, page)).status).toBe(200);
+		expect((await post(context, review, page)).status).toBe(200);
+		expect(context.inputs).toStrictEqual([
+			{ ...review, author: { actor: "dana", via: "web" } },
+			{ ...review, author: { actor: "dana", via: "web" } },
+		]);
+	});
+
+	it("takes a token call only with the CLI's terminal mark: anything else is review.person_required, never run", async () => {
+		const context = setup("dana");
+		const marked = { ...review, author: { actor: "dana", via: "terminal" } };
+		expect((await post(context, marked, token)).status).toBe(200);
+		for (const body of [
+			review,
+			{ ...review, author: { actor: "ship-cl", via: "mcp claude-code" } },
+			{ ...review, author: { actor: "dana", via: "cli" } },
+			{ ...review, author: { actor: "dana", via: "web" } },
+		]) {
+			const response = await post(context, body, token);
+			expect(response.status).toBe(422);
+			expect(await response.json()).toMatchObject({
+				ok: false,
+				error: { code: "review.person_required" },
+			});
+		}
+		expect(context.calls).toStrictEqual(["reviewPlan"]);
+		expect(context.inputs).toStrictEqual([marked]);
+	});
+
+	it("refuses a page's review when the service can't name the local user", async () => {
+		const context = setup();
+		const response = await post(context, review, page);
+		expect(response.status).toBe(400);
+		expect(await response.json()).toMatchObject({
+			error: { code: "invalid_input", hint: expect.stringContaining("shipfr issue approve") },
+		});
+		expect(context.calls).toStrictEqual([]);
 	});
 });

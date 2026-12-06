@@ -117,6 +117,7 @@ describe("activityOf", () => {
 			actor: "dana",
 			document: null,
 			comment: null,
+			review: null,
 			execution: null,
 			git_link: null,
 			fields: ["title", "labels"],

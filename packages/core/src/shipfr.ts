@@ -73,6 +73,8 @@ import { rankIssue } from "./rank-issue.ts";
 import { readyIssues } from "./ready.ts";
 import { relocateProject } from "./relocate-project.ts";
 import { staleWarning } from "./repositories.ts";
+import { listReviews } from "./review-reads.ts";
+import { reviewPlan } from "./review-writes.ts";
 import { resolveProject } from "./scope.ts";
 import { checkSearchInput, type SearchScope, search } from "./search.ts";
 import { submitIssue } from "./submit.ts";
@@ -332,7 +334,7 @@ export function createShipfr(ports: Ports): Shipfr {
 			guard(() =>
 				inProject(scope, "read", (project) =>
 					showIssue(
-						{ content: reader.content, index: ports.index, clock: ports.clock },
+						{ content: reader.content, index: ports.index, clock: ports.clock, seals: ports.seals },
 						claims,
 						project,
 						ref,
@@ -389,6 +391,16 @@ export function createShipfr(ports: Ports): Shipfr {
 		listGitLinks: ({ scope, ...input }) =>
 			guard(() =>
 				inProject(scope, "read", (project) => listGitLinks(reader.content, project, input)),
+			),
+		// A review is a new sealed file in `.shipfr/reviews/` (ADR 0026), written as a comment is; only a person's surface
+		// may send one, which the service enforces for its callers and core checks by `via`.
+		reviewPlan: ({ scope, ...input }) =>
+			guard(() => inProject(scope, "write", (project) => reviewPlan(ports, project, input))),
+		listReviews: ({ scope, ...input }) =>
+			guard(() =>
+				inProject(scope, "read", (project) =>
+					listReviews({ content: reader.content, seals: ports.seals }, project, input),
+				),
 			),
 		// Milestone files and the issues whose progress they derive: read through the reader only (ADR 0017).
 		listMilestones: ({ scope }) =>

@@ -1,0 +1,111 @@
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { chmod, link, lstat, mkdir, open, readFile, unlink } from "node:fs/promises";
+import { join } from "node:path";
+import { PortFailure, type ReviewSeals, type SealCheck } from "@shipfr/core";
+import { syncFolder, tempPath } from "./atomic.ts";
+import { nodeFileOps } from "./file-ops.ts";
+import { errorCode, ioFailure } from "./io-failure.ts";
+
+/** The review key's file in the data folder (ADR 0026). */
+export const REVIEW_KEY_FILE = "review.key";
+
+/** The key's length: 32 random bytes, as the file holds them. */
+const KEY_BYTES = 32;
+
+/** A seal as a review file holds it. */
+const SEAL = /^hmac-sha256:[0-9a-f]{64}$/;
+
+/**
+ * The review key's seals (ADR 0026): `review.key` in the data folder, 32 random bytes, mode 0600, made with the first
+ * seal: written and flushed under a temporary name, then linked to its own, so two writers racing for the first key
+ * end with the same one. It is read again for every seal and check, so a deleted or replaced key counts at once. A
+ * file that isn't a regular file of 32 bytes is never used or replaced. The key never leaves this module.
+ */
+export function createReviewSeals(dataFolder: string): ReviewSeals {
+	const path = join(dataFolder, REVIEW_KEY_FILE);
+	return {
+		async seal(message) {
+			try {
+				let key = await readKey(path);
+				if (key === null) {
+					await mkdir(dataFolder, { recursive: true, mode: 0o700 });
+					key = (await createKey(path)) ?? (await readKey(path));
+				}
+				if (key === null) throw refused(path, "vanished while it was read");
+				return sealWith(key, message);
+			} catch (error) {
+				if (error instanceof PortFailure) throw error;
+				throw ioFailure("use the review key", path, error);
+			}
+		},
+		async check(message, seal): Promise<SealCheck> {
+			let key: Buffer | null;
+			try {
+				key = await readKey(path);
+			} catch {
+				return "no_key";
+			}
+			if (key === null) return "no_key";
+			if (!SEAL.test(seal)) return "bad_seal";
+			const wanted = Buffer.from(sealWith(key, message), "utf8");
+			const given = Buffer.from(seal, "utf8");
+			return wanted.length === given.length && timingSafeEqual(wanted, given)
+				? "verified"
+				: "bad_seal";
+		},
+	};
+}
+
+function sealWith(key: Buffer, message: string): string {
+	return `hmac-sha256:${createHmac("sha256", key).update(message, "utf8").digest("hex")}`;
+}
+
+/** The key; null when there is no file. A file that isn't a regular file of 32 bytes is refused. */
+async function readKey(path: string): Promise<Buffer | null> {
+	let info: Awaited<ReturnType<typeof lstat>>;
+	try {
+		info = await lstat(path);
+	} catch (error) {
+		if (errorCode(error) === "ENOENT") return null;
+		throw error;
+	}
+	if (!info.isFile()) throw refused(path, "is not a regular file");
+	const key = await readFile(path);
+	if (key.length !== KEY_BYTES) throw refused(path, `doesn't hold a ${KEY_BYTES}-byte key`);
+	// Only now that it is known to be a key: a looser mode is set back to 0600.
+	if ((info.mode & 0o077) !== 0) await chmod(path, 0o600);
+	return key;
+}
+
+/** Makes a new key at `path`; null when another writer made one first. */
+async function createKey(path: string): Promise<Buffer | null> {
+	const key = randomBytes(KEY_BYTES);
+	const temp = tempPath(path);
+	const handle = await open(temp, "wx", 0o600);
+	try {
+		await handle.writeFile(key);
+		await handle.chmod(0o600);
+		await handle.sync();
+	} finally {
+		await handle.close();
+	}
+	try {
+		await link(temp, path);
+	} catch (error) {
+		if (errorCode(error) === "EEXIST") return null;
+		throw error;
+	} finally {
+		await unlink(temp).catch(() => undefined);
+	}
+	await syncFolder(join(path, ".."), nodeFileOps);
+	return key;
+}
+
+function refused(path: string, what: string): PortFailure {
+	return new PortFailure({
+		code: "io.failure",
+		message: `${path} ${what}, so ShipFR can't seal a review. Nothing was written.`,
+		hint: "Move it aside: ShipFR makes a new key with the next review, and the reviews sealed with the old one show as unverified.",
+		details: { path },
+	});
+}

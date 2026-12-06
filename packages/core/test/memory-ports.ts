@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { posix } from "node:path";
 import type { AgentProfile, Change, HomeGit, Outcome } from "@shipfr/contracts";
 import {
@@ -81,6 +82,7 @@ import type {
 	MountRead,
 	NewDocument,
 	NewIssueFile,
+	PortFailure,
 	Ports,
 	PreparedFile,
 	ProjectLocks,
@@ -88,7 +90,9 @@ import type {
 	RegistryDecision,
 	RegistryEntry,
 	RegistrySnapshot,
+	ReviewSeals,
 	RuntimeStore,
+	SealCheck,
 	SearchIndex,
 	SourceRead,
 	WriteEnd,
@@ -869,6 +873,91 @@ export class MemoryContent implements ContentStore {
 	}
 
 	async settleCommentWrite(
+		root: string,
+		write: Pick<WritePlan, "file" | "temps">,
+		direction: "back" | "forward",
+	): Promise<void> {
+		this.settled.push({ root, file: write.file, temps: write.temps, direction });
+	}
+
+	/** Review files by project root, then file name (ADR 0026). */
+	readonly reviews = new Map<string, Map<string, Uint8Array | string>>();
+	/** Every review created, in order, with whether the project lock was held. */
+	readonly reviewWrites: { name: string; locked: boolean }[] = [];
+	/** Runs between a review create's journal entry and its write, as another writer without the lock would. */
+	duringReviewCreate: ((root: string, name: string) => Promise<void> | void) | undefined;
+	/** A review folder that can't be listed, by root, and why. */
+	readonly unlistableReviews = new Map<string, string>();
+
+	/** Puts a review file in place, as a person would; a string that isn't bytes is an unreadable entry's reason. */
+	review(root: string, name: string, text: string | Uint8Array, unreadable = false): this {
+		let files = this.reviews.get(root);
+		if (files === undefined) {
+			files = new Map();
+			this.reviews.set(root, files);
+		}
+		files.set(
+			name,
+			unreadable ? (text as string) : typeof text === "string" ? encoder.encode(text) : text,
+		);
+		return this;
+	}
+
+	/** The bytes of a review file, as written now. */
+	reviewText(root: string, name: string): string {
+		const bytes = this.reviews.get(root)?.get(name);
+		if (bytes === undefined || typeof bytes === "string") throw new Error(`no review file ${name}`);
+		return new TextDecoder().decode(bytes);
+	}
+
+	async listReviewFiles(root: string): Promise<IssueFolderRead> {
+		const reason = this.unlistableReviews.get(root);
+		if (reason !== undefined) return { kind: "unreadable", message: reason };
+		return { kind: "read", names: [...(this.reviews.get(root)?.keys() ?? [])].sort() };
+	}
+
+	async readReviewFile(root: string, name: string): Promise<SourceRead> {
+		const entry = this.reviews.get(root)?.get(name);
+		if (entry === undefined) return { kind: "missing" };
+		if (typeof entry === "string") return { kind: "unreadable", message: entry };
+		return { kind: "read", source: parseSource(entry), modifiedAt: MEMORY_MTIME };
+	}
+
+	async stampReviewFiles(root: string): Promise<IssueStampsRead> {
+		const reason = this.unlistableReviews.get(root);
+		if (reason !== undefined) return { kind: "unreadable", message: reason };
+		const files = [...(this.reviews.get(root) ?? new Map<string, Uint8Array | string>())]
+			.sort(([a], [b]) => (a < b ? -1 : 1))
+			.map(([name, entry]) => ({
+				name,
+				stamp: typeof entry === "string" ? `unreadable:${entry}` : stampOf(entry),
+			}));
+		return { kind: "read", files };
+	}
+
+	async createReviewFile(
+		root: string,
+		name: string,
+		file: NewIssueFile,
+		journal?: WriteJournal,
+	): Promise<IssueCreateWrite> {
+		const bytes = bytesOf(file);
+		await this.begin(journal, {
+			file: name,
+			newRevision: revisionOf(bytes),
+			temps: [`.${name}.1.0000000a.tmp`, `.${name}.1.0000000b.tmp`],
+			edited: keysOf(file),
+			body: null,
+		});
+		await this.duringReviewCreate?.(root, name);
+		this.beforeCreate?.(`.shipfr/reviews/${name}`);
+		if (this.reviews.get(root)?.has(name) === true) return { kind: "exists" };
+		this.reviewWrites.push({ name, locked: (this.locks?.held.size ?? 0) > 0 });
+		this.review(root, name, bytes);
+		return { kind: "created", revision: revisionOf(bytes) };
+	}
+
+	async settleReviewWrite(
 		root: string,
 		write: Pick<WritePlan, "file" | "temps">,
 		direction: "back" | "forward",
@@ -2196,6 +2285,7 @@ export function memoryPorts(
 	home = new MemoryHome(),
 	backlog = new MemoryBacklog(),
 	bundle = new MemoryBundles(),
+	seals = new MemorySeals(),
 ): Ports & {
 	content: MemoryContent;
 	registry: MemoryRegistry;
@@ -2208,6 +2298,7 @@ export function memoryPorts(
 	index: MemoryIndex;
 	backlog: MemoryBacklog;
 	bundle: MemoryBundles;
+	seals: MemorySeals;
 } {
 	content.locks = locks;
 	registry.locks = locks;
@@ -2225,9 +2316,40 @@ export function memoryPorts(
 		index,
 		backlog,
 		bundle,
+		seals,
 		clock: { now: () => NOW },
 		ids: { uuid: () => NEW_UID },
 	};
+}
+
+/**
+ * The review key's seals in memory (ADR 0026): the key is made with the first seal (the test key, bytes 0 to 31, unless
+ * `next` says otherwise); `key` may be set to null (deleted) or replaced, as a person would.
+ */
+export class MemorySeals implements ReviewSeals {
+	key: Buffer | null = null;
+	/** The key the next first seal makes. */
+	next: Buffer = Buffer.from(Array.from({ length: 32 }, (_, i) => i));
+	/** Every message sealed, in order. */
+	readonly sealed: string[] = [];
+	/** Throws this from `seal`, as a key that can't be read or made. */
+	failure: PortFailure | undefined;
+
+	async seal(message: string): Promise<string> {
+		if (this.failure !== undefined) throw this.failure;
+		this.key ??= this.next;
+		this.sealed.push(message);
+		return sealWith(this.key, message);
+	}
+
+	async check(message: string, seal: string): Promise<SealCheck> {
+		if (this.key === null) return "no_key";
+		return sealWith(this.key, message) === seal ? "verified" : "bad_seal";
+	}
+}
+
+function sealWith(key: Buffer, message: string): string {
+	return `hmac-sha256:${createHmac("sha256", key).update(message, "utf8").digest("hex")}`;
 }
 
 /** A v1 descriptor; `extra` lines are added before the closing delimiter. */

@@ -50,6 +50,7 @@ export {
 	type RegistryOptions,
 	type ServiceSettingsFile,
 } from "./registry.ts";
+export { createReviewSeals, REVIEW_KEY_FILE } from "./review-key.ts";
 export {
 	createFileRuntimeStore,
 	type FileRuntimeStore,

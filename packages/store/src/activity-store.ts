@@ -7,6 +7,7 @@ import {
 	ACTIVITY_RETENTION_DAYS,
 	type ActivityKind,
 	type ChangeOrigin,
+	type ReviewDecision,
 } from "@shipfr/contracts";
 import type {
 	ActivityQuery,
@@ -56,6 +57,9 @@ const MIGRATIONS: readonly string[] = [
 	CREATE INDEX activity_at ON activity (at_ms);`,
 	// 2: the Git link a `git_link.added` entry is about (ADR 0028), as JSON: its ID, kind and target.
 	"ALTER TABLE activity ADD COLUMN git_link TEXT;",
+	// 3: a review's entry (ADR 0026): its ID, and its decision for `review.added`.
+	`ALTER TABLE activity ADD COLUMN review_id TEXT;
+	ALTER TABLE activity ADD COLUMN review_decision TEXT;`,
 ];
 
 export const ACTIVITY_SCHEMA_VERSION = MIGRATIONS.length;
@@ -115,7 +119,11 @@ interface Row {
 	readonly document_mount: string | null;
 	readonly document_previous: string | null;
 	readonly comment_id: string | null;
-	readonly git_link: string | null;
+	/** Absent from a log of schema version 1, read before a write migrates it. */
+	readonly git_link?: string | null;
+	/** Absent from a log of schema version 1 or 2, read before a write migrates it. */
+	readonly review_id?: string | null;
+	readonly review_decision?: string | null;
 	readonly execution_id: string | null;
 	readonly execution_outcome: string | null;
 	readonly fields: string | null;
@@ -179,8 +187,8 @@ export function createFileActivityStore(
 				db.prepare(
 					`INSERT INTO activity (at, at_ms, project_uid, project_key, kind, origin, actor, actor_folded, agent,
 						agent_folded, issue_uid, issue_id, issue_file, document_path, document_mount, document_previous,
-						comment_id, execution_id, execution_outcome, fields, move_from, move_to, git_link)
-					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+						comment_id, execution_id, execution_outcome, fields, move_from, move_to, git_link, review_id, review_decision)
+					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				).run(
 					record.at,
 					Number.isFinite(atMs) ? atMs : 0,
@@ -205,6 +213,8 @@ export function createFileActivityStore(
 					record.move?.from ?? null,
 					record.move?.to ?? null,
 					record.git_link === null ? null : JSON.stringify(record.git_link),
+					record.review?.id ?? null,
+					record.review?.decision ?? null,
 				);
 				if (Number.isFinite(atMs)) {
 					try {
@@ -342,12 +352,27 @@ function recordOf(row: Row): (ActivityRecord & { readonly seq: number }) | null 
 						previous_path: row.document_previous,
 					},
 		comment: row.comment_id === null ? null : { id: row.comment_id },
-		git_link: gitLinkOf(row.git_link),
+		git_link: gitLinkOf(row.git_link ?? null),
+		review:
+			row.review_id === null || row.review_id === undefined
+				? null
+				: { id: row.review_id, decision: decisionOf(row.review_decision ?? null) },
 		execution:
 			row.execution_id === null ? null : { id: row.execution_id, outcome: row.execution_outcome },
 		fields: fieldsOf(row.fields),
 		move: kind === "issue.moved" ? { from: row.move_from, to: row.move_to } : null,
 	};
+}
+
+const DECISIONS: ReadonlySet<string> = new Set<ReviewDecision>([
+	"approved",
+	"changes_requested",
+	"override",
+	"reopened",
+]);
+
+function decisionOf(value: string | null): ReviewDecision | null {
+	return value !== null && DECISIONS.has(value) ? (value as ReviewDecision) : null;
 }
 
 function fieldsOf(json: string | null): readonly string[] | null {

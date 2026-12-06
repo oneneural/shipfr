@@ -176,6 +176,18 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 			listComments: through("listComments"),
 			addGitLink: through("addGitLink"),
 			listGitLinks: through("listGitLinks"),
+			// MCP never records a review (ADR 0026): an agent's interface is refused here too, whatever calls it.
+			reviewPlan: () =>
+				Promise.resolve({
+					ok: false,
+					error: {
+						code: "review.person_required",
+						message:
+							"Only a person approves a plan or asks for changes: from the web issue page, or with the CLI in a terminal. MCP can't, and nothing was written.",
+						hint: "Ask the person to review the plan in the web app (`shipfr open`) or with `shipfr issue approve <ref>` in their terminal.",
+					},
+				}),
+			listReviews: through("listReviews"),
 			listMilestones: through("listMilestones"),
 			showMilestone: through("showMilestone"),
 			createMilestone: through("createMilestone"),

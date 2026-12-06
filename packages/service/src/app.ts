@@ -230,6 +230,19 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 			} catch {
 				return answer(c, fail("invalid_input", "The request body is not JSON."));
 			}
+			// Only a person approves a plan or asks for changes (ADR 0026): a page is one (its author is the local user,
+			// `web`), and a token call only when it carries the CLI's terminal mark. Any other is refused before it runs.
+			if (method === "reviewPlan" && vias.get(c) !== "browser" && !terminalMarked(body)) {
+				return answer(
+					c,
+					fail(
+						"review.person_required",
+						"Only a person approves a plan or asks for changes: from the web issue page, or with the CLI in a terminal. Nothing was written.",
+						{ via: viaOf(body) },
+						"Open the issue in the web app (`shipfr open`), or run `shipfr issue approve <ref>` yourself in a terminal, without --json.",
+					),
+				);
+			}
 			const parsed = INPUT_SCHEMAS[method].safeParse(body);
 			if (!parsed.success) {
 				return answer(
@@ -423,8 +436,9 @@ function refuse(c: Context, status: 401 | 403, reason: RefusedReason, message: s
  * SHIP-314.3), creating
  * an issue, editing one,
  * moving one in the manual order (SHIP-289.3), ending a project's claims after a confirmation (SHIP-289.9),
- * creating a project in the home (SHIP-299.3), saving a document in a writable mount (SHIP-305.5) and archiving or
- * unarchiving a project (SHIP-301). Everything else, adding an existing folder, unregistering a project, the home,
+ * creating a project in the home (SHIP-299.3), saving a document in a writable mount (SHIP-305.5), archiving or
+ * unarchiving a project (SHIP-301), and a person's review of an issue's plan with its reviews (ADR 0026: a token call
+ * needs the CLI's terminal mark for that). Everything else, adding an existing folder, unregistering a project, the home,
  * binding, mount, import, workflow, document create, milestone, agent and execution writes, every other claim write
  * and the index rebuild, needs the token. A new browser feature amends ADR 0020 and this list.
  */
@@ -434,6 +448,7 @@ const BROWSER_METHODS: readonly Method[] = [
 	"listIssues",
 	"showIssue",
 	"listComments",
+	"listReviews",
 	"listMilestones",
 	"showMilestone",
 	"listDocs",
@@ -455,6 +470,7 @@ const BROWSER_METHODS: readonly Method[] = [
 	"updateDoc",
 	"archiveProject",
 	"unarchiveProject",
+	"reviewPlan",
 ];
 
 /**
@@ -466,7 +482,23 @@ const NEEDS_USER: Partial<Record<Method, { readonly who: string; readonly comman
 	createProject: { who: "who created the project", command: "shipfr project create" },
 	archiveProject: { who: "who archived the project", command: "shipfr project archive" },
 	unarchiveProject: { who: "who unarchived the project", command: "shipfr project unarchive" },
+	reviewPlan: { who: "who reviewed the plan", command: "shipfr issue approve" },
 };
+
+/** Whether a token call's review carries the CLI's terminal mark (ADR 0026): its author's `via` is `terminal`. */
+function terminalMarked(input: unknown): boolean {
+	return viaOf(input) === "terminal";
+}
+
+function viaOf(input: unknown): string | null {
+	const author =
+		typeof input === "object" && input !== null
+			? (input as { author?: unknown }).author
+			: undefined;
+	const via =
+		typeof author === "object" && author !== null ? (author as { via?: unknown }).via : undefined;
+	return typeof via === "string" ? via : null;
+}
 
 /**
  * The headers on an image's bytes (SHIP-305.3): its type as core read it from the bytes, never guessed again; nothing
@@ -505,6 +537,11 @@ function asBrowser(method: Method, input: unknown, user: string | undefined): un
 	) {
 		const { actor: _actor, ...rest } = input as { readonly actor?: string };
 		return user === undefined ? rest : { ...rest, actor: user };
+	}
+	if (method === "reviewPlan") {
+		// A page's review is the local user's, from the web (ADR 0026): never a name or a surface the page sent.
+		const { author: _author, ...rest } = input as { readonly author?: unknown };
+		return user === undefined ? rest : { ...rest, author: { actor: user, via: "web" } };
 	}
 	if (method === "updateDoc") {
 		// Who saved a document, for the activity log (ADR 0024): the local user, never a name the page sent.

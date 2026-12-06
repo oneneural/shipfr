@@ -262,3 +262,11 @@ Writing the test for an edit just after a start also showed a gap: the start's b
 - A large project's look holds a request back for about one batch of 100 reads (a few ms), not for the whole project; the minute's sweep takes turns the same way.
 - The start reads the documents before it writes its record: 50 to 100 ms more on the fixture's 1,000. A mount of 10,000 documents adds about 0.6 s to a start.
 - A reconcile of a large project takes a little longer from end to end, as its batches wait for their turns.
+
+## 2026-12-06: Review files (SHIP-329.2)
+
+Plan reviews are one Markdown file each in `.shipfr/reviews/` ([ADR 0026](0026-completion-contracts-plan-revisions-reviews-and-evidence.md#reviews)), and the browser shows them live, so the folder is watched as `comments/` is ([comment files](#2026-12-05-comment-files-ship-3005)).
+
+- **The hints:** an event for a `.md` name there is `reviews/<name>`; an unnamed event, or the folder coming or going, is `reviews/`, every review file. The stat check compares the review files' stats too.
+- **The event:** a review file created, edited or removed outside ShipFR gives one `review.changed` with `origin: "external"`, naming the review (`decision` null: it is told apart here, never judged) and its issue. ShipFR's own `review.added` is recorded as seen and not reported again. Whether a review counts is decided where it is shown, from its seal.
+- **Cost:** one more watcher per project that has a reviews folder, as for comments.
