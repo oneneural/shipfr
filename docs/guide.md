@@ -96,7 +96,7 @@ shipfr issue links MYP-2              # the current links; --history lists every
 Each change is a new record, and the same facts again write nothing.
 A branch name is never shown as proof of a merge: a pull request is merged only as someone told it, and `issue show` names who.
 It also asks your local Git, without fetching, whether the merge commit, a branch's head or a commit is in the base branch, and lists the branches and revisions the issue's executions handed over.
-An agent's context pack (`shipfr context MYP-2`) lists the same links, and evidence recorded with `--commit` says when the branch has moved on since ("made at 4f1e2ab; the branch head is now 9d81b07"), without making it stale.
+An agent's context pack (`shipfr context MYP-2`) lists the same links, and evidence recorded with `--commit` says when its commit differs from the one the branch was linked at ("made at 4f1e2ab; branch myp-2-login was linked at 9d81b07"), without making it stale. A linked head is where the branch was when linked: link it again to record where it is now.
 
 ### Claims and agent work
 

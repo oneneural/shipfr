@@ -60,7 +60,8 @@ The context pack puts each criterion's `evidence` (`current` and `stale`) on its
 ## Beside the issue's Git links
 
 A record's `commit` is set beside the issue's newest Git link commit on every read ([ADR 0028](../../../docs/adr/0028-git-links-are-one-markdown-file-each.md#2026-12-06-git-links-in-the-context-pack-and-beside-evidence-ship-3315)).
-`newestGitCommit` picks, among the current links newest first, the first merged pull request's `merge_commit` or branch's `head`; `evidenceBasis` carries it as `gitCommit`, and `commitCheckOf` gives each record its `commit_check`: the link, `against` (`branch_head` or `merge_commit`), its commit, `same` (one ID a prefix of the other, case ignored) and `text` ("made at 4f1e2ab; the branch head is now 9d81b07").
+`newestGitCommit` picks, among the current links newest first, the first merged pull request's `merge_commit` or branch's linked `head`, whatever repository it names (a record names none); `evidenceBasis` carries it as `gitCommit`, and `commitCheckOf` gives each record its `commit_check`: the link, `against` (`linked_head` or `merge_commit`), its commit, `same` (one ID a prefix of the other, case ignored) and `text` ("made at 4f1e2ab; branch atl-44 was linked at 9d81b07" or "made at 4f1e2ab; PR #812 was merged as 3310adc").
+A linked head is where the branch was when linked, never refreshed, so the text claims no order and no "now".
 A record without a commit, or an issue without such a link, has `commit_check: null`; a criterion's summary carries it only when the commits differ.
 It reads the link files only (`readCurrentGitLinks`, or the links `issue show` and the pack already read), never Git, and it never makes a record stale: no gate or count reads it.
 

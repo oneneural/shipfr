@@ -66,7 +66,7 @@ export interface EvidenceView {
 	readonly execution: string | null;
 	/** A Git commit it was produced on, as recorded. */
 	readonly commit: string | null;
-	/** That commit beside the issue's newest branch head or merge commit; informational, never makes it stale. */
+	/** That commit beside the newest Git link commit the issue recorded; informational, never makes it stale. */
 	readonly commit_check: EvidenceCommitCheck | null;
 	readonly actor: string | null;
 	readonly agent: string | null;
@@ -82,19 +82,24 @@ export interface EvidenceView {
 }
 
 /**
- * An evidence record's commit beside the issue's newest Git link commit (ADR 0028), compared on every read from the
- * link records, without Git: a merged pull request's merge commit when the issue has one, else the newest branch
- * link's head. Informational only: it never makes the record stale and no gate reads it.
+ * An evidence record's commit beside the newest Git link commit the issue recorded (ADR 0028), compared on every read
+ * from the link records, without Git: the newest current link that is a merged pull request with its merge commit, or
+ * a branch with the head it was linked at. A recorded head is never refreshed, so it says nothing of which commit came
+ * first or where the branch is now. Informational only: it never makes the record stale and no gate reads it.
  */
 export interface EvidenceCommitCheck {
 	/** The Git link whose commit it is compared with, `<issue ID>-g<n>`. */
 	readonly link: string;
-	readonly against: "branch_head" | "merge_commit";
+	/** `linked_head`: the head a branch link recorded; `merge_commit`: the commit a pull request was merged as. */
+	readonly against: "linked_head" | "merge_commit";
 	/** That link's commit, as recorded. */
 	readonly commit: string;
 	/** True when one commit ID is a prefix of the other, case ignored. */
 	readonly same: boolean;
-	/** For a person: `made at 4f1e2ab; the branch head is now 9d81b07`, or `made at 4f1e2ab, the branch head now`. */
+	/**
+	 * For a person: `made at 4f1e2ab; branch atl-44 was linked at 9d81b07`, `made at 4f1e2ab; PR #812 was merged as
+	 * 3310adc`, or when the same, `made at 9d81b07, where branch atl-44 was linked`.
+	 */
 	readonly text: string;
 }
 

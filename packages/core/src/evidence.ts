@@ -467,7 +467,8 @@ export interface GitCommit {
 
 /**
  * The commit an issue's evidence is compared with (ADR 0028, call E): among its current Git links, newest first, the
- * first merged pull request's merge commit or branch's head. A commit link names no branch, so it is passed over.
+ * first merged pull request's merge commit or branch's linked head, whatever its repository (a record names none). A
+ * commit link names no branch, so it is passed over. A linked head is as recorded, never read again from Git.
  */
 function newestGitCommit(links: readonly GitLinkView[]): GitCommit | null {
 	for (const link of [...links].reverse()) {
@@ -483,7 +484,7 @@ function newestGitCommit(links: readonly GitLinkView[]): GitCommit | null {
 			return {
 				link: link.id,
 				target: gitLinkTarget(link),
-				against: "branch_head",
+				against: "linked_head",
 				commit: link.head,
 			};
 		}
@@ -496,7 +497,8 @@ const SHORT_COMMIT = 7;
 
 /**
  * A record's commit beside the issue's newest Git link commit (ADR 0028, call E): the same when one ID is a prefix of
- * the other, case ignored. Null when the record has no commit or the issue has no such link. Informational only.
+ * the other, case ignored. Null when the record has no commit or the issue has no such link. Informational only, and
+ * worded without an order: a linked head is where the branch was when linked, not where it is now.
  */
 export function commitCheckOf(
 	commit: string | null,
@@ -506,18 +508,17 @@ export function commitCheckOf(
 	const made = commit.toLowerCase();
 	const now = newest.commit.toLowerCase();
 	const same = made.startsWith(now) || now.startsWith(made);
-	const what =
-		newest.against === "merge_commit" ? `the merge commit of ${newest.target}` : "the branch head";
 	const at = made.slice(0, SHORT_COMMIT);
-	return {
-		link: newest.link,
-		against: newest.against,
-		commit: newest.commit,
-		same,
-		text: same
-			? `made at ${at}, ${what}${newest.against === "branch_head" ? " now" : ""}`
-			: `made at ${at}; ${what} is${newest.against === "branch_head" ? " now" : ""} ${now.slice(0, SHORT_COMMIT)}`,
-	};
+	const other = now.slice(0, SHORT_COMMIT);
+	const merged = newest.against === "merge_commit";
+	const text = same
+		? merged
+			? `made at ${at}, the merge commit of ${newest.target}`
+			: `made at ${at}, where ${newest.target} was linked`
+		: merged
+			? `made at ${at}; ${newest.target} was merged as ${other}`
+			: `made at ${at}; ${newest.target} was linked at ${other}`;
+	return { link: newest.link, against: newest.against, commit: newest.commit, same, text };
 }
 
 /** The basis of an issue's body and reviews: its plan, its acceptance criteria and its newest verified reopen. */

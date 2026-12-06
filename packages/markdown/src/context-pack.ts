@@ -262,25 +262,6 @@ export function renderContextPack(parts: ContextPackParts): ContextPackResult {
 		}
 	}
 
-	// 4c. The issue's current Git links (ADR 0028), newest first, each whole or not at all; the heading and the line
-	// that a branch is not proof of merge count with the first one in.
-	const gitLinksHead = [GIT_LINKS_HEADING, GIT_LINKS_LEAD];
-	const gitLinkRows = parts.gitLinks?.rows ?? [];
-	const gitLinkIn: boolean[] = [];
-	const gitLinkLines: string[] = [];
-	for (const link of gitLinkRows) {
-		const line = gitLinkLine(link);
-		const cost =
-			size(line) +
-			(gitLinkLines.length === 0 ? gitLinksHead.reduce((sum, part) => sum + size(part) + 1, 1) : 0);
-		const fits = cost <= room();
-		gitLinkIn.push(fits);
-		if (fits) {
-			used += cost;
-			gitLinkLines.push(line);
-		}
-	}
-
 	// 5. The issue body.
 	const body = fillText("", parts.body, room());
 	used += body.state === "whole" || body.state === "cut" ? size(body.rendered) + 1 : 0;
@@ -305,6 +286,26 @@ export function renderContextPack(parts: ContextPackParts): ContextPackResult {
 			used += cost;
 			commentsIn++;
 			commentIn[i] = true;
+		}
+	}
+
+	// 5c. The issue's current Git links (ADR 0028), newest first, each whole or not at all, after the comments so they never
+	// push out the body, the project instructions or a comment; the heading and the line that a branch is not proof of
+	// merge count with the first one in.
+	const gitLinksHead = [GIT_LINKS_HEADING, GIT_LINKS_LEAD];
+	const gitLinkRows = parts.gitLinks?.rows ?? [];
+	const gitLinkIn: boolean[] = [];
+	const gitLinkLines: string[] = [];
+	for (const link of gitLinkRows) {
+		const line = gitLinkLine(link);
+		const cost =
+			size(line) +
+			(gitLinkLines.length === 0 ? gitLinksHead.reduce((sum, part) => sum + size(part) + 1, 1) : 0);
+		const fits = cost <= room();
+		gitLinkIn.push(fits);
+		if (fits) {
+			used += cost;
+			gitLinkLines.push(line);
 		}
 	}
 

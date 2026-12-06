@@ -5587,13 +5587,13 @@ describe("issue evidence (ADR 0026, SHIP-329.3)", () => {
 		});
 	});
 
-	it("shows a record's commit beside the issue's newest branch head when they differ, informational", async () => {
+	it("shows a record's commit beside the head the issue's branch was linked at when they differ, informational", async () => {
 		const check = {
 			link: "ATL-1-g1",
-			against: "branch_head",
+			against: "linked_head",
 			commit: "9d81b07c3e5f",
 			same: false,
-			text: "made at 4f1e2ab; the branch head is now 9d81b07",
+			text: "made at 4f1e2ab; branch atl-44 was linked at 9d81b07",
 		} as const;
 		const moved = record(2, { commit: "4f1e2ab", commit_check: check });
 		const api = fakeApi({
@@ -5613,10 +5613,10 @@ describe("issue evidence (ADR 0026, SHIP-329.3)", () => {
 		const out = await run(["issue", "evidence", "ATL-1"], api);
 		expect(out.code).toBe(0);
 		expect(out.stdout).toContain(
-			"passed, observed  ATL-1-ev2  ci: ci: run 812\n  made at 4f1e2ab; the branch head is now 9d81b07\n",
+			"passed, observed  ATL-1-ev2  ci: ci: run 812\n  made at 4f1e2ab; branch atl-44 was linked at 9d81b07\n",
 		);
 		expect(out.stdout).toContain(
-			"Commit    4f1e2ab (made at 4f1e2ab; the branch head is now 9d81b07)",
+			"Commit    4f1e2ab (made at 4f1e2ab; branch atl-44 was linked at 9d81b07)",
 		);
 		expect(out.stdout).not.toContain("stale");
 	});

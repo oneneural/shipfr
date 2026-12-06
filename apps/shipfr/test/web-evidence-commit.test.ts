@@ -9,7 +9,7 @@ import { shipfr, startService } from "./service-harness.ts";
 import { browser, js, shows } from "./web-harness.ts";
 
 // SHIP-331.5 (ADR 0028, call E): on the issue page, a criterion's current evidence names the commit it was made at
-// when the issue's newest branch head differs, in a real browser (web-harness.ts) against the built binary and web
+// when the head the issue's branch was linked at differs, in a real browser (web-harness.ts) against the built binary and web
 // build, in light and dark with axe (axe.ts). Informational: the record still stands.
 
 const ATLAS_UID = "019b3fa1-2ce8-7000-8000-000000000001";
@@ -24,9 +24,9 @@ async function accessible(page: Page, where: string): Promise<void> {
 	expect(lines, where).toStrictEqual([]);
 }
 
-describe.skipIf(browser === null)("evidence beside the branch head (SHIP-331.5)", () => {
+describe.skipIf(browser === null)("evidence beside the linked branch head (SHIP-331.5)", () => {
 	it.each(["light", "dark"] as const)(
-		"says the record was made at another commit than the branch head now, and keeps it current (%s)",
+		"says the record was made at another commit than the branch was linked at, and keeps it current (%s)",
 		async (colorScheme) => {
 			const m = machine();
 			const atlas = m.project("atlas");
@@ -112,7 +112,7 @@ describe.skipIf(browser === null)("evidence beside the branch head (SHIP-331.5)"
 					page,
 					`${criterion$("AC-1")}.querySelector("[data-evidence-commit]").textContent`,
 				),
-			).toBe("Made at 4f1e2ab; the branch head is now 9d81b07");
+			).toBe("Made at 4f1e2ab; branch atl-share was linked at 9d81b07");
 			// Informational only: nothing goes stale, and a criterion without a commit says nothing of it.
 			expect(await js(page, `${criterion$("AC-1")}.querySelector("[data-evidence-stale]")`)).toBe(
 				null,

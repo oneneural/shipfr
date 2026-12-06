@@ -176,8 +176,8 @@ function recordLines(record: EvidenceView, ctx: HumanContext): string[] {
 }
 
 /**
- * A record's commit, and beside it the issue's newest branch head or merge commit when that differs (ADR 0028):
- * "4f1e2ab9c0d1 (made at 4f1e2ab; the branch head is now 9d81b07)". Informational: it never makes the record stale.
+ * A record's commit, and beside it the issue's newest linked head or merge commit when that differs (ADR 0028):
+ * "4f1e2ab9c0d1 (made at 4f1e2ab; branch atl-44 was linked at 9d81b07)". Informational: it never makes the record stale.
  */
 function commitText(commit: string, check: EvidenceCommitCheck | null): string {
 	return check === null || check.same ? commit : `${commit} (${check.text})`;

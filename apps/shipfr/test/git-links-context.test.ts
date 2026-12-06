@@ -17,8 +17,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { machine, success } from "./harness.ts";
 import { bin } from "./service-harness.ts";
 
-// SHIP-331.5, ADR 0028: an issue's Git links in the context pack, and an evidence record's commit set beside the
-// issue's newest branch head, informational only, in the CLI and MCP; the export carries the link files.
+// SHIP-331.5, ADR 0028: an issue's Git links in the context pack, and an evidence record's commit set beside the head
+// the issue's branch was linked at, informational only, in the CLI and MCP; the export carries the link files.
 
 type M = ReturnType<typeof machine>;
 
@@ -73,7 +73,7 @@ function commit(code: string, git: (...args: string[]) => string, name: string):
 }
 
 describe("Git links in the context pack and beside evidence (SHIP-331.5)", () => {
-	it("shows evidence made at an older head beside the branch's head now, in every CLI read and MCP, and packs the links", async () => {
+	it("shows evidence made at another commit beside the head the branch was linked at, in every CLI read and MCP, and packs the links", async () => {
 		const m = machine();
 		const project = m.project("atlas");
 		expect((await m.run(["project", "add"], project)).code).toBe(0);
@@ -119,17 +119,17 @@ describe("Git links in the context pack and beside evidence (SHIP-331.5)", () =>
 		expect(added.data.evidence.commit_check).toMatchObject({ link: `${ref}-g1`, same: true });
 		expect(added.data.criteria[0]?.current).not.toHaveProperty("commit_check");
 
-		// The branch moves on and is linked again: the record is now behind it, and still current.
+		// The branch is linked again at a new commit: the record's commit differs from it, worded without an order.
 		const second = commit(code, git, "revoke.ts");
 		const relinked = success<GitLinkAdd>(
 			await inCode(["issue", "link", ref, "--checkout", "--json"]),
 		);
 		const key = relinked.data.link.repository;
 		expect(key).not.toBe(null);
-		const note = `made at ${first.slice(0, 7)}; the branch head is now ${second.slice(0, 7)}`;
+		const note = `made at ${first.slice(0, 7)}; branch atl-share was linked at ${second.slice(0, 7)}`;
 		const check = {
 			link: `${ref}-g2`,
-			against: "branch_head",
+			against: "linked_head",
 			commit: second,
 			same: false,
 			text: note,

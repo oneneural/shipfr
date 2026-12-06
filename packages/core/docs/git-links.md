@@ -51,7 +51,7 @@ No claim is checked and the issue file is never written.
   `folderFor` picks each one's folder: the binding's checkout on this machine, else the project folder or the caller's folder whose `origin` is the link's remote; a link naming neither asks the project's only bound checkout, else the caller's folder. Each folder gets one `git.places` call.
   `none` and no folder are `no_repository`, `unavailable` is `git_unavailable` with Git's message; `proofOf` words the answer as ADR 0028's table says. A pull request's state is told by the first actor of the newest run of records with that state (`toldBy`); a branch is never worded merged.
 - **The context pack** reads them as `issue show` does, with the local check from the project folder instead of the caller's, and lists the current ones newest first in its Git links section ([the context pack](context.md)).
-- **Evidence** is compared with the newest current link's branch head or merge commit, from the files alone ([evidence](evidence.md#beside-the-issues-git-links)).
+- **Evidence** is compared with the newest current link's linked head or merge commit, from the files alone ([evidence](evidence.md#beside-the-issues-git-links)).
 - **Derived links** (`derivedLinks`): the issue's execution files, and in each its newest Handoff or Submitted entry with a `Branch` or `Revision` fact, newest execution first. An executions folder that can't be read gives none.
 
 ## Changes made outside ShipFR
