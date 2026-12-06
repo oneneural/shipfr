@@ -60,6 +60,10 @@ import {
 	linkIssueRefs,
 	markCallouts,
 	RECORD_REF_PROPERTY,
+	slugify,
+	WIKI_SECTION_PROPERTY,
+	WIKI_TARGET_PROPERTY,
+	wikiLinks,
 } from "./markdown-extras.ts";
 import { Progress } from "./progress.tsx";
 import { StatusIcon } from "./status-icon.tsx";
@@ -275,7 +279,21 @@ export interface IssueRefs {
 	open(href: string): void;
 	readonly records?: ReadonlySet<string>;
 	findRecord?(id: string): RecordRefTarget | null;
+	/** Where a wiki link's target leads (ADR 0027); null while the project's documents aren't known yet. */
+	findWiki?(target: string): WikiTarget | null;
 }
+
+/** Where a wiki link leads: one of the project's documents, or why none (several have the name or ID, or none). */
+export type WikiTarget =
+	| {
+			readonly kind: "document";
+			readonly path: string;
+			readonly title: string;
+			/** The document's page in the app, at a section's slug when given. */
+			href(slug: string | null): string;
+	  }
+	| { readonly kind: "ambiguous"; readonly paths: readonly string[] }
+	| { readonly kind: "missing" };
 
 /** The page's issue IDs, read through context so the body isn't parsed again when a status changes. */
 const IssueRefsContext = createContext<IssueRefs | undefined>(undefined);
@@ -336,6 +354,65 @@ function RecordRefLink({ id }: { id: string }): ReactElement {
 				<span className="text-muted-foreground">· {target.status}</span>
 			)}
 		</a>
+	);
+}
+
+/**
+ * A wiki link (ADR 0027): a link to the document its target names, opened in the app, at the section's heading when it
+ * names one (slugged as headings are); `[[#section]]` is a section of this document. Shown as its text while the
+ * project's documents load; a target no document is, or one several are, is marked text that says why.
+ */
+function WikiLink({
+	target,
+	section,
+	docLinks,
+	children,
+}: {
+	target: string;
+	section: string;
+	docLinks: DocLinks | undefined;
+	children: ReactNode;
+}): ReactElement {
+	const refs = useContext(IssueRefsContext);
+	const slug = section === "" ? null : slugify(section, new Map());
+	const link = (page: string, open: (page: string) => void, title?: string): ReactElement => (
+		<a
+			href={page}
+			data-wiki-link={target}
+			title={title}
+			className={LINK_CLASS}
+			onClick={(event) => {
+				if (!plainClick(event)) return;
+				event.preventDefault();
+				open(page);
+			}}
+		>
+			{children}
+		</a>
+	);
+	if (target === "") {
+		const page = slug === null ? null : (docLinks?.resolve(`#${encodeURIComponent(slug)}`) ?? null);
+		if (page === null || docLinks === undefined) return <>{children}</>;
+		return link(page, docLinks.open);
+	}
+	const found = refs?.findWiki?.(target) ?? null;
+	if (refs === undefined || found === null) return <>{children}</>;
+	if (found.kind === "document") {
+		return link(found.href(slug), docLinks?.open ?? refs.open, found.title);
+	}
+	const why =
+		found.kind === "missing"
+			? `No document of this project is “${target}”.`
+			: `“${target}” names more than one document: ${found.paths.join(", ")}.`;
+	return (
+		<span
+			data-wiki-broken={found.kind}
+			title={why}
+			className="cursor-help text-muted-foreground underline decoration-destructive decoration-dotted underline-offset-4"
+		>
+			{children}
+			<span className="sr-only"> ({why})</span>
+		</span>
 	);
 }
 
@@ -575,6 +652,19 @@ function markdownComponents(variant: MarkdownVariant, docLinks: DocLinks | undef
 	return {
 		...SHARED,
 		a: ({ node, ...props }) => {
+			const wiki = node?.properties?.[WIKI_TARGET_PROPERTY];
+			if (typeof wiki === "string") {
+				const section = node?.properties?.[WIKI_SECTION_PROPERTY];
+				return (
+					<WikiLink
+						target={wiki}
+						section={typeof section === "string" ? section : ""}
+						docLinks={docLinks}
+					>
+						{props.children}
+					</WikiLink>
+				);
+			}
 			const ref = node?.properties?.[ISSUE_REF_PROPERTY];
 			if (typeof ref === "string") return <IssueRefLink id={ref} />;
 			const record = node?.properties?.[RECORD_REF_PROPERTY];
@@ -752,7 +842,7 @@ const keepUrl = (url: string): string => url;
 type Pluggable = NonNullable<Options["remarkPlugins"]>[number];
 
 /** GFM, then the extras (./markdown-extras.ts); the issue IDs and criteria headings join per page (`Markdown`). */
-const REMARK: Pluggable[] = [remarkGfm, groupDetails, markCallouts, anchorHeadings];
+const REMARK: Pluggable[] = [remarkGfm, wikiLinks, groupDetails, markCallouts, anchorHeadings];
 
 /** The hast property a top-level heading carries (`markBodyHeadings`): its line in the body, for appending under it. */
 const BODY_LINE_PROPERTY = "dataBodyLine";

@@ -1,7 +1,8 @@
 import type { DocumentBacklink, LinkedIssue, ProjectDetail } from "@shipfr/contracts";
+import { isRecordTarget, resolveWikiTarget, wikiIndex, wikiNameKey } from "@shipfr/markdown";
 import { inBatches } from "./batches.ts";
-import { bodyDocumentLinks, folderOf } from "./doc-links.ts";
-import { collectDocuments, readDocumentFile, resolveMounts } from "./docs.ts";
+import { bodyDocumentLinks, bodyWikiTargets, folderOf } from "./doc-links.ts";
+import { collectDocuments, readDocumentFile, readRecords, resolveMounts } from "./docs.ts";
 import { compareIssueIds, fileNameId } from "./issue-ids.ts";
 import { ISSUES_FOLDER, viewIssue } from "./issue-view.ts";
 import type { ContentReader, IndexedDocument, IndexedIssue, SearchIndex } from "./ports.ts";
@@ -17,10 +18,69 @@ export type BacklinkPorts = {
 	readonly index: Pick<SearchIndex, "issueLinks" | "documentLinks">;
 };
 
+/** The document whose backlinks are asked for: its listed path and its record ID, if it has one. */
+export interface LinkedTarget {
+	readonly path: string;
+	readonly id: string | null;
+}
+
+/** Whether any of a body's wiki targets names the document asked about (`wikiMatcher`). */
+export type WikiMatch = (targets: readonly string[]) => Promise<boolean>;
+
+/**
+ * Whether a wiki target names `target` (ADR 0027), by `resolveWikiTarget` over the project's documents as they are
+ * now. Most targets are told apart by their text alone: only one that is the document's path, its record ID or its
+ * file name can name it. For one of the last two, the documents are walked (no file opened), and, for a target of a
+ * record ID's form, their record IDs read, once per call; each target is decided once.
+ */
+export function wikiMatcher(
+	ports: Pick<BacklinkPorts, "content">,
+	project: ProjectDetail,
+	target: LinkedTarget,
+): WikiMatch {
+	const key = wikiNameKey(target.path);
+	let listed: Promise<string[]> | null = null;
+	let ids: Promise<ReadonlyMap<string, readonly string[]>> | null = null;
+	const decided = new Map<string, Promise<boolean>>();
+	const listing = (): Promise<string[]> => {
+		listed ??= resolveMounts(ports.content, project).then(async (mounts) => [
+			...(await collectDocuments(ports.content, project, mounts)).owner.keys(),
+		]);
+		return listed;
+	};
+	const recordIds = (): Promise<ReadonlyMap<string, readonly string[]>> => {
+		ids ??= readRecords(ports.content, project).then((records) => records.ids);
+		return ids;
+	};
+	const decide = async (wiki: string): Promise<boolean> => {
+		if (wiki === target.path) return true;
+		const record = isRecordTarget(wiki);
+		const mayName = !wiki.includes("/") && wikiNameKey(wiki) === key;
+		if (!mayName && !(record && wiki === target.id)) return false;
+		const index = wikiIndex((await listing()).map((path) => ({ path, id: null })));
+		const resolved = resolveWikiTarget(wiki, {
+			...index,
+			ids: record ? await recordIds() : index.ids,
+		});
+		return resolved.kind === "document" && resolved.path === target.path;
+	};
+	return async (targets) => {
+		for (const wiki of targets) {
+			let answer = decided.get(wiki);
+			if (answer === undefined) {
+				answer = decide(wiki);
+				decided.set(wiki, answer);
+			}
+			if (await answer) return true;
+		}
+		return false;
+	};
+}
+
 /**
  * The project's issues that link `path` (a listed document path), by readable number: through their `documents` list
- * (ADR 0010) or a Markdown link in their body, resolved against the project root (ADR 0027). The reverse side of a
- * link, derived and never stored on the document. The index holds every issue's links (ADR 0011);
+ * (ADR 0010), or a Markdown link or a wiki link in their body, resolved against the project root (ADR 0027). The
+ * reverse side of a link, derived and never stored on the document. The index holds every issue's links (ADR 0011);
  * they are trusted only for an issue file whose stamp is still the one indexed, and every other issue file (changed,
  * new, or all of them without a usable index) is read here. So the answer is never stale, and nothing is written:
  * not the index either, which only search and rebuild write.
@@ -29,6 +89,7 @@ export async function linkedIssues(
 	ports: BacklinkPorts,
 	project: ProjectDetail,
 	path: string,
+	wiki: WikiMatch,
 ): Promise<{ readonly issues: readonly LinkedIssue[] }> {
 	const stamped = await ports.content.stampIssueFiles(project.path);
 	if (stamped.kind !== "read") return { issues: [] };
@@ -42,16 +103,20 @@ export async function linkedIssues(
 	const found = await inBatches(stamped.files, async ({ name, stamp }) => {
 		const known = indexed?.get(name);
 		if (known !== undefined && known.stamp === stamp) {
-			return known.links.includes(path) || known.bodyLinks.includes(path)
+			return known.links.includes(path) ||
+				known.bodyLinks.includes(path) ||
+				(await wiki(known.wikiLinks))
 				? linkedOf(name, known)
 				: null;
 		}
 		const read = await ports.content.readIssueFile(project.path, name);
 		if (read.kind === "missing") return null;
 		const { detail } = viewIssue(name, read);
+		const body = detail.body ?? "";
 		const linked =
 			detail.documents.some((entry) => entry.normalize("NFC") === path) ||
-			bodyDocumentLinks(detail.body ?? "", "").some((link) => link.path === path);
+			bodyDocumentLinks(body, "").some((link) => link.path === path) ||
+			(await wiki(bodyWikiTargets(body).map((link) => link.target)));
 		return linked ? linkedOf(name, detail) : null;
 	});
 	const issues = found.filter((issue): issue is LinkedIssue => issue !== null);
@@ -59,15 +124,16 @@ export async function linkedIssues(
 }
 
 /**
- * The project's other documents whose body links `path` (a listed document path) with a relative Markdown link, by
- * path (ADR 0027). Every document `doc list` lists is considered, walked without opening a file; the index's links are
- * trusted only for a document whose stamp is still the one indexed, and every other document (changed, new, or all of
- * them without a usable index) is read here. So, like `linkedIssues`, it is never stale and writes nothing.
+ * The project's other documents whose body links `path` (a listed document path) with a relative Markdown link or a
+ * wiki link, by path (ADR 0027). Every document `doc list` lists is considered, walked without opening a file; the
+ * index's links are trusted only for a document whose stamp is still the one indexed, and every other document
+ * (changed, new, or all of them without a usable index) is read here. So, like `linkedIssues`, it is never stale and writes nothing.
  */
 export async function linkedDocuments(
 	ports: BacklinkPorts,
 	project: ProjectDetail,
 	path: string,
+	wiki: WikiMatch,
 ): Promise<readonly DocumentBacklink[]> {
 	const { owner } = await collectDocuments(
 		ports.content,
@@ -86,14 +152,16 @@ export async function linkedDocuments(
 		async ([from, { mount, file }]): Promise<DocumentBacklink | null> => {
 			const known = indexed?.get(from);
 			if (known !== undefined && known.stamp === file.stamp && known.title !== null) {
-				return known.bodyLinks.includes(path)
+				return known.bodyLinks.includes(path) || (await wiki(known.wikiLinks))
 					? { path: from, mount: mount.mount.key, title: known.title }
 					: null;
 			}
 			const read = await readDocumentFile(ports.content, project, mount.mount, file);
 			if (read.kind === "skipped") return null;
-			const links = bodyDocumentLinks(read.document.body, folderOf(from));
-			return links.some((link) => link.path === path)
+			const { body } = read.document;
+			const links = bodyDocumentLinks(body, folderOf(from));
+			return links.some((link) => link.path === path) ||
+				(await wiki(bodyWikiTargets(body).map((link) => link.target)))
 				? { path: from, mount: mount.mount.key, title: read.document.title }
 				: null;
 		},

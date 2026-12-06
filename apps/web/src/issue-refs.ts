@@ -1,9 +1,15 @@
 import type { DocumentSummary, IssueList, ProjectSummary } from "@shipfr/contracts";
+import { resolveWikiTarget, wikiIndex } from "@shipfr/markdown/wiki-links";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useMemo } from "react";
 import { docsQuery, issuesQuery, projectsQuery } from "./api.ts";
-import type { IssueRefs, IssueRefTarget, RecordRefTarget } from "./components/markdown.tsx";
+import type {
+	IssueRefs,
+	IssueRefTarget,
+	RecordRefTarget,
+	WikiTarget,
+} from "./components/markdown.tsx";
 import { mayNameRecords, referencedKeys } from "./components/markdown-extras.ts";
 import { docHref } from "./docs.ts";
 import { projectRef } from "./state.ts";
@@ -63,6 +69,29 @@ export function recordTargets(
 	return targets;
 }
 
+/**
+ * Where a wiki link's target leads among the project's documents (ADR 0027), by the rule the CLI and the index use
+ * (`resolveWikiTarget`): a record ID, then a path from the project root, then a file name.
+ */
+export function wikiTargets(
+	documents: readonly Pick<DocumentSummary, "id" | "path" | "title">[],
+	projectRefInUrl: string,
+): (target: string) => WikiTarget {
+	const index = wikiIndex(documents);
+	const titles = new Map(documents.map((document) => [document.path, document.title]));
+	return (target) => {
+		const found = resolveWikiTarget(target, index);
+		if (found.kind !== "document") return found;
+		const { path } = found;
+		return {
+			kind: "document",
+			path,
+			title: titles.get(path) ?? path,
+			href: (slug) => docHref(projectRefInUrl, path, slug),
+		};
+	};
+}
+
 const NO_KEYS: ReadonlySet<string> = new Set();
 const NO_RECORDS: ReadonlyMap<string, RecordRefTarget> = new Map();
 
@@ -75,13 +104,18 @@ const listsOf = (results: readonly { data: IssueList | undefined }[]): (IssueLis
  * each issue from its project's list, `issuesQuery`, the same query the issues view reads: one request per project
  * the text names, none when it is in the cache already (the issue page's own project always is), and never one per ID.
  * Events refresh those lists, so a status shown here stays live. With `projectUid`, the record IDs of that project's
- * documents too (SHIP-282.11), from `docsQuery`, read only when the text has something of a record ID's form.
+ * documents too (SHIP-282.11), from `docsQuery`, read only when the text has something of a record ID's form, and
+ * where its wiki links lead (ADR 0027), from the same list, read when the text has `[[`.
  */
 export function useIssueRefs(text: string, projectUid?: string): IssueRefs {
 	const navigate = useNavigate();
 	const projects = useQuery(projectsQuery).data?.projects;
 	const wantsRecords = projectUid !== undefined && mayNameRecords(text);
-	const docs = useQuery({ ...docsQuery(projectUid ?? ""), enabled: wantsRecords }).data;
+	const wantsWiki = projectUid !== undefined && text.includes("[[");
+	const docs = useQuery({
+		...docsQuery(projectUid ?? ""),
+		enabled: wantsRecords || wantsWiki,
+	}).data;
 	const records = useMemo(
 		() =>
 			!wantsRecords || docs === undefined
@@ -90,6 +124,13 @@ export function useIssueRefs(text: string, projectUid?: string): IssueRefs {
 		[wantsRecords, docs],
 	);
 	const recordIds = useMemo((): ReadonlySet<string> => new Set(records.keys()), [records]);
+	const wiki = useMemo(
+		() =>
+			!wantsWiki || docs === undefined
+				? null
+				: wikiTargets(docs.documents, projectRef(docs.project)),
+		[wantsWiki, docs],
+	);
 	const byKey = useMemo(() => projectsByKey(projects ?? []), [projects]);
 	const keys = useMemo(
 		(): ReadonlySet<string> => (byKey.size === 0 ? NO_KEYS : new Set(byKey.keys())),
@@ -111,7 +152,8 @@ export function useIssueRefs(text: string, projectUid?: string): IssueRefs {
 			open: (href) => void navigate({ href }),
 			records: recordIds,
 			findRecord: (id) => records.get(id) ?? null,
+			findWiki: (target) => wiki?.(target) ?? null,
 		}),
-		[keys, targets, navigate, records, recordIds],
+		[keys, targets, navigate, records, recordIds, wiki],
 	);
 }

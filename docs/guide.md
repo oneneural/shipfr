@@ -119,6 +119,7 @@ Every change is kept in this machine's activity log for 90 days (at most 100,000
 ### Documents, decisions and search
 
 A project's docs are mounted where they are, never copied, and linked from its issues. In the web app a long document has a table of contents beside it, and a link to `other.md#section` or `#section` lands on that heading.
+A wiki link names a document by record ID, path or file name: `[[decision-3]]`, `[[docs/releasing.md]]`, `[[releasing#tags|the tags]]`. ShipFR opens it in the web app and counts it under the document's Linked from; one that names no document, or more than one, is marked. Outside ShipFR it shows as written.
 Edit (or E) opens a document's Markdown source, frontmatter included; ⌘S saves exactly what you typed, keeping the file's line endings. If the file changes on disk while you edit, your text is kept and the editor offers theirs. A mount with `editable: false` stays read-only and says so.
 
 <picture>

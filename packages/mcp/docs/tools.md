@@ -47,7 +47,7 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   - `data`: `DocList` with this page's `documents` (each with its `path`, `title`, `revision`, and record `id` and `status` or null), every `mount` with its state and count, `skipped`, `total`, `next_cursor`
 - `doc_show`, as `shipfr doc show`
   - Arguments: `path` (relative to the project root, as `doc_list` gives it, or a record ID such as `decision-1`)
-  - `data`: `DocShow`: the document's `frontmatter`, `body`, `title` and `revision`, `linked_documents`: the other documents whose body links to it with a relative Markdown link, and `linked_issues`: the issues that link to it through `documents` or their body ([ADR 0027](../../../docs/adr/0027-connected-documents.md))
+  - `data`: `DocShow`: the document's `frontmatter`, `body`, `title` and `revision`, `linked_documents`: the other documents whose body links to it with a relative Markdown link or a wiki link, and `linked_issues`: the issues that link to it through `documents` or their body ([ADR 0027](../../../docs/adr/0027-connected-documents.md))
 - `search`, as `shipfr search`
   - Arguments: `query?`, `kind?` (`issue`, `document`, `comment`, any of them), `type?`, `status?` (a state's slug or label, or a category), `label?` (all must match), `assignee?`, `claimed_by?`, `all?`, `archived?` (with `all`: search archived projects too), `limit?` (1 to 100, default 20), `cursor?` (bound to the query and the filters)
   - With a filter and no `query`, it lists what the filter keeps; an unknown status or type is `invalid_input` with the known ones in `details.allowed`

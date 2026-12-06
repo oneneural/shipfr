@@ -1360,6 +1360,12 @@ export interface IndexEntry {
 	 * first line naming it; empty for a comment. Derived from the body alone, so true until the file changes.
 	 */
 	readonly bodyLinks: readonly IndexBodyLink[];
+	/**
+	 * The wiki links an issue's or a document's body writes (ADR 0027, `bodyWikiTargets`): each target once, as written
+	 * (NFC), with the first line naming it; empty for a comment. Kept raw and resolved when read, since which document
+	 * a name or a record ID means changes with the other files.
+	 */
+	readonly wikiLinks: readonly IndexWikiLink[];
 	/** An issue's `blocked_by` as its file holds it, for the lookup by UID (SHIP-300.3); empty for a document. */
 	readonly blockedBy: readonly string[];
 	/**
@@ -1400,6 +1406,14 @@ export interface IndexBodyLink {
 	/** Relative to the project root, NFC; not checked against the project's documents. */
 	readonly path: string;
 	/** The first line of the body that links it, from 1. */
+	readonly line: number;
+}
+
+/** A wiki link's target as a body writes it (ADR 0027), not yet resolved. */
+interface IndexWikiLink {
+	/** Trimmed, NFC; never empty. */
+	readonly target: string;
+	/** The first line of the body that writes it, from 1. */
 	readonly line: number;
 }
 
@@ -1603,6 +1617,8 @@ export interface IndexedIssue {
 	readonly links: readonly string[];
 	/** The document paths its body links to (ADR 0027), in NFC. */
 	readonly bodyLinks: readonly string[];
+	/** The wiki targets its body writes, raw (ADR 0027), in NFC. */
+	readonly wikiLinks: readonly string[];
 	readonly blockedBy: readonly string[];
 	readonly parentUid: string | null;
 }
@@ -1615,6 +1631,8 @@ export interface IndexedDocument {
 	readonly title: string | null;
 	/** The document paths its body links to, in NFC. */
 	readonly bodyLinks: readonly string[];
+	/** The wiki targets its body writes, raw, in NFC. */
+	readonly wikiLinks: readonly string[];
 }
 
 /** What `inspect` finds: the file's state and, when it can be read, each project's stamps and time. */

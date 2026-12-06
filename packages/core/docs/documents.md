@@ -3,7 +3,7 @@
 How core mounts a project's documentation where it is,
 reads it and writes it ([ADR 0010](../../../docs/adr/0010-documents-are-mounted-in-place-and-linked-by-path.md); writes and record IDs [ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#writable-documents)).
 Code: `src/doc-paths.ts` (path form), `src/exclusions.ts`, `src/mounts.ts` (the `documentation` value), `src/docs.ts` (`listDocs`, `showDoc`, `findDocument`, `findDocumentOrRecord`), `src/record-ids.ts` (record IDs and their keys), `src/write-docs.ts` (`createDoc`, `updateDoc`), `src/append-doc.ts` (`appendDoc`),
-`src/mount-docs.ts` (`mountDocs`, `unmountDocs`), and for links `src/links.ts` (`resolveLinks`), `src/doc-links.ts` (`bodyDocumentLinks`), `src/relative-address.ts` (`resolveAddress`) and `src/backlinks.ts` (`linkedIssues`, `linkedDocuments`).
+`src/mount-docs.ts` (`mountDocs`, `unmountDocs`), and for links `src/links.ts` (`resolveLinks`), `src/doc-links.ts` (`bodyDocumentLinks`, `bodyWikiTargets`), `src/relative-address.ts` (`resolveAddress`) and `src/backlinks.ts` (`linkedIssues`, `linkedDocuments`, `wikiMatcher`).
 
 ## Mounts
 
@@ -131,14 +131,19 @@ An issue links documents through its `documents` list: paths relative to the pro
 
 ## Links between documents
 
-A body links a document with an ordinary relative Markdown link ([ADR 0027](../../../docs/adr/0027-connected-documents.md)): `[the guide](../guide.md#install)` in a document, `[the spec](docs/spec.md)` in an issue body.
+A body links a document with an ordinary relative Markdown link ([ADR 0027](../../../docs/adr/0027-connected-documents.md)): `[the guide](../guide.md#install)` in a document, `[the spec](docs/spec.md)` in an issue body; or with a wiki link, `[[decision-3]]`, `[[docs/guide.md#install]]`, `[[guide|the guide]]`.
 
 - **What counts** (`bodyDocumentLinks`): inline links and reference definitions (`readLinks` in markdown; code spans, fenced and indented code, HTML and images never), whose address, before any `?` or `#`, ends in `.md` or `.markdown` (any case).
   The address is resolved by `resolveAddress`, the rule images follow and the web app's `resolveDocLink` mirrors: against the document's folder, or the project root for an issue body; a scheme, `/` or `\` first, a backslash, a bad `%` escape or a climb above the root is no link; each segment is decoded once; the result is NFC.
   Each path counts once per body, with the first line (in the body) that names it. A link to a section of the same page (`#install`) is none.
 - **Derived from the body alone:** the path is not looked up, so the result holds until that file changes, and the index keeps it with the file's stamp (`IndexEntry.bodyLinks`, schema 8, [search](search.md)).
   Whether the path is a document is decided when it is read.
-- **`doc show`'s `linked_documents`** (`linkedDocuments`): every other document `doc list` lists (the same walk, no file opened), whose body links the shown document's listed path exactly, by path, each with its mount and title.
+- **Wiki links** (`bodyWikiTargets`): `[[target]]`, `[[target#section]]`, `[[target|label]]`, read by `readWikiLinks` in markdown, where CommonMark reads text: never in code spans, fenced or indented code, HTML, an image (`![[x]]`) or a link's text, and `\[[` is an escape.
+  Each target counts once per body (trimmed, NFC), with its first line; a link to a section of the same page (`[[#install]]`) is none.
+  The index keeps the target raw (`IndexEntry.wikiLinks`, schema 9), never resolved: which document a name or a record ID means depends on the other files.
+- **Resolving a wiki target** (`resolveWikiTarget` in markdown, the same code the web app runs), in order: a record ID that one document has (several: ambiguous, and nothing later is tried); a listed path from the project root, exactly; for a target without `/`, a file name without its `.md` or `.markdown` (`[[guide]]` or `[[guide.md]]`), case and Unicode form ignored, that one document has (several: ambiguous). Otherwise it names no document.
+  `wikiMatcher` decides whether a target names the shown document: a target that is not its path, its record ID or its file name is told apart by its text; for the others it walks the documents (no file opened), and reads their record IDs only for a target of a record ID's form, once per `doc show`.
+- **`doc show`'s `linked_documents`** (`linkedDocuments`): every other document `doc list` lists (the same walk, no file opened), whose body links the shown document's listed path exactly, or has a wiki link that names it, by path, each with its mount and title.
   As `linkedIssues`, it reads `SearchIndex.documentLinks` read-only, trusts a row only while the document's stamp is the one indexed, and reads every other document itself, so an edit made outside ShipFR shows at once, without the index or a rebuild. Nothing is written.
   A document's link to itself is left out.
 

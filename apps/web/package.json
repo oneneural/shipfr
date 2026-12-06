@@ -36,6 +36,7 @@
 		"@lezer/markdown": "^1.8.3",
 		"@shipfr/client": "workspace:*",
 		"@shipfr/contracts": "workspace:*",
+		"@shipfr/markdown": "workspace:*",
 		"@tanstack/react-query": "^5.108.4",
 		"@tanstack/react-router": "^1.170.46",
 		"class-variance-authority": "^0.7.1",

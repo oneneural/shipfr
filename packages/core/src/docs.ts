@@ -14,7 +14,7 @@ import {
 	type SkippedFile,
 } from "@shipfr/contracts";
 import { documentRevision, parseDocument } from "@shipfr/markdown";
-import { type BacklinkPorts, linkedDocuments, linkedIssues } from "./backlinks.ts";
+import { type BacklinkPorts, linkedDocuments, linkedIssues, wikiMatcher } from "./backlinks.ts";
 import { checkPathForm, isMarkdownName, isWithin, joinPath, relativeTo } from "./doc-paths.ts";
 import { type Exclusions, exclusionsOf, isDefaultExcluded } from "./exclusions.ts";
 import { refOf } from "./issues.ts";
@@ -167,9 +167,11 @@ export async function showDoc(
 	const found = await findDocumentOrRecord(ports.content, project, asked);
 	if (found.kind === "refused") return refusedDocument(project, asked, found);
 	const document = await withRecordWarnings(ports.content, project, found.document);
+	// One matcher for both, so the documents are walked, and their record IDs read, at most once (ADR 0027).
+	const wiki = wikiMatcher(ports, project, document);
 	const [linked, documents] = await Promise.all([
-		linkedIssues(ports, project, document.path),
-		linkedDocuments(ports, project, document.path),
+		linkedIssues(ports, project, document.path, wiki),
+		linkedDocuments(ports, project, document.path, wiki),
 	]);
 	return success({
 		project: refOf(project),

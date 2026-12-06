@@ -43,9 +43,10 @@ import { errorCode } from "./io-failure.ts";
  * (SHIP-300.4, ADR 0021): comment files, each with its issue's UID (in `parent_uid`), its `actor` and `created_at`. 6
  * (SHIP-311.1): bodies as plain text with their headings (a column of their own and their places), and each issue's
  * `blocked_by` as rows, for ranking by links. 8 (SHIP-330.1, ADR 0027): each link row has its `kind`, an issue's
- * `documents` entry or a link written in an issue's or a document's body, and that body link's `line`.
+ * `documents` entry or a link written in an issue's or a document's body, and that body link's `line`. 9 (SHIP-330.2):
+ * wiki links, raw, as rows of kind `wiki` (their target in `path`), so an index built before them is built again.
  */
-export const INDEX_SCHEMA_VERSION = 8;
+export const INDEX_SCHEMA_VERSION = 9;
 
 /** `PRAGMA application_id`, "SHPI": tells the index from the runtime store ("SHPR") and any other database. */
 const APPLICATION_ID = 0x53485049;
@@ -646,6 +647,9 @@ function put(insert: Inserts, projectUid: string, key: IndexKey, entry: IndexEnt
 	for (const link of entry.bodyLinks) {
 		insert.link.run(id, "body", link.path.normalize("NFC"), link.line);
 	}
+	for (const link of entry.wikiLinks) {
+		insert.link.run(id, "wiki", link.target.normalize("NFC"), link.line);
+	}
 	for (const uid of entry.blockedBy) insert.dep.run(id, uid);
 	if (!entry.searchable) return;
 	insert.text.run(
@@ -690,8 +694,9 @@ const COLUMNS = `e.id, e.project_uid, e.kind, e.path, e.ref_id, e.uid, e.status,
 
 /**
  * How linked an entry is (SHIP-311.1), for ranking between equals: the documents an issue links (its `documents` and,
- * since schema 8, its body's links), its `blocked_by` and the issues of its project it blocks; the issues and documents
- * of its project that link a document; nothing for a comment.
+ * since schema 8, its body's links; since 9, its wiki links), its `blocked_by` and the issues of its project it blocks;
+ * the issues and documents of its project that link a document (a wiki link only when it names the document's path);
+ * nothing for a comment.
  * `CROSS JOIN` keeps SQLite from starting at `entries` by project, which walked every entry of the project for each
  * match: from the link's indexed `uid` or `path` it is a few lookups (SHIP-148: 400 ms to 6 ms for a workspace search).
  */
@@ -1106,7 +1111,8 @@ function readIssueLinks(db: DatabaseSync, projectUid: string): Map<string, Index
 		if (blockedBy === null) continue;
 		const links: string[] = [];
 		const bodyLinks: string[] = [];
-		byId.set(row.id, { documents: links, body: bodyLinks });
+		const wikiLinks: string[] = [];
+		byId.set(row.id, { documents: links, body: bodyLinks, wiki: wikiLinks });
 		issues.set(row.path, {
 			stamp: row.stamp,
 			id: row.ref_id,
@@ -1115,6 +1121,7 @@ function readIssueLinks(db: DatabaseSync, projectUid: string): Map<string, Index
 			status: row.status,
 			links,
 			bodyLinks,
+			wikiLinks,
 			blockedBy,
 			parentUid: row.parent_uid,
 		});
@@ -1125,7 +1132,7 @@ function readIssueLinks(db: DatabaseSync, projectUid: string): Map<string, Index
 	return issues;
 }
 
-/** A project's indexed documents by path, each with the document paths its body links to (ADR 0027). */
+/** A project's indexed documents by path, each with the document paths and wiki targets its body links to (ADR 0027). */
 function readDocumentLinks(db: DatabaseSync, projectUid: string): Map<string, IndexedDocument> {
 	const documents = new Map<string, IndexedDocument>();
 	const rows = db
@@ -1133,14 +1140,15 @@ function readDocumentLinks(db: DatabaseSync, projectUid: string): Map<string, In
 			"SELECT id, path, stamp, title FROM entries WHERE project_uid = ? AND kind = 'document'",
 		)
 		.all(projectUid) as { id: number; path: string; stamp: string; title: string | null }[];
-	const byId = new Map<number, string[]>();
+	const byId = new Map<number, Record<string, string[]>>();
 	for (const row of rows) {
 		const bodyLinks: string[] = [];
-		byId.set(row.id, bodyLinks);
-		documents.set(row.path, { stamp: row.stamp, title: row.title, bodyLinks });
+		const wikiLinks: string[] = [];
+		byId.set(row.id, { body: bodyLinks, wiki: wikiLinks });
+		documents.set(row.path, { stamp: row.stamp, title: row.title, bodyLinks, wikiLinks });
 	}
 	for (const link of linkRows(db, projectUid, "document")) {
-		if (link.kind === "body") byId.get(link.entry_id)?.push(link.path);
+		byId.get(link.entry_id)?.[link.kind]?.push(link.path);
 	}
 	return documents;
 }

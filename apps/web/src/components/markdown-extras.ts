@@ -1,6 +1,12 @@
+import {
+	type WikiLinkNode,
+	wikiLinkFromMarkdown,
+	wikiLinkSyntax,
+} from "@shipfr/markdown/wiki-links";
+
 /**
- * The render-only extras over GitHub-flavoured Markdown (SHIP-273.5): issue IDs as links, GitHub's callouts,
- * `<details>` sections and heading anchors. Each is a remark plugin over the mdast react-markdown builds; none reads
+ * The render-only extras over GitHub-flavoured Markdown (SHIP-273.5): issue IDs as links, wiki links, GitHub's
+ * callouts, `<details>` sections and heading anchors. Each is a remark plugin over the mdast react-markdown builds; none reads
  * raw HTML beyond the exact `<details>` shapes below, so every other tag stays text (apps/web/docs/markdown.md).
  */
 
@@ -107,6 +113,7 @@ const NO_REFS = new Set([
 	"definition",
 	"issueRef",
 	"recordRef",
+	"wikiLink",
 ]);
 
 /** A criterion's ID where an item starts (`AC-2`, `DOD-1:`), which the criterion shows apart: never a link. */
@@ -361,4 +368,63 @@ export function anchorHeadings() {
 		};
 		visit(tree);
 	};
+}
+
+// Wiki links ---------------------------------------------------------------------------------------------------------
+
+/** The hast properties a wiki link's `a` carries (ADR 0027), read by the `a` component: its target and its section. */
+export const WIKI_TARGET_PROPERTY = "dataWikiTarget";
+export const WIKI_SECTION_PROPERTY = "dataWikiSection";
+
+/** A link's text, where a wiki link stays as written: a link never holds another. */
+const IN_LINK = new Set(["link", "linkReference"]);
+
+/** What a wiki link shows: its label, else its target and section as written. */
+export function wikiText(link: Pick<WikiLinkNode, "target" | "section" | "label">): string {
+	if (link.label !== null) return link.label;
+	if (link.section === null) return link.target;
+	return `${link.target}#${link.section}`;
+}
+
+/** The parts of a processor this plugin reads: where remark-parse takes syntax extensions. */
+interface ParserData {
+	micromarkExtensions?: unknown[];
+	fromMarkdownExtensions?: unknown[];
+}
+
+/**
+ * Wiki links (ADR 0027): `[[target#section|label]]` read by `@shipfr/markdown/wiki-links`, the same syntax the CLI,
+ * MCP and the index read, so a wiki link is never in code, raw HTML or an image, and `\[[` is an escape. Each becomes
+ * an `a` with its target and section, shown as its label or as written, which the `a` component resolves against the
+ * project's documents; inside a link's text it stays as written.
+ */
+export function wikiLinks(this: unknown) {
+	const data = (this as { data(): ParserData }).data();
+	data.micromarkExtensions ??= [];
+	data.micromarkExtensions.push(wikiLinkSyntax);
+	data.fromMarkdownExtensions ??= [];
+	data.fromMarkdownExtensions.push(wikiLinkFromMarkdown);
+	const visit = (node: MdNode, inLink: boolean): void => {
+		for (const child of node.children ?? []) {
+			if (child.type !== "wikiLink") {
+				visit(child, inLink || IN_LINK.has(child.type));
+				continue;
+			}
+			const link = child as MdNode & WikiLinkNode;
+			if (inLink) {
+				child.type = "text";
+				child.value = `[[${link.inside}]]`;
+				continue;
+			}
+			child.children = [{ type: "text", value: wikiText(link) }];
+			child.data = {
+				hName: "a",
+				hProperties: {
+					[WIKI_TARGET_PROPERTY]: link.target,
+					[WIKI_SECTION_PROPERTY]: link.section ?? "",
+				},
+			};
+		}
+	};
+	return (tree: MdNode): void => visit(tree, false);
 }
