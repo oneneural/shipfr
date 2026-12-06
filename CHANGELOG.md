@@ -11,6 +11,6 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 - The board opens without signing in, at `http://127.0.0.1:<port>/` and, with network listening on, from another machine on your network. Anyone who can reach the service can read and edit its projects ([ADR 0023](docs/adr/0023-the-board-opens-without-signing-in.md)).
 - The web app is easier to use by keyboard and screen reader: Enter on a focused button presses it instead of opening the selected issue, focus comes back after editing a title or closing the create row, status colours and the document editor's Save shortcut are readable in the light theme, controls are named by what they show, and reduced motion turns animations off.
 
-## 0.1.0-pre.1 to 0.11.0-pre.7 (2026-11-30 to 2026-12-05)
+## 0.1.0-pre.1 to 0.11.0-pre.8 (2026-11-30 to 2026-12-06)
 
 - Pre-releases: issues and docs as Markdown files in your project, the `shipfr` CLI with `--json` output, an MCP server for coding agents, a local service and a web app, with claims, workflows, acceptance criteria, dependencies, search and imports.
