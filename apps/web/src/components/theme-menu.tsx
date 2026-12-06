@@ -31,7 +31,8 @@ export function ThemeMenu({ collapsed }: { collapsed: boolean }): ReactElement {
 					className="flex h-7 w-full items-center gap-2 rounded-sm px-2 text-muted-foreground text-xs outline-none transition-colors duration-100 ease-out hover:bg-muted/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-2 data-popup-open:bg-muted data-popup-open:text-foreground rail:justify-center"
 				>
 					<Icon className="size-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
-					<span className="flex-1 text-left rail:hidden">Theme</span>
+					{/* The space takes no room in the flex row; it keeps "Theme System" two words for the accessible name. */}
+					<span className="flex-1 text-left rail:hidden">Theme</span>{" "}
 					<span className="rail:hidden">{label}</span>
 				</MenuTrigger>
 			</Tooltip>

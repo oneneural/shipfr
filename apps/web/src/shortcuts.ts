@@ -49,15 +49,31 @@ const OPEN_LAYER = ["menu", "dialog", "alertdialog"]
 const NOT_TYPED = new Set(["checkbox", "button", "submit", "reset"]);
 
 /**
+ * What Enter presses itself when it has focus: buttons, links and the controls drawn as them. A list's row (an issue's,
+ * or the selected one on Home and Projects) is left to the list, which opens it and keeps focus in the view.
+ */
+const PRESSED_BY_ENTER = [
+	"button",
+	"summary",
+	"a[href]:not([data-issue]):not([data-selected])",
+	'[role="button"]',
+	'[role="tab"]',
+	'[role="menuitem"]',
+	'[role="option"]',
+].join(", ");
+
+/**
  * Whether a key belongs to something else: typing in a field (a checkbox or a button input is none); a menu or dialog
  * that is open, wherever focus is (one a key opened may not have taken focus yet, and keys never act behind it); a
  * listbox or the button that opens a popup while it is open. A disclosure that is open (a docs folder, the decisions) is no layer: it has no popup. The arrows
- * on the pane's edge move the edge.
+ * on the pane's edge move the edge. Enter on a focused button, link or control presses it, never the list's Open
+ * (SHIP-149).
  */
 function typingOrInLayer(event: KeyboardEvent): boolean {
 	if (document.querySelector(OPEN_LAYER) !== null) return true;
 	const target = event.target instanceof HTMLElement ? event.target : null;
 	if (target === null) return false;
+	if (event.key === "Enter" && target.closest(PRESSED_BY_ENTER) !== null) return true;
 	if (target.isContentEditable || /^(TEXTAREA|SELECT)$/.test(target.tagName)) return true;
 	if (target instanceof HTMLInputElement && !NOT_TYPED.has(target.type)) return true;
 	if (target.closest('[role="separator"]') !== null && event.key.startsWith("Arrow")) return true;

@@ -9,6 +9,7 @@ import {
 import { AlertTriangle, Check, Plus, X } from "lucide-react";
 import {
 	type ElementType,
+	Fragment,
 	type ReactElement,
 	type ReactNode,
 	useEffect,
@@ -33,7 +34,8 @@ const TRIGGER =
 /**
  * A title that edits in place: a click (or Enter while focused) turns it into a field; Enter or leaving it saves, Esc
  * puts it back. An empty title isn't saved, since a title is never cleared. The save carries the title as it was when
- * the field opened, so a change that lands while it is open is a conflict, not overwritten (ADR 0020).
+ * the field opened, so a change that lands while it is open is a conflict, not overwritten (ADR 0020). Enter and Esc
+ * give focus back to the title, so the keyboard carries on from where it was (SHIP-149).
  */
 export function EditableTitle({
 	value,
@@ -53,6 +55,9 @@ export function EditableTitle({
 	/** Whether this opening of the field is still to be saved or put back: Enter, leaving or Esc ends it once. */
 	const active = useRef(false);
 	const input = useRef<HTMLInputElement>(null);
+	const text = useRef<HTMLSpanElement>(null);
+	/** Whether the field closed from the keyboard, so focus goes back to the title rather than the page. */
+	const refocus = useRef(false);
 	const open = (): void => {
 		opened.current = value;
 		active.current = true;
@@ -61,6 +66,10 @@ export function EditableTitle({
 	};
 	useEffect(() => {
 		if (editing) input.current?.select();
+		else if (refocus.current) {
+			refocus.current = false;
+			text.current?.focus();
+		}
 	}, [editing]);
 	const save = (): void => {
 		if (!active.current) return;
@@ -82,10 +91,12 @@ export function EditableTitle({
 					onKeyDown={(event) => {
 						if (event.key === "Enter") {
 							event.preventDefault();
+							refocus.current = true;
 							save();
 						} else if (event.key === "Escape") {
 							event.preventDefault();
 							event.stopPropagation();
+							refocus.current = true;
 							active.current = false;
 							setEditing(false);
 						}
@@ -99,6 +110,7 @@ export function EditableTitle({
 		<Tag className={className}>
 			{/* biome-ignore lint/a11y/useSemanticElements: the heading stays a heading; the button inside it edits it. */}
 			<span
+				ref={text}
 				role="button"
 				tabIndex={0}
 				data-edit-title-text=""
@@ -154,7 +166,7 @@ export function StatusPicker({
 			<MenuTrigger
 				data-edit="status"
 				data-value={status ?? ""}
-				aria-label="Change the status"
+				aria-label={`Status: ${status === null ? "None" : statusLabel(status, states)}`}
 				className={TRIGGER}
 			>
 				<StatusIcon status={status} />
@@ -199,7 +211,7 @@ export function PriorityPicker({
 			<MenuTrigger
 				data-edit="priority"
 				data-value={priority ?? ""}
-				aria-label="Change the priority"
+				aria-label={`Priority: ${priority === null ? "None" : PRIORITY_LABEL[priority]}`}
 				className={TRIGGER}
 			>
 				<PriorityIcon priority={priority} />
@@ -233,6 +245,7 @@ export function PriorityPicker({
 function PickerPopover({
 	field,
 	trigger,
+	name,
 	label,
 	placeholder,
 	children,
@@ -243,6 +256,9 @@ function PickerPopover({
 }: {
 	field: "assignee" | "labels";
 	trigger: ReactNode;
+	/** The trigger's accessible name: the field and the value it shows, so the visible text is part of it. */
+	name: string;
+	/** The search field's accessible name. */
 	label: string;
 	placeholder: string;
 	/** The choices, given a way to close the picker. */
@@ -263,7 +279,7 @@ function PickerPopover({
 	};
 	return (
 		<Popover.Root open={open} onOpenChange={change}>
-			<Popover.Trigger data-edit={field} aria-label={label} className={TRIGGER}>
+			<Popover.Trigger data-edit={field} aria-label={name} className={TRIGGER}>
 				{trigger}
 			</Popover.Trigger>
 			<Popover.Portal>
@@ -351,6 +367,7 @@ export function AssigneePicker({
 		<PickerPopover
 			field="assignee"
 			onOpenChange={opened.onOpenChange}
+			name={`Assignee: ${assignee ?? "Unassigned"}`}
 			label="Change the assignee"
 			placeholder="Assign to…"
 			query={query}
@@ -454,6 +471,7 @@ export function LabelsPicker({
 				opened.onOpenChange(open);
 				if (open) mine.current = opened.seen();
 			}}
+			name={`Labels: ${labels.length === 0 ? "None" : labels.join(", ")}`}
 			label="Change the labels"
 			placeholder="Add a label…"
 			query={query}
@@ -470,12 +488,12 @@ export function LabelsPicker({
 				) : (
 					<span className="flex flex-wrap gap-1 py-1">
 						{labels.map((label) => (
-							<span
-								key={label}
-								className="rounded-sm border px-1.5 text-muted-foreground text-xs leading-5"
-							>
-								{label}
-							</span>
+							// The space between chips takes no room in the flex row, and keeps the names apart as text.
+							<Fragment key={label}>
+								<span className="rounded-sm border px-1.5 text-muted-foreground text-xs leading-5">
+									{label}
+								</span>{" "}
+							</Fragment>
 						))}
 					</span>
 				)

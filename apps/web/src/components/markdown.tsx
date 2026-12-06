@@ -605,6 +605,8 @@ function markdownComponents(variant: MarkdownVariant, docLinks: DocLinks | undef
 					</TaskItem>
 				);
 			}
+			// A read-only box, as in a document: still named by its text (SHIP-149).
+			if (checked !== null) return <TaskItem checked={checked}>{children}</TaskItem>;
 			return (
 				<li
 					className={className === "task-list-item" ? "relative pl-6 [&>p]:my-0" : "pl-0.5"}
@@ -853,18 +855,22 @@ function TaskBox({
 	);
 }
 
-/** A task-list item that is no criterion: its box ticks when the page allows it (SHIP-271.8). */
+/**
+ * A task-list item that is no criterion: its box ticks when the page allows it (SHIP-271.8), and is read-only without
+ * `ticking`. Either way its text names the box.
+ */
 function TaskItem({
 	line,
 	checked,
 	ticking,
 	children,
 }: {
-	line: number;
 	checked: boolean;
-	ticking: BoxTicking;
 	children: ReactNode;
-}): ReactElement {
+} & (
+	| { line: number; ticking: BoxTicking }
+	| { line?: undefined; ticking?: undefined }
+)): ReactElement {
 	const id = useId();
 	const rest = withoutBoxAndId(children, { id: null }, { leading: true });
 	return (
@@ -876,7 +882,11 @@ function TaskItem({
 			<TaskBox
 				checked={checked}
 				aria-labelledby={id}
-				onTick={(next) => ticking.tick(line, next, null)}
+				onTick={
+					ticking === undefined || line === undefined
+						? undefined
+						: (next) => ticking.tick(line, next, null)
+				}
 			/>
 			<span id={id}>{rest}</span>
 		</li>

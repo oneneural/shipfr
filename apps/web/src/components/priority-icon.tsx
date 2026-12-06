@@ -30,7 +30,7 @@ export function PriorityIcon({
 				priority === "urgent"
 					? "text-destructive"
 					: priority === null
-						? "text-muted-foreground/50"
+						? "text-muted-foreground"
 						: "text-foreground/80",
 				className,
 			)}

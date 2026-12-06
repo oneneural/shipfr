@@ -16,6 +16,7 @@ The `web` project covers the pure parts:
 - Home and My work's rules, `src/home.ts`, and the names you go by, `src/me.ts`;
 - the shortcut map's reading, `src/keys.ts`;
 - the first-paint script, `public/theme.js`;
+- the theme's text colours against every surface in both themes, `src/styles.css` (`contrast.test.ts`);
 - the Markdown rendering's safety, highlighting and extras: `src/components/markdown.tsx`, `src/components/markdown-extras.ts` and `src/components/highlight.ts`.
 
 ## The browser tests
@@ -40,9 +41,20 @@ They cover:
 - search, with its keys and the index's state;
 - docs: the tree and its keys, a document and its links, a hostile document and paths outside a mount; `web-doc-live` follows a document's file on disk; `web-doc-edit` edits a document's source and `web-doc-edit-live` edits one that changes on disk;
 - where projects live, bindings, sub-issues, milestones, decisions and record IDs (`web-move`); `web-milestone-live` follows a milestone's file on disk;
-- an issue's comments in order, safely, on the page and in the pane, none, an unreadable one, the earlier ones, a comment found by search, and comments from the CLI, MCP and the files followed live (`web-issue-comments`).
+- an issue's comments in order, safely, on the page and in the pane, none, an unreadable one, the earlier ones, a comment found by search, and comments from the CLI, MCP and the files followed live (`web-issue-comments`);
+- accessibility: axe over every main screen in both themes, the core actions by keyboard with the focus ring, reduced motion, names, focus return and live announcements (`web-accessibility`).
 
 How each browser suite works and what it checks in detail: [apps/shipfr/docs/testing.md](../../shipfr/docs/testing.md#the-browser).
+
+## Accessibility
+
+The app keeps to WCAG 2.2 AA in light and dark (DESIGN.md, [Accessibility](../../../DESIGN.md#accessibility)). It is checked three ways:
+
+- **axe in the browser tests.** `web-accessibility` runs axe-core's WCAG 2.0, 2.1 and 2.2 A and AA rules, color contrast included, on each main screen and its dialogs and menus, in both themes. Any serious or critical violation fails the run with the rule and the elements. A new screen, dialog or menu gets a scan there.
+- **The keyboard and the screen reader's view.** The same suite walks the core actions by keyboard alone and checks the focus ring at each step, reduced motion, and the roles, names, focus return and live announcements.
+- **By hand,** in each UI change: Tab through what changed in both themes, check the ring and that Esc gives focus back, and check a new colour pair with a contrast tool.
+
+axe can't see a state the scans don't reach (a warning only some data shows), so a colour token's contrast is also checked when it is chosen.
 
 ## By hand
 

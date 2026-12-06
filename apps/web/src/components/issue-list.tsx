@@ -155,7 +155,7 @@ export function IssueList({
 								</button>
 							)}
 						</h2>
-						<ul>
+						<ul aria-label={group.label}>
 							{group.issues.map((issue, index) => {
 								const ref = issueRef(issue);
 								const line = lineAt(index);
@@ -340,7 +340,7 @@ function BlockDetail({
 }: {
 	issue: Pick<IssueListItem, "blocked_reason" | "blocked_next_action" | "blocked_owner">;
 }): ReactElement {
-	const missing = "text-muted-foreground/70 italic";
+	const missing = "text-muted-foreground italic";
 	return (
 		<span
 			data-block-detail=""

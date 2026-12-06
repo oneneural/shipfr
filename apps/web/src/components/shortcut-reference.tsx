@@ -85,10 +85,12 @@ export function ShortcutReference(): ReactElement {
 						Every shortcut, by group. Single keys never act while typing in a field, a menu or a
 						dialog.
 					</Dialog.Description>
+					{/* In the tab order, so the keyboard can scroll it when the window is short (WCAG 2.1.1). */}
 					<div
 						ref={body}
-						tabIndex={-1}
-						className="grid min-h-0 flex-1 grid-cols-2 gap-x-8 gap-y-5 overflow-y-auto px-5 py-4 outline-none max-sm:grid-cols-1"
+						// biome-ignore lint/a11y/noNoninteractiveTabindex: a scrolling region the keyboard must reach.
+						tabIndex={0}
+						className="grid min-h-0 flex-1 grid-cols-2 gap-x-8 gap-y-5 overflow-y-auto px-5 py-4 outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring max-sm:grid-cols-1"
 					>
 						{GROUPS.map((group) => (
 							<section
