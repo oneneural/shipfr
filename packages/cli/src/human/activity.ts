@@ -117,6 +117,8 @@ function whatOf(entry: ActivityEntry, states: readonly WorkflowState[] = []): st
 		}
 		case "evidence.changed":
 			return `changed ${entry.evidence === null ? "evidence" : `evidence ${entry.evidence.id}`} on ${issue}`;
+		case "git_link.changed":
+			return `changed ${entry.git_link === null ? "a Git link" : `Git link ${entry.git_link.id}`} on ${issue}`;
 		case "document.saved":
 			return `saved ${entry.document?.path ?? "a document"}`;
 		case "execution.started":

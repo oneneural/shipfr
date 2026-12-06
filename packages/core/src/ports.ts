@@ -67,6 +67,8 @@ export const REVIEWS_SCOPE = "reviews/";
 
 /** As `COMMENTS_SCOPE`, for an evidence file in `.shipfr/evidence/` (ADR 0026): `evidence/<name>`, or `evidence/` for all. */
 export const EVIDENCE_SCOPE = "evidence/";
+/** As `COMMENTS_SCOPE`, for a Git link file in `.shipfr/git-links/` (ADR 0028): `git-links/<name>`, or `git-links/` for all. */
+export const GIT_LINKS_SCOPE = "git-links/";
 
 /** A mount as the service's watching of its folders is given it: its path relative to the root, and its walk's filter. */
 export interface WatchMount {
@@ -206,6 +208,8 @@ export interface ContentReader {
 	listGitLinkFiles(root: string): Promise<IssueFolderRead>;
 	/** One entry of `.shipfr/git-links/`, by name; symbolic links are not followed. */
 	readGitLinkFile(root: string, name: string): Promise<SourceRead>;
+	/** The same entries as `listGitLinkFiles`, each with its stamp; nothing is opened (for the watcher's reconcile). */
+	stampGitLinkFiles(root: string): Promise<IssueStampsRead>;
 	/** The names of the `*.md` entries directly in `.shipfr/reviews/`, except names starting with `.` (ADR 0026). */
 	listReviewFiles(root: string): Promise<IssueFolderRead>;
 	/** One entry of `.shipfr/reviews/`, by name; symbolic links are not followed. */

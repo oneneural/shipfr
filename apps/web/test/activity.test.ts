@@ -117,6 +117,17 @@ describe("who and what an entry says", () => {
 				states,
 			),
 		).toStrictEqual({ verb: "ended work on", after: "ATL-1-e2, submitted" });
+		expect(
+			whatOf(
+				entry({
+					kind: "git_link.changed",
+					origin: "external",
+					actor: null,
+					git_link: { id: "ATL-1-g2", kind: null, target: null, change: null, state: null },
+				}),
+				states,
+			),
+		).toStrictEqual({ verb: "changed a Git link on", after: "ATL-1-g2" });
 		expect(whatOf(entry({ kind: "project.archived", issue: null }), states).verb).toBe(
 			"archived the project",
 		);

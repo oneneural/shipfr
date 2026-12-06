@@ -1134,6 +1134,18 @@ export class MemoryContent implements ContentStore {
 		return { kind: "read", names: [...(this.gitLinks.get(root)?.keys() ?? [])].sort() };
 	}
 
+	async stampGitLinkFiles(root: string): Promise<IssueStampsRead> {
+		const reason = this.unlistableGitLinks.get(root);
+		if (reason !== undefined) return { kind: "unreadable", message: reason };
+		const files = [...(this.gitLinks.get(root) ?? new Map<string, Uint8Array | string>())]
+			.sort(([a], [b]) => (a < b ? -1 : 1))
+			.map(([name, entry]) => ({
+				name,
+				stamp: typeof entry === "string" ? `unreadable:${entry}` : stampOf(entry),
+			}));
+		return { kind: "read", files };
+	}
+
 	async readGitLinkFile(root: string, name: string): Promise<SourceRead> {
 		const entry = this.gitLinks.get(root)?.get(name);
 		if (entry === undefined) return { kind: "missing" };

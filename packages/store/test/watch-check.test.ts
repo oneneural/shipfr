@@ -363,12 +363,14 @@ describe("FolderWatch.checkDocuments", () => {
 			return fsWatch(path, listener);
 		};
 		const w = watchMounts(root, [], { watch: spy, recursive: false });
-		// `.shipfr/comments`, `.shipfr/evidence`, `.shipfr/milestones`, `.shipfr/reviews` and `.shipfr/workflows` are tried
-		// too; they don't exist here, so nothing is watched there (SHIP-272, SHIP-282.11, SHIP-300.5, ADR 0026).
+		// `.shipfr/comments`, `.shipfr/evidence`, `.shipfr/git-links`, `.shipfr/milestones`, `.shipfr/reviews` and
+		// `.shipfr/workflows` are tried too; they don't exist here, so nothing is watched there (SHIP-272, SHIP-282.11,
+		// SHIP-300.5, ADR 0026, ADR 0028).
 		expect(opened.sort()).toStrictEqual([
 			".shipfr",
 			".shipfr/comments",
 			".shipfr/evidence",
+			".shipfr/git-links",
 			".shipfr/issues",
 			".shipfr/milestones",
 			".shipfr/reviews",

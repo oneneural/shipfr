@@ -5,7 +5,10 @@ import {
 	COMMENTS_FOLDER,
 	type DocumentChange,
 	EVIDENCE_FOLDER,
+	GIT_LINKS_FOLDER,
+	type GitLinkKind,
 	type ProjectDetail,
+	type PullRequestState,
 	REVIEWS_FOLDER,
 	type RecordChange,
 } from "@shipfr/contracts";
@@ -14,6 +17,7 @@ import { isWithin, relativeTo } from "./doc-paths.ts";
 import { collectDocuments, readDocumentRevision, resolveMounts, watchMountOf } from "./docs.ts";
 import { publish } from "./events.ts";
 import { exclusionsOf } from "./exclusions.ts";
+import { gitLinkTarget, viewGitLink } from "./git-links.ts";
 import { viewIssue } from "./issue-view.ts";
 import type {
 	ContentReader,
@@ -23,7 +27,13 @@ import type {
 	RegistryReader,
 	WatchMount,
 } from "./ports.ts";
-import { COMMENTS_SCOPE, EVIDENCE_SCOPE, PortFailure, REVIEWS_SCOPE } from "./ports.ts";
+import {
+	COMMENTS_SCOPE,
+	EVIDENCE_SCOPE,
+	GIT_LINKS_SCOPE,
+	PortFailure,
+	REVIEWS_SCOPE,
+} from "./ports.ts";
 import { viewProject } from "./project-view.ts";
 import { readWorkflow } from "./workflow.ts";
 
@@ -77,7 +87,8 @@ export interface ReconcilerOptions {
 /**
  * Which files a reconcile looks at: every file, or these names (and any name that is new or gone). A name is an issue
  * file's, or `comments/<name>` for a comment file, or `comments/` for every comment file (`COMMENTS_SCOPE`); a review
- * file is `reviews/<name>`, and `reviews/` every one (`REVIEWS_SCOPE`, ADR 0026).
+ * file is `reviews/<name>`, and `reviews/` every one (`REVIEWS_SCOPE`, ADR 0026); a Git link file `git-links/<name>`,
+ * and `git-links/` every one (`GIT_LINKS_SCOPE`, ADR 0028).
  */
 export type ReconcileScope = "all" | readonly string[];
 
@@ -193,20 +204,22 @@ interface Seen {
 	reviews: Map<string, SeenComment> | null;
 	/** The evidence files by name in `.shipfr/evidence/` (ADR 0026), seen as comment files are. */
 	evidence: Map<string, SeenComment> | null;
+	/** The Git link files by name in `.shipfr/git-links/` (ADR 0028), seen as comment files are. */
+	gitLinks: Map<string, SeenComment> | null;
 }
 
 /**
- * A folder of records ShipFR creates one file each and the watcher reports by name, `<scope><name>`: comments (ADR 0021)
- * and reviews (ADR 0026). Both are seen, compared and reported alike.
+ * A folder of records ShipFR creates one file each and the watcher reports by name, `<scope><name>`: comments (ADR 0021),
+ * reviews (ADR 0026) and Git links (ADR 0028). All are seen, compared and reported alike.
  */
 interface RecordFolder {
-	readonly state: "comments" | "reviews" | "evidence";
+	readonly state: "comments" | "reviews" | "evidence" | "gitLinks";
 	readonly scope: string;
 	readonly folder: string;
 	/** The number at the end of a record's ID, to find its issue by the ID its name starts with. */
 	readonly suffix: RegExp;
-	readonly added: "comment.added" | "review.added" | "evidence.added";
-	readonly changed: "comment.changed" | "review.changed" | "evidence.changed";
+	readonly added: "comment.added" | "review.added" | "evidence.added" | "git_link.added";
+	readonly changed: "comment.changed" | "review.changed" | "evidence.changed" | "git_link.changed";
 }
 
 const COMMENT_RECORDS: RecordFolder = {
@@ -236,7 +249,21 @@ const EVIDENCE_RECORDS: RecordFolder = {
 	changed: "evidence.changed",
 };
 
-const RECORD_FOLDERS: readonly RecordFolder[] = [COMMENT_RECORDS, REVIEW_RECORDS, EVIDENCE_RECORDS];
+const GIT_LINK_RECORDS: RecordFolder = {
+	state: "gitLinks",
+	scope: GIT_LINKS_SCOPE,
+	folder: GIT_LINKS_FOLDER,
+	suffix: /-g[0-9]+$/i,
+	added: "git_link.added",
+	changed: "git_link.changed",
+};
+
+const RECORD_FOLDERS: readonly RecordFolder[] = [
+	COMMENT_RECORDS,
+	REVIEW_RECORDS,
+	EVIDENCE_RECORDS,
+	GIT_LINK_RECORDS,
+];
 
 /** The record files of each folder that may differ from what was seen, with their stamps when taken. */
 type RecordCandidates = ReadonlyMap<
@@ -247,13 +274,22 @@ type RecordCandidates = ReadonlyMap<
 /** A file read during a reconcile: what it is now, or gone. */
 type Read = SeenFile | "gone";
 
-/** A comment or review file as read (ADR 0021, ADR 0026): its revision and who it is, as far as its frontmatter says. */
+/**
+ * A comment, review or Git link file as read (ADR 0021, ADR 0026, ADR 0028): its revision and who it is, as far as its
+ * frontmatter says.
+ */
 interface CommentRead {
 	readonly revision: string | null;
 	readonly uid: string | null;
 	/** From the file name when the frontmatter has no valid one. */
 	readonly id: string;
 	readonly issueUid: string | null;
+	/** A Git link's kind, target as shown and state, as far as its file says; absent for a comment or review. */
+	readonly link?: {
+		readonly kind: GitLinkKind | null;
+		readonly target: string | null;
+		readonly state: PullRequestState | null;
+	};
 }
 
 /**
@@ -294,6 +330,22 @@ export function createReconciler(
 			const view = commentViewOf(file, []);
 			return { revision: file.revision, uid: file.uid, id: view.id, issueUid: file.issueUid };
 		}
+		if (kind === GIT_LINK_RECORDS) {
+			const read = await content.readGitLinkFile(entry.path, name);
+			if (read.kind === "missing") return "gone";
+			const { view, issueUid } = viewGitLink(name, read, entry.uid);
+			return {
+				revision: view.revision,
+				uid: view.uid,
+				id: view.id,
+				issueUid,
+				link: {
+					kind: view.kind,
+					target: view.kind === null ? null : gitLinkTarget(view),
+					state: view.state,
+				},
+			};
+		}
 		// A review or evidence record is only told apart here, never judged: it is judged where it is shown.
 		const read =
 			kind === REVIEW_RECORDS
@@ -324,14 +376,16 @@ export function createReconciler(
 				? await content.stampCommentFiles(root)
 				: kind === REVIEW_RECORDS
 					? await content.stampReviewFiles(root)
-					: await content.stampEvidenceFiles(root);
+					: kind === EVIDENCE_RECORDS
+						? await content.stampEvidenceFiles(root)
+						: await content.stampGitLinkFiles(root);
 		if (stamps.kind !== "read") return null;
 		return new Map(stamps.files.map((file) => [file.name, file.stamp]));
 	};
 
 	/**
 	 * The record files of a folder that may differ from what was seen (SHIP-300.5): the names `scope` gives, and with
-	 * every one asked for (`all`, `comments/` or `reviews/`, or a project that is back), each one whose stamp differs,
+	 * every one asked for (`all`, `comments/`, `reviews/` or `git-links/`, or a project that is back), each one whose stamp differs,
 	 * is new or is gone. The first look only stamps them, as seen. Reads files, never `state`'s values, except to take
 	 * that first look.
 	 */
@@ -444,6 +498,7 @@ export function createReconciler(
 			comments: null,
 			reviews: null,
 			evidence: null,
+			gitLinks: null,
 		};
 		seen.set(entry.uid, state);
 		try {
@@ -747,8 +802,8 @@ export function createReconciler(
 
 	/**
 	 * Under the project lock: reads a folder's candidates again, compares them with what was seen (which the sink keeps
-	 * up to date with ShipFR's own records), records them, and gives one `comment.changed` or `review.changed` per
-	 * difference, by name.
+	 * up to date with ShipFR's own records), records them, and gives one `comment.changed`, `review.changed` or
+	 * `git_link.changed` per difference, by name.
 	 */
 	const compareRecords = async (
 		kind: RecordFolder,
@@ -791,7 +846,18 @@ export function createReconciler(
 					? { comment: record }
 					: kind === REVIEW_RECORDS
 						? { review: { ...record, decision: null } }
-						: { evidence: { ...record, outcome: null, provenance: null, criteria: [] } }),
+						: kind === EVIDENCE_RECORDS
+							? { evidence: { ...record, outcome: null, provenance: null, criteria: [] } }
+							: {
+									// What the file holds now; nothing once it is gone, since the link's facts went with it.
+									git_link: {
+										...record,
+										kind: now === "gone" ? null : (now.link?.kind ?? null),
+										target: now === "gone" ? null : (now.link?.target ?? null),
+										change: null,
+										state: now === "gone" ? null : (now.link?.state ?? null),
+									},
+								}),
 			});
 		}
 		return changes;
@@ -911,8 +977,8 @@ export function createReconciler(
 					change.issue !== null &&
 					!CLAIM_KINDS.has(change.kind) &&
 					!OTHER_FILE_KINDS.has(change.kind);
-				// ShipFR's own comment (ADR 0021) or review (ADR 0026): seen with its revision, so the watcher doesn't
-				// report it again.
+				// ShipFR's own comment (ADR 0021), review (ADR 0026), evidence (ADR 0026) or Git link (ADR 0028): seen with
+				// its revision, so the watcher doesn't report it again.
 				// An override's review comes with its move, as an `issue.edited` carrying the review's own revision.
 				const own =
 					change.kind === "comment.added"
@@ -921,13 +987,15 @@ export function createReconciler(
 							? { kind: REVIEW_RECORDS, record: change.review, revision: change.revision }
 							: change.kind === "evidence.added"
 								? { kind: EVIDENCE_RECORDS, record: change.evidence, revision: change.revision }
-								: change.kind === "issue.edited" && change.review?.revision !== undefined
-									? {
-											kind: REVIEW_RECORDS,
-											record: change.review,
-											revision: change.review.revision,
-										}
-									: null;
+								: change.kind === "git_link.added"
+									? { kind: GIT_LINK_RECORDS, record: change.git_link, revision: change.revision }
+									: change.kind === "issue.edited" && change.review?.revision !== undefined
+										? {
+												kind: REVIEW_RECORDS,
+												record: change.review,
+												revision: change.review.revision,
+											}
+										: null;
 				const ownSeen = own === null ? null : state?.[own.kind.state];
 				if (own !== null && own.record !== undefined && ownSeen != null) {
 					const name = own.record.file.slice(own.kind.folder.length + 1);
@@ -960,6 +1028,7 @@ export function createReconciler(
 					state.comments = null;
 					state.reviews = null;
 					state.evidence = null;
+					state.gitLinks = null;
 					state.workflowStale = true;
 					state.milestonesStale = true;
 					state.mountsStale = true;
