@@ -342,16 +342,23 @@ A comment is its own file, `.shipfr/comments/<issue ID>-c<n>.md`, so it needs no
 
 ### Git links
 
-`issue link <ref>` records a Git branch, commit or pull request on an issue, as told, and `issue links <ref>` lists them ([ADR 0028](../../../docs/adr/0028-git-links-are-one-markdown-file-each.md)).
+`issue link <ref>` records a Git branch, commit or pull request on an issue, as told or read from the checkout, and `issue links <ref>` lists them ([ADR 0028](../../../docs/adr/0028-git-links-are-one-markdown-file-each.md)).
 A link is its own file, `.shipfr/git-links/<issue ID>-g<n>.md`, so it needs no claim and no `--expected-revision`, never changes the issue file, and two writers at once both keep theirs.
-Nothing asks Git or the network: it works offline and in a project without Git.
+A told link needs neither Git nor the network: it works offline and in a project without Git. Nothing ShipFR runs reaches a remote.
 
 - **One target:** `--branch <name>`, `--commit <sha>` (7 to 64 hex digits) or `--pr <url>` (`https`, no user or password); none or two is a usage error (exit 2).
   `--repo <key>` names one of the project's repositories (`project show`), `--remote <url>` a remote in any form Git takes (stored normalized), `--path` a changed path (repeat it, at most 500), `--note` or `--body-file` a note (not both).
   A bad branch name, commit, URL, path, repository or remote is `invalid_input` with `details.field`, and nothing is written; the message never repeats a password the URL carried.
   The author is `--actor`, else `SHIPFR_ACTOR`, else your user name, with `via: cli`. `--idempotency-key` makes a repeat return the first link.
+- **A told commit** the repository of the current folder has (7 or more hex digits naming one commit) is stored in full, with `subject` (its first line) and, unless `--path` was given, the paths it changed (a merge's against its first parent). When the link names a repository or remote that isn't this folder's `origin`, or there is no repository or no `git`, it is stored as told.
+- **`--checkout [--base <ref>]`** reads the Git checkout of the current folder instead of a target, with local, read-only Git (no `log`, no `fetch`): a `branch` record with `source: checkout`, its `head` commit, `remote` (`origin`'s, normalized), `repository` (the binding whose repository this is, else the one listed with that remote), `base` and the paths changed between the base's merge base and HEAD (`git diff --name-only <base>...HEAD`): at most 500, the rest counted in `paths_truncated`.
+  The base is `--base` (a branch, tag or commit the clone has), else `origin`'s HEAD (`origin/main`) when the clone has it; with neither, no paths are recorded and the warning `git_link.no_base` says so.
+  On a detached HEAD it records a `commit` with its subject and paths, and the base doesn't apply; on a branch with no commit yet, the branch with no head.
+  Uncommitted changes are never paths: a work tree with any (untracked files included) gives the warning `git_link.dirty`.
+  Outside a work tree, or when `git` can't be run or takes longer than 5 s, it is `git_link.no_checkout` (exit 2, `details.reason` `not_a_work_tree` or `git_unavailable`) and nothing is written. A base the clone doesn't have is `invalid_input` (field `base`).
+  With `--checkout`, `--branch`, `--commit`, `--pr`, `--remote` and `--path` are usage errors, and so is `--base` without it; `--repo` and the note are kept.
 - **`issue link`** (`issue.link`, `GitLinkAdd`): `project`, `issue` (`uid`, `id`) and `link` (`GitLinkView`: `id`, `uid`, `file`, `kind`, `repository`, `remote`, `branch`, `head`, `base`, `commit`, `subject`, `url`, `number`, `state`, `merge_commit`, `paths`, `paths_truncated`, `removed`, `source`, `actor`, `agent`, `via`, `session`, `created_at`, `note`, `revision`, `diagnostics`).
-  Text: `Linked PR #812 https://github.com/acme/atlas/pull/812 to ATL-42  ATL-42-g1`, then the repository, who, when, the file with its revision, and the project.
+  Text: `Linked PR #812 https://github.com/acme/atlas/pull/812 to ATL-42  ATL-42-g1` (a branch with its head: `Linked branch atl-42 at 4f2c9e1d0a7b to ATL-42`), then the repository, the head, subject, base and paths when Git gave them, who, when, the file with its revision, and the project.
 - **`issue links`** (`issue.links`, `GitLinkList`): `project`, `issue`, `current` (the newest record of each target that isn't a removal) and `records` (every record, oldest first).
   Text: the issue, the count and `(a branch is not proof of merge)`, then each link (ID, target, repository, a pull request's state as told or `state not told`, who recorded it, its paths and note); `--history` prints every record with its time; `ATL-42 has no Git links.` when there are none.
 - **`issue show`** carries `git_links`: `current`, `records` and `invalid` (records with errors, each also a `git_links.invalid` warning). The text prints the current links after the body, under `Git links  <n>  (a branch is not proof of merge)`.
@@ -1147,6 +1154,7 @@ Lists that contain broken projects or issues still succeed and show them; so doe
   `path_form`, `excluded`, `not_markdown`, `outside_mount` (in no mount, or a folder on the way links out of it), `outside_root`, `not_folder`, `read_only` (an `editable: false` mount), `series`, `title`, `status`, `date`, `superseded_by`, `body` or `empty` (an update that changes nothing);
   `details.field` `expected_revision` when an HTTP or MCP update leaves it out.
 - `binding.not_a_repository` (`invalid_argument`): `project bind` on a folder outside a Git work tree.
+- `git_link.no_checkout` (`invalid_argument`): `issue link --checkout` outside a Git work tree, or where `git` can't be run or took too long (`details.reason` `not_a_work_tree` or `git_unavailable`, `details.path`); nothing was written.
 - `dependency.cross_project` (`invalid_argument`): `issue dep add` named an issue of another project (a readable ID with another key); cross-project dependencies arrive in a later version.
   Nothing was written.
 - `context.budget_too_small` (`invalid_argument`): `context`: the issue's facts, criteria and completion policy alone take more than `--budget`; `details.required_bytes` is the smallest budget that works.
@@ -1305,6 +1313,7 @@ Lists that contain broken projects or issues still succeed and show them; so doe
 **New after v0.11.0-pre.8:** Git links ([ADR 0028](../../../docs/adr/0028-git-links-are-one-markdown-file-each.md), [above](#git-links)): `issue link` and `issue links` (`issue.link`, `issue.links`; `addGitLink` and `listGitLinks` on `ShipfrApi`, `POST /v1/addGitLink` and `POST /v1/listGitLinks`; MCP's `issue_link` and `issue_links`),
 `AddGitLinkInput`, `GitLinkAdd`, `GitLinkAuthor`, `GitLinkView`, `GitLinkList`, `IssueGitLinks`, `GitLinkKind`, `GitLinkSource`, `PullRequestState` and their constants; `git_links` on `IssueShow`; the warnings `git_links.unreadable` and `git_links.invalid`;
 the event `git_link.added` with `git_link` on the change, and the activity kind `git_link.added` with `git_link` on the entry (`activity.sqlite` schema 2).
+Then the checkout capture ([ADR 0028](../../../docs/adr/0028-git-links-are-one-markdown-file-each.md#2026-12-06-the-checkout-capture-ship-3312)): `issue link --checkout [--base <ref>]` and `checkout` and `base` on `AddGitLinkInput` (`kind` optional with it; MCP's `issue_link` takes both), the error code `git_link.no_checkout`, the warnings `git_link.dirty` and `git_link.no_base`, and a told commit completed from local Git (`subject`, the full ID, its paths).
 
 **New after v0.11.0-pre.7, the archive:** `export archive` (`export.archive`; `exportArchive` on `ArchiveExporter`, in the CLI's process only, [ADR 0025](../../../docs/adr/0025-a-project-exports-as-a-zip-of-its-files-with-a-manifest.md)), `ExportArchiveInput`, `ArchiveExport`, the manifest `ExportManifest` and its constants,
 and the errors `export.exists`, `export.changed` (retryable) and `export.too_large`.

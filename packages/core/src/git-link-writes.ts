@@ -1,5 +1,6 @@
 import {
 	type AddGitLinkInput,
+	type Diagnostic,
 	FORMAT_VERSION,
 	GIT_LINK_KINDS,
 	GIT_LINK_NOTE_MAX,
@@ -8,6 +9,7 @@ import {
 	type GitLinkAdd,
 	type GitLinkAuthor,
 	type GitLinkKind,
+	type GitLinkSource,
 	type GitLinkView,
 	type Outcome,
 	type ProjectDetail,
@@ -76,10 +78,39 @@ interface TargetFacts {
 	readonly remote: string | null;
 	readonly paths: readonly string[];
 	readonly note: string | null;
+	/** A branch's commit when recorded, read from the checkout. */
+	readonly head: string | null;
+	/** What a checkout's paths were compared with. */
+	readonly base: string | null;
+	/** A commit's first line, read from local Git. */
+	readonly subject: string | null;
+	/** How many changed paths were left out past `GIT_LINK_PATHS_MAX`. */
+	readonly pathsTruncated: number;
+	readonly source: GitLinkSource;
+}
+
+/** What local Git said about a told commit, kept when the caller's repository is the link's. */
+interface CommitFound {
+	readonly commit: string;
+	readonly subject: string | null;
+	readonly paths: readonly string[];
+	readonly pathsTruncated: number;
+	/** The caller's `origin`, normalized; null without one. */
+	readonly remote: string | null;
+}
+
+/** A checkout capture's facts, and the common Git directory a binding names. */
+interface Captured {
+	readonly facts: TargetFacts;
+	readonly commonDir: string;
+	readonly warnings: readonly Diagnostic[];
 }
 
 /**
- * Records a Git link on an issue as told (ADR 0028). Every value is checked first; nothing asks Git or the network.
+ * Records a Git link on an issue (ADR 0028), as told or read from the caller's checkout (`folder`). Every value is
+ * checked first. With `checkout`, local Git is read before the lock: the branch, HEAD, origin, the paths changed
+ * since the base and whether the work tree is dirty; outside a work tree or without Git, nothing is written. A told
+ * commit the caller's repository has is stored in full with its subject and paths. Nothing reaches the network.
  * Under the project lock, core finds the issue, checks a named repository against the descriptor's `repositories`,
  * lists `.shipfr/git-links/`, takes the issue's next number (`<issue ID>-g<n>`) and asks the writer to create the file,
  * never over an existing one: a name that appeared meanwhile is numbered again. No claim and no revision are needed,
@@ -89,15 +120,29 @@ export async function addGitLink(
 	ports: GitLinkPorts,
 	project: ProjectDetail,
 	input: Omit<AddGitLinkInput, "scope">,
+	folder: string,
 ): Promise<Outcome<GitLinkAdd>> {
 	const ref = parseIssueRef(input.ref);
 	if (!ref.ok) return ref;
-	const facts = parseTarget(input);
-	if (!facts.ok) return facts;
+	const told = input.checkout === true ? parseCheckoutInput(input) : parseTarget(input);
+	if (!told.ok) return told;
 	const author = parseAuthor(input.author);
 	if (!author.ok) return author;
 	const key = parseIdempotencyKey(input.idempotency_key);
 	if (!key.ok) return key;
+	// Local Git, before the lock: it may take a while, and it decides nothing about the project's files.
+	let facts: TargetFacts = told.value;
+	let captured: Captured | null = null;
+	let local: CommitFound | null = null;
+	if (input.checkout === true) {
+		const read = await captureCheckout(ports.git, folder, told.value);
+		if (!read.ok) return read;
+		captured = read.value;
+		facts = captured.facts;
+	} else if (told.value.kind === "commit" && told.value.commit !== null) {
+		local = await findCommit(ports.git, folder, told.value.commit);
+	}
+	const warnings = captured?.warnings ?? [];
 	const keyed =
 		key.value === null
 			? null
@@ -118,8 +163,9 @@ export async function addGitLink(
 				const current = await viewProject(ports.content, entryOf(project));
 				const writable = checkProjectWritable(current);
 				if (!writable.ok) return writable;
-				const repository = resolveRepository(facts.value, current);
+				const repository = resolveRepository(facts, current, captured?.commonDir ?? null);
 				if (!repository.ok) return repository;
+				const enriched = withCommit(facts, repository.value, local);
 				const issues = await loadIssues(ports.content, current);
 				if (!issues.ok) return issues;
 				const found = findIssue(issues.value, ref.value, current, "Link Git to");
@@ -155,10 +201,10 @@ export async function addGitLink(
 					name = `${id}.md`;
 					const fields = newFields(
 						{ uid, id, projectUid: current.uid, issueUid, createdAt },
-						{ ...facts.value, ...repository.value },
+						{ ...enriched, ...repository.value },
 						author.value,
 					);
-					const body = facts.value.note === null ? "" : facts.value.note;
+					const body = enriched.note === null ? "" : enriched.note;
 					const planned = (revision: string): GitLinkAdd => ({
 						project: refOf(current),
 						issue: { uid: issueUid, id: issueId },
@@ -195,11 +241,11 @@ export async function addGitLink(
 							uid,
 							id,
 							file: result.link.file,
-							kind: facts.value.kind,
+							kind: facts.kind,
 							target: gitLinkTarget(result.link),
 						},
 					});
-					return success(result);
+					return success(result, warnings);
 				}
 				return failure(
 					"conflict.issue_exists",
@@ -252,7 +298,10 @@ const invalid = <T>(field: string, message: string, hint?: string): Outcome<T> =
 function parseTarget(input: Omit<AddGitLinkInput, "scope">): Outcome<TargetFacts> {
 	const { kind } = input;
 	if (typeof kind !== "string" || !(GIT_LINK_KINDS as readonly string[]).includes(kind)) {
-		return invalid("kind", `A Git link's kind is one of ${GIT_LINK_KINDS.join(", ")}.`);
+		return invalid(
+			"kind",
+			`A Git link's kind is one of ${GIT_LINK_KINDS.join(", ")}, unless it is read from the checkout.`,
+		);
 	}
 	const given = (name: "branch" | "commit" | "url"): string | null => {
 		const value = input[name];
@@ -377,7 +426,227 @@ function parseTarget(input: Omit<AddGitLinkInput, "scope">): Outcome<TargetFacts
 		remote: remote ?? urlRemote,
 		paths,
 		note: note.value,
+		head: null,
+		base: null,
+		subject: null,
+		pathsTruncated: 0,
+		source: "told",
 	});
+}
+
+/** The keys a checkout capture reads from Git, so they can't be given with it. */
+const READ_FROM_GIT = ["kind", "branch", "commit", "url", "remote", "paths"] as const;
+
+/** Checks what a checkout capture may be given (ADR 0028): the base, the repository's key and the note. */
+function parseCheckoutInput(input: Omit<AddGitLinkInput, "scope">): Outcome<TargetFacts> {
+	for (const name of READ_FROM_GIT) {
+		if (input[name] !== undefined) {
+			return invalid(
+				name,
+				`A link read from the checkout takes its kind, branch, commit, remote and paths from Git, so ${name} can't be given with it.`,
+				"Leave it out, or record the link as told without --checkout.",
+			);
+		}
+	}
+	let base: string | null = null;
+	if (input.base !== undefined) {
+		const problem =
+			typeof input.base === "string" ? branchProblem(input.base) : "it is not a string";
+		if (problem !== null) {
+			return invalid(
+				"base",
+				`${JSON.stringify(input.base)} is not a base to compare with: ${problem}.`,
+				"Give a branch, tag or commit, such as main or origin/main.",
+			);
+		}
+		base = input.base;
+	}
+	let repository: string | null = null;
+	if (input.repository !== undefined) {
+		if (typeof input.repository !== "string" || input.repository === "") {
+			return invalid(
+				"repository",
+				"A repository is named by its key, as `shipfr project show` lists it.",
+			);
+		}
+		repository = input.repository;
+	}
+	const note = parseNote(input.note);
+	if (!note.ok) return note;
+	return success({
+		kind: "branch",
+		branch: null,
+		commit: null,
+		url: null,
+		number: null,
+		urlRemote: null,
+		repository,
+		remote: null,
+		paths: [],
+		note: note.value,
+		head: null,
+		base,
+		subject: null,
+		pathsTruncated: 0,
+		source: "checkout",
+	});
+}
+
+/** Paths Git printed, as a link keeps them: valid ones, each once, at most `GIT_LINK_PATHS_MAX`; the rest counted. */
+function keepPaths(paths: readonly string[]): { paths: string[]; truncated: number } {
+	const kept: string[] = [];
+	const seen = new Set<string>();
+	for (const path of paths) {
+		if (pathProblem(path) !== null || seen.has(path)) continue;
+		seen.add(path);
+		if (kept.length < GIT_LINK_PATHS_MAX) kept.push(path);
+	}
+	return { paths: kept, truncated: paths.length - kept.length };
+}
+
+/**
+ * Reads the caller's checkout (ADR 0028): a branch record with its head, the base and the paths changed since the
+ * merge base; a commit record, with its subject and paths, on a detached HEAD. Outside a work tree or without Git it
+ * is `git_link.no_checkout`; a base Git doesn't have is `invalid_input`. A dirty work tree, and no base, warn.
+ */
+async function captureCheckout(
+	git: GitReader,
+	folder: string,
+	told: TargetFacts,
+): Promise<Outcome<Captured>> {
+	const read = await git.checkout(folder, told.base);
+	if (read.kind === "none") {
+		return failure(
+			"git_link.no_checkout",
+			`${folder} is not in a Git work tree, so there is no checkout to read; nothing was written.`,
+			{
+				hint: "Run it in the clone or worktree you work in, or name the branch with --branch.",
+				details: { path: folder, reason: "not_a_work_tree" },
+			},
+		);
+	}
+	if (read.kind === "unavailable") {
+		return failure(
+			"git_link.no_checkout",
+			`Git can't read the checkout at ${folder}: ${read.message}; nothing was written.`,
+			{
+				hint: "Make `git` runnable (install it or fix PATH) and try again, or name the branch with --branch.",
+				details: { path: folder, reason: "git_unavailable" },
+			},
+		);
+	}
+	if (read.kind === "no_such_base") {
+		return invalid(
+			"base",
+			`${JSON.stringify(read.base)} names no commit in this repository, so there is nothing to compare with; nothing was written.`,
+			"Give a branch, tag or commit the checkout has, such as main or origin/main. Nothing is fetched.",
+		);
+	}
+	const remote = read.origin === null ? null : normalizeRemote(read.origin);
+	const warnings: Diagnostic[] = [];
+	if (read.dirty) {
+		warnings.push({
+			code: "git_link.dirty",
+			severity: "warning",
+			message: `The work tree at ${read.root} has uncommitted changes; the link records committed work only.`,
+		});
+	}
+	if (read.branch !== null) {
+		const problem = branchProblem(read.branch);
+		if (problem !== null) {
+			return invalid(
+				"branch",
+				`The checkout's branch ${read.branch} can't be recorded: ${problem}.`,
+			);
+		}
+		if (read.head !== null && read.paths === null) {
+			warnings.push({
+				code: "git_link.no_base",
+				severity: "warning",
+				message:
+					"There is no base to compare with (origin has no HEAD in this clone), so no changed paths are recorded; pass --base, such as main, to record them.",
+			});
+		}
+		const kept = keepPaths(read.paths ?? []);
+		return success({
+			commonDir: read.commonDir,
+			warnings,
+			facts: {
+				...told,
+				kind: "branch",
+				branch: read.branch,
+				head: read.head,
+				base: read.paths === null ? null : read.base,
+				paths: kept.paths,
+				pathsTruncated: kept.truncated,
+				remote,
+			},
+		});
+	}
+	if (read.head === null) {
+		return failure(
+			"git_link.no_checkout",
+			`The checkout at ${folder} has neither a branch nor a commit; nothing was written.`,
+			{ details: { path: folder, reason: "not_a_work_tree" } },
+		);
+	}
+	// A detached HEAD: the commit itself, with its subject and paths; a base doesn't apply.
+	const commit = await git.commit(folder, read.head);
+	const kept = keepPaths(commit.kind === "commit" ? commit.paths : []);
+	return success({
+		commonDir: read.commonDir,
+		warnings,
+		facts: {
+			...told,
+			kind: "commit",
+			commit: read.head,
+			base: null,
+			subject: commit.kind === "commit" ? commit.subject : null,
+			paths: kept.paths,
+			pathsTruncated: kept.truncated,
+			remote,
+		},
+	});
+}
+
+/** A told commit as the caller's repository has it, with that repository's origin; null when it doesn't. */
+async function findCommit(
+	git: GitReader,
+	folder: string,
+	commit: string,
+): Promise<CommitFound | null> {
+	const read = await git.commit(folder, commit);
+	if (read.kind !== "commit") return null;
+	const origin = await git.origin(folder);
+	const kept = keepPaths(read.paths);
+	return {
+		commit: read.commit,
+		subject: read.subject,
+		paths: kept.paths,
+		pathsTruncated: kept.truncated,
+		remote: origin === null ? null : normalizeRemote(origin),
+	};
+}
+
+/**
+ * A told commit completed from local Git: the full ID, the subject and (unless paths were told) the paths. Only
+ * when the link names no remote, or the caller's origin is that remote: a short ID may be another commit elsewhere.
+ */
+function withCommit(
+	facts: TargetFacts,
+	repository: { readonly remote: string | null },
+	found: CommitFound | null,
+): TargetFacts {
+	if (found === null) return facts;
+	if (repository.remote !== null && repository.remote !== found.remote) return facts;
+	const told = facts.paths.length > 0;
+	return {
+		...facts,
+		commit: found.commit,
+		subject: found.subject,
+		paths: told ? facts.paths : found.paths,
+		pathsTruncated: told ? 0 : found.pathsTruncated,
+	};
 }
 
 /**
@@ -387,8 +656,17 @@ function parseTarget(input: Omit<AddGitLinkInput, "scope">): Outcome<TargetFacts
 function resolveRepository(
 	facts: TargetFacts,
 	project: ProjectDetail,
+	commonDir: string | null,
 ): Outcome<{ readonly repository: string | null; readonly remote: string | null }> {
 	const repositories = project.repositories ?? [];
+	// A checkout this machine binds names its repository (ADR 0016); the remote is the one its origin says.
+	const bound =
+		commonDir === null
+			? undefined
+			: repositories.find((repository) => repository.local?.common_dir === commonDir);
+	if (bound !== undefined && (facts.repository === null || facts.repository === bound.key)) {
+		return success({ repository: bound.key, remote: facts.remote ?? bound.remote });
+	}
 	if (facts.repository !== null) {
 		const item = repositories.find((repository) => repository.key === facts.repository);
 		if (item === undefined) {
@@ -446,9 +724,14 @@ function newFields(
 	if (facts.url !== null) fields.push({ key: "url", value: facts.url, quote: true });
 	if (facts.number !== null) fields.push({ key: "number", value: facts.number });
 	if (facts.branch !== null) fields.push({ key: "branch", value: facts.branch, quote: true });
+	if (facts.head !== null) fields.push({ key: "head", value: facts.head, quote: true });
+	if (facts.base !== null) fields.push({ key: "base", value: facts.base, quote: true });
 	if (facts.commit !== null) fields.push({ key: "commit", value: facts.commit, quote: true });
+	if (facts.subject !== null) fields.push({ key: "subject", value: facts.subject, quote: true });
 	if (facts.paths.length > 0) fields.push({ key: "paths", value: facts.paths });
-	fields.push({ key: "source", value: "told" });
+	if (facts.pathsTruncated > 0)
+		fields.push({ key: "paths_truncated", value: facts.pathsTruncated });
+	fields.push({ key: "source", value: facts.source });
 	fields.push({ key: "actor", value: author.actor, quote: true });
 	if (author.agent !== undefined) fields.push({ key: "agent", value: author.agent, quote: true });
 	fields.push({ key: "via", value: author.via, quote: true });

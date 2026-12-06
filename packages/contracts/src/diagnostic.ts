@@ -166,6 +166,10 @@ export type DiagnosticCode =
 	 * it. The review's `unverified` says which: `no_seal`, `bad_seal` or `no_key`. It never counts.
 	 */
 	| "review.unverified"
+	/** A checkout capture's work tree has uncommitted changes, which are not among its paths (ADR 0028). */
+	| "git_link.dirty"
+	/** A checkout capture found no base to compare with, so it records no changed paths (ADR 0028). */
+	| "git_link.no_base"
 	/** `activity.sqlite` can't be read (ADR 0024): the activity answer is empty; `message` says why. */
 	| "activity.unavailable";
 

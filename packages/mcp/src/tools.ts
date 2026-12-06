@@ -466,7 +466,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "issue_link",
 		title: "Link Git to an issue",
 		description:
-			"Records a Git branch, commit or pull request on an issue, as told (as `shipfr issue link --json`): one new Markdown file in .shipfr/git-links/, named <issue ID>-g<n>, attributed to this session's actor, agent profile, client and session. Nothing asks Git or the network, so it works offline and without Git. It needs no claim and no revision and never changes the issue file. A branch name is never proof of a merge. Invalid branch names, commit IDs and URLs (or URLs with a user or password) are refused invalid_input and nothing is written. Pass a new idempotency_key (a UUID) so the call can be sent again safely if its answer is lost.",
+			"Records a Git branch, commit or pull request on an issue (as `shipfr issue link --json`): one new Markdown file in .shipfr/git-links/, named <issue ID>-g<n>, attributed to this session's actor, agent profile, client and session. As told, it works offline and without Git; a commit this folder's repository has is stored in full with its subject and paths. With checkout: true it reads this folder's checkout instead (branch, HEAD, origin, the paths changed since base), running only local, read-only git commands (no log, no fetch). Nothing reaches the network. It needs no claim and no revision and never changes the issue file. A branch name is never proof of a merge. Invalid branch names, commit IDs and URLs (or URLs with a user or password) are refused invalid_input and nothing is written. Pass a new idempotency_key (a UUID) so the call can be sent again safely if its answer is lost.",
 		schema: issueLinkSchema,
 		command: "issue.link",
 		readOnly: false,

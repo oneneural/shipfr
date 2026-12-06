@@ -9,6 +9,8 @@ interface LinkOptions {
 	readonly branch?: string;
 	readonly commit?: string;
 	readonly pr?: string;
+	readonly checkout?: boolean;
+	readonly base?: string;
 	readonly repo?: string;
 	readonly remote?: string;
 	readonly path?: readonly string[];
@@ -29,16 +31,25 @@ const collect = (value: string, previous: readonly string[] | undefined): string
 ];
 
 // `issue link` and `issue links` (ADR 0028): a Git link is its own file in `.shipfr/git-links/`, so recording one
-// needs no claim and no revision. It is recorded as told: nothing asks Git or the network.
+// needs no claim and no revision. It is recorded as told, or read from the checkout here with --checkout (local,
+// read-only Git); nothing reaches the network.
 export function registerLink(cli: Runner, issue: Command): void {
 	issue
 		.command("link <ref>")
 		.description(
-			"record a Git branch, commit or pull request on an issue, as told: one of --branch, --commit or --pr",
+			"record a Git branch, commit or pull request on an issue: one of --branch, --commit or --pr, as told, or --checkout to read this folder's branch, commit, remote and changed paths",
 		)
 		.option("--branch <name>", "a branch, by its name (not proof of a merge)")
 		.option("--commit <sha>", "a commit, by 7 to 64 hex digits")
 		.option("--pr <url>", "a pull request, by its https URL")
+		.option(
+			"--checkout",
+			"read the link from the Git checkout here: its branch and HEAD (a commit on a detached HEAD), origin and the paths changed since --base",
+		)
+		.option(
+			"--base <ref>",
+			"with --checkout: what the changed paths are compared with, such as main (default: origin's HEAD, when this clone has it)",
+		)
 		.option("--repo <key>", "the repository, by its key in `shipfr project show`")
 		.option("--remote <url>", "the repository's remote, as `git remote get-url origin` prints it")
 		.option(
@@ -60,10 +71,21 @@ export function registerLink(cli: Runner, issue: Command): void {
 			if (options.branch !== undefined) given.push(["branch", options.branch]);
 			if (options.commit !== undefined) given.push(["commit", options.commit]);
 			if (options.pr !== undefined) given.push(["pull_request", options.pr]);
+			const checkout = options.checkout === true;
 			const [target] = given;
-			if (given.length !== 1 || target === undefined) {
+			if (checkout ? given.length !== 0 : given.length !== 1 || target === undefined) {
 				return cli.usage(
-					"Give one of --branch <name>, --commit <sha> or --pr <url>, such as --pr https://github.com/acme/atlas/pull/812.",
+					"Give one of --branch <name>, --commit <sha>, --pr <url> or --checkout, such as --pr https://github.com/acme/atlas/pull/812.",
+				);
+			}
+			if (checkout && (options.remote !== undefined || options.path !== undefined)) {
+				return cli.usage(
+					"--checkout reads the remote and the changed paths from Git: leave out --remote and --path.",
+				);
+			}
+			if (!checkout && options.base !== undefined) {
+				return cli.usage(
+					"--base goes with --checkout: it is what the checkout's changed paths are compared with.",
 				);
 			}
 			if (options.note !== undefined && options.bodyFile !== undefined) {
@@ -81,16 +103,12 @@ export function registerLink(cli: Runner, issue: Command): void {
 					"No actor for the link: give --actor <name> or set SHIPFR_ACTOR, such as --actor dana.",
 				);
 			}
-			const [kind, value] = target;
 			const input: AddGitLinkInput = {
 				scope: scopeOf(cli.io.cwd, options.project),
 				ref,
-				kind,
-				...(kind === "branch"
-					? { branch: value }
-					: kind === "commit"
-						? { commit: value }
-						: { url: value }),
+				...(target === undefined
+					? { checkout: true, ...(options.base === undefined ? {} : { base: options.base }) }
+					: targetOf(target)),
 				...(options.repo === undefined ? {} : { repository: options.repo }),
 				...(options.remote === undefined ? {} : { remote: options.remote }),
 				...(options.path === undefined ? {} : { paths: options.path }),
@@ -119,4 +137,14 @@ export function registerLink(cli: Runner, issue: Command): void {
 				human.gitLinkList(value, options.history === true, here),
 			);
 		});
+}
+
+/** A told target as the input names it. */
+function targetOf([kind, value]: [GitLinkKind, string]): Pick<
+	AddGitLinkInput,
+	"kind" | "branch" | "commit" | "url"
+> {
+	if (kind === "branch") return { kind, branch: value };
+	if (kind === "commit") return { kind, commit: value };
+	return { kind, url: value };
 }

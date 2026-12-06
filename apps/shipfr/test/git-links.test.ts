@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -8,7 +9,7 @@ import { failed, machine, success } from "./harness.ts";
 import { bin, shipfr } from "./service-harness.ts";
 
 // SHIP-331.1, ADR 0028: Git links recorded as told, one file each in .shipfr/git-links/, from the CLI and MCP, read
-// by issue show and issue links, offline, outside Git and with no git on PATH.
+// by issue show and issue links, offline, outside Git and with no git on PATH. SHIP-331.2: read from a checkout.
 
 const LINKS = ".shipfr/git-links";
 
@@ -220,5 +221,170 @@ describe("MCP issue_link and issue_links", () => {
 		expect(shown.ok && shown.data.git_links?.records).toBe(1);
 		const cli = shipfr(["issue", "links", "ATL-42", "--json"], project, m);
 		expect((JSON.parse(cli.stdout) as Envelope<GitLinkList>).ok).toBe(true);
+	});
+});
+
+/** A code repository outside the project, on a branch with two commits past main, as a clone leaves origin. */
+function codeRepository(m: ReturnType<typeof machine>): { code: string; head: string } {
+	const code = join(m.root, "code");
+	mkdirSync(code);
+	const git = (...args: string[]): string => {
+		const run = spawnSync(
+			"git",
+			[
+				"-c",
+				"user.name=t",
+				"-c",
+				"user.email=t@example.invalid",
+				"-c",
+				"commit.gpgsign=false",
+				...args,
+			],
+			{
+				cwd: code,
+				env: { PATH: process.env.PATH, HOME: m.home, GIT_CONFIG_NOSYSTEM: "1" },
+				encoding: "utf8",
+			},
+		);
+		if (run.status !== 0) throw new Error(`git ${args.join(" ")}: ${run.stderr}`);
+		return run.stdout.trim();
+	};
+	git("init", "-q", "-b", "main");
+	writeFileSync(join(code, "README.md"), "x");
+	git("add", "-A");
+	git("commit", "-q", "-m", "start");
+	git("remote", "add", "origin", "git@github.com:acme/atlas.git");
+	git("update-ref", "refs/remotes/origin/main", "main");
+	git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+	git("switch", "-q", "-c", "atl-42-sign-in");
+	mkdirSync(join(code, "src"));
+	for (const name of ["auth.ts", "session.ts"]) {
+		writeFileSync(join(code, "src", name), name);
+		git("add", "-A");
+		git("commit", "-q", "-m", `Add ${name}`);
+	}
+	return { code, head: git("rev-parse", "HEAD") };
+}
+
+describe("issue link --checkout (SHIP-331.2)", () => {
+	it("records the checkout's branch, head, origin, base and changed paths, warning of a dirty work tree", async () => {
+		const m = machine();
+		const project = m.project("atlas");
+		expect((await m.run(["project", "add"], project)).code).toBe(0);
+		const { code, head } = codeRepository(m);
+		writeFileSync(join(code, "notes.txt"), "not committed");
+		// In-process runs get PATH only when asked: Git is found through it.
+		const env = { PATH: process.env.PATH ?? "", SHIPFR_ACTOR: "dana" };
+		const link = (args: readonly string[]) =>
+			m.runWith(env, ["issue", "link", "ATL-42", "--project", "ATL", ...args], code);
+		const added = success<GitLinkAdd>(await link(["--checkout", "--json"]));
+		expect(added.data.link).toMatchObject({
+			id: "ATL-42-g1",
+			kind: "branch",
+			branch: "atl-42-sign-in",
+			head,
+			base: "origin/main",
+			remote: "github.com/acme/atlas",
+			paths: ["src/auth.ts", "src/session.ts"],
+			source: "checkout",
+			actor: "dana",
+		});
+		expect(added.meta.warnings.map((w) => w.code)).toStrictEqual(["git_link.dirty"]);
+		const text = await link(["--checkout", "--base", "main"]);
+		expect(text.code).toBe(0);
+		expect(text.stdout).toContain(`Linked branch atl-42-sign-in at ${head.slice(0, 12)} to ATL-42`);
+		expect(text.stdout).toMatch(/Base +main\n/);
+		expect(text.stdout).toMatch(
+			/Paths +2 changed paths since main: src\/auth\.ts, src\/session\.ts\n/,
+		);
+		expect(text.stderr).toContain("warning: The work tree");
+		// The project folder is in no work tree: refused, nothing written.
+		const outside = await m.runWith(
+			env,
+			["issue", "link", "ATL-42", "--checkout", "--json"],
+			project,
+		);
+		expect(outside.code).toBe(2);
+		expect(failed(outside).error).toMatchObject({
+			code: "git_link.no_checkout",
+			details: { reason: "not_a_work_tree" },
+		});
+		// A told short commit the repository has is stored in full.
+		const told = success<GitLinkAdd>(await link(["--commit", head.slice(0, 7), "--json"]));
+		expect(told.data.link).toMatchObject({
+			commit: head,
+			subject: "Add session.ts",
+			paths: ["src/session.ts"],
+			source: "told",
+		});
+		expect(readdirSync(join(project, LINKS)).sort()).toStrictEqual([
+			"ATL-42-g1.md",
+			"ATL-42-g2.md",
+			"ATL-42-g3.md",
+		]);
+	});
+
+	it("refuses --checkout with no git on PATH, writing nothing, while told links still work", () => {
+		const m = machine();
+		const project = m.project("atlas");
+		const empty = join(m.root, "no-git-here");
+		mkdirSync(empty);
+		const env = { PATH: empty, SHIPFR_ACTOR: "dana" };
+		expect(shipfr(["project", "add"], project, m, env).code).toBe(0);
+		const refused = shipfr(["issue", "link", "ATL-42", "--checkout", "--json"], project, m, env);
+		expect(refused.code).toBe(2);
+		expect(JSON.parse(refused.stdout) as Envelope<GitLinkAdd>).toMatchObject({
+			ok: false,
+			error: { code: "git_link.no_checkout", details: { reason: "git_unavailable" } },
+		});
+		expect(existsSync(join(project, LINKS))).toBe(false);
+		const told = shipfr(
+			["issue", "link", "ATL-42", "--commit", "3310adc", "--json"],
+			project,
+			m,
+			env,
+		);
+		expect(told.code).toBe(0);
+		expect(readFileSync(join(project, LINKS, "ATL-42-g1.md"), "utf8")).toContain(
+			'commit: "3310adc"\n',
+		);
+	});
+
+	it("reads the MCP session's folder with checkout: true", async () => {
+		const m = machine();
+		const project = m.project("atlas");
+		expect(shipfr(["project", "add"], project, m, { SHIPFR_ACTOR: "dana" }).code).toBe(0);
+		const { code, head } = codeRepository(m);
+		const transport = new StdioClientTransport({
+			command: process.execPath,
+			args: [bin, "mcp", "start", "--actor", "ship-cl"],
+			cwd: code,
+			env: { PATH: process.env.PATH ?? "", HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1" },
+			stderr: "pipe",
+		});
+		const client = new Client({ name: "claude-code", version: "0" });
+		await client.connect(transport);
+		agents.push(client);
+		const added = (
+			await client.callTool({
+				name: "issue_link",
+				arguments: { project: "ATL", ref: "ATL-42", checkout: true, base: "main" },
+			})
+		).structuredContent as unknown as Envelope<GitLinkAdd>;
+		expect(added).toMatchObject({
+			ok: true,
+			data: {
+				link: {
+					kind: "branch",
+					branch: "atl-42-sign-in",
+					head,
+					base: "main",
+					paths: ["src/auth.ts", "src/session.ts"],
+					source: "checkout",
+					actor: "ship-cl",
+					via: "mcp claude-code",
+				},
+			},
+		});
 	});
 });

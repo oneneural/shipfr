@@ -19,6 +19,7 @@ import type {
 	BacklogReader,
 	BundleRead,
 	BundleReader,
+	CheckoutRead,
 	ClaimDecision,
 	ClaimEpoch,
 	ClaimKey,
@@ -26,6 +27,7 @@ import type {
 	ClaimRecord,
 	ClaimState,
 	ClaimsRead,
+	CommitRead,
 	ContentStore,
 	DescriptorField,
 	DescriptorFieldsEdit,
@@ -1449,6 +1451,44 @@ export class MemoryGit implements GitReader {
 	async origin(folder: string): Promise<string | null> {
 		const read = await this.inspect(folder);
 		return read.kind === "worktree" ? (this.origins.get(read.commonDir) ?? null) : null;
+	}
+
+	/** What `checkout` answers for a folder, set by a test; otherwise its work tree's branch and HEAD, with no base. */
+	readonly checkoutReads = new Map<string, CheckoutRead>();
+	/** Every `checkout` call, with its base. */
+	readonly checkoutCalls: { folder: string; base: string | null }[] = [];
+	/** The commits each repository has, by common Git directory. */
+	readonly commits = new Map<string, Extract<CommitRead, { kind: "commit" }>[]>();
+	/** Every `commit` call. */
+	readonly commitCalls: { folder: string; commit: string }[] = [];
+
+	async checkout(folder: string, base: string | null): Promise<CheckoutRead> {
+		this.checkoutCalls.push({ folder, base });
+		const set = this.checkoutReads.get(folder);
+		if (set !== undefined) return set;
+		const read = await this.inspect(folder);
+		if (read.kind !== "worktree") return read;
+		return {
+			kind: "checkout",
+			commonDir: read.commonDir,
+			root: read.root,
+			branch: read.branch?.replace(/^refs\/heads\//, "") ?? null,
+			head: read.head ?? "4f2c9e1d0a7b3e5f60c1d2e3f4a5b6c7d8e9f001",
+			origin: this.origins.get(read.commonDir) ?? null,
+			base: null,
+			paths: null,
+			dirty: false,
+		};
+	}
+
+	async commit(folder: string, commit: string): Promise<CommitRead> {
+		this.commitCalls.push({ folder, commit });
+		const read = await this.inspect(folder);
+		if (read.kind !== "worktree") return { kind: "none" };
+		const found = (this.commits.get(read.commonDir) ?? []).filter((c) =>
+			c.commit.startsWith(commit),
+		);
+		return found.length === 1 && found[0] !== undefined ? found[0] : { kind: "none" };
 	}
 }
 

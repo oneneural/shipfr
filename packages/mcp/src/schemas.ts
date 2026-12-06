@@ -670,8 +670,20 @@ export const issueLinkSchema = exact<IssueLinkArgs>()(
 		kind: z
 			.enum(["branch", "commit", "pull_request"])
 			.describe(
-				"What the link names: a branch, a commit or a pull request; give the matching field.",
-			),
+				"What the link names: a branch, a commit or a pull request; give the matching field. Leave it out with checkout.",
+			)
+			.exactOptional(),
+		checkout: z
+			.boolean()
+			.describe(
+				"true: read the link from this session's folder's Git checkout instead: its branch, HEAD commit, origin remote and the paths changed since base (at most 500), as a branch link (a commit link on a detached HEAD). Give no kind, branch, commit, url, remote or paths with it. Refused git_link.no_checkout outside a work tree or without git; warns git_link.dirty with uncommitted changes.",
+			)
+			.exactOptional(),
+		base: text
+			.describe(
+				"With checkout: the branch, tag or commit the changed paths are compared with (main, origin/main); default origin's HEAD when this clone has it. Nothing is fetched.",
+			)
+			.exactOptional(),
 		branch: text
 			.describe(
 				"For kind branch: the branch's name as `git branch` shows it (atl-44-share-links). For a pull request: its head branch, optionally. A branch is never proof of a merge.",
