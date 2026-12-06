@@ -62,9 +62,9 @@ describe("issue reads through a running service", () => {
 		expect(readFileSync(path, "utf8")).toContain('title: "Add passkey sign-in"');
 	});
 
-	it("see a file made malformed, deleted, and renamed outside ShipFR", async () => {
+	it("see a file made malformed or invalid, deleted, and renamed outside ShipFR", async () => {
 		const { m, atlas, path } = await running();
-		atl42(m, atlas);
+		const before = atl42(m, atlas);
 		const text = readFileSync(path, "utf8");
 		writeFileSync(path, text.replace('title: "Add email sign-in"', 'title: "Add email sign-in'));
 		const broken = atl42(m, atlas);
@@ -72,6 +72,17 @@ describe("issue reads through a running service", () => {
 		expect(broken.diagnostics.length).toBeGreaterThan(0);
 		writeFileSync(path, text);
 		expect(atl42(m, atlas)).toMatchObject({ valid: true, title: "Add email sign-in" });
+		// Parsed but breaking a rule: the file's own checks run again for the new bytes, and again once it is fixed.
+		writeFileSync(path, text.replace(/^status: .*$/m, "status: someday"));
+		const invalid = atl42(m, atlas);
+		expect(invalid.valid).toBe(false);
+		expect(invalid.diagnostics.map((diagnostic) => diagnostic.code)).toContain(
+			"validation.bad_value",
+		);
+		writeFileSync(path, text);
+		const fixed = atl42(m, atlas);
+		expect(fixed).toMatchObject({ valid: true, title: "Add email sign-in" });
+		expect(fixed.diagnostics).toStrictEqual(before.diagnostics);
 
 		rmSync(path);
 		const gone = data(json<IssueList>(m, atlas, ["issue", "list"]));

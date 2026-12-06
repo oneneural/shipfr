@@ -34,11 +34,80 @@ export interface IssueFile {
 	readonly bodyLine: number | null;
 }
 
+/** A frozen parse's views, each for the file name and workflow states it was checked with. */
+interface KeptViews {
+	readonly revision: string;
+	readonly views: {
+		readonly name: string;
+		readonly states: readonly string[] | null;
+		readonly view: IssueFile;
+	}[];
+}
+
+/** At most this many views of one parse are kept: one per workflow it was checked against, most recent last. */
+const VIEWS_PER_PARSE = 4;
+
+/**
+ * The views of parses that can't change. A content reader may give back the same frozen parse while a file's bytes
+ * are the same (the store does); a view depends only on that parse, the file name, the states and the time the file
+ * was changed, so it is checked once per revision and reused. A view is kept only as long as its parse is.
+ */
+const kept = new WeakMap<object, KeptViews>();
+
 /**
  * An issue file as it is on disk: its values where they follow their rule, and every problem on its own. `states`
  * are the slugs of the project's workflow; without them the status is checked only for its form.
+ *
+ * A view of a frozen parse is frozen and reused while the parse is the same object with the same revision; only its
+ * `updated_at` is taken from each read. Checks across files are never kept: they run on every read of the set.
  */
 export function viewIssue(
+	name: string,
+	read: Exclude<SourceRead, { kind: "missing" }>,
+	states?: readonly string[] | null,
+): IssueFile {
+	if (read.kind !== "read" || !Object.isFrozen(read.source)) return checkIssue(name, read, states);
+	const { source } = read;
+	const wanted = states ?? null;
+	let views = kept.get(source);
+	if (views === undefined || views.revision !== source.revision) {
+		views = { revision: source.revision, views: [] };
+		kept.set(source, views);
+	}
+	let view = views.views.find(
+		(entry) => entry.name === name && sameStates(entry.states, wanted),
+	)?.view;
+	if (view === undefined) {
+		view = freezeView(checkIssue(name, read, wanted));
+		if (views.views.length >= VIEWS_PER_PARSE) views.views.shift();
+		views.views.push({ name, states: wanted === null ? null : [...wanted], view });
+	}
+	if (view.detail.updated_at === read.modifiedAt) return view;
+	return Object.freeze({
+		...view,
+		detail: Object.freeze({ ...view.detail, updated_at: read.modifiedAt }),
+	});
+}
+
+function sameStates(a: readonly string[] | null, b: readonly string[] | null): boolean {
+	if (a === null || b === null) return a === b;
+	return a.length === b.length && a.every((slug, i) => slug === b[i]);
+}
+
+/** A kept view is shared by every read of its revision, so nothing may change it. */
+function freezeView(view: IssueFile): IssueFile {
+	deepFreeze(view.detail);
+	return Object.freeze(view);
+}
+
+function deepFreeze(value: unknown): void {
+	if (typeof value !== "object" || value === null || Object.isFrozen(value)) return;
+	if (value instanceof Map) return;
+	Object.freeze(value);
+	for (const item of Object.values(value)) deepFreeze(item);
+}
+
+function checkIssue(
 	name: string,
 	read: Exclude<SourceRead, { kind: "missing" }>,
 	states?: readonly string[] | null,
