@@ -3,6 +3,7 @@ import type { IssueComments } from "./comment.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 import type { DocumentRefusal } from "./docs.ts";
 import type { ExecutionView } from "./execution.ts";
+import type { IssueGitLinks } from "./git-link.ts";
 import type { MilestoneLink } from "./milestone.ts";
 import type { ProjectSummary } from "./records.ts";
 import type { WorkflowState } from "./workflow.ts";
@@ -467,6 +468,11 @@ export interface IssueShow {
 	 * from a service older than v0.11.
 	 */
 	readonly comments?: IssueComments;
+	/**
+	 * The issue's Git links (ADR 0028): the current link of each target, how many records there are, and the records
+	 * whose files have errors. Absent only from a service older than v0.12.
+	 */
+	readonly git_links?: IssueGitLinks;
 	/** The project's workflow states, in workflow order, to show each status by its label; empty while invalid. */
 	readonly states: readonly WorkflowState[];
 }

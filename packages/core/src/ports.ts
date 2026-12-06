@@ -196,6 +196,10 @@ export interface ContentReader {
 	readCommentFile(root: string, name: string): Promise<SourceRead>;
 	/** The same entries as `listCommentFiles`, each with its stamp; nothing is opened (ADR 0021, for search). */
 	stampCommentFiles(root: string): Promise<IssueStampsRead>;
+	/** The names of the `*.md` entries directly in `.shipfr/git-links/`, except names starting with `.` (ADR 0028). */
+	listGitLinkFiles(root: string): Promise<IssueFolderRead>;
+	/** One entry of `.shipfr/git-links/`, by name; symbolic links are not followed. */
+	readGitLinkFile(root: string, name: string): Promise<SourceRead>;
 	/** The names of the `*.md` entries directly in `.shipfr/milestones/`, except names starting with `.` (ADR 0017). */
 	listMilestoneFiles(root: string): Promise<IssueFolderRead>;
 	/** One entry of `.shipfr/milestones/`, by name; symbolic links are not followed. */
@@ -258,7 +262,12 @@ export type IssueWrite =
 export interface NewIssueField {
 	readonly key: string;
 	/** A scalar, the labels (at least one), or the estimate as its value and unit. */
-	readonly value: string | number | readonly string[] | Readonly<Record<string, string | number>>;
+	readonly value:
+		| string
+		| number
+		| boolean
+		| readonly string[]
+		| Readonly<Record<string, string | number>>;
 	/** Double-quote a string value (UIDs, IDs, text, timestamps and dates, as in ADR 0001's example). */
 	readonly quote?: boolean;
 }
@@ -509,6 +518,22 @@ export interface ContentWriter {
 	): Promise<IssueCreateWrite>;
 	/** `settleWrite` for a write to `.shipfr/comments/`. */
 	settleCommentWrite(
+		root: string,
+		write: Pick<WritePlan, "file" | "temps">,
+		direction: "back" | "forward",
+	): Promise<void>;
+	/**
+	 * Writes a new entry of `.shipfr/git-links/` (creating the folder when missing) as `createCommentFile` writes a
+	 * comment: atomically, never over an existing file (ADR 0028).
+	 */
+	createGitLinkFile(
+		root: string,
+		name: string,
+		file: NewIssueFile,
+		journal?: WriteJournal,
+	): Promise<IssueCreateWrite>;
+	/** `settleWrite` for a write to `.shipfr/git-links/`. */
+	settleGitLinkWrite(
 		root: string,
 		write: Pick<WritePlan, "file" | "temps">,
 		direction: "back" | "forward",
@@ -884,6 +909,8 @@ export type KeyedOperation =
 	| "issue.submit"
 	/** A comment file made (ADR 0021): its key, and the journal entry of the new file. */
 	| "comment.add"
+	/** A Git link file made (ADR 0028): its key, and the journal entry of the new file. */
+	| "git_link.add"
 	/** A milestone file made or edited (ADR 0017): its key, and the journal entry of the file. */
 	| "milestone.create"
 	| "milestone.edit"
@@ -1629,6 +1656,7 @@ export interface ActivityRecord {
 	} | null;
 	readonly document: ActivityEntry["document"];
 	readonly comment: ActivityEntry["comment"];
+	readonly git_link: ActivityEntry["git_link"];
 	readonly execution: ActivityEntry["execution"];
 	readonly fields: readonly string[] | null;
 	readonly move: ActivityEntry["move"];

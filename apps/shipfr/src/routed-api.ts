@@ -71,6 +71,8 @@ export function routedApi(
 		createIssue: through("createIssue"),
 		addComment: through("addComment"),
 		listComments: through("listComments"),
+		addGitLink: through("addGitLink"),
+		listGitLinks: through("listGitLinks"),
 		listMilestones: through("listMilestones"),
 		showMilestone: through("showMilestone"),
 		createMilestone: through("createMilestone"),

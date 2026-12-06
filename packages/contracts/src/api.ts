@@ -54,6 +54,7 @@ import type {
 	StartExecutionInput,
 	SubmitIssueInput,
 } from "./execution.ts";
+import type { AddGitLinkInput, GitLinkAdd, GitLinkList, ListGitLinksInput } from "./git-link.ts";
 import type {
 	CreateProjectInput,
 	CreateProjectResult,
@@ -517,6 +518,14 @@ export interface ShipfrApi {
 	addComment(input: AddCommentInput): Promise<Outcome<CommentAdd>>;
 	/** An issue's comments, oldest first, paged; reads only. */
 	listComments(input: ListCommentsInput): Promise<Outcome<CommentList>>;
+	/**
+	 * Records a Git link on an issue as told (ADR 0028): one new file in `.shipfr/git-links/`, numbered
+	 * `<issue ID>-g<n>` under the project lock and never written over another, attributed to its author. The issue file
+	 * doesn't change, and nothing asks Git or the network.
+	 */
+	addGitLink(input: AddGitLinkInput): Promise<Outcome<GitLinkAdd>>;
+	/** An issue's Git links: the current ones and every record; reads only. */
+	listGitLinks(input: ListGitLinksInput): Promise<Outcome<GitLinkList>>;
 	/** The project's milestones (ADR 0017), each with its progress derived from its issues; reads only. */
 	listMilestones(input: ListMilestonesInput): Promise<Outcome<MilestoneList>>;
 	/** One milestone by ID or UID, with its issues by state; reads only. */

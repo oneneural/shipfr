@@ -174,6 +174,8 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 			createIssue: through("createIssue"),
 			addComment: through("addComment"),
 			listComments: through("listComments"),
+			addGitLink: through("addGitLink"),
+			listGitLinks: through("listGitLinks"),
 			listMilestones: through("listMilestones"),
 			showMilestone: through("showMilestone"),
 			createMilestone: through("createMilestone"),
@@ -234,6 +236,7 @@ function isKeyedWrite(method: keyof ShipfrApi, input: unknown): boolean {
 		(method === "createIssue" ||
 			method === "editIssue" ||
 			method === "addComment" ||
+			method === "addGitLink" ||
 			method === "createMilestone" ||
 			method === "editMilestone" ||
 			method === "nextIssue" ||

@@ -38,6 +38,7 @@ function entry(cursor: string, overrides: Partial<ActivityEntry>): ActivityEntry
 		issue: { uid: "u1", id: "ATL-1", title: "Plan the trip" },
 		document: null,
 		comment: null,
+		git_link: null,
 		execution: null,
 		fields: ["title"],
 		move: null,

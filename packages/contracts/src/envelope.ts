@@ -45,6 +45,8 @@ export type CommandName =
 	| "issue.create"
 	| "issue.comment"
 	| "issue.comments"
+	| "issue.link"
+	| "issue.links"
 	| "issue.claim"
 	| "issue.renew"
 	| "issue.release"

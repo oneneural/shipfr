@@ -155,6 +155,10 @@ export type DiagnosticCode =
 	| "context.omitted"
 	/** `.shipfr/comments/` can't be read: an issue is shown without its comments (ADR 0021). */
 	| "comments.unreadable"
+	/** `.shipfr/git-links/` can't be read: an issue is shown without its Git links (ADR 0028). */
+	| "git_links.unreadable"
+	/** A Git link file has errors, so it takes no part in the issue's current links (ADR 0028). */
+	| "git_links.invalid"
 	/** `activity.sqlite` can't be read (ADR 0024): the activity answer is empty; `message` says why. */
 	| "activity.unavailable";
 

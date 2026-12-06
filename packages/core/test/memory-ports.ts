@@ -875,6 +875,80 @@ export class MemoryContent implements ContentStore {
 		this.settled.push({ root, file: write.file, temps: write.temps, direction });
 	}
 
+	/** Git link files by project root, then file name (ADR 0028). */
+	readonly gitLinks = new Map<string, Map<string, Uint8Array | string>>();
+	/** Every Git link created, in order, with whether the project lock was held. */
+	readonly gitLinkWrites: { name: string; locked: boolean }[] = [];
+	/** Runs between a Git link create's journal entry and its write, as another writer without the lock would. */
+	duringGitLinkCreate: ((root: string, name: string) => Promise<void> | void) | undefined;
+	/** A Git link folder that can't be listed, by root, and why. */
+	readonly unlistableGitLinks = new Map<string, string>();
+
+	/** Puts a Git link file in place, as a person would; a string that isn't bytes is an unreadable entry's reason. */
+	gitLink(root: string, name: string, text: string | Uint8Array, unreadable = false): this {
+		let files = this.gitLinks.get(root);
+		if (files === undefined) {
+			files = new Map();
+			this.gitLinks.set(root, files);
+		}
+		files.set(
+			name,
+			unreadable ? (text as string) : typeof text === "string" ? encoder.encode(text) : text,
+		);
+		return this;
+	}
+
+	/** The bytes of a Git link file, as written now. */
+	gitLinkText(root: string, name: string): string {
+		const bytes = this.gitLinks.get(root)?.get(name);
+		if (bytes === undefined || typeof bytes === "string")
+			throw new Error(`no Git link file ${name}`);
+		return new TextDecoder().decode(bytes);
+	}
+
+	async listGitLinkFiles(root: string): Promise<IssueFolderRead> {
+		const reason = this.unlistableGitLinks.get(root);
+		if (reason !== undefined) return { kind: "unreadable", message: reason };
+		return { kind: "read", names: [...(this.gitLinks.get(root)?.keys() ?? [])].sort() };
+	}
+
+	async readGitLinkFile(root: string, name: string): Promise<SourceRead> {
+		const entry = this.gitLinks.get(root)?.get(name);
+		if (entry === undefined) return { kind: "missing" };
+		if (typeof entry === "string") return { kind: "unreadable", message: entry };
+		return { kind: "read", source: parseSource(entry), modifiedAt: MEMORY_MTIME };
+	}
+
+	async createGitLinkFile(
+		root: string,
+		name: string,
+		file: NewIssueFile,
+		journal?: WriteJournal,
+	): Promise<IssueCreateWrite> {
+		const bytes = bytesOf(file);
+		await this.begin(journal, {
+			file: name,
+			newRevision: revisionOf(bytes),
+			temps: [`.${name}.1.0000000a.tmp`, `.${name}.1.0000000b.tmp`],
+			edited: keysOf(file),
+			body: null,
+		});
+		await this.duringGitLinkCreate?.(root, name);
+		this.beforeCreate?.(`.shipfr/git-links/${name}`);
+		if (this.gitLinks.get(root)?.has(name) === true) return { kind: "exists" };
+		this.gitLinkWrites.push({ name, locked: (this.locks?.held.size ?? 0) > 0 });
+		this.gitLink(root, name, bytes);
+		return { kind: "created", revision: revisionOf(bytes) };
+	}
+
+	async settleGitLinkWrite(
+		root: string,
+		write: Pick<WritePlan, "file" | "temps">,
+		direction: "back" | "forward",
+	): Promise<void> {
+		this.settled.push({ root, file: write.file, temps: write.temps, direction });
+	}
+
 	/** Milestone files by project root, then name (ADR 0017). */
 	readonly milestones = new Map<string, Map<string, Uint8Array>>();
 	readonly milestoneWrites: { name: string; kind: "create" | "edit"; locked: boolean }[] = [];

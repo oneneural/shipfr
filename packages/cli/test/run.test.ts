@@ -8,6 +8,9 @@ import {
 	ERROR_CATEGORY,
 	type ErrorCode,
 	type ExportArchiveInput,
+	type GitLinkAdd,
+	type GitLinkList,
+	type GitLinkView,
 	type IssueClaim,
 	type IssueCreate,
 	type IssueEdit,
@@ -77,6 +80,8 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 		createIssue: answer,
 		addComment: answer,
 		listComments: answer,
+		addGitLink: answer,
+		listGitLinks: answer,
 		listMilestones: answer,
 		showMilestone: answer,
 		createMilestone: answer,
@@ -4096,6 +4101,207 @@ describe("issue comment and issue comments (SHIP-300.4, ADR 0021)", () => {
 			"ATL-1 has no comments.\n",
 		);
 		expect((await run(["issue", "comments", "ATL-1", "--limit", "x"], none)).code).toBe(2);
+	});
+});
+
+describe("issue link and issue links (SHIP-331.1, ADR 0028)", () => {
+	const project = {
+		uid: detail.uid,
+		key: "ATL",
+		name: "Atlas",
+		path: detail.path,
+		state: "ok",
+	} as const;
+	const link = (n: number, more: Partial<GitLinkView> = {}): GitLinkView => ({
+		id: `ATL-1-g${n}`,
+		uid: `019b3fa1-2ce8-7000-8000-0000000d000${n}`,
+		file: `.shipfr/git-links/ATL-1-g${n}.md`,
+		kind: "pull_request",
+		repository: "atlas",
+		remote: "github.com/acme/atlas",
+		branch: null,
+		head: null,
+		base: null,
+		commit: null,
+		subject: null,
+		url: "https://github.com/acme/atlas/pull/812",
+		number: 812,
+		state: null,
+		merge_commit: null,
+		paths: [],
+		paths_truncated: 0,
+		removed: false,
+		source: "told",
+		actor: "dana",
+		agent: null,
+		via: "cli",
+		session: null,
+		created_at: `2026-12-06T03:0${n}:00Z`,
+		note: null,
+		revision: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		diagnostics: [],
+		...more,
+	});
+	const added: GitLinkAdd = {
+		project,
+		issue: { uid: "019b3fa1-2ce8-7000-8000-000000000041", id: "ATL-1" },
+		link: link(1),
+	};
+
+	function recordingLinks() {
+		const inputs: unknown[] = [];
+		const api = fakeApi({ ok: true, value: added, warnings: [] });
+		api.addGitLink = async (input) => {
+			inputs.push(input);
+			return { ok: true, value: added, warnings: [] };
+		};
+		return { api, inputs };
+	}
+
+	it("sends one kind with its target, repository, paths and note, attributed to the actor", async () => {
+		const { api, inputs } = recordingLinks();
+		const env = { SHIPFR_ACTOR: "dana" };
+		const pr = ["issue", "link", "ATL-1", "--pr", "https://github.com/acme/atlas/pull/812"];
+		expect((await run(pr, api, { env })).code).toBe(0);
+		const branch = [
+			"issue",
+			"link",
+			"ATL-1",
+			"--branch",
+			"atl-1",
+			"--repo",
+			"atlas",
+			"--path",
+			"src/a.ts",
+			"--path",
+			"src/b.ts",
+			"--note",
+			"Work in progress.",
+		];
+		expect((await run(branch, api, { env })).code).toBe(0);
+		const commit = [
+			"issue",
+			"link",
+			"ATL-1",
+			"--commit",
+			"3310adc",
+			"--remote",
+			"git@github.com:acme/atlas.git",
+			"--body-file",
+			"-",
+			"--idempotency-key",
+			"k-1",
+			"--actor",
+			"lee",
+		];
+		expect(
+			(await run(commit, api, { env, stdin: new TextEncoder().encode("Squashed.\n") })).code,
+		).toBe(0);
+		const scope = { cwd: "/home/dana/dev/atlas" };
+		expect(inputs).toStrictEqual([
+			{
+				scope,
+				ref: "ATL-1",
+				kind: "pull_request",
+				url: "https://github.com/acme/atlas/pull/812",
+				author: { actor: "dana", via: "cli" },
+			},
+			{
+				scope,
+				ref: "ATL-1",
+				kind: "branch",
+				branch: "atl-1",
+				repository: "atlas",
+				paths: ["src/a.ts", "src/b.ts"],
+				note: "Work in progress.",
+				author: { actor: "dana", via: "cli" },
+			},
+			{
+				scope,
+				ref: "ATL-1",
+				kind: "commit",
+				commit: "3310adc",
+				remote: "git@github.com:acme/atlas.git",
+				note: "Squashed.\n",
+				author: { actor: "lee", via: "cli" },
+				idempotency_key: "k-1",
+			},
+		]);
+	});
+
+	it.each([
+		[["issue", "link", "ATL-1"], "Give one of --branch <name>, --commit <sha> or --pr <url>"],
+		[["issue", "link", "ATL-1", "--branch", "a", "--commit", "abc1234"], "Give one of"],
+		[["issue", "link", "ATL-1", "--branch", "a", "--note", "x", "--body-file", "n.md"], "not both"],
+	])("refuses %j as a usage error, exit 2, without calling the API", async (argv, message) => {
+		const { api, inputs } = recordingLinks();
+		const result = await run([...argv, "--json"], api, {
+			env: { SHIPFR_ACTOR: "dana" },
+			files: { "n.md": new TextEncoder().encode("x") },
+		});
+		expect(result.code).toBe(2);
+		expect(JSON.parse(result.stdout)).toMatchObject({
+			command: "issue.link",
+			error: { code: "invalid_input" },
+		});
+		expect(JSON.parse(result.stdout).error.message).toContain(message);
+		expect(inputs).toStrictEqual([]);
+	});
+
+	it("prints the link added, and its envelope with --json", async () => {
+		const { api } = recordingLinks();
+		const env = { SHIPFR_ACTOR: "dana" };
+		const result = await run(["issue", "link", "ATL-1", "--pr", added.link.url ?? ""], api, {
+			env,
+		});
+		expect(result.stdout).toContain(
+			"Linked PR #812 https://github.com/acme/atlas/pull/812 to ATL-1  ATL-1-g1\n",
+		);
+		expect(result.stdout).toContain("atlas (github.com/acme/atlas)");
+		expect(result.stdout).toContain(".shipfr/git-links/ATL-1-g1.md");
+		const json = await run(["issue", "link", "ATL-1", "--branch", "x", "--json"], api, { env });
+		expect(JSON.parse(json.stdout)).toMatchObject({
+			ok: true,
+			command: "issue.link",
+			data: { link: { id: "ATL-1-g1" } },
+		});
+	});
+
+	it("lists the current links, or every record with --history, and says when there are none", async () => {
+		const list: GitLinkList = {
+			project,
+			issue: added.issue,
+			current: [
+				link(2, { state: "merged" }),
+				link(3, {
+					kind: "branch",
+					url: null,
+					number: null,
+					branch: "atl-1",
+					paths: ["src/a.ts"],
+					note: "Rebased.",
+				}),
+			],
+			records: [link(1), link(2, { state: "merged" })],
+		};
+		const api = fakeApi({ ok: true, value: list, warnings: [] });
+		expect((await run(["issue", "links", "ATL-1"], api)).stdout).toBe(
+			[
+				"ATL-1  2 Git links  (a branch is not proof of merge)",
+				"  ATL-1-g2  PR #812 https://github.com/acme/atlas/pull/812  merged (told)  told by dana (cli)",
+				"  ATL-1-g3  branch atl-1  atlas (github.com/acme/atlas)  told by dana (cli)",
+				"    1 changed path: src/a.ts",
+				"    Rebased.",
+				"",
+			].join("\n"),
+		);
+		const history = (await run(["issue", "links", "ATL-1", "--history"], api)).stdout;
+		expect(history).toContain("2 Git link records");
+		expect(history).toContain(
+			"ATL-1-g1  PR #812 https://github.com/acme/atlas/pull/812  state not told",
+		);
+		const none = fakeApi({ ok: true, value: { ...list, current: [], records: [] }, warnings: [] });
+		expect((await run(["issue", "links", "ATL-1"], none)).stdout).toBe("ATL-1 has no Git links.\n");
 	});
 });
 

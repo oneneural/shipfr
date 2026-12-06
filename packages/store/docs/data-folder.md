@@ -192,7 +192,7 @@ It is this machine's only: it is never in a project, never committed, and nothin
 
 - **Written by** core's event sink (`createActivitySink`) through `createFileActivityStore`: the service for every change it makes or its reconciler sees (outside changes included), and the in-process CLI for its own writes.
   The first entry creates the data folder (0700) and the file (0600, opened exclusively) before SQLite opens it. Reads never create or migrate it.
-- **Format:** SQLite through `node:sqlite`, `PRAGMA application_id` `0x53485041` ("SHPA"), `PRAGMA user_version` 1, WAL (`-wal` and `-shm` beside it) and `synchronous NORMAL`.
+- **Format:** SQLite through `node:sqlite`, `PRAGMA application_id` `0x53485041` ("SHPA"), `PRAGMA user_version` 2 (2 added the `git_link` column, ADR 0028; an older file gains it in place, keeping its entries), WAL (`-wal` and `-shm` beside it) and `synchronous NORMAL`.
   One table, `activity`: `seq` (`INTEGER PRIMARY KEY AUTOINCREMENT`, the order and the paging cursor), the entry's time (as text and milliseconds), project UID and key, kind, origin, actor and agent (each also folded to lower case for the filter), issue UID, ID and file, document path, mount and previous path, comment ID, execution ID and outcome, the changed fields as JSON, and a move's from and to.
   Indexes on project, folded actor, folded agent (each with `seq`) and time. No titles or bodies: titles are read from the index or the files when the log is read.
 - **Retention:** 90 days and 100,000 entries. Recording prunes at most once an hour per process, by the new entry's time: rows older than 90 days, then the oldest beyond 100,000.
@@ -396,6 +396,8 @@ Core decides every value and rule ([milestones](../../core/docs/milestones.md)).
 list and stamp the `.md` names not starting with `.`, read one without following a symbolic link, create one by a hard link (never replacing a file: an existing name is `exists`, and core takes the next number; the folder is made when missing), and remove an interrupted write's temporary files.
 There is no function to change or remove a comment.
 Core decides every value, the number and the order ([comments](../../core/docs/comments.md)).
+
+`listGitLinkFiles`, `readGitLinkFile`, `createGitLinkFile` and `settleGitLinkWrite` ([ADR 0028](../../../docs/adr/0028-git-links-are-one-markdown-file-each.md)) do the same for `.shipfr/git-links/<issue ID>-g<n>.md`, creating the folder with the first link; core decides every value ([Git links](../../core/docs/git-links.md)).
 
 ## The Backlog.md import's writes
 

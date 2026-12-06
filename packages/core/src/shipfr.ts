@@ -40,6 +40,8 @@ import { resumeExecution } from "./execution-resume.ts";
 import { claimAndRecord, findTarget, startExecution } from "./execution-writes.ts";
 import { exportArchive } from "./export-archive.ts";
 import { exportBundle } from "./export-bundle.ts";
+import { listGitLinks } from "./git-link-reads.ts";
+import { addGitLink } from "./git-link-writes.ts";
 import { inHome, locateHome, resolveHome, setHome, showHome } from "./home.ts";
 import { readImage } from "./images.ts";
 import { applyBacklogImport, importBacklogDryRun } from "./import-apply.ts";
@@ -380,6 +382,13 @@ export function createShipfr(ports: Ports): Shipfr {
 		listComments: ({ scope, ...input }) =>
 			guard(() =>
 				inProject(scope, "read", (project) => listComments(reader.content, project, input)),
+			),
+		// A Git link is a new file in `.shipfr/git-links/` (ADR 0028), written as a comment is; nothing asks Git here.
+		addGitLink: ({ scope, ...input }) =>
+			guard(() => inProject(scope, "write", (project) => addGitLink(ports, project, input))),
+		listGitLinks: ({ scope, ...input }) =>
+			guard(() =>
+				inProject(scope, "read", (project) => listGitLinks(reader.content, project, input)),
 			),
 		// Milestone files and the issues whose progress they derive: read through the reader only (ADR 0017).
 		listMilestones: ({ scope }) =>

@@ -4,6 +4,7 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 
 ## Unreleased
 
+- `shipfr issue link` and MCP's `issue_link` record a Git branch, commit or pull request on an issue, as you tell it, in its own file in `.shipfr/git-links/`; `issue show`, `issue links` and MCP's `issue_show` and `issue_links` list them, and activity records each. The issue file never changes, and it works outside Git ([ADR 0028](docs/adr/0028-git-links-are-one-markdown-file-each.md)).
 - Every issue shows its plan's revision: `issue show`, `issue note --section plan`, MCP's `issue_show` and `issue_section`, the context pack and the issue page. It changes with any edit of the plan, so a later approval can name exactly the plan it approved ([ADR 0026](docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md)).
 - ShipFR is open source under AGPL-3.0-or-later.
 - ShipFR installs and runs on Node 24.16.0 or later, not only on Node 26.

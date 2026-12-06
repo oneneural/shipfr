@@ -48,6 +48,8 @@ import {
 	type IssueCriteriaArgs,
 	type IssueDepArgs,
 	type IssueEditArgs,
+	type IssueLinkArgs,
+	type IssueLinksArgs,
 	type IssueListArgs,
 	type IssueMoveArgs,
 	type IssueNextArgs,
@@ -69,6 +71,8 @@ import {
 	issueDepAddSchema,
 	issueDepRemoveSchema,
 	issueEditSchema,
+	issueLinkSchema,
+	issueLinksSchema,
 	issueListSchema,
 	issueMoveSchema,
 	issueNextSchema,
@@ -265,7 +269,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "issue_show",
 		title: "Show an issue",
 		description:
-			"One issue by readable ID or UID (dotted for a child, ATL-42.1): every field, the body, blockers (what it waits on) and blocks (what waits on it), its parent and children (with children_progress, done of those not canceled), each with ID, title and status, linked documents (each with its title, or why it doesn't resolve), its comments (the total and the latest 20, oldest first; issue_comments lists them all), its plan (the Plan section's revision, which changes with any edit of the plan, its heading and line; null with no plan), problems and the revision to pass to issue_edit (as `shipfr issue show --json`).",
+			"One issue by readable ID or UID (dotted for a child, ATL-42.1): every field, the body, blockers (what it waits on) and blocks (what waits on it), its parent and children (with children_progress, done of those not canceled), each with ID, title and status, linked documents (each with its title, or why it doesn't resolve), its comments (the total and the latest 20, oldest first; issue_comments lists them all), its current Git links (git_links; issue_links lists every record), its plan (the Plan section's revision, which changes with any edit of the plan, its heading and line; null with no plan), problems and the revision to pass to issue_edit (as `shipfr issue show --json`).",
 		schema: issueShowSchema,
 		command: "issue.show",
 		readOnly: true,
@@ -457,6 +461,31 @@ export const TOOLS: readonly Tool[] = [
 			};
 			return { ...listed, value };
 		},
+	}),
+	tool<IssueLinkArgs>({
+		name: "issue_link",
+		title: "Link Git to an issue",
+		description:
+			"Records a Git branch, commit or pull request on an issue, as told (as `shipfr issue link --json`): one new Markdown file in .shipfr/git-links/, named <issue ID>-g<n>, attributed to this session's actor, agent profile, client and session. Nothing asks Git or the network, so it works offline and without Git. It needs no claim and no revision and never changes the issue file. A branch name is never proof of a merge. Invalid branch names, commit IDs and URLs (or URLs with a user or password) are refused invalid_input and nothing is written. Pass a new idempotency_key (a UUID) so the call can be sent again safely if its answer is lost.",
+		schema: issueLinkSchema,
+		command: "issue.link",
+		readOnly: false,
+		call: (api, args, cwd, session) => {
+			const { token: _token, ...author } = session.holder();
+			const { project, ...link } = args;
+			return api.addGitLink({ scope: scopeOf(cwd, project), ...link, author });
+		},
+	}),
+	tool<IssueLinksArgs>({
+		name: "issue_links",
+		title: "List an issue's Git links",
+		description:
+			"An issue's Git links (as `shipfr issue links --json`): current, the newest record of each branch, commit or pull request that isn't a removal, and records, every record oldest first. Each has its ID (ATL-42-g3), kind, repository, remote, branch, commit, url, number, state as told, paths, who recorded it, source and note. A branch is never proof of a merge.",
+		schema: issueLinksSchema,
+		command: "issue.links",
+		readOnly: true,
+		call: (api, args, cwd) =>
+			api.listGitLinks({ scope: scopeOf(cwd, args.project), ref: args.ref }),
 	}),
 	tool<IssueEditArgs>({
 		name: "issue_edit",

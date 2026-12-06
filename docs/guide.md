@@ -82,6 +82,16 @@ shipfr issue comment MYP-2 "Tried it on Safari: works"   # its own file, .shipfr
 shipfr issue comments MYP-2           # every comment, oldest first; issue show lists the latest 20
 ```
 
+### Git links
+
+```bash
+shipfr issue link MYP-2 --pr https://github.com/me/app/pull/12   # its own file, .shipfr/git-links/MYP-2-g1.md
+shipfr issue link MYP-2 --branch myp-2-login --path src/login.ts # as told: no Git or network needed
+shipfr issue links MYP-2              # the current links; --history lists every record
+```
+
+A branch name is never shown as proof of a merge.
+
 ### Claims and agent work
 
 ```bash

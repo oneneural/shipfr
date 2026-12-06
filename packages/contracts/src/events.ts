@@ -1,3 +1,4 @@
+import type { GitLinkKind } from "./git-link.ts";
 import type { EditableField, MoveOverride } from "./issue.ts";
 
 /**
@@ -11,7 +12,8 @@ import type { EditableField, MoveOverride } from "./issue.ts";
  * `document.changed` with origin `shipfr` (ADR 0017). Opening an execution, appending an entry to it (a progress report, a handoff or a resume)
  * and ending it give `execution.started`, `execution.updated` and `execution.ended` (ADR 0014), naming the execution
  * and its issue. Adding a comment gives `comment.added` (ADR 0021), naming the comment and its issue, and a comment file
- * created, edited or removed outside ShipFR gives `comment.changed` (origin `external`, SHIP-300.5). A client meeting
+ * created, edited or removed outside ShipFR gives `comment.changed` (origin `external`, SHIP-300.5). Recording a Git
+ * link gives `git_link.added` (ADR 0028), naming the link and its issue. A client meeting
  * a kind it doesn't know reads the project again.
  */
 export type ChangeKind =
@@ -35,6 +37,7 @@ export type ChangeKind =
 	| "execution.ended"
 	| "comment.added"
 	| "comment.changed"
+	| "git_link.added"
 	| "document.changed";
 
 /** Who made a change: the service itself (through the CLI, MCP or the API), or something else (an editor, git). */
@@ -85,7 +88,8 @@ export interface RecordChange {
 	readonly issue: ChangedIssue | null;
 	/**
 	 * The revision of the file now: the issue file's, or the descriptor's for `project.added` and `project.edited`, or
-	 * the comment file's for `comment.added` and `comment.changed` (null once it is removed), or the execution file's
+	 * the comment file's for `comment.added` and `comment.changed` (null once it is removed), the Git link file's for
+	 * `git_link.added`, or the execution file's
 	 * for an `execution.*` change.
 	 * Null for `project.relocated`, which writes only the registry, for a claim change, which writes no file, for
 	 * `issue.deleted`, for an issue file that can't be read, and for a `project.edited` whose descriptor is gone (the
@@ -148,6 +152,17 @@ export interface RecordChange {
 		readonly id: string;
 		/** Relative to the project root. */
 		readonly file: string;
+	};
+	/** The Git link a `git_link.added` is about (ADR 0028); absent otherwise. */
+	readonly git_link?: {
+		readonly uid: string;
+		/** `<issue ID>-g<n>`. */
+		readonly id: string;
+		/** Relative to the project root. */
+		readonly file: string;
+		readonly kind: GitLinkKind;
+		/** What it names, as shown: the branch, the commit or the pull request (`PR #812`, else its URL). */
+		readonly target: string;
 	};
 	/** The execution an `execution.*` change is about; absent otherwise. */
 	readonly execution?: {

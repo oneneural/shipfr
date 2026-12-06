@@ -3,6 +3,7 @@ import {
 	ACTIVITY_LIST_DEFAULT,
 	ACTIVITY_LIST_MAX,
 	type ActivityKind,
+	type AddGitLinkInput,
 	COMMENT_BODY_MAX,
 	COMMENTS_LIMIT_DEFAULT,
 	COMMENTS_LIMIT_MAX,
@@ -20,6 +21,8 @@ import {
 	EXECUTION_ITEMS_MAX,
 	EXECUTION_LIST_DEFAULT,
 	EXECUTION_LIST_MAX,
+	GIT_LINK_NOTE_MAX,
+	GIT_LINK_PATHS_MAX,
 	LIST_PAGE_DEFAULT,
 	LIST_PAGE_MAX,
 	type ListDocsInput,
@@ -129,6 +132,9 @@ export type IssueCommentsArgs = Project & {
 	readonly limit?: number;
 	readonly cursor?: string;
 };
+/** The author is always the session's, never an argument (ADR 0028). */
+export type IssueLinkArgs = Project & Omit<AddGitLinkInput, "scope" | "author">;
+export type IssueLinksArgs = Project & { readonly ref: string };
 export type MilestoneListArgs = Project & Paging;
 export type MilestoneShowArgs = Project & { readonly ref: string };
 export type MilestoneCreateArgs = Project & Omit<CreateMilestoneInput, "scope" | "actor">;
@@ -656,6 +662,44 @@ export const issueCommentsSchema = exact<IssueCommentsArgs>()(
 		cursor,
 	}),
 );
+
+export const issueLinkSchema = exact<IssueLinkArgs>()(
+	z.strictObject({
+		project,
+		ref,
+		kind: z
+			.enum(["branch", "commit", "pull_request"])
+			.describe(
+				"What the link names: a branch, a commit or a pull request; give the matching field.",
+			),
+		branch: text
+			.describe(
+				"For kind branch: the branch's name as `git branch` shows it (atl-44-share-links). For a pull request: its head branch, optionally. A branch is never proof of a merge.",
+			)
+			.exactOptional(),
+		commit: text.describe("For kind commit: 7 to 64 hex digits.").exactOptional(),
+		url: text
+			.describe(
+				"For kind pull_request: its https URL (https://github.com/acme/atlas/pull/812), with no user or password; the number and remote are read from GitHub, GitLab, Bitbucket and Gitea forms.",
+			)
+			.exactOptional(),
+		repository: text
+			.describe("The repository, by its key from project_show's repositories.")
+			.exactOptional(),
+		remote: text
+			.describe(
+				"The repository's remote in any form Git takes; stored normalized (github.com/acme/atlas).",
+			)
+			.exactOptional(),
+		paths: list
+			.describe(`Changed paths, relative to the repository's root, at most ${GIT_LINK_PATHS_MAX}.`)
+			.exactOptional(),
+		note: text.describe(`A note in Markdown, at most ${GIT_LINK_NOTE_MAX} bytes.`).exactOptional(),
+		idempotency_key: idempotencyKey,
+	}),
+);
+
+export const issueLinksSchema = exact<IssueLinksArgs>()(z.strictObject({ project, ref }));
 
 export const issueEditSchema = exact<IssueEditArgs>()(
 	z.strictObject({

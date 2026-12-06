@@ -138,6 +138,8 @@ export function commandOf(argv: readonly string[]): CommandName {
 		if (words[1] === "create") return "issue.create";
 		if (words[1] === "comment") return "issue.comment";
 		if (words[1] === "comments") return "issue.comments";
+		if (words[1] === "link") return "issue.link";
+		if (words[1] === "links") return "issue.links";
 		if (words[1] === "claim") return "issue.claim";
 		if (words[1] === "renew") return "issue.renew";
 		if (words[1] === "release") return "issue.release";

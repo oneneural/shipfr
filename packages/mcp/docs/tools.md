@@ -1,6 +1,6 @@
 # MCP tools
 
-`shipfr mcp start` serves these 42 tools (`TOOLS` in `src/tools.ts`).
+`shipfr mcp start` serves these 44 tools (`TOOLS` in `src/tools.ts`).
 Every result is the `--json` envelope of the matching CLI command ([output](../../cli/docs/output.md)), so an agent branches on `error.code` exactly as a script does.
 
 ## The tools
@@ -64,6 +64,13 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
 - `issue_comments`, as `shipfr issue comments`
   - Arguments: `ref`, `limit?` (1 to 200, default 50), `cursor?`
   - `data`: `CommentPage`: this page's `comments`, oldest first (each as above, with `reply_to` and `diagnostics`), `total`, `offset`, `limit` and `next_cursor`
+- `issue_link`, as `shipfr issue link`
+  - Arguments: `ref`, `kind` (`branch`, `commit` or `pull_request`), the matching `branch`, `commit` or `url` (a pull request may also give `branch`), `repository?` (a key from `project_show`), `remote?`, `paths?` (at most 500), `note?` (Markdown, up to 64 KiB), `idempotency_key?`
+  - `data`: `GitLinkAdd`: `project`, `issue` (`uid`, `id`) and `link` (`GitLinkView`: its `id` (`ATL-42-g1`), `kind`, `repository`, `remote`, `branch`, `commit`, `url`, `number`, `state`, `paths`, `source`, `actor`, `agent`, `via`, `session`, `created_at`, `note`, `revision`, ...).
+    The author is always this session's, never an argument
+- `issue_links`, as `shipfr issue links`
+  - Arguments: `ref`
+  - `data`: `GitLinkList`: `current` (the newest record of each target that isn't a removal) and `records` (every record, oldest first)
 - `issue_edit`, as `shipfr issue edit`
   - Arguments: `ref`, `expected_revision`, then any of `title`, `type`, `parent`, `milestone` (ID or UID; null takes it out), `status`, `priority`, `assignee`, `due`, `labels`, `add_labels`, `remove_labels`, `documents`, `add_documents`, `remove_documents`, `estimate`, `body`; `idempotency_key?`
   - `data`: `IssueEdit`: `changes`, `previous_revision` and the new `revision`
@@ -203,6 +210,9 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   It needs no claim and no revision and never changes the issue file, so it can't go stale; two writers at once get `-c1` and `-c2`.
   An empty body or one over 64 KiB is `invalid_input` (field `body`).
   `issue_show` carries `comments` (`total` and the `latest` 20), `issue_context` a Comments section (the latest 20 that fit, the rest named with `read_with: issue_comments <ref>`), and `search` finds a comment's words as a hit of kind `comment` naming its issue.
+- **Git links** ([ADR 0028](../../../docs/adr/0028-git-links-are-one-markdown-file-each.md)): `issue_link` writes one new file, `.shipfr/git-links/<issue ID>-g<n>.md`, attributed to the session, as told: nothing asks Git or the network, so it works offline and without Git.
+  It needs no claim and no revision and never changes the issue file. A bad branch name, commit or URL (or a URL with a user or password) is `invalid_input` with `details.field`.
+  A branch is never proof of a merge. `issue_show` carries `git_links` (`current`, `records`, `invalid`).
 - **Manual order** ([ADR 0018](../../../docs/adr/0018-manual-order.md)): a project has one order that `issue_list` (every filter) follows, and `issue_ready` after priority.
   An issue sorts by its `rank`, else at its readable number, so a project nobody ordered lists by number.
   `issue_rank` puts an issue at the `top` or `bottom` (new issues still arrive after it), `before` or `after` an `anchor`, or takes it out of the order with `none`.
