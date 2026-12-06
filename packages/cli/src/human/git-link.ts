@@ -22,6 +22,7 @@ export function gitLinkAdd({ project, issue, link }: GitLinkAdd, ctx: HumanConte
 		...labelled(
 			[
 				["Repository", repositoryText(link) ?? "not named"],
+				...gitRows(link),
 				["By", authorText(link)],
 				["At", link.created_at ?? "unknown"],
 				[
@@ -89,14 +90,8 @@ function linkLines(link: GitLinkView, ctx: HumanContext, history: boolean): stri
 	if (history) parts.push(link.created_at ?? "");
 	const lines = [`  ${style.bold(link.id)}  ${parts.filter((part) => part !== "").join("  ")}`];
 	if (link.diagnostics.length > 0) lines.push(diagnosticLines(link.diagnostics, ctx));
-	if (link.paths.length > 0) {
-		const more = link.paths_truncated > 0 ? ` (and ${link.paths_truncated} more)` : "";
-		lines.push(
-			indent(
-				indent(`${count(link.paths.length, "changed path")}${more}: ${link.paths.join(", ")}`),
-			),
-		);
-	}
+	if (link.subject !== null) lines.push(indent(indent(link.subject)));
+	if (link.paths.length > 0) lines.push(indent(indent(pathsText(link))));
 	if (link.note !== null) lines.push(indent(indent(link.note)));
 	return lines;
 }
@@ -105,7 +100,7 @@ function linkLines(link: GitLinkView, ctx: HumanContext, history: boolean): stri
 function targetText(link: GitLinkView): string {
 	switch (link.kind) {
 		case "branch":
-			return `branch ${link.branch ?? "?"}`;
+			return `branch ${link.branch ?? "?"}${link.head === null ? "" : ` at ${link.head.slice(0, 12)}`}`;
 		case "commit":
 			return `commit ${(link.commit ?? "?").slice(0, 12)}`;
 		case "pull_request":
@@ -115,6 +110,25 @@ function targetText(link: GitLinkView): string {
 		default:
 			return "a Git link";
 	}
+}
+
+/** What local Git said, for `issue link`: the head, the base, the subject and the changed paths. */
+function gitRows(link: GitLinkView): [string, string][] {
+	const rows: [string, string][] = [];
+	if (link.head !== null) rows.push(["Head", link.head]);
+	if (link.subject !== null) rows.push(["Subject", link.subject]);
+	if (link.source === "checkout" && link.kind === "branch") {
+		rows.push(["Base", link.base ?? "none: no changed paths recorded"]);
+	}
+	if (link.paths.length > 0 || link.paths_truncated > 0) rows.push(["Paths", pathsText(link)]);
+	return rows;
+}
+
+/** `2 changed paths since main: a.ts, b.ts`, with how many more were left out. */
+function pathsText(link: GitLinkView): string {
+	const since = link.base === null ? "" : ` since ${link.base}`;
+	const more = link.paths_truncated > 0 ? ` (and ${link.paths_truncated} more)` : "";
+	return `${count(link.paths.length, "changed path")}${since}${more}: ${link.paths.join(", ")}`;
 }
 
 /** `atlas (github.com/acme/atlas)`, the key or the remote alone, or null when the link names neither. */

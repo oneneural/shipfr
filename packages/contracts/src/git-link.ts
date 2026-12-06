@@ -98,7 +98,16 @@ export interface AddGitLinkInput {
 	readonly scope: Scope;
 	/** The issue: a readable ID (`ATL-42`, any case) or a UID. */
 	readonly ref: string;
-	readonly kind: GitLinkKind;
+	/** What the link names; left out with `checkout`, which reads it from Git. */
+	readonly kind?: GitLinkKind;
+	/**
+	 * Read the link from the caller's checkout (`scope.cwd`, SHIP-331.2): its branch, HEAD, origin, the paths changed
+	 * since `base`, and whether the work tree is dirty. A detached HEAD is recorded as a commit. Takes no `kind`,
+	 * `branch`, `commit`, `url`, `remote` or `paths`.
+	 */
+	readonly checkout?: boolean;
+	/** With `checkout`: what the changed paths are compared with; default `origin`'s HEAD when it exists locally. */
+	readonly base?: string;
 	/** The branch's short name, for `branch`; a pull request's head branch, optionally. */
 	readonly branch?: string;
 	/** For `commit`: 7 to 64 hex digits. */

@@ -41,4 +41,4 @@ ShipFR's lasting product and architecture choices, one record each: the context,
 | [0025: A project exports as a zip of its files with a manifest](0025-a-project-exports-as-a-zip-of-its-files-with-a-manifest.md) | Accepted, 2026-12-06 |
 | [0026: Completion contracts: plan revisions, reviews and evidence](0026-completion-contracts-plan-revisions-reviews-and-evidence.md) | Accepted, 2026-12-06; reviews built 2026-12-06 ([reviews as built](0026-completion-contracts-plan-revisions-reviews-and-evidence.md#2026-12-06-reviews-as-built-ship-3292), SHIP-329.2) |
 | [0027: Connected documents](0027-connected-documents.md) | Accepted, 2026-12-06 |
-| [0028: Git links are one Markdown file each](0028-git-links-are-one-markdown-file-each.md) | Accepted, 2026-12-06 |
+| [0028: Git links are one Markdown file each](0028-git-links-are-one-markdown-file-each.md) | Accepted, 2026-12-06; amended 2026-12-06 ([the checkout capture](0028-git-links-are-one-markdown-file-each.md#2026-12-06-the-checkout-capture-ship-3312), SHIP-331.2) |

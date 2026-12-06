@@ -148,6 +148,7 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
   The text is the argument or a file or standard input, never both ([comments](docs/output.md#comments)).
 - `shipfr issue comments <ref> [--limit N] [--offset N]`: lists the issue's comments, oldest first, with author and time; `issue show` lists the latest 20.
 - `shipfr issue link <ref> (--branch NAME | --commit SHA | --pr URL) [--repo KEY] [--remote URL] [--path P]... [--note TEXT | --body-file PATH|-] [--idempotency-key K] [--actor NAME]`: records a Git link as told, its own file `.shipfr/git-links/<ID>-g<n>.md`: no claim, no revision, no Git or network.
+  `shipfr issue link <ref> --checkout [--base REF]` reads it from the checkout here instead: the branch, its head, `origin` and the paths changed since the base, with local read-only Git.
   A branch is never proof of a merge ([Git links](docs/output.md#git-links)).
 - `shipfr issue links <ref> [--history]`: the issue's current Git links, or every record; `issue show` lists the current ones.
 - `shipfr issue approve <ref>` and `shipfr issue request-changes <ref> --reason TEXT` (`[--idempotency-key K] [--actor NAME]`): a person's review of the plan as it stands, after seeing it and typing yes, as its own sealed file `.shipfr/reviews/<ID>-r<n>.md`.

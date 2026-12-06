@@ -1,6 +1,6 @@
 # ADR 0028: Git links are one Markdown file each
 
-- **Status:** Accepted, 2026-12-06, with the coordinator's go on SHIP-331 (calls A to F accepted as proposed)
+- **Status:** Accepted, 2026-12-06, with the coordinator's go on SHIP-331 (calls A to F accepted as proposed). Amended 2026-12-06 by SHIP-331.2 ([the checkout capture](#2026-12-06-the-checkout-capture-ship-3312)).
 - **Date:** 2026-12-06
 - **Task:** SHIP-331.1, in M4 (slice 3, SHIP-331); the format for SHIP-331.2 to SHIP-331.5 and catalog item SHIP-177
 - **Deciders:** the maintainers
@@ -253,3 +253,27 @@ The issue's current links from these files are `ATL-44-g2` and `ATL-44-g3`: `ATL
 - A merge is shown only with someone's word or a commit local Git can find, so the board never claims more than it knows; a person who never says a PR merged sees it as "state not told".
 - Two branches that link one issue can both make the same name (add/add in Git), as with comments, until M5's sync.
 - An older ShipFR (format v1) ignores `.shipfr/git-links/`, as ADR 0001 reserved. It finds `activity.sqlite` at `user_version` 2, newer than it knows, and shows activity as unavailable without touching the file, as ADR 0024 says for a newer schema.
+
+## 2026-12-06: The checkout capture (SHIP-331.2)
+
+SHIP-331.2 builds the checkout capture and fixes what the decision above left open.
+The commands go through the store's Git reader, in the caller's folder, as `inspect` runs: without any `GIT_*` variable, with `--no-optional-locks` and `core.fsmonitor=false`, each within the reader's 5-second limit.
+The Context's "nothing runs `git log`, `diff` or `cat-file`" was true of `inspect`. A capture runs `diff`, and a commit read runs `cat-file`; still nothing runs `log` or `fetch`, or reaches a remote.
+
+- **A capture's commands, in order:**
+  1. `rev-parse --path-format=absolute --git-common-dir --show-toplevel --symbolic-full-name HEAD`, then `rev-parse --verify -q HEAD` for a branch's commit.
+  2. `config --get remote.origin.url`, then `status --porcelain -z --untracked-files=normal`.
+  3. The base: `rev-parse --verify -q --end-of-options <base>^{commit}` for one given, else `symbolic-ref -q --short refs/remotes/origin/HEAD`.
+  4. `diff --name-only -z --no-renames <base>...HEAD`.
+- **The base** is `--base` (MCP `base`), a ref name the clone has, else `origin`'s HEAD as the clone knows it (`origin/main`). The record's `base` is that name. With neither, the record has no `base` and no `paths`, and the warning `git_link.no_base` says so. A base the clone doesn't have is `invalid_input` (field `base`): nothing is fetched to find it.
+- **The record.** On a branch: `kind: branch`, `source: checkout`, `branch`, `head` and `base`, with `remote` from `origin` normalized (a user name or password dropped). `repository` is the binding whose common Git directory is the checkout's, else the one repository listed with that remote. The paths are the first 500 valid ones in Git's order, and `paths_truncated` counts the rest.
+  - On an unborn branch: the branch alone, with no `head` and no paths.
+  - On a detached HEAD: `kind: commit` with its `subject` and paths from the commit read below. The base doesn't apply there.
+- **Dirty.** Any `status` output, untracked files included, is the warning `git_link.dirty`. The record is still written: it records committed work only.
+- **Refusals.** Outside a work tree it is `git_link.no_checkout` (exit 2, `details.reason: not_a_work_tree`). Without `git`, or when a command fails or takes too long, it is the same code with `details.reason: git_unavailable`. Nothing is written, and told links are untouched by any of this.
+- **A told commit** is completed from the caller's repository: `rev-parse --verify -q --end-of-options <id>^{commit}`, `cat-file commit` and `diff-tree -r --no-commit-id --name-only -z --no-renames --root --diff-merges=first-parent`.
+  - When the repository has exactly that commit, the record stores the full ID, `subject` (the message's first line) and the paths, a merge's against its first parent; paths given are kept instead.
+  - Only when the link names no repository or remote, or the caller's `origin` is the link's remote: a short ID may name another commit elsewhere.
+  - Outside a work tree, without `git`, or when the commit isn't there, it is stored as told, with no warning. Its `source` stays `told`.
+- **Order.** Git is read before the project lock, as it decides nothing about the project's files; a binding is matched under the lock with the project read again.
+

@@ -87,6 +87,7 @@ shipfr issue comments MYP-2           # every comment, oldest first; issue show 
 ```bash
 shipfr issue link MYP-2 --pr https://github.com/me/app/pull/12   # its own file, .shipfr/git-links/MYP-2-g1.md
 shipfr issue link MYP-2 --branch myp-2-login --path src/login.ts # as told: no Git or network needed
+shipfr issue link MYP-2 --checkout --base main # from your checkout: branch, head, origin, the paths changed since main
 shipfr issue links MYP-2              # the current links; --history lists every record
 ```
 

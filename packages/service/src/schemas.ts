@@ -342,7 +342,9 @@ const addGitLink = exact<AddGitLinkInput>()(
 	z.strictObject({
 		scope: scope.readonly(),
 		ref: text,
-		kind: z.enum(["branch", "commit", "pull_request"]),
+		kind: z.enum(["branch", "commit", "pull_request"]).exactOptional(),
+		checkout: z.boolean().exactOptional(),
+		base: text.exactOptional(),
 		branch: text.exactOptional(),
 		commit: text.exactOptional(),
 		url: text.exactOptional(),

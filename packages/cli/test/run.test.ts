@@ -4270,9 +4270,54 @@ describe("issue link and issue links (SHIP-331.1, ADR 0028)", () => {
 		]);
 	});
 
+	it("sends --checkout with its base and note, and no target, for the checkout to be read where it runs", async () => {
+		const { api, inputs } = recordingLinks();
+		const env = { SHIPFR_ACTOR: "dana" };
+		expect((await run(["issue", "link", "ATL-1", "--checkout"], api, { env })).code).toBe(0);
+		expect(
+			(
+				await run(
+					[
+						"issue",
+						"link",
+						"ATL-1",
+						"--checkout",
+						"--base",
+						"main",
+						"--repo",
+						"atlas",
+						"--note",
+						"WIP",
+					],
+					api,
+					{ env },
+				)
+			).code,
+		).toBe(0);
+		const scope = { cwd: "/home/dana/dev/atlas" };
+		expect(inputs).toStrictEqual([
+			{ scope, ref: "ATL-1", checkout: true, author: { actor: "dana", via: "cli" } },
+			{
+				scope,
+				ref: "ATL-1",
+				checkout: true,
+				base: "main",
+				repository: "atlas",
+				note: "WIP",
+				author: { actor: "dana", via: "cli" },
+			},
+		]);
+	});
+
 	it.each([
-		[["issue", "link", "ATL-1"], "Give one of --branch <name>, --commit <sha> or --pr <url>"],
+		[
+			["issue", "link", "ATL-1"],
+			"Give one of --branch <name>, --commit <sha>, --pr <url> or --checkout",
+		],
 		[["issue", "link", "ATL-1", "--branch", "a", "--commit", "abc1234"], "Give one of"],
+		[["issue", "link", "ATL-1", "--checkout", "--branch", "a"], "Give one of"],
+		[["issue", "link", "ATL-1", "--checkout", "--path", "a.ts"], "leave out --remote and --path"],
+		[["issue", "link", "ATL-1", "--branch", "a", "--base", "main"], "--base goes with --checkout"],
 		[["issue", "link", "ATL-1", "--branch", "a", "--note", "x", "--body-file", "n.md"], "not both"],
 	])("refuses %j as a usage error, exit 2, without calling the API", async (argv, message) => {
 		const { api, inputs } = recordingLinks();

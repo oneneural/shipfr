@@ -992,6 +992,19 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 				author: { actor: "ship-cl", via: "mcp test" },
 			},
 		],
+		[
+			"issue_link",
+			{ ref: "ATL-1", checkout: true, base: "main" },
+			"addGitLink",
+			{
+				// The session's folder: the checkout core reads.
+				scope: { cwd: CWD },
+				ref: "ATL-1",
+				checkout: true,
+				base: "main",
+				author: { actor: "ship-cl", via: "mcp test" },
+			},
+		],
 		["issue_links", { ref: "ATL-1" }, "listGitLinks", { scope: { cwd: CWD }, ref: "ATL-1" }],
 	])("%s %j", async (name, args, method, input) => {
 		const calls: Calls = [];
@@ -2160,11 +2173,12 @@ describe("issue_comments (SHIP-300.4, ADR 0021)", () => {
 		});
 	});
 
-	it("refuses issue_link without a kind or target, or with an author argument", async () => {
+	it("refuses issue_link with an unknown kind, a checkout that is not a boolean, or an author argument", async () => {
 		const client = await connect(fakeApi());
 		for (const args of [
-			{ ref: "ATL-1", branch: "x" },
 			{ ref: "ATL-1", kind: "tag", branch: "x" },
+			{ ref: "ATL-1", checkout: "yes" },
+			{ ref: "ATL-1", checkout: true, base: 3 },
 			{ ref: "ATL-1", kind: "branch", branch: "x", author: { actor: "someone" } },
 		]) {
 			const { envelope, isError } = await call(client, "issue_link", args);

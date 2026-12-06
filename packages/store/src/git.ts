@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { realpath } from "node:fs/promises";
-import type { GitRead, GitReader } from "@shipfr/core";
+import type { CheckoutRead, CommitRead, GitRead, GitReader } from "@shipfr/core";
 
 export interface GitReaderOptions {
 	/** The environment Git runs with (for PATH and HOME); every `GIT_*` variable is removed from it. */
@@ -17,6 +17,8 @@ type Ran =
 	| {
 			readonly ok: false;
 			readonly missing: boolean;
+			/** Killed for taking longer than the timeout. */
+			readonly timedOut: boolean;
 			readonly stderr: string;
 			readonly message: string;
 	  };
@@ -42,7 +44,15 @@ export function createGitReader({
 			execFile(
 				command,
 				["--no-optional-locks", "-c", "core.fsmonitor=false", ...args],
-				{ cwd, env: clean, timeout: timeoutMs, encoding: "utf8", windowsHide: true },
+				{
+					cwd,
+					env: clean,
+					timeout: timeoutMs,
+					encoding: "utf8",
+					windowsHide: true,
+					// A diff of a long-lived branch can name many thousands of paths.
+					maxBuffer: 64 * 1024 * 1024,
+				},
 				(error, stdout, stderr) => {
 					if (error === null) {
 						resolve({ ok: true, stdout });
@@ -53,6 +63,7 @@ export function createGitReader({
 						ok: false,
 						// ENOENT for the program itself; a missing cwd shows up the same way, and is checked by the caller.
 						missing: code === "ENOENT",
+						timedOut: error.killed === true,
 						stderr: String(stderr),
 						message: error.killed ? `git took longer than ${timeoutMs} ms` : error.message,
 					});
@@ -60,43 +71,156 @@ export function createGitReader({
 			);
 		});
 
-	return {
-		async inspect(folder: string): Promise<GitRead> {
-			const ran = await run(folder, [
-				"rev-parse",
-				"--path-format=absolute",
-				"--git-common-dir",
-				"--show-toplevel",
-				"--symbolic-full-name",
-				"HEAD",
-			]);
-			if (!ran.ok) {
-				if (ran.missing) {
-					// The folder itself may be gone: that is no work tree, not a missing Git.
-					return (await exists(folder))
-						? { kind: "unavailable", message: `git can't be run: ${ran.message}` }
-						: { kind: "none" };
-				}
-				if (/not a git repository|must be run in a work tree/i.test(ran.stderr))
-					return { kind: "none" };
-				// An unborn branch: HEAD names a ref with no commit yet, so `--symbolic-full-name HEAD` fails.
-				if (/ambiguous argument 'HEAD'|unknown revision/i.test(ran.stderr)) return unborn(folder);
-				return { kind: "unavailable", message: firstLine(ran.stderr) || ran.message };
+	const inspect = async (folder: string): Promise<GitRead> => {
+		const ran = await run(folder, [
+			"rev-parse",
+			"--path-format=absolute",
+			"--git-common-dir",
+			"--show-toplevel",
+			"--symbolic-full-name",
+			"HEAD",
+		]);
+		if (!ran.ok) {
+			if (ran.missing) {
+				// The folder itself may be gone: that is no work tree, not a missing Git.
+				return (await exists(folder))
+					? { kind: "unavailable", message: `git can't be run: ${ran.message}` }
+					: { kind: "none" };
 			}
-			const [commonDir, root, ref] = ran.stdout.split("\n");
-			if (commonDir === undefined || root === undefined || ref === undefined || root === "") {
+			if (/not a git repository|must be run in a work tree/i.test(ran.stderr))
 				return { kind: "none" };
+			// An unborn branch: HEAD names a ref with no commit yet, so `--symbolic-full-name HEAD` fails.
+			if (/ambiguous argument 'HEAD'|unknown revision/i.test(ran.stderr)) return unborn(folder);
+			return { kind: "unavailable", message: firstLine(ran.stderr) || ran.message };
+		}
+		const [commonDir, root, ref] = ran.stdout.split("\n");
+		if (commonDir === undefined || root === undefined || ref === undefined || root === "") {
+			return { kind: "none" };
+		}
+		if (ref !== "HEAD") return worktree(commonDir, root, ref, null);
+		const head = await run(folder, ["rev-parse", "--verify", "-q", "HEAD"]);
+		return worktree(commonDir, root, null, head.ok ? head.stdout.trim() : null);
+	};
+
+	const origin = async (folder: string): Promise<string | null> => {
+		// Only reads the configuration; no remote is contacted (ADR 0016).
+		const ran = await run(folder, ["config", "--get", "remote.origin.url"]);
+		if (!ran.ok) return null;
+		const url = ran.stdout.trim();
+		return url === "" ? null : url;
+	};
+
+	/** What a failed call means for a checkout capture: Git that can't run or took too long. */
+	const failed = (ran: Extract<Ran, { ok: false }>): CheckoutRead => ({
+		kind: "unavailable",
+		message: firstLine(ran.stderr) || ran.message,
+	});
+
+	return {
+		inspect,
+		origin,
+		/**
+		 * A checkout capture (ADR 0028): where the folder is and its branch (`inspect`), HEAD's commit on a branch
+		 * (`rev-parse --verify`), `origin`'s URL, whether the work tree is dirty (`status --porcelain`), the base
+		 * (`rev-parse --verify` of the one given, else `symbolic-ref` of `refs/remotes/origin/HEAD`) and the paths
+		 * changed since the merge base (`diff --name-only <base>...HEAD`). No `log`, no `fetch`.
+		 */
+		async checkout(folder: string, base: string | null): Promise<CheckoutRead> {
+			const here = await inspect(folder);
+			if (here.kind !== "worktree") return here;
+			const branch = here.branch?.replace(/^refs\/heads\//, "") ?? null;
+			let head = here.head;
+			if (branch !== null) {
+				// A branch's commit; none on an unborn branch.
+				const ran = await run(folder, ["rev-parse", "--verify", "-q", "HEAD"]);
+				if (!ran.ok && ran.timedOut) return failed(ran);
+				head = ran.ok ? ran.stdout.trim() : null;
 			}
-			if (ref !== "HEAD") return worktree(commonDir, root, ref, null);
-			const head = await run(folder, ["rev-parse", "--verify", "-q", "HEAD"]);
-			return worktree(commonDir, root, null, head.ok ? head.stdout.trim() : null);
+			const url = await origin(folder);
+			const status = await run(folder, ["status", "--porcelain", "-z", "--untracked-files=normal"]);
+			if (!status.ok) return failed(status);
+			const dirty = status.stdout !== "";
+			const answer = (compared: string | null, paths: readonly string[] | null): CheckoutRead => ({
+				kind: "checkout",
+				commonDir: here.commonDir,
+				root: here.root,
+				branch,
+				head,
+				origin: url,
+				base: compared,
+				paths,
+				dirty,
+			});
+			// A detached HEAD is recorded as its commit, and an unborn branch has nothing to compare.
+			if (branch === null || head === null) return answer(null, null);
+			let compared = base;
+			if (base !== null) {
+				if (base.startsWith("-")) return { kind: "no_such_base", base };
+				const ran = await run(folder, [
+					"rev-parse",
+					"--verify",
+					"-q",
+					"--end-of-options",
+					`${base}^{commit}`,
+				]);
+				if (!ran.ok) return ran.timedOut ? failed(ran) : { kind: "no_such_base", base };
+			} else {
+				const ran = await run(folder, [
+					"symbolic-ref",
+					"-q",
+					"--short",
+					"refs/remotes/origin/HEAD",
+				]);
+				if (!ran.ok && ran.timedOut) return failed(ran);
+				compared = ran.ok && ran.stdout.trim() !== "" ? ran.stdout.trim() : null;
+			}
+			if (compared === null) return answer(null, null);
+			const diff = await run(folder, [
+				"diff",
+				"--name-only",
+				"-z",
+				"--no-renames",
+				`${compared}...HEAD`,
+			]);
+			if (!diff.ok) return failed(diff);
+			return answer(compared, names(diff.stdout));
 		},
-		async origin(folder: string): Promise<string | null> {
-			// Only reads the configuration; no remote is contacted (ADR 0016).
-			const ran = await run(folder, ["config", "--get", "remote.origin.url"]);
-			if (!ran.ok) return null;
-			const url = ran.stdout.trim();
-			return url === "" ? null : url;
+		/**
+		 * A commit (ADR 0028): its full ID (`rev-parse --verify <id>^{commit}`), its subject (`cat-file commit`) and the
+		 * paths it changed (`diff-tree --name-only`). None when any of them can't be read.
+		 */
+		async commit(folder: string, commit: string): Promise<CommitRead> {
+			if (!/^[0-9a-f]{4,64}$/i.test(commit)) return { kind: "none" };
+			const full = await run(folder, [
+				"rev-parse",
+				"--verify",
+				"-q",
+				"--end-of-options",
+				`${commit}^{commit}`,
+			]);
+			if (!full.ok) return { kind: "none" };
+			const id = full.stdout.trim();
+			const object = await run(folder, ["cat-file", "commit", id]);
+			if (!object.ok) return { kind: "none" };
+			const changed = await run(folder, [
+				"diff-tree",
+				"-r",
+				"--no-commit-id",
+				"--name-only",
+				"-z",
+				"--no-renames",
+				"--root",
+				// A merge against its first parent, as the branch it landed on saw it.
+				"--diff-merges=first-parent",
+				id,
+			]);
+			if (!changed.ok) return { kind: "none" };
+			return {
+				kind: "commit",
+				commit: id,
+				subject: subjectOf(object.stdout),
+				paths: names(changed.stdout),
+			};
 		},
 	};
 
@@ -146,6 +270,19 @@ async function exists(path: string): Promise<boolean> {
 	} catch {
 		return false;
 	}
+}
+
+/** The paths of a `-z` listing, in Git's order. */
+function names(output: string): string[] {
+	return output.split("\0").filter((name) => name !== "");
+}
+
+/** A raw commit object's subject: the message's first line, after the headers; null when it is empty. */
+function subjectOf(object: string): string | null {
+	const start = object.indexOf("\n\n");
+	if (start === -1) return null;
+	const line = (object.slice(start + 2).split("\n")[0] ?? "").trim();
+	return line === "" ? null : line;
 }
 
 function firstLine(text: string): string {

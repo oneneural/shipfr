@@ -478,6 +478,18 @@ A folder outside a work tree (or a bare repository, or a folder that doesn't exi
 It only reads: no lock, no index refresh, no hook.
 `origin(folder)` (ADR 0016) runs `git config --get remote.origin.url` the same way, for `project bind` and the bind hint of `scope.no_project`; it never contacts the remote, and gives null without one or when Git can't be asked.
 
+`checkout(folder, base)` reads a checkout for `issue link --checkout` ([ADR 0028](../../../docs/adr/0028-git-links-are-one-markdown-file-each.md#2026-12-06-the-checkout-capture-ship-3312)), the same way, with these commands in this order:
+
+1. The `rev-parse` above, then `rev-parse --verify -q HEAD` for a branch's commit (it fails on an unborn branch: no head).
+2. `config --get remote.origin.url`, and `status --porcelain -z --untracked-files=normal` (any output: dirty).
+3. On a branch with a commit, the base: `rev-parse --verify -q --end-of-options <base>^{commit}` for the one given (failing: `no_such_base`), else `symbolic-ref -q --short refs/remotes/origin/HEAD` (`origin/main`, or none).
+4. With a base, `diff --name-only -z --no-renames <base>...HEAD`: the paths since the merge base.
+
+A detached HEAD or an unborn branch stops after step 2. No `git` binary, a timeout or a failed `status` or `diff` is `unavailable`.
+
+`commit(folder, id)` reads a commit: `rev-parse --verify -q --end-of-options <id>^{commit}` for its full ID, `cat-file commit <id>` for its subject, and `diff-tree -r --no-commit-id --name-only -z --no-renames --root --diff-merges=first-parent <id>` for its paths (a merge's against its first parent); any failure is `none`.
+Neither ever runs `log` or `fetch`, or reaches a remote.
+
 ## Reading project files
 
 - The project root is the nearest folder at or above a path holding a regular file `.shipfr/project.md`. Paths are resolved to real paths, so a symlinked checkout registers once.

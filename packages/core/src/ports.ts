@@ -888,7 +888,47 @@ export type GitRead =
 			readonly head: string | null;
 	  };
 
-/** Asking Git about a folder. Read-only: it never changes the repository. */
+/** What a checkout capture read from the work tree holding a folder (ADR 0028, SHIP-331.2). */
+export type CheckoutRead =
+	| { readonly kind: "none" }
+	| { readonly kind: "unavailable"; readonly message: string }
+	/** The base given names no commit in the repository. */
+	| { readonly kind: "no_such_base"; readonly base: string }
+	| {
+			readonly kind: "checkout";
+			readonly commonDir: string;
+			readonly root: string;
+			/** The branch's short name; null on a detached HEAD. */
+			readonly branch: string | null;
+			/** HEAD's commit; null on an unborn branch. */
+			readonly head: string | null;
+			/** `origin`'s URL as configured; null without one. */
+			readonly origin: string | null;
+			/** What the paths were compared with: the base given, else `origin`'s HEAD (`origin/main`); null when none. */
+			readonly base: string | null;
+			/**
+			 * The paths changed between the base's merge base and HEAD, as Git prints them; null with no base or no commit
+			 * on the branch, and on a detached HEAD.
+			 */
+			readonly paths: readonly string[] | null;
+			/** Whether the work tree has uncommitted changes, untracked files included. */
+			readonly dirty: boolean;
+	  };
+
+/** A commit as the repository holding a folder has it; none outside a work tree, without Git, or without the commit. */
+export type CommitRead =
+	| { readonly kind: "none" }
+	| {
+			readonly kind: "commit";
+			/** The full commit ID. */
+			readonly commit: string;
+			/** The message's first line; null when it is empty. */
+			readonly subject: string | null;
+			/** The paths the commit changed against its first parent (all of them for a root commit). */
+			readonly paths: readonly string[];
+	  };
+
+/** Asking Git about a folder. Read-only: it never changes the repository, and never reaches a remote. */
 export interface GitReader {
 	inspect(folder: string): Promise<GitRead>;
 	/**
@@ -896,6 +936,10 @@ export interface GitReader {
 	 * there is none, the folder is in no repository, or Git can't be asked (ADR 0016).
 	 */
 	origin(folder: string): Promise<string | null>;
+	/** The checkout holding `folder`, for `issue link --checkout`; the changed paths against `base`, or origin's HEAD. */
+	checkout(folder: string, base: string | null): Promise<CheckoutRead>;
+	/** A commit by its full or abbreviated ID, from the repository holding `folder`. */
+	commit(folder: string, commit: string): Promise<CommitRead>;
 }
 
 /** One lock per project, held while a write reads, decides and writes, so ShipFR writers never interleave. */

@@ -387,7 +387,9 @@ export function createShipfr(ports: Ports): Shipfr {
 			),
 		// A Git link is a new file in `.shipfr/git-links/` (ADR 0028), written as a comment is; nothing asks Git here.
 		addGitLink: ({ scope, ...input }) =>
-			guard(() => inProject(scope, "write", (project) => addGitLink(ports, project, input))),
+			guard(() =>
+				inProject(scope, "write", (project) => addGitLink(ports, project, input, scope.cwd)),
+			),
 		listGitLinks: ({ scope, ...input }) =>
 			guard(() =>
 				inProject(scope, "read", (project) => listGitLinks(reader.content, project, input)),
@@ -874,6 +876,8 @@ function onceEach(git: GitReader): GitReader {
 			return read;
 		},
 		origin: (folder) => git.origin(folder),
+		checkout: (folder, base) => git.checkout(folder, base),
+		commit: (folder, commit) => git.commit(folder, commit),
 	};
 }
 

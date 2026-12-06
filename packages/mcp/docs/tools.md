@@ -212,7 +212,9 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   It needs no claim and no revision and never changes the issue file, so it can't go stale; two writers at once get `-c1` and `-c2`.
   An empty body or one over 64 KiB is `invalid_input` (field `body`).
   `issue_show` carries `comments` (`total` and the `latest` 20), `issue_context` a Comments section (the latest 20 that fit, the rest named with `read_with: issue_comments <ref>`), and `search` finds a comment's words as a hit of kind `comment` naming its issue.
-- **Git links** ([ADR 0028](../../../docs/adr/0028-git-links-are-one-markdown-file-each.md)): `issue_link` writes one new file, `.shipfr/git-links/<issue ID>-g<n>.md`, attributed to the session, as told: nothing asks Git or the network, so it works offline and without Git.
+- **Git links** ([ADR 0028](../../../docs/adr/0028-git-links-are-one-markdown-file-each.md)): `issue_link` writes one new file, `.shipfr/git-links/<issue ID>-g<n>.md`, attributed to the session, as told: it needs neither Git nor the network, so it works offline and without Git.
+  A told commit the session folder's repository has is stored in full with its subject and paths.
+  With `checkout: true` (and an optional `base`) it reads the session folder's checkout instead, as `shipfr issue link --checkout` does: the branch, head, origin and the paths changed since the base, or a commit on a detached HEAD; `git_link.no_checkout` outside a work tree or without `git`, and the warnings `git_link.dirty` and `git_link.no_base`.
   It needs no claim and no revision and never changes the issue file. A bad branch name, commit or URL (or a URL with a user or password) is `invalid_input` with `details.field`.
   A branch is never proof of a merge. `issue_show` carries `git_links` (`current`, `records`, `invalid`).
 - **Manual order** ([ADR 0018](../../../docs/adr/0018-manual-order.md)): a project has one order that `issue_list` (every filter) follows, and `issue_ready` after priority.

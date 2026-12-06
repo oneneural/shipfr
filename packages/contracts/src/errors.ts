@@ -23,6 +23,7 @@ export type ErrorCode =
 	| "project.archived"
 	| "project.unavailable"
 	| "binding.not_a_repository"
+	| "git_link.no_checkout"
 	| "ready.none"
 	| "conflict.project_moved"
 	| "conflict.path_registered"
@@ -124,6 +125,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"project.archived": "conflict",
 	"project.unavailable": "store_unavailable",
 	"binding.not_a_repository": "invalid_argument",
+	"git_link.no_checkout": "invalid_argument",
 	"ready.none": "not_found",
 	"conflict.project_moved": "recovery_required",
 	"conflict.path_registered": "recovery_required",
