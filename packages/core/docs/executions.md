@@ -7,7 +7,7 @@ An execution is the record of one claim's work on an issue: a file in `.shipfr/e
 
 - `executions.ts`: the rules.
   `viewExecution` checks a file's frontmatter against `EXECUTION_RULES` (`validateFrontmatter`, as for issues) and its body through `@shipfr/markdown`'s `readExecutionBody`, and gives an `ExecutionFile`.
-  `stateOf` and `summarize` combine it with the runtime store's row and claim into an `ExecutionSummary`.
+  `stateOf` and `summarize` combine it with the runtime store's row and claim into an `ExecutionSummary`; `livenessOf` also takes the executions pending requests name ([requests](requests.md#what-agents-read)), which are `waiting`, the request's title their `blocker` unless the last entry has one.
   `parseExecutionRef` reads `ATL-44-e1` in any case, a UID, or neither (then an issue reference).
 - `execution-writes.ts`: `startExecution`, `claimAndRecord` (a claim call that may open or end executions), `appendEntry`, and `recordSubmit` (a submit's execution steps).
 - `execution-posts.ts`: `postProgress` and `postHandoff`: the text an agent sends, checked, then `appendEntry`; `checkSubmitText`, a submit's summary and facts.

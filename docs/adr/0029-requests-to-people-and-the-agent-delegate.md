@@ -1,6 +1,6 @@
 # ADR 0029: Requests to people, their answers, and the agent delegate
 
-- **Status:** Accepted, 2026-12-07, with the coordinator's go on SHIP-333's plan (calls 1-A to 9-A, as recommended). Requests and resolutions built 2026-12-07 by SHIP-333.1; the agent delegate built 2026-12-07 by SHIP-333.5.
+- **Status:** Accepted, 2026-12-07, with the coordinator's go on SHIP-333's plan (calls 1-A to 9-A, as recommended). Requests and resolutions built 2026-12-07 by SHIP-333.1; asking over MCP, waiting and the events built 2026-12-07 by SHIP-333.2 ([as built](#2026-12-07-asking-over-mcp-and-learning-the-answer-as-built-ship-3332)); the agent delegate built 2026-12-07 by SHIP-333.5.
 - **Date:** 2026-12-07
 - **Task:** SHIP-333.1, the first subtask of M4 slice 4, people in the loop (SHIP-333); the format for SHIP-333.2 to SHIP-333.5 and catalog items SHIP-171, SHIP-176, SHIP-183 and SHIP-188
 - **Deciders:** the maintainers
@@ -177,7 +177,7 @@ A resolution that doesn't count is listed with the request, with why (`no_seal`,
   - The service's token route `askRequest` is the same call.
 - **Reading the answer:**
   - `request show` / `request_show` (MCP from SHIP-333.2) gives the state and the resolution. MCP `request_show` takes `wait_seconds` (at most 120). `shipfr issue ask --wait <seconds>` blocks until the request is resolved or the time runs out.
-  - The service's change events (`request.created`, `request.resolved`) let a waiting reader return as soon as it is resolved, and it re-reads the file in any case.
+  - The service's change events (`request.created`, `request.resolved`) let a waiting reader return as soon as it is resolved, and it re-reads the file in any case. As built, a waiting reader re-reads every second ([as built](#2026-12-07-asking-over-mcp-and-learning-the-answer-as-built-ship-3332)).
 - **Exit code 7.** An `issue ask --wait` or `request show --wait` that times out with the request still pending exits **7**: codes 0 to 6 are taken (0 success, 1 internal, 2 invalid argument, 3 not found, 4 conflict, 5 validation, 6 store or I/O). The JSON envelope is still `ok: true`, with `state: pending`.
 - **The issue's requests.** `issue show`, the context pack, `execution show` and `execution resume` carry the issue's pending requests and those resolved since the execution started, with their answers. So a resumed session, or one that lost its memory, sees the answer on its next read.
 - **Never restarted.** Answering writes the resolution and emits `request.resolved`, and nothing else happens. No process is started, restarted or signalled. A configured action on an answer is left to run control (M4 slice 5) and is not part of this record.
@@ -343,3 +343,14 @@ Found the answer in the design notes.
 - `shipfr export archive` carries the request files byte for byte, as every file under `.shipfr/`, with the manifest role `other`; the archive's roles don't change ([ADR 0025](0025-a-project-exports-as-a-zip-of-its-files-with-a-manifest.md)).
 - Local mode can't promise more than ADR 0026 does: anything that runs as the user can fake a terminal or read the key. The seal tells ShipFR's own answers from files written by hand.
 - `delegate` moves the agent out of `assignee`. This workspace keeps the executor in `assignee` until SHIP-333.5 ships; moving it to `delegate` is a rules change for the founder.
+
+## 2026-12-07: Asking over MCP and learning the answer, as built (SHIP-333.2)
+
+[Asking, and learning the answer](#asking-and-learning-the-answer) and the [amendment to ADR 0014](#amendment-to-adr-0014-a-pending-request-makes-an-execution-waiting) are built as written, with these choices:
+
+- **MCP tools.** `issue_ask`, `request_show`, `request_list`, `request_answer` and `request_withdraw` answer with the CLI's envelopes (`issue.ask`, `request.show` and so on). The author is always the session's (actor, profile, `via: mcp <client>`, session), never an argument, so an MCP answer is never a person's: `request_answer` takes only an `answer_by: anyone` request of another asker, and `request_withdraw` only the session's own. Elicitation is SHIP-333.4.
+- **Waiting re-reads; it doesn't subscribe.** MCP `request_show` with `wait_seconds` (0 to 120) and the CLI's `--wait <seconds>` (0 to 3600) read the request through the service, then again every second while it is pending, until it is resolved or the time runs out. Each read is a fresh read of the files, so nothing is missed between reads and the reader needs no event stream; an answer reaches a waiting reader within about a second. The events still reach every subscribed client.
+- **Exit code 7** for `issue ask --wait` and `request show --wait` when the time runs out, with the envelope `ok: true` and the request `pending`. Without `--wait`, a pending request is exit 0.
+- **Events.** An ask publishes `request.created` and an answer or withdrawal `request.resolved`, naming the file written (the request's or the resolution's) and its revision in `Change.request` (`uid`, `id`, `file`, `state`). A request or resolution file changed outside ShipFR is `request.changed` with `state` null ([ADR 0006](0006-watching-project-files.md#2026-12-07-request-files-ship-3332)). Requests are not in the activity log yet, so its schema doesn't change.
+- **Waiting executions.** An execution a pending request names is `waiting` in every read that shows it (`execution list` and `show`, the live execution on `issue show`, an entry's answer and the context pack). Its `blocker` is the last entry's Blocker or Open input when it has one, else the request's title.
+- **The issue's requests.** `issue show` and the context pack carry the pending requests and those resolved since the live execution started (every request when none runs); `execution show` and `execution resume` use that execution's start. The pack's `## Requests` comes after the last handoff, at most 10 requests (`CONTEXT_REQUEST_LIMIT`), newest first, each whole or left out with `request_show <id>` to read it; the rest one `limit` omission read with `request_list <ref>`. Each request in is a source of kind `request`. A requests folder that can't be read is a `requests.unreadable` warning, and the rest of the answer stands.
