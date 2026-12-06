@@ -999,7 +999,7 @@ function ClaimedBy({
 			{delegate === null ? null : (
 				<span
 					data-claim-delegate={past ? "other" : "delegate"}
-					className="text-muted-foreground text-xs"
+					className="block text-muted-foreground text-xs"
 				>
 					{past ? `Not the delegate (${delegate})` : "The delegate is working on it"}
 				</span>

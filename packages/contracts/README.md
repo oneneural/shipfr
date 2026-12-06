@@ -12,7 +12,7 @@ The types and constants every ShipFR package shares, so the CLI, the MCP server 
 - **Workflows** (`workflow.ts`, ADR 0012): `WORKFLOW_CATEGORIES`, `WORKFLOW_GATES`, `WorkflowState`, `WorkflowDefinition`, the presets `SIMPLE_WORKFLOW` and `SOFTWARE_WORKFLOW` (`WORKFLOW_PRESETS`), `stateLabel`, `WorkflowView`, `WorkflowUse` with `WorkflowMove`, and the inputs `ShowWorkflowInput`,
   `ValidateWorkflowInput` and `UseWorkflowInput`.
   An issue's status (`IssueStatus`) is a state's slug.
-- **Issue constants:** `PRIORITIES`, `ESTIMATE_UNITS` with `Estimate`, and `EDITABLE_FIELDS` (`EditableField`: title, status, the five blocked keys, priority, assignee, labels, estimate, due, documents, body; `TextField` for the single strings), the fields `issue edit` changes;
+- **Issue constants:** `PRIORITIES`, `ESTIMATE_UNITS` with `Estimate`, and `EDITABLE_FIELDS` (`EditableField`: title, status, the five blocked keys, priority, assignee, delegate, labels, estimate, due, documents, body; `TextField` for the single strings), the fields `issue edit` changes;
   `BLOCKED_TYPES` with `BLOCKED_TYPE_LABEL` (ADR 0012).
 - **The API:** `ShipfrApi` (`addProject`, `relocateProject`, `archiveProject`, `unarchiveProject`, `unregisterProject` (`ArchiveProjectInput`, `ProjectArchiveResult`, `ProjectUnregisterResult`), `listProjects`, `showProject`, `workspace`, `listIssues`, `readyIssues`, `nextIssue`, `showIssue`,
   `editIssue`, `createIssue` with `CreateIssueInput`), each returning an `Outcome<T>`: a value with warnings (and `worktree`, the Git worktree a command reached its project from), or one `ShipfrError`.

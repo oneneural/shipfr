@@ -62,7 +62,7 @@ The ShipFR engine. Every rule lives here once, as pure commands and queries over
 - **Lists:** projects sorted by key, then path, each with its issue count (every issue file, valid or not, from the folder listing). Broken projects are listed with their state and diagnostics; a read reports problems and never refuses.
 - **Issues**: `listIssues` reads every file in `.shipfr/issues/`, checks each on its own and against the others, and sorts by readable number (from `id`, else the file name's prefix; neither last), then ID, UID and file.
   A status filter takes slugs or labels in any case (`in_progress`, `In Progress`, `in-progress`), several at once; a file whose status can't be read is kept by every filter.
-  `label`, `assignee` and `type` filters keep an issue with any of their values, ignoring case, each value comma-separated; every filter combines with the others and with `parent` and `milestone`, and a file whose key can't be read is kept.
+  `label`, `assignee`, `delegate` and `type` filters keep an issue with any of their values, ignoring case, each value comma-separated; every filter combines with the others and with `parent` and `milestone`, and a file whose key can't be read is kept.
   `listIssues` and `listDocs` page when asked (`page.ts`): `limit` 1 to 200 and an opaque offset `cursor` tagged with the list it came from (the project UID and the filters as resolved), so a cursor from another list is `invalid_input` on `cursor`; without a limit the rest of the list comes whole.
   Each `listIssues` row has its live `claim`, from one `liveClaims` read for the page, made only when the page has a row.
   `showIssue` finds a readable ID (any case, leading zeros dropped) or a UID; a file with no readable `id` is found by its file name's prefix.
@@ -80,6 +80,7 @@ The ShipFR engine. Every rule lives here once, as pure commands and queries over
 - **Ready work** ([ADR 0013](../../docs/adr/0013-ready-work-next-cross-project-dependencies-and-archived-projects.md#ready-work)): `ready.ts`.
   `readyIssues` lists the issues free to take (valid, `unstarted` category, not blocked, every prerequisite done, no live claim) by priority, then the manual order, then number and UID, with a keyset cursor, and counts the others under their first reason.
   `nextIssue` (`next.ts`) gives the first (`peekNext`), or with `claim` picks and claims it under the project lock in one claim transaction (`claimNext`, through `applyClaim` in `claims.ts`).
+  With `agent` (or a holder's profile) it skips issues delegated to another profile (`forProfile`, ADR 0029), counted in `ready.none`'s `details.delegated`.
   Prerequisites are judged by `resolvePrerequisite` (`prerequisites.ts`), the In progress gate's rule too; claims by one read-only `liveClaims`.
   The rules: [docs/ready.md](docs/ready.md).
 
@@ -132,12 +133,12 @@ The ShipFR engine. Every rule lives here once, as pure commands and queries over
   The writer never writes over a file: when the name appeared after the scan, core numbers again (3 tries, then `conflict.issue_exists`).
   The result is the new file as `showIssue` reads it.
 
-- **Editing an issue**: `editIssue` changes any of title, status, priority, assignee, labels, estimate, due and the body in one write.
-  The status is a slug or label, written as the slug; the priority is `urgent`, `high`, `medium` or `low` in any case, written lowercase; due is a real `YYYY-MM-DD` date; title and assignee are non-empty single lines without control characters or leading or trailing spaces, written exactly as given.
+- **Editing an issue**: `editIssue` changes any of title, status, priority, assignee, delegate, labels, estimate, due and the body in one write.
+  The status is a slug or label, written as the slug; the priority is `urgent`, `high`, `medium` or `low` in any case, written lowercase; due is a real `YYYY-MM-DD` date; the delegate is an agent profile name (ADR 0029), written double-quoted; title and assignee are non-empty single lines without control characters or leading or trailing spaces, written exactly as given.
   Labels are a whole new list (`labels`), or labels removed and then appended (`remove_labels`, `add_labels`, matched exactly; adding one already there or removing one that isn't changes nothing); a list left empty is written as `null`.
   The estimate is a number above 0 and `points`, `hours` or `days` (any case, singular or plural, written as the plural).
   The body is text without NUL, at most 1 MiB.
-  `null` clears priority, assignee, labels, estimate or due; the title, status and body can't be cleared.
+  `null` clears priority, assignee, delegate, labels, estimate or due; the title, status and body can't be cleared.
   The expected revision is `sha256:` with at least the first 12 hex digits.
   Bad input fails before anything is read.
   Under the project lock, core reads the descriptor and every issue file again, finds the ref as `issue show` does, and refuses a file ShipFR must not write ([validation](docs/validation.md#what-blocks-a-write)).

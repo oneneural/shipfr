@@ -57,6 +57,7 @@ Reserved: `path_base`, `aliases`.
 | `blocked_next_action` | no | Single line |
 | `priority` | no | `urgent`, `high`, `medium` or `low` |
 | `assignee` | no | Single line |
+| `delegate` | no | An agent profile name: a lowercase letter, then up to 31 lowercase letters, digits and `-` ([ADR 0029](../../../docs/adr/0029-requests-to-people-and-the-agent-delegate.md#the-agent-delegate-call-7)) |
 | `labels` | no | A list of single-line strings |
 | `estimate` | no | A mapping of exactly `value`, a positive number, and `unit`, one of `points`, `hours`, `days` |
 | `due` | no | A `YYYY-MM-DD` string that is a real calendar date |
