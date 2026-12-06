@@ -1,7 +1,7 @@
 import type { DocRenameResult, Outcome, ShipfrError } from "@shipfr/contracts";
 import { revisionOf } from "@shipfr/markdown";
 import { describe, expect, it } from "vitest";
-import { createShipfr } from "../src/index.ts";
+import { createShipfr, PortFailure } from "../src/index.ts";
 import {
 	ATLAS_UID,
 	descriptorText,
@@ -272,6 +272,33 @@ describe("renameDoc", () => {
 		expect(has(FROM)).toBe(false);
 		expect(text("docs/spec.md")).toBe(RENAMED_SPEC);
 		expect(issue()).toContain("Follow [setup](docs/install.md) and [[install]].");
+	});
+
+	it("skips a referrer the store refuses, keeping the old path so its links resolve, and ends the journal", async () => {
+		const { api, has, text, issue, ports, content } = atlas();
+		content.beforeDocumentWrite = (_root, path) => {
+			if (path === "docs/spec.md") {
+				throw new PortFailure({
+					code: "invalid_input",
+					message: "docs/spec.md is a symbolic link",
+				});
+			}
+		};
+		const done = await api.renameDoc({ scope, from: FROM, to: TO });
+		content.beforeDocumentWrite = undefined;
+		if (!done.ok) throw new Error(JSON.stringify(done.error));
+		expect(done.warnings.map((warning) => warning.code)).toStrictEqual([
+			"document.rename_incomplete",
+		]);
+		expect(done.warnings[0]?.message).toContain("docs/spec.md still links docs/guide/setup.md");
+		expect(has(FROM) && has(TO)).toBe(true);
+		expect(text("docs/spec.md")).toBe(SPEC);
+		expect(issue()).toContain("Follow [setup](docs/install.md) and [[install]].");
+		expect(ports.runtime.writes.size).toBe(0);
+		expect(ports.events.changes[0]).toMatchObject({
+			kind: "document.changed",
+			document: { path: TO, previous_path: null },
+		});
 	});
 
 	it("settles back a rename killed before the new file was made, and blocks one whose new file someone else made", async () => {

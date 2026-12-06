@@ -24,14 +24,15 @@ import { collectDocuments, findDocumentOrRecord, refusedDocument, resolveMounts 
 import { isDefaultExcluded } from "./exclusions.ts";
 import { ISSUES_FOLDER } from "./issue-view.ts";
 import { failure, success } from "./outcome.ts";
-import type {
-	Clock,
-	ContentStore,
-	FieldEdit,
-	InterruptedWrite,
-	KeyedOperation,
-	RuntimeStore,
-	WriteJournal,
+import {
+	type Clock,
+	type ContentStore,
+	type FieldEdit,
+	type InterruptedWrite,
+	type KeyedOperation,
+	PortFailure,
+	type RuntimeStore,
+	type WriteJournal,
 } from "./ports.ts";
 import { rewriteLinks, spliced, type TextSplice } from "./rename-links.ts";
 import { invalid, readOnly, writableMount } from "./write-docs.ts";
@@ -531,15 +532,17 @@ export async function carryOut(
 				issueId: plan.id,
 				expected: plan.revision,
 			});
-			const write = await ports.content.editIssueFields(
-				project.path,
-				file.name,
-				{
-					fields: file.fields,
-					...(file.lines.length === 0 ? {} : { lines: file.lines }),
-					expectedRevision: plan.revision,
-				},
-				step.journal,
+			const write = await refusedAs(
+				ports.content.editIssueFields(
+					project.path,
+					file.name,
+					{
+						fields: file.fields,
+						...(file.lines.length === 0 ? {} : { lines: file.lines }),
+						expectedRevision: plan.revision,
+					},
+					step.journal,
+				),
 			);
 			await step.end();
 			if (write.kind === "written") {
@@ -561,11 +564,13 @@ export async function carryOut(
 			issueId: null,
 			expected: plan.revision,
 		});
-		const write = await ports.content.editDocument(
-			project.path,
-			{ mount: file.mount.path, path: plan.path },
-			{ fields: [], source: file.source, expectedRevision: plan.revision },
-			step.journal,
+		const write = await refusedAs(
+			ports.content.editDocument(
+				project.path,
+				{ mount: file.mount.path, path: plan.path },
+				{ fields: [], source: file.source, expectedRevision: plan.revision },
+				step.journal,
+			),
 		);
 		await step.end();
 		if (write.kind === "written") documents.push({ path: plan.path, revision: write.revision });
@@ -573,20 +578,41 @@ export async function carryOut(
 	}
 	let removed = false;
 	if (skipped.length === 0) {
-		const gone = await ports.content.removeDocument(
-			project.path,
-			{ mount: planned.fromMount.path, path: planned.plan.from },
-			planned.fromRevision,
+		const gone = await refusedAs(
+			ports.content.removeDocument(
+				project.path,
+				{ mount: planned.fromMount.path, path: planned.plan.from },
+				planned.fromRevision,
+			),
 		);
-		removed = gone.kind !== "stale";
-		if (gone.kind === "stale") {
+		removed = gone.kind === "removed" || gone.kind === "missing";
+		if (!removed) {
 			skipped.push({
 				path: planned.plan.from,
-				why: "it changed while the rename ran, so it was kept",
+				why:
+					gone.kind === "refused"
+						? `ShipFR can't remove it (${gone.message}), so it was kept`
+						: "it changed while the rename ran, so it was kept",
 			});
 		}
 	}
 	return { documents, issues, skipped, removed };
+}
+
+/**
+ * A step's answer, or `refused` when the store refuses the file itself (a symbolic link, hard links, no write
+ * permission): that file is skipped like one changed meanwhile, so a rename never stops part way on it, and a settle
+ * that finishes one never fails every later write.
+ */
+async function refusedAs<T>(
+	step: Promise<T>,
+): Promise<T | { readonly kind: "refused"; readonly message: string }> {
+	try {
+		return await step;
+	} catch (error) {
+		if (error instanceof PortFailure) return { kind: "refused", message: error.error.message };
+		throw error;
+	}
 }
 
 function whyNot(kind: string): string {
@@ -596,7 +622,7 @@ function whyNot(kind: string): string {
 			? "it was removed while the rename ran"
 			: kind === "too_large"
 				? "it would grow past the size limit"
-				: "ShipFR can't edit it in place";
+				: "ShipFR can't edit it in place (a link, hard links, read-only, or a frontmatter it can't splice)";
 }
 
 /** The rename's own journal entry's plan: where the document goes. */
@@ -647,6 +673,12 @@ export async function settleRename(
 			? planned.value.fromRevision
 			: // `from` changed after the kill: its links are finished, and it stays.
 				"";
-	await carryOut(ports, project, { ...planned.value, fromRevision });
+	try {
+		await carryOut(ports, project, { ...planned.value, fromRevision });
+	} catch (error) {
+		// Anything else the store refuses: blocked, both paths kept, rather than every later write failing.
+		if (!(error instanceof PortFailure)) throw error;
+		return block(left.kind === "read" ? left.revision : null);
+	}
 	return end();
 }
