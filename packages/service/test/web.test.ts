@@ -224,7 +224,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 		expect(calls).not.toContain("rebuildIndex");
 	});
 
-	it("reads ready work and executions for Home, but makes no write beyond ADR 0020's nine (SHIP-299.4, SHIP-305.5, SHIP-301, ADR 0026)", async () => {
+	it("reads ready work and executions for Home, but makes no write beyond ADR 0020's ten (SHIP-299.4, SHIP-305.5, SHIP-301, ADR 0026, SHIP-330.7)", async () => {
 		const { request, fromPage, calls } = setup("dana");
 		const read = (path: string) =>
 			request(path, {
@@ -246,6 +246,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 			"resetClaims",
 			"createProject",
 			"updateDoc",
+			"appendDoc",
 			"archiveProject",
 			"unarchiveProject",
 			"reviewPlan",
@@ -302,7 +303,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 		expect(unnamed.inputs).toStrictEqual([withoutActor]);
 	});
 
-	it("calls only ADR 0020's list: the app's reads, listComments, listReviews, readyIssues, listExecutions, showExecution and listActivity among them, createIssue, editIssue, rankIssue, resetClaims, createProject, updateDoc, archiveProject, unarchiveProject and reviewPlan (SHIP-289.2, SHIP-289.3, SHIP-289.9, SHIP-299.3, SHIP-299.4, SHIP-300.5, SHIP-305.3, SHIP-305.5, SHIP-314.1, SHIP-301, SHIP-314.3, ADR 0026)", async () => {
+	it("calls only ADR 0020's list: the app's reads, listComments, listReviews, readyIssues, listExecutions, showExecution and listActivity among them, createIssue, editIssue, rankIssue, resetClaims, createProject, updateDoc, appendDoc, archiveProject, unarchiveProject and reviewPlan (SHIP-289.2, SHIP-289.3, SHIP-289.9, SHIP-299.3, SHIP-299.4, SHIP-300.5, SHIP-305.3, SHIP-305.5, SHIP-314.1, SHIP-301, SHIP-314.3, ADR 0026, SHIP-330.7)", async () => {
 		const { fromPage, calls } = setup("dana");
 		const allowed = [
 			"listProjects",
@@ -330,6 +331,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 			"resetClaims",
 			"createProject",
 			"updateDoc",
+			"appendDoc",
 			"archiveProject",
 			"unarchiveProject",
 			"reviewPlan",
@@ -673,6 +675,36 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 		expect(inputs).toStrictEqual([
 			{ ...save, actor: "dana" },
 			{ ...save, actor: "ship-cl" },
+		]);
+	});
+
+	it("appends under a heading as the local user, whatever actor the page sent (SHIP-330.7)", async () => {
+		const { request, inputs } = setup("dana");
+		const append = {
+			scope: { cwd: "/", project: "ATL" },
+			path: "docs/a.md",
+			expected_revision: "sha256:0123456789ab",
+			heading: "Notes",
+			text: "More.\n",
+		};
+		const page = await request(API_ROUTES.appendDoc, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				origin: BASE,
+				"sec-fetch-site": "same-origin",
+			},
+			body: JSON.stringify({ ...append, actor: "mallory" }),
+		});
+		expect(page.status).toBe(200);
+		await request(API_ROUTES.appendDoc, {
+			method: "POST",
+			headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` },
+			body: JSON.stringify({ ...append, actor: "ship-cl" }),
+		});
+		expect(inputs).toStrictEqual([
+			{ ...append, actor: "dana" },
+			{ ...append, actor: "ship-cl" },
 		]);
 	});
 

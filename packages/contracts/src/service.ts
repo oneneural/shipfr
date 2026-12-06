@@ -169,6 +169,7 @@ export const API_ROUTES: Readonly<Record<keyof ShipfrApi, string>> = {
 	showImage: "/v1/showImage",
 	createDoc: "/v1/createDoc",
 	updateDoc: "/v1/updateDoc",
+	appendDoc: "/v1/appendDoc",
 	mountDocs: "/v1/mountDocs",
 	unmountDocs: "/v1/unmountDocs",
 	search: "/v1/search",

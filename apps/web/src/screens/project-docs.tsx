@@ -23,16 +23,22 @@ import {
 	useState,
 } from "react";
 import { docQuery, docsQuery } from "../api.ts";
+import { AppendHere } from "../components/append-here.tsx";
 import { CopyCommand } from "../components/copy-command.tsx";
 import { DocEditor } from "../components/doc-editor.tsx";
-import { type DocLinks, Markdown, plainClick } from "../components/markdown.tsx";
+import {
+	type DocLinks,
+	type HeadingAppending,
+	Markdown,
+	plainClick,
+} from "../components/markdown.tsx";
 import { Problems } from "../components/problems.tsx";
 import { StatusIcon } from "../components/status-icon.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Kbd } from "../components/ui/kbd.tsx";
 import { Tooltip } from "../components/ui/tooltip.tsx";
 import { ViewHeader } from "../components/view-header.tsx";
-import { editBlock } from "../doc-editing.ts";
+import { bodyLineOf, editBlock } from "../doc-editing.ts";
 import {
 	type DocHeading,
 	type DocNode,
@@ -587,6 +593,24 @@ function DocumentView({
 			return true;
 		},
 	});
+	// Appending under a heading (ADR 0027): where editing is, with the revision the page shows.
+	const shownDocument = shown?.document;
+	const appending = useMemo((): HeadingAppending | undefined => {
+		if (!canEdit || shownDocument === undefined) return undefined;
+		const bodyLine = bodyLineOf(shownDocument.frontmatter_source);
+		return {
+			control: (heading) => (
+				<AppendHere
+					projectUid={project.uid}
+					path={shownDocument.path}
+					revision={shownDocument.revision}
+					body={shownDocument.body}
+					bodyLine={bodyLine}
+					heading={heading}
+				/>
+			),
+		};
+	}, [canEdit, shownDocument, project.uid]);
 	// The last document read stays in the editor while a read fails, so a file removed meanwhile keeps its text there.
 	const editingShown = query.data;
 	if (editing && editingShown !== undefined) {
@@ -724,6 +748,7 @@ function DocumentView({
 									docLinks={docLinks}
 									issueRefs={issueRefs}
 									images={images}
+									appending={appending}
 								/>
 							)}
 						</article>

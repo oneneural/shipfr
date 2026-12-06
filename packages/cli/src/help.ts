@@ -56,6 +56,7 @@ Start here:
   shipfr doc show docs/guide.md         one document: title, linked issues and body
   shipfr doc create decisions --series decision --title "Use SQLite"   the next decision-<n>, proposed
   shipfr doc update decision-3 --status accepted   a record by its ID; --body-file replaces the body
+  shipfr doc append docs/guide.md --heading Notes --body-file -   add text at the end of a section
   shipfr import backlog-md backlog --dry-run   what importing a Backlog.md folder would write; writes nothing
   shipfr import backlog-md backlog --apply --source-revision sha256:…   import it, once, all or nothing
   shipfr import backlog-md backlog --verify    check that nothing was lost

@@ -180,6 +180,15 @@ const validInputs: Record<keyof ShipfrApi, unknown> = {
 		superseded_by: "decision-4",
 		idempotency_key: "k-6",
 	},
+	appendDoc: {
+		scope,
+		path: "docs/guide.md",
+		expected_revision: "sha256:abc",
+		heading: "Notes",
+		heading_line: 9,
+		text: "More.\n",
+		idempotency_key: "k-6a",
+	},
 	mountDocs: {
 		scope,
 		path: "docs",

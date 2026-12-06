@@ -17,12 +17,14 @@ import { decode, encode, pageOf } from "./page.ts";
 import {
 	type ActivityListArgs,
 	activityListSchema,
+	type DocAppendArgs,
 	type DocCreateArgs,
 	type DocListArgs,
 	type DocMountArgs,
 	type DocShowArgs,
 	type DocUnmountArgs,
 	type DocUpdateArgs,
+	docAppendSchema,
 	docCreateSchema,
 	docListSchema,
 	docMountSchema,
@@ -867,6 +869,21 @@ export const TOOLS: readonly Tool[] = [
 		readOnly: false,
 		call: (api, args, cwd, session) =>
 			api.updateDoc({
+				scope: scopeOf(cwd, args.project),
+				...rest(args),
+				actor: session.holder().actor,
+			}),
+	}),
+	tool<DocAppendArgs>({
+		name: "doc_append",
+		title: "Append under a heading",
+		description:
+			"Appends Markdown at the end of a named heading's section of a document, after its last non-blank line with one blank line before, keeping every other byte (as `shipfr doc append --json`). The section runs to the next heading of the same or a higher level, its subsections included. expected_revision is required: the revision from doc_show; a document changed since is conflict.stale_revision and nothing is written. Several headings with the text is invalid_input with details.reason ambiguous_heading and details.candidates (line, level, text, parents): call again with heading_line. None is not_found.heading with details.headings. Text with a heading at the section's level or higher (heading_in_text), a code fence left open, NUL or only blank lines, and a mount marked editable: false, are invalid_input. Answers the document with its new revision, the heading and the text's first line. Pass a new idempotency_key (a UUID) so the call can be sent again safely if its answer is lost.",
+		schema: docAppendSchema,
+		command: "doc.append",
+		readOnly: false,
+		call: (api, args, cwd, session) =>
+			api.appendDoc({
 				scope: scopeOf(cwd, args.project),
 				...rest(args),
 				actor: session.holder().actor,

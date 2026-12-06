@@ -198,6 +198,65 @@ export function registerDoc(cli: Runner, program: Command): void {
 		});
 
 	doc
+		.command("append <path>")
+		.description(
+			"append text at the end of a heading's section of a document, by path or record ID, keeping every other byte",
+		)
+		.requiredOption(
+			"--heading <text>",
+			"the heading, by its text (case ignored); ## Notes also fixes the level",
+		)
+		.option(
+			"--heading-line <n>",
+			"the heading's line in the file, to pick one of several with the same text",
+		)
+		.requiredOption(
+			"--body-file <path>",
+			"the text to append, from a file, or - for standard input",
+		)
+		.option(
+			"--expected-revision <revision>",
+			"write only if the document still has this revision (default: the one ShipFR reads first)",
+		)
+		.option(
+			"--idempotency-key <key>",
+			"run it again safely with the same key: it is applied at most once",
+		)
+		.option(
+			"--actor <name>",
+			"who the activity log names as saving it (default: SHIPFR_ACTOR, else your user name)",
+		)
+		.action(async (path: string, _options: unknown, command: Command) => {
+			cli.ran = "doc.append";
+			const options = command.optsWithGlobals<AppendOptions>();
+			const line = cli.wholeNumber(options.headingLine, "--heading-line");
+			if (line === null) return;
+			const read = await readBody(cli.io, `doc append ${path}`, options.bodyFile);
+			if (!read.ok) return cli.fail("doc.append", read.error);
+			const scope = scopeOf(cli.io.cwd, options.project);
+			let expected = options.expectedRevision;
+			if (expected === undefined) {
+				// Without one, the revision is the one read now: a change made after this read is still refused.
+				const shown = await cli.io.api.showDoc({ scope, path });
+				if (!shown.ok) return cli.report("doc.append", shown, () => "");
+				expected = shown.value.document.revision;
+			}
+			const outcome = await cli.io.api.appendDoc({
+				scope,
+				path,
+				expected_revision: expected,
+				heading: options.heading,
+				...(line === undefined ? {} : { heading_line: line }),
+				text: read.body,
+				...keyOf(options),
+				...byActor(cli, options),
+			});
+			cli.report("doc.append", keyedHint(outcome, options), (value, here) =>
+				human.docAppend(value, here),
+			);
+		});
+
+	doc
 		.command("mount <path>")
 		.description(
 			"mount a folder, the project root (.) or a Markdown file, relative to the project root, in .shipfr/project.md",
@@ -285,6 +344,16 @@ interface UpdateOptions {
 	readonly date?: string;
 	readonly supersededBy?: string;
 	readonly clear: string[];
+	readonly expectedRevision?: string;
+	readonly idempotencyKey?: string;
+	readonly actor?: string;
+}
+
+interface AppendOptions {
+	readonly project?: string;
+	readonly heading: string;
+	readonly headingLine?: string;
+	readonly bodyFile: string;
 	readonly expectedRevision?: string;
 	readonly idempotencyKey?: string;
 	readonly actor?: string;

@@ -989,9 +989,10 @@ export type KeyedOperation =
 	| "issue.next"
 	| "doc.mount"
 	| "doc.unmount"
-	/** A document created or updated (ADR 0017): its key, and the journal entry of its file. */
+	/** A document created or updated (ADR 0017), or text appended under a heading (ADR 0027): its key, and the journal entry of its file. */
 	| "doc.create"
 	| "doc.update"
+	| "doc.append"
 	| "workflow.use"
 	/** The descriptor's half of a repository binding (ADR 0016): added, or removed. Journal entries only. */
 	| "project.bind"

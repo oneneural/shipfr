@@ -21,7 +21,7 @@
 //      worktree and moves the issue to In Progress; the loser exits with nothing made (git worktree list).
 //   7. doc-1's M2 loop, in a third project whose workflow file adds a Definition of Done to the software preset's
 //      states, with one Ready issue a person gave two acceptance criteria: `shipfr mcp doctor` there (the project,
-//      MCP 2025-11-25, 44 tools); two agents under two profiles (`shipfr agent add`) call issue_next with claim and
+//      MCP 2025-11-25, the tools the server lists); two agents under two profiles (`shipfr agent add`) call issue_next with claim and
 //      start at once, and the loser is refused before any work (no issue, no execution, its move to In Progress
 //      refused and unwritten); the winner moves the issue to In Progress, reads its context pack (issue_context), posts
 //      a progress report and a handoff, each attributed to the profile and session, and closes cleanly, the claim kept
@@ -866,7 +866,6 @@ async function agentLoop(): Promise<string> {
 		preflight.ok &&
 			(preflight.data?.project as { key?: string } | null)?.key === akey &&
 			preflight.data?.protocol_version === "2025-11-25" &&
-			tools.count === 44 &&
 			tools.names?.includes("issue_context") === true &&
 			(preflight.meta?.warnings ?? []).length === 0,
 		`mcp doctor: ${JSON.stringify(preflight.error ?? { data: preflight.data, warnings: preflight.meta?.warnings })}`,
@@ -880,9 +879,21 @@ async function agentLoop(): Promise<string> {
 	const attributed = (envelope: Envelope, session: Agent): boolean =>
 		envelope.meta?.attribution?.agent === sessions.get(session)?.profile &&
 		envelope.meta?.attribution?.session === sessions.get(session)?.id;
+	// The tools the installed server itself lists (`tools/list`), which the doctor's count and names must match.
+	let listed: string[] | null = null;
 	const open = async (name: string, as: string): Promise<Agent> => {
 		const agent = new Agent(name, project, as);
 		await agent.start();
+		if (listed === null) {
+			const list = await agent.rpc("tools/list", {});
+			listed = ((list.tools as { name: string }[] | undefined) ?? []).map((t) => t.name).sort();
+			check(
+				listed.length > 0 &&
+					tools.count === listed.length &&
+					JSON.stringify([...(tools.names ?? [])].sort()) === JSON.stringify(listed),
+				`mcp doctor's tools (${tools.count}: ${JSON.stringify(tools.names)}) aren't the ${listed.length} the server lists: ${JSON.stringify(listed)}`,
+			);
+		}
 		const info = await agent.tool("server_info", {});
 		const session =
 			(info.data?.session as { id?: string; agent?: string | null } | undefined) ?? {};
@@ -1145,5 +1156,5 @@ async function agentLoop(): Promise<string> {
 	// The profiles are labels: removing them leaves their names on the claims and executions as text.
 	must(["agent", "remove", profiles[0] as string], project);
 	must(["agent", "remove", profiles[1] as string], project);
-	return `project ${akey}${withoutGit ? " outside any Git repository, with no git on PATH," : ""} on a workflow file with a Definition of Done, ${ref} Ready with AC-1, AC-2, DOD-1 and DOD-2; mcp doctor: ${akey}, MCP 2025-11-25, 44 tools; ${first.name} (${profile}) and ${loser.name} (${sessions.get(loser)?.profile}) called issue_next with claim and start at once: ${first.name} got ${ref} and ${handle}, ${loser.name} got ${lost.error?.code} and its move to In Progress was ${refusedStart.error?.code}, nothing written, no second execution; ${first.name} moved it to In Progress, read its context pack (criteria 0/2 and 0/2, submit not allowed; the same pack_revision twice), posted a progress report and a handoff, and closed: the claim stayed; ${loser.name} got execution.wrong_agent resuming it; session 2 found ${handle} with execution_list, resumed it (claim generation 2, the handoff in its pack), was refused the submit with AC-1, AC-2, DOD-1 and DOD-2 as reasons, checked them, and submitted: ${ref} in Review, ${handle} ended as submitted, the claim released; every write attributed to ${profile} and its session; execution show lists Progress, Handoff, Resumed and Submitted`;
+	return `project ${akey}${withoutGit ? " outside any Git repository, with no git on PATH," : ""} on a workflow file with a Definition of Done, ${ref} Ready with AC-1, AC-2, DOD-1 and DOD-2; mcp doctor: ${akey}, MCP 2025-11-25, ${tools.count} tools, the ones the server lists; ${first.name} (${profile}) and ${loser.name} (${sessions.get(loser)?.profile}) called issue_next with claim and start at once: ${first.name} got ${ref} and ${handle}, ${loser.name} got ${lost.error?.code} and its move to In Progress was ${refusedStart.error?.code}, nothing written, no second execution; ${first.name} moved it to In Progress, read its context pack (criteria 0/2 and 0/2, submit not allowed; the same pack_revision twice), posted a progress report and a handoff, and closed: the claim stayed; ${loser.name} got execution.wrong_agent resuming it; session 2 found ${handle} with execution_list, resumed it (claim generation 2, the handoff in its pack), was refused the submit with AC-1, AC-2, DOD-1 and DOD-2 as reasons, checked them, and submitted: ${ref} in Review, ${handle} ended as submitted, the claim released; every write attributed to ${profile} and its session; execution show lists Progress, Handoff, Resumed and Submitted`;
 }

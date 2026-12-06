@@ -89,6 +89,7 @@ export function routedApi(
 		showImage: through("showImage"),
 		createDoc: through("createDoc"),
 		updateDoc: through("updateDoc"),
+		appendDoc: through("appendDoc"),
 		mountDocs: through("mountDocs"),
 		unmountDocs: through("unmountDocs"),
 		search: through("search"),

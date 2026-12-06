@@ -1,10 +1,12 @@
 import type { DocumentDetail, MountView, ProjectSummary } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import {
+	bodyLineOf,
 	type Draft,
 	draftStep,
 	editBlock,
 	editorText,
+	headingQuery,
 	isDirty,
 	lineDiff,
 	openDraft,
@@ -187,5 +189,20 @@ describe("the preview and the conflict's lines", () => {
 			{ kind: "same", text: "same" },
 			{ kind: "same", text: "" },
 		]);
+	});
+});
+
+describe("appending under a heading (ADR 0027)", () => {
+	it("names the file line a body starts on", () => {
+		expect(bodyLineOf(null)).toBe(1);
+		expect(bodyLineOf("---\ntitle: Guide\n---\n")).toBe(4);
+		expect(bodyLineOf("---\r\ntitle: Guide\r\n---\r\n")).toBe(4);
+	});
+
+	it("names a heading by its own line, or a setext heading's text with its level", () => {
+		const body = "# Guide ##\r\n\r\nSetup\r\n-----\r\n   ### `pnpm` *now*\n";
+		expect(headingQuery(body, { line: 1, level: 1, text: "Guide" })).toBe("# Guide ##");
+		expect(headingQuery(body, { line: 3, level: 2, text: "Setup" })).toBe("## Setup");
+		expect(headingQuery(body, { line: 5, level: 3, text: "pnpm now" })).toBe("### `pnpm` *now*");
 	});
 });

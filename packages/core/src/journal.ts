@@ -488,6 +488,8 @@ async function documentReceipt(
 		change: entry.operation === "doc.create" ? "created" : "updated",
 		document: found.document,
 		previous_revision: entry.expectedRevision,
+		// An append's heading and line are not in the journal (ADR 0027).
+		...(entry.operation === "doc.append" ? { heading: null, line: null } : {}),
 	});
 }
 
@@ -586,7 +588,11 @@ function isImportConfigWrite(entry: Pick<WriteEntry, "operation">): boolean {
 
 /** True for an entry of a write to a mounted document (ADR 0017); its `file` is the path relative to the root. */
 export function isDocumentWrite(entry: Pick<WriteEntry, "operation">): boolean {
-	return entry.operation === "doc.create" || entry.operation === "doc.update";
+	return (
+		entry.operation === "doc.create" ||
+		entry.operation === "doc.update" ||
+		entry.operation === "doc.append"
+	);
 }
 
 /** True for an entry of a write to an execution file in `.shipfr/executions/` (ADR 0014). */

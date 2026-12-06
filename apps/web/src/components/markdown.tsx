@@ -396,7 +396,7 @@ interface HastNode {
 	type: string;
 	tagName?: string;
 	value?: string;
-	properties?: { className?: unknown };
+	properties?: { readonly className?: unknown; readonly [property: string]: unknown };
 	children?: HastNode[];
 }
 
@@ -475,12 +475,16 @@ function HeadingAnchor({
 	);
 }
 
-/** A heading with its anchor when it has an ID; `extra` sits after the text (a criteria section's progress). */
+/**
+ * A heading with its anchor when it has an ID; `extra` sits after the text (a criteria section's progress). A heading
+ * of the body's top level (`node` carries its body line) also gets the page's append control, when it gives one.
+ */
 function Heading({
 	as: Tag,
 	className,
 	id,
 	docLinks,
+	node,
 	children,
 	extra,
 }: {
@@ -488,17 +492,38 @@ function Heading({
 	className: string | undefined;
 	id: string | undefined;
 	docLinks: DocLinks | undefined;
+	node: HastNode | undefined;
 	children: ReactNode;
 	extra?: ReactNode;
 }): ReactElement {
+	const appending = useContext(AppendContext);
+	const line = node?.properties?.[BODY_LINE_PROPERTY];
 	return (
 		<Tag id={id} className={cn("group/heading scroll-mt-4", className)}>
 			{children}
 			{id === undefined ? null : <HeadingAnchor id={id} docLinks={docLinks} />}
+			{appending === undefined || typeof line !== "number"
+				? null
+				: appending.control({ line, level: Number(Tag.slice(1)), text: hastText(node).trim() })}
 			{extra}
 		</Tag>
 	);
 }
+
+/** A top-level heading of a body, as the append control is told it: its line in the body, level and text. */
+export interface BodyHeadingAt {
+	readonly line: number;
+	readonly level: number;
+	readonly text: string;
+}
+
+/** Appending under a document's headings (ADR 0027): the control each top-level heading shows after its anchor. */
+export interface HeadingAppending {
+	control(heading: BodyHeadingAt): ReactNode;
+}
+
+/** Read by the headings through context, so they keep their identity as the page's revision changes. */
+const AppendContext = createContext<HeadingAppending | undefined>(undefined);
 
 /**
  * Ticking a task-list box in an issue's body (SHIP-271.8): `bodyLine` is the file line the body starts on, and `tick`
@@ -556,8 +581,8 @@ function markdownComponents(variant: MarkdownVariant, docLinks: DocLinks | undef
 			if (typeof record === "string") return <RecordRefLink id={record} />;
 			return <SafeLink {...props} docLinks={docLinks} />;
 		},
-		h1: ({ node: _node, id, children }) => (
-			<Heading as="h1" className={h[0]} id={id} docLinks={docLinks}>
+		h1: ({ node, id, children }) => (
+			<Heading as="h1" className={h[0]} id={id} docLinks={docLinks} node={node}>
 				{children}
 			</Heading>
 		),
@@ -571,6 +596,7 @@ function markdownComponents(variant: MarkdownVariant, docLinks: DocLinks | undef
 					className={cn(h[1], progress !== undefined && "flex items-center gap-2")}
 					id={id}
 					docLinks={docLinks}
+					node={node}
 					extra={
 						section === null || progress === undefined ? null : (
 							<Progress
@@ -616,23 +642,23 @@ function markdownComponents(variant: MarkdownVariant, docLinks: DocLinks | undef
 				</li>
 			);
 		},
-		h3: ({ node: _node, id, children }) => (
-			<Heading as="h3" className={h[2]} id={id} docLinks={docLinks}>
+		h3: ({ node, id, children }) => (
+			<Heading as="h3" className={h[2]} id={id} docLinks={docLinks} node={node}>
 				{children}
 			</Heading>
 		),
-		h4: ({ node: _node, id, children }) => (
-			<Heading as="h4" className={h[3]} id={id} docLinks={docLinks}>
+		h4: ({ node, id, children }) => (
+			<Heading as="h4" className={h[3]} id={id} docLinks={docLinks} node={node}>
 				{children}
 			</Heading>
 		),
-		h5: ({ node: _node, id, children }) => (
-			<Heading as="h5" className={h[4]} id={id} docLinks={docLinks}>
+		h5: ({ node, id, children }) => (
+			<Heading as="h5" className={h[4]} id={id} docLinks={docLinks} node={node}>
 				{children}
 			</Heading>
 		),
-		h6: ({ node: _node, id, children }) => (
-			<Heading as="h6" className={h[5]} id={id} docLinks={docLinks}>
+		h6: ({ node, id, children }) => (
+			<Heading as="h6" className={h[5]} id={id} docLinks={docLinks} node={node}>
 				{children}
 			</Heading>
 		),
@@ -727,6 +753,26 @@ type Pluggable = NonNullable<Options["remarkPlugins"]>[number];
 
 /** GFM, then the extras (./markdown-extras.ts); the issue IDs and criteria headings join per page (`Markdown`). */
 const REMARK: Pluggable[] = [remarkGfm, groupDetails, markCallouts, anchorHeadings];
+
+/** The hast property a top-level heading carries (`markBodyHeadings`): its line in the body, for appending under it. */
+const BODY_LINE_PROPERTY = "dataBodyLine";
+
+/**
+ * Marks each heading of the body's top level with its line, as core counts the document's sections (ADR 0027): a
+ * heading in a quote or a list is not one. Runs first, before any plugin regroups the tree.
+ */
+function markBodyHeadings() {
+	return (tree: MdNode): void => {
+		for (const node of tree.children ?? []) {
+			const line = node.position?.start.line;
+			if (node.type !== "heading" || line === undefined) continue;
+			node.data = {
+				...node.data,
+				hProperties: { ...node.data?.hProperties, [BODY_LINE_PROPERTY]: line },
+			};
+		}
+	};
+}
 
 /** The hast property a criteria section's heading carries (`markCriteriaHeadings`), read by the `h2` component. */
 const SECTION_PROPERTY = "dataCriteriaSection";
@@ -958,6 +1004,7 @@ export function Markdown({
 	ticking,
 	issueRefs,
 	images,
+	appending,
 }: {
 	text: string;
 	variant?: MarkdownVariant;
@@ -970,18 +1017,21 @@ export function Markdown({
 	issueRefs?: IssueRefs | undefined;
 	/** Where the body's local images resolve (SHIP-305.3); without it, every image is a chip. */
 	images?: ImageSource | undefined;
+	/** Lets the reader append under the body's top-level headings (ADR 0027); without it they have no control. */
+	appending?: HeadingAppending | undefined;
 }): ReactElement {
 	const placed = criteria ?? undefined;
 	const keys = issueRefs?.keys;
 	const records = issueRefs?.records;
 	const components = useMemo(() => markdownComponents(variant, docLinks), [variant, docLinks]);
 	const body = useMemo(() => ({ criteria: placed, ticking }), [placed, ticking]);
+	const appendable = appending !== undefined;
 	const remark = useMemo((): Pluggable[] => {
-		const plugins = [...REMARK];
+		const plugins = [...(appendable ? [markBodyHeadings] : []), ...REMARK];
 		if (keys !== undefined) plugins.push([linkIssueRefs, keys, records]);
 		if (placed !== undefined) plugins.push([markCriteriaHeadings, placed]);
 		return plugins;
-	}, [keys, records, placed]);
+	}, [keys, records, placed, appendable]);
 	return (
 		<div
 			className={cn(
@@ -992,14 +1042,16 @@ export function Markdown({
 			<BodyContext.Provider value={body}>
 				<IssueRefsContext.Provider value={issueRefs}>
 					<ImagesContext.Provider value={images}>
-						<ReactMarkdown
-							remarkPlugins={remark}
-							rehypePlugins={REHYPE}
-							components={components}
-							urlTransform={keepUrl}
-						>
-							{text}
-						</ReactMarkdown>
+						<AppendContext.Provider value={appending}>
+							<ReactMarkdown
+								remarkPlugins={remark}
+								rehypePlugins={REHYPE}
+								components={components}
+								urlTransform={keepUrl}
+							>
+								{text}
+							</ReactMarkdown>
+						</AppendContext.Provider>
 					</ImagesContext.Provider>
 				</IssueRefsContext.Provider>
 			</BodyContext.Provider>

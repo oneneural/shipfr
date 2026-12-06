@@ -125,14 +125,17 @@ export type {
 	ValidationCode,
 } from "./diagnostic.ts";
 export {
+	type AppendDocInput,
 	type CreateDocInput,
 	DECISION_STATUSES,
+	type DocAppendResult,
 	type DocList,
 	type DocMount,
 	type DocMountResult,
 	type DocShow,
 	type DocumentBacklink,
 	type DocumentDetail,
+	type DocumentHeading,
 	type DocumentRefusal,
 	type DocumentSummary,
 	type DocWriteResult,

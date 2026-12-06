@@ -212,6 +212,10 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
   replaces a document's body, keeping its frontmatter, and sets or clears its record keys by splicing those lines.
   Without `--expected-revision` it reads the document first and uses that revision.
   A document changed since that read is `conflict.stale_revision` (exit 4), nothing written.
+- `shipfr doc append <path|id> --heading TEXT [--heading-line N] --body-file PATH|- [--expected-revision R] [--actor NAME] [--idempotency-key K]`:
+  appends text at the end of a heading's section, after its last non-blank line, keeping every other byte ([ADR 0027](../../docs/adr/0027-connected-documents.md#append-under-a-heading)).
+  Several headings with that text is `invalid_input` listing them with their lines (exit 2): repeat with `--heading-line`; none is `not_found.heading` listing the document's headings (exit 3).
+  Without `--expected-revision` it reads the document first, as `doc update` does.
 - `shipfr import backlog-md <folder> --dry-run` (alias `import backlog`): reports what importing a Backlog.md folder into the project would write, by [ADR 0017](../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#the-backlogmd-import):
   counts per kind and status, every mapped and lossy field, collisions, unresolved links, workspace paths and every invalid record, then the command that imports it ([output](docs/output.md#importing-from-backlogmd)).
   Writes nothing; a record it would refuse exits 5 with `import.records_invalid`.

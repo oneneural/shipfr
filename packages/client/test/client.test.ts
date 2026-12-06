@@ -99,6 +99,16 @@ const inputs: { [K in keyof ShipfrApi]: Parameters<ShipfrApi[K]> } = {
 	updateDoc: [
 		{ scope: { cwd: "/a" }, path: "decision-1", expected_revision: "sha256:abc", status: null },
 	],
+	appendDoc: [
+		{
+			scope: { cwd: "/a" },
+			path: "docs/guide.md",
+			expected_revision: "sha256:abc",
+			heading: "## Notes",
+			heading_line: 9,
+			text: "More.\n",
+		},
+	],
 	mountDocs: [{ scope: { cwd: "/a" }, path: "docs", exclude: ["drafts"] }],
 	unmountDocs: [{ scope: { cwd: "/a" }, key: "docs" }],
 	search: [{ scope: { cwd: "/a" }, query: "import", all: true, limit: 5, offset: 10 }],

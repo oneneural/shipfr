@@ -272,7 +272,7 @@ One shortcut map for the whole app (Linear's shortcuts as the reference): `SHORT
 
 ## Docs
 
-Over `listDocs` and `showDoc` (`src/screens/project-docs.tsx`), `showImage` and `GET /v1/image` for its images ([markdown.md](markdown.md#local-images)), and `updateDoc` to save a document's source ([editing a document](#editing-a-document)). Docs sits under Issues in the sidebar for the project in view.
+Over `listDocs` and `showDoc` (`src/screens/project-docs.tsx`), `showImage` and `GET /v1/image` for its images ([markdown.md](markdown.md#local-images)), `updateDoc` to save a document's source ([editing a document](#editing-a-document)) and `appendDoc` to append under a heading ([appending](#appending-under-a-heading)). Docs sits under Issues in the sidebar for the project in view.
 
 - **The URL:** `/projects/<ref>/docs/<stored path>`, the path relative to the project root with each segment URL-encoded (`docHref`), shared with search, and `#<slug>` for a section ([markdown.md](markdown.md#documents)). `/projects/<ref>/docs` opens the first mount's landing page (ADR 0010), else its `README.md` or `index.md`, replacing the history entry; else the tree and "Pick a document". With nothing mounted it says so, with `shipfr doc mount docs` to copy.
 - **Decisions:** above the tree, the project's `decision-n` records (ADR 0017) by number, each with its ID, status (a dot in its tone: accepted green, proposed amber, rejected red, superseded muted, and the word) and title, opening its page; the group folds and shows only when there is one. A record's page shows its ID and status in the bar beside its path.
@@ -297,6 +297,16 @@ A document's Markdown source, edited in the browser and saved through `updateDoc
 - **A refused save:** `conflict.stale_revision` reads the document and shows theirs beside the text, the lines only theirs has (−) and only yours has (+) marked, with Keep mine (saved at once over theirs, with a new key) and Take theirs. A file removed meanwhile keeps the text and says so, with Copy text; a mount or project that became read-only says why. Nothing is written over text the page hasn't shown.
 - **Keys:** E opens the editor ([the shortcut map](#keyboard)). ⌘S (Ctrl+S) saves and Esc leaves, from anywhere on the page while editing (the editor takes them itself when it has focus; an open dialog takes Esc). The app's single keys never fire while the editor has focus, since it is editable text.
 - **Leaving with unsaved text** (Esc, Cancel, a link, Back, the palette) asks "Discard changes?", with Keep editing focused (`useBlocker`); closing or reloading the tab gets the browser's own question.
+
+## Appending under a heading
+
+"Append here" on each top-level heading of a document in a writable mount (`src/components/append-here.tsx`, [ADR 0027](../../../docs/adr/0027-connected-documents.md#append-under-a-heading)).
+The Markdown component marks the body's top-level headings with their body line (`markBodyHeadings`) and asks the page for a control after each heading's anchor (`HeadingAppending`); a read-only document gets none.
+
+- **The control:** a 24 px button with a list-plus icon, shown on hover and focus like the anchor, named "Append to the section “Setup”", titled Append here.
+- **The popover:** "Append to “Setup”", a line saying where the text goes, a Markdown text field (Geist Mono 13 px, focused on open), Cancel and Append (⌘↵ or Ctrl+↵). The text stays until it lands.
+- **Appending:** `appendDoc` with the revision the page shows, the heading as its own line names it (`headingQuery`) and its file line (`bodyLineOf` plus the body line), so two headings with one text are told apart, and a key; a lost answer is sent once more with the same key. On success the popover closes and the page takes the document from the answer.
+- **A refusal** shows in the popover, the text kept: a file changed since (the page reads it again; append again), a heading in the text that would end the section, a fence left open. The status bar's save state follows it.
 
 ## Milestones
 

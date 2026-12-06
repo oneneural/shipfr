@@ -4,6 +4,7 @@ import {
 	ACTIVITY_LIST_MAX,
 	type ActivityKind,
 	type AddGitLinkInput,
+	type AppendDocInput,
 	COMMENT_BODY_MAX,
 	COMMENTS_LIMIT_DEFAULT,
 	COMMENTS_LIMIT_MAX,
@@ -105,6 +106,7 @@ export type DocShowArgs = Project & { readonly path: string };
 export type DocCreateArgs = Project & Omit<CreateDocInput, "scope" | "actor">;
 // A whole source (SHIP-305.5) is the browser's: the tool replaces a body or sets keys. The actor is the session's.
 export type DocUpdateArgs = Project & Omit<UpdateDocInput, "scope" | "source" | "actor">;
+export type DocAppendArgs = Project & Omit<AppendDocInput, "scope" | "actor">;
 export type DocMountArgs = Project & Omit<MountDocsInput, "scope" | "actor">;
 export type DocUnmountArgs = Project & Omit<UnmountDocsInput, "scope" | "actor">;
 export type SearchArgs = Project & {
@@ -502,6 +504,33 @@ export const docUpdateSchema = exact<DocUpdateArgs>()(
 			.nullable()
 			.describe("Sets superseded_by to a record ID (decision-43); null clears it.")
 			.exactOptional(),
+		idempotency_key: idempotencyKey,
+	}),
+);
+
+export const docAppendSchema = exact<DocAppendArgs>()(
+	z.strictObject({
+		project,
+		path: text.describe("The document's path from doc_list, or its record ID (decision-42)."),
+		expected_revision: text.describe(
+			"The revision you read (from doc_show or doc_list): sha256: and the hex digest, or at least its first 12 digits. The text is appended only if the file still has it.",
+		),
+		heading: text.describe(
+			"The heading to append under, by its text: compared trimmed, ignoring case, closing #s dropped and inline markup read as text. '## Notes' also fixes the level.",
+		),
+		heading_line: z
+			.number()
+			.int()
+			.positive()
+			.describe(
+				"The heading's line in the file (frontmatter counted), from the candidates of an ambiguous_heading refusal, to pick one of several headings with the same text.",
+			)
+			.exactOptional(),
+		text: z
+			.string()
+			.describe(
+				"The Markdown to append at the end of the heading's section. No heading at the section's level or higher, no code fence left open; blank lines around it are dropped.",
+			),
 		idempotency_key: idempotencyKey,
 	}),
 );
