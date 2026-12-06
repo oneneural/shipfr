@@ -12,7 +12,7 @@ export interface TextSplice {
 }
 
 /** A link a rename should change but can't write well: its address spans lines, say. */
-export interface UnwritableLink {
+interface UnwritableLink {
 	/** Its first line in the text, from 1. */
 	readonly line: number;
 	readonly why: string;

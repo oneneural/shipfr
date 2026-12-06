@@ -232,6 +232,10 @@ The `shipfr` command line: parses commands with Commander, calls `ShipfrApi`, an
   appends text at the end of a heading's section, after its last non-blank line, keeping every other byte ([ADR 0027](../../docs/adr/0027-connected-documents.md#append-under-a-heading)).
   Several headings with that text is `invalid_input` listing them with their lines (exit 2): repeat with `--heading-line`; none is `not_found.heading` listing the document's headings (exit 3).
   Without `--expected-revision` it reads the document first, as `doc update` does.
+- `shipfr doc rename <from> <to> [--dry-run] [--plan DIGEST] [--allow-broken] [--actor NAME]`:
+  moves a document (by path or record ID) to a new path in a writable mount and rewrites every link to it: relative and wiki links, issue `documents` entries and `superseded_by` paths, keeping every other byte ([ADR 0027](../../docs/adr/0027-connected-documents.md#2026-12-07-rename-as-built-ship-3306)).
+  `--dry-run` prints the plan, every file with its revision and each changed line, and its digest; `--plan` applies only that plan, and a file changed since is `conflict.stale_revision` (exit 4), nothing written.
+  Links it can't update (in a read-only mount) are listed and need `--allow-broken` (else exit 2). Without `--dry-run` or `--plan` it plans and applies at once.
 - `shipfr import backlog-md <folder> --dry-run` (alias `import backlog`): reports what importing a Backlog.md folder into the project would write, by [ADR 0017](../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#the-backlogmd-import):
   counts per kind and status, every mapped and lossy field, collisions, unresolved links, workspace paths and every invalid record, then the command that imports it ([output](docs/output.md#importing-from-backlogmd)).
   Writes nothing; a record it would refuse exits 5 with `import.records_invalid`.

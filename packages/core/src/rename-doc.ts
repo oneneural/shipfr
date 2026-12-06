@@ -184,7 +184,12 @@ export async function renameDoc(
 					origin: "shipfr",
 					project: project_,
 					issue: null,
-					document: { path: plan.to, mount: toMount.key, previous_path: plan.from },
+					// The old path only when it went: a rename that kept it (a file changed meanwhile) is a new document.
+					document: {
+						path: plan.to,
+						mount: toMount.key,
+						previous_path: done.removed ? plan.from : null,
+					},
 					revision: created.revision,
 					fields: null,
 					...by,

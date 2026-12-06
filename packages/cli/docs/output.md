@@ -574,7 +574,7 @@ File      .shipfr/issues/ATL-44-pack-list.md
 ## Documents
 
 `doc mount`, `doc unmount`, `doc list` and `doc show` ([ADR 0010](../../../docs/adr/0010-documents-are-mounted-in-place-and-linked-by-path.md)) work on the project's documentation where it is: a mount is one item of `documentation` in `.shipfr/project.md`, and documents are read in place.
-`doc create` and `doc update` ([ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#writable-documents)) and `doc append` ([ADR 0027](../../../docs/adr/0027-connected-documents.md#append-under-a-heading)) write them, inside a mount and never through a link out of it.
+`doc create` and `doc update` ([ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#writable-documents)) `doc append` and `doc rename` ([ADR 0027](../../../docs/adr/0027-connected-documents.md#append-under-a-heading)) write them, inside a mount and never through a link out of it.
 Every path, given or printed, is relative to the project root with `/` between folders ([the rules](../../core/docs/documents.md)).
 
 - `doc list` (`DocList`): `project`; `mounts`, each with `key`, `path`, `exclude`, `landing`, `state` (`ok`, `missing`, `outside_root`) and `document_count`; `documents` sorted by path, each with `path`, `mount`, `title`, `title_from` (`frontmatter`, `heading`, `file_name`), `revision`, `size`,
@@ -619,6 +619,10 @@ Every path, given or printed, is relative to the project root with `/` between f
   Lines are the file's, from 1, frontmatter counted.
   It writes only if the document still has `--expected-revision` (by default the revision a read just before gave), as `doc update` does, and takes `--idempotency-key` and `--actor`.
   The human output says where the text went: `Appended to docs/guide.md under ## Setup (line 9), from line 17.`
+- `doc rename <from> <to> [--dry-run] [--plan <digest>] [--allow-broken]` (`doc.rename`; `DocRenameResult`): `project`, `change` (`planned` for `--dry-run`, else `renamed`), the `plan` and the `document` read back at its new path (null for a dry run).
+  `plan` has `from`, `to`, `digest`, `files` (the moved document first, then by path: `path`, `kind` `document` or `issue`, `action` `move` or `edit`, `id`, `revision`, `new_revision`, null for an issue, and `changes`, each `line`, `before`, `after`) and `will_break` (`path`, `line`, `why`).
+  The human output gives the digest, then each file as `move  docs/a.md -> docs/b.md  <revision> -> <new revision>` or `edit  <path>  <revision>`, each changed line as its number with `- before` and `+ after`, the links that will break, and for a dry run the command that applies it.
+  Refusals: `conflict.stale_revision` (exit 4) when any file changed since the plan, with `details.plan`; `invalid_input` (exit 2) with `details.reason` `will_break` (and the list), `same_path`, `path_form`, `excluded`, `not_markdown`, `outside_mount` or `read_only`; `conflict.document_exists` when a file has the new path. A rename that skipped a file an editor changed while it ran warns `document.rename_incomplete` and keeps the old path.
 - `doc mount <path>` and `doc unmount <key>` (`DocMountResult`): `project`, `change` (`mounted`, `unmounted`), the `mount`, `previous_revision` and `revision` of the descriptor.
   `doc mount` takes `--key`, `--exclude` (repeatable), `--landing`, `--expected-revision` and `--idempotency-key`; `doc unmount` the last two.
   Unmounting the last mount removes the `documentation` key with it, so the descriptor reads as it did before the first mount.

@@ -43,7 +43,7 @@ import { invalid, readOnly, writableMount } from "./write-docs.ts";
 const encoder = new TextEncoder();
 
 /** A file the rename writes, with what it writes there. */
-export interface PlannedFile {
+interface PlannedFile {
 	readonly plan: RenamePlanFile;
 	/** A document's mount; null for an issue. */
 	readonly mount: DocMount | null;

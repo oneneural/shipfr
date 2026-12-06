@@ -2,7 +2,7 @@
 
 How core mounts a project's documentation where it is,
 reads it and writes it ([ADR 0010](../../../docs/adr/0010-documents-are-mounted-in-place-and-linked-by-path.md); writes and record IDs [ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#writable-documents)).
-Code: `src/doc-paths.ts` (path form), `src/exclusions.ts`, `src/mounts.ts` (the `documentation` value), `src/docs.ts` (`listDocs`, `showDoc`, `findDocument`, `findDocumentOrRecord`), `src/record-ids.ts` (record IDs and their keys), `src/write-docs.ts` (`createDoc`, `updateDoc`), `src/append-doc.ts` (`appendDoc`),
+Code: `src/doc-paths.ts` (path form), `src/exclusions.ts`, `src/mounts.ts` (the `documentation` value), `src/docs.ts` (`listDocs`, `showDoc`, `findDocument`, `findDocumentOrRecord`), `src/record-ids.ts` (record IDs and their keys), `src/write-docs.ts` (`createDoc`, `updateDoc`), `src/append-doc.ts` (`appendDoc`), `src/rename-doc.ts`, `src/rename-plan.ts` and `src/rename-links.ts` (`renameDoc`),
 `src/mount-docs.ts` (`mountDocs`, `unmountDocs`), and for links `src/links.ts` (`resolveLinks`), `src/doc-links.ts` (`bodyDocumentLinks`, `bodyWikiTargets`), `src/relative-address.ts` (`resolveAddress`) and `src/backlinks.ts` (`linkedIssues`, `linkedDocuments`, `wikiMatcher`) and `src/link-problems.ts` (`linkCatalog`, `bodyLinkWarnings`, `listDocLinks`).
 
 ## Mounts
@@ -101,7 +101,7 @@ the form checked before the lock, then under the project lock the branch gate (A
   It replaces the body and keeps the frontmatter byte for byte (`editDocument` in markdown), and sets or clears `title`, `status`, `date`, `superseded_by`, `type`, `owner` and a review, one splice each.
   A file without frontmatter can change its body, and gets a new frontmatter block only for lifecycle keys ([lifecycle](#lifecycle)).
   Or it replaces the whole text with `source` (the browser's editor, [ADR 0020](../../../docs/adr/0020-browser-writes.md#2026-12-05-the-browser-edits-a-documents-source-ship-3055)): alone, without a body or a key (`source_with_others`), without a NUL, within the size limit, and in a writable mount as any update.
-  It is written as given, frontmatter included (`editDocument` with `source`): the file's BOM stays, the lines the edit left alone keep their own line endings, new lines take the file's newline, and a source that differs only in line endings is `unchanged`.
+  It is written as given, frontmatter included (`editDocument` with `source`): the file's BOM stays, the lines the edit left alone keep their own line endings (every line keeps its own when the line count is unchanged), new lines take the file's newline, and a source that differs only in line endings is `unchanged`.
   The read gives `frontmatter_source`, the frontmatter as it is in the file, so `frontmatter_source` and `body` are the whole text the editor opens.
   A revision that no longer matches is `conflict.stale_revision` with `details.current_revision`, checked under the lock and again just before the rename, so a change made by anything since the read is never overwritten.
 - **Append** (`appendDoc`, [ADR 0027](../../../docs/adr/0027-connected-documents.md#append-under-a-heading)) needs the revision read too, and runs under the same lock, gate and journal (`doc.append`).
@@ -110,7 +110,13 @@ the form checked before the lock, then under the project lock the branch gate (A
   The section ends at the next heading of the same or a higher level; the text, without its leading and trailing blank lines, goes at the end of the section's last non-blank line, after `\n\n`, and the result is written as a whole `source`, so it is a pure insertion: every other byte, the BOM and each line's ending stay, and new lines take the file's first newline.
   Refused before anything is written: a heading in the text at the section's level or higher (`heading_in_text`), a fence left open (`openFence`) in the text or in a last section that runs to the end of the file (`unclosed_fence`), a NUL, blank text, too large a result, a read-only mount.
   A killed append that landed answers its key with the document and a null `heading` and `line`: the journal keeps the file, not where the text went.
+- **Rename** (`renameDoc` in `rename-doc.ts`, the plan and steps in `rename-plan.ts`, the text side in `rename-links.ts`, [ADR 0027](../../../docs/adr/0027-connected-documents.md#2026-12-07-rename-as-built-ship-3306)) moves a document and rewrites every link to it.
+  `planRename` reads every listed document (its bytes) and every issue, and writes nothing: `rewriteLinks` gives each body's splices (relative links and definitions against the file's folder, wiki links against the documents before and after the move), `superseded_by` and `documents` follow a path, and each document's new bytes and revision come from markdown's `editDocument`, so the plan's `new_revision` is the one written.
+  A file in a read-only mount, or a link that can't be rewritten in place, goes to `will_break` instead. The digest covers `from`, `to`, each file's path, revision and changes, and `will_break`.
+  Applying plans again under the lock, gate and journal, refuses a different digest (`conflict.stale_revision` with `details.plan`) or `will_break` without `allow_broken`, then begins its own `doc.rename` journal entry and runs `carryOut`: `createDocument` at `to`, each referrer by its revision (`editDocument` with the whole `source`, `editIssueFields` with field and body line splices), and `removeDocument` of `from` last, each a journaled step of its own.
+  A referrer changed meanwhile is skipped and `from` kept (`document.rename_incomplete`), so every link still resolves.
 - **Interrupted writes** settle as issue writes do ([the journal](../src/journal.ts)): forward when the file has the new revision, back when it still has the old, and otherwise the document is blocked (`conflict.write_interrupted`) until a write names its revision now.
+  A rename's own entry settles after its steps' (`settleRename`): back when `to` was never made, forward when `to` has the bytes written (planned again from the files as they are, then `from` removed if unchanged), blocked when `to` holds other bytes.
 
 ## Mounting and unmounting
 
