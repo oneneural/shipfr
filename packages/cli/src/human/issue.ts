@@ -10,6 +10,7 @@ import {
 	type IssueCreate,
 	type IssueDetail,
 	type IssueList,
+	type IssuePlan,
 	type IssueShow,
 	type IssueStatus,
 	type IssueSummary,
@@ -243,6 +244,11 @@ export function issueShow(
 				? `${d.path}  ${shown(d.title, "")}`
 				: `${d.path}  ${style.dim(`(not a document: ${REFUSAL_TEXT[d.reason ?? "missing"]})`)}`,
 		]),
+		// The plan's revision (ADR 0026); a service older than v0.12 sends none, and an unreadable body has no plan to show.
+		...optional(
+			"Plan",
+			issue.plan === undefined || issue.body === null ? null : planText(issue.plan, ctx),
+		),
 		...optional("Created", issue.created_at),
 		...optional("UID", issue.uid),
 		["Project", projectLine(project, ctx)],
@@ -325,6 +331,12 @@ const REFUSAL_TEXT: Readonly<Record<DocumentRefusal, string>> = {
 	no_record: "no such record",
 	duplicate: "a record ID on more than one document",
 };
+
+/** `sha256:3c9a0d41b2e7  (## Plan, line 12)`, or `none` when the body has no plan. */
+function planText(plan: IssuePlan | null, { style }: HumanContext): string {
+	if (plan === null) return style.dim("none");
+	return `${shortRevision(plan.revision)}  ${style.dim(`(## ${plan.section}, line ${plan.line})`)}`;
+}
 
 function claimLine(claim: ClaimView, ctx: HumanContext): string {
 	return `${holderText(claim)} until ${leaseEnd(claim.expires_at, ctx)}`;

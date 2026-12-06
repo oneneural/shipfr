@@ -132,6 +132,7 @@ A `replace` edit (a section set) swaps whole lines `from` to `to` for new ones: 
 
 **Sections** (ADR 0017): `readSections(body)` lists the `##` sections by ADR 0012's rule (a `## ` line outside fenced code, to the next level-1 or level-2 heading outside fenced code), `planSection(body, write)` turns an append or a set into those line edits,
 and `sectionTextProblem(lines)` finds a heading or an open fence in new text that would end the section early ([the rules](../../core/docs/sections.md)).
+`readPlan(body)` finds the plan as a `plan` write does and gives its revision, and `planTextRevision(text)` the revision of a plan's text ([ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#the-plans-revision)); both only read.
 
 Numbers are written as the shortest decimal that reads back as the same number (`3`, `2.5`). Booleans are written plain, `true` or `false` (ShipFR's `blocked`, ADR 0012); a value that already reads as the same boolean (`True`) is left alone.
 

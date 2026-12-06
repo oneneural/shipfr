@@ -189,7 +189,7 @@ describe("the ADR 0015 packs", () => {
 		);
 
 		const required = bytes(facts) + bytes(criteria) + bytes(completion) + 2;
-		expect(required).toBe(1594);
+		expect(required).toBe(1607);
 		let left = 2048 - required;
 		// The handoff doesn't fit, and fewer than 512 bytes of its text would be kept: left out.
 		expect(bytes(handoff) + 1).toBeGreaterThan(left);

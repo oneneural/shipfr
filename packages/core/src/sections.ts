@@ -10,6 +10,7 @@ import {
 	applyBodyLines,
 	type BodyLineEdit,
 	planSection,
+	readPlan,
 	readSections,
 	sectionKey,
 	sectionTextProblem,
@@ -169,6 +170,7 @@ export function planSectionWrite(
 			created: planned.found === null,
 			entry: ask.mode === "append" ? lines.join("\n") : null,
 			line: bodyLine + after.heading,
+			plan_revision: readPlan(applied.body)?.revision ?? null,
 		},
 	};
 }

@@ -451,3 +451,7 @@ For the next tasks:
 - **ShipFR writes a workflow file once.** Call 7 ("ShipFR never writes a workflow file in M2") gains one exception: the Backlog.md import writes `.shipfr/workflows/<key>.md` from Backlog.md's statuses when the project has no workflow, and sets `workflow`. Otherwise people still write workflow files.
 - **Imported issues keep their states without the gates.** The import writes each issue in the state it had in Backlog.md, so an imported In Progress task has no claim. Every later move follows this record.
 - **SHIP's workflow file** (`ship.md`: Backlog, To Do, In Progress, Review, Done and Canceled, with the `software` preset's gates) is ADR 0017's example.
+
+## 2026-12-06: Three more gates (ADR 0026)
+
+[ADR 0026](0026-completion-contracts-plan-revisions-reviews-and-evidence.md) adds the gates `plan_approval` (a person's verified approval of the plan as it stands), `evidence` (passed, current evidence for every acceptance criterion) and `observed_evidence` (the same, observed by someone other than the issue's worker), and records each override and reopen as a review file. The presets don't change. `checks`, `approvals` and `evidence` stay reserved in workflow files. An older ShipFR reads a workflow that names a new gate as invalid and refuses issue writes, so it never skips one.

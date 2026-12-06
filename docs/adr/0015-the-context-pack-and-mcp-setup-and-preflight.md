@@ -423,8 +423,8 @@ Atlas sends sharing emails only to the owner, through the mail module, never to 
 # Context for ATL-51: Email the owner when a shared trip is opened
 
 - Project: ATL, 019b3fa1-2ce8-7000-8000-000000000001
-- Size: 3651 bytes of a 49152-byte budget, about 913 tokens (an estimate: bytes divided by 4, not a tokenizer's count)
-- Pack revision: sha256:6a99d2e0fb1a3d863c62f4ce92ab8cf4cf3186fd71ec623f9a814e3b5c8e0afb
+- Size: 3664 bytes of a 49152-byte budget, about 916 tokens (an estimate: bytes divided by 4, not a tokenizer's count)
+- Pack revision: sha256:fa70cf2df0318db255147e1005e2f8f5097a6f42b3de17bb0ed4d37cab06032e
 - Project instructions: none (no AGENTS.md in the project root)
 - Left out: 1
 
@@ -443,6 +443,7 @@ Left out:
 - Priority: medium
 - Blocked: no
 - Claim: yours, as ship-cl (dana, mcp claude-code), generation 1, until 2026-12-03T14:00:00Z
+- Plan: none
 
 ```markdown
 ## Goal
@@ -570,8 +571,8 @@ The same call with `--budget 2048`. The required parts take 1,594 bytes. The han
 # Context for ATL-51: Email the owner when a shared trip is opened
 
 - Project: ATL, 019b3fa1-2ce8-7000-8000-000000000001
-- Size: 1927 bytes of a 2048-byte budget, about 482 tokens (an estimate: bytes divided by 4, not a tokenizer's count)
-- Pack revision: sha256:5e6109c61094a8eb278c1a90c86d67138569dc33006f0f14fee4fe18c03b414c
+- Size: 1940 bytes of a 2048-byte budget, about 485 tokens (an estimate: bytes divided by 4, not a tokenizer's count)
+- Pack revision: sha256:99d3a5cbcf8565b21cc77187d741df32c6eaa197e260d1241151bd5d4f974a15
 - Project instructions: none (no AGENTS.md in the project root)
 - Left out: 4
 
@@ -593,6 +594,7 @@ Left out:
 - Priority: medium
 - Blocked: no
 - Claim: yours, as ship-cl (dana, mcp claude-code), generation 1, until 2026-12-03T14:00:00Z
+- Plan: none
 
 ## Criteria
 
@@ -645,8 +647,8 @@ The JSON form of the first pack (`--json --format json`), with the long strings 
   "project": { "uid": "019b3fa1-2ce8-7000-8000-000000000001", "key": "ATL", "name": "Atlas", "path": "/Users/dana/dev/atlas" },
   "issue": { "id": "ATL-51", "uid": "019b3fa1-2ce8-7000-8000-000000000051" },
   "format": "json",
-  "budget_bytes": 49152, "bytes": 3651, "estimated_tokens": 913, "token_estimate": "bytes/4",
-  "pack_revision": "sha256:6a99d2e0fb1a3d863c62f4ce92ab8cf4cf3186fd71ec623f9a814e3b5c8e0afb",
+  "budget_bytes": 49152, "bytes": 3664, "estimated_tokens": 916, "token_estimate": "bytes/4",
+  "pack_revision": "sha256:fa70cf2df0318db255147e1005e2f8f5097a6f42b3de17bb0ed4d37cab06032e",
   "sources": [
     { "kind": "issue", "path": ".shipfr/issues/ATL-51-email-the-owner-when-a-shared-trip-is-opened.md", "uid": "019b3fa1-2ce8-7000-8000-000000000051", "revision": "sha256:bb5a…", "included": "whole" },
     { "kind": "workflow", "path": ".shipfr/workflows/delivery.md", "uid": null, "revision": "sha256:98e2…", "included": "whole" },
@@ -658,7 +660,7 @@ The JSON form of the first pack (`--json --format json`), with the long strings 
     { "section": "documents", "ref": "docs/email-style.md", "reason": "unresolved", "detail": "missing", "bytes": null, "cut": null, "read_with": null }
   ],
   "sections": {
-    "issue": { "source": { "kind": "issue", "…": "…" }, "title": "Email the owner when a shared trip is opened", "status": "in_progress", "status_label": "In Progress", "category": "started", "priority": "medium", "blocked": false, "claim": { "yours": true, "agent": "ship-cl", "actor": "dana", "via": "mcp claude-code", "generation": 1, "expires_at": "2026-12-03T14:00:00Z" }, "body": "## Goal\n\n…" },
+    "issue": { "source": { "kind": "issue", "…": "…" }, "title": "Email the owner when a shared trip is opened", "status": "in_progress", "status_label": "In Progress", "category": "started", "priority": "medium", "blocked": false, "claim": { "yours": true, "agent": "ship-cl", "actor": "dana", "via": "mcp claude-code", "generation": 1, "expires_at": "2026-12-03T14:00:00Z" }, "plan_revision": null, "body": "## Goal\n\n…" },
     "criteria": { "acceptance_criteria": { "checked": 1, "total": 3, "items": [{ "id": "AC-1", "text": "Opening a shared link records the visit without signing in.", "checked": true, "removed": false }, "…"] }, "definition_of_done": { "checked": 1, "total": 2, "items": ["…"] }, "checked_is_self_reported": true },
     "completion": { "workflow": "Atlas delivery", "state": "in_progress", "submit": { "to": "review", "allowed": false, "reasons": [{ "code": "acceptance_criteria", "id": "AC-2", "…": "…" }, "…"] }, "moves": ["…"], "route_to_done": [{ "state": "review", "requires": ["acceptance_criteria", "definition_of_done"] }, { "state": "done", "requires": [] }] },
     "handoff": { "execution": "ATL-51-e1", "entry": "Handoff 1", "state": "running", "agent": "ship-cl", "actor": "dana", "via": "mcp claude-code", "text": "## Handoff 1\n\n…" },
@@ -862,3 +864,7 @@ The reserved place for project instructions, deferred to M3 above (SHIP-96), is 
 - **The JSON form:** both formats carry `instructions: { path, state }`, where `state` is `absent`, `whole`, `cut`, `omitted`, `too_large` or `unreadable`. A file read is a source of kind `instructions` (`uid: null`), second in `sources`. `sections.instructions`, present when it is in, holds `source`, `label: "project_configuration"`, `text` and `cut`.
 - **Determinism:** the file's bytes, and whether it exists, join the pack's inputs.
 - **No writing command.** ShipFR writes no instructions file: a test runs `project add --init`, `project create`, `project bind`, `mcp setup --write` for both clients, `issue create`, `move`, `note` and `context` next to existing `AGENTS.md` files, and checks that each keeps its bytes and that none appears elsewhere (`apps/shipfr/test/instructions-file.test.ts`). A ShipFR-managed part inside the file, added with the owner's approval, would be a new format and needs its own record.
+
+## 2026-12-06: The plan's revision (SHIP-329.1)
+
+The issue's facts end with one more line, `- Plan:`, the plan's revision as [ADR 0026](0026-completion-contracts-plan-revisions-reviews-and-evidence.md) defines it, or `none` when the issue has no plan; the JSON's issue section gains `plan_revision`. The two examples above gain `- Plan: none` (ATL-51 has no Plan section), so their sizes and pack revisions change; nothing else in them does.

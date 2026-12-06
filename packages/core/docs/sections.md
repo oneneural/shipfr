@@ -43,3 +43,13 @@ New lines take the line break of their neighbours (a CRLF file stays CRLF), and 
 ## The result
 
 `IssueEdit.section`: `section` (the heading's text as the file has it now), `mode`, `created` (the section was missing), `entry` (an append's entry as written; null for a set) and `line` (the heading's line in the file, 1-based). `changes` has the `body`.
+
+## The plan's revision
+
+The plan is the section a `plan` write finds: `## Plan`, else `## Implementation Plan`, the first of each ([ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#the-plans-revision)).
+`@shipfr/markdown`'s `readPlan(body)` gives its heading, its line and its revision: `sha256:` and the SHA-256 of its text, CRLF read as LF, blank lines at both ends left out, joined by LF.
+`planTextRevision(text)` gives the same for a text alone, so a kept copy of a plan can be compared with the section.
+
+- **Derived, never stored:** `issue-view.ts`'s `planOf` puts it on every issue detail (`IssueDetail.plan`: `revision`, `section`, `line` in the file), null with no plan or only blank lines under it.
+- **After a write:** `IssueEdit.section.plan_revision` is the plan's revision in the body the write leaves, whichever section it wrote, so a plan write answers its new revision and any other leaves it as it was.
+- **The context pack** names it in the issue's facts (`- Plan:`, `plan_revision` in the JSON).

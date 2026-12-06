@@ -603,6 +603,22 @@ export function Properties({
 					</Property>
 				);
 			})}
+			{full?.plan === undefined ? null : (
+				// The plan's revision (ADR 0026): what an approval names, so a person sees when the plan changed.
+				<Property label="Plan">
+					{full.plan === null ? (
+						<span className="text-muted-foreground">No plan</span>
+					) : (
+						<span
+							data-plan-revision={full.plan.revision}
+							className="font-mono text-[12px] text-muted-foreground"
+							title={`${full.plan.revision}, the revision of the ${full.plan.section} section (line ${full.plan.line})`}
+						>
+							{full.plan.revision.replace(/^sha256:/, "").slice(0, 12)}
+						</span>
+					)}
+				</Property>
+			)}
 			<Property label="Priority">
 				{editing === null ? (
 					<span className="flex items-center gap-1.5">

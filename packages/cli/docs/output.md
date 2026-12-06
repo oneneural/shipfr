@@ -316,7 +316,10 @@ Another name is matched ignoring case and written as given.
   So is `--section "Acceptance criteria"` or `"Definition of Done"` (`criteria_section`): use `issue ac` or `issue dod`.
 - It is an `issue edit` of the body: journaled, `--expected-revision` checked when given, `--idempotency-key` for a safe repeat, open on a claimed issue.
   The result is `IssueEdit` (`command` `issue.note`) with `changes` holding the `body` and `section`: `{ "section": "Implementation Notes", "mode": "append", "created": false, "entry": "2026-12-03 claude-1: ...", "line": 42 }` (`entry` is null for `--set`; `line` is the heading's line in the file).
-  Text output: `ATL-42: entry appended to section ## Notes, line 31.` with the entry's first line, or `text set in`, then the revision and the file.
+  `section.plan_revision` is the issue's plan revision after the write, whichever section was written, or null with no plan ([ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#the-plans-revision)).
+  Text output: `ATL-42: entry appended to section ## Notes, line 31.` with the entry's first line, or `text set in`, then, after a plan write, `Plan` and its revision's first 12 hex digits, then the revision and the file.
+- **The plan's revision:** `issue show --json` has `issue.plan`: `{ "revision": "sha256:...", "section": "Plan", "line": 31 }` (the heading as written and its file line), or null when the body has no Plan (or Implementation Plan) section or only blank lines under it.
+  It is the SHA-256 of the plan's text, line endings read as LF and blank lines around it left out, so any other edit of the plan, by ShipFR or by hand, changes it. Text output shows `Plan  sha256:3c9a0d41b2e7  (## Plan, line 31)`, or `Plan  none`.
 
 ### Comments
 
@@ -952,7 +955,7 @@ Who a change names: every CLI write that takes an actor sends one (`--actor`, el
 MCP's `issue_context`) gives everything an agent needs to work on one issue in one bounded read ([ADR 0015](../../../docs/adr/0015-the-context-pack-and-mcp-setup-and-preflight.md#the-context-pack)).
 It writes nothing: it reads the issue, the project's instructions file, the workflow, the execution files of the issue and its prerequisites, the prerequisites and the linked documents, opens `runtime.sqlite` read-only for claims and never touches the search index.
 
-- **Sections, in this order:** `## Issue` (source path, UID, revision, status with label and category, priority, assignee, labels, estimate, due, block, claim), `## Body`,
+- **Sections, in this order:** `## Issue` (source path, UID, revision, status with label and category, priority, assignee, labels, estimate, due, block, claim, and the plan's revision or `none`, [ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#the-plans-revision)), `## Body`,
   `## Project instructions` (only when the project has one: `AGENTS.md` in the project root, with its path and revision, labelled `Trust: project configuration`; see below), `## Criteria` (each item with its box; checked is self-reported),
   `## Completion` (the workflow file and its revision, the state, where a submit would move it and whether it may now with every reason, each move from the state with its gates and whether it is allowed now, and the shortest route to a done state),
   `## Last handoff` (the issue's newest execution's last `## Handoff` entry as written),

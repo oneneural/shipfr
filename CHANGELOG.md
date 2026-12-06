@@ -4,6 +4,7 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 
 ## Unreleased
 
+- Every issue shows its plan's revision: `issue show`, `issue note --section plan`, MCP's `issue_show` and `issue_section`, the context pack and the issue page. It changes with any edit of the plan, so a later approval can name exactly the plan it approved ([ADR 0026](docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md)).
 - ShipFR is open source under AGPL-3.0-or-later.
 - ShipFR installs and runs on Node 24.16.0 or later, not only on Node 26.
 - A command or MCP call sent just as the service stops for being idle runs (in-process, or on a new service) instead of failing with `UND_ERR_SOCKET`, and still runs once.
