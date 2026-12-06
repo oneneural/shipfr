@@ -351,6 +351,7 @@ export const LIFECYCLE_KEYS: ReadonlySet<string> = new Set([
 	"superseded_by",
 	"reviewed_at",
 	"reviewed_revision",
+	"archived_at",
 ]);
 
 /** A value a lifecycle picker offers: what is written, and a hint beside it (a document's title). */

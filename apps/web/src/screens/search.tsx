@@ -542,6 +542,15 @@ function HitRow({
 						<Archive className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
 						Archived
 					</span>
+				) : hit.kind === "document" && hit.archived_at !== null ? (
+					<span
+						className="flex shrink-0 items-center gap-1 text-muted-foreground text-xs"
+						data-hit-archived-document={hit.archived_at}
+						title={`This document was archived on ${hit.archived_at}: it stays where it is, readable and writable`}
+					>
+						<Archive className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+						Archived
+					</span>
 				) : null}
 				<span
 					className="shrink-0 font-mono text-muted-foreground text-xs"

@@ -224,12 +224,15 @@ export const executionQuery = (projectUid: string, ref: string) =>
 		getNextPageParam: (page) => page.next_cursor,
 	});
 
-/** A project's mounts and documents (`listDocs`): the docs view's tree. */
+/**
+ * A project's mounts and documents (`listDocs`): the docs view's tree. Archived documents too (ADR 0027): the tree
+ * puts them under its Archived toggle, and a record ID or a successor may name one.
+ */
 export const docsQuery = (projectUid: string) =>
 	queryOptions({
 		queryKey: ["project", projectUid, "docs"],
 		queryFn: (): Promise<DocList> =>
-			unwrap(service.listDocs({ scope: { cwd: NO_FOLDER, project: projectUid } })),
+			unwrap(service.listDocs({ scope: { cwd: NO_FOLDER, project: projectUid }, archived: true })),
 	});
 
 /**
