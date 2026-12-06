@@ -68,12 +68,12 @@ The full picture is in [ARCHITECTURE.md](ARCHITECTURE.md).
 ## Tests
 
 - **Test first.** Tests live in each package's `test/` folder, one Vitest project per package (`vitest.config.ts`).
-- **Ports come from `test/ports.ts`** (4300 to 4399). A listener binds its port itself and moves to the next when it is taken; never probe a port and bind it later.
+- **Ports come from `test/ports.ts`** (4300 to 4399; `SHIPFR_TEST_PORTS` gives a checkout its own block). A listener binds its port itself and moves to the next when it is taken; never probe a port and bind it later.
 - **No real HOME, no network.** A test that needs files uses a new temporary folder. Use temporary fixture projects and fake providers, never your own accounts or data. The run fails, naming the test, if a test reaches the real `~/ShipFR` (`test/real-home.ts`).
 - **No service outlives its test.** apps/shipfr's `machine()` stops every service its data folder names after each test; the run fails at its end if one still runs (`test/services.ts`). A test that starts a service elsewhere stops it itself.
 - **Timeouts.** A test that starts a process gets 60 s (`test/timeouts.ts`). Every other test keeps Vitest's defaults and sets its own only to go above them.
 - **Pass on a loaded machine.** A unit test stays well under Vitest's 5 s at a load near 30: a property loop compares plainly and calls `expect` only on a failure, and a wait is on a lock, a promise or a fake clock, never a real timer's length. Writers that queue on a lock file on purpose wait longer than its 2 s default (`packages/store/test/queued.ts`).
-- **Speed budgets** compare CPU time (`process.cpuUsage`) with a baseline taken in the same run, never the wall clock.
+- **Speed budgets** compare CPU time (`process.cpuUsage`) with a baseline taken in the same run, never the wall clock. The end-to-end tests' product budgets (a live change within 2 s) are the one exception: they stretch with the machine's load through `test/budgets.ts`, and every other end-to-end wait is an arrival check.
 - **File-event tests** run after the rest, one file at a time, as the projects `store-watch` and `shipfr-watch` (`vitest.config.ts`), because a busy macOS `fseventsd` is slow or drops events. A test that waits for file events goes there and uses `test/file-events.ts`.
 - **Browser tests** (`apps/shipfr/test/*web*`) use playwright-core with the installed Google Chrome, never a downloaded browser, against the built web app. Without Chrome they skip locally and fail in CI.
 - **Fixtures are byte-exact** (`.gitattributes` marks `test/fixtures/` as `-text`). Never let an editor or formatter touch them.

@@ -150,6 +150,25 @@ In this order, against the installed tarball:
     - The dry run plans every file, with every record valid; `--apply` with its source revision writes exactly those files.
     - The project lists its 8 issues (`IMP-1.1` among them), `--verify` compares 16 records with zero differences, and the source is byte for byte as it was.
 
+## Run the release checks on a busy machine
+
+`pnpm check` passes while another checkout on the machine runs its own tests.
+To keep it that way:
+
+- **Give each checkout its own ports.** `SHIPFR_TEST_PORTS` moves the test listeners' shared block off 4300 to 4389, and `SHIPFR_SMOKE_PORT` moves the smoke test's service off 4390:
+
+  ```bash
+  SHIPFR_TEST_PORTS=4520-4539 pnpm check
+  SHIPFR_SMOKE_PORT=4595 pnpm release:smoke
+  ```
+
+  Two runs on the same ports still pass: every listener binds its port itself and moves to the next one it finds taken. Their own blocks only spare them the retries.
+- **One heavy run per checkout:** `pnpm check`, the full test run and `release:smoke` one after another, never two at once in one checkout.
+- **Look at the load first.** Run `uptime` and wait while the 1-minute load is above about 1.5 per core. A run started in that state is slower but still passes: the wall-clock speed budgets of the end-to-end tests stretch with the load per core, up to three times, and every other wait is an arrival check with time to spare ([how the app is tested](../apps/shipfr/docs/testing.md#speed-budgets-and-waits)).
+- **Record the load** (`uptime`) at the start and end of each run with its results.
+
+A failure is still a failure: a test that fails on a busy machine and passes alone is a bug in the test to fix, not a reason to tag anyway.
+
 ## Cut a pre-release
 
 1. In a pull request, set `version` in `apps/shipfr/package.json` (for example `0.2.0-pre.1`) and run `pnpm install` so the lockfile agrees.
@@ -158,6 +177,7 @@ In this order, against the installed tarball:
    Run it in any pull request that changes how a captured screen looks, too. It is never part of `pnpm check` or the smoke test.
    Merge it once `pnpm check`, `pnpm release:pack` and `pnpm release:smoke` pass locally on its last commit, one at a time, and record the commands and their results with the release.
    Until the public beta this local run is the release's only check: the CI workflow is disabled while the repo is private, and the Release workflow no longer runs the tests or the smoke test, to save the private repo's Actions minutes.
+   On a machine others share, run them as [below](#run-the-release-checks-on-a-busy-machine).
 2. Tag the merge commit on `main` and push the tag:
 
    ```bash

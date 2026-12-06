@@ -15,6 +15,20 @@ The packed tarball is tested by `pnpm release:smoke`, with the network denied, b
 
 Their 2 s live checks are the product's budget, with the documented 5 s for a change the system was late with: the service's log says a stat check found it, or the test's own watcher heard it late.
 
+## Speed budgets and waits
+
+A wait in an end-to-end test is one of two kinds:
+
+- **An arrival check** only says the result came: `until` in `service-harness.ts` and `shows` in `web-harness.ts` wait up to 10 s.
+- **A speed budget** is a product promise checked on the wall clock: a change reaches a client within 2 s (`liveChange`, `showsLive`, `showsFileChange`), or 5 s when the system was late with it.
+
+A budget holds as written on a machine with a core to spare.
+On a busy one (another checkout's `pnpm check`, a build), the repo's `test/budgets.ts` stretches it by the 1-minute load per core, up to three times, and keeps it under the next slower way the result could come: the live budget stays under 4 s, inside the 5 s stat check, and the dropped-event bound under 30 s, inside the 60 s sweep.
+A missed budget names the load and the stretched value.
+Unit tests never use it: they compare CPU time or wait on a lock, a promise or a fake clock.
+
+A test of the idle exit holds the service off it with an open event stream (`holdOffIdle`) until its requests went through, so a slow process start can't meet the service as it stops.
+
 ## Fixtures and the end-to-end tests
 
 The end-to-end tests copy the byte-exact projects in `test/fixtures/` into a new temporary folder with its own `HOME` and `SHIPFR_HOME`:
@@ -133,6 +147,8 @@ The run's end check (`test/services.ts`) fails the run and names the test if one
 
 Every test listener takes its port from the repo's `test/ports.ts` (4300 to 4399):
 
-- each test worker has its own block;
-- the service binds the port itself, and the test moves to the next port when it is taken, so a second suite on the machine can run beside it;
-- `--port` tests have their own ports, and 4399 is never bound.
+- each test worker has its own block of the shared ports, 4300 to 4389, or the block `SHIPFR_TEST_PORTS` names (`4520-4539`), so each checkout on a shared machine can have its own;
+- the service binds the port itself, and the test moves to the next port when it is taken (`startService`, and `serveOnTestPort` for a service in the test's process, which know the service's `port_in_use` refusal), so a second suite on the machine can run beside it, even on the same ports;
+- `--port` tests have their own ports, 4391 to 4398, and 4399 is never bound.
+
+`ports.test.ts` holds a port as another run would and shows both kinds of service move to the next one.
