@@ -187,13 +187,13 @@ export async function startLogged(
 }
 
 /** SHIP-11's live budget: a change reaches a client within this while file events announce it. */
-export const LIVE_MS = 2_000;
+const LIVE_MS = 2_000;
 
 /**
  * The documented bound while the system drops file events (http-api.md, 'When file events go missing'; ADR 0006):
  * the service's stat check, every 5 s while events keep up, finds the change.
  */
-export const DROPPED_MS = 5_000;
+const DROPPED_MS = 5_000;
 
 /**
  * The live budget now (test/budgets.ts): LIVE_MS on an idle machine, stretched on a busy one, and kept under 4 s, well
