@@ -46,6 +46,7 @@ import {
 } from "@shipfr/markdown";
 import { claimTime, shownClaim } from "./claims.ts";
 import { commentViewOf, loadIssueComments } from "./comments.ts";
+import { type CompletionFiles, loadCompletionFiles } from "./completion-gates.ts";
 import { findDocument } from "./docs.ts";
 import { loadEvidenceOf } from "./evidence.ts";
 import {
@@ -284,11 +285,32 @@ async function packIssue(
 		definition_of_done: listOf(detail.criteria?.definition_of_done),
 		checked_is_self_reported: true as const,
 	};
+	// ADR 0026's gates read the issue's reviews and evidence: only when the workflow requires one of them somewhere.
+	const gated =
+		workflow.definition?.states.some((state) =>
+			state.requires.some(
+				(gate) => gate === "plan_approval" || gate === "evidence" || gate === "observed_evidence",
+			),
+		) ?? false;
+	let completionFiles: CompletionFiles | undefined;
+	if (gated) {
+		const loaded = await loadCompletionFiles({ content, seals }, project, detail);
+		if (loaded.ok) completionFiles = loaded.value;
+		else {
+			warnings.push({
+				code: "reviews.unreadable",
+				severity: "warning",
+				message: `${loaded.error.message} The completion policy judges the plan and evidence gates without them.`,
+			});
+		}
+	}
 	const completion = completionOf(workflow, detail.status, {
 		blockedBy: detail.blocked_by,
 		body: detail.body ?? "",
 		holds,
 		files: prerequisiteFiles,
+		shown: ref,
+		...(completionFiles === undefined ? {} : { completion: completionFiles }),
 	});
 
 	// The last handoff: this issue's latest execution that has one.
@@ -932,6 +954,8 @@ function completionOf(
 		readonly body: string;
 		readonly holds: boolean;
 		readonly files: readonly IssueFile[];
+		readonly shown: string;
+		readonly completion?: CompletionFiles;
 	},
 ): ContextCompletionSection {
 	const source: ContextSource =
@@ -962,6 +986,7 @@ function completionOf(
 			category: null,
 			submit: null,
 			moves: [],
+			done: null,
 			route_to_done: null,
 		};
 	}
@@ -972,7 +997,12 @@ function completionOf(
 			current.slug,
 			to,
 			{ blockedBy: subject.blockedBy, body: subject.body },
-			{ holdsClaim: subject.holds, files: subject.files },
+			{
+				holdsClaim: subject.holds,
+				files: subject.files,
+				shown: subject.shown,
+				...(subject.completion === undefined ? {} : { completion: subject.completion }),
+			},
 		);
 	const moves: ContextMove[] = nextOf(current, states).map((target) => {
 		const reasons = judge(target.slug);
@@ -1011,6 +1041,24 @@ function completionOf(
 			: [{ code: "claim", message: `Submitting needs your live claim` }, ...gates];
 		submit = { to: review.slug, label: review.label, allowed: reasons.length === 0, reasons };
 	}
+	// What Done still needs (ADR 0026): the gates of the done state the route ends at, judged now.
+	const route = routeToDone(definition, current);
+	const last = route?.at(-1);
+	const doneState =
+		last === undefined ? undefined : states.find((state) => state.slug === last.state);
+	const done =
+		doneState === undefined
+			? null
+			: (() => {
+					const reasons = judge(doneState.slug).filter((reason) => reason.code !== "transition");
+					return {
+						to: doneState.slug,
+						label: doneState.label,
+						requires: doneState.requires,
+						allowed: reasons.length === 0,
+						reasons,
+					};
+				})();
 	return {
 		...base,
 		state: current.slug,
@@ -1018,7 +1066,8 @@ function completionOf(
 		category: current.category,
 		submit,
 		moves,
-		route_to_done: routeToDone(definition, current),
+		done,
+		route_to_done: route,
 	};
 }
 

@@ -23,6 +23,7 @@ import {
 } from "@shipfr/contracts";
 import { applyBodyLines, type BodyLineEdit, readPlan } from "@shipfr/markdown";
 import { attributionOf, fenceCheck, holdsLiveClaim, parseActor, parseHolder } from "./claims.ts";
+import { loadCompletionFiles } from "./completion-gates.ts";
 import { criteriaEditOf, flipsABox, planCriteria, planHolds, readCriteria } from "./criteria.ts";
 import { blockerOf, nextBlockedBy } from "./dependencies.ts";
 import { findDocument, refusedDocument } from "./docs.ts";
@@ -49,7 +50,14 @@ import {
 	type WriteSession,
 } from "./journal.ts";
 import { loadMilestones, resolveMilestone } from "./milestones.ts";
-import { moveReasons, overrideOf, parseDryRun, parseMoveOptions, refusedMove } from "./move.ts";
+import {
+	moveReasons,
+	needsCompletionFiles,
+	overrideOf,
+	parseDryRun,
+	parseMoveOptions,
+	refusedMove,
+} from "./move.ts";
 import { failure, success } from "./outcome.ts";
 import {
 	nextReviewIdNow,
@@ -94,7 +102,7 @@ interface EditPorts {
 	readonly locks: ProjectLocks;
 	readonly clock: Clock;
 	readonly runtime: RuntimeStore;
-	/** To seal an override's review (ADR 0026). */
+	/** To seal an override's review, and check the seals of the issue's reviews for the gates (ADR 0026). */
 	readonly seals: ReviewSeals;
 	readonly ids: IdGenerator;
 	readonly events?: EventSink;
@@ -428,6 +436,11 @@ export async function editIssue(
 				const status = changes.find((change) => change.field === "status");
 				if (status !== undefined && status.field === "status" && status.value !== null) {
 					const to = status.value;
+					// ADR 0026's gates read the issue's review and evidence files, only when the state entered needs them.
+					const completion = needsCompletionFiles(workflow.value, to)
+						? await loadCompletionFiles(ports, current, detail)
+						: undefined;
+					if (completion !== undefined && !completion.ok) return completion;
 					// Judged for an override too, so its review can say what it skipped.
 					const reasons = moveReasons(
 						workflow.value,
@@ -437,6 +450,8 @@ export async function editIssue(
 						{
 							holdsClaim: fence !== null && holdsLiveClaim(fence, ports.clock.now()),
 							files: loaded.value,
+							shown,
+							...(completion === undefined ? {} : { completion: completion.value }),
 						},
 					);
 					if (override === null && reasons.length > 0) {

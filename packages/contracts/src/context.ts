@@ -216,6 +216,17 @@ export interface ContextCompletionSection {
 		)[];
 	} | null;
 	readonly moves: readonly ContextMove[];
+	/**
+	 * What the `done` state at the end of `route_to_done` still needs (ADR 0026): its gates judged now, the transition
+	 * aside; null when the issue is done or no done state can be reached.
+	 */
+	readonly done: {
+		readonly to: string;
+		readonly label: string;
+		readonly requires: readonly string[];
+		readonly allowed: boolean;
+		readonly reasons: readonly MoveReason[];
+	} | null;
 	/** The shortest route along `next` to a state of the `done` category; empty when done; null when there is none. */
 	readonly route_to_done:
 		| readonly {

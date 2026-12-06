@@ -108,7 +108,7 @@ The ShipFR engine. Every rule lives here once, as pure commands and queries over
   a `workflow` written as a list or mapping is replaced by the value (`replaceCollection`), and one the splice still refuses gets a hint naming the line to replace.
 
 - **Moves and gates** ([ADR 0012](../../docs/adr/0012-workflows-acceptance-criteria-and-blocks.md#moves-and-gates)): `move.ts`.
-  Every status change in `editIssue` is a move judged by one rule, `moveReasons`: the transition, then each gate of the state entered (`claim`, `prerequisites`, `acceptance_criteria`, `definition_of_done`), after the fence and the revision check and on the issue as the write would leave it.
+  Every status change in `editIssue` is a move judged by one rule, `moveReasons`: the transition, then each gate of the state entered (`claim`, `prerequisites`, `acceptance_criteria`, `definition_of_done`, and ADR 0026's `plan_approval`, `evidence` and `observed_evidence`, which read the issue's review and evidence files), after the fence and the revision check and on the issue as the write would leave it.
   A refused move is `workflow.transition_refused` with every reason; `check` writes nothing; a person's `override` skips the transition and gates, never the fence, revision or validity, and is in the result and the event.
   `createIssue` runs the gates of the state it starts in.
   The rules: [docs/moves.md](docs/moves.md).

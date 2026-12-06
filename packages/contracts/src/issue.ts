@@ -2,12 +2,12 @@ import type { ClaimView } from "./claim.ts";
 import type { IssueComments } from "./comment.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 import type { DocumentRefusal } from "./docs.ts";
-import type { IssueEvidence } from "./evidence.ts";
+import type { EvidenceStaleReason, IssueEvidence } from "./evidence.ts";
 import type { ExecutionView } from "./execution.ts";
 import type { IssueGitLinks } from "./git-link.ts";
 import type { MilestoneLink } from "./milestone.ts";
 import type { ProjectSummary } from "./records.ts";
-import type { IssueReviews } from "./review.ts";
+import type { IssueReviews, PlanState, UnverifiedReason } from "./review.ts";
 import type { WorkflowState } from "./workflow.ts";
 
 /**
@@ -660,8 +660,29 @@ export type MoveReasonCode =
 	| "prerequisites"
 	| "acceptance_criteria"
 	| "definition_of_done"
+	/** ADR 0026's completion gates. */
+	| "plan_approval"
+	| "evidence"
+	| "observed_evidence"
 	/** A submit for review (ADR 0014) with no state of the `review` category to move to. */
 	| "review_state";
+
+/** Why `plan_approval` doesn't hold (ADR 0026): the plan's state, or a review of its revision that doesn't count. */
+export type PlanApprovalProblem =
+	| "no_plan"
+	| "no_approval"
+	| "plan_changed"
+	| "changes_requested"
+	| "unverified"
+	| "invalid";
+
+/** Why an evidence gate doesn't hold for one acceptance criterion (ADR 0026). */
+export type EvidenceGateProblem =
+	| "no_id"
+	| "no_evidence"
+	| "stale"
+	| "failed"
+	| "self_reported_only";
 
 /**
  * One reason a move is refused, in `workflow.transition_refused`'s `details.reasons`: a `code`, a `message` for a
@@ -701,6 +722,29 @@ export type MoveReason =
 			/** The item's ID (`AC-2`); null for an item without one. */
 			readonly id: string | null;
 			readonly text: string;
+	  }
+	| {
+			readonly code: "plan_approval";
+			readonly message: string;
+			readonly problem: PlanApprovalProblem;
+			/** The plan's state now, from the verified reviews. */
+			readonly state: PlanState;
+			/** The review the reason is about (`ATL-44-r2`); null for no plan or no approval. */
+			readonly review: string | null;
+			/** Why that review doesn't count, for `unverified`; null otherwise. */
+			readonly unverified: UnverifiedReason | null;
+	  }
+	| {
+			readonly code: "evidence" | "observed_evidence";
+			readonly message: string;
+			readonly problem: EvidenceGateProblem;
+			/** The acceptance criterion's ID (`AC-2`); null for an item without one. */
+			readonly id: string | null;
+			readonly text: string;
+			/** The evidence record the reason is about (`ATL-44-ev1`); null when there is none. */
+			readonly evidence: string | null;
+			/** Why that record is stale, for `stale`; empty otherwise. */
+			readonly stale: readonly EvidenceStaleReason[];
 	  };
 
 /** The result of `issue create`: the new issue as `issue show` reads it back, with its revision. */

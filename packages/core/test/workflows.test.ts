@@ -254,7 +254,7 @@ describe("workflow validate", () => {
 			["validation.bad_value", "State 2 (`todo`): `requires` lists `claim` twice."],
 			[
 				"validation.bad_value",
-				"State 2 (`todo`): `requires` names `review`, which is not a gate: use claim, prerequisites, acceptance_criteria, definition_of_done.",
+				"State 2 (`todo`): `requires` names `review`, which is not a gate: use claim, prerequisites, acceptance_criteria, definition_of_done, plan_approval, evidence, observed_evidence.",
 			],
 			["validation.missing_key", "State 3: `slug` is required."],
 			["validation.wrong_type", "State 3: `next` must be `any` or a list of state slugs; found 3."],

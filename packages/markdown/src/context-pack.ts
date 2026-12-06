@@ -841,6 +841,14 @@ function completionPart(completion: ContextCompletionSection): string {
 					: route.map((step) => `${step.state} (needs ${needs(step.requires)})`).join(", then ")
 		}`,
 	);
+	// What Done still needs (ADR 0026): the done state's gates judged now, whatever the route before it.
+	// Said only when the done state has gates of its own, so a route through other states isn't read as nothing to do.
+	const { done } = completion;
+	if (done !== null && done !== undefined && done.requires.length > 0) {
+		lines.push(
+			`- Done: ${done.to} (${done.label}) ${done.allowed ? `has what it needs (${needs(done.requires)})` : `still needs: ${longReasons(done.reasons)}`}`,
+		);
+	}
 	if (completion.moves.length > 0) {
 		lines.push("", "| Move to | Category | Needs | Now |", "| --- | --- | --- | --- |");
 		for (const move of completion.moves) {
@@ -892,8 +900,9 @@ function shortReasons(reasons: readonly Reason[]): string {
 	return out.join("; ").replaceAll("|", "\\|");
 }
 
+/** A sentence's first word in lower case, mid-sentence; an ID (`ATL-44`, `AC-2`) or a name is kept as written. */
 function lowerFirst(text: string): string {
-	return text.length === 0 ? text : `${text[0]?.toLowerCase()}${text.slice(1)}`;
+	return /^[A-Z][a-z]/.test(text) ? `${text[0]?.toLowerCase()}${text.slice(1)}` : text;
 }
 
 /** `a`, `a and b`, `a, b and c`. */
