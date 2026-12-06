@@ -1,0 +1,652 @@
+import {
+	type DocMount,
+	type DocRenamePlan,
+	MAX_DOCUMENT_BYTES,
+	type Outcome,
+	type ParsedSource,
+	type ProjectDetail,
+	type RenameBrokenLink,
+	type RenameLineChange,
+	type RenamePlanFile,
+} from "@shipfr/contracts";
+import {
+	type BodyLineEdit,
+	bodyLines,
+	editDocument,
+	parseDocument,
+	revisionOf,
+	type WikiIndex,
+	wikiIndex,
+} from "@shipfr/markdown";
+import { folderOf } from "./doc-links.ts";
+import { checkPathForm, isMarkdownName } from "./doc-paths.ts";
+import { collectDocuments, findDocumentOrRecord, refusedDocument, resolveMounts } from "./docs.ts";
+import { isDefaultExcluded } from "./exclusions.ts";
+import { ISSUES_FOLDER } from "./issue-view.ts";
+import { failure, success } from "./outcome.ts";
+import type {
+	Clock,
+	ContentStore,
+	FieldEdit,
+	InterruptedWrite,
+	KeyedOperation,
+	RuntimeStore,
+	WriteJournal,
+} from "./ports.ts";
+import { rewriteLinks, spliced, type TextSplice } from "./rename-links.ts";
+import { invalid, readOnly, writableMount } from "./write-docs.ts";
+
+// A document's rename (ADR 0027, SHIP-330.6): the plan of every file it touches, and the steps that carry it out. The
+// planner only reads; `carryOut` writes each step under its own journal entry, and `settleRename` finishes or undoes a
+// rename a process left open.
+
+const encoder = new TextEncoder();
+
+/** A file the rename writes, with what it writes there. */
+export interface PlannedFile {
+	readonly plan: RenamePlanFile;
+	/** A document's mount; null for an issue. */
+	readonly mount: DocMount | null;
+	/** An issue's file name in `.shipfr/issues/`; null for a document. */
+	readonly name: string | null;
+	readonly uid: string | null;
+	/** A document's whole new text, without a byte order mark. */
+	readonly source: string | null;
+	/** The moved document's new bytes, written at `to`. */
+	readonly bytes: Uint8Array | null;
+	/** An issue's field and body line edits. */
+	readonly fields: readonly FieldEdit[];
+	readonly lines: readonly BodyLineEdit[];
+}
+
+/** A rename planned: the plan the caller sees, and what each step writes. */
+export interface PlannedRename {
+	readonly plan: DocRenamePlan;
+	readonly fromMount: DocMount;
+	readonly toMount: DocMount;
+	/** The document's revision now: removed only while it still has it. */
+	readonly fromRevision: string;
+	/** The moved document, written at `to`; null when resuming (it is there already). */
+	readonly moved: PlannedFile | null;
+	/** The files whose links change, by path. */
+	readonly referrers: readonly PlannedFile[];
+}
+
+/**
+ * Plans the rename of the document `from` (a path or a record ID) to `to`, reading every document and issue of the
+ * project and writing nothing. Resuming (`settleRename`), `to` is already there with the moved text and is read as any
+ * other document, and `from` is left out: it only waits to be removed.
+ */
+export async function planRename(
+	content: ContentStore,
+	project: ProjectDetail,
+	asked: { readonly from: string; readonly to: string },
+	resume = false,
+): Promise<Outcome<PlannedRename>> {
+	if (typeof asked.from !== "string" || asked.from === "") {
+		return invalid("Name the document to rename by its path or record ID.", "from", {});
+	}
+	if (typeof asked.to !== "string" || asked.to === "") {
+		return invalid("Give the document's new path.", "to", {});
+	}
+	const found = await findDocumentOrRecord(content, project, asked.from);
+	if (found.kind === "refused") return refusedDocument(project, asked.from, found);
+	const from = found.document.path;
+	const fromMount = found.mount;
+	if (fromMount.editable === false) return readOnly(from, fromMount);
+	const form = checkPathForm(asked.to);
+	if (!form.ok) {
+		return invalid(`${JSON.stringify(asked.to)} can't be the new path: ${form.why}.`, "path_form", {
+			hint: "Give the path relative to the project root, with `/` between folders.",
+			path: asked.to,
+		});
+	}
+	const to = form.path;
+	if (isDefaultExcluded(to)) {
+		return invalid(
+			`${to} can't be the new path: it is inside \`.shipfr\`, a hidden folder or \`node_modules\`.`,
+			"excluded",
+			{ path: to },
+		);
+	}
+	if (!isMarkdownName(to)) {
+		return invalid(
+			`${to} can't be the new path: it is not a .md or .markdown file.`,
+			"not_markdown",
+			{
+				path: to,
+			},
+		);
+	}
+	if (to === from) {
+		return invalid(`${from} is already the document's path.`, "same_path", { path: to });
+	}
+	const place = writableMount(project, to);
+	if (!place.ok) return place;
+	const toMount = place.value;
+	if (!resume && (await content.inspectMount(project.path, to)).kind !== "missing") {
+		return failure(
+			"conflict.document_exists",
+			`${to} already exists, so ${from} was not renamed and nothing was written.`,
+			{
+				hint: "Choose another path, or move that file away first.",
+				details: { path: to },
+			},
+		);
+	}
+
+	const { owner } = await collectDocuments(content, project, await resolveMounts(content, project));
+	const listed = [...owner.keys()];
+	const before = wikiIndex(
+		listed.filter((path) => path !== to).map((path) => ({ path, id: null })),
+	);
+	const after = wikiIndex(
+		[...listed.filter((path) => path !== from && path !== to), to].map((path) => ({
+			path,
+			id: null,
+		})),
+	);
+	const moved = (path: string): string => (path === from ? to : path);
+	const willBreak: RenameBrokenLink[] = [];
+	const referrers: PlannedFile[] = [];
+	let movedFile: PlannedFile | null = null;
+	let fromRevision = found.document.revision;
+
+	for (const [path, { mount, file }] of owner) {
+		if (resume && path === from) continue;
+		if (file.size > MAX_DOCUMENT_BYTES) continue;
+		const read = await content.readDocument(
+			project.path,
+			mount.mount.path,
+			file,
+			MAX_DOCUMENT_BYTES,
+		);
+		if (read.kind !== "read") continue;
+		const own = path === from;
+		const planned = planDocument(read.bytes, path, {
+			to,
+			moved: own ? to : null,
+			links: {
+				base: folderOf(path),
+				newBase: own ? folderOf(to) : folderOf(path),
+				moved,
+				before,
+				after,
+			},
+			from,
+		});
+		if (planned === null) continue;
+		if (own) fromRevision = planned.revision;
+		for (const link of planned.unwritable) willBreak.push({ path, line: link.line, why: link.why });
+		if (!own && planned.changes.length === 0) continue;
+		if (!own && mount.mount.editable === false) {
+			for (const change of planned.changes) {
+				willBreak.push({
+					path,
+					line: change.line,
+					why: `it is in mount \`${mount.mount.key}\`, which says \`editable: false\``,
+				});
+			}
+			continue;
+		}
+		const entry: PlannedFile = {
+			plan: {
+				path,
+				kind: "document",
+				action: own ? "move" : "edit",
+				id: null,
+				revision: planned.revision,
+				new_revision: planned.newRevision,
+				changes: planned.changes,
+			},
+			mount: mount.mount,
+			name: null,
+			uid: null,
+			source: planned.source,
+			bytes: own ? planned.bytes : null,
+			fields: [],
+			lines: [],
+		};
+		if (own) movedFile = entry;
+		else referrers.push(entry);
+	}
+	if (!resume && movedFile === null) {
+		return failure("not_found.document", `${from} could not be read, so it was not renamed.`, {
+			details: { path: from, reason: "missing" },
+		});
+	}
+
+	const issues = await content.listIssueFiles(project.path);
+	if (issues.kind === "read") {
+		for (const name of issues.names) {
+			const read = await content.readIssueFile(project.path, name);
+			if (read.kind !== "read" || !read.source.ok) continue;
+			const planned = planIssue(read.source, { from, to, moved, before, after });
+			const path = `${ISSUES_FOLDER}/${name}`;
+			for (const link of planned.unwritable)
+				willBreak.push({ path, line: link.line, why: link.why });
+			if (planned.changes.length === 0) continue;
+			const { data } = read.source;
+			referrers.push({
+				plan: {
+					path,
+					kind: "issue",
+					action: "edit",
+					id: typeof data.id === "string" ? data.id : null,
+					revision: read.source.revision,
+					new_revision: null,
+					changes: planned.changes,
+				},
+				mount: null,
+				name,
+				uid: typeof data.uid === "string" ? data.uid : null,
+				source: null,
+				bytes: null,
+				fields: planned.fields,
+				lines: planned.lines,
+			});
+		}
+	}
+	referrers.sort((a, b) => (a.plan.path < b.plan.path ? -1 : a.plan.path > b.plan.path ? 1 : 0));
+	willBreak.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.line - b.line));
+	const files = [
+		...(movedFile === null ? [] : [movedFile.plan]),
+		...referrers.map((file) => file.plan),
+	];
+	const digest = revisionOf(
+		encoder.encode(
+			JSON.stringify({
+				from,
+				to,
+				files: files.map(({ path, revision, changes }) => ({ path, revision, changes })),
+				will_break: willBreak,
+			}),
+		),
+	);
+	return success({
+		plan: { from, to, digest, files, will_break: willBreak },
+		fromMount,
+		toMount,
+		fromRevision,
+		moved: movedFile,
+		referrers,
+	});
+}
+
+/** One document's side of a rename: its new text and bytes, its changed lines, and the links it can't rewrite. */
+interface DocumentPlan {
+	readonly revision: string;
+	readonly newRevision: string;
+	readonly source: string;
+	readonly bytes: Uint8Array;
+	readonly changes: RenameLineChange[];
+	readonly unwritable: { readonly line: number; readonly why: string }[];
+}
+
+function planDocument(
+	bytes: Uint8Array,
+	path: string,
+	rename: {
+		readonly from: string;
+		readonly to: string;
+		/** The moved document's new path; null for any other document. */
+		readonly moved: string | null;
+		readonly links: Parameters<typeof rewriteLinks>[1];
+	},
+): DocumentPlan | null {
+	const name = path.slice(path.lastIndexOf("/") + 1);
+	const parsed = parseDocument(bytes, name);
+	if (!parsed.ok) return null;
+	const revision = parsed.revision;
+	const unwritable: { line: number; why: string }[] = [];
+	// A `superseded_by` that names the document by path follows it (ADR 0027); one by record ID needs nothing.
+	let currentParsed = parsed;
+	const superseded = parsed.frontmatter?.superseded_by;
+	if (typeof superseded === "string" && superseded.normalize("NFC") === rename.from) {
+		const edited = editDocument(bytes, {
+			fields: [{ key: "superseded_by", value: rename.to }],
+			expectedRevision: revision,
+		});
+		const reparsed = edited.ok ? parseDocument(edited.bytes, name) : null;
+		if (edited.ok && reparsed?.ok === true) {
+			currentParsed = reparsed;
+		} else {
+			unwritable.push({ line: 1, why: "its `superseded_by` can't be edited in place" });
+		}
+	}
+	const head = currentParsed.frontmatterSource ?? "";
+	const headLines = lineCount(head);
+	const rewrite = rewriteLinks(currentParsed.body, rename.links);
+	for (const link of rewrite.unwritable) {
+		unwritable.push({ line: link.line + headLines, why: link.why });
+	}
+	const before = (parsed.frontmatterSource ?? "") + parsed.body;
+	const source = head + spliced(currentParsed.body, rewrite.splices);
+	let newBytes = bytes;
+	let newRevision = revision;
+	if (source !== before) {
+		const written = editDocument(bytes, { fields: [], source, expectedRevision: revision });
+		if (!written.ok) return null;
+		newBytes = written.bytes;
+		newRevision = written.revision;
+	}
+	return {
+		revision,
+		newRevision,
+		source,
+		bytes: newBytes,
+		changes: lineChanges(before, source, 0),
+		unwritable,
+	};
+}
+
+/** One issue's side of a rename: its `documents` entries and body links, as field and body line edits. */
+function planIssue(
+	source: Extract<ParsedSource, { ok: true }>,
+	rename: {
+		readonly from: string;
+		readonly to: string;
+		readonly moved: (path: string) => string;
+		readonly before: WikiIndex;
+		readonly after: WikiIndex;
+	},
+): {
+	fields: FieldEdit[];
+	lines: BodyLineEdit[];
+	changes: RenameLineChange[];
+	unwritable: { line: number; why: string }[];
+} {
+	const fields: FieldEdit[] = [];
+	const changes: RenameLineChange[] = [];
+	const unwritable: { line: number; why: string }[] = [];
+	const documents = source.data.documents;
+	if (
+		Array.isArray(documents) &&
+		documents.every((entry): entry is string => typeof entry === "string") &&
+		documents.some((entry) => entry.normalize("NFC") === rename.from)
+	) {
+		const next = documents.map((entry) =>
+			entry.normalize("NFC") === rename.from ? rename.to : entry,
+		);
+		fields.push({ key: "documents", value: next });
+		changes.push({
+			line: source.keyLines.get("documents") ?? 1,
+			before: `documents: [${documents.join(", ")}]`,
+			after: `documents: [${next.join(", ")}]`,
+		});
+	}
+	const { body } = source;
+	const rewrite = rewriteLinks(body, { base: "", newBase: "", ...rename });
+	for (const link of rewrite.unwritable) {
+		unwritable.push({ line: source.bodyLine + link.line - 1, why: link.why });
+	}
+	const lines = bodyLines(body);
+	const edits: BodyLineEdit[] = [];
+	const byLine = new Map<number, TextSplice[]>();
+	for (const splice of rewrite.splices) {
+		const index = lines.findIndex((line) => splice.start >= line.start && splice.end <= line.end);
+		if (index < 0) {
+			unwritable.push({
+				line: source.bodyLine + lineCount(body.slice(0, splice.start)),
+				why: "its address spans lines",
+			});
+			continue;
+		}
+		const line = lines[index];
+		if (line === undefined) continue;
+		edits.push({
+			kind: "splice",
+			line: index,
+			start: splice.start - line.start,
+			end: splice.end - line.start,
+			text: splice.text,
+		});
+		byLine.set(index, [...(byLine.get(index) ?? []), splice]);
+	}
+	for (const [index, splices] of [...byLine].sort((a, b) => a[0] - b[0])) {
+		const line = lines[index];
+		if (line === undefined) continue;
+		const text = body.slice(line.start, line.end);
+		const shifted = splices.map((splice) => ({
+			...splice,
+			start: splice.start - line.start,
+			end: splice.end - line.start,
+		}));
+		changes.push({ line: source.bodyLine + index, before: text, after: spliced(text, shifted) });
+	}
+	return { fields, lines: edits, changes, unwritable };
+}
+
+/** The lines `after` changes in `before`, numbered from `offset + 1`; a rename never adds or removes lines. */
+function lineChanges(before: string, after: string, offset: number): RenameLineChange[] {
+	if (before === after) return [];
+	const old = before.split("\n");
+	const next = after.split("\n");
+	const changes: RenameLineChange[] = [];
+	for (let at = 0; at < Math.max(old.length, next.length); at += 1) {
+		const a = (old[at] ?? "").replace(/\r$/, "");
+		const b = (next[at] ?? "").replace(/\r$/, "");
+		if (a !== b) changes.push({ line: offset + at + 1, before: a, after: b });
+	}
+	return changes;
+}
+
+function lineCount(text: string): number {
+	let count = 0;
+	for (let at = text.indexOf("\n"); at >= 0; at = text.indexOf("\n", at + 1)) count += 1;
+	return count;
+}
+
+/** What `carryOut` and `settleRename` need: the files, the journal and the clock. */
+export interface RenamePorts {
+	readonly content: ContentStore;
+	readonly runtime: RuntimeStore;
+	readonly clock: Clock;
+}
+
+/** What a rename's steps wrote, and what they could not. */
+export interface CarriedOut {
+	/** Documents written, by path, with their new revision. */
+	readonly documents: readonly { readonly path: string; readonly revision: string }[];
+	/** Issues written: file name, UID, ID, new revision and the keys whose bytes changed. */
+	readonly issues: readonly {
+		readonly name: string;
+		readonly uid: string | null;
+		readonly id: string | null;
+		readonly revision: string;
+		readonly edited: readonly string[];
+	}[];
+	/** Files that changed or went while the rename ran, so their links still lead to `from`. */
+	readonly skipped: readonly { readonly path: string; readonly why: string }[];
+	/** Whether `from` was removed (or was gone already). */
+	readonly removed: boolean;
+}
+
+/**
+ * A journal for one step of a rename: each step is a journaled write of its own (`doc.update`, `issue.edit`), so a
+ * step killed mid-way settles as those writes do. Its entry ends when the step does.
+ */
+function stepJournal(
+	ports: RenamePorts,
+	project: ProjectDetail,
+	operation: KeyedOperation,
+	target: {
+		readonly issueUid: string | null;
+		readonly issueId: string | null;
+		readonly expected: string | null;
+	},
+): { readonly journal: WriteJournal; end(): Promise<void> } {
+	let open: string | null = null;
+	return {
+		journal: {
+			begin: async (plan) => {
+				open = await ports.runtime.beginWrite({
+					projectUid: project.uid,
+					operation,
+					key: null,
+					issueUid: target.issueUid,
+					issueId: target.issueId,
+					file: plan.file,
+					expectedRevision: target.expected,
+					newRevision: plan.newRevision,
+					temps: plan.temps,
+					planned: null,
+					startedAt: ports.clock.now().toISOString(),
+				});
+			},
+		},
+		end: async () => {
+			if (open === null) return;
+			const id = open;
+			open = null;
+			await ports.runtime.endWrite(id, { key: null, receipt: null }, ports.clock.now());
+		},
+	};
+}
+
+/**
+ * Writes a planned rename's referrers, then removes `from` (ADR 0027), each step under its own journal entry. `to` is
+ * already in place, so every link resolves at every step: one not yet rewritten still leads to `from`. A file that
+ * changed or went since the plan is skipped, and then `from` stays, so its links keep resolving.
+ */
+export async function carryOut(
+	ports: RenamePorts,
+	project: ProjectDetail,
+	planned: PlannedRename,
+): Promise<CarriedOut> {
+	const documents: { path: string; revision: string }[] = [];
+	const issues: {
+		name: string;
+		uid: string | null;
+		id: string | null;
+		revision: string;
+		edited: readonly string[];
+	}[] = [];
+	const skipped: { path: string; why: string }[] = [];
+	for (const file of planned.referrers) {
+		const { plan } = file;
+		if (file.name !== null) {
+			const step = stepJournal(ports, project, "issue.edit", {
+				issueUid: file.uid,
+				issueId: plan.id,
+				expected: plan.revision,
+			});
+			const write = await ports.content.editIssueFields(
+				project.path,
+				file.name,
+				{
+					fields: file.fields,
+					...(file.lines.length === 0 ? {} : { lines: file.lines }),
+					expectedRevision: plan.revision,
+				},
+				step.journal,
+			);
+			await step.end();
+			if (write.kind === "written") {
+				issues.push({
+					name: file.name,
+					uid: file.uid,
+					id: plan.id,
+					revision: write.revision,
+					edited: write.edited,
+				});
+			} else if (write.kind !== "unchanged") {
+				skipped.push({ path: plan.path, why: whyNot(write.kind) });
+			}
+			continue;
+		}
+		if (file.mount === null || file.source === null) continue;
+		const step = stepJournal(ports, project, "doc.update", {
+			issueUid: null,
+			issueId: null,
+			expected: plan.revision,
+		});
+		const write = await ports.content.editDocument(
+			project.path,
+			{ mount: file.mount.path, path: plan.path },
+			{ fields: [], source: file.source, expectedRevision: plan.revision },
+			step.journal,
+		);
+		await step.end();
+		if (write.kind === "written") documents.push({ path: plan.path, revision: write.revision });
+		else if (write.kind !== "unchanged") skipped.push({ path: plan.path, why: whyNot(write.kind) });
+	}
+	let removed = false;
+	if (skipped.length === 0) {
+		const gone = await ports.content.removeDocument(
+			project.path,
+			{ mount: planned.fromMount.path, path: planned.plan.from },
+			planned.fromRevision,
+		);
+		removed = gone.kind !== "stale";
+		if (gone.kind === "stale") {
+			skipped.push({
+				path: planned.plan.from,
+				why: "it changed while the rename ran, so it was kept",
+			});
+		}
+	}
+	return { documents, issues, skipped, removed };
+}
+
+function whyNot(kind: string): string {
+	return kind === "stale"
+		? "it changed while the rename ran"
+		: kind === "missing"
+			? "it was removed while the rename ran"
+			: kind === "too_large"
+				? "it would grow past the size limit"
+				: "ShipFR can't edit it in place";
+}
+
+/** The rename's own journal entry's plan: where the document goes. */
+export interface RenameEntryPlan {
+	readonly to: string;
+}
+
+/**
+ * Settles a rename a process left open (ADR 0027), after the steps' own entries are settled. The entry's file is
+ * `from` with the revision it had, and its new revision is the one written at `to`:
+ * - `to` is not there: the rename never created it, and it wrote nothing else first, so it is over;
+ * - `to` has the revision written: the rename is finished from the files as they are now, planned again: each link
+ *   still leading to `from` is rewritten, then `from` is removed if it still has its revision;
+ * - anything else: `to` was changed or made by someone else meanwhile, so ShipFR can't tell what to remove. Nothing is
+ *   written and the entry is `blocked`: both files stay, so every link still resolves.
+ * Returns null when settled, else what the blocked entry records.
+ */
+export async function settleRename(
+	ports: RenamePorts,
+	project: ProjectDetail,
+	entry: InterruptedWrite,
+): Promise<{ readonly currentRevision: string | null; readonly blockedAt: string } | null> {
+	const { content, runtime, clock } = ports;
+	const to = (entry.planned as RenameEntryPlan | null)?.to;
+	const end = async (): Promise<null> => {
+		await runtime.endWrite(entry.id, { key: null, receipt: null }, clock.now());
+		return null;
+	};
+	const block = async (
+		current: string | null,
+	): Promise<{ currentRevision: string | null; blockedAt: string }> => {
+		const at = clock.now();
+		await runtime.blockWrite(entry.id, current, at);
+		return { currentRevision: current, blockedAt: at.toISOString() };
+	};
+	if (typeof to !== "string") return end();
+	const there = await content.documentRevision(project.path, to);
+	if (there.kind === "missing") return end();
+	if (there.kind !== "read" || there.revision !== entry.newRevision) {
+		return block(there.kind === "read" ? there.revision : null);
+	}
+	const left = await content.documentRevision(project.path, entry.file);
+	if (left.kind === "missing") return end();
+	const planned = await planRename(content, project, { from: entry.file, to }, true);
+	if (!planned.ok) return block(left.kind === "read" ? left.revision : null);
+	const fromRevision =
+		entry.expectedRevision !== null && planned.value.fromRevision === entry.expectedRevision
+			? planned.value.fromRevision
+			: // `from` changed after the kill: its links are finished, and it stays.
+				"";
+	await carryOut(ports, project, { ...planned.value, fromRevision });
+	return end();
+}

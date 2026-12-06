@@ -76,6 +76,7 @@ import { markDuplicateKeys, summarize, viewProject } from "./project-view.ts";
 import { rankIssue } from "./rank-issue.ts";
 import { readyIssues } from "./ready.ts";
 import { relocateProject } from "./relocate-project.ts";
+import { renameDoc } from "./rename-doc.ts";
 import { staleWarning } from "./repositories.ts";
 import { listRequests, showRequest } from "./request-reads.ts";
 import { answerRequest, askRequest, withdrawRequest } from "./request-writes.ts";
@@ -524,6 +525,12 @@ export function createShipfr(ports: Ports): Shipfr {
 			guard(() => inProject(scope, "write", (project) => updateDoc(ports, project, input))),
 		appendDoc: ({ scope, ...input }) =>
 			guard(() => inProject(scope, "write", (project) => appendDoc(ports, project, input))),
+		renameDoc: ({ scope, ...input }) =>
+			guard(() =>
+				inProject(scope, input.dry_run === true ? "read" : "write", (project) =>
+					renameDoc(ports, project, input),
+				),
+			),
 		// The two writes to the descriptor: the writer, the project lock, the branch gate and the journal.
 		mountDocs: ({ scope, actor, ...input }) =>
 			guard(() =>

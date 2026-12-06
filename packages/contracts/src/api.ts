@@ -33,11 +33,13 @@ import type {
 	DocLinks,
 	DocList,
 	DocMountResult,
+	DocRenameResult,
 	DocShow,
 	DocWriteResult,
 	ListDocLinksInput,
 	ListDocsInput,
 	MountDocsInput,
+	RenameDocInput,
 	ShowDocInput,
 	UnmountDocsInput,
 	UpdateDocInput,
@@ -636,6 +638,11 @@ export interface ShipfrApi {
 	 * is `invalid_input` with reason `ambiguous_heading` and the candidates; none is `not_found.heading`.
 	 */
 	appendDoc(input: AppendDocInput): Promise<Outcome<DocAppendResult>>;
+	/**
+	 * Renames a document with a plan of the link updates (ADR 0027): a dry run plans only; applying re-plans under the
+	 * project lock and refuses the whole rename when any file changed since the plan given.
+	 */
+	renameDoc(input: RenameDocInput): Promise<Outcome<DocRenameResult>>;
 	/** Adds a mount to the descriptor's `documentation` list (SHIP-28). */
 	mountDocs(input: MountDocsInput): Promise<Outcome<DocMountResult>>;
 	/** Removes a mount from the descriptor's `documentation` list. */

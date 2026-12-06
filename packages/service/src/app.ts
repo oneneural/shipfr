@@ -499,6 +499,7 @@ const BROWSER_METHODS: readonly Method[] = [
 	"createProject",
 	"updateDoc",
 	"appendDoc",
+	"renameDoc",
 	"archiveProject",
 	"unarchiveProject",
 	"reviewPlan",
@@ -606,7 +607,7 @@ function asBrowser(method: Method, input: unknown, user: string | undefined): un
 		};
 		return user === undefined ? rest : { ...rest, author: { actor: user, via: "web" } };
 	}
-	if (method === "updateDoc" || method === "appendDoc") {
+	if (method === "updateDoc" || method === "appendDoc" || method === "renameDoc") {
 		// Who saved a document, for the activity log (ADR 0024): the local user, never a name the page sent.
 		const { actor: _actor, ...rest } = input as { readonly actor?: string };
 		return user === undefined ? rest : { ...rest, actor: user };

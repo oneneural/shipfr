@@ -701,7 +701,7 @@ function fieldsOf(
  * The mount a new document at `path` goes in (ADR 0010's rule: the first mount that holds it and doesn't exclude it),
  * which must be writable; a file mount holds only its own path.
  */
-function writableMount(project: ProjectDetail, path: string): Outcome<DocMount> {
+export function writableMount(project: ProjectDetail, path: string): Outcome<DocMount> {
 	const holding = project.documentation.filter((mount) => isWithin(mount.path, path));
 	if (holding.length === 0) {
 		const keys = project.documentation.map((mount) => `\`${mount.key}\` (${mount.path})`);

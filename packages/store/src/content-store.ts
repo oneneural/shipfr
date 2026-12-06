@@ -10,6 +10,7 @@ import {
 	realpath,
 	rmdir,
 	stat,
+	unlink,
 } from "node:fs/promises";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import type { ParsedSource } from "@shipfr/contracts";
@@ -23,6 +24,7 @@ import {
 	type DescriptorWrite,
 	type DocumentCreateWrite,
 	type DocumentEdit,
+	type DocumentRemove,
 	type DocumentRevisionRead,
 	type DocumentTarget,
 	type DocumentWrite,
@@ -851,6 +853,44 @@ export function createFileContentStore({
 			return replaced
 				? { kind: "written", revision: result.revision }
 				: { kind: "stale", currentRevision: latest };
+		},
+
+		async removeDocument(
+			root,
+			target: DocumentTarget,
+			expectedRevision: string,
+		): Promise<DocumentRemove> {
+			const segments = documentSegments(target.path);
+			const mountSegments = target.mount === "." ? [] : documentSegments(target.mount);
+			const path = join(root, ...segments);
+			const mountLocation = join(root, ...mountSegments);
+			const within = target.mount === target.path ? dirname(mountLocation) : mountLocation;
+			const rootReal = await realpath(root);
+			const mountReal = await realOrNull(within);
+			const folderReal = await realOrNull(dirname(path));
+			if (
+				mountReal === null ||
+				folderReal === null ||
+				!inside(rootReal, mountReal) ||
+				!inside(mountReal, folderReal)
+			) {
+				return { kind: "missing" };
+			}
+			const current = await readForWrite(path);
+			if (current === null) return { kind: "missing" };
+			const before = revisionOf(current.bytes);
+			if (before !== expectedRevision) return { kind: "stale", currentRevision: before };
+			// The lock keeps ShipFR writers out, but not an editor: look once more just before the unlink.
+			const latest = await revisionNow(path);
+			if (latest === "") return { kind: "missing" };
+			if (latest !== expectedRevision) return { kind: "stale", currentRevision: latest };
+			try {
+				await unlink(path);
+			} catch (error) {
+				if (NOT_THERE.has(errorCode(error) ?? "")) return { kind: "missing" };
+				throw ioFailure("write", path, error);
+			}
+			return { kind: "removed" };
 		},
 
 		async documentRevision(root, path): Promise<DocumentRevisionRead> {

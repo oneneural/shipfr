@@ -195,8 +195,9 @@ function replaceSource(
 	for (let at = 0; at < next.length; at += 1) {
 		out += next[at];
 		if (at === next.length - 1) break;
-		// The line's own ending when it is one the edit left alone and it had one; else the file's newline.
-		const was = at < head ? at : at >= next.length - tail ? at + shift : -1;
+		// The line's own ending when it is one the edit left alone and it had one, or every line's own when the edit
+		// kept the line count (a rename's link rewrites, ADR 0027); else the file's newline.
+		const was = shift === 0 || at < head ? at : at >= next.length - tail ? at + shift : -1;
 		out += (was >= 0 ? oldEnds[was] : undefined) ?? newline;
 	}
 	const written = encoder.encode(`${bom}${out}`);

@@ -73,6 +73,7 @@ export type CommandName =
 	| "doc.create"
 	| "doc.update"
 	| "doc.append"
+	| "doc.rename"
 	| "doc.review"
 	| "doc.archive"
 	| "doc.unarchive"

@@ -62,7 +62,9 @@ export type DocumentationCode =
 	| "documentation.landing_unresolved"
 	| "document.malformed_frontmatter"
 	| "document.duplicate_id"
-	| "document.bad_value";
+	| "document.bad_value"
+	/** A rename finished without a file that changed or went while it ran (ADR 0027): its links still lead to the old path, which stays. */
+	| "document.rename_incomplete";
 
 /**
  * An acceptance criteria or Definition of Done item without a valid ID (a note), or two items sharing one (a warning;
