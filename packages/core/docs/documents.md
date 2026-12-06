@@ -141,7 +141,7 @@ While the service runs, the reconciler (`createReconciler`, [ADR 0006](../../../
 
 - **What it compares** is exactly what `doc list` lists: the same `resolveMounts` and `collectDocuments` walk, with each mount's exclusions, first mount wins, links leaving the mount skipped.
   It keeps each listed file's stamp (its stats, opaque to core) and revision (null for a file that is listed but is not a document: too large, not UTF-8 text).
-  A reconcile walks again, reads only the files whose stamp changed, and publishes one `document.changed` (`origin: "external"`) per difference, in path order:
+  A reconcile walks again, reads only the files whose stamp changed (for their revision only: it never parses them), and publishes one `document.changed` (`origin: "external"`) per difference, in path order:
   a new document, changed bytes, one gone (`revision: null`), and a rename (a gone path and a new path with the same revision, uniquely) as one change with `previous_path`.
   A stamp that moved with the same bytes (a `touch`) gives nothing.
 - **Mount changes.** When the descriptor's mounts differ from what was seen (`key`, `path`, `exclude`), documents that came into or left view give no change; one listed both before and after is still compared.

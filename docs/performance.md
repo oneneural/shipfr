@@ -11,6 +11,7 @@ The benchmark is `pnpm bench`. It is not part of `pnpm check`: it takes minutes,
 | A warm search, in a project or across the workspace | 200 ms | p95 at the service (HTTP), and through the CLI with the service running |
 | A common issue operation: show, list, create, edit, move | 200 ms | The same |
 | A useful board | A few seconds (3 s) | From a stopped service to the first project's issue rows in the browser, cold (no search index) and warm |
+| Requests just after a start | About 100 ms, every request | The worst wait of `GET /v1/service`, sent every 5 ms for 3 s from the moment the service writes its record, over three starts |
 | Service memory | No budget yet: recorded idle and loaded | Resident memory of the service process |
 | The web app's first load | 900 kB of JavaScript, minified | The entry chunk and every chunk it imports statically; the build fails past it |
 
@@ -32,7 +33,7 @@ Everything comes from a seed (148 by default; `--seed`), with fixed timestamps, 
 ```bash
 pnpm build && pnpm build:web
 pnpm release:pack     # optional: stages the bundle a person installs, which the benchmark then measures
-pnpm bench            # node apps/shipfr/scripts/bench.ts [--runs 50] [--cli-runs 20] [--port 4500] [--json] [--keep]
+pnpm bench            # node apps/shipfr/scripts/bench.ts [--runs 50] [--cli-runs 20] [--after-start-runs 3] [--port 4500] [--json] [--keep]
 ```
 
 It writes the fixture, then, with its own service on `--port` (or the next free port):
@@ -42,6 +43,7 @@ It writes the fixture, then, with its own service on `--port` (or the next free 
 3. **Through the CLI:** the same, `--cli-runs` times each, as `shipfr ... --json` processes reaching the running service; and `shipfr --version`, the cost of starting the process with no work.
 4. **Memory:** the service's resident memory idle (after the cold start and the board), at its peak during the operations, and after them.
 5. **Warm start:** the same as the cold start, keeping the index.
+6. **Just after a start:** starts the service `--after-start-runs` times and, from the moment each writes its record, sends `GET /v1/service` every 5 ms and `listIssues` (the first page) every 100 ms for 3 s without waiting for the answers, while the watcher's first looks and checks run; each wait is from the request to its whole answer.
 
 It prints a Markdown report with the binary, CPU, memory, OS, Node, the load average before and after, and the fixture's digest; `--json` prints the samples instead.
 It measures the release bundle `pnpm release:pack` staged (`apps/shipfr/release/package/dist/bin.js`) when there is one, else the tsc build, which starts slower; `--bin` names another.
@@ -49,35 +51,40 @@ Run it on a quiet machine: a load average above the number of cores makes every 
 
 ## Results
 
-Measured 2026-12-06 on the maintainers' home server: Intel Core i7-12700H (20 threads), 15 GiB, Linux 7.3, Node 26.13.1, the release bundle of 0.11.0-pre.7 with the issue reads [below](#issue-reads) and the compile cache [below](#the-process-start), load average 3.3 at the start and 2.0 at the end (the 5-minute average 10 to 8, from other work on the machine); the full fixture, 50 runs at the service and 20 through the CLI, in a project of 1,000 issues.
+Measured 2026-12-06 on the maintainers' home server: Intel Core i7-12700H (20 threads), 15 GiB, Linux 7.3, Node 26.13.1, the release bundle of 0.11.0-pre.7 with the issue reads [below](#issue-reads), the compile cache [below](#the-process-start) and the start's turns [below](#just-after-a-start), load average 1.2 at the start and 1.1 at the end (the 5-minute average 4.7 to 3.9, from other work on the machine); the full fixture, 50 runs at the service and 20 through the CLI, in a project of 1,000 issues.
 
 | Measure | At the service, p50 / p95 | Through the CLI, p50 / p95 | Budget |
 | --- | ---: | ---: | --- |
-| Search: one word, in a project | 20 / 38 ms | 122 / 124 ms | Met |
-| Search: two words, a phrase, word start, an ID, a word and a filter | 10 to 20 / 14 to 37 ms | 112 to 129 / 122 to 141 ms | Met |
-| Search: one word, across the workspace | 66 / 72 ms | 187 / 203 ms | Met at the service; p50 only through the CLI ([below](#what-misses)) |
-| issue show | 11 / 18 ms | 110 / 124 ms | Met |
-| issue list, first page of 50 | 14 / 18 ms | 113 / 119 ms | Met |
-| issue list, whole project | 19 / 23 ms | 124 / 133 ms | Met |
-| issue create | 42 / 55 ms | 142 / 154 ms | Met |
-| issue edit (title) | 30 / 39 ms | 132 / 157 ms | Met |
-| issue move (status) | 28 / 38 ms | 130 / 156 ms | Met |
-| `shipfr --version`, the process start alone | | 89 / 92 ms | |
+| Search: one word, in a project | 20 / 27 ms | 120 / 126 ms | Met |
+| Search: two words, a phrase, word start, an ID, a word and a filter | 9 to 21 / 10 to 29 ms | 111 to 122 / 115 to 128 ms | Met |
+| Search: one word, across the workspace | 64 / 71 ms | 166 / 176 ms | Met |
+| issue show | 11 / 18 ms | 108 / 114 ms | Met |
+| issue list, first page of 50 | 14 / 17 ms | 114 / 123 ms | Met |
+| issue list, whole project | 18 / 22 ms | 123 / 129 ms | Met |
+| issue create | 40 / 49 ms | 142 / 150 ms | Met |
+| issue edit (title) | 27 / 40 ms | 131 / 137 ms | Met |
+| issue move (status) | 27 / 35 ms | 134 / 145 ms | Met |
+| `shipfr --version`, the process start alone | | 86 / 89 ms | |
 
 | Start | Cold (no index) | Warm | Budget |
 | --- | ---: | ---: | --- |
-| `shipfr service start` | 1,234 ms | 1,135 ms | |
-| `shipfr open --no-browser`, the first after the start | 530 ms | 510 ms | |
-| The page: sign-in link to issue rows | 736 ms | 667 ms | |
-| A useful board from a stopped service | 2,658 ms | 2,367 ms | Met |
-| The board again, service running | 640 ms | 660 ms | |
-| The first search in a project, then across the workspace | 199 ms, 1,503 ms (builds the index) | 169 ms, 75 ms | |
+| `shipfr service start` | 1,230 ms | 1,183 ms | |
+| `shipfr open --no-browser`, the first after the start | 118 ms | 123 ms | |
+| The page: sign-in link to issue rows | 695 ms | 684 ms | |
+| A useful board from a stopped service | 2,136 ms | 2,058 ms | Met |
+| The board again, service running | 674 ms | 646 ms | |
+| The first search in a project, then across the workspace | 186 ms, 1,418 ms (builds the index) | 191 ms, 69 ms | |
+
+| Just after a start (3 starts, 3 s each from the record) | p50 | p95 | Worst | Budget |
+| --- | ---: | ---: | ---: | --- |
+| `GET /v1/service`, every 5 ms | 1.5 ms | 12 ms | 35 ms | Met (100 ms) |
+| `listIssues`, the first page, every 100 ms | 24 ms | 30 ms | 57 ms | |
 
 | Service memory (RSS) | |
 | --- | ---: |
-| Idle, after a cold start and the board | 301 MB |
-| Peak during the operations | 417 MB |
-| After every operation | 444 MB |
+| Idle, after a cold start and the board | 296 MB |
+| Peak during the operations | 338 MB |
+| After every operation | 401 MB |
 
 ### Fixed with the benchmark
 
@@ -117,12 +124,27 @@ Three rounds of `pnpm bench` on the same machine (2026-12-06), the release bundl
 The start is 29 to 42 ms faster at p95, and every operation through the CLI gains about as much; at the service nothing changes.
 In round 2 other work raised the load to 6.3 during the "after" run, which widened its tails.
 
+### Just after a start
+
+Right after the service wrote its record, a request waited up to 0.8 s: every project's full look 300 ms after its watcher started read every issue file again (about 140 ms) and every document with the full parse (about 400 ms, mostly finding a title the watcher never uses), back to back, with nothing giving the loop a turn.
+Now the watcher reads documents by revision only, and a reconcile pauses before every 100 files it reads, each pause a turn of the event loop shared with the requests and the other projects' looks ([ADR 0006](adr/0006-watching-project-files.md#2026-12-06-the-looks-take-turns-with-requests-and-a-start-takes-the-documents-ship-1482)).
+The start also takes the documents as seen before it writes its record, so a document edited the moment it answers is reported: about 50 to 100 ms more for the start on this fixture.
+`pnpm bench` on the release bundles of main and this change, one after the other on the same machine (2026-12-06, load 1.1 and 1.2):
+
+| Measure | Before | After |
+| --- | ---: | ---: |
+| `GET /v1/service` every 5 ms, 3 s from the record: p95 / worst | 284 / 467 ms | 12 / 35 ms |
+| `listIssues` every 100 ms, the same: p95 / worst | 290 / 451 ms | 30 / 57 ms |
+| `shipfr service start`, cold / warm | 1,133 / 1,134 ms | 1,230 / 1,183 ms |
+| `shipfr open --no-browser`, the first after the start, cold / warm | 494 / 496 ms | 118 / 123 ms |
+| A useful board from a stopped service, cold / warm | 2,360 / 2,341 ms | 2,136 / 2,058 ms |
+
 ### What misses
 
 Each is a task of its own, with these measurements.
 
-- **A workspace search through the CLI:** 187 / 203 ms (from 211 / 225 ms before the compile cache); 66 / 72 ms of it at the service, the rest the process start.
-- **The board:** met in these runs, by less than 0.5 s; the page still renders all 1,000 rows from a 739 KB list.
+- **A workspace search through the CLI:** met in this run at 166 / 176 ms, but 187 / 203 ms in the run before (211 / 225 ms before the compile cache): close to the budget at p95. 64 / 71 ms of it is at the service, the rest the process start.
+- **The board:** met by about 0.9 s since the start's turns; the page still renders all 1,000 rows from a 739 KB list.
 - **Memory:** no budget yet; the maintainers set one from these numbers.
 
 ## The web app's first load

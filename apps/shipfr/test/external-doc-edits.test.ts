@@ -214,6 +214,46 @@ describe("mounted documents edited outside ShipFR while the service runs", () =>
 		});
 	});
 
+	// SHIP-148.2: the start takes the documents as seen before it answers, and its first looks take turns with requests,
+	// so an issue file and a document edited the moment it answers are each reported once, even while those looks run.
+	it("reports an issue file and a document edited outside ShipFR the moment a start answers, once each", async () => {
+		const m = machine();
+		const atlas = atlasWithDocs(m);
+		const issues = join(atlas, ".shipfr", "issues");
+		const pages = join(atlas, "docs", "api");
+		// Enough of each that the first looks take several turns of the service's loop.
+		const template = readFileSync(join(issues, "ATL-42-add-email-sign-in.md"), "utf8");
+		for (let n = 1000; n < 1300; n++) {
+			writeFileSync(
+				join(issues, `ATL-${n}-copy.md`),
+				template
+					.replace("000000000042", String(n).padStart(12, "0"))
+					.replace('id: "ATL-42"', `id: "ATL-${n}"`),
+			);
+			writeFileSync(join(pages, `page-${n}.md`), `# Page ${n}\n`);
+		}
+		await startService(m);
+		const stream = await follow(m);
+
+		const wroteAt = Date.now();
+		appendFileSync(join(issues, "ATL-1150-copy.md"), "\nEdited just after the start.\n");
+		appendFileSync(join(pages, "page-1150.md"), "\nEdited just after the start.\n");
+		const all = await stream.settle(2);
+		const issue = all.findIndex((c) => c.kind === "issue.edited");
+		const document = all.findIndex((c) => c.kind === "document.changed");
+		expect(all[issue]).toMatchObject({
+			origin: "external",
+			issue: { id: "ATL-1150", file: "ATL-1150-copy.md" },
+		});
+		expect(all[document]).toMatchObject({
+			origin: "external",
+			document: { path: "docs/api/page-1150.md", previous_path: null },
+			revision: revisionOf(m, atlas, "docs/api/page-1150.md"),
+		});
+		await stream.live(issue, wroteAt, "ATL-1150-copy.md");
+		await stream.live(document, wroteAt, "page-1150.md");
+	});
+
 	it("gives nothing for an excluded folder, node_modules, .git or a file that isn't Markdown", async () => {
 		const m = machine();
 		const atlas = atlasWithDocs(m);

@@ -4,14 +4,15 @@
 //
 //   pnpm build && pnpm build:web
 //   pnpm bench                            # node apps/shipfr/scripts/bench.ts [--runs <n>] [--cli-runs <n>] [--port <n>]
-//                                         #   [--seed <n>] [--projects <n>] [--issues <n>] [--docs <n>] [--json] [--keep]
+//                                         #   [--after-start-runs <n>] [--seed <n>] [--projects <n>] [--issues <n>]
+//                                         #   [--docs <n>] [--json] [--keep]
 //
 // It writes the fixture (bench-fixture.ts) in a new temporary HOME and SHIPFR_HOME, so it never touches your data,
 // starts its own service on --port (4500 by default; a free port at or after it) and drives the installed Google Chrome
 // through playwright-core for the board (SHIPFR_BENCH_CHROME names another). Nothing reaches the network. At the end it
 // stops its service and removes the folder, unless --keep. The machine should be quiet: it prints the load average at
 // the start and the end, and a load above the core count makes every number worse.
-import { execFile, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { cpus, loadavg, platform, release, totalmem } from "node:os";
 import { join, relative, resolve } from "node:path";
@@ -35,6 +36,7 @@ const { values } = parseArgs({
 		...FIXTURE_ARGS,
 		runs: { type: "string", default: "50" },
 		"cli-runs": { type: "string", default: "20" },
+		"after-start-runs": { type: "string", default: "3" },
 		port: { type: "string", default: "4500" },
 		bin: { type: "string" },
 		json: { type: "boolean", default: false },
@@ -43,6 +45,7 @@ const { values } = parseArgs({
 });
 const runs = Number(values.runs);
 const cliRuns = Number(values["cli-runs"]);
+const afterStartRuns = Number(values["after-start-runs"]);
 const firstPort = Number(values.port);
 
 /**
@@ -53,16 +56,26 @@ const RELEASE_BIN = fileURLToPath(new URL("../release/package/dist/bin.js", impo
 const bin =
 	values.bin !== undefined ? resolve(values.bin) : existsSync(RELEASE_BIN) ? RELEASE_BIN : DEV_BIN;
 
-/** The brief's 19.7 budgets: most searches and operations within 200 ms, a useful board within a few seconds. */
+/**
+ * The brief's 19.7 budgets: most searches and operations within 200 ms, a useful board within a few seconds; and no
+ * request held back more than about 100 ms by the watcher's first looks and checks just after a start (SHIP-148.2).
+ */
 const OPERATION_MS = 200;
 const BOARD_MS = 3000;
+const AFTER_START_MS = 100;
+/** How long requests are sent after each start, every how many ms: covers the first looks and the first checks. */
+const AFTER_START_FOR_MS = 3000;
+const STATUS_EVERY_MS = 5;
+const LIST_EVERY_MS = 100;
 
 interface Row {
 	readonly group: string;
 	readonly name: string;
 	readonly samples: readonly number[];
-	/** The budget p95 is held to, in ms; none for a measure without one. */
+	/** The budget p95 (or `judged`) is held to, in ms; none for a measure without one. */
 	readonly budget?: number;
+	/** Which sample the budget holds: p95 by default, or the worst of them. */
+	readonly judged?: "p95" | "max";
 	readonly unit?: "ms" | "MB";
 }
 
@@ -247,6 +260,85 @@ async function start(kind: "cold" | "warm", browser: Browser | null): Promise<vo
 	rows.push({ group, name: "first search in a project", samples: [search.ms] });
 	const all = await call("search", { scope: { cwd }, query: "webhook", all: true });
 	rows.push({ group, name: "first workspace search", samples: [all.ms] });
+}
+
+/**
+ * How long requests wait just after a start (SHIP-148.2): the service starts as `start()` starts it, on the port the
+ * last start used, and from the moment its record appears `GET /v1/service` goes out every 5 ms and `listIssues` (the
+ * first page of the first project) every 100 ms for 3 s, without waiting for the answers, while the watcher's first
+ * looks and checks run. Each request's wait is from when it was sent to its whole answer; the status answers at once
+ * when nothing holds the service back.
+ */
+async function afterStart(): Promise<void> {
+	const group = `Just after a start (${afterStartRuns} starts, requests for ${AFTER_START_FOR_MS / 1000} s from the record)`;
+	const port = new URL(running().address).port;
+	const record = join(fixture.dataHome, "service", "service.json");
+	const status: number[] = [];
+	const lists: number[] = [];
+	for (let n = 0; n < afterStartRuns; n++) {
+		stopService();
+		const child = spawn(process.execPath, [bin, "service", "start", "--port", port], {
+			cwd,
+			env: fixture.env,
+			stdio: "ignore",
+		});
+		const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+		let found: Service | null = null;
+		const deadline = performance.now() + 60_000;
+		while (found === null) {
+			if (performance.now() > deadline) throw new Error("The service wrote no record within 60 s.");
+			try {
+				found = JSON.parse(readFileSync(record, "utf8")) as Service;
+			} catch {
+				await new Promise((resolve) => setTimeout(resolve, 1));
+			}
+		}
+		service = found;
+		const { address, token } = found;
+		const waits: Promise<void>[] = [];
+		const send = (into: number[], request: () => Promise<Response>): void => {
+			const sent = performance.now();
+			waits.push(
+				request().then(async (response) => {
+					await response.arrayBuffer();
+					if (!response.ok) throw new Error(`${response.url} answered ${response.status}`);
+					into.push(performance.now() - sent);
+				}),
+			);
+		};
+		const since = performance.now();
+		let lastList = Number.NEGATIVE_INFINITY;
+		while (performance.now() - since < AFTER_START_FOR_MS) {
+			send(status, () =>
+				fetch(`${address}/v1/service`, { headers: { authorization: `Bearer ${token}` } }),
+			);
+			if (performance.now() - lastList >= LIST_EVERY_MS) {
+				lastList = performance.now();
+				send(lists, () =>
+					fetch(`${address}/v1/listIssues`, {
+						method: "POST",
+						headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+						body: JSON.stringify({ scope, limit: 50 }),
+					}),
+				);
+			}
+			await new Promise((resolve) => setTimeout(resolve, STATUS_EVERY_MS));
+		}
+		await Promise.all(waits);
+		await exited;
+	}
+	rows.push({
+		group,
+		name: `GET /v1/service, every ${STATUS_EVERY_MS} ms`,
+		samples: status,
+		budget: AFTER_START_MS,
+		judged: "max",
+	});
+	rows.push({
+		group,
+		name: `listIssues (first page), every ${LIST_EVERY_MS} ms`,
+		samples: lists,
+	});
 }
 
 // --- operations ----------------------------------------------------------------------------------------------------------
@@ -440,6 +532,8 @@ try {
 	});
 	progress("Warm start...");
 	await start("warm", browser);
+	progress("Just after a start...");
+	await afterStart();
 } finally {
 	stopService();
 	await browser?.close();
@@ -467,6 +561,7 @@ if (values.json) {
 				fixture: { ...options, digest: fixture.digest, files: fixture.files, bytes: fixture.bytes },
 				runs,
 				cli_runs: cliRuns,
+				after_start_runs: afterStartRuns,
 				rows: rows.map((row) => ({ ...row, ...stats(row.samples) })),
 				notes,
 			},
@@ -482,7 +577,7 @@ if (values.json) {
 		`- CPU: ${hardware.cpu}; memory ${hardware.memory}; ${hardware.os}; Node ${hardware.node}; shipfr ${hardware.shipfr}`,
 		`- Load average (1, 5, 15 min): ${hardware.load}`,
 		`- Fixture: seed ${options.seed}, ${fixture.projects.length} projects, ${issueCount} issues, ${docCount} documents; ${fixture.files} files, ${(fixture.bytes / 1e6).toFixed(1)} MB, sha256 ${fixture.digest.slice(0, 16)}, written in ${fixtureSeconds.toFixed(1)} s`,
-		`- Runs: ${runs} per operation at the service, ${cliRuns} through the CLI, each after a warm-up; operations in project ${project.key} (${project.issues} issues)`,
+		`- Runs: ${runs} per operation at the service, ${cliRuns} through the CLI, each after a warm-up; operations in project ${project.key} (${project.issues} issues); ${afterStartRuns} starts for the waits just after a start`,
 		"",
 	];
 	let group = "";
@@ -503,7 +598,9 @@ if (values.json) {
 		const verdict =
 			row.budget === undefined
 				? ""
-				: `${row.budget} ms: ${s.p95 <= row.budget ? "met" : s.p50 <= row.budget ? "p50 only" : "missed"}`;
+				: row.judged === "max"
+					? `${row.budget} ms, every request: ${s.max <= row.budget ? "met" : "missed"}`
+					: `${row.budget} ms: ${s.p95 <= row.budget ? "met" : s.p50 <= row.budget ? "p50 only" : "missed"}`;
 		out.push(
 			row.samples.length === 1
 				? `| ${row.name} | ${show(s.p50)} | ${verdict} |`

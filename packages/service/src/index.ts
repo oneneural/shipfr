@@ -20,6 +20,7 @@ export {
 	type RunServiceResult,
 	runService,
 } from "./run.ts";
+export { createTurns } from "./turns.ts";
 export {
 	createProjectWatching,
 	DEFAULT_CHECK_MS,

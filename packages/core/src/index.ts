@@ -126,6 +126,7 @@ export type {
 export { COMMENTS_SCOPE, PortFailure } from "./ports.ts";
 export {
 	createReconciler,
+	READS_PER_TURN,
 	type ReconcileOptions,
 	type ReconcileResult,
 	type Reconciler,

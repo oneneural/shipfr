@@ -31,7 +31,8 @@ It also serves the web app, which needs no sign-in ([ADR 0007](../../docs/adr/00
   it starts with the reconciler's `watchMounts(uid)`, follows the `mounts` a reconcile returns (and a mount or unmount, through `onMountsChanged`), its `documents` hints reconcile the documents, and its `checkDocuments()` runs with `check()`;
   a path beyond the folder cap or a changed set of folders is not a miss.
   The log says once per project when its mounts hold more folders than are watched (off macOS, where each folder is watched by itself).
-  `runService` answers a project add or relocate, and a mount or unmount, only once the watching has followed it.
+  `runService` answers a project add or relocate, and a mount or unmount, only once the watching has followed it; a start, a project add and a relocate take the project's documents as seen too.
+- `createTurns()`: a function that resolves on a later turn of the event loop, one caller a turn, oldest first; the app gives it to core's reconciler as `pause`, so the watching's reads take turns with the requests.
 
 The service takes the `ShipfrApi` the app builds (core over the real store adapters, as the CLI runs it), so every write takes the same project and registry lock files as an in-process CLI.
 Routes, checks, statuses and the events are in [docs/http-api.md](docs/http-api.md); the stream's design is [ADR 0005](../../docs/adr/0005-live-changes-from-the-local-service.md).

@@ -200,6 +200,7 @@ A file changed there by anything but the service (an editor, `mv`, `rm`, git) gi
   Off macOS, a mount with more than 256 folders has its shallowest 256 watched; changes in the others show within 5 s.
   A document ShipFR writes (`createDoc`, `updateDoc`) gives one `document.changed` from `shipfr` and none from the watcher after it; every other is `external`.
 - **Projects added or relocated** through the service are watched from the moment the command answers; a relocated project's old folder no longer is.
+- **Just after a start** the service looks at every file once more, and checks every second for 10 s; those reads take turns with requests, about 100 files a turn, so a request waits for one turn's reads, not for every project's ([performance](../../../docs/performance.md#just-after-a-start)).
 - An outside change doesn't count as activity for the idle timer.
 
 ## On the local network
@@ -217,7 +218,7 @@ Everything else (the token, the browser's routes, the headers, the body limit) i
 
 ## Lifecycle
 
-- **Start:** take `service/service.lock` (O_EXCL), listen, settle the writes a killed process left open in any project ([the write journal](../../store/docs/data-folder.md#the-write-journal)), start watching every registered project (and read each one's files once, as the baseline),
+- **Start:** take `service/service.lock` (O_EXCL), listen, settle the writes a killed process left open in any project ([the write journal](../../store/docs/data-folder.md#the-write-journal)), start watching every registered project (and read each one's files and mounted documents once, as the baseline),
   then write the record.
   So a record always has a listener behind it until the stop begins, and a running service is already watching.
 - **Stop** (on `POST /v1/service/stop`, SIGTERM, SIGINT or the idle timer): stop watching, remove the record, send `stopped` to every event stream and end it, stop taking connections, finish requests in flight, close, release the lock.
