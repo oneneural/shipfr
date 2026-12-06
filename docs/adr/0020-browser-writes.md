@@ -218,3 +218,7 @@ While the view is sorted by anything but the manual order, the web offers no mov
 - **Who reviews:** the local user. For a browser request the service sets `author` to `{ actor: <the user it runs as>, via: "web" }`, replacing any the page sent. A service that can't name its user refuses it (`invalid_input`, its hint naming `shipfr issue approve`), as it refuses a reset or an archive.
 - **A token caller needs the terminal mark:** `author.via: "terminal"`, which the CLI sends only with a terminal on standard input and output and without `--json`. Without it the service answers `review.person_required` (422) before reading the rest of the body, and nothing is written. MCP has no tool for it.
 - **The revision, then a confirmation:** the page shows the plan's revision, asks to confirm in place, and sends that revision; a plan changed meanwhile is `conflict.stale_revision`, which the page shows as such, with nothing written. Each call carries an idempotency key, so a lost answer is sent once more safely.
+
+## 2026-12-06: the browser appends under a heading (SHIP-330.7)
+
+`appendDoc` joins the browser's list, the tenth write: "Append here" on a document's heading appends text at the end of its section, as `shipfr doc append` does ([ADR 0027](0027-connected-documents.md#2026-12-06-append-under-a-heading-as-built-ship-3307)). It has `updateDoc`'s rules: a writable mount of a writable project, the revision the page shows, a key, and the local user as its `actor`, replacing any the page sent. Nothing else is added.

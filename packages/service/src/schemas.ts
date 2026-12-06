@@ -5,6 +5,7 @@ import {
 	type AddCommentInput,
 	type AddGitLinkInput,
 	type AddProjectInput,
+	type AppendDocInput,
 	type ArchiveProjectInput,
 	type BindRepositoryInput,
 	type CheckImportBundleInput,
@@ -484,6 +485,20 @@ const updateDoc = exact<UpdateDocInput>()(
 	}),
 );
 
+// The revision read is required here too (ADR 0027), and the heading's line is a line number.
+const appendDoc = exact<AppendDocInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		path: text,
+		expected_revision: text,
+		heading: text,
+		heading_line: z.number().int().positive().exactOptional(),
+		text: z.string(),
+		idempotency_key: text.exactOptional(),
+		actor: text.exactOptional(),
+	}),
+);
+
 const mountDocs = exact<MountDocsInput>()(
 	z.strictObject({
 		scope: scope.readonly(),
@@ -756,6 +771,7 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	showImage,
 	createDoc,
 	updateDoc,
+	appendDoc,
 	mountDocs,
 	unmountDocs,
 	search,

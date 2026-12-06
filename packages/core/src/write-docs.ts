@@ -328,7 +328,7 @@ export async function updateDoc(
 }
 
 /** Reads a document ShipFR just wrote back as `doc show` does, publishes its change, and answers the write. */
-async function answer(
+export async function answer(
 	ports: DocWritePorts,
 	project: ProjectDetail,
 	mount: DocMount,
@@ -618,7 +618,7 @@ function writableMount(project: ProjectDetail, path: string): Outcome<DocMount> 
 	return success(mount);
 }
 
-function readOnly<T>(path: string, mount: DocMount): Outcome<T> {
+export function readOnly<T>(path: string, mount: DocMount): Outcome<T> {
 	return invalid(
 		`${path} is in mount \`${mount.key}\`, which says \`editable: false\`, so ShipFR doesn't write it.`,
 		"read_only",
@@ -630,7 +630,7 @@ function readOnly<T>(path: string, mount: DocMount): Outcome<T> {
 	);
 }
 
-function stale<T>(path: string, expected: string, current: string): Outcome<T> {
+export function stale<T>(path: string, expected: string, current: string): Outcome<T> {
 	return failure(
 		"conflict.stale_revision",
 		`${path} changed since revision ${short(expected)}: it is now ${short(current)}. Nothing was written.`,
@@ -641,7 +641,7 @@ function stale<T>(path: string, expected: string, current: string): Outcome<T> {
 	);
 }
 
-function tooLarge<T>(path: string, size: number): Outcome<T> {
+export function tooLarge<T>(path: string, size: number): Outcome<T> {
 	return invalid(
 		`${path} would be ${size} bytes, more than the ${MAX_DOCUMENT_BYTES} ShipFR reads, so nothing was written.`,
 		"too_large",
@@ -653,7 +653,7 @@ function shownOf(project: ProjectDetail): string {
 	return project.key ?? project.path;
 }
 
-function invalid<T>(
+export function invalid<T>(
 	message: string,
 	reason: string,
 	{ hint, ...details }: { readonly hint?: string } & Readonly<Record<string, unknown>>,

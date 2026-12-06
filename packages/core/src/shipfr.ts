@@ -16,6 +16,7 @@ import type {
 import { type ActivityScope, checkActivityInput, listActivity } from "./activity.ts";
 import { addProject } from "./add-project.ts";
 import { addAgent, listAgents, removeAgent, showAgent } from "./agents.ts";
+import { appendDoc } from "./append-doc.ts";
 import {
 	type ArchiveChange,
 	changeArchive,
@@ -471,6 +472,8 @@ export function createShipfr(ports: Ports): Shipfr {
 			guard(() => inProject(scope, "write", (project) => createDoc(ports, project, input))),
 		updateDoc: ({ scope, ...input }) =>
 			guard(() => inProject(scope, "write", (project) => updateDoc(ports, project, input))),
+		appendDoc: ({ scope, ...input }) =>
+			guard(() => inProject(scope, "write", (project) => appendDoc(ports, project, input))),
 		// The two writes to the descriptor: the writer, the project lock, the branch gate and the journal.
 		mountDocs: ({ scope, actor, ...input }) =>
 			guard(() =>

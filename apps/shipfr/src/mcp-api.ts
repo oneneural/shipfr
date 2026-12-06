@@ -202,6 +202,7 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 			showImage: through("showImage"),
 			createDoc: through("createDoc"),
 			updateDoc: through("updateDoc"),
+			appendDoc: through("appendDoc"),
 			mountDocs: through("mountDocs"),
 			unmountDocs: through("unmountDocs"),
 			search: through("search"),
@@ -254,6 +255,7 @@ function isKeyedWrite(method: keyof ShipfrApi, input: unknown): boolean {
 			method === "nextIssue" ||
 			method === "createDoc" ||
 			method === "updateDoc" ||
+			method === "appendDoc" ||
 			method === "mountDocs" ||
 			method === "unmountDocs" ||
 			method === "useWorkflow" ||

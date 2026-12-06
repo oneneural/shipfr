@@ -510,7 +510,7 @@ File      .shipfr/issues/ATL-44-pack-list.md
 ## Documents
 
 `doc mount`, `doc unmount`, `doc list` and `doc show` ([ADR 0010](../../../docs/adr/0010-documents-are-mounted-in-place-and-linked-by-path.md)) work on the project's documentation where it is: a mount is one item of `documentation` in `.shipfr/project.md`, and documents are read in place.
-`doc create` and `doc update` ([ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#writable-documents)) write them, inside a mount and never through a link out of it.
+`doc create` and `doc update` ([ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#writable-documents)) and `doc append` ([ADR 0027](../../../docs/adr/0027-connected-documents.md#append-under-a-heading)) write them, inside a mount and never through a link out of it.
 Every path, given or printed, is relative to the project root with `/` between folders ([the rules](../../core/docs/documents.md)).
 
 - `doc list` (`DocList`): `project`; `mounts`, each with `key`, `path`, `exclude`, `landing`, `state` (`ok`, `missing`, `outside_root`) and `document_count`; `documents` sorted by path, each with `path`, `mount`, `title`, `title_from` (`frontmatter`, `heading`, `file_name`), `revision`, `size`,
@@ -539,6 +539,14 @@ Every path, given or printed, is relative to the project root with `/` between f
   It writes only if the document still has `--expected-revision` (by default the revision a read just before gave), under the project lock, through a temporary file and a rename checked against that revision again.
   A write is journaled and gives one `document.changed` event from `shipfr`.
   Both take `--idempotency-key`.
+- `doc append <path|id> --heading <text> [--heading-line <n>] --body-file <path|->` (`doc.append`; `DocAppendResult`): as `doc update`'s answer, plus `heading` (`line`, `level`, `text`, `parents`: the headings it is under, outermost first) and `line`, the appended text's first line.
+  Both are null only when the append was interrupted after its file was written and its key's next call answers it.
+  The text goes at the end of the heading's section (to the next heading of the same or a higher level, its subsections included), after its last non-blank line with one blank line before; blank lines around the text are dropped.
+  Every other byte stays: a byte order mark, each line's own ending, and a missing final newline; the new lines take the file's first newline.
+  A heading matches by its text trimmed, closing `#`s dropped, inline markup as plain text, ignoring case and Unicode form; `--heading "## Notes"` also fixes the level.
+  Lines are the file's, from 1, frontmatter counted.
+  It writes only if the document still has `--expected-revision` (by default the revision a read just before gave), as `doc update` does, and takes `--idempotency-key` and `--actor`.
+  The human output says where the text went: `Appended to docs/guide.md under ## Setup (line 9), from line 17.`
 - `doc mount <path>` and `doc unmount <key>` (`DocMountResult`): `project`, `change` (`mounted`, `unmounted`), the `mount`, `previous_revision` and `revision` of the descriptor.
   `doc mount` takes `--key`, `--exclude` (repeatable), `--landing`, `--expected-revision` and `--idempotency-key`; `doc unmount` the last two.
   Unmounting the last mount removes the `documentation` key with it, so the descriptor reads as it did before the first mount.
@@ -1006,7 +1014,7 @@ It reads only, and works with or without the service.
   Every write from the terminal names its actor (`SHIPFR_ACTOR`, else the user), project writes too (`project add`, `create`, `relocate`, `archive`, `bind`, `doc mount`, `milestone create` and the rest), so an entry says who; `someone` is a change that named no one.
   With nothing to show, `No activity matches.` and how long activity is kept.
 
-Who a change names: every CLI write that takes an actor sends one (`--actor`, else `SHIPFR_ACTOR`, else your user name), so `issue create`, `issue edit` and its shortcuts, `issue dep`, `doc create` and `doc update` (which take `--actor`) are attributed.
+Who a change names: every CLI write that takes an actor sends one (`--actor`, else `SHIPFR_ACTOR`, else your user name), so `issue create`, `issue edit` and its shortcuts, `issue dep`, `doc create`, `doc update` and `doc append` (which take `--actor`) are attributed.
 
 ## The context pack
 
@@ -1164,6 +1172,8 @@ Lists that contain broken projects or issues still succeed and show them; so doe
   `doc create` and `doc update` give `details.reason`:
   `path_form`, `excluded`, `not_markdown`, `outside_mount` (in no mount, or a folder on the way links out of it), `outside_root`, `not_folder`, `read_only` (an `editable: false` mount), `series`, `title`, `status`, `date`, `superseded_by`, `body` or `empty` (an update that changes nothing);
   `details.field` `expected_revision` when an HTTP or MCP update leaves it out.
+  `doc append` gives `details.reason` `ambiguous_heading` when several headings match, with `details.candidates` (`line`, `level`, `text`, `parents`; the human output lists them, one a line): repeat with `--heading-line`.
+  It also gives `heading_in_text` (the text holds a heading at the section's level or higher, which would end the section), `unclosed_fence` (a code fence left open, in the text or, with `details.where` `document`, in the section's last lines), `heading`, `heading_line`, `text` (a NUL), `blank`, `too_large` and `read_only`.
 - `binding.not_a_repository` (`invalid_argument`): `project bind` on a folder outside a Git work tree.
 - `git_link.no_checkout` (`invalid_argument`): `issue link --checkout` outside a Git work tree, or where `git` can't be run or took too long (`details.reason` `not_a_work_tree` or `git_unavailable`, `details.path`); nothing was written.
 - `dependency.cross_project` (`invalid_argument`): `issue dep add` named an issue of another project (a readable ID with another key); cross-project dependencies arrive in a later version.
@@ -1188,6 +1198,7 @@ Lists that contain broken projects or issues still succeed and show them; so doe
   (`mcp start --agent` with an unknown name is `invalid_input`, exit 2).
 - `not_found.mount` (`not_found`): `doc list --mount` or `doc unmount` with a key the project doesn't have; `details.mounts` lists its keys.
 - `not_found.git_link` (`not_found`): `issue unlink`, or `issue link` with `removed` or a link ID, named a link the issue never had (`details.link` or `details.target`); nothing was written.
+- `not_found.heading` (`not_found`): `doc append`: the document has no heading with that text (or none at `--heading-line`); `details.headings` lists every heading, as `ambiguous_heading`'s candidates, and the human output shows them. Nothing was written.
 - `not_found.binding` (`not_found`): `project unbind` with a key the project doesn't list (or, with `--local`, this machine doesn't bind); `details.repositories` lists its keys.
 - `not_found.milestone` (`not_found`): `milestone show` or `edit`, `issue edit --milestone` or `issue list --milestone` named no milestone of the project, by ID or UID; nothing was written.
 - `project.not_initialized` (`not_found`): `project add` or `project relocate` found no `.shipfr/project.md` at or above the folder.
@@ -1248,7 +1259,7 @@ Lists that contain broken projects or issues still succeed and show them; so doe
   Nothing was written.
 - `export.exists` (`conflict`): `export archive`: a file is at the target (`details.path`); it is never replaced, and nothing was written.
 - `export.changed` (`conflict`): `export archive`: a file changed, appeared or went while exporting (`details.paths`); no archive was written. Retryable once nothing writes to the project.
-- `conflict.stale_revision` (`conflict`): `issue edit` or `doc update`: the file no longer has the expected revision, or changed while ShipFR was writing; nothing was written.
+- `conflict.stale_revision` (`conflict`): `issue edit`, `doc update` or `doc append`: the file no longer has the expected revision, or changed while ShipFR was writing; nothing was written.
   `details.current_revision` is the revision now.
   `mcp setup --write`: the client's file changed while ShipFR wrote it (`details.path`).
 - `setup.entry_exists` (`conflict`): `mcp setup --write`: the client's file has an entry of that name with another `command` or `args`; `details.current` and `details.wanted`.

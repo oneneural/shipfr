@@ -1,4 +1,10 @@
-import type { DocList, DocMountResult, DocShow, DocWriteResult } from "@shipfr/contracts";
+import type {
+	DocAppendResult,
+	DocList,
+	DocMountResult,
+	DocShow,
+	DocWriteResult,
+} from "@shipfr/contracts";
 import {
 	columns,
 	count,
@@ -155,6 +161,32 @@ export function docWrite(result: DocWriteResult, ctx: HumanContext): string {
 		[
 			"Revision",
 			result.previous_revision === null || result.change === "unchanged"
+				? shortRevision(document.revision)
+				: `${shortRevision(document.revision)} ${style.dim(`(was ${shortRevision(result.previous_revision)})`)}`,
+		],
+	];
+	return `${style.bold(projectLine(result.project, ctx))}
+
+${style.ok(what)}
+${labelled(fields, style).join("\n")}
+`;
+}
+
+/** `doc append`: where the text went, and the revision to pass next. */
+export function docAppend(result: DocAppendResult, ctx: HumanContext): string {
+	const { style } = ctx;
+	const { document, heading } = result;
+	const what =
+		heading === null || result.line === null
+			? `Appended to ${document.path}.`
+			: `Appended to ${document.path} under ${"#".repeat(heading.level)} ${heading.text} (line ${heading.line}), from line ${result.line}.`;
+	const fields: [string, string][] = [
+		["Title", document.title],
+		...optional("ID", document.id),
+		["Mount", document.mount],
+		[
+			"Revision",
+			result.previous_revision === null
 				? shortRevision(document.revision)
 				: `${shortRevision(document.revision)} ${style.dim(`(was ${shortRevision(result.previous_revision)})`)}`,
 		],

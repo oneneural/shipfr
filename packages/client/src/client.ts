@@ -171,6 +171,7 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
 		showImage: call("showImage"),
 		createDoc: call("createDoc"),
 		updateDoc: call("updateDoc"),
+		appendDoc: call("appendDoc"),
 		search: call("search"),
 		indexStatus: call("indexStatus"),
 		rebuildIndex: call("rebuildIndex"),

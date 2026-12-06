@@ -990,6 +990,7 @@ const OPERATIONS: ReadonlySet<string> = new Set<KeyedOperation>([
 	"doc.unmount",
 	"doc.create",
 	"doc.update",
+	"doc.append",
 	"workflow.use",
 	"project.bind",
 	"project.unbind",

@@ -135,6 +135,7 @@ shipfr doc create docs/setup.md --body-file setup.md   # a new document inside a
 shipfr doc create decisions --series decision --title "Keep notes in Markdown"   # the next decision-<n>
 shipfr doc show decision-1            # a record by its ID; doc list --series decision --status proposed filters
 shipfr doc update decision-1 --status accepted   # refused if the file changed since it was read
+echo "Ran it on Linux." | shipfr doc append docs/setup.md --heading Notes --body-file -   # at the end of that section
 shipfr issue edit MYP-1 --add-doc docs/guide.md   # link a document; --remove-doc unlinks
 shipfr issue create --title "Write the setup" --add-doc docs/setup.md   # link a document at creation
 shipfr search import recovery         # issues, documents and comments with those words (or an ID, or a path)

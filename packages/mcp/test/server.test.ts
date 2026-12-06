@@ -93,6 +93,7 @@ function fakeApi(
 		listDocs: answer("listDocs"),
 		createDoc: answer("createDoc"),
 		updateDoc: answer("updateDoc"),
+		appendDoc: answer("appendDoc"),
 		showDoc: answer("showDoc"),
 		showImage: answer("showImage"),
 		mountDocs: answer("mountDocs"),
@@ -166,7 +167,7 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("tools/list", () => {
-	it("lists the forty-four tools with titles, annotations and object input schemas", async () => {
+	it("lists the forty-five tools with titles, annotations and object input schemas", async () => {
 		const client = await connect(fakeApi());
 		const { tools } = await client.listTools();
 		expect(tools.map((t) => t.name)).toStrictEqual([
@@ -207,6 +208,7 @@ describe("tools/list", () => {
 			"issue_submit",
 			"doc_create",
 			"doc_update",
+			"doc_append",
 			"doc_mount",
 			"doc_unmount",
 			"milestone_list",
@@ -685,6 +687,26 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 				scope: { cwd: CWD },
 				title: "T",
 				documents: ["docs/spec.md", "README.md"],
+				actor: "ship-cl",
+			},
+		],
+		[
+			"doc_append",
+			{
+				path: "docs/guide.md",
+				expected_revision: "sha256:abc",
+				heading: "Notes",
+				heading_line: 9,
+				text: "More.",
+			},
+			"appendDoc",
+			{
+				scope: { cwd: CWD },
+				path: "docs/guide.md",
+				expected_revision: "sha256:abc",
+				heading: "Notes",
+				heading_line: 9,
+				text: "More.",
 				actor: "ship-cl",
 			},
 		],
@@ -2055,7 +2077,7 @@ describe("server_info", () => {
 			service: { version: "1.2.3", current: true },
 			tools: { count: TOOLS.length, names: TOOLS.map((t) => t.name) },
 		});
-		expect(data.tools.count).toBe(44);
+		expect(data.tools.count).toBe(45);
 		expect(JSON.stringify(envelope)).not.toContain(TOKEN);
 		expect(calls).toContainEqual(["showProject", { cwd: CWD }]);
 	});

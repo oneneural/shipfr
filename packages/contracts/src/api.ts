@@ -27,7 +27,9 @@ import type { AddCommentInput, CommentAdd, CommentList, ListCommentsInput } from
 import type { IssueContext, IssueContextInput } from "./context.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 import type {
+	AppendDocInput,
 	CreateDocInput,
+	DocAppendResult,
 	DocList,
 	DocMountResult,
 	DocShow,
@@ -569,6 +571,11 @@ export interface ShipfrApi {
 	createDoc(input: CreateDocInput): Promise<Outcome<DocWriteResult>>;
 	/** Replaces a document's body or sets its record keys, guarded by the revision read (ADR 0017). */
 	updateDoc(input: UpdateDocInput): Promise<Outcome<DocWriteResult>>;
+	/**
+	 * Appends text at the end of a named heading's section, guarded by the revision read (ADR 0027). An ambiguous heading
+	 * is `invalid_input` with reason `ambiguous_heading` and the candidates; none is `not_found.heading`.
+	 */
+	appendDoc(input: AppendDocInput): Promise<Outcome<DocAppendResult>>;
 	/** Adds a mount to the descriptor's `documentation` list (SHIP-28). */
 	mountDocs(input: MountDocsInput): Promise<Outcome<DocMountResult>>;
 	/** Removes a mount from the descriptor's `documentation` list. */

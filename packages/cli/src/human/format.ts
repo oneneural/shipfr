@@ -4,6 +4,7 @@ import {
 	type BlockedType,
 	type ClaimView,
 	type Diagnostic,
+	type DocumentHeading,
 	type Estimate,
 	type IssueStatus,
 	type IssueSummary,
@@ -85,7 +86,16 @@ export function failure(error: ShipfrError, ctx: HumanContext): string {
 		);
 	}
 	const candidates = error.details?.candidates;
-	if (Array.isArray(candidates) && error.code === "identity.ambiguous_id") {
+	// A document's headings (ADR 0027): the candidates of an ambiguous one, or every one when none matched.
+	const headings =
+		error.details?.reason === "ambiguous_heading"
+			? candidates
+			: error.code === "not_found.heading"
+				? error.details?.headings
+				: undefined;
+	if (Array.isArray(headings)) {
+		lines.push(...headingLines(headings as DocumentHeading[]).map((line) => `  ${line}`));
+	} else if (Array.isArray(candidates) && error.code === "identity.ambiguous_id") {
 		lines.push(
 			...columns(
 				(candidates as Pick<IssueSummary, "uid" | "id" | "file">[]).map((c) => [
@@ -335,4 +345,15 @@ export function tilde(path: string, home: string | undefined): string {
 	if (path === home) return "~";
 	const prefix = home.endsWith("/") ? home : `${home}/`;
 	return path.startsWith(prefix) ? `~/${path.slice(prefix.length)}` : path;
+}
+
+/** A document's headings, one a line: its line, its level as `#`s, its text and the headings it is under. */
+function headingLines(headings: readonly DocumentHeading[]): string[] {
+	return columns(
+		headings.map((heading) => [
+			`line ${heading.line}`,
+			`${"#".repeat(heading.level)} ${heading.text}`,
+			heading.parents.length === 0 ? "" : `(under ${heading.parents.join(" > ")})`,
+		]),
+	).map((line) => line.trimEnd());
 }

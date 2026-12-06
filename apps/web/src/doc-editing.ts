@@ -262,3 +262,22 @@ function middle(a: readonly string[], b: readonly string[]): DiffLine[] {
 	flush();
 	return out;
 }
+
+/** The file line a document's body starts on (ADR 0027): after its frontmatter's lines, when it has one. */
+export function bodyLineOf(frontmatter: string | null): number {
+	return frontmatter === null ? 1 : frontmatter.split("\n").length;
+}
+
+const ATX = /^ {0,3}#{1,6}(?:[ \t]|$)/;
+
+/**
+ * A heading as `appendDoc` names it (ADR 0027): its own line when it is an ATX heading, so core reads its text exactly
+ * as it reads the document; a setext heading's text line with its level. With its file line, it names one heading.
+ */
+export function headingQuery(
+	body: string,
+	heading: { readonly line: number; readonly level: number; readonly text: string },
+): string {
+	const raw = body.split(/\r?\n/)[heading.line - 1] ?? heading.text;
+	return ATX.test(raw) ? raw.trim() : `${"#".repeat(heading.level)} ${raw.trim()}`;
+}

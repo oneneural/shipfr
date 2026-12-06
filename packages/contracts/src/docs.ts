@@ -258,6 +258,55 @@ export interface DocWriteResult {
 	readonly previous_revision: string | null;
 }
 
+/**
+ * Appends text at the end of a named heading's section of a document (ADR 0027), as one source-preserving,
+ * revision-checked write: every other byte stays.
+ */
+export interface AppendDocInput {
+	readonly scope: Scope;
+	/** The document's path relative to the project root, or its record ID. */
+	readonly path: string;
+	/** The revision the caller read (`sha256:` and at least 12 hex digits). */
+	readonly expected_revision: string;
+	/**
+	 * The heading's text, matched trimmed, closing `#`s dropped, inline markup as plain text, ignoring case; `## Install`
+	 * also fixes the level.
+	 */
+	readonly heading: string;
+	/**
+	 * The heading's line in the file (from 1, frontmatter counted), to pick one of several that match; the expected
+	 * revision pins the lines.
+	 */
+	readonly heading_line?: number;
+	/** The Markdown to append: no heading at the section's level or higher, no fence left open, no NUL. */
+	readonly text: string;
+	readonly idempotency_key?: string;
+	/** Who appends it, for the activity log (ADR 0024); a browser's is the local user. Not part of the request a key compares. */
+	readonly actor?: string;
+}
+
+/** A heading of a document, as an append names it: in `not_found.heading` and an `ambiguous_heading` refusal. */
+export interface DocumentHeading {
+	/** Its line in the file, from 1, frontmatter counted. */
+	readonly line: number;
+	readonly level: number;
+	/** Its text as plain text. */
+	readonly text: string;
+	/** The text of the headings it is under, outermost first: `["Setup", "Linux"]`. */
+	readonly parents: readonly string[];
+}
+
+/**
+ * What `doc append` did: the write, the heading it appended under, and where the text went. Both are null only in the
+ * receipt of an append that was interrupted after its file was written and finished by the next write: the journal
+ * keeps the file, not where in it the text went.
+ */
+export interface DocAppendResult extends DocWriteResult {
+	readonly heading: DocumentHeading | null;
+	/** The first line of the appended text in the file, from 1. */
+	readonly line: number | null;
+}
+
 /** Adds a mount to the descriptor's `documentation` list, as one source-preserving, revision-checked write. */
 export interface MountDocsInput {
 	readonly scope: Scope;

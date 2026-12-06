@@ -102,6 +102,7 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 		showImage: answer,
 		createDoc: answer,
 		updateDoc: answer,
+		appendDoc: answer,
 		mountDocs: answer,
 		unmountDocs: answer,
 		search: answer,
@@ -3498,6 +3499,181 @@ describe("shipfr doc", () => {
 		expect(none.stderr).toContain("doc update needs a change");
 		const bad = await run(["doc", "update", "docs/a.md", "--clear", "body"], api);
 		expect(bad.code).toBe(2);
+	});
+
+	it("appends under a heading, reading the revision first, and shows the headings on a refusal (ADR 0027)", async () => {
+		const calls: [string, unknown][] = [];
+		const document = {
+			path: "docs/guide.md",
+			mount: "docs",
+			title: "Guide",
+			title_from: "heading",
+			revision: `sha256:${"b".repeat(64)}`,
+			size: 10,
+			modified_at: "2026-12-06T10:00:00.000Z",
+			id: null,
+			status: null,
+			frontmatter: null,
+			frontmatter_source: null,
+			body: "# Guide\n",
+			diagnostics: [],
+		};
+		const project = { uid: "u", key: "ATL", name: "Atlas", path: "/home/dana/dev/atlas" };
+		const heading = { line: 9, level: 2, text: "Setup", parents: ["Guide"] };
+		const appended = {
+			project,
+			change: "updated",
+			document,
+			previous_revision: `sha256:${"a".repeat(64)}`,
+			heading,
+			line: 17,
+		};
+		let answer: Outcome<unknown> = { ok: true, value: appended, warnings: [] };
+		const api: ShipfrApi = {
+			...fakeApi({ ok: true, value: appended, warnings: [] }),
+			showDoc: async (input) => {
+				calls.push(["showDoc", input]);
+				return {
+					ok: true,
+					value: { project, document, linked_documents: [], linked_issues: [] },
+					warnings: [],
+				} as never;
+			},
+			appendDoc: async (input) => {
+				calls.push(["appendDoc", input]);
+				return answer as never;
+			},
+		};
+		const done = await run(
+			["doc", "append", "docs/guide.md", "--heading", "## Setup", "--body-file", "-"],
+			api,
+			{ stdin: new TextEncoder().encode("Then run it.\n") },
+		);
+		expect(done.code).toBe(0);
+		expect(done.stdout).toContain(
+			"Appended to docs/guide.md under ## Setup (line 9), from line 17.",
+		);
+		await run(
+			[
+				"doc",
+				"append",
+				"docs/guide.md",
+				"--heading",
+				"Linux",
+				"--heading-line",
+				"13",
+				"--body-file",
+				"a.md",
+				"--expected-revision",
+				"sha256:abc",
+				"--idempotency-key",
+				"k-1",
+			],
+			api,
+			{ files: { "a.md": new TextEncoder().encode("Or dnf.\n") } },
+		);
+		const scope = { cwd: "/home/dana/dev/atlas" };
+		expect(calls).toStrictEqual([
+			["showDoc", { scope, path: "docs/guide.md" }],
+			[
+				"appendDoc",
+				{
+					scope,
+					path: "docs/guide.md",
+					expected_revision: document.revision,
+					heading: "## Setup",
+					text: "Then run it.\n",
+				},
+			],
+			[
+				"appendDoc",
+				{
+					scope,
+					path: "docs/guide.md",
+					expected_revision: "sha256:abc",
+					heading: "Linux",
+					heading_line: 13,
+					text: "Or dnf.\n",
+					idempotency_key: "k-1",
+				},
+			],
+		]);
+
+		answer = {
+			ok: false,
+			error: {
+				code: "invalid_input",
+				message: 'docs/guide.md has 2 headings "linux" (lines 13, 20), so nothing was written.',
+				hint: "Pick one with its line as `heading_line`.",
+				details: {
+					reason: "ambiguous_heading",
+					candidates: [
+						{ line: 13, level: 3, text: "Linux", parents: ["Guide", "Setup"] },
+						{ line: 20, level: 2, text: "Linux", parents: ["Guide"] },
+					],
+				},
+			},
+		};
+		const ambiguous = await run(
+			[
+				"doc",
+				"append",
+				"docs/guide.md",
+				"--heading",
+				"linux",
+				"--body-file",
+				"a.md",
+				"--expected-revision",
+				"sha256:abc",
+			],
+			api,
+			{ files: { "a.md": new TextEncoder().encode("x\n") } },
+		);
+		expect(ambiguous.code).toBe(2);
+		expect(ambiguous.stderr).toMatch(/line 13\s+### Linux\s+\(under Guide > Setup\)\n/);
+		expect(ambiguous.stderr).toMatch(/line 20\s+## Linux\s+\(under Guide\)\n/);
+		answer = {
+			ok: false,
+			error: {
+				code: "not_found.heading",
+				message: 'docs/guide.md has no heading "Install", so nothing was written.',
+				details: { headings: [{ line: 5, level: 1, text: "Guide", parents: [] }] },
+			},
+		};
+		const missing = await run(
+			[
+				"doc",
+				"append",
+				"docs/guide.md",
+				"--heading",
+				"Install",
+				"--body-file",
+				"a.md",
+				"--expected-revision",
+				"sha256:abc",
+			],
+			api,
+			{ files: { "a.md": new TextEncoder().encode("x\n") } },
+		);
+		expect(missing.code).toBe(3);
+		expect(missing.stderr).toMatch(/ {2}line 5\s+# Guide\n/);
+		const bad = await run(
+			[
+				"doc",
+				"append",
+				"docs/guide.md",
+				"--heading",
+				"x",
+				"--heading-line",
+				"two",
+				"--body-file",
+				"-",
+			],
+			api,
+		);
+		expect(bad.code).toBe(2);
+		const noHeading = await run(["doc", "append", "docs/guide.md", "--body-file", "-"], api);
+		expect(noHeading.code).toBe(2);
 	});
 
 	it("lists mounts, documents by path and skipped files", async () => {
