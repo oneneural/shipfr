@@ -615,10 +615,7 @@ function Row({
 			data-current={item.current ? "" : undefined}
 			onPointerMove={active ? undefined : onHover}
 			onClick={onChoose}
-			className={cn(
-				"flex h-9 cursor-default items-center gap-3 rounded-sm px-3",
-				active && "bg-muted",
-			)}
+			className="flex h-9 cursor-default items-center gap-3 rounded-sm px-3 aria-selected:item-highlight"
 		>
 			<Icon icon={item.icon} />
 			{item.hint === null ? null : (

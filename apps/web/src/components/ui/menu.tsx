@@ -18,7 +18,7 @@ export function MenuSubmenuTrigger({
 		<BaseMenu.SubmenuTrigger
 			data-slot="menu-submenu-trigger"
 			className={cn(
-				"flex h-8 cursor-default select-none items-center gap-2 rounded-sm px-2 text-sm outline-none data-highlighted:bg-muted data-popup-open:bg-muted",
+				"flex h-8 cursor-default select-none items-center gap-2 rounded-sm px-2 text-sm outline-none data-highlighted:item-highlight data-popup-open:bg-muted",
 				className,
 			)}
 			{...props}
@@ -77,7 +77,7 @@ export function MenuItem({
 		<BaseMenu.Item
 			data-slot="menu-item"
 			className={cn(
-				"flex h-8 cursor-default select-none items-center gap-2 rounded-sm px-2 text-sm outline-none data-highlighted:bg-muted",
+				"flex h-8 cursor-default select-none items-center gap-2 rounded-sm px-2 text-sm outline-none data-highlighted:item-highlight",
 				className,
 			)}
 			{...props}
@@ -97,7 +97,7 @@ export function MenuRadioItem({
 			data-slot="menu-radio-item"
 			closeOnClick={closeOnClick}
 			className={cn(
-				"flex h-8 cursor-default select-none items-center gap-2 rounded-sm px-2 text-sm outline-none data-highlighted:bg-muted",
+				"flex h-8 cursor-default select-none items-center gap-2 rounded-sm px-2 text-sm outline-none data-highlighted:item-highlight",
 				className,
 			)}
 			{...props}
@@ -122,7 +122,7 @@ export function MenuCheckboxItem({
 			data-slot="menu-checkbox-item"
 			closeOnClick={closeOnClick}
 			className={cn(
-				"flex h-8 cursor-default select-none items-center gap-2 rounded-sm px-2 text-sm outline-none data-highlighted:bg-muted",
+				"flex h-8 cursor-default select-none items-center gap-2 rounded-sm px-2 text-sm outline-none data-highlighted:item-highlight",
 				className,
 			)}
 			{...props}
