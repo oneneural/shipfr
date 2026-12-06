@@ -290,6 +290,7 @@ export async function submitIssue(
 						issue: { uid: detail.uid, id: detail.id, file: name, previous_file: null },
 						revision: now,
 						fields: ["status"],
+						move: { from, to },
 						actor: holder.actor,
 						...(holder.agent === undefined ? {} : { agent: holder.agent }),
 						...(holder.session === undefined ? {} : { session: holder.session }),

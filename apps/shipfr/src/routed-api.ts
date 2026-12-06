@@ -96,6 +96,7 @@ export function routedApi(
 		removeAgent: through("removeAgent"),
 		startExecution: through("startExecution"),
 		listExecutions: through("listExecutions"),
+		listActivity: through("listActivity"),
 		showExecution: through("showExecution"),
 		resumeExecution: through("resumeExecution"),
 		postProgress: through("postProgress"),

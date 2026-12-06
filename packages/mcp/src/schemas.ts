@@ -1,4 +1,8 @@
 import {
+	ACTIVITY_KINDS,
+	ACTIVITY_LIST_DEFAULT,
+	ACTIVITY_LIST_MAX,
+	type ActivityKind,
 	COMMENT_BODY_MAX,
 	COMMENTS_LIMIT_DEFAULT,
 	COMMENTS_LIMIT_MAX,
@@ -95,9 +99,9 @@ export type IssueContextArgs = Project & {
 };
 export type DocListArgs = Project & Omit<ListDocsInput, "scope"> & Paging;
 export type DocShowArgs = Project & { readonly path: string };
-export type DocCreateArgs = Project & Omit<CreateDocInput, "scope">;
-// A whole source (SHIP-305.5) is the browser's: the tool replaces a body or sets keys.
-export type DocUpdateArgs = Project & Omit<UpdateDocInput, "scope" | "source">;
+export type DocCreateArgs = Project & Omit<CreateDocInput, "scope" | "actor">;
+// A whole source (SHIP-305.5) is the browser's: the tool replaces a body or sets keys. The actor is the session's.
+export type DocUpdateArgs = Project & Omit<UpdateDocInput, "scope" | "source" | "actor">;
 export type DocMountArgs = Project & Omit<MountDocsInput, "scope">;
 export type DocUnmountArgs = Project & Omit<UnmountDocsInput, "scope">;
 export type SearchArgs = Project & {
@@ -142,6 +146,13 @@ export type ExecutionListArgs = Project & {
 	readonly issue?: string;
 	readonly agent?: string;
 	readonly live?: boolean;
+	readonly limit?: number;
+	readonly cursor?: string;
+};
+export type ActivityListArgs = Project & {
+	readonly all?: boolean;
+	readonly actor?: string;
+	readonly kind?: readonly ActivityKind[];
 	readonly limit?: number;
 	readonly cursor?: string;
 };
@@ -880,6 +891,39 @@ export const issueClaimSchema = exact<IssueClaimArgs>()(
 
 export const issueRenewSchema = exact<IssueRenewArgs>()(
 	z.strictObject({ project, ref, lease_minutes: leaseMinutes }),
+);
+
+export const activityListSchema = exact<ActivityListArgs>()(
+	z.strictObject({
+		project,
+		all: z
+			.boolean()
+			.describe(
+				"Every registered project's activity, archived ones included. Default: the project, or every project when the working folder is in none.",
+			)
+			.exactOptional(),
+		actor: text
+			.describe(
+				"Only changes this person or agent made: their actor name or agent profile, any case.",
+			)
+			.exactOptional(),
+		kind: z
+			.array(z.enum(ACTIVITY_KINDS as [ActivityKind, ...ActivityKind[]]))
+			.min(1)
+			.readonly()
+			.describe("Only these kinds of change, any of them. Default: every kind.")
+			.exactOptional(),
+		limit: z
+			.number()
+			.int()
+			.min(1)
+			.max(ACTIVITY_LIST_MAX)
+			.describe(
+				`How many entries to return, 1 to ${ACTIVITY_LIST_MAX}; default ${ACTIVITY_LIST_DEFAULT}.`,
+			)
+			.exactOptional(),
+		cursor,
+	}),
 );
 
 export const executionListSchema = exact<ExecutionListArgs>()(

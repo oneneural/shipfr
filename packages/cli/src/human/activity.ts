@@ -1,0 +1,112 @@
+import type { ActivityEntry, ActivityList } from "@shipfr/contracts";
+import { columns, type HumanContext, moreLines, projectLine, shown } from "./format.ts";
+
+// Human output of the activity log (ADR 0024): one line per change, newest first.
+
+/** `activity`: when, (the project,) who and what, newest first. */
+export function activityList(list: ActivityList, ctx: HumanContext): string {
+	const { style } = ctx;
+	const heading =
+		list.project !== null ? projectLine(list.project, ctx) : "Activity in every project";
+	const kept = `Kept ${list.retention.days} days, at most ${list.retention.entries.toLocaleString("en-US")} entries, on this machine.`;
+	if (list.entries.length === 0) {
+		return `${[style.bold(heading), "", "No activity matches.", style.dim(kept)].join("\n")}\n`;
+	}
+	const workspace = list.scope === "workspace";
+	const rows = list.entries.map((entry) => [
+		localTime(entry.at, ctx.timeZone),
+		...(workspace ? [entry.project.key ?? entry.project.uid] : []),
+		whoOf(entry),
+		whatOf(entry),
+	]);
+	return `${[
+		style.bold(heading),
+		"",
+		...columns([["WHEN", ...(workspace ? ["PROJECT"] : []), "WHO", "WHAT"], ...rows]),
+		...moreLines(list.next_cursor, list.entries.length, ctx),
+	].join("\n")}\n`;
+}
+
+/** Who made a change: the actor, with the agent profile when it differs; outside ShipFR for a file changed there. */
+function whoOf(entry: ActivityEntry): string {
+	if (entry.actor === null) {
+		if (entry.agent !== null) return entry.agent;
+		return entry.origin === "external" ? "outside ShipFR" : "someone";
+	}
+	return entry.agent !== null && entry.agent !== entry.actor
+		? `${entry.actor} (${entry.agent})`
+		: entry.actor;
+}
+
+/** What a change did, in a few words, naming its item. */
+function whatOf(entry: ActivityEntry): string {
+	const issue =
+		entry.issue === null ? "an issue" : shown(entry.issue.id, entry.issue.uid ?? "an issue");
+	const title = entry.issue?.title == null ? "" : `  ${entry.issue.title}`;
+	switch (entry.kind) {
+		case "issue.created":
+			return `created ${issue}${title}`;
+		case "issue.edited": {
+			const fields = entry.fields === null ? "" : ` (${entry.fields.join(", ")})`;
+			return `${entry.origin === "external" ? "changed" : "edited"} ${issue}${fields}${title}`;
+		}
+		case "issue.moved":
+			return `moved ${issue} from ${entry.move?.from ?? "?"} to ${entry.move?.to ?? "?"}${title}`;
+		case "issue.renamed":
+			return `renamed ${issue}'s file${title}`;
+		case "issue.deleted":
+			return `deleted ${issue}`;
+		case "issue.claimed":
+			return `claimed ${issue}${title}`;
+		case "issue.released":
+			return `released ${issue}${title}`;
+		case "issue.revoked":
+			return `revoked the claim on ${issue}${title}`;
+		case "comment.added":
+			return `commented on ${issue}${title}`;
+		case "comment.changed":
+			return `changed ${entry.comment === null ? "a comment" : `comment ${entry.comment.id}`} on ${issue}`;
+		case "document.saved":
+			return `saved ${entry.document?.path ?? "a document"}`;
+		case "execution.started":
+			return `started ${entry.execution?.id ?? "an execution"} on ${issue}${title}`;
+		case "execution.ended": {
+			const outcome = entry.execution?.outcome == null ? "" : ` (${entry.execution.outcome})`;
+			return `ended ${entry.execution?.id ?? "an execution"}${outcome} on ${issue}${title}`;
+		}
+		case "project.added":
+			return "added the project";
+		case "project.edited":
+			return entry.fields === null
+				? "changed the project"
+				: `changed the project's ${entry.fields.join(", ")}`;
+		case "project.archived":
+			return "archived the project";
+		case "project.unarchived":
+			return "unarchived the project";
+		case "project.claims_reset":
+			return "reset the project's claims";
+	}
+}
+
+/** `2026-12-06 10:48` in the zone `TZ` names, else the system's. */
+function localTime(iso: string, timeZone: string | undefined): string {
+	const at = new Date(iso);
+	if (Number.isNaN(at.getTime())) return iso;
+	const options: Intl.DateTimeFormatOptions = {
+		year: "numeric",
+		month: "2-digit",
+		day: "2-digit",
+		hour: "2-digit",
+		minute: "2-digit",
+		hourCycle: "h23",
+	};
+	let format: Intl.DateTimeFormat;
+	try {
+		format = new Intl.DateTimeFormat("en-US", { ...options, timeZone });
+	} catch {
+		format = new Intl.DateTimeFormat("en-US", options);
+	}
+	const part = Object.fromEntries(format.formatToParts(at).map((p) => [p.type, p.value]));
+	return `${part.year}-${part.month}-${part.day} ${part.hour}:${part.minute}`;
+}

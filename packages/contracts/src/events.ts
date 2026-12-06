@@ -133,6 +133,11 @@ export interface RecordChange {
 	 */
 	readonly agent?: string;
 	readonly session?: string;
+	/**
+	 * For an `issue.edited` the service wrote that changed `status`: the state slug it had and has, so an activity entry
+	 * says "moved from To Do to In Progress" (ADR 0024). The only value an event carries; absent otherwise.
+	 */
+	readonly move?: { readonly from: string | null; readonly to: string | null };
 	/** The comment a `comment.added` or `comment.changed` is about (ADR 0021); absent otherwise. */
 	readonly comment?: {
 		/** Null only for a `comment.changed` whose file has no valid `uid` (or had none when last read). */
@@ -170,6 +175,8 @@ export interface DocumentChange {
 	 */
 	readonly revision: string | null;
 	readonly fields: null;
+	/** Who saved it, for a `doc create` or `doc update` that named an actor (a browser's is the local user, ADR 0024). */
+	readonly actor?: string;
 }
 
 /** Why a stream got `resync` instead of the events after its cursor. */

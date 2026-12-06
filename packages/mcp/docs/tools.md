@@ -1,6 +1,6 @@
 # MCP tools
 
-`shipfr mcp start` serves these 41 tools (`TOOLS` in `src/tools.ts`).
+`shipfr mcp start` serves these 42 tools (`TOOLS` in `src/tools.ts`).
 Every result is the `--json` envelope of the matching CLI command ([output](../../cli/docs/output.md)), so an agent branches on `error.code` exactly as a script does.
 
 ## The tools
@@ -105,6 +105,9 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
 - `execution_list`, as `shipfr execution list`
   - Arguments: `issue?`, `agent?` (a profile name), `live?` (true: running or waiting; false: the others), `limit?` (1 to 100, default 20), `cursor?`
   - `data`: `ExecutionList`: this page's `executions`, newest first (bounded rows: each with its `phase`, its `latest` progress report, handoff or submit as short plain text, and while waiting its `blocker`; never the whole text), `total`, `next_cursor`
+- `activity_list`, as `shipfr activity`
+  - Arguments: `all?` (true: every project), `actor?` (an actor or agent profile, any case), `kind?` (a list of activity kinds, such as `issue.moved` and `comment.added`), `limit?` (1 to 200, default 50), `cursor?`
+  - `data`: `ActivityList`: this page's `entries`, newest first (each with `cursor`, `at`, `kind`, `origin`, `project`, `actor`, `agent`, `issue` with its current `title`, `document`, `comment`, `execution`, `fields` and `move`), `next_cursor`, and `retention` (90 days, 100,000 entries); the same entries as `shipfr activity --json` ([activity](../../cli/docs/output.md#activity), [ADR 0024](../../../docs/adr/0024-activity-is-a-machine-local-log.md))
 - `execution_show`, as `shipfr execution show`
   - Arguments: `ref` (an execution's ID such as `ATL-44-e1` or UID; or an issue, for its live execution, else its latest), `limit?` (1 to 50 entries, default 10), `cursor?`
   - `data`: `ExecutionShow`: the `execution` summary, `preamble`, `last_handoff` in full, and a page of `entries`, newest first
@@ -334,6 +337,7 @@ Each tool checks its arguments itself: a missing or unknown key, or a value of t
 ## Pagination
 
 `limit` is 1 to 200 (default 50); for `search`, 1 to 100 (default 20), and the service pages it, so a page is never read whole.
+`activity_list` is paged by the log itself: its cursor is an entry's place in the log, so entries recorded between pages never shift one.
 When more rows follow, `next_cursor` is a string to pass back as `cursor` for the next page; on the last page it is null.
 A cursor is opaque: it holds the offset and the list it was made for (the tool, `project`, and `status`, `mount`, or `all`, `archived` and `query`), so one from another list, a broken one, or one past the end is `invalid_input` with `details.field: "cursor"`; leave it out to start again.
 The list is read whole on each call: an issue created between pages appears on a later page (it has the highest number), and one deleted can shift the rest by one.
@@ -359,8 +363,8 @@ Every step an agent takes is attributable to a named agent profile ([ADR 0014](.
   Reads and failures carry none.
 - **In the claim and the change events:** the claim keeps `agent` and `session` beside `actor` and `via` (`issue_show`'s `claim`, `shipfr issue show`, `conflict.claim_held`).
   The service's change event of every claim call and of every edit made under the session's holder (moves, blocks, criterion checks and other edits) carries `actor`, `agent` and `session`.
-  `issue_create`'s `issue.created` event names no one yet.
-- **No activity log** in this version (ADR 0014 call 11): who did what is in the result, the claim and the event, not in a file.
+  `issue_create`'s `issue.created` event, and `doc_create`'s and `doc_update`'s `document.changed`, name the session's actor.
+- **In the activity log:** the service keeps every one of those changes in this machine's activity log, with its actor and agent profile; `activity_list` reads it ([ADR 0024](../../../docs/adr/0024-activity-is-a-machine-local-log.md)).
 
 ## The service
 

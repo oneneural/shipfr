@@ -198,6 +198,14 @@ const validInputs: Record<keyof ShipfrApi, unknown> = {
 		idempotency_key: "k-3",
 	},
 	listExecutions: { scope, issue: "ATL-42", agent: "ship-cl", live: true, limit: 5, cursor: "c" },
+	listActivity: {
+		scope,
+		all: true,
+		actor: "dana",
+		kind: ["issue.moved", "comment.added"],
+		limit: 5,
+		cursor: "9",
+	},
 	showExecution: { scope, ref: "ATL-42-e1", limit: 5, cursor: "c" },
 	resumeExecution: { scope, ref: "ATL-42-e1", holder: HOLDER },
 	postProgress: {

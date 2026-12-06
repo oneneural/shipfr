@@ -103,6 +103,7 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 		removeAgent: answer,
 		startExecution: answer,
 		listExecutions: answer,
+		listActivity: answer,
 		showExecution: answer,
 		resumeExecution: answer,
 		postProgress: answer,
@@ -3145,7 +3146,7 @@ describe("shipfr issue edit under a claim, and project reset-claims", () => {
 		expect(done.stdout + done.stderr).not.toContain(tokenOf("ship-cl"));
 	});
 
-	it("takes the actor as claims do, sends none for an actor that never claimed, and asks nothing for other fields", async () => {
+	it("takes the actor as claims do, sends no token for an actor that never claimed, and asks nothing for other fields", async () => {
 		const { api, calls } = recording({ ok: false, error: { code: "internal", message: "x" } });
 		const asked: string[] = [];
 		const holders = holdersFor(["ship-cx"], asked);
@@ -3157,7 +3158,8 @@ describe("shipfr issue edit under a claim, and project reset-claims", () => {
 		await run(["issue", "edit", "ATL-42", "--status", "done"], api, { user: "dana", holders });
 		await run(["issue", "edit", "ATL-42", "--title", "New"], api, { user: "dana", holders });
 		expect(asked).toStrictEqual(["ship-cx", "dana"]);
-		// An actor that never claimed is named only, for the command a refusal's hint gives; no token is made.
+		// An actor that never claimed is named only, for the command a refusal's hint gives; no token is made. An edit
+		// no claim protects names its actor only, for the activity log (ADR 0024).
 		expect(
 			calls.map(([, input]) => {
 				const { holder, actor } = input as { holder?: { actor: string }; actor?: string };
@@ -3166,7 +3168,7 @@ describe("shipfr issue edit under a claim, and project reset-claims", () => {
 		).toStrictEqual([
 			["ship-cx", undefined],
 			[undefined, "dana"],
-			[undefined, undefined],
+			[undefined, "dana"],
 		]);
 	});
 

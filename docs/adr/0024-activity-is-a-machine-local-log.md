@@ -1,0 +1,72 @@
+# ADR 0024: Activity is a machine-local log
+
+- **Status:** Accepted, 2026-12-06, with the coordinator's go on option C (2026-12-06). Settles [ADR 0014](0014-agent-profiles-executions-handoffs-and-reconnects.md)'s call 11 ("a durable activity log is M3's") in a different place than it expected.
+- **Date:** 2026-12-06
+- **Task:** SHIP-314.3, in M3
+- **Deciders:** the maintainers
+
+## Summary
+
+Every attributed change ShipFR makes or sees is kept as one row in `activity.sqlite` in ShipFR's data folder (`~/.local/share/shipfr` on Linux, `SHIPFR_HOME` when set), for 90 days and at most 100,000 entries. It is not in the project and is never committed. The CLI, the MCP server and the web app read it through one method, `listActivity`, newest first, filtered by project, person or agent and kind, in pages.
+
+The trade-off: activity is this machine's. A clone elsewhere, or another person's machine, has its own.
+
+## Context
+
+Until now a change was attributed in its result, the claim and the live event ([ADR 0014](0014-agent-profiles-executions-handoffs-and-reconnects.md), call 11), and gone once the event was sent. SHIP-314.3 asks for workspace and project Activity views: who changed what, which item, when, newest first, linked to the item; changes made with no page open (the terminal, an agent over MCP) shown after a service restart; live updates, filters and paging; the same entries from `shipfr activity` and an MCP tool; and a stated, tested retention.
+
+ADR 0014 expected a committed `.shipfr/activity/` folder, and [ADR 0001](0001-file-format-v1.md) reserves that name. Three places were weighed (the plan's options A to C):
+
+- **A, files in the project:** one Markdown or JSON Lines file per day under `.shipfr/activity/`.
+- **B, the runtime store:** a table in `runtime.sqlite`, beside claims and executions' leases.
+- **C, a log of its own:** `activity.sqlite` in the data folder.
+
+## Decision
+
+### Where it lives
+
+`activity.sqlite` in the data folder ([data folder](../../packages/store/docs/data-folder.md)), created with the first change it records, at mode 0600 in a folder at 0700. It is a SQLite database (`node:sqlite`) in WAL mode, `application_id` 0x53485041 ("SHPA") and `user_version` 1, so ShipFR knows its own file and its schema. It holds no project content beyond what an entry names: project UID and key, issue UID, ID and file, document path, comment and execution IDs, the fields an edit changed, a move's from and to, who and when. Titles are read from the index (else the files) when the log is read, so a renamed issue shows its new title and the log never holds a body.
+
+### What is recorded
+
+One entry for each change event ([ADR 0005](0005-live-changes-from-the-local-service.md)) of these kinds: created, edited (with its fields), moved (an edit that changed `status`, with from and to), renamed, deleted, claimed, released, revoked, comment added or changed, document saved, execution started or ended (with its outcome), project added, edited, archived, unarchived and claims reset. Claim renewals, execution progress, relocations and unregistrations aren't: they are routine or say nothing a person looks for. An entry names the actor and agent profile the change named; a change made outside ShipFR (origin `external`) names no one and reads "outside ShipFR".
+
+To have an actor to name, the CLI now sends one with every write that takes it (`SHIPFR_ACTOR`, else the user), `doc create` and `doc update` take `--actor`, MCP's doc tools send the session's agent or actor, and the browser's document save names the local user.
+
+### Who records
+
+Core's event sink does, so every write is recorded whichever client made it: the service records what it writes and what its reconciler sees changed on disk (so a change made outside ShipFR while it runs is kept), and a CLI command with no service running records its own writes. Recording happens inside the write's project lock, after the change, and never fails the write: a log ShipFR can't use is left as it is, the service logs once why entries aren't kept, and it tries again only when the file's stats change.
+
+### Retention
+
+90 days and 100,000 entries (`ACTIVITY_RETENTION_DAYS`, `ACTIVITY_MAX_ENTRIES`), whichever is reached first. A process prunes as it records, at most once an hour, by the entries' own times, so a machine that was off keeps what it had until something new is recorded. Every answer states the retention, and the views and `shipfr activity` say it.
+
+### Reading
+
+`listActivity` (`POST /v1/listActivity`) takes the scope, `all` (every project; a folder in no project means every project too), `actor` (an actor or agent profile, any case), `kind` (a list), `limit` (50 by default, at most 200) and `cursor` (the entry's place in the log, from `next_cursor`). It is a browser read ([ADR 0020](0020-browser-writes.md#2026-12-06-the-browser-reads-activity-and-names-the-user-on-a-document-save-ship-3143)). The CLI's `shipfr activity` and MCP's `activity_list` call it and return its answer as their data, so both give the same entries.
+
+### Failure cases
+
+- **Missing:** no file, or an empty one, reads as no activity yet.
+- **Not ShipFR's, newer, damaged or unreadable:** another program's database, a newer schema, a file that fails SQLite's quick check, a symbolic link or a non-file is never written, moved or repaired. Reads answer an empty page with the warning `activity.unavailable`, which the views show.
+- **Written at once:** two processes (the service and a CLI, or two CLIs on different projects) record through SQLite's locking with a busy timeout, so entries are neither lost nor doubled; one that still can't be written in time is skipped and logged, and the write it describes stands. Entries are ordered by the log's own sequence, which paging uses.
+
+Each is tested in the store's tests.
+
+## Alternatives considered
+
+| Option | For | Against | Outcome |
+| --- | --- | --- | --- |
+| A, files in the project (`.shipfr/activity/`) | Shared with the repository; ADR 0014's expectation | A second file in every write, in every commit and diff; merge conflicts between clones; an agent's renewals and edits churn Git; the user's files are the product and this isn't theirs; retention means deleting committed history | Rejected |
+| B, a table in `runtime.sqlite` | One database fewer | The runtime store holds leases that must be right; a damaged or busy log must never stop a claim; different retention and growth | Rejected |
+| C, `activity.sqlite` in the data folder | Nothing in the project changes; its own failure modes; fast filters and paging; pruned freely | Machine-local: another clone has its own | **Chosen** |
+| Recording in each client | No core change | Three copies, and outside changes seen only by the service | Rejected: the event sink is the one place every change passes |
+| Storing titles | Reads with no lookup | Stale after a rename, and a copy of content | Rejected: read at read time |
+
+## Consequences
+
+- `.shipfr/activity/` stays reserved ([ADR 0001](0001-file-format-v1.md)), and nothing writes there.
+- A shared activity history waits for teams and sync (M6), which would carry these entries rather than invent a file format.
+- Entries name what changed, not the old and new values; the issue's file and Git have those.
+- Deleting `activity.sqlite` (with ShipFR stopped) clears the history and loses nothing else; the next change starts it again.
+- A newer ShipFR that changes the schema raises `user_version`; this one then leaves the file alone and says activity is unavailable.

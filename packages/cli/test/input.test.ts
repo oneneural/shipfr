@@ -258,7 +258,7 @@ describe("issue edit --input", () => {
 		]);
 	});
 
-	it("sends the holder for a criteria check from the input, and none for an add", async () => {
+	it("sends the holder for a criteria check from the input, and only the actor for an add", async () => {
 		const { api, calls } = recording();
 		const env = { SHIPFR_ACTOR: "dana" };
 		const check = { criteria: { section: "acceptance_criteria", action: "check", ids: ["AC-1"] } };
@@ -272,7 +272,7 @@ describe("issue edit --input", () => {
 			files: { "a.json": JSON.stringify(add) },
 			env,
 		});
-		expect(calls[1]?.[1]).toStrictEqual({ scope, ref: "ATL-42", ...add });
+		expect(calls[1]?.[1]).toStrictEqual({ scope, ref: "ATL-42", actor: "dana", ...add });
 	});
 
 	it("refuses an input with no change", async () => {

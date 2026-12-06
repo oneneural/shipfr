@@ -6,13 +6,13 @@ The ShipFR engine. Every rule lives here once, as pure commands and queries over
 
 - `createShipfr(ports)`: the in-process `ShipfrApi`, with `readImage` beside it (`Shipfr`, the service's `ImageReader`): `addProject`, `relocateProject`, `archiveProject`, `unarchiveProject`, `unregisterProject`, `listProjects`, `showProject`, `workspace`, `listIssues`, `readyIssues`, `nextIssue`, `showIssue`, `issueContext`, `editIssue`, `createIssue`,
   `addComment`, `listComments`, `claimIssue`, `renewClaim`, `releaseClaim`, `revokeClaim`, `resetClaims`, `listDocs`, `showDoc`, `showImage`, `mountDocs`, `unmountDocs`, `search`, `indexStatus`, `rebuildIndex`, `listAgents`, `showAgent`, `addAgent`, `removeAgent`, `startExecution`, `listExecutions`,
-  `showExecution`, `resumeExecution`, `postProgress`, `postHandoff`, `submitIssue`, `importBacklog`, `checkImportBundle`, `importBundle` and `exportBundle`.
+  `showExecution`, `listActivity`, `resumeExecution`, `postProgress`, `postHandoff`, `submitIssue`, `importBacklog`, `checkImportBundle`, `importBundle` and `exportBundle`.
   Read operations get only the reading half of each port, so they can't write; `showIssue` and `issueContext` also get the search index, which they write only to repair its issue rows.
 - **Ports** that adapters implement: `ContentStore` (`ContentReader` and `ContentWriter`), `Registry` (`RegistryReader` and `RegistryWriter`), `AgentStore` (the user's agent profiles), `GitReader` (which work tree, repository and branch a folder is in), `ProjectLocks`, `Clock`, `IdGenerator`,
   `RuntimeStore` (receipts of keyed writes: `reserveKey`, `completeKey`, `releaseKey`; the write journal; claims: `updateClaim`, and `readClaim` and `readClaims` (a project's held claims in one read) from its reading half, `ClaimReader`; executions: their rows change in `updateClaim`'s transaction,
   `touchExecution`, and `readExecutions` from `ClaimReader`), the `ContentStore`'s execution files (`listExecutionFiles`, `readExecutionFile`, `createExecutionFile`, `appendExecutionFile`, `settleExecutionWrite`) and comment files (`listCommentFiles`, `readCommentFile`, `stampCommentFiles`,
-  `createCommentFile`, `settleCommentWrite`; [comments](docs/comments.md)), and the optional `EventSink`: each write that changed something calls `publish` once with its `Change`, after the write and under the project lock where it holds one (the service passes its event log;
-  in-process there is none).
+  `createCommentFile`, `settleCommentWrite`; [comments](docs/comments.md)), and the optional `EventSink`: each write that changed something calls `publish` once with its `Change`, after the write and under the project lock where it holds one (the service passes its event log and the activity log's sink, `fanOut(createActivitySink(...), log)`;
+  in-process, the activity log's sink alone), and the optional `ActivityStore` (`record`, `read`; [ADR 0024](../../docs/adr/0024-activity-is-a-machine-local-log.md)).
   A failed, refused or unchanged write publishes nothing, and a sink that throws never fails the write.
   Each `Change` names its `origin` (`shipfr` for these) and, for an issue, its `file`.
   A port reports an expected failure by throwing `PortFailure` with a `ShipfrError`; anything else becomes `internal`.
@@ -216,6 +216,9 @@ The ShipFR engine. Every rule lives here once, as pure commands and queries over
   `startExecution`, and `claimIssue` or `nextIssue` with `start`, claim and open an execution (its row in the claim's transaction, then its file, journaled); a release or revoke ends it, and any claim on the issue records an expiry or reset it finds;
   `postProgress` and `postHandoff` (`execution-posts.ts`) check an agent's text and append through `appendEntry`, which renews the live claim and opens an execution when none is live;
   `submitIssue` (`submit.ts`) moves the issue to review under the live claim, records `## Submitted` and ends the execution and the claim; `listExecutions` and `showExecution` read files and the runtime store once, read-only ([docs/executions.md](docs/executions.md)).
+- **Activity** ([ADR 0024](../../docs/adr/0024-activity-is-a-machine-local-log.md)): `activity.ts`.
+  `createActivitySink(store, clock)` turns each published `Change` into one entry (`activityOf`: an edit that changed `status` is `issue.moved`; renewals, execution progress, relocations and unregistrations aren't kept) and never throws; `fanOut` publishes to several sinks.
+  `listActivity` checks the input, reads a page of the projects in scope (a folder in no project, or `all`, is every registered project), and adds each issue's current title from the index rows, else the files ([docs/activity.md](docs/activity.md)).
 - **Claims** ([ADR 0009](../../docs/adr/0009-claims-are-leases-in-the-runtime-store.md)): `claims.ts`.
   A claim is a lease on one issue for one holder (a token the caller makes; core checks its shape and never returns it), live while now < `expires_at`.
   Claim grants a free, ended or expired issue (generation + 1) and renews the caller's own; renew moves `expires_at` for the caller's live claim, else `conflict.claim_lost` with the reason; release ends the caller's claim or answers `none`; revoke ends any live claim.

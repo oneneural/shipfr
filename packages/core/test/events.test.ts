@@ -31,7 +31,7 @@ function atlas(files: Record<string, string> = { [ONE]: issueText(1) }) {
 }
 
 describe("change events", () => {
-	it("publishes issue.edited once, under the project lock, with the new revision and the changed fields", async () => {
+	it("publishes issue.edited once, under the project lock, with the new revision, the changed fields and the move", async () => {
 		const { api, events } = atlas();
 		const result = await api.editIssue({
 			scope,
@@ -48,6 +48,7 @@ describe("change events", () => {
 				issue: { uid: uid(1), id: "ATL-1", file: ONE, previous_file: null },
 				revision: result.value.revision,
 				fields: ["status", "assignee"],
+				move: { from: "todo", to: "in_progress" },
 			},
 		]);
 		expect(events.publishedWhileLocked).toStrictEqual([true]);

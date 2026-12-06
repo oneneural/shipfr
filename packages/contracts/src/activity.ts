@@ -1,0 +1,131 @@
+import type { Scope } from "./api.ts";
+import type { ChangeOrigin } from "./events.ts";
+import type { ProjectRef } from "./issue.ts";
+
+/**
+ * What an activity entry records (ADR 0024). Each comes from one change event (`ChangeKind`): an `issue.edited` that
+ * changed `status` is `issue.moved`, `issue.claim_released` is `issue.released`, `issue.claim_revoked` is
+ * `issue.revoked` and `document.changed` is `document.saved`. Claim renewals, execution progress, project relocations
+ * and unregistrations are not recorded.
+ */
+export type ActivityKind =
+	| "issue.created"
+	| "issue.edited"
+	| "issue.moved"
+	| "issue.renamed"
+	| "issue.deleted"
+	| "issue.claimed"
+	| "issue.released"
+	| "issue.revoked"
+	| "comment.added"
+	| "comment.changed"
+	| "document.saved"
+	| "execution.started"
+	| "execution.ended"
+	| "project.added"
+	| "project.edited"
+	| "project.archived"
+	| "project.unarchived"
+	| "project.claims_reset";
+
+export const ACTIVITY_KINDS: readonly ActivityKind[] = [
+	"issue.created",
+	"issue.edited",
+	"issue.moved",
+	"issue.renamed",
+	"issue.deleted",
+	"issue.claimed",
+	"issue.released",
+	"issue.revoked",
+	"comment.added",
+	"comment.changed",
+	"document.saved",
+	"execution.started",
+	"execution.ended",
+	"project.added",
+	"project.edited",
+	"project.archived",
+	"project.unarchived",
+	"project.claims_reset",
+];
+
+/** How long activity is kept (ADR 0024): entries older than this are deleted. */
+export const ACTIVITY_RETENTION_DAYS = 90;
+
+/** At most this many entries are kept in a data folder (ADR 0024); the oldest go first. */
+export const ACTIVITY_MAX_ENTRIES = 100_000;
+
+/** One attributed change, as recorded when it happened (ADR 0024). */
+export interface ActivityEntry {
+	/** Its place in the log: a later entry has a larger one. Pass it as `cursor` to page past it. */
+	readonly cursor: string;
+	/** When it happened, ISO 8601 in UTC to the second. */
+	readonly at: string;
+	readonly kind: ActivityKind;
+	/** `external`: a file changed outside ShipFR (an editor, Git), seen while the service ran; it names no actor. */
+	readonly origin: ChangeOrigin;
+	readonly project: {
+		readonly uid: string;
+		/** The project's key when the change happened; null when it had none readable. */
+		readonly key: string | null;
+	};
+	/** Who made it: a person or an agent, as they named themselves; null when the change named no one. */
+	readonly actor: string | null;
+	/** The agent profile the change was made under (ADR 0014); null when none. */
+	readonly agent: string | null;
+	/** The issue it is about; null for a document or project change. */
+	readonly issue: {
+		readonly uid: string | null;
+		/** The issue's ID when the change happened; null when its file had none readable. */
+		readonly id: string | null;
+		/** Its title now, from the index or its file; null when it can't be read (deleted, renamed away). */
+		readonly title: string | null;
+	} | null;
+	/** The document a `document.saved` is about, relative to the project root. */
+	readonly document: {
+		readonly path: string;
+		readonly mount: string;
+		readonly previous_path: string | null;
+	} | null;
+	/** The comment a `comment.*` entry is about. */
+	readonly comment: { readonly id: string } | null;
+	/** The execution an `execution.*` entry is about; `outcome` for `execution.ended`. */
+	readonly execution: { readonly id: string; readonly outcome: string | null } | null;
+	/** The fields an edit changed, in `EDITABLE_FIELDS` order (a project edit's area); null when not known. */
+	readonly fields: readonly string[] | null;
+	/** For `issue.moved`: the status it had and has, as the workflow's state slugs. */
+	readonly move: { readonly from: string | null; readonly to: string | null } | null;
+}
+
+export interface ListActivityInput {
+	/** The project `scope.project` names, or the one `scope.cwd` is in. */
+	readonly scope: Scope;
+	/** Every registered project's activity instead, archived ones included. Not with `scope.project`. */
+	readonly all?: boolean;
+	/** Only changes this person or agent made (their actor, or the agent profile), compared ignoring case. */
+	readonly actor?: string;
+	/** Only these kinds; every kind when left out. */
+	readonly kind?: readonly ActivityKind[];
+	/** 1 to `ACTIVITY_LIST_MAX` entries; `ACTIVITY_LIST_DEFAULT` when left out. */
+	readonly limit?: number;
+	/** The previous page's `next_cursor`: entries older than it. */
+	readonly cursor?: string;
+}
+
+export const ACTIVITY_LIST_DEFAULT = 50;
+export const ACTIVITY_LIST_MAX = 200;
+
+/** A page of activity, newest first. */
+export interface ActivityList {
+	/** `project` for one project's activity, `workspace` for every registered project's. */
+	readonly scope: "project" | "workspace";
+	/** The project, for a project's activity; null for the workspace. */
+	readonly project: ProjectRef | null;
+	/** For the workspace: every registered project, so a client names each entry's project. */
+	readonly projects: readonly ProjectRef[];
+	readonly entries: readonly ActivityEntry[];
+	/** Pass as `cursor` for the next, older page; null on the last page. */
+	readonly next_cursor: string | null;
+	/** How long entries are kept, in days, and at most how many (ADR 0024). */
+	readonly retention: { readonly days: number; readonly entries: number };
+}

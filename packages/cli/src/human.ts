@@ -1,5 +1,6 @@
 // Human output, one module per command group (packages/cli/README.md says where a new one goes). Commands call it as
 // `human.<renderer>`.
+export * from "./human/activity.ts";
 export * from "./human/agent.ts";
 export { bindingResult } from "./human/binding.ts";
 export * from "./human/claim.ts";

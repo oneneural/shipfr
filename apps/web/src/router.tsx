@@ -1,3 +1,4 @@
+import type { ProjectListItem } from "@shipfr/contracts";
 import { type QueryClient, useQuery } from "@tanstack/react-query";
 import {
 	createRootRouteWithContext,
@@ -11,6 +12,7 @@ import {
 	useSearch,
 } from "@tanstack/react-router";
 import { type ReactElement, Suspense, useEffect } from "react";
+import { activityParams } from "./activity.ts";
 import { projectsQuery } from "./api.ts";
 import { CommandPalette } from "./components/command-palette.tsx";
 import { NewProjectDialog } from "./components/new-project.tsx";
@@ -32,6 +34,7 @@ import { type IssueScope, viewParams } from "./view.ts";
 
 // Each screen is a chunk of its own (SHIP-148): the first load carries the frame and the view it opens, not every
 // screen. Each route's loader fetches its view's chunk, so the router shows the frame and the view together.
+const ActivityView = lazyScreen(() => import("./screens/activity.tsx").then((m) => m.ActivityView));
 const AgentsView = lazyScreen(() => import("./screens/agents.tsx").then((m) => m.AgentsView));
 const ExecutionPage = lazyScreen(() =>
 	import("./screens/execution.tsx").then((m) => m.ExecutionPage),
@@ -117,14 +120,18 @@ function HomeScreen(): ReactElement | null {
  * `/projects/$ref/milestones` and `/projects/$ref/milestones/$milestone`: its milestones, or one (SHIP-282.11).
  * `/projects/$ref/overview`: where it lives, its repositories and mounts (SHIP-282.11).
  * `/projects/$ref/agents` and `/projects/$ref/executions/$execution`: its agents, and one execution's record (SHIP-314.1).
+ * `/projects/$ref/activity`: what changed in it and who changed it (SHIP-314.3).
  */
 function Project(): ReactElement | null {
 	const { ref } = projectRoute.useParams();
 	const { issue, _splat, milestone, execution } = useParams({ strict: false });
 	const view = useRouterState({
-		select: (state): "docs" | "milestones" | "overview" | "agents" | "execution" | IssueScope => {
+		select: (
+			state,
+		): "docs" | "milestones" | "overview" | "agents" | "activity" | "execution" | IssueScope => {
 			const ids = state.matches.map((match) => match.routeId);
 			if (ids.includes(projectAgentsRoute.id)) return "agents";
+			if (ids.includes(projectActivityRoute.id)) return "activity";
 			if (ids.includes(executionRoute.id)) return "execution";
 			if (ids.includes(docsRoute.id) || ids.includes(docRoute.id)) return "docs";
 			if (ids.includes(milestonesRoute.id) || ids.includes(milestoneRoute.id)) return "milestones";
@@ -156,6 +163,7 @@ function Project(): ReactElement | null {
 	}
 	if (view === "overview") return <ProjectOverview key={project.uid} project={project} />;
 	if (view === "agents") return <AgentsView key={project.uid} project={project} />;
+	if (view === "activity") return <ProjectActivity project={project} />;
 	if (view === "execution") {
 		return (
 			<ExecutionPage
@@ -184,6 +192,17 @@ function Project(): ReactElement | null {
 			view={issueView}
 		/>
 	);
+}
+
+/** A project's Activity, with its filters from the URL (SHIP-314.3). */
+function ProjectActivity({ project }: { project: ProjectListItem }): ReactElement {
+	const params = useSearch({ strict: false, select: activityParams });
+	return <ActivityView key={project.uid} project={project} params={params} />;
+}
+
+/** `/activity?who=&kind=`: every project's activity (SHIP-314.3). */
+function WorkspaceActivity(): ReactElement {
+	return <ActivityView project={null} params={activityRoute.useSearch()} />;
 }
 
 /** `/search?q=&project=`: the search view (SHIP-13.6). */
@@ -226,6 +245,15 @@ const agentsRoute = createRoute({
 	path: "/agents",
 	component: () => <AgentsView project={null} />,
 	loader: AgentsView.preload,
+});
+
+/** `/activity`: what changed and who changed it across every project (SHIP-314.3). */
+const activityRoute = createRoute({
+	getParentRoute: () => rootRoute,
+	path: "/activity",
+	validateSearch: activityParams,
+	component: WorkspaceActivity,
+	loader: ActivityView.preload,
 });
 
 /** `/projects`: every registered project with its health, and registering a new one (SHIP-299.3). */
@@ -339,6 +367,15 @@ const projectAgentsRoute = createRoute({
 	loader: AgentsView.preload,
 });
 
+// Its filters are this route's search values, as the workspace page's are.
+const projectActivityRoute = createRoute({
+	getParentRoute: () => projectRoute,
+	path: "activity",
+	validateSearch: activityParams,
+	component: () => null,
+	loader: ActivityView.preload,
+});
+
 // One execution's record, by its ID (`ATL-44-e1`) or UID.
 const executionRoute = createRoute({
 	getParentRoute: () => projectRoute,
@@ -357,6 +394,7 @@ export function createAppRouter(queryClient: QueryClient) {
 			homeRoute,
 			myWorkRoute,
 			agentsRoute,
+			activityRoute,
 			projectsRoute,
 			searchRoute,
 			projectRoute.addChildren([
@@ -372,6 +410,7 @@ export function createAppRouter(queryClient: QueryClient) {
 				blockedRoute,
 				blockedIssueRoute,
 				projectAgentsRoute,
+				projectActivityRoute,
 				executionRoute,
 			]),
 		]),

@@ -19,13 +19,14 @@ The same port serves the web app, which needs no sign-in ([below](#the-web-app),
 
 The methods with an input: `addProject`, `createProject`, `setHome`, `relocateProject`, `archiveProject`, `unarchiveProject`, `unregisterProject`, `showProject`, `listIssues`, `readyIssues`, `nextIssue`, `showIssue`, `issueContext`, `editIssue`, `createIssue`, `addComment`, `listComments`,
 `listMilestones`, `showMilestone`, `createMilestone`, `editMilestone`, `claimIssue`, `renewClaim`, `releaseClaim`, `revokeClaim`, `resetClaims`, `listDocs`, `showDoc`, `showImage`, `createDoc`, `updateDoc`, `mountDocs`, `unmountDocs`, `showWorkflow`, `validateWorkflow`, `useWorkflow`, `search`, `indexStatus`,
-`rebuildIndex`, `addAgent`, `showAgent`, `removeAgent`, `startExecution`, `listExecutions`, `showExecution`, `resumeExecution`, `postProgress`, `postHandoff`, `submitIssue`, `importBacklog`, `checkImportBundle`, `importBundle`, `importFile`, `exportBundle`.
+`rebuildIndex`, `addAgent`, `showAgent`, `removeAgent`, `startExecution`, `listExecutions`, `showExecution`, `listActivity`, `resumeExecution`, `postProgress`, `postHandoff`, `submitIssue`, `importBacklog`, `checkImportBundle`, `importBundle`, `importFile`, `exportBundle`.
 
 The answer is the same `Outcome` the in-process API returns, warnings included, so a client sees the same contract either way.
 `home`, `setHome`, `createProject`, `listProjects` and `workspace` resolve the ShipFR home with the service's own environment (`SHIPFR_PROJECTS_HOME`, else the registry's `home`, else `~/ShipFR`; [ADR 0016](../../../docs/adr/0016-the-shipfr-home-and-repository-bindings.md));
 the CLI runs them in-process when its own environment sets the variable.
 A project `createProject` makes is followed by the watching before the answer, as for `addProject`.
 `listIssues` and `listDocs` take optional `limit` (1 to 200) and `cursor` and answer with `next_cursor`: the same pages as the CLI's `--limit` and `--cursor` ([paging](../../cli/docs/output.md#paging-a-list)); without them the list is whole.
+`listActivity` (`ListActivityInput`: `scope`, `all?`, `actor?`, `kind?` (a list of `ActivityKind`s), `limit?` 1 to 200 (50 when left out), `cursor?`) answers `ActivityList`, the CLI's `activity` ([activity](../../cli/docs/output.md#activity)): the machine's activity log, newest first ([ADR 0024](../../../docs/adr/0024-activity-is-a-machine-local-log.md)); it reads only, and a log it can't use answers an empty page with the warning `activity.unavailable`.
 `readyIssues` (`ReadyIssuesInput`: `scope`, `limit?` 1 to 100, `cursor?`) answers `ReadyList`, the CLI's `issue ready` ([ready work](../../cli/docs/output.md#ready-work)); it reads only.
 `nextIssue` (`NextIssueInput`: `scope`, `claim?`, `holder?`, `lease_minutes?`, `idempotency_key?`) answers `NextIssue`, the CLI's `issue next` ([next](../../cli/docs/output.md#next)):
 without `claim` a read, with `claim` and the caller's `holder` the first ready issue claimed in one step, safe to send again with its key; nothing ready is `ready.none` (404).
@@ -83,13 +84,13 @@ The body of every answer is an `Outcome`; clients read it and not the status.
 - **Loopback by default:** the server listens on 127.0.0.1, and on 0.0.0.0 only with the network setting on ([below](#on-the-local-network)); never on `::`.
 - **Browser requests:** a request with no `Authorization` header is a browser's, and needs no sign-in or cookie ([ADR 0023](../../../docs/adr/0023-the-board-opens-without-signing-in.md)).
   It passes only for [ADR 0020](../../../docs/adr/0020-browser-writes.md)'s methods:
-  the reads the web app uses (`listProjects`, `showProject`, `listIssues`, `showIssue`, `listComments`, `listMilestones`, `showMilestone`, `listDocs`, `showDoc`, `showImage`, `search`, `indexStatus`, `showWorkflow`, `listAgents`, and `readyIssues` and `listExecutions` for Home) and the writes `createIssue`,
+  the reads the web app uses (`listProjects`, `showProject`, `listIssues`, `showIssue`, `listComments`, `listMilestones`, `showMilestone`, `listDocs`, `showDoc`, `showImage`, `search`, `indexStatus`, `showWorkflow`, `listAgents`, `showExecution` and `listActivity`, and `readyIssues` and `listExecutions` for Home) and the writes `createIssue`,
   `editIssue`, `rankIssue`, `resetClaims`, `createProject` (a new folder in the home only: `addProject` and `setHome` still need the token), `updateDoc` (a document in a writable mount: `createDoc` and the mount writes still need the token), and `archiveProject` and `unarchiveProject` (`unregisterProject` still needs the token); plus `GET /v1/image`, `GET /v1/events` and `GET /v1/service`.
   Every other method (`addComment` among them: the browser reads comments, never writes one; `nextIssue` and the execution writes too: it reads ready work and executions, never takes or works one), `rebuildIndex` and stop need the token (401, `reason: "token"`).
   `Sec-Fetch-Site`, if sent, must be `same-origin`, and every POST must carry `Origin` (the service's own) and `Content-Type: application/json`, so no form another page could send without a preflight is read (403, `reason: "origin"`).
   The browser acts as the local user, so a `createIssue`, `editIssue`, `rankIssue`, `resetClaims`, `createProject`, `archiveProject` or `unarchiveProject` it sends is made as the user the service runs as:
   the service sets its `actor` to that name, replacing any the page sent (ADR 0020), and drops any `holder` (and an edit's `override`), since a page holds no claim and has no override (ADR 0020).
-  `updateDoc` has no `actor`, so it passes as sent; its `document.changed` event says origin `shipfr`, as the CLI's does.
+  A browser's `updateDoc` is named as that user too, for the activity log (ADR 0024); its `document.changed` event says origin `shipfr`, as the CLI's does.
   A service that can't name its user refuses a browser's `resetClaims`, `createProject`, `archiveProject` and `unarchiveProject` (`invalid_input`, the hint naming the terminal command, such as `shipfr project reset-claims`), since each records who made it and a page never says.
   A request with a bearer header is judged on the token alone: a wrong one is 401, never judged as a browser's.
 - **The trade-off:** anyone who can reach the service can read and edit every project in it, as the local user: with the network setting on, anyone on the local network; on this machine, any other user account. The Host, Origin and peer checks keep other web pages and other networks out ([ADR 0023](../../../docs/adr/0023-the-board-opens-without-signing-in.md)).
@@ -132,6 +133,7 @@ It sends no CORS headers, and the answer is `cache-control: no-store`.
     Other fields: `at`, `kind`, `origin` (`shipfr` or `external`), `project` (`uid`, `key`, `path`), `issue` (`uid`, `id`, `file`, `previous_file`, or null for a project or document change), `document` (only for `document.changed`: `path`, `mount`, `previous_path`),
     `revision` (the file's new revision; null for a relocate, a delete, an unreadable file, a gone descriptor or a document that is no longer one), `fields` (the changed fields of an edit the service made, else null), and on an `issue.edited` the service made,
     `actor` when the edit named someone (the claim holder's actor, else the edit's `actor`; a browser's is the local user), and on an `issue.created`, `actor` when the create named one (a browser's is the local user, ADR 0020) and `override` for an overridden move.
+    An `issue.edited` that changed `status` (an edit, a submit or a workflow switch) carries `move` (`from`, `to`), and a `document.changed` the service wrote carries `actor` when the write named one ([ADR 0024](../../../docs/adr/0024-activity-is-a-machine-local-log.md)).
     A claim change carries `actor` too (the holder's, or the person who revoked it), and both carry `agent` and `session` when the holder sent them: an MCP session's profile and ID ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#sessions-and-attribution)).
     A client tells the shapes apart by `kind`, and treats a kind it doesn't know as "something in this project changed".
   - `ready`: on every connect, after any replay.
@@ -153,7 +155,7 @@ It sends no CORS headers, and the answer is `cache-control: no-store`.
   An execution or comment write never stands for a change of its issue's file, so the issue is never then reported as edited outside ShipFR.
   A claim change never stands for a file change, so a claimed issue is never then reported as edited outside ShipFR.
   A lease that runs out sends nothing; clients judge it by `expires_at`.
-  Writes made in-process while no service ran send nothing; the next start takes the files as they are.
+  Writes made in-process while no service ran send nothing; the next start takes the files as they are. The activity log keeps them all the same: the CLI records its own writes ([ADR 0024](../../../docs/adr/0024-activity-is-a-machine-local-log.md)).
 - **Slow readers.** A stream more than 1000 events behind gets `resync` in place of the backlog.
 - **Idle and stop.** An open stream keeps the idle timer from running. On a stop, each stream gets `stopped` and ends; one that isn't read is cut off after 2 s.
 

@@ -25,6 +25,7 @@ const fileEvents = {
 	shipfr: {
 		name: "shipfr-watch",
 		files: [
+			"test/activity.test.ts",
 			"test/events.test.ts",
 			"test/external-edits.test.ts",
 			"test/external-doc-edits.test.ts",

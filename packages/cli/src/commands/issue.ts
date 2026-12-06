@@ -244,10 +244,13 @@ export function registerIssue(cli: Runner, program: Command): Command {
 				if (!read.ok) return cli.fail("issue.create", read.error);
 				body = read.body;
 			}
+			const actor = cli.actorOf({});
 			const outcome = await cli.io.api.createIssue({
 				scope: scopeOf(cli.io.cwd, options.project),
 				...json,
 				title,
+				// Who creates, for the change and the activity log (ADR 0024); never written to the file.
+				...(actor === null ? {} : { actor }),
 				...(options.parent === undefined ? {} : { parent: options.parent }),
 				...(options.type === undefined ? {} : { type: options.type }),
 				...(options.status === undefined ? {} : { status: options.status }),

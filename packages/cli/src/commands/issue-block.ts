@@ -101,10 +101,12 @@ export function registerBlock(cli: Runner, issue: Command): void {
 		on: readonly string[],
 		options: DepOptions,
 	): Promise<void> => {
+		const actor = cli.actorOf({});
 		const outcome = await cli.io.api.editIssue({
 			scope: scopeOf(cli.io.cwd, options.project),
 			ref,
 			...(name === "issue.dep.add" ? { add_blocked_by: on } : { remove_blocked_by: on }),
+			...(actor === null ? {} : { actor }),
 			...(options.expectedRevision === undefined
 				? {}
 				: { expected_revision: options.expectedRevision }),

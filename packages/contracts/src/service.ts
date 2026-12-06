@@ -180,6 +180,7 @@ export const API_ROUTES: Readonly<Record<keyof ShipfrApi, string>> = {
 	startExecution: "/v1/startExecution",
 	listExecutions: "/v1/listExecutions",
 	showExecution: "/v1/showExecution",
+	listActivity: "/v1/listActivity",
 	resumeExecution: "/v1/resumeExecution",
 	postProgress: "/v1/postProgress",
 	postHandoff: "/v1/postHandoff",

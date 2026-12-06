@@ -917,6 +917,22 @@ Whether it is still live is the claim's, kept in `runtime.sqlite`, never in the 
   `execution show` prints the ID and state, its facts, the last handoff with each section and the entries; `execution progress` and `execution handoff` print `Progress 2 posted to ATL-42-e1 on ATL-42  running`, then `Claimed by`, `Until` and `File`, and the entry;
   `execution resume` prints `Resumed ATL-42-e1: you hold its claim now` (or `ATL-42-e1 is already yours`), `Claimed by`, `Until` and `Generation`, then what `execution show` prints.
 
+## Activity
+
+`shipfr activity` (`ActivityList`, command `activity`) lists who changed what, newest first, from this machine's activity log ([ADR 0024](../../../docs/adr/0024-activity-is-a-machine-local-log.md)): every attributed change made through ShipFR (the terminal, an agent over MCP, the web app) and, while the service runs, every change made to the files outside it.
+It reads only, and works with or without the service.
+
+- **Scope:** the project the folder is in; `--all`, or a folder in no project, is every registered project.
+- **Filters:** `--actor <name>` (an actor or agent profile, any case), `--kind <kind>` (repeat, or comma-separated: `issue.created`, `issue.edited`, `issue.moved`, `issue.renamed`, `issue.deleted`, `issue.claimed`, `issue.released`, `issue.revoked`, `comment.added`, `comment.changed`, `document.saved`, `execution.started`, `execution.ended`, `project.added`, `project.edited`, `project.archived`, `project.unarchived`, `project.claims_reset`).
+- **Pages:** 50 entries by default, `--limit` 1 to 200; `next_cursor` is the text to pass as `--cursor` for older entries. A cursor is an entry's place in the log, so new entries never shift a page.
+- **`ActivityList`:** `scope` (`project` or `workspace`), `project` (the project, or null for the workspace), `projects` (the projects read, for the workspace), `entries`, `next_cursor` and `retention` (`days` 90, `entries` 100,000).
+  Each entry (`ActivityEntry`) has `cursor`, `at`, `kind`, `origin` (`shipfr` or `external`), `project` (`uid`, `key`), `actor`, `agent`, `issue` (`uid`, `id`, `title`, the title read now from the index or the file; null for a project or document change), `document` (`path`, `mount`, `previous_path`), `comment` (`id`), `execution` (`id`, `outcome`), `fields` (what an edit changed) and `move` (`from`, `to` on `issue.moved`).
+- **A log ShipFR can't use** (another program's file, a newer schema, a damaged one) answers an empty page with the warning `activity.unavailable`; no log yet is an empty page.
+- Text: the project line (or `Activity in every project`), then WHEN (local time), PROJECT (for `--all`), WHO and WHAT columns, such as `2026-12-06 10:15  dana (claude-1)  moved ATL-43 from todo to in_progress  Show trip dates in the header`; a change made outside ShipFR is `outside ShipFR  changed ATL-41`.
+  With nothing to show, `No activity matches.` and how long activity is kept.
+
+Who a change names: every CLI write that takes an actor sends one (`--actor`, else `SHIPFR_ACTOR`, else your user name), so `issue create`, `issue edit` and its shortcuts, `issue dep`, `doc create` and `doc update` (which take `--actor`) are attributed.
+
 ## The context pack
 
 `shipfr context <ref>` (and `shipfr issue context <ref>`; `issueContext` on `ShipfrApi` and over HTTP;
@@ -1224,6 +1240,9 @@ Lists that contain broken projects or issues still succeed and show them; so doe
   or `issue edit` refused a symbolic link, a hard-linked or a read-only file, or an edit that would make the file larger than 1 MiB.
 
 ## Changes by version
+
+**New after v0.11.0-pre.7:** the activity log ([ADR 0024](../../../docs/adr/0024-activity-is-a-machine-local-log.md), [above](#activity)): `activity` (`activity`; `listActivity` on `ShipfrApi`, `POST /v1/listActivity`; MCP's `activity_list`), `ListActivityInput`, `ActivityList`, `ActivityEntry`, `ActivityKind`, `ACTIVITY_KINDS`, `ACTIVITY_RETENTION_DAYS`, `ACTIVITY_MAX_ENTRIES`, `ACTIVITY_LIST_DEFAULT` and `ACTIVITY_LIST_MAX`; the warning `activity.unavailable`;
+`move` (`from`, `to`) on an `issue.edited` event that changed `status`, and `actor` on `document.changed`; `actor` on `CreateDocInput` and `UpdateDocInput` (`doc create` and `doc update --actor`); the CLI sends its actor with `issue create`, edits and `issue dep`.
 
 **New after v0.11.0-pre.6:** the project's instructions file in the context pack ([ADR 0015](../../../docs/adr/0015-the-context-pack-and-mcp-setup-and-preflight.md#2026-12-05-the-projects-instructions-file-in-the-pack-ship-3142)): `## Project instructions` and the header's `Project instructions` line,
 `instructions` on `IssueContext` (`ContextInstructionsReport`, `ContextInstructionsState`), `sections.instructions` (`ContextInstructions`), the source kind `instructions`, the omitted section `instructions`, and `CONTEXT_INSTRUCTIONS_FILE`.

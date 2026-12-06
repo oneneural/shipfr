@@ -182,6 +182,7 @@ describe.skipIf(browser === null)("Home and My work (SHIP-299.4)", () => {
 			["go.home", "G H"],
 			["go.my-work", "G W"],
 			["go.agents", "G A"],
+			["go.activity", "G V"],
 		]);
 	});
 

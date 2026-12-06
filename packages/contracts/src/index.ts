@@ -1,4 +1,15 @@
 export {
+	ACTIVITY_KINDS,
+	ACTIVITY_LIST_DEFAULT,
+	ACTIVITY_LIST_MAX,
+	ACTIVITY_MAX_ENTRIES,
+	ACTIVITY_RETENTION_DAYS,
+	type ActivityEntry,
+	type ActivityKind,
+	type ActivityList,
+	type ListActivityInput,
+} from "./activity.ts";
+export {
 	type AddAgentInput,
 	AGENT_LIMITS,
 	type AgentChange,

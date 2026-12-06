@@ -80,6 +80,7 @@ Dependencies point one way: `contracts` ← `markdown` ← `core` ← `store` �
 | Search index | `index.sqlite` in the data folder ([ADR 0011](docs/adr/0011-search-through-a-rebuildable-index.md)) | A projection | Delete it; it rebuilds from the files |
 | Coordination: claims, executions, the write journal, idempotency receipts | `runtime.sqlite` in the data folder ([ADR 0009](docs/adr/0009-claims-are-leases-in-the-runtime-store.md)) | Authoritative for coordination | Kept; never treated as disposable |
 | Registry and agent profiles | `config.json` and `agents.json` in the data folder | Local to this machine | Register the projects again |
+| Activity: who changed what, 90 days | `activity.sqlite` in the data folder ([ADR 0024](docs/adr/0024-activity-is-a-machine-local-log.md)) | A history, local to this machine | Delete it; nothing else depends on it |
 
 The data folder is `SHIPFR_HOME` when set, otherwise the platform's convention (`~/Library/Application Support/shipfr` on macOS, `~/.local/share/shipfr` on Linux). Project files never hold machine paths.
 

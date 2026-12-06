@@ -8,9 +8,11 @@ import { type Browser, type InputStream, type OutputStream, runCli } from "@ship
 import type { ImageReader, ShipfrApi } from "@shipfr/contracts";
 import {
 	type Clock,
+	createActivitySink,
 	createReconciler,
 	createShipfr,
 	type EventSink,
+	fanOut,
 	type IdGenerator,
 	type Ports,
 	type RuntimeStore,
@@ -25,6 +27,7 @@ import {
 import {
 	createBacklogReader,
 	createBundleReader,
+	createFileActivityStore,
 	createFileAgents,
 	createFileContentStore,
 	createFileProjectLocks,
@@ -36,6 +39,7 @@ import {
 	createHomeFolders,
 	createServiceFiles,
 	createServiceSettings,
+	type FileActivityStore,
 	type FileOps,
 	type FileRuntimeStore,
 	resolveDataFolder,
@@ -106,16 +110,21 @@ type ApiIo = Pick<AppIo, "env" | "platform" | "home" | "clock" | "ids" | "fileOp
  * folder, the clock and new UIDs. The runtime store opens `runtime.sqlite` only when a write first needs it, and the
  * index opens `index.sqlite` only for a search or an index command.
  */
-function realPorts(io: ApiIo): Ports & { readonly close: () => void } {
+function realPorts(
+	io: ApiIo,
+): Ports & { readonly activity: FileActivityStore; readonly close: () => void } {
 	const dataFolder = resolveDataFolder(io);
 	const runtime: FileRuntimeStore = createFileRuntimeStore(dataFolder);
 	const index = createFileSearchIndex(dataFolder);
+	const activity = createFileActivityStore(dataFolder);
 	return {
 		runtime: io.runtime === undefined ? runtime : io.runtime(runtime),
 		index,
+		activity,
 		close: () => {
 			runtime.close();
 			index.close();
+			activity.close();
 		},
 		content: createFileContentStore(io.fileOps === undefined ? {} : { fileOps: io.fileOps }),
 		registry: createFileRegistry(dataFolder),
@@ -135,7 +144,7 @@ function realPorts(io: ApiIo): Ports & { readonly close: () => void } {
  * What the service runs: ShipFR over the real adapters, its writes published through the reconciler's sink to the
  * event log, the watching of every registered project's files, which publishes outside changes to the same log, and
  * settling the writes processes left open, once as it starts.
- * The CLI in-process runs `createShipfr(realPorts(io))` alone: no one to tell, nothing to watch.
+ * The CLI in-process runs `createShipfr(realPorts(io))` with only the activity log to tell, and nothing to watch.
  */
 export function createServing(
 	io: ApiIo & Pick<AppIo, "watch">,
@@ -149,11 +158,18 @@ export function createServing(
 } {
 	return (events) => {
 		const ports = realPorts(io);
+		const stamp = (line: string): void => void log(`${new Date().toISOString()} ${line}`);
+		// Each change goes to the event stream and the activity log (ADR 0024); a skipped entry is logged once per reason.
+		const logged = new Set<string>();
+		const recorder = createActivitySink(ports.activity, ports.clock, (skipped) => {
+			if (logged.has(skipped.reason)) return;
+			logged.add(skipped.reason);
+			stamp(`activity not recorded: ${skipped.message}`);
+		});
 		const reconciler = createReconciler(
-			{ ...ports, events },
+			{ ...ports, events: fanOut(recorder, events) },
 			io.watch?.hold === undefined ? {} : { hold: io.watch.hold },
 		);
-		const stamp = (line: string): void => void log(`${new Date().toISOString()} ${line}`);
 		const shipfr = createShipfr({ ...ports, events: reconciler.sink });
 		return {
 			api: shipfr,
@@ -191,7 +207,11 @@ export function main(io: AppIo): Promise<number> {
 	const dataFolder = resolveDataFolder(io);
 	const files = createServiceFiles(dataFolder);
 	const ports = realPorts(io);
-	const inProcess = createShipfr(ports);
+	// In-process, a write's change is told only to the activity log (ADR 0024): no stream, nothing watched.
+	const inProcess = createShipfr({
+		...ports,
+		events: createActivitySink(ports.activity, ports.clock),
+	});
 	const log = (line: string): unknown => stderr.write(`${line}\n`);
 	const service = createServiceControl({
 		files,

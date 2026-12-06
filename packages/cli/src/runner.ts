@@ -47,7 +47,7 @@ export interface Runner {
 	/**
 	 * The claim an edit is made under (SHIP-39): the actor's own token, sent only when the edit sets a field a claim
 	 * protects (or `fenced` says it may check or uncheck a criterion, ADR 0012) and the actor has claimed before; never
-	 * created by an edit.
+	 * created by an edit. Otherwise the actor alone, so the change says who made it (ADR 0024); null without one.
 	 */
 	editHolder(
 		fields: Readonly<Record<string, unknown>>,
@@ -165,10 +165,11 @@ export function createRunner(io: CliIo, json: boolean): Runner {
 			return { token: token.value, actor, via: "cli" };
 		},
 		async editHolder(fields, options, fenced = false) {
-			if (!fenced && !CLAIM_PROTECTED_FIELDS.some((field) => fields[field] !== undefined))
-				return null;
 			const actor = cli.actorOf(options);
 			if (actor === null) return null;
+			// An edit no claim protects names its actor only, so the change and the activity log say who (ADR 0024).
+			if (!fenced && !CLAIM_PROTECTED_FIELDS.some((field) => fields[field] !== undefined))
+				return { ok: true, value: { actor }, warnings: [] };
 			const token = await io.holders.existingToken(actor);
 			if (!token.ok) return token;
 			// An actor that never claimed has no token: it is named only, for the command a refusal's hint gives.

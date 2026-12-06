@@ -10,6 +10,7 @@ import {
 	type ProjectDetail,
 	type UpdateDocInput,
 } from "@shipfr/contracts";
+import { checkActor } from "./archive-project.ts";
 import { slugOf } from "./create-issue.ts";
 import { checkPathForm, isMarkdownName, isWithin, joinPath, relativeTo } from "./doc-paths.ts";
 import { findDocument, findDocumentOrRecord, readRecords, refusedDocument } from "./docs.ts";
@@ -70,9 +71,12 @@ export async function createDoc(
 	const checked = checkCreate(input);
 	if (!checked.ok) return checked;
 	const values = checked.value;
+	const actor = checkActor(input.actor);
+	if (!actor.ok) return actor;
 	const idempotency = parseIdempotencyKey(input.idempotency_key);
 	if (!idempotency.ok) return idempotency;
-	const { idempotency_key: _key, ...submitted } = input;
+	// Who asks is not what is asked: a repeat by someone else with the same key still matches.
+	const { idempotency_key: _key, actor: _actor, ...submitted } = input;
 	const keyed =
 		idempotency.value === null
 			? null
@@ -139,7 +143,16 @@ export async function createDoc(
 				switch (write.kind) {
 					case "created": {
 						session.wrote();
-						return answer(ports, current, mount, path, "created", null, write.revision);
+						return answer(
+							ports,
+							current,
+							mount,
+							path,
+							"created",
+							null,
+							write.revision,
+							actor.value,
+						);
 					}
 					case "exists":
 						return failure(
@@ -198,9 +211,11 @@ export async function updateDoc(
 	if (!expected.ok) return expected;
 	const changes = checkUpdate(input);
 	if (!changes.ok) return changes;
+	const actor = checkActor(input.actor);
+	if (!actor.ok) return actor;
 	const idempotency = parseIdempotencyKey(input.idempotency_key);
 	if (!idempotency.ok) return idempotency;
-	const { idempotency_key: _key, ...submitted } = input;
+	const { idempotency_key: _key, actor: _actor, ...submitted } = input;
 	const keyed =
 		idempotency.value === null
 			? null
@@ -277,6 +292,7 @@ export async function updateDoc(
 							"updated",
 							revision,
 							write.revision,
+							actor.value,
 						);
 					case "unchanged":
 						return success({
@@ -320,6 +336,7 @@ async function answer(
 	change: "created" | "updated",
 	previous: string | null,
 	revision: string,
+	actor: string | null,
 ): Promise<Outcome<DocWriteResult>> {
 	const document: ChangedDocument = { path, mount: mount.key, previous_path: null };
 	publish(ports.events, {
@@ -330,6 +347,7 @@ async function answer(
 		document,
 		revision,
 		fields: null,
+		...(actor === null ? {} : { actor }),
 	});
 	const read = await readBack(ports.content, project, path);
 	if (!read.ok) return read;
